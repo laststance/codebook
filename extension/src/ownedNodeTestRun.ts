@@ -2825,7 +2825,11 @@ export class OwnedNodeTestRun {
     this.abort.abort()
     this.bound?.cdp.close()
     this.breakpoint?.remove()
-    this.outputTerminal?.dispose()
+    try {
+      this.outputTerminal?.dispose()
+    } catch {
+      // Best-effort disposal: debug sessions, process shutdown, and placement release must still run.
+    }
     const results = await Promise.allSettled(
       [...this.active.values()].map((session) =>
         vscode.debug.stopDebugging(session),

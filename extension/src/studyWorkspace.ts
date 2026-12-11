@@ -757,6 +757,10 @@ interface OutputTerminalRetirementState {
   ownedTerminalLabel: string | undefined
   readonly finalized: boolean
   locked: boolean
+  /** Count of focused stale-chat unlock attempts that returned no native lock-change report so a manually unlocked group never enters an infinite focus-stealing retry loop. */
+  focusedStaleUnlockAttempts?: number
+  /** Whether a single window-focus re-lock repair listener is currently scheduled for this reused reservation. */
+  relockScheduled?: boolean
 }
 
 /** Mutable ownership record tracked across output-terminal finalization inside and outside the layout queue. */
@@ -769,6 +773,20 @@ interface OutputTerminalFinalizationState extends Omit<
   mainGroupCount: number
   finalized: boolean
   released: boolean
+}
+
+/** Mutable ownership record tracked across reused-Application output-terminal re-lock and focus-return repair. */
+interface ReusedOutputTerminalRelockState {
+  readonly identity: symbol
+  readonly token?: symbol
+  readonly onlyEditorPart: boolean
+  readonly sourceFocusTookKeyboard: boolean
+  readonly returnFocus: ReturnType<
+    StudyWorkspace['captureApplicationPreparationReturn']
+  >
+  readonly finalized: boolean
+  locked: boolean
+  relockScheduled?: boolean
 }
 
 /** Result returned by output-terminal retirement helpers inside the layout queue. */
@@ -1404,6 +1422,11 @@ export class StudyWorkspace {
     symbol,
     string | undefined
   >()
+  /** Tracked retirement state per newly allocated output-terminal column so `StudyWorkspace.close()` unlocks sole empty columns safely instead of calling bare in-place identity rotation. */
+  private readonly ownedOutputTerminalStates = new Map<
+    symbol,
+    OutputTerminalRetirementState
+  >()
   /** Reference-counted verified live output-terminal labels per group identity across both newly allocated and reused Application groups so focus proof and N62 focus return recognize every owned output terminal without making reused Application groups retirable. */
   private readonly ownedOutputTerminalLabels = new Map<
     symbol,
@@ -1411,6 +1434,15 @@ export class StudyWorkspace {
   >()
   /** Active unfinalized reused-Application terminal reservations per group identity so a timed-out earlier run's deferred re-lock never locks the group while a newer run holds it unlocked. */
   private readonly activeReusedTerminalUnlocks = new Map<symbol, Set<symbol>>()
+  /** Reused Application group identities Codebook itself unlocked and has not yet confirmed re-locked so a subsequent run does not reject an already-unlocked group under Cursor stale chat focus. */
+  private readonly unlockedReusedApplicationGroups = new Set<symbol>()
+  /** Tracked identities of groups proven to belong to the main editor part so output-terminal grid measurement never borrows a floating editor window even beside a Chat group. */
+  private readonly knownMainEditorGroupIdentities = new Set<symbol>()
+  /** Borrowed Column-2+ text editor focused during main-editor grid measurement beside an owned Column-1 output terminal so `retainForeignTabFocus` recognizes it and returns keyboard focus to Cursor Agent chat. */
+  private borrowedSourceAtMeasurement?: {
+    readonly viewColumn: vscode.ViewColumn
+    readonly uri: string
+  }
   private readonly webviewCloseRevisions = new Map<string, number>()
   private disposed = false
   private lifetime = 0
@@ -7162,6 +7194,7 @@ export class StudyWorkspace {
         !this.closing
       )
         this.opened = false
+      this.borrowedSourceAtMeasurement = undefined
       // The refusal leaves the window as the entry found it. The pane is released first: its close handler would read the disposal as the learner closing the pane and cancel the recording load whose refusal is being answered.
       if (unarrangedApp && unarrangedApp === this.app) {
         this.app = undefined
@@ -8441,8 +8474,8 @@ export class StudyWorkspace {
           storageTimeLeftMs(),
         )
       }
+      while (this.arranging) await this.arranging.catch(() => undefined)
       await Promise.allSettled([
-        this.arranging,
         this.presentationOperation,
         this.presentationWrite,
       ])
@@ -8493,6 +8526,7 @@ export class StudyWorkspace {
       // A closed reader ends the record of the browser replay's tabs a test replay was to close (F482).
       this.retiredBrowserReplayTabs = undefined
       this.opened = false
+      this.borrowedSourceAtMeasurement = undefined
       // A closed reader has no live or replay arrangement: the next selection opens it instead of arranging panes that no longer exist.
       this.liveComposition = false
       this.summaryComposition = false
@@ -15829,20 +15863,34 @@ export class StudyWorkspace {
         locked: false,
         released: false,
       }
-      return {
-        viewColumn: vscode.ViewColumn.One,
-        finalizeAfterOpen: (
-          finalizeSignal?: AbortSignal,
-          expectedTerminalName?: string,
-        ): Promise<void> =>
-          this.finalizeOutputTerminalGroup(
-            state,
-            finalizeSignal,
-            expectedTerminalName,
-          ),
-        release: (): Promise<void> => this.releaseOutputTerminalGroup(state),
-      }
+      this.knownMainEditorGroupIdentities.add(allocated.identity)
+      this.ownedOutputTerminalStates.set(allocated.identity, state)
+      return this.createOutputTerminalPlacementHandle(
+        vscode.ViewColumn.One,
+        state,
+      )
     })
+  }
+
+  /** Builds the {@link OutputTerminalPlacement} handle binding finalize, release, and unexpected-close callbacks to `state`. */
+  private createOutputTerminalPlacementHandle(
+    viewColumn: vscode.ViewColumn,
+    state: OutputTerminalFinalizationState,
+  ): OutputTerminalPlacement {
+    return {
+      viewColumn,
+      finalizeAfterOpen: (
+        finalizeSignal?: AbortSignal,
+        expectedTerminalName?: string,
+      ): Promise<void> =>
+        this.finalizeOutputTerminalGroup(
+          state,
+          finalizeSignal,
+          expectedTerminalName,
+        ),
+      release: (): Promise<void> => this.releaseOutputTerminalGroup(state),
+      noteTerminalClosed: (): void => this.noteOwnedOutputTerminalClosed(state),
+    }
   }
 
   /** Finds a visible tab group by its internal {@link editorGroupIdentities} symbol. */
@@ -15884,6 +15932,42 @@ export class StudyWorkspace {
       vscode.window.tabGroups.all.some((group) =>
         this.namesAnotherEditorPartsTab(group),
       )
+    )
+  }
+
+  /** Drops live ownership of a run's output-terminal label immediately when the learner manually dismisses that terminal tab before `release()`. */
+  private noteOwnedOutputTerminalClosed(state: {
+    readonly identity: symbol
+    readonly reused: boolean
+    ownedTerminalLabel: string | undefined
+  }): void {
+    const label = state.ownedTerminalLabel
+    if (label === undefined) return
+    state.ownedTerminalLabel = undefined
+    this.forgetOwnedOutputTerminalLabel(state.identity, label)
+    if (
+      !state.reused &&
+      this.ownedOutputTerminalGroups.get(state.identity) === label
+    )
+      this.ownedOutputTerminalGroups.set(state.identity, undefined)
+  }
+
+  /** Records verified main-editor group identities so output-terminal grid measurement never borrows a floating editor window. */
+  private rememberKnownMainEditorGroups(
+    groups: readonly vscode.TabGroup[],
+  ): void {
+    for (const group of groups) {
+      const identity = this.editorGroupIdentities.get(group)
+      if (identity) this.knownMainEditorGroupIdentities.add(identity)
+    }
+  }
+
+  /** Reports whether `group` has a tracked identity previously verified to belong to the main editor part. */
+  private isKnownMainEditorGroup(group: vscode.TabGroup): boolean {
+    const identity = this.editorGroupIdentities.get(group)
+    return (
+      identity !== undefined &&
+      this.knownMainEditorGroupIdentities.has(identity)
     )
   }
 
@@ -16216,12 +16300,12 @@ export class StudyWorkspace {
     )
   }
 
-  /** Runs a deferred aborted-unlock re-lock inside `withLayout` and `beginPlacing`, re-verifying focus and ownership before touching locks. */
+  /** Runs a deferred aborted-unlock re-lock serialized on {@link withRetirementQueue} and `beginPlacing`, surviving `repositoryNavigation` changes while re-verifying focus and ownership before touching locks. */
   private async runQueuedAbortedRelock(
     identity: symbol,
     requireReusedApplication: boolean,
   ): Promise<void> {
-    await this.withLayout(undefined, async () => {
+    await this.withRetirementQueue(async () => {
       const endPlacing = this.beginPlacing()
       try {
         await this.relockAfterAbortedUnlock(identity, requireReusedApplication)
@@ -16237,16 +16321,25 @@ export class StudyWorkspace {
     requireReusedApplication: boolean,
   ): Promise<void> {
     const locked = await this.bestEffortRelockIdentity(identity)
-    if (!locked && !vscode.window.state.focused)
+    if (locked) {
+      this.unlockedReusedApplicationGroups.delete(identity)
+      return
+    }
+    if (!vscode.window.state.focused)
       this.deferAbortedRelock(identity, requireReusedApplication)
   }
 
-  /** Best-effort re-lock after an unlock threw on abort/supersession before returning a placement handle; defers retry inside `withLayout`/`beginPlacing` to window-focus return if unfocused. */
+  /** Best-effort re-lock after an unlock threw on abort/supersession before returning a placement handle; yields to newer reused-Application reservations and defers retry on focus loss. */
   private async relockAfterAbortedUnlock(
     identity: symbol,
     requireReusedApplication: boolean,
   ): Promise<void> {
     if (!this.isOwnedForAbortedRelock(identity, requireReusedApplication))
+      return
+    if (
+      requireReusedApplication &&
+      this.hasOtherReusedTerminalUnlock(identity, undefined)
+    )
       return
     if (!vscode.window.state.focused) {
       this.deferAbortedRelock(identity, requireReusedApplication)
@@ -16278,7 +16371,8 @@ export class StudyWorkspace {
       'workbench.action.unlockEditorGroup',
       true,
     )
-    this.assertStaleChatUnlockReported(focused.staleChatName, unlockReport)
+    if (!this.unlockedReusedApplicationGroups.has(identity))
+      this.assertStaleChatUnlockReported(focused.staleChatName, unlockReport)
     await this.rollbackMisdirectedUnlock(unlockReport, identity)
     try {
       assertCurrent()
@@ -16301,6 +16395,11 @@ export class StudyWorkspace {
   ): Promise<OutputTerminalPlacement> {
     const mainGroupCount =
       this.applicationGroup?.count ?? vscode.window.tabGroups.all.length
+    this.rememberKnownMainEditorGroups(
+      vscode.window.tabGroups.all.filter(
+        (group) => group.viewColumn <= mainGroupCount,
+      ),
+    )
     const onlyEditorPart =
       !this.hasSeparateOutputTerminalEditorPart(mainGroupCount)
     const priorTerminalCounts = this.countTerminalLabelsInGroup(reused)
@@ -16317,6 +16416,7 @@ export class StudyWorkspace {
     } finally {
       endPlacing()
     }
+    this.unlockedReusedApplicationGroups.add(identity)
     const token = Symbol('reused-output-terminal-unlock')
     this.registerReusedTerminalUnlock(identity, token)
     const state = {
@@ -16333,20 +16433,9 @@ export class StudyWorkspace {
       finalized: false,
       locked: false,
       released: false,
+      relockScheduled: false,
     }
-    return {
-      viewColumn: reused.viewColumn,
-      finalizeAfterOpen: (
-        finalizeSignal?: AbortSignal,
-        expectedTerminalName?: string,
-      ): Promise<void> =>
-        this.finalizeOutputTerminalGroup(
-          state,
-          finalizeSignal,
-          expectedTerminalName,
-        ),
-      release: (): Promise<void> => this.releaseOutputTerminalGroup(state),
-    }
+    return this.createOutputTerminalPlacementHandle(reused.viewColumn, state)
   }
 
   /** Captures each visible tab group's identity, column, and emptiness before a left-column insertion. */
@@ -16467,6 +16556,7 @@ export class StudyWorkspace {
       )
     ) {
       state.locked = true
+      this.unlockedReusedApplicationGroups.delete(state.identity)
       assertCurrent()
       return true
     }
@@ -16543,6 +16633,7 @@ export class StudyWorkspace {
     )
     if (lockReport.reported && lockReport.identity === state.identity) {
       state.locked = true
+      this.unlockedReusedApplicationGroups.delete(state.identity)
       assertCurrent()
       return focused.tookKeyboard
     }
@@ -16635,6 +16726,11 @@ export class StudyWorkspace {
       state.mainGroupCount++
       if (this.applicationGroup?.identity === state.identity)
         this.applicationGroup.count++
+      const rightGroup = this.mainSourceGroupRightOf(
+        vscode.ViewColumn.One,
+        state.mainGroupCount,
+      )
+      if (rightGroup) this.rememberKnownMainEditorGroups([rightGroup])
     }
     return createdMain
   }
@@ -16981,49 +17077,37 @@ export class StudyWorkspace {
     }
   }
 
-  /** Schedules a deferred reused-Application re-lock on focus return if the group is still unlocked while unfocused. */
-  private scheduleReusedRelockIfUnfocused(state: {
-    readonly identity: symbol
-    readonly token?: symbol
-    readonly onlyEditorPart: boolean
-    readonly sourceFocusTookKeyboard: boolean
-    readonly returnFocus: ReturnType<
-      StudyWorkspace['captureApplicationPreparationReturn']
-    >
-    readonly finalized: boolean
-    locked: boolean
-  }): void {
-    if (state.locked || vscode.window.state.focused) return
-    this.scheduleWindowFocusRepair(
-      () => void this.relockReusedOutputTerminalGroup(state),
-    )
+  /** Schedules at most one deferred reused-Application re-lock listener on focus return while `state` remains unlocked and unfocused. */
+  private scheduleReusedRelockIfUnfocused(
+    state: ReusedOutputTerminalRelockState,
+  ): void {
+    if (state.locked || state.relockScheduled || vscode.window.state.focused)
+      return
+    state.relockScheduled = true
+    this.scheduleWindowFocusRepair(() => {
+      state.relockScheduled = false
+      void this.relockReusedOutputTerminalGroup(state)
+    })
   }
 
-  /** Executes the queued re-lock check for a reused Application group, re-checking focus, newer reservations, and lock state inside `withLayout` and restoring early-aborted Cursor chat focus even if already locked. */
+  /** Executes the queued re-lock check for a reused Application group, re-checking focus, newer reservations, and lock state inside `withRetirementQueue` and explicitly reporting whether focus-return deferral is still needed. */
   private async relockReusedOutputTerminalInLayout(
-    state: {
-      readonly identity: symbol
-      readonly token?: symbol
-      readonly onlyEditorPart: boolean
-      readonly sourceFocusTookKeyboard: boolean
-      readonly returnFocus: ReturnType<
-        StudyWorkspace['captureApplicationPreparationReturn']
-      >
-      readonly finalized: boolean
-      locked: boolean
-    },
+    state: ReusedOutputTerminalRelockState,
     assertCurrent: () => void,
-  ): Promise<
-    ReturnType<StudyWorkspace['createPreparationFocusRestore']> | undefined
-  > {
-    if (!this.isReusedApplicationStillOwned(state.identity)) return undefined
+  ): Promise<{
+    restoreFocus?: ReturnType<StudyWorkspace['createPreparationFocusRestore']>
+    deferForFocus: boolean
+  }> {
+    if (!this.isReusedApplicationStillOwned(state.identity))
+      return { deferForFocus: false }
     if (this.hasOtherReusedTerminalUnlock(state.identity, state.token))
-      return undefined
-    if (state.locked) return this.earlyReleaseFocusReturn(state, assertCurrent)
-    if (!vscode.window.state.focused) {
-      this.scheduleReusedRelockIfUnfocused(state)
-      return undefined
-    }
+      return { deferForFocus: false }
+    if (state.locked)
+      return {
+        restoreFocus: this.earlyReleaseFocusReturn(state, assertCurrent),
+        deferForFocus: false,
+      }
+    if (!vscode.window.state.focused) return { deferForFocus: true }
     const endPlacing = this.beginPlacing()
     try {
       const lockTookKeyboard = await this.lockOwnedOutputTerminalGroup(
@@ -17032,44 +17116,44 @@ export class StudyWorkspace {
         assertCurrent,
       )
       const focus = this.reusedRelockFocusInput(state, lockTookKeyboard)
-      return this.createPreparationFocusRestore({
-        signal: undefined,
-        assertCurrent,
-        assertPlaced: this.retainPresentationPlacement(
-          'relockReusedOutputTerminalGroup/assertPlaced',
-        ),
-        returnFocus: focus.returnFocus,
-        onlyEditorPart: state.onlyEditorPart,
-        tookKeyboard: focus.tookKeyboard,
-      })
+      return {
+        restoreFocus: this.createPreparationFocusRestore({
+          signal: undefined,
+          assertCurrent,
+          assertPlaced: this.retainPresentationPlacement(
+            'relockReusedOutputTerminalGroup/assertPlaced',
+          ),
+          returnFocus: focus.returnFocus,
+          onlyEditorPart: state.onlyEditorPart,
+          tookKeyboard: focus.tookKeyboard,
+        }),
+        deferForFocus: false,
+      }
     } finally {
       endPlacing()
     }
   }
 
-  /** Re-locks a reused Application group if terminal open/finalize aborted before re-locking, scheduling repair on focus return if unfocused and restoring borrowed Cursor chat focus afterward. */
-  private async relockReusedOutputTerminalGroup(state: {
-    readonly identity: symbol
-    readonly token?: symbol
-    readonly onlyEditorPart: boolean
-    readonly sourceFocusTookKeyboard: boolean
-    readonly returnFocus: ReturnType<
-      StudyWorkspace['captureApplicationPreparationReturn']
-    >
-    readonly finalized: boolean
-    locked: boolean
-  }): Promise<void> {
+  /** Re-locks a reused Application group serialized on {@link withRetirementQueue} so `repositoryNavigation` changes cannot drop the re-lock, scheduling at most one focus-return listener when unfocused and restoring borrowed Cursor chat focus only within the same lifetime. */
+  private async relockReusedOutputTerminalGroup(
+    state: ReusedOutputTerminalRelockState,
+  ): Promise<void> {
     if (state.locked && state.finalized) return
-    const restoreFocus = await this.withLayout(
-      undefined,
-      (_lifetime, assertCurrent) =>
-        this.relockReusedOutputTerminalInLayout(state, assertCurrent),
-    ).catch(() => undefined)
-    this.scheduleReusedRelockIfUnfocused(state)
-    if (restoreFocus)
-      await restoreFocus({ proofKeptKeyboard: false, forAgentRun: true }).catch(
-        () => undefined,
-      )
+    const lifetimeBefore = this.lifetime
+    const outcome = await this.withRetirementQueue((assertNotDisposed) =>
+      this.relockReusedOutputTerminalInLayout(state, assertNotDisposed),
+    ).catch(() => ({
+      restoreFocus: undefined,
+      deferForFocus: !state.locked && !vscode.window.state.focused,
+    }))
+    if (outcome.deferForFocus) this.scheduleReusedRelockIfUnfocused(state)
+    if (
+      outcome.restoreFocus &&
+      this.canRestoreFocusAfterRetirement(lifetimeBefore)
+    )
+      await outcome
+        .restoreFocus({ proofKeptKeyboard: false, forAgentRun: true })
+        .catch(() => undefined)
   }
 
   /** Reports whether `group` currently contains more instances of `target` than were recorded in `priorCounts`. */
@@ -17105,11 +17189,12 @@ export class StudyWorkspace {
     )
   }
 
-  /** Runs `unlockEditorGroup` on the active owned terminal group, rolling back misdirected unlocks and keeping `state.locked = true` when stale-chat focus received no native lock-change report. */
+  /** Runs `unlockEditorGroup` on the active owned terminal group, rolling back misdirected unlocks and counting focused stale-chat unreported attempts so manually unlocked groups do not retry indefinitely. */
   private async runCheckedOutputTerminalUnlock(
     state: {
       readonly identity: symbol
       locked: boolean
+      focusedStaleUnlockAttempts?: number
     },
     staleChatName = false,
   ): Promise<void> {
@@ -17117,7 +17202,12 @@ export class StudyWorkspace {
       'workbench.action.unlockEditorGroup',
       true,
     )
-    if (staleChatName && !unlockReport.reported) return
+    if (staleChatName && !unlockReport.reported) {
+      if (vscode.window.state.focused)
+        state.focusedStaleUnlockAttempts =
+          (state.focusedStaleUnlockAttempts ?? 0) + 1
+      return
+    }
     if (this.isMisdirectedLockReport(unlockReport, state.identity)) {
       await this.rollbackMisdirectedUnlock(unlockReport, state.identity).catch(
         () => undefined,
@@ -17206,10 +17296,11 @@ export class StudyWorkspace {
     return { keepTracking: true }
   }
 
-  /** Reports whether `state` still holds a lock on an existing group that could not be unlocked yet. */
+  /** Reports whether `state` still needs deferred window-focus unlock repair (stopping after repeated focused stale-chat attempts with no lock-change report so a manually unlocked group never loops indefinitely). */
   private hasPendingOutputTerminalUnlock(
     state: OutputTerminalRetirementState,
   ): boolean {
+    if ((state.focusedStaleUnlockAttempts ?? 0) >= 2) return false
     return (
       state.locked && this.findTabGroupByIdentity(state.identity) !== undefined
     )
@@ -17409,7 +17500,10 @@ export class StudyWorkspace {
           .restoreFocus({ proofKeptKeyboard: false, forAgentRun: true })
           .catch(() => undefined)
     } finally {
-      if (!keepTracking) this.ownedOutputTerminalGroups.delete(state.identity)
+      if (!keepTracking) {
+        this.ownedOutputTerminalGroups.delete(state.identity)
+        this.ownedOutputTerminalStates.delete(state.identity)
+      }
     }
   }
 
@@ -17427,6 +17521,7 @@ export class StudyWorkspace {
 
   /**
    * Re-locks a reused Application group immediately on early failure/release, or waits bounded for a newly allocated terminal tab to disappear before retiring its empty column without stealing focus.
+   * Marks newly allocated columns as retiring immediately (preventing Study adoption) while keeping `ownedOutputTerminalLabels` synced until the closing terminal tab disappears.
    * @param state - Mutable ownership record for the output terminal group.
    */
   private async releaseOutputTerminalGroup(
@@ -17439,16 +17534,22 @@ export class StudyWorkspace {
     if (state.released) return
     state.released = true
     this.clearReusedTerminalUnlock(state.identity, state.token)
-    this.forgetOwnedOutputTerminalLabel(
-      state.identity,
-      state.ownedTerminalLabel,
-    )
-    if (state.reused) {
-      await this.relockReusedOutputTerminalGroup(state)
+    if (!state.reused && this.ownedOutputTerminalGroups.has(state.identity))
+      this.ownedOutputTerminalGroups.set(state.identity, undefined)
+    try {
+      if (state.reused) {
+        await this.relockReusedOutputTerminalGroup(state)
+        await this.waitForOwnedOutputTerminalTabClose(state)
+        return
+      }
       await this.waitForOwnedOutputTerminalTabClose(state)
-      return
+    } finally {
+      this.forgetOwnedOutputTerminalLabel(
+        state.identity,
+        state.ownedTerminalLabel,
+      )
+      state.ownedTerminalLabel = undefined
     }
-    await this.waitForOwnedOutputTerminalTabClose(state)
     await this.finishOwnedOutputTerminalRetirement(state)
   }
 
@@ -20878,30 +20979,47 @@ export class StudyWorkspace {
     const empty = this.emptyNativeGroup(owned.identity)
     if (empty) await this.retireEmptyOwnedGroup(owned.identity)
     if (owned === this.applicationGroup) this.applicationGroup = undefined
+    this.unlockedReusedApplicationGroups.delete(owned.identity)
     // A released group is no longer Codebook's to retire after a reload, even when the learner adopted it; the removal never rejects and is not awaited.
     void this.clearApplicationGroupMarker()
   }
 
+  /** Retires empty owned output-terminal columns during `StudyWorkspace.close()` via the unlock-aware retirement path so a sole surviving empty group is unlocked before its identity rotates. */
+  private async retireOwnedOutputTerminalsAtClose(
+    assertNotDisposed: () => void,
+  ): Promise<void> {
+    for (const identity of [...this.ownedOutputTerminalGroups.keys()]) {
+      const state = this.ownedOutputTerminalStates.get(identity)
+      if (!state) continue
+      const outcome = await this.retireOwnedOutputTerminalGroup(
+        state,
+        assertNotDisposed,
+      ).catch(() => ({ keepTracking: true }))
+      if (!outcome.keepTracking) {
+        this.ownedOutputTerminalGroups.delete(identity)
+        this.ownedOutputTerminalStates.delete(identity)
+      }
+    }
+  }
+
   /**
-   * Retires every empty group Codebook created for this Study, whatever pane it last held: the groups the Application record names (also the one a Living book Open gave the Study Context, finding 596), the Study Context's created group and the created Source group; {@link close} calls it once {@link releaseApplicationGroup} released the App owner's group, because an editor with `workbench.editor.closeEmptyGroups` off keeps a group its last tab left and no owner is left to retire these (finding 597).
+   * Retires every empty group Codebook created for this Study, whatever pane it last held: the groups the Application record names (also the one a Living book Open gave the Study Context, finding 596), the Study Context's created group, the created Source group, and any empty newly allocated output-terminal columns (via unlock-aware retirement); {@link close} calls it once {@link releaseApplicationGroup} released the App owner's group, serialized on {@link withRetirementQueue} so delayed terminal retirement cannot race on {@link applicationGroupChange}.
    * Each group is found by its identity, so a learner's group is never retired; a group that holds a tab stays, and so does one the editor refuses to retire, without ending the Close.
    * @example await this.retireEmptyCreatedGroups() // the donated group and the empty Source group go; the learner's group stays
    */
   private async retireEmptyCreatedGroups(): Promise<void> {
-    const created = new Set([
-      ...this.recordedStudyGroups,
-      this.readerCreatedContextGroup,
-      this.sourceDerivedGroup?.identity,
-      ...this.ownedOutputTerminalGroups.keys(),
-    ])
-    // A group that now holds a tab stays, and a refused retirement keeps its group: neither ends the Close.
-    for (const identity of created)
-      if (identity) {
-        const retired = await this.retireEmptyOwnedGroup(identity).catch(
-          () => false,
-        )
-        if (retired === true) this.ownedOutputTerminalGroups.delete(identity)
-      }
+    await this.withRetirementQueue(async (assertNotDisposed) => {
+      const created = new Set([
+        ...this.recordedStudyGroups,
+        this.readerCreatedContextGroup,
+        this.sourceDerivedGroup?.identity,
+      ])
+      // A group that now holds a tab stays, and a refused retirement keeps its group: neither ends the Close.
+      for (const identity of created)
+        if (identity)
+          await this.retireEmptyOwnedGroup(identity).catch(() => undefined)
+      await this.retireOwnedOutputTerminalsAtClose(assertNotDisposed)
+    }).catch(() => undefined)
   }
 
   /**
@@ -23253,6 +23371,28 @@ export class StudyWorkspace {
    * @throws The operation failure, cancellation or superseding lifetime/navigation error.
    * @example const panel = await this.withLayout(signal, async () => this.ensureApp())
    */
+  /** Waits for an in-flight {@link arranging} promise while waking immediately if `signal` aborts, so cancelled reservations never hang behind a wedged layout operation. */
+  private async awaitQueueTurn(
+    pending: Promise<unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    const settled = pending.catch(() => undefined)
+    if (!signal || signal.aborted) {
+      if (!signal) await settled
+      return
+    }
+    let onAbort = (): void => undefined
+    const aborted = new Promise<void>((resolve) => {
+      onAbort = resolve
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+    try {
+      await Promise.race([settled, aborted])
+    } finally {
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
+
   private async withLayout<Result>(
     signal: AbortSignal | undefined,
     operation: (lifetime: number, assertCurrent: () => void) => Promise<Result>,
@@ -23267,9 +23407,9 @@ export class StudyWorkspace {
         throw new Error('Evidence navigation was superseded.')
     }
     assertCurrent()
-    // A later explicit navigation must drain an accepted host command before applying its own target.
+    // A later explicit navigation must drain an accepted host command before applying its own target; an aborted caller exits immediately without touching the running operation.
     while (this.arranging) {
-      await this.arranging.catch(() => undefined)
+      await this.awaitQueueTurn(this.arranging, signal)
       assertCurrent()
     }
     const pending = (this.arranging = operation(lifetime, assertCurrent))
@@ -23516,15 +23656,78 @@ export class StudyWorkspace {
     )
   }
 
-  /** Reports whether `tab` is a verified owned live output-terminal tab of `group` (across both newly allocated and reused Application groups). */
+  /** Reports whether `group` holds no extra ambiguous learner terminal sharing `label` beyond `ownedCount`. */
+  private isUnambiguousOwnedTerminalLabel(
+    group: vscode.TabGroup,
+    label: string,
+    ownedCount: number,
+  ): boolean {
+    if (ownedCount <= 0) return false
+    const matchingTabs = group.tabs.filter(
+      (candidate) =>
+        candidate.label === label && this.hasTerminalTabInput(candidate),
+    ).length
+    return matchingTabs > 0 && matchingTabs <= ownedCount
+  }
+
+  /** Returns the tracked owned output-terminal count for `label` inside `group`, or `0` when untracked. */
+  private ownedOutputTerminalLabelCount(
+    group: vscode.TabGroup,
+    label: string,
+  ): number {
+    const identity = this.editorGroupIdentities.get(group)
+    if (!identity) return 0
+    return this.ownedOutputTerminalLabels.get(identity)?.get(label) ?? 0
+  }
+
+  /** Reports whether `tab` is a verified unambiguous owned live output-terminal tab of `group` (across both newly allocated and reused Application groups). */
   private isOwnedOutputTerminalTab(
     group: vscode.TabGroup | undefined,
     tab: vscode.Tab | undefined,
   ): boolean {
     if (!group || !tab || !this.hasTerminalTabInput(tab)) return false
-    const identity = this.editorGroupIdentities.get(group)
-    return Boolean(
-      identity && this.ownedOutputTerminalLabels.get(identity)?.has(tab.label),
+    return this.isUnambiguousOwnedTerminalLabel(
+      group,
+      tab.label,
+      this.ownedOutputTerminalLabelCount(group, tab.label),
+    )
+  }
+
+  /** Reports whether the currently active text editor matches a recorded measurement-borrow target. */
+  private isActiveEditorMatchingBorrowed(borrowed: {
+    readonly viewColumn: vscode.ViewColumn
+    readonly uri: string
+  }): boolean {
+    const activeEditor = vscode.window.activeTextEditor
+    return (
+      activeEditor?.viewColumn === borrowed.viewColumn &&
+      activeEditor.document.uri.toString() === borrowed.uri
+    )
+  }
+
+  /** Reports whether `active`'s front text tab matches a recorded measurement-borrow target. */
+  private isFrontTabMatchingBorrowed(
+    active: vscode.TabGroup,
+    borrowed: {
+      readonly viewColumn: vscode.ViewColumn
+      readonly uri: string
+    },
+  ): boolean {
+    const front = active.activeTab?.input
+    return (
+      active.viewColumn === borrowed.viewColumn &&
+      front instanceof vscode.TabInputText &&
+      front.uri.toString() === borrowed.uri
+    )
+  }
+
+  /** Reports whether `active` is the Column-2+ text editor borrowed during main-editor grid measurement beside an owned output terminal (directly or under another editor part's stale name). */
+  private isBorrowedMeasurementSource(active: vscode.TabGroup): boolean {
+    const borrowed = this.borrowedSourceAtMeasurement
+    if (!borrowed) return false
+    return (
+      this.isActiveEditorMatchingBorrowed(borrowed) ||
+      this.isFrontTabMatchingBorrowed(active, borrowed)
     )
   }
 
@@ -23539,23 +23742,11 @@ export class StudyWorkspace {
     )
   }
 
-  /** Reports whether `group` belongs to a separate chat editor part (Cursor's Agent chat or VS Code's floating Chat tab) rather than a VS Code empty or Settings group or an empty Cursor stop-file column. */
-  private isSeparateChatPartGroup(group: vscode.TabGroup): boolean {
-    if (
-      isChatEditorTabInput(
-        group.activeTab?.input,
-        Reflect.get(vscode, 'TabInputChat'),
-      )
-    )
-      return true
-    if (!this.isCursorHost()) return false
-    return this.namesAnotherEditorPartsTab(group)
-  }
-
-  /** Returns the highest main-editor column strictly before the first separate chat group (`2..firstChatCol-1`), or `0` when no separate chat group sits beyond Column 2 so VS Code floating editor windows are never borrowed. */
+  /** Returns the highest main-editor column strictly before Cursor's first separate Agent chat group (`2..firstChatCol-1`), or `0` in non-Cursor hosts (so VS Code floating windows, even with a floating Chat tab, are never borrowed). */
   private mainEditorColumnBoundBesideChat(): number {
+    if (!this.isCursorHost()) return 0
     const chatColumns = vscode.window.tabGroups.all
-      .filter((group) => this.isSeparateChatPartGroup(group))
+      .filter((group) => this.namesAnotherEditorPartsTab(group))
       .map((group) => group.viewColumn)
     if (!chatColumns.length) return 0
     const firstChatColumn = Math.min(...chatColumns)
@@ -23611,7 +23802,7 @@ export class StudyWorkspace {
     )
   }
 
-  /** Finds a visible front text editor in a main column right of an owned Column-1 output terminal so grid measurement proves main-editor focus beside a separate chat part. */
+  /** Finds a visible front text editor in a verified main-editor column right of an owned Column-1 output terminal so grid measurement proves main-editor focus beside Cursor's Agent chat without ever borrowing a floating editor window. */
   private findOutputTerminalMainSourceBorrow(
     firstGroup: vscode.TabGroup | undefined,
   ): vscode.TextEditor | undefined {
@@ -23623,11 +23814,52 @@ export class StudyWorkspace {
       .filter(
         (group) =>
           group.viewColumn >= vscode.ViewColumn.Two &&
-          group.viewColumn <= maxEditorColumn,
+          group.viewColumn <= maxEditorColumn &&
+          this.isKnownMainEditorGroup(group),
       )
       .sort((left, right) => left.viewColumn - right.viewColumn)
       .map((group) => this.findVisibleFrontTextEditor(group))
       .find((editor): editor is vscode.TextEditor => editor !== undefined)
+  }
+
+  /** Selects the source text editor to borrow for grid measurement beside another editor part, distinguishing existing captured-source borrows from output-terminal-adjacent borrows. */
+  private findGridMeasurementSourceBorrow(
+    firstGroup: vscode.TabGroup | undefined,
+    firstInput: unknown,
+    identifiableFirst: boolean,
+  ):
+    | {
+        readonly editor: vscode.TextEditor
+        readonly fromOutputTerminal: boolean
+      }
+    | undefined {
+    const captured = this.findCapturedSourceBorrow(
+      firstInput,
+      identifiableFirst,
+    )
+    if (captured) return { editor: captured, fromOutputTerminal: false }
+    const adjacent = this.findOutputTerminalMainSourceBorrow(firstGroup)
+    return adjacent ? { editor: adjacent, fromOutputTerminal: true } : undefined
+  }
+
+  /** Records a Column-2+ borrowed editor on {@link borrowedSourceAtMeasurement} when measurement borrows beside an owned output terminal so focus return recognizes it. */
+  private noteBorrowedMeasurementSource(
+    borrowed:
+      | {
+          readonly editor: vscode.TextEditor
+          readonly fromOutputTerminal: boolean
+        }
+      | undefined,
+  ): void {
+    if (
+      !borrowed?.fromOutputTerminal ||
+      borrowed.editor.viewColumn === undefined
+    )
+      return
+    this.borrowedSourceAtMeasurement = {
+      viewColumn: borrowed.editor.viewColumn,
+      uri: borrowed.editor.document.uri.toString(),
+    }
   }
 
   /** Preserves the preview flag of a borrowed visible text editor tab (matching URI and column) so borrowing focus for grid measurement never pins a learner's preview tab. */
@@ -23655,9 +23887,14 @@ export class StudyWorkspace {
     )
   }
 
-  /** Verifies that when a borrowed Column-2+ source editor proved main-editor focus, the measured grid includes its column and only chat groups sit beyond it (never accepting a floating editor window's layout). */
+  /** Verifies that when an output-terminal-adjacent Column-2+ source editor proved main-editor focus, the measured grid includes its column and only chat groups sit beyond it (never rejecting existing captured-source borrows beside an unrelated floating window). */
   private assertBorrowedSourceInMeasuredGrid(
-    sourceBorrow: vscode.TextEditor | undefined,
+    borrowedSource:
+      | {
+          readonly editor: vscode.TextEditor
+          readonly fromOutputTerminal: boolean
+        }
+      | undefined,
     provedBySourceBorrow: boolean,
     count: number,
     focusArmed: {
@@ -23665,8 +23902,8 @@ export class StudyWorkspace {
       before: ReturnType<StudyWorkspace['refusalGroupViews']>
     },
   ): void {
-    if (!sourceBorrow || !provedBySourceBorrow) return
-    if (!this.isMeasuredMainSourceColumn(sourceBorrow, count))
+    if (!borrowedSource?.fromOutputTerminal || !provedBySourceBorrow) return
+    if (!this.isMeasuredMainSourceColumn(borrowedSource.editor, count))
       throw new UnreportedEditorFocusError(
         this.tellUnreportedEditorFocus(focusArmed),
       )
@@ -23938,12 +24175,16 @@ export class StudyWorkspace {
         )
       const useCitation = Boolean(acquireSourceFocus && !identifiableFirst),
         mainGroupCount = count
-      // Beside another editor part that holds the keyboard (Cursor's chat), the editor reports the focus a text editor takes and not the focus a Codebook pane or output terminal takes. Enter the main editor through the visible captured source or the right-hand main source beside an owned Column-1 output terminal.
-      const sourceBorrow =
+      // Beside another editor part that holds the keyboard (Cursor's chat), the editor reports the focus a text editor takes and not the focus a Codebook pane or output terminal takes. Enter the main editor through the visible captured source or the verified right-hand main source beside an owned Column-1 output terminal.
+      const borrowedSource =
         !useCitation && !panel && !editor
-          ? (this.findCapturedSourceBorrow(firstInput, identifiableFirst) ??
-            this.findOutputTerminalMainSourceBorrow(firstGroup))
+          ? this.findGridMeasurementSourceBorrow(
+              firstGroup,
+              firstInput,
+              identifiableFirst,
+            )
           : undefined
+      const sourceBorrow = borrowedSource?.editor
       // Latch the text editor the borrow focuses, the first group's file or the captured source (row 740), before its command; the learner's edit or selection in it meanwhile is newer intent.
       const borrowedEditor = primaryEditor ?? sourceBorrow,
         borrowedVersion = borrowedEditor?.document.version,
@@ -24118,6 +24359,7 @@ export class StudyWorkspace {
       // How long the probe after the focus command waited; the only time of the borrow that counts against the primary-focus wait.
       let probeElapsedMs = 0
       this.firstGroupFrontAtBorrow = undefined
+      this.borrowedSourceAtMeasurement = undefined
       try {
         if (useCitation) {
           assertAcquiredFocus = await acquireSourceFocus!()
@@ -24125,6 +24367,7 @@ export class StudyWorkspace {
           assertGroups()
           assertAcquiredFocus()
         } else if (sourceBorrow) {
+          this.noteBorrowedMeasurementSource(borrowedSource)
           await this.showTextDocumentNoted(sourceBorrow.document, {
             viewColumn: sourceBorrow.viewColumn,
             preserveFocus: false,
@@ -24291,7 +24534,7 @@ export class StudyWorkspace {
         throw new Error('The primary editor grid could not be measured safely.')
       count = remeasuredGroupCount
       this.assertBorrowedSourceInMeasuredGrid(
-        sourceBorrow,
+        borrowedSource,
         sourceEditorReported(),
         count,
         focusArmed,
@@ -24470,6 +24713,7 @@ export class StudyWorkspace {
     const mainGroups = separateParts
       ? ordered.filter((group) => group.viewColumn <= count)
       : groups
+    this.rememberKnownMainEditorGroups(mainGroups)
     const outside = separateParts
       ? ordered.filter((group) => group.viewColumn > count)
       : []

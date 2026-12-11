@@ -1534,4 +1534,204 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       await syncThrowOpened.release({ clock: runClock, timeoutMs: 0 })
     },
   )
+
+  await t.test(
+    'non-abort finalizeAfterOpen failure wakes immediately on mid-wait stop() abort and shares one release deadline across subsequent portTaken failure',
+    async () => {
+      // Arrange (Case A): non-abort finalizeAfterOpen fails and blocks in placement.release(); mid-wait stop() must wake immediately without waiting full 10 s or journaling unavailable
+      const { editor: wakeEditor } = createFakeEditor()
+      let wakeReleaseEntered!: () => void
+      const wakeReleaseReady = new Promise<void>((resolve) => {
+        wakeReleaseEntered = resolve
+      })
+      let unblockWakeRelease!: () => void
+      let wakeReleaseFinished = false
+      const wakeHarness = createHarness({
+        runId: 'bd777771-nonabort-wake',
+        prepareOutputTerminalPlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => {
+            throw new Error('window unfocused during lock')
+          },
+          release: async (): Promise<void> => {
+            wakeReleaseEntered()
+            await new Promise<void>((resolve) => {
+              unblockWakeRelease = resolve
+            })
+            wakeReleaseFinished = true
+          },
+        }),
+        outputTerminalEditor: wakeEditor,
+      })
+      let wakePrepareError: unknown
+      const wakePrepare = wakeHarness.run.prepare().catch((error: unknown) => {
+        wakePrepareError = error
+      })
+      await wakeReleaseReady
+      // Advance 2,000 ms into the non-abort release wait, then call stop(): prepare() must unwind immediately instead of sitting for the remaining 8,000 ms
+      wakeHarness.clock.advance(2_000)
+      let wakeStopSettled = false
+      const wakeStop = wakeHarness.run.stop().then(() => {
+        wakeStopSettled = true
+      })
+      await settle(6)
+      assert.ok(wakePrepareError instanceof StudyError)
+      assert.equal(
+        wakeHarness.events.some(
+          (entry) => entry.type === 'node-server.output-surface-unavailable',
+        ),
+        false,
+      )
+      assert.equal(wakeStopSettled, false)
+      // Stop bounds the handed-off release cleanly at NODE_SERVER_STOP_DEADLINE_MS from stop() without false stop failure
+      wakeHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      await wakeStop
+      await wakePrepare
+      assert.equal(wakeStopSettled, true)
+      assert.equal(wakeHarness.run.view().state, 'stopped')
+      unblockWakeRelease()
+      await settle(4)
+      assert.equal(wakeReleaseFinished, true)
+
+      // Arrange (Case B): non-abort finalizeAfterOpen spends its 10 s releaseBound on wedged release(), then portTaken fails; prepare() must reject at 10,000 ms, NOT 20,000 ms
+      const { editor: singleBudgetEditor } = createFakeEditor()
+      let singleReleaseCalls = 0
+      let singleReleaseEntered!: () => void
+      const singleReleaseReady = new Promise<void>((resolve) => {
+        singleReleaseEntered = resolve
+      })
+      let unblockSingleRelease!: () => void
+      let singleReleaseFinished = false
+      const singleBudgetHarness = createHarness({
+        runId: 'bd777772-single-budget',
+        portTaken: new StudyError(
+          'RUNTIME_FAILED',
+          'Port 4100 is already in use',
+        ),
+        prepareOutputTerminalPlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => {
+            throw new Error('terminal lock refused')
+          },
+          release: async (): Promise<void> => {
+            singleReleaseCalls += 1
+            singleReleaseEntered()
+            await new Promise<void>((resolve) => {
+              unblockSingleRelease = resolve
+            })
+            singleReleaseFinished = true
+          },
+        }),
+        outputTerminalEditor: singleBudgetEditor,
+      })
+      let singleBudgetSettled = false
+      let singleBudgetError: unknown
+      const singlePrepare = singleBudgetHarness.run.prepare().then(
+        () => undefined,
+        (error: unknown) => {
+          singleBudgetSettled = true
+          singleBudgetError = error
+        },
+      )
+      await singleReleaseReady
+      singleBudgetHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 1)
+      await settle(4)
+      assert.equal(singleBudgetSettled, false)
+      // At exactly NODE_SERVER_STOP_DEADLINE_MS (10,000 ms), openOutputTerminal gives up, portTaken fails, and slot.close() does NOT spend a second 10,000 ms wait
+      singleBudgetHarness.clock.advance(1)
+      await settle(8)
+      assert.equal(singleBudgetSettled, true)
+      assert.ok(singleBudgetError instanceof StudyError)
+      assert.equal(singleReleaseCalls, 1)
+      await singlePrepare
+      unblockSingleRelease()
+      await settle(4)
+      assert.equal(singleReleaseFinished, true)
+    },
+  )
+
+  await t.test(
+    'openNodeTestOutputTerminal bounds post-preparePlace abort release and isolates throwing terminal.dispose()',
+    async () => {
+      // Arrange: signal aborts inside preparePlace after returning a placement whose release() hangs
+      const clock = createManualClock()
+      const runClock = {
+        now: () => clock.now(),
+        set: (callback: () => void, delayMs: number): (() => void) => {
+          const id = clock.setTimeout(callback, delayMs)
+          return (): void => clock.clearTimeout(id)
+        },
+      }
+      const abort = new AbortController()
+      let unblockPostPrepareRelease!: () => void
+      let postPrepareReleased = false
+      let postPrepareSettled = false
+      const caught = openNodeTestOutputTerminal({
+        signal: abort.signal,
+        createTerminal: () => {
+          throw new Error('should not create terminal after abort')
+        },
+        preparePlace: async () => {
+          abort.abort(new Error('cancelled right after reserve'))
+          return {
+            viewColumn: 1,
+            finalizeAfterOpen: async () => undefined,
+            release: async (): Promise<void> => {
+              await new Promise<void>((resolve) => {
+                unblockPostPrepareRelease = resolve
+              })
+              postPrepareReleased = true
+            },
+          }
+        },
+        releaseBound: { clock: runClock, timeoutMs: 250 },
+        fallbackViewColumn: 1,
+        onPlacementFallback: () => undefined,
+      }).then(
+        () => undefined,
+        (error: unknown) => {
+          postPrepareSettled = true
+          return error
+        },
+      )
+      await settle(4)
+      assert.equal(postPrepareSettled, false)
+      clock.advance(250)
+      await settle(4)
+      assert.equal(postPrepareSettled, true)
+      assert.match(String(await caught), /cancelled right after reserve/)
+      unblockPostPrepareRelease()
+      await settle(4)
+      assert.equal(postPrepareReleased, true)
+
+      // Arrange: terminal.dispose() throwing during ready() failure must not mask the root error or skip release()
+      let disposeFailureReleased = false
+      await assert.rejects(
+        openNodeTestOutputTerminal({
+          signal: new AbortController().signal,
+          createTerminal: () =>
+            ({
+              terminal: { name: 'Codebook · Test output throw01' },
+              ready: async () => {
+                throw new Error('terminal ready failed')
+              },
+              dispose: () => {
+                throw new Error('host dispose failed')
+              },
+            }) as unknown as NodeTestOutputTerminal,
+          preparePlace: async () => ({
+            viewColumn: 1,
+            finalizeAfterOpen: async () => undefined,
+            release: async (): Promise<void> => {
+              disposeFailureReleased = true
+            },
+          }),
+          fallbackViewColumn: 1,
+          onPlacementFallback: () => undefined,
+        }),
+        /terminal ready failed/,
+      )
+      assert.equal(disposeFailureReleased, true)
+    },
+  )
 })

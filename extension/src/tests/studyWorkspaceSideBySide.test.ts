@@ -2029,4 +2029,264 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       }
     },
   )
+
+  await t.test(
+    'StudyWorkspace.close() unlocks a sole surviving empty locked output-terminal column instead of stranding it locked',
+    async () => {
+      const harness = await workspaceHarness(false)
+      await harness.reader.attach(harness.service)
+      readerSeams(harness).stopOwnTimer()
+      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+      harness.focusMutableDraft('actions.ts', 1)
+      let terminal: RunOutputTerminal | undefined
+      try {
+        const placement =
+          await harness.reader.presentation.prepareOutputTerminalPlace!()
+        const terminalName = 'Codebook · Server output sole0001'
+        terminal = new RunOutputTerminal({
+          name: terminalName,
+          editor: harness.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placement.viewColumn, preserveFocus: true },
+          strictSequence: false,
+        })
+        await terminal.ready(new AbortController().signal)
+        await placement.finalizeAfterOpen(undefined, terminalName)
+        // Close Column 2 so Column 1 (locked owned terminal) is the sole surviving main editor group, then dispose terminal before calling StudyWorkspace.close()
+        await harness.editor.window.tabGroups.close(harness.groups[1]!, true)
+        assert.equal(harness.groups.length, 1)
+        assert.equal(harness.groups[0]!.locked, true)
+        terminal.dispose()
+        assert.equal(harness.groups[0]!.tabs.length, 0)
+
+        // Act: StudyWorkspace.close() runs before placement.release()
+        await harness.reader.close()
+
+        // Assert: sole surviving Column 1 was unlocked before its identity rotated
+        assert.equal(harness.groups.length, 1)
+        assert.equal(harness.groups[0]!.locked, false)
+
+        await placement.release()
+        assert.equal(harness.groups[0]!.locked, false)
+      } finally {
+        terminal?.dispose()
+        await harness.close()
+      }
+    },
+  )
+
+  await t.test(
+    'aborted prepareOutputTerminalPlace() wakes immediately while StudyWorkspace.withLayout is blocked',
+    async () => {
+      const harness = await workspaceHarness(false)
+      await harness.reader.attach(harness.service)
+      readerSeams(harness).stopOwnTimer()
+      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+      harness.focusMutableDraft('actions.ts', 1)
+      const originalExecuteCommand = harness.editor.commands.executeCommand
+      let releaseLayoutRead: (() => void) | undefined
+      const blockerAbort = new AbortController()
+      let blockingReserve: Promise<unknown> | undefined
+      try {
+        let layoutHeld = false
+        const layoutEntered = new Promise<void>((resolve) => {
+          harness.editor.commands.executeCommand = async (...args) => {
+            if (!layoutHeld && args[0] === 'vscode.getEditorLayout') {
+              layoutHeld = true
+              resolve()
+              await new Promise<void>((done) => {
+                releaseLayoutRead = done
+              })
+            }
+            return originalExecuteCommand.apply(harness.editor.commands, args)
+          }
+        })
+        blockingReserve = harness.reader.presentation
+          .prepareOutputTerminalPlace!(blockerAbort.signal).catch(
+          () => undefined,
+        )
+        await layoutEntered
+
+        // Queue a second prepareOutputTerminalPlace behind the wedged layout command, then abort it: it must reject immediately while the blocker stays held
+        const queuedAbort = new AbortController()
+        const queuedReserve = harness.reader.presentation
+          .prepareOutputTerminalPlace!(queuedAbort.signal)
+        await Promise.resolve()
+        queuedAbort.abort(new Error('stop requested while queued'))
+        await assert.rejects(queuedReserve, /stop requested while queued/)
+        assert.ok(releaseLayoutRead)
+
+        // Now release the blocker cleanly
+        harness.editor.commands.executeCommand = originalExecuteCommand
+        blockerAbort.abort()
+        releaseLayoutRead?.()
+        releaseLayoutRead = undefined
+        await blockingReserve
+      } finally {
+        harness.editor.commands.executeCommand = originalExecuteCommand
+        blockerAbort.abort()
+        releaseLayoutRead?.()
+        await Promise.allSettled([blockingReserve])
+        await harness.close()
+      }
+    },
+  )
+
+  await t.test(
+    'overlapping reused-Application reservation skips deferred re-lock from an earlier run while Run 2 holds Column 1 unlocked, and does not borrow a Cursor floating window beside Agent chat',
+    async () => {
+      const harness = await workspaceHarness(false, true)
+      harness.acknowledgeContext()
+      await harness.reader.attach(harness.service)
+      readerSeams(harness).stopOwnTimer()
+      harness.useHostAppName('Cursor')
+      harness.replaceGroupObjectsOnTabChanges()
+      harness.leavePaneFocusUnreportedBesideChat()
+      harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+      harness.focusMutableDraft('actions.ts', 1)
+      const chat = harness.addSeparateEditorPart()
+      chat.focusTab()
+      let terminal2: RunOutputTerminal | undefined
+      try {
+        // Open Application in Column 1 (locked), then reserve Run 1 (unlocks Column 1) while window loses focus before release()
+        await harness.reader.presentation.createViewport(
+          'live-overlap-base',
+          () => {},
+          () => {},
+          'normal',
+        )
+        assert.equal(harness.groups[0]!.locked, true)
+
+        const placement1 =
+          await harness.reader.presentation.prepareOutputTerminalPlace!()
+        assert.equal(harness.groups[0]!.locked, false)
+
+        // Run 2 reserves the same already-unlocked Application group while Cursor Agent chat holds focus (verifying unlockedReusedApplicationGroups allows Run 2 without stale-unlock failure)
+        chat.focusTab()
+        const placement2 =
+          await harness.reader.presentation.prepareOutputTerminalPlace!()
+        assert.equal(harness.groups[0]!.locked, false)
+
+        // Run 1 releases while Run 2 still holds Column 1 unlocked (both unfocused and refocused): hasOtherReusedTerminalUnlock must skip re-locking Column 1 and schedule no stale focus-return re-lock
+        harness.changeWindowFocus(false)
+        await placement1.release()
+        assert.equal(harness.groups[0]!.locked, false)
+        harness.changeWindowFocus(true)
+        await Promise.resolve()
+        assert.equal(harness.groups[0]!.locked, false)
+
+        const terminalName2 = 'Codebook · Script output run20001'
+        terminal2 = new RunOutputTerminal({
+          name: terminalName2,
+          editor: harness.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placement2.viewColumn, preserveFocus: true },
+          strictSequence: false,
+        })
+        await terminal2.ready(new AbortController().signal)
+        await placement2.finalizeAfterOpen(undefined, terminalName2)
+        assert.equal(harness.groups[0]!.locked, true)
+        assert.equal(chat.focused(), true)
+
+        // Opening an unrelated floating editor window must NOT break existing captured-source grid measurement either
+        harness.addFloatingEditorWindow(['notes.ts'])
+        chat.focusTab()
+        await harness.reader.presentation.createViewport(
+          'live-beside-unrelated-floating',
+          () => {},
+          () => {},
+          'normal',
+        )
+        assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
+
+        terminal2.dispose()
+        await placement2.release()
+      } finally {
+        terminal2?.dispose()
+        await harness.close()
+      }
+    },
+  )
+
+  await t.test(
+    'does not borrow a floating window with notes.ts + Chat beside a sole main Column-1 output terminal',
+    async () => {
+      const floatChatHarness = await workspaceHarness(false)
+      await floatChatHarness.reader.attach(floatChatHarness.service)
+      readerSeams(floatChatHarness).stopOwnTimer()
+      floatChatHarness.useNativeLayout({
+        orientation: 0,
+        groups: [{ size: 1100 }],
+      })
+      floatChatHarness.focusMutableDraft('actions.ts', 1)
+      const originalExecuteCommand =
+        floatChatHarness.editor.commands.executeCommand
+      let terminal: RunOutputTerminal | undefined
+      try {
+        const placement =
+          await floatChatHarness.reader.presentation
+            .prepareOutputTerminalPlace!()
+        const terminalName = 'Codebook · Script output fltchat1'
+        terminal = new RunOutputTerminal({
+          name: terminalName,
+          editor: floatChatHarness.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placement.viewColumn, preserveFocus: true },
+          strictSequence: false,
+        })
+        await terminal.ready(new AbortController().signal)
+        await placement.finalizeAfterOpen(undefined, terminalName)
+        // Close Column 2 so main window has only Column 1 (owned terminal), then open a floating window with notes.ts (Col 2) and a separate Chat tab (Col 3)
+        await floatChatHarness.editor.window.tabGroups.close(
+          floatChatHarness.groups[1]!,
+          true,
+        )
+        floatChatHarness.addFloatingEditorWindow(['notes.ts'])
+        const chatPart = floatChatHarness.addSeparateEditorPart()
+        chatPart.focusTab()
+        const showsBefore = floatChatHarness.textDocumentShows().length
+        const abort = new AbortController()
+        let fellThroughToFirstGroupFocus = false
+        floatChatHarness.editor.commands.executeCommand = async (...args) => {
+          if (args[0] === 'workbench.action.focusFirstEditorGroup') {
+            fellThroughToFirstGroupFocus = true
+            abort.abort()
+          }
+          return originalExecuteCommand.apply(
+            floatChatHarness.editor.commands,
+            args,
+          )
+        }
+        await assert.rejects(
+          async () =>
+            await floatChatHarness.reader.presentation.createViewport(
+              'live-adopt-floating-with-chat',
+              () => {},
+              () => {},
+              'normal',
+              abort.signal,
+            ),
+        )
+        assert.equal(fellThroughToFirstGroupFocus, true)
+        assert.equal(
+          floatChatHarness
+            .textDocumentShows()
+            .slice(showsBefore)
+            .some((show) => show.name === 'notes.ts'),
+          false,
+        )
+
+        floatChatHarness.editor.commands.executeCommand = originalExecuteCommand
+        terminal.dispose()
+        await placement.release()
+      } finally {
+        floatChatHarness.editor.commands.executeCommand = originalExecuteCommand
+        terminal?.dispose()
+        await floatChatHarness.close()
+      }
+    },
+  )
 })

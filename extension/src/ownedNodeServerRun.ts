@@ -269,7 +269,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   /** Optional read-only editor-area terminal showing live masked server output in the left column. */
   private readonly outputTerminal = new ProcessOutputTerminalSlot()
   /** Active external {@link stop} calls in flight so a preparation unwinding inside `core.stop()` delegates deadline-bounded terminal release to `stop()`. */
-  private activeStopCalls = 0
+  private stopRequested = false
   /** Shared bounded terminal-close wait latched once `core.stop()` succeeds so repeat `stop()` calls do not wait another full deadline. */
   private stopTerminalClose?: Promise<void>
 
@@ -535,9 +535,9 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     }
   }
 
-  /** Closes the output terminal when preparation fails: fire-and-forget while external `stop()` bounds the deadline wait, otherwise bounded by {@link NODE_SERVER_STOP_DEADLINE_MS}. */
+  /** Closes the output terminal when preparation fails: fire-and-forget once `stop()` has been requested so `stop()` owns the deadline wait, otherwise bounded by {@link NODE_SERVER_STOP_DEADLINE_MS}. */
   private closeOutputTerminalAfterPrepareFailure(): Promise<void> {
-    if (this.activeStopCalls > 0) {
+    if (this.stopRequested) {
       void this.outputTerminal.close()
       return Promise.resolve()
     }
@@ -1371,18 +1371,14 @@ class OwnedNodeServerRun implements NodeServerRuntime {
 
   async stop(): Promise<void> {
     const startedAtMs = this.clock.now()
-    this.activeStopCalls += 1
-    try {
-      await this.core.stop()
-      // Share one bounded close wait across repeat stops after `core.stop()` succeeds while keeping `activeStopCalls > 0` across prepare-catch microtasks.
-      this.stopTerminalClose ??= this.outputTerminal.close({
-        clock: this.clock,
-        timeoutMs: this.remainingStopBudgetMs(startedAtMs),
-      })
-      await this.stopTerminalClose
-    } finally {
-      this.activeStopCalls -= 1
-    }
+    this.stopRequested = true
+    await this.core.stop()
+    // Share one bounded close wait across repeat stops after `core.stop()` succeeds.
+    this.stopTerminalClose ??= this.outputTerminal.close({
+      clock: this.clock,
+      timeoutMs: this.remainingStopBudgetMs(startedAtMs),
+    })
+    await this.stopTerminalClose
   }
 
   /** Reports a process that holds the declared port after the owned cleanup, apart from the stop's outcome. */

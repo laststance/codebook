@@ -21,6 +21,8 @@ export interface OutputTerminalPlacement {
     expectedTerminalName?: string,
   ): Promise<void>
   release(): Promise<void>
+  /** Optional notification that the user manually dismissed the run's terminal tab before `release()` ran so ownership tracking drops that label immediately. */
+  noteTerminalClosed?(): void
 }
 
 /** Configuration for {@link RunOutputTerminal}. */

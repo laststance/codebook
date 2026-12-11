@@ -1468,9 +1468,7 @@ export class PresentationGuards {
       const leftByMeasurement =
         this.host.mainEditorFocusBorrows !== borrowsBefore &&
         !this.showsLearnersOtherTabInFirstGroup() &&
-        (active.viewColumn === vscode.ViewColumn.One ||
-          active.viewColumn === target?.viewColumn ||
-          this.isFirstGroupEditorUnderAnotherPartsName(active))
+        this.isGroupLeftByMeasurement(active, target)
       // The preparation of an Application beside the chat focused the group beside the view itself, so that the stop files open there: the keyboard stands in that group as Codebook's own placement left it, never as the learner's choice (Cycle 0134 N2); the learner's own newer click or key is still checked below.
       const leftByDestinationFocus =
         this.host.stopFileDestinationFocuses !== destinationFocusesBefore &&
@@ -2195,6 +2193,22 @@ export class PresentationGuards {
   ): string | undefined {
     const namedUri = this.host.textTabUri(tab)
     return this.isTextTabHeldByAnotherPart(tab, group) ? namedUri : undefined
+  }
+
+  /** Reports whether `active` is where a main-editor grid measurement borrow left keyboard focus (Column 1, the remembered target column, a Column-1 editor under another part's stale name, or a Column-2+ borrowed source beside an owned output terminal). */
+  private isGroupLeftByMeasurement(
+    active: vscode.TabGroup,
+    target: vscode.TabGroup | undefined,
+  ): boolean {
+    if (
+      active.viewColumn === vscode.ViewColumn.One ||
+      active.viewColumn === target?.viewColumn
+    )
+      return true
+    return (
+      this.isFirstGroupEditorUnderAnotherPartsName(active) ||
+      this.host.isBorrowedMeasurementSource(active)
+    )
   }
 
   /** Reports whether `activeTab` in `group` is a Codebook Study pane or chat-held owned output terminal named while Cursor's Agent chat holds keyboard focus (for `withoutPanePress` entries). */
