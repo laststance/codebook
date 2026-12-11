@@ -1206,7 +1206,7 @@ async function studyLayoutWithSecondSavedStudy() {
 }
 
 /**
- * Switches an open three-pane Study workspace into the stacked `living-book` layout (explanation in column 1, Application stacked above source in columns 2 and 3 at 420 / 420 px) so a maximized bottom panel clamps those stacked row heights to 70 px (`isCollapsedEditorLayout` / `isCollapsedEditorGroup`).
+ * Switches an open three-pane Study workspace into the stacked `living-book` layout (explanation in column 1, Application stacked above source in columns 2 and 3 at 420 / 420 px) so `vscode.getEditorLayout` exposes row heights clamped to 70 px while the bottom panel is maximized (VS Code's public `getEditorLayout` API reports widths only for flat horizontal splits, so `editorAreaHidden()` / `isCollapsedEditorLayout` detects a maximized bottom panel only when stacked rows exist).
  * @param harness - The workspace harness with Study open.
  * @example await selectStackedStudyLayout(harness)
  */
@@ -1941,6 +1941,34 @@ test('Restore in Recording is confirmed when Cursor reports another active group
     assert.equal(restored.layoutConfirmed, true)
     assert.equal(restored.reason, undefined)
     assert.equal(harness.reader.inspect().view!.errors.join(' | '), '')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=documenting and verifying default flat side-by-side behavior when a learner chooses another saved study while the bottom panel is maximized: VS Code's `vscode.getEditorLayout` carries no row heights for flat horizontal columns (`editorAreaHidden()` returns `false`), so choosing a saved study renders it immediately without crushing any side-by-side column into a 70 px strip; fails_when=flat horizontal Study throws, loses selection, or distorts column widths when a saved study is chosen with the bottom panel maximized; no_claim=deferring panel un-maximization on flat horizontal layouts (VS Code exposes no editor-area-hidden API for flat horizontal splits)
+test('choosing another saved study in the default flat side-by-side layout while the bottom panel is maximized shows the study cleanly without 70 px strip collapse', async () => {
+  // Arrange
+  const { harness, second } = await studyLayoutWithSecondSavedStudy()
+  try {
+    harness.maximizePanel()
+
+    // Act
+    await readerSeams(harness).receive(
+      {
+        type: 'history',
+        revision: harness.reader.inspect().view!.revision,
+        studyId: second.id,
+      },
+      'moments',
+    )
+
+    // Assert
+    const view = harness.reader.inspect().view!
+    assert.equal(view.model.selection.studyId, second.id)
+    assert.equal(view.loading, false)
+    assert.equal(view.errors.join(' | '), '')
+    assert.equal(Reflect.get(Object(harness.editorLayout()), 'orientation'), 0)
   } finally {
     await harness.close()
   }

@@ -45,10 +45,7 @@ import type { NodeServerExit } from './utils/launchNodeServer'
 import { libraryFactsView } from './utils/libraryFactsView'
 import type { RepositoryPackageCopy } from './utils/listRepositoryPackageCopies'
 import { createNodeRunHistoryHooks } from './utils/nodeRunHistoryHooks'
-import {
-  openNodeProcessOutputTerminal,
-  type OpenedRunOutputTerminal,
-} from './utils/openRunOutputTerminal'
+import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import type { LibraryObservation } from './utils/readLibraryObservation'
 import type { resolveNodeServerLaunch } from './utils/resolveNodeServerLaunch'
 import type { resolveNodeServerStops } from './utils/resolveNodeServerStops'
@@ -218,7 +215,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   /** A run without `library`: the installed copies of the repository's own packages the Example loads. */
   private packageCopies?: RepositoryPackageCopy[]
   /** Optional read-only editor-area terminal showing live script output in the left column. */
-  private outputTerminal?: OpenedRunOutputTerminal
+  private readonly outputTerminal = new ProcessOutputTerminalSlot()
 
   constructor(private readonly input: NodeScriptRunInput) {
     this.id = input.runId
@@ -257,7 +254,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
           this.setRequestWindow(false)
         },
         onDebuggerSessionEnded: () => this.boundExitAfterSession(),
-        onStopped: () => this.closeOutputTerminal(),
+        onStopped: () => this.outputTerminal.close(),
       },
     })
   }
@@ -417,10 +414,13 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       await this.discloseInstalledCopies()
       this.assertStillLive()
       await this.buildLibrary()
-      await this.openOutputTerminal()
       await this.core.prepare({
         resolveStops: () => this.resolveStops(),
         resolveLaunch: () => this.resolveLaunch(),
+        beforeLaunch: async (signal) => {
+          await this.openOutputTerminal(signal)
+          signal.throwIfAborted()
+        },
         afterLaunch: (process) => this.watchExit(process),
         // A stop on the entry's first statement is captured, not taken as a start hit.
         beforeRelease: () => {
@@ -436,7 +436,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       if (this.released && this.exit !== undefined && !this.visibleFailure())
         return
       this.cancelTimers()
-      await this.closeOutputTerminal()
+      await this.outputTerminal.close()
       // A library built for a script that never started is removed with the failure.
       if (!this.core.launched) await this.releaseLibrary()
       throw this.core.launched ? this.afterSpawn(error) : error
@@ -790,7 +790,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
 
   /** Journals and records one chunk of the script's output, mirroring it to the left editor terminal when open. */
   private onScriptOutput(event: ProcessOutputEvent): void {
-    this.outputTerminal?.writeText(event.text)
+    this.outputTerminal.writeText(event.text)
     this.input.history?.output(event.elapsedMs, event.channel, event.text)
     this.input.record('node-server.output', {
       sequence: event.sequence,
@@ -801,23 +801,16 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   }
 
   /** Opens a best-effort left-column editor terminal when editor presentation is wired; never fails the run on refusal. */
-  private async openOutputTerminal(): Promise<void> {
-    this.outputTerminal = await openNodeProcessOutputTerminal({
+  private openOutputTerminal(signal?: AbortSignal): Promise<void> {
+    return this.outputTerminal.open({
       kind: 'Script',
       runId: this.id,
       editor: this.input.outputTerminalEditor,
       preparePlace: this.input.prepareOutputTerminalPlace,
-      signal: this.core.signal,
-      privateRoots: this.input.privateRoots,
+      signal: signal ?? this.core.signal,
+      privateRoots: this.core.privateRoots(),
       record: (type, detail) => this.input.record(type, detail),
     })
-  }
-
-  /** Disposes the script's editor terminal and releases its empty owned group once. */
-  private async closeOutputTerminal(): Promise<void> {
-    const surface = this.outputTerminal
-    this.outputTerminal = undefined
-    if (surface) await surface.close()
   }
 
   async continue(identity: PauseIdentity): Promise<void> {
@@ -972,7 +965,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     // A stop that finds the library building waits for the build's own ending within the stop bound.
     await this.waitForBuild()
     await this.core.stop()
-    await this.closeOutputTerminal()
+    await this.outputTerminal.close()
     this.finalizeIfStopped()
     await this.libraryEnding
     // A library built for a script that never ended is removed with the stop.

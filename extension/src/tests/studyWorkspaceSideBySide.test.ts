@@ -11,7 +11,13 @@ import {
   recordedReaderHarness,
   workspaceHarness,
 } from './studyWorkspaceHarness'
-import { parseHostTrace, type ParsedHostTrace } from './utils/hostTraceReplay'
+import {
+  hostTraceWindow,
+  parseHostTrace,
+  roleNormalize,
+  startSnapshot,
+  type ParsedHostTrace,
+} from './utils/hostTraceReplay'
 
 function readHostTrace(name: string): ParsedHostTrace {
   return parseHostTrace(
@@ -173,8 +179,8 @@ test('opening a replay uses side-by-side columns and fallback 3-column Study use
   }
 })
 
-// Value: protects=preserving a learner's manual orientation toggle and sash resize across subsequent live runs and replay opens when reusing an open Application pane, while spacing squeezed 220 px splits and letting explicit Restore reset to side-by-side default; fails_when=Run 2 or replay open overwrites a manual vertical toggle or custom widths, leaves a 220 px squeezed split unspaced, or Restore fails to return to side-by-side; no_claim=native mouse sash dragging
-test('manual orientation toggle and sash resize persist across subsequent live runs and replay opens until explicit Restore', async () => {
+// Value: protects=preserving a learner's manual orientation toggle and sash resize across Run 2 (`createViewport` and `codebook_presentation select`), replay opens, same-composition replay switches, and manual return back to default proportions, while spacing squeezed 220 px splits and letting explicit Restore reset back to side-by-side default; fails_when=Run 2, `select`, replay open, or manual return to default overwrites the learner's layout, a 220 px squeezed split stays unspaced, or explicit Restore fails to reset to side-by-side; no_claim=native mouse sash dragging
+test('manual orientation toggle and sash resize persist across Run 2, select, and replay opens until explicit Restore', async () => {
   // Arrange: open replay from a 1-group editor so Application pane is allocated in column 1 beside source in column 2
   const harness = await recordedReaderHarness(true, true)
   try {
@@ -190,85 +196,118 @@ test('manual orientation toggle and sash resize persist across subsequent live r
       groups: [{ size: 550 }, { size: 550 }],
     })
 
-    // Act 1: learner manually toggles to vertical stack (400 / 400), returns to live, then reopens replay
+    // Act 1: learner manually toggles to vertical stack (400 / 400), returns to live, starts Run 2 viewport + selects study-workspace, then reopens replay
     await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
       orientation: 1,
       groups: [{ size: 400 }, { size: 400 }],
     })
-    const commandsBeforeReturn1 = harness.commands.length
+    const commandsBeforeRun2 = harness.commands.length
     const state1 = harness.reader.presentationState()
     await harness.reader.returnToCurrent({
       presentationId: state1.presentationId,
       expectedRevision: state1.reader.contentRevision,
     })
-    const commandsBeforeReplayReuse = harness.commands.length
+    // Run 2 reuses the open Application pane via createViewport and agent presentation select.
+    await harness.reader.presentation.createViewport(
+      'live-run-2',
+      () => {},
+      () => {},
+      'normal',
+    )
+    const stateAfterRun2 = harness.reader.presentationState()
+    const selected = await harness.reader.changePresentation({
+      presentationId: stateAfterRun2.presentationId,
+      expectedRevision: stateAfterRun2.presentationControlRevision,
+      mode: 'study-workspace',
+      action: 'select',
+    })
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
 
-    // Assert 1: vertical manual layout preserved across both live return and replay reopen without calling vscode.setEditorLayout
+    // Assert 1: vertical manual layout preserved across live return, Run 2 createViewport, select, and replay reopen without calling vscode.setEditorLayout
+    assert.equal(selected.layoutConfirmed, true)
     assert.deepEqual(harness.editorLayout(), {
       orientation: 1,
       groups: [{ size: 400 }, { size: 400 }],
     })
     assert.equal(
       harness.commands
-        .slice(commandsBeforeReturn1)
-        .includes('vscode.setEditorLayout'),
-      false,
-    )
-    assert.equal(
-      harness.commands
-        .slice(commandsBeforeReplayReuse)
+        .slice(commandsBeforeRun2)
         .includes('vscode.setEditorLayout'),
       false,
     )
 
-    // Act 2: learner resizes horizontally to custom widths (320 / 780) and returns to live run (reusing open Application pane)
+    // Act 2: learner manually returns back to horizontal default proportions (550 / 550) without clicking Restore, leaves to live, and reopens replay
     await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
       orientation: 0,
-      groups: [{ size: 320 }, { size: 780 }],
+      groups: [{ size: 550 }, { size: 550 }],
     })
-    const commandsBeforeLiveReuse = harness.commands.length
-    const state2 = harness.reader.presentationState()
+    const commandsBeforeReturnToDefault = harness.commands.length
+    const stateBeforeReturn = harness.reader.presentationState()
     await harness.reader.returnToCurrent({
-      presentationId: state2.presentationId,
-      expectedRevision: state2.reader.contentRevision,
-    })
-
-    // Assert 2: custom widths preserved without calling vscode.setEditorLayout
-    assert.deepEqual(harness.editorLayout(), {
-      orientation: 0,
-      groups: [{ size: 320 }, { size: 780 }],
+      presentationId: stateBeforeReturn.presentationId,
+      expectedRevision: stateBeforeReturn.reader.contentRevision,
     })
     assert.equal(
       harness.commands
-        .slice(commandsBeforeLiveReuse)
+        .slice(commandsBeforeReturnToDefault)
         .includes('vscode.setEditorLayout'),
       false,
     )
-
-    // Act 3: learner squeezes left column to 220 px minimum beside 880 px sibling -> reopening replay spaces only the squeezed split
-    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
-      orientation: 0,
-      groups: [{ size: 220 }, { size: 880 }],
-    })
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
 
-    // Assert 3: squeezed split spaced evenly (550 / 550)
+    // Assert 2: stays at horizontal 550/550 (must NOT revert to stale adopted vertical 400/400)
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
       groups: [{ size: 550 }, { size: 550 }],
     })
 
-    // Act 4: learner toggles vertical again, then clicks explicit Restore Study workspace layout
+    // Act 3: learner drags sash to custom horizontal widths (320 / 780) and triggers same-composition entry (retainLayout = true)
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 320 }, { size: 780 }],
+    })
+    const commandsBeforeResizeReopen = harness.commands.length
+    await harness.reader.open()
+
+    // Assert 3: custom horizontal widths preserved and adopted into layoutReceipt without calling vscode.setEditorLayout
+    assert.deepEqual(harness.editorLayout(), {
+      orientation: 0,
+      groups: [{ size: 320 }, { size: 780 }],
+    })
+    assert.equal(
+      harness.commands
+        .slice(commandsBeforeResizeReopen)
+        .includes('vscode.setEditorLayout'),
+      false,
+    )
+    assert.equal(
+      (await harness.reader.readPresentationState()).layoutConfirmed,
+      true,
+    )
+
+    // Act 4: learner squeezes left column to 220 px minimum beside 880 px sibling -> same-composition entry spaces only the squeezed split
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [{ size: 220 }, { size: 880 }],
+    })
+    await harness.reader.open()
+
+    // Assert 4: squeezed split spaced evenly (550 / 550)
+    assert.deepEqual(harness.editorLayout(), {
+      orientation: 0,
+      groups: [{ size: 550 }, { size: 550 }],
+    })
+
+    // Act 5: learner toggles vertical again, then clicks explicit Restore Study workspace layout
     await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
       orientation: 1,
       groups: [{ size: 350 }, { size: 450 }],
     })
     await harness.reader.action('arrange')
 
-    // Assert 4: explicit Restore resets back to side-by-side horizontal default (orientation: 0)
+    // Assert 5: explicit Restore resets back to side-by-side horizontal default (orientation: 0)
     assert.equal(Reflect.get(Object(harness.editorLayout()), 'orientation'), 0)
     const restoredGroups = Reflect.get(
       Object(harness.editorLayout()),
@@ -284,33 +323,34 @@ test('manual orientation toggle and sash resize persist across subsequent live r
   }
 })
 
-// Value: protects=StudyWorkspace.prepareOutputTerminalPlace two-phase left-column reservation (unlocked during terminal creation, locked in finalizeAfterOpen, source column focused beside separate chat, keyboard returned to chat, and empty group unlocked+retired on release without closing learner tabs or reused Application groups); fails_when=column 1 is locked before createTerminal causing redirection to column 2, release retires a group with a learner tab or reused Application pane, or unfocused window creates an orphan group; no_claim=real VS Code PTY rendering
-test('prepareOutputTerminalPlace opens terminal in unlocked left column, locks after open, and retires only empty owned groups', async () => {
-  // Arrange: 1-group editor with learner source beside a separate chat part
+// Value: protects=StudyWorkspace.prepareOutputTerminalPlace two-phase left-column reservation (unlocked during terminal creation, locked in finalizeAfterOpen, source column focused beside Cursor's separate chat part, keyboard returned to chat, reused locked Application groups temporarily unlocked so terminal lands in column 1 and re-locked on finalize or early failure without retiring them, and empty owned groups unlocked+retired on release without closing learner tabs); fails_when=column 1 stays locked before createTerminal causing redirection to column 2, chat focus is lost after finalizeAfterOpen, release retires a group with a learner tab or reused Application pane, or unfocused window creates an orphan group; no_claim=real VS Code PTY rendering
+test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns Cursor chat focus, unlocks+relocks reused Application groups, and retires only empty owned groups', async () => {
+  // Arrange: 1-group Cursor editor with learner source beside a focused separate chat part
   const harness = await workspaceHarness(false)
   await harness.reader.attach(harness.service)
   readerSeams(harness).stopOwnTimer()
+  harness.useHostAppName('Cursor')
+  harness.replaceGroupObjectsOnTabChanges()
   harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
   harness.focusMutableDraft('actions.ts', 1)
-  harness.addSeparateEditorPart()
+  const chat = harness.addSeparateEditorPart()
+  chat.focusTab()
   try {
     // Act: two-phase reserve -> createTerminal -> ready -> finalizeAfterOpen
     const placement =
       await harness.reader.presentation.prepareOutputTerminalPlace!()
     const terminal = new RunOutputTerminal({
       name: 'Codebook · Test output 12345678',
-      editor: harness.editor as unknown as Parameters<
-        (typeof RunOutputTerminal)['prototype']['ready']
-      > extends never
-        ? never
-        : ConstructorParameters<typeof RunOutputTerminal>[0]['editor'],
+      editor: harness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
       location: { viewColumn: placement.viewColumn, preserveFocus: true },
       strictSequence: false,
     })
     await terminal.ready(new AbortController().signal)
     await placement.finalizeAfterOpen()
 
-    // Assert: opened in unlocked column 1 (not redirected), column 1 locked afterwards, actions.ts in column 2
+    // Assert: opened in unlocked column 1 (not redirected), column 1 locked afterwards, actions.ts in column 2, focusSecondEditorGroup ran, and keyboard focus returned to Cursor chat
     assert.equal(placement.viewColumn, 1)
     assert.equal(harness.createdTerminals.length, 1)
     assert.equal(harness.createdTerminals[0]!.lockedAtOpen, false)
@@ -320,6 +360,11 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, locks a
       harness.groups[1]!.tabs.some((tab) => tab.label === 'actions.ts'),
       true,
     )
+    assert.equal(
+      harness.commands.includes('workbench.action.focusSecondEditorGroup'),
+      true,
+    )
+    assert.equal(chat.focused(), true)
 
     // Act: dispose terminal and release -> empty owned group 1 retires cleanly, leaving actions.ts in group 1
     terminal.dispose()
@@ -370,7 +415,7 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, locks a
     await preserveHarness.close()
   }
 
-  // Arrange: existing Application group already open -> prepareOutputTerminalPlace reuses it and release keeps it
+  // Arrange: existing locked Application group already open -> prepareOutputTerminalPlace unlocks it for createTerminal so terminal opens in col 1 (not redirected to col 2), re-locks on finalizeAfterOpen (and on early release without finalize), and never retires it
   const reuseHarness = await workspaceHarness(false)
   await reuseHarness.reader.attach(reuseHarness.service)
   readerSeams(reuseHarness).stopOwnTimer()
@@ -383,13 +428,43 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, locks a
       () => {},
       'normal',
     )
+    assert.equal(reuseHarness.groups[0]!.locked, true)
     const countBefore = reuseHarness.groups.length
+
+    // Act 1: reuse locked Application group with an actual RunOutputTerminal
     const placement =
       await reuseHarness.reader.presentation.prepareOutputTerminalPlace!()
+    assert.equal(reuseHarness.groups[0]!.locked, false)
+    const terminal = new RunOutputTerminal({
+      name: 'Codebook · Server output reuse123',
+      editor: reuseHarness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn: placement.viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+    await terminal.ready(new AbortController().signal)
     await placement.finalizeAfterOpen()
-    await placement.release()
 
+    // Assert 1: landed in column 1 (not redirected to column 2), re-locked afterwards, group count unchanged
     assert.equal(placement.viewColumn, 1)
+    assert.equal(reuseHarness.createdTerminals[0]!.lockedAtOpen, false)
+    assert.equal(reuseHarness.createdTerminals[0]!.openedInColumn, 1)
+    assert.equal(reuseHarness.groups[0]!.locked, true)
+    terminal.dispose()
+    await placement.release()
+    assert.equal(reuseHarness.groups.length, countBefore)
+    assert.equal(reuseHarness.groups[0]!.locked, true)
+    assert.equal(reuseHarness.panelColumn('codebook.scopedBrowser'), 1)
+
+    // Act 2: failure/abort before finalizeAfterOpen on reused group -> release must re-lock col 1 without retiring it
+    const abortedPlacement =
+      await reuseHarness.reader.presentation.prepareOutputTerminalPlace!()
+    assert.equal(reuseHarness.groups[0]!.locked, false)
+    await abortedPlacement.release()
+
+    // Assert 2: column 1 re-locked and Application pane intact
+    assert.equal(reuseHarness.groups[0]!.locked, true)
     assert.equal(reuseHarness.groups.length, countBefore)
     assert.equal(reuseHarness.panelColumn('codebook.scopedBrowser'), 1)
   } finally {
@@ -413,69 +488,90 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, locks a
   }
 })
 
-// Value: protects=upgrade compatibility from Codebook 0.2.168.0 vertical `applicationGroupMarker` leftovers so an empty vertical (`orientation: 1`) group recorded before reload retires cleanly under 0.2.169.0; fails_when=changing default layout to horizontal breaks proportional leftover matching or leaves the 0.2.168.0 empty vertical group behind; no_claim=real VS Code extension host restart
+// Value: protects=upgrade compatibility from Codebook 0.2.168.0 vertical `applicationGroupMarker` leftovers so a schema-valid empty vertical (`orientation: 1`) group recorded before reload retires cleanly under 0.2.169.0; fails_when=changing default layout to horizontal breaks proportional leftover matching, skips retiring the 0.2.168.0 empty vertical group, or loses `app.tsx`; no_claim=real VS Code extension host restart
 test('an empty vertical applicationGroupMarker leftover from 0.2.168.0 still retires cleanly after upgrading', async () => {
-  // Arrange: simulate reload after 0.2.168.0 left an empty vertical Application group in column 1 above learner file in column 2
+  // Arrange: simulate reload after 0.2.168.0 left a schema-valid empty vertical Application group in column 1 above learner file in column 2
   const harness = await workspaceHarness(false)
+  const diagnostics: string[] = []
+  harness.reader.diagnostics = {
+    log: (): void => {},
+    show: (): void => {},
+    info: (message: string): void => {
+      diagnostics.push(message)
+    },
+  }
   harness.useNativeLayout({
     orientation: 1,
     groups: [{ size: 420 }, { size: 420 }],
   })
+  harness.leaveEmptyLockedGroup(1)
   harness.focusMutableDraft('app.tsx', 2)
-  harness.groups[0]!.tabs.splice(0)
-  harness.groups[0]!.activeTab = undefined
-  harness.groups[0]!.locked = true
   harness.applicationGroupMarkers.set('codebook.applicationGroup.v1', {
     version: 1,
+    writer: 'prior-0.2.168.0-window',
     column: 1,
-    count: 2,
+    groupCount: 2,
     layout: { orientation: 1, groups: [{ size: 0.5 }, { size: 0.5 }] },
   })
   try {
     // Act: cold open of Study workspace in the upgraded session
     await harness.reader.open()
 
-    // Assert: leftover vertical group retired cleanly and Study opened in side-by-side horizontal columns
+    // Assert: leftover vertical group retired cleanly (diagnostic proves retirement executed), Study confirmed in side-by-side horizontal columns, and app.tsx survived
+    assert.equal(
+      diagnostics.some((line) =>
+        /^Leftover Application group: closed column 1 of 2 groups; removal seen after \d+ ms$/.test(
+          line,
+        ),
+      ),
+      true,
+    )
     assert.equal(Reflect.get(Object(harness.editorLayout()), 'orientation'), 0)
     assert.equal(harness.reader.presentationState().state, 'open')
+    assert.equal(harness.reader.presentationState().layoutConfirmed, true)
+    assert.equal(
+      harness.groups.some((group) =>
+        group.tabs.some((tab) => tab.label === 'app.tsx'),
+      ),
+      true,
+    )
   } finally {
     await harness.close()
   }
 })
 
-// Value: protects=verified Cursor 3.34.8 and Devin 1.141.2 host-event traces for side-by-side `newGroupLeft` + two-phase unlocked editor terminal placement with chat both open and closed; fails_when=a committed trace loses `orientation: 0`, places the terminal into column 2 instead of column 1, or omits the `new-group-left` / `create-terminal-in-editor` / `lock-left-group` sequence; no_claim=VS Code host traces not yet recorded
-test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm newGroupLeft and two-phase terminal placement in column 1', () => {
+// Value: protects=verified Cursor 3.34.8 and Devin 1.141.2 host-event traces for side-by-side `newGroupLeft` + two-phase unlocked editor terminal placement with chat both open and closed, plus real `HostOrderInterposer` window replay driving `prepareOutputTerminalPlace` + `RunOutputTerminal` + `finalizeAfterOpen`; fails_when=any trace drops `new-group-left`/`create-terminal-in-editor`/`lock-left-group` order, loses `actions.ts` in column 2, or fails window replay in Cursor or Devin event order; no_claim=VS Code host traces not yet recorded
+test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm newGroupLeft and two-phase terminal placement in column 1 and replay cleanly', async () => {
   const fixtures = [
     {
       file: 'cursor-side-by-side-terminal-chat-closed-cursor-3.34.8.jsonl',
       host: 'Cursor',
       expectedSplit: [832, 832],
-      expectSourceInCol2: true,
     },
     {
       file: 'cursor-side-by-side-terminal-chat-open-cursor-3.34.8.jsonl',
       host: 'Cursor',
       expectedSplit: [448, 448],
-      expectSourceInCol2: true,
     },
     {
       file: 'devin-side-by-side-terminal-chat-open-devin-1.141.2.jsonl',
       host: 'Devin',
       expectedSplit: [699, 699],
-      expectSourceInCol2: true,
     },
     {
       file: 'devin-side-by-side-terminal-chat-closed-devin-1.141.2.jsonl',
       host: 'Devin',
       expectedSplit: [699, 699],
-      expectSourceInCol2: false,
     },
   ] as const
 
   for (const fixture of fixtures) {
-    // Arrange & Act
+    // Arrange & Act: verify trace structure, ordered marks, 2-column horizontal split, and column 1 terminal beside column 2 actions.ts
     const trace = readHostTrace(fixture.file)
     const markLabels = trace.marks.map((mark) => mark.label)
+    const newGroupLeftIdx = markLabels.indexOf('new-group-left')
+    const createTerminalIdx = markLabels.indexOf('create-terminal-in-editor')
+    const lockLeftIdx = markLabels.indexOf('lock-left-group')
     const allSnapshots = [
       ...trace.marks.map((mark) => mark.snapshot),
       ...trace.segments.flatMap((segment) =>
@@ -486,13 +582,10 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
     const terminalInCol1Snapshot = allSnapshots.find((snapshot) => {
       const col1 = snapshot?.groups.find((group) => group.viewColumn === 1)
       const col2 = snapshot?.groups.find((group) => group.viewColumn === 2)
-      const hasTerminal = Boolean(
-        col1?.tabs.some((tab) => tab.input.kind === 'terminal'),
+      return (
+        Boolean(col1?.tabs.some((tab) => tab.input.kind === 'terminal')) &&
+        Boolean(col2?.tabs.some((tab) => tab.label === 'actions.ts'))
       )
-      const hasCol2 = fixture.expectSourceInCol2
-        ? Boolean(col2?.tabs.some((tab) => tab.label === 'actions.ts'))
-        : Boolean(col2)
-      return hasTerminal && hasCol2
     })
     const layouts = trace.segments
       .flatMap((segment) => segment.events)
@@ -507,13 +600,18 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
         (Reflect.get(layout, 'groups') as unknown[]).length === 2,
     )
 
-    // Assert
+    // Assert: trace contract
     assert.equal(trace.header.host, fixture.host, fixture.file)
-    assert.equal(markLabels.includes('new-group-left'), true, fixture.file)
+    assert.equal(newGroupLeftIdx >= 0, true, `${fixture.file}: new-group-left`)
     assert.equal(
-      markLabels.includes('create-terminal-in-editor'),
+      createTerminalIdx > newGroupLeftIdx,
       true,
-      fixture.file,
+      `${fixture.file}: create-terminal-in-editor after new-group-left`,
+    )
+    assert.equal(
+      lockLeftIdx > createTerminalIdx,
+      true,
+      `${fixture.file}: lock-left-group after create-terminal-in-editor`,
     )
     assert.ok(
       sideBySideLayout,
@@ -530,7 +628,117 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
     )
     assert.ok(
       terminalInCol1Snapshot,
-      `${fixture.file}: terminal must open in column 1 beside column 2`,
+      `${fixture.file}: terminal must open in column 1 beside actions.ts in column 2`,
     )
+  }
+
+  // Act & Assert: window replay of prepareOutputTerminalPlace on real Cursor 3.34.8 & Devin 1.141.2 new-group-left -> create-terminal-in-editor windows, followed by RunOutputTerminal + finalizeAfterOpen + release
+  const replayFixtures = [
+    {
+      file: 'cursor-side-by-side-terminal-chat-closed-cursor-3.34.8.jsonl',
+      startWidth: 1664,
+      // focusFirstEditorGroup fires one extra burst when Cursor's separate chat part is present; seq 8/10/12 are host follow-up activation reports.
+      expectedUnmatched: 1,
+      expectedUnreached: 3,
+    },
+    {
+      file: 'devin-side-by-side-terminal-chat-closed-devin-1.141.2.jsonl',
+      startWidth: 1398,
+      // Single-part Devin matches newGroupLeft directly; seq 8/10/12 are host follow-up activation reports.
+      expectedUnmatched: 0,
+      expectedUnreached: 3,
+    },
+  ] as const
+  for (const replayFixture of replayFixtures) {
+    const window = hostTraceWindow(
+      readHostTrace(replayFixture.file),
+      'new-group-left',
+      'create-terminal-in-editor',
+    )
+    const harness = await workspaceHarness(false, false, undefined, {
+      hostOrder: window.trace,
+      hostOrderDelivery: 'with-operation',
+    })
+    const replay = harness.hostOrder!
+    try {
+      harness.useHostAppName(window.trace.header.host)
+      replay.bypass(true)
+      await harness.reader.attach(harness.service)
+      readerSeams(harness).stopOwnTimer()
+      harness.useNativeLayout({
+        orientation: 0,
+        groups: [{ size: replayFixture.startWidth }],
+      })
+      if (window.trace.header.host === 'Cursor') {
+        harness.addSeparateEditorPart()
+        harness.leaveEmptyGroup(2)
+      }
+      // Both Cursor 3.34.8 and Devin 1.141.2 keep reporting actions.ts as activeTextEditor across newGroupLeft until the terminal opens in column 1.
+      harness.keepTextEditorReportAfterNewGroup()
+      harness.focusMutableDraft('actions.ts', 1)
+      replay.bypass(false)
+      const options = {
+        dropTabLabels: ['article-source.ts', 'codebook · Repository Wiki'],
+      }
+      assert.deepEqual(
+        replay.roleNormalizedState(options),
+        roleNormalize(startSnapshot(window), options),
+        `${replayFixture.file}: start state must match recorded snapshot at new-group-left`,
+      )
+
+      const placement =
+        await harness.reader.presentation.prepareOutputTerminalPlace!()
+      await replay.settled()
+      await replay.deliverTrailing()
+      const result = replay.windowResult(options)
+      assert.deepEqual(
+        result.fakeState,
+        result.traceState,
+        `${replayFixture.file}: post-newGroupLeft state must match recorded snapshot at create-terminal-in-editor`,
+      )
+      assert.equal(
+        result.unmatchedModelBursts,
+        replayFixture.expectedUnmatched,
+        `${replayFixture.file}: expected unmatched model bursts`,
+      )
+      assert.equal(
+        result.unreachedTraceBursts,
+        replayFixture.expectedUnreached,
+        `${replayFixture.file}: expected unreached trace bursts`,
+      )
+
+      replay.bypass(true)
+      const terminal = new RunOutputTerminal({
+        name: 'terminal',
+        editor: harness.editor as unknown as ConstructorParameters<
+          typeof RunOutputTerminal
+        >[0]['editor'],
+        location: { viewColumn: placement.viewColumn, preserveFocus: true },
+        strictSequence: false,
+      })
+      await terminal.ready(new AbortController().signal)
+      await placement.finalizeAfterOpen()
+
+      assert.equal(placement.viewColumn, 1, replayFixture.file)
+      assert.equal(harness.createdTerminals[0]!.openedInColumn, 1)
+      assert.equal(harness.groups[0]!.locked, true)
+      assert.equal(
+        harness.groups[1]!.tabs.some((tab) => tab.label === 'actions.ts'),
+        true,
+      )
+      terminal.dispose()
+      await placement.release()
+      assert.equal(
+        harness.groups.length,
+        window.trace.header.host === 'Cursor' ? 2 : 1,
+        `${replayFixture.file}: empty owned terminal group must retire cleanly even after Cursor wrapper replacements`,
+      )
+      assert.equal(
+        harness.groups[0]!.tabs.some((tab) => tab.label === 'actions.ts'),
+        true,
+      )
+    } finally {
+      await harness.close()
+    }
   }
 })

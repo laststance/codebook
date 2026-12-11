@@ -3133,6 +3133,7 @@ test('the next extension run is refused when the learner brings a file in front 
         .slice(commandsAtClick)
         .filter(
           (command) =>
+            command === 'workbench.action.newGroupLeft' ||
             command === 'workbench.action.newGroupAbove' ||
             command === 'workbench.action.lockEditorGroup',
         ),

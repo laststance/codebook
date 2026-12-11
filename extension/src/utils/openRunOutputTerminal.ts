@@ -10,7 +10,7 @@ import {
 import { sanitizeCause, type CauseRoots } from './sanitizeCause'
 
 /** Live read-only output terminal handle held by a non-page script or server run. */
-export interface OpenedRunOutputTerminal {
+interface OpenedRunOutputTerminal {
   writeText(text: string): void
   close(): Promise<void>
 }
@@ -51,10 +51,12 @@ interface OpenNodeTestOutputTerminalInput {
 export async function openBestEffortOutputTerminal(
   input: OpenBestEffortOutputTerminalInput,
 ): Promise<OpenedRunOutputTerminal | undefined> {
+  input.signal?.throwIfAborted()
   let placement: OutputTerminalPlacement | undefined
   let terminal: RunOutputTerminal | undefined
   try {
     placement = await input.preparePlace(input.signal)
+    input.signal?.throwIfAborted()
     terminal = new RunOutputTerminal({
       name: input.name,
       editor: input.editor,
@@ -65,9 +67,12 @@ export async function openBestEffortOutputTerminal(
     const readySignal = input.signal ?? new AbortController().signal
     await terminal.ready(readySignal)
     await placement.finalizeAfterOpen(input.signal)
+    input.signal?.throwIfAborted()
   } catch (error) {
     terminal?.dispose()
     if (placement) await placement.release().catch(() => undefined)
+    // Cancellation belongs to stop/abort: rethrow so callers never spawn a process after stop.
+    if (input.signal?.aborted) throw error
     input.onUnavailable(error)
     return undefined
   }
@@ -116,12 +121,70 @@ export function openNodeProcessOutputTerminal(input: {
     },
     onUnavailable: (error) => {
       input.record('node-server.output-surface-unavailable', {
-        cause: input.privateRoots
-          ? sanitizeCause(String(error), input.privateRoots)
-          : String(error),
+        cause: sanitizeCause(error, input.privateRoots ?? { storage: [] }),
       })
     },
   })
+}
+
+/**
+ * Holds a single best-effort {@link OpenedRunOutputTerminal} for {@link OwnedNodeScriptRun} or {@link OwnedNodeServerRun} so concurrent `onStopped`, `stop()`, and failed `prepare()` paths share one close/release promise.
+ *
+ * @example
+ * const slot = new ProcessOutputTerminalSlot()
+ * await slot.open({ kind: 'Server', runId, editor, preparePlace, signal, privateRoots, record })
+ * slot.writeText('ready\n')
+ * await slot.close()
+ */
+export class ProcessOutputTerminalSlot {
+  private surface?: OpenedRunOutputTerminal
+  private closing?: Promise<void>
+  private closed = false
+
+  /** Opens the terminal if the slot has not already been closed; immediately closes an opened surface if `close()` ran concurrently. */
+  async open(
+    input: Parameters<typeof openNodeProcessOutputTerminal>[0],
+  ): Promise<void> {
+    const opened = await openNodeProcessOutputTerminal(input)
+    if (!opened) return
+    if (this.closed) {
+      this.closing = opened.close()
+      await this.closing
+      return
+    }
+    this.surface = opened
+  }
+
+  /** Writes output text to the terminal if open and not dismissed. */
+  writeText(text: string): void {
+    this.surface?.writeText(text)
+  }
+
+  /** Disposes the terminal and awaits full release of any owned empty editor group across all callers. */
+  close(): Promise<void> {
+    this.closed = true
+    const surface = this.surface
+    if (surface) {
+      this.surface = undefined
+      this.closing = surface.close()
+    }
+    return this.closing ?? Promise.resolve()
+  }
+}
+
+/** Creates a {@link NodeTestOutputTerminal} and disposes it immediately if `ready` fails or aborts. */
+async function createReadyNodeTestTerminal(
+  input: OpenNodeTestOutputTerminalInput,
+  location: vscode.TerminalEditorLocationOptions | undefined,
+): Promise<NodeTestOutputTerminal> {
+  const terminal = input.createTerminal(location)
+  try {
+    await terminal.ready(input.signal)
+    return terminal
+  } catch (error) {
+    terminal.dispose()
+    throw error
+  }
 }
 
 /**
@@ -139,46 +202,46 @@ export async function openNodeTestOutputTerminal(
   readonly terminal: NodeTestOutputTerminal
   readonly release: () => Promise<void>
 }> {
+  input.signal.throwIfAborted()
   if (!input.preparePlace) {
-    const terminal = input.createTerminal(undefined)
-    await terminal.ready(input.signal)
+    const terminal = await createReadyNodeTestTerminal(input, undefined)
     return { terminal, release: async () => undefined }
   }
   let placement: OutputTerminalPlacement | undefined
   try {
     placement = await input.preparePlace(input.signal)
+    input.signal.throwIfAborted()
   } catch (error) {
+    if (placement) await placement.release().catch(() => undefined)
     if (input.signal.aborted) throw error
     input.onPlacementFallback(error)
-    const terminal = input.createTerminal(
+    const fallbackLocation =
       input.fallbackViewColumn === undefined
         ? undefined
-        : { viewColumn: input.fallbackViewColumn, preserveFocus: true },
-    )
-    await terminal.ready(input.signal)
+        : { viewColumn: input.fallbackViewColumn, preserveFocus: true }
+    const terminal = await createReadyNodeTestTerminal(input, fallbackLocation)
     return { terminal, release: async () => undefined }
   }
   let terminal: NodeTestOutputTerminal | undefined
   try {
-    terminal = input.createTerminal({
+    terminal = await createReadyNodeTestTerminal(input, {
       viewColumn: placement.viewColumn,
       preserveFocus: true,
     })
-    await terminal.ready(input.signal)
     await placement.finalizeAfterOpen(input.signal)
+    input.signal.throwIfAborted()
   } catch (error) {
     terminal?.dispose()
     await placement.release().catch(() => undefined)
     throw error
   }
   const activePlacement = placement
-  let released = false
+  let releasePromise: Promise<void> | undefined
   return {
     terminal,
-    release: async (): Promise<void> => {
-      if (released) return
-      released = true
-      await activePlacement.release().catch(() => undefined)
+    release: (): Promise<void> => {
+      releasePromise ??= activePlacement.release().catch(() => undefined)
+      return releasePromise
     },
   }
 }

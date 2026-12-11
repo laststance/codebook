@@ -14285,7 +14285,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           restart: false,
           autoAttachChildProcesses: false,
           continueOnAttach: false,
-          internalConsoleOptions: 'neverOpen',
           sourceMaps: true,
           // Only a run whose stops must be bound before their module runs pays for the pause before each mapped script (preparation window, route handler, or a Next stop after an operation).
           ...(pauseForSourceMap ? { pauseForSourceMap: true } : {}),
@@ -14298,6 +14297,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
                 resolveSourceMapLocations: target.resolveSourceMapLocations(),
               }
             : {}),
+          internalConsoleOptions: 'neverOpen',
           timeout: ACTIVE_TIMEOUT_MS,
         },
         // Without this the editor saves every modified editor of the learner as the session starts, and a cited source written then no longer is the file the run sealed.

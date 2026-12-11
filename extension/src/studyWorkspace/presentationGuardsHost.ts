@@ -58,6 +58,7 @@ export interface PresentationGuardsHost {
   readonly holdsDebuggersFileOfPause: StudyWorkspace['holdsDebuggersFileOfPause']
   readonly focusPresentationPanel: StudyWorkspace['focusPresentationPanel']
   readonly editorGroupIdentities: StudyWorkspace['editorGroupIdentities']
+  readonly ownedOutputTerminalGroups: StudyWorkspace['ownedOutputTerminalGroups']
   requestedPresentation: StudyWorkspace['requestedPresentation']
   readonly hasKeyboardInEditors: StudyWorkspace['hasKeyboardInEditors']
   readonly disposables: StudyWorkspace['disposables']
@@ -220,8 +221,8 @@ export function createPresentationGuardsHost(
       workspace['namesAnotherEditorPartsTab'](...args),
     chatPartHasKeyboard: (...args) => workspace['chatPartHasKeyboard'](...args),
     arrange: (...args): Promise<void> => workspace['arrange'](...args),
-    resetApplicationLayoutToDefault: (): void =>
-      workspace['resetApplicationLayoutToDefault'](),
+    resetApplicationLayoutToDefault: (...args) =>
+      workspace['resetApplicationLayoutToDefault'](...args),
     showTextDocumentNoted: (...args) =>
       workspace['showTextDocumentNoted'](...args),
     isCursorHost: (...args) => workspace['isCursorHost'](...args),
@@ -270,6 +271,9 @@ export function createPresentationGuardsHost(
       workspace['focusPresentationPanel'](...args),
     get editorGroupIdentities() {
       return workspace['editorGroupIdentities']
+    },
+    get ownedOutputTerminalGroups() {
+      return workspace['ownedOutputTerminalGroups']
     },
     get requestedPresentation() {
       return workspace['requestedPresentation']

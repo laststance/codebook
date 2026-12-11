@@ -599,10 +599,16 @@ export function createHarness(options: HarnessOptions = {}) {
             overflowMessage: 'Node server output capture failed: overflow.',
             failurePrefix: 'Node server output capture failed',
             knownValues: launched.knownValues,
+            // Drive holdback release on the fake clock so no unref'd wall-clock timer outlives a stopped harness.
+            scheduleRootRelease: (callback, delayMs) => {
+              const id = clock.setTimeout(callback, delayMs)
+              return (): void => clock.clearTimeout(id)
+            },
           },
         )
         const baseRelease = server.releaseHeldOutput.bind(server)
         const baseDrop = server.dropHeldOutput.bind(server)
+        const baseClose = server.close.bind(server)
         server.releaseHeldOutput = (): void => {
           baseRelease()
           capture.releaseHeld()
@@ -610,6 +616,11 @@ export function createHarness(options: HarnessOptions = {}) {
         server.dropHeldOutput = (): void => {
           baseDrop()
           capture.dropHeld()
+        }
+        server.close = async (detach, closeOptions) => {
+          stdout.end()
+          stderr.end()
+          return baseClose(detach, closeOptions)
         }
         emitServerOutput = async (text, channel = 'stdout'): Promise<void> => {
           ;(channel === 'stderr' ? stderr : stdout).write(text)

@@ -945,7 +945,6 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         restart: false,
         autoAttachChildProcesses: false,
         continueOnAttach: false,
-        internalConsoleOptions: 'neverOpen',
         sourceMaps: true,
         // Codebook's preload and bootstrap frames sit between the learner's frames as Node's internals do: skipped alike.
         skipFiles: SKIPPED_FILES,
@@ -953,6 +952,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         ...(this.runtime === 'bun'
           ? { sourceMapPathOverrides: { '/*': `${input.packageRoot}/*` } }
           : {}),
+        internalConsoleOptions: 'neverOpen',
         timeout: NODE_TEST_ATTACH_TIMEOUT_MS,
       },
       // The editor would save the learner's modified documents as the session starts; a learner's document is saved by the learner alone.

@@ -1365,6 +1365,8 @@ export class StudyWorkspace {
     vscode.TabGroup,
     symbol
   >()
+  /** Newly allocated empty left columns owned by active non-page output terminals, so Cursor's group-object replacements keep their identity across terminal open and close. */
+  private readonly ownedOutputTerminalGroups = new Set<symbol>()
   private readonly webviewCloseRevisions = new Map<string, number>()
   private disposed = false
   private lifetime = 0
@@ -2159,9 +2161,26 @@ export class StudyWorkspace {
       const layout = await this.readPassivePresentationLayout()
       assertCurrent()
       if (layout === undefined) return false
-      const expected: unknown = JSON.parse(receipt.signature)
+      const owned = this.applicationGroup
+      const defaultLayout =
+        owned && !owned.parked && this.usesPreparedApplicationLayout()
+          ? (owned.defaultLayout ?? owned.layout)
+          : undefined
+      const expected: unknown = defaultLayout ?? JSON.parse(receipt.signature)
       // Native pixel rounding is no resize; a ratio the learner changed is.
-      if (isProportionalEditorLayout(expected, layout)) return true
+      if (isProportionalEditorLayout(expected, layout)) {
+        if (
+          owned &&
+          defaultLayout &&
+          !isProportionalEditorLayout(owned.layout, layout)
+        )
+          this.adoptManualApplicationLayout(
+            owned,
+            layout,
+            this.studyPanePositions(),
+          )
+        return true
+      }
       await this.executeEditorCommand('vscode.setEditorLayout', expected)
       assertCurrent()
       const restored = await this.executeEditorCommand<unknown>(
@@ -2172,6 +2191,12 @@ export class StudyWorkspace {
         throw new StudyError(
           'PRESENTATION_UNAVAILABLE',
           'The editor did not keep the Study layout Codebook applied. Run "Codebook: Arrange Study Workspace" to apply it again.',
+        )
+      if (owned && defaultLayout)
+        this.adoptManualApplicationLayout(
+          owned,
+          restored,
+          this.studyPanePositions(),
         )
       // The sizes owed to a Close are the receipt's own from here on.
       this.groupSizesBeforeExpand = undefined
@@ -15203,23 +15228,30 @@ export class StudyWorkspace {
         'Focus this Codebook window before preparing its output terminal group.',
       )
     return this.withLayout(signal, async (_lifetime, assertCurrent) => {
-      const reused = this.reusableApplicationGroupForTerminal()
-      if (reused)
-        return {
-          viewColumn: reused.viewColumn,
-          finalizeAfterOpen: async (): Promise<void> => undefined,
-          release: async (): Promise<void> => undefined,
-        }
-      const grid = await this.readMainEditorGrid(signal, assertCurrent)
-      assertCurrent()
-      grid.assertUnchanged()
-      const onlyEditorPart =
-        grid.groups.length === vscode.window.tabGroups.all.length
+      if (!vscode.window.state.focused)
+        throw new Error(
+          'Focus this Codebook window before preparing its output terminal group.',
+        )
+      // Capture focus return before readMainEditorGrid or unlock borrows main-editor focus from Cursor's Agent chat.
       const returnFocus = this.captureApplicationPreparationReturn(
         undefined,
         undefined,
         undefined,
       )
+      const reused = this.reusableApplicationGroupForTerminal()
+      if (reused)
+        return this.prepareReusedOutputTerminalGroup(
+          reused.group,
+          reused.identity,
+          returnFocus,
+          signal,
+          assertCurrent,
+        )
+      const grid = await this.readMainEditorGrid(signal, assertCurrent)
+      assertCurrent()
+      grid.assertUnchanged()
+      const onlyEditorPart =
+        grid.groups.length === vscode.window.tabGroups.all.length
       const originals = this.snapshotTabGroupOrigins()
       const allocated = await this.allocateOutputTerminalGroup(
         grid.groups.length,
@@ -15229,7 +15261,10 @@ export class StudyWorkspace {
       )
       const state = {
         identity: allocated.identity,
+        reused: false,
         onlyEditorPart,
+        mainGroupCount:
+          grid.groups.length + (allocated.hasClosedFirstOriginal ? 0 : 1),
         sourceFocusTookKeyboard: allocated.sourceFocusTookKeyboard,
         returnFocus,
         locked: false,
@@ -15244,13 +15279,99 @@ export class StudyWorkspace {
     })
   }
 
+  /** Finds a visible tab group by its internal {@link editorGroupIdentities} symbol. */
+  private findTabGroupByIdentity(
+    identity: symbol,
+  ): vscode.TabGroup | undefined {
+    return vscode.window.tabGroups.all.find(
+      (candidate) => this.editorGroupIdentities.get(candidate) === identity,
+    )
+  }
+
   /** Finds an existing, non-parked {@link applicationGroup} in the main editor that a non-page run's output terminal can reuse without creating a new group. */
-  private reusableApplicationGroupForTerminal(): vscode.TabGroup | undefined {
+  private reusableApplicationGroupForTerminal():
+    { group: vscode.TabGroup; identity: symbol } | undefined {
     const owned = this.applicationGroup
     if (!owned || owned.parked) return undefined
-    return vscode.window.tabGroups.all.find(
-      (group) => this.editorGroupIdentities.get(group) === owned.identity,
-    )
+    const group = this.findTabGroupByIdentity(owned.identity)
+    return group ? { group, identity: owned.identity } : undefined
+  }
+
+  /** Focuses a tab group by its tracked identity and confirms it became `activeTabGroup` before any active-group lock/unlock command runs. */
+  private async focusTabGroupByIdentity(
+    identity: symbol,
+    signal: AbortSignal | undefined,
+    assertCurrent: () => void,
+  ): Promise<{ active: boolean; tookKeyboard: boolean }> {
+    const group = this.findTabGroupByIdentity(identity)
+    if (!group) return { active: false, tookKeyboard: false }
+    if (vscode.window.tabGroups.activeTabGroup === group)
+      return { active: true, tookKeyboard: false }
+    const focusCommand = focusEditorGroupCommand(group.viewColumn)
+    if (!focusCommand) return { active: false, tookKeyboard: false }
+    await this.executeEditorCommand(focusCommand)
+    assertCurrent()
+    await this.waitForLateGroupActivation(identity, signal)
+    assertCurrent()
+    return {
+      active:
+        this.editorGroupIdentities.get(
+          vscode.window.tabGroups.activeTabGroup,
+        ) === identity,
+      tookKeyboard: true,
+    }
+  }
+
+  /** Temporarily unlocks an existing locked Application group so `createTerminal` lands inside it rather than redirecting to column 2; `finalizeAfterOpen` (and `release` on failure) re-locks it without retiring the group. */
+  private async prepareReusedOutputTerminalGroup(
+    reused: vscode.TabGroup,
+    identity: symbol,
+    returnFocus: ReturnType<
+      StudyWorkspace['captureApplicationPreparationReturn']
+    >,
+    signal: AbortSignal | undefined,
+    assertCurrent: () => void,
+  ): Promise<OutputTerminalPlacement> {
+    const mainGroupCount =
+      this.applicationGroup?.count ?? vscode.window.tabGroups.all.length
+    const onlyEditorPart = mainGroupCount >= vscode.window.tabGroups.all.length
+    const endPlacing = this.beginPlacing()
+    let sourceFocusTookKeyboard = false
+    try {
+      const focused = await this.focusTabGroupByIdentity(
+        identity,
+        signal,
+        assertCurrent,
+      )
+      sourceFocusTookKeyboard = focused.tookKeyboard
+      if (!focused.active)
+        throw new Error(
+          'Native focus changed before the reused Application group could be unlocked for output.',
+        )
+      await this.changeActiveEditorGroupLock(
+        'workbench.action.unlockEditorGroup',
+        true,
+      )
+      assertCurrent()
+    } finally {
+      endPlacing()
+    }
+    const state = {
+      identity,
+      reused: true,
+      onlyEditorPart,
+      mainGroupCount,
+      sourceFocusTookKeyboard,
+      returnFocus,
+      locked: false,
+      released: false,
+    }
+    return {
+      viewColumn: reused.viewColumn,
+      finalizeAfterOpen: (finalizeSignal?: AbortSignal): Promise<void> =>
+        this.finalizeOutputTerminalGroup(state, finalizeSignal),
+      release: (): Promise<void> => this.releaseOutputTerminalGroup(state),
+    }
   }
 
   /** Captures each visible tab group's identity, column, and emptiness before a left-column insertion. */
@@ -15310,44 +15431,124 @@ export class StudyWorkspace {
     }[],
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
-  ): Promise<{ identity: symbol; sourceFocusTookKeyboard: boolean }> {
+  ): Promise<{
+    identity: symbol
+    hasClosedFirstOriginal: boolean
+    sourceFocusTookKeyboard: boolean
+  }> {
     let allocated: symbol | undefined
     const endPlacing = this.beginPlacing()
     try {
-      const {
-        group,
-        identity,
-        hasClosedFirstOriginal,
-        sourceFocusTookKeyboard,
-      } = await this.insertUnlockedLeftGroup(
-        mainGroupCount,
-        originals,
-        assertCurrent,
-      )
+      const { identity, hasClosedFirstOriginal, sourceFocusTookKeyboard } =
+        await this.insertUnlockedLeftGroup(
+          mainGroupCount,
+          originals,
+          assertCurrent,
+        )
       allocated = identity
+      this.ownedOutputTerminalGroups.add(identity)
       assertCurrent()
-      this.assertApplicationLockTarget(group, originals, hasClosedFirstOriginal)
+      this.assertOriginalGroupsSurvived(originals, hasClosedFirstOriginal)
+      if (!vscode.window.state.focused)
+        throw new Error(
+          'Native focus changed before the output terminal group could be reserved.',
+        )
       await this.waitForLateGroupActivation(identity, signal)
       assertCurrent()
-      return { identity, sourceFocusTookKeyboard }
+      return { identity, hasClosedFirstOriginal, sourceFocusTookKeyboard }
     } catch (error) {
-      if (allocated)
+      if (allocated) {
         await this.retireEmptyOwnedGroup(allocated).catch(() => undefined)
+        this.ownedOutputTerminalGroups.delete(allocated)
+      }
       throw error
     } finally {
       endPlacing()
     }
   }
 
+  /** Verifies the owned output terminal group is active, locks it, and rolls back any misdirected learner lock even on abort. */
+  private async lockOwnedOutputTerminalGroup(
+    state: { readonly identity: symbol; locked: boolean },
+    signal: AbortSignal | undefined,
+    assertCurrent: () => void,
+  ): Promise<boolean> {
+    const focused = await this.focusTabGroupByIdentity(
+      state.identity,
+      signal,
+      assertCurrent,
+    )
+    if (!focused.active)
+      throw new Error(
+        'Native focus changed before the output terminal group could be locked.',
+      )
+    const lockReport = await this.changeActiveEditorGroupLock(
+      'workbench.action.lockEditorGroup',
+    )
+    if (lockReport.reported && lockReport.identity === state.identity) {
+      state.locked = true
+      assertCurrent()
+      return focused.tookKeyboard
+    }
+    if (lockReport.reported && lockReport.identity !== undefined)
+      await this.unlockLearnerGroupTheLockChanged(
+        lockReport.identity,
+        () => undefined,
+      ).catch(() => undefined)
+    assertCurrent()
+    const refocused = await this.focusTabGroupByIdentity(
+      state.identity,
+      signal,
+      assertCurrent,
+    )
+    if (!refocused.active)
+      throw new Error(
+        'Native focus changed before the output terminal group could be locked.',
+      )
+    await this.executeEditorCommand('workbench.action.lockEditorGroup')
+    state.locked = true
+    assertCurrent()
+    return true
+  }
+
+  /** Focuses main column 2 after locking the left output terminal in Cursor beside a separate chat part, skipping non-editor chat groups and sole-group collapse. */
+  private async focusOutputTerminalStopDestination(
+    state: {
+      readonly onlyEditorPart: boolean
+      readonly mainGroupCount: number
+    },
+    signal: AbortSignal | undefined,
+    assertCurrent: () => void,
+  ): Promise<boolean> {
+    if (
+      !this.stopFileDestinationApplies(state.onlyEditorPart) ||
+      state.mainGroupCount < 2
+    )
+      return false
+    const sourceGroup = vscode.window.tabGroups.all.find(
+      (candidate) => candidate.viewColumn === vscode.ViewColumn.Two,
+    )
+    if (!sourceGroup) return false
+    const sourceIdentity = this.editorGroupIdentities.get(sourceGroup)
+    await this.executeEditorCommand('workbench.action.focusSecondEditorGroup')
+    assertCurrent()
+    if (sourceIdentity)
+      await this.waitForLateGroupActivation(sourceIdentity, signal)
+    assertCurrent()
+    return true
+  }
+
   /**
-   * Locks a freshly allocated output terminal group after its terminal tab has opened inside it, focuses column 2 for stop files when a separate chat part exists, and returns keyboard focus to the chat outside the layout queue.
-   * @param state - Mutable ownership record for the allocated output terminal group.
+   * Locks a freshly allocated or temporarily unlocked output terminal group after its terminal tab has opened inside it, focuses column 2 for stop files in Cursor beside a separate chat part, and returns keyboard focus to the chat outside the layout queue.
+   * @param state - Mutable ownership record for the output terminal group.
    * @param signal - Optional cancellation signal for finalization waits.
    */
   private async finalizeOutputTerminalGroup(
     state: {
       readonly identity: symbol
+      readonly reused: boolean
       readonly onlyEditorPart: boolean
+      readonly mainGroupCount: number
       readonly sourceFocusTookKeyboard: boolean
       readonly returnFocus: ReturnType<
         StudyWorkspace['captureApplicationPreparationReturn']
@@ -15358,124 +15559,114 @@ export class StudyWorkspace {
     signal?: AbortSignal,
   ): Promise<void> {
     if (state.released) return
-    const queued = await this.withLayout(
+    const restoreFocus = await this.withLayout(
       signal,
-      async (lifetime, assertCurrent) => {
-        const group = vscode.window.tabGroups.all.find(
-          (candidate) =>
-            this.editorGroupIdentities.get(candidate) === state.identity,
-        )
-        if (!group) return undefined
+      async (_lifetime, assertCurrent) => {
+        if (state.released) return undefined
+        if (!vscode.window.state.focused)
+          throw new Error(
+            'Focus this Codebook window before locking its output terminal group.',
+          )
+        if (!this.findTabGroupByIdentity(state.identity)) return undefined
         const endPlacing = this.beginPlacing()
         try {
-          if (vscode.window.tabGroups.activeTabGroup !== group) {
-            const focusCommand = focusEditorGroupCommand(group.viewColumn)
-            if (focusCommand) {
-              await this.executeEditorCommand(focusCommand)
-              assertCurrent()
-              await this.waitForLateGroupActivation(state.identity, signal)
-              assertCurrent()
-            }
-          }
-          const lockReport = await this.changeActiveEditorGroupLock(
-            'workbench.action.lockEditorGroup',
-          )
-          assertCurrent()
-          const lockTookKeyboard = await this.keepLockOnApplicationGroup(
-            state.identity,
-            lockReport,
+          const lockTookKeyboard = await this.lockOwnedOutputTerminalGroup(
+            state,
+            signal,
             assertCurrent,
           )
-          state.locked = true
-          // Separate chat parts (Cursor) route subsequent stop files to the main editor's last active group; focus column 2 beside the left terminal.
-          if (!state.onlyEditorPart) {
-            const sourceGroup = vscode.window.tabGroups.all.find(
-              (candidate) => candidate.viewColumn === vscode.ViewColumn.Two,
-            )
-            if (sourceGroup) {
-              const sourceIdentity = this.editorGroupIdentities.get(sourceGroup)
-              await this.executeEditorCommand(
-                'workbench.action.focusSecondEditorGroup',
-              )
-              assertCurrent()
-              if (sourceIdentity)
-                await this.waitForLateGroupActivation(sourceIdentity, signal)
-              assertCurrent()
-            }
-          }
+          const focusedSource = await this.focusOutputTerminalStopDestination(
+            state,
+            signal,
+            assertCurrent,
+          )
           const assertPlaced = this.retainPresentationPlacement(
             'finalizeOutputTerminalGroup/assertPlaced',
           )
-          return { lifetime, assertPlaced, lockTookKeyboard }
+          return this.createPreparationFocusRestore({
+            signal,
+            assertCurrent,
+            assertPlaced,
+            returnFocus: state.returnFocus,
+            onlyEditorPart: state.onlyEditorPart,
+            tookKeyboard:
+              state.sourceFocusTookKeyboard ||
+              lockTookKeyboard ||
+              focusedSource,
+          })
         } finally {
           endPlacing()
         }
       },
     )
-    if (!queued) return
-    await this.returnPreparationFocusAsCodebook(() =>
-      state.returnFocus(
-        signal,
-        () => this.lifetime === queued.lifetime,
-        queued.assertPlaced,
-        {
-          onlyEditorPart: state.onlyEditorPart,
-          forAgentRun: true,
-          tookKeyboard:
-            state.sourceFocusTookKeyboard || queued.lockTookKeyboard,
-          ownedByReturn: false,
-        },
-      ),
-    )
+    if (!restoreFocus) return
+    await restoreFocus({ proofKeptKeyboard: false, forAgentRun: true })
   }
 
   /**
-   * Waits bounded for a disposed output terminal's tab to disappear from its owned left column, then unlocks and retires that group only if it is empty and still carries the owned identity (never closing learner tabs).
-   * @param state - Mutable ownership record for the allocated output terminal group.
+   * Waits bounded for a disposed output terminal's tab to disappear from its owned left column, then unlocks and retires a newly allocated group only if it is empty and still carries the owned identity (or re-locks an unlocked reused Application group on early failure without retiring it).
+   * @param state - Mutable ownership record for the output terminal group.
    */
   private async releaseOutputTerminalGroup(state: {
     readonly identity: symbol
+    readonly reused: boolean
     locked: boolean
     released: boolean
   }): Promise<void> {
     if (state.released) return
     state.released = true
-    const terminalTabPresent = (): boolean => {
-      const group = vscode.window.tabGroups.all.find(
-        (candidate) =>
-          this.editorGroupIdentities.get(candidate) === state.identity,
-      )
-      return Boolean(
-        group?.tabs.some(
-          (tab) =>
-            typeof vscode.TabInputTerminal === 'function' &&
-            tab.input instanceof vscode.TabInputTerminal,
-        ),
-      )
+    if (state.reused) {
+      // Re-lock a reused Application group if open/finalize aborted before re-locking; never retire it.
+      if (!state.locked)
+        await this.withLayout(undefined, async () => {
+          const focused = await this.focusTabGroupByIdentity(
+            state.identity,
+            undefined,
+            () => undefined,
+          )
+          if (!focused.active) return
+          await this.executeEditorCommand('workbench.action.lockEditorGroup')
+          state.locked = true
+        }).catch(() => undefined)
+      return
     }
-    if (terminalTabPresent())
-      await waitUntil(
-        () => !terminalTabPresent(),
-        'owned output terminal tab close',
-        PRESENTATION_READY_TIMEOUT_MS,
-      ).catch(() => undefined)
-    await this.withLayout(undefined, async () => {
-      const current = vscode.window.tabGroups.all.find(
-        (candidate) =>
-          this.editorGroupIdentities.get(candidate) === state.identity,
-      )
-      // Preserve any group into which the learner opened their own tab.
-      if (!current || current.tabs.length > 0) return
-      if (state.locked) {
-        if (vscode.window.tabGroups.activeTabGroup !== current) {
-          const focusCommand = focusEditorGroupCommand(current.viewColumn)
-          if (focusCommand) await this.executeEditorCommand(focusCommand)
-        }
-        await this.executeEditorCommand('workbench.action.unlockEditorGroup')
-        state.locked = false
+    try {
+      const terminalTabPresent = (): boolean => {
+        const group = this.findTabGroupByIdentity(state.identity)
+        return Boolean(
+          group?.tabs.some(
+            (tab) =>
+              typeof vscode.TabInputTerminal === 'function' &&
+              tab.input instanceof vscode.TabInputTerminal,
+          ),
+        )
       }
-      await this.retireEmptyOwnedGroup(state.identity).catch(() => undefined)
-    }).catch(() => undefined)
+      if (terminalTabPresent())
+        await waitUntil(
+          () => !terminalTabPresent(),
+          'owned output terminal tab close',
+          PRESENTATION_READY_TIMEOUT_MS,
+        ).catch(() => undefined)
+      await this.withLayout(undefined, async () => {
+        const current = this.findTabGroupByIdentity(state.identity)
+        // Preserve any group into which the learner opened their own tab.
+        if (!current || current.tabs.length > 0) return
+        if (state.locked) {
+          const focused = await this.focusTabGroupByIdentity(
+            state.identity,
+            undefined,
+            () => undefined,
+          )
+          // Never unlock a foreign active group if our owned group could not be focused.
+          if (!focused.active) return
+          await this.executeEditorCommand('workbench.action.unlockEditorGroup')
+          state.locked = false
+        }
+        await this.retireEmptyOwnedGroup(state.identity).catch(() => undefined)
+      }).catch(() => undefined)
+    } finally {
+      this.ownedOutputTerminalGroups.delete(state.identity)
+    }
   }
 
   /**
@@ -17222,12 +17413,12 @@ export class StudyWorkspace {
    * @throws When original groups or native focus changed.
    * @example this.assertApplicationLockTarget(group, originals, false)
    */
-  private assertApplicationLockTarget(
-    group: vscode.TabGroup,
+  /** Verifies that every pre-insertion group survived at its expected shifted column (including auxiliary chat parts). */
+  private assertOriginalGroupsSurvived(
     originals: Parameters<StudyWorkspace['newApplicationGroup']>[0],
     hasClosedFirstOriginal: boolean,
   ): void {
-    // Every previous group must survive at its shifted column, including auxiliary chat parts; when the editor closed the empty first group the insertion went above, the others stand at their own columns again.
+    // Every previous group must survive at its shifted column, including auxiliary chat parts; when the editor closed the empty first group the insertion went beside, the others stand at their own columns again.
     const survivors = hasClosedFirstOriginal
       ? originals.filter(
           (original) => original.column !== vscode.ViewColumn.One,
@@ -17246,6 +17437,14 @@ export class StudyWorkspace {
       throw new Error(
         'Original editor groups changed while preparing the Application.',
       )
+  }
+
+  private assertApplicationLockTarget(
+    group: vscode.TabGroup,
+    originals: Parameters<StudyWorkspace['newApplicationGroup']>[0],
+    hasClosedFirstOriginal: boolean,
+  ): void {
+    this.assertOriginalGroupsSurvived(originals, hasClosedFirstOriginal)
     if (
       vscode.window.tabGroups.activeTabGroup !== group ||
       !vscode.window.state.focused
@@ -23150,15 +23349,18 @@ export class StudyWorkspace {
   }
 
   /**
-   * Resets an adopted manual Application layout back to the original side-by-side layout prepared for its group before explicit Restore runs; called by {@link PresentationGuards.admitPresentation} on explicit `restore`.
-   * @example this.resetApplicationLayoutToDefault()
+   * Resets an adopted manual Application layout back to the original side-by-side layout prepared for its group before explicit Restore runs; called by {@link PresentationGuards.admitPresentation} and {@link PresentationGuards.restoreStudyArrangement} on explicit `restore`.
+   * Returns a rollback callback so a failed or aborted Restore never leaves the adopted manual layout overwritten.
+   * @example const rollback = this.resetApplicationLayoutToDefault()
    */
-  private resetApplicationLayoutToDefault(): void {
-    if (
-      this.applicationGroup &&
-      this.applicationGroup.defaultLayout !== undefined
-    )
-      this.applicationGroup.layout = this.applicationGroup.defaultLayout
+  private resetApplicationLayoutToDefault(): () => void {
+    const owned = this.applicationGroup
+    if (!owned || owned.defaultLayout === undefined) return () => undefined
+    const previous = owned.layout
+    owned.layout = owned.defaultLayout
+    return (): void => {
+      if (this.applicationGroup === owned) owned.layout = previous
+    }
   }
 
   /**
@@ -23211,6 +23413,19 @@ export class StudyWorkspace {
     return owned
   }
 
+  /** Returns Study pane positions when Application is open and occupies a distinct editor group from source; otherwise `undefined`. */
+  private separateApplicationAndSourcePanes():
+    ReturnType<StudyWorkspace['studyPanePositions']> | undefined {
+    const panes = this.studyPanePositions()
+    if (panes.appColumn === undefined) return undefined
+    if (
+      panes.sourceColumn !== undefined &&
+      panes.appColumn === panes.sourceColumn
+    )
+      return undefined
+    return panes
+  }
+
   /** Returns the current Study pane positions when the measured grid matches `owned.count`, is not collapsed, and keeps Application separate from source; otherwise `undefined`. */
   private preservableManualLayoutPanes(
     owned: NonNullable<StudyWorkspace['applicationGroup']>,
@@ -23227,14 +23442,84 @@ export class StudyWorkspace {
       isCollapsedEditorLayout(grid.layout)
     )
       return undefined
-    const panes = this.studyPanePositions()
-    if (panes.appColumn === undefined) return undefined
+    return this.separateApplicationAndSourcePanes()
+  }
+
+  /** Spaces a squeezed manual layout (220 px column or 70 px row beside a larger sibling), verifies the settled layout and native groups remained intact, and adopts it; otherwise returns `false`. */
+  private async spaceSqueezedManualLayout(
+    owned: NonNullable<StudyWorkspace['applicationGroup']>,
+    gridLayout: unknown,
+    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+    assertCurrent: () => void,
+  ): Promise<boolean> {
+    const spaced = spaceGroupsAtOneSize(gridLayout)
+    if (!spaced) return false
+    const groupsBefore = vscode.window.tabGroups.all.map((group) => ({
+      group,
+      column: group.viewColumn,
+    }))
+    await this.executeEditorCommand('vscode.setEditorLayout', spaced)
+    assertCurrent()
+    const settled = await this.executeEditorCommand<unknown>(
+      'vscode.getEditorLayout',
+    )
+    assertCurrent()
     if (
-      panes.sourceColumn !== undefined &&
-      panes.appColumn === panes.sourceColumn
+      editorLayoutGroupCount(settled) !== owned.count ||
+      hasGroupAtMinimumSize(settled) ||
+      !isProportionalEditorLayout(spaced, settled) ||
+      this.applicationGroup !== owned ||
+      !this.sameEditorGroups(groupsBefore, vscode.window.tabGroups.all) ||
+      !this.sameStudyPanePositions(panes)
+    )
+      return false
+    this.adoptManualApplicationLayout(owned, settled, this.studyPanePositions())
+    return true
+  }
+
+  /** Validates a passively read layout against the reusable Application group and distinct Application/source panes; returns both when reconcilable. */
+  private reconcilableManualLayoutTarget(layout: unknown):
+    | {
+        owned: NonNullable<StudyWorkspace['applicationGroup']>
+        panes: ReturnType<StudyWorkspace['studyPanePositions']>
+      }
+    | undefined {
+    const owned = this.reusableOwnedApplicationGroup()
+    if (
+      !owned ||
+      editorLayoutGroupCount(layout) !== owned.count ||
+      isCollapsedEditorLayout(layout)
     )
       return undefined
-    return panes
+    const panes = this.separateApplicationAndSourcePanes()
+    return panes ? { owned, panes } : undefined
+  }
+
+  /**
+   * Passively reconciles a manual orientation toggle, sash resize, or 220 px/70 px squeeze on same-composition replay switches and live re-entries without borrowing focus from Cursor's Agent chat.
+   */
+  private async reconcileManualLayoutOnRetainedEntry(
+    assertCurrent: () => void,
+  ): Promise<void> {
+    if (!vscode.window.state.focused) return
+    const layout = await this.readPassivePresentationLayout()
+    assertCurrent()
+    const target =
+      layout === undefined
+        ? undefined
+        : this.reconcilableManualLayoutTarget(layout)
+    if (!target) return
+    if (hasGroupAtMinimumSize(layout)) {
+      await this.spaceSqueezedManualLayout(
+        target.owned,
+        layout,
+        target.panes,
+        assertCurrent,
+      )
+      return
+    }
+    if (JSON.stringify(layout) !== this.layoutReceipt?.signature)
+      this.adoptManualApplicationLayout(target.owned, layout, target.panes)
   }
 
   /**
@@ -23263,25 +23548,24 @@ export class StudyWorkspace {
     )
     if (!panes) return false
     const isSqueezed = hasGroupAtMinimumSize(grid.layout)
-    // Keep normal arrangement path when the grid still matches the default side-by-side layout and nothing is squeezed; skip setEditorLayout whenever a manual orientation or resize is preserved.
+    // Fall through to normal arrangement when both grid and owned.layout already match defaultLayout; if the learner manually returned to defaultLayout after adopting a manual layout, adopt without reverting to the stale manual layout.
     const defaultLayout = owned.defaultLayout ?? owned.layout
-    if (!isSqueezed && isProportionalEditorLayout(defaultLayout, grid.layout))
+    if (
+      !isSqueezed &&
+      isProportionalEditorLayout(defaultLayout, grid.layout) &&
+      isProportionalEditorLayout(owned.layout, grid.layout)
+    )
       return false
     if (!isSqueezed) {
       this.adoptManualApplicationLayout(owned, grid.layout, panes)
       return true
     }
-    const spaced = spaceGroupsAtOneSize(grid.layout)
-    if (!spaced) return false
-    await this.executeEditorCommand('vscode.setEditorLayout', spaced)
-    assertCurrent()
-    const settled = await this.executeEditorCommand<unknown>(
-      'vscode.getEditorLayout',
+    return this.spaceSqueezedManualLayout(
+      owned,
+      grid.layout,
+      panes,
+      assertCurrent,
     )
-    assertCurrent()
-    if (editorLayoutGroupCount(settled) !== owned.count) return false
-    this.adoptManualApplicationLayout(owned, settled, panes)
-    return true
   }
 
   /** Switches explicit reader entry between owned layouts without merging groups or replacing manual arrangements. @example await this.arrange(signal, 'repository', true) */
@@ -23299,7 +23583,16 @@ export class StudyWorkspace {
       focus?.begin()
       if (ownedOnly) {
         const receipt = this.layoutReceipt
-        if (!receipt || receipt.mode === mode) return
+        if (!receipt || receipt.mode === mode) {
+          if (
+            mode === 'study' &&
+            preserveManualLayout &&
+            receipt?.mode === 'study' &&
+            this.reusableOwnedApplicationGroup()
+          )
+            await this.reconcileManualLayoutOnRetainedEntry(assertCurrent)
+          return
+        }
         if (
           !this.sameEditorGroups(receipt.groups, vscode.window.tabGroups.all)
         ) {

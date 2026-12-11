@@ -626,7 +626,7 @@ export class OwnedNodeTestRun {
       fallbackViewColumn: vscode.ViewColumn?.One,
       onPlacementFallback: (error) => {
         this.record('node-test.output-surface-placement-fallback', {
-          cause: sanitizeCause(String(error), this.privateRoots),
+          cause: sanitizeCause(error, this.privateRoots),
         })
       },
     })
@@ -649,7 +649,9 @@ export class OwnedNodeTestRun {
       this.node,
       this.record,
       (event) => {
-        this.outputTerminal!.write(event)
+        if (!this.outputTerminal)
+          throw new Error('Owned Node test output terminal was closed.')
+        this.outputTerminal.write(event)
         return Promise.resolve(this.record('node-test.output', event)).then(
           () => undefined,
         )
@@ -755,9 +757,9 @@ export class OwnedNodeTestRun {
         restart: false,
         autoAttachChildProcesses: false,
         continueOnAttach: false,
-        internalConsoleOptions: 'neverOpen',
         sourceMaps: true,
         ...(launch.runner === 'bun-test' ? bunTestAttachOptions(launch) : {}),
+        internalConsoleOptions: 'neverOpen',
         timeout: NODE_TEST_ATTACH_TIMEOUT_MS,
       },
       // Without this the editor saves every modified editor of the learner as the session starts; a learner's document is saved by the learner alone.
@@ -2816,10 +2818,8 @@ export class OwnedNodeTestRun {
     this.bound?.cdp.close()
     this.breakpoint?.remove()
     this.outputTerminal?.dispose()
-    this.outputTerminal = undefined
     const releaseTerminalPlace = this.releaseOutputTerminalPlace
     this.releaseOutputTerminalPlace = undefined
-    if (releaseTerminalPlace) await releaseTerminalPlace()
     const results = await Promise.allSettled(
       [...this.active.values()].map((session) =>
         vscode.debug.stopDebugging(session),
@@ -2831,6 +2831,8 @@ export class OwnedNodeTestRun {
     } catch (error) {
       processFailure = error
     }
+    this.outputTerminal = undefined
+    if (releaseTerminalPlace) await releaseTerminalPlace()
     // A listing that may still run is the run's to release: while one cannot be confirmed as ended the release fails, so the next stop tries it again and no next run starts beside it.
     if (!processFailure)
       await releaseVitestListings(this.unreleasedListings).catch(

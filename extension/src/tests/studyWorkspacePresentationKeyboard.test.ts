@@ -345,6 +345,81 @@ test('a Read in a recording and Close Study Workspace leave a side bar the learn
   }
 })
 
+// Value: protects=the unmeasurable vertical-stack guard during Read + Restore/Close (Cycle 0045 local review study-1 #1): when the learner manually toggles a live run or replay into a vertical stack (`orientation: 1`), `readEditorAreaWidthPx()` returns `undefined`, so Read runs zero `SIDE_BAR_COMMANDS` and leaves closed side bars untouched through Restore and Close; fails_when=Read hides or toggles side bars without being able to measure which ones were open on a manual vertical stack; no_claim=horizontal side-by-side side-bar measurement (covered above)
+test('a Read in a manual vertical stack runs no side-bar commands and leaves closed side bars untouched through Restore and Close', async () => {
+  // Arrange: open a recording, manually toggle to a vertical stack (`orientation: 1`) so width is unmeasurable, with primary closed and secondary open.
+  const harness = await recordedReaderHarness(true)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.modelSideBars({ primary: false, auxiliary: true })
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 1,
+      groups: [{ size: 420 }, { size: 420 }],
+    })
+    const commandsBeforeRead = harness.commands.length
+
+    // Act 1: Read + Restore in manual vertical stack
+    await harness.reader.action('read-source')
+    const duringRead = {
+      ...harness.sideBars(),
+      maximized: harness.maximizedEditorGroup(),
+    }
+    const state = harness.reader.presentationState()
+    await harness.reader.changePresentation({
+      presentationId: state.presentationId,
+      expectedRevision: state.presentationControlRevision,
+      mode: 'study-workspace',
+      action: 'restore',
+    })
+
+    // Assert 1: no side-bar command ran during Read or Restore; bars stayed untouched
+    assert.deepEqual(duringRead, {
+      primary: false,
+      auxiliary: true,
+      hasKeyboard: false,
+      maximized: true,
+    })
+    assert.deepEqual(harness.sideBars(), {
+      primary: false,
+      auxiliary: true,
+      hasKeyboard: false,
+    })
+    assert.deepEqual(
+      harness.commands
+        .slice(commandsBeforeRead)
+        .filter((command) => SIDE_BAR_COMMANDS.includes(command)),
+      [],
+    )
+
+    // Act 2: Read again in manual vertical stack, then Close Study Workspace
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 1,
+      groups: [{ size: 420 }, { size: 420 }],
+    })
+    const commandsBeforeSecondRead = harness.commands.length
+    await harness.reader.action('read-source')
+    await harness.reader.close()
+
+    // Assert 2: still zero side-bar commands and closed primary bar stayed closed
+    assert.deepEqual(harness.sideBars(), {
+      primary: false,
+      auxiliary: true,
+      hasKeyboard: false,
+    })
+    assert.deepEqual(
+      harness.commands
+        .slice(commandsBeforeSecondRead)
+        .filter((command) => SIDE_BAR_COMMANDS.includes(command)),
+      [],
+    )
+    assert.equal(harness.reader.presentationState().state, 'closed')
+  } finally {
+    await harness.close()
+  }
+})
+
 // Value: protects=an agent's first presentation select during a paused run answering with the live panes arranged and confirmed; fails_when=the selection that opened a closed reader into the live arrangement still waits for a Study pane's render, which that arrangement does not have, and is refused after five seconds; why_new=Cycle 0045 NF-19: every selection test of a closed reader ran without a current run; seam=workspace harness with the controlled runtime
 test('the first presentation select during a paused live run with the reader closed arranges the live panes and answers a confirmed layout', async () => {
   // Arrange: an agent's run is paused at its stop and the learner has not opened the Study workspace; the learner's file has the focus.
