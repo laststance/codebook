@@ -6,6 +6,7 @@ import {
   NODE_SERVER_READY_TIMEOUT_MS,
   NODE_SERVER_REQUEST_TIMEOUT_MS,
   NODE_SERVER_REQUEST_WALL_LIMIT_MS,
+  NODE_SERVER_STOP_DEADLINE_MS,
 } from './constants'
 import { StudyError } from './errors'
 import {
@@ -267,6 +268,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private declaredRequestOpened = false
   /** Optional read-only editor-area terminal showing live masked server output in the left column. */
   private readonly outputTerminal = new ProcessOutputTerminalSlot()
+  /** Active external {@link stop} calls in flight so a preparation unwinding inside `core.stop()` delegates deadline-bounded terminal release to `stop()`. */
+  private activeStopCalls = 0
 
   constructor(private readonly input: NodeServerRunInput) {
     this.id = input.runId
@@ -320,7 +323,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
           if (this.portClaim) releaseOwnedDevelopmentPort(this.portClaim)
         },
         onStopped: async () => {
-          await this.outputTerminal.close()
+          void this.outputTerminal.close()
           await this.reportForeignListener()
         },
       },
@@ -525,9 +528,21 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         afterRelease: () => this.becomeReady(),
       })
     } catch (error) {
-      await this.outputTerminal.close()
+      await this.closeOutputTerminalAfterPrepareFailure()
       throw error
     }
+  }
+
+  /** Closes the output terminal when preparation fails: fire-and-forget while external `stop()` bounds the deadline wait, otherwise bounded by {@link NODE_SERVER_STOP_DEADLINE_MS}. */
+  private closeOutputTerminalAfterPrepareFailure(): Promise<void> {
+    if (this.activeStopCalls > 0) {
+      void this.outputTerminal.close()
+      return Promise.resolve()
+    }
+    return this.outputTerminal.close({
+      clock: this.clock,
+      timeoutMs: NODE_SERVER_STOP_DEADLINE_MS,
+    })
   }
 
   /** A stop was admitted (the learner's Stop, a failure or the server's exit): the request still checking its connection writes nothing, the debugger's attribution window closes, and every running-time limit and the wall limit stop. */
@@ -1340,9 +1355,26 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     })
   }
 
+  /** Remaining milliseconds of {@link NODE_SERVER_STOP_DEADLINE_MS} from `startedAtMs`, clamped at `0`. */
+  private remainingStopBudgetMs(startedAtMs: number): number {
+    return Math.max(
+      0,
+      NODE_SERVER_STOP_DEADLINE_MS - (this.clock.now() - startedAtMs),
+    )
+  }
+
   async stop(): Promise<void> {
-    await this.core.stop()
-    await this.outputTerminal.close()
+    const startedAtMs = this.clock.now()
+    this.activeStopCalls += 1
+    try {
+      await this.core.stop()
+    } finally {
+      this.activeStopCalls -= 1
+    }
+    await this.outputTerminal.close({
+      clock: this.clock,
+      timeoutMs: this.remainingStopBudgetMs(startedAtMs),
+    })
   }
 
   /** Reports a process that holds the declared port after the owned cleanup, apart from the stop's outcome. */

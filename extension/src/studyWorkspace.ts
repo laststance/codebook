@@ -15609,6 +15609,16 @@ export class StudyWorkspace {
     }
   }
 
+  /** Reports whether any step of terminal-group adoption borrowed keyboard focus. */
+  private didAdoptionTakeKeyboard(
+    borrowsBefore: number,
+    appTookKeyboard: boolean,
+    destinationTookKeyboard: boolean,
+  ): boolean {
+    if (this.mainEditorFocusBorrows !== borrowsBefore) return true
+    return appTookKeyboard || destinationTookKeyboard
+  }
+
   /** Adopts an active non-page run's Column 1 output-terminal group as the Study Application group instead of inserting a second left column and displacing the output terminal. */
   private async adoptOutputTerminalGroupForApplication(
     terminalGroup: {
@@ -15631,6 +15641,7 @@ export class StudyWorkspace {
       cancelEntryFocusReturn,
       input.chatReturn,
     )
+    const borrowsBefore = this.mainEditorFocusBorrows
     const { grid, onlyEditorPart } = await this.readVerifiedMainEditorGrid(
       signal,
       assertCurrent,
@@ -15683,7 +15694,11 @@ export class StudyWorkspace {
             ),
             returnFocus,
             onlyEditorPart,
-            tookKeyboard: appResult.tookKeyboard || destination.tookKeyboard,
+            tookKeyboard: this.didAdoptionTakeKeyboard(
+              borrowsBefore,
+              appResult.tookKeyboard,
+              destination.tookKeyboard,
+            ),
           })
       return {
         panel: appResult.panel,
@@ -15850,29 +15865,94 @@ export class StudyWorkspace {
     )
   }
 
+  /** Reports whether `previousActive` stayed the stale named group while `focusFirstEditorGroup` ran either from a separate chat group or off an active text editor onto Column 1's non-text tab. */
+  private isStaleFirstGroupFocusUnreported(
+    previousActive: vscode.TabGroup,
+    hadActiveTextEditor: boolean,
+  ): boolean {
+    if (vscode.window.tabGroups.activeTabGroup !== previousActive) return false
+    if (this.namesAnotherEditorPartsTab(previousActive)) return true
+    return hadActiveTextEditor && vscode.window.activeTextEditor === undefined
+  }
+
+  /** Reports whether a forced Column-1 focus command may proceed under Cursor's stale group name while the subsequent checked lock/unlock confirms Column 1. */
+  private isStaleChatGroupFocusEligible(
+    group: vscode.TabGroup,
+    forceFocus: boolean,
+    previousActive: vscode.TabGroup,
+    hadActiveTextEditor: boolean,
+  ): boolean {
+    if (!forceFocus || !vscode.window.state.focused) return false
+    return (
+      group.viewColumn === vscode.ViewColumn.One &&
+      this.isStaleFirstGroupFocusUnreported(previousActive, hadActiveTextEditor)
+    )
+  }
+
+  /** Resolves whether `identity` became active directly or under Cursor's stale group name after a forced Column-1 focus command. */
+  private resolveFocusedTabGroupResult(
+    group: vscode.TabGroup,
+    identity: symbol,
+    forceFocus: boolean,
+    previousActive: vscode.TabGroup,
+    hadActiveTextEditor: boolean,
+  ): { active: boolean; tookKeyboard: boolean; staleChatName: boolean } {
+    if (this.isTabGroupIdentityActive(identity))
+      return { active: true, tookKeyboard: true, staleChatName: false }
+    const staleChatName = this.isStaleChatGroupFocusEligible(
+      group,
+      forceFocus,
+      previousActive,
+      hadActiveTextEditor,
+    )
+    return { active: staleChatName, tookKeyboard: true, staleChatName }
+  }
+
+  /** Ensures a checked unlock that relied on Cursor's stale group name received a native lock-change report rather than silently running against an ignored focus command. */
+  private assertStaleChatUnlockReported(
+    staleChatName: boolean,
+    unlockReport: { readonly reported: boolean },
+  ): void {
+    if (staleChatName && !unlockReport.reported)
+      throw new Error(
+        'Native focus changed before the reused Application group could be unlocked for output.',
+      )
+  }
+
   /** Focuses a tab group by its tracked identity and confirms it became `activeTabGroup` before any active-group lock/unlock command runs; pass `forceFocus: true` when a separate editor part (Cursor Agent chat) may hold keyboard focus behind a matching `activeTabGroup` or on lock retry. */
   private async focusTabGroupByIdentity(
     identity: symbol,
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
     forceFocus = false,
-  ): Promise<{ active: boolean; tookKeyboard: boolean }> {
+  ): Promise<{
+    active: boolean
+    tookKeyboard: boolean
+    staleChatName: boolean
+  }> {
     const group = this.findTabGroupByIdentity(identity)
-    if (!group) return { active: false, tookKeyboard: false }
+    if (!group)
+      return { active: false, tookKeyboard: false, staleChatName: false }
     if (!forceFocus && vscode.window.tabGroups.activeTabGroup === group)
-      return { active: true, tookKeyboard: false }
+      return { active: true, tookKeyboard: false, staleChatName: false }
     const focusCommand = focusEditorGroupCommand(group.viewColumn)
-    if (!focusCommand) return { active: false, tookKeyboard: false }
+    if (!focusCommand)
+      return { active: false, tookKeyboard: false, staleChatName: false }
+    const previousActive = vscode.window.tabGroups.activeTabGroup
+    const hadActiveTextEditor = vscode.window.activeTextEditor !== undefined
     await this.executeEditorCommand(focusCommand)
     assertCurrent()
     if (!this.isTabGroupIdentityActive(identity)) {
       await this.waitForLateGroupActivation(identity, signal)
       assertCurrent()
     }
-    return {
-      active: this.isTabGroupIdentityActive(identity),
-      tookKeyboard: true,
-    }
+    return this.resolveFocusedTabGroupResult(
+      group,
+      identity,
+      forceFocus,
+      previousActive,
+      hadActiveTextEditor,
+    )
   }
 
   /** Reports whether an active-group lock/unlock command changed a different (or untracked) group than `expectedIdentity`. */
@@ -16027,6 +16107,7 @@ export class StudyWorkspace {
       'workbench.action.unlockEditorGroup',
       true,
     )
+    this.assertStaleChatUnlockReported(focused.staleChatName, unlockReport)
     await this.rollbackMisdirectedUnlock(unlockReport, identity)
     try {
       assertCurrent()
@@ -17081,13 +17162,23 @@ export class StudyWorkspace {
     this.disposables.push(tabListener, groupListener)
   }
 
+  /** Re-verifies inside `withLayout` that `state.identity` is still owned by an active output-terminal reservation and was not adopted as Study's Application group while retirement waited. */
+  private isOwnedOutputTerminalGroupRetirable(
+    state: OutputTerminalRetirementState,
+    current: vscode.TabGroup | undefined,
+  ): current is vscode.TabGroup {
+    if (!current || !this.ownedOutputTerminalGroups.has(state.identity))
+      return false
+    return this.applicationGroup?.identity !== state.identity
+  }
+
   /** Retires an empty newly allocated group directly (without stealing focus), unlocks a sole or learner-adopted temporary group safely, or defers retirement when our terminal tab is still closing. */
   private async retireOwnedOutputTerminalGroup(
     state: OutputTerminalRetirementState,
     assertCurrent: () => void,
   ): Promise<OutputTerminalRetirementResult> {
     const current = this.findTabGroupByIdentity(state.identity)
-    if (!current || this.applicationGroup?.identity === state.identity)
+    if (!this.isOwnedOutputTerminalGroupRetirable(state, current))
       return { keepTracking: false }
     if (current.tabs.length === 0)
       return this.retireEmptyOutputTerminalColumn(state, current, assertCurrent)
@@ -23209,6 +23300,123 @@ export class StudyWorkspace {
    * @returns `true` for that shape; `false` otherwise.
    * @example this.isSoleMainGroupBesideOtherPart(1) // => true with an empty first group and Cursor's Agent chat, or VS Code's floating window that shows notes.ts, in the second
    */
+  /** Returns the verified owned output-terminal label recorded for `group`, if any. */
+  private ownedOutputTerminalLabelForGroup(
+    group: vscode.TabGroup | undefined,
+  ): string | undefined {
+    const identity = group ? this.editorGroupIdentities.get(group) : undefined
+    return identity ? this.ownedOutputTerminalGroups.get(identity) : undefined
+  }
+
+  /** Reports whether `tab` is the verified owned live output-terminal tab of `group`. */
+  private isOwnedOutputTerminalTab(
+    group: vscode.TabGroup | undefined,
+    tab: vscode.Tab | undefined,
+  ): boolean {
+    const expected = this.ownedOutputTerminalLabelForGroup(group)
+    if (expected === undefined || tab?.label !== expected) return false
+    return tab.input instanceof vscode.TabInputTerminal
+  }
+
+  /** Reports whether `tab` belongs to Codebook inside `group` (a Codebook webview pane or that group's verified owned output terminal). */
+  private isCodebookOwnedGroupTab(
+    group: vscode.TabGroup,
+    tab: vscode.Tab,
+  ): boolean {
+    return (
+      this.isCodebookPaneInput(tab.input) ||
+      this.isOwnedOutputTerminalTab(group, tab)
+    )
+  }
+
+  /** Returns the highest column holding an editor tab when at least one separate chat group sits beyond it; otherwise `0` so floating editor windows are never mistaken for main columns. */
+  private mainEditorColumnBoundBesideChat(): number {
+    const editorInputKinds = editorTabInputKinds(vscode)
+    const editorColumns = vscode.window.tabGroups.all
+      .filter((group) => holdsEditorTab(group, editorInputKinds))
+      .map((group) => group.viewColumn)
+    const maxEditorColumn = editorColumns.length
+      ? Math.max(...editorColumns)
+      : 0
+    const hasChatBeyond = vscode.window.tabGroups.all.some(
+      (group) => group.viewColumn > maxEditorColumn,
+    )
+    return maxEditorColumn >= 2 && hasChatBeyond ? maxEditorColumn : 0
+  }
+
+  /** Returns the visible text editor backing `group`'s front `TabInputText` tab, if visible. */
+  private findVisibleFrontTextEditor(
+    group: vscode.TabGroup,
+  ): vscode.TextEditor | undefined {
+    const front = group.activeTab?.input
+    if (!(front instanceof vscode.TabInputText)) return undefined
+    const uri = front.uri.toString()
+    return vscode.window.visibleTextEditors.find(
+      (editor) =>
+        editor.viewColumn === group.viewColumn &&
+        editor.document.uri.toString() === uri,
+    )
+  }
+
+  /** Reports whether the currently named active tab allows borrowing the reader's captured source beside another editor part (e.g. Cursor's Agent chat). */
+  private canBorrowCapturedSourceFromActiveTab(): boolean {
+    if (this.applicationGroup && this.app?.viewColumn === vscode.ViewColumn.One)
+      return true
+    const namedInput = vscode.window.tabGroups.activeTabGroup.activeTab?.input
+    return !(
+      namedInput instanceof vscode.TabInputWebview &&
+      isCodebookPaneViewType(
+        namedInput.viewType,
+        'codebook.scopedBrowser',
+        'codebook.studyContext',
+      )
+    )
+  }
+
+  /** Finds the visible captured-source editor to borrow when a Codebook webview pane occupies Column 1 beside another editor part. */
+  private findCapturedSourceBorrow(
+    firstInput: unknown,
+    identifiableFirst: boolean,
+  ): vscode.TextEditor | undefined {
+    if (!(firstInput instanceof vscode.TabInputWebview) || !identifiableFirst)
+      return undefined
+    if (!this.canBorrowCapturedSourceFromActiveTab()) return undefined
+    const sourceUri = this.sourceUri?.toString(),
+      sourceColumn = this.studyPanePositions().sourceColumn
+    return vscode.window.visibleTextEditors.find(
+      (value) =>
+        value.viewColumn === sourceColumn &&
+        value.document.uri.toString() === sourceUri,
+    )
+  }
+
+  /** Finds a visible front text editor in a main column right of an owned Column-1 output terminal so grid measurement proves main-editor focus beside a separate chat part. */
+  private findOutputTerminalMainSourceBorrow(
+    firstGroup: vscode.TabGroup | undefined,
+  ): vscode.TextEditor | undefined {
+    if (!this.isOwnedOutputTerminalTab(firstGroup, firstGroup?.activeTab))
+      return undefined
+    const maxEditorColumn = this.mainEditorColumnBoundBesideChat()
+    if (!maxEditorColumn) return undefined
+    return vscode.window.tabGroups.all
+      .filter(
+        (group) =>
+          group.viewColumn >= vscode.ViewColumn.Two &&
+          group.viewColumn <= maxEditorColumn,
+      )
+      .sort((left, right) => left.viewColumn - right.viewColumn)
+      .map((group) => this.findVisibleFrontTextEditor(group))
+      .find((editor): editor is vscode.TextEditor => editor !== undefined)
+  }
+
+  /** Preserves the preview flag of a borrowed visible text editor tab so borrowing focus for grid measurement never pins a learner's preview tab. */
+  private isSourceBorrowPreviewTab(editor: vscode.TextEditor): boolean {
+    const group = vscode.window.tabGroups.all.find(
+      (candidate) => candidate.viewColumn === editor.viewColumn,
+    )
+    return Boolean(group?.activeTab?.isPreview)
+  }
+
   private isSoleMainGroupBesideOtherPart(count: number): boolean {
     const groups = vscode.window.tabGroups.all
     if (count !== 1 || groups.length < 2) return false
@@ -23216,7 +23424,7 @@ export class StudyWorkspace {
     const first = groups.find(
       (group) => group.viewColumn === vscode.ViewColumn.One,
     )
-    if (!first?.tabs.every((tab) => this.isCodebookPaneInput(tab.input)))
+    if (!first?.tabs.every((tab) => this.isCodebookOwnedGroupTab(first, tab)))
       return false
     // With two groups the read of one is the main editor's whichever part answered; with more, only the main editor's own answer is.
     return groups.length === 2 || this.namesMainEditorBesideEditorParts()
@@ -23441,9 +23649,10 @@ export class StudyWorkspace {
           'readMainEditorGrid/assertGroups',
           false,
         )
-      const firstInput = vscode.window.tabGroups.all.find(
+      const firstGroup = vscode.window.tabGroups.all.find(
         (group) => group.viewColumn === vscode.ViewColumn.One,
-      )?.activeTab?.input
+      )
+      const firstInput = firstGroup?.activeTab?.input
       const identifiableFirst =
         firstInput instanceof vscode.TabInputText ||
         (firstInput instanceof vscode.TabInputWebview &&
@@ -23467,34 +23676,11 @@ export class StudyWorkspace {
         )
       const useCitation = Boolean(acquireSourceFocus && !identifiableFirst),
         mainGroupCount = count
-      const sourceUri = this.sourceUri?.toString(),
-        sourceColumn = this.studyPanePositions().sourceColumn
-      const namedInput = vscode.window.tabGroups.activeTabGroup.activeTab?.input
-      // Beside another editor part that holds the keyboard (Cursor's chat), the editor reports the focus a text editor takes and not the focus a Codebook pane takes. With a pane in the first group, neither a Study pane nor a text editor focused and no pane's tab named as the active one, the main editor is entered through the reader's captured source instead, whose text editor is visible in its own group.
+      // Beside another editor part that holds the keyboard (Cursor's chat), the editor reports the focus a text editor takes and not the focus a Codebook pane or output terminal takes. Enter the main editor through the visible captured source or the right-hand main source beside an owned Column-1 output terminal.
       const sourceBorrow =
-        !useCitation &&
-        !panel &&
-        !editor &&
-        firstInput instanceof vscode.TabInputWebview &&
-        identifiableFirst &&
-        // Owned insertion can leave Cursor naming the App group after chat input was restored; visible captured source still proves the explicit measurement target.
-        (Boolean(
-          this.applicationGroup &&
-          this.app?.viewColumn === vscode.ViewColumn.One,
-        ) ||
-          !(
-            namedInput instanceof vscode.TabInputWebview &&
-            isCodebookPaneViewType(
-              namedInput.viewType,
-              'codebook.scopedBrowser',
-              'codebook.studyContext',
-            )
-          ))
-          ? vscode.window.visibleTextEditors.find(
-              (value) =>
-                value.viewColumn === sourceColumn &&
-                value.document.uri.toString() === sourceUri,
-            )
+        !useCitation && !panel && !editor
+          ? (this.findCapturedSourceBorrow(firstInput, identifiableFirst) ??
+            this.findOutputTerminalMainSourceBorrow(firstGroup))
           : undefined
       // Latch the text editor the borrow focuses, the first group's file or the captured source (row 740), before its command; the learner's edit or selection in it meanwhile is newer intent.
       const borrowedEditor = primaryEditor ?? sourceBorrow,
@@ -23680,7 +23866,7 @@ export class StudyWorkspace {
           await this.showTextDocumentNoted(sourceBorrow.document, {
             viewColumn: sourceBorrow.viewColumn,
             preserveFocus: false,
-            preview: false,
+            preview: this.isSourceBorrowPreviewTab(sourceBorrow),
           })
           assertCurrent()
           assertGroups()

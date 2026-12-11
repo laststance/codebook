@@ -1415,6 +1415,7 @@ export class PresentationGuards {
     const tab = paneHeldByChat
       ? activeTab
       : this.foreignTabToReturnTo(
+          group,
           activeTab,
           activatedByClose,
           heldByAnotherPart,
@@ -2196,21 +2197,31 @@ export class PresentationGuards {
     return this.isTextTabHeldByAnotherPart(tab, group) ? namedUri : undefined
   }
 
+  /** Reports whether `tab` in `group` is a Codebook-owned pane or live output-terminal tab that holds no foreign learner focus. */
+  private isOwnedCodebookTab(group: vscode.TabGroup, tab: vscode.Tab): boolean {
+    return (
+      this.isStudyPaneInput(tab.input) ||
+      this.host.isOwnedOutputTerminalTab(group, tab)
+    )
+  }
+
   /**
-   * Says whether a tab is Codebook's own and has no focus to give back: a captured source without a text editor, or a Study pane's tab; the last condition of {@link isTabWithoutFocusReturn}.
-   * The editor can still name a Study pane's tab as the active one while another editor part has the keyboard: that is no foreign tab to return to (an arrangement of the live panes no pane's control asked for reads it as the chat's place before it asks this, {@link retainForeignTabFocus}'s `withoutPanePress`). A captured source without a text editor has no focus that could be kept.
+   * Says whether a tab is Codebook's own and has no focus to give back: a captured source without a text editor, a Study pane's tab, or Codebook's own read-only output terminal tab; the last condition of {@link isTabWithoutFocusReturn}.
+   * The editor can still name a Study pane's or output terminal's tab as the active one while another editor part has the keyboard: that is no foreign tab to return to (an arrangement of the live panes no pane's control asked for reads it as the chat's place before it asks this, {@link retainForeignTabFocus}'s `withoutPanePress`). A captured source without a text editor has no focus that could be kept.
+   * @param group - The active group containing `tab`.
    * @param tab - The tab the editor names as active.
    * @param heldByAnotherPart - Whether another editor part holds the keyboard over that tab's visible text editor.
-   * @returns `true` for a captured source that is not held by another part, and for an Application or Study pane's tab.
-   * @example this.isCodebookTabWithoutFocus(tab, false)
+   * @returns `true` for a captured source that is not held by another part, and for an Application, Study, or owned output-terminal tab.
+   * @example this.isCodebookTabWithoutFocus(group, tab, false)
    */
   private isCodebookTabWithoutFocus(
+    group: vscode.TabGroup,
     tab: vscode.Tab,
     heldByAnotherPart: boolean,
   ): boolean {
     return (
       (this.host.isCapturedSourceInput(tab.input) && !heldByAnotherPart) ||
-      this.isStudyPaneInput(tab.input)
+      this.isOwnedCodebookTab(group, tab)
     )
   }
 
@@ -2251,6 +2262,7 @@ export class PresentationGuards {
    * @example this.isTabWithoutFocusReturn(tab, undefined, false)
    */
   private isTabWithoutFocusReturn(
+    group: vscode.TabGroup,
     tab: vscode.Tab,
     activatedByClose: vscode.Tab | undefined,
     heldByAnotherPart: boolean,
@@ -2258,26 +2270,33 @@ export class PresentationGuards {
     return (
       tab === activatedByClose ||
       tab.isPreview ||
-      this.isCodebookTabWithoutFocus(tab, heldByAnotherPart)
+      this.isCodebookTabWithoutFocus(group, tab, heldByAnotherPart)
     )
   }
 
   /**
    * Finds the foreign tab whose group gets the keyboard back after an arrangement; asked by {@link retainForeignTabFocus} about the active tab.
+   * @param group - The active group containing `tab`.
    * @param tab - The tab the editor names as active, if any.
    * @param activatedByClose - The tab the editor activated in place of a focused leftover tab this selection just closed.
    * @param heldByAnotherPart - Whether another editor part holds the keyboard over that tab's visible text editor.
    * @returns The tab, or `undefined` when no tab is active or {@link isTabWithoutFocusReturn} holds for it.
-   * @example const tab = this.foreignTabToReturnTo(group.activeTab, activatedByClose, heldByAnotherPart)
+   * @example const tab = this.foreignTabToReturnTo(group, group.activeTab, activatedByClose, heldByAnotherPart)
    */
   private foreignTabToReturnTo(
+    group: vscode.TabGroup,
     tab: vscode.Tab | undefined,
     activatedByClose: vscode.Tab | undefined,
     heldByAnotherPart: boolean,
   ): vscode.Tab | undefined {
     if (
       !tab ||
-      this.isTabWithoutFocusReturn(tab, activatedByClose, heldByAnotherPart)
+      this.isTabWithoutFocusReturn(
+        group,
+        tab,
+        activatedByClose,
+        heldByAnotherPart,
+      )
     )
       return undefined
     return tab

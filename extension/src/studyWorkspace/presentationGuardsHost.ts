@@ -15,6 +15,7 @@ export interface PresentationGuardsHost {
   readonly learnerTabKey: StudyWorkspace['learnerTabKey']
   readonly sourceUri: StudyWorkspace['sourceUri']
   readonly isCodebookPaneInput: StudyWorkspace['isCodebookPaneInput']
+  readonly isOwnedOutputTerminalTab: StudyWorkspace['isOwnedOutputTerminalTab']
   readonly hasActiveStudyPane: StudyWorkspace['hasActiveStudyPane']
   readonly app: StudyWorkspace['app']
   readonly activeTextDocumentUri: StudyWorkspace['activeTextDocumentUri']
@@ -181,6 +182,8 @@ export function createPresentationGuardsHost(
       return workspace['sourceUri']
     },
     isCodebookPaneInput: (...args) => workspace['isCodebookPaneInput'](...args),
+    isOwnedOutputTerminalTab: (...args) =>
+      workspace['isOwnedOutputTerminalTab'](...args),
     hasActiveStudyPane: (...args) => workspace['hasActiveStudyPane'](...args),
     get app() {
       return workspace['app']

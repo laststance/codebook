@@ -436,11 +436,32 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       if (this.released && this.exit !== undefined && !this.visibleFailure())
         return
       this.cancelTimers()
-      await this.outputTerminal.close()
+      await this.closeOutputTerminalAfterPrepareFailure()
       // A library built for a script that never started is removed with the failure.
       if (!this.core.launched) await this.releaseLibrary()
       throw this.core.launched ? this.afterSpawn(error) : error
     }
+  }
+
+  /** Remaining milliseconds of {@link NODE_SERVER_STOP_DEADLINE_MS} from `startedAtMs`, clamped at `0`. */
+  private remainingStopBudgetMs(startedAtMs: number): number {
+    return Math.max(
+      0,
+      NODE_SERVER_STOP_DEADLINE_MS -
+        (this.dependencies.clock.now() - startedAtMs),
+    )
+  }
+
+  /** Closes the output terminal when preparation fails: fire-and-forget once `stop()` has been requested (which bounds the wait), otherwise bounded by {@link NODE_SERVER_STOP_DEADLINE_MS}. */
+  private closeOutputTerminalAfterPrepareFailure(): Promise<void> {
+    if (this.stopAskedAt !== undefined) {
+      void this.outputTerminal.close()
+      return Promise.resolve()
+    }
+    return this.outputTerminal.close({
+      clock: this.dependencies.clock,
+      timeoutMs: NODE_SERVER_STOP_DEADLINE_MS,
+    })
   }
 
   /** Throws the stop's own wording when the run was stopped while the learner was asked. */
@@ -965,7 +986,10 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     // A stop that finds the library building waits for the build's own ending within the stop bound.
     await this.waitForBuild()
     await this.core.stop()
-    await this.outputTerminal.close()
+    await this.outputTerminal.close({
+      clock: this.dependencies.clock,
+      timeoutMs: this.remainingStopBudgetMs(this.stopAskedAt),
+    })
     this.finalizeIfStopped()
     await this.libraryEnding
     // A library built for a script that never ended is removed with the stop.

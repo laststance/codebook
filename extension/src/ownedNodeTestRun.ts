@@ -15,6 +15,7 @@ import {
   NODE_REPLAY_DEBUG_MAX_DEPTH,
   NODE_REPLAY_DEBUG_MAX_FRAMES,
   NODE_REPLAY_DEBUG_MAX_VARIABLES,
+  NODE_SERVER_STOP_DEADLINE_MS,
   NODE_TEST_ATTACH_TIMEOUT_MS,
   NODE_TEST_EXIT_GRACE_MS,
   NODE_TEST_EXIT_PROBE_MS,
@@ -74,7 +75,10 @@ import {
   type RetryVitestListingRelease,
 } from './utils/listVitestTestFiles'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
-import { openNodeTestOutputTerminal } from './utils/openRunOutputTerminal'
+import {
+  openNodeTestOutputTerminal,
+  type OutputTerminalCloseBound,
+} from './utils/openRunOutputTerminal'
 import { PausedSessions } from './utils/pausedSessions'
 import type {
   NodeTestExecutionPlan,
@@ -236,7 +240,9 @@ export class OwnedNodeTestRun {
   private owned?: Awaited<ReturnType<typeof launchNodeTest>>
   private breakpoint?: OwnedRepositoryBreakpoint
   private outputTerminal?: NodeTestOutputTerminal
-  private releaseOutputTerminalPlace?: () => Promise<void>
+  private releaseOutputTerminalPlace?: (
+    bound?: OutputTerminalCloseBound,
+  ) => Promise<void>
   private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
   private preparation?: Promise<NodeTestSourceStop>
   /** The release under way ({@link release}); a failed one is dropped, so the next call runs it again. */
@@ -2832,7 +2838,8 @@ export class OwnedNodeTestRun {
       processFailure = error
     }
     this.outputTerminal = undefined
-    if (releaseTerminalPlace) await releaseTerminalPlace()
+    if (releaseTerminalPlace)
+      await releaseTerminalPlace({ timeoutMs: NODE_SERVER_STOP_DEADLINE_MS })
     // A listing that may still run is the run's to release: while one cannot be confirmed as ended the release fails, so the next stop tries it again and no next run starts beside it.
     if (!processFailure)
       await releaseVitestListings(this.unreleasedListings).catch(

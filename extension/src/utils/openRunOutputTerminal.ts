@@ -7,12 +7,54 @@ import {
   type OutputTerminalPlacement,
 } from '../nodeTestOutputTerminal'
 
+import type { RunClock } from './runningTimeLimit'
 import { sanitizeCause, type CauseRoots } from './sanitizeCause'
+
+/** Deadline budget bounding how long a caller waits for output-terminal close/release before returning while background retirement finishes safely. */
+export interface OutputTerminalCloseBound {
+  readonly clock?: RunClock
+  readonly timeoutMs: number
+}
+
+/** Schedules a native timer and returns an idempotent cancellation function so {@link awaitWithinBound} works with or without an injected {@link RunClock}. */
+function scheduleNativeTimeout(
+  resolve: () => void,
+  delayMs: number,
+): () => void {
+  const timer = setTimeout(resolve, delayMs)
+  return (): void => clearTimeout(timer)
+}
+
+/**
+ * Awaits `work` up to `bound.timeoutMs` on `bound.clock` (or native `setTimeout`), resolving cleanly on deadline while letting `work` finish in the background.
+ * Always clears its timer in `finally` when `work` resolves first so no timer handle leaks.
+ * @param work - Idempotent background cleanup promise whose own errors are already caught.
+ * @param bound - Remaining deadline budget and optional injectable clock.
+ * @returns Resolves when `work` finishes or `bound.timeoutMs` elapses.
+ * @example await awaitWithinBound(this.closing, { clock, timeoutMs: 5_000 })
+ */
+async function awaitWithinBound(
+  work: Promise<void>,
+  bound: OutputTerminalCloseBound,
+): Promise<void> {
+  if (bound.timeoutMs <= 0) return
+  let cancel = (): void => undefined
+  const deadline = new Promise<void>((resolve) => {
+    cancel = bound.clock
+      ? bound.clock.set(resolve, bound.timeoutMs)
+      : scheduleNativeTimeout(resolve, bound.timeoutMs)
+  })
+  try {
+    await Promise.race([work, deadline])
+  } finally {
+    cancel()
+  }
+}
 
 /** Live read-only output terminal handle held by a non-page script or server run. */
 interface OpenedRunOutputTerminal {
   writeText(text: string): void
-  close(): Promise<void>
+  close(bound?: OutputTerminalCloseBound): Promise<void>
 }
 
 /** Input to {@link openBestEffortOutputTerminal} for script and server runs. */
@@ -81,12 +123,12 @@ export async function openBestEffortOutputTerminal(
   let closePromise: Promise<void> | undefined
   return {
     writeText: (text: string): void => activeTerminal.writeText(text),
-    close: (): Promise<void> => {
+    close: (bound?: OutputTerminalCloseBound): Promise<void> => {
       closePromise ??= (async () => {
         activeTerminal.dispose()
         await activePlacement.release().catch(() => undefined)
       })()
-      return closePromise
+      return bound ? awaitWithinBound(closePromise, bound) : closePromise
     },
   }
 }
@@ -195,11 +237,11 @@ export class ProcessOutputTerminalSlot {
     await surface.close().catch(() => undefined)
   }
 
-  /** Disposes the terminal and awaits full release of any owned empty editor group across all callers, including while `open()` is in flight. */
-  close(): Promise<void> {
+  /** Disposes the terminal and awaits release of any owned empty editor group across all callers (bounded by `bound` when supplied while letting background retirement continue safely). */
+  close(bound?: OutputTerminalCloseBound): Promise<void> {
     this.closed = true
     this.closing ??= this.closeWhenReady()
-    return this.closing
+    return bound ? awaitWithinBound(this.closing, bound) : this.closing
   }
 }
 
@@ -231,7 +273,7 @@ export async function openNodeTestOutputTerminal(
   input: OpenNodeTestOutputTerminalInput,
 ): Promise<{
   readonly terminal: NodeTestOutputTerminal
-  readonly release: () => Promise<void>
+  readonly release: (bound?: OutputTerminalCloseBound) => Promise<void>
 }> {
   input.signal.throwIfAborted()
   if (!input.preparePlace) {
@@ -270,9 +312,9 @@ export async function openNodeTestOutputTerminal(
   let releasePromise: Promise<void> | undefined
   return {
     terminal,
-    release: (): Promise<void> => {
+    release: (bound?: OutputTerminalCloseBound): Promise<void> => {
       releasePromise ??= activePlacement.release().catch(() => undefined)
-      return releasePromise
+      return bound ? awaitWithinBound(releasePromise, bound) : releasePromise
     },
   }
 }
