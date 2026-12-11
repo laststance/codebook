@@ -16331,6 +16331,17 @@ export class StudyWorkspace {
     return report.reported && report.identity !== expectedIdentity
   }
 
+  /** Unlocks a tracked foreign group if a best-effort rollback lock misdirected onto it. */
+  private async unlockTrackedForeignLock(
+    identity: symbol | undefined,
+  ): Promise<void> {
+    if (identity === undefined) return
+    await this.unlockLearnerGroupTheLockChanged(
+      identity,
+      () => undefined,
+    ).catch(() => undefined)
+  }
+
   /** Verifies a best-effort rollback lock landed on `identity`, unlocking any learner group it accidentally locked instead and rejecting an unreported lock under stale chat focus. */
   private async settleBestEffortRelockReport(
     report: { readonly reported: boolean; readonly identity?: symbol },
@@ -16339,11 +16350,7 @@ export class StudyWorkspace {
   ): Promise<boolean> {
     if (staleChatName && !report.reported) return false
     if (!this.isMisdirectedLockReport(report, identity)) return true
-    if (report.identity !== undefined)
-      await this.unlockLearnerGroupTheLockChanged(
-        report.identity,
-        () => undefined,
-      ).catch(() => undefined)
+    await this.unlockTrackedForeignLock(report.identity)
     return false
   }
 
