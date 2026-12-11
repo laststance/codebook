@@ -39,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/extension/scripts/guard-node-test-timeout.mjs\"",
+            "command": "node \"$CLAUDE_PROJECT_DIR/extension/scripts/guard-node-test-timeout.mjs\" --host=claude",
             "timeout": 5
           }
         ]

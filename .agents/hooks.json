@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node ../extension/scripts/guard-node-test-timeout.mjs",
+            "command": "node ../extension/scripts/guard-node-test-timeout.mjs --host=agy",
             "timeout": 5
           }
         ]

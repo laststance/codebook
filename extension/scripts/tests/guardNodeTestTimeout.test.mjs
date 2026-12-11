@@ -124,11 +124,66 @@ test('inspectCommandLine blocks bare node --test and --test-timeout=0 while allo
     inspectCommandLine('echo "$(node --test dist/tests/a.test.js)"').blocked,
     true,
   )
+  assert.equal(
+    inspectCommandLine('((true) && node --test dist/tests/a.test.js)').blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('((echo a); node --test dist/tests/a.test.js)').blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('echo $((1 + $(node --test dist/tests/a.test.js)))')
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine("<<'EOF' bash\nnode --test dist/tests/a.test.js\nEOF")
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine(
+      "cat <<'EOF' | bash\nnode --test dist/tests/a.test.js\nEOF",
+    ).blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('bash -c "node --test dist/tests/a.test.js"').blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('env -S node --test dist/tests/a.test.js').blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('echo "$(true # )\nnode --test dist/tests/a.test.js)"')
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine(
+      '$('.repeat(64) + 'node --test a.test.js' + ')'.repeat(64),
+    ).blocked,
+    true,
+  )
 
   // Assert: allowed invocations
   assert.equal(
     inspectCommandLine('node --test --test-timeout=60000 dist/tests/a.test.js')
       .blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine(
+      "env -S 'node --test' --test-timeout=60000 dist/tests/a.test.js",
+    ).blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'node --test 2>errors.log --test-timeout=60000 dist/tests/a.test.js',
+    ).blocked,
     false,
   )
   assert.equal(
@@ -241,9 +296,25 @@ test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-no
     }),
     encoding: 'utf8',
   })
-  const oversizedClaude = spawnSync(process.execPath, [hookScriptPath], {
+  const oversizedClaude = spawnSync(
+    process.execPath,
+    [hookScriptPath, '--host=claude'],
+    {
+      input: JSON.stringify({
+        tool_name: 'Bash',
+        toolCall: null,
+        tool_input: {
+          command: 'node --test extension/dist/tests/a.test.js',
+          padding: 'x'.repeat(2 * 1024 * 1024 + 1024),
+        },
+      }),
+      encoding: 'utf8',
+    },
+  )
+  const oversizedClaudeNoFlag = spawnSync(process.execPath, [hookScriptPath], {
     input: JSON.stringify({
       tool_name: 'Bash',
+      toolCall: null,
       tool_input: {
         command: 'node --test extension/dist/tests/a.test.js',
         padding: 'x'.repeat(2 * 1024 * 1024 + 1024),
@@ -251,6 +322,22 @@ test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-no
     }),
     encoding: 'utf8',
   })
+  const oversizedAgy = spawnSync(
+    process.execPath,
+    [hookScriptPath, '--host=agy'],
+    {
+      input: JSON.stringify({
+        hookEventName: 'PreToolUse',
+        padding: 'x'.repeat(2 * 1024 * 1024 + 1024),
+        toolCall: {
+          id: 'call_3',
+          name: 'run_command',
+          args: { CommandLine: 'node --test extension/dist/tests/a.test.js' },
+        },
+      }),
+      encoding: 'utf8',
+    },
+  )
 
   // Assert: configs wired
   assert.equal(
@@ -260,12 +347,12 @@ test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-no
   assert.equal(
     agentsHooks['guard-node-test-timeout']?.PreToolUse?.[0]?.hooks?.[0]
       ?.command,
-    'node ../extension/scripts/guard-node-test-timeout.mjs',
+    'node ../extension/scripts/guard-node-test-timeout.mjs --host=agy',
   )
   assert.equal(claudeSettings.hooks.PreToolUse?.[0]?.matcher, 'Bash')
   assert.equal(
     claudeSettings.hooks.PreToolUse?.[0]?.hooks?.[0]?.command,
-    'node "$CLAUDE_PROJECT_DIR/extension/scripts/guard-node-test-timeout.mjs"',
+    'node "$CLAUDE_PROJECT_DIR/extension/scripts/guard-node-test-timeout.mjs" --host=claude',
   )
 
   // Assert: Antigravity protocol
@@ -282,4 +369,8 @@ test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-no
   assert.match(claudeNullToolCallDeny.stderr, /--test-timeout/)
   assert.equal(oversizedClaude.status, 2)
   assert.match(oversizedClaude.stderr, /2 MiB/)
+  assert.equal(oversizedClaudeNoFlag.status, 2)
+  assert.match(oversizedClaudeNoFlag.stderr, /2 MiB/)
+  assert.equal(oversizedAgy.status, 0)
+  assert.equal(JSON.parse(oversizedAgy.stdout).decision, 'deny')
 })

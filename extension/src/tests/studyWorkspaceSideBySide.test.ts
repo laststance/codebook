@@ -799,8 +799,22 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
       ),
       /did not open in its reserved left column/i,
     )
-    unrelated.dispose()
+    // Release WHILE unrelated learner terminal (`zsh`) is still open: must NOT stall 5 s or leave column adoptable/tracked!
     await placement.release()
+    assert.equal(
+      Reflect.get(
+        Object(
+          Reflect.get(closedAppHarness.reader, 'ownedOutputTerminalGroups'),
+        ),
+        'size',
+      ),
+      0,
+    )
+    unrelated.dispose()
+    await closedAppHarness.editor.window.tabGroups.close(
+      closedAppHarness.groups[0]!,
+      true,
+    )
     assert.equal(closedAppHarness.groups.length, countBeforeReserve)
   } finally {
     await closedAppHarness.close()

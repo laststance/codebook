@@ -732,6 +732,10 @@ test('ProcessOutputTerminalSlot awaits in-flight open on close, server runs asse
   // Arrange: ProcessOutputTerminalSlot close() while open() is awaiting preparePlace
   const { editor: slotEditor } = createFakeEditor()
   let finishPlace!: (placement: OutputTerminalPlacement) => void
+  let markPlaceEntered!: () => void
+  const placeEntered = new Promise<void>((resolve) => {
+    markPlaceEntered = resolve
+  })
   let slotReleased = false
   const slot = new ProcessOutputTerminalSlot()
   const opening = slot.open({
@@ -740,10 +744,12 @@ test('ProcessOutputTerminalSlot awaits in-flight open on close, server runs asse
     editor: slotEditor,
     preparePlace: () =>
       new Promise<OutputTerminalPlacement>((resolve) => {
+        markPlaceEntered()
         finishPlace = resolve
       }),
     record: () => undefined,
   })
+  await placeEntered
 
   // Act: close() before open() resolves must stay pending until open() unwinds and releases the group
   let closeSettled = false
@@ -761,9 +767,24 @@ test('ProcessOutputTerminalSlot awaits in-flight open on close, server runs asse
   })
   await Promise.all([opening, closing])
 
-  // Assert: close() waited for release, and calling open() after close() reserves nothing
+  // Assert: close() waited for release, and calling close() synchronously right after open() skips preparePlace
   assert.equal(slotReleased, true)
   assert.equal(closeSettled, true)
+
+  const syncClosedSlot = new ProcessOutputTerminalSlot()
+  let syncClosePrepareCalled = false
+  const syncOpening = syncClosedSlot.open({
+    kind: 'Server',
+    runId: 'sc123456-sync-close',
+    editor: slotEditor,
+    preparePlace: async () => {
+      syncClosePrepareCalled = true
+      throw new Error('should not reserve when closed before microtask runs')
+    },
+    record: () => undefined,
+  })
+  await Promise.all([syncOpening, syncClosedSlot.close()])
+  assert.equal(syncClosePrepareCalled, false)
 
   // Arrange & Act: reentrant slot.close() invoked synchronously inside preparePlace must still await release()
   const reentrantSlot = new ProcessOutputTerminalSlot()

@@ -170,6 +170,7 @@ export class ProcessOutputTerminalSlot {
   private async openAndAttach(
     input: Parameters<typeof openNodeProcessOutputTerminal>[0],
   ): Promise<void> {
+    if (this.closed) return
     const opened = await openNodeProcessOutputTerminal(input)
     if (!opened) return
     if (this.closed) {
