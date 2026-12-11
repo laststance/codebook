@@ -216,6 +216,8 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   private packageCopies?: RepositoryPackageCopy[]
   /** Optional read-only editor-area terminal showing live script output in the left column. */
   private readonly outputTerminal = new ProcessOutputTerminalSlot()
+  /** Shared bounded terminal-close wait latched once `core.stop()` succeeds so repeat `stop()` calls do not wait another full deadline. */
+  private stopTerminalClose?: Promise<void>
 
   constructor(private readonly input: NodeScriptRunInput) {
     this.id = input.runId
@@ -829,6 +831,10 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       editor: this.input.outputTerminalEditor,
       preparePlace: this.input.prepareOutputTerminalPlace,
       signal: signal ?? this.core.signal,
+      releaseBound: {
+        clock: this.dependencies.clock,
+        timeoutMs: NODE_SERVER_STOP_DEADLINE_MS,
+      },
       privateRoots: this.core.privateRoots(),
       record: (type, detail) => this.input.record(type, detail),
     })
@@ -980,16 +986,18 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     // A script that already ended, or a limit already under way, keeps its own cause.
     if (!this.cause && this.exit === undefined && !this.end)
       this.cause = { kind: 'stopped' }
-    this.stopAskedAt ??= this.dependencies.clock.now()
+    const attemptStartedAtMs = this.dependencies.clock.now()
+    this.stopAskedAt ??= attemptStartedAtMs
     this.confirmAbort.abort()
     this.disclosureAbort.abort()
     // A stop that finds the library building waits for the build's own ending within the stop bound.
     await this.waitForBuild()
     await this.core.stop()
-    await this.outputTerminal.close({
+    this.stopTerminalClose ??= this.outputTerminal.close({
       clock: this.dependencies.clock,
-      timeoutMs: this.remainingStopBudgetMs(this.stopAskedAt),
+      timeoutMs: this.remainingStopBudgetMs(attemptStartedAtMs),
     })
+    await this.stopTerminalClose
     this.finalizeIfStopped()
     await this.libraryEnding
     // A library built for a script that never ended is removed with the stop.

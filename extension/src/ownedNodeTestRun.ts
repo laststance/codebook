@@ -630,6 +630,7 @@ export class OwnedNodeTestRun {
         ),
       preparePlace: this.prepareOutputTerminalPlace,
       fallbackViewColumn: vscode.ViewColumn?.One,
+      releaseBound: { timeoutMs: NODE_SERVER_STOP_DEADLINE_MS },
       onPlacementFallback: (error) => {
         this.record('node-test.output-surface-placement-fallback', {
           cause: sanitizeCause(error, this.privateRoots),
@@ -2820,12 +2821,11 @@ export class OwnedNodeTestRun {
    * @example await this.releaseOwned()
    */
   private async releaseOwned(): Promise<void> {
+    const startedAtMs = performance.now()
     this.abort.abort()
     this.bound?.cdp.close()
     this.breakpoint?.remove()
     this.outputTerminal?.dispose()
-    const releaseTerminalPlace = this.releaseOutputTerminalPlace
-    this.releaseOutputTerminalPlace = undefined
     const results = await Promise.allSettled(
       [...this.active.values()].map((session) =>
         vscode.debug.stopDebugging(session),
@@ -2838,8 +2838,15 @@ export class OwnedNodeTestRun {
       processFailure = error
     }
     this.outputTerminal = undefined
+    const releaseTerminalPlace = this.releaseOutputTerminalPlace
+    this.releaseOutputTerminalPlace = undefined
     if (releaseTerminalPlace)
-      await releaseTerminalPlace({ timeoutMs: NODE_SERVER_STOP_DEADLINE_MS })
+      await releaseTerminalPlace({
+        timeoutMs: Math.max(
+          0,
+          NODE_SERVER_STOP_DEADLINE_MS - (performance.now() - startedAtMs),
+        ),
+      })
     // A listing that may still run is the run's to release: while one cannot be confirmed as ended the release fails, so the next stop tries it again and no next run starts beside it.
     if (!processFailure)
       await releaseVitestListings(this.unreleasedListings).catch(

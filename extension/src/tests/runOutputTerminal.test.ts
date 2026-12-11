@@ -906,40 +906,49 @@ test('ProcessOutputTerminalSlot awaits in-flight open on close, server runs asse
   )
 })
 
-// Value: protects=bounding output-terminal close and placement.release() waits inside the run stop deadline (`NODE_SERVER_STOP_DEADLINE_MS`) for OwnedNodeServerRun and OwnedNodeScriptRun so a blocked StudyWorkspace layout queue never holds stop() past its deadline, while immediately disposing the terminal and letting background placement.release() continue cleanly; fails_when=stop() hangs past NODE_SERVER_STOP_DEADLINE_MS on a wedged placement.release(), fails to dispose the terminal immediately, throws a spurious error on deadline expiry, or drops background release completion; why_new=Cycle 0174 Task 2 (Cycle 0173 PR #437 hosted CodeRabbit Major on openRunOutputTerminal.ts:87); seam=none; no_claim=real VS Code extension host layout queue
-test('OwnedNodeServerRun and OwnedNodeScriptRun bound blocked output-terminal placement.release() within NODE_SERVER_STOP_DEADLINE_MS while disposing immediately and finishing release in background', async (t) => {
+// Value: protects=bounding output-terminal close and placement.release() waits inside NODE_SERVER_STOP_DEADLINE_MS across OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and openNodeTestOutputTerminal (including stop during finalizeAfterOpen/prepare, repeat stop deduplication, retried stop budget after failed core.stop, non-blocking onStopped foreign listener report, native setTimeout fallback, NaN/0/Infinity bounds, and synchronous throw isolation); fails_when=stop() or prepare failure hangs past NODE_SERVER_STOP_DEADLINE_MS on a wedged placement.release(), stop during finalizeAfterOpen rejects with false RUNTIME_FAILED, repeat stop waits another 10 s, retried stop gets 0 ms budget, reportForeignListener blocks behind release(), or background release rejection escapes unhandled; why_new=Cycle 0174 Task 2 + OCR review hardening (Cycle 0173 PR #437 hosted CodeRabbit Major on openRunOutputTerminal.ts:87); seam=none; no_claim=real VS Code extension host layout queue
+test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and openNodeTestOutputTerminal bound blocked placement.release() within NODE_SERVER_STOP_DEADLINE_MS while finishing cleanup in background', async (t) => {
   await t.test(
-    'OwnedNodeServerRun.stop() returns on NODE_SERVER_STOP_DEADLINE_MS when placement.release() is blocked',
+    'OwnedNodeServerRun.stop() returns on NODE_SERVER_STOP_DEADLINE_MS, deduplicates repeat stop(), keeps onStopped reportForeignListener unblocked, and isolates background release rejection',
     async () => {
-      // Arrange: server with a placement.release() that remains pending until manually unblocked
+      // Arrange: server with foreign occupant and a gated placement.release() that increments call count and settles only after unblock
       const { editor, created } = createFakeEditor()
+      let releaseCalls = 0
       let releaseFinished = false
       let unblockRelease!: () => void
-      const releaseGate = new Promise<void>((resolve) => {
-        unblockRelease = (): void => {
-          releaseFinished = true
-          resolve()
-        }
-      })
       const harness = createHarness({
         runId: 'bd123456-server-deadline',
+        occupant: { pid: 9999, command: 'other-server' },
         prepareOutputTerminalPlace: async () => ({
-          viewColumn: 1 as vscode.ViewColumn,
+          viewColumn: 1,
           finalizeAfterOpen: async () => undefined,
-          release: (): Promise<void> => releaseGate,
+          release: async (): Promise<void> => {
+            releaseCalls += 1
+            await new Promise<void>((resolve) => {
+              unblockRelease = resolve
+            })
+            releaseFinished = true
+          },
         }),
         outputTerminalEditor: editor,
       })
       await harness.run.prepare()
 
-      // Act: stop() must dispose terminal immediately, wait while budget remains, and return on NODE_SERVER_STOP_DEADLINE_MS
+      // Act: stop() must dispose terminal immediately, journal foreign listener without blocking behind release(), wait while budget remains, and return on NODE_SERVER_STOP_DEADLINE_MS
       let stopSettled = false
       const stopping = harness.run.stop().then(() => {
         stopSettled = true
       })
       await settle(6)
       assert.equal(created[0]!.disposed, true)
+      assert.equal(releaseCalls, 1)
       assert.equal(stopSettled, false)
+      assert.equal(
+        harness.events.some(
+          (event) => event.type === 'node-server.port-held-by-other',
+        ),
+        true,
+      )
 
       harness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 1)
       await settle(4)
@@ -948,89 +957,227 @@ test('OwnedNodeServerRun and OwnedNodeScriptRun bound blocked output-terminal pl
       harness.clock.advance(1)
       await settle(6)
 
-      // Assert: stop() resolved on deadline without error while release stays alive in background until unblocked
+      // Assert: stop() resolved on deadline without error while release stays alive in background
       assert.equal(stopSettled, true)
       assert.equal(releaseFinished, false)
       assert.equal(harness.run.view().state, 'stopped')
       await stopping
 
+      // Repeat stop() after deadline must resolve immediately without waiting another 10 s
+      let repeatSettled = false
+      const repeatStop = harness.run.stop().then(() => {
+        repeatSettled = true
+      })
+      await settle(4)
+      assert.equal(repeatSettled, true)
+      await repeatStop
+
+      // Unblocking background release completes after await gate inside release()
       unblockRelease()
       await settle(4)
       assert.equal(releaseFinished, true)
+      assert.equal(releaseCalls, 1)
+
+      // Background release rejection after deadline must not escape as unhandledRejection
+      const { editor: rejectEditor } = createFakeEditor()
+      let rejectRelease!: (error: Error) => void
+      let rejectCaughtInside = false
+      const rejectHarness = createHarness({
+        runId: 'bd123457-server-reject',
+        prepareOutputTerminalPlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => undefined,
+          release: async (): Promise<void> => {
+            await new Promise<void>((_resolve, reject) => {
+              rejectRelease = reject
+            })
+          },
+        }),
+        outputTerminalEditor: rejectEditor,
+      })
+      await rejectHarness.run.prepare()
+      const rejectStop = rejectHarness.run.stop()
+      await settle(6)
+      rejectHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      await rejectStop
+      rejectRelease(new Error('late layout failure'))
+      await settle(4)
+      rejectCaughtInside = true
+      assert.equal(rejectCaughtInside, true)
     },
   )
 
   await t.test(
-    'OwnedNodeScriptRun.stop() returns on NODE_SERVER_STOP_DEADLINE_MS when placement.release() is blocked',
+    'OwnedNodeScriptRun.stop() bounds blocked release() with partial budget, runs finalizeIfStopped, bounds prepare() failures, and gives retried stop() a fresh remaining budget',
     async () => {
-      // Arrange: script run with a blocked placement.release()
+      // Arrange: script run whose close spends 3,000 ms before blocked placement.release()
       const { editor, created } = createFakeEditor()
+      let releaseCalls = 0
       let releaseFinished = false
       let unblockRelease!: () => void
-      const releaseGate = new Promise<void>((resolve) => {
-        unblockRelease = (): void => {
-          releaseFinished = true
-          resolve()
-        }
-      })
       const harness = createScriptHarness({
         runId: 'bd654321-script-deadline',
+        holdClose: true,
         prepareOutputTerminalPlace: async () => ({
-          viewColumn: 1 as vscode.ViewColumn,
+          viewColumn: 1,
           finalizeAfterOpen: async () => undefined,
-          release: (): Promise<void> => releaseGate,
+          release: async (): Promise<void> => {
+            releaseCalls += 1
+            await new Promise<void>((resolve) => {
+              unblockRelease = resolve
+            })
+            releaseFinished = true
+          },
         }),
         outputTerminalEditor: editor,
       })
       await harness.run.prepare()
 
-      // Act: stop() disposes terminal immediately and returns at NODE_SERVER_STOP_DEADLINE_MS
+      // Act: spend 3,000 ms in core.stop(), then unblock process close; remaining budget is 7,000 ms
       let stopSettled = false
       const stopping = harness.run.stop().then(() => {
         stopSettled = true
       })
+      await settle(4)
+      harness.clock.advance(3_000)
+      harness.process.closeGate.resolve()
       await settle(6)
       assert.equal(created[0]!.disposed, true)
+      assert.equal(releaseCalls, 1)
       assert.equal(stopSettled, false)
 
-      harness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 1)
+      harness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 3_001)
       await settle(4)
       assert.equal(stopSettled, false)
 
       harness.clock.advance(1)
       await settle(6)
 
-      // Assert: stop() resolved cleanly on deadline while background release still completes once unblocked
+      // Assert: stop() resolved cleanly on deadline, finalizeIfStopped() ran, repeat stop() is immediate, and background release settles after unblock
       assert.equal(stopSettled, true)
       assert.equal(releaseFinished, false)
       await stopping
-
+      assert.equal(harness.run.view().state, 'stopped')
+      assert.equal(harness.run.view().end?.kind, 'stopped')
+      let repeatScriptStopped = false
+      const repeatStop = harness.run.stop().then(() => {
+        repeatScriptStopped = true
+      })
+      await settle(4)
+      assert.equal(repeatScriptStopped, true)
+      await repeatStop
       unblockRelease()
       await settle(4)
       assert.equal(releaseFinished, true)
+      assert.equal(releaseCalls, 1)
+
+      // Arrange: non-stop script prepare() failure (armFails) with blocked placement.release() must reject at NODE_SERVER_STOP_DEADLINE_MS
+      const { editor: failPrepEditor } = createFakeEditor()
+      let unblockFailPrepRelease!: () => void
+      let failPrepReleased = false
+      const failPrepHarness = createScriptHarness({
+        runId: 'bd654322-script-armfail',
+        armFails: new Error('arm failed'),
+        prepareOutputTerminalPlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => undefined,
+          release: async (): Promise<void> => {
+            await new Promise<void>((resolve) => {
+              unblockFailPrepRelease = resolve
+            })
+            failPrepReleased = true
+          },
+        }),
+        outputTerminalEditor: failPrepEditor,
+      })
+      let failPrepSettled = false
+      const failPrep = failPrepHarness.run.prepare().then(
+        () => undefined,
+        (error: unknown) => {
+          failPrepSettled = true
+          return error
+        },
+      )
+      await settle(8)
+      assert.equal(failPrepSettled, false)
+      failPrepHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      await settle(6)
+      assert.equal(failPrepSettled, true)
+      const failPrepError = await failPrep
+      assert.ok(failPrepError instanceof StudyError)
+      unblockFailPrepRelease()
+      await settle(4)
+      assert.equal(failPrepReleased, true)
+
+      // Arrange: retried OwnedNodeScriptRun.stop() after first core.stop() fails at 10 s must get a fresh remaining budget for placement.release()
+      const { editor: retryEditor } = createFakeEditor()
+      let retryReleaseStarted!: () => void
+      const retryReleaseEntered = new Promise<void>((resolve) => {
+        retryReleaseStarted = resolve
+      })
+      let unblockRetryRelease!: () => void
+      let retryReleased = false
+      const retryHarness = createScriptHarness({
+        runId: 'bd654323-script-retry',
+        holdClose: true,
+        prepareOutputTerminalPlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => undefined,
+          release: async (): Promise<void> => {
+            retryReleaseStarted()
+            await new Promise<void>((resolve) => {
+              unblockRetryRelease = resolve
+            })
+            retryReleased = true
+          },
+        }),
+        outputTerminalEditor: retryEditor,
+      })
+      await retryHarness.run.prepare()
+      const firstStop = retryHarness.run.stop().catch((error: unknown) => error)
+      await settle(4)
+      retryHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      const firstStopError = await firstStop
+      assert.ok(firstStopError instanceof StudyError)
+      // Advance 2,000 ms then retry stop() once the process group has exited: stop() must wait for release() instead of getting 0 ms budget
+      retryHarness.clock.advance(2_000)
+      retryHarness.dependencies.isGroupGone = () => true
+      retryHarness.process.closeGate.resolve()
+      let retryStopSettled = false
+      const secondStop = retryHarness.run.stop().then(() => {
+        retryStopSettled = true
+      })
+      await retryReleaseEntered
+      await settle(4)
+      assert.equal(retryStopSettled, false)
+      unblockRetryRelease()
+      await secondStop
+      assert.equal(retryStopSettled, true)
+      assert.equal(retryReleased, true)
     },
   )
 
   await t.test(
-    'OwnedNodeServerRun.stop() counts time spent in core.stop() against NODE_SERVER_STOP_DEADLINE_MS and avoids false stop failure during prepare abort',
+    'OwnedNodeServerRun.stop() counts core.stop() duration, bounds abort during finalizeAfterOpen/assertPortFree without false stop failure, and bounds non-stop prepare() failure',
     async () => {
       // Arrange: server whose close takes 4,000 ms before placement.release() blocks
       const { editor, created } = createFakeEditor()
+      let releaseCalls = 0
       let releaseFinished = false
       let unblockRelease!: () => void
       const harness = createHarness({
         runId: 'bd222222-server-partial',
         holdClose: true,
         prepareOutputTerminalPlace: async () => ({
-          viewColumn: 1 as vscode.ViewColumn,
+          viewColumn: 1,
           finalizeAfterOpen: async () => undefined,
-          release: (): Promise<void> =>
-            new Promise<void>((resolve) => {
-              unblockRelease = (): void => {
-                releaseFinished = true
-                resolve()
-              }
-            }),
+          release: async (): Promise<void> => {
+            releaseCalls += 1
+            await new Promise<void>((resolve) => {
+              unblockRelease = resolve
+            })
+            releaseFinished = true
+          },
         }),
         outputTerminalEditor: editor,
       })
@@ -1046,6 +1193,7 @@ test('OwnedNodeServerRun and OwnedNodeScriptRun bound blocked output-terminal pl
       harness.server.closeGate.resolve()
       await settle(6)
       assert.equal(created[0]!.disposed, true)
+      assert.equal(releaseCalls, 1)
       assert.equal(stopSettled, false)
 
       // Remaining budget is 6,000 ms (not a fresh 10,000 ms)
@@ -1062,55 +1210,114 @@ test('OwnedNodeServerRun and OwnedNodeScriptRun bound blocked output-terminal pl
       unblockRelease()
       await settle(4)
       assert.equal(releaseFinished, true)
+      assert.equal(releaseCalls, 1)
 
-      // Arrange: stop() during prepare() while assertPortFree is pending and placement.release() blocks
-      const { editor: prepEditor, created: prepCreated } = createFakeEditor()
-      let releasePortCheck!: () => void
-      let unblockPrepRelease!: () => void
-      let prepReleaseFinished = false
-      const prepHarness = createHarness({
-        runId: 'bd333333-prepare-stop',
-        assertPortFreeGate: new Promise<void>((resolve) => {
-          releasePortCheck = resolve
-        }),
-        prepareOutputTerminalPlace: async () => ({
-          viewColumn: 1 as vscode.ViewColumn,
-          finalizeAfterOpen: async () => undefined,
-          release: (): Promise<void> =>
-            new Promise<void>((resolve) => {
-              unblockPrepRelease = (): void => {
-                prepReleaseFinished = true
-                resolve()
-              }
-            }),
-        }),
-        outputTerminalEditor: prepEditor,
+      // Arrange: stop() during finalizeAfterOpen inside openOutputTerminal while placement.release() blocks (must NOT cause false RUNTIME_FAILED stop failure)
+      const { editor: finEditor, created: finCreated } = createFakeEditor()
+      let finalizeEntered!: () => void
+      const finalizeReady = new Promise<void>((resolve) => {
+        finalizeEntered = resolve
       })
-      const preparing = prepHarness.run
+      let unblockFinRelease!: () => void
+      let finReleaseCalls = 0
+      let finReleaseFinished = false
+      const finHarness = createHarness({
+        runId: 'bd333332-finalize-abort',
+        prepareOutputTerminalPlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: (signal?: AbortSignal): Promise<void> =>
+            new Promise<void>((_resolve, reject) => {
+              finalizeEntered()
+              signal?.addEventListener(
+                'abort',
+                () => reject(signal.reason ?? new Error('aborted')),
+                { once: true },
+              )
+            }),
+          release: async (): Promise<void> => {
+            finReleaseCalls += 1
+            await new Promise<void>((resolve) => {
+              unblockFinRelease = resolve
+            })
+            finReleaseFinished = true
+          },
+        }),
+        outputTerminalEditor: finEditor,
+      })
+      const finPreparing = finHarness.run
         .prepare()
         .catch((error: unknown) => error)
-      await settle(6)
-      let prepStopSettled = false
-      const prepStopping = prepHarness.run.stop().then(() => {
-        prepStopSettled = true
+      await finalizeReady
+      let finStopSettled = false
+      const finStopping = finHarness.run.stop().then(() => {
+        finStopSettled = true
       })
-      releasePortCheck()
       await settle(6)
-      assert.equal(prepCreated[0]!.disposed, true)
-      assert.equal(prepStopSettled, false)
-      prepHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
-      await settle(6)
-      assert.equal(prepStopSettled, true)
-      await Promise.all([preparing, prepStopping])
-      assert.equal(prepHarness.calls.launch, 0)
-      unblockPrepRelease()
+      assert.equal(finCreated[0]!.disposed, true)
+      assert.equal(finReleaseCalls, 1)
+      assert.equal(finStopSettled, false)
+      finHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 1)
       await settle(4)
-      assert.equal(prepReleaseFinished, true)
+      assert.equal(finStopSettled, false)
+      finHarness.clock.advance(1)
+      await settle(6)
+      assert.equal(finStopSettled, true)
+      const [finPrepError] = await Promise.all([finPreparing, finStopping])
+      assert.ok(finPrepError instanceof StudyError)
+      assert.equal(finHarness.run.view().state, 'stopped')
+      assert.equal(finHarness.run.view().failedStops, 0)
+      assert.equal(finHarness.calls.launch, 0)
+      unblockFinRelease()
+      await settle(4)
+      assert.equal(finReleaseFinished, true)
+      assert.equal(finReleaseCalls, 1)
+
+      // Arrange: non-stop prepare() failure (portTaken) with blocked placement.release() must reject at NODE_SERVER_STOP_DEADLINE_MS
+      const { editor: portEditor, created: portCreated } = createFakeEditor()
+      let unblockPortRelease!: () => void
+      let portReleaseFinished = false
+      const portHarness = createHarness({
+        runId: 'bd333334-port-bound',
+        portTaken: new StudyError(
+          'RUNTIME_FAILED',
+          'Port 4100 is already in use',
+        ),
+        prepareOutputTerminalPlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => undefined,
+          release: async (): Promise<void> => {
+            await new Promise<void>((resolve) => {
+              unblockPortRelease = resolve
+            })
+            portReleaseFinished = true
+          },
+        }),
+        outputTerminalEditor: portEditor,
+      })
+      let portPrepSettled = false
+      const portPrep = portHarness.run.prepare().then(
+        () => undefined,
+        (error: unknown) => {
+          portPrepSettled = true
+          return error
+        },
+      )
+      await settle(8)
+      assert.equal(portCreated[0]!.disposed, true)
+      assert.equal(portPrepSettled, false)
+      portHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      await settle(6)
+      assert.equal(portPrepSettled, true)
+      const portError = await portPrep
+      assert.match(String(portError), /Port 4100 is already in use/)
+      unblockPortRelease()
+      await settle(4)
+      assert.equal(portReleaseFinished, true)
     },
   )
 
   await t.test(
-    'ProcessOutputTerminalSlot.close(bound) and openNodeTestOutputTerminal release(bound) return on deadline while finishing cleanup in background',
+    'ProcessOutputTerminalSlot.close(bound) and openNodeTestOutputTerminal release/abort bounds handle pending preparePlace, finalizeAfterOpen abort, NaN/0/Infinity, native setTimeout, and sync throws',
     async () => {
       // Arrange: slot.open() blocked inside preparePlace while close(bound) expires on deadline
       const clock = createManualClock()
@@ -1122,7 +1329,12 @@ test('OwnedNodeServerRun and OwnedNodeScriptRun bound blocked output-terminal pl
         },
       }
       const { editor: slotEditor, created: slotCreated } = createFakeEditor()
+      let placeEntered!: () => void
+      const placeReady = new Promise<void>((resolve) => {
+        placeEntered = resolve
+      })
       let finishPlace!: (placement: OutputTerminalPlacement) => void
+      let slotReleaseCalls = 0
       let slotReleased = false
       const slot = new ProcessOutputTerminalSlot()
       const opening = slot.open({
@@ -1131,11 +1343,12 @@ test('OwnedNodeServerRun and OwnedNodeScriptRun bound blocked output-terminal pl
         editor: slotEditor,
         preparePlace: () =>
           new Promise<OutputTerminalPlacement>((resolve) => {
+            placeEntered()
             finishPlace = resolve
           }),
         record: () => undefined,
       })
-      await settle(4)
+      await placeReady
 
       // Act: close(bound) returns at 500 ms while preparePlace is still pending
       let closeSettled = false
@@ -1152,22 +1365,25 @@ test('OwnedNodeServerRun and OwnedNodeScriptRun bound blocked output-terminal pl
       assert.equal(closeSettled, true)
       await closing
 
-      // Once preparePlace eventually unblocks, openAndAttach disposes and releases the group in background
+      // Once preparePlace eventually unblocks, openAndAttach disposes and hands off release without blocking open()
       finishPlace({
         viewColumn: 1,
         finalizeAfterOpen: async () => undefined,
         release: async (): Promise<void> => {
+          slotReleaseCalls += 1
           slotReleased = true
         },
       })
       await opening
-      await settle(4)
+      await slot.close()
+      assert.equal(slotReleaseCalls, 1)
       assert.equal(slotReleased, true)
       assert.equal(slotCreated[0]!.disposed, true)
 
-      // Arrange: openNodeTestOutputTerminal release(bound) also returns on deadline while release finishes in background
+      // Arrange: openNodeTestOutputTerminal release(bound) with manual clock, 0/NaN/Infinity bounds, and native setTimeout fallback
       const { editor: testEditor } = createFakeEditor()
       let unblockTestRelease!: () => void
+      let testReleaseCalls = 0
       let testReleased = false
       const opened = await openNodeTestOutputTerminal({
         signal: new AbortController().signal,
@@ -1179,20 +1395,26 @@ test('OwnedNodeServerRun and OwnedNodeScriptRun bound blocked output-terminal pl
             location,
           ),
         preparePlace: async () => ({
-          viewColumn: 1 as vscode.ViewColumn,
+          viewColumn: 1,
           finalizeAfterOpen: async () => undefined,
-          release: (): Promise<void> =>
-            new Promise<void>((resolve) => {
-              unblockTestRelease = (): void => {
-                testReleased = true
-                resolve()
-              }
-            }),
+          release: async (): Promise<void> => {
+            testReleaseCalls += 1
+            await new Promise<void>((resolve) => {
+              unblockTestRelease = resolve
+            })
+            testReleased = true
+          },
         }),
         fallbackViewColumn: 1,
         onPlacementFallback: () => undefined,
       })
       opened.terminal.dispose()
+      // 0 ms and NaN return immediately without hanging
+      await opened.release({ clock: runClock, timeoutMs: 0 })
+      await opened.release({ clock: runClock, timeoutMs: Number.NaN })
+      assert.equal(testReleaseCalls, 1)
+      assert.equal(testReleased, false)
+      // Finite positive bound waits exact duration on clock
       let testReleaseSettled = false
       const releasing = opened
         .release({ clock: runClock, timeoutMs: 250 })
@@ -1207,9 +1429,109 @@ test('OwnedNodeServerRun and OwnedNodeScriptRun bound blocked output-terminal pl
       assert.equal(testReleaseSettled, true)
       assert.equal(testReleased, false)
       await releasing
-      unblockTestRelease()
+      // Native setTimeout fallback (no clock injected) bounds cleanly
+      await opened.release({ timeoutMs: 5 })
+      assert.equal(testReleased, false)
+      // Infinity awaits full settlement once unblocked
+      let infinitySettled = false
+      const infinityRelease = opened
+        .release({ clock: runClock, timeoutMs: Number.POSITIVE_INFINITY })
+        .then(() => {
+          infinitySettled = true
+        })
       await settle(4)
+      assert.equal(infinitySettled, false)
+      unblockTestRelease()
+      await infinityRelease
+      assert.equal(infinitySettled, true)
       assert.equal(testReleased, true)
+      assert.equal(testReleaseCalls, 1)
+
+      // Arrange: aborting openNodeTestOutputTerminal during finalizeAfterOpen with blocked placement.release() is bounded by releaseBound
+      const { editor: testAbortEditor, created: testAbortCreated } =
+        createFakeEditor()
+      const testAbort = new AbortController()
+      let testFinEntered!: () => void
+      const testFinReady = new Promise<void>((resolve) => {
+        testFinEntered = resolve
+      })
+      let unblockTestAbortRelease!: () => void
+      let testAbortReleased = false
+      const pendingTestOpen = openNodeTestOutputTerminal({
+        signal: testAbort.signal,
+        createTerminal: (location) =>
+          new NodeTestOutputTerminal(
+            'bd555556-test-abort',
+            testAbortEditor,
+            undefined,
+            location,
+          ),
+        preparePlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: (signal?: AbortSignal): Promise<void> =>
+            new Promise<void>((_resolve, reject) => {
+              testFinEntered()
+              signal?.addEventListener(
+                'abort',
+                () => reject(signal.reason ?? new Error('test aborted')),
+                { once: true },
+              )
+            }),
+          release: async (): Promise<void> => {
+            await new Promise<void>((resolve) => {
+              unblockTestAbortRelease = resolve
+            })
+            testAbortReleased = true
+          },
+        }),
+        fallbackViewColumn: 1,
+        releaseBound: { clock: runClock, timeoutMs: 300 },
+        onPlacementFallback: () => undefined,
+      })
+      await testFinReady
+      testAbort.abort(new Error('test run stopped'))
+      let testAbortSettled = false
+      const caughtTestAbort = pendingTestOpen.then(
+        () => undefined,
+        (error: unknown) => {
+          testAbortSettled = true
+          return error
+        },
+      )
+      await settle(4)
+      assert.equal(testAbortCreated[0]!.disposed, true)
+      assert.equal(testAbortSettled, false)
+      clock.advance(300)
+      await settle(4)
+      assert.equal(testAbortSettled, true)
+      assert.match(String(await caughtTestAbort), /test run stopped/)
+      unblockTestAbortRelease()
+      await settle(4)
+      assert.equal(testAbortReleased, true)
+
+      // Arrange: synchronous throws in placement.release() are isolated and never reject release(bound) or close(bound)
+      const { editor: syncThrowEditor } = createFakeEditor()
+      const syncThrowOpened = await openNodeTestOutputTerminal({
+        signal: new AbortController().signal,
+        createTerminal: (location) =>
+          new NodeTestOutputTerminal(
+            'bd555557-sync-throw',
+            syncThrowEditor,
+            undefined,
+            location,
+          ),
+        preparePlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => undefined,
+          release: (): Promise<void> => {
+            throw new Error('sync release failure')
+          },
+        }),
+        fallbackViewColumn: 1,
+        onPlacementFallback: () => undefined,
+      })
+      syncThrowOpened.terminal.dispose()
+      await syncThrowOpened.release({ clock: runClock, timeoutMs: 0 })
     },
   )
 })

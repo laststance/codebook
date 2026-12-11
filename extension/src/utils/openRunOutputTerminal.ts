@@ -25,10 +25,29 @@ function scheduleNativeTimeout(
   return (): void => clearTimeout(timer)
 }
 
+/** Runs a terminal disposal without letting host disposal errors skip placement release or trigger unhandled rejections. */
+function safeDisposeTerminal(terminal: { dispose(): void } | undefined): void {
+  try {
+    terminal?.dispose()
+  } catch {
+    // Best-effort disposal: placement release must still run.
+  }
+}
+
+/** Invokes `placement.release()` inside a non-rejecting background promise even if the hook throws synchronously. */
+function safeReleasePlacement(
+  placement: OutputTerminalPlacement | undefined,
+): Promise<void> {
+  if (!placement) return Promise.resolve()
+  return Promise.resolve()
+    .then(() => placement.release())
+    .catch(() => undefined)
+}
+
 /**
  * Awaits `work` up to `bound.timeoutMs` on `bound.clock` (or native `setTimeout`), resolving cleanly on deadline while letting `work` finish in the background.
- * Always clears its timer in `finally` when `work` resolves first so no timer handle leaks.
- * @param work - Idempotent background cleanup promise whose own errors are already caught.
+ * Always clears its timer in `finally` when `work` resolves first so no timer handle leaks; non-positive or `NaN` budgets return immediately and `Infinity` awaits `work` directly.
+ * @param work - Idempotent background cleanup promise.
  * @param bound - Remaining deadline budget and optional injectable clock.
  * @returns Resolves when `work` finishes or `bound.timeoutMs` elapses.
  * @example await awaitWithinBound(this.closing, { clock, timeoutMs: 5_000 })
@@ -37,7 +56,12 @@ async function awaitWithinBound(
   work: Promise<void>,
   bound: OutputTerminalCloseBound,
 ): Promise<void> {
-  if (bound.timeoutMs <= 0) return
+  const safeWork = work.catch(() => undefined)
+  if (!(bound.timeoutMs > 0)) return
+  if (!Number.isFinite(bound.timeoutMs)) {
+    await safeWork
+    return
+  }
   let cancel = (): void => undefined
   const deadline = new Promise<void>((resolve) => {
     cancel = bound.clock
@@ -45,10 +69,18 @@ async function awaitWithinBound(
       : scheduleNativeTimeout(resolve, bound.timeoutMs)
   })
   try {
-    await Promise.race([work, deadline])
+    await Promise.race([safeWork, deadline])
   } finally {
     cancel()
   }
+}
+
+/** Awaits `work` directly when no deadline bound is provided, or bounded via {@link awaitWithinBound} when supplied. */
+function awaitOptionalBound(
+  work: Promise<void>,
+  bound: OutputTerminalCloseBound | undefined,
+): Promise<void> {
+  return bound ? awaitWithinBound(work, bound) : work.catch(() => undefined)
 }
 
 /** Live read-only output terminal handle held by a non-page script or server run. */
@@ -65,6 +97,8 @@ interface OpenBestEffortOutputTerminalInput {
     signal?: AbortSignal,
   ) => Promise<OutputTerminalPlacement>
   readonly signal?: AbortSignal
+  readonly releaseBound?: OutputTerminalCloseBound
+  readonly onReleaseStarted?: (release: Promise<void>) => void
   readonly onUnexpectedClose: () => void
   readonly onUnavailable: (error: unknown) => void
 }
@@ -79,6 +113,7 @@ interface OpenNodeTestOutputTerminalInput {
     signal?: AbortSignal,
   ) => Promise<OutputTerminalPlacement>
   readonly fallbackViewColumn?: vscode.ViewColumn
+  readonly releaseBound?: OutputTerminalCloseBound
   readonly onPlacementFallback: (error: unknown) => void
 }
 
@@ -111,10 +146,16 @@ export async function openBestEffortOutputTerminal(
     await placement.finalizeAfterOpen(input.signal, input.name)
     input.signal?.throwIfAborted()
   } catch (error) {
-    terminal?.dispose()
-    if (placement) await placement.release().catch(() => undefined)
-    // Cancellation belongs to stop/abort: rethrow so callers never spawn a process after stop.
-    if (input.signal?.aborted) throw error
+    safeDisposeTerminal(terminal)
+    const releasing = safeReleasePlacement(placement)
+    if (placement) input.onReleaseStarted?.(releasing)
+    // Cancellation belongs to stop/abort: hand background release to a slot owner when present so stop() bounds it without stalling prepare() unwind.
+    if (input.signal?.aborted) {
+      if (!input.onReleaseStarted)
+        await awaitOptionalBound(releasing, input.releaseBound)
+      throw error
+    }
+    await awaitOptionalBound(releasing, input.releaseBound)
     input.onUnavailable(error)
     return undefined
   }
@@ -125,10 +166,10 @@ export async function openBestEffortOutputTerminal(
     writeText: (text: string): void => activeTerminal.writeText(text),
     close: (bound?: OutputTerminalCloseBound): Promise<void> => {
       closePromise ??= (async () => {
-        activeTerminal.dispose()
-        await activePlacement.release().catch(() => undefined)
+        safeDisposeTerminal(activeTerminal)
+        await safeReleasePlacement(activePlacement)
       })()
-      return bound ? awaitWithinBound(closePromise, bound) : closePromise
+      return awaitOptionalBound(closePromise, bound)
     },
   }
 }
@@ -149,6 +190,8 @@ export function openNodeProcessOutputTerminal(input: {
     signal?: AbortSignal,
   ) => Promise<OutputTerminalPlacement>
   readonly signal?: AbortSignal
+  readonly releaseBound?: OutputTerminalCloseBound
+  readonly onReleaseStarted?: (release: Promise<void>) => void
   readonly privateRoots?: CauseRoots
   readonly record: (type: string, detail?: unknown) => unknown
 }): Promise<OpenedRunOutputTerminal | undefined> {
@@ -158,6 +201,8 @@ export function openNodeProcessOutputTerminal(input: {
     editor: input.editor,
     preparePlace: input.preparePlace,
     signal: input.signal,
+    releaseBound: input.releaseBound,
+    onReleaseStarted: input.onReleaseStarted,
     onUnexpectedClose: () => {
       input.record('node-server.output-surface-closed')
     },
@@ -181,6 +226,7 @@ export function openNodeProcessOutputTerminal(input: {
 export class ProcessOutputTerminalSlot {
   private surface?: OpenedRunOutputTerminal
   private opening?: Promise<void>
+  private pendingRelease?: Promise<void>
   private closing?: Promise<void>
   private closed = false
 
@@ -208,15 +254,22 @@ export class ProcessOutputTerminalSlot {
     }
   }
 
-  /** Performs the underlying terminal open and binds or immediately closes the resulting surface depending on {@link closed}. */
+  /** Performs the underlying terminal open and binds or hands off immediate close of the resulting surface depending on {@link closed}. */
   private async openAndAttach(
     input: Parameters<typeof openNodeProcessOutputTerminal>[0],
   ): Promise<void> {
     if (this.closed) return
-    const opened = await openNodeProcessOutputTerminal(input)
+    const opened = await openNodeProcessOutputTerminal({
+      ...input,
+      onReleaseStarted: (release) => {
+        this.pendingRelease = release
+        input.onReleaseStarted?.(release)
+      },
+    })
     if (!opened) return
     if (this.closed) {
-      await opened.close().catch(() => undefined)
+      // Hand off to `pendingRelease` without blocking `open()` unboundedly so `close(bound)` bounds the wait.
+      this.pendingRelease = opened.close()
       return
     }
     this.surface = opened
@@ -227,21 +280,28 @@ export class ProcessOutputTerminalSlot {
     this.surface?.writeText(text)
   }
 
-  /** Waits for any in-flight open to finish, then disposes the terminal and releases any owned empty editor group. */
+  /** Waits for any in-flight open and handed-off abort release, then disposes the terminal and releases any owned empty editor group. */
   private async closeWhenReady(): Promise<void> {
     const inFlight = this.opening
     if (inFlight) await inFlight.catch(() => undefined)
+    const pendingRelease = this.pendingRelease
+    if (pendingRelease) {
+      this.pendingRelease = undefined
+      await pendingRelease.catch(() => undefined)
+    }
     const surface = this.surface
     if (!surface) return
     this.surface = undefined
-    await surface.close().catch(() => undefined)
+    await Promise.resolve()
+      .then(() => surface.close())
+      .catch(() => undefined)
   }
 
   /** Disposes the terminal and awaits release of any owned empty editor group across all callers (bounded by `bound` when supplied while letting background retirement continue safely). */
   close(bound?: OutputTerminalCloseBound): Promise<void> {
     this.closed = true
     this.closing ??= this.closeWhenReady()
-    return bound ? awaitWithinBound(this.closing, bound) : this.closing
+    return awaitOptionalBound(this.closing, bound)
   }
 }
 
@@ -285,7 +345,11 @@ export async function openNodeTestOutputTerminal(
     placement = await input.preparePlace(input.signal)
     input.signal.throwIfAborted()
   } catch (error) {
-    if (placement) await placement.release().catch(() => undefined)
+    if (placement)
+      await awaitOptionalBound(
+        safeReleasePlacement(placement),
+        input.releaseBound,
+      )
     if (input.signal.aborted) throw error
     input.onPlacementFallback(error)
     const fallbackLocation =
@@ -304,8 +368,11 @@ export async function openNodeTestOutputTerminal(
     await placement.finalizeAfterOpen(input.signal, terminal.terminal.name)
     input.signal.throwIfAborted()
   } catch (error) {
-    terminal?.dispose()
-    await placement.release().catch(() => undefined)
+    safeDisposeTerminal(terminal)
+    await awaitOptionalBound(
+      safeReleasePlacement(placement),
+      input.releaseBound,
+    )
     throw error
   }
   const activePlacement = placement
@@ -313,8 +380,8 @@ export async function openNodeTestOutputTerminal(
   return {
     terminal,
     release: (bound?: OutputTerminalCloseBound): Promise<void> => {
-      releasePromise ??= activePlacement.release().catch(() => undefined)
-      return bound ? awaitWithinBound(releasePromise, bound) : releasePromise
+      releasePromise ??= safeReleasePlacement(activePlacement)
+      return awaitOptionalBound(releasePromise, bound)
     },
   }
 }
