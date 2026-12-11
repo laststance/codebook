@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { inspectCommandLine } from '../guard-node-test-timeout.mjs'
+
+const hookScriptPath = fileURLToPath(
+  new URL('../guard-node-test-timeout.mjs', import.meta.url),
+)
+
+// Value: protects=structural refusal of bare `node --test` commands without a positive `--test-timeout` across direct calls, chained commands, and `c8` wrappers while allowing properly timed runs and non-test scripts; fails_when=a bare `node --test` or `--test-timeout=0` passes unblocked, or a valid `--test-timeout=60000` / `node -e` / `grep` command is falsely blocked; no_claim=shell runtime behavior outside the hook
+test('inspectCommandLine blocks bare node --test and --test-timeout=0 while allowing positive --test-timeout and non-test commands', () => {
+  // Arrange & Act & Assert: blocked invocations
+  assert.equal(
+    inspectCommandLine('node --test dist/tests/a.test.js').blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'pnpm --dir extension build && node --test --test-concurrency=4 dist/tests/*.test.js',
+    ).blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('node --test --test-timeout=0 dist/tests/a.test.js')
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('c8 node --test dist/tests/a.test.js').blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('FOO=1 /usr/local/bin/node --test dist/tests/a.test.js')
+      .blocked,
+    true,
+  )
+
+  // Assert: allowed invocations
+  assert.equal(
+    inspectCommandLine('node --test --test-timeout=60000 dist/tests/a.test.js')
+      .blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine('node --test --test-timeout 15000 dist/tests/a.test.js')
+      .blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine('grep -n "node --test" extension/package.json').blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine('node -e "console.log(\'node --test\')"').blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine('node extension/scripts/test-shard.mjs --shard 1/4')
+      .blocked,
+    false,
+  )
+})
+
+// Value: protects=both Antigravity (.agents/hooks.json PreToolUse) and Claude Code (.claude/settings.json PreToolUse) hook protocols denying bare `node --test` and allowing positive `--test-timeout`; fails_when=either hook config drops the registration or the script emits the wrong protocol/exit code; no_claim=host hook runner delivery itself
+test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-node-test-timeout.mjs', () => {
+  // Arrange: verify both config files register the guard script
+  const agentsHooks = JSON.parse(
+    readFileSync(
+      new URL('../../../.agents/hooks.json', import.meta.url),
+      'utf8',
+    ),
+  )
+  const claudeSettings = JSON.parse(
+    readFileSync(
+      new URL('../../../.claude/settings.json', import.meta.url),
+      'utf8',
+    ),
+  )
+
+  // Act: run hook CLI with Antigravity deny/allow payloads and Claude Code deny/allow payloads
+  const agyDeny = spawnSync(process.execPath, [hookScriptPath], {
+    input: JSON.stringify({
+      hookEventName: 'PreToolUse',
+      toolCall: {
+        id: 'call_1',
+        name: 'run_command',
+        args: { CommandLine: 'node --test extension/dist/tests/a.test.js' },
+      },
+    }),
+    encoding: 'utf8',
+  })
+  const agyAllow = spawnSync(process.execPath, [hookScriptPath], {
+    input: JSON.stringify({
+      hookEventName: 'PreToolUse',
+      toolCall: {
+        id: 'call_2',
+        name: 'run_command',
+        args: {
+          CommandLine:
+            'node --test --test-timeout=60000 extension/dist/tests/a.test.js',
+        },
+      },
+    }),
+    encoding: 'utf8',
+  })
+  const claudeDeny = spawnSync(process.execPath, [hookScriptPath], {
+    input: JSON.stringify({
+      tool_name: 'Bash',
+      tool_input: { command: 'node --test extension/dist/tests/a.test.js' },
+    }),
+    encoding: 'utf8',
+  })
+  const claudeAllow = spawnSync(process.execPath, [hookScriptPath], {
+    input: JSON.stringify({
+      tool_name: 'Bash',
+      tool_input: {
+        command:
+          'node --test --test-timeout=60000 extension/dist/tests/a.test.js',
+      },
+    }),
+    encoding: 'utf8',
+  })
+
+  // Assert: configs wired
+  assert.equal(
+    agentsHooks['guard-node-test-timeout']?.PreToolUse?.[0]?.matcher,
+    'run_command',
+  )
+  assert.equal(
+    agentsHooks['guard-node-test-timeout']?.PreToolUse?.[0]?.hooks?.[0]
+      ?.command,
+    'node ../extension/scripts/guard-node-test-timeout.mjs',
+  )
+  assert.equal(claudeSettings.hooks.PreToolUse?.[0]?.matcher, 'Bash')
+  assert.equal(
+    claudeSettings.hooks.PreToolUse?.[0]?.hooks?.[0]?.command,
+    'node "$CLAUDE_PROJECT_DIR/extension/scripts/guard-node-test-timeout.mjs"',
+  )
+
+  // Assert: Antigravity protocol
+  assert.equal(agyDeny.status, 0)
+  assert.equal(JSON.parse(agyDeny.stdout).decision, 'deny')
+  assert.equal(agyAllow.status, 0)
+  assert.deepEqual(JSON.parse(agyAllow.stdout), { decision: 'allow' })
+
+  // Assert: Claude Code protocol
+  assert.equal(claudeDeny.status, 2)
+  assert.match(claudeDeny.stderr, /--test-timeout/)
+  assert.equal(claudeAllow.status, 0)
+})

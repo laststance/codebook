@@ -340,7 +340,7 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
   - Failure only CI shows, not reproduced by local stress run: before it becomes later candidate, run it under `.github/workflows/stress-ci.yml` (push to `stress/**` branch, inputs from `stress-ci.json` committed there): 200 runs per mode, plain and c8.
   - Experiment's own commit (with `stress-ci.json`) goes on top of commit under test, never as PR's head: `merge-pr.mjs` counts every workflow run of head commit.
   - Download cited artifacts into `artifacts/<cycle>/` with SHA-256 before their 7-day expiry.
-- Focused replay/workspace work: `pnpm --dir extension build` once, then `node --test extension/dist/tests/studyWorkspace*.test.js extension/dist/tests/playbackController.test.js` (every partition; `studyWorkspace.test.js` alone is one); reuse current build.
+- Focused replay/workspace work: `pnpm --dir extension build` once, then `node --test --test-timeout=60000 extension/dist/tests/studyWorkspace*.test.js extension/dist/tests/playbackController.test.js` (every partition; `studyWorkspace.test.js` alone is one); reuse current build. Every direct `node --test` call MUST pass a positive `--test-timeout` (`extension/scripts/guard-node-test-timeout.mjs` enforces this as a `PreToolUse` hook in `.agents/hooks.json` and `.claude/settings.json`, and `package.json` + `checkHealth.mjs` set `--test-timeout=60000` / `240000`).
 - `studyWorkspaceHarness.ts` = fixtures only; each harness makes own temp repo. Related race steps in one test; await each observable result before next action. Keep real timeouts, production deadlines, assertions.
 
 **Order and isolation.**
@@ -351,7 +351,7 @@ Formatting: `pnpm --dir extension format` / `format:check` and lint-staged hook 
 - Checkout untouched while package tests or `health` run.
 - Every `package.test.mjs` test failing with one sentence ("The checkout changed during compilation…"/"…packaging", "Package command failed: pnpm (<code>)", "Package command exceeded its time limit." after 3 min) → read first failure; no package defect; rerun on stable checkout.
 
-**Local shards.** Split whole files (one big file gains nothing): after build, `node --test --test-concurrency=4 --test-shard=1/4 extension/dist/tests/*.test.js` for all four indices, one file set and source, every exit 0; read-only shards may share build. Each shard own concurrency (4 × 4 = 16 processes): no unrestricted shards. Single runner stays default; measure before adding workers or CI jobs; keep Node's file isolation.
+**Local shards.** Split whole files (one big file gains nothing): after build, `node --test --test-timeout=60000 --test-concurrency=4 --test-shard=1/4 extension/dist/tests/*.test.js` for all four indices, one file set and source, every exit 0; read-only shards may share build. Each shard own concurrency (4 × 4 = 16 processes): no unrestricted shards. Single runner stays default; measure before adding workers or CI jobs; keep Node's file isolation.
 
 **CI Test shards.** `pnpm --dir extension test:shard --shard 3/14 --lanes 2`; `--list` prints plan.
 

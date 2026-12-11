@@ -11,7 +11,8 @@
       ".claude/restore-product-context.test.mjs"
     ],
     ".agents/hooks.json": [
-      ".claude/restore-product-context.test.mjs"
+      ".claude/restore-product-context.test.mjs",
+      "extension/scripts/tests/guardNodeTestTimeout.test.mjs"
     ],
     "extension/test-timings.json": [
       "extension/scripts/tests/testShards.test.mjs"
@@ -40,7 +41,11 @@
     ],
     ".claude/settings.json": [
       ".claude/restore-product-context.test.mjs",
-      "extension/scripts/tests/sessionWatch.test.mjs"
+      "extension/scripts/tests/sessionWatch.test.mjs",
+      "extension/scripts/tests/guardNodeTestTimeout.test.mjs"
+    ],
+    "extension/scripts/guard-node-test-timeout.mjs": [
+      "extension/scripts/tests/guardNodeTestTimeout.test.mjs"
     ],
     "extension/scripts/watch-background.mjs": [
       "extension/scripts/tests/watchBackground.test.mjs"
