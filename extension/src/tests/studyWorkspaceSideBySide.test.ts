@@ -2954,6 +2954,47 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         termD?.dispose()
         await harnessD.close()
       }
+
+      // Arrange (Case E): pty.close() fires BEFORE async tab removal (simulating VS Code firing pty.close() a tick before removing the Tab object) -> retirement must wait for the tab removal and retire the empty column instead of unlocking prematurely
+      const harnessE = await workspaceHarness(false)
+      await harnessE.reader.attach(harnessE.service)
+      readerSeams(harnessE).stopOwnTimer()
+      harnessE.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+      harnessE.focusMutableDraft('actions.ts', 1)
+      let termE: RunOutputTerminal | undefined
+      try {
+        const placementE =
+          await harnessE.reader.presentation.prepareOutputTerminalPlace!()
+        const nameE = 'Codebook · Script output async001'
+        termE = new RunOutputTerminal({
+          name: nameE,
+          editor: harnessE.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placementE.viewColumn, preserveFocus: true },
+          strictSequence: false,
+        })
+        await termE.ready(new AbortController().signal)
+        await placementE.finalizeAfterOpen(undefined, nameE)
+        assert.equal(harnessE.groups.length, 2)
+        // Fire noteTerminalClosed() (as pty.close() does) BEFORE the terminal tab disappears, then start release() and dispose the terminal tab asynchronously after a micro-delay
+        placementE.noteTerminalClosed?.()
+        let releaseDone = false
+        const releasingE = placementE.release().then(() => {
+          releaseDone = true
+        })
+        await Promise.resolve()
+        await Promise.resolve()
+        assert.equal(releaseDone, false)
+        assert.equal(harnessE.groups.length, 2)
+        // Now VS Code removes the terminal tab -> release() wakes and retires the empty Column 1 cleanly
+        termE.dispose()
+        await releasingE
+        assert.equal(harnessE.groups.length, 1)
+      } finally {
+        termE?.dispose()
+        await harnessE.close()
+      }
     },
   )
 })

@@ -759,8 +759,12 @@ interface OutputTerminalRetirementState {
   locked: boolean
   /** Count of focused stale-chat unlock attempts that returned no native lock-change report so a manually unlocked group never enters an infinite focus-stealing retry loop. */
   focusedStaleUnlockAttempts?: number
-  /** Whether this reservation's output terminal was already confirmed dismissed via `onUnexpectedClose` so retirement never matches a learner's same-name terminal. */
+  /** Whether this reservation's output terminal was already confirmed dismissed via `onUnexpectedClose` / `pty.close()`. */
   terminalClosed?: boolean
+  /** Whether `tabGroups.onDidChangeTabs` confirmed removal of a matching terminal tab for this reservation's close (preventing early unlock before an async tab removal while letting a learner's same-name terminal unlock once our tab leaves). */
+  ownedTabRemoved?: boolean
+  /** Timestamp of the most recent matching terminal-tab close event in this group so `pty.close()` arriving right after tab removal recognizes the tab is already gone. */
+  lastMatchingTabClosedAtMs?: number
   /** Whether a single window-focus re-lock repair listener is currently scheduled for this reused reservation. */
   relockScheduled?: boolean
   /** Whether a single window-focus unlock repair listener is currently scheduled for this newly allocated column. */
@@ -15942,23 +15946,84 @@ export class StudyWorkspace {
     )
   }
 
-  /** Latches confirmed manual dismissal of a run's output terminal and drops its live owned-label tracking immediately before `release()`. */
-  private noteOwnedOutputTerminalClosed(state: {
-    readonly identity: symbol
-    readonly reused: boolean
-    ownedTerminalLabel: string | undefined
-    terminalClosed?: boolean
-  }): void {
-    state.terminalClosed = true
-    const label = state.ownedTerminalLabel
-    if (label === undefined) return
-    state.ownedTerminalLabel = undefined
-    this.forgetOwnedOutputTerminalLabel(state.identity, label)
+  /** Reports whether `tab` closed inside `identity` (matching `tab.group` when supplied by VS Code, or falling back to label match in simplified harnesses). */
+  private isClosedTabInOwnedGroup(tab: vscode.Tab, identity: symbol): boolean {
+    const tabGroup = (tab as { readonly group?: vscode.TabGroup }).group
+    if (!tabGroup) return true
+    return this.editorGroupIdentities.get(tabGroup) === identity
+  }
+
+  /** Reports whether `event.closed` contains a terminal tab matching `state`'s label in `state.identity`. */
+  private closedEventMatchesOwnedTerminal(
+    event: vscode.TabChangeEvent,
+    state: OutputTerminalRetirementState,
+  ): boolean {
+    const target = state.ownedTerminalLabel ?? state.expectedTerminalLabel
+    if (target === undefined) return false
+    return event.closed.some(
+      (tab) =>
+        this.hasTerminalTabInput(tab) &&
+        tab.label === target &&
+        this.isClosedTabInOwnedGroup(tab, state.identity),
+    )
+  }
+
+  /** Updates `state`'s tab-close tracking after `onDidChangeTabs` reported removal of a matching terminal tab. */
+  private recordMatchingTabClose(
+    state: OutputTerminalRetirementState,
+    now: number,
+  ): void {
+    state.lastMatchingTabClosedAtMs = now
+    if (state.terminalClosed) state.ownedTabRemoved = true
+  }
+
+  /** Records matching terminal-tab removals from `tabGroups.onDidChangeTabs` so retirement waits for async tab removal even if `pty.close()` fires first, and unlocks cleanly beside a learner's same-name terminal once our tab leaves. */
+  private noteClosedOutputTerminalTabs(event: vscode.TabChangeEvent): void {
+    if (!this.ownedOutputTerminalStates.size || !event.closed.length) return
+    const now = performance.now()
+    for (const state of this.ownedOutputTerminalStates.values())
+      if (this.closedEventMatchesOwnedTerminal(event, state))
+        this.recordMatchingTabClose(state, now)
+  }
+
+  /** Reports whether a matching terminal-tab close event just arrived right before `pty.close()`. */
+  private wasMatchingTabJustClosed(state: {
+    readonly lastMatchingTabClosedAtMs?: number
+  }): boolean {
+    return (
+      state.lastMatchingTabClosedAtMs !== undefined &&
+      performance.now() - state.lastMatchingTabClosedAtMs <= 500
+    )
+  }
+
+  /** Clears a newly allocated group's live terminal label in {@link ownedOutputTerminalGroups} when `label` still matches. */
+  private clearLiveOwnedGroupLabel(
+    state: { readonly identity: symbol; readonly reused: boolean },
+    label: string,
+  ): void {
     if (
       !state.reused &&
       this.ownedOutputTerminalGroups.get(state.identity) === label
     )
       this.ownedOutputTerminalGroups.set(state.identity, undefined)
+  }
+
+  /** Latches confirmed terminal close (`pty.close()`) and drops live owned-label tracking immediately before `release()`, marking `ownedTabRemoved` only if tab removal was already observed right before `pty.close()`. */
+  private noteOwnedOutputTerminalClosed(state: {
+    readonly identity: symbol
+    readonly reused: boolean
+    ownedTerminalLabel: string | undefined
+    terminalClosed?: boolean
+    ownedTabRemoved?: boolean
+    readonly lastMatchingTabClosedAtMs?: number
+  }): void {
+    state.terminalClosed = true
+    if (this.wasMatchingTabJustClosed(state)) state.ownedTabRemoved = true
+    const label = state.ownedTerminalLabel
+    if (label === undefined) return
+    state.ownedTerminalLabel = undefined
+    this.forgetOwnedOutputTerminalLabel(state.identity, label)
+    this.clearLiveOwnedGroupLabel(state, label)
   }
 
   /** Collects the tracked identity symbols currently assigned to groups in `current`. */
@@ -17309,16 +17374,17 @@ export class StudyWorkspace {
     return (counts.get(target) ?? 0) > (priorCounts.get(target) ?? 0)
   }
 
-  /** Reports whether this reservation's verified or expected run output terminal tab is still present in the owned group (returning `false` immediately after confirmed dismissal so a learner's same-name terminal is never matched). */
+  /** Reports whether this reservation's verified or expected run output terminal tab is still present in the owned group (returning `false` immediately once both `pty.close()` and matching tab removal are confirmed so an async tab removal is still waited for while a learner's same-name terminal never blocks unlocking). */
   private hasOwnedOutputTerminalTab(state: {
     readonly identity: symbol
     readonly priorTerminalCounts: ReadonlyMap<string, number>
     readonly expectedTerminalLabel: string | undefined
     readonly ownedTerminalLabel: string | undefined
     readonly terminalClosed?: boolean
+    readonly ownedTabRemoved?: boolean
     readonly finalized: boolean
   }): boolean {
-    if (state.terminalClosed) return false
+    if (state.terminalClosed && state.ownedTabRemoved) return false
     const group = this.findTabGroupByIdentity(state.identity)
     if (!group) return false
     const target = state.ownedTerminalLabel ?? state.expectedTerminalLabel
@@ -23278,6 +23344,7 @@ export class StudyWorkspace {
     this.disposables.push(
       vscode.window.tabGroups.onDidChangeTabs((event) => {
         this.notePlacementTabEvent(event)
+        this.noteClosedOutputTerminalTabs(event)
         // The recorded groups follow the tabs that leave with a tab event only (Cursor 3.30.14's Close All Editors, Cycle 0133 D12).
         this.presentationGuards.noteObservedGroupTabs()
         // A click on a tab of another group can arrive as a tab event before its group event.
