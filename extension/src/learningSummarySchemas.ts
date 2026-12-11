@@ -17,11 +17,18 @@ const sourceReference = z.strictObject({
   snapshotUri: z.string().min(1).max(REFERENCE_LENGTH_LIMIT),
   sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
 })
-const terminalReference = z.strictObject({
-  kind: z.literal('terminal'),
-  configurationHash: z.string().regex(/^[a-f0-9]{64}$/),
-  captureHash: z.string().regex(/^[a-f0-9]{64}$/),
-})
+const terminalReference = z.union([
+  z.strictObject({
+    kind: z.literal('terminal'),
+    configurationHash: z.string().regex(/^[a-f0-9]{64}$/),
+    captureHash: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  z.strictObject({
+    kind: z.literal('terminal'),
+    configurationHash: z.string().regex(/^[a-f0-9]{64}$/),
+    captureHashRedacted: z.literal(true),
+  }),
+])
 const reference = z.union([sourceReference, terminalReference])
 
 /**

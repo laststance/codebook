@@ -51,6 +51,7 @@ import {
   openingServerEvent,
   restoreServerPlayhead,
 } from '../utils/buildServerReplayModel'
+import { declaredStopOfSnapshot } from '../utils/declaredStopOfSnapshot'
 import { NODE_EXTENSION_REPLAY_TEXT } from '../utils/describeExtensionReplay'
 import {
   describeNodeLearningSave,
@@ -94,6 +95,21 @@ import {
   type RecordedSourceReturn,
   recordedFrameLabel,
 } from './support'
+
+/** Extracts declared stop inspections for the active replay observation so Format 28 `inspection:<index>` keys preserve their display mode. */
+function stopInspectionsOfReplay(
+  bundle: Pick<PlaybackBundle, 'context' | 'projection'>,
+) {
+  const study = bundle.context?.study
+  const observation = bundle.projection.observation
+  return study && observation
+    ? declaredStopOfSnapshot(
+        study.configuration,
+        study.observations,
+        observation.id,
+      )?.stop.inspections
+    : undefined
+}
 
 /** Who asked for the open that a recording load serves, by its study: the Wiki's evidence open (`repository`), an agent's open (`forAgent`) or the learner's own (`study`, not for an agent); {@link ReplayOpening.loadPlayback} keeps it for the loads that restart that open. */
 interface LoadOrigin {
@@ -1999,7 +2015,10 @@ export class ReplayOpening {
             }
           : undefined,
         // The stop's recorded inspections, so a declared value outside the captured scopes stays inspectable; one array per stop, so presenting it again is no new selection.
-        recordedInspectionsOfObservation(bundle.projection.observation),
+        recordedInspectionsOfObservation(
+          bundle.projection.observation,
+          stopInspectionsOfReplay(bundle),
+        ),
       )
       watch.lap('debugger')
     }

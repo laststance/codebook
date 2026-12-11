@@ -549,6 +549,18 @@ export type RuntimeControl = Readonly<{
   outputLog?: (line: { level: 'info' | 'error'; text: string }) => void
   /** Reads, read-only, the secrets the learner typed in any run of the service as they stand at each read (the service's {@link StudyService.learnerSecretsOfRuns}), so the run's request facts cut a kept path at a secret of an earlier run too; absent for a run no service started, which then knows only its own. */
   learnerSecretsOfRuns?: () => ReadonlySet<string>
+  /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before a secret enters the page or response output. */
+  registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
+  /** Snapshots active window-wide learner secrets paired with the current monotonic secret epoch. */
+  snapshotLearnerSecrets?: () => {
+    readonly epoch: number
+    readonly secrets: ReadonlySet<string>
+  }
+  /** Runs a disk evidence write under a shared {@link SecretWriteGate} permit for `snapshot.epoch`, refusing with {@link StaleSecretSnapshotError} if a secret entered meanwhile. */
+  withSecretWritePermit?: <Value>(
+    snapshot: { readonly epoch: number; readonly secrets: ReadonlySet<string> },
+    work: () => Promise<Value>,
+  ) => Promise<Value>
 }>
 export type RuntimeSource = {
   source: string
@@ -715,6 +727,8 @@ export interface StudyRuntime {
   readonly learnerSecrets?: ReadonlySet<string>
   prepare(): Promise<void>
   view(): RuntimeView
+  /** In-memory-only structural receipts for the 13 correlation event types; never included in {@link view}, `runtime.json` or MCP responses. */
+  structuralEvents?(): readonly RecordedEvent[]
   /**
    * The masked output tail of the run's own API server, whatever the run's state; empty without one.
    * Called by the service for a preparation failure, which happens before the view carries the tail.
@@ -865,6 +879,7 @@ export interface StudyEnvironment {
     runId: string,
     history?: NodeServerHistorySink,
     privateRoots?: CauseRoots,
+    registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>,
   ): Promise<NodeServerRuntime>
   /**
    * Creates the node-script run of a parsed configuration ({@link NodeScriptRuntime}); its {@link NodeScriptRuntime.prepare} checks the source, asks the learner to confirm, then spawns and attaches. Environments without it read node-script as not ready.

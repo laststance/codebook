@@ -5,6 +5,7 @@ import { EVENT_DETAIL_LIMIT_BYTES } from '../constants'
 import { cutTextToFit } from '../utils/cutTextToFit'
 import { maskJournalDetail } from '../utils/maskJournalDetail'
 import { maskLearnerSecretData } from '../utils/maskLearnerSecretData'
+import { structuralEventDetail } from '../utils/structuralEventDetail'
 
 import { NANOSECONDS_PER_MILLISECOND } from './constants'
 
@@ -21,6 +22,7 @@ export interface RecordedEvent {
 /** An event stamped by {@link Evidence} before it decides whether to keep it: the event, its journal line and that line's size. */
 interface EventReceipt {
   event: RecordedEvent
+  structuralEvent?: RecordedEvent
   serialized: string
   bytes: number
 }
@@ -41,6 +43,8 @@ interface EvidenceLimits {
 /** Preserves receipt ordering and serializes disk writes without blocking debugger control. @example evidence.record('stopped', { generation: 1 }) */
 export class Evidence {
   readonly events: RecordedEvent[] = []
+  /** In-memory-only structural receipts for the 13 consumer event types, kept unmasked for internal correlation while `events` and `events.jsonl` stay masked. */
+  readonly structuralEvents: RecordedEvent[] = []
   readonly started = process.hrtime.bigint()
   failure?: string
   /**
@@ -119,10 +123,13 @@ export class Evidence {
    * @example this.receiptOf('input.accepted', { operationId: 'op' }).bytes // => 142
    */
   private receiptOf(type: string, detail: unknown): EventReceipt {
+    const sequence = this.events.length + 1
+    const elapsedMs = this.elapsedMs()
+    const wallTime = new Date().toISOString()
     const event = {
-      sequence: this.events.length + 1,
-      elapsedMs: this.elapsedMs(),
-      wallTime: new Date().toISOString(),
+      sequence,
+      elapsedMs,
+      wallTime,
       type,
       // A learner's secret never reaches the journal, whatever text carried it; a capture entry keeps Codebook's own phase name and reason code (Cycle 0171).
       detail: maskJournalDetail(
@@ -131,8 +138,24 @@ export class Evidence {
         this.learnerSecrets?.() ?? NO_SECRETS,
       ),
     }
+    const structural = structuralEventDetail(type, detail)
     const serialized = JSON.stringify(event) + '\n'
-    return { event, serialized, bytes: Buffer.byteLength(serialized) }
+    return {
+      event,
+      ...(structural !== undefined
+        ? {
+            structuralEvent: {
+              sequence,
+              elapsedMs,
+              wallTime,
+              type,
+              detail: structural,
+            },
+          }
+        : {}),
+      serialized,
+      bytes: Buffer.byteLength(serialized),
+    }
   }
 
   /**
@@ -170,10 +193,11 @@ export class Evidence {
    * @example this.retain(this.receiptOf('stopped', { generation: 1 })).sequence // => 1
    */
   private retain(receipt: EventReceipt): RecordedEvent {
-    const { serialized, bytes } = receipt
+    const { serialized, bytes, structuralEvent } = receipt
     // Retain the serialized observation, never a live object that later input acknowledgements can mutate.
     const captured: RecordedEvent = JSON.parse(serialized)
     this.events.push(captured)
+    if (structuralEvent) this.structuralEvents.push(structuralEvent)
     this.retainedBytes += bytes
     this.queuedBytes += bytes
     this.pending = this.pending

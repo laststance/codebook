@@ -11,7 +11,12 @@ import {
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { assertReadableStudyFormat } from './assertReadableStudyFormat'
+import {
+  assertArchiveFormat28Fields,
+  isCaptureHashWithheld,
+} from './format28Fields'
 import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
+import { effectiveEvidenceFormatOf } from './studyFormatOfConfiguration'
 import { validateConfiguredStudyEvidence } from './validateConfiguredStudyEvidence'
 
 /**
@@ -51,8 +56,9 @@ function isServerPauseBeforeFirstDraw(
   capture: ConfiguredStudy['captures'][number],
 ): boolean {
   return (
-    study.version === PAGE_NOT_DRAWN_STUDY_VERSION &&
+    effectiveEvidenceFormatOf(study) === PAGE_NOT_DRAWN_STUDY_VERSION &&
     capture.status === 'absent' &&
+    !isCaptureHashWithheld(study.version, capture) &&
     capture.phase === 'paused-server' &&
     study.observations.some(
       (observation) =>
@@ -76,6 +82,7 @@ function assertUndrawnPausesKeepNoImage(study: ConfiguredStudy): void {
       !study.captures.some(
         (capture) =>
           capture.status === 'absent' &&
+          !isCaptureHashWithheld(study.version, capture) &&
           capture.phase === observation.capturePhase &&
           // A study of one observation may name its image by phase alone, as the completeness check below allows.
           (capture.snapshotId === observation.id ||
@@ -97,6 +104,7 @@ export function decodeConfiguredStudy(
   assertReadableStudyFormat(value)
   const study = configuredStudySchema.parse(value)
   validateConfiguredStudyEvidence(study, workspaceKey)
+  assertArchiveFormat28Fields(study)
   if (!study.descriptor && study.captures.length)
     throw new Error('Configured evidence has no bound descriptor.')
   const phases = new Set<string>()
@@ -145,13 +153,26 @@ export function decodeConfiguredStudy(
   assertUndrawnPausesKeepNoImage(study)
   for (const step of study.learningSummary?.content.steps ?? []) {
     const reference = step.reference
-    if (!reference || !('captureHash' in reference)) continue
+    if (!reference) continue
+    if ('captureHash' in reference) {
+      if (
+        !study.captures.some(
+          (capture) =>
+            capture.phase === 'after' &&
+            capture.status === 'captured' &&
+            capture.hash === reference.captureHash,
+        )
+      )
+        throw new Error('Learning summary result frame changed.')
+      continue
+    }
     if (
+      'captureHashRedacted' in reference &&
       !study.captures.some(
         (capture) =>
           capture.phase === 'after' &&
-          capture.status === 'captured' &&
-          capture.hash === reference.captureHash,
+          (capture.status === 'captured' ||
+            isCaptureHashWithheld(study.version, capture)),
       )
     )
       throw new Error('Learning summary result frame changed.')
@@ -173,7 +194,8 @@ export function decodeConfiguredStudy(
         (capture) =>
           capture.status !== 'captured' &&
           !isPreparationWithoutApplication(study, capture) &&
-          !isServerPauseBeforeFirstDraw(study, capture),
+          !isServerPauseBeforeFirstDraw(study, capture) &&
+          !isCaptureHashWithheld(study.version, capture),
       ) ||
       !requiredPhases.every((phase) =>
         study.captures.some((capture) => capture.phase === phase),

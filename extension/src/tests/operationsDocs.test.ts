@@ -266,13 +266,13 @@ test('the README names operations, ask-learner, the masking behavior change and 
   )
   assert.ok(
     section.includes(
-      "and in the saved study Codebook's own sentences about a stop's image, so a value you type later in the run does not rewrite them. One limit remains: when a value you type later also occurs in an explanation, a fact it quotes, or a failed image's own error text, that the run saved before, the run's later checkpoints are refused, and what the run saved until then stays readable.",
+      "and in the saved study Codebook's own sentences about a stop's image, so a value you type later in the run does not rewrite them. A value you type later in the run, or in another run of the same window, that also occurs in an earlier saved explanation's prose, a cited fact (its value, `type:` result, `{ type }` marker or inspection path), a learning summary or a failed image's own error text no longer stops later checkpoints of that run",
     ),
   )
   assert.ok(section.includes('`[pending]`'))
   assert.ok(section.includes('`isError: true`'))
   assert.ok(section.includes('`NAVIGATION_NOT_SETTLED`'))
-  assert.ok(readme.includes('**MCP API 1.50**'))
+  assert.ok(readme.includes('**MCP API 1.51**'))
 })
 
 // protects=DX-11/DES-4: the help says when a saved-session run asks, what a decline does, how Review again works, the confirmation values, the learner-only setting and why a fresh run shows no dialog; fails_when=a rule leaves the section; no_claim=the wording's quality

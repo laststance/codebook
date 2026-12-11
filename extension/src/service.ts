@@ -39,6 +39,7 @@ import {
   MAINTENANCE_INTERVAL_MS,
   MAX_EXPLANATIONS,
   MAX_RUNS,
+  MAX_SECRET_EPOCH_RETRIES,
   MAX_UI_TEXT_CHARS,
   EXTENSION_CLICK_ACTION,
   NODE_SERVER_ACTION,
@@ -204,6 +205,7 @@ import {
   explanationPlace,
   type ExplanationPlace,
 } from './utils/explanationPlace'
+import type { DeclaredInspectionSpec } from './utils/format28Fields'
 import type { CodebookDiagnostic } from './utils/formatCodebookDiagnostic'
 import {
   fullLibraryMessage,
@@ -245,6 +247,7 @@ import { prepareNodeTestStudy } from './utils/prepareNodeTestStudy'
 import { prepareRepositoryStudy } from './utils/prepareRepositoryStudy'
 import { projectChromeExtensionHistory } from './utils/projectChromeExtensionHistory'
 import { projectChromeExtensionState } from './utils/projectChromeExtensionState'
+import { projectExplanationReceipt } from './utils/projectExplanationReceipt'
 import { projectNodeScriptState } from './utils/projectNodeScriptState'
 import { projectNodeServerHistory } from './utils/projectNodeServerHistory'
 import { projectNodeServerState } from './utils/projectNodeServerState'
@@ -253,6 +256,7 @@ import {
   type NodeTestHistoryState,
 } from './utils/projectNodeTestOutcome'
 import { projectPageLoadStatus } from './utils/projectPageLoadStatus'
+import { projectLiveExplanationForOutput } from './utils/projectResourceSecrets'
 import { readerNotFollowingRunRefusal } from './utils/readerNotFollowingRunRefusal'
 import { readLibraryPackageName } from './utils/readLibraryPackageName'
 import type { RepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
@@ -275,6 +279,10 @@ import {
   type CauseRoots,
 } from './utils/sanitizeCause'
 import { sanitizedStack } from './utils/sanitizedStack'
+import {
+  SecretWriteGate,
+  StaleSecretSnapshotError,
+} from './utils/secretWriteGate'
 import { settledWithin } from './utils/settledWithin'
 import { sleepUntilAborted } from './utils/sleepUntilAborted'
 import { snapshotSourceHashes } from './utils/snapshotSourceHashes'
@@ -348,7 +356,7 @@ function learningSummaryAdvice(
 const BROWSER_PROFILE_LEFT_ADVICE =
   'The run is released and its outcome is unchanged; only the folder of its own browser profile could not be removed. Do nothing: Codebook removes the folder at the start of a later run, after this editor window was closed or reloaded.'
 
-interface Explanation {
+export interface Explanation {
   id: string
   instanceId: string
   runId: string
@@ -807,6 +815,10 @@ export class StudyService {
   readonly records = new Map<string, StudyRecord>()
   /** The learner secrets of runs this service forgot; kept in memory only, so texts about those runs stay masked. */
   private readonly forgottenLearnerSecrets = new Set<string>()
+  /** Learner secrets registered through {@link registerLearnerSecrets}; kept for the service's lifetime alongside {@link forgottenLearnerSecrets}. */
+  private readonly registeredLearnerSecrets = new Set<string>()
+  /** Coordinates exclusive learner-secret registration against shared checkpoint publication permits. */
+  private readonly secretGate = new SecretWriteGate()
   recordings?: RecordingStore
   /** Whether this window can remove a saved study: what the window itself says at first (a remote window has no Trash), then what the last removal that moved its study or met the Trash's refusal told; written only by {@link recordStudyRemoval}. */
   private removalAvailability: StudyRemovalAvailability
@@ -926,8 +938,11 @@ export class StudyService {
    * @example this.learnerSecretsOfRuns().size // => 1 after one password was typed
    */
   private learnerSecretsOfRuns(): ReadonlySet<string> {
-    // Secrets of runs this service forgot stay masked, in memory only, for the service's lifetime.
-    const secrets = new Set<string>(this.forgottenLearnerSecrets)
+    // Secrets registered or from runs this service forgot stay masked, in memory only, for the service's lifetime.
+    const secrets = new Set<string>([
+      ...this.registeredLearnerSecrets,
+      ...this.forgottenLearnerSecrets,
+    ])
     for (const record of this.records.values()) {
       for (const secret of record.runtime?.learnerSecrets ?? [])
         // A runtime without ask-learner operations lists none.
@@ -937,6 +952,97 @@ export class StudyService {
         secrets.add(secret)
     }
     return secrets
+  }
+
+  /**
+   * Registers newly entered learner secrets exclusively on {@link secretGate}, draining any in-flight checkpoint publication and bumping the monotonic secret epoch before returning.
+   * Called by every production secret producer ({@link askLearnerSecretFor}, {@link ConfiguredBrowserRun}, {@link OwnedNodeServerRun}).
+   * @param values - One or more secret values to register; empty strings are ignored.
+   * @returns The secret epoch after registration completes.
+   * @example await service.registerLearnerSecrets(['hunter2'])
+   */
+  registerLearnerSecrets(values: Iterable<string>): Promise<number> {
+    const incoming = [...values].filter((value) => value !== '')
+    if (incoming.length === 0)
+      return Promise.resolve(this.secretGate.currentEpoch())
+    return this.secretGate.registerSecrets(() => {
+      let grew = false
+      for (const secret of incoming) {
+        if (!this.registeredLearnerSecrets.has(secret)) {
+          this.registeredLearnerSecrets.add(secret)
+          grew = true
+        }
+      }
+      return grew
+    })
+  }
+
+  /** Current monotonic learner-secret epoch, used by checkpoint publication and MCP response handoff checks. */
+  secretEpoch(): number {
+    return this.secretGate.currentEpoch()
+  }
+
+  /** Captures an immutable snapshot of active window-wide learner secrets paired with their current {@link secretEpoch}. */
+  snapshotLearnerSecrets(): { epoch: number; secrets: ReadonlySet<string> } {
+    return {
+      epoch: this.secretGate.currentEpoch(),
+      secrets: new Set(this.learnerSecretsOfRuns()),
+    }
+  }
+
+  /**
+   * Runs durable checkpoint staging and commit under a shared write permit for `snapshot.epoch`, refusing with {@link StaleSecretSnapshotError} if a secret entered after `snapshot` was taken.
+   * @param snapshot - The secret snapshot taken before projection.
+   * @param work - The staging and commit work to protect.
+   * @returns What `work` returns.
+   * @throws {@link StaleSecretSnapshotError} when the secret epoch moved or an unregistered mock secret appeared.
+   */
+  withSecretWritePermit<Value>(
+    snapshot: { epoch: number; secrets: ReadonlySet<string> },
+    work: () => Promise<Value>,
+  ): Promise<Value> {
+    return this.secretGate.withWritePermit(snapshot.epoch, () => {
+      for (const secret of this.learnerSecretsOfRuns()) {
+        if (!snapshot.secrets.has(secret))
+          throw new StaleSecretSnapshotError(
+            snapshot.epoch,
+            this.secretGate.currentEpoch(),
+          )
+      }
+      return work()
+    })
+  }
+
+  /** Persists `agent-explanation-<id>.json` under a shared {@link SecretWriteGate} permit with bounded stale-epoch retries so a concurrent secret registration in another run never overtakes the write. */
+  private async saveExplanationWithSecretPermit(
+    evidence: NonNullable<StudyRecord['runtime']>['evidence'],
+    explanation: Explanation,
+    stopInspections: readonly DeclaredInspectionSpec[],
+  ): Promise<void> {
+    for (let attempt = 0; ; attempt += 1) {
+      const secretSnapshot = this.snapshotLearnerSecrets()
+      try {
+        await this.withSecretWritePermit(secretSnapshot, async () => {
+          await evidence.save(
+            `agent-explanation-${explanation.id}.json`,
+            projectLiveExplanationForOutput(
+              explanation,
+              stopInspections,
+              secretSnapshot.secrets,
+            ),
+          )
+          await evidence.flush()
+        })
+        return
+      } catch (error) {
+        if (
+          error instanceof StaleSecretSnapshotError &&
+          attempt + 1 < MAX_SECRET_EPOCH_RETRIES
+        )
+          continue
+        throw error
+      }
+    }
   }
 
   /**
@@ -2830,9 +2936,28 @@ export class StudyService {
       input.learningSummary &&
       learningSummarySchema.parse(input.learningSummary)
     const snapshot = this.snapshot(record, input.snapshotUri)
-    // A path sent without its value: or type: prefix is saved under the one captured key that has it; the signature holds the keys as saved, so a retry in either spelling names the same content.
+    const stopInspections =
+      record.definition && record.runtime
+        ? declaredStopOfSnapshot(
+            record.definition.configuration,
+            record.runtime.view().snapshots,
+            snapshot.id,
+          )?.stop.inspections
+        : undefined
+    // Every returned receipt projects secret-colliding keys to `inspection:<index>` dynamically against current secrets, including cached idempotent retries.
+    const projectReceipt = (receipt: ExplanationReceipt): ExplanationReceipt =>
+      projectExplanationReceipt(
+        receipt,
+        stopInspections,
+        this.learnerSecretsOfRuns(),
+      )
+    // A path sent without its value: or type: prefix, or as Format 28 `inspection:<index>`, is saved under the one captured key it names; the signature holds the canonical keys so retries in any spelling match.
     const { paths: valuePaths, rewritten: rewrittenPaths } =
-      resolveCapturedFactPaths(input.valuePaths, snapshot.values)
+      resolveCapturedFactPaths(
+        input.valuePaths,
+        snapshot.values,
+        stopInspections,
+      )
     const signature = JSON.stringify([
       input.snapshotUri,
       input.sourceHash,
@@ -2847,7 +2972,9 @@ export class StudyService {
           'IDEMPOTENCY_CONFLICT',
           'Explanation key already names different content.',
         )
-      return previous.result
+      return this.learnerSecretsOfRuns().size === 0
+        ? previous.result
+        : previous.result.then(projectReceipt)
     }
     if (record.stopping)
       throw new StudyError(
@@ -2895,6 +3022,14 @@ export class StudyService {
         continue
       }
       const runtime = record.runtime?.view()
+      const afterHash = runtime?.captures.after?.renderer?.hash
+      const matchesAfterCapture =
+        runtime?.captures.after?.status === 'captured' &&
+        afterHash !== undefined &&
+        ('captureHash' in step.reference
+          ? step.reference.captureHash === afterHash
+          : maskLearnerSecretText(afterHash, this.learnerSecretsOfRuns()) !==
+            afterHash)
       if (
         step.evidence !== 'observed' ||
         !record.stopped ||
@@ -2903,8 +3038,7 @@ export class StudyService {
         !record.definition ||
         step.reference.configurationHash !==
           this.canonicalConfigurationHash(record, record.definition) ||
-        runtime.captures.after?.status !== 'captured' ||
-        step.reference.captureHash !== runtime.captures.after.renderer?.hash
+        !matchesAfterCapture
       )
         throw new StudyError(
           'INVALID_REFERENCE',
@@ -2959,9 +3093,10 @@ export class StudyService {
     const result = Promise.resolve().then(async () => {
       try {
         await record.runtime!.evidence.flush()
-        await record.runtime!.evidence.save(
-          `agent-explanation-${explanation.id}.json`,
+        await this.saveExplanationWithSecretPermit(
+          record.runtime!.evidence,
           explanation,
+          stopInspections ?? [],
         )
         record.runtime!.evidence.record('agent.explanation-saved', {
           id: explanation.id,
@@ -2973,10 +3108,11 @@ export class StudyService {
         })
         await record.runtime!.evidence.flush()
         record.explanations.set(explanation.id, explanation)
-        return {
+        // Project once at resolution time (idempotent via `projectReceiptPath` when cached retries re-project under later secrets) so same-key callers without secrets still share the exact pending promise reference.
+        return projectReceipt({
           explanationUri: this.uri(record.id, `explanations/${explanation.id}`),
           valuePaths,
-        }
+        })
       } catch (error) {
         throw this.explanationFailure(record, error)
       }
@@ -3814,6 +3950,40 @@ export class StudyService {
     return true
   }
 
+  /** Records the outcome of an atomic checkpoint's recording context write on `record.recordingReceipt` without discarding a newer revision's receipt. */
+  recordRecordingReceipt(
+    record: StudyRecord,
+    signature: string,
+    historyRevision: number,
+    savedContext?: { hash: string; context: { studyHash: string } },
+    contextFailure?: unknown,
+  ): void {
+    if (!record.recording) return
+    if (
+      record.recordingReceipt &&
+      record.recordingReceipt.historyRevision > historyRevision
+    )
+      return
+    if (savedContext) {
+      record.recordingReceipt = {
+        signature,
+        historyRevision,
+        status: 'saved',
+        contextHash: savedContext.hash,
+        studyHash: savedContext.context.studyHash,
+      }
+      return
+    }
+    if (contextFailure !== undefined) {
+      record.recordingReceipt = {
+        signature,
+        historyRevision,
+        status: 'failed',
+        reason: this.sanitizedCause(contextFailure),
+      }
+    }
+  }
+
   /** Saves context only after the matching learner archive; recording failure cannot rewrite its execution/history outcome. @example await service.saveRecordingContext(record, archive, revision) */
   async saveRecordingContext(
     record: StudyRecord,
@@ -3835,13 +4005,13 @@ export class StudyService {
     }
     record.recordingReceipt = receipt
     try {
+      const view = record.runtime?.view()
       const context = buildRecordingContext(
         archive,
-        // The journal as journaled: masking it whole would mask the generated fields the context joins on (an entry's type, a capture's phase) when a learner secret is entered later in the run (Cycle 0171).
-        record.runtime?.view().events ?? [],
+        // Prefer unmasked structural events when available so secrets entered later cannot corrupt event-join fields.
+        record.runtime?.structuralEvents?.() ?? view?.events ?? [],
         historyRevision,
-        // The only free text the context copies from the journal is masked by the secrets known now.
-        (text) => this.maskLearnerSecretsInText(text),
+        this.snapshotLearnerSecrets().secrets,
       )
       const saved = await this.recordings.saveContext(context)
       // A newer history/annotation owns success even when this older filesystem write finishes last.
@@ -4724,8 +4894,22 @@ export class StudyService {
               (runtime?.preparationHeldMs ?? 0) -
               observedAtMs,
           )
+    const projectedTerminalReference =
+      material.terminalReference &&
+      maskLearnerSecretText(
+        material.terminalReference.captureHash,
+        this.learnerSecretsOfRuns(),
+      ) !== material.terminalReference.captureHash
+        ? {
+            kind: 'terminal' as const,
+            configurationHash: material.terminalReference.configurationHash,
+            captureHashRedacted: true as const,
+          }
+        : material.terminalReference
     return {
       ...material,
+      // Project colliding terminal `captureHash` ONLY on the returned state view so `materialSignature` stays invariant across later secret registrations.
+      terminalReference: projectedTerminalReference,
       // Present while the run lacks a learning summary: the step to save one while explain still accepts a new key, the spent budget once it does not; gone once an explanation with a learning summary is saved.
       saveLearningSummary: learningSummaryAdvice(
         lacksLearningSummary,
@@ -5613,6 +5797,11 @@ export class StudyService {
             outputLog: (line) => this.writeOutputLine(line),
             // Read-only: a request path the run keeps is cut at a secret the learner typed in an earlier run too.
             learnerSecretsOfRuns: () => this.learnerSecretsOfRuns(),
+            registerLearnerSecrets: (values) =>
+              this.registerLearnerSecrets(values),
+            snapshotLearnerSecrets: () => this.snapshotLearnerSecrets(),
+            withSecretWritePermit: (snapshot, work) =>
+              this.withSecretWritePermit(snapshot, work),
           },
         )
         const acquired = record.runtime.view()
@@ -6454,6 +6643,7 @@ export class StudyService {
           logId: `${record.id}#${next.index}`,
         },
       )
+    await this.registerLearnerSecrets([secret])
     return this.action(input, { learnerSecret: secret })
   }
 
@@ -8025,6 +8215,7 @@ export class StudyService {
       record.id,
       state.history?.sink,
       runRoots,
+      (values) => this.registerLearnerSecrets(values),
     )
     state.run = run
     state.subscription = run.onDidChange(() => this.onNodeServerChange(record))

@@ -1,8 +1,13 @@
-import type { ConfiguredStudy } from '../configuredStudySchemas'
+import type {
+  ConfiguredObservation,
+  ConfiguredStudy,
+} from '../configuredStudySchemas'
 import {
   ENTRY_LOAD_OPERATION_KEY,
   OPERATIONS_CONFIG_VERSION,
   RECORDED_LOCATION_STUDY_VERSION,
+  REDACTED_CITATION_STUDY_VERSION,
+  REDACTION_MASK,
   REPOSITORY_CAPTURED_TYPES,
 } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -12,6 +17,11 @@ import { assertConfiguredDescriptor } from './assertConfiguredDescriptor'
 import { assertObservationFormatFields } from './assertObservationFormatFields'
 import { configuredStops } from './configuredStops'
 import { declaredOperationsOf } from './declaredOperationsOf'
+import {
+  assertNoFormat28FieldsBelow28,
+  resolveCitedFact,
+  resolveObservationInspections,
+} from './format28Fields'
 import { hasObservedOperationResult } from './hasObservedOperationResult'
 import { isCrossRuntimeStudy } from './isCrossRuntimeStudy'
 import { isSavedBindingReceiptAtStop } from './isSavedBindingReceiptAtStop'
@@ -28,6 +38,133 @@ import {
 import { studyHoldsLibraryFacts } from './studyHoldsLibraryFacts'
 import { validateOperationRecords } from './validateOperationRecords'
 
+/** Says whether a captured value for a `type:` inspection is an allowed JS type string (or Format 28 `[masked]`). */
+function isValidCapturedTypeValue(
+  capturedValue: ConfiguredObservation['values'][string] | undefined,
+  allowFormat28: boolean,
+): boolean {
+  if (allowFormat28 && capturedValue === REDACTION_MASK) return true
+  return REPOSITORY_CAPTURED_TYPES.some((type) => type === capturedValue)
+}
+
+/** Validates one declared stop inspection against its resolved captured/unavailable observation maps. */
+function assertDeclaredInspectionResult(
+  inspection: ReturnType<typeof configuredStops>[number]['inspections'][number],
+  values: ReadonlyMap<string, ConfiguredObservation['values'][string]>,
+  unavailable: ReadonlyMap<string, string>,
+  allowFormat28: boolean,
+  requiresFacts: boolean,
+): void {
+  const path = `${inspection.mode}:${inspection.path}`
+  if (values.has(path) === unavailable.has(path))
+    throw new Error(
+      'Configured inspection must have one captured or unavailable result.',
+    )
+  if (
+    inspection.mode === 'type' &&
+    values.has(path) &&
+    !isValidCapturedTypeValue(values.get(path), allowFormat28)
+  )
+    throw new Error('Configured type inspection is not a captured type string.')
+  // Partial source/value evidence remains readable, but it cannot qualify continuation or completed execution.
+  if (inspection.required && unavailable.has(path) && requiresFacts)
+    throw new Error(
+      'Configured completed or continued observation lacks a required fact.',
+    )
+}
+
+/** Validates captured and unavailable facts of one observation against its declared stop inspections. */
+function assertObservationFacts(
+  study: Omit<ConfiguredStudy, 'captures'>,
+  observation: ConfiguredObservation,
+  stop: ReturnType<typeof configuredStops>[number],
+  index: number,
+  continuedIndex: number,
+): Map<string, ConfiguredObservation['values'][string]> {
+  const allowFormat28 = study.version === REDACTED_CITATION_STUDY_VERSION
+  const { resolvedValues: values, resolvedUnavailable: unavailable } =
+    resolveObservationInspections(observation, stop.inspections, allowFormat28)
+  const declared = new Set(
+    stop.inspections.map(
+      (inspection) => `${inspection.mode}:${inspection.path}`,
+    ),
+  )
+  const hasUnknownPath = [...values.keys(), ...unavailable.keys()].some(
+    (path) => !declared.has(path),
+  )
+  if (hasUnknownPath || values.size + unavailable.size !== declared.size)
+    throw new Error(
+      'Configured captured facts differ from declared inspections.',
+    )
+  const requiresFacts =
+    study.finalOutcome === 'demonstrated' ||
+    Boolean(study.operation?.afterVerified) ||
+    continuedIndex >= index
+  for (const inspection of stop.inspections)
+    assertDeclaredInspectionResult(
+      inspection,
+      values,
+      unavailable,
+      allowFormat28,
+      requiresFacts,
+    )
+  return values
+}
+
+/** Validates interpretation identities and cited facts of one observation against its resolved captured values. */
+function assertObservationInterpretations(
+  observation: ConfiguredObservation,
+  stop: ReturnType<typeof configuredStops>[number],
+  values: ReadonlyMap<string, ConfiguredObservation['values'][string]>,
+  allowFormat28: boolean,
+  seenInterpretationIds: Set<string>,
+): void {
+  for (const interpretation of observation.interpretations) {
+    if (seenInterpretationIds.has(interpretation.id))
+      throw new Error('Configured study repeats an interpretation identity.')
+    seenInterpretationIds.add(interpretation.id)
+    const seenFactPaths = new Set<string>()
+    for (const fact of interpretation.facts) {
+      const canonicalPath = resolveCitedFact(
+        fact,
+        stop.inspections,
+        values,
+        allowFormat28,
+      )
+      if (seenFactPaths.has(canonicalPath))
+        throw new Error(
+          'Configured interpretation facts differ from its observation.',
+        )
+      seenFactPaths.add(canonicalPath)
+    }
+  }
+}
+
+/** Validates captured facts, unavailable reasons and interpretations of one observation against its declared stop inspections. */
+function assertObservationFactsAndInterpretations(
+  study: Omit<ConfiguredStudy, 'captures'>,
+  observation: ConfiguredObservation,
+  stop: ReturnType<typeof configuredStops>[number],
+  index: number,
+  continuedIndex: number,
+  seenInterpretationIds: Set<string>,
+): void {
+  const values = assertObservationFacts(
+    study,
+    observation,
+    stop,
+    index,
+    continuedIndex,
+  )
+  assertObservationInterpretations(
+    observation,
+    stop,
+    values,
+    study.version === REDACTED_CITATION_STUDY_VERSION,
+    seenInterpretationIds,
+  )
+}
+
 /** Validates sealed configured facts for archive and recording readers without requiring current files or granting runtime authority. @example validateConfiguredStudyEvidence(study, workspaceKey) // rejects altered source or pause */
 export function validateConfiguredStudyEvidence(
   study: Omit<ConfiguredStudy, 'captures'>,
@@ -35,7 +172,7 @@ export function validateConfiguredStudyEvidence(
 ): void {
   const configuration = study.configuration
   // A new save is the current format of its kind: format 7 or 8 for a version 3 configuration (studyFormatOfConfiguration), the recorded-location format for versions 1 and 2; an older archive keeps the format its configuration implied when it was saved.
-  // A format 26 study holds any version 3 configuration and is judged by its base format; versions 1 and 2 never hold it.
+  // Format 28 holds any configuration version and is judged by its base format; formats 7 to 27 hold version 3 only.
   if (
     configuration.version === OPERATIONS_CONFIG_VERSION
       ? !isReadableStudyFormatOfConfiguration(
@@ -43,10 +180,11 @@ export function validateConfiguredStudyEvidence(
           configuration,
         )
       : isOperationsStudyFormat(study.version) ||
-        (study.version !== RECORDED_LOCATION_STUDY_VERSION &&
+        (baseStudyFormatOf(study) !== RECORDED_LOCATION_STUDY_VERSION &&
           study.version !== legacyStudyFormatOfConfiguration(configuration))
   )
     throw new Error('Configured archive and intent versions disagree.')
+  assertNoFormat28FieldsBelow28(study)
   // Library facts exist exactly in a format 16, 17 or 18 study, whose configuration declares the library they describe.
   // Format 21 (a press) keeps the library facts exactly when the format of its configuration without the press does.
   const rulesVersion = studyRulesVersionOf(study)
@@ -92,7 +230,8 @@ export function validateConfiguredStudyEvidence(
   )
   const sessionOwners = new Map<string, string>(),
     participantSessions = new Map<string, string>(),
-    generations = new Map<string, number>()
+    generations = new Map<string, number>(),
+    seenInterpretationIds = new Set<string>()
   // A study of this format carries the receipt on every observation; one saved by 0.2.27 or older carries none (the legacy rule of isSavedBindingReceiptAtStop).
   const studyHasBindingReceipts = study.observations.some(
     (observation) => observation.source.binding !== undefined,
@@ -199,69 +338,14 @@ export function validateConfiguredStudyEvidence(
         if (frame.source && sha256(frame.source.text) !== frame.source.hash)
           throw new Error('Historical debugger source hash changed.')
     }
-    const values = new Map(Object.entries(observation.values)),
-      unavailable = new Map(
-        observation.unavailableValues.map((entry) => [
-          entry.path,
-          entry.reason,
-        ]),
-      )
-    const declared = new Set(
-      stop.inspections.map(
-        (inspection) => `${inspection.mode}:${inspection.path}`,
-      ),
+    assertObservationFactsAndInterpretations(
+      study,
+      observation,
+      stop,
+      index,
+      continuedIndex,
+      seenInterpretationIds,
     )
-    if (
-      unavailable.size !== observation.unavailableValues.length ||
-      [...values.keys(), ...unavailable.keys()].some(
-        (path) => !declared.has(path),
-      ) ||
-      values.size + unavailable.size !== declared.size
-    )
-      throw new Error(
-        'Configured captured facts differ from declared inspections.',
-      )
-    for (const inspection of stop.inspections) {
-      const path = `${inspection.mode}:${inspection.path}`
-      if (values.has(path) === unavailable.has(path))
-        throw new Error(
-          'Configured inspection must have one captured or unavailable result.',
-        )
-      if (
-        inspection.mode === 'type' &&
-        values.has(path) &&
-        !REPOSITORY_CAPTURED_TYPES.some((type) => type === values.get(path))
-      )
-        throw new Error(
-          'Configured type inspection is not a captured type string.',
-        )
-      // Partial source/value evidence remains readable, but it cannot qualify continuation or completed execution.
-      if (
-        inspection.required &&
-        unavailable.has(path) &&
-        (study.finalOutcome === 'demonstrated' ||
-          study.operation?.afterVerified ||
-          continuedIndex >= index)
-      )
-        throw new Error(
-          'Configured completed or continued observation lacks a required fact.',
-        )
-    }
-    for (const interpretation of observation.interpretations) {
-      if (
-        new Set(interpretation.facts.map((fact) => fact.path)).size !==
-          interpretation.facts.length ||
-        interpretation.facts.some(
-          (fact) =>
-            !values.has(fact.path) ||
-            JSON.stringify(values.get(fact.path)) !==
-              JSON.stringify(fact.value),
-        )
-      )
-        throw new Error(
-          'Configured interpretation facts differ from its observation.',
-        )
-    }
   }
   // Reloaded learning material cannot introduce links to a foreign run or changed captured source.
   if (study.learningSummary) {

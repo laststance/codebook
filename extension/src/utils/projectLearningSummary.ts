@@ -34,8 +34,10 @@ export function projectLearningSummary(
     const resultFrame = phases?.find(
       (phase) =>
         phase.phase === 'after' &&
-        phase.hash === reference.captureHash &&
-        phase.rendererConfirmedMs !== undefined,
+        phase.rendererConfirmedMs !== undefined &&
+        ('captureHash' in reference
+          ? phase.hash === reference.captureHash
+          : true),
     )
     // The renderer ACK follows the phase video frame; seeking to its earlier pixels receipt can show the preceding stream frame.
     if (resultFrame?.rendererConfirmedMs !== undefined)

@@ -1,25 +1,54 @@
-import { configuredObservationSchema } from '../configuredStudySchemas'
+import { isDeepStrictEqual } from 'node:util'
+
 import {
+  configuredObservationSchema,
+  type ConfiguredCitedFact,
+  type ConfiguredFactValue,
+  type ConfiguredObservation,
+  type ConfiguredStudy,
+} from '../configuredStudySchemas'
+import {
+  CAPTURE_HASH_WITHHELD_TEXT,
   IMAGE_CAPTURE_PENDING_TEXT,
+  MAX_UI_TEXT_CHARS,
   NO_CONFIRMED_IMAGE_TEXT,
+  OPERATIONS_CONFIG_VERSION,
+  REDACTED_CITATION_STUDY_VERSION,
+  REDACTION_MASK,
   REPOSITORY_BROWSER_ACTION,
   REPOSITORY_BROWSER_PROFILE,
 } from '../constants'
 import { EvidenceIntegrityError, StudyError } from '../errors'
 import type { LibraryRunFacts } from '../libraryRunFactsSchema'
+import type { RecordingContext } from '../recordingSchemas'
 import { readResource } from '../resources'
 import type { RetainedStudy } from '../retainedStudySchemas'
+import type { RecordedEvent } from '../runtimeSupport/evidence'
 import { sha256 } from '../runtimeSupport/utils/sha256'
-import type { StudyRecord, StudyService } from '../service'
+import type { Explanation, StudyRecord, StudyService } from '../service'
 
 import { withCanonicalPackageRoot } from './canonicalDefinition'
+import { declaredOperationsOf } from './declaredOperationsOf'
+import { declaredStopOfSnapshot } from './declaredStopOfSnapshot'
 import { decodeRetainedStudy } from './decodeRetainedStudy'
 import { describeStudy } from './describeStudy'
+import {
+  hasFormat28Fields,
+  savedInterpretationFactOf,
+  type DeclaredInspectionSpec,
+} from './format28Fields'
+import { formatMaskedBoundedText } from './formatMaskedBoundedText'
+import { hasUnmaskedLearnerSecret } from './hasNewlyKnownSecretInObservation'
+import { maskLearnerSecretText } from './maskLearnerSecretText'
 import { maskLearningSummaryText } from './maskLearningSummaryText'
 import { observationOfFormat } from './observationOfFormat'
 import { projectSavedOperations } from './projectSavedOperations'
+import { projectUnpersistedObservation } from './projectUnpersistedObservation'
 import { redactPreparedConfiguration } from './redactPreparedConfiguration'
-import { savedImageReasonOf } from './savedImageReasonOf'
+import {
+  isSaveDefaultImageSentence,
+  savedImageReasonOf,
+} from './savedImageReasonOf'
 import { savedPageRequestsOf } from './savedPageRequestsOf'
 import {
   studyFormatOfEvidence,
@@ -28,12 +57,78 @@ import {
 } from './studyFormatOfConfiguration'
 import { studyHoldsLibraryFacts } from './studyHoldsLibraryFacts'
 
+/** One unprojected observation captured from live snapshot state before secret projection against disk state. */
+interface RawCapturedObservation {
+  baseObservation: ConfiguredObservation
+  snapshotValues: Record<string, ConfiguredFactValue>
+  stopInspections: readonly DeclaredInspectionSpec[]
+  operationTitle?: string
+  explanations: readonly Explanation[]
+}
+
+/** One unprojected capture entry read from committed resources before secret projection. */
+type RawCapturedImage =
+  | {
+      phase: ConfiguredStudy['captures'][number]['phase']
+      snapshotId?: string
+      status: 'captured'
+      base64: string
+      hash: string
+    }
+  | {
+      phase: ConfiguredStudy['captures'][number]['phase']
+      snapshotId?: string
+      status: 'failed' | 'pending' | 'absent'
+      rawReason: string
+    }
+
+/** Immutable raw checkpoint payload captured from a live run so {@link projectCapturedStudy} can deterministically project it under the storage lock and retry on secret epoch drift. */
+export interface CapturedStudyRaw {
+  readonly id: string
+  readonly instanceId: string
+  readonly runId: string
+  readonly profile: typeof REPOSITORY_BROWSER_PROFILE
+  readonly workspaceKey: string
+  readonly createdAt: string
+  readonly state: ReturnType<StudyService['state']>['state']
+  readonly terminal: boolean
+  readonly finalOutcome: ReturnType<StudyService['state']>['finalOutcome']
+  readonly materialSignature: string
+  readonly rawReason?: string
+  readonly canonicalConfiguration: ConfiguredStudy['configuration']
+  readonly configurationHash: string
+  readonly descriptor: ConfiguredStudy['descriptor']
+  readonly viteVersion?: string
+  readonly expoVersion?: string
+  readonly library?: LibraryRunFacts
+  readonly firstExecutionObserved?: boolean
+  readonly operation: ConfiguredStudy['operation']
+  readonly operations?: ConfiguredStudy['operations']
+  readonly observations: readonly RawCapturedObservation[]
+  readonly captures: readonly RawCapturedImage[]
+  readonly summaryExplanation?: Explanation
+  readonly eventsSnapshot: readonly RecordedEvent[]
+}
+
+/** Options controlling authoritative disk-backed projection in {@link captureStudy} and {@link projectCapturedStudy}. */
+interface CaptureStudyOptions {
+  /** Authoritative prior archive read from disk under the storage lock. */
+  priorArchive?: RetainedStudy
+  /** Authoritative prior recording-context phases read from disk under the storage lock so already-frozen hashes stay paired with captures. */
+  priorContextPhases?: readonly RecordingContext['phases'][number][]
+  /** Frozen secret snapshot for this projection attempt. */
+  secrets?: ReadonlySet<string>
+  /** Immutable structural events captured synchronously with the checkpoint. */
+  eventsSnapshot?: readonly RecordedEvent[]
+  /** Already-captured raw payload to re-project without re-reading live state. */
+  capturedRaw?: CapturedStudyRaw
+  /** Optional observer invoked with the captured raw payload before projection, keeping `captureStudy` test mocks intact. */
+  onCapturedRaw?: (raw: CapturedStudyRaw) => void
+}
+
 /**
  * The facts of a declared library that no run ever prepared: `package` holds the declared folder until a name is known.
- * Called by {@link captureStudy} when a format 16, 17 or 18 study is saved without runtime library facts.
- * @param configuration - The sealed configuration of the study.
- * @returns The pending facts, or `undefined` when the configuration declares no library.
- * @example pendingLibraryFacts(configuration) // => { package: 'packages/widgets', packageRoot: 'packages/widgets', prepared: false, observation: 'pending' }
+ * Called by {@link projectCapturedStudy} when a format 16, 17 or 18 study is saved without runtime library facts.
  */
 function pendingLibraryFacts(
   configuration: unknown,
@@ -50,284 +145,798 @@ function pendingLibraryFacts(
   }
 }
 
-/** Copies only committed canonical evidence for {@link StudyWorkspace}; a changed read is discarded. @example await captureStudy(service, record, workspaceKey) */
-export async function captureStudy(
-  service: StudyService,
-  record: StudyRecord,
-  workspaceKey: string,
-): Promise<RetainedStudy | undefined> {
-  // Node source stops are live evidence only until the cross-runtime recording schema can retain them.
-  if (record.profile !== REPOSITORY_BROWSER_PROFILE) return undefined
-  const state = service.state(record),
-    signature = state.materialSignature,
-    runtime = record.runtime?.view()
-  // Evidence withdrawn after the state snapshot belongs to a newer checkpoint: discard this copy like the final signature check.
-  const readCommitted = async (
-    uri: string,
-  ): Promise<Awaited<ReturnType<typeof readResource>> | undefined> => {
-    try {
-      return await readResource(service, uri)
-    } catch (error) {
-      // Altered sealed bytes stay an integrity failure even when the state also changed meanwhile.
-      if (
-        error instanceof StudyError &&
-        !(error instanceof EvidenceIntegrityError) &&
-        error.code === 'EVIDENCE_UNAVAILABLE' &&
-        service.state(record).materialSignature !== signature
-      )
-        return undefined
-      throw error
-    }
-  }
-  const observations: RetainedStudy['observations'][number][] = []
-  const captures: RetainedStudy['captures'][number][] = []
-  for (const reference of state.observations) {
-    const snapshotUri = reference.snapshotUri
-    const snapshot = service.snapshot(record, snapshotUri)
-    const source = await readCommitted(`${snapshotUri}/source/typescript`)
-    if (source === undefined) return undefined
-    if (!('text' in source))
-      throw new Error('Captured TypeScript is unavailable.')
-    const committed = runtime?.events.find(
-      (event) =>
-        event.type === 'snapshot.committed' &&
-        event.detail &&
-        typeof event.detail === 'object' &&
-        'snapshotId' in event.detail &&
-        event.detail.snapshotId === snapshot.id,
-    )
-    if (!committed)
-      throw new Error('The snapshot has no committed receipt time.')
-    const interpretations = [...record.explanations.values()]
-      .filter((value) => value.snapshotUri === snapshotUri)
-      .map((value) => ({
-        id: value.id,
-        // The chat's words and the facts it quoted are masked by the learner's secrets (ENG-4).
-        text: service.maskLearnerSecretsInText(value.agentInterpretation),
-        createdAt: value.createdAt,
-        facts: service.maskLearnerSecretsInData(value.capturedFacts),
-      }))
-    // Versioned validators reject mixed evidence before any history or recording writer can accept it.
-    if (snapshot.actionId === REPOSITORY_BROWSER_ACTION) {
-      if (
-        record.profile !== REPOSITORY_BROWSER_PROFILE ||
-        source.text !== snapshot.source.text ||
-        committed.elapsedMs !== snapshot.elapsedMs ||
-        committed.wallTime !== snapshot.capturedAt
-      )
-        throw new Error(
-          'Configured snapshot differs from its committed source/receipt.',
-        )
-      // The format 8 pause fields and `pageRequests` are kept or dropped once, by observationOfFormat, when the study is assembled below; `pageRequests` is the pause's own fact, key for key (format 26), kept only when the saved schema accepts it, so one fact never fails the whole save.
-      // `preparationRequest` is a live field of the run resource; it is never saved, so the strict observation schema never sees it.
-      const {
-        preparationRequest: _preparationRequest,
-        pageRequests: _pageRequests,
-        ...saved
-      } = snapshot
-      observations.push(
-        configuredObservationSchema.parse({
-          ...saved,
-          ...savedPageRequestsOf(snapshot, record.runtime),
-          snapshotUri,
-          interpretations,
-        }),
-      )
-    }
-  }
-  const descriptor = describeStudy(
-    record.profile === REPOSITORY_BROWSER_PROFILE
-      ? { ...record, descriptor: record.definition?.descriptor }
-      : record,
+/** Looks up the declared title of an attributed `apiRequest`'s operation from the canonical configuration. */
+function operationTitleOf(
+  configuration: ConfiguredStudy['configuration'],
+  observation: ConfiguredObservation,
+): string | undefined {
+  if (
+    configuration.version !== OPERATIONS_CONFIG_VERSION ||
+    observation.apiRequest?.state !== 'attributed'
   )
-  for (const phase of record.profile === REPOSITORY_BROWSER_PROFILE &&
-  !record.definition
-    ? []
-    : descriptor.capturePhases) {
-    const current = state.captures.find((value) => value.phase === phase)
-    // New runtimes retain every committed pause; a pending next stop cannot overwrite its predecessor.
-    const references =
-      phase.startsWith('paused-') && runtime?.snapshotCaptures !== undefined
-        ? runtime.snapshots.length
-          ? runtime.snapshots
-              .filter((snapshot) => snapshot.capturePhase === phase)
-              .map((snapshot) => ({
-                phase,
-                snapshotId: snapshot.id,
-                ...runtime.snapshotCaptures![snapshot.id]!,
-                uri: service.uri(
-                  record.id,
-                  `snapshots/${encodeURIComponent(snapshot.id)}/image`,
-                ),
-              }))
-          : [
-              {
-                phase,
-                snapshotId: undefined,
-                status: current ? 'pending' : 'absent',
-                error: current?.error,
-                uri: undefined,
-              },
-            ]
-        : [
-            {
-              phase,
-              snapshotId: undefined,
-              status: current?.status ?? 'absent',
-              error: current?.error,
-              uri: current?.uri,
-            },
-          ]
-    for (const capture of references) {
-      const identity = capture.snapshotId
-        ? { phase, snapshotId: capture.snapshotId }
-        : { phase }
-      if (capture.status === 'captured') {
-        if (!capture.uri)
-          throw new Error('Confirmed image has no canonical resource.')
-        const image = await readCommitted(capture.uri)
-        if (image === undefined) return undefined
-        if (!('blob' in image))
-          throw new Error('Captured image is unavailable.')
-        captures.push({
-          ...identity,
-          status: 'captured',
-          base64: image.blob,
-          hash: sha256(Buffer.from(image.blob, 'base64')),
-        })
-      } else
-        // A withheld image, and a preparation pause before any page could be drawn, are saved as absent images with the runtime's reason sentence, so the saved format and older readers stay unchanged.
-        captures.push({
-          ...identity,
-          status:
-            capture.status === 'failed'
-              ? 'failed'
-              : capture.status === 'pending'
-                ? 'pending'
-                : 'absent',
-          // Codebook's own sentence is saved as it is, so a secret typed later cannot rewrite a saved entry; any other text is masked (Cycle 0171).
-          reason: savedImageReasonOf(
-            capture.error ??
-              (capture.status === 'pending'
-                ? IMAGE_CAPTURE_PENDING_TEXT
-                : NO_CONFIRMED_IMAGE_TEXT),
-            (text) => service.maskLearnerSecretsInText(text),
-          ),
-        })
+    return undefined
+  return declaredOperationsOf(configuration)[
+    observation.apiRequest.operation - 1
+  ]?.title
+}
+
+/** Verifies every cited fact of a live explanation against the live snapshot's values before projecting it to disk. */
+function buildSavedInterpretation(
+  explanation: Explanation,
+  snapshotValues: Record<string, ConfiguredFactValue>,
+  stopInspections: readonly DeclaredInspectionSpec[],
+  secrets: ReadonlySet<string>,
+): ConfiguredObservation['interpretations'][number] {
+  const facts: ConfiguredCitedFact[] = explanation.capturedFacts.map((fact) => {
+    if (
+      !(fact.path in snapshotValues) ||
+      !isDeepStrictEqual(snapshotValues[fact.path], fact.value)
+    )
+      throw new Error(
+        'Configured interpretation facts differ from live snapshot values.',
+      )
+    return savedInterpretationFactOf(fact, stopInspections, secrets)
+  })
+  return {
+    id: explanation.id,
+    text: formatMaskedBoundedText(
+      explanation.agentInterpretation,
+      secrets,
+      MAX_UI_TEXT_CHARS,
+    ),
+    createdAt: explanation.createdAt,
+    facts,
+  }
+}
+
+/** Says whether a previously persisted capture is terminal and must stay immutable across later checkpoints. */
+function isTerminalPersistedCapture(
+  capture: ConfiguredStudy['captures'][number],
+): boolean {
+  if (capture.status === 'captured' || capture.status === 'failed') return true
+  if (capture.status !== 'absent') return false
+  return (
+    ('hashRedacted' in capture && capture.hashRedacted === true) ||
+    !isSaveDefaultImageSentence(capture.reason)
+  )
+}
+
+/** Says whether `priorContextPhases` already persisted the exact `hash` for `(phase, snapshotId)` on disk (matching `snapshotId === undefined` only for the first capture of each phase, matching {@link buildRecordingContext}). */
+function isCaptureHashFrozenInPriorContext(
+  priorContextPhases: readonly RecordingContext['phases'][number][] | undefined,
+  phase: ConfiguredStudy['captures'][number]['phase'],
+  snapshotId: string | undefined,
+  hash: string,
+  allowUndefinedSnapshotFallback: boolean,
+): boolean {
+  return Boolean(
+    priorContextPhases?.some(
+      (entry) =>
+        entry.phase === phase &&
+        entry.hash === hash &&
+        (entry.snapshotId === snapshotId ||
+          (allowUndefinedSnapshotFallback && entry.snapshotId === undefined)),
+    ),
+  )
+}
+
+/** Projects one capture entry, preserving terminal persisted captures verbatim (and hashes already frozen in `priorContextPhases`) and withholding newly entering secret hashes as Format 28 `hashRedacted: true`. */
+function projectCaptureEntry(
+  rawCapture: RawCapturedImage,
+  priorCaptures: readonly ConfiguredStudy['captures'][number][],
+  secrets: ReadonlySet<string>,
+  priorContextPhases?: readonly RecordingContext['phases'][number][],
+  allowUndefinedSnapshotFallback = false,
+): ConfiguredStudy['captures'][number] {
+  const prior = priorCaptures.find(
+    (entry) =>
+      entry.phase === rawCapture.phase &&
+      entry.snapshotId === rawCapture.snapshotId,
+  )
+  if (prior && isTerminalPersistedCapture(prior)) return prior
+  const identity =
+    rawCapture.snapshotId !== undefined
+      ? { phase: rawCapture.phase, snapshotId: rawCapture.snapshotId }
+      : { phase: rawCapture.phase }
+  if (rawCapture.status === 'captured') {
+    const collides =
+      secrets.size > 0 && hasUnmaskedLearnerSecret(rawCapture.hash, secrets)
+    const alreadyInContext =
+      collides &&
+      isCaptureHashFrozenInPriorContext(
+        priorContextPhases,
+        rawCapture.phase,
+        rawCapture.snapshotId,
+        rawCapture.hash,
+        allowUndefinedSnapshotFallback,
+      )
+    if (collides && !alreadyInContext) {
+      return {
+        ...identity,
+        status: 'absent',
+        hashRedacted: true,
+        reason: CAPTURE_HASH_WITHHELD_TEXT,
+      }
+    }
+    return {
+      ...identity,
+      status: 'captured',
+      base64: rawCapture.base64,
+      hash: rawCapture.hash,
     }
   }
-  // Never combine a completed control state with evidence gathered across a different transition.
-  if (service.state(record).materialSignature !== signature) return undefined
-  const summaryExplanation = [...record.explanations.values()]
-    .filter((value) => value.learningSummary)
-    .at(-1)
-  const learningSummary = summaryExplanation?.learningSummary && {
-    // Only the free-text fields are masked; ids, references, evidence and from/to are structure the study checks again.
-    content: maskLearningSummaryText(
-      summaryExplanation.learningSummary,
-      (text) => service.maskLearnerSecretsInText(text),
+  return {
+    ...identity,
+    status: rawCapture.status,
+    reason: savedImageReasonOf(
+      rawCapture.rawReason,
+      (text) =>
+        formatMaskedBoundedText(text, secrets, MAX_UI_TEXT_CHARS) ||
+        REDACTION_MASK,
     ),
+  }
+}
+
+/** Projects one observation: preserving already-persisted observations verbatim (appending only new explanations) and projecting unpersisted ones via {@link projectUnpersistedObservation}. */
+function projectObservationEntry(
+  rawObs: RawCapturedObservation,
+  priorObservations: readonly ConfiguredObservation[],
+  secrets: ReadonlySet<string>,
+): ConfiguredObservation {
+  const prior = priorObservations.find(
+    (entry) => entry.id === rawObs.baseObservation.id,
+  )
+  if (prior) {
+    const persistedIds = new Set(prior.interpretations.map((item) => item.id))
+    const appended = rawObs.explanations
+      .filter((explanation) => !persistedIds.has(explanation.id))
+      .map((explanation) =>
+        buildSavedInterpretation(
+          explanation,
+          rawObs.snapshotValues,
+          rawObs.stopInspections,
+          secrets,
+        ),
+      )
+    return appended.length === 0
+      ? prior
+      : { ...prior, interpretations: [...prior.interpretations, ...appended] }
+  }
+  const interpretations = rawObs.explanations.map((explanation) =>
+    buildSavedInterpretation(
+      explanation,
+      rawObs.snapshotValues,
+      rawObs.stopInspections,
+      secrets,
+    ),
+  )
+  return projectUnpersistedObservation(
+    { ...rawObs.baseObservation, interpretations },
+    rawObs.stopInspections,
+    secrets,
+    rawObs.operationTitle,
+  )
+}
+
+/** Projects the saved learning summary: freezing matching `explanationId` verbatim, otherwise masking prose and redacting colliding terminal `captureHash` references. */
+function projectSummaryEntry(
+  summaryExplanation: Explanation | undefined,
+  priorSummary: ConfiguredStudy['learningSummary'],
+  projectedCaptures: readonly ConfiguredStudy['captures'][number][],
+  secrets: ReadonlySet<string>,
+): ConfiguredStudy['learningSummary'] {
+  if (!summaryExplanation?.learningSummary) return undefined
+  // Freeze only when the persisted summary has the same `explanationId`; a newer summary explanation replaces via first-write masking.
+  if (priorSummary?.explanationId === summaryExplanation.id) return priorSummary
+  const afterHashWithheld = projectedCaptures.some(
+    (capture) =>
+      capture.phase === 'after' &&
+      capture.status === 'absent' &&
+      'hashRedacted' in capture &&
+      capture.hashRedacted === true,
+  )
+  const masked = maskLearningSummaryText(
+    summaryExplanation.learningSummary,
+    (text) => maskLearnerSecretText(text, secrets),
+  )
+  const steps = masked.steps.map((step) => {
+    const reference = step.reference
+    if (!reference || !('captureHash' in reference)) return step
+    const hashCollides =
+      afterHashWithheld ||
+      (secrets.size > 0 &&
+        hasUnmaskedLearnerSecret(reference.captureHash, secrets))
+    if (!hashCollides) return step
+    return {
+      ...step,
+      reference: {
+        kind: 'terminal' as const,
+        configurationHash: reference.configurationHash,
+        captureHashRedacted: true as const,
+      },
+    }
+  })
+  return {
+    content: { ...masked, steps },
     explanationId: summaryExplanation.id,
     createdAt: summaryExplanation.createdAt,
   }
-  // The saved study carries the canonical redacted configuration (secret and unresolved prepared texts masked), never the declared texts.
-  // The states are frozen at the first capture: a text still unresolved then stays masked in every later checkpoint, so the saved configuration and its hash never change (ENG-3).
-  record.canonicalTextStates ??= [...(runtime?.preparedTextStates ?? [])]
-  const redactedConfiguration = redactPreparedConfiguration(
-    record.configuration,
-    record.canonicalTextStates,
-    'canonical',
+}
+
+/** Reads one committed MCP resource while discarding transient unavailability caused by concurrent state transitions. */
+async function readCommittedResource(
+  service: StudyService,
+  record: StudyRecord,
+  signature: string,
+  uri: string,
+): Promise<Awaited<ReturnType<typeof readResource>> | undefined> {
+  try {
+    return await readResource(service, uri)
+  } catch (error) {
+    if (
+      error instanceof StudyError &&
+      !(error instanceof EvidenceIntegrityError) &&
+      error.code === 'EVIDENCE_UNAVAILABLE' &&
+      service.state(record).materialSignature !== signature
+    )
+      return undefined
+    throw error
+  }
+}
+
+/** Finds the committed receipt event for `snapshotId` in `eventsSnapshot`. */
+function findSnapshotCommittedEvent(
+  eventsSnapshot: readonly RecordedEvent[],
+  snapshotId: string,
+): RecordedEvent | undefined {
+  return eventsSnapshot.find(
+    (event) =>
+      event.type === 'snapshot.committed' &&
+      typeof event.detail === 'object' &&
+      event.detail !== null &&
+      (event.detail as { snapshotId?: unknown }).snapshotId === snapshotId,
   )
-  // E10: a nested run saves the canonical repository-relative real path of its folder (a symlinked alias saves its target); the declared value stays in the run's evidence journal.
-  // A declared alias that resolved to the repository root (runtime value ".") is a root run: its saved configuration drops the field and keeps the root run's format.
-  const canonicalConfiguration = withCanonicalPackageRoot(
-    redactedConfiguration,
-    runtime?.nextPackageRoot,
+}
+
+/** Verifies that a snapshot's committed receipt time and source text agree with its committed resource. */
+function assertCommittedSnapshotIntegrity(
+  snapshot: ReturnType<StudyService['snapshot']>,
+  sourceText: string,
+  committed: RecordedEvent | undefined,
+): void {
+  if (!committed) throw new Error('The snapshot has no committed receipt time.')
+  if (
+    sourceText !== snapshot.source.text ||
+    committed.elapsedMs !== snapshot.elapsedMs ||
+    committed.wallTime !== snapshot.capturedAt
   )
-  // Fixed by the sealed configuration, except that a Next study takes format 12 from its first module-evaluation or preparation observation on, and a version 3 study takes format 26 from its first pause with a pageRequests fact on; the runtime's format 8 pause fields are written only in format 8 rules.
-  const studyVersion = studyFormatOfEvidence(
+    throw new Error(
+      'Configured snapshot differs from its committed source/receipt.',
+    )
+}
+
+/** Reads and validates one committed snapshot and its explanations into raw checkpoint form, returning `undefined` on live drift. */
+async function captureOneRawObservation(options: {
+  service: StudyService
+  record: StudyRecord
+  signature: string
+  snapshotUri: string
+  runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined
+  eventsSnapshot: readonly RecordedEvent[]
+  canonicalConfiguration: ConfiguredStudy['configuration']
+  explanationsSnapshot: readonly Explanation[]
+}): Promise<RawCapturedObservation | 'skip' | undefined> {
+  const {
+    service,
+    record,
+    signature,
+    snapshotUri,
+    runtime,
+    eventsSnapshot,
     canonicalConfiguration,
-    observations,
+    explanationsSnapshot,
+  } = options
+  const snapshot = service.snapshot(record, snapshotUri)
+  const source = await readCommittedResource(
+    service,
+    record,
+    signature,
+    `${snapshotUri}/source/typescript`,
   )
-  // Format 21 (a press) keeps the library facts of the format its configuration takes without the press.
+  if (source === undefined) return undefined
+  if (!('text' in source))
+    throw new Error('Captured TypeScript is unavailable.')
+  const committed = findSnapshotCommittedEvent(eventsSnapshot, snapshot.id)
+  if (!committed) throw new Error('The snapshot has no committed receipt time.')
+  if (snapshot.actionId !== REPOSITORY_BROWSER_ACTION) return 'skip'
+  assertCommittedSnapshotIntegrity(snapshot, source.text, committed)
+  const {
+    preparationRequest: _preparationRequest,
+    pageRequests: _pageRequests,
+    ...saved
+  } = snapshot
+  const baseObservation = configuredObservationSchema.parse({
+    ...saved,
+    ...savedPageRequestsOf(snapshot, record.runtime),
+    snapshotUri,
+    interpretations: [],
+  })
+  const stopInspections =
+    declaredStopOfSnapshot(
+      canonicalConfiguration,
+      runtime?.snapshots ?? [],
+      snapshot.id,
+    )?.stop.inspections ?? []
+  return {
+    baseObservation,
+    snapshotValues: { ...snapshot.values },
+    stopInspections,
+    operationTitle: operationTitleOf(canonicalConfiguration, baseObservation),
+    explanations: explanationsSnapshot.filter(
+      (value) => value.snapshotUri === snapshotUri,
+    ),
+  }
+}
+
+/** Captures raw committed observations and their explanations for one checkpoint signature. */
+async function captureRawObservations(options: {
+  service: StudyService
+  record: StudyRecord
+  signature: string
+  stateObservations: ReturnType<StudyService['state']>['observations']
+  runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined
+  eventsSnapshot: readonly RecordedEvent[]
+  canonicalConfiguration: ConfiguredStudy['configuration']
+  explanationsSnapshot: readonly Explanation[]
+}): Promise<RawCapturedObservation[] | undefined> {
+  const observations: RawCapturedObservation[] = []
+  for (const reference of options.stateObservations) {
+    const captured = await captureOneRawObservation({
+      service: options.service,
+      record: options.record,
+      signature: options.signature,
+      snapshotUri: reference.snapshotUri,
+      runtime: options.runtime,
+      eventsSnapshot: options.eventsSnapshot,
+      canonicalConfiguration: options.canonicalConfiguration,
+      explanationsSnapshot: options.explanationsSnapshot,
+    })
+    if (captured === undefined) return undefined
+    if (captured !== 'skip') observations.push(captured)
+  }
+  return observations
+}
+
+/** Enumerates paused-phase capture references from live snapshot captures when available. */
+function pausedCaptureReferences(
+  service: StudyService,
+  record: StudyRecord,
+  phase: ConfiguredStudy['captures'][number]['phase'],
+  current: ReturnType<StudyService['state']>['captures'][number] | undefined,
+  runtime: NonNullable<ReturnType<NonNullable<StudyRecord['runtime']>['view']>>,
+) {
+  if (!runtime.snapshots.length)
+    return [
+      {
+        phase,
+        snapshotId: undefined,
+        status: current ? 'pending' : 'absent',
+        error: current?.error,
+        uri: undefined,
+      },
+    ]
+  return runtime.snapshots
+    .filter((snapshot) => snapshot.capturePhase === phase)
+    .map((snapshot) => ({
+      phase,
+      snapshotId: snapshot.id,
+      ...runtime.snapshotCaptures![snapshot.id]!,
+      uri: service.uri(
+        record.id,
+        `snapshots/${encodeURIComponent(snapshot.id)}/image`,
+      ),
+    }))
+}
+
+/** Enumerates the capture references belonging to one capture phase of a live run. */
+function captureReferencesForPhase(
+  service: StudyService,
+  record: StudyRecord,
+  phase: ConfiguredStudy['captures'][number]['phase'],
+  current: ReturnType<StudyService['state']>['captures'][number] | undefined,
+  runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
+) {
+  if (phase.startsWith('paused-') && runtime?.snapshotCaptures !== undefined)
+    return pausedCaptureReferences(service, record, phase, current, runtime)
+  return [
+    {
+      phase,
+      snapshotId: undefined,
+      status: current?.status ?? 'absent',
+      error: current?.error,
+      uri: current?.uri,
+    },
+  ]
+}
+
+/** Builds a raw non-captured (`failed`, `pending`, or `absent`) capture entry. */
+function nonCapturedRawImage(
+  capture: ReturnType<typeof captureReferencesForPhase>[number],
+): RawCapturedImage {
+  const status =
+    capture.status === 'failed'
+      ? 'failed'
+      : capture.status === 'pending'
+        ? 'pending'
+        : 'absent'
+  const fallbackReason =
+    status === 'pending' ? IMAGE_CAPTURE_PENDING_TEXT : NO_CONFIRMED_IMAGE_TEXT
+  return {
+    phase: capture.phase,
+    ...(capture.snapshotId !== undefined
+      ? { snapshotId: capture.snapshotId }
+      : {}),
+    status,
+    rawReason: capture.error ?? fallbackReason,
+  }
+}
+
+/** Reads one capture reference into its unprojected archive form, returning `undefined` when live state drifted. */
+async function captureOneRawImage(
+  service: StudyService,
+  record: StudyRecord,
+  signature: string,
+  capture: ReturnType<typeof captureReferencesForPhase>[number],
+): Promise<RawCapturedImage | undefined> {
+  if (capture.status !== 'captured') return nonCapturedRawImage(capture)
+  if (!capture.uri)
+    throw new Error('Confirmed image has no canonical resource.')
+  const image = await readCommittedResource(
+    service,
+    record,
+    signature,
+    capture.uri,
+  )
+  if (image === undefined) return undefined
+  if (!('blob' in image)) throw new Error('Captured image is unavailable.')
+  return {
+    phase: capture.phase,
+    ...(capture.snapshotId !== undefined
+      ? { snapshotId: capture.snapshotId }
+      : {}),
+    status: 'captured',
+    base64: image.blob,
+    hash: sha256(Buffer.from(image.blob, 'base64')),
+  }
+}
+
+/** Captures raw committed image blobs and non-captured reasons for all declared phases of one checkpoint signature. */
+async function captureRawCaptures(options: {
+  service: StudyService
+  record: StudyRecord
+  signature: string
+  stateCaptures: ReturnType<StudyService['state']>['captures']
+  runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined
+}): Promise<RawCapturedImage[] | undefined> {
+  const { service, record, signature, stateCaptures, runtime } = options
+  if (record.profile !== REPOSITORY_BROWSER_PROFILE || !record.definition)
+    return []
+  const descriptor = describeStudy({
+    ...record,
+    descriptor: record.definition.descriptor,
+  })
+  const captures: RawCapturedImage[] = []
+  for (const phase of descriptor.capturePhases) {
+    const current = stateCaptures.find((value) => value.phase === phase)
+    const references = captureReferencesForPhase(
+      service,
+      record,
+      phase,
+      current,
+      runtime,
+    )
+    for (const capture of references) {
+      const entry = await captureOneRawImage(
+        service,
+        record,
+        signature,
+        capture,
+      )
+      if (entry === undefined) return undefined
+      captures.push(entry)
+    }
+  }
+  return captures
+}
+
+/** Extracts optional bundler version and library fields from a repository-browser runtime view. */
+function optionalBrowserMetadata(
+  runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
+) {
+  if (runtime?.profile !== REPOSITORY_BROWSER_PROFILE)
+    return { operation: undefined }
+  return {
+    ...(runtime.viteVersion ? { viteVersion: runtime.viteVersion } : {}),
+    ...(runtime.expoVersion ? { expoVersion: runtime.expoVersion } : {}),
+    ...(runtime.library ? { library: runtime.library } : {}),
+    operation: runtime.operation,
+  }
+}
+
+/** Extracts optional browser-runtime metadata and projected operations from the live runtime view and immutable event snapshot. */
+function optionalRuntimeFields(
+  runtime: ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
+  eventsSnapshot: readonly RecordedEvent[],
+) {
+  return {
+    ...optionalBrowserMetadata(runtime),
+    ...(runtime?.firstExecutionObserved === false
+      ? { firstExecutionObserved: false }
+      : {}),
+    ...(runtime?.operations?.length
+      ? {
+          operations: projectSavedOperations(
+            runtime.operations,
+            eventsSnapshot,
+          ),
+        }
+      : {}),
+  }
+}
+
+/** Snapshots the live runtime's in-memory structural events (falling back to regular view events when absent). */
+function snapshotRuntimeEvents(
+  runtime: StudyRecord['runtime'],
+  runtimeView:
+    ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
+): readonly RecordedEvent[] {
+  const source = runtime?.structuralEvents?.() ?? runtimeView?.events
+  return source ? [...source] : []
+}
+
+/** Builds the canonical sealed configuration and immutable event list for one live checkpoint capture. */
+function prepareRawCaptureInputs(
+  record: Extract<StudyRecord, { profile: typeof REPOSITORY_BROWSER_PROFILE }>,
+  runtimeView:
+    ReturnType<NonNullable<StudyRecord['runtime']>['view']> | undefined,
+  eventsSnapshotOverride?: readonly RecordedEvent[],
+) {
+  const eventsSnapshot =
+    eventsSnapshotOverride ?? snapshotRuntimeEvents(record.runtime, runtimeView)
+  record.canonicalTextStates ??= [...(runtimeView?.preparedTextStates ?? [])]
+  const canonicalConfiguration = withCanonicalPackageRoot(
+    redactPreparedConfiguration(
+      record.configuration,
+      record.canonicalTextStates,
+      'canonical',
+    ),
+    runtimeView?.nextPackageRoot,
+  )
+  return { eventsSnapshot, canonicalConfiguration }
+}
+
+/** Captures raw committed study resources for one checkpoint signature without projecting secrets or mutating disk. */
+export async function captureStudyRaw(
+  service: StudyService,
+  record: StudyRecord,
+  workspaceKey: string,
+  eventsSnapshotOverride?: readonly RecordedEvent[],
+): Promise<CapturedStudyRaw | undefined> {
+  if (record.profile !== REPOSITORY_BROWSER_PROFILE) return undefined
+  const state = service.state(record)
+  const signature = state.materialSignature
+  const runtime = record.runtime?.view()
+  const { eventsSnapshot, canonicalConfiguration } = prepareRawCaptureInputs(
+    record,
+    runtime,
+    eventsSnapshotOverride,
+  )
+  const explanationsSnapshot = [...record.explanations.values()]
+  const observations = await captureRawObservations({
+    service,
+    record,
+    signature,
+    stateObservations: state.observations,
+    runtime,
+    eventsSnapshot,
+    canonicalConfiguration,
+    explanationsSnapshot,
+  })
+  if (observations === undefined) return undefined
+  const captures = await captureRawCaptures({
+    service,
+    record,
+    signature,
+    stateCaptures: state.captures,
+    runtime,
+  })
+  if (captures === undefined) return undefined
+  if (service.state(record).materialSignature !== signature) return undefined
+  return {
+    id: `${service.instanceId}_${record.id}`,
+    instanceId: service.instanceId,
+    runId: record.id,
+    profile: record.profile,
+    workspaceKey,
+    createdAt: state.createdAt,
+    state: state.state,
+    terminal: record.stopped || state.resourcesReleased,
+    finalOutcome: state.finalOutcome,
+    materialSignature: signature,
+    rawReason: state.terminalReason ?? state.cleanupError?.message,
+    canonicalConfiguration,
+    configurationHash: sha256(JSON.stringify(canonicalConfiguration)),
+    descriptor: record.definition?.descriptor,
+    ...optionalRuntimeFields(runtime, eventsSnapshot),
+    observations,
+    captures,
+    summaryExplanation: explanationsSnapshot
+      .filter((value) => value.learningSummary)
+      .at(-1),
+    eventsSnapshot,
+  }
+}
+
+/** Resolves the terminal/status reason, preserving an already-persisted reason when the study is already terminal or carries the exact same cryptographic `materialSignature` (which hashes `terminalReason` and `cleanupError`), or masking a fresh one. */
+function resolvedStudyReason(
+  rawReason: string | undefined,
+  materialSignature: string,
+  priorArchive: RetainedStudy | undefined,
+  secrets: ReadonlySet<string>,
+): string | undefined {
+  if (
+    priorArchive?.reason !== undefined &&
+    (priorArchive.terminal ||
+      priorArchive.materialSignature === materialSignature)
+  )
+    return priorArchive.reason
+  if (!rawReason) return undefined
+  return (
+    formatMaskedBoundedText(rawReason, secrets, MAX_UI_TEXT_CHARS) || undefined
+  )
+}
+
+/** Computes optional library and server-render evidence flags without emitting explicit `undefined` keys. */
+function optionalStudyEvidenceFlags(
+  raw: CapturedStudyRaw,
+  studyVersion: RetainedStudy['version'],
+  rulesVersion: number,
+) {
+  const holdsLibrary = studyHoldsLibraryFacts(
+    rulesVersion,
+    raw.canonicalConfiguration,
+  )
+  const hasServerRenderEvidence = usesServerRenderEvidence({
+    version: studyVersion,
+    configuration: raw.canonicalConfiguration,
+  })
+  return {
+    ...(holdsLibrary
+      ? {
+          library:
+            raw.library ?? pendingLibraryFacts(raw.canonicalConfiguration),
+        }
+      : {}),
+    ...(hasServerRenderEvidence && raw.firstExecutionObserved === false
+      ? { firstExecutionObserved: false as const }
+      : {}),
+  }
+}
+
+/** Computes the optional study-level metadata fields without emitting explicit `undefined` keys. */
+function optionalStudyFields(
+  raw: CapturedStudyRaw,
+  studyVersion: RetainedStudy['version'],
+  rulesVersion: number,
+  priorArchive: RetainedStudy | undefined,
+  learningSummary: ConfiguredStudy['learningSummary'],
+  secrets: ReadonlySet<string>,
+) {
+  const reason = resolvedStudyReason(
+    raw.rawReason,
+    raw.materialSignature,
+    priorArchive,
+    secrets,
+  )
+  return {
+    ...(raw.viteVersion ? { viteVersion: raw.viteVersion } : {}),
+    ...(raw.expoVersion ? { expoVersion: raw.expoVersion } : {}),
+    ...optionalStudyEvidenceFlags(raw, studyVersion, rulesVersion),
+    ...(raw.operations ? { operations: raw.operations } : {}),
+    ...(reason !== undefined ? { reason } : {}),
+    ...(learningSummary !== undefined ? { learningSummary } : {}),
+  }
+}
+
+/**
+ * Deterministically projects a {@link CapturedStudyRaw} snapshot against authoritative disk `priorArchive` and frozen `secrets`.
+ * Why it exists: keeps persisted observations, explanations, capture reasons, and same-`explanationId` summaries immutable while masking newly entering entries and upgrading to Format 28 when needed.
+ * @param raw - Captured live checkpoint inputs.
+ * @param workspaceKey - Workspace hash.
+ * @param options - Authoritative prior archive and frozen secrets snapshot.
+ * @returns Validated {@link RetainedStudy} ready for atomic commit.
+ */
+export function projectCapturedStudy(
+  raw: CapturedStudyRaw,
+  workspaceKey: string,
+  options: Pick<
+    CaptureStudyOptions,
+    'priorArchive' | 'priorContextPhases' | 'secrets'
+  > = {},
+): RetainedStudy {
+  const secrets = options.secrets ?? new Set<string>()
+  const priorArchive = options.priorArchive
+  const seenCapturePhases = new Set<
+    ConfiguredStudy['captures'][number]['phase']
+  >()
+  const captures = raw.captures.map((entry) => {
+    const allowUndefinedFallback = !seenCapturePhases.has(entry.phase)
+    seenCapturePhases.add(entry.phase)
+    return projectCaptureEntry(
+      entry,
+      priorArchive?.captures ?? [],
+      secrets,
+      options.priorContextPhases,
+      allowUndefinedFallback,
+    )
+  })
+  const observations = raw.observations.map((entry) =>
+    projectObservationEntry(entry, priorArchive?.observations ?? [], secrets),
+  )
+  const learningSummary = projectSummaryEntry(
+    raw.summaryExplanation,
+    priorArchive?.learningSummary,
+    captures,
+    secrets,
+  )
+  // Keep Format 28 monotonically when a prior Format 28 study replaces its `captureHashRedacted` learning summary with a newer summary.
+  const holdsFormat28 =
+    hasFormat28Fields({ observations, learningSummary }, captures) ||
+    priorArchive?.version === REDACTED_CITATION_STUDY_VERSION
+  const studyVersion = studyFormatOfEvidence(
+    raw.canonicalConfiguration,
+    observations,
+    holdsFormat28,
+  )
   const rulesVersion = studyRulesVersionOf({
     version: studyVersion,
-    configuration: canonicalConfiguration,
+    configuration: raw.canonicalConfiguration,
   })
-  const configured =
-    record.profile === REPOSITORY_BROWSER_PROFILE
-      ? {
-          // A study of ordered operations has its own format, so an older Codebook lists it as saved by a newer one instead of failing on its schema.
-          // The format follows the sealed configuration, except that a Next study moves from format 8 or 9 to 12, 13 or 14 at its first observation that needs one, and any version 3 study to 26 at its first pageRequests fact (assertStudyCheckpoint allows only those moves).
-          version: studyVersion,
-          configuration: canonicalConfiguration,
-          configurationHash: sha256(JSON.stringify(canonicalConfiguration)),
-          descriptor: record.definition?.descriptor,
-          // A Vite study names the Vite it ran on; a Next study carries no such field.
-          ...(runtime?.profile === REPOSITORY_BROWSER_PROFILE &&
-          runtime.viteVersion
-            ? { viteVersion: runtime.viteVersion }
-            : {}),
-          // An Expo study names the Expo SDK it ran on (format 15); no other study carries the field.
-          ...(runtime?.profile === REPOSITORY_BROWSER_PROFILE &&
-          runtime.expoVersion
-            ? { expoVersion: runtime.expoVersion }
-            : {}),
-          // A Vite, react-scripts or Next library study (format 16, 17 or 18) keeps the library facts as they stand at this checkpoint; no other study carries them.
-          // A run that ended before the library route existed (a refusal in package resolution, admission, source preparation or workspace checks) has no facts yet: it saves the pending facts of the declared folder, so the preparation failure stays representable.
-          ...(studyHoldsLibraryFacts(rulesVersion, canonicalConfiguration)
-            ? {
-                library:
-                  (runtime?.profile === REPOSITORY_BROWSER_PROFILE
-                    ? runtime.library
-                    : undefined) ?? pendingLibraryFacts(canonicalConfiguration),
-              }
-            : {}),
-          // A format 8 study says the first execution of the page was not observed.
-          ...(usesServerRenderEvidence({
-            version: studyVersion,
-            configuration: canonicalConfiguration,
-          }) && runtime?.firstExecutionObserved === false
-            ? { firstExecutionObserved: false as const }
-            : {}),
-          operation:
-            runtime?.profile === REPOSITORY_BROWSER_PROFILE
-              ? runtime.operation
-              : undefined,
-          // Every declared operation with the state it reached, as the run resource lists it when this checkpoint is taken; a run that declares none (entry render only) saves no list.
-          ...(runtime?.operations?.length
-            ? {
-                operations: projectSavedOperations(
-                  runtime.operations,
-                  runtime.events,
-                ),
-              }
-            : {}),
-        }
-      : {}
+  const nowIso = new Date().toISOString()
+  const savedAt =
+    priorArchive && priorArchive.savedAt > nowIso
+      ? priorArchive.savedAt
+      : nowIso
   return decodeRetainedStudy(
     {
-      ...configured,
+      version: studyVersion,
+      configuration: raw.canonicalConfiguration,
+      configurationHash: raw.configurationHash,
+      descriptor: raw.descriptor,
+      operation: raw.operation,
       workspaceKey,
-      id: `${service.instanceId}_${record.id}`,
-      instanceId: service.instanceId,
-      runId: record.id,
-      profile: record.profile,
-      createdAt: state.createdAt,
-      savedAt: new Date().toISOString(),
-      state: state.state,
-      terminal: record.stopped || state.resourcesReleased,
-      finalOutcome: state.finalOutcome,
-      materialSignature: signature,
-      reason:
-        service.maskLearnerSecretsInText(
-          state.terminalReason ?? state.cleanupError?.message ?? '',
-        ) || undefined,
-      learningSummary,
+      id: raw.id,
+      instanceId: raw.instanceId,
+      runId: raw.runId,
+      profile: raw.profile,
+      createdAt: raw.createdAt,
+      savedAt,
+      state: raw.state,
+      terminal: raw.terminal,
+      finalOutcome: raw.finalOutcome,
+      materialSignature: raw.materialSignature,
+      ...optionalStudyFields(
+        raw,
+        studyVersion,
+        rulesVersion,
+        priorArchive,
+        learningSummary,
+        secrets,
+      ),
       observations: observations.map((observation) =>
         observationOfFormat(observation, {
           version: studyVersion,
-          configuration: canonicalConfiguration,
+          configuration: raw.canonicalConfiguration,
         }),
       ),
       captures,
@@ -335,4 +944,28 @@ export async function captureStudy(
     },
     workspaceKey,
   )
+}
+
+/** Copies only committed canonical evidence for {@link StudyWorkspace}; a changed read is discarded. @example await captureStudy(service, record, workspaceKey) */
+export async function captureStudy(
+  service: StudyService,
+  record: StudyRecord,
+  workspaceKey: string,
+  options: CaptureStudyOptions = {},
+): Promise<RetainedStudy | undefined> {
+  const raw =
+    options.capturedRaw ??
+    (await captureStudyRaw(
+      service,
+      record,
+      workspaceKey,
+      options.eventsSnapshot,
+    ))
+  if (!raw) return undefined
+  options.onCapturedRaw?.(raw)
+  const secrets = options.secrets ?? service.snapshotLearnerSecrets().secrets
+  return projectCapturedStudy(raw, workspaceKey, {
+    priorArchive: options.priorArchive,
+    secrets,
+  })
 }

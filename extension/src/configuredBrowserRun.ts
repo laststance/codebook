@@ -54,8 +54,10 @@ import {
   MAX_EVENTS,
   MAX_QUEUED_EVIDENCE_BYTES,
   MAX_RETAINED_EVENT_BYTES,
+  MAX_SECRET_EPOCH_RETRIES,
   MILLISECONDS_PER_SECOND,
   OPERATION_SETTLE_BOUND_MS,
+  REFERENCE_LENGTH_LIMIT,
   REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT,
   REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
   REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS,
@@ -219,7 +221,7 @@ import type { BrowserViewportFactory } from './runtimeSupport/browserViewport'
 import { Cdp } from './runtimeSupport/cdp'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { CAPTURE_TIMEOUT_MS, RESUME_COMMANDS } from './runtimeSupport/constants'
-import { Evidence } from './runtimeSupport/evidence'
+import { Evidence, type RecordedEvent } from './runtimeSupport/evidence'
 import {
   HostBrowser,
   type HostConfiguration,
@@ -348,6 +350,7 @@ import { bundleOfEvaluatedModule } from './utils/extractDevelopmentModule'
 import { findCdnAddresses } from './utils/findCdnPackageImports'
 import { findNextRouteFolder } from './utils/findNextRouteFolder'
 import { findUnmappedDeclaredStop } from './utils/findUnmappedDeclaredStop'
+import { formatMaskedBoundedText } from './utils/formatMaskedBoundedText'
 import { formatRefusalFailure } from './utils/formatRefusalFailure'
 import { frameDocumentOf } from './utils/frameDocumentOf'
 import { holdsNextPagesRendererPatterns } from './utils/holdsNextPagesRendererPatterns'
@@ -446,6 +449,10 @@ import { pausePlace } from './utils/pausePlace'
 import { placeAfterDeclaringLine } from './utils/placeAfterDeclaringLine'
 import { preparedInputsOf } from './utils/preparedInputsOf'
 import { prepareRepositoryInputs } from './utils/prepareRepositoryInputs'
+import {
+  projectRuntimeViewForDisk,
+  projectSnapshotForDisk,
+} from './utils/projectRuntimeViewForDisk'
 import { publishedStopFiles } from './utils/publishedStopFiles'
 import { reactServerCopyModulePath } from './utils/reactServerCopyModulePath'
 import { readApiProcessState } from './utils/readApiProcessState'
@@ -540,6 +547,7 @@ import {
 import { sealAppLibraryStop } from './utils/sealAppLibraryStop'
 import { sealLibraryStop, type LibraryStopLayer } from './utils/sealLibraryStop'
 import { sealPagesServerStop } from './utils/sealPagesServerStop'
+import { runUnderSecretWriteGate } from './utils/secretWriteGate'
 import { selfDeclaredInspectionHint } from './utils/selfDeclaredInspectionHint'
 import {
   createPackedLibraryFiles,
@@ -1671,16 +1679,25 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   /** Masks env-file and script values, and secret shapes, in captured values ({@link inspectConfiguredValues}); absent for a Next run. */
   private maskText?: (text: string) => string
   /**
-   * Hides what a text may hold of a secret: env-file values and secret shapes first, then every value the learner typed (ENG-4).
-   * Passed as the masking of inspection values and debugger previews, and used for failures and Output lines.
+   * Hides non-learner known env values (frontend launcher and separate API server `.env` values) and secret shapes without applying learner secrets.
+   * Called by {@link maskRunText} and {@link inspectConfiguredValues} so non-learner numeric env scalars stay masked while learner secrets use expanded exact scalar checks separately.
+   * @param text - Any text the run stores or serves.
+   * @returns The text masked for non-learner env values and secret shapes.
+   * @example this.maskNonLearnerKnownText('db s3cr3t-db-pass') // => 'db [masked]'
+   */
+  private readonly maskNonLearnerKnownText = (text: string): string =>
+    this.maskApiEnvValues(this.maskText?.(text) ?? text)
+  /**
+   * Hides what a text may hold of a secret: non-learner env values and secret shapes first, then every value the learner typed in any run of this window (ENG-4).
+   * Passed as the masking of debugger previews, failures, script URLs and Output lines.
    * @param text - Any text the run stores or serves.
    * @returns The masked text.
    * @example this.maskRunText('Login failed for hunter2') // => 'Login failed for [masked]'
    */
   private readonly maskRunText = (text: string): string =>
     maskLearnerSecretText(
-      this.maskApiEnvValues(this.maskText?.(text) ?? text),
-      this.learnerSecretValues,
+      this.maskNonLearnerKnownText(text),
+      this.windowLearnerSecrets(),
     )
   /** The values of the API package's and the repository root's `.env` files, read before the API launches; empty for a run without `apiServer`. */
   private apiEnvValues: readonly string[] = []
@@ -1779,6 +1796,16 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   }
 
   /**
+   * Registers a learner secret through the service's exclusive {@link SecretWriteGate} before adding it locally, ensuring no concurrent checkpoint commits under an older secret epoch.
+   * @param secret - The secret string to register.
+   */
+  private async registerLearnerSecret(secret: string): Promise<void> {
+    if (secret === '') return
+    await this.options.control?.registerLearnerSecrets?.([secret])
+    this.learnerSecretValues.add(secret)
+  }
+
+  /**
    * Gives the secrets a kept request path is cut at: this run's own and those of every run of the service, as they stand now ({@link RuntimeControl.learnerSecretsOfRuns}).
    * Read by the page request log when each request starts and by the API request attribution at each API pause, so a secret the learner typed in an earlier run of the service never stays in a path this run keeps ({@link keptRequestPathOf}). The run only reads the service's set.
    * @returns The secrets; this run's own alone for a run no service started.
@@ -1789,6 +1816,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ...(this.options.control?.learnerSecretsOfRuns?.() ?? []),
       ...this.learnerSecretValues,
     ]
+  }
+  /** Returns the deduplicated set of learner secrets known across all runs of this window. */
+  private windowLearnerSecrets(): ReadonlySet<string> {
+    return new Set(this.requestPathLearnerSecrets())
   }
   /**
    * The masks a kept request path is judged by, as separate entries and never composed: each is shown a request's original text on its own ({@link keptRequestPathOf}), so one mask's replacement never hides text another needed.
@@ -1857,8 +1888,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       retainedBytes: MAX_RETAINED_EVENT_BYTES,
       queuedBytes: MAX_QUEUED_EVIDENCE_BYTES,
     })
-    // Every journal event and saved JSON file hides the learner's secrets by value (ENG-4).
-    this.evidence.learnerSecrets = () => this.learnerSecretValues
+    // Every journal event and saved JSON file hides the window's learner secrets by value (ENG-4).
+    this.evidence.learnerSecrets = () => this.windowLearnerSecrets()
     this.sources = new RepositorySourceService(options.workspace)
     this.browser = new HostBrowser(
       options.host,
@@ -3621,7 +3652,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
             secret &&
             inputs[index]!.text.length >= SECRET_FRAME_VALUE_COPY_MIN_CHARS
           )
-            this.learnerSecretValues.add(inputs[index]!.text)
+            await this.registerLearnerSecret(inputs[index]!.text)
         },
       },
     )
@@ -13114,9 +13145,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @example this.apiMaskedSecrets().has('s3cr3t-db-pass') // => true
    */
   private apiMaskedSecrets(): ReadonlySet<string> {
+    const windowSecrets = this.windowLearnerSecrets()
     return this.apiEnvValues.length === 0
-      ? this.learnerSecretValues
-      : new Set([...this.apiEnvValues, ...this.learnerSecretValues])
+      ? windowSecrets
+      : new Set([...this.apiEnvValues, ...windowSecrets])
   }
 
   /** Journals the API's masked output within a fixed bound ({@link createApiServerOutputJournal}), so a chatty API cannot use up the run's shared evidence. */
@@ -14896,6 +14928,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const operation = declaredOperationsOf(configuration)[index - 1]!
     const record = this.operationRecords[index - 1]!
     this.moveForward(record, { state: 'sending' })
+    // Register any supplied ask-learner secret through SecretWriteGate before async page/debugger awaits so epoch advances immediately.
+    if (learnerSecret !== undefined)
+      await this.registerLearnerSecret(learnerSecret)
     await this.verifySources()
     await this.armStopsOfOperation(index)
     for (const stop of this.armedServerStops()) {
@@ -14923,9 +14958,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         prepared = await prepare()
       }
       const hooks = this.operationHooks(index, operation)
-      // Every image path is gated from before the secret is typed (ENG-5); a control that is no safe password control gets no input.
-      if (prepared.isSecret && operation.kind === 'text')
-        await this.armSecretGate(index, operation.selector, learnerSecret)
+      await this.armSecretGateIfRequired(
+        index,
+        operation,
+        prepared,
+        learnerSecret,
+      )
       await prepared.send({
         ...hooks,
         beforeInput: () => {
@@ -14941,6 +14979,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       throw this.refusalOfOperationFailure(index, error, hookFailure)
     }
     this.settleOperation(index)
+  }
+
+  /** Arms the secret frame gate (and ensures `learnerSecret` is registered) before typing into a secret text control. */
+  private async armSecretGateIfRequired(
+    index: number,
+    operation: RepositoryOperation,
+    prepared: PreparedOperation,
+    learnerSecret: string | undefined,
+  ): Promise<void> {
+    if (!prepared.isSecret || operation.kind !== 'text') return
+    if (learnerSecret !== undefined)
+      await this.registerLearnerSecret(learnerSecret)
+    await this.armSecretGate(index, operation.selector, learnerSecret)
   }
 
   /**
@@ -14980,7 +15031,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       throw new Error(
         `SECRET_INPUT_VISIBLE: The prepared text for ${selector} was not sent: a secret shorter than ${SECRET_FRAME_VALUE_COPY_MIN_CHARS} characters cannot be told from page text, so a copy of it could reach the recorded frames. Use a test password of ${SECRET_FRAME_VALUE_COPY_MIN_CHARS} or more characters.`,
       )
-    this.learnerSecretValues.add(text)
+    await this.registerLearnerSecret(text)
     this.armingSecretGate = true
     try {
       await this.secretFrameGate.arm(selector, text)
@@ -17955,6 +18006,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         error,
       )
     }
+    const captureSecrets = this.windowLearnerSecrets()
     // The refused-getter and not-defined lists only word a failure message; the snapshot (and the study it saves into) keeps values and unavailability alone.
     const {
       sideEffectRefused = [],
@@ -17966,7 +18018,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       callFrame.callFrameId,
       stop.inspections,
       current,
-      this.maskRunText,
+      this.maskNonLearnerKnownText,
       // A source name webpack renamed (an import) is read through the module object the executed text binds.
       // A name a minifier renamed in a library build is read through the build's source map names and the paused frame's scopes.
       (path) =>
@@ -17977,6 +18029,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           executed.scriptSource,
           callFrame.scopeChain,
         ),
+      captureSecrets,
     )
     current()
     // A library stop pauses in the built file; the record names the library source at the translated place.
@@ -18107,7 +18160,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         javascriptHash: executedModule.verifier.hashes.javascript,
         mapHash: executedModule.verifier.hashes.sourceMap,
         scriptId: executedModule.script!.scriptId,
-        scriptUrl: executedModule.script!.url,
+        scriptUrl: formatMaskedBoundedText(
+          executedModule.script!.url,
+          this.windowLearnerSecrets(),
+          REFERENCE_LENGTH_LIMIT,
+        ),
         generated: {
           line: callFrame.location.lineNumber,
           column: callFrame.location.columnNumber ?? 0,
@@ -18136,11 +18193,21 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           archivedModule.sourceMap,
         )
       }
-      await this.evidence.save(
-        `snapshot-${stop.participant}-${pause.generation}.json`,
-        snapshot,
-      )
-      await this.evidence.save('snapshot.json', snapshot)
+      await this.writeWithSecretPermit(async (secrets) => {
+        current()
+        const diskSnapshot = projectSnapshotForDisk(
+          snapshot,
+          this.definition.configuration,
+          [...this.snapshots, snapshot],
+          secrets,
+        )
+        await this.evidence.save(
+          `snapshot-${stop.participant}-${pause.generation}.json`,
+          diskSnapshot,
+        )
+        await this.evidence.save('snapshot.json', diskSnapshot)
+        await this.evidence.flush()
+      })
     } catch (error) {
       current()
       this.snapshot = snapshot
@@ -19526,6 +19593,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       activeSessionIds: [...this.activeSessions],
     }
   }
+
+  /** Returns the in-memory-only 13-event structural stream without exposing it on serializable {@link view} or `runtime.json`. */
+  structuralEvents(): readonly RecordedEvent[] {
+    return this.evidence.structuralEvents
+  }
   /**
    * Names the action the run offers now: the one click of versions 1 and 2 while nothing was reserved, or `repository-operation` for a version 3 run that is `ready` with an operation left.
    * @returns The action, or `undefined` while the run is not ready, paused, or has reserved every operation.
@@ -19944,13 +20016,27 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         })),
     )
   }
+  /** Persists private evidence files under {@link SecretWriteGate} with bounded stale-epoch retries so a concurrent secret registration in another run never overtakes projection or disk writes. */
+  private async writeWithSecretPermit(
+    work: (secrets: ReadonlySet<string>) => Promise<void>,
+  ): Promise<void> {
+    await runUnderSecretWriteGate(
+      this.options.control,
+      this.learnerSecrets,
+      () => this.windowLearnerSecrets(),
+      MAX_SECRET_EPOCH_RETRIES,
+      work,
+    )
+  }
   /** Saves private run/definition evidence without changing public storage or learner understanding. @example await this.persist() */
   private async persist(): Promise<void> {
-    await this.evidence.save('runtime.json', {
-      ...this.view(),
-      host: this.options.host,
+    await this.writeWithSecretPermit(async (secrets) => {
+      await this.evidence.save('runtime.json', {
+        ...projectRuntimeViewForDisk(this.view(), secrets),
+        host: this.options.host,
+      })
+      await this.evidence.flush()
     })
-    await this.evidence.flush()
   }
   /**
    * Starts the pause hold, the deadline of a pause that is kept for the learner, called when a declared stop is accepted ({@link onEvent}), when a stack refresh confirmed the retained pause ({@link verifyStackRefresh}) and by {@link renewPauseHold}.

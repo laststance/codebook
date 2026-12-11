@@ -106,6 +106,8 @@ export type HarnessOptions = {
   capture?: (pause: NodeServerDebuggerPause) => NodeServerStopCapture
   /** Builds the run's debugger in place of the hand-moved fake, for a test that drives the editor's real debugger ({@link editorRun}). */
   createDebugger?: (input: NodeServerDebuggerInput) => NodeServerDebugger
+  /** Optional async window-wide learner-secret registration wired to {@link SecretWriteGate}. */
+  registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
 }
 
 /** A hand-moved stand-in for the editor's debugger: it records its calls in the shared order and lets the test emit pauses. */
@@ -649,6 +651,7 @@ export function createHarness(options: HarnessOptions = {}) {
     citedSources,
     runId: options.runId ?? 'run-1',
     history: options.history,
+    registerLearnerSecrets: options.registerLearnerSecrets,
     dependencies,
   })
   return {

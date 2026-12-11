@@ -994,18 +994,21 @@ function studyClient(
     const link = document.createElement('button')
     link.className = 'link'
     link.dataset.summaryStep = step.id
-    link.textContent = `${step.reference && 'captureHash' in step.reference ? 'Inspect verified result' : 'Inspect referenced stop'} · ${seconds(positionMs)}`
+    link.textContent = `${step.reference && ('captureHash' in step.reference || 'captureHashRedacted' in step.reference) ? 'Inspect verified result' : 'Inspect referenced stop'} · ${seconds(positionMs)}`
     return link
   }
   /**
    * Builds the note a Learning summary step shows when it links to no recorded position and no operation; called by {@link learningStepAction}.
-   * @returns A muted paragraph reading `No recorded evidence is linked to this step.`
+   * @param text - Optional override text (e.g. {@link STUDY_UI_OPTIONS.captureHashWithheld} for a hash-withheld terminal step).
+   * @returns A muted paragraph with the note text.
    * @example learningStepWithoutEvidence().textContent // => 'No recorded evidence is linked to this step.'
    */
-  const learningStepWithoutEvidence = (): HTMLParagraphElement => {
+  const learningStepWithoutEvidence = (
+    text = 'No recorded evidence is linked to this step.',
+  ): HTMLParagraphElement => {
     const missing = document.createElement('p')
     missing.className = 'muted'
-    missing.textContent = 'No recorded evidence is linked to this step.'
+    missing.textContent = text
     return missing
   }
   /**
@@ -1046,9 +1049,19 @@ function studyClient(
       (value) => value.stepId === step.id,
     )?.elapsedMs
     const operationLink = learningOperationLink(step.id, learning, recording)
-    // A step with no recorded position links to its operation alone, or says no evidence is linked.
-    if (position === undefined)
+    // A step with no recorded position either displays its hash-withheld note, links to its operation alone, or says no evidence is linked.
+    if (position === undefined) {
+      if (step.reference && 'captureHashRedacted' in step.reference) {
+        const withheld = learningStepWithoutEvidence(
+          options.captureHashWithheld,
+        )
+        if (!operationLink) return withheld
+        const both = document.createElement('div')
+        both.append(withheld, operationLink)
+        return both
+      }
       return operationLink ?? learningStepWithoutEvidence()
+    }
     return withOperationLink(
       learningStepSeekLink(step, position),
       operationLink,

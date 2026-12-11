@@ -1,7 +1,10 @@
 import { z } from 'zod'
 
 import { chromeExtensionConfigSchema } from './chromeExtensionConfigSchemas'
-import { configuredFactPathSchema } from './configuredStudySchemas'
+import {
+  configuredFactPathSchema,
+  inspectionIndexRefSchema,
+} from './configuredStudySchemas'
 import {
   CHROME_EXTENSION_PROFILE,
   EXTENSION_CLICK_ACTION,
@@ -141,11 +144,12 @@ const explainValuePathSchema = z
   .refine(
     (value) =>
       configuredFactPathSchema.safeParse(value).success ||
-      inspectionPathSchema.safeParse(value).success,
-    'Use a captured fact key, value:<path> or type:<path>, or the path alone when the snapshot captured one fact with that path.',
+      inspectionPathSchema.safeParse(value).success ||
+      inspectionIndexRefSchema.safeParse(value).success,
+    'Use a captured fact key, value:<path>, type:<path>, inspection:<index>, or the path alone when the snapshot captured one fact with that path.',
   )
   .describe(
-    'A captured fact key of this snapshot: value:<path> or type:<path>. The path alone is accepted when exactly one captured fact of the snapshot has that path, and the explanation is saved under that key.',
+    'A captured fact key of this snapshot: value:<path>, type:<path>, or inspection:<index>. The path alone is accepted when exactly one captured fact of the snapshot has that path, and the explanation is saved under that key.',
   )
 export const explainSchema = z.strictObject({
   ...runShape,

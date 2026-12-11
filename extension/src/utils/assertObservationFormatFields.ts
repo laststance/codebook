@@ -20,6 +20,7 @@ import type { configuredStops } from './configuredStops'
 import { isRepositoryPathInFolder } from './isRepositoryPathInFolder'
 import {
   baseStudyFormatOf,
+  effectiveEvidenceFormatOf,
   isApiRouteObservation,
   isApiServerStudyFormat,
   isModuleEvaluationObservation,
@@ -373,12 +374,13 @@ function assertFormat20Observation(
 function assertPageRequestsFormat(
   study: Omit<ConfiguredStudy, 'captures'>,
 ): void {
+  const effectiveVersion = effectiveEvidenceFormatOf(study)
   const holdsPageRequests = study.observations.some(
     (observation) => observation.pageRequests !== undefined,
   )
-  // Format 27 keeps the fields of the format the study takes without `pageDrawn`, which is 26 when a pause holds the fact.
-  if (study.version === PAGE_NOT_DRAWN_STUDY_VERSION) return
-  if (holdsPageRequests === (study.version === PAGE_REQUESTS_STUDY_VERSION))
+  // Format 27 keeps the fields of the format the study takes without `pageDrawn`, which is 26 when a pause holds the fact; format 28 resolves through effectiveEvidenceFormatOf.
+  if (effectiveVersion === PAGE_NOT_DRAWN_STUDY_VERSION) return
+  if (holdsPageRequests === (effectiveVersion === PAGE_REQUESTS_STUDY_VERSION))
     return
   throw new Error(
     holdsPageRequests
@@ -388,13 +390,14 @@ function assertPageRequestsFormat(
 }
 
 /**
- * Pairs format 27 with `pageDrawn: false`: only a format 27 study keeps the field, only on a server observation, and a format 27 study is written only for a study in which at least one observation holds it.
- * Called by {@link assertObservationFormatFields}, before the rules of the study's base format, which format 27 keeps.
+ * Pairs format 27 (and format 28 layered over 27) with `pageDrawn: false`: only a format 27/28 study keeps the field, only on a server observation, and a format 27 study is written only for a study in which at least one observation holds it.
+ * Called by {@link assertObservationFormatFields}, before the rules of the study's base format, which formats 27 and 28 keep.
  * @param study - The saved study, without its images.
  * @throws When an observation of another format, or a browser observation, holds `pageDrawn`, or a format 27 study holds none.
  * @example assertPageDrawnFormat({ ...study, version: 26, observations: [{ ...serverObservation, pageDrawn: false }] }) // throws 'Only a study of format 27 keeps pageDrawn.'
  */
 function assertPageDrawnFormat(study: Omit<ConfiguredStudy, 'captures'>): void {
+  const effectiveVersion = effectiveEvidenceFormatOf(study)
   const undrawn = study.observations.filter(
     (observation) => observation.pageDrawn === false,
   )
@@ -406,7 +409,10 @@ function assertPageDrawnFormat(study: Omit<ConfiguredStudy, 'captures'>): void {
     )
   )
     throw new Error('Only a server observation keeps pageDrawn.')
-  if (undrawn.length > 0 === (study.version === PAGE_NOT_DRAWN_STUDY_VERSION))
+  if (
+    undrawn.length > 0 ===
+    (effectiveVersion === PAGE_NOT_DRAWN_STUDY_VERSION)
+  )
     return
   throw new Error(
     undrawn.length > 0

@@ -23,6 +23,8 @@ export const capturedImageSchema = z.discriminatedUnion('status', [
     phase: capturePhaseSchema,
     status: z.enum(['pending', 'failed', 'absent']),
     reason: z.string().max(MAX_UI_TEXT_CHARS),
+    // Present as `true` only in Format 28 on an `absent` capture whose image hash matched a learner secret.
+    hashRedacted: z.literal(true).optional(),
   }),
 ])
 export const selectionSchema = z.strictObject({
@@ -78,6 +80,7 @@ export interface StudyCatalogEntry {
     | 'v25'
     | 'v26'
     | 'v27'
+    | 'v28'
     | 'v23'
     | 'v15'
     | 'node-test-history'

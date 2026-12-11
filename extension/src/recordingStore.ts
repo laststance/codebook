@@ -28,6 +28,7 @@ import {
   MAX_RECORDING_PENDING_BYTES,
   MAX_RECORDING_PNG_BYTES,
   MAX_RECORDING_TOTAL_BYTES,
+  MAX_STUDY_ARCHIVE_BYTES,
   MAX_UI_TEXT_CHARS,
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
@@ -43,7 +44,15 @@ import {
   RECORDING_TERMINAL_RESERVE_BYTES,
   PLAYBACK_PREFERENCE_FILE,
   PLAYBACK_PREFERENCE_LIMIT_BYTES,
+  READABLE_STUDY_VERSION,
+  STUDY_STORAGE_FORMATS,
 } from './constants'
+import {
+  CorruptRecordingContextError,
+  EvidenceIntegrityError,
+  NewerStudyFormatError,
+  RecordingContextWithheldBySecretError,
+} from './errors'
 import { LearningLibrary } from './learningLibrary'
 import { studyIdSchema } from './legacyStudySchemas'
 import {
@@ -66,15 +75,30 @@ import {
   type RecordingIndex,
   type RecordingSeal,
 } from './recordingSchemas'
+import type { RetainedStudy } from './retainedStudySchemas'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import {
+  assertContextAdvancesPrior,
+  assertPairedFormat28Captures,
+  findMatchingPriorPhase,
+} from './utils/assertContextAdvancesPrior'
+import { assertPointerContextAdvancesCanonical } from './utils/assertMonotonicPointerCommit'
 import { assertStudyCheckpoint } from './utils/assertStudyCheckpoint'
 import { atomicPrivateWrite } from './utils/atomicPrivateWrite'
 import { currentStorageOwner } from './utils/currentStorageOwner'
+import { decodeRetainedStudy } from './utils/decodeRetainedStudy'
 import { describeNoStorageFolder } from './utils/describeNoStorageFolder'
+import { ensureDurableStorageFolder } from './utils/ensureDurableDirectory'
 import {
   fullLibraryMessage,
   type StudyRemovalAvailability,
 } from './utils/fullLibraryMessage'
+import {
+  findFirstWriteStudySecretLeak,
+  hasNewlyKnownSecretInFreeTextReason,
+  hasNewlyKnownSecretInStudyReason,
+  hasUnmaskedLearnerSecret,
+} from './utils/hasNewlyKnownSecretInObservation'
 import { hasOwnWriterRecordFolder } from './utils/hasOwnWriterRecordFolder'
 import {
   isRecordingWriterLive,
@@ -87,14 +111,27 @@ import { recordingOfDirectory } from './utils/readRecordingWriterRecord'
 import { recordingOwnerRecordPath } from './utils/recordingOwnerRecordPath'
 import { recordingPhases } from './utils/recordingPhases'
 import { savedStudyLimit } from './utils/savedStudyLimit'
+import {
+  assertRealRecordingDirectory,
+  drainSerializedAndLockHeldWrites,
+  readWithCommitConsistency,
+  RECORDING_VERIFIED_ARCHIVE_FILE,
+  recoverCommittedPointersUnderLock,
+  resolveCommitMember,
+  STAGED_CONTEXT_FILE_PATTERN,
+  sweepAbandonedStagedContextsUnderLock,
+  trackLockHeldPromise,
+  type StudyCommitPointer,
+} from './utils/studyCommitPointer'
+import { syncDirectory } from './utils/syncDirectory'
 import { systemErrorCode } from './utils/systemErrorCode'
 import { validateRecordingContext } from './utils/validateRecordingContext'
 import { withSavedImageReasons } from './utils/withSavedImageReasons'
 import { withStorageLock } from './utils/withStorageLock'
 
-/** The name of a temporary file an atomic write of a recording's header, context or seal makes beside its file before it renames it into place ({@link atomicPrivateWrite}): the file's name, a lowercase `randomUUID()` (version 4 with the RFC variant: its third group starts with `4`, its fourth with `8`, `9`, `a` or `b`), and `.tmp`. */
+/** The name of a temporary file an atomic write of a recording's header, context, staged context, verified archive, or seal makes beside its file before it renames it into place ({@link atomicPrivateWrite}): the file's name, a lowercase `randomUUID()` (version 4 with the RFC variant: its third group starts with `4`, its fourth with `8`, `9`, `a` or `b`), and `.tmp`. */
 const ATOMIC_TEMPORARY_NAME_PATTERN =
-  /^(?:header|context|sealed)\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/
+  /^(?:header|context|sealed|verified-archive|context\.staged\.(?:0|[1-9]\d*))\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/
 
 const defaultLimits = {
   slots: MAX_SAVED_STUDIES,
@@ -142,6 +179,95 @@ interface RecordedFrameFacts {
   height: number
 }
 
+/** Internal options for lock-held staged context writes routed through {@link RecordingStore.saveContext} so existing test mocks intercept them without deadlocking. */
+export interface SaveContextOptions {
+  /** Caller already holds `withStorageLock(this.learningDirectory)`; bypass `this.writes` and nested lock acquisition. */
+  underLock?: true
+  /** Staged filename inside the recording folder (e.g. `context.staged.3.json`) written before `<studyId>.commit.json`. */
+  stageFile?: string
+  /** In-memory archive being committed atomically alongside this context. */
+  expectedArchive?: RetainedStudy
+  /** Authoritative prior context already loaded from disk under the lock. */
+  priorContext?: RecordingContext
+  /** Active learner secrets snapshot checked by first-write privacy guards. */
+  secrets?: ReadonlySet<string>
+}
+
+/** Verifies that one newly entering recording phase hash or free-text reason does not collide with `secrets`. */
+function assertOneFirstWritePhasePrivacy(
+  phase: RecordingContext['phases'][number],
+  priorPhase: RecordingContext['phases'][number] | undefined,
+  secrets: ReadonlySet<string>,
+): void {
+  if (
+    phase.hash !== undefined &&
+    phase.hash !== priorPhase?.hash &&
+    hasUnmaskedLearnerSecret(phase.hash, secrets)
+  )
+    throw new RecordingContextWithheldBySecretError(
+      'Newly entering recording phase hash holds an active learner secret.',
+    )
+  if (
+    phase.reason !== undefined &&
+    phase.reason !== priorPhase?.reason &&
+    hasNewlyKnownSecretInFreeTextReason(phase.reason, secrets)
+  )
+    throw new RecordingContextWithheldBySecretError(
+      'Newly entering recording phase reason holds an active learner secret.',
+    )
+}
+
+/** Verifies that no newly entering recording phase hash or free-text phase reason collides with an active learner secret. */
+function assertFirstWritePhasePrivacy(
+  phases: RecordingContext['phases'],
+  previousPhases: RecordingContext['phases'] | undefined,
+  secrets: ReadonlySet<string>,
+): void {
+  const seenPhases = new Set<RecordingContext['phases'][number]['phase']>()
+  for (const phase of phases) {
+    const allowUndefinedFallback = !seenPhases.has(phase.phase)
+    seenPhases.add(phase.phase)
+    assertOneFirstWritePhasePrivacy(
+      phase,
+      findMatchingPriorPhase(
+        previousPhases,
+        phase.phase,
+        phase.snapshotId,
+        allowUndefinedFallback,
+      ),
+      secrets,
+    )
+  }
+}
+
+/** Checks that newly entering observations, explanations, learning summary, study reason, phase hashes, and phase reasons carry no unmasked active learner secret on first write. */
+function assertFirstWriteContextPrivacy(
+  context: RecordingContext,
+  previous: RecordingContext | undefined,
+  secrets: ReadonlySet<string> | undefined,
+): void {
+  if (!secrets || secrets.size === 0) return
+  const studyLeak = findFirstWriteStudySecretLeak(
+    context.study.observations,
+    previous?.study.observations ?? [],
+    context.study.learningSummary,
+    previous?.study.learningSummary,
+    secrets,
+  )
+  if (studyLeak) throw new RecordingContextWithheldBySecretError(studyLeak)
+  if (
+    hasNewlyKnownSecretInStudyReason(
+      context.study.reason,
+      previous?.study.reason,
+      secrets,
+    )
+  )
+    throw new RecordingContextWithheldBySecretError(
+      'Newly entering study reason holds an active learner secret.',
+    )
+  assertFirstWritePhasePrivacy(context.phases, previous?.phases, secrets)
+}
+
 /** Owns bounded local filmstrips for {@link StudyWorkspace}; reads never restore runtime authority. @example const store = new RecordingStore(learningDirectory, workspaceKey) */
 export class RecordingStore {
   readonly directory: string
@@ -149,6 +275,8 @@ export class RecordingStore {
   private readonly active = new Map<string, RecordingWriter>()
   private readonly sessionId = randomUUID()
   private writes: Promise<unknown> = Promise.resolve()
+  /** Active lock-held context writes that bypass `this.writes` to prevent deadlock with concurrent `start()`; awaited only by {@link flush}. */
+  private readonly lockHeldWrites = new Set<Promise<unknown>>()
   private resourceVerification?: {
     key: string
     pending: Promise<RecordingIndex>
@@ -335,6 +463,8 @@ export class RecordingStore {
         join(directory, RECORDING_JOURNAL_FILE),
         Buffer.alloc(0),
       )
+      await syncDirectory(directory)
+      await syncDirectory(join(directory, '..'))
     } catch (error) {
       // The removal is tried once; its own failure does not replace the error of the start.
       await rm(directory, { recursive: true, force: true }).catch(
@@ -638,10 +768,59 @@ export class RecordingStore {
     return bytes
   }
 
-  /** Commits exact saved-study context after archive persistence; append-only later annotations cannot alter the sealed film. @example await store.saveContext(context) */
+  /**
+   * Reads `context.json` directly under a caller-held storage lock without reading `LearningLibrary` or acquiring locks.
+   * Returns `undefined` when no context file exists yet.
+   * @param studyId - Validated study id.
+   */
+  async readContextFileUnderLock(
+    studyId: string,
+  ): Promise<{ hash: string; context: RecordingContext } | undefined> {
+    const header = await this.header(studyId).catch((error) => {
+      if (
+        systemErrorCode(error) === 'ENOENT' ||
+        (error instanceof Error &&
+          error.message.startsWith('No saved recording is available'))
+      )
+        return undefined
+      throw error
+    })
+    if (!header) return undefined
+    const contextPath = join(
+      this.path(studyId, header.version),
+      RECORDING_CONTEXT_FILE,
+    )
+    const exists = await lstat(contextPath).catch((error) => {
+      if (systemErrorCode(error) === 'ENOENT') return undefined
+      throw error
+    })
+    if (!exists) return undefined
+    const bytes = await this.file(
+      studyId,
+      RECORDING_CONTEXT_FILE,
+      MAX_RECORDING_CONTEXT_BYTES,
+      header.version,
+    )
+    try {
+      return this.parseContextBytesForHeader(bytes, studyId, header)
+    } catch (error) {
+      // Tag only context byte decode/validation corruption; header errors and file I/O errors above stay untagged and fatal.
+      throw new CorruptRecordingContextError(error)
+    }
+  }
+
+  /** Commits exact saved-study context after archive persistence (or stages under caller-held lock); append-only later annotations cannot alter the sealed film. @example await store.saveContext(context) */
   saveContext(
     input: RecordingContext,
+    options?: SaveContextOptions,
   ): Promise<{ hash: string; context: RecordingContext }> {
+    if (
+      options?.stageFile !== undefined &&
+      !STAGED_CONTEXT_FILE_PATTERN.test(options.stageFile)
+    )
+      return Promise.reject(
+        new Error('Invalid staged recording context filename.'),
+      )
     const serialized = JSON.stringify(input)
     if (Buffer.byteLength(serialized) > MAX_RECORDING_CONTEXT_BYTES)
       return Promise.reject(
@@ -654,166 +833,257 @@ export class RecordingStore {
       JSON.parse(serialized),
       this.workspaceKey,
     )
+    if (options?.underLock)
+      return trackLockHeldPromise(this.lockHeldWrites, () =>
+        this.saveContextUnderLock(context, options),
+      )
     const pending = this.writes.then(() =>
       withStorageLock(this.learningDirectory, async () => {
-        const header = await this.header(context.studyId)
-        if (
-          header.version !== context.version ||
-          header.profile !== context.study.profile
-        )
-          throw new Error('Recording context changed profile or version.')
-        const checkpoint = await new LearningLibrary(
+        await recoverCommittedPointersUnderLock(
           this.learningDirectory,
           this.workspaceKey,
-        ).readCheckpoint(context.studyId)
-        const { captures: _captures, ...compact } = checkpoint.study
-        if (
-          checkpoint.status !== 'saved' ||
-          context.studyHash !== sha256(JSON.stringify(checkpoint.study)) ||
-          !isDeepStrictEqual(context.study, compact)
+          { targetStudyId: context.studyId },
         )
-          throw new Error(
-            'Recording context differs from the saved study checkpoint.',
-          )
-        const existing = await lstat(
-          join(
-            this.path(context.studyId, header.version),
-            RECORDING_CONTEXT_FILE,
-          ),
-        ).catch((error) => {
-          if (error.code === 'ENOENT') return undefined
-          throw error
-        })
-        if (existing) {
-          const previous = (await this.readContextFile(context.studyId)).context
-          if (context.historyRevision < previous.historyRevision)
-            throw new Error(
-              'Older recording context cannot replace a later revision.',
-            )
-          if (
-            context.historyRevision === previous.historyRevision &&
-            !isDeepStrictEqual(context, previous)
-          )
-            throw new Error(
-              'Recording context revision already names different bytes.',
-            )
-          assertStudyCheckpoint(
-            { ...previous.study, captures: [] },
-            { ...context.study, captures: [] },
-          )
-          // Recorded availability is immutable even when a later context adds interpretation/confirmation.
-          for (const prior of previous.interpretationAvailability)
-            if (
-              !context.interpretationAvailability.some((value) =>
-                isDeepStrictEqual(prior, value),
-              )
-            )
-              throw new Error('Recorded interpretation availability changed.')
-          for (const prior of previous.phases) {
-            // Repeated pauses share a phase name but retain their own immutable receipt identity.
-            const next = context.phases.find(
-              (value) =>
-                value.phase === prior.phase &&
-                (prior.snapshotId === undefined ||
-                  value.snapshotId === prior.snapshotId),
-            )
-            if (
-              !next ||
-              Object.entries(prior).some(
-                ([key, value]) =>
-                  value !== undefined &&
-                  !isDeepStrictEqual(value, Reflect.get(next, key)),
-              )
-            )
-              throw new Error('Recorded phase availability changed.')
-          }
-          for (const prior of previous.study.observations) {
-            const next = context.study.observations.find(
-              (value) => value.id === prior.id,
-            )
-            if (
-              !next ||
-              !isDeepStrictEqual(
-                { ...prior, interpretations: [] },
-                { ...next, interpretations: [] },
-              ) ||
-              prior.interpretations.some(
-                (value) =>
-                  !next.interpretations.some((candidate) =>
-                    isDeepStrictEqual(value, candidate),
-                  ),
-              )
-            )
-              throw new Error('Recording context rewrites captured facts.')
-          }
-        }
-        const bytes = Buffer.byteLength(JSON.stringify(context)),
-          disk = await this.inventory(context.studyId, header.version)
-        if (
-          bytes > MAX_RECORDING_CONTEXT_BYTES ||
-          disk.totalBytes + bytes > MAX_RECORDING_TOTAL_BYTES
-        )
-          throw new Error(
-            'Recording context exceeds its reserved replacement capacity.',
-          )
-        await this.io.json(
-          join(
-            this.path(context.studyId, header.version),
-            RECORDING_CONTEXT_FILE,
-          ),
-          context,
-          MAX_RECORDING_CONTEXT_BYTES,
-        )
-        return { hash: sha256(JSON.stringify(context)), context }
+        return this.saveContextUnderLock(context, options)
       }),
     )
     this.writes = pending.catch(() => undefined)
     return pending
   }
 
+  /** Verifies that `context` matches the archive on disk (or `options.expectedArchive`) and its paired Format 28 captures. */
+  private async verifyContextArchiveMatch(
+    context: RecordingContext,
+    expectedArchive: RetainedStudy | undefined,
+  ): Promise<void> {
+    const archive = expectedArchive
+      ? decodeRetainedStudy(
+          JSON.parse(JSON.stringify(expectedArchive)),
+          this.workspaceKey,
+        )
+      : await this.readSavedArchiveForContext(context.studyId)
+    const { captures: _captures, ...compact } = archive
+    if (
+      context.studyHash !== sha256(JSON.stringify(archive)) ||
+      !isDeepStrictEqual(context.study, compact)
+    )
+      throw new Error(
+        'Recording context differs from the saved study checkpoint.',
+      )
+    assertPairedFormat28Captures(archive, context)
+  }
+
+  /** Resolves the prior persisted context when callers did not explicitly pass `options.priorContext`. */
+  private async resolvePriorContextUnderLock(
+    studyId: string,
+    recordingDir: string,
+    options?: SaveContextOptions,
+  ): Promise<RecordingContext | undefined> {
+    if (options !== undefined && 'priorContext' in options)
+      return options.priorContext
+    const existing = await lstat(
+      join(recordingDir, RECORDING_CONTEXT_FILE),
+    ).catch((error) => {
+      if (error.code === 'ENOENT') return undefined
+      throw error
+    })
+    return existing ? (await this.readContextFile(studyId)).context : undefined
+  }
+
+  /** Verifies that `context` fits inside both the per-context and total recording capacity limits. */
+  private async assertContextFitsCapacity(
+    context: RecordingContext,
+    headerVersion: RecordingHeader['version'],
+  ): Promise<void> {
+    const bytes = Buffer.byteLength(JSON.stringify(context))
+    const disk = await this.inventory(context.studyId, headerVersion)
+    if (
+      bytes > MAX_RECORDING_CONTEXT_BYTES ||
+      disk.totalBytes + bytes > MAX_RECORDING_TOTAL_BYTES
+    )
+      throw new Error(
+        'Recording context exceeds its reserved replacement capacity.',
+      )
+  }
+
+  /** Runs context validation, immutability, first-write privacy guards, budget checks, and JSON write under an already-held storage lock. */
+  private async saveContextUnderLock(
+    context: RecordingContext,
+    options?: SaveContextOptions,
+  ): Promise<{ hash: string; context: RecordingContext }> {
+    const header = await this.header(context.studyId)
+    if (
+      header.version !== context.version ||
+      header.profile !== context.study.profile
+    )
+      throw new Error('Recording context changed profile or version.')
+    await this.verifyContextArchiveMatch(context, options?.expectedArchive)
+    const recordingDir = this.path(context.studyId, header.version)
+    const previous = await this.resolvePriorContextUnderLock(
+      context.studyId,
+      recordingDir,
+      options,
+    )
+    if (previous) assertContextAdvancesPrior(previous, context)
+    assertFirstWriteContextPrivacy(context, previous, options?.secrets)
+    // Sweep abandoned staged contexts under the lock before measuring capacity.
+    await sweepAbandonedStagedContextsUnderLock(
+      this.learningDirectory,
+      recordingDir,
+      context.studyId,
+    )
+    await this.assertContextFitsCapacity(context, header.version)
+    const targetName = options?.stageFile ?? RECORDING_CONTEXT_FILE
+    await this.io.json(
+      join(recordingDir, targetName),
+      context,
+      MAX_RECORDING_CONTEXT_BYTES,
+    )
+    return { hash: sha256(JSON.stringify(context)), context }
+  }
+
+  /** Reads the saved study archive for standalone `saveContext` callers that did not pass `expectedArchive`. */
+  private async readSavedArchiveForContext(
+    studyId: string,
+  ): Promise<RetainedStudy> {
+    const checkpoint = await new LearningLibrary(
+      this.learningDirectory,
+      this.workspaceKey,
+    ).readCheckpoint(studyId)
+    if (checkpoint.status !== 'saved')
+      throw new Error(
+        'Recording context differs from the saved study checkpoint.',
+      )
+    return checkpoint.study
+  }
+
   /**
    * Pins the latest context by content hash; an old URI fails explicitly instead of returning new bytes under it.
-   * The answer adds the saved study's reason to each stop whose image the run asked for and did not get and whose stored phase has none ({@link withSavedImageReasons}), as a context of 0.2.165 or older lacks it for an image that timed out; a stop whose image was never requested (its required inspection failed first) and whose saved image entry is `failed` takes Codebook's sentence {@link STOP_IMAGE_NOT_TAKEN_TEXT} instead of that entry's failure text. The stored file and the returned `hash` (its bytes' hash) stay as they are.
+   * Resolves active `<studyId>.commit.json` pointers consistently and searches canonical archive, `verified-archive.json`, and retained older-format archives to match `saved.context.studyHash`.
    * @example await store.readContext(studyId, expectedHash)
    */
   async readContext(
     studyId: string,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {
-    const saved = await this.readContextFile(studyId, expectedHash)
-    const checkpoint = await new LearningLibrary(
-      this.learningDirectory,
-      this.workspaceKey,
-    ).readCheckpoint(studyId)
-    const { captures, ...compact } = checkpoint.study
-    if (
-      checkpoint.status !== 'saved' ||
-      saved.context.studyHash !== sha256(JSON.stringify(checkpoint.study)) ||
-      !isDeepStrictEqual(saved.context.study, compact)
-    )
-      throw new Error(
-        'Recording context differs from the saved study checkpoint. Reload after its matching context is saved.',
+    return readWithCommitConsistency({
+      learningDirectory: this.learningDirectory,
+      studyId,
+      workspaceKey: this.workspaceKey,
+      resolvePaths: () => this.resolveContextAndArchivePaths(studyId),
+      readFromPointer: (pointer) =>
+        this.readContextFromPointer(studyId, pointer, expectedHash),
+      readCanonical: () => this.readContextCanonical(studyId, expectedHash),
+    })
+  }
+
+  /** Resolves the highest existing study archive and recording context paths for drift detection. */
+  private async resolveContextAndArchivePaths(
+    studyId: string,
+  ): Promise<{ archivePath?: string; auxPath?: string }> {
+    let archivePath: string | undefined
+    for (const storage of STUDY_STORAGE_FORMATS) {
+      const candidate = join(
+        this.learningDirectory,
+        `${studyId}${storage.archiveSuffix}`,
       )
+      const exists = await lstat(candidate).catch(() => undefined)
+      if (exists) {
+        archivePath = candidate
+        break
+      }
+    }
+    const loc = await this.location(studyId).catch(() => undefined)
     return {
-      hash: saved.hash,
-      context: withSavedImageReasons(saved.context, captures),
+      archivePath,
+      auxPath: loc ? join(loc.directory, RECORDING_CONTEXT_FILE) : undefined,
     }
   }
 
-  /** Reads context structure for public verification or append-only upgrades after the archive advances; callers qualify checkpoint equality separately. @example await this.readContextFile(studyId) */
-  private async readContextFile(
+  /** Verifies that a pointer-committed recording context matches the pointer's own archive hash, compact study, and Format 28 capture pairing directly (without falling back to older verified/retained archives). */
+  private assertPointerContextMatchesArchive(
+    study: RetainedStudy,
+    context: RecordingContext,
+    archiveHash: string,
+  ): void {
+    const { captures: _captures, ...compact } = study
+    if (
+      context.studyHash !== archiveHash ||
+      !isDeepStrictEqual(context.study, compact)
+    )
+      throw new EvidenceIntegrityError(
+        'Committed recording context disagrees with its commit pointer.',
+      )
+    assertPairedFormat28Captures(study, context)
+  }
+
+  /** Reads and validates context + matching verified archive directly from an active `<studyId>.commit.json` pointer. */
+  private async readContextFromPointer(
     studyId: string,
+    pointer: StudyCommitPointer,
     expectedHash?: string,
   ): Promise<{ hash: string; context: RecordingContext }> {
+    if (pointer.studyVersion > READABLE_STUDY_VERSION)
+      throw new NewerStudyFormatError(pointer.studyVersion)
     if (expectedHash) recordingHashSchema.parse(expectedHash)
     const header = await this.header(studyId)
-    const bytes = await this.file(
-        studyId,
-        RECORDING_CONTEXT_FILE,
-        MAX_RECORDING_CONTEXT_BYTES,
-        header.version,
-      ),
-      hash = sha256(bytes)
+    const hasPointerContext = Boolean(
+      pointer.recordingDirectory &&
+      pointer.contextFile &&
+      pointer.stagedContextFile &&
+      pointer.contextHash,
+    )
+    const saved = hasPointerContext
+      ? await this.readContextFromPointerMember(
+          studyId,
+          header,
+          pointer,
+          expectedHash,
+        )
+      : await this.readContextFile(studyId, expectedHash)
+    const checkpoint = await new LearningLibrary(
+      this.learningDirectory,
+      this.workspaceKey,
+    ).readCheckpointForPointer(studyId, pointer)
+    if (checkpoint.status !== 'saved')
+      throw new Error(
+        'Recording context differs from the saved study checkpoint. Reload after its matching context is saved.',
+      )
+    if (hasPointerContext) {
+      this.assertPointerContextMatchesArchive(
+        checkpoint.study,
+        saved.context,
+        pointer.archiveHash,
+      )
+      return {
+        hash: saved.hash,
+        context: withSavedImageReasons(
+          saved.context,
+          checkpoint.study.captures,
+        ),
+      }
+    }
+    const matched = await this.matchArchiveForContext(
+      studyId,
+      header.version,
+      saved.context,
+      checkpoint.study,
+      pointer.verifiedArchiveHash,
+    )
+    return {
+      hash: saved.hash,
+      context: withSavedImageReasons(saved.context, matched.captures),
+    }
+  }
+
+  /** Validates raw context bytes against expected hash and recording header identity. */
+  private parseContextBytesForHeader(
+    bytes: Buffer,
+    studyId: string,
+    header: RecordingHeader,
+    expectedHash?: string,
+  ): { hash: string; context: RecordingContext } {
+    const hash = sha256(bytes)
     if (expectedHash && expectedHash !== hash)
       throw new Error(
         'Recording context is stale; rediscover the current context resource.',
@@ -831,9 +1101,228 @@ export class RecordingStore {
     return { hash, context }
   }
 
-  /** Drains metadata writes during workspace retirement; individual failed receipts remain failed. @example await store.flush() */
-  async flush(): Promise<void> {
-    await this.writes
+  /** Resolves context bytes from the pointer's context member after verifying real directory identity and header format alignment. */
+  private async readContextFromPointerMember(
+    studyId: string,
+    header: RecordingHeader,
+    pointer: StudyCommitPointer,
+    expectedHash?: string,
+  ): Promise<{ hash: string; context: RecordingContext }> {
+    const storage = RECORDING_STORAGE_FORMATS.find(
+      (format) => format.version === header.version,
+    )
+    if (
+      !storage ||
+      pointer.recordingDirectory !== `${storage.directory}/${studyId}`
+    )
+      throw new Error(
+        'Recording commit pointer disagrees with recording format.',
+      )
+    const recordingDir = await assertRealRecordingDirectory(
+      this.learningDirectory,
+      pointer.recordingDirectory,
+    )
+    const member = await resolveCommitMember(
+      join(recordingDir, pointer.contextFile!),
+      join(recordingDir, pointer.stagedContextFile!),
+      pointer.contextHash!,
+      MAX_RECORDING_CONTEXT_BYTES,
+    )
+    const parsed = this.parseContextBytesForHeader(
+      member.bytes,
+      studyId,
+      header,
+      expectedHash,
+    )
+    // Enforce context monotonicity on staged pointer reads so a stale rollback pointer rejected by recovery is never served.
+    if (member.source === 'staged') {
+      await assertPointerContextAdvancesCanonical(
+        member.bytes,
+        parsed.context,
+        join(recordingDir, pointer.contextFile!),
+      )
+    }
+    return parsed
+  }
+
+  /** Canonical read path when no `<studyId>.commit.json` pointer exists; enforces sidecar validation and never swallows `NewerStudyFormatError` or integrity errors. */
+  private async readContextCanonical(
+    studyId: string,
+    expectedHash?: string,
+  ): Promise<{ hash: string; context: RecordingContext }> {
+    const saved = await this.readContextFile(studyId, expectedHash)
+    const header = await this.header(studyId)
+    const checkpoint = await new LearningLibrary(
+      this.learningDirectory,
+      this.workspaceKey,
+    ).readCheckpoint(studyId)
+    if (checkpoint.status !== 'saved')
+      throw new Error(
+        'Recording context differs from the saved study checkpoint. Reload after its matching context is saved.',
+      )
+    const matched = await this.matchArchiveForContext(
+      studyId,
+      header.version,
+      saved.context,
+      checkpoint.study,
+    )
+    return {
+      hash: saved.hash,
+      context: withSavedImageReasons(saved.context, matched.captures),
+    }
+  }
+
+  /** Checks whether `candidate` matches `context.study` and `context.studyHash` for `studyId`. */
+  private archiveMatchesContext(
+    studyId: string,
+    context: RecordingContext,
+    candidate: RetainedStudy,
+  ): boolean {
+    const { captures: _captures, ...compact } = candidate
+    return (
+      candidate.id === studyId &&
+      context.studyHash === sha256(JSON.stringify(candidate)) &&
+      isDeepStrictEqual(context.study, compact)
+    )
+  }
+
+  /** Checks whether an optional candidate archive matches `context` and forms a valid monotonic checkpoint ancestor of `primary`. */
+  private isVerifiedAncestorForContext(
+    studyId: string,
+    context: RecordingContext,
+    primary: RetainedStudy,
+    candidate: RetainedStudy | undefined,
+  ): candidate is RetainedStudy {
+    if (!candidate || !this.archiveMatchesContext(studyId, context, candidate))
+      return false
+    try {
+      assertStudyCheckpoint(candidate, primary)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Matches `context.studyHash` against the verified primary archive, or a verified monotonic checkpoint ancestor (`verified-archive.json` or a retained strictly-older-format archive of `studyId`). */
+  private async matchArchiveForContext(
+    studyId: string,
+    recordingVersion: RecordingHeader['version'],
+    context: RecordingContext,
+    primary: RetainedStudy,
+    expectedVerifiedHash?: string,
+  ): Promise<RetainedStudy> {
+    if (this.archiveMatchesContext(studyId, context, primary)) {
+      assertPairedFormat28Captures(primary, context)
+      return primary
+    }
+    // Check retained verified-archive.json (written on defensive secret context withholding), verifying checkpoint lineage against `primary`.
+    const verified = await this.readVerifiedArchiveCandidate(
+      studyId,
+      recordingVersion,
+      expectedVerifiedHash,
+    )
+    if (
+      this.isVerifiedAncestorForContext(studyId, context, primary, verified)
+    ) {
+      assertPairedFormat28Captures(verified, context)
+      return verified
+    }
+    // Check retained strictly-older-format archives of this study in the learning directory, verifying checkpoint lineage against `primary`.
+    for (const storage of STUDY_STORAGE_FORMATS) {
+      if (storage.version >= primary.version) continue
+      const path = join(
+        this.learningDirectory,
+        `${studyId}${storage.archiveSuffix}`,
+      )
+      const candidate = await this.readArchiveCandidateFile(
+        path,
+        studyId,
+        storage.version,
+      )
+      if (
+        this.isVerifiedAncestorForContext(studyId, context, primary, candidate)
+      ) {
+        assertPairedFormat28Captures(candidate, context)
+        return candidate
+      }
+    }
+    throw new Error(
+      'Recording context differs from the saved study checkpoint. Reload after its matching context is saved.',
+    )
+  }
+
+  /** Reads `verified-archive.json` from the recording directory if present and valid. */
+  private async readVerifiedArchiveCandidate(
+    studyId: string,
+    recordingVersion: RecordingHeader['version'],
+    expectedHash?: string,
+  ): Promise<RetainedStudy | undefined> {
+    const bytes = await this.file(
+      studyId,
+      RECORDING_VERIFIED_ARCHIVE_FILE,
+      MAX_STUDY_ARCHIVE_BYTES,
+      recordingVersion,
+    ).catch((error) => {
+      if (systemErrorCode(error) === 'ENOENT') return undefined
+      throw error
+    })
+    if (!bytes) return undefined
+    if (expectedHash && sha256(bytes) !== expectedHash)
+      throw new Error('Retained verified-archive.json digest mismatch.')
+    return decodeRetainedStudy(JSON.parse(bytes.toString()), this.workspaceKey)
+  }
+
+  /** Attempts to read and decode one retained older-format archive file candidate, returning `undefined` on ENOENT, identity/version mismatch, or decode error. */
+  private async readArchiveCandidateFile(
+    path: string,
+    expectedStudyId: string,
+    expectedVersion: number,
+  ): Promise<RetainedStudy | undefined> {
+    const stat = await lstat(path).catch(() => undefined)
+    if (!stat || !stat.isFile() || stat.size > MAX_STUDY_ARCHIVE_BYTES)
+      return undefined
+    try {
+      const bytes = await readBoundedFile(path, MAX_STUDY_ARCHIVE_BYTES)
+      const decoded = decodeRetainedStudy(
+        JSON.parse(bytes.toString()),
+        this.workspaceKey,
+      )
+      return decoded.id === expectedStudyId &&
+        decoded.version === expectedVersion
+        ? decoded
+        : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Reads context structure for public verification or append-only upgrades after the archive advances; callers qualify checkpoint equality separately. @example await this.readContextFile(studyId) */
+  private async readContextFile(
+    studyId: string,
+    expectedHash?: string,
+  ): Promise<{ hash: string; context: RecordingContext }> {
+    if (expectedHash) recordingHashSchema.parse(expectedHash)
+    const header = await this.header(studyId)
+    const bytes = await this.file(
+      studyId,
+      RECORDING_CONTEXT_FILE,
+      MAX_RECORDING_CONTEXT_BYTES,
+      header.version,
+    )
+    return this.parseContextBytesForHeader(bytes, studyId, header, expectedHash)
+  }
+
+  /** Tracks an external lock-held atomic checkpoint commit (Barriers 1–4) so {@link flush} drains it completely before workspace retirement. */
+  trackExternalWrite<Value>(work: () => Promise<Value>): Promise<Value> {
+    return trackLockHeldPromise(this.lockHeldWrites, work)
+  }
+
+  /** Drains metadata writes (including active lock-held and external atomic checkpoint writes) during workspace retirement; individual failed receipts remain failed. @example await store.flush() */
+  flush(): Promise<void> {
+    return drainSerializedAndLockHeldWrites(
+      () => this.writes,
+      this.lockHeldWrites,
+    )
   }
 
   /** Reads only replay navigation; a damaged preference never migrates or resets learner decisions. @example await store.readPreference() */
@@ -891,6 +1380,7 @@ export class RecordingStore {
         RECORDING_JOURNAL_FILE,
         RECORDING_SEAL_FILE,
         RECORDING_CONTEXT_FILE,
+        RECORDING_VERIFIED_ARCHIVE_FILE,
       ].includes(name) &&
       !/^[a-f0-9]{64}\.png$/.test(name)
     )
@@ -956,6 +1446,27 @@ export class RecordingStore {
    * @throws As {@link inventory}, and every failure of the listing itself, which {@link inventory} reads with {@link isVanishedTemporaryOf}.
    * @example await this.scanFolder(directory) // => { pngBytes: 35812, totalBytes: 36400, frameBytes: Map { '<hash>' => 35812 } }
    */
+  /** Says whether `name` is an atomic temporary or staged context file owned by this store. */
+  private isTemporaryRecordingFile(name: string): boolean {
+    return (
+      ATOMIC_TEMPORARY_NAME_PATTERN.test(name) ||
+      STAGED_CONTEXT_FILE_PATTERN.test(name)
+    )
+  }
+
+  /** Says whether a non-PNG entry name is an allowed metadata, transaction, or temporary file inside a recording folder. */
+  private isAllowedRecordingEntry(name: string): boolean {
+    return (
+      [
+        RECORDING_HEADER_FILE,
+        RECORDING_JOURNAL_FILE,
+        RECORDING_SEAL_FILE,
+        RECORDING_CONTEXT_FILE,
+        RECORDING_VERIFIED_ARCHIVE_FILE,
+      ].includes(name) || this.isTemporaryRecordingFile(name)
+    )
+  }
+
   private async scanFolder(
     directory: string,
   ): Promise<
@@ -973,7 +1484,8 @@ export class RecordingStore {
           // Only this store's own temporary file may leave the folder between the listing and this look: its write renamed it into place (a context saved while the run's stop reads its sealed recording back) or removed it. The entry's own name tells; any other missing entry is a lost file of the recording.
           if (
             systemErrorCode(error) === 'ENOENT' &&
-            ATOMIC_TEMPORARY_NAME_PATTERN.test(entry.name)
+            (this.isTemporaryRecordingFile(entry.name) ||
+              entry.name === RECORDING_VERIFIED_ARCHIVE_FILE)
           )
             return { vanished: error }
           throw error
@@ -987,15 +1499,7 @@ export class RecordingStore {
       if (/^[a-f0-9]{64}\.png$/.test(entry.name)) {
         pngBytes += stat.size
         frameBytes.set(entry.name.slice(0, -'.png'.length), stat.size)
-      } else if (
-        ![
-          RECORDING_HEADER_FILE,
-          RECORDING_JOURNAL_FILE,
-          RECORDING_SEAL_FILE,
-          RECORDING_CONTEXT_FILE,
-        ].includes(entry.name) &&
-        !ATOMIC_TEMPORARY_NAME_PATTERN.test(entry.name)
-      )
+      } else if (!this.isAllowedRecordingEntry(entry.name))
         throw new Error('Recording contains unknown files.')
       if (
         pngBytes > MAX_RECORDING_PNG_BYTES ||
@@ -1030,7 +1534,9 @@ export class RecordingStore {
     const name = basename(error.path)
     return (
       join(directory, name) === error.path &&
-      ATOMIC_TEMPORARY_NAME_PATTERN.test(name)
+      (ATOMIC_TEMPORARY_NAME_PATTERN.test(name) ||
+        STAGED_CONTEXT_FILE_PATTERN.test(name) ||
+        name === RECORDING_VERIFIED_ARCHIVE_FILE)
     )
   }
 
@@ -1227,7 +1733,7 @@ export class RecordingStore {
     if (parsedId.success) identities.add(parsedId.data)
   }
 
-  /** Creates private storage without following a symlink in the recording root. @example await this.initialize() */
+  /** Creates private storage with durable ancestor directory fsync without following a symlink in the recording root. @example await this.initialize() */
   private async initialize(
     version: RecordingHeader['version'] = CONFIGURED_RECORDING_VERSION,
   ): Promise<void> {
@@ -1235,12 +1741,11 @@ export class RecordingStore {
         (format) => format.version === version,
       )!,
       directory = join(this.learningDirectory, storage.directory)
-    await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-    const standing = await lstat(directory)
-    if (!standing.isDirectory())
-      throw new Error(
-        describeNoStorageFolder('Recording root', directory, standing),
-      )
+    await ensureDurableStorageFolder(
+      'Recording root',
+      directory,
+      this.learningDirectory,
+    )
   }
 }
 

@@ -210,6 +210,8 @@ type NodeServerRunInput = {
   history?: NodeServerHistorySink
   /** The private roots the service hides everywhere (storage, learning directory, workspace, home), frozen for this run: used for the server's output and the response body, so both read the same placeholders as the history, which hides with the same snapshot; absent in tests, where the workspace and the home directory are used. */
   privateRoots?: CauseRoots
+  /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before secrets enter the run's output or requests. */
+  registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
   dependencies: NodeServerRunDependencies
 }
 
@@ -231,14 +233,17 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private request?: NodeServerSentRequest
   private requestAbort = new AbortController()
   private requestToken = 0
+  private registeringSignInSecret = false
   private requestEnded = false
   private cancelWall?: () => void
   private response?: NodeServerResponse
   private requestFailure?: NodeServerView['requestFailure']
   // The optional sign-in (a run without `signIn` never touches any of these).
-  /** The learner's typed secret and the session cookie forms, in memory only; every sink the run owns masks them. */
-  private readonly secrets = new Set<string>()
-  /** The expanded masking forms of {@link OwnedNodeServerRun.secrets}, rebuilt only when the set changes. */
+  /** The learner's typed secret and session cookie forms applied immediately to this run's local sinks (stdout/stderr, events, stop captures) before `SecretWriteGate` settles. */
+  private readonly localSecrets = new Set<string>()
+  /** The subset of {@link OwnedNodeServerRun.localSecrets} already registered on {@link SecretWriteGate}, exposed window-wide through {@link learnerSecrets} only once `secretEpoch` has advanced. */
+  private readonly publishedSecrets = new Set<string>()
+  /** The expanded masking forms of {@link OwnedNodeServerRun.localSecrets}, rebuilt only when the set changes. */
   private maskCache?: MaskCache
   private signInView: NodeServerSignInView = { state: 'none' }
   /** True from the moment the sign-in window opens until the DECLARED response's headers (or the end of the exchange) settle what the output may show: a rotated session value may be printed before those headers. */
@@ -314,30 +319,51 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private record(type: string, detail?: unknown): void {
     this.input.record(
       type,
-      this.secrets.size === 0
+      this.localSecrets.size === 0
         ? detail
-        : maskLearnerSecretData(detail, this.secrets),
+        : maskLearnerSecretData(detail, this.localSecrets),
     )
   }
 
   get learnerSecrets(): ReadonlySet<string> | undefined {
-    return this.input.configuration.signIn ? this.secrets : undefined
+    return this.input.configuration.signIn ? this.publishedSecrets : undefined
   }
 
   /**
-   * Adds values to the run's secrets; the masking forms are rebuilt only when the set grew.
+   * Adds newly entered values to {@link localSecrets} synchronously (protecting local output and events even on timeout or registration failure) and exposes them on {@link publishedSecrets} only after {@link SecretWriteGate} settles so `service.learnerSecretsOfRuns()` never publishes a secret ahead of `secretEpoch`.
    * @param values - The typed secret or the cookie mask values; empty strings are ignored.
+   * @returns `undefined` when no async registration callback is wired, else a promise settling once registration completes and {@link publishedSecrets} is updated.
    */
-  private addSecrets(values: readonly string[]): void {
-    const before = this.secrets.size
-    for (const value of values) if (value !== '') this.secrets.add(value)
-    if (this.secrets.size !== before) this.maskCache = undefined
+  private registerSecrets(values: Iterable<string>): Promise<void> | undefined {
+    const nonEmpty = [...values].filter((value) => value !== '')
+    if (nonEmpty.length === 0) return undefined
+    this.addLocalSecrets(nonEmpty)
+    if (!this.input.registerLearnerSecrets) {
+      this.addPublishedSecrets(nonEmpty)
+      return undefined
+    }
+    return this.input.registerLearnerSecrets(nonEmpty).then(() => {
+      this.addPublishedSecrets(nonEmpty)
+    })
   }
 
-  /** The cached masking forms of the run's secrets (raw, percent-, form-, HTML- and JSON-escaped). */
+  /** Adds values to this run's local masking set; the masking forms are rebuilt only when the set grew. */
+  private addLocalSecrets(values: readonly string[]): void {
+    const before = this.localSecrets.size
+    for (const value of values) if (value !== '') this.localSecrets.add(value)
+    if (this.localSecrets.size !== before) this.maskCache = undefined
+  }
+
+  /** Adds registered values to the window-wide published secret set exposed via {@link learnerSecrets}. */
+  private addPublishedSecrets(values: readonly string[]): void {
+    for (const value of values)
+      if (value !== '') this.publishedSecrets.add(value)
+  }
+
+  /** The cached masking forms of the run's local secrets (raw, percent-, form-, HTML- and JSON-escaped). */
   private maskForms(): MaskCache {
     if (!this.maskCache) {
-      const forms = expandLearnerSecretForms(this.secrets, true)
+      const forms = expandLearnerSecretForms(this.localSecrets, true)
       this.maskCache = {
         forms,
         longestChars: Math.max(0, ...[...forms].map((form) => form.length)),
@@ -352,7 +378,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    * @returns The text itself when the run holds no secret.
    */
   private maskText(text: string): string {
-    if (this.secrets.size === 0) return text
+    if (this.localSecrets.size === 0) return text
     return maskRunSecrets(text, this.maskForms().forms)
   }
 
@@ -363,10 +389,11 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       holdback: () =>
         this.awaitingSignInHeaders
           ? Number.POSITIVE_INFINITY
-          : this.secrets.size === 0
+          : this.localSecrets.size === 0
             ? 0
             : this.maskForms().longestChars,
-      forms: () => (this.secrets.size === 0 ? [] : [...this.maskForms().forms]),
+      forms: () =>
+        this.localSecrets.size === 0 ? [] : [...this.maskForms().forms],
       onWithheld: (bytes): void =>
         this.record('node-server.output-withheld', { bytes }),
     }
@@ -733,7 +760,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
    */
   private assertReadyForRequest(): ReadyForRequest {
     this.core.assertNoLearnerPause()
-    if (this.request)
+    if (this.request || this.registeringSignInSecret)
       throw new StudyError(
         'REQUEST_ALREADY_SENT',
         'This run already sent its request; read the run for its outcome.',
@@ -775,7 +802,26 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         undefined,
         { question: 'secret' },
       )
-    const { host, port } = ready
+    const registered = this.registerSecrets([secret])
+    let activeReady = ready
+    if (registered) {
+      this.registeringSignInSecret = true
+      try {
+        await registered
+      } finally {
+        this.registeringSignInSecret = false
+      }
+      // Re-check lifecycle and readiness after awaiting SecretWriteGate so a run stopped or paused meanwhile opens no timers or sockets.
+      try {
+        activeReady = this.assertReadyForRequest()
+      } catch (error) {
+        throw error instanceof StudyError ? withPhase(error, 'sign-in') : error
+      }
+      const refusal = this.core.requestRefusalNow()
+      if (refusal)
+        throw withPhase(new StudyError('RUN_NOT_READY', refusal), 'sign-in')
+    }
+    const { host, port } = activeReady
     const declared = this.input.configuration.request
     const token = ++this.requestToken
     // Output is held before anything is learned, and the typed secret is masked before it is written.
@@ -784,13 +830,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     this.cookies = undefined
     this.declaredRequestOpened = false
     this.signInStartedMs = this.clock.now()
-    this.addSecrets([secret])
     this.signInView = { state: 'signing-in' }
     this.openRequestWindow(key, host, port, declared, { openHistory: false })
     const handle = this.startSender(
       token,
       this.senderInput(
-        ready,
+        activeReady,
         {
           method: 'POST',
           path: signIn.path,
@@ -821,15 +866,19 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   /** The sign-in response headers arrived: the session's cookies and every form of their values join the mask set. The output stays held, because the declared response may rotate the session. */
-  private onSignInHeaders(values: readonly string[], token: number): void {
-    if (token !== this.requestToken || this.requestPhase !== 'sign-in') return
+  private onSignInHeaders(
+    values: readonly string[],
+    token: number,
+  ): Promise<void> | undefined {
+    if (token !== this.requestToken || this.requestPhase !== 'sign-in')
+      return undefined
     this.cookies = applySetCookies(
       values,
       Date.now(),
       this.cookies,
       this.input.configuration.signIn?.path,
     )
-    this.addSecrets(cookieMaskValues(this.cookies.seenValues))
+    return this.registerSecrets(cookieMaskValues(this.cookies.seenValues))
   }
 
   /** The sign-in response arrived: the debugger's attribution window closes, then a session sends the declared request with its cookie, anything else ends the request. */
@@ -879,16 +928,28 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   }
 
   /** The declared request's response headers arrived: cookies they set (a rotated session) join the mask set before the body is cut, and only then is the held server output published, masked with the values of both responses. */
-  private onDeclaredSetCookie(values: readonly string[], token: number): void {
-    if (token !== this.requestToken) return
+  private onDeclaredSetCookie(
+    values: readonly string[],
+    token: number,
+  ): Promise<void> | undefined {
+    if (token !== this.requestToken) return undefined
     this.cookies = applySetCookies(
       values,
       Date.now(),
       this.cookies,
       this.input.configuration.signIn?.path,
     )
-    this.addSecrets(cookieMaskValues(this.cookies.seenValues))
-    this.endOutputHold('release')
+    const registered = this.registerSecrets(
+      cookieMaskValues(this.cookies.seenValues),
+    )
+    if (!registered) {
+      this.endOutputHold('release')
+      return undefined
+    }
+    return registered.then(() => {
+      if (token !== this.requestToken) return
+      this.endOutputHold('release')
+    })
   }
 
   /** Sends the declared request with the session cookie; every failure from here on ends the request (D14), and nothing is awaited by the receipt. */

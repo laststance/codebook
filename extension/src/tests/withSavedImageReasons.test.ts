@@ -295,7 +295,7 @@ test('a stop whose stored phase already has a reason keeps it', () => {
   })
 })
 
-// Value: protects=Issue 429 Task 3: a saved sentence longer than a context's reason may be (1,024 characters) is cut to 1,024, as the context's own reasons are; fails_when=the whole sentence is kept (a context reason over the limit) or it is dropped; no_claim=how a sentence that long is saved
+// Value: protects=Issue 429 Task 3 & Cycle 0172 safe truncation: a saved sentence longer than a context's reason may be (1,024 characters) is cut via cutToSavedTextLimit to at most 1,024 characters with the truncation marker and without splitting [masked], as the context's own reasons are; fails_when=the whole sentence is kept (a context reason over the limit), it is dropped, or [masked] is split; no_claim=how a sentence that long is saved
 test('a saved sentence longer than 1,024 characters is cut to its first 1,024', () => {
   // Arrange
   const { study, stored } = olderCrossRuntimeRecording({
@@ -307,7 +307,8 @@ test('a saved sentence longer than 1,024 characters is cut to its first 1,024', 
   // Act
   const read = withSavedImageReasons(stored, study.captures)
   // Assert
-  assert.equal(read.phases[3]?.reason, 'A'.repeat(1_024))
+  assert.equal(read.phases[3]?.reason, `${'A'.repeat(1_011)}… [truncated]`)
+  assert.equal(read.phases[3]?.reason?.length, 1_024)
 })
 
 // Value: protects=a case Issue 429 does not decide, kept as before the change: a saved entry whose sentence is empty (the study's schema allows it, a run never writes it) gives no reason, since a context's reason holds at least one character and an empty one would replace the stop's frame with no text; fails_when=the stop takes an empty reason; no_claim=how such an entry is saved

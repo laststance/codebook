@@ -22,6 +22,8 @@ import {
   ENTRY_BROWSER_STUDY_VERSION,
   PAGE_NOT_DRAWN_STUDY_VERSION,
   PAGE_REQUESTS_STUDY_VERSION,
+  REDACTED_CITATION_STUDY_VERSION,
+  REDACTION_MASK,
   PAGE_REQUEST_FACT_LIMIT,
   PAGE_REQUEST_STATUS_MAX,
   PAGE_REQUEST_STATUS_MIN,
@@ -87,6 +89,20 @@ export const configuredFactPathSchema = z.string().refine((value) => {
     inspectionPathSchema.safeParse(path).success
   )
 }, 'Use a declared value:<path> or type:<path> inspection.')
+/** Snapshot-scoped reference to a declared inspection by zero-based index (`inspection:0`), used when the inspection path itself collides with a learner secret (Format 28, MCP API 1.51). */
+export const inspectionIndexRefSchema = z
+  .string()
+  .regex(/^inspection:(0|[1-9]\d*)$/, 'Use an inspection:<index> reference.')
+  .refine(
+    (value) =>
+      Number(value.slice('inspection:'.length)) < REPOSITORY_INSPECTION_LIMIT,
+    'Use a declared inspection index within the inspection limit.',
+  )
+/** Key allowed in a saved observation's `values` map and `unavailableValues[].path`; `inspection:<index>` is permitted only in Format 28. */
+const configuredObservationFactKeySchema = z.union([
+  configuredFactPathSchema,
+  inspectionIndexRefSchema,
+])
 // JSON preserves this marker as observed undefined, distinct from missing facts and the literal string.
 export const configuredFactValueSchema = z.union([
   z.string().max(REPOSITORY_LITERAL_LIMIT_CHARS),
@@ -138,14 +154,33 @@ const apiRequestWatchedSchema = z
     { message: 'devServerPort is kept only with a non-empty proxyPaths.' },
   )
 export type ApiRequestWatched = z.infer<typeof apiRequestWatchedSchema>
-/** An upper-case HTTP method token as a saved request fact (`apiRequest`, `pageRequests`) names it: the bound and pattern of {@link isKeepableRequestMethod}. */
-const requestMethodSchema = z
-  .string()
-  .max(API_REQUEST_METHOD_LIMIT_CHARS)
-  .regex(
-    API_REQUEST_METHOD_TOKEN_PATTERN,
-    'Use an upper-case HTTP method token.',
-  )
+/** One cited fact on a saved explanation: either its captured `{ path, value }`, or a Format 28 redacted reference `{ inspectionIndex, redacted: true }` naming the stop's declared inspection without repeating a secret path or value. */
+const configuredCitedFactSchema = z.union([
+  z.strictObject({
+    path: configuredFactPathSchema,
+    value: configuredFactValueSchema,
+  }),
+  z.strictObject({
+    inspectionIndex: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(REPOSITORY_INSPECTION_LIMIT - 1),
+    redacted: z.literal(true),
+  }),
+])
+export type ConfiguredCitedFact = z.infer<typeof configuredCitedFactSchema>
+/** An upper-case HTTP method token as a saved request fact (`apiRequest`, `pageRequests`) names it, or {@link REDACTION_MASK} in Format 28 when the method collided with a learner secret. */
+const requestMethodSchema = z.union([
+  z.literal(REDACTION_MASK),
+  z
+    .string()
+    .max(API_REQUEST_METHOD_LIMIT_CHARS)
+    .regex(
+      API_REQUEST_METHOD_TOKEN_PATTERN,
+      'Use an upper-case HTTP method token.',
+    ),
+])
 /** A request's pathname as a saved request fact (`apiRequest`, `pageRequests`) keeps it: at most {@link API_REQUEST_PATH_LIMIT_CHARS} characters, never a query, a fragment or a control character. {@link keptRequestPathOf} gives every new path this shape (the path as sent, or `/[masked]`); a study saved earlier may hold a path with a `[masked]` segment or one cut at the bound. */
 const requestPathSchema = z
   .string()
@@ -331,12 +366,15 @@ export const configuredObservationSchema = z.strictObject({
       })
       .optional(),
   }),
-  values: z.record(configuredFactPathSchema, configuredFactValueSchema),
+  values: z.record(
+    configuredObservationFactKeySchema,
+    configuredFactValueSchema,
+  ),
   debugger: replayDebugSnapshotSchema.optional(),
   unavailableValues: z
     .array(
       z.strictObject({
-        path: configuredFactPathSchema,
+        path: configuredObservationFactKeySchema,
         reason: z.string().min(1).max(MAX_UI_TEXT_CHARS),
       }),
     )
@@ -348,12 +386,7 @@ export const configuredObservationSchema = z.strictObject({
         text: z.string().max(MAX_UI_TEXT_CHARS),
         createdAt: z.iso.datetime(),
         facts: z
-          .array(
-            z.strictObject({
-              path: configuredFactPathSchema,
-              value: configuredFactValueSchema,
-            }),
-          )
+          .array(configuredCitedFactSchema)
           .min(1)
           .max(REPOSITORY_INSPECTION_LIMIT),
       }),
@@ -414,6 +447,7 @@ export const configuredStudySchema = z.strictObject({
     z.literal(ENTRY_BROWSER_STUDY_VERSION),
     z.literal(PAGE_REQUESTS_STUDY_VERSION),
     z.literal(PAGE_NOT_DRAWN_STUDY_VERSION),
+    z.literal(REDACTED_CITATION_STUDY_VERSION),
   ]),
   workspaceKey: repositoryHashSchema,
   id: studyIdSchema,

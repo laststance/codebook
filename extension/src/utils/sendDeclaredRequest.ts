@@ -45,8 +45,8 @@ export type DeclaredRequestInput = {
   now?: () => number
   /** Sent as the `Cookie` header when present (the sign-in session); no `Cookie` header otherwise. */
   cookie?: string
-  /** Called once when the response headers arrive, before the body is read, with the raw `Set-Cookie` values (empty when none). */
-  onSetCookie?: (values: readonly string[]) => void
+  /** Called once when the response headers arrive, before the body is read, with the raw `Set-Cookie` values (empty when none); may return a Promise to await exclusive secret registration before reading the body. */
+  onSetCookie?: (values: readonly string[]) => unknown
 }
 
 /**
@@ -207,66 +207,120 @@ export function sendDeclaredRequest(input: DeclaredRequestInput): {
   })
   outgoing.once('response', (incoming: IncomingMessage) => {
     const contentType = incoming.headers['content-type']
-    // Hand over the cookies before the body is read, so the sign-in session is known as soon as the headers arrive.
-    // A throwing cookie hook must reject `response`, not escape as an uncaught exception that leaves it pending; the message never quotes the thrown error.
-    try {
-      input.onSetCookie?.(incoming.headers['set-cookie'] ?? [])
-    } catch {
+    const startReadingBody = (): void => {
+      if (settled) return
+      readBody(
+        incoming,
+        (bytes, readCut) => {
+          if (settled) return
+          // Shape the body first: a throwing shaper or sanitizer must reject `response`, not leave it pending. The message says the server answered (a POST reached it) and never quotes the thrown error.
+          let body: string
+          try {
+            body = shapeResponseBody(
+              bytes,
+              contentType,
+              readCut,
+              input.sanitize,
+            )
+          } catch {
+            fail(
+              new StudyError(
+                'REQUEST_FAILED',
+                `The server answered with HTTP ${incoming.statusCode}, but Codebook could not prepare the response body for display.`,
+              ),
+            )
+            return
+          }
+          settled = true
+          input.signal.removeEventListener('abort', abort)
+          const location = incoming.headers.location
+          resolveResponse({
+            status: incoming.statusCode ?? 0,
+            ...(contentType === undefined
+              ? {}
+              : {
+                  contentType: redactSecretText(contentType).slice(
+                    0,
+                    NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
+                  ),
+                }),
+            body,
+            bodyBytes: bytes.length,
+            readCut,
+            ...(location === undefined
+              ? {}
+              : { location: describeRedirectLocation(location, input.port) }),
+            elapsedMs: Math.round(now() - startedMs),
+          })
+        },
+        () =>
+          fail(
+            new StudyError(
+              'REQUEST_FAILED',
+              'The server closed the connection before a complete response arrived.',
+            ),
+          ),
+      )
+    }
+    const failCookieHook = (): void => {
       fail(
         new StudyError(
           'REQUEST_FAILED',
           `The server answered with HTTP ${incoming.statusCode}, but Codebook could not process its session cookies.`,
         ),
       )
+    }
+    // Hand over the cookies before the body is read, so the sign-in session is known as soon as the headers arrive.
+    // A throwing or rejecting cookie hook must reject `response`, not escape as an uncaught exception that leaves it pending; the message never quotes the thrown error.
+    let cookieResult: unknown
+    try {
+      cookieResult = input.onSetCookie?.(incoming.headers['set-cookie'] ?? [])
+    } catch {
+      failCookieHook()
       return
     }
-    readBody(
-      incoming,
-      (bytes, readCut) => {
-        if (settled) return
-        // Shape the body first: a throwing shaper or sanitizer must reject `response`, not leave it pending. The message says the server answered (a POST reached it) and never quotes the thrown error.
-        let body: string
-        try {
-          body = shapeResponseBody(bytes, contentType, readCut, input.sanitize)
-        } catch {
+    if (
+      cookieResult !== null &&
+      typeof cookieResult === 'object' &&
+      'then' in cookieResult &&
+      typeof cookieResult.then === 'function'
+    ) {
+      const onEarlyClose = (): void => {
+        if (!incoming.complete)
           fail(
             new StudyError(
               'REQUEST_FAILED',
-              `The server answered with HTTP ${incoming.statusCode}, but Codebook could not prepare the response body for display.`,
+              'The server closed the connection before a complete response arrived.',
             ),
           )
-          return
-        }
-        settled = true
-        input.signal.removeEventListener('abort', abort)
-        const location = incoming.headers.location
-        resolveResponse({
-          status: incoming.statusCode ?? 0,
-          ...(contentType === undefined
-            ? {}
-            : {
-                contentType: redactSecretText(contentType).slice(
-                  0,
-                  NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
-                ),
-              }),
-          body,
-          bodyBytes: bytes.length,
-          readCut,
-          ...(location === undefined
-            ? {}
-            : { location: describeRedirectLocation(location, input.port) }),
-          elapsedMs: Math.round(now() - startedMs),
-        })
-      },
-      () =>
-        fail(
-          new StudyError(
-            'REQUEST_FAILED',
-            'The server closed the connection before a complete response arrived.',
-          ),
-        ),
-    )
+      }
+      incoming.once('close', onEarlyClose)
+      incoming.pause()
+      void Promise.resolve(cookieResult).then(
+        () => {
+          incoming.off('close', onEarlyClose)
+          if (settled) return
+          if (incoming.aborted || (incoming.destroyed && !incoming.complete)) {
+            fail(
+              new StudyError(
+                'REQUEST_FAILED',
+                'The server closed the connection before a complete response arrived.',
+              ),
+            )
+            return
+          }
+          // Attach body/end/close listeners BEFORE resuming so buffered chunks or synchronous end cannot be missed.
+          startReadingBody()
+          incoming.resume()
+        },
+        () => {
+          incoming.off('close', onEarlyClose)
+          failCookieHook()
+        },
+      )
+      return
+    }
+    startReadingBody()
   })
 
   /**

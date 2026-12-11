@@ -1,4 +1,4 @@
-import { chmod, lstat, mkdir, readdir, rmdir, unlink } from 'node:fs/promises'
+import { chmod, lstat, readdir, rmdir, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
@@ -18,7 +18,9 @@ import {
   PROGRESS_V3_FILE,
   PROGRESS_V4_FILE,
   PROGRESS_REPOSITORY_FILE,
+  READABLE_STUDY_VERSION,
   RECORDING_STORAGE_FORMATS,
+  REDACTED_CITATION_STUDY_VERSION,
   STEP_UNDERSTANDING_LIMIT_BYTES,
   STEP_UNDERSTANDING_STUDY_SUFFIX,
   STUDY_STORAGE_FORMATS,
@@ -26,6 +28,7 @@ import {
   STUDY_ARCHIVE_UNAVAILABLE_MESSAGE,
 } from './constants'
 import {
+  EvidenceIntegrityError,
   NewerStudyFormatError,
   StudyArchiveUnavailableError,
   StudyRemovedWithItsRecordingError,
@@ -51,12 +54,19 @@ import type {
   StepUnderstandingFile,
 } from './stepUnderstandingSchemas'
 import { type StudyCatalogEntry } from './studySchemas'
+import {
+  assertAdvancesExistingCanonicalArchive,
+  assertPointerMetadataMatchesArchive,
+  decodePointerArchive,
+  highestCanonicalArchiveVersion,
+} from './utils/assertMonotonicPointerCommit'
 import { assertReadableStudyFormat } from './utils/assertReadableStudyFormat'
 import { assertStudyCheckpoint } from './utils/assertStudyCheckpoint'
 import { atomicPrivateBytes } from './utils/atomicPrivateBytes'
 import { atomicPrivateWrite } from './utils/atomicPrivateWrite'
 import { decodeLearnerProgress } from './utils/decodeLearnerProgress'
 import { decodeRetainedStudy } from './utils/decodeRetainedStudy'
+import { ensureDurableDirectory } from './utils/ensureDurableDirectory'
 import { entryAfterRejectedMove } from './utils/entryAfterRejectedMove'
 import {
   fullLibraryMessage,
@@ -83,12 +93,44 @@ import {
   readStepUnderstandingFile,
   updateStepUnderstandingFile,
 } from './utils/stepUnderstandingFile'
+import {
+  commitPointerPath,
+  commitPointerStudyIdOf,
+  drainSerializedAndLockHeldWrites,
+  newerCommitPointerVersionOf,
+  readCommitPointerIfPresent,
+  readWithCommitConsistency,
+  recoverCommittedPointersUnderLock,
+  resolveCommitMember,
+  STAGED_STUDY_FILE_PATTERN,
+  trackLockHeldPromise,
+  type StudyCommitPointer,
+} from './utils/studyCommitPointer'
 import { systemErrorCode } from './utils/systemErrorCode'
 import { thrownMessage } from './utils/thrownMessage'
 import { unconfirmedWriterSentences } from './utils/unconfirmedWriterSentences'
 import { unconfirmedWritersInLocalTime } from './utils/unconfirmedWritersInLocalTime'
 import { withoutStudyReferences } from './utils/withoutStudyReferences'
 import { withStorageLock } from './utils/withStorageLock'
+
+/** Internal marker error thrown when a commit pointer disappears or advances while metadata is resolved, signaling {@link readWithCommitConsistency} to retry instead of classifying the checkpoint as failed. */
+class CommitPointerDriftError extends Error {
+  constructor(cause: unknown) {
+    super(`Commit pointer changed while loading metadata: ${String(cause)}`)
+  }
+}
+
+/** Says whether two commit-pointer reads still identify the same committed `(revision, archiveHash)` pair. */
+function isSameCommitPointer(
+  latest: StudyCommitPointer | undefined,
+  expected: StudyCommitPointer,
+): boolean {
+  return (
+    latest !== undefined &&
+    latest.revision === expected.revision &&
+    latest.archiveHash === expected.archiveHash
+  )
+}
 
 /** Moves one file or directory of a saved study to the system Trash; injected into {@link LearningLibrary.removeStudy} so the library stays free of the editor API. @example const moveToTrash: StudyMover = (path) => workspace.fs.delete(Uri.file(path), { recursive: true, useTrash: true }) */
 export type StudyMover = (path: string) => Promise<void>
@@ -379,9 +421,53 @@ type StudyPaths = Awaited<ReturnType<LearningLibrary['studyPaths']>>
 /** The stat of a bounded regular archive, as {@link LearningLibrary.archiveStat} reads it. */
 type ArchiveStat = Awaited<ReturnType<LearningLibrary['archiveStat']>>
 
+/** Staged archive and catalog metadata produced by {@link LearningLibrary.prepareStudyUnderLock} before writing `<studyId>.commit.json`. */
+export interface StagedStudyCommit {
+  study: RetainedStudy
+  archiveFile: string
+  stagedArchiveFile: string
+  archiveHash: string
+  archiveByteLength: number
+  metadataFile: string
+  stagedMetadataFile: string
+  metadataHash: string
+}
+
 /** Retains learner choices and bounded sealed studies across editor restarts without restoring runtime authority. @example const library = new LearningLibrary(directory, workspaceKey) */
+/** Maps a preview {@link RetainedStudy} object to its atomic commit handler when invoked through {@link LearningLibrary.saveStudy}, preserving `LearningLibrary.prototype.saveStudy` test hooks without bypassing atomic checkpoint commits. */
+const atomicSaveStudyHandlers = new WeakMap<
+  RetainedStudy,
+  () => Promise<void>
+>()
+
+/**
+ * Runs an atomic study-checkpoint commit through `library.saveStudy(previewArchive, checkpoint)` so prototype mocks on `LearningLibrary.prototype.saveStudy` still intercept every checkpoint while real calls execute the atomic commit callback.
+ * @param library - Target learning library.
+ * @param previewArchive - Preview study passed to `saveStudy`.
+ * @param checkpoint - Seal and recording directory options forwarded to `saveStudy`.
+ * @param commit - Atomic commit callback executed once real `saveStudy` is entered.
+ */
+export async function runAtomicSaveStudy(
+  library: LearningLibrary,
+  previewArchive: RetainedStudy,
+  checkpoint: {
+    isTakenAfterSealedStop?: boolean
+    recordingDirectory?: string
+  },
+  commit: () => Promise<void>,
+): Promise<void> {
+  atomicSaveStudyHandlers.set(previewArchive, commit)
+  try {
+    await library.saveStudy(previewArchive, checkpoint)
+  } finally {
+    atomicSaveStudyHandlers.delete(previewArchive)
+  }
+}
+
 export class LearningLibrary {
   private writes: Promise<unknown> = Promise.resolve()
+  /** Active lock-held operations that bypass `this.writes` to avoid deadlocking a caller that already holds the storage lock; awaited only by {@link flush}. */
+  private readonly lockHeldWrites = new Set<Promise<unknown>>()
   /**
    * @param directory - The private directory that holds this workspace's learning.
    * @param workspaceKey - The hash of the workspace the learning belongs to.
@@ -407,43 +493,187 @@ export class LearningLibrary {
     return savedStudyLimit(this.capacity())
   }
 
-  /** Lists bounded sidecars without reading image blobs; incomplete catalog writes remain visible, and so does what is left of a study whose archive is gone ({@link entriesWithoutArchive}), as an entry that cannot be opened. @example await library.list() */
+  /** Lists bounded sidecars without reading image blobs; incomplete catalog writes and pointer-only commits remain visible, and so does what is left of a study whose archive is gone ({@link entriesWithoutArchive}), as an entry that cannot be opened. @example await library.list() */
   async list(): Promise<StudyCatalogEntry[]> {
     const names = await this.libraryNames(),
-      entries = this.entriesOfNames(names)
-    // An archive moved to the Trash between the directory read and its stat is no longer listed.
-    const present = (
-      await Promise.all(
-        entries.map(async (entry) => ({
-          entry,
-          stat: await this.archiveStatIfPresent(entry.path),
-        })),
-      )
-    ).flatMap(({ entry, stat }) => (stat ? [{ entry, stat }] : []))
-    const catalog = await Promise.all(
-      present.map(async ({ entry, stat }) => {
-        const unread = this.entryListedUnread(entry, stat)
-        if (unread) return unread
-        try {
-          const metadata = await this.readMetadata(entry.id, entry.version)
-          this.assertArchiveUnchanged(metadata.archive, stat)
-          return {
-            id: entry.id,
-            profile: metadata.profile,
-            savedAt: metadata.savedAt,
-            format: entry.format,
-            metadata: 'validated' as const,
-            outcome: metadata.finalOutcome,
-          }
-        } catch (error) {
-          return this.entryWithoutCheckpoint(entry, stat, error)
-        }
-      }),
-    )
+      entries = await this.entriesWithPointers(names)
+    const catalog = (
+      await Promise.all(entries.map((entry) => this.catalogEntryOf(entry)))
+    ).filter((entry): entry is StudyCatalogEntry => entry !== undefined)
     return [
       ...catalog,
       ...(await this.entriesWithoutArchive(names, entries, new Map())),
     ].sort((left, right) => right.savedAt.localeCompare(left.savedAt))
+  }
+
+  /** Reads one catalog entry consistently, resolving `<id>.commit.json` when present or verifying canonical archive/metadata stat stability. */
+  private async catalogEntryOf(
+    entry: LibraryEntry,
+  ): Promise<StudyCatalogEntry | undefined> {
+    if (entry.format === 'newer') {
+      const stat =
+        (await this.archiveStatIfPresent(entry.path)) ??
+        (await this.optionalStat(commitPointerPath(this.directory, entry.id)))
+      return stat
+        ? this.newerEntry(entry.id, stat.mtime, entry.version)
+        : undefined
+    }
+    try {
+      return await readWithCommitConsistency({
+        learningDirectory: this.directory,
+        studyId: entry.id,
+        workspaceKey: this.workspaceKey,
+        resolvePaths: async () => {
+          const storage = STUDY_STORAGE_FORMATS.find(
+            (format) => format.version === entry.version,
+          )
+          return {
+            archivePath: entry.path,
+            auxPath: storage?.metadataSuffix
+              ? join(this.directory, `${entry.id}${storage.metadataSuffix}`)
+              : undefined,
+          }
+        },
+        readFromPointer: (pointer) =>
+          this.catalogEntryFromPointer(entry, pointer),
+        readCanonical: async () => {
+          const stat = await this.archiveStatIfPresent(entry.path)
+          if (!stat) return undefined
+          const unread = this.entryListedUnread(entry, stat)
+          if (unread) return unread
+          try {
+            const metadata = await this.readMetadata(entry.id, entry.version)
+            this.assertArchiveUnchanged(metadata.archive, stat)
+            return {
+              id: entry.id,
+              profile: metadata.profile,
+              savedAt: metadata.savedAt,
+              format: entry.format,
+              metadata: 'validated' as const,
+              outcome: metadata.finalOutcome,
+            }
+          } catch (error) {
+            return this.entryWithoutCheckpoint(entry, stat, error)
+          }
+        },
+      })
+    } catch (error) {
+      const stat =
+        (await this.archiveStatIfPresent(entry.path).catch(() => undefined)) ??
+        (await this.optionalStat(
+          commitPointerPath(this.directory, entry.id),
+        ).catch(() => undefined))
+      if (!stat) return undefined
+      return this.entryWithoutCheckpoint(entry, stat, error)
+    }
+  }
+
+  /** Builds a `newer` catalog entry from an active commit pointer without reading or hashing its archive bytes. */
+  private async newerPointerCatalogEntry(
+    studyId: string,
+    pointer: StudyCommitPointer,
+  ): Promise<StudyCatalogEntry> {
+    const stat =
+      (await this.optionalStat(join(this.directory, pointer.archiveFile))) ??
+      (await this.optionalStat(
+        join(this.directory, pointer.stagedArchiveFile),
+      )) ??
+      (await this.optionalStat(commitPointerPath(this.directory, studyId)))
+    return this.newerEntry(
+      studyId,
+      stat ? stat.mtime : new Date(0),
+      pointer.studyVersion,
+    )
+  }
+
+  /** Builds a catalog entry directly from an active `<studyId>.commit.json` pointer using the shared member resolver, never reading full bytes of a newer-format study. */
+  private async catalogEntryFromPointer(
+    entry: LibraryEntry,
+    pointer: StudyCommitPointer,
+  ): Promise<StudyCatalogEntry> {
+    await this.assertPointerDoesNotDowngrade(entry.id, pointer.studyVersion)
+    const storage = STUDY_STORAGE_FORMATS.find(
+      (format) => format.version === pointer.studyVersion,
+    )
+    if (!storage) return this.newerPointerCatalogEntry(entry.id, pointer)
+    const archiveMember = await resolveCommitMember(
+      join(this.directory, pointer.archiveFile),
+      join(this.directory, pointer.stagedArchiveFile),
+      pointer.archiveHash,
+      MAX_STUDY_ARCHIVE_BYTES,
+    )
+    if (archiveMember.bytes.length !== pointer.archiveByteLength)
+      throw new EvidenceIntegrityError(
+        'Committed study archive byte length disagrees with its commit pointer.',
+      )
+    const format: ArchiveFormat = storage.format
+    const pointerEntry: LibraryEntry = {
+      id: entry.id,
+      path: archiveMember.path,
+      format,
+      version: pointer.studyVersion,
+    }
+    const unread = this.entryListedUnread(pointerEntry, archiveMember.stat)
+    if (unread) return unread
+    const archiveStudy = decodePointerArchive(
+      archiveMember.bytes,
+      entry.id,
+      this.workspaceKey,
+      storage.version,
+    )
+    // Enforce same-format checkpoint ancestry on staged pointer reads so a stale rollback pointer rejected by recovery cannot be listed as validated.
+    if (archiveMember.source === 'staged') {
+      await assertAdvancesExistingCanonicalArchive(
+        this.directory,
+        entry.id,
+        this.workspaceKey,
+        pointer.archiveHash,
+        archiveStudy,
+      )
+    }
+    if (
+      !pointer.metadataFile ||
+      !pointer.stagedMetadataFile ||
+      !pointer.metadataHash
+    )
+      return this.entryWithoutCheckpoint(
+        pointerEntry,
+        archiveMember.stat,
+        new Error('Commit pointer lacks catalog metadata.'),
+      )
+    // Keep member resolution outside the metadata-error catch so concurrent pointer-unlink drift retries via `readWithCommitConsistency`.
+    const metaMember = await resolveCommitMember(
+      join(this.directory, pointer.metadataFile),
+      join(this.directory, pointer.stagedMetadataFile),
+      pointer.metadataHash,
+      STUDY_METADATA_LIMIT_BYTES,
+    )
+    try {
+      const metadata = assertPointerMetadataMatchesArchive({
+        metadataBytes: metaMember.bytes,
+        studyId: entry.id,
+        workspaceKey: this.workspaceKey,
+        studyVersion: pointer.studyVersion,
+        archiveHash: pointer.archiveHash,
+        archiveByteLength: pointer.archiveByteLength,
+        archiveMtimeMs: archiveMember.stat.mtimeMs,
+        stagedStudy: archiveStudy,
+      })
+      return {
+        id: entry.id,
+        profile: metadata.profile,
+        savedAt: metadata.savedAt,
+        format,
+        metadata: 'validated',
+        outcome: metadata.finalOutcome,
+      }
+    } catch (error) {
+      return this.entryWithoutCheckpoint(
+        pointerEntry,
+        archiveMember.stat,
+        error,
+      )
+    }
   }
 
   /**
@@ -886,12 +1116,123 @@ export class LearningLibrary {
     }
   }
 
-  /** Prefers v3/v2 by existence, validates full bytes and never hides corruption with older history. @example await library.readStudy(id) */
+  /** Prefers v3/v2 by existence, resolves `<id>.commit.json` when present, validates full bytes and never hides corruption with older history. @example await library.readStudy(id) */
   async readStudy(id: string): Promise<RetainedStudy> {
     const identity = studyIdSchema.parse(id)
-    return (
-      await this.readArchive(identity, await this.newerFormatOf(identity))
-    ).study
+    return readWithCommitConsistency({
+      learningDirectory: this.directory,
+      studyId: identity,
+      workspaceKey: this.workspaceKey,
+      resolvePaths: () => this.resolveCanonicalArchivePaths(identity),
+      readFromPointer: async (pointer) =>
+        (await this.readArchiveFromPointer(identity, pointer)).study,
+      readCanonical: async () =>
+        (await this.readArchive(identity, await this.newerFormatOf(identity)))
+          .study,
+    })
+  }
+
+  /** Resolves the highest existing canonical archive and sidecar paths of `identity` for drift detection. */
+  private async resolveCanonicalArchivePaths(
+    identity: string,
+  ): Promise<{ archivePath?: string; auxPath?: string }> {
+    for (const storage of STUDY_STORAGE_FORMATS) {
+      const archivePath = join(
+        this.directory,
+        `${identity}${storage.archiveSuffix}`,
+      )
+      if (await this.optionalStat(archivePath)) {
+        return {
+          archivePath,
+          auxPath: storage.metadataSuffix
+            ? join(this.directory, `${identity}${storage.metadataSuffix}`)
+            : undefined,
+        }
+      }
+    }
+    return {}
+  }
+
+  /** Parses and validates archive JSON bytes against expected format version and study identity. */
+  private parseArchiveBytes(
+    bytes: Buffer,
+    identity: string,
+    version: number,
+  ): RetainedStudy {
+    const value: unknown = JSON.parse(bytes.toString())
+    // A known file name that holds a newer format is refused as that, before the mismatch below words it as a schema error.
+    assertReadableStudyFormat(value)
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !('version' in value) ||
+      value.version !== version
+    )
+      throw new Error(`Version ${version} archive has an incompatible schema.`)
+    const study = decodeRetainedStudy(value, this.workspaceKey)
+    if (study.id !== identity)
+      throw new Error('Archive filename differs from its study identity.')
+    return study
+  }
+
+  /** Rejects a commit pointer whose `studyVersion` is lower than an existing canonical archive of `identity`. */
+  private async assertPointerDoesNotDowngrade(
+    identity: string,
+    pointerStudyVersion: number,
+  ): Promise<void> {
+    const highestCanonical = await highestCanonicalArchiveVersion(
+      this.directory,
+      identity,
+    )
+    if (
+      highestCanonical !== undefined &&
+      highestCanonical > pointerStudyVersion
+    ) {
+      if (highestCanonical > READABLE_STUDY_VERSION)
+        throw new NewerStudyFormatError(highestCanonical)
+      throw new Error(
+        `Commit pointer version ${pointerStudyVersion} downgrades existing archive format ${highestCanonical}.`,
+      )
+    }
+  }
+
+  /** Reads and validates an archive directly from an active `<studyId>.commit.json` pointer. */
+  private async readArchiveFromPointer(
+    identity: string,
+    pointer: StudyCommitPointer,
+  ) {
+    await this.assertPointerDoesNotDowngrade(identity, pointer.studyVersion)
+    const storage = STUDY_STORAGE_FORMATS.find(
+      (format) => format.version === pointer.studyVersion,
+    )
+    if (!storage) throw new NewerStudyFormatError(pointer.studyVersion)
+    const member = await resolveCommitMember(
+      join(this.directory, pointer.archiveFile),
+      join(this.directory, pointer.stagedArchiveFile),
+      pointer.archiveHash,
+      MAX_STUDY_ARCHIVE_BYTES,
+    )
+    if (member.bytes.length !== pointer.archiveByteLength)
+      throw new EvidenceIntegrityError(
+        'Committed study archive byte length disagrees with its commit pointer.',
+      )
+    const study = decodePointerArchive(
+      member.bytes,
+      identity,
+      this.workspaceKey,
+      storage.version,
+    )
+    // Enforce same-format checkpoint ancestry on staged pointer reads so a stale rollback pointer rejected by recovery is never served.
+    if (member.source === 'staged') {
+      await assertAdvancesExistingCanonicalArchive(
+        this.directory,
+        identity,
+        this.workspaceKey,
+        pointer.archiveHash,
+        study,
+      )
+    }
+    return { study, storage, path: member.path, stat: member.stat }
   }
 
   /**
@@ -910,23 +1251,8 @@ export class LearningLibrary {
       const path = join(this.directory, `${identity}${storage.archiveSuffix}`)
       if (!(await this.optionalStat(path))) continue
       await this.archiveStat(path)
-      const value: unknown = JSON.parse(
-        (await readBoundedFile(path, MAX_STUDY_ARCHIVE_BYTES)).toString(),
-      )
-      // A known file name that holds a newer format is refused as that, before the mismatch below words it as a schema error.
-      assertReadableStudyFormat(value)
-      if (
-        !value ||
-        typeof value !== 'object' ||
-        !('version' in value) ||
-        value.version !== storage.version
-      )
-        throw new Error(
-          `Version ${storage.version} archive has an incompatible schema.`,
-        )
-      const study = decodeRetainedStudy(value, this.workspaceKey)
-      if (study.id !== identity)
-        throw new Error('Archive filename differs from its study identity.')
+      const bytes = await readBoundedFile(path, MAX_STUDY_ARCHIVE_BYTES)
+      const study = this.parseArchiveBytes(bytes, identity, storage.version)
       return { study, storage, path }
     }
     throw new StudyArchiveUnavailableError()
@@ -947,6 +1273,12 @@ export class LearningLibrary {
       const newer = newerStudyArchive(name)
       return newer?.id === identity ? [newer.version] : []
     })
+    const pointerVersion = await newerCommitPointerVersionOf(
+      this.directory,
+      identity,
+      this.workspaceKey,
+    )
+    if (pointerVersion !== undefined) versions.push(pointerVersion)
     return versions.length ? Math.max(...versions) : undefined
   }
 
@@ -962,14 +1294,138 @@ export class LearningLibrary {
     return entry.format === 'newer' ? entry.version : undefined
   }
 
-  /** Qualifies selected history against its exact sidecar while preserving readable partial archives for {@link StudyWorkspace}. @example (await library.readCheckpoint(id)).status // 'saved' */
+  /** Qualifies selected history against its exact sidecar (or active commit pointer) while preserving readable partial archives for {@link StudyWorkspace}. @example (await library.readCheckpoint(id)).status // 'saved' */
   async readCheckpoint(id: string): Promise<{
     study: RetainedStudy
     status: 'saved' | 'failed'
     reason?: string
   }> {
     const identity = studyIdSchema.parse(id)
-    return this.checkpointOf(identity, await this.newerFormatOf(identity))
+    return readWithCommitConsistency({
+      learningDirectory: this.directory,
+      studyId: identity,
+      workspaceKey: this.workspaceKey,
+      resolvePaths: () => this.resolveCanonicalArchivePaths(identity),
+      readFromPointer: (pointer) =>
+        this.checkpointFromPointer(identity, pointer),
+      readCanonical: async () =>
+        this.checkpointOf(identity, await this.newerFormatOf(identity)),
+    })
+  }
+
+  /** Verifies catalog metadata against the decoded archive and stat, returning a qualified checkpoint status. */
+  private async qualifyCheckpointMetadata(
+    study: RetainedStudy,
+    loadMetadataAndStat: () => Promise<{
+      metadata: ReturnType<LearningLibrary['parseMetadataBytes']>
+      stat: Pick<ArchiveStat, 'size' | 'mtimeMs'>
+    }>,
+  ): ReturnType<LearningLibrary['readCheckpoint']> {
+    try {
+      const { metadata, stat } = await loadMetadataAndStat()
+      const { archive, ...checkpointedFields } = metadata
+      const expectedFields = configuredStudyMetadataSchema
+        .omit({ archive: true })
+        .strip()
+        .parse(study)
+      if (
+        JSON.stringify(checkpointedFields) !== JSON.stringify(expectedFields) ||
+        archive.hash !== sha256(JSON.stringify(study)) ||
+        archive.byteLength !== stat.size ||
+        archive.modifiedMs !== stat.mtimeMs
+      )
+        throw new Error('Selected archive differs from its catalog checkpoint.')
+      return { study, status: 'saved' }
+    } catch (error) {
+      // A sidecar of a newer format is that Codebook's note of the study, not an incomplete checkpoint: Retry storage must not write over it.
+      if (
+        error instanceof NewerStudyFormatError ||
+        error instanceof CommitPointerDriftError
+      )
+        throw error
+      return {
+        study,
+        status: 'failed',
+        reason: `History checkpoint incomplete; retry storage. ${String(error)}`,
+      }
+    }
+  }
+
+  /** Qualifies a study checkpoint directly from an already-read `<studyId>.commit.json` pointer without re-entering {@link readWithCommitConsistency}; called by {@link RecordingStore.readContext}. */
+  readCheckpointForPointer(
+    id: string,
+    pointer: StudyCommitPointer,
+  ): ReturnType<LearningLibrary['readCheckpoint']> {
+    return this.checkpointFromPointer(studyIdSchema.parse(id), pointer)
+  }
+
+  /** Loads and validates catalog metadata for an active commit pointer, throwing {@link CommitPointerDriftError} if the pointer changed concurrently so {@link readWithCommitConsistency} can retry. */
+  private async loadPointerMetadata(
+    identity: string,
+    pointer: StudyCommitPointer,
+    study: RetainedStudy,
+    studyVersion: number,
+    stat: Pick<ArchiveStat, 'size' | 'mtimeMs'>,
+  ): Promise<{
+    metadata: ReturnType<LearningLibrary['parseMetadataBytes']>
+    stat: Pick<ArchiveStat, 'size' | 'mtimeMs'>
+  }> {
+    try {
+      const metaMember = await resolveCommitMember(
+        join(this.directory, pointer.metadataFile!),
+        join(this.directory, pointer.stagedMetadataFile!),
+        pointer.metadataHash!,
+        STUDY_METADATA_LIMIT_BYTES,
+      )
+      return {
+        metadata: assertPointerMetadataMatchesArchive({
+          metadataBytes: metaMember.bytes,
+          studyId: study.id,
+          workspaceKey: this.workspaceKey,
+          studyVersion,
+          archiveHash: pointer.archiveHash,
+          archiveByteLength: pointer.archiveByteLength,
+          archiveMtimeMs: stat.mtimeMs,
+          stagedStudy: study,
+        }),
+        stat,
+      }
+    } catch (error) {
+      const latest = await readCommitPointerIfPresent(
+        this.directory,
+        identity,
+        this.workspaceKey,
+      ).catch(() => pointer)
+      if (!isSameCommitPointer(latest, pointer))
+        throw new CommitPointerDriftError(error)
+      throw error
+    }
+  }
+
+  /** Qualifies one study's checkpoint directly from an active `<studyId>.commit.json` pointer. */
+  private async checkpointFromPointer(
+    identity: string,
+    pointer: StudyCommitPointer,
+  ): ReturnType<LearningLibrary['readCheckpoint']> {
+    const { study, storage, stat } = await this.readArchiveFromPointer(
+      identity,
+      pointer,
+    )
+    if (storage.format === 'legacy-v1') return { study, status: 'saved' }
+    if (
+      !pointer.metadataFile ||
+      !pointer.stagedMetadataFile ||
+      !pointer.metadataHash
+    )
+      return {
+        study,
+        status: 'failed',
+        reason:
+          'History checkpoint incomplete; retry storage. Commit pointer lacks catalog metadata.',
+      }
+    return this.qualifyCheckpointMetadata(study, () =>
+      this.loadPointerMetadata(identity, pointer, study, storage.version, stat),
+    )
   }
 
   /**
@@ -989,29 +1445,10 @@ export class LearningLibrary {
       newerFormat,
     )
     if (storage.format === 'legacy-v1') return { study, status: 'saved' }
-    try {
-      const metadata = await this.readMetadata(study.id, storage.version),
-        stat = await this.archiveStat(path)
-      const { archive, ...checkpointedFields } = metadata
-      const schema = configuredStudyMetadataSchema
-      const expectedFields = schema.omit({ archive: true }).strip().parse(study)
-      if (
-        JSON.stringify(checkpointedFields) !== JSON.stringify(expectedFields) ||
-        archive.hash !== sha256(JSON.stringify(study)) ||
-        archive.byteLength !== stat.size ||
-        archive.modifiedMs !== stat.mtimeMs
-      )
-        throw new Error('Selected archive differs from its catalog checkpoint.')
-      return { study, status: 'saved' }
-    } catch (error) {
-      // A sidecar of a newer format is that Codebook's note of the study, not an incomplete checkpoint: Retry storage must not write over it.
-      if (error instanceof NewerStudyFormatError) throw error
-      return {
-        study,
-        status: 'failed',
-        reason: `History checkpoint incomplete; retry storage. ${String(error)}`,
-      }
-    }
+    return this.qualifyCheckpointMetadata(study, async () => ({
+      metadata: await this.readMetadata(study.id, storage.version),
+      stat: await this.archiveStat(path),
+    }))
   }
 
   /** Prefers the repository ledger and projects read-only historical choices without changing their files or hiding corruption. @example await library.readProgress() */
@@ -1120,22 +1557,26 @@ export class LearningLibrary {
     limitBytes: number = STEP_UNDERSTANDING_LIMIT_BYTES,
   ): Promise<StepUnderstandingFile> {
     const identity = studyIdSchema.parse(studyId)
-    return this.locked(async () => {
-      const archives = await this.existingPaths(
-        STUDY_STORAGE_FORMATS.map(
-          (storage) => `${identity}${storage.archiveSuffix}`,
-        ),
-      )
-      // A study whose archive is gone (removed meanwhile) takes no step file.
-      if (!archives.length) throw new Error(STUDY_ARCHIVE_UNAVAILABLE_MESSAGE)
-      return updateStepUnderstandingFile(
-        join(this.directory, `${identity}${STEP_UNDERSTANDING_STUDY_SUFFIX}`),
-        identity,
-        change,
-        currentSteps,
-        limitBytes,
-      )
-    })
+    return this.locked(
+      async () => {
+        const archives = await this.existingPaths(
+          STUDY_STORAGE_FORMATS.map(
+            (storage) => `${identity}${storage.archiveSuffix}`,
+          ),
+        )
+        // A study whose archive is gone (removed meanwhile) takes no step file.
+        if (!archives.length) throw new Error(STUDY_ARCHIVE_UNAVAILABLE_MESSAGE)
+        return updateStepUnderstandingFile(
+          join(this.directory, `${identity}${STEP_UNDERSTANDING_STUDY_SUFFIX}`),
+          identity,
+          change,
+          currentSteps,
+          limitBytes,
+        )
+      },
+      undefined,
+      { targetStudyId: identity },
+    )
   }
 
   /** Saves reader navigation without touching learner decisions or reviving live control on reload. @example await library.select(selection) */
@@ -1254,6 +1695,129 @@ export class LearningLibrary {
   }
 
   /**
+   * Reads the authoritative persisted archive for `studyId` directly under a caller-held storage lock (bypassing `this.writes` and nested lock acquisition to avoid deadlock).
+   * Called by {@link commitStudyCheckpoint} after rolling forward any `<studyId>.commit.json` pointer.
+   * @param studyId - Validated study id.
+   * @param recordingDirectory - Optional recording folder of the run; when both archive and recording are absent, throws {@link StudyRemovedWithItsRecordingError}.
+   * @returns The persisted archive, or `undefined` when this study has not yet been archived.
+   */
+  readPriorArchiveUnderLock(
+    studyId: string,
+    recordingDirectory?: string,
+  ): Promise<RetainedStudy | undefined> {
+    const identity = studyIdSchema.parse(studyId)
+    return trackLockHeldPromise(this.lockHeldWrites, async () => {
+      await this.initialize()
+      const existing = await this.entries()
+      const kept = existing.find((value) => value.id === identity)
+      if (
+        !kept &&
+        recordingDirectory !== undefined &&
+        (await this.optionalStat(recordingDirectory)) === undefined
+      )
+        throw new StudyRemovedWithItsRecordingError()
+      if (!kept) return undefined
+      return (await this.readArchive(kept.id, this.newerFormatOfEntry(kept)))
+        .study
+    })
+  }
+
+  /** Verifies removal state, capacity admission, and monotonic checkpoint advancement before writing a study under lock. */
+  private async admitStudyWriteUnderLock(
+    study: RetainedStudy,
+    recordingDirectory: string | undefined,
+  ) {
+    const existing = await this.entries()
+    const kept = existing.find((value) => value.id === study.id)
+    // An archive that left the library with the run's recording was removed with it: written again, the study would come back without its recording. Only a recording that is absent left; a look that fails otherwise fails this save, which Retry storage repeats (Cycle 0047 row 170).
+    if (
+      !kept &&
+      recordingDirectory !== undefined &&
+      (await this.optionalStat(recordingDirectory)) === undefined
+    )
+      throw new StudyRemovedWithItsRecordingError()
+    if (!(await this.admits(existing, study.id)))
+      throw new Error(
+        fullLibraryMessage(
+          'save',
+          savedStudyLimit(this.capacity()),
+          this.removalAvailability(),
+        ),
+      )
+    if (kept)
+      assertStudyCheckpoint(
+        (await this.readArchive(kept.id, this.newerFormatOfEntry(kept))).study,
+        study,
+      )
+    return STUDY_STORAGE_FORMATS.find(
+      (format) => format.version === study.version,
+    )!
+  }
+
+  /**
+   * Validates admission and checkpoint monotonicity and writes immutable staged archive + catalog metadata files under a caller-held storage lock (bypassing `this.writes` and nested lock acquisition).
+   * Called by {@link commitStudyCheckpoint} inside {@link SecretWriteGate.withWritePermit} prior to writing `<studyId>.commit.json`.
+   * @param input - The projected study archive to stage.
+   * @param options - Checkpoint revision and optional recording directory for removal detection.
+   * @returns Metadata describing the staged and canonical filenames and SHA-256 digests.
+   */
+  prepareStudyUnderLock(
+    input: RetainedStudy,
+    options: { revision: number; recordingDirectory?: string },
+  ): Promise<StagedStudyCommit> {
+    // Round-trip through JSON before decoding so the in-memory object shape matches the exact bytes written to disk.
+    const study = decodeRetainedStudy(
+      JSON.parse(JSON.stringify(input)),
+      this.workspaceKey,
+    )
+    return trackLockHeldPromise(this.lockHeldWrites, async () => {
+      await this.initialize()
+      const storage = await this.admitStudyWriteUnderLock(
+        study,
+        options.recordingDirectory,
+      )
+      const archiveFile = `${study.id}${storage.archiveSuffix}`
+      const stagedArchiveFile = `${study.id}.staged.${options.revision}.archive.json`
+      const stagedArchivePath = join(this.directory, stagedArchiveFile)
+      const archiveBytes = JSON.stringify(study)
+      if (Buffer.byteLength(archiveBytes) > MAX_STUDY_ARCHIVE_BYTES)
+        throw new Error(
+          `Storage limit exceeded (${MAX_STUDY_ARCHIVE_BYTES} bytes); existing data was retained.`,
+        )
+      await atomicPrivateBytes(stagedArchivePath, archiveBytes)
+      const archiveHash = sha256(archiveBytes)
+      // When canonical already holds identical bytes (same-ms retry or clock rollback), `resolveCommitMember` serves the canonical inode, so build catalog metadata from that surviving inode's stat to keep `archive.modifiedMs` exact.
+      const stat = await this.survivingArchiveStat(
+        join(this.directory, archiveFile),
+        stagedArchivePath,
+        archiveHash,
+      )
+      const metadataFile = `${study.id}${storage.metadataSuffix}`
+      const stagedMetadataFile = `${study.id}.staged.${options.revision}.meta.json`
+      const metadata = this.buildMetadata(study, stat, archiveHash)
+      const metadataBytes = JSON.stringify(metadata)
+      if (Buffer.byteLength(metadataBytes) > STUDY_METADATA_LIMIT_BYTES)
+        throw new Error(
+          `Storage limit exceeded (${STUDY_METADATA_LIMIT_BYTES} bytes); existing data was retained.`,
+        )
+      await atomicPrivateBytes(
+        join(this.directory, stagedMetadataFile),
+        metadataBytes,
+      )
+      return {
+        study,
+        archiveFile,
+        stagedArchiveFile,
+        archiveHash,
+        archiveByteLength: stat.size,
+        metadataFile,
+        stagedMetadataFile,
+        metadataHash: sha256(metadataBytes),
+      }
+    })
+  }
+
+  /**
    * Replaces one committed projection atomically, retaining bounded partial observations on later failure; once the archive is written, and only when its checkpoint was taken after the seal of the study's recording, the record of the writer of that sealed recording goes ({@link removeWriterRecordsOfSealedRecordings}): that recording waited for this save.
    * A checkpoint was taken after the seal when its archive says its run had stopped, or when its caller says the run's stop had ended after the seal as it was taken, also a stop that failed after the seal (Cycle 0047 row 140); {@link StudyWorkspace} says so for every checkpoint it saves.
    * The run's later saves (an explanation or a learning summary after the stop, Retry storage, the final checkpoint) come after that release, when another window may have removed the study with its recording. A study whose archive and recording have both left the library is therefore never written again: the archive would come back without its recording (Cycle 0047 row 162). The look is made under the storage lock that a removal takes for its moves, so a removal ends either before it or after the write.
@@ -1272,48 +1836,34 @@ export class LearningLibrary {
       recordingDirectory?: string
     } = {},
   ): Promise<void> {
+    const atomicCommit = atomicSaveStudyHandlers.get(input)
+    if (atomicCommit) {
+      atomicSaveStudyHandlers.delete(input)
+      return trackLockHeldPromise(this.lockHeldWrites, atomicCommit)
+    }
     const study = decodeRetainedStudy(input, this.workspaceKey)
-    return this.locked(async () => {
-      const existing = await this.entries()
-      const kept = existing.find((value) => value.id === study.id)
-      // An archive that left the library with the run's recording was removed with it: written again, the study would come back without its recording. Only a recording that is absent left; a look that fails otherwise (a permission, a disk error, a folder being deleted) fails this save, which Retry storage repeats (Cycle 0047 row 170).
-      if (
-        !kept &&
-        checkpoint.recordingDirectory !== undefined &&
-        (await this.optionalStat(checkpoint.recordingDirectory)) === undefined
-      )
-        throw new StudyRemovedWithItsRecordingError()
-      if (!(await this.admits(existing, study.id)))
-        throw new Error(
-          fullLibraryMessage(
-            'save',
-            savedStudyLimit(this.capacity()),
-            this.removalAvailability(),
-          ),
-        )
-      // The study's own listing tells its newer format; the library directory is not listed again.
-      if (kept)
-        assertStudyCheckpoint(
-          (await this.readArchive(kept.id, this.newerFormatOfEntry(kept)))
-            .study,
+    return this.locked(
+      async () => {
+        const storage = await this.admitStudyWriteUnderLock(
           study,
+          checkpoint.recordingDirectory,
         )
-      const storage = STUDY_STORAGE_FORMATS.find(
-        (format) => format.version === study.version,
-      )!
-      await atomicPrivateWrite(
-        join(this.directory, `${study.id}${storage.archiveSuffix}`),
-        study,
-        MAX_STUDY_ARCHIVE_BYTES,
-      )
-      await this.writeMetadata(study)
-      // The study's sealed recording no longer waits once an archive taken after the seal is saved; a record that cannot be removed only keeps the recording from other windows while its writer runs.
-      await removeWriterRecordsOfSealedRecordings(
-        this.directory,
-        study,
-        checkpoint.isTakenAfterSealedStop === true,
-      ).catch(() => undefined)
-    })
+        await atomicPrivateWrite(
+          join(this.directory, `${study.id}${storage.archiveSuffix}`),
+          study,
+          MAX_STUDY_ARCHIVE_BYTES,
+        )
+        await this.writeMetadata(study)
+        // The study's sealed recording no longer waits once an archive taken after the seal is saved; a record that cannot be removed only keeps the recording from other windows while its writer runs.
+        await removeWriterRecordsOfSealedRecordings(
+          this.directory,
+          study,
+          checkpoint.isTakenAfterSealedStop === true,
+        ).catch(() => undefined)
+      },
+      undefined,
+      { targetStudyId: study.id },
+    )
   }
 
   /**
@@ -1434,6 +1984,7 @@ export class LearningLibrary {
             (error) => {
               releaseFailure = error
             },
+            { skipStudyId: identity },
           ),
         )
         // A rejection means the steps never settled: the lock was not taken, or something failed before or in them.
@@ -1478,7 +2029,19 @@ export class LearningLibrary {
         storage.metadataSuffix ? [`${identity}${storage.metadataSuffix}`] : [],
       ),
       `${identity}${STEP_UNDERSTANDING_STUDY_SUFFIX}`,
+      `${identity}.commit.json`,
     ])
+    const directoryNames = await readdir(this.directory).catch(
+      (error: unknown) => {
+        if (systemErrorCode(error) === 'ENOENT') return []
+        throw error
+      },
+    )
+    const stagedNames = directoryNames.filter((name) => {
+      const match = STAGED_STUDY_FILE_PATTERN.exec(name)
+      return match?.[1] === identity
+    })
+    for (const name of stagedNames) sidecars.push(join(this.directory, name))
     const playback = await this.playbackPathsNaming(identity)
     return { recordings, playback, sidecars, archives }
   }
@@ -1713,8 +2276,10 @@ export class LearningLibrary {
 
   /** Explicit Retry repairs current archive sidecars while unsupported historical bytes and a study a newer Codebook saved under a known file name, its archive or its catalog sidecar, stay untouched; the library directory is listed once for all studies. @example await library.reconcile() */
   reconcile(): Promise<void> {
-    return this.locked(async () => {
-      for (const entry of await this.entries()) {
+    return this.locked(async (recoveredNames, failedStudyIds) => {
+      for (const entry of await this.entries(recoveredNames)) {
+        // Skip studies whose commit pointer failed recovery so one corrupt pointer neither crashes reconciliation nor re-certifies a stale canonical archive beside it.
+        if (failedStudyIds?.has(entry.id)) continue
         // Only a study whose newest archive has a known format with a checkpoint goes on: a study listed as `newer` by its file name never reaches the read below.
         if (!this.keepsCheckpoint(entry.format)) continue
         // Explicit Retry verifies content too; a matching stat cannot repair or certify a wrong checkpoint hash. The listing found no newer archive for this study, so the read is told of none; a newer format inside a known file is found by the read itself.
@@ -1731,17 +2296,35 @@ export class LearningLibrary {
     })
   }
 
-  /** Drains accepted writes at reader retirement; each caller still observes its own rejected write. @example await library.flush() */
-  async flush(): Promise<void> {
-    await this.writes
+  /** Returns the canonical archive's stat when canonical already holds `archiveHash` (so materialization keeps canonical's inode), else the freshly staged archive's stat. */
+  private async survivingArchiveStat(
+    canonicalPath: string,
+    stagedPath: string,
+    archiveHash: string,
+  ) {
+    const canonicalStat = await this.archiveStatIfPresent(canonicalPath)
+    if (canonicalStat) {
+      const canonicalBytes = await readBoundedFile(
+        canonicalPath,
+        MAX_STUDY_ARCHIVE_BYTES,
+      ).catch(() => undefined)
+      if (canonicalBytes && sha256(canonicalBytes) === archiveHash)
+        return canonicalStat
+    }
+    return this.archiveStat(stagedPath)
   }
 
-  /** Creates only private extension storage; called by reads and mutations. @example await this.initialize() */
+  /** Drains accepted writes (including active lock-held and atomic checkpoint writes) at reader retirement; each caller still observes its own rejected write. @example await library.flush() */
+  flush(): Promise<void> {
+    return drainSerializedAndLockHeldWrites(
+      () => this.writes,
+      this.lockHeldWrites,
+    )
+  }
+
+  /** Creates only private extension storage with durable ancestor directory fsync; called by reads and mutations. @example await this.initialize() */
   private async initialize(): Promise<void> {
-    await mkdir(this.directory, {
-      recursive: true,
-      mode: PRIVATE_DIRECTORY_MODE,
-    })
+    await ensureDurableDirectory(this.directory)
     await chmod(this.directory, PRIVATE_DIRECTORY_MODE)
   }
 
@@ -1772,12 +2355,80 @@ export class LearningLibrary {
   }
 
   /**
-   * Coalesces the archive file names of the library directory into one entry a study, before the retained-study count limit is applied; called by every admission, count and read, and by {@link reconcile}.
-   * @returns One entry a study with the path, the format and the format number of its newest archive ({@link entriesOfNames}).
+   * Coalesces the archive file names and active `<id>.commit.json` pointers of the library directory into one entry per study, before the retained-study count limit is applied; called by every admission, count and read, and by {@link reconcile}.
+   * @param prelistedNames - Optional listing already read under the storage lock.
+   * @returns One entry per study with the path, the format and the format number of its newest archive or commit pointer.
    * @example await this.entries() // => [{ id, path: '/…/<id>.study.v3.json', format: 'v3', version: 3 }]
    */
-  private async entries(): Promise<LibraryEntry[]> {
-    return this.entriesOfNames(await this.libraryNames())
+  private async entries(prelistedNames?: string[]): Promise<LibraryEntry[]> {
+    return this.entriesWithPointers(
+      prelistedNames ?? (await this.libraryNames()),
+    )
+  }
+
+  /** Re-resolves a study's canonical entry from the library directory after its commit pointer disappeared mid-listing. */
+  private async canonicalEntryForStudy(
+    id: string,
+  ): Promise<LibraryEntry | undefined> {
+    const names = await readdir(this.directory).catch(() => [])
+    return this.entriesOfNames(names).find((candidate) => candidate.id === id)
+  }
+
+  /** Resolves one `<id>.commit.json` file into a catalog listing entry (preserving newer-format pointers as `newer` and corrupt pointer-only studies as `v28`). */
+  private async entryOfPointer(
+    id: string,
+    existing: LibraryEntry | undefined,
+  ): Promise<LibraryEntry | undefined> {
+    try {
+      const pointer = await readCommitPointerIfPresent(
+        this.directory,
+        id,
+        this.workspaceKey,
+      )
+      if (!pointer)
+        return existing ? undefined : this.canonicalEntryForStudy(id)
+      const storage = STUDY_STORAGE_FORMATS.find(
+        (format) => format.version === pointer.studyVersion,
+      )
+      return {
+        id,
+        path: join(this.directory, pointer.archiveFile),
+        format: storage ? storage.format : 'newer',
+        version: pointer.studyVersion,
+      }
+    } catch (error) {
+      if (error instanceof NewerStudyFormatError) {
+        return {
+          id,
+          path: commitPointerPath(this.directory, id),
+          format: 'newer',
+          version: error.savedFormat,
+        }
+      }
+      // Count corrupt pointer-only studies so they stay visible and occupy a slot rather than vanishing silently.
+      if (existing) return undefined
+      return {
+        id,
+        path: commitPointerPath(this.directory, id),
+        format: 'v28',
+        version: REDACTED_CITATION_STUDY_VERSION,
+      }
+    }
+  }
+
+  /** Overlays active `<id>.commit.json` pointer entries onto {@link entriesOfNames} so pointer-only studies count in `list`, `admits`, and `usage`. */
+  private async entriesWithPointers(names: string[]): Promise<LibraryEntry[]> {
+    const byId = new Map(
+      this.entriesOfNames(names).map((entry) => [entry.id, entry]),
+    )
+    for (const name of names) {
+      const id = commitPointerStudyIdOf(name)
+      if (!id) continue
+      const existing = byId.get(id)
+      const entry = await this.entryOfPointer(id, existing)
+      if (entry && this.ownsStudyOver(entry, existing)) byId.set(id, entry)
+    }
+    return [...byId.values()]
   }
 
   /** Reads the file names of the library directory once, creating the directory first; called by {@link entries} and by {@link list}, which also looks for what is left of studies without an archive among them. @example await this.libraryNames() // => ['<id>.study.meta.v3.json', '<id>.study.v3.json'] */
@@ -1860,19 +2511,9 @@ export class LearningLibrary {
     return newer && { ...newer, format: 'newer' }
   }
 
-  /** Validates bounded sidecar identity before showing its last validated outcome in the catalog. @example await this.readMetadata(id) */
-  private async readMetadata(id: string, version: number) {
-    const storage = STUDY_STORAGE_FORMATS.find(
-      (format) => format.version === version,
-    )
-    if (!storage?.metadataSuffix)
-      throw new Error('This archive format has no catalog checkpoint.')
-    const path = join(this.directory, `${id}${storage.metadataSuffix}`)
-    if (!(await lstat(path)).isFile())
-      throw new Error('Catalog metadata is not a regular file.')
-    const value: unknown = JSON.parse(
-      (await readBoundedFile(path, STUDY_METADATA_LIMIT_BYTES)).toString(),
-    )
+  /** Parses and validates bounded catalog metadata bytes for one study and format version. */
+  private parseMetadataBytes(bytes: Buffer, id: string, version: number) {
+    const value: unknown = JSON.parse(bytes.toString())
     // The format number is read before the schema, as for an archive: a sidecar of a newer Codebook is refused as that.
     assertReadableStudyFormat(value)
     const metadata = retainedStudyMetadataSchema.parse(value)
@@ -1887,14 +2528,29 @@ export class LearningLibrary {
     return metadata
   }
 
-  /** Writes the sidecar after the archive while the shared writer lock still protects their relationship. @example await this.writeMetadata(study) */
-  private async writeMetadata(study: RetainedStudy): Promise<void> {
+  /** Validates bounded sidecar identity before showing its last validated outcome in the catalog. @example await this.readMetadata(id) */
+  private async readMetadata(id: string, version: number) {
     const storage = STUDY_STORAGE_FORMATS.find(
-      (format) => format.version === study.version,
-    )!
-    const stat = await this.archiveStat(
-      join(this.directory, `${study.id}${storage.archiveSuffix}`),
+      (format) => format.version === version,
     )
+    if (!storage?.metadataSuffix)
+      throw new Error('This archive format has no catalog checkpoint.')
+    const path = join(this.directory, `${id}${storage.metadataSuffix}`)
+    if (!(await lstat(path)).isFile())
+      throw new Error('Catalog metadata is not a regular file.')
+    return this.parseMetadataBytes(
+      await readBoundedFile(path, STUDY_METADATA_LIMIT_BYTES),
+      id,
+      version,
+    )
+  }
+
+  /** Builds the validated metadata object for `study` and its archive stat + hash. */
+  private buildMetadata(
+    study: RetainedStudy,
+    stat: Pick<ArchiveStat, 'size' | 'mtimeMs'>,
+    archiveHash: string,
+  ) {
     const {
       version,
       workspaceKey,
@@ -1907,7 +2563,7 @@ export class LearningLibrary {
       finalOutcome,
       materialSignature,
     } = study
-    const metadata = retainedStudyMetadataSchema.parse({
+    return retainedStudyMetadataSchema.parse({
       version,
       workspaceKey,
       id,
@@ -1921,9 +2577,24 @@ export class LearningLibrary {
       archive: {
         byteLength: stat.size,
         modifiedMs: stat.mtimeMs,
-        hash: sha256(JSON.stringify(study)),
+        hash: archiveHash,
       },
     })
+  }
+
+  /** Writes the sidecar after the archive while the shared writer lock still protects their relationship. @example await this.writeMetadata(study) */
+  private async writeMetadata(study: RetainedStudy): Promise<void> {
+    const storage = STUDY_STORAGE_FORMATS.find(
+      (format) => format.version === study.version,
+    )!
+    const stat = await this.archiveStat(
+      join(this.directory, `${study.id}${storage.archiveSuffix}`),
+    )
+    const metadata = this.buildMetadata(
+      study,
+      stat,
+      sha256(JSON.stringify(study)),
+    )
     await atomicPrivateWrite(
       join(this.directory, `${study.id}${storage.metadataSuffix}`),
       metadata,
@@ -1932,20 +2603,34 @@ export class LearningLibrary {
   }
 
   /**
-   * Serializes this owner and excludes other windows; stale locks remain an explicit recoverable storage error.
+   * Serializes this owner and excludes other windows; rolls forward any `<studyId>.commit.json` pointer before running `operation`.
    * @param operation - The write to run under the lock.
    * @param onReleaseFailure - Told what removing the lock threw after the write ended, or that the release left the lock in place; only {@link removeStudy} asks, to name the lock in its answer ({@link removalAfterLockFailure}). Every other write returns its result whole.
    * @example this.locked(() => save())
    */
   private locked<Value>(
-    operation: () => Promise<Value>,
+    operation: (
+      recoveredNames?: string[],
+      failedStudyIds?: ReadonlySet<string>,
+    ) => Promise<Value>,
     onReleaseFailure?: (error: unknown) => void,
+    recoveryOptions?: { skipStudyId?: string; targetStudyId?: string },
   ): Promise<Value> {
     const pending = this.writes.then(async () => {
       await this.initialize()
       return withStorageLock(
         this.directory,
-        operation,
+        async () => {
+          const recovery = await recoverCommittedPointersUnderLock(
+            this.directory,
+            this.workspaceKey,
+            recoveryOptions,
+          )
+          return operation(
+            recovery.changed ? undefined : recovery.names,
+            recovery.failedStudyIds,
+          )
+        },
         undefined,
         undefined,
         undefined,

@@ -23,7 +23,7 @@ import {
   REPOSITORY_BROWSER_PROFILE,
   VITE_APP_SELECTION_RULE,
 } from './constants'
-import type { StudyError } from './errors'
+import { StudyError } from './errors'
 import { playbackCommandSchema, playbackToolSchema } from './playbackSchemas'
 import {
   presentationCommandSchema,
@@ -251,13 +251,14 @@ function textResourceToolResult(
   resource: Extract<ResourceContent, { text: string }>,
 ): CallToolResult {
   const result = buildTextResourceToolResult(resource)
-  // The learner-secret mask of the tool wrapper must not touch an answer whose text was masked, or is exempt, at the read.
-  if (resource.masked) alreadyMaskedResults.add(result)
+  // The learner-secret mask of the tool wrapper must not touch an answer whose text was masked, or is exempt, at the read; record `maskedEpoch` so `maskToolResult` verifies freshness synchronously at MCP handoff.
+  if (resource.masked)
+    alreadyMaskedResultEpochs.set(result, resource.maskedEpoch ?? null)
   return result
 }
 
-/** Tool results whose text was masked, or is a sealed source, where the resource was read; {@link maskToolResult} returns them as they are. */
-const alreadyMaskedResults = new WeakSet<CallToolResult>()
+/** Tool results whose text was masked, or is a sealed source, where the resource was read, paired with the `maskedEpoch` checked synchronously by {@link maskToolResult} (`null` for epoch-free exempt resources). */
+const alreadyMaskedResultEpochs = new WeakMap<CallToolResult, number | null>()
 
 /** Builds the result of {@link textResourceToolResult} before it is marked. */
 function buildTextResourceToolResult(
@@ -294,12 +295,58 @@ function buildTextResourceToolResult(
  * await resourceToolResult(service, 'codebook://help/studies')
  * ```
  */
+/** Matches a hash-pinned continuation page URI (`/pages/<64-hex-hash>/<offset>`). */
+const PINNED_CONTINUATION_PAGE_URI = /\/pages\/[a-f0-9]{64}\/(?:0|[1-9]\d*)$/
+
+/**
+ * Reads an MCP resource while enforcing `maskedEpoch` freshness right before protocol handoff: pinned continuation pages refuse immediately on stale `maskedEpoch`; page 0 / unpaged resources re-read once and refuse with `EVIDENCE_UNAVAILABLE` if stale again at handoff.
+ * Called by both `codebook_read_resource` ({@link resourceToolResult}) and native MCP `resources/read` ({@link createProtocol}).
+ * @param service - Service owning the monotonic {@link StudyService.secretEpoch}.
+ * @param uri - Canonical Codebook resource URI.
+ * @returns Resource content verified against the current secret epoch.
+ * @throws {@link StudyError} (`EVIDENCE_UNAVAILABLE`) when a concurrent learner-secret registration makes a pre-masked page stale.
+ */
+/** Says whether a secret-projected text resource was built under an older learner-secret epoch than `service` currently holds. */
+function isStaleMaskedResource(
+  resource: ResourceContent,
+  service: StudyService,
+): boolean {
+  return (
+    'text' in resource &&
+    resource.maskedEpoch !== undefined &&
+    resource.maskedEpoch !== service.secretEpoch()
+  )
+}
+
+/** Throws `EVIDENCE_UNAVAILABLE` if `resource` was projected under an older secret epoch than `service` currently holds. */
+function assertFreshMaskedResource(
+  resource: ResourceContent,
+  service: StudyService,
+  message: string,
+): void {
+  if (isStaleMaskedResource(resource, service))
+    throw new StudyError('EVIDENCE_UNAVAILABLE', message)
+}
+
 async function resourceToolResult(
   service: StudyService,
   uri: string,
 ): Promise<CallToolResult> {
   try {
-    const resource = await readResource(service, uri)
+    let resource = await readResource(service, uri)
+    if (isStaleMaskedResource(resource, service)) {
+      if (PINNED_CONTINUATION_PAGE_URI.test(uri))
+        throw new StudyError(
+          'EVIDENCE_UNAVAILABLE',
+          'A learner secret was entered while reading this paged resource; rediscover the resource from page 0.',
+        )
+      resource = await readResource(service, uri)
+      assertFreshMaskedResource(
+        resource,
+        service,
+        'Learner secrets changed again while reading this resource; retry reading the resource.',
+      )
+    }
     if ('blob' in resource)
       return {
         content: [
@@ -319,17 +366,28 @@ async function resourceToolResult(
 
 /**
  * Masks the learner's secrets in a tool answer before it leaves the extension: every text content, the structured content, and nothing else (ENG-4).
- * Why it exists: an ask-learner value has no recognizable shape, so any answer that quotes a failure, a preview or a journal line must be masked by its value. Called for the result of every tool registered by {@link createProtocol}.
+ * Why it exists: an ask-learner value has no recognizable shape, so any answer that quotes a failure, a preview or a journal line must be masked by its value. Called synchronously in the final return turn of every tool registered by {@link createProtocol}, also enforcing `maskedEpoch` freshness on pre-masked resources right before MCP handoff.
  * @param service - The service that knows the learner's secrets.
  * @param result - The tool result.
- * @returns The result with every learner secret masked; the result itself when no run took a secret.
+ * @returns The result with every learner secret masked, or an `EVIDENCE_UNAVAILABLE` error if a pre-masked resource's epoch expired before handoff.
  * @example maskToolResult(service, { content: [{ type: 'text', text: 'bad hunter2' }] }) // => { content: [{ type: 'text', text: 'bad [masked]' }] }
  */
 function maskToolResult(
   service: StudyService,
   result: CallToolResult,
 ): CallToolResult {
-  if (alreadyMaskedResults.has(result)) return result
+  if (alreadyMaskedResultEpochs.has(result)) {
+    const epoch = alreadyMaskedResultEpochs.get(result)
+    if (epoch !== null && epoch !== service.secretEpoch())
+      return failedToolResult(
+        service,
+        new StudyError(
+          'EVIDENCE_UNAVAILABLE',
+          'Learner secrets changed while preparing this resource; retry reading the resource.',
+        ),
+      )
+    return result
+  }
   const structured = result.structuredContent as
     { text?: unknown; numberedText?: unknown } | undefined
   return {
@@ -561,7 +619,22 @@ export function createProtocol(service: StudyService): McpServer {
   )
   const read = async (uri: URL) => {
     try {
-      const resource = await readResource(service, uri.toString())
+      const uriText = uri.toString()
+      let resource = await readResource(service, uriText)
+      if (isStaleMaskedResource(resource, service)) {
+        if (PINNED_CONTINUATION_PAGE_URI.test(uriText))
+          throw new StudyError(
+            'EVIDENCE_UNAVAILABLE',
+            'A learner secret was entered while reading this paged resource; rediscover the resource from page 0.',
+          )
+        resource = await readResource(service, uriText)
+        assertFreshMaskedResource(
+          resource,
+          service,
+          'Learner secrets changed again while reading this resource; retry reading the resource.',
+        )
+      }
+      // Final synchronous handoff to MCP on this exact turn (no further await after the epoch check above).
       // An MCP resource's content is its exact bytes; the numbered copy of a cited source is answered by codebook_read_resource only.
       return {
         contents: [
