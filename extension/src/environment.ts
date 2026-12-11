@@ -109,6 +109,18 @@ export interface StudyPresentation {
   revealSource(snapshot: RuntimeSnapshot, path: string): Promise<boolean>
 }
 
+/** Builds optional left-column output-terminal dependencies when editor presentation is wired; called by {@link createEnvironment} for non-page Node runs. */
+function outputTerminalOptions(presentation?: StudyPresentation): {
+  prepareOutputTerminalPlace?: StudyPresentation['prepareOutputTerminalPlace']
+  outputTerminalEditor?: typeof vscode
+} {
+  if (!presentation || !presentation.prepareOutputTerminalPlace) return {}
+  return {
+    prepareOutputTerminalPlace: presentation.prepareOutputTerminalPlace,
+    outputTerminalEditor: vscode,
+  }
+}
+
 const executeFile = promisify(execFile)
 const buildSchema = z.object({
   revision: z.string(),
@@ -875,13 +887,7 @@ export async function createEnvironment(
         history,
         ...(privateRoots ? { privateRoots } : {}),
         ...(registerLearnerSecrets ? { registerLearnerSecrets } : {}),
-        ...(presentation?.prepareOutputTerminalPlace
-          ? {
-              prepareOutputTerminalPlace:
-                presentation.prepareOutputTerminalPlace,
-              outputTerminalEditor: vscode,
-            }
-          : {}),
+        ...outputTerminalOptions(presentation),
         dependencies: createProductNodeServerRunDependencies({
           node,
           utilities: createNodeServerRunUtilities(orphanStore),
@@ -917,13 +923,7 @@ export async function createEnvironment(
         history,
         traceUri,
         ...(privateRoots ? { privateRoots } : {}),
-        ...(presentation?.prepareOutputTerminalPlace
-          ? {
-              prepareOutputTerminalPlace:
-                presentation.prepareOutputTerminalPlace,
-              outputTerminalEditor: vscode,
-            }
-          : {}),
+        ...outputTerminalOptions(presentation),
         dependencies: createProductNodeScriptRunDependencies({
           workspace,
           node,
