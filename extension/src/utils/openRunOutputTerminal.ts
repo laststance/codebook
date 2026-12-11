@@ -44,40 +44,83 @@ function safeReleasePlacement(
     .catch(() => undefined)
 }
 
+/** Creates a cancellable abort waiter for racing `signal` beside bounded work without leaking listeners. */
+function createAbortWaiter(signal: AbortSignal | undefined): {
+  readonly promise: Promise<void> | undefined
+  readonly cancel: () => void
+} {
+  if (!signal) return { promise: undefined, cancel: () => undefined }
+  let onAbort = (): void => undefined
+  const promise = new Promise<void>((resolve) => {
+    onAbort = resolve
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  return {
+    promise,
+    cancel: (): void => signal.removeEventListener('abort', onAbort),
+  }
+}
+
+/** Schedules a bounded deadline timer using `bound.clock` or native `setTimeout` and returns its promise and cancel callback. */
+function createBoundDeadline(bound: OutputTerminalCloseBound): {
+  readonly promise: Promise<void>
+  readonly cancel: () => void
+} {
+  let cancel = (): void => undefined
+  const promise = new Promise<void>((resolve) => {
+    cancel = bound.clock
+      ? bound.clock.set(resolve, bound.timeoutMs)
+      : scheduleNativeTimeout(resolve, bound.timeoutMs)
+  })
+  return { promise, cancel }
+}
+
+/** Races `safeWork` against a finite deadline timer and optional `signal` abort, cleaning up both handles in `finally`. */
+async function raceFiniteBound(
+  safeWork: Promise<void>,
+  bound: OutputTerminalCloseBound,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  let settled = false
+  const tracked = safeWork.then(() => {
+    settled = true
+  })
+  const deadline = createBoundDeadline(bound)
+  const aborted = createAbortWaiter(signal)
+  const racers = aborted.promise
+    ? [tracked, deadline.promise, aborted.promise]
+    : [tracked, deadline.promise]
+  try {
+    await Promise.race(racers)
+    return settled
+  } finally {
+    deadline.cancel()
+    aborted.cancel()
+  }
+}
+
 /**
- * Awaits `work` up to `bound.timeoutMs` on `bound.clock` (or native `setTimeout`), resolving cleanly on deadline while letting `work` finish in the background.
- * Always clears its timer in `finally` when `work` resolves first so no timer handle leaks; non-positive or `NaN` budgets return immediately and `Infinity` awaits `work` directly.
+ * Awaits `work` up to `bound.timeoutMs` on `bound.clock` (or native `setTimeout`), resolving cleanly on deadline or `signal` abort while letting `work` finish in the background.
+ * Always clears its timer and abort listener in `finally` so no handle leaks; already-aborted signals and non-positive or `NaN` budgets return immediately and `Infinity` awaits `work` (still racing `signal`).
  * @param work - Idempotent background cleanup promise.
  * @param bound - Remaining deadline budget and optional injectable clock.
- * @returns `true` if `work` settled before the deadline; `false` if the deadline expired first.
+ * @param signal - Optional cancellation signal waking the wait and cancelling the deadline timer immediately.
+ * @returns `true` if `work` settled before the deadline and before abort; `false` otherwise.
  * @example await awaitWithinBound(this.closing, { clock, timeoutMs: 5_000 })
  */
 async function awaitWithinBound(
   work: Promise<void>,
   bound: OutputTerminalCloseBound,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   const safeWork = work.catch(() => undefined)
-  if (!(bound.timeoutMs > 0)) return false
-  if (!Number.isFinite(bound.timeoutMs)) {
-    await safeWork
-    return true
-  }
-  let cancel = (): void => undefined
-  let settled = false
-  const tracked = safeWork.then(() => {
-    settled = true
-  })
-  const deadline = new Promise<void>((resolve) => {
-    cancel = bound.clock
-      ? bound.clock.set(resolve, bound.timeoutMs)
-      : scheduleNativeTimeout(resolve, bound.timeoutMs)
-  })
-  try {
-    await Promise.race([tracked, deadline])
-    return settled
-  } finally {
-    cancel()
-  }
+  if (signal?.aborted || !(bound.timeoutMs > 0)) return false
+  if (!Number.isFinite(bound.timeoutMs))
+    return raceWithAbort(
+      safeWork.then(() => true),
+      signal,
+    )
+  return raceFiniteBound(safeWork, bound, signal)
 }
 
 /** Races a boolean completion promise against `signal` abort, cleaning up the abort listener in `finally`. */
@@ -87,15 +130,14 @@ async function raceWithAbort(
 ): Promise<boolean> {
   if (!signal) return work
   if (signal.aborted) return false
-  let onAbort = (): void => undefined
-  const aborted = new Promise<boolean>((resolve) => {
-    onAbort = (): void => resolve(false)
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
+  const aborted = createAbortWaiter(signal)
   try {
-    return await Promise.race([work, aborted])
+    return await Promise.race([
+      work,
+      (aborted.promise as Promise<void>).then(() => false),
+    ])
   } finally {
-    signal.removeEventListener('abort', onAbort)
+    aborted.cancel()
   }
 }
 
@@ -111,16 +153,17 @@ async function awaitOptionalBound(
   await work.catch(() => undefined)
 }
 
-/** Awaits `work` within `bound` while also waking immediately if `signal` aborts, returning whether `work` settled. */
+/** Awaits `work` within `bound` while waking immediately and cancelling the deadline timer if `signal` aborts, returning whether `work` settled. */
 function awaitOptionalBoundWithAbort(
   work: Promise<void>,
   bound: OutputTerminalCloseBound | undefined,
   signal: AbortSignal | undefined,
 ): Promise<boolean> {
-  const bounded = bound
-    ? awaitWithinBound(work, bound)
-    : work.catch(() => undefined).then(() => true)
-  return raceWithAbort(bounded, signal)
+  if (bound) return awaitWithinBound(work, bound, signal)
+  return raceWithAbort(
+    work.catch(() => undefined).then(() => true),
+    signal,
+  )
 }
 
 /** Live read-only output terminal handle held by a non-page script or server run. */
@@ -149,6 +192,7 @@ interface OpenNodeTestOutputTerminalInput {
   readonly signal: AbortSignal
   readonly createTerminal: (
     location?: vscode.TerminalEditorLocationOptions,
+    onPlacementTerminalClosed?: () => void,
   ) => NodeTestOutputTerminal
   readonly preparePlace?: (
     signal?: AbortSignal,
@@ -156,6 +200,86 @@ interface OpenNodeTestOutputTerminalInput {
   readonly fallbackViewColumn?: vscode.ViewColumn
   readonly releaseBound?: OutputTerminalCloseBound
   readonly onPlacementFallback: (error: unknown) => void
+}
+
+/** Wraps an opened best-effort terminal and its placement into an idempotent close/write handle. */
+function createOpenedRunOutputHandle(
+  activeTerminal: RunOutputTerminal,
+  activePlacement: OutputTerminalPlacement,
+): OpenedRunOutputTerminal {
+  let closePromise: Promise<void> | undefined
+  return {
+    writeText: (text: string): void => activeTerminal.writeText(text),
+    close: (bound?: OutputTerminalCloseBound): Promise<void> => {
+      closePromise ??= (async () => {
+        safeDisposeTerminal(activeTerminal)
+        await safeReleasePlacement(activePlacement)
+      })()
+      return awaitOptionalBound(closePromise, bound)
+    },
+  }
+}
+
+/** Rethrows `signal.reason` (falling back to `fallbackError`) if `signal` aborted while awaiting non-abort cleanup. */
+function throwIfSignalAborted(
+  signal: AbortSignal | undefined,
+  fallbackError: unknown,
+): void {
+  if (signal?.aborted) throw signal.reason ?? fallbackError
+}
+
+/** Notifies `onReleaseBoundExhausted` when a non-abort cleanup release outlived its deadline for an allocated placement. */
+function noteUnsettledRelease(
+  input: OpenBestEffortOutputTerminalInput,
+  placement: OutputTerminalPlacement | undefined,
+  settled: boolean,
+): void {
+  if (!settled && placement) input.onReleaseBoundExhausted?.()
+}
+
+/** Awaits non-abort cleanup release bounded by `releaseBound` and `signal`, noting budget exhaustion before notifying `onUnavailable`. */
+async function settleNonAbortBestEffortRelease(
+  input: OpenBestEffortOutputTerminalInput,
+  placement: OutputTerminalPlacement | undefined,
+  releasing: Promise<void>,
+  error: unknown,
+): Promise<undefined> {
+  const settled = await awaitOptionalBoundWithAbort(
+    releasing,
+    input.releaseBound,
+    input.signal,
+  )
+  throwIfSignalAborted(input.signal, error)
+  noteUnsettledRelease(input, placement, settled)
+  input.onUnavailable(error)
+  return undefined
+}
+
+/** Completes aborted cleanup by awaiting `releasing` only when no slot owner took ownership of the release promise, then rethrows `error`. */
+async function settleAbortedBestEffortRelease(
+  input: OpenBestEffortOutputTerminalInput,
+  releasing: Promise<void>,
+  error: unknown,
+): Promise<never> {
+  // Cancellation belongs to stop/abort: hand background release to a slot owner when present so stop() bounds it without stalling prepare() unwind.
+  if (!input.onReleaseStarted)
+    await awaitOptionalBound(releasing, input.releaseBound)
+  throw error
+}
+
+/** Disposes and releases a partially opened best-effort output terminal, handing off cancellation release or bounding non-abort cleanup cleanly. */
+async function handleBestEffortOpenFailure(
+  input: OpenBestEffortOutputTerminalInput,
+  placement: OutputTerminalPlacement | undefined,
+  terminal: RunOutputTerminal | undefined,
+  error: unknown,
+): Promise<undefined> {
+  safeDisposeTerminal(terminal)
+  const releasing = safeReleasePlacement(placement)
+  if (placement) input.onReleaseStarted?.(releasing)
+  if (input.signal?.aborted)
+    return settleAbortedBestEffortRelease(input, releasing, error)
+  return settleNonAbortBestEffortRelease(input, placement, releasing, error)
 }
 
 /**
@@ -191,38 +315,9 @@ export async function openBestEffortOutputTerminal(
     await activePlacement.finalizeAfterOpen(input.signal, input.name)
     input.signal?.throwIfAborted()
   } catch (error) {
-    safeDisposeTerminal(terminal)
-    const releasing = safeReleasePlacement(placement)
-    if (placement) input.onReleaseStarted?.(releasing)
-    // Cancellation belongs to stop/abort: hand background release to a slot owner when present so stop() bounds it without stalling prepare() unwind.
-    if (input.signal?.aborted) {
-      if (!input.onReleaseStarted)
-        await awaitOptionalBound(releasing, input.releaseBound)
-      throw error
-    }
-    const settled = await awaitOptionalBoundWithAbort(
-      releasing,
-      input.releaseBound,
-      input.signal,
-    )
-    if (input.signal?.aborted) throw input.signal.reason ?? error
-    if (!settled && placement) input.onReleaseBoundExhausted?.()
-    input.onUnavailable(error)
-    return undefined
+    return handleBestEffortOpenFailure(input, placement, terminal, error)
   }
-  const activeTerminal = terminal
-  const activePlacement = placement
-  let closePromise: Promise<void> | undefined
-  return {
-    writeText: (text: string): void => activeTerminal.writeText(text),
-    close: (bound?: OutputTerminalCloseBound): Promise<void> => {
-      closePromise ??= (async () => {
-        safeDisposeTerminal(activeTerminal)
-        await safeReleasePlacement(activePlacement)
-      })()
-      return awaitOptionalBound(closePromise, bound)
-    },
-  }
+  return createOpenedRunOutputHandle(terminal, placement)
 }
 
 /**
@@ -379,8 +474,9 @@ export class ProcessOutputTerminalSlot {
 async function createReadyNodeTestTerminal(
   input: OpenNodeTestOutputTerminalInput,
   location: vscode.TerminalEditorLocationOptions | undefined,
+  onPlacementTerminalClosed?: () => void,
 ): Promise<NodeTestOutputTerminal> {
-  const terminal = input.createTerminal(location)
+  const terminal = input.createTerminal(location, onPlacementTerminalClosed)
   try {
     await terminal.ready(input.signal)
     return terminal
@@ -429,23 +525,30 @@ export async function openNodeTestOutputTerminal(
     const terminal = await createReadyNodeTestTerminal(input, fallbackLocation)
     return { terminal, release: async () => undefined }
   }
+  const activePlacement = placement
   let terminal: NodeTestOutputTerminal | undefined
   try {
-    terminal = await createReadyNodeTestTerminal(input, {
-      viewColumn: placement.viewColumn,
-      preserveFocus: true,
-    })
-    await placement.finalizeAfterOpen(input.signal, terminal.terminal.name)
+    terminal = await createReadyNodeTestTerminal(
+      input,
+      {
+        viewColumn: activePlacement.viewColumn,
+        preserveFocus: true,
+      },
+      () => activePlacement.noteTerminalClosed?.(),
+    )
+    await activePlacement.finalizeAfterOpen(
+      input.signal,
+      terminal.terminal.name,
+    )
     input.signal.throwIfAborted()
   } catch (error) {
     safeDisposeTerminal(terminal)
     await awaitOptionalBound(
-      safeReleasePlacement(placement),
+      safeReleasePlacement(activePlacement),
       input.releaseBound,
     )
     throw error
   }
-  const activePlacement = placement
   let releasePromise: Promise<void> | undefined
   return {
     terminal,

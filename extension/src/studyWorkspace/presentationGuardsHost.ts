@@ -62,6 +62,9 @@ export interface PresentationGuardsHost {
   readonly focusPresentationPanel: StudyWorkspace['focusPresentationPanel']
   readonly editorGroupIdentities: StudyWorkspace['editorGroupIdentities']
   readonly ownedOutputTerminalGroups: StudyWorkspace['ownedOutputTerminalGroups']
+  readonly knownMainEditorGroupIdentities: StudyWorkspace['knownMainEditorGroupIdentities']
+  readonly outputTerminalStopDestinationIdentities: StudyWorkspace['outputTerminalStopDestinationIdentities']
+  readonly pruneKnownMainEditorGroups: StudyWorkspace['pruneKnownMainEditorGroups']
   requestedPresentation: StudyWorkspace['requestedPresentation']
   readonly hasKeyboardInEditors: StudyWorkspace['hasKeyboardInEditors']
   readonly disposables: StudyWorkspace['disposables']
@@ -284,6 +287,14 @@ export function createPresentationGuardsHost(
     get ownedOutputTerminalGroups() {
       return workspace['ownedOutputTerminalGroups']
     },
+    get knownMainEditorGroupIdentities() {
+      return workspace['knownMainEditorGroupIdentities']
+    },
+    get outputTerminalStopDestinationIdentities() {
+      return workspace['outputTerminalStopDestinationIdentities']
+    },
+    pruneKnownMainEditorGroups: (...args): void =>
+      workspace['pruneKnownMainEditorGroups'](...args),
     get requestedPresentation() {
       return workspace['requestedPresentation']
     },

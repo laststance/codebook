@@ -54,6 +54,7 @@ export class RunOutputTerminal {
   private isOpen = false
   private closed = false
   private disposed = false
+  private emitterDisposed = false
   private sequence = 0
   private elapsedMs = 0
 
@@ -156,17 +157,23 @@ export class RunOutputTerminal {
     this.emitter.fire(event.text.replace(/\r?\n/g, '\r\n'))
   }
 
-  /** Releases only this run's terminal and event source after owned execution ends. @example output.dispose() */
+  /** Releases only this run's terminal and event source after owned execution ends, keeping native close retryable if `terminal.dispose()` throws. @example output.dispose() */
   dispose(): void {
     if (this.disposed) return
-    this.disposed = true
     this.closed = true
     this.isOpen = false
     this.rejectOpen?.(
       new Error(`${this.surfaceLabel} closed before capture was ready.`),
     )
-    this.terminal.dispose()
-    this.emitter.dispose()
+    try {
+      this.terminal.dispose()
+      this.disposed = true
+    } finally {
+      if (!this.emitterDisposed) {
+        this.emitterDisposed = true
+        this.emitter.dispose()
+      }
+    }
   }
 }
 

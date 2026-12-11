@@ -3354,11 +3354,13 @@ export class PresentationGuards {
       )
     }
     this.followCreatedSourceGroup(current, issuedColumnShift)
+    this.carryStopDestinationMainIdentity(event, current, previous)
     this.observedEditorGroups = current.map((group) => ({
       group,
       column: group.viewColumn,
       tabCount: group.tabs.length,
     }))
+    this.host.pruneKnownMainEditorGroups(current)
   }
 
   /**
@@ -3632,6 +3634,60 @@ export class PresentationGuards {
       this.createdSourceWrapperIdentity(group, previous) ??
       this.ownedOutputTerminalWrapperIdentity(group, current, previous)
     )
+  }
+
+  /** Reports whether `prior` was an empty group at `group.viewColumn` whose wrapper object left `current`. */
+  private isReplacedEmptyEntry(
+    group: vscode.TabGroup,
+    prior: PresentationGuards['observedEditorGroups'][number] | undefined,
+    current: readonly vscode.TabGroup[],
+  ): prior is PresentationGuards['observedEditorGroups'][number] {
+    return (
+      prior !== undefined &&
+      prior.column === group.viewColumn &&
+      prior.tabCount === 0 &&
+      !current.includes(prior.group)
+    )
+  }
+
+  /** Resolves the prior empty stop-destination identity replaced in place by `group`, if any. */
+  private replacedStopDestinationIdentity(
+    group: vscode.TabGroup,
+    prior: PresentationGuards['observedEditorGroups'][number] | undefined,
+    current: readonly vscode.TabGroup[],
+  ): symbol | undefined {
+    if (!this.isReplacedEmptyEntry(group, prior, current)) return undefined
+    const oldId = this.host.editorGroupIdentities.get(prior.group)
+    return oldId && this.host.outputTerminalStopDestinationIdentities.has(oldId)
+      ? oldId
+      : undefined
+  }
+
+  /** Transfers main-editor membership (without reusing `editorGroupIdentities`) when Cursor replaces an empty `createOutputTerminalStopDestination` group's wrapper in place. */
+  private transferStopDestinationIfReplaced(
+    group: vscode.TabGroup,
+    prior: PresentationGuards['observedEditorGroups'][number] | undefined,
+    current: readonly vscode.TabGroup[],
+  ): void {
+    const oldId = this.replacedStopDestinationIdentity(group, prior, current)
+    const newId = this.host.editorGroupIdentities.get(group)
+    if (!oldId || !newId) return
+    this.host.knownMainEditorGroupIdentities.add(newId)
+    this.host.outputTerminalStopDestinationIdentities.delete(oldId)
+    if (group.tabs.length === 0)
+      this.host.outputTerminalStopDestinationIdentities.add(newId)
+  }
+
+  /** Carries `knownMainEditorGroupIdentities` across Cursor's in-place wrapper replacement for empty right-hand stop-destination columns created by `createOutputTerminalStopDestination`. */
+  private carryStopDestinationMainIdentity(
+    event: vscode.TabGroupChangeEvent | undefined,
+    current: readonly vscode.TabGroup[],
+    previous: PresentationGuards['observedEditorGroups'],
+  ): void {
+    if (!this.host.outputTerminalStopDestinationIdentities.size) return
+    if (!this.isInPlaceGroupChangeEvent(event, current, previous)) return
+    for (const [index, group] of current.entries())
+      this.transferStopDestinationIfReplaced(group, previous[index], current)
   }
 
   /** Returns whether `target` holds either no tabs or a single editor-terminal tab; used by {@link ownedOutputTerminalWrapperIdentity}. */

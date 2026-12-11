@@ -1734,4 +1734,149 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       assert.equal(disposeFailureReleased, true)
     },
   )
+
+  await t.test(
+    'openBestEffortOutputTerminal cancels releaseBound timer immediately on mid-wait abort, openNodeTestOutputTerminal forwards noteTerminalClosed, and RunOutputTerminal.dispose() stays retryable on throw',
+    async () => {
+      // Arrange (Case A): track active clock timers during non-abort release wait and abort mid-wait
+      let activeTimers = 0
+      const trackingClock = {
+        now: () => 0,
+        set: (_callback: () => void, _delayMs: number): (() => void) => {
+          activeTimers += 1
+          let cancelled = false
+          return (): void => {
+            if (!cancelled) {
+              cancelled = true
+              activeTimers -= 1
+            }
+          }
+        },
+      }
+      const { editor: cancelEditor } = createFakeEditor()
+      const abort = new AbortController()
+      let releaseEntered!: () => void
+      const releaseReady = new Promise<void>((resolve) => {
+        releaseEntered = resolve
+      })
+      let unblockRelease!: () => void
+      const opening = openBestEffortOutputTerminal({
+        name: 'Codebook · Script output timer001',
+        editor: cancelEditor,
+        signal: abort.signal,
+        releaseBound: { clock: trackingClock, timeoutMs: 10_000 },
+        preparePlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => {
+            throw new Error('lock failed before abort')
+          },
+          release: async (): Promise<void> => {
+            releaseEntered()
+            await new Promise<void>((resolve) => {
+              unblockRelease = resolve
+            })
+          },
+        }),
+        onUnexpectedClose: () => undefined,
+        onUnavailable: () => undefined,
+      })
+      await releaseReady
+      await settle(2)
+      assert.equal(activeTimers, 1)
+
+      // Act (Case A): abort mid-wait without advancing clock
+      abort.abort(new Error('mid-wait stop'))
+      await assert.rejects(opening, /mid-wait stop/)
+
+      // Assert (Case A): deadline timer was cancelled immediately on abort
+      assert.equal(activeTimers, 0)
+      unblockRelease()
+      await settle(2)
+
+      // Arrange (Case B): openNodeTestOutputTerminal wires placement.noteTerminalClosed on unexpected close
+      const { editor: testEditor, created: testCreated } = createFakeEditor()
+      let notedClosedCalls = 0
+      let unexpectedCloseCalls = 0
+      const openedTest = await openNodeTestOutputTerminal({
+        signal: new AbortController().signal,
+        createTerminal: (location, onPlacementTerminalClosed) =>
+          new NodeTestOutputTerminal(
+            'nt-note-close-01',
+            testEditor,
+            () => {
+              onPlacementTerminalClosed?.()
+              unexpectedCloseCalls += 1
+            },
+            location,
+          ),
+        preparePlace: async () => ({
+          viewColumn: 1,
+          finalizeAfterOpen: async () => undefined,
+          release: async () => undefined,
+          noteTerminalClosed: (): void => {
+            notedClosedCalls += 1
+          },
+        }),
+        fallbackViewColumn: 1,
+        onPlacementFallback: () => undefined,
+      })
+      // Act (Case B): user manually dismisses the test output terminal tab
+      testCreated[0]!.pty.close()
+      // Assert (Case B): placement.noteTerminalClosed ran immediately alongside onUnexpectedClose
+      assert.equal(notedClosedCalls, 1)
+      assert.equal(unexpectedCloseCalls, 1)
+      openedTest.terminal.dispose()
+      await openedTest.release()
+
+      // Arrange (Case C): native terminal.dispose() throws once then succeeds on retry; emitter must dispose once on call 1 and native dispose must retry cleanly on call 2
+      let nativeDisposeCalls = 0
+      let emitterDisposeCalls = 0
+      const retryEditor = {
+        window: {
+          createTerminal: (options: {
+            name: string
+            pty: { open(): void; close(): void; onDidWrite: unknown }
+          }) => {
+            queueMicrotask(() => options.pty.open())
+            return {
+              name: options.name,
+              show: () => undefined,
+              dispose: (): void => {
+                nativeDisposeCalls += 1
+                if (nativeDisposeCalls === 1)
+                  throw new Error('transient native terminal dispose error')
+              },
+            }
+          },
+        },
+        EventEmitter: class {
+          event = () => ({ dispose: () => undefined })
+          fire(): void {}
+          dispose(): void {
+            emitterDisposeCalls += 1
+          }
+        },
+      }
+      const retryTerminal = new RunOutputTerminal({
+        name: 'Codebook · Test output retry001',
+        editor: retryEditor as unknown as ConstructorParameters<
+          typeof RunOutputTerminal
+        >[0]['editor'],
+        strictSequence: false,
+      })
+      await retryTerminal.ready(new AbortController().signal)
+      // Act & Assert (Case C)
+      assert.throws(
+        () => retryTerminal.dispose(),
+        /transient native terminal dispose error/,
+      )
+      assert.equal(nativeDisposeCalls, 1)
+      assert.equal(emitterDisposeCalls, 1)
+      retryTerminal.dispose()
+      assert.equal(nativeDisposeCalls, 2)
+      assert.equal(emitterDisposeCalls, 1)
+      retryTerminal.dispose()
+      assert.equal(nativeDisposeCalls, 2)
+    },
+  )
 })
