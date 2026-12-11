@@ -2997,4 +2997,203 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
       }
     },
   )
+
+  await t.test(
+    'finalizes and adopts a freshly allocated Cursor Column 1 output terminal auto-locked by workbench.editor.autoLockGroups while rejecting unreported locks when terminalEditor auto-lock is disabled',
+    async () => {
+      // Arrange (Case 1): Cursor 3.34.8 multi-group layout (actions.ts + Agent chat, no Study open) where workbench.editor.autoLockGroups auto-locks the single terminalEditor tab in Column 1 on open, making workbench.action.lockEditorGroup a no-op with reported: false while activeTextEditor is undefined
+      const autoHarness = await workspaceHarness(false)
+      await autoHarness.reader.attach(autoHarness.service)
+      readerSeams(autoHarness).stopOwnTimer()
+      autoHarness.useHostAppName('Cursor')
+      autoHarness.replaceGroupObjectsOnTabChanges()
+      autoHarness.leavePaneFocusUnreportedBesideChat()
+      autoHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+      autoHarness.focusMutableDraft('actions.ts', 1)
+      const autoChat = autoHarness.addSeparateEditorPart()
+      autoChat.focusTab()
+      let autoTerm: RunOutputTerminal | undefined
+      try {
+        // Act: allocate Column 1, open terminal, simulate VS Code/Cursor autoLockGroups locking Column 1 on openEditor, finalize, then adopt Column 1 for Study
+        const placement =
+          await autoHarness.reader.presentation.prepareOutputTerminalPlace!()
+        const terminalName = 'Codebook · Test output autolock1'
+        autoTerm = new RunOutputTerminal({
+          name: terminalName,
+          editor: autoHarness.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placement.viewColumn, preserveFocus: false },
+          strictSequence: false,
+        })
+        await autoTerm.ready(new AbortController().signal)
+        const col1Group = autoHarness.groups.find(
+          (group) => group.viewColumn === 1,
+        )!
+        col1Group.locked = true
+        await autoHarness.editor.commands.executeCommand(
+          'workbench.action.focusFirstEditorGroup',
+        )
+        await placement.finalizeAfterOpen(undefined, terminalName)
+
+        // Assert: finalizeAfterOpen accepted the auto-locked Column 1 without throwing, kept actions.ts in Column 2, and returned focus to Agent chat
+        assert.equal(
+          autoHarness.groups.find((group) => group.viewColumn === 1)?.locked,
+          true,
+        )
+        assert.equal(autoChat.focused(), true)
+
+        // Act: open Study while Column 1 holds the auto-locked output terminal and Agent chat holds focus -> adopts Column 1 cleanly
+        await autoHarness.reader.presentation.createViewport(
+          'live-adopt-autolocked-terminal',
+          () => {},
+          () => {},
+          'normal',
+        )
+        assert.equal(autoHarness.panelColumn('codebook.scopedBrowser'), 1)
+        assert.equal(autoChat.focused(), true)
+        autoTerm.dispose()
+        await placement.release()
+      } finally {
+        autoTerm?.dispose()
+        await autoHarness.close()
+      }
+
+      // Arrange (Case 2): When workbench.editor.autoLockGroups.terminalEditor is explicitly false, an unreported lock under Cursor N62 stale chat focus must still reject
+      const disabledHarness = await workspaceHarness(false)
+      await disabledHarness.reader.attach(disabledHarness.service)
+      readerSeams(disabledHarness).stopOwnTimer()
+      disabledHarness.useHostAppName('Cursor')
+      disabledHarness.replaceGroupObjectsOnTabChanges()
+      disabledHarness.leavePaneFocusUnreportedBesideChat()
+      disabledHarness.useNativeLayout({
+        orientation: 0,
+        groups: [{ size: 1100 }],
+      })
+      disabledHarness.focusMutableDraft('actions.ts', 1)
+      const disabledChat = disabledHarness.addSeparateEditorPart()
+      disabledChat.focusTab()
+      const origGetConfig = disabledHarness.editor.workspace.getConfiguration
+      const origDisabledCmd = disabledHarness.editor.commands.executeCommand
+      let disabledTerm: RunOutputTerminal | undefined
+      try {
+        disabledHarness.editor.workspace.getConfiguration = (
+          section: string,
+        ) => {
+          const base = origGetConfig(section)
+          if (section !== 'workbench.editor') return base
+          return {
+            ...base,
+            get: (key: string) =>
+              key === 'autoLockGroups'
+                ? { terminalEditor: false }
+                : base.get(key),
+          }
+        }
+        const placement2 =
+          await disabledHarness.reader.presentation
+            .prepareOutputTerminalPlace!()
+        const name2 = 'Codebook · Test output autolock2'
+        disabledTerm = new RunOutputTerminal({
+          name: name2,
+          editor: disabledHarness.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placement2.viewColumn, preserveFocus: false },
+          strictSequence: false,
+        })
+        await disabledTerm.ready(new AbortController().signal)
+        await disabledHarness.editor.commands.executeCommand(
+          'workbench.action.focusFirstEditorGroup',
+        )
+        // Simulate Cursor ignoring focusFirstEditorGroup so lockEditorGroup hits an already-locked chat part and reports nothing
+        disabledHarness.editor.commands.executeCommand = async (...args) => {
+          if (
+            args[0] === 'workbench.action.focusFirstEditorGroup' ||
+            args[0] === 'workbench.action.lockEditorGroup'
+          )
+            return undefined
+          return origDisabledCmd.apply(disabledHarness.editor.commands, args)
+        }
+        await assert.rejects(
+          async () => await placement2.finalizeAfterOpen(undefined, name2),
+          /Native focus changed before the output terminal group could be locked\./,
+        )
+        disabledHarness.editor.commands.executeCommand = origDisabledCmd
+        disabledTerm.dispose()
+        await placement2.release()
+      } finally {
+        disabledHarness.editor.workspace.getConfiguration = origGetConfig
+        disabledHarness.editor.commands.executeCommand = origDisabledCmd
+        disabledTerm?.dispose()
+        await disabledHarness.close()
+      }
+
+      // Arrange (Case 3): Attempt 1 misdirects lockEditorGroup onto unlocked Column 2 (actions.ts) while Column 1 was auto-locked; Attempt 2 must roll back Column 2's lock and confirm already-auto-locked Column 1 cleanly
+      const retryHarness = await workspaceHarness(false)
+      await retryHarness.reader.attach(retryHarness.service)
+      readerSeams(retryHarness).stopOwnTimer()
+      retryHarness.useHostAppName('Cursor')
+      retryHarness.replaceGroupObjectsOnTabChanges()
+      retryHarness.leavePaneFocusUnreportedBesideChat()
+      retryHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+      retryHarness.focusMutableDraft('actions.ts', 1)
+      const retryChat = retryHarness.addSeparateEditorPart()
+      retryChat.focusTab()
+      const origRetryCmd = retryHarness.editor.commands.executeCommand
+      let retryTerm: RunOutputTerminal | undefined
+      try {
+        const placement3 =
+          await retryHarness.reader.presentation.prepareOutputTerminalPlace!()
+        const name3 = 'Codebook · Test output autolock3'
+        retryTerm = new RunOutputTerminal({
+          name: name3,
+          editor: retryHarness.editor as unknown as ConstructorParameters<
+            typeof RunOutputTerminal
+          >[0]['editor'],
+          location: { viewColumn: placement3.viewColumn, preserveFocus: false },
+          strictSequence: false,
+        })
+        await retryTerm.ready(new AbortController().signal)
+        const col1Group3 = retryHarness.groups.find(
+          (group) => group.viewColumn === 1,
+        )!
+        col1Group3.locked = true
+        await retryHarness.editor.commands.executeCommand(
+          'workbench.action.focusFirstEditorGroup',
+        )
+        let lockAttempt = 0
+        retryHarness.editor.commands.executeCommand = async (...args) => {
+          if (args[0] === 'workbench.action.lockEditorGroup') {
+            lockAttempt += 1
+            if (lockAttempt === 1) {
+              // Simulate Attempt 1 misdirecting onto unlocked Column 2
+              await origRetryCmd.call(
+                retryHarness.editor.commands,
+                'workbench.action.focusSecondEditorGroup',
+              )
+            }
+          }
+          return origRetryCmd.apply(retryHarness.editor.commands, args)
+        }
+        await placement3.finalizeAfterOpen(undefined, name3)
+        assert.equal(
+          retryHarness.groups.find((group) => group.viewColumn === 1)?.locked,
+          true,
+        )
+        assert.equal(
+          retryHarness.groups.find((group) => group.viewColumn === 2)?.locked,
+          false,
+        )
+        assert.equal(lockAttempt, 2)
+        retryHarness.editor.commands.executeCommand = origRetryCmd
+        retryTerm.dispose()
+        await placement3.release()
+      } finally {
+        retryHarness.editor.commands.executeCommand = origRetryCmd
+        retryTerm?.dispose()
+        await retryHarness.close()
+      }
+    },
+  )
 })
