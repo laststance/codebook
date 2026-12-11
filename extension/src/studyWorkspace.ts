@@ -15531,11 +15531,13 @@ export class StudyWorkspace {
       assertCurrent()
       return { panel: this.app, created: false, tookKeyboard: false }
     }
+    const onlyEditorPart = !this.hasSeparateOutputTerminalEditorPart(groupCount)
     const unlockTookKeyboard = await this.unlockGroupWithRollback(
       terminalGroup.identity,
       false,
       signal,
       assertCurrent,
+      !onlyEditorPart,
     )
     adoption.needsRelock = true
     this.claimAdoptedTerminalApplication(terminalGroup.identity, groupCount)
@@ -15546,7 +15548,11 @@ export class StudyWorkspace {
       assertCurrent,
     )
     this.assertAdoptedPanelInTerminalGroup(panel, terminalGroup.identity)
-    const lockState = { identity: terminalGroup.identity, locked: false }
+    const lockState = {
+      identity: terminalGroup.identity,
+      onlyEditorPart,
+      locked: false,
+    }
     const lockTookKeyboard = await this.lockOwnedOutputTerminalGroup(
       lockState,
       signal,
@@ -15748,8 +15754,9 @@ export class StudyWorkspace {
       const grid = await this.readMainEditorGrid(signal, assertCurrent)
       assertCurrent()
       grid.assertUnchanged()
-      const onlyEditorPart =
-        grid.groups.length === vscode.window.tabGroups.all.length
+      const onlyEditorPart = !this.hasSeparateOutputTerminalEditorPart(
+        grid.groups.length,
+      )
       const originals = this.snapshotTabGroupOrigins()
       const allocated = await this.allocateOutputTerminalGroup(
         grid.groups.length,
@@ -15820,27 +15827,45 @@ export class StudyWorkspace {
     return group ? { group, identity: owned.identity } : undefined
   }
 
-  /** Focuses a tab group by its tracked identity and confirms it became `activeTabGroup` before any active-group lock/unlock command runs. */
+  /** Reports whether any open tab group belongs to a separate editor part (such as Cursor's Agent chat) or exceeds `mainGroupCount`. */
+  private hasSeparateOutputTerminalEditorPart(mainGroupCount: number): boolean {
+    return (
+      mainGroupCount < vscode.window.tabGroups.all.length ||
+      vscode.window.tabGroups.all.some((group) =>
+        this.namesAnotherEditorPartsTab(group),
+      )
+    )
+  }
+
+  /** Reports whether `identity` currently matches `vscode.window.tabGroups.activeTabGroup`. */
+  private isTabGroupIdentityActive(identity: symbol): boolean {
+    return (
+      this.editorGroupIdentities.get(vscode.window.tabGroups.activeTabGroup) ===
+      identity
+    )
+  }
+
+  /** Focuses a tab group by its tracked identity and confirms it became `activeTabGroup` before any active-group lock/unlock command runs; pass `forceFocus: true` when a separate editor part (Cursor Agent chat) may hold keyboard focus behind a matching `activeTabGroup` or on lock retry. */
   private async focusTabGroupByIdentity(
     identity: symbol,
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
+    forceFocus = false,
   ): Promise<{ active: boolean; tookKeyboard: boolean }> {
     const group = this.findTabGroupByIdentity(identity)
     if (!group) return { active: false, tookKeyboard: false }
-    if (vscode.window.tabGroups.activeTabGroup === group)
+    if (!forceFocus && vscode.window.tabGroups.activeTabGroup === group)
       return { active: true, tookKeyboard: false }
     const focusCommand = focusEditorGroupCommand(group.viewColumn)
     if (!focusCommand) return { active: false, tookKeyboard: false }
     await this.executeEditorCommand(focusCommand)
     assertCurrent()
-    await this.waitForLateGroupActivation(identity, signal)
-    assertCurrent()
+    if (!this.isTabGroupIdentityActive(identity)) {
+      await this.waitForLateGroupActivation(identity, signal)
+      assertCurrent()
+    }
     return {
-      active:
-        this.editorGroupIdentities.get(
-          vscode.window.tabGroups.activeTabGroup,
-        ) === identity,
+      active: this.isTabGroupIdentityActive(identity),
       tookKeyboard: true,
     }
   }
@@ -15884,12 +15909,14 @@ export class StudyWorkspace {
       identity,
       undefined,
       () => undefined,
+      true,
     ).catch(() => ({ active: false, tookKeyboard: false }))
     if (!refocused.active) return false
     let report: { readonly reported: boolean; readonly identity?: symbol }
     try {
       report = await this.changeActiveEditorGroupLock(
         'workbench.action.lockEditorGroup',
+        true,
       )
     } catch {
       return false
@@ -15971,11 +15998,13 @@ export class StudyWorkspace {
     requireReusedApplication: boolean,
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
+    forceFocus = false,
   ): Promise<boolean> {
     const focused = await this.focusTabGroupByIdentity(
       identity,
       signal,
       assertCurrent,
+      forceFocus,
     )
     if (!focused.active)
       throw new Error(
@@ -16007,7 +16036,8 @@ export class StudyWorkspace {
   ): Promise<OutputTerminalPlacement> {
     const mainGroupCount =
       this.applicationGroup?.count ?? vscode.window.tabGroups.all.length
-    const onlyEditorPart = mainGroupCount >= vscode.window.tabGroups.all.length
+    const onlyEditorPart =
+      !this.hasSeparateOutputTerminalEditorPart(mainGroupCount)
     const priorTerminalCounts = this.countTerminalLabelsInGroup(reused)
     const endPlacing = this.beginPlacing()
     let sourceFocusTookKeyboard = false
@@ -16017,6 +16047,7 @@ export class StudyWorkspace {
         true,
         signal,
         assertCurrent,
+        !onlyEditorPart,
       )
     } finally {
       endPlacing()
@@ -16181,6 +16212,7 @@ export class StudyWorkspace {
       state.identity,
       signal,
       assertCurrent,
+      true,
     )
     if (!refocused.active)
       throw new Error(
@@ -16188,6 +16220,7 @@ export class StudyWorkspace {
       )
     const retryReport = await this.changeActiveEditorGroupLock(
       'workbench.action.lockEditorGroup',
+      true,
     )
     return this.confirmRetryOutputTerminalLock(
       state,
@@ -16198,7 +16231,11 @@ export class StudyWorkspace {
 
   /** Verifies the owned output terminal group is active, locks it, and rolls back any misdirected learner lock even on abort. */
   private async lockOwnedOutputTerminalGroup(
-    state: { readonly identity: symbol; locked: boolean },
+    state: {
+      readonly identity: symbol
+      readonly onlyEditorPart: boolean
+      locked: boolean
+    },
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
   ): Promise<boolean> {
@@ -16206,6 +16243,7 @@ export class StudyWorkspace {
       state.identity,
       signal,
       assertCurrent,
+      !state.onlyEditorPart,
     )
     if (!focused.active)
       throw new Error(
@@ -16213,6 +16251,7 @@ export class StudyWorkspace {
       )
     const lockReport = await this.changeActiveEditorGroupLock(
       'workbench.action.lockEditorGroup',
+      true,
     )
     if (lockReport.reported && lockReport.identity === state.identity) {
       state.locked = true
@@ -16297,6 +16336,7 @@ export class StudyWorkspace {
       state.identity,
       signal,
       assertCurrent,
+      !state.onlyEditorPart,
     )
     if (!focused.active) return false
     const groupsBefore = vscode.window.tabGroups.all.length
@@ -16841,6 +16881,7 @@ export class StudyWorkspace {
         state.identity,
         undefined,
         () => undefined,
+        !state.onlyEditorPart,
       )
       // Never unlock a foreign active group if our owned group could not be focused.
       if (!focused.active) return undefined

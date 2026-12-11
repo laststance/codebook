@@ -1020,3 +1020,103 @@ test('output-terminal reuse refuses closed Application groups, Study entry adopt
     await rollbackHarness.close()
   }
 })
+
+// Value: protects=Cursor non-page output-terminal placement reusing an open Application column when Cursor's separate Agent chat part holds keyboard focus while `tabGroups.activeTabGroup` still names Column 1 (Cursor N62 quirk, also after 3-col Overview -> Return leaves stale `applicationGroup.count`); fails_when=`focusTabGroupByIdentity` skips `workbench.action.focusFirstEditorGroup` because `activeTabGroup === group` or `prepareReusedOutputTerminalGroup` mistakes the chat part for a main column, causing `lockEditorGroup` to lock the chat part twice and reject with "Native focus changed before the output terminal group could be locked."; why_new=Cycle 0173 Native QA Check 3 Attempt 1 in real Cursor 3.34.8 on reduxjs/redux; seam=wraps `harness.editor.commands.executeCommand` to route active-group lock/unlock to Cursor's separate chat part while `chatPartFocused` stays true until `focusFirstEditorGroup` transfers focus to Column 1; no_claim=Devin or VS Code multi-window drag timing
+test('Cursor reused output-terminal placement forces focus onto Column 1 when separate Agent chat holds keyboard focus behind activeTabGroup === Column 1', async () => {
+  // Arrange: Cursor with 2 main groups (Application locked in Column 1, actions.ts in Column 2) + separate Agent chat part in Column 3, and stale applicationGroup.count === 3 after Overview -> Return.
+  const harness = await workspaceHarness(false)
+  await harness.reader.attach(harness.service)
+  readerSeams(harness).stopOwnTimer()
+  harness.useHostAppName('Cursor')
+  harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+  const chat = harness.addSeparateEditorPart()
+  harness.focusMutableDraft('actions.ts', 1)
+  const originalExecuteCommand = harness.editor.commands.executeCommand
+  try {
+    await harness.reader.presentation.createViewport(
+      'c173-n62-app',
+      () => {},
+      () => {},
+      'normal',
+    )
+    assert.equal(harness.groups.length, 3)
+    assert.equal(harness.groups[0]!.locked, true)
+    // Simulate stale applicationGroup.count (3) left after 3-column Overview closed column 3 back to 2 main groups + 1 chat group.
+    const appGroup = Reflect.get(harness.reader, 'applicationGroup') as {
+      count: number
+    }
+    appGroup.count = 3
+    // Cursor N62 state: tabGroups.activeTabGroup still names Column 1, while Cursor's workbench keyboard focus sits inside the separate Agent chat part.
+    harness.activateEditorGroup(1)
+    let chatPartFocused = true
+    const chatGroup = harness.groups[2]!
+    assert.equal(chatGroup.viewColumn, 3)
+    let chatLockCount = 0
+    harness.editor.commands.executeCommand = async (...args) => {
+      const [command] = args
+      if (command === 'workbench.action.focusFirstEditorGroup') {
+        chatPartFocused = false
+        return originalExecuteCommand.apply(harness.editor.commands, args)
+      }
+      if (
+        chatPartFocused &&
+        (command === 'workbench.action.unlockEditorGroup' ||
+          command === 'workbench.action.lockEditorGroup')
+      ) {
+        // Workbench lock/unlock acts on the focused Agent chat editor part when focusFirstEditorGroup was skipped.
+        const shouldLock = command === 'workbench.action.lockEditorGroup'
+        if (chatGroup.locked === shouldLock) return undefined
+        if (shouldLock) chatLockCount++
+        chat.focusTab()
+        const result = await originalExecuteCommand.apply(
+          harness.editor.commands,
+          args,
+        )
+        // Restore Cursor N62 reporting where tabGroups.activeTabGroup still names Column 1 right after lock/unlock.
+        harness.activateEditorGroup(1)
+        return result
+      }
+      return originalExecuteCommand.apply(harness.editor.commands, args)
+    }
+
+    // Act: prepare reused output-terminal column, open terminal in Column 1, finalize lock + focus return, then release.
+    const placement =
+      await harness.reader.presentation.prepareOutputTerminalPlace!()
+    const terminalName = 'Codebook · Test output n62fix01'
+    const terminal = new RunOutputTerminal({
+      name: terminalName,
+      editor: harness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn: placement.viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+    await terminal.ready(new AbortController().signal)
+    // Simulate Cursor returning keyboard focus to the Agent chat part while activeTabGroup still names Column 1 right before finalizeAfterOpen locks Column 1.
+    chatPartFocused = true
+    harness.activateEditorGroup(1)
+    const focusCallsBeforeFinalize = harness.commands.filter(
+      (cmd) => cmd === 'workbench.action.focusFirstEditorGroup',
+    ).length
+    await placement.finalizeAfterOpen(undefined, terminalName)
+
+    // Assert: Column 1 was genuinely focused before both unlock and lock; Cursor's Agent chat group was never locked.
+    assert.equal(placement.viewColumn, 1)
+    assert.equal(harness.groups[0]!.locked, true)
+    assert.equal(Boolean(chatGroup.locked), false)
+    assert.equal(chatLockCount, 0)
+    assert.equal(
+      harness.commands.filter(
+        (cmd) => cmd === 'workbench.action.focusFirstEditorGroup',
+      ).length > focusCallsBeforeFinalize,
+      true,
+    )
+
+    terminal.dispose()
+    await placement.release()
+    assert.equal(harness.groups[0]!.locked, true)
+  } finally {
+    harness.editor.commands.executeCommand = originalExecuteCommand
+    await harness.close()
+  }
+})
