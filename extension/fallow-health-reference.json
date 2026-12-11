@@ -1,10 +1,10 @@
 {
   "mode": "measured-istanbul",
   "description": "Budget of the measured health gate (scripts/checkHealth.mjs): the Fallow health findings of the source at sourceRevision, scored with that source's own complete c8 coverage. The checker never writes it; retake it only as AGENTS.md describes.",
-  "sourceRevision": "5c2d744e7f221f058deb5c5a22fc35bcfd235170",
+  "sourceRevision": "2de8bbe0324f53dd1f1ff3c610865f9761ca8548",
   "baseline": {
     "file": "fallow-health-measured-baseline.json",
-    "sha256": "4273b301dad4a1fafa4392411282387093dc3ce099553f99d9f171c3e31c0c8d"
+    "sha256": "68af426ab09de0755b985ebad7342e6d845e93032e4f3ed6c8b3c60f4c71d396"
   },
   "limits": {
     "maxCyclomatic": 20,
@@ -15,7 +15,7 @@
     "node": "24.23.0",
     "c8": "12.0.0",
     "v8ToIstanbul": "9.3.0",
-    "fallow": "3.55.0"
+    "fallow": "3.56.0"
   },
   "settings": {
     ".node-version": "e0a62e13470199467d2410d16633b0a3438dd08104b6718461419482e280b331",
@@ -23,17 +23,17 @@
     "extension/.fallowrc.json": "9f2e10b51da9ac9b3350608af53719c4bfb7ab7b3c6aac7bd024f0c34edc69c0"
   },
   "referenceRun": {
-    "recordedOn": "2026-12-09",
-    "tests": 17559,
-    "passed": 17532,
+    "recordedOn": "2026-12-11",
+    "tests": 17679,
+    "passed": 17652,
     "failed": 0,
     "cancelled": 0,
     "skipped": 13,
     "todo": 14,
-    "coverageFiles": 1608,
-    "coverageSha256": "cee505911b42aa020d2ac9d95cee922c81945b3cc2ce831884830994572a4a07",
-    "suiteLogSha256": "23276359839e1cfa13b3210dfa2fe924e44eebfcc757cc083b7c56b9999fa7c0",
-    "baselineEntries": 206
+    "coverageFiles": 1627,
+    "coverageSha256": "108064c8ffead5ec9f5e8d20bc87df166eb9aea128628ee9a89be17787977c58",
+    "suiteLogSha256": "0589e90bb9ae2bce427d028e6b263404425170ef373fe568114c352bb62e3a37",
+    "baselineEntries": 201
   },
   "droppedFixedFindings": [
     {
@@ -206,6 +206,89 @@
         }
       },
       "reason": "The retake for Fallow 3.55.0 on 5c2d744e finds one moderate CRAP finding of publish-wiki.mjs fewer than the committed baseline (SHA-256 3e3a7e31…, last confirmed by the retake on 11eacbb4): locations (cyclomatic 10, cognitive 8, CRAP 31.6, a static estimate, since c8 measures no skills code) is fixed, because Cycle 0170 (v0.2.166.0) split the output's and the stage's resolution out of it (07b9d4224, merged as c297ba357). The same coverage scored with Fallow 3.54.0 gives a byte-identical baseline (SHA-256 4273b301…), so the drop comes from the source, not from the Fallow update. The 35 refactoring targets are unchanged."
+    },
+    {
+      "on": "2026-12-11",
+      "cycle": "0173",
+      "file": "src/recordingStore.ts",
+      "before": {
+        "complexity_critical": {
+          "count": 2
+        },
+        "crap_critical": {
+          "count": 2
+        }
+      },
+      "after": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "reason": "The retake for Fallow 3.56.0 on 2de8bbe0 finds one critical complexity and one critical CRAP finding of recordingStore.ts fixed after Cycle 0172 (v0.2.168.0, 0d2346dcd) extracted ensureDurableStorageFolder. Scoring against the prior 3.55.0 baseline exited 0 with 0 remaining findings."
+    },
+    {
+      "on": "2026-12-11",
+      "cycle": "0173",
+      "file": "src/utils/captureStudy.ts",
+      "before": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        }
+      },
+      "after": {},
+      "reason": "The retake for Fallow 3.56.0 on 2de8bbe0 finds the critical complexity and critical CRAP findings of utils/captureStudy.ts fixed and its complexity refactoring target dropped after Cycle 0172 (v0.2.168.0, 0d2346dcd) split captureStudy helpers."
+    },
+    {
+      "on": "2026-12-11",
+      "cycle": "0173",
+      "file": "src/studyWorkspace.ts",
+      "before": {
+        "complexity_critical": {
+          "count": 12
+        },
+        "complexity_high": {
+          "count": 4
+        },
+        "complexity_moderate": {
+          "count": 5
+        },
+        "crap_critical": {
+          "count": 12
+        },
+        "crap_high": {
+          "count": 5
+        },
+        "crap_moderate": {
+          "count": 6
+        }
+      },
+      "after": {
+        "complexity_critical": {
+          "count": 12
+        },
+        "complexity_high": {
+          "count": 3
+        },
+        "complexity_moderate": {
+          "count": 6
+        },
+        "crap_critical": {
+          "count": 12
+        },
+        "crap_high": {
+          "count": 4
+        },
+        "crap_moderate": {
+          "count": 6
+        }
+      },
+      "reason": "The retake for Fallow 3.56.0 on 2de8bbe0 finds studyWorkspace.ts's checkpoint high complexity and high CRAP findings reduced (complexity_high 4 -> 3, complexity_moderate 5 -> 6, crap_high 5 -> 4) after Cycle 0172 (v0.2.168.0, 0d2346dcd) extracted runUnderSecretWriteGate. Baseline entries move from 206 to 201 and refactoring targets from 35 to 36 (src/utils/captureStudy.ts:complexity dropped; src/utils/hasNewlyKnownSecretInObservation.ts:high impact and src/utils/projectLearningSummary.ts:high impact added, gating nothing)."
     }
   ]
 }

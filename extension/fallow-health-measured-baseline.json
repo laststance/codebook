@@ -134,10 +134,10 @@
     },
     "src/recordingStore.ts": {
       "complexity_critical": {
-        "count": 2
+        "count": 1
       },
       "crap_critical": {
-        "count": 2
+        "count": 1
       }
     },
     "src/replayDebugAdapter.ts": {
@@ -248,16 +248,16 @@
         "count": 12
       },
       "complexity_high": {
-        "count": 4
+        "count": 3
       },
       "complexity_moderate": {
-        "count": 5
+        "count": 6
       },
       "crap_critical": {
         "count": 12
       },
       "crap_high": {
-        "count": 5
+        "count": 4
       },
       "crap_moderate": {
         "count": 6
@@ -350,14 +350,6 @@
     },
     "src/utils/captureReplayDebugSnapshot.ts": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/captureStudy.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
         "count": 1
       }
     },
@@ -506,28 +498,28 @@
     "src/studyModel.ts:dead code",
     "src/utils/validateConfiguredStudyEvidence.ts:high impact",
     "src/utils/assertStudyCheckpoint.ts:high impact",
+    "src/utils/hasNewlyKnownSecretInObservation.ts:high impact",
     "src/service.ts:complexity",
-    "src/utils/captureStudy.ts:complexity",
-    "src/ui/studyHtml.ts:complexity",
     "src/resources.ts:complexity",
+    "src/ui/studyHtml.ts:complexity",
+    "src/utils/decodeConfiguredStudy.ts:high impact",
     "src/utils/validateRecordingContext.ts:high impact",
     "src/utils/projectConfiguredStudy.ts:complexity",
     "src/recordingStore.ts:complexity",
-    "src/utils/decodeConfiguredStudy.ts:high impact",
     "src/learningLibrary.ts:hidden coupling",
     "src/studyWorkspace.ts:complexity",
     "src/recordingSchemas.ts:dead code",
     "src/cursorSkillDeployment.ts:complexity",
     "skills/codebook/render-wiki.mjs:high impact",
-    "src/playbackController.ts:complexity",
     "src/utils/projectRecording.ts:high impact",
+    "src/playbackController.ts:complexity",
+    "src/utils/projectLearningSummary.ts:high impact",
     "src/extension.ts:complexity",
     "src/server.ts:complexity",
-    "src/utils/configuredDomExpression.ts:complexity",
     "src/configuredBrowserRun.ts:complexity",
+    "src/utils/configuredDomExpression.ts:complexity",
     "src/runtimeSupport/utils/installWebviewFocus.ts:high impact",
     "src/ownedRepositoryBreakpoint.ts:complexity",
-    "src/utils/readRecordingResource.ts:complexity",
     "src/repositoryReader.ts:complexity",
     "skills/codebook/publish-wiki.mjs:high impact",
     "skills/codebook/render-wiki-diagrams.mjs:complexity",
@@ -537,7 +529,8 @@
     "src/ui/repositoryHtml.ts:complexity",
     "src/replayDebugAdapter.ts:complexity",
     "src/replayDebugger.ts:hidden coupling",
-    "src/studyWorkspace/replayOpening.ts:complexity"
+    "src/studyWorkspace/replayOpening.ts:complexity",
+    "src/utils/readRecordingResource.ts:complexity"
   ],
   "file_lines_categories": true
 }
