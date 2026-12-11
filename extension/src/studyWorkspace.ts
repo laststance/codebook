@@ -16659,71 +16659,81 @@ export class StudyWorkspace {
     }
   }
 
-  /** Reports whether VS Code/Cursor's `workbench.editor.autoLockGroups` keeps `terminalEditor` auto-locking enabled (default `true` in both hosts). */
-  private autoLocksTerminalEditorGroups(): boolean {
-    const autoLock = vscode.workspace
-      .getConfiguration('workbench.editor')
-      .get<Record<string, unknown>>('autoLockGroups')
-    return autoLock?.['terminalEditor'] !== false
+  /** Reports whether `value` is a non-null plain object record suitable for reading keyed VS Code settings such as `workbench.editor.autoLockGroups`. */
+  private isPlainConfigRecord(
+    value: unknown,
+  ): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
   }
 
-  /** Reports whether `state` represents a freshly allocated Column-1 terminal group inside a multi-group main editor part (matching the host's `groups.length > 1` auto-lock gate). */
+  /** Reports whether VS Code/Cursor's `workbench.editor.autoLockGroups` keeps `terminalEditor` auto-locking enabled (default `true` when unset or when the key is omitted from an object; disabled by non-object values such as `false`/`null` or `{ terminalEditor: false }`). */
+  private autoLocksTerminalEditorGroups(): boolean {
+    const autoLock: unknown = vscode.workspace
+      .getConfiguration('workbench.editor')
+      .get('autoLockGroups')
+    if (autoLock === undefined) return true
+    if (!this.isPlainConfigRecord(autoLock)) return false
+    return (
+      !Object.prototype.hasOwnProperty.call(autoLock, 'terminalEditor') ||
+      autoLock['terminalEditor'] === true
+    )
+  }
+
+  /** Reports whether `state` represents a live freshly allocated Column-1 terminal group inside a multi-group window (matching VS Code/Cursor's `editorPartsView.groups.length > 1` auto-lock gate). */
   private isNewMultiGroupOutputTerminal(state: {
     readonly reused?: boolean
-    readonly mainGroupCount?: number
+    readonly terminalClosed?: boolean
   }): boolean {
-    return state.reused === false && (state.mainGroupCount ?? 0) > 1
+    return (
+      !state.terminalClosed &&
+      state.reused === false &&
+      vscode.window.tabGroups.all.length > 1
+    )
   }
 
-  /** Reports whether `group` holds only the single verified editor-terminal tab for `ownedTerminalLabel`. */
+  /** Reports whether `group` holds only the single verified editor-terminal tab matching `ownedTerminalLabel`. */
   private hasOnlyOwnedTerminalTab(
     group: vscode.TabGroup,
     ownedTerminalLabel: string | undefined,
   ): boolean {
-    if (group.tabs.length !== 1) return false
-    const [label] = this.terminalTabLabelsInGroup(group)
-    return (
-      label !== undefined &&
-      (ownedTerminalLabel === undefined || label === ownedTerminalLabel)
-    )
+    if (ownedTerminalLabel === undefined || group.tabs.length !== 1)
+      return false
+    return this.terminalTabLabelsInGroup(group)[0] === ownedTerminalLabel
   }
 
-  /** Reports whether `state` is an active freshly allocated multi-group single-terminal column already auto-locked by VS Code/Cursor via `workbench.editor.autoLockGroups.terminalEditor`. */
+  /** Reports whether `identity` currently resolves to the active tab group holding only the verified `ownedTerminalLabel` terminal tab. */
+  private isActiveSingleOwnedTerminalGroup(
+    identity: symbol,
+    ownedTerminalLabel: string | undefined,
+  ): boolean {
+    const group = this.findTabGroupByIdentity(identity)
+    if (!group || !this.isTabGroupIdentityActive(identity)) return false
+    return this.hasOnlyOwnedTerminalTab(group, ownedTerminalLabel)
+  }
+
+  /** Reports whether `state` is a live, active freshly allocated multi-group single-terminal column already auto-locked by VS Code/Cursor via `workbench.editor.autoLockGroups.terminalEditor`. */
   private isAutoLockedNewOutputTerminalGroup(state: {
     readonly identity: symbol
     readonly reused?: boolean
-    readonly mainGroupCount?: number
+    readonly terminalClosed?: boolean
     readonly ownedTerminalLabel?: string
   }): boolean {
-    if (!this.isNewMultiGroupOutputTerminal(state)) return false
-    const group = this.findTabGroupByIdentity(state.identity)
-    if (!group || !this.isTabGroupIdentityActive(state.identity)) return false
     return (
+      this.isNewMultiGroupOutputTerminal(state) &&
       this.autoLocksTerminalEditorGroups() &&
-      this.hasOnlyOwnedTerminalTab(group, state.ownedTerminalLabel)
+      this.isActiveSingleOwnedTerminalGroup(
+        state.identity,
+        state.ownedTerminalLabel,
+      )
     )
   }
 
-  /** Reports whether an initial checked `lockEditorGroup` report confirms `state.identity` is locked (explicit report on `state.identity`, or no-op on an auto-locked new multi-group terminal column). */
-  private isInitialOutputTerminalLockConfirmed(
-    state: {
-      readonly identity: symbol
-      readonly reused?: boolean
-      readonly mainGroupCount?: number
-      readonly ownedTerminalLabel?: string
-    },
-    lockReport: { readonly reported: boolean; readonly identity?: symbol },
-  ): boolean {
-    if (lockReport.reported) return lockReport.identity === state.identity
-    return this.isAutoLockedNewOutputTerminalGroup(state)
-  }
-
-  /** Reports whether a retried lock report confirmed locking `state.identity` (requiring an explicit report whenever focus relied on Cursor's stale group name, except when the host already auto-locked a new single-terminal column). */
+  /** Reports whether a retried lock report confirmed locking `state.identity` (requiring an explicit report whenever focus relied on Cursor's stale group name, except after two checked lock passes confirm a live auto-locked new single-terminal column). */
   private isRetryOutputTerminalLockConfirmed(
     state: {
       readonly identity: symbol
       readonly reused?: boolean
-      readonly mainGroupCount?: number
+      readonly terminalClosed?: boolean
       readonly ownedTerminalLabel?: string
     },
     retryReport: { readonly reported: boolean; readonly identity?: symbol },
@@ -16738,7 +16748,7 @@ export class StudyWorkspace {
     state: {
       readonly identity: symbol
       readonly reused?: boolean
-      readonly mainGroupCount?: number
+      readonly terminalClosed?: boolean
       readonly ownedTerminalLabel?: string
       locked: boolean
     },
@@ -16769,7 +16779,7 @@ export class StudyWorkspace {
     state: {
       readonly identity: symbol
       readonly reused?: boolean
-      readonly mainGroupCount?: number
+      readonly terminalClosed?: boolean
       readonly ownedTerminalLabel?: string
       locked: boolean
     },
@@ -16812,7 +16822,6 @@ export class StudyWorkspace {
       readonly identity: symbol
       readonly onlyEditorPart: boolean
       readonly reused?: boolean
-      readonly mainGroupCount?: number
       readonly ownedTerminalLabel?: string
       readonly terminalClosed?: boolean
       locked: boolean
@@ -16837,7 +16846,7 @@ export class StudyWorkspace {
       'workbench.action.lockEditorGroup',
       true,
     )
-    if (this.isInitialOutputTerminalLockConfirmed(state, lockReport)) {
+    if (lockReport.reported && lockReport.identity === state.identity) {
       state.locked = true
       this.unlockedReusedApplicationGroups.delete(state.identity)
       assertCurrent()
