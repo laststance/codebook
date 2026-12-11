@@ -81,6 +81,7 @@ test('attaching starts a pwa-node attach named after the run and binds the sessi
     restart: false,
     autoAttachChildProcesses: false,
     continueOnAttach: false,
+    internalConsoleOptions: 'neverOpen',
     sourceMaps: true,
     skipFiles: [
       '<node_internals>/**',

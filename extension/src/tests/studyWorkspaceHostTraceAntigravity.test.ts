@@ -500,6 +500,11 @@ test("the window state the harness builds for Reload Window with a replay open i
       active: false,
       file: RECORDED_CAPTURED_NAME,
     })
+    // The 0.2.160 take recorded the replay in the earlier vertical split; align the bypassed start state with the reload mark without touching the committed fixture.
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 1,
+      groups: [{ size: 0.5 }, { size: 0.5 }],
+    })
     // The take left the captured source's group active.
     harness.activateEditorGroup(2)
     replay.bypass(false)
@@ -535,6 +540,11 @@ test("the window state the harness builds for Reload Window with a replay open i
     await openRecordedStudy(harness)
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
+    // The 0.2.160 take recorded the replay in the earlier vertical split; align the bypassed start state with the reload mark without touching the committed fixture.
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 1,
+      groups: [{ size: 0.5 }, { size: 0.5 }],
+    })
     // The study's captured source tab closed before the reload (seq 142; the take does not say what closed it): one captured tab, the recording's, stays in column 2, which is what the recording alone leaves in the fake.
     harness.activateEditorGroup(2)
     replay.bypass(false)

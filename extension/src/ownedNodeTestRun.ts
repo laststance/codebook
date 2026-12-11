@@ -27,7 +27,10 @@ import {
   StudyError,
 } from './errors'
 import type { NodeTestConfiguration } from './nodeTestConfigSchemas'
-import { NodeTestOutputTerminal } from './nodeTestOutputTerminal'
+import {
+  NodeTestOutputTerminal,
+  type OutputTerminalPlacement,
+} from './nodeTestOutputTerminal'
 import {
   OwnedBreakpointMovedError,
   OwnedRepositoryBreakpoint,
@@ -71,6 +74,7 @@ import {
   type RetryVitestListingRelease,
 } from './utils/listVitestTestFiles'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
+import { openNodeTestOutputTerminal } from './utils/openRunOutputTerminal'
 import { PausedSessions } from './utils/pausedSessions'
 import type {
   NodeTestExecutionPlan,
@@ -88,7 +92,7 @@ import { readBunTestEntries } from './utils/readBunTestEntries'
 import { realOrSame } from './utils/realOrSame'
 import { releaseVitestListings } from './utils/releaseVitestListings'
 import { repositoryPosixPath } from './utils/repositoryPosixPath'
-import type { CauseRoots } from './utils/sanitizeCause'
+import { sanitizeCause, type CauseRoots } from './utils/sanitizeCause'
 import { selectCheckedNodeFrame } from './utils/selectCheckedNodeFrame'
 import { severalBunTestsEnteredText } from './utils/severalBunTestsEnteredText'
 import { REAL_DEADLINE_TIMERS, startSlotDeadline } from './utils/slotDeadline'
@@ -232,6 +236,7 @@ export class OwnedNodeTestRun {
   private owned?: Awaited<ReturnType<typeof launchNodeTest>>
   private breakpoint?: OwnedRepositoryBreakpoint
   private outputTerminal?: NodeTestOutputTerminal
+  private releaseOutputTerminalPlace?: () => Promise<void>
   private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
   private preparation?: Promise<NodeTestSourceStop>
   /** The release under way ({@link release}); a failed one is dropped, so the next call runs it again. */
@@ -308,6 +313,10 @@ export class OwnedNodeTestRun {
     private readonly plan: NodeTestRunPlan,
     /** The private roots the test's output must not carry, frozen for the run and handed to its launch: the service's set (its storage folders, the opened repository, the home folder), else, for a run without a service (the native trial), the opened repository and the home folder. */
     private readonly privateRoots: CauseRoots = causeRootsFor([], workspace),
+    /** Optional editor presentation hook reserving the left editor column for the run's live output terminal; absent in plain-Node unit tests. */
+    private readonly prepareOutputTerminalPlace?: (
+      signal?: AbortSignal,
+    ) => Promise<OutputTerminalPlacement>,
   ) {
     this.tracker = vscode.debug.registerDebugAdapterTrackerFactory('*', {
       createDebugAdapterTracker: (session) => {
@@ -597,13 +606,32 @@ export class OwnedNodeTestRun {
       AbortSignal.timeout(NODE_TEST_ATTACH_TIMEOUT_MS),
     ])
     signal.throwIfAborted()
-    this.outputTerminal = new NodeTestOutputTerminal(this.id, vscode, () => {
-      this.record('node-test.output-surface-closed')
-      this.abort.abort(
-        new Error('Owned Node test output surface closed during capture.'),
-      )
+    const openedTerminal = await openNodeTestOutputTerminal({
+      signal,
+      createTerminal: (location) =>
+        new NodeTestOutputTerminal(
+          this.id,
+          vscode,
+          () => {
+            this.record('node-test.output-surface-closed')
+            this.abort.abort(
+              new Error(
+                'Owned Node test output surface closed during capture.',
+              ),
+            )
+          },
+          location,
+        ),
+      preparePlace: this.prepareOutputTerminalPlace,
+      fallbackViewColumn: vscode.ViewColumn?.One,
+      onPlacementFallback: (error) => {
+        this.record('node-test.output-surface-placement-fallback', {
+          cause: sanitizeCause(String(error), this.privateRoots),
+        })
+      },
     })
-    await this.outputTerminal.ready(signal)
+    this.outputTerminal = openedTerminal.terminal
+    this.releaseOutputTerminalPlace = openedTerminal.release
     this.record('node-test.output-surface-ready', {
       terminal: this.outputTerminal.terminal.name,
     })
@@ -727,6 +755,7 @@ export class OwnedNodeTestRun {
         restart: false,
         autoAttachChildProcesses: false,
         continueOnAttach: false,
+        internalConsoleOptions: 'neverOpen',
         sourceMaps: true,
         ...(launch.runner === 'bun-test' ? bunTestAttachOptions(launch) : {}),
         timeout: NODE_TEST_ATTACH_TIMEOUT_MS,
@@ -2787,6 +2816,10 @@ export class OwnedNodeTestRun {
     this.bound?.cdp.close()
     this.breakpoint?.remove()
     this.outputTerminal?.dispose()
+    this.outputTerminal = undefined
+    const releaseTerminalPlace = this.releaseOutputTerminalPlace
+    this.releaseOutputTerminalPlace = undefined
+    if (releaseTerminalPlace) await releaseTerminalPlace()
     const results = await Promise.allSettled(
       [...this.active.values()].map((session) =>
         vscode.debug.stopDebugging(session),

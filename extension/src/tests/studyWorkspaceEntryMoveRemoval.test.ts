@@ -2398,7 +2398,7 @@ test('the source-group retirement accepts the retiring captured source taking th
         options?.viewColumn === 2 &&
         harness.commands
           .slice(commandsBeforeRecording)
-          .includes('workbench.action.newGroupAbove')
+          .includes('workbench.action.newGroupLeft')
       ) {
         entered()
         await held
@@ -2557,7 +2557,7 @@ test("in Cursor, the source-group retirement accepts no active text editor and t
         options?.viewColumn === 2 &&
         harness.commands
           .slice(commandsBeforeRecording)
-          .includes('workbench.action.newGroupAbove')
+          .includes('workbench.action.newGroupLeft')
       ) {
         copy = shown
         entered()

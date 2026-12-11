@@ -2893,8 +2893,8 @@ for (const separateChat of [false, true])
       assert.equal(harness.nativePanels().length, 1)
       assert.equal(harness.groups.length, separateChat ? 3 : 2)
       assert.deepEqual(harness.editorLayout(), {
-        orientation: 1,
-        groups: [{ size: 0.5 }, { size: 0.5 }],
+        orientation: 0,
+        groups: [{ size: 490 }, { size: 490 }],
       })
       assert.deepEqual(chat?.layout(), chatLayout)
       assert.equal(harness.runtimes[0]!.dispatches, 0)
@@ -2971,8 +2971,8 @@ test('starting live explanation retires only its previous empty explanation grou
     assert.equal(harness.groups.length, 3)
     assert.equal(harness.groups.at(-1)!.tabs[0], chat.tab)
     assert.deepEqual(harness.editorLayout(), {
-      orientation: 1,
-      groups: [{ size: 0.25 }, { size: 0.25 }],
+      orientation: 0,
+      groups: [{ size: 0.175 }, { size: 0.175 }],
     })
     assert.equal(harness.reader.inspect().presentation.layoutConfirmed, true)
   } finally {
@@ -3010,8 +3010,8 @@ test('a normal chat run retires the explanation pane without reopening the reade
     assert.equal(harness.groups.length, 3)
     assert.equal(harness.groups.at(-1)!.tabs[0], chat.tab)
     assert.deepEqual(harness.editorLayout(), {
-      orientation: 1,
-      groups: [{ size: 0.25 }, { size: 0.25 }],
+      orientation: 0,
+      groups: [{ size: 0.175 }, { size: 0.175 }],
     })
     assert.equal(harness.reader.inspect().presentation.layoutConfirmed, true)
   } finally {
@@ -3050,8 +3050,8 @@ test('a live entry that the reader’s timed refresh carries retires the explana
     assert.equal(harness.groups.length, 3)
     assert.equal(harness.groups.at(-1)!.tabs[0], chat.tab)
     assert.deepEqual(harness.editorLayout(), {
-      orientation: 1,
-      groups: [{ size: 0.25 }, { size: 0.25 }],
+      orientation: 0,
+      groups: [{ size: 0.175 }, { size: 0.175 }],
     })
   } finally {
     await harness.close()
@@ -3096,8 +3096,8 @@ test('saved replay restores its summary after a native-chat-only live explanatio
     assert.equal(harness.nativePanels().length, 1)
     assert.equal(harness.summary.visible, true)
     assert.deepEqual(harness.editorLayout(), {
-      orientation: 1,
-      groups: [{ size: 0.5 }, { size: 0.5 }],
+      orientation: 0,
+      groups: [{ size: 490 }, { size: 490 }],
     })
     const playback = harness.service.playbackController!
     harness.hideSummary()

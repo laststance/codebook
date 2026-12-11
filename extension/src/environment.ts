@@ -27,6 +27,7 @@ import type { NodeScriptHistorySink } from './nodeScriptHistorySink'
 import type { NodeServerConfiguration } from './nodeServerConfigSchemas'
 import type { NodeServerHistorySink } from './nodeServerHistorySink'
 import type { NodeTestConfiguration } from './nodeTestConfigSchemas'
+import type { OutputTerminalPlacement } from './nodeTestOutputTerminal'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
 import type {
   ChromeExtensionRunInput,
@@ -101,6 +102,10 @@ export interface StudyPresentation {
   createViewport: BrowserViewportFactory
   /** The leased Application view of a chrome-extension run ({@link ChromeExtensionViewport}); absent where no editor shows one (tests), and the run goes on without a view. */
   createChromeExtensionViewport?: ChromeExtensionViewportFactory
+  /** Reserves the left editor column (Application view's place) for a non-page run's live read-only output terminal; absent where no editor presentation is wired (plain-Node tests). */
+  prepareOutputTerminalPlace?: (
+    signal?: AbortSignal,
+  ) => Promise<OutputTerminalPlacement>
   revealSource(snapshot: RuntimeSnapshot, path: string): Promise<boolean>
 }
 
@@ -838,6 +843,7 @@ export async function createEnvironment(
         citedSources,
         plan,
         privateRoots,
+        presentation?.prepareOutputTerminalPlace,
       )
     },
     async createNodeServerRun(
@@ -869,6 +875,13 @@ export async function createEnvironment(
         history,
         ...(privateRoots ? { privateRoots } : {}),
         ...(registerLearnerSecrets ? { registerLearnerSecrets } : {}),
+        ...(presentation?.prepareOutputTerminalPlace
+          ? {
+              prepareOutputTerminalPlace:
+                presentation.prepareOutputTerminalPlace,
+              outputTerminalEditor: vscode,
+            }
+          : {}),
         dependencies: createProductNodeServerRunDependencies({
           node,
           utilities: createNodeServerRunUtilities(orphanStore),
@@ -904,6 +917,13 @@ export async function createEnvironment(
         history,
         traceUri,
         ...(privateRoots ? { privateRoots } : {}),
+        ...(presentation?.prepareOutputTerminalPlace
+          ? {
+              prepareOutputTerminalPlace:
+                presentation.prepareOutputTerminalPlace,
+              outputTerminalEditor: vscode,
+            }
+          : {}),
         dependencies: createProductNodeScriptRunDependencies({
           workspace,
           node,

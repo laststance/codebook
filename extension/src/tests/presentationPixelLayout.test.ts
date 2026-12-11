@@ -134,3 +134,43 @@ test('a flat replay layout does not guess row height from measured column width'
   // Assert
   assert.equal(layout, undefined)
 })
+
+// Value: protects=toPixelEditorLayout returning undefined for proportional or small-weight flat layouts (`{ size: 1 }` per group or `{ size: 3 }, { size: 2 }`) when requested layout is also flat horizontal; fails_when=flat Study or live layout misreads proportional weights as pixel widths and emits `{ size: 1 }` groups; no_claim=real VS Code split-view clamping
+test('a flat side-by-side layout refuses proportional unit sizes and small relative weights instead of fabricating 1px columns', () => {
+  // Arrange
+  const requestedStudy = {
+    orientation: 0,
+    groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
+  }
+  const requestedLive = {
+    orientation: 0,
+    groups: [{ size: 0.5 }, { size: 0.5 }],
+  }
+
+  // Act
+  const fromUnits = toPixelEditorLayout(requestedStudy, {
+    orientation: 0,
+    groups: [{ size: 1 }, { size: 1 }, { size: 1 }],
+  })
+  const fromSmallWeights = toPixelEditorLayout(requestedStudy, {
+    orientation: 0,
+    groups: [{ size: 3 }, { size: 2 }],
+  })
+  const fromLiveUnits = toPixelEditorLayout(requestedLive, {
+    orientation: 0,
+    groups: [{ size: 1 }, { size: 1 }],
+  })
+  const fromRealPixels = toPixelEditorLayout(requestedStudy, {
+    orientation: 0,
+    groups: [{ size: 500 }, { size: 500 }],
+  })
+
+  // Assert
+  assert.equal(fromUnits, undefined)
+  assert.equal(fromSmallWeights, undefined)
+  assert.equal(fromLiveUnits, undefined)
+  assert.deepEqual(fromRealPixels, {
+    orientation: 0,
+    groups: [{ size: 350 }, { size: 350 }, { size: 300 }],
+  })
+})

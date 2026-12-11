@@ -375,6 +375,8 @@ export class PresentationGuards {
           )
           this.host.assertLifetime(lifetime)
           focusedPane.assertUndeparted()
+          if (input.action === 'restore')
+            this.host.resetApplicationLayoutToDefault()
           await this.host.arrange(
             transition.cancellation.signal,
             'study',

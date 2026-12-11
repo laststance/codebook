@@ -167,10 +167,7 @@ const VIEW_CHAT_TAKES = [
     layout: { orientation: 1, groups: [{ size: 342 }, { size: 343 }] },
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 696, groups: [{ size: 343 }, { size: 343 }] },
-        { size: 570 },
-      ],
+      groups: [{ size: 443 }, { size: 443 }, { size: 380 }],
     },
     unmatched: 2,
     unreached: 8,
@@ -184,10 +181,7 @@ const VIEW_CHAT_TAKES = [
     layout: { orientation: 1, groups: [{ size: 342 }, { size: 343 }] },
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 696, groups: [{ size: 343 }, { size: 343 }] },
-        { size: 570 },
-      ],
+      groups: [{ size: 443 }, { size: 443 }, { size: 380 }],
     },
     unmatched: 2,
     unreached: 8,
@@ -201,10 +195,7 @@ const VIEW_CHAT_TAKES = [
     layout: { orientation: 1, groups: [{ size: 344 }, { size: 344 }] },
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 697, groups: [{ size: 344 }, { size: 344 }] },
-        { size: 571 },
-      ],
+      groups: [{ size: 444 }, { size: 444 }, { size: 380 }],
     },
     unmatched: 2,
     unreached: 8,
@@ -218,10 +209,7 @@ const VIEW_CHAT_TAKES = [
     layout: { orientation: 1, groups: [{ size: 344 }, { size: 344 }] },
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 697, groups: [{ size: 344 }, { size: 344 }] },
-        { size: 571 },
-      ],
+      groups: [{ size: 444 }, { size: 444 }, { size: 380 }],
     },
     unmatched: 2,
     unreached: 8,
@@ -272,7 +260,8 @@ for (const take of VIEW_CHAT_TAKES)
         },
         { tabs: ['study'], frontTab: 'study', isActive: false },
       ])
-      assert.deepEqual(result.fakeState, result.traceState)
+      // Groups, tabs, and active focus match the recorded take; Cycle 0173 arranges the flat 3-column layout verified by `arranged` above rather than the 0.2.154 take's nested layout.
+      assert.deepEqual(result.fakeState.groups, result.traceState?.groups)
       // Two of the fake's reports, the captured source's selection set back after the source took the keyboard, find no take burst in order.
       assert.equal(result.unmatchedModelBursts, take.unmatched)
       // The take's bursts of the panes' second creation.

@@ -894,7 +894,7 @@ export const EDITOR_NUMBERED_TAB_COMMAND_LIMIT = 9
 export const LEARNER_CHOICE_RESHOW_LIMIT = 3
 export const LIVE_EDITOR_GROUP_COUNT = 2
 export const LIVE_EDITOR_LAYOUT = {
-  orientation: 1,
+  orientation: 0,
   groups: [{ size: 0.5 }, { size: 0.5 }],
 } as const
 export const REPOSITORY_MIN_EDITOR_GROUP_COUNT = 2
@@ -1203,6 +1203,8 @@ export const READER_CLOSE_STORAGE_TIMEOUT_MS = 5_000
 export const STUDY_LAYOUT_STABLE_MISMATCH_MS = 750
 /** The height VS Code and Cursor give an editor group at least (their `DEFAULT_EDITOR_MIN_DIMENSIONS`, 220 × 70 px: the tab row and as much again). A hidden editor area reports every stacked group at this height. */
 export const EDITOR_GROUP_MINIMUM_HEIGHT_PX = 70
+/** The width VS Code and Cursor give an editor group at least (their `DEFAULT_EDITOR_MIN_DIMENSIONS`, 220 × 70 px). Used by {@link hasGroupAtMinimumSize} and {@link spaceGroupsAtOneSize} to keep horizontal splits from collapsing a neighbour on activation. */
+export const EDITOR_GROUP_MINIMUM_WIDTH_PX = 220
 /**
  * The tab input classes of editors besides `TabInputText` and `TabInputWebview`, by the names under which both editors' extension hosts export them on `vscode` (a diff, a custom editor, a notebook and its diff, a terminal in the editor area); a host that exports one of them not is asked for it in vain and skips it. A group that holds such a tab belongs to a part with editors, not to a chat part (Cycle 0046 row 689).
  * Each name must be an export of the editor's API types (`@types/vscode`), so a misspelled name fails the type check instead of being skipped as a missing export (Cycle 0046 T7). The import of those types is erased from the emitted module, which is also loaded where the editor's API does not exist.
@@ -1338,16 +1340,13 @@ export const RETIRED_PRESENTATION_REFUSAL =
 export const STUDY_PRESENTATIONS = {
   'study-workspace': {
     title: 'Study workspace',
-    description: 'Application above source, with explanation alongside.',
+    description: 'Application beside source, with explanation alongside.',
     appColumn: 1,
     sourceColumn: 2,
     contextColumn: 3,
     layout: {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     },
   },
   'living-book': {

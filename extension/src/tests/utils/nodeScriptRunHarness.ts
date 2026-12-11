@@ -220,6 +220,8 @@ export function createScriptHarness(options: ScriptHarnessOptions = {}) {
     runId: options.runId ?? 'script-run-1',
     history,
     traceUri: 'codebook://node-history/trace',
+    prepareOutputTerminalPlace: options.prepareOutputTerminalPlace,
+    outputTerminalEditor: options.outputTerminalEditor,
     dependencies,
   })
   return {

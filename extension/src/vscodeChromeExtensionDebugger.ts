@@ -815,6 +815,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
             [`chrome-extension://${run.extensionId}/`]: `${run.root}/`,
           },
           targetSelection: 'automatic',
+          internalConsoleOptions: 'neverOpen',
         },
         // The editor would save the learner's modified documents as the session starts; a learner's document is saved by the learner alone.
         { suppressSaveBeforeStart: true },

@@ -30,7 +30,6 @@ import {
   CLOSE_GROUP_SETTLE_MS,
   HIDDEN_SIDE_BAR_MIN_GAIN_PX,
   HORIZONTAL_EDITOR_ORIENTATION,
-  VERTICAL_EDITOR_ORIENTATION,
   LEARNER_RETURN_CLOSED_STUDY_PANE_MESSAGE,
   LEARNER_SELECTION_KINDS,
   LEARNER_SIGN_FRESH_MS,
@@ -173,6 +172,7 @@ import type {
   NodeTestHistoryStore,
 } from './nodeTestHistoryStore'
 import type { NodeTestHistoryTypes } from './nodeTestHistoryTypes'
+import type { OutputTerminalPlacement } from './nodeTestOutputTerminal'
 import {
   PlaybackController,
   type PlaybackBundle,
@@ -345,7 +345,7 @@ import type { StudyRemovalAvailability } from './utils/fullLibraryMessage'
 import { groupAwaitingPaneTab } from './utils/groupAwaitingPaneTab'
 import { groupCreatedAtColumn } from './utils/groupCreatedAtColumn'
 import { hasChromeExtensionProfile } from './utils/hasChromeExtensionProfile'
-import { hasRowAtMinimumHeight } from './utils/hasRowAtMinimumHeight'
+import { hasGroupAtMinimumSize } from './utils/hasGroupAtMinimumSize'
 import { holdsEditorTab } from './utils/holdsEditorTab'
 import {
   indexNodeTestOutput,
@@ -467,7 +467,7 @@ import {
   type DeadlineTimers,
   type SlotDeadline,
 } from './utils/slotDeadline'
-import { stackRowsAtOneHeight } from './utils/stackRowsAtOneHeight'
+import { spaceGroupsAtOneSize } from './utils/spaceGroupsAtOneSize'
 import { hashSteps } from './utils/stepUnderstanding'
 import { stripNodeHistorySummaryTexts } from './utils/stripNodeHistorySummaryTexts'
 import { stripTerminalControls } from './utils/stripTerminalControls'
@@ -1111,6 +1111,8 @@ export class StudyWorkspace {
   private applicationGroup?: {
     identity: symbol
     layout: unknown
+    /** Original side-by-side layout prepared for this group; explicit Restore resets {@link layout} back to this default. */
+    defaultLayout?: unknown
     count: number
     /** A retained panel may share an original group after Return; that group is never an allocated cleanup target. */
     parked?: boolean
@@ -4639,6 +4641,7 @@ export class StudyWorkspace {
         undefined,
         undefined,
         retiredContextGroup,
+        true,
       )
     } finally {
       this.acceptingOwnPaneFocusReports--
@@ -6306,6 +6309,8 @@ export class StudyWorkspace {
         },
       })
     },
+    prepareOutputTerminalPlace: (signal) =>
+      this.prepareOutputTerminalPlace(signal),
     revealSource: async (snapshot) => {
       if (
         snapshot.actionId === 'repository-click' &&
@@ -15182,6 +15187,298 @@ export class StudyWorkspace {
   }
 
   /**
+   * Reserves an unlocked left editor column (the Application view's place) for a non-page run's live read-only output terminal.
+   * Reuses an already-open {@link applicationGroup} when present; otherwise focuses main group 1 and runs `workbench.action.newGroupLeft` so the caller can open its terminal in `ViewColumn.One` before {@link finalizeOutputTerminalGroup} locks it and returns keyboard focus.
+   * Called by {@link StudyPresentation.prepareOutputTerminalPlace} from {@link OwnedNodeTestRun}, {@link OwnedNodeScriptRun} and {@link OwnedNodeServerRun}.
+   * @param signal - Optional cancellation signal for reservation waits.
+   * @returns An {@link OutputTerminalPlacement} describing the target column, post-open lock/focus handoff, and empty-group release.
+   * @throws When the work window is unfocused or left-group creation fails.
+   * @example const placement = await workspace.prepareOutputTerminalPlace(signal)
+   */
+  private async prepareOutputTerminalPlace(
+    signal?: AbortSignal,
+  ): Promise<OutputTerminalPlacement> {
+    if (!vscode.window.state.focused)
+      throw new Error(
+        'Focus this Codebook window before preparing its output terminal group.',
+      )
+    return this.withLayout(signal, async (_lifetime, assertCurrent) => {
+      const reused = this.reusableApplicationGroupForTerminal()
+      if (reused)
+        return {
+          viewColumn: reused.viewColumn,
+          finalizeAfterOpen: async (): Promise<void> => undefined,
+          release: async (): Promise<void> => undefined,
+        }
+      const grid = await this.readMainEditorGrid(signal, assertCurrent)
+      assertCurrent()
+      grid.assertUnchanged()
+      const onlyEditorPart =
+        grid.groups.length === vscode.window.tabGroups.all.length
+      const returnFocus = this.captureApplicationPreparationReturn(
+        undefined,
+        undefined,
+        undefined,
+      )
+      const originals = this.snapshotTabGroupOrigins()
+      const allocated = await this.allocateOutputTerminalGroup(
+        grid.groups.length,
+        originals,
+        signal,
+        assertCurrent,
+      )
+      const state = {
+        identity: allocated.identity,
+        onlyEditorPart,
+        sourceFocusTookKeyboard: allocated.sourceFocusTookKeyboard,
+        returnFocus,
+        locked: false,
+        released: false,
+      }
+      return {
+        viewColumn: vscode.ViewColumn.One,
+        finalizeAfterOpen: (finalizeSignal?: AbortSignal): Promise<void> =>
+          this.finalizeOutputTerminalGroup(state, finalizeSignal),
+        release: (): Promise<void> => this.releaseOutputTerminalGroup(state),
+      }
+    })
+  }
+
+  /** Finds an existing, non-parked {@link applicationGroup} in the main editor that a non-page run's output terminal can reuse without creating a new group. */
+  private reusableApplicationGroupForTerminal(): vscode.TabGroup | undefined {
+    const owned = this.applicationGroup
+    if (!owned || owned.parked) return undefined
+    return vscode.window.tabGroups.all.find(
+      (group) => this.editorGroupIdentities.get(group) === owned.identity,
+    )
+  }
+
+  /** Captures each visible tab group's identity, column, and emptiness before a left-column insertion. */
+  private snapshotTabGroupOrigins(): {
+    identity: symbol | undefined
+    column: vscode.ViewColumn
+    isEmpty: boolean
+  }[] {
+    return vscode.window.tabGroups.all.map((group) => ({
+      identity: this.editorGroupIdentities.get(group),
+      column: group.viewColumn,
+      isEmpty: group.tabs.length === 0,
+    }))
+  }
+
+  /** Focuses main group 1, runs `workbench.action.newGroupLeft`, and identifies the newly created left column before locking or populating it. */
+  private async insertUnlockedLeftGroup(
+    mainGroupCount: number,
+    originals: readonly {
+      identity: symbol | undefined
+      column: vscode.ViewColumn
+      isEmpty: boolean
+    }[],
+    assertCurrent: () => void,
+    cancelEntryFocusReturn?: () => void,
+  ): Promise<{
+    group: vscode.TabGroup
+    identity: symbol
+    hasClosedFirstOriginal: boolean
+    sourceFocusTookKeyboard: boolean
+  }> {
+    const sourceFocus = await this.focusApplicationSourceGroup(
+        mainGroupCount,
+        assertCurrent,
+        cancelEntryFocusReturn,
+      ),
+      sourceFocusTookKeyboard = sourceFocus.tookKeyboard
+    this.applicationGroupChange = { kind: 'insert' }
+    try {
+      sourceFocus.assertRetained()
+      await this.executeEditorCommand('workbench.action.newGroupLeft')
+    } finally {
+      sourceFocus.dispose()
+      this.applicationGroupChange = undefined
+    }
+    const created = this.newApplicationGroup(originals)
+    return { ...created, sourceFocusTookKeyboard }
+  }
+
+  /** Focuses main group 1 and inserts an unlocked left column via `workbench.action.newGroupLeft`; retires the empty group on failure so no orphan remains. */
+  private async allocateOutputTerminalGroup(
+    mainGroupCount: number,
+    originals: readonly {
+      identity: symbol | undefined
+      column: vscode.ViewColumn
+      isEmpty: boolean
+    }[],
+    signal: AbortSignal | undefined,
+    assertCurrent: () => void,
+  ): Promise<{ identity: symbol; sourceFocusTookKeyboard: boolean }> {
+    let allocated: symbol | undefined
+    const endPlacing = this.beginPlacing()
+    try {
+      const {
+        group,
+        identity,
+        hasClosedFirstOriginal,
+        sourceFocusTookKeyboard,
+      } = await this.insertUnlockedLeftGroup(
+        mainGroupCount,
+        originals,
+        assertCurrent,
+      )
+      allocated = identity
+      assertCurrent()
+      this.assertApplicationLockTarget(group, originals, hasClosedFirstOriginal)
+      await this.waitForLateGroupActivation(identity, signal)
+      assertCurrent()
+      return { identity, sourceFocusTookKeyboard }
+    } catch (error) {
+      if (allocated)
+        await this.retireEmptyOwnedGroup(allocated).catch(() => undefined)
+      throw error
+    } finally {
+      endPlacing()
+    }
+  }
+
+  /**
+   * Locks a freshly allocated output terminal group after its terminal tab has opened inside it, focuses column 2 for stop files when a separate chat part exists, and returns keyboard focus to the chat outside the layout queue.
+   * @param state - Mutable ownership record for the allocated output terminal group.
+   * @param signal - Optional cancellation signal for finalization waits.
+   */
+  private async finalizeOutputTerminalGroup(
+    state: {
+      readonly identity: symbol
+      readonly onlyEditorPart: boolean
+      readonly sourceFocusTookKeyboard: boolean
+      readonly returnFocus: ReturnType<
+        StudyWorkspace['captureApplicationPreparationReturn']
+      >
+      locked: boolean
+      released: boolean
+    },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (state.released) return
+    const queued = await this.withLayout(
+      signal,
+      async (lifetime, assertCurrent) => {
+        const group = vscode.window.tabGroups.all.find(
+          (candidate) =>
+            this.editorGroupIdentities.get(candidate) === state.identity,
+        )
+        if (!group) return undefined
+        const endPlacing = this.beginPlacing()
+        try {
+          if (vscode.window.tabGroups.activeTabGroup !== group) {
+            const focusCommand = focusEditorGroupCommand(group.viewColumn)
+            if (focusCommand) {
+              await this.executeEditorCommand(focusCommand)
+              assertCurrent()
+              await this.waitForLateGroupActivation(state.identity, signal)
+              assertCurrent()
+            }
+          }
+          const lockReport = await this.changeActiveEditorGroupLock(
+            'workbench.action.lockEditorGroup',
+          )
+          assertCurrent()
+          const lockTookKeyboard = await this.keepLockOnApplicationGroup(
+            state.identity,
+            lockReport,
+            assertCurrent,
+          )
+          state.locked = true
+          // Separate chat parts (Cursor) route subsequent stop files to the main editor's last active group; focus column 2 beside the left terminal.
+          if (!state.onlyEditorPart) {
+            const sourceGroup = vscode.window.tabGroups.all.find(
+              (candidate) => candidate.viewColumn === vscode.ViewColumn.Two,
+            )
+            if (sourceGroup) {
+              const sourceIdentity = this.editorGroupIdentities.get(sourceGroup)
+              await this.executeEditorCommand(
+                'workbench.action.focusSecondEditorGroup',
+              )
+              assertCurrent()
+              if (sourceIdentity)
+                await this.waitForLateGroupActivation(sourceIdentity, signal)
+              assertCurrent()
+            }
+          }
+          const assertPlaced = this.retainPresentationPlacement(
+            'finalizeOutputTerminalGroup/assertPlaced',
+          )
+          return { lifetime, assertPlaced, lockTookKeyboard }
+        } finally {
+          endPlacing()
+        }
+      },
+    )
+    if (!queued) return
+    await this.returnPreparationFocusAsCodebook(() =>
+      state.returnFocus(
+        signal,
+        () => this.lifetime === queued.lifetime,
+        queued.assertPlaced,
+        {
+          onlyEditorPart: state.onlyEditorPart,
+          forAgentRun: true,
+          tookKeyboard:
+            state.sourceFocusTookKeyboard || queued.lockTookKeyboard,
+          ownedByReturn: false,
+        },
+      ),
+    )
+  }
+
+  /**
+   * Waits bounded for a disposed output terminal's tab to disappear from its owned left column, then unlocks and retires that group only if it is empty and still carries the owned identity (never closing learner tabs).
+   * @param state - Mutable ownership record for the allocated output terminal group.
+   */
+  private async releaseOutputTerminalGroup(state: {
+    readonly identity: symbol
+    locked: boolean
+    released: boolean
+  }): Promise<void> {
+    if (state.released) return
+    state.released = true
+    const terminalTabPresent = (): boolean => {
+      const group = vscode.window.tabGroups.all.find(
+        (candidate) =>
+          this.editorGroupIdentities.get(candidate) === state.identity,
+      )
+      return Boolean(
+        group?.tabs.some(
+          (tab) =>
+            typeof vscode.TabInputTerminal === 'function' &&
+            tab.input instanceof vscode.TabInputTerminal,
+        ),
+      )
+    }
+    if (terminalTabPresent())
+      await waitUntil(
+        () => !terminalTabPresent(),
+        'owned output terminal tab close',
+        PRESENTATION_READY_TIMEOUT_MS,
+      ).catch(() => undefined)
+    await this.withLayout(undefined, async () => {
+      const current = vscode.window.tabGroups.all.find(
+        (candidate) =>
+          this.editorGroupIdentities.get(candidate) === state.identity,
+      )
+      // Preserve any group into which the learner opened their own tab.
+      if (!current || current.tabs.length > 0) return
+      if (state.locked) {
+        if (vscode.window.tabGroups.activeTabGroup !== current) {
+          const focusCommand = focusEditorGroupCommand(current.viewColumn)
+          if (focusCommand) await this.executeEditorCommand(focusCommand)
+        }
+        await this.executeEditorCommand('workbench.action.unlockEditorGroup')
+        state.locked = false
+      }
+      await this.retireEmptyOwnedGroup(state.identity).catch(() => undefined)
+    }).catch(() => undefined)
+  }
+
+  /**
    * Performs the one new-group allocation transaction selected by {@link prepareApplicationLayout}; its placement flag and failure cleanup cover every issued native effect.
    * @param signal - Cancellation of this preparation.
    * @param lifetime - The queue's captured reader lifetime.
@@ -15217,32 +15514,23 @@ export class StudyWorkspace {
     const onlyEditorPart =
       grid.groups.length === vscode.window.tabGroups.all.length
     this.noteLayoutBeforeOpen(grid.layout, grid.groups)
-    const originals = vscode.window.tabGroups.all.map((group) => ({
-      identity: this.editorGroupIdentities.get(group),
-      column: group.viewColumn,
-      isEmpty: group.tabs.length === 0,
-    }))
+    const originals = this.snapshotTabGroupOrigins()
     let allocated: symbol | undefined,
       createdPanel: vscode.WebviewPanel | undefined
     const endPlacing = this.beginPlacing()
     try {
-      const sourceFocus = await this.focusApplicationSourceGroup(
-          grid.groups.length,
-          assertCurrent,
-          cancelEntryFocusReturn,
-        ),
-        sourceFocusTookKeyboard = sourceFocus.tookKeyboard
-      this.applicationGroupChange = { kind: 'insert' }
-      try {
-        sourceFocus.assertRetained()
-        await this.executeEditorCommand('workbench.action.newGroupAbove')
-      } finally {
-        sourceFocus.dispose()
-        this.applicationGroupChange = undefined
-      }
-      const { group, identity, hasClosedFirstOriginal } =
-        this.newApplicationGroup(originals)
-      // The editor closed the empty group the insertion went above (Cursor 3.30.14, Cycle 0133 D12): the main grid keeps its count.
+      const {
+        group,
+        identity,
+        hasClosedFirstOriginal,
+        sourceFocusTookKeyboard,
+      } = await this.insertUnlockedLeftGroup(
+        grid.groups.length,
+        originals,
+        assertCurrent,
+        cancelEntryFocusReturn,
+      )
+      // The editor closed the empty group the insertion went beside (Cursor 3.30.14, Cycle 0133 D12): the main grid keeps its count.
       const insertedMainGroups = hasClosedFirstOriginal ? 0 : 1
       allocated = identity
       assertCurrent()
@@ -15663,7 +15951,7 @@ export class StudyWorkspace {
         'The keyboard left the Application’s group before a group for the run’s stop files was created beside it; no group was created.',
       )
     const groupsBefore = vscode.window.tabGroups.all.length
-    await this.executeEditorCommand('workbench.action.newGroupBelow')
+    await this.executeEditorCommand('workbench.action.newGroupRight')
     if (vscode.window.tabGroups.all.length !== groupsBefore + 1)
       throw new Error(
         'The editor did not create a group beside the Application for the run’s stop files.',
@@ -16689,17 +16977,17 @@ export class StudyWorkspace {
   ): Promise<unknown> {
     const count = editorLayoutGroupCount(layout)
     if (count === undefined) return layout
-    const rows = {
-      orientation: VERTICAL_EDITOR_ORIENTATION,
+    const columns = {
+      orientation: HORIZONTAL_EDITOR_ORIENTATION,
       groups: Array.from({ length: count }, () => ({ size: 1 })),
     }
-    if (isSameEditorLayoutShape(layout, rows)) return layout
-    // Pixel rows of one height where the editor answered pixels; otherwise rows without sizes, which the editor makes equal (both editors take given sizes as pixels, row 340).
-    const stacked = toPixelEditorLayout(rows, layout) ?? {
-      orientation: VERTICAL_EDITOR_ORIENTATION,
+    if (isSameEditorLayoutShape(layout, columns)) return layout
+    // Pixel columns of one width where the editor answered pixels; otherwise equal columns without sizes.
+    const spaced = toPixelEditorLayout(columns, layout) ?? {
+      orientation: HORIZONTAL_EDITOR_ORIENTATION,
       groups: Array.from({ length: count }, () => ({})),
     }
-    await this.executeEditorCommand('vscode.setEditorLayout', stacked)
+    await this.executeEditorCommand('vscode.setEditorLayout', spaced)
     assertPlaced()
     const read = await this.executeEditorCommand<unknown>(
       'vscode.getEditorLayout',
@@ -16709,23 +16997,22 @@ export class StudyWorkspace {
   }
 
   /**
-   * Stacks the rows of the main editor at one height when the Application's new group left one of them at the editor's minimum height ({@link hasRowAtMinimumHeight}), before anything activates that row; called by {@link reserveApplicationGroup} once the Application stands in its group, before the layout it remembers is read (Cycle 0046 rows 691 and 704).
-   * Over a learner's uneven stack `workbench.action.newGroupAbove` takes the new row's height from the last row down to the minimum (VS Code 1.140.0 `workbench.desktop.main.js` 540:73732; 524/163 gives 262/355/70), and VS Code expands a minimized group it activates (1106:114938 `doRestoreGroup`): the focus return to the Wiki's row gave 70/70/547, so the arrangement was no longer confirmed and the article Return gave nothing back (c59-vs-567, c59-vs-691probe4). Rows of one height are what the editor gives an even stack itself (343/344 gives 229/229/229, c59-vs-691probe3) and what {@link stackGroupsAfterLeftoverRemoval} gives; the Return gives the learner's own sizes back from the noted layout. The stack may be nested: a learner's row split into columns stands at the minimum as a whole, and a learner's column split into rows has its own stack; only such a stack is changed, and a row keeps its columns ({@link stackRowsAtOneHeight}, row 704).
+   * Spaces any split of the main editor that has a group at the editor's minimum dimension beside a strictly larger sibling ({@link hasGroupAtMinimumSize}), before anything activates that group; called by {@link reserveApplicationGroup} once the Application stands in its group, before the layout it remembers is read.
    * @param layout - The layout the editor answered after the placement.
    * @param lifetime - The reader lifetime of the preparation; a closed reader refuses after each command.
    * @param assertPlaced - Refuses when the placement changed, after the layout command and after its read.
-   * @returns The layout the editor answers after the rows are applied; the given layout when no row stands at the minimum.
+   * @returns The layout the editor answers after squeezed splits are spaced; the given layout when no group sits at the minimum beside a larger sibling.
    * @throws What `assertPlaced` or the lifetime check throws.
-   * @example layout = await this.stackRowsLeftAtMinimum(layout, lifetime, assertPlaced) // 262/355/70 => { orientation: 1, groups: [{ size: 229 }, { size: 229 }, { size: 229 }] }
+   * @example layout = await this.stackRowsLeftAtMinimum(layout, lifetime, assertPlaced)
    */
   private async stackRowsLeftAtMinimum(
     layout: unknown,
     lifetime: number,
     assertPlaced: () => void,
   ): Promise<unknown> {
-    if (!hasRowAtMinimumHeight(layout)) return layout
-    const rows = stackRowsAtOneHeight(layout)
-    await this.executeEditorCommand('vscode.setEditorLayout', rows)
+    if (!hasGroupAtMinimumSize(layout)) return layout
+    const spaced = spaceGroupsAtOneSize(layout)
+    await this.executeEditorCommand('vscode.setEditorLayout', spaced)
     this.assertLifetime(lifetime)
     assertPlaced()
     const read = await this.executeEditorCommand<unknown>(
@@ -18459,7 +18746,7 @@ export class StudyWorkspace {
     layout: unknown,
     count: number,
   ): void {
-    this.applicationGroup = { identity, layout, count }
+    this.applicationGroup = { identity, layout, defaultLayout: layout, count }
     this.applicationPreparationSource = undefined
     // Only explicit entry may relocate a source shifted by our insertion; background refresh retains its current native input.
     const panes = this.studyPanePositions()
@@ -22862,6 +23149,141 @@ export class StudyWorkspace {
     this.publish()
   }
 
+  /**
+   * Resets an adopted manual Application layout back to the original side-by-side layout prepared for its group before explicit Restore runs; called by {@link PresentationGuards.admitPresentation} on explicit `restore`.
+   * @example this.resetApplicationLayoutToDefault()
+   */
+  private resetApplicationLayoutToDefault(): void {
+    if (
+      this.applicationGroup &&
+      this.applicationGroup.defaultLayout !== undefined
+    )
+      this.applicationGroup.layout = this.applicationGroup.defaultLayout
+  }
+
+  /**
+   * Records an already-arranged manual layout of the open Application group as the current Study receipt without overwriting orientation or sash sizes; called by {@link tryPreserveManualApplicationLayout}.
+   * @param owned - Active Application group receipt whose {@link layout} adopts the learner's layout.
+   * @param layout - Measured (or spaced-from-minimum) layout of the main editor grid.
+   * @param panes - Current Study pane column positions.
+   * @example this.adoptManualApplicationLayout(owned, grid.layout, panes)
+   */
+  private adoptManualApplicationLayout(
+    owned: NonNullable<StudyWorkspace['applicationGroup']>,
+    layout: unknown,
+    panes: ReturnType<StudyWorkspace['studyPanePositions']>,
+  ): void {
+    owned.layout = layout
+    this.groupSizesBeforeExpand = undefined
+    this.layoutReceipt = {
+      mode: 'study',
+      signature: JSON.stringify(layout),
+      groups: vscode.window.tabGroups.all.map((group) => ({
+        group,
+        column: group.viewColumn,
+      })),
+      panes,
+    }
+    this.errors.delete('layout')
+    this.publish()
+  }
+
+  /** Returns the active owned Application group when an open Application webview still sits in its own native group; otherwise `undefined`. */
+  private reusableOwnedApplicationGroup():
+    NonNullable<StudyWorkspace['applicationGroup']> | undefined {
+    const owned = this.applicationGroup,
+      panel = this.app
+    if (
+      !owned ||
+      owned.parked ||
+      !panel ||
+      !this.usesPreparedApplicationLayout()
+    )
+      return undefined
+    const appGroup = vscode.window.tabGroups.all.find(
+      (candidate) => candidate.viewColumn === panel.viewColumn,
+    )
+    if (
+      !appGroup ||
+      this.editorGroupIdentities.get(appGroup) !== owned.identity
+    )
+      return undefined
+    return owned
+  }
+
+  /** Returns the current Study pane positions when the measured grid matches `owned.count`, is not collapsed, and keeps Application separate from source; otherwise `undefined`. */
+  private preservableManualLayoutPanes(
+    owned: NonNullable<StudyWorkspace['applicationGroup']>,
+    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    retainedGroups: readonly vscode.TabGroup[],
+    groupCount: number,
+  ): ReturnType<StudyWorkspace['studyPanePositions']> | undefined {
+    const matchesCount =
+      retainedGroups.length === owned.count &&
+      editorLayoutGroupCount(grid.layout) === owned.count
+    if (
+      !matchesCount ||
+      !grid.preservesOtherParts(groupCount) ||
+      isCollapsedEditorLayout(grid.layout)
+    )
+      return undefined
+    const panes = this.studyPanePositions()
+    if (panes.appColumn === undefined) return undefined
+    if (
+      panes.sourceColumn !== undefined &&
+      panes.appColumn === panes.sourceColumn
+    )
+      return undefined
+    return panes
+  }
+
+  /**
+   * Preserves a learner's manual orientation toggle or sash resize when a subsequent live run or replay entry reuses an already-open Application pane; called by {@link arrange} when `preserveManualLayout` is set.
+   * Spaces only a split squeezed to its axis minimum beside a wider/taller sibling ({@link hasGroupAtMinimumSize}); returns `false` when normal layout application should proceed.
+   * @param grid - Measured main editor grid from the current arrangement pass.
+   * @param retainedGroups - Main groups retained after any retiring Study Context group.
+   * @param groupCount - Expected Study main group count.
+   * @param assertCurrent - Guard rejecting stale or cancelled layout passes.
+   * @returns `true` when the manual layout was preserved (and receipt updated) so {@link arrange} skips overwriting it; `false` otherwise.
+   * @example if (await this.tryPreserveManualApplicationLayout(grid, retainedGroups, groupCount, assertCurrent)) return
+   */
+  private async tryPreserveManualApplicationLayout(
+    grid: Awaited<ReturnType<StudyWorkspace['readMainEditorGrid']>>,
+    retainedGroups: readonly vscode.TabGroup[],
+    groupCount: number,
+    assertCurrent: () => void,
+  ): Promise<boolean> {
+    const owned = this.reusableOwnedApplicationGroup()
+    if (!owned) return false
+    const panes = this.preservableManualLayoutPanes(
+      owned,
+      grid,
+      retainedGroups,
+      groupCount,
+    )
+    if (!panes) return false
+    const isSqueezed = hasGroupAtMinimumSize(grid.layout)
+    // Keep normal arrangement path when the grid still matches the default side-by-side layout and nothing is squeezed; skip setEditorLayout whenever a manual orientation or resize is preserved.
+    const defaultLayout = owned.defaultLayout ?? owned.layout
+    if (!isSqueezed && isProportionalEditorLayout(defaultLayout, grid.layout))
+      return false
+    if (!isSqueezed) {
+      this.adoptManualApplicationLayout(owned, grid.layout, panes)
+      return true
+    }
+    const spaced = spaceGroupsAtOneSize(grid.layout)
+    if (!spaced) return false
+    await this.executeEditorCommand('vscode.setEditorLayout', spaced)
+    assertCurrent()
+    const settled = await this.executeEditorCommand<unknown>(
+      'vscode.getEditorLayout',
+    )
+    assertCurrent()
+    if (editorLayoutGroupCount(settled) !== owned.count) return false
+    this.adoptManualApplicationLayout(owned, settled, panes)
+    return true
+  }
+
   /** Switches explicit reader entry between owned layouts without merging groups or replacing manual arrangements. @example await this.arrange(signal, 'repository', true) */
   private async arrange(
     signal?: AbortSignal,
@@ -22870,6 +23292,7 @@ export class StudyWorkspace {
     focus?: RepositoryLayoutFocus,
     beforeScopeFocus?: (acquire?: RepositoryFocusTarget) => void,
     retiredContextGroup?: vscode.TabGroup,
+    preserveManualLayout = false,
   ): Promise<void> {
     await this.withLayout(signal, async (lifetime, assertCurrent) => {
       // A retained Study layout still queues Wiki entry; hand off its original focus before reading or returning early.
@@ -23009,6 +23432,18 @@ export class StudyWorkspace {
           : undefined
       assertCurrent()
       grid.assertUnchanged()
+      if (
+        mode === 'study' &&
+        preserveManualLayout &&
+        !canRetireContext &&
+        (await this.tryPreserveManualApplicationLayout(
+          grid,
+          retainedGroups,
+          groupCount,
+          assertCurrent,
+        ))
+      )
+        return
       const requestedLayout = this.studyLayout()
       const contextColumn =
         STUDY_PRESENTATIONS[this.presentationMode].contextColumn

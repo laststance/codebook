@@ -169,7 +169,7 @@ test('in Cursor beside the Agent chat part, Focus Application whose group for th
   const harness = await coveredApplicationBesideAgentChat()
   let release = (): void => {}
   try {
-    const held = harness.holdNextCommand('workbench.action.newGroupBelow')
+    const held = harness.holdNextCommand('workbench.action.newGroupRight')
     release = held.release
 
     // Act: Focus Application starts making the group for the source; the learner selects notes.ts in the Application's group meanwhile.

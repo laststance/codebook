@@ -945,6 +945,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         restart: false,
         autoAttachChildProcesses: false,
         continueOnAttach: false,
+        internalConsoleOptions: 'neverOpen',
         sourceMaps: true,
         // Codebook's preload and bootstrap frames sit between the learner's frames as Node's internals do: skipped alike.
         skipFiles: SKIPPED_FILES,

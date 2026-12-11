@@ -471,9 +471,9 @@ test('closing the Study workspace after the learner narrowed the window during a
 
 // Value: protects=the sizes of the learner's own editor groups after a Close made during a Read: the editor ends the maximization by itself when the panes' groups go, with every group at the size it had before the Read, and the reader runs no command that resizes a group; fails_when=Close ends the Read with the editor's Expand, which gives the active group all the room and leaves every other group at its minimum size, so that two groups of 344 and 343 px are 617 and 70 px high after Open, Read Application and Close and stay so; why_new=Cycle 0046 row 323 (native round in VS Code 1.140.0, check V-05: `vscode.getEditorLayout` after Open, Read and Close, three takes); seam=the workspace harness's closeDisposedPanelTabsLater (an emptied group is removed, which ends a maximization as both editors' grids do), its maximized group, command log and layout read
 test("Close Study Workspace during a Read leaves the learner's editor groups at the sizes they had before the Read: the maximization ends as the panes' groups go, and no command that resizes a group is run", async () => {
-  // Arrange: the learner has two editor groups, one above the other, of the same height; the editor removes a group its last tab left. The learner opens the Study workspace and reads the explanation enlarged.
+  // Arrange: the learner has two editor groups, side by side, of the same width; the editor removes a group its last tab left. The learner opens the Study workspace and reads the explanation enlarged.
   const harness = await workspaceHarness(false)
-  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
   harness.closeDisposedPanelTabsLater()
   try {
     await harness.reader.open()
@@ -505,7 +505,7 @@ test("Close Study Workspace during a Read leaves the learner's editor groups at 
       {
         resizingCommands: [],
         maximized: false,
-        layout: { orientation: 1, groups: [{ size: 0.5 }, { size: 0.5 }] },
+        layout: { orientation: 0, groups: [{ size: 0.35 }, { size: 0.35 }] },
         state: 'closed',
       },
     )
@@ -698,17 +698,26 @@ for (const arrangement of ['live', 'replay'] as const)
       // Assert: the Read resized the groups; the Close ended the maximization and then applied the layout of before the Read.
       assert.deepEqual(layoutAtFirstNativeClose, {
         orientation: 1,
-        groups: [{ size: 125 }, { size: 250 }, { size: 175 }],
+        groups: [
+          { size: 250, groups: [{ size: 0.5 }, { size: 0.5 }] },
+          { size: 300 },
+        ],
       })
       assert.deepEqual(beforeRead, {
         orientation: 1,
-        groups: [{ size: 125 }, { size: 250 }, { size: 175 }],
+        groups: [
+          { size: 250, groups: [{ size: 0.5 }, { size: 0.5 }] },
+          { size: 300 },
+        ],
       })
       assert.deepEqual(duringRead, {
         maximized: true,
         layout: {
           orientation: 1,
-          groups: [{ size: 0.8 }, { size: 0.1 }, { size: 0.1 }],
+          groups: [
+            { size: 0.8, groups: [{ size: 0.5 }, { size: 0.5 }] },
+            { size: 0.2 },
+          ],
         },
       })
       assert.deepEqual(
@@ -907,7 +916,10 @@ test("a Restore of a Read in the live arrangement that the learner's change of f
       layoutsApplied: 0,
       layout: {
         orientation: 1,
-        groups: [{ size: 0.8 }, { size: 0.1 }, { size: 0.1 }],
+        groups: [
+          { size: 0.8, groups: [{ size: 0.5 }, { size: 0.5 }] },
+          { size: 0.2 },
+        ],
       },
     })
     assert.deepEqual(
@@ -967,7 +979,10 @@ test("Close Study Workspace after a Read of the application and then of the capt
     // Assert
     assert.deepEqual(layoutAtFirstNativeClose, {
       orientation: 1,
-      groups: [{ size: 109 }, { size: 107 }, { size: 107 }],
+      groups: [
+        { size: 161, groups: [{ size: 0.5 }, { size: 0.5 }] },
+        { size: 162 },
+      ],
     })
     assert.equal(duringSecondRead, true)
     assert.deepEqual(
@@ -1011,6 +1026,11 @@ test('Close Study Workspace after a Read in the live arrangement whose captured 
       () => {},
       'normal',
     )
+    // Stack the live panes vertically so Read cannot measure side bars from column widths and must begin with Expand.
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 1,
+      groups: [{ size: 0.5 }, { size: 0.5 }],
+    })
     await harness.reader.action('read-app')
     const commandsBefore = harness.commands.length
 
@@ -1213,7 +1233,10 @@ test("a Read in the live arrangement that the editor refuses after its Expand ra
         maximized: false,
         layout: {
           orientation: 1,
-          groups: [{ size: 109 }, { size: 107 }, { size: 107 }],
+          groups: [
+            { size: 161, groups: [{ size: 0.5 }, { size: 0.5 }] },
+            { size: 162 },
+          ],
         },
       },
     )
@@ -1282,13 +1305,19 @@ for (const arrangement of ['live', 'replay'] as const)
       // Assert
       assert.deepEqual(layoutAtFirstNativeClose, {
         orientation: 1,
-        groups: [{ size: 125 }, { size: 250 }, { size: 175 }],
+        groups: [
+          { size: 250, groups: [{ size: 0.5 }, { size: 0.5 }] },
+          { size: 300 },
+        ],
       })
       assert.deepEqual(duringEnlarge, {
         maximized: true,
         layout: {
           orientation: 1,
-          groups: [{ size: 0.8 }, { size: 0.1 }, { size: 0.1 }],
+          groups: [
+            { size: 0.8, groups: [{ size: 0.5 }, { size: 0.5 }] },
+            { size: 0.2 },
+          ],
         },
       })
       assert.deepEqual(
@@ -1525,7 +1554,10 @@ for (const order of [
       // Assert
       assert.deepEqual(layoutAtFirstNativeClose, {
         orientation: 1,
-        groups: [{ size: 125 }, { size: 250 }, { size: 175 }],
+        groups: [
+          { size: 250, groups: [{ size: 0.5 }, { size: 0.5 }] },
+          { size: 300 },
+        ],
       })
       assert.deepEqual(
         {
@@ -1581,17 +1613,11 @@ test('Close Study Workspace after a Read of the explanation and then Enlarge app
     // Assert
     assert.deepEqual(beforeRead, {
       orientation: 0,
-      groups: [
-        { size: 617, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 504 },
-      ],
+      groups: [{ size: 392 }, { size: 392 }, { size: 336 }],
     })
     assert.deepEqual(duringEnlarge, {
       orientation: 0,
-      groups: [
-        { size: 1121, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 224 },
-      ],
+      groups: [{ size: 1121 }, { size: 112 }, { size: 112 }],
     })
     // The columns have their widths back when the Close begins to retire the groups Codebook created for the panes; then only the learner's group is left (finding 597).
     assert.deepEqual(
@@ -1606,10 +1632,7 @@ test('Close Study Workspace after a Read of the explanation and then Enlarge app
         sideBars: { primary: true, auxiliary: false, hasKeyboard: false },
         layoutAtFirstGroupRetirement: {
           orientation: 0,
-          groups: [
-            { size: 617, groups: [{ size: 0.5 }, { size: 0.5 }] },
-            { size: 504 },
-          ],
+          groups: [{ size: 392 }, { size: 392 }, { size: 336 }],
         },
         groups: 1,
       },
@@ -1664,7 +1687,10 @@ test("Enlarge application in the live arrangement that the editor refuses after 
         maximized: false,
         layout: {
           orientation: 1,
-          groups: [{ size: 109 }, { size: 107 }, { size: 107 }],
+          groups: [
+            { size: 161, groups: [{ size: 0.5 }, { size: 0.5 }] },
+            { size: 162 },
+          ],
         },
       },
     )
@@ -1796,10 +1822,7 @@ test('Close Study Workspace after a Read of the explanation in an editor that ke
     // Assert: the columns have their widths back when the Close begins to retire the groups Codebook created for the panes; then only the learner's group is left (finding 597).
     assert.deepEqual(beforeRead, {
       orientation: 0,
-      groups: [
-        { size: 617, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 504 },
-      ],
+      groups: [{ size: 392 }, { size: 392 }, { size: 336 }],
     })
     assert.deepEqual(
       {
@@ -1824,10 +1847,7 @@ test('Close Study Workspace after a Read of the explanation in an editor that ke
         sideBars: { primary: true, auxiliary: false, hasKeyboard: false },
         layoutAtFirstGroupRetirement: {
           orientation: 0,
-          groups: [
-            { size: 617, groups: [{ size: 0.5 }, { size: 0.5 }] },
-            { size: 504 },
-          ],
+          groups: [{ size: 392 }, { size: 392 }, { size: 336 }],
         },
         groups: 1,
       },
@@ -1888,10 +1908,7 @@ for (const editor of [
     areaPx: { width: 1270, height: 688 },
     split: {
       orientation: 0,
-      groups: [
-        { size: 699, groups: [{ size: 344 }, { size: 344 }] },
-        { size: 572 },
-      ],
+      groups: [{ size: 444 }, { size: 444 }, { size: 381 }],
     },
   },
   {
@@ -1901,10 +1918,7 @@ for (const editor of [
     areaPx: { width: 660, height: 658 },
     split: {
       orientation: 0,
-      groups: [
-        { size: 363, groups: [{ size: 329 }, { size: 329 }] },
-        { size: 297 },
-      ],
+      groups: [{ size: 231 }, { size: 231 }, { size: 198 }],
     },
   },
 ] as const)
@@ -2134,8 +2148,8 @@ test('Close Study Workspace applies no original layout and keeps all three learn
     closing = harness.reader.close()
     await readCaptured
     assert.deepEqual(capturedLayout, {
-      orientation: 1,
-      groups: [{ size: 0.5 }, { size: 0.5 }],
+      orientation: 0,
+      groups: [{ size: 0.35 }, { size: 0.35 }],
     })
     await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
       orientation: 1,
@@ -2326,11 +2340,11 @@ test('Close Study Workspace in an editor that keeps emptied groups retires the g
   }
 })
 
-// Value: protects=a Close that finds the learner's groups as they stood before the Open running no layout command at all; fails_when=the layout of before is applied whenever it is noted, so every Close rebuilds the editor's grid although nothing differs; why_new=Cycle 0046 row 339 (the native record of row 323: two rows of 344 and 343 px were 344 and 343 px after Open and Close); seam=the workspace harness, a native layout of two equal rows, closeDisposedPanelTabsLater, command log and layout read
-test("Open Study Workspace and Close Study Workspace from the learner's two rows of equal height apply no layout at the Close: the rows are as before already", async () => {
-  // Arrange: the learner has two editor groups, one above the other, of equal height; the editor removes a group its last tab left.
+// Value: protects=a Close that finds the learner's groups as they stood before the Open running no layout command at all; fails_when=the layout of before is applied whenever it is noted, so every Close rebuilds the editor's grid although nothing differs; why_new=Cycle 0046 row 339 (the native record of row 323: two rows of 344 and 343 px were 344 and 343 px after Open and Close); seam=the workspace harness, a native layout of two equal columns, closeDisposedPanelTabsLater, command log and layout read
+test("Open Study Workspace and Close Study Workspace from the learner's two columns of equal width apply no layout at the Close: the columns are as before already", async () => {
+  // Arrange: the learner has two editor groups, side by side, of equal width; the editor removes a group its last tab left.
   const harness = await workspaceHarness(false)
-  harness.useNativeLayout({ orientation: 1, groups: [{}, {}] })
+  harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
   harness.closeDisposedPanelTabsLater()
   try {
     await harness.reader.open()
@@ -2352,7 +2366,7 @@ test("Open Study Workspace and Close Study Workspace from the learner's two rows
       },
       {
         layoutsApplied: 0,
-        layout: { orientation: 1, groups: [{ size: 0.5 }, { size: 0.5 }] },
+        layout: { orientation: 0, groups: [{ size: 0.35 }, { size: 0.35 }] },
       },
     )
   } finally {

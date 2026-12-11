@@ -335,10 +335,7 @@ test('a server replay opened beside two learner groups records the Application g
         groupCount: 3,
         layout: {
           orientation: 0,
-          groups: [
-            { size: 1, groups: [{ size: 0.5 }, { size: 0.5 }] },
-            { size: 1 },
-          ],
+          groups: [{ size: 0.5 }, { size: 0.5 }, { size: 1 }],
         },
       },
     )

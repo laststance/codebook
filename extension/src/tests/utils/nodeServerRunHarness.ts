@@ -1,3 +1,5 @@
+import { PassThrough } from 'node:stream'
+
 import type { ConfiguredDescriptor } from '../../configuredStudySchemas'
 import type { StudyError } from '../../errors'
 import type { NodeServerConfiguration } from '../../nodeServerConfigSchemas'
@@ -11,12 +13,20 @@ import type {
   NodeServerStopTarget,
 } from '../../nodeServerDebugger'
 import type { NodeServerHistorySink } from '../../nodeServerHistorySink'
+import type {
+  OutputTerminalEditor,
+  OutputTerminalPlacement,
+} from '../../nodeTestOutputTerminal'
 import {
   createOwnedNodeServerRun,
   type NodeServerRunDependencies,
 } from '../../ownedNodeServerRun'
 import type { NodeServerResponse, NodeServerRuntime } from '../../runtime'
-import type { KnownValueMask } from '../../utils/captureProcessOutput'
+import {
+  captureProcessOutput,
+  type KnownValueMask,
+  type ProcessOutputCapture,
+} from '../../utils/captureProcessOutput'
 import type {
   NodeServerCloseOptions,
   NodeServerExit,
@@ -108,6 +118,14 @@ export type HarnessOptions = {
   createDebugger?: (input: NodeServerDebuggerInput) => NodeServerDebugger
   /** Optional async window-wide learner-secret registration wired to {@link SecretWriteGate}. */
   registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
+  /** Optional editor presentation hook reserving the left editor column for live masked server output. */
+  prepareOutputTerminalPlace?: (
+    signal?: AbortSignal,
+  ) => Promise<OutputTerminalPlacement>
+  /** Optional native editor API paired with {@link prepareOutputTerminalPlace}. */
+  outputTerminalEditor?: OutputTerminalEditor
+  /** Routes `emitOutput` through the real {@link captureProcessOutput} pipeline so split-chunk masking and sign-in holds run end-to-end. */
+  useRealOutputCapture?: boolean
 }
 
 /** A hand-moved stand-in for the editor's debugger: it records its calls in the shared order and lets the test emit pauses. */
@@ -569,13 +587,43 @@ export function createHarness(options: HarnessOptions = {}) {
       order.push('launch')
       calls.launch += 1
       calls.knownValues = launched.knownValues
-      emitServerOutput = async (text, channel = 'stdout') =>
-        void (await onOutput?.({
-          sequence: 1,
-          elapsedMs: 5,
-          channel,
-          text,
-        }))
+      if (options.useRealOutputCapture) {
+        const stdout = new PassThrough()
+        const stderr = new PassThrough()
+        const capture: ProcessOutputCapture = captureProcessOutput(
+          { stdout, stderr },
+          {
+            startedAt: process.hrtime.bigint(),
+            onOutput,
+            pendingLimitBytes: 1_048_576,
+            overflowMessage: 'Node server output capture failed: overflow.',
+            failurePrefix: 'Node server output capture failed',
+            knownValues: launched.knownValues,
+          },
+        )
+        const baseRelease = server.releaseHeldOutput.bind(server)
+        const baseDrop = server.dropHeldOutput.bind(server)
+        server.releaseHeldOutput = (): void => {
+          baseRelease()
+          capture.releaseHeld()
+        }
+        server.dropHeldOutput = (): void => {
+          baseDrop()
+          capture.dropHeld()
+        }
+        emitServerOutput = async (text, channel = 'stdout'): Promise<void> => {
+          ;(channel === 'stderr' ? stderr : stdout).write(text)
+          await capture.settled()
+        }
+      } else {
+        emitServerOutput = async (text, channel = 'stdout') =>
+          void (await onOutput?.({
+            sequence: 1,
+            elapsedMs: 5,
+            channel,
+            text,
+          }))
+      }
       await emitServerOutput('server log line\n')
       return server
     },
@@ -652,6 +700,8 @@ export function createHarness(options: HarnessOptions = {}) {
     runId: options.runId ?? 'run-1',
     history: options.history,
     registerLearnerSecrets: options.registerLearnerSecrets,
+    prepareOutputTerminalPlace: options.prepareOutputTerminalPlace,
+    outputTerminalEditor: options.outputTerminalEditor,
     dependencies,
   })
   return {

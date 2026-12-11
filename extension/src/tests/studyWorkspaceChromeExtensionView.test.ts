@@ -3935,7 +3935,7 @@ test('the next extension run in Cursor after Close All Editors goes on with its 
     )
     assert.equal(
       harness.reader['errors'].get('layout'),
-      'Error: workbench.action.newGroupBelow is unavailable',
+      'Error: workbench.action.newGroupRight is unavailable',
     )
     second.close()
   } finally {

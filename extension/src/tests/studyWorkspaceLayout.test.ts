@@ -1205,11 +1205,50 @@ async function studyLayoutWithSecondSavedStudy() {
   return { harness, second }
 }
 
+/**
+ * Switches an open three-pane Study workspace into the stacked `living-book` layout (explanation in column 1, Application stacked above source in columns 2 and 3 at 420 / 420 px) so a maximized bottom panel clamps those stacked row heights to 70 px (`isCollapsedEditorLayout` / `isCollapsedEditorGroup`).
+ * @param harness - The workspace harness with Study open.
+ * @example await selectStackedStudyLayout(harness)
+ */
+async function selectStackedStudyLayout(
+  harness: Awaited<ReturnType<typeof workspaceHarness>>,
+): Promise<void> {
+  const state = harness.reader.presentationState()
+  await harness.reader.changePresentation({
+    presentationId: state.presentationId,
+    expectedRevision: state.presentationControlRevision,
+    mode: 'living-book',
+    action: 'select',
+  })
+}
+
+/**
+ * Switches an open recording into a manual two-row vertical stack (420 / 420 px) and re-enters the recording so the reader adopts that stacked layout into its confirmed receipt while keeping the side-by-side default for explicit Restore.
+ * @param harness - The recorded reader harness with a recording open and settled.
+ * @example await adoptManualVerticalRecordingLayout(harness)
+ */
+async function adoptManualVerticalRecordingLayout(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+): Promise<void> {
+  await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+    orientation: 1,
+    groups: [{ size: 420 }, { size: 420 }],
+  })
+  const state = harness.reader.presentationState()
+  await harness.reader.returnToCurrent({
+    presentationId: state.presentationId,
+    expectedRevision: state.reader.contentRevision,
+  })
+  await harness.reader.openRecording(harness.studyId)
+  await harness.controller.settle()
+}
+
 // Value: protects=the maximized bottom panel of a learner who works through Saved studies (0038-N7-e); fails_when=a choice shows the study's source at once, which brings the hidden editor area back and takes the panel out of its maximized state, so the Saved studies section leaves the view; why_new=native run of 2026-10-04 (two choices, c05-chosen-7s.png, c08-chosen2.png); seam=workspace harness with a maximized bottom panel
 test('choosing another saved study while the bottom panel is maximized leaves the panel maximized and shows the chosen study in it', async () => {
   // Arrange
   const { harness, second } = await studyLayoutWithSecondSavedStudy()
   try {
+    await selectStackedStudyLayout(harness)
     harness.maximizePanel()
 
     // Act: the learner chooses the other entry in the panel's Saved studies list, and the reader's timer runs once.
@@ -1239,7 +1278,8 @@ test('after a saved study was chosen with the bottom panel maximized, restoring 
   // Arrange
   const { harness, second } = await studyLayoutWithSecondSavedStudy()
   try {
-    const applicationHeightBefore = harness.groupHeightPx(1)
+    await selectStackedStudyLayout(harness)
+    const applicationHeightBefore = harness.groupHeightPx(2)
     harness.maximizePanel()
     await readerSeams(harness).receive(
       {
@@ -1261,7 +1301,7 @@ test('after a saved study was chosen with the bottom panel maximized, restoring 
     const state = await harness.reader.readPresentationState()
     assert.equal(applicationHeightBefore, 420)
     assert.equal(confirmedWhileMaximized, true)
-    assert.equal(harness.groupHeightPx(1), 420)
+    assert.equal(harness.groupHeightPx(2), 420)
     assert.equal(state.layoutConfirmed, true)
     assert.equal(state.reason, undefined)
     assert.equal(harness.reader.inspect().sourceUri!.includes(second.id), true)
@@ -1276,6 +1316,7 @@ test('while a saved study waits for the hidden editor area, a refresh that finds
   // Arrange: a saved study was chosen with the bottom panel maximized; the editor does not answer the next layout request.
   const { harness, second } = await studyLayoutWithSecondSavedStudy()
   try {
+    await selectStackedStudyLayout(harness)
     harness.maximizePanel()
     await readerSeams(harness).receive(
       {
@@ -1319,6 +1360,7 @@ test('a saved study chosen with the bottom panel maximized is shown when the pan
   // Arrange
   const { harness, second } = await studyLayoutWithSecondSavedStudy()
   try {
+    await selectStackedStudyLayout(harness)
     harness.maximizePanel()
     await readerSeams(harness).receive(
       {
@@ -1382,6 +1424,7 @@ test('a recorded seek made while the bottom panel is maximized leaves the Applic
   try {
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
+    await adoptManualVerticalRecordingLayout(harness)
     const applicationHeightBefore = harness.groupHeightPx(1),
       confirmedBefore = (await harness.reader.readPresentationState())
         .layoutConfirmed
@@ -1837,6 +1880,7 @@ test('a recorded seek made in Cursor while the bottom panel is maximized leaves 
   // Arrange
   const { harness } = await recordingInCursor()
   try {
+    await adoptManualVerticalRecordingLayout(harness)
     const applicationHeightBefore = harness.groupHeightPx(1),
       confirmedBefore = (await harness.reader.readPresentationState())
         .layoutConfirmed
@@ -2017,6 +2061,7 @@ test('a recorded seek made while the bottom panel is maximized gives a collapsed
   try {
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
+    await adoptManualVerticalRecordingLayout(harness)
     harness.changeEditorLayout({
       orientation: 1,
       groups: [{ size: 0.4 }, { size: 0.6 }],
@@ -2060,16 +2105,22 @@ for (const command of [
         if (layout === 'a recording') {
           await harness.reader.openRecording(harness.studyId)
           await harness.controller.settle()
-        } else await harness.reader.open()
+          await adoptManualVerticalRecordingLayout(harness)
+        } else {
+          await harness.reader.open()
+          await selectStackedStudyLayout(harness)
+        }
+        const appColumn = layout === 'a recording' ? 1 : 2,
+          sourceColumn = layout === 'a recording' ? 2 : 3
         const arranged = await harness.reader.readPresentationState(),
-          applicationHeightArranged = harness.groupHeightPx(1)
+          applicationHeightArranged = harness.groupHeightPx(appColumn)
         harness.maximizePanel()
         await harness.editor.commands.executeCommand(
           'workbench.action.focusFirstEditorGroup',
         )
         const collapsed = {
-          application: harness.groupHeightPx(1),
-          source: harness.groupHeightPx(2),
+          application: harness.groupHeightPx(appColumn),
+          source: harness.groupHeightPx(sourceColumn),
         }
 
         // Act
@@ -2079,12 +2130,20 @@ for (const command of [
 
         // Assert
         const state = await harness.reader.readPresentationState()
+        const resetsRecordingToSideBySide =
+          command === 'Arrange Study Workspace' && layout === 'a recording'
+        const expectedHeight = resetsRecordingToSideBySide ? 840 : 420
         assert.equal(arranged.layoutConfirmed, true)
         assert.equal(applicationHeightArranged, 420)
         assert.deepEqual(collapsed, { application: 70, source: 770 })
         assert.equal(harness.reader.inspect().view!.errors.join(' | '), '')
-        assert.equal(harness.groupHeightPx(1), 420)
-        assert.equal(harness.groupHeightPx(2), 420)
+        if (resetsRecordingToSideBySide)
+          assert.equal(
+            Reflect.get(Object(harness.editorLayout()), 'orientation'),
+            0,
+          )
+        assert.equal(harness.groupHeightPx(appColumn), expectedHeight)
+        assert.equal(harness.groupHeightPx(sourceColumn), expectedHeight)
         assert.equal(state.layoutConfirmed, true)
         assert.equal(state.reason, undefined)
       } finally {

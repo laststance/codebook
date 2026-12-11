@@ -14285,6 +14285,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
           restart: false,
           autoAttachChildProcesses: false,
           continueOnAttach: false,
+          internalConsoleOptions: 'neverOpen',
           sourceMaps: true,
           // Only a run whose stops must be bound before their module runs pays for the pause before each mapped script (preparation window, route handler, or a Next stop after an operation).
           ...(pauseForSourceMap ? { pauseForSourceMap: true } : {}),

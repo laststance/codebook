@@ -1392,7 +1392,7 @@ for (const phase of [
       assert.equal(
         harness.commands
           .slice(commandsBefore)
-          .includes('workbench.action.newGroupAbove'),
+          .includes('workbench.action.newGroupLeft'),
         false,
       )
       assert.equal(harness.counts().panels, 2)
@@ -1754,8 +1754,8 @@ for (const loss of [
       assert.equal(restored.layoutConfirmed, true)
       assert.equal(restored.reason, undefined)
       assert.deepEqual(harness.editorLayout(), {
-        orientation: 1,
-        groups: [{ size: 0.5 }, { size: 0.5 }],
+        orientation: 0,
+        groups: [{ size: 490 }, { size: 490 }],
       })
       assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
       assert.equal(restored.panes.sourceColumn, 2)
