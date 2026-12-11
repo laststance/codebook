@@ -1878,7 +1878,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       retryTerminal.dispose()
       assert.equal(nativeDisposeCalls, 2)
 
-      // Arrange (Case D): ProcessOutputTerminalSlot.close() retains surface and retries native terminal.dispose() after a transient throw, and invokes placement.noteTerminalClosed on programmatic Stop
+      // Arrange (Case D): OwnedNodeServerRun.stop() retries native terminal.dispose() on repeat stop() after a transient throw, and fires placement.noteTerminalClosed only when pty.close() actually closes the terminal
       let slotDisposeCalls = 0
       let slotReleaseCalls = 0
       let slotNotedClosed = 0
@@ -1896,6 +1896,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
                 slotDisposeCalls += 1
                 if (slotDisposeCalls === 1)
                   throw new Error('transient slot dispose error')
+                options.pty.close()
               },
             }
           },
@@ -1906,12 +1907,11 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
           dispose(): void {}
         },
       }
-      const retrySlot = new ProcessOutputTerminalSlot()
-      await retrySlot.open({
-        kind: 'Server',
-        runId: 'slot-retry-001',
-        editor: slotRetryEditor as unknown as OutputTerminalEditor,
-        preparePlace: async () => ({
+      const retryRunHarness = createHarness({
+        runId: 'bd777779-stop-retry',
+        outputTerminalEditor:
+          slotRetryEditor as unknown as OutputTerminalEditor,
+        prepareOutputTerminalPlace: async () => ({
           viewColumn: 1,
           finalizeAfterOpen: async () => undefined,
           release: async (): Promise<void> => {
@@ -1921,15 +1921,15 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
             slotNotedClosed += 1
           },
         }),
-        record: () => undefined,
       })
-      // Act 1: first close() hits transient native dispose throw -> does NOT release or confirm close yet
-      await retrySlot.close()
+      await retryRunHarness.run.prepare()
+      // Act 1: first stop() hits transient native dispose throw -> does NOT release or falsely confirm close yet
+      await retryRunHarness.run.stop()
       assert.equal(slotDisposeCalls, 1)
       assert.equal(slotReleaseCalls, 0)
       assert.equal(slotNotedClosed, 0)
-      // Act 2: second close() retries native dispose, succeeds, confirms programmatic close via noteTerminalClosed, and runs placement.release() once
-      await retrySlot.close()
+      // Act 2: repeat stop() retries native dispose through public stop(), succeeds, confirms pty close via noteTerminalClosed, and runs placement.release() once
+      await retryRunHarness.run.stop()
       assert.equal(slotDisposeCalls, 2)
       assert.equal(slotNotedClosed, 1)
       assert.equal(slotReleaseCalls, 1)

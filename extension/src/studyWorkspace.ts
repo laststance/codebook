@@ -16669,7 +16669,7 @@ export class StudyWorkspace {
     )
   }
 
-  /** Verifies the owned output terminal group is active, locks it (aborting before locking if dismissed mid-focus), and rolls back any misdirected learner lock even on abort. */
+  /** Verifies the owned output terminal group is active, locks it (aborting before locking if dismissed mid-focus during a new-group finalization), and rolls back any misdirected learner lock even on abort. */
   private async lockOwnedOutputTerminalGroup(
     state: {
       readonly identity: symbol
@@ -16679,6 +16679,7 @@ export class StudyWorkspace {
     },
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
+    abortOnDismissal = false,
   ): Promise<boolean> {
     const focused = await this.focusTabGroupByIdentity(
       state.identity,
@@ -16687,7 +16688,7 @@ export class StudyWorkspace {
       !state.onlyEditorPart,
       !state.onlyEditorPart,
     )
-    this.assertTerminalNotDismissed(state)
+    if (abortOnDismissal) this.assertTerminalNotDismissed(state)
     if (!focused.active)
       throw new Error(
         'Native focus changed before the output terminal group could be locked.',
@@ -17039,7 +17040,12 @@ export class StudyWorkspace {
       this.hasOtherReusedTerminalUnlock(state.identity, state.token)
     )
       return Promise.resolve(false)
-    return this.lockOwnedOutputTerminalGroup(state, signal, assertCurrent)
+    return this.lockOwnedOutputTerminalGroup(
+      state,
+      signal,
+      assertCurrent,
+      !state.reused,
+    )
   }
 
   /** Executes the layout-queue portion of {@link finalizeOutputTerminalGroup}, returning the post-queue focus-restoration callback. */

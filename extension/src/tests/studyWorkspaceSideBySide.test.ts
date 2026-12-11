@@ -2585,11 +2585,17 @@ test('deferred output-terminal placement.release() queued behind a blocked layou
         harness.editor.commands.executeCommand = origCmd
         assert.equal(harness.groups[0]!.locked, false)
 
-        // Window regains focus and Run 4 immediately reserves the still-unlocked group under Cursor stale chat focus
+        // Window regains focus and Run 4 reserves the still-unlocked group under Cursor stale chat focus; dismissing Run 4's terminal before finalization must reject finalization AND still re-lock Column 1 during release()
         harness.changeWindowFocus(true)
         chat.focusTab()
         const p4 =
           await harness.reader.presentation.prepareOutputTerminalPlace!()
+        p4.noteTerminalClosed?.()
+        await assert.rejects(
+          () =>
+            p4.finalizeAfterOpen(undefined, 'Codebook · Script output dism4'),
+          /closed before its column could be locked/,
+        )
         await p4.release()
         assert.equal(harness.groups[0]!.locked, true)
       } finally {

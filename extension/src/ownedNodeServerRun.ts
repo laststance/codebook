@@ -1369,16 +1369,25 @@ class OwnedNodeServerRun implements NodeServerRuntime {
     )
   }
 
-  async stop(): Promise<void> {
-    const startedAtMs = this.clock.now()
-    this.stopRequested = true
-    await this.core.stop()
-    // Share one bounded close wait across repeat stops after `core.stop()` succeeds.
+  /** Closes the run's output terminal within the remaining stop budget, retrying on repeat `stop()` if native `terminal.dispose()` threw earlier. */
+  private async closeOutputTerminalBounded(startedAtMs: number): Promise<void> {
+    if (this.outputTerminal.hasPendingClose())
+      this.stopTerminalClose = undefined
     this.stopTerminalClose ??= this.outputTerminal.close({
       clock: this.clock,
       timeoutMs: this.remainingStopBudgetMs(startedAtMs),
     })
     await this.stopTerminalClose
+    if (this.outputTerminal.hasPendingClose())
+      this.stopTerminalClose = undefined
+  }
+
+  async stop(): Promise<void> {
+    const startedAtMs = this.clock.now()
+    this.stopRequested = true
+    await this.core.stop()
+    // Share one bounded close wait across repeat stops after `core.stop()` succeeds, retrying if native disposal threw.
+    await this.closeOutputTerminalBounded(startedAtMs)
   }
 
   /** Reports a process that holds the declared port after the owned cleanup, apart from the stop's outcome. */

@@ -982,6 +982,21 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     })()
   }
 
+  /** Closes the run's output terminal within the remaining stop budget, retrying on repeat `stop()` if native `terminal.dispose()` threw earlier. */
+  private async closeOutputTerminalBounded(
+    attemptStartedAtMs: number,
+  ): Promise<void> {
+    if (this.outputTerminal.hasPendingClose())
+      this.stopTerminalClose = undefined
+    this.stopTerminalClose ??= this.outputTerminal.close({
+      clock: this.dependencies.clock,
+      timeoutMs: this.remainingStopBudgetMs(attemptStartedAtMs),
+    })
+    await this.stopTerminalClose
+    if (this.outputTerminal.hasPendingClose())
+      this.stopTerminalClose = undefined
+  }
+
   async stop(): Promise<void> {
     // A script that already ended, or a limit already under way, keeps its own cause.
     if (!this.cause && this.exit === undefined && !this.end)
@@ -993,11 +1008,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     // A stop that finds the library building waits for the build's own ending within the stop bound.
     await this.waitForBuild()
     await this.core.stop()
-    this.stopTerminalClose ??= this.outputTerminal.close({
-      clock: this.dependencies.clock,
-      timeoutMs: this.remainingStopBudgetMs(attemptStartedAtMs),
-    })
-    await this.stopTerminalClose
+    await this.closeOutputTerminalBounded(attemptStartedAtMs)
     this.finalizeIfStopped()
     await this.libraryEnding
     // A library built for a script that never ended is removed with the stop.

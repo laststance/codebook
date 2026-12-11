@@ -33,6 +33,8 @@ interface RunOutputTerminalOptions {
   /** When `true`, enforces monotonic sequence numbers and throws on writes/reveals after close (used by {@link NodeTestOutputTerminal}); when `false`, treats user close as benign display dismissal. */
   readonly strictSequence?: boolean
   readonly onUnexpectedClose?: () => void
+  /** Optional notification invoked once when the editor actually closes the pseudoterminal (both user dismissal and programmatic disposal). */
+  readonly onClosed?: () => void
 }
 
 /**
@@ -53,6 +55,7 @@ export class RunOutputTerminal {
   private rejectOpen?: (error: Error) => void
   private isOpen = false
   private closed = false
+  private notifiedClosed = false
   private disposed = false
   private emitterDisposed = false
   private sequence = 0
@@ -84,6 +87,10 @@ export class RunOutputTerminal {
         this.rejectOpen?.(
           new Error(`${this.surfaceLabel} closed before capture was ready.`),
         )
+        if (!this.notifiedClosed) {
+          this.notifiedClosed = true
+          options.onClosed?.()
+        }
         if (!this.disposed && !alreadyClosed) options.onUnexpectedClose?.()
       },
     }

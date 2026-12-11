@@ -207,7 +207,7 @@ interface OpenNodeTestOutputTerminalInput {
   readonly onPlacementFallback: (error: unknown) => void
 }
 
-/** Wraps an opened best-effort terminal and its placement into an idempotent close/write handle that retries a throwing native `terminal.dispose()` before releasing its column and confirms programmatic disposal via `noteTerminalClosed`. */
+/** Wraps an opened best-effort terminal and its placement into an idempotent close/write handle that retries a throwing native `terminal.dispose()` before releasing its column (waiting on real tab/pty close rather than prematurely asserting closure). */
 function createOpenedRunOutputHandle(
   activeTerminal: RunOutputTerminal,
   activePlacement: OutputTerminalPlacement,
@@ -224,7 +224,6 @@ function createOpenedRunOutputHandle(
     isDisposed: (): boolean => terminalDisposed,
     close: (bound?: OutputTerminalCloseBound): Promise<void> => {
       if (!ensureDisposed()) return Promise.resolve()
-      activePlacement.noteTerminalClosed?.()
       closePromise ??= safeReleasePlacement(activePlacement)
       return awaitOptionalBound(closePromise, bound)
     },
@@ -316,8 +315,8 @@ export async function openBestEffortOutputTerminal(
       editor: input.editor,
       location: { viewColumn: activePlacement.viewColumn, preserveFocus: true },
       strictSequence: false,
+      onClosed: () => activePlacement.noteTerminalClosed?.(),
       onUnexpectedClose: () => {
-        activePlacement.noteTerminalClosed?.()
         input.onUnexpectedClose()
       },
     })
@@ -476,6 +475,11 @@ export class ProcessOutputTerminalSlot {
       return
     }
     this.surface = undefined
+  }
+
+  /** Reports whether a retained surface still awaits a retry of native `terminal.dispose()` after an earlier throw. */
+  hasPendingClose(): boolean {
+    return this.surface !== undefined && this.surface.isDisposed?.() === false
   }
 
   /** Disposes the terminal and awaits release of any owned empty editor group across all callers (bounded by `bound` when supplied while letting background retirement continue safely). */
