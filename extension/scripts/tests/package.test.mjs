@@ -103,7 +103,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedBaselineTierOffPreload, true)
   assert.equal(receipt.bunInspectorBootstrapParses, true)
   assert.equal(receipt.bunTestBootstrapParses, true)
-  assert.equal(checked.extension.version, '0.2.168')
+  assert.equal(checked.extension.version, '0.2.169')
   assert.equal(checked.extension.apiVersion, '1.51')
   assert.equal(checked.entries, 43)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
@@ -1457,16 +1457,16 @@ test('an unexpected connection descriptor is rejected even when the other packag
   )
 })
 
-// Value: protects=the dependency notices of the VSIX: an archive without the license text of a bundled dependency its manifest lists is refused, naming the missing file, instead of shipping without that notice; fails_when=the package check passes an archive whose listed notice is missing, or names no file; the case itself fails with "Missing expected rejection" when it deletes a notice the archive does not hold, so it names ws 8.23.1, the release the lockfile pins, and a ws update changes both of its paths; why_new=Cycle 0155 dependency step (ws 8.23.0 to 8.23.1: the 8.23.0 path deleted nothing, so the check had nothing to refuse); seam=verifyPackageContent on the real VSIX's entries with one notice removed; no_claim=that the notice holds ws's license text
+// Value: protects=the dependency notices of the VSIX: an archive without the license text of a bundled dependency its manifest lists is refused, naming the missing file, instead of shipping without that notice; fails_when=the package check passes an archive whose listed notice is missing, or names no file; the case itself fails with "Missing expected rejection" when it deletes a notice the archive does not hold, so it names ws 8.23.2, the release the lockfile pins, and a ws update changes both of its paths; why_new=Cycle 0155 dependency step (ws 8.23.0 to 8.23.1: the 8.23.0 path deleted nothing, so the check had nothing to refuse); seam=verifyPackageContent on the real VSIX's entries with one notice removed; no_claim=that the notice holds ws's license text
 test('a missing dependency license is rejected instead of silently dropping its notice', async () => {
   // Arrange
   const entries = new Map(original)
-  entries.delete('extension/notices/ws8.23.1/LICENSE')
+  entries.delete('extension/notices/ws8.23.2/LICENSE')
   const path = await writeArchive(entries, 'missing-notice')
   // Act / Assert
   await assert.rejects(
     verifyPackageContent(await readVsixEntries(path)),
-    /Missing package file: notices\/ws8.23.1\/LICENSE/,
+    /Missing package file: notices\/ws8.23.2\/LICENSE/,
   )
 })
 

@@ -90,10 +90,7 @@ test('a Study pixel retry leaves Cursor’s chat groups and sizes unchanged when
     // Assert: the old main reply is measurable and mismatching, but it authorizes no pixel mutation in the chat part.
     assert.deepEqual(heldLayout, {
       orientation: 0,
-      groups: [
-        { size: 220, groups: [{ size: 70 }, { size: 70 }] },
-        { size: 220 },
-      ],
+      groups: [{ size: 220 }, { size: 220 }, { size: 220 }],
     })
     assert.deepEqual(chat.layout(), {
       orientation: 1,

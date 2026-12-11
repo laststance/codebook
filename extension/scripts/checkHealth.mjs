@@ -374,6 +374,7 @@ function readSummary(report) {
 function testRunnerArguments(report, tests) {
   return [
     '--test',
+    '--test-timeout=300000',
     '--test-reporter=spec',
     '--test-reporter-destination=stdout',
     '--test-reporter=tap',

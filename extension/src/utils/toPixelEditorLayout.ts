@@ -1,6 +1,9 @@
 import type { z } from 'zod'
 
-import { HORIZONTAL_EDITOR_ORIENTATION } from '../constants'
+import {
+  EDITOR_GROUP_MINIMUM_HEIGHT_PX,
+  HORIZONTAL_EDITOR_ORIENTATION,
+} from '../constants'
 
 import { editorLayoutSchema } from './isProportionalEditorLayout'
 
@@ -23,18 +26,26 @@ export function toPixelEditorLayout(
     (sum, group) => sum + group.size,
     0,
   )
+  // Proportional layouts (`{ size: 1 }` per group or small relative weights) never carry native pixel dimensions.
+  const hasPixelPrimary =
+    received.data.groups.some((group) => group.size > 1) &&
+    primarySize >= EDITOR_GROUP_MINIMUM_HEIGHT_PX
   const crossSizes = received.data.groups.flatMap((group) =>
     group.groups
       ? [group.groups.reduce((sum, child) => sum + child.size, 0)]
       : [],
   )
   const crossSize = Math.max(0, ...crossSizes)
+  const hasPixelCross =
+    received.data.groups.some((group) =>
+      group.groups?.some((child) => child.size > 1),
+    ) && crossSize >= EDITOR_GROUP_MINIMUM_HEIGHT_PX
   // A flat requested grid needs only its primary axis; nested panes still require a measured cross axis.
   const needsCrossAxis = requested.data.groups.some((group) => group.groups)
   if (
     !Number.isFinite(primarySize) ||
-    primarySize <= 1 ||
-    (crossSize <= 1 &&
+    !hasPixelPrimary ||
+    (!hasPixelCross &&
       (needsCrossAxis ||
         requested.data.orientation !== received.data.orientation))
   )

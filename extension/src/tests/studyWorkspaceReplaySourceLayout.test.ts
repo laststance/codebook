@@ -1200,7 +1200,7 @@ test('replay reads app, source and sidebar summary then restores their shared la
     assert.equal(harness.reader.presentationState().layoutConfirmed, true)
     assert.equal(harness.reader.presentationState().reason, undefined)
     assert.deepEqual(harness.editorLayout(), {
-      orientation: 1,
+      orientation: 0,
       groups: [{ size: 0.5 }, { size: 0.5 }],
     })
     assert.deepEqual(harness.nativePanels(), panels)

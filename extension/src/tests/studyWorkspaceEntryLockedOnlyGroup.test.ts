@@ -13,13 +13,10 @@ import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 /** The harness a test drives. */
 type Harness = Awaited<ReturnType<typeof workspaceHarness>>
 
-/** The Study's layout: the Application above the source, the explanation beside both. */
+/** The Study's layout: the Application beside the source, with the explanation alongside. */
 const STUDY_LAYOUT = {
   orientation: 0,
-  groups: [
-    { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-    { size: 0.45 },
-  ],
+  groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
 }
 
 /**
@@ -660,7 +657,7 @@ test('an Open cancelled after it waited for a run keeps the run’s Application'
   const harness = await workspaceHarness(false)
   harness.useNativeLayout({ orientation: 0, groups: [{}] })
   harness.leaveEmptyGroup(1)
-  const inserting = harness.holdNextCommand('workbench.action.newGroupAbove')
+  const inserting = harness.holdNextCommand('workbench.action.newGroupLeft')
   const preparing = harness.reader['prepareApplicationGroup'](
     undefined,
     undefined,

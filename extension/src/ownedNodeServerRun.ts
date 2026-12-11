@@ -17,6 +17,10 @@ import {
 import type { NodeServerConfiguration } from './nodeServerConfigSchemas'
 import type { NodeServerHistorySink } from './nodeServerHistorySink'
 import type {
+  OutputTerminalEditor,
+  OutputTerminalPlacement,
+} from './nodeTestOutputTerminal'
+import type {
   NodeServerResponse,
   NodeServerRuntime,
   NodeServerSentRequest,
@@ -48,6 +52,7 @@ import type { PortOccupant } from './utils/findPortOccupant'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
 import { maskRunSecrets } from './utils/maskRunSecrets'
 import { createNodeRunHistoryHooks } from './utils/nodeRunHistoryHooks'
+import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import {
   beginReleaseOfOwnedDevelopmentPort,
   claimOwnedDevelopmentPort,
@@ -212,6 +217,12 @@ type NodeServerRunInput = {
   privateRoots?: CauseRoots
   /** Awaits exclusive secret registration on {@link StudyService}'s {@link SecretWriteGate} before secrets enter the run's output or requests. */
   registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
+  /** Optional editor presentation hook reserving the left editor column for live masked server output. */
+  prepareOutputTerminalPlace?: (
+    signal?: AbortSignal,
+  ) => Promise<OutputTerminalPlacement>
+  /** Native editor API paired with {@link prepareOutputTerminalPlace}; omitted in plain-Node tests. */
+  outputTerminalEditor?: OutputTerminalEditor
   dependencies: NodeServerRunDependencies
 }
 
@@ -254,6 +265,8 @@ class OwnedNodeServerRun implements NodeServerRuntime {
   private signInStartedMs = 0
   /** True once a signed-in sign-in opened the declared request's window; until then the sign-in alone describes what was sent. */
   private declaredRequestOpened = false
+  /** Optional read-only editor-area terminal showing live masked server output in the left column. */
+  private readonly outputTerminal = new ProcessOutputTerminalSlot()
 
   constructor(private readonly input: NodeServerRunInput) {
     this.id = input.runId
@@ -306,7 +319,10 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         onReleased: () => {
           if (this.portClaim) releaseOwnedDevelopmentPort(this.portClaim)
         },
-        onStopped: () => this.reportForeignListener(),
+        onStopped: async () => {
+          await this.outputTerminal.close()
+          await this.reportForeignListener()
+        },
       },
     })
   }
@@ -484,22 +500,34 @@ class OwnedNodeServerRun implements NodeServerRuntime {
 
   // ---------------------------------------------------------------- preparation
 
-  prepare(): Promise<void> {
+  async prepare(): Promise<void> {
     const { workspace, configuration } = this.input
-    return this.core.prepare({
-      resolveStops: () =>
-        this.dependencies.resolveStops(workspace, configuration),
-      resolveLaunch: () =>
-        this.dependencies.resolveLaunch(workspace, configuration),
-      beforeLaunch: (signal) =>
-        this.dependencies.assertPortFree({ port: configuration.port, signal }),
-      // The server's port is claimed from the launch on.
-      afterLaunch: () => {
-        this.portClaim = claimOwnedDevelopmentPort(configuration.port)
-      },
-      beforeRelease: () => this.readiness.start(),
-      afterRelease: () => this.becomeReady(),
-    })
+    try {
+      await this.core.prepare({
+        resolveStops: () =>
+          this.dependencies.resolveStops(workspace, configuration),
+        resolveLaunch: () =>
+          this.dependencies.resolveLaunch(workspace, configuration),
+        beforeLaunch: async (signal) => {
+          await this.openOutputTerminal(signal)
+          signal.throwIfAborted()
+          await this.dependencies.assertPortFree({
+            port: configuration.port,
+            signal,
+          })
+          signal.throwIfAborted()
+        },
+        // The server's port is claimed from the launch on.
+        afterLaunch: () => {
+          this.portClaim = claimOwnedDevelopmentPort(configuration.port)
+        },
+        beforeRelease: () => this.readiness.start(),
+        afterRelease: () => this.becomeReady(),
+      })
+    } catch (error) {
+      await this.outputTerminal.close()
+      throw error
+    }
   }
 
   /** A stop was admitted (the learner's Stop, a failure or the server's exit): the request still checking its connection writes nothing, the debugger's attribution window closes, and every running-time limit and the wall limit stop. */
@@ -540,8 +568,9 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         )
     )
       await this.core.releaseFinishedServer()
-    // The launcher's mask already hid the run's secrets; masking again here keeps a launcher without one from leaking into the history.
+    // The launcher's mask already hid the run's secrets; masking again here keeps a launcher without one from leaking into the history or live terminal.
     const text = this.maskText(event.text)
+    this.outputTerminal.writeText(text)
     this.input.history?.output(event.elapsedMs, event.channel, text)
     this.record('node-server.output', {
       sequence: event.sequence,
@@ -1298,8 +1327,22 @@ class OwnedNodeServerRun implements NodeServerRuntime {
 
   // ---------------------------------------------------------------- stop
 
-  stop(): Promise<void> {
-    return this.core.stop()
+  /** Opens a best-effort left-column editor terminal for masked live server output; never fails the run on refusal. */
+  private openOutputTerminal(signal?: AbortSignal): Promise<void> {
+    return this.outputTerminal.open({
+      kind: 'Server',
+      runId: this.id,
+      editor: this.input.outputTerminalEditor,
+      preparePlace: this.input.prepareOutputTerminalPlace,
+      signal,
+      privateRoots: this.core.privateRoots(),
+      record: (type, detail) => this.record(type, detail),
+    })
+  }
+
+  async stop(): Promise<void> {
+    await this.core.stop()
+    await this.outputTerminal.close()
   }
 
   /** Reports a process that holds the declared port after the owned cleanup, apart from the stop's outcome. */

@@ -491,9 +491,16 @@ export class HostBrowser {
     signal.throwIfAborted()
     // Owned fixed builds never require saving unrelated learner documents before launch.
     const launching = this.trackAcquisition(
-      vscode.debug.startDebugging(undefined, debugConfiguration, {
-        suppressSaveBeforeStart: true,
-      }),
+      vscode.debug.startDebugging(
+        undefined,
+        {
+          ...debugConfiguration,
+          internalConsoleOptions: 'neverOpen',
+        },
+        {
+          suppressSaveBeforeStart: true,
+        },
+      ),
     )
     if (this.scenario === 'cancel-attach') {
       this.record('fault.attach-acquisition-held')

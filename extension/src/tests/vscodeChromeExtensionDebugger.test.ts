@@ -110,6 +110,7 @@ test('attaching starts a pwa-chrome attach for the surface and finds the page ch
       [`chrome-extension://${EXTENSION_ID}/`]: `${editor.folder}/`,
     },
     targetSelection: 'automatic',
+    internalConsoleOptions: 'neverOpen',
   })
   assert.deepEqual(plain(editor.started[0]?.options), {
     suppressSaveBeforeStart: true,

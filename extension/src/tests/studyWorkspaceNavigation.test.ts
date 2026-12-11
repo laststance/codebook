@@ -563,10 +563,7 @@ test('returning to Wiki places source beside article without merging tabs and th
     assert.deepEqual(readingLayout, { orientation: 0, groups: [{}, {}, {}] })
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.deepEqual(harness.groups, groups)
     assert.equal(harness.groups[0]!.tabs.includes(draft), true)
@@ -600,10 +597,7 @@ test('Wiki reading layout cannot report the selected Study presentation as confi
     assert.equal(harness.reader.presentationState().layoutConfirmed, true)
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
   } finally {
     await harness.close()
@@ -717,10 +711,7 @@ test('cancelling Wiki navigation while checking native layout ownership cannot r
     // Assert
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.equal(
       harness.commands.filter((name) => name === 'vscode.setEditorLayout')
@@ -853,10 +844,7 @@ test('Cursor wrapper-only tab resync preserves Wiki and Study layout switching d
     assert.deepEqual(wiki, { orientation: 0, groups: [{}, {}, {}] })
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.equal(
       harness.commands.filter((name) => name === 'vscode.setEditorLayout')
@@ -886,10 +874,7 @@ test('an unchanged empty chat part cannot block Study reentry after Wiki tab res
     // Assert
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.equal(harness.reader.presentationState().layoutConfirmed, true)
     assert.deepEqual(harness.groups.at(-1)!.tabs, [])
@@ -1022,10 +1007,7 @@ for (const change of [
       // Assert
       assert.deepEqual(harness.editorLayout(), {
         orientation: 0,
-        groups: [
-          { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-          { size: 0.45 },
-        ],
+        groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
       })
       assert.equal(
         harness.commands.filter((name) => name === 'vscode.setEditorLayout')
@@ -1060,10 +1042,7 @@ for (const kind of [
           ? { orientation: 0, groups: [{}, {}, {}] }
           : {
               orientation: 0,
-              groups: [
-                { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-                { size: 0.45 },
-              ],
+              groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
             },
       )
       assert.equal(
@@ -1377,10 +1356,7 @@ test('explicit Arrange separates moved application, source and context while pre
     assert.equal(draft.isDirty, true)
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     // A later Source action must retain Arrange's reader instead of reopening the older duplicate.
     await harness.reader.action('source')

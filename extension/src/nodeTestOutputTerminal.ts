@@ -5,11 +5,48 @@ import type { NodeTestOutputEvent } from './utils/launchNodeTest'
 
 const TERMINAL_READY_TIMEOUT_MS = 8_000
 
-/** Presents the owned Node test's actual output in a native, read-only editor terminal before process input begins. Called by {@link OwnedNodeTestRun}; closing it invalidates further live capture. @param runId - Exact owning run. @param editor - Native editor API. @example const output = new NodeTestOutputTerminal(runId); await output.ready(signal); output.write(event) */
-export class NodeTestOutputTerminal {
+/** Minimal native editor API needed by {@link RunOutputTerminal} and {@link NodeTestOutputTerminal}. */
+export type OutputTerminalEditor = Pick<typeof vscode, 'EventEmitter'> & {
+  window: Pick<typeof vscode.window, 'createTerminal'>
+}
+
+/**
+ * Reserved editor-area column for a non-page run's live output terminal, created by {@link StudyWorkspace.prepareOutputTerminalPlace}.
+ * Callers open the terminal in {@link viewColumn} while the group is still unlocked, await terminal readiness, call {@link finalizeAfterOpen} to lock and return focus, and call {@link release} after disposing the terminal on stop or failure.
+ */
+export interface OutputTerminalPlacement {
+  readonly viewColumn: vscode.ViewColumn
+  finalizeAfterOpen(
+    signal?: AbortSignal,
+    expectedTerminalName?: string,
+  ): Promise<void>
+  release(): Promise<void>
+}
+
+/** Configuration for {@link RunOutputTerminal}. */
+interface RunOutputTerminalOptions {
+  readonly name: string
+  readonly editor: OutputTerminalEditor
+  readonly location?: vscode.TerminalEditorLocationOptions
+  /** When `true`, enforces monotonic sequence numbers and throws on writes/reveals after close (used by {@link NodeTestOutputTerminal}); when `false`, treats user close as benign display dismissal. */
+  readonly strictSequence?: boolean
+  readonly onUnexpectedClose?: () => void
+}
+
+/**
+ * Presents a non-page run's actual live output in a native, read-only editor-area terminal (or panel when `location` is omitted in plain-Node tests).
+ * Called by {@link OwnedNodeTestRun}, {@link OwnedNodeScriptRun} and {@link OwnedNodeServerRun} via {@link openNodeTestOutputTerminal} and {@link openBestEffortOutputTerminal}.
+ * @example
+ * const output = new RunOutputTerminal({ name: 'Codebook · Server output 12345678', editor: vscode, location: { viewColumn: vscode.ViewColumn.One, preserveFocus: true }, strictSequence: false })
+ * await output.ready(signal)
+ * output.writeText('Listening on 127.0.0.1:4100\n')
+ */
+export class RunOutputTerminal {
   readonly terminal: vscode.Terminal
   private readonly emitter: vscode.EventEmitter<string>
   private readonly opened: Promise<void>
+  private readonly strictSequence: boolean
+  private readonly surfaceLabel: string
   private resolveOpen?: () => void
   private rejectOpen?: (error: Error) => void
   private isOpen = false
@@ -18,18 +55,18 @@ export class NodeTestOutputTerminal {
   private sequence = 0
   private elapsedMs = 0
 
-  constructor(
-    runId: string,
-    editor: Pick<typeof vscode, 'EventEmitter'> & {
-      window: Pick<typeof vscode.window, 'createTerminal'>
-    },
-    private readonly onUnexpectedClose?: () => void,
-  ) {
-    this.emitter = new editor.EventEmitter<string>()
+  constructor(options: RunOutputTerminalOptions) {
+    this.strictSequence = options.strictSequence ?? true
+    this.surfaceLabel = this.strictSequence
+      ? 'Owned Node test output terminal'
+      : 'Owned run output terminal'
+    this.emitter = new options.editor.EventEmitter<string>()
     this.opened = new Promise<void>((resolve, reject) => {
       this.resolveOpen = resolve
       this.rejectOpen = reject
     })
+    // Prevent unhandled rejections if close/dispose runs before a caller awaits ready().
+    void this.opened.catch(() => undefined)
     const pty: vscode.Pseudoterminal = {
       onDidWrite: this.emitter.event,
       open: () => {
@@ -38,46 +75,71 @@ export class NodeTestOutputTerminal {
         this.resolveOpen?.()
       },
       close: () => {
+        const alreadyClosed = this.closed
         this.closed = true
         this.isOpen = false
         this.rejectOpen?.(
-          new Error(
-            'Owned Node test output terminal closed before capture was ready.',
-          ),
+          new Error(`${this.surfaceLabel} closed before capture was ready.`),
         )
-        if (!this.disposed) this.onUnexpectedClose?.()
+        if (!this.disposed && !alreadyClosed) options.onUnexpectedClose?.()
       },
     }
-    this.terminal = editor.window.createTerminal({
-      name: `Codebook · Test output ${runId.slice(0, 8)}`,
-      pty,
-    })
-    this.terminal.show(true)
+    let created: vscode.Terminal | undefined
+    try {
+      created = options.editor.window.createTerminal({
+        name: options.name,
+        pty,
+        ...(options.location
+          ? { location: options.location, isTransient: true }
+          : {}),
+      })
+      created.show(true)
+    } catch (error) {
+      this.disposed = true
+      this.closed = true
+      created?.dispose()
+      this.emitter.dispose()
+      throw error
+    }
+    this.terminal = created
   }
 
-  /** Waits for the actual native terminal renderer before letting the test process produce output. @example await output.ready(signal) */
+  /** Waits for the actual native terminal renderer before letting the process produce output. @example await output.ready(signal) */
   async ready(signal: AbortSignal): Promise<void> {
     await awaitResponse(
       this.opened,
-      'owned Node test output terminal',
+      this.surfaceLabel.toLowerCase(),
       signal,
       TERMINAL_READY_TIMEOUT_MS,
     )
     if (!this.isOpen || this.closed)
-      throw new Error('Owned Node test output terminal is unavailable.')
+      throw new Error(`${this.surfaceLabel} is unavailable.`)
   }
 
-  /** Restores this run's actual output tab after the native debugger opens its console. @example output.reveal() */
+  /** Brings this run's output tab forward without stealing keyboard focus; ignores close when non-strict. @example output.reveal() */
   reveal(): void {
-    if (!this.isOpen || this.closed)
-      throw new Error('Owned Node test output terminal was closed.')
+    if (!this.isOpen || this.closed) {
+      if (this.strictSequence)
+        throw new Error(`${this.surfaceLabel} was closed.`)
+      return
+    }
     this.terminal.show(true)
+  }
+
+  /** Writes sanitized or masked text without echoing input; ignores writes after benign close when non-strict. @example output.writeText('ready\n') */
+  writeText(text: string): void {
+    if (!this.isOpen || this.closed) {
+      if (this.strictSequence)
+        throw new Error(`${this.surfaceLabel} was closed.`)
+      return
+    }
+    this.emitter.fire(text.replace(/\r?\n/g, '\r\n'))
   }
 
   /** Writes only the next observed output receipt without echoing input or synthesizing a test result. @example output.write({sequence:1,elapsedMs:12,channel:'stdout',text:'RUN\n'}) */
   write(event: NodeTestOutputEvent): void {
     if (!this.isOpen || this.closed)
-      throw new Error('Owned Node test output terminal was closed.')
+      throw new Error(`${this.surfaceLabel} was closed.`)
     if (
       event.sequence !== this.sequence + 1 ||
       !Number.isFinite(event.elapsedMs) ||
@@ -99,11 +161,27 @@ export class NodeTestOutputTerminal {
     this.closed = true
     this.isOpen = false
     this.rejectOpen?.(
-      new Error(
-        'Owned Node test output terminal closed before capture was ready.',
-      ),
+      new Error(`${this.surfaceLabel} closed before capture was ready.`),
     )
     this.terminal.dispose()
     this.emitter.dispose()
+  }
+}
+
+/** Presents the owned Node test's actual output in a native, read-only editor terminal before process input begins. Called by {@link OwnedNodeTestRun}; closing it invalidates further live capture. @param runId - Exact owning run. @param editor - Native editor API. @example const output = new NodeTestOutputTerminal(runId, vscode); await output.ready(signal); output.write(event) */
+export class NodeTestOutputTerminal extends RunOutputTerminal {
+  constructor(
+    runId: string,
+    editor: OutputTerminalEditor,
+    onUnexpectedClose?: () => void,
+    location?: vscode.TerminalEditorLocationOptions,
+  ) {
+    super({
+      name: `Codebook · Test output ${runId.slice(0, 8)}`,
+      editor,
+      location,
+      strictSequence: true,
+      onUnexpectedClose,
+    })
   }
 }

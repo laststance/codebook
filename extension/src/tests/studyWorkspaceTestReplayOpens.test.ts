@@ -768,7 +768,7 @@ test('a browser study chosen from a test replay with the bottom panel maximized 
   const harness = await recordedReaderHarness(true)
   try {
     await openReplayBesideBrowserStudy(harness)
-    harness.maximizePanel()
+    await maximizePanelOverStackedReplay(harness)
 
     // Act
     harness.receivePlaybackPanel({
@@ -865,7 +865,7 @@ test('a second Saved studies choice while the first waits for the editor area ke
       await harness.reader.learningStorage(),
     )
     await openReplayBesideBrowserStudy(harness)
-    harness.maximizePanel()
+    await maximizePanelOverStackedReplay(harness)
     const chooseSavedStudy = async (studyId: string): Promise<void> => {
       harness.receivePlaybackPanel({
         type: 'history',
@@ -894,7 +894,22 @@ test('a second Saved studies choice while the first waits for the editor area ke
 })
 
 /**
- * Opens a saved test replay beside a saved browser study, maximizes the bottom panel and chooses the browser study there, so the study waits for the hidden editor area with the replay's slot tab; the round-3 tests of Cycle 0052 task 15 start from it.
+ * Places an open test replay into a manual vertical stack (420 / 420 px) and maximizes the bottom panel so `vscode.getEditorLayout` reports stacked rows clamped to 70 px (`isCollapsedEditorLayout`), exercising deferred Saved-studies handling.
+ * @param harness - The recorded reader harness with a test replay open.
+ * @example await maximizePanelOverStackedReplay(harness)
+ */
+async function maximizePanelOverStackedReplay(
+  harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
+): Promise<void> {
+  await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+    orientation: 1,
+    groups: [{ size: 420 }, { size: 420 }],
+  })
+  harness.maximizePanel()
+}
+
+/**
+ * Opens a saved test replay beside a saved browser study, places it in a manual vertical stack, maximizes the bottom panel and chooses the browser study there, so the study waits for the hidden editor area with the replay's slot tab; the round-3 tests of Cycle 0052 task 15 start from it.
  * @param harness - The recorded reader harness.
  * @returns The test replay's header.
  * @example const history = await chooseBrowserStudyWithPanelMaximized(harness)
@@ -903,7 +918,7 @@ async function chooseBrowserStudyWithPanelMaximized(
   harness: Awaited<ReturnType<typeof recordedReaderHarness>>,
 ) {
   const history = await openReplayBesideBrowserStudy(harness)
-  harness.maximizePanel()
+  await maximizePanelOverStackedReplay(harness)
   harness.receivePlaybackPanel({
     type: 'history',
     revision: lastView(harness)!.revision,

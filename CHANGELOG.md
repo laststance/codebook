@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.169.0] - 2026-12-12 (development candidate)
+
+Cycle 0173 ([Issue #434](https://github.com/laststance/codebook/issues/434)), a feature cycle. **Live explanations and saved replays now open side by side by default, runs without a browser page show their output in the left editor column instead of the bottom panel, debug attaches no longer reopen the bottom panel, and your manual split changes stay across runs until you restore the default layout (study format 28, MCP API 1.51 unchanged).**
+
+### Added
+
+- **Runs without a browser page show their live output in the left editor column.** When a Vitest or Bun test run, Node script run or Node server run starts, Codebook opens a read-only transient editor terminal (`Codebook · Test output`, `Codebook · Script output`, or `Codebook · Server output`) in the left editor column beside the paused source on the right instead of opening the bottom panel. Server output writes only masked post-hold text, stopping the run retires only an empty Codebook-owned terminal group without closing your own tabs, closing a script or server terminal tab dismisses the view without failing the run, and a script or server run whose window cannot reserve the left column logs `node-server.output-surface-unavailable` and keeps recording.
+
+### Changed
+
+- **The Study workspace opens side by side by default.** Live explanations and synchronized replays place the Application view on the left (`ViewColumn.One`) beside the executed or recorded source on the right (`ViewColumn.Two`), and the three-column fallback places Application, source and explanation side by side (`0.35 / 0.35 / 0.3`).
+- **Your manual split and orientation choices persist across runs and replays.** If you toggle orientation or resize the split while the Application pane stays open in its group (without squeezing a column down to 220 px or a row down to 70 px beside a larger pane), later live runs and replay opens keep that layout instead of resetting it. Run **Restore Study workspace layout** whenever you want to return to the side-by-side default.
+- **Debugger attaches no longer reopen the bottom panel.** Every Codebook debug attach passes `internalConsoleOptions: 'neverOpen'` so Debug Console does not pop open at the bottom while leaving any bottom panel you opened yourself untouched.
+
 ## [0.2.168.0] - 2026-12-11 (development candidate)
 
 Cycle 0172 ([Issue #432](https://github.com/laststance/codebook/issues/432)), a bug-fix cycle. **A secret you type later in a run, or in another run of the same window, no longer stops the run's later checkpoints from saving when it also appears in earlier saved text, facts or error messages (study format 28, MCP API 1.51).**

@@ -2609,7 +2609,7 @@ for (const originalGroups of [1, 2])
       assert.equal(harness.groups.length, originalGroups === 1 ? 2 : 3)
       assert.equal(
         isProportionalEditorLayout(harness.editorLayout(), {
-          orientation: 1,
+          orientation: 0,
           groups:
             originalGroups === 1
               ? [{ size: 0.5 }, { size: 0.5 }]
@@ -2775,7 +2775,7 @@ for (const laterChoice of ['new source', 'new source with chat', 'Close'])
           options?.viewColumn === 2 &&
           harness.commands
             .slice(commandsBeforeRecording)
-            .includes('workbench.action.newGroupAbove')
+            .includes('workbench.action.newGroupLeft')
         ) {
           entered()
           await held
@@ -2909,7 +2909,7 @@ for (const refusedClose of [false, true])
       assert.equal(
         harness.commands
           .slice(commandsBefore)
-          .includes('workbench.action.newGroupAbove'),
+          .includes('workbench.action.newGroupLeft'),
         false,
       )
       const draft = harness.focusMutableDraft('later-scope-choice.txt', 2)
@@ -2961,7 +2961,7 @@ for (const refusedClose of [false, true])
             assert.equal(
               harness.commands
                 .slice(beforeRetry)
-                .includes('workbench.action.newGroupAbove'),
+                .includes('workbench.action.newGroupLeft'),
               false,
             )
             assert.deepEqual(closedColumns, [])
@@ -3051,10 +3051,7 @@ test('an empty learner third group added after the first Open note remains after
     // Explicit Study had arranged the added group; Return cannot restore its stale two-group origin over that third group.
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
 
     // Act
@@ -3071,10 +3068,7 @@ test('an empty learner third group added after the first Open note remains after
     assert.equal(harness.groups.length, 4)
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.25 }, { size: 0.25 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.175 }, { size: 0.175 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.equal(harness.controller.state().readiness, 'ready')
     assert.equal(draft.document.getText(), 'Original learner draft.\n')

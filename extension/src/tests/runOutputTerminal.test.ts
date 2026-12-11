@@ -1,0 +1,905 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import type * as vscode from 'vscode'
+
+import { StudyError } from '../errors'
+import {
+  NodeTestOutputTerminal,
+  RunOutputTerminal,
+  type OutputTerminalEditor,
+  type OutputTerminalPlacement,
+} from '../nodeTestOutputTerminal'
+import { nodeServerEventDetail } from '../utils/nodeServerEventDetail'
+import {
+  ProcessOutputTerminalSlot,
+  openBestEffortOutputTerminal,
+  openNodeProcessOutputTerminal,
+  openNodeTestOutputTerminal,
+} from '../utils/openRunOutputTerminal'
+
+import { createScriptHarness, settle } from './utils/nodeScriptRunHarness'
+import { createHarness, until } from './utils/nodeServerRunHarness'
+
+function createFakeEditor(
+  options: {
+    autoOpen?: boolean
+    order?: string[]
+    throwOnShow?: boolean
+  } = {},
+) {
+  const autoOpen = options.autoOpen ?? true
+  let emittersDisposed = 0
+  const created: {
+    readonly name: string
+    readonly location: unknown
+    readonly isTransient: unknown
+    readonly chunks: string[]
+    showCalls: number
+    disposed: boolean
+    pty: vscode.Pseudoterminal
+  }[] = []
+  class FakeEmitter<T> {
+    private readonly listeners = new Set<(value: T) => void>()
+    event = (listener: (value: T) => void): vscode.Disposable => {
+      this.listeners.add(listener)
+      return {
+        dispose: (): void => {
+          this.listeners.delete(listener)
+        },
+      }
+    }
+    fire(value: T): void {
+      for (const listener of this.listeners) listener(value)
+    }
+    dispose(): void {
+      emittersDisposed++
+      this.listeners.clear()
+    }
+  }
+  const editor: OutputTerminalEditor = {
+    EventEmitter: FakeEmitter,
+    window: {
+      createTerminal: ((
+        terminalOptions: vscode.ExtensionTerminalOptions,
+      ): vscode.Terminal => {
+        options.order?.push('create')
+        const chunks: string[] = []
+        const sub = terminalOptions.pty.onDidWrite((data) => {
+          chunks.push(data)
+        })
+        const entry = {
+          name: terminalOptions.name,
+          location: terminalOptions.location,
+          isTransient: terminalOptions.isTransient,
+          chunks,
+          showCalls: 0,
+          disposed: false,
+          pty: terminalOptions.pty,
+        }
+        created.push(entry)
+        if (autoOpen) {
+          queueMicrotask(() => {
+            if (!entry.disposed) {
+              options.order?.push('ready')
+              terminalOptions.pty.open(undefined)
+            }
+          })
+        }
+        return {
+          name: terminalOptions.name,
+          show(): void {
+            entry.showCalls++
+            if (options.throwOnShow) throw new Error('terminal show failed')
+          },
+          dispose(): void {
+            entry.disposed = true
+            sub.dispose()
+            terminalOptions.pty.close()
+          },
+        } as unknown as vscode.Terminal
+      }) as typeof vscode.window.createTerminal,
+    },
+  }
+  return { editor, created, emittersDisposed: () => emittersDisposed }
+}
+
+// Value: protects=editor-area terminal creation with `TerminalEditorLocationOptions` and `isTransient: true`, non-strict benign user close (including duplicate pty.close suppression), constructor throw cleanup, and CRLF line conversion; fails_when=RunOutputTerminal omits `isTransient: true`, loses `location`, fires duplicate close callbacks, leaks emitter/terminal on constructor throw, throws on writes after benign close, or skips `\r\n` normalization; no_claim=real VS Code/Cursor terminal renderer rendering
+test('RunOutputTerminal opens as a transient editor-area terminal, cleans up on constructor error, and ignores writes cleanly after benign user close', async () => {
+  // Arrange
+  const { editor, created } = createFakeEditor()
+  let closedEvents = 0
+  const terminal = new RunOutputTerminal({
+    name: 'Codebook · Server output 12345678',
+    editor,
+    location: { viewColumn: 1 as vscode.ViewColumn, preserveFocus: true },
+    strictSequence: false,
+    onUnexpectedClose: () => {
+      closedEvents++
+    },
+  })
+
+  // Act
+  await terminal.ready(new AbortController().signal)
+  terminal.writeText('line1\nline2\r\n')
+  created[0]!.pty.close()
+  // Duplicate pty.close() must not fire a second unexpected-close callback.
+  created[0]!.pty.close()
+  terminal.writeText('ignored-after-close\n')
+  terminal.reveal()
+  terminal.dispose()
+
+  // Assert
+  assert.equal(created.length, 1)
+  assert.deepEqual(created[0]!.location, { viewColumn: 1, preserveFocus: true })
+  assert.equal(created[0]!.isTransient, true)
+  assert.deepEqual(created[0]!.chunks, ['line1\r\nline2\r\n'])
+  assert.equal(closedEvents, 1)
+  assert.equal(created[0]!.disposed, true)
+
+  // Arrange: constructor failure during show() must dispose both terminal and EventEmitter without leaking
+  const {
+    editor: failEditor,
+    created: failCreated,
+    emittersDisposed,
+  } = createFakeEditor({ throwOnShow: true })
+
+  // Act / Assert
+  assert.throws(
+    () =>
+      new RunOutputTerminal({
+        name: 'Codebook · Server output failshow',
+        editor: failEditor,
+        location: { viewColumn: 1 as vscode.ViewColumn, preserveFocus: true },
+        strictSequence: false,
+      }),
+    /terminal show failed/,
+  )
+  assert.equal(failCreated[0]!.disposed, true)
+  assert.equal(emittersDisposed(), 1)
+})
+
+// Value: protects=strict two-phase open order (`preparePlace` -> `createTerminal` -> `ready` -> `finalizeAfterOpen`), orphan-group release on failure, and rethrowing on abort instead of swallowing cancellation in `openBestEffortOutputTerminal`; fails_when=terminal opens after locking, `create`/`ready` order is wrong, an abort returns `undefined` instead of rethrowing, or a reserved empty group leaks without `release()`; no_claim=real editor group locking
+test('openBestEffortOutputTerminal runs reserve -> create -> ready -> finalize in order, releases reserved group on failure, and rethrows on abort', async () => {
+  // Arrange: success order check recording every step including create and ready
+  const order: string[] = []
+  const { editor, created } = createFakeEditor({ order })
+  let unavailableErrors = 0
+  const placement: OutputTerminalPlacement = {
+    viewColumn: 1,
+    finalizeAfterOpen: async () => {
+      order.push('finalize')
+    },
+    release: async () => {
+      order.push('release')
+    },
+  }
+
+  // Act
+  const opened = await openBestEffortOutputTerminal({
+    name: 'Codebook · Script output abcd1234',
+    editor,
+    preparePlace: async () => {
+      order.push('reserve')
+      return placement
+    },
+    onUnexpectedClose: () => undefined,
+    onUnavailable: () => {
+      unavailableErrors++
+    },
+  })
+  assert.ok(opened)
+  opened.writeText('hello\n')
+  await opened.close()
+  await opened.close()
+
+  // Assert: exact 5-step order and idempotent close
+  assert.deepEqual(order, ['reserve', 'create', 'ready', 'finalize', 'release'])
+  assert.equal(unavailableErrors, 0)
+  assert.deepEqual(created[0]!.chunks, ['hello\r\n'])
+  assert.equal(created[0]!.disposed, true)
+
+  // Arrange: finalize failure must dispose terminal, release reserved group, and return undefined
+  const failureOrder: string[] = []
+  const { editor: editor2, created: created2 } = createFakeEditor({
+    order: failureOrder,
+  })
+  let caughtFailure: unknown
+  const failed = await openBestEffortOutputTerminal({
+    name: 'Codebook · Script output fail1234',
+    editor: editor2,
+    preparePlace: async () => {
+      failureOrder.push('reserve')
+      return {
+        viewColumn: 1 as vscode.ViewColumn,
+        finalizeAfterOpen: async () => {
+          failureOrder.push('finalize-throw')
+          throw new Error('window unfocused during lock')
+        },
+        release: async (): Promise<void> => {
+          failureOrder.push('release')
+        },
+      }
+    },
+    onUnexpectedClose: () => undefined,
+    onUnavailable: (error) => {
+      caughtFailure = error
+    },
+  })
+
+  // Assert
+  assert.equal(failed, undefined)
+  assert.match(String(caughtFailure), /window unfocused during lock/)
+  assert.deepEqual(failureOrder, [
+    'reserve',
+    'create',
+    'ready',
+    'finalize-throw',
+    'release',
+  ])
+  assert.equal(created2[0]!.disposed, true)
+
+  // Arrange: abort during preparePlace must rethrow without journaling unavailable
+  const abortController = new AbortController()
+  const { editor: abortEditor } = createFakeEditor()
+  let abortUnavailableCalls = 0
+  let abortReleased = false
+
+  // Act / Assert
+  await assert.rejects(
+    openBestEffortOutputTerminal({
+      name: 'Codebook · Server output abort123',
+      editor: abortEditor,
+      signal: abortController.signal,
+      preparePlace: async () => {
+        abortController.abort(new Error('stopped mid-reserve'))
+        return {
+          viewColumn: 1 as vscode.ViewColumn,
+          finalizeAfterOpen: async () => undefined,
+          release: async (): Promise<void> => {
+            abortReleased = true
+          },
+        }
+      },
+      onUnexpectedClose: () => undefined,
+      onUnavailable: () => {
+        abortUnavailableCalls++
+      },
+    }),
+    /stopped mid-reserve/,
+  )
+  assert.equal(abortUnavailableCalls, 0)
+  assert.equal(abortReleased, true)
+})
+
+// Value: protects=cause sanitization in `openNodeProcessOutputTerminal` even when `privateRoots` is omitted, preserving `StudyError.causeDetail` while still redacting secrets; fails_when=omitting `privateRoots` logs raw unredacted errors or pre-stringifying drops `StudyError.causeDetail`; no_claim=full `sanitizeCause` pattern matrix
+test('openNodeProcessOutputTerminal always sanitizes causes and preserves StudyError causeDetail', async () => {
+  // Arrange
+  const { editor } = createFakeEditor()
+  const recorded: { type: string; detail?: unknown }[] = []
+
+  // Act
+  const result = await openNodeProcessOutputTerminal({
+    kind: 'Server',
+    runId: 'san12345-server',
+    editor,
+    preparePlace: async () => {
+      throw new StudyError(
+        'PRESENTATION_UNAVAILABLE',
+        'Could not prepare output column.',
+        'lock failed with Authorization: Bearer demo-bearer-value',
+      )
+    },
+    record: (type, detail) => recorded.push({ type, detail }),
+  })
+
+  // Assert
+  assert.equal(result, undefined)
+  assert.equal(recorded.length, 1)
+  assert.equal(recorded[0]!.type, 'node-server.output-surface-unavailable')
+  const cause = String((recorded[0]!.detail as { cause?: unknown })?.cause)
+  assert.equal(cause.includes('Could not prepare output column.'), true)
+  assert.equal(cause.includes('lock failed'), true)
+  assert.equal(cause.includes('demo-bearer-value'), false)
+})
+
+// Value: protects=OwnedNodeTestRun's terminal placement fallback (falling back to editor-area `ViewColumn.One` instead of opening the bottom panel when `prepareOutputTerminalPlace` throws while presentation is injected, omitting `location` only when no presentation is injected, and disposing leaked terminals if `ready()` rejects on any branch); fails_when=a reservation refusal drops `location` and reopens the bottom panel, post-reservation failure skips `release()`, or a rejected `ready()` leaks the terminal; no_claim=Vitest/Bun process execution
+test('openNodeTestOutputTerminal falls back to ViewColumn.One on reservation refusal, disposes on ready failure, and releases empty group on finalize failure', async () => {
+  // Arrange: reservation refusal with presentation injected
+  const { editor, created } = createFakeEditor()
+  const fallbackErrors: unknown[] = []
+  const signal = new AbortController().signal
+
+  // Act
+  const fallback = await openNodeTestOutputTerminal({
+    signal,
+    createTerminal: (location) =>
+      new NodeTestOutputTerminal('12345678-test', editor, undefined, location),
+    preparePlace: async () => {
+      throw new Error(
+        'Focus this Codebook window before preparing its output terminal group.',
+      )
+    },
+    fallbackViewColumn: 1,
+    onPlacementFallback: (error) => {
+      fallbackErrors.push(error)
+    },
+  })
+
+  // Assert: opened in editor area ViewColumn.One (never bottom panel)
+  assert.equal(fallbackErrors.length, 1)
+  assert.deepEqual(created[0]!.location, { viewColumn: 1, preserveFocus: true })
+  assert.equal(created[0]!.isTransient, true)
+  fallback.terminal.dispose()
+  await fallback.release()
+
+  // Arrange: no presentation injected (plain-Node test path)
+  const { editor: plainEditor, created: plainCreated } = createFakeEditor()
+  const plain = await openNodeTestOutputTerminal({
+    signal,
+    createTerminal: (location) =>
+      new NodeTestOutputTerminal(
+        '87654321-test',
+        plainEditor,
+        undefined,
+        location,
+      ),
+    onPlacementFallback: () => undefined,
+  })
+  assert.equal(plainCreated[0]!.location, undefined)
+  assert.equal(plainCreated[0]!.isTransient, undefined)
+  plain.terminal.dispose()
+
+  // Arrange: ready() abort on fallback path must dispose created terminal instead of leaking
+  const readyAbort = new AbortController()
+  const { editor: leakEditor, created: leakCreated } = createFakeEditor({
+    autoOpen: false,
+  })
+  const pendingFallback = openNodeTestOutputTerminal({
+    signal: readyAbort.signal,
+    createTerminal: (location) =>
+      new NodeTestOutputTerminal(
+        'leak1234-test',
+        leakEditor,
+        undefined,
+        location,
+      ),
+    preparePlace: async () => {
+      throw new Error('unfocused')
+    },
+    fallbackViewColumn: 1,
+    onPlacementFallback: () => undefined,
+  })
+  await settle(2)
+  readyAbort.abort(new Error('cancelled while waiting for terminal ready'))
+  await assert.rejects(pendingFallback, /cancelled/i)
+  assert.equal(leakCreated.length, 1)
+  assert.equal(leakCreated[0]!.disposed, true)
+
+  // Arrange: post-reservation finalize failure releases reserved group
+  const { editor: failEditor, created: failCreated } = createFakeEditor()
+  let releasedOnFail = false
+  await assert.rejects(
+    openNodeTestOutputTerminal({
+      signal,
+      createTerminal: (location) =>
+        new NodeTestOutputTerminal(
+          'deadbeef-test',
+          failEditor,
+          undefined,
+          location,
+        ),
+      preparePlace: async () => ({
+        viewColumn: 1 as vscode.ViewColumn,
+        finalizeAfterOpen: async () => {
+          throw new Error('lock rejected')
+        },
+        release: async (): Promise<void> => {
+          releasedOnFail = true
+        },
+      }),
+      fallbackViewColumn: 1,
+      onPlacementFallback: () => undefined,
+    }),
+    /lock rejected/,
+  )
+  assert.equal(releasedOnFail, true)
+  assert.equal(failCreated[0]!.disposed, true)
+})
+
+// Value: protects=OwnedNodeServerRun writing only post-hold masked output (both split-chunk learner secret and split-chunk Set-Cookie value stay buffered during hold and arrive masked afterwards), benign manual terminal close journaling `node-server.output-surface-closed`, `stop()` awaiting an asynchronous `placement.release()`, and aborting during `openOutputTerminal` never spawning the server; fails_when=split-chunk secret or cookie leaks unmasked, held output appears before declared headers settle, `stop()` returns before async `release()` finishes, or an aborted `openOutputTerminal` spawns the server; no_claim=real HTTP server or native editor host
+test('OwnedNodeServerRun streams only masked post-hold output (including split-chunk secrets and cookies), awaits async release on stop, and never spawns after abort', async () => {
+  // Arrange
+  const { editor, created } = createFakeEditor()
+  let releaseResolved = false
+  let finishRelease!: () => void
+  const releaseGate = new Promise<void>((resolve) => {
+    finishRelease = (): void => {
+      releaseResolved = true
+      resolve()
+    }
+  })
+  const harness = createHarness({
+    runId: 'abcd1234-server-run',
+    useRealOutputCapture: true,
+    signIn: {
+      path: '/login',
+      fields: { email: 'learner@example.test' },
+      secretField: 'credential',
+      secret: 'ask-learner',
+    },
+    prepareOutputTerminalPlace: async () => ({
+      viewColumn: 1 as vscode.ViewColumn,
+      finalizeAfterOpen: async () => undefined,
+      release: (): Promise<void> => releaseGate,
+    }),
+    outputTerminalEditor: editor,
+  })
+  const phrase = 'maple-forest-river-stone'
+
+  // Act: prepare, start sign-in, emit split-chunk secret + split-chunk cookie during hold
+  await harness.run.prepare()
+  await harness.emitOutput('Server listening on :4100\n')
+  await harness.run.sendRequest('key-1', { secret: phrase })
+  await harness.emitOutput('login echo maple-forest-')
+  await harness.emitOutput('river-stone done\n')
+  await harness.emitOutput('cookie echo session-cookie-alpha-')
+  await harness.emitOutput('beta ok\n')
+  // During hold, neither held line may reach the terminal yet.
+  const textWhileHeld = created[0]!.chunks.join('')
+  assert.equal(textWhileHeld.includes('login echo'), false)
+  assert.equal(textWhileHeld.includes('cookie echo'), false)
+  const [signInExchange] = harness.sender.exchanges
+  signInExchange?.onSetCookie?.(['sid=session-cookie-alpha-beta; Path=/'])
+  signInExchange?.response.resolve({
+    status: 200,
+    contentType: 'application/json',
+    body: 'signed-in',
+    bodyBytes: 9,
+    readCut: false,
+    elapsedMs: 1,
+  })
+  await settle()
+  const declaredExchange = harness.sender.exchanges[1]
+  declaredExchange?.response.resolve({
+    status: 200,
+    contentType: 'application/json',
+    body: 'ok',
+    bodyBytes: 2,
+    readCut: false,
+    elapsedMs: 1,
+  })
+  await until(harness, (view) => view.response !== undefined)
+  // Emit enough post-release output to flush past the known-value holdback window before dismissing the terminal.
+  await harness.emitOutput(
+    'request completed 200 ok — flushing known-value holdback window\n',
+  )
+  // User dismisses the terminal tab before stop: benign close must journal and never fail stop.
+  created[0]!.pty.close()
+  await harness.emitOutput('after-manual-close\n')
+  // stop() must wait for asynchronous placement.release() even though onStopped starts closeOutputTerminal() fire-and-forget.
+  let stopSettled = false
+  const stopping = harness.run.stop().then(() => {
+    stopSettled = true
+  })
+  await settle(6)
+  assert.equal(stopSettled, false)
+  assert.equal(releaseResolved, false)
+  finishRelease()
+  await stopping
+  assert.equal(stopSettled, true)
+  assert.equal(releaseResolved, true)
+
+  // Assert
+  const terminalText = created[0]!.chunks.join('')
+  assert.equal(created.length, 1)
+  assert.equal(created[0]!.name, 'Codebook · Server output abcd1234')
+  assert.deepEqual(created[0]!.location, { viewColumn: 1, preserveFocus: true })
+  assert.equal(created[0]!.isTransient, true)
+  assert.equal(terminalText.includes('Server listening on :4100\r\n'), true)
+  assert.equal(terminalText.includes('login echo [masked] done\r\n'), true)
+  assert.equal(terminalText.includes('cookie echo [masked] ok\r\n'), true)
+  assert.equal(terminalText.includes('maple-forest-river-stone'), false)
+  assert.equal(terminalText.includes('session-cookie-alpha-beta'), false)
+  assert.equal(terminalText.includes('after-manual-close'), false)
+  assert.equal(created[0]!.disposed, true)
+  assert.equal(
+    harness.events.some(
+      (event) => event.type === 'node-server.output-surface-closed',
+    ),
+    true,
+  )
+  assert.equal(
+    harness.events.some(
+      (event) => event.type === 'node-server.output-surface-unavailable',
+    ),
+    false,
+  )
+
+  // Arrange: stopping while prepareOutputTerminalPlace is pending must abort prepare and never spawn the server
+  const { editor: abortEditor } = createFakeEditor()
+  let abortPlaceEntered!: () => void
+  const abortPlaceReady = new Promise<void>((resolve) => {
+    abortPlaceEntered = resolve
+  })
+  const abortHarness = createHarness({
+    runId: 'stop0001-server-run',
+    prepareOutputTerminalPlace: (signal) =>
+      new Promise<OutputTerminalPlacement>((_resolve, reject) => {
+        abortPlaceEntered()
+        signal?.addEventListener(
+          'abort',
+          () => reject(signal.reason ?? new Error('aborted')),
+          { once: true },
+        )
+      }),
+    outputTerminalEditor: abortEditor,
+  })
+  const preparing = abortHarness.run.prepare()
+  await abortPlaceReady
+  await abortHarness.run.stop()
+  await assert.rejects(preparing)
+  assert.equal(abortHarness.calls.launch, 0)
+  assert.equal(
+    abortHarness.events.some(
+      (event) => event.type === 'node-server.output-surface-unavailable',
+    ),
+    false,
+  )
+})
+
+// Value: protects=OwnedNodeServerRun dropping held output on sign-in stop/abort without leaking it to the left-column terminal while still having streamed pre-hold output and journaling `node-server.output-withheld`; fails_when=output emitted during a sign-in hold that aborts before headers settle ever reaches the editor terminal or pre-hold output/withheld event are absent; no_claim=real HTTP transport
+test('OwnedNodeServerRun never writes dropped held sign-in output to its left editor terminal when stopped mid-hold', async () => {
+  // Arrange
+  const { editor, created } = createFakeEditor()
+  const harness = createHarness({
+    runId: 'drop1234-server-run',
+    useRealOutputCapture: true,
+    signIn: {
+      path: '/login',
+      fields: { email: 'learner@example.test' },
+      secretField: 'credential',
+      secret: 'ask-learner',
+    },
+    prepareOutputTerminalPlace: async () => ({
+      viewColumn: 1 as vscode.ViewColumn,
+      finalizeAfterOpen: async () => undefined,
+      release: async () => undefined,
+    }),
+    outputTerminalEditor: editor,
+  })
+
+  const entry = 'entry-load'
+
+  // Act: start sign-in, emit output while held before headers arrive, stop run immediately
+  await harness.run.prepare()
+  await harness.run.sendRequest('key-drop', {
+    secret: entry,
+  })
+  await harness.emitOutput('rotated-cookie-during-hold-never-released\n')
+  await harness.run.stop()
+
+  // Assert
+  const terminalText = created[0]!.chunks.join('')
+  assert.equal(terminalText.includes('server log line\r\n'), true)
+  assert.equal(
+    terminalText.includes('rotated-cookie-during-hold-never-released'),
+    false,
+  )
+  assert.equal(
+    harness.events.some(
+      (event) => event.type === 'node-server.output-withheld',
+    ),
+    true,
+  )
+  assert.equal(created[0]!.disposed, true)
+})
+
+// Value: protects=OwnedNodeScriptRun streaming output to its left editor terminal, treating benign user dismissal cleanly, awaiting async group release on stop, keeping `openOutputTerminal` inside `core.prepare()` so `stop()` waits for it without spawning, and executing cleanly when placement is unavailable; fails_when=script output never reaches the terminal, user dismissal fails the script, `stop()` races `openOutputTerminal`, or a reservation refusal aborts execution; no_claim=real Node script process execution
+test('OwnedNodeScriptRun streams output into its left editor terminal, handles user dismissal and stop during open, and degrades cleanly when placement is unavailable', async () => {
+  // Arrange: happy path with user dismissal mid-run and async release
+  const { editor: okEditor, created: okCreated } = createFakeEditor()
+  let okReleased = false
+  const okHarness = createScriptHarness({
+    runId: 'ab123456-script-run',
+    prepareOutputTerminalPlace: async () => ({
+      viewColumn: 1 as vscode.ViewColumn,
+      finalizeAfterOpen: async () => undefined,
+      release: async (): Promise<void> => {
+        await settle(2)
+        okReleased = true
+      },
+    }),
+    outputTerminalEditor: okEditor,
+  })
+
+  // Act
+  await okHarness.run.prepare()
+  okHarness.emitOutput('step 1 done\n')
+  okCreated[0]!.pty.close()
+  okHarness.emitOutput('step 2 after dismissal\n')
+  okHarness.exits({ exitCode: 0, signal: null })
+  await settle(8)
+
+  // Assert
+  assert.equal(okCreated.length, 1)
+  assert.equal(okCreated[0]!.name, 'Codebook · Script output ab123456')
+  assert.deepEqual(okCreated[0]!.location, {
+    viewColumn: 1,
+    preserveFocus: true,
+  })
+  assert.equal(okCreated[0]!.isTransient, true)
+  assert.deepEqual(okCreated[0]!.chunks, ['step 1 done\r\n'])
+  assert.equal(okCreated[0]!.disposed, true)
+  assert.equal(okReleased, true)
+  assert.equal(
+    okHarness.events.some(
+      (event) => event.type === 'node-server.output-surface-closed',
+    ),
+    true,
+  )
+  assert.equal(okHarness.run.view().state, 'ended')
+
+  // Arrange: placement refused -> must journal unavailable and still run to normal exit
+  const { editor: failEditor } = createFakeEditor()
+  const failHarness = createScriptHarness({
+    runId: 'ef567890-script-run',
+    prepareOutputTerminalPlace: async () => {
+      throw new Error('Window unfocused')
+    },
+    outputTerminalEditor: failEditor,
+  })
+
+  // Act
+  await failHarness.run.prepare()
+  failHarness.emitOutput('ran without terminal\n')
+  failHarness.exits({ exitCode: 0, signal: null })
+  await settle(6)
+
+  // Assert
+  assert.equal(
+    failHarness.events.some(
+      (event) => event.type === 'node-server.output-surface-unavailable',
+    ),
+    true,
+  )
+  assert.equal(failHarness.run.view().state, 'ended')
+
+  // Assert: stop() on script run awaits a gated async placement.release() before resolving
+  const { editor: gatedEditor } = createFakeEditor()
+  let releaseGate!: () => void
+  let gatedReleased = false
+  const gatedHarness = createScriptHarness({
+    runId: 'gt123456-script-run',
+    prepareOutputTerminalPlace: async () => ({
+      viewColumn: 1 as vscode.ViewColumn,
+      finalizeAfterOpen: async () => undefined,
+      release: async (): Promise<void> => {
+        await new Promise<void>((resolve) => {
+          releaseGate = resolve
+        })
+        gatedReleased = true
+      },
+    }),
+    outputTerminalEditor: gatedEditor,
+  })
+  await gatedHarness.run.prepare()
+  let stopSettled = false
+  const stopPromise = gatedHarness.run.stop().then(() => {
+    stopSettled = true
+  })
+  await settle(6)
+  assert.equal(stopSettled, false)
+  assert.equal(gatedReleased, false)
+  releaseGate()
+  await stopPromise
+  assert.equal(gatedReleased, true)
+  assert.equal(stopSettled, true)
+
+  // Assert: stop() while openOutputTerminal is pending inside core.prepare() must wait for unwind and never launch
+  const { editor: stopEditor } = createFakeEditor()
+  let scriptPlaceEntered!: () => void
+  const scriptPlaceReady = new Promise<void>((resolve) => {
+    scriptPlaceEntered = resolve
+  })
+  let scriptUnwound = false
+  const stopHarness = createScriptHarness({
+    runId: 'st123456-script-run',
+    prepareOutputTerminalPlace: (signal) =>
+      new Promise<OutputTerminalPlacement>((_resolve, reject) => {
+        scriptPlaceEntered()
+        signal?.addEventListener(
+          'abort',
+          () => {
+            scriptUnwound = true
+            reject(signal.reason ?? new Error('script stopped'))
+          },
+          { once: true },
+        )
+      }),
+    outputTerminalEditor: stopEditor,
+  })
+  const scriptPreparing = stopHarness.run.prepare()
+  await scriptPlaceReady
+  await stopHarness.run.stop()
+  await assert.rejects(scriptPreparing)
+  assert.equal(scriptUnwound, true)
+  assert.equal(stopHarness.launches.length, 0)
+})
+
+// Value: protects=ProcessOutputTerminalSlot awaiting in-flight open cleanup on close() and ignoring open() after close(), OwnedNodeServerRun checking assertPortFree AFTER openOutputTerminal so ports claimed during terminal setup abort before launch, and nodeServerEventDetail whitelisting bounded cause for node-server.output-surface-unavailable; fails_when=close() returns before in-flight open releases its group, server spawns onto a port occupied during terminal setup, or production journal drops output-surface-unavailable cause to { omitted: true }; why_new=Pass 1 review findings in openRunOutputTerminal.ts, ownedNodeServerRun.ts, and nodeServerEventDetail.ts; seam=none; no_claim=real OS port bind race after assertPortFree
+test('ProcessOutputTerminalSlot awaits in-flight open on close, server runs assertPortFree after terminal open, and production journal preserves output-surface-unavailable cause', async () => {
+  // Arrange: ProcessOutputTerminalSlot close() while open() is awaiting preparePlace
+  const { editor: slotEditor } = createFakeEditor()
+  let finishPlace!: (placement: OutputTerminalPlacement) => void
+  let markPlaceEntered!: () => void
+  const placeEntered = new Promise<void>((resolve) => {
+    markPlaceEntered = resolve
+  })
+  let slotReleased = false
+  const slot = new ProcessOutputTerminalSlot()
+  const opening = slot.open({
+    kind: 'Server',
+    runId: 'sl123456-slot-run',
+    editor: slotEditor,
+    preparePlace: () =>
+      new Promise<OutputTerminalPlacement>((resolve) => {
+        markPlaceEntered()
+        finishPlace = resolve
+      }),
+    record: () => undefined,
+  })
+  await placeEntered
+
+  // Act: close() before open() resolves must stay pending until open() unwinds and releases the group
+  let closeSettled = false
+  const closing = slot.close().then(() => {
+    closeSettled = true
+  })
+  await settle(4)
+  assert.equal(closeSettled, false)
+  finishPlace({
+    viewColumn: 1,
+    finalizeAfterOpen: async () => undefined,
+    release: async () => {
+      slotReleased = true
+    },
+  })
+  await Promise.all([opening, closing])
+
+  // Assert: close() waited for release, and calling close() synchronously right after open() skips preparePlace
+  assert.equal(slotReleased, true)
+  assert.equal(closeSettled, true)
+
+  const syncClosedSlot = new ProcessOutputTerminalSlot()
+  let syncClosePrepareCalled = false
+  const syncOpening = syncClosedSlot.open({
+    kind: 'Server',
+    runId: 'sc123456-sync-close',
+    editor: slotEditor,
+    preparePlace: async () => {
+      syncClosePrepareCalled = true
+      throw new Error('should not reserve when closed before microtask runs')
+    },
+    record: () => undefined,
+  })
+  await Promise.all([syncOpening, syncClosedSlot.close()])
+  assert.equal(syncClosePrepareCalled, false)
+
+  // Arrange & Act: reentrant slot.close() invoked synchronously inside preparePlace must still await release()
+  const reentrantSlot = new ProcessOutputTerminalSlot()
+  let reentrantClosePromise: Promise<void> | undefined
+  let reentrantCloseSettled = false
+  let finishReentrantRelease!: () => void
+  const reentrantOpening = reentrantSlot.open({
+    kind: 'Server',
+    runId: 're123456-reentrant',
+    editor: slotEditor,
+    preparePlace: async () => {
+      reentrantClosePromise = reentrantSlot.close().then(() => {
+        reentrantCloseSettled = true
+      })
+      return {
+        viewColumn: 1 as vscode.ViewColumn,
+        finalizeAfterOpen: async (): Promise<void> => undefined,
+        release: (): Promise<void> =>
+          new Promise<void>((resolve) => {
+            finishReentrantRelease = resolve
+          }),
+      }
+    },
+    record: () => undefined,
+  })
+  await settle(6)
+  assert.ok(reentrantClosePromise)
+  assert.equal(reentrantCloseSettled, false)
+  finishReentrantRelease()
+  await Promise.all([reentrantOpening, reentrantClosePromise])
+  assert.equal(reentrantCloseSettled, true)
+
+  let calledAfterClose = false
+  await slot.open({
+    kind: 'Server',
+    runId: 'sl999999-after-close',
+    editor: slotEditor,
+    preparePlace: async () => {
+      calledAfterClose = true
+      throw new Error('should not reserve after close')
+    },
+    record: () => undefined,
+  })
+  assert.equal(calledAfterClose, false)
+
+  // Arrange: stop() arriving while assertPortFree is pending must abort before launchServer runs
+  let releasePortCheck!: () => void
+  const stopDuringPortHarness = createHarness({
+    runId: 'sp123456-stop-port',
+    assertPortFreeGate: new Promise<void>((resolve) => {
+      releasePortCheck = resolve
+    }),
+  })
+  const prepareDuringStop = stopDuringPortHarness.run
+    .prepare()
+    .catch((error: unknown) => error)
+  await settle(4)
+  const stopDone = stopDuringPortHarness.run.stop()
+  releasePortCheck()
+  await Promise.all([prepareDuringStop, stopDone])
+  assert.equal(stopDuringPortHarness.calls.launch, 0)
+
+  // Arrange: OwnedNodeServerRun runs openOutputTerminal BEFORE assertPortFree and closes terminal when port is occupied
+  let serverReleased = false
+  const { editor: serverEditor, created: serverCreated } = createFakeEditor()
+  const serverHarness = createHarness({
+    runId: 'po123456-port-order',
+    prepareOutputTerminalPlace: async () => {
+      serverHarness.order.push('openOutputTerminal')
+      return {
+        viewColumn: 1 as vscode.ViewColumn,
+        finalizeAfterOpen: async () => undefined,
+        release: async (): Promise<void> => {
+          serverReleased = true
+        },
+      }
+    },
+    outputTerminalEditor: serverEditor,
+    portTaken: new StudyError('RUNTIME_FAILED', 'Port 4100 is already in use'),
+  })
+
+  // Act & Assert: prepare rejects on port conflict without launching, and releases the opened terminal
+  await assert.rejects(
+    serverHarness.run.prepare(),
+    /Port 4100 is already in use/,
+  )
+  assert.deepEqual(serverHarness.order, [
+    'resolveStops',
+    'assertSourcesUnchanged',
+    'resolveLaunch',
+    'openOutputTerminal',
+    'assertPortFree',
+    'debugger.release',
+    'forgetProcess',
+  ])
+  assert.equal(serverHarness.calls.launch, 0)
+  assert.equal(serverCreated[0]!.disposed, true)
+  assert.equal(serverReleased, true)
+
+  // Assert: production nodeServerEventDetail preserves bounded cause and empty closed detail
+  assert.deepEqual(
+    nodeServerEventDetail('node-server.output-surface-unavailable', {
+      cause:
+        'Focus this Codebook window before preparing its output terminal group.',
+      secretExtra: 'dropped',
+    }),
+    {
+      cause:
+        'Focus this Codebook window before preparing its output terminal group.',
+    },
+  )
+  assert.deepEqual(
+    nodeServerEventDetail('node-server.output-surface-closed', {
+      ignored: true,
+    }),
+    {},
+  )
+})

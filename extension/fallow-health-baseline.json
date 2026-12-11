@@ -58,11 +58,6 @@
         "count": 1
       }
     },
-    "src/ownedNodeTestRun.ts": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
     "src/ownedRepositoryBreakpoint.ts": {
       "complexity_critical": {
         "count": 1
@@ -78,9 +73,6 @@
     },
     "src/recordingStore.ts": {
       "complexity_critical": {
-        "count": 1
-      },
-      "complexity_high": {
         "count": 1
       }
     },
@@ -208,11 +200,6 @@
     },
     "src/utils/captureReplayDebugSnapshot.ts": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/captureStudy.ts": {
-      "complexity_critical": {
         "count": 1
       }
     },
@@ -388,11 +375,6 @@
         "count": 1
       }
     },
-    "src/ownedNodeTestRun.ts\u0000target": {
-      "complexity_high": {
-        "count": 1
-      }
-    },
     "src/ownedRepositoryBreakpoint.ts\u0000onRequest": {
       "complexity_moderate": {
         "count": 1
@@ -410,11 +392,6 @@
     },
     "src/playbackController.ts\u0000pending": {
       "complexity_critical": {
-        "count": 1
-      }
-    },
-    "src/recordingStore.ts\u0000<arrow>": {
-      "complexity_high": {
         "count": 1
       }
     },
@@ -693,11 +670,6 @@
     },
     "src/utils/captureReplayDebugSnapshot.ts\u0000captureReplayDebugSnapshot": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/captureStudy.ts\u0000captureStudy": {
-      "complexity_critical": {
         "count": 1
       }
     },

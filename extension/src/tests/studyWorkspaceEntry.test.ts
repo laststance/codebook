@@ -80,7 +80,7 @@ for (const replaceWrappers of [false, true])
           .slice(commandsBeforeReuse)
           .filter(
             (command) =>
-              command === 'workbench.action.newGroupAbove' ||
+              command === 'workbench.action.newGroupLeft' ||
               command === 'workbench.action.lockEditorGroup',
           ),
         [],
@@ -935,10 +935,7 @@ test('first Study entry from one editor group keeps empty Context separate from 
     assert.equal(harness.panelColumn('codebook.studyContext'), 3)
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.equal(harness.groups[0]!.tabs.includes(draft), true)
     assert.equal(draft.isDirty, true)
@@ -3067,10 +3064,7 @@ test('Wiki entry from focused chat preserves its separate pane when its layout r
   // Fault injection changes only the API report; the separate part still contains exactly one real native group.
   harness.reportSeparatePartLayout({
     orientation: 0,
-    groups: [
-      { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-      { size: 0.45 },
-    ],
+    groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
   })
   try {
     // Act

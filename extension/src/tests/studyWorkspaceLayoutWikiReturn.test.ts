@@ -41,18 +41,11 @@ for (const recording of [false, true])
         recording
           ? {
               orientation: 0,
-              groups: [
-                { size: 1, groups: [{ size: 0.5 }, { size: 0.5 }] },
-                { size: 1 },
-                { size: 1 },
-              ],
+              groups: [{ size: 0.5 }, { size: 0.5 }, { size: 1 }, { size: 1 }],
             }
           : {
               orientation: 0,
-              groups: [
-                { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-                { size: 0.45 },
-              ],
+              groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
             },
       )
       // The dedicated App splits the first main group and preserves the learner's third group.
@@ -141,11 +134,7 @@ for (const change of ['replace', 'unannounced', 'move', 'ambiguous'] as const)
           ? { orientation: 0, groups: [{ size: 1 }, { size: 1 }, { size: 1 }] }
           : {
               orientation: 0,
-              groups: [
-                { size: 1, groups: [{ size: 0.5 }, { size: 0.5 }] },
-                { size: 1 },
-                { size: 1 },
-              ],
+              groups: [{ size: 0.5 }, { size: 0.5 }, { size: 1 }, { size: 1 }],
             },
       )
       assert.equal(
@@ -203,22 +192,23 @@ for (const recording of [false, true])
             ? mainGroups === 2
               ? {
                   orientation: 1,
-                  groups: [{ size: 109 }, { size: 107 }, { size: 107 }],
+                  groups: [
+                    { size: 161, groups: [{ size: 0.5 }, { size: 0.5 }] },
+                    { size: 162 },
+                  ],
                 }
               : {
                   orientation: 0,
                   groups: [
-                    { size: 1, groups: [{ size: 0.5 }, { size: 0.5 }] },
+                    { size: 0.5 },
+                    { size: 0.5 },
                     { size: 1 },
                     { size: 1 },
                   ],
                 }
             : {
                 orientation: 0,
-                groups: [
-                  { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-                  { size: 0.45 },
-                ],
+                groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
               },
         )
         assert.equal(harness.reader.presentationState().layoutConfirmed, true)
@@ -782,7 +772,7 @@ for (const next of ['Return', 'retry', 'Close'] as const)
       await harness.controller.settle()
       await harness.reader.action('return-wiki')
       const cancellation = new AbortController(),
-        layout = harness.holdNextCommand('workbench.action.newGroupAbove')
+        layout = harness.holdNextCommand('workbench.action.newGroupLeft')
       releaseLayout = layout.release
       const opening = harness.reader.openRepositoryEvidence(
           harness.binding,
@@ -883,7 +873,7 @@ for (const later of ['source', 'window'] as const)
       await harness.controller.settle()
       await harness.reader.action('return-wiki')
       const allocation = harness.holdNextCommand(
-        'workbench.action.newGroupAbove',
+        'workbench.action.newGroupLeft',
       )
       releaseAllocation = allocation.release
       const opening = harness.reader.openRepositoryEvidence(
@@ -1491,14 +1481,14 @@ for (const host of ['VS Code', 'Cursor'] as const)
     }
   })
 
-// Value: protects=the learner's uneven stack of two rows through a Repository Wiki recording visit and its article Return in VS Code: the visit's newGroupAbove leaves the Wiki's row at the minimum height, which VS Code expands when the visit gives the Wiki its keyboard back (doRestoreGroup, workbench.desktop.main.js 1106:114938), so the visit stacks its rows at one height first; its arrangement stays confirmed and the Return gives the learner's rows back at 524 and 163 px, with row 681's retained tabs while the Study stays open; fails_when=the visit keeps VS Code's 262/355/70, the focus return expands the Wiki's row to 70/70/547, the Study reports "The Study arrangement is not confirmed: the editor grid no longer has the sizes of the confirmed layout…" and the Return gives nothing back (C59 c59-vs-567, c59-vs-691probe4: the Application's group left at column 1, three rows); why_new=Cycle 0046 row 691; seam=articleRecordingLayoutHarness with a recording with recorded values, as the native rounds' study had (its debugger's model selection activates the captured source's group, row 721), useNativeLayout with the uneven stack, modelVsCodeStackedRowSizing, focusWebviewTabKeepingTextEditorReport (View recording pressed in the Wiki), openRepositoryEvidence with the recording, the presentation state, the return-wiki action, editorLayout and the groups' tabs
-test('in VS Code, a Wiki recording visit in the learner’s uneven stack of two rows stays confirmed, and the article Return gives both rows back at their sizes', async () => {
-  // Arrange: the learner's rows are 524 and 163 px high, article-source.ts in the first and the Repository Wiki in the second, where the learner pressed View recording of a recording with recorded values.
+// Value: protects=the learner's uneven pair of columns through a Repository Wiki recording visit and its article Return in VS Code: the visit's newGroupLeft leaves the Wiki's column at the 220 px minimum width, which VS Code expands when the visit gives the Wiki its keyboard back (doRestoreGroup, workbench.desktop.main.js 1106:114938), so the visit spaces its columns at one width first; its arrangement stays confirmed and the Return gives the learner's columns back at 524 and 240 px, with row 681's retained tabs while the Study stays open; fails_when=the visit keeps VS Code's 262/282/220, the focus return expands the Wiki's column to 220/220/324, the Study reports "The Study arrangement is not confirmed: the editor grid no longer has the sizes of the confirmed layout…" and the Return gives nothing back; why_new=Cycle 0046 row 691 (updated for Cycle 0173 horizontal newGroupLeft and 220 px minimum width); seam=articleRecordingLayoutHarness with a recording with recorded values, useNativeLayout with uneven horizontal columns, modelVsCodeStackedRowSizing, focusWebviewTabKeepingTextEditorReport (View recording pressed in the Wiki), openRepositoryEvidence with the recording, the presentation state, the return-wiki action, editorLayout and the groups' tabs
+test('in VS Code, a Wiki recording visit in the learner’s uneven columns stays confirmed, and the article Return gives both columns back at their sizes', async () => {
+  // Arrange: the learner's columns are 524 and 240 px wide, article-source.ts in the first and the Repository Wiki in the second, where the learner pressed View recording of a recording with recorded values.
   const harness = await articleRecordingLayoutHarness(false, true)
   try {
     harness.useNativeLayout({
-      orientation: 1,
-      groups: [{ size: 524 }, { size: 163 }],
+      orientation: 0,
+      groups: [{ size: 524 }, { size: 240 }],
     })
     harness.modelVsCodeStackedRowSizing()
     const wiki = harness.groups[1]!.tabs.find(
@@ -1534,7 +1524,7 @@ test('in VS Code, a Wiki recording visit in the learner’s uneven stack of two 
     }
     await harness.reader.action('return-wiki')
 
-    // Assert: three rows of one height during the visit, confirmed; the learner's two rows at their own sizes after the Return, with the captured source left in the learner's first group and the parked Application behind the Wiki while the Study stays open (row 681's retention, where VS Code parked it in c60-vs-567 and c59-vs-691probe3, row 721).
+    // Assert: three columns of one width during the visit, confirmed; the learner's two columns at their own sizes after the Return, with the captured source left in the learner's first group and the parked Application behind the Wiki while the Study stays open (row 681's retention).
     assert.deepEqual(
       {
         visit,
@@ -1544,16 +1534,16 @@ test('in VS Code, a Wiki recording visit in the learner’s uneven stack of two 
       {
         visit: {
           layout: {
-            orientation: 1,
-            groups: [{ size: 229 }, { size: 229 }, { size: 229 }],
+            orientation: 0,
+            groups: [{ size: 255 }, { size: 255 }, { size: 255 }],
           },
           layoutConfirmed: true,
           reason: undefined,
           readiness: 'ready',
         },
         layoutAfterReturn: {
-          orientation: 1,
-          groups: [{ size: 524 }, { size: 163 }],
+          orientation: 0,
+          groups: [{ size: 524 }, { size: 240 }],
         },
         tabsAfterReturn: [
           ['article-source.ts', 'Captured-source.mts'],
@@ -1662,7 +1652,7 @@ for (const grid of [
   'a row split into columns',
   'a column split into rows',
 ] as const)
-  // Value: protects=the learner's nested grid through a Repository Wiki recording visit and its article Return in VS Code: the Wiki's group stands in a stack of rows that the visit's newGroupAbove leaves with a row at the minimum height, the learner's second row split into columns or the learner's first column split into rows, so the visit stacks that stack's rows at one height, keeping the other split as the learner has it, before the focus return activates the Wiki's group; its arrangement stays confirmed and the Return gives the learner's grid back at its sizes; fails_when=the visit leaves the nested row at the minimum height because row 691's stacking takes only a root stack of single groups, the focus return expands the Wiki's group along its row and its column, and the Study reports "The Study arrangement is not confirmed: the editor grid no longer has the sizes of the confirmed layout…" while the Return gives nothing back; why_new=Cycle 0046 row 704; seam=articleRecordingLayoutHarness, useNativeLayout with a nested grid, focusMutableDraft (the learner's file in the third group), modelVsCodeStackedRowSizing, focusWebviewTabKeepingTextEditorReport (View recording pressed in the Wiki), openRepositoryEvidence with the recording, the presentation state, the return-wiki action and editorLayout
+  // Value: protects=the learner's nested grid through a Repository Wiki recording visit and its article Return in VS Code: the Wiki's group stands in an uneven horizontal split that the visit's newGroupLeft leaves with a column at the 220 px minimum width (the learner's first row split into columns, or the learner's second column split into rows), so the visit spaces that split's columns at one width, keeping the orthogonal split as the learner has it, before the focus return activates the Wiki's group; its arrangement stays confirmed and the Return gives the learner's grid back at its sizes; fails_when=the visit leaves the nested column at the 220 px minimum width, the focus return expands the Wiki's group along its row and its column, and the Study reports "The Study arrangement is not confirmed: the editor grid no longer has the sizes of the confirmed layout…" while the Return gives nothing back; why_new=Cycle 0046 row 704 (updated for Cycle 0173 horizontal newGroupLeft and 220 px minimum width); seam=articleRecordingLayoutHarness, useNativeLayout with a nested grid, focusMutableDraft (the learner's file in the third group), modelVsCodeStackedRowSizing, focusWebviewTabKeepingTextEditorReport (View recording pressed in the Wiki), openRepositoryEvidence with the recording, the presentation state, the return-wiki action and editorLayout
   test(`in VS Code, a Wiki recording visit in the learner’s grid with ${grid} stays confirmed, and the article Return gives the grid back at its sizes`, async () => {
     // Arrange: article-source.ts in the first group, the Repository Wiki in the second, where the learner pressed View recording, and the learner's notes.md in the third.
     const learnerGrid =
@@ -1670,15 +1660,15 @@ for (const grid of [
         ? {
             orientation: 1,
             groups: [
-              { size: 524 },
-              { size: 163, groups: [{ size: 550 }, { size: 550 }] },
+              { size: 340, groups: [{ size: 524 }, { size: 240 }] },
+              { size: 340 },
             ],
           }
         : {
             orientation: 0,
             groups: [
-              { size: 550, groups: [{ size: 524 }, { size: 163 }] },
-              { size: 550 },
+              { size: 524 },
+              { size: 240, groups: [{ size: 340 }, { size: 340 }] },
             ],
           }
     const harness = await articleRecordingLayoutHarness()
@@ -1709,7 +1699,7 @@ for (const grid of [
       }
       await harness.reader.action('return-wiki')
 
-      // Assert: the stack with the Wiki's group at one height during the visit, confirmed; the learner's grid at its own sizes after the Return.
+      // Assert: the horizontal split holding the Wiki's group at one width during the visit, confirmed; the learner's grid at its own sizes after the Return.
       assert.deepEqual(
         { visit, layoutAfterReturn: harness.editorLayout() },
         {
@@ -1719,19 +1709,19 @@ for (const grid of [
                 ? {
                     orientation: 1,
                     groups: [
-                      { size: 229 },
-                      { size: 229 },
-                      { size: 229, groups: [{ size: 550 }, { size: 550 }] },
+                      {
+                        size: 340,
+                        groups: [{ size: 255 }, { size: 255 }, { size: 255 }],
+                      },
+                      { size: 340 },
                     ],
                   }
                 : {
                     orientation: 0,
                     groups: [
-                      {
-                        size: 550,
-                        groups: [{ size: 229 }, { size: 229 }, { size: 229 }],
-                      },
-                      { size: 550 },
+                      { size: 255 },
+                      { size: 255 },
+                      { size: 255, groups: [{ size: 340 }, { size: 340 }] },
                     ],
                   },
             layoutConfirmed: true,
@@ -1745,14 +1735,14 @@ for (const grid of [
     }
   })
 
-// Value: protects=row 695's reason after the article Return in the learner's uneven stack in VS Code: View recording pressed again in the Wiki (the learner's second visit, with the Study set aside behind the article, row 681's retained Application parked in the Wiki's group and the captured source behind the learner's front tab, as c61-cu-695c's 5-after-return.json reads) brings the Study back: the parked Application moves into its new group, the rows stand at one height before the Wiki's row at the minimum height is activated, the layout is confirmed with no reason, and the second Return gives the learner's 524 and 163 px back; fails_when=the move's watch reads the end of the editor's report of the text editor that was active before the new group (the report the new empty group keeps until the pane stands in front of it) as the learner leaving that file, so the visit is refused with "The recording is not shown: it could not be loaded (Native pane, group or focus changed while presentation waited; the learner arrangement was preserved.)…", before its rows are stacked, and the focus return expands the Wiki's row to 70/70/547 with the Application's re-created group at column 1 (C61 c61-vs-695); why_new=Cycle 0046 row 710; seam=articleRecordingLayoutHarness, useNativeLayout with the uneven stack, modelVsCodeStackedRowSizing, keepTextEditorReportAfterNewGroup, focusWebviewTabKeepingTextEditorReport (View recording pressed in the Wiki), focusExistingSource (the replay's stop in the captured source before Return to Wiki), focusMutableDraft (the learner's front tab of the first group after the Return), openRepositoryEvidence with the recording twice, the return-wiki action, presentationState, editorLayout and the groups' tabs
-test('in VS Code, View recording pressed again in the Wiki after the article Return in the learner’s uneven stack brings the set-aside Study back confirmed, and its Return gives both rows back', async () => {
-  // Arrange: the learner's rows are 524 and 163 px high; the first visit and its article Return left the Study set aside behind the article, with the Application parked behind the Wiki.
+// Value: protects=row 695's reason after the article Return in the learner's uneven columns in VS Code: View recording pressed again in the Wiki (the learner's second visit, with the Study set aside behind the article, row 681's retained Application parked in the Wiki's group and the captured source behind the learner's front tab) brings the Study back: the parked Application moves into its new group, the columns stand at one width before the Wiki's column at the 220 px minimum width is activated, the layout is confirmed with no reason, and the second Return gives the learner's 524 and 240 px back; fails_when=the move's watch reads the end of the editor's report of the text editor that was active before the new group as the learner leaving that file, so the visit is refused before its columns are spaced, and the focus return expands the Wiki's column; why_new=Cycle 0046 row 710 (updated for Cycle 0173 horizontal newGroupLeft and 220 px minimum width); seam=articleRecordingLayoutHarness, useNativeLayout with uneven horizontal columns, modelVsCodeStackedRowSizing, keepTextEditorReportAfterNewGroup, focusWebviewTabKeepingTextEditorReport (View recording pressed in the Wiki), focusExistingSource (the replay's stop in the captured source before Return to Wiki), focusMutableDraft (the learner's front tab of the first group after the Return), openRepositoryEvidence with the recording twice, the return-wiki action, presentationState, editorLayout and the groups' tabs
+test('in VS Code, View recording pressed again in the Wiki after the article Return in the learner’s uneven columns brings the set-aside Study back confirmed, and its Return gives both columns back', async () => {
+  // Arrange: the learner's columns are 524 and 240 px wide; the first visit and its article Return left the Study set aside behind the article, with the Application parked behind the Wiki.
   const harness = await articleRecordingLayoutHarness()
   try {
     harness.useNativeLayout({
-      orientation: 1,
-      groups: [{ size: 524 }, { size: 163 }],
+      orientation: 0,
+      groups: [{ size: 524 }, { size: 240 }],
     })
     harness.modelVsCodeStackedRowSizing()
     harness.keepTextEditorReportAfterNewGroup()
@@ -1827,8 +1817,8 @@ test('in VS Code, View recording pressed again in the Wiki after the article Ret
         secondVisit: {
           refusal: undefined,
           layout: {
-            orientation: 1,
-            groups: [{ size: 229 }, { size: 229 }, { size: 229 }],
+            orientation: 0,
+            groups: [{ size: 255 }, { size: 255 }, { size: 255 }],
           },
           layoutConfirmed: true,
           reason: undefined,
@@ -1839,8 +1829,8 @@ test('in VS Code, View recording pressed again in the Wiki after the article Ret
           ],
         },
         layoutAfterSecondReturn: {
-          orientation: 1,
-          groups: [{ size: 524 }, { size: 163 }],
+          orientation: 0,
+          groups: [{ size: 524 }, { size: 240 }],
         },
       },
     )
@@ -2241,7 +2231,10 @@ test('in VS Code, a Wiki recording visit with recorded values ends with the lear
           activeTextEditor: 'Captured-source.mts (codebook-source)',
           layout: {
             orientation: 1,
-            groups: [{ size: 229 }, { size: 229 }, { size: 229 }],
+            groups: [
+              { size: 343, groups: [{ size: 0.5 }, { size: 0.5 }] },
+              { size: 344 },
+            ],
           },
           focusCommands: [
             'workbench.action.focusFirstEditorGroup',

@@ -281,6 +281,18 @@ export async function workspaceHarness(
   const saveStatus = createStatusItem()
   /** The identifier of every status bar item the reader created, in order; the first one is `saveStatus`, a later one would be a second control in the status bar. */
   const createdStatusItemIds: string[] = []
+  /** Every native terminal created through `editor.window.createTerminal`, with its requested options, target column, written chunks, and disposal state. */
+  const createdTerminals: {
+    readonly name: string
+    readonly location: unknown
+    readonly isTransient: unknown
+    readonly openedInColumn: number | undefined
+    readonly lockedAtOpen: boolean
+    readonly output: string[]
+    showCalls: number
+    disposed: boolean
+    closeAsUser(): void
+  }[] = []
   let changed = (): void => {}
   const disposable = () => ({ dispose(): void {} })
   let outlineUpdates = 0
@@ -1849,14 +1861,15 @@ export async function workspaceHarness(
   }
 
   /**
-   * Inserts the native empty group used by App preparation, preserving old tabs and their group objects; the newGroupAbove command calls it with the first main group active. The new group becomes the active one and takes the keyboard only from the editor area or the page body: a view, the chat view among them, and a side bar keep it (VS Code 1.140.0 `workbench.desktop.main.js` 990:31741, Cursor 17388:33629).
-   * @example insertNativeAppGroup() // former main column one becomes column two, with its tabs intact
+   * Inserts the native empty group used by App or output-terminal preparation, preserving old tabs and their group objects; `newGroupLeft` inserts horizontally (`targetOrientation: 0`) and `newGroupAbove` inserts vertically (`targetOrientation: 1`) with the first main group active.
+   * @param targetOrientation - `0` for horizontal left split (`newGroupLeft`, minimum width 220 px), `1` for vertical top split (`newGroupAbove`, minimum height 70 px).
+   * @example insertNativeAppGroup(0) // former main column one becomes column two, side by side
    */
-  function insertNativeAppGroup(): void {
+  function insertNativeAppGroup(targetOrientation: 0 | 1 = 0): void {
     assert.equal(activeTabGroup.viewColumn, 1)
     // The command acts on the active part's active group: a chat part that is still the active one would get the new group, as Cursor 3.23.12's split did (C61 c61-702-probe step 3: `workbench.action.splitEditor` with the chat input focused added a group to the chat part, holding one of its tabs; Cycle 0046 row 702).
     assert.equal(Boolean(separateEditorPart?.lastActive), false)
-    const aboveFirstLeaf = (node: unknown, orientation: number): unknown => {
+    const beforeFirstLeaf = (node: unknown, orientation: number): unknown => {
       if (
         node &&
         typeof node === 'object' &&
@@ -1866,7 +1879,7 @@ export async function workspaceHarness(
         const [first, ...rest] = node.groups
         // Split only the first leaf; every other original sibling retains its size and position.
         if (
-          orientation === 1 &&
+          orientation === targetOrientation &&
           first &&
           typeof first === 'object' &&
           !('groups' in first)
@@ -1884,7 +1897,7 @@ export async function workspaceHarness(
           }
         return {
           ...node,
-          groups: [aboveFirstLeaf(first, 1 - orientation), ...rest],
+          groups: [beforeFirstLeaf(first, 1 - orientation), ...rest],
         }
       }
       return {
@@ -1899,21 +1912,28 @@ export async function workspaceHarness(
         ? Number(editorLayout.orientation)
         : 0
     const sizedLayout = structuredClone(editorLayout),
-      pixelRows = stackOfRowsAtFirstLeaf(sizedLayout)
-    // Both editors' split view sizes the stack of rows the first group stands in, at the root or in a column (rows 691, 703 and 704); a grid in proportions keeps the fake's halving of the first leaf.
-    if (pixelRows) {
-      const [added, ...kept] = rowsAfterNewGroupAbove(pixelRows.map(layoutSize))
-      pixelRows.splice(
+      pixelSplit = splitAlongAxisAtFirstLeaf(sizedLayout, targetOrientation),
+      minimumPx =
+        targetOrientation === 1
+          ? GROUP_MINIMUM_PX.height
+          : GROUP_MINIMUM_PX.width
+    // Both editors' split view sizes the split the first group stands in along the insertion axis; a grid in proportions keeps halving the first leaf.
+    if (pixelSplit) {
+      const [added, ...kept] = sizesAfterNewGroupBefore(
+        pixelSplit.map(layoutSize),
+        minimumPx,
+      )
+      pixelSplit.splice(
         0,
-        pixelRows.length,
+        pixelSplit.length,
         { size: added },
-        ...pixelRows.map((row, index) => ({
-          ...Object(row),
+        ...pixelSplit.map((sibling, index) => ({
+          ...Object(sibling),
           size: kept[index],
         })),
       )
       editorLayout = sizedLayout
-    } else editorLayout = aboveFirstLeaf(editorLayout, orientation)
+    } else editorLayout = beforeFirstLeaf(editorLayout, orientation)
     const rootChildren = layoutChildren(editorLayout),
       soleChildren =
         rootChildren?.length === 1 ? layoutChildren(rootChildren[0]) : undefined
@@ -2209,44 +2229,43 @@ export async function workspaceHarness(
     ).node
   }
   /**
-   * Finds the stack of rows that the first group of a layout given in pixels stands in, the stack `modelVsCodeStackedRowSizing` sizes as VS Code's split view does when `workbench.action.newGroupAbove` adds a row above that group: the root's rows, or the rows of the first column when the root stands in columns and its first column is split into rows (a nested split lies across its parent's, `getEditorLayout` alternating the orientation by depth); called by the fake `workbench.action.newGroupAbove` (Cycle 0046 rows 691 and 704).
-   * @param layout - The fake editor's layout, or a copy of it that the caller sizes in place.
-   * @returns The stack's rows, the very objects of the given layout, when the first group's own split stacks two or more rows that are all given in pixels; `undefined` for a first group whose split is a row of columns, and for proportions.
-   * @example
-   * stackOfRowsAtFirstLeaf({ orientation: 1, groups: [{ size: 524 }, { size: 163 }] }) // => [{ size: 524 }, { size: 163 }]
-   * stackOfRowsAtFirstLeaf({ orientation: 0, groups: [{ size: 550, groups: [{ size: 524 }, { size: 163 }] }, { size: 550 }] }) // => [{ size: 524 }, { size: 163 }]
+   * Finds the pixel split along `targetOrientation` that the first group stands in (root or nested), sized as VS Code's split view does on `newGroupLeft` (`0`) or `newGroupAbove` (`1`).
    */
-  function stackOfRowsAtFirstLeaf(layout: unknown): unknown[] | undefined {
+  function splitAlongAxisAtFirstLeaf(
+    layout: unknown,
+    targetOrientation: 0 | 1,
+  ): unknown[] | undefined {
     let split = layout,
-      stacksRows = Reflect.get(Object(layout), 'orientation') === 1
-    // Down the first child of every split to the first group; each level lies across the one above it.
+      orientation = Reflect.get(Object(layout), 'orientation') === 1 ? 1 : 0
     for (;;) {
       const children = layoutChildren(split)
       if (!children?.length) return undefined
       const first = children[0]
       if (!layoutChildren(first))
-        return stacksRows &&
+        return orientation === targetOrientation &&
           children.length > 1 &&
           children.every((child) => layoutSize(child) > 1)
           ? children
           : undefined
       split = first
-      stacksRows = !stacksRows
+      orientation = 1 - orientation
     }
   }
   /**
-   * Reads the heights of a layout's rows when the layout is a stack of two or more groups at its root, each given in pixels; asked by `removeEmptiedGroup` before it removes an emptied row (Cycle 0046 row 703).
-   * @param layout - The fake editor's layout.
-   * @returns The rows' heights, top to bottom; `undefined` for columns, a nested split, proportions and a single group.
-   * @example rootPixelRows({ orientation: 1, groups: [{ size: 109 }, { size: 107 }, { size: 107 }] }) // => [109, 107, 107]
+   * Reads a flat root split's pixel sizes (either columns `0` or rows `1`) before `removeEmptiedGroup` removes an emptied group.
    */
-  function rootPixelRows(layout: unknown): number[] | undefined {
-    const rows = layoutChildren(layout)
-    return Reflect.get(Object(layout), 'orientation') === 1 &&
-      rows &&
-      rows.length > 1 &&
-      rows.every((row) => !layoutChildren(row) && layoutSize(row) > 1)
-      ? rows.map(layoutSize)
+  function rootPixelSplit(
+    layout: unknown,
+  ): { orientation: 0 | 1; sizes: number[] } | undefined {
+    const orientation = Reflect.get(Object(layout), 'orientation')
+    const siblings = layoutChildren(layout)
+    return (orientation === 0 || orientation === 1) &&
+      siblings &&
+      siblings.length > 1 &&
+      siblings.every(
+        (sibling) => !layoutChildren(sibling) && layoutSize(sibling) > 1,
+      )
+      ? { orientation, sizes: siblings.map(layoutSize) }
       : undefined
   }
   /**
@@ -2280,28 +2299,33 @@ export async function workspaceHarness(
     )
   }
   /**
-   * Sizes the rows after `workbench.action.newGroupAbove` adds a row above the first one, as VS Code 1.140.0's split view does with its default `workbench.editor.splitSizing` ("auto"): rows within 2 px of each other are distributed evenly (`areViewsDistributed`, `workbench.desktop.main.js` 540:77201; `distributeViewSizes`, 540:71277); otherwise the new row takes half of the row it splits (`addView`, 540:72177) and the height that is now missing is taken from the last row upward, each down to the minimum, the new row last (`relayout` with the new row at low priority, 540:73529 and 540:73732). Cursor 3.23.12 gives the same (c60-cu-567: 328/329 gave 219/219/219). Called by `insertNativeAppGroup` for every stack of rows given in pixels (Cycle 0046 row 703).
-   * @param rows - The heights of the stacked rows before the insertion, top to bottom.
-   * @returns The heights of the rows after it, the new row first.
+   * Sizes siblings after `workbench.action.newGroupLeft` or `workbench.action.newGroupAbove` inserts a group before the first one, as VS Code 1.140.0's split view does with its default `workbench.editor.splitSizing` ("auto"): siblings within 2 px of each other are distributed evenly; otherwise the new group takes half of the first sibling (clamped to at least `minimumPx`) and the missing span is taken from the last sibling backward, each giving only what it has above `minimumPx`.
+   * @param siblings - The widths or heights of the existing siblings along the split axis before insertion.
+   * @param minimumPx - The axis minimum (220 px horizontally, 70 px vertically).
+   * @returns The sibling sizes after insertion, the new group first.
    * @example
-   * rowsAfterNewGroupAbove([343, 344]) // => [229, 229, 229]
-   * rowsAfterNewGroupAbove([524, 163]) // => [262, 355, 70] (VS Code 1.140.0, Cycle 0046 c59-vs-691probe4)
+   * sizesAfterNewGroupBefore([343, 344], 70) // => [229, 229, 229]
+   * sizesAfterNewGroupBefore([524, 163], 70) // => [262, 355, 70]
    */
-  function rowsAfterNewGroupAbove(rows: readonly number[]): number[] {
-    const total = rows.reduce((sum, row) => sum + row, 0)
-    // Rows that are distributed already stay distributed, the new one among them.
-    if (Math.max(...rows) - Math.min(...rows) <= 2) {
-      const even = Math.floor(total / (rows.length + 1))
+  function sizesAfterNewGroupBefore(
+    siblings: readonly number[],
+    minimumPx: number,
+  ): number[] {
+    const total = siblings.reduce((sum, size) => sum + size, 0)
+    // Siblings that are distributed already stay distributed, the new one among them.
+    if (Math.max(...siblings) - Math.min(...siblings) <= 2) {
+      const even = Math.floor(total / (siblings.length + 1))
       return [
-        total - even * rows.length,
-        ...Array.from({ length: rows.length }, () => even),
+        total - even * siblings.length,
+        ...Array.from({ length: siblings.length }, () => even),
       ]
     }
-    const sized = [rows[0]! / 2, ...rows]
-    let missing = rows[0]! / 2
-    // From the last row up to the new one, each row gives what it has above the minimum.
+    const insertedSize = Math.max(minimumPx, siblings[0]! / 2)
+    const sized = [insertedSize, ...siblings]
+    let missing = insertedSize
+    // From the last sibling back to the new one, each gives only what it has above its axis minimum.
     for (let index = sized.length - 1; index >= 0 && missing > 0; index--) {
-      const given = Math.min(missing, sized[index]! - GROUP_MINIMUM_PX.height)
+      const given = Math.max(0, Math.min(missing, sized[index]! - minimumPx))
       sized[index]! -= given
       missing -= given
     }
@@ -2899,13 +2923,14 @@ export async function workspaceHarness(
     // Both editors leave a maximization when a group is removed from their grid, and the groups that remain have the sizes they had before it (the grid's `removeView` exits the maximized view first).
     maximizedEditorGroup = false
     // A root stack of rows in pixels keeps the editor area's height, as the split view's removal does (row 703); other grids lose the leaf alone.
-    const rowsBefore = rootPixelRows(editorLayout)
-    editorLayout = rowsBefore
+    const splitBefore = rootPixelSplit(editorLayout)
+    editorLayout = splitBefore
       ? {
-          orientation: 1,
-          groups: rowsAfterRemoval(rowsBefore, main.indexOf(emptied)).map(
-            (size) => ({ size }),
-          ),
+          orientation: splitBefore.orientation,
+          groups: rowsAfterRemoval(
+            splitBefore.sizes,
+            main.indexOf(emptied),
+          ).map((size) => ({ size })),
         }
       : layoutWithoutLeaf(editorLayout, main.indexOf(emptied))
     groups.splice(groups.indexOf(emptied), 1)
@@ -3175,10 +3200,12 @@ export async function workspaceHarness(
     )
   }
   /**
-   * Adds the empty main-editor group below the active group, as `workbench.action.newGroupBelow` does with the main editor holding the keyboard (Cursor 3.30.14, Cycle 0134 Step 0 U4: from the first group it created a group below it, which became the main editor's last active group): the new group takes the next column, every later group (the Agent part's) moves one column on, the new group is the active one, and no text editor is active. The model splits a main editor of one group only.
-   * @example insertNativeGroupBelowActiveGroup() // column 2 is the new empty group; the Agent part's group moves to column 3
+   * Adds the empty main-editor group beside (right or below) the active group, as `workbench.action.newGroupRight` / `workbench.action.newGroupBelow` does with the main editor holding the keyboard: the new group takes the next column, every later group (the Agent part's) moves one column on, the new group is the active one, and no text editor is active. Preserves pixel splits when the sole group carries a measured span along `targetOrientation`.
+   * @example insertNativeGroupBesideActiveGroup(0) // column 2 is the new empty group; the Agent part's group moves to column 3
    */
-  function insertNativeGroupBelowActiveGroup(): void {
+  function insertNativeGroupBesideActiveGroup(
+    targetOrientation: 0 | 1 = 0,
+  ): void {
     // The command acts on the active part's active group: a chat that is still the active part would get the group.
     assert.equal(Boolean(separateEditorPart?.lastActive), false)
     const mainGroups = groups.filter(
@@ -3187,7 +3214,7 @@ export async function workspaceHarness(
     assert.equal(
       mainGroups.length,
       1,
-      'the model of newGroupBelow splits a main editor of one group only',
+      'the model of newGroupRight/newGroupBelow splits a main editor of one group only',
     )
     const column = activeTabGroup.viewColumn + 1
     for (const group of groups)
@@ -3196,7 +3223,22 @@ export async function workspaceHarness(
       current.viewColumn = groups.find((group) =>
         group.tabs.includes(current.nativeTab),
       )?.viewColumn
-    editorLayout = { orientation: 1, groups: [{}, {}] }
+    const currentLayout = editorLayout as
+      { orientation?: number; groups?: { size?: number }[] } | undefined
+    const soleSize =
+      currentLayout?.orientation === targetOrientation &&
+      currentLayout.groups?.length === 1 &&
+      typeof currentLayout.groups[0]?.size === 'number' &&
+      currentLayout.groups[0].size > 1
+        ? currentLayout.groups[0].size
+        : undefined
+    editorLayout = {
+      orientation: targetOrientation,
+      groups:
+        soleSize !== undefined
+          ? [{ size: soleSize / 2 }, { size: soleSize / 2 }]
+          : [{ size: 0.5 }, { size: 0.5 }],
+    }
     const created: (typeof groups)[number] = { viewColumn: column, tabs: [] }
     groups.push(created)
     groups.sort((left, right) => left.viewColumn - right.viewColumn)
@@ -4955,24 +4997,29 @@ export async function workspaceHarness(
               activeTextEditorChanged(sourceFocusOnArrange)
             return
           }
-          if (name === 'workbench.action.newGroupAbove') {
-            const groupBelow = activeTabGroup,
+          if (
+            name === 'workbench.action.newGroupLeft' ||
+            name === 'workbench.action.newGroupAbove'
+          ) {
+            const targetOrientation =
+              name === 'workbench.action.newGroupAbove' ? 1 : 0
+            const groupBeside = activeTabGroup,
               mainGroupsBefore = groups.filter(
                 (group) => group !== separateEditorPart?.group,
               ).length
-            insertNativeAppGroup()
-            // Cursor 3.30.14 closes the main editor's only group, empty because its lock was removed or a tab close emptied it, as soon as a group is added above it, within the same command and whatever its lock (Cycle 0133 /ship QA: pass 1 isolation lock, unlock, New Group Above; pass 2 smoke S3 and probes after Close All Editors and after closing the locked group's last editor).
-            const below = currentGroupOf(groupBelow)
+            insertNativeAppGroup(targetOrientation)
+            // Cursor 3.30.14 closes the main editor's only group, empty because its lock was removed or a tab close emptied it, as soon as a group is added beside/above it, within the same command and whatever its lock.
+            const beside = currentGroupOf(groupBeside)
             if (
               closesEmptiedGroupAtInsertion &&
               mainGroupsBefore === 1 &&
-              below &&
-              !below.tabs.length &&
+              beside &&
+              !beside.tabs.length &&
               [...unlockedGroups, ...groupsEmptiedByClose].some(
-                (group) => currentGroupOf(group) === below,
+                (group) => currentGroupOf(group) === beside,
               )
             )
-              removeEmptiedGroup(below)
+              removeEmptiedGroup(beside)
             // The editor reports the new group active only after the command answered.
             if (activatesNewGroupLateAfterInsertion) {
               const inserted = activeTabGroup
@@ -4985,10 +5032,14 @@ export async function workspaceHarness(
             }
             return
           }
-          if (name === 'workbench.action.newGroupBelow') {
-            if (newGroupBelowFails)
-              throw new Error('workbench.action.newGroupBelow is unavailable')
-            insertNativeGroupBelowActiveGroup()
+          if (
+            name === 'workbench.action.newGroupRight' ||
+            name === 'workbench.action.newGroupBelow'
+          ) {
+            if (newGroupBelowFails) throw new Error(`${name} is unavailable`)
+            insertNativeGroupBesideActiveGroup(
+              name === 'workbench.action.newGroupBelow' ? 1 : 0,
+            )
             return
           }
           if (name === 'workbench.action.lockEditorGroup') {
@@ -5410,21 +5461,16 @@ export async function workspaceHarness(
               : constrainedStudyGridGroups === 3
                 ? {
                     orientation: 0,
-                    groups: [
-                      { size: 220, groups: [{ size: 70 }, { size: 70 }] },
-                      { size: 220 },
-                    ],
+                    groups: [{ size: 220 }, { size: 220 }, { size: 220 }],
                   }
-                : // The summary composition's two groups, the Application above the recorded source, settle at sizes the editor chose.
-                  { orientation: 1, groups: [{ size: 100 }, { size: 40 }] }
+                : // The summary composition's two groups, the Application beside the recorded source, settle at sizes the editor chose.
+                  { orientation: 0, groups: [{ size: 300 }, { size: 140 }] }
             editorLayout = transientLayout
               ? {
                   orientation: 0,
                   groups: [
-                    {
-                      size: 0.5,
-                      groups: [{ size: 0.5 }, { size: 475.83333333333326 }],
-                    },
+                    { size: 0.5 },
+                    { size: 475.83333333333326 },
                     { size: 659.5 },
                   ],
                 }
@@ -5623,6 +5669,138 @@ export async function workspaceHarness(
           return createdStatusItemIds.length === 1
             ? saveStatus
             : createStatusItem()
+        },
+        createTerminal: (options: {
+          name: string
+          pty: {
+            onDidWrite: (listener: (data: string) => void) => {
+              dispose(): void
+            }
+            open(initialDimensions?: unknown): void
+            close(): void
+          }
+          location?: { viewColumn?: number; preserveFocus?: boolean }
+          isTransient?: boolean
+        }) => {
+          const isMainGroup = (group: (typeof groups)[number]): boolean =>
+            group !== separateEditorPart?.group &&
+            !floatingEditorWindow?.groups.includes(group)
+          const requestedColumn = options.location?.viewColumn
+          const requestedGroup =
+            requestedColumn === undefined
+              ? undefined
+              : groups.find(
+                  (group) =>
+                    isMainGroup(group) && group.viewColumn === requestedColumn,
+                )
+          // Match real VS Code/Cursor locked-group behavior: an editor terminal requested into a locked main group redirects to another unlocked main group, or opens a new unlocked main group beside it if every main group is locked.
+          const lockedAtOpen = Boolean(requestedGroup?.locked)
+          let targetGroup = lockedAtOpen
+            ? groups.find((group) => isMainGroup(group) && !group.locked)
+            : requestedGroup
+          let createdRedirectGroup: (typeof groups)[number] | undefined
+          if (lockedAtOpen && !targetGroup && requestedGroup) {
+            const nextColumn =
+              Math.max(
+                0,
+                ...groups.filter(isMainGroup).map((g) => g.viewColumn),
+              ) + 1
+            for (const group of groups)
+              if (group.viewColumn >= nextColumn) group.viewColumn++
+            createdRedirectGroup = { viewColumn: nextColumn, tabs: [] }
+            groups.push(createdRedirectGroup)
+            groups.sort((left, right) => left.viewColumn - right.viewColumn)
+            targetGroup = createdRedirectGroup
+          }
+          const terminalTab: (typeof groups)[number]['tabs'][number] = {
+            label: options.name,
+            input: new TabInputTerminal(),
+            isPreview: false,
+          }
+          if (targetGroup) {
+            targetGroup.tabs.push(terminalTab)
+            targetGroup.activeTab = terminalTab
+            const preservesFocus = options.location?.preserveFocus === true
+            if (!preservesFocus) {
+              activeTabGroup = targetGroup
+              leaveChatForMainEditor()
+              innerFocusedPanel = undefined
+              if (!keyboardInView && !keyboardInSideBar) keyboardOnBody = true
+            }
+            if (!preservesFocus || targetGroup === activeTabGroup) {
+              endTextEditorReportKeptAtNewGroup(targetGroup)
+              activeTextEditorChanged(undefined)
+            }
+            for (const listener of tabChangeListeners)
+              listener({ opened: [terminalTab], closed: [], changed: [] })
+            if (replacesGroupObjectsOnTabChanges)
+              replaceGroupObjects([], createdRedirectGroup)
+            else
+              changedGroups({
+                opened: createdRedirectGroup ? [createdRedirectGroup] : [],
+                closed: [],
+                changed: [targetGroup],
+              })
+          }
+          const output: string[] = []
+          const subscription = options.pty.onDidWrite((chunk) => {
+            output.push(chunk)
+          })
+          const removeTerminalTab = (): void => {
+            if (!targetGroup) return
+            const currentGroup = currentGroupOf(targetGroup)
+            if (!currentGroup) return
+            const tabIndex = currentGroup.tabs.indexOf(terminalTab)
+            if (tabIndex === -1) return
+            currentGroup.tabs.splice(tabIndex, 1)
+            if (currentGroup.activeTab === terminalTab)
+              currentGroup.activeTab = currentGroup.tabs.at(-1)
+            for (const listener of tabChangeListeners)
+              listener({ opened: [], closed: [terminalTab], changed: [] })
+            if (
+              closeDisposedPanelTabsLater &&
+              currentGroup.tabs.length === 0 &&
+              !currentGroup.locked
+            )
+              removeEmptiedGroup(currentGroup)
+            else if (replacesGroupObjectsOnTabChanges) replaceGroupObjects()
+            else
+              changedGroups({ opened: [], closed: [], changed: [currentGroup] })
+          }
+          const record = {
+            name: options.name,
+            location: options.location,
+            isTransient: options.isTransient,
+            openedInColumn: targetGroup?.viewColumn,
+            lockedAtOpen,
+            output,
+            showCalls: 0,
+            disposed: false,
+            closeAsUser(): void {
+              if (record.disposed) return
+              record.disposed = true
+              subscription.dispose()
+              removeTerminalTab()
+              options.pty.close()
+            },
+          }
+          createdTerminals.push(record)
+          queueMicrotask(() => {
+            if (!record.disposed) options.pty.open()
+          })
+          return {
+            name: options.name,
+            show(): void {
+              record.showCalls++
+            },
+            dispose(): void {
+              if (record.disposed) return
+              record.disposed = true
+              subscription.dispose()
+              removeTerminalTab()
+              options.pty.close()
+            },
+          }
         },
         state: windowStateForExtension,
         onDidChangeWindowState: (
@@ -6534,6 +6712,7 @@ export async function workspaceHarness(
     },
     saveStatus,
     createdStatusItemIds,
+    createdTerminals,
     reader,
     createReader,
     groups,

@@ -567,6 +567,7 @@ export class NodeProcessRun {
     const launched = await preparation.resolveLaunch()
     signal.throwIfAborted()
     await preparation.beforeLaunch?.(signal)
+    signal.throwIfAborted()
     const server = await this.launchServer(launched, preparation)
     const attachSignal = AbortSignal.any([
       signal,

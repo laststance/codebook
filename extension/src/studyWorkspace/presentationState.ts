@@ -881,6 +881,24 @@ export class PresentationReceipts {
     )
   }
 
+  /** Says whether a measured layout is a flat horizontal retained grid with the expected column count (rejecting bare `{ size: 1 }` placeholders after a failed `setEditorLayout`). */
+  private isFlatRetainedLayout(
+    layout: unknown,
+    expectedGroups: number,
+    expectedOrientation: number,
+  ): boolean {
+    const parsed = editorLayoutSchema.safeParse(layout)
+    if (!parsed.success) return false
+    const { orientation, groups } = parsed.data
+    return (
+      orientation === expectedOrientation &&
+      groups.length === expectedGroups &&
+      groups.every((group) => !group.groups) &&
+      // Reject bare unit-sized `{ size: 1 }` placeholder grids after a failed setEditorLayout while accepting both proportional (`0.5 / 0.5`) and pixel-clamped (`300 / 140`) grids.
+      groups.some((group) => group.size !== 1)
+    )
+  }
+
   /** Accepts a host-clamped Study topology while withholding the proportional layout receipt; cold Open and Restore use this boundary. @example await this.hasRetainedStudyTopology() */
   async hasRetainedStudyTopology(
     signal?: AbortSignal,
@@ -893,8 +911,7 @@ export class PresentationReceipts {
       beforeScopeFocus,
     )
     // Everything after the grid read is synchronous, so the group is read once.
-    const parsed = editorLayoutSchema.safeParse(grid.layout),
-      isNativeComposition = this.host.hasComposition(),
+    const isNativeComposition = this.host.hasComposition(),
       applicationGroup = this.host.applicationGroup
     if (isNativeComposition && applicationGroup)
       return (
@@ -902,23 +919,20 @@ export class PresentationReceipts {
         grid.preservesOtherParts(applicationGroup.count) &&
         isProportionalEditorLayout(applicationGroup.layout, grid.layout)
       )
-    if (isNativeComposition)
-      return (
-        grid.groups.length === LIVE_EDITOR_GROUP_COUNT &&
-        grid.preservesOtherParts(LIVE_EDITOR_GROUP_COUNT) &&
-        parsed.success &&
-        parsed.data.orientation === LIVE_EDITOR_LAYOUT.orientation &&
-        parsed.data.groups.length === LIVE_EDITOR_GROUP_COUNT &&
-        parsed.data.groups.every((group) => !group.groups)
-      )
+    const expectedGroups = isNativeComposition
+      ? LIVE_EDITOR_GROUP_COUNT
+      : STUDY_EDITOR_GROUP_COUNT
+    const expectedOrientation = isNativeComposition
+      ? LIVE_EDITOR_LAYOUT.orientation
+      : HORIZONTAL_EDITOR_ORIENTATION
     return (
-      grid.groups.length === STUDY_EDITOR_GROUP_COUNT &&
-      grid.preservesOtherParts(STUDY_EDITOR_GROUP_COUNT) &&
-      parsed.success &&
-      parsed.data.orientation === HORIZONTAL_EDITOR_ORIENTATION &&
-      parsed.data.groups.length === 2 &&
-      parsed.data.groups[0]?.groups?.length === 2 &&
-      !parsed.data.groups[1]?.groups
+      grid.groups.length === expectedGroups &&
+      grid.preservesOtherParts(expectedGroups) &&
+      this.isFlatRetainedLayout(
+        grid.layout,
+        expectedGroups,
+        expectedOrientation,
+      )
     )
   }
 

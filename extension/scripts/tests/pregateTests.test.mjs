@@ -324,6 +324,7 @@ test('the pre-gate policy declares the script test that reads each repository fi
     claudeSettings: [
       '.claude/restore-product-context.test.mjs',
       `${scriptTests}sessionWatch.test.mjs`,
+      `${scriptTests}guardNodeTestTimeout.test.mjs`,
     ],
     healthChecker: [`${scriptTests}health.test.mjs`],
     shardScript: [`${scriptTests}testShards.test.mjs`],

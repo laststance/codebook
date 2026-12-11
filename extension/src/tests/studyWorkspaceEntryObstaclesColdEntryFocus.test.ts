@@ -47,10 +47,7 @@ test('a Study Open without an Application reservation records the Source and Con
         groupCount: 3,
         layout: {
           orientation: 0,
-          groups: [
-            { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-            { size: 0.45 },
-          ],
+          groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
         },
       },
     )
@@ -3597,7 +3594,7 @@ for (const entry of ['Open replay', 'Open Study Workspace'] as const) {
         assert.equal(harness.groups.length, 4)
         assert.equal(
           harness.commands.filter(
-            (command) => command === 'workbench.action.newGroupAbove',
+            (command) => command === 'workbench.action.newGroupLeft',
           ).length,
           entry === 'Open replay' ? 1 : 0,
         )
@@ -3691,7 +3688,7 @@ for (const phase of [
       assert.equal(
         harness.commands
           .slice(commandsBefore)
-          .includes('workbench.action.newGroupAbove'),
+          .includes('workbench.action.newGroupLeft'),
         false,
       )
       assert.equal(harness.nativePanels().length, 0)

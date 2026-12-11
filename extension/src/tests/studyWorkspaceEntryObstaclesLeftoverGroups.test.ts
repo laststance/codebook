@@ -27,7 +27,7 @@ test('Return to the current pause from a saved item puts the Application in its 
     assert.equal(
       harness.commands
         .slice(commandsBefore)
-        .filter((command) => command === 'workbench.action.newGroupAbove')
+        .filter((command) => command === 'workbench.action.newGroupLeft')
         .length,
       1,
     )
@@ -628,10 +628,10 @@ for (const situation of [
   },
   {
     host: 'Cursor',
-    // Beside Cursor's chat part no layout read at Close proves the main editor, so no sizes are given back (as without the leftover): the learner's groups stay in the rows the live arrangement made, which the fake editor reports with a size of 1 each.
+    // Beside Cursor's chat part no layout read at Close proves the main editor, so no sizes are given back (as without the leftover): the learner's groups stay in the columns the live arrangement left (0.35 and 0.3 from the flat Study layout).
     layoutAfterClose: {
-      orientation: 1,
-      groups: [{ size: 1 }, { size: 1 }],
+      orientation: 0,
+      groups: [{ size: 0.35 }, { size: 0.3 }],
     },
   },
 ] as const)
@@ -710,7 +710,7 @@ for (const situation of [
         },
         {
           layoutConfirmed: true,
-          rows: { orientation: 1, nested: false, count: 3 },
+          rows: { orientation: 0, nested: false, count: 3 },
           applicationColumn: 1,
           actionsColumn: 2,
           sourceColumn: 2,
@@ -808,7 +808,7 @@ test("in VS Code, an agent's Return Current after a reload whose record no longe
         layoutConfirmed: true,
         leftoverGone: true,
         removedColumns: [2],
-        rows: { orientation: 1, nested: false, count: 3 },
+        rows: { orientation: 0, nested: false, count: 3 },
         applicationColumn: 1,
         actionsColumn: 2,
         sourceColumn: 2,
@@ -1622,10 +1622,7 @@ test('a cold Study select after a window reload retires the empty Application gr
         groupCount: 3,
         layout: {
           orientation: 0,
-          groups: [
-            { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-            { size: 0.45 },
-          ],
+          groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
         },
       },
     )
@@ -1705,8 +1702,8 @@ test('a Return records the Application group it claimed for the window after a r
         column: 1,
         groupCount: 3,
         layout: {
-          orientation: 1,
-          groups: [{ size: 0.25 }, { size: 0.25 }, { size: 0.5 }],
+          orientation: 0,
+          groups: [{ size: 0.175 }, { size: 0.175 }, { size: 0.35 }],
         },
       },
     )
@@ -1730,14 +1727,14 @@ test('Close forgets the recorded Application group, so a later empty group at co
       'workbench.action.focusFirstEditorGroup',
     )
     await harness.editor.commands.executeCommand(
-      'workbench.action.newGroupAbove',
+      'workbench.action.newGroupLeft',
     )
     await harness.editor.commands.executeCommand(
       'workbench.action.lockEditorGroup',
     )
     await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
-      orientation: 1,
-      groups: [{ size: 0.25 }, { size: 0.25 }, { size: 0.5 }],
+      orientation: 0,
+      groups: [{ size: 0.175 }, { size: 0.175 }, { size: 0.35 }],
     })
     const learnersGroup = harness.groups.find(
       (group) => group.viewColumn === 1,
@@ -1799,8 +1796,8 @@ test('a Return that retires the Study’s own Context group keeps the record of 
         column: 1,
         groupCount: 2,
         layout: {
-          orientation: 1,
-          groups: [{ size: 0.5 }, { size: 0.5 }],
+          orientation: 0,
+          groups: [{ size: 0.35 }, { size: 0.35 }],
         },
       },
     )
@@ -1852,10 +1849,7 @@ test('a cold Study select after a window reload retires the empty Application gr
           groupCount: 3,
           layout: {
             orientation: 0,
-            groups: [
-              { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-              { size: 0.45 },
-            ],
+            groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
           },
         },
       )
@@ -1944,7 +1938,7 @@ test('a Return that retires the Study Context’s group taken from the MCP-first
     await reader.open()
     const contextGroup = harness.groups.find((group) => group.viewColumn === 1)!
     assert.equal(harness.panelColumn('codebook.studyContext'), 1)
-    harness.failNextCommand('workbench.action.newGroupAbove')
+    harness.failNextCommand('workbench.action.newGroupLeft')
     const state = reader.presentationState()
 
     // Act
@@ -2342,7 +2336,7 @@ test('a cancelled Application preparation whose claimed group the editor refuses
         writer: 'string',
         column: 1,
         groupCount: 2,
-        layout: { orientation: 1, groups: [{ size: 0.5 }, { size: 0.5 }] },
+        layout: { orientation: 0, groups: [{ size: 490 }, { size: 490 }] },
       },
     )
   } finally {
@@ -2480,10 +2474,7 @@ test('a Study select that gives the Context a group of its own records the Appli
         groupCount: 3,
         layout: {
           orientation: 0,
-          groups: [
-            { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-            { size: 0.45 },
-          ],
+          groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
         },
       },
     )
@@ -2540,10 +2531,7 @@ test('a cold Study select after a window reload retires the empty Application gr
           groupCount: 3,
           layout: {
             orientation: 0,
-            groups: [
-              { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-              { size: 0.45 },
-            ],
+            groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
           },
         },
       )
@@ -2616,10 +2604,7 @@ test('a cold Study select after a reload leaves the recorded leftovers untouched
     await harness.reader.select('repository/workspace/overview')
     await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
       orientation: 0,
-      groups: [
-        { size: 0.3, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.7 },
-      ],
+      groups: [{ size: 0.15 }, { size: 0.15 }, { size: 0.7 }],
     })
     const recordBefore = harness.applicationGroupMarkers.get(
       'codebook.applicationGroup.v1',
@@ -2714,10 +2699,7 @@ test('a cold Study select after an editor restart retires the empty Application 
         groupCount: 3,
         layout: {
           orientation: 0,
-          groups: [
-            { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-            { size: 0.45 },
-          ],
+          groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
         },
       },
     )
@@ -2792,10 +2774,7 @@ test('a cold Study select after a reload retires the recorded empty Application 
         groupCount: 3,
         layout: {
           orientation: 0,
-          groups: [
-            { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-            { size: 0.45 },
-          ],
+          groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
         },
       },
     )

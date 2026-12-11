@@ -288,6 +288,14 @@ test('the Study pane Restore after Arrange leaves index.ts in front and the Stud
   const replay = harness.hostOrder!
   try {
     const { indexDraft } = await buildStudyAtArrange(harness)
+    // The 0.2.92 take arranged the Study in the earlier nested split; align the bypassed start state with the restore mark without touching the committed fixture.
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 0,
+      groups: [
+        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
+        { size: 0.45 },
+      ],
+    })
     // The state the Arrange left in the take: index.ts in front of its group, the captured source's group holding the keyboard.
     indexDraft.focus()
     harness.activateEditorGroup(2)
@@ -397,6 +405,11 @@ test("the window state the harness builds for Reload Window with the Study open 
     await buildRecordedStudyAtArrange(harness)
     await harness.reader.openRecording(harness.studyId)
     await harness.controller.settle()
+    // The 0.2.92 take recorded the replay in the earlier vertical split; align the bypassed start state with the reload-window mark without touching the committed fixture.
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 1,
+      groups: [{ size: 0.5 }, { size: 0.5 }],
+    })
     // The take left the captured source's group active; the fake's Recording leaves the Application's.
     harness.activateEditorGroup(2)
     replay.bypass(false)

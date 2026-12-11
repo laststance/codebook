@@ -323,7 +323,7 @@ export class PresentationGuards {
       this.host.summaryComposition &&
       this.host.isTestReplayRestore(input, this.host.presentationState())
     )
-      return this.host.restoreTestReplayArrangement()
+      return this.host.restoreTestReplayArrangement(input.action)
     if (this.host.liveComposition || this.host.summaryComposition) {
       this.host.assertCompositionAllows(input)
       // Selecting the arrangement that is confirmed already changes nothing: it is read once more without taking the focus, and only a layout that no longer holds is arranged again.
@@ -357,6 +357,7 @@ export class PresentationGuards {
       this.host.presentationTransition = transition
       this.host.presentationControlRevision++
       const pending = (async () => {
+        let rollbackDefaultLayout: () => void = () => undefined
         try {
           // Read/Enlarge may hide the other main leaf; restore visibility before measuring the two-pane layout. A chat tab that had the keyboard gets it back below.
           await focusedPane.endReadMaximization(() =>
@@ -375,12 +376,20 @@ export class PresentationGuards {
           )
           this.host.assertLifetime(lifetime)
           focusedPane.assertUndeparted()
+          rollbackDefaultLayout = this.host.resetApplicationLayoutToDefault(
+            input.action,
+          )
           await this.host.arrange(
             transition.cancellation.signal,
             'study',
             false,
             undefined,
             focusedPane.beforeScopeFocus,
+            undefined,
+            input.action === 'select',
+          )
+          rollbackDefaultLayout = this.host.settleDefaultLayoutReset(
+            rollbackDefaultLayout,
           )
           // An arrangement that applied its layout owes no sizes any more; one that arranged nothing (beside a group of the learner's) leaves the groups as an Expand of the reader's left them, and they get their sizes back.
           await this.host.giveGroupSizesBackAfterExpand(() =>
@@ -402,6 +411,7 @@ export class PresentationGuards {
           )
           this.host.confirmCompositionByReceipt()
         } catch (error) {
+          rollbackDefaultLayout()
           this.host.presentationConfirmed = false
           this.host.presentationReason = String(error)
           await this.returnForeignFocusAfterFailure(
@@ -878,6 +888,7 @@ export class PresentationGuards {
     let pending!: Promise<PresentationState>
     // eslint-disable-next-line prefer-const -- the async body compares the shared transition against its own promise.
     pending = (async () => {
+      let rollbackDefaultLayout: () => void = () => undefined
       try {
         // The maximized group can hide the other leaves from getEditorLayout; restore its grid before measuring ratios.
         await focusedPane.endReadMaximization(() =>
@@ -886,12 +897,18 @@ export class PresentationGuards {
         transition.cancellation.signal.throwIfAborted()
         this.host.assertLifetime(lifetime)
         focusedPane.assertCurrent()
+        rollbackDefaultLayout = this.host.resetApplicationLayoutToDefault(
+          input.action,
+        )
         await this.host.arrange(
           transition.cancellation.signal,
           'study',
           false,
           undefined,
           focusedPane.beforeScopeFocus,
+        )
+        rollbackDefaultLayout = this.host.settleDefaultLayoutReset(
+          rollbackDefaultLayout,
         )
         transition.cancellation.signal.throwIfAborted()
         this.host.assertLifetime(lifetime)
@@ -941,6 +958,7 @@ export class PresentationGuards {
         }
         return { ...this.host.presentationState(), state: 'open' as const }
       } catch (error) {
+        rollbackDefaultLayout()
         if (transition.id === this.host.presentationId) {
           this.host.presentationConfirmed = false
           this.host.presentationReason = String(error)
@@ -3216,15 +3234,15 @@ export class PresentationGuards {
         continue
       }
       if (this.host.editorGroupIdentities.has(group)) continue
-      // The issued first source insertion may replace its empty wrapper; a real opened/replaced group was handled above.
-      const createdSourceIdentity = this.createdSourceWrapperIdentity(
+      // An issued first source or output-terminal insertion/close may replace its wrapper; a real opened/replaced group was handled above.
+      const createdWrapperIdentity = this.createdGroupWrapperIdentity(
         group,
         event,
         current,
         previous,
       )
-      if (createdSourceIdentity) {
-        this.host.editorGroupIdentities.set(group, createdSourceIdentity)
+      if (createdWrapperIdentity) {
+        this.host.editorGroupIdentities.set(group, createdWrapperIdentity)
         continue
       }
       const emptyMatch =
@@ -3533,31 +3551,126 @@ export class PresentationGuards {
     return survivors.length === 1 ? survivors[0] : undefined
   }
 
-  /**
-   * Finds the created Source group whose empty wrapper the issued first source insertion replaced; asked by {@link observeEditorGroups} for every group that is neither opened nor known.
-   * @param group - The current group that is not yet known.
-   * @param event - The tab-group event the observer runs for, if any.
-   * @param current - The editor's groups now.
-   * @param previous - The groups the observer recorded last.
-   * @returns The created Source group's identity when the event only changed groups and `group` stands in that empty group's column holding exactly the pending source document; otherwise `undefined`.
-   * @example this.createdSourceWrapperIdentity(group, event, current, previous) // => the receipt's identity after the first source insertion
-   */
-  private createdSourceWrapperIdentity(
+  /** Returns whether `event` changed groups in place without opening or closing any group; used by {@link createdGroupWrapperIdentity}. */
+  private isInPlaceGroupChangeEvent(
+    event: vscode.TabGroupChangeEvent | undefined,
+    current: readonly vscode.TabGroup[],
+    previous: PresentationGuards['observedEditorGroups'],
+  ): boolean {
+    if (!event) return false
+    if (event.opened.length || event.closed.length) return false
+    return current.length === previous.length
+  }
+
+  /** Preserves tracked group identity across Cursor wrapper replacement for an issued source group or an owned output-terminal group. */
+  private createdGroupWrapperIdentity(
     group: vscode.TabGroup,
     event: vscode.TabGroupChangeEvent | undefined,
     current: readonly vscode.TabGroup[],
     previous: PresentationGuards['observedEditorGroups'],
   ): symbol | undefined {
-    const createdSource = this.host.sourceDerivedGroup
-    // Only a change of the same groups can replace a wrapper; an opened or closed group never inherits an identity.
+    // Only an in-place change of the same groups can replace a wrapper; an opened or closed group never inherits an identity.
+    if (!this.isInPlaceGroupChangeEvent(event, current, previous))
+      return undefined
+    return (
+      this.createdSourceWrapperIdentity(group, previous) ??
+      this.ownedOutputTerminalWrapperIdentity(group, current, previous)
+    )
+  }
+
+  /** Returns whether `target` holds either no tabs or a single editor-terminal tab; used by {@link ownedOutputTerminalWrapperIdentity}. */
+  private isOwnedTerminalGroupShape(target: vscode.TabGroup): boolean {
+    const [first] = target.tabs
+    if (!first) return true
+    if (target.tabs.length !== 1) return false
+    return (
+      typeof vscode.TabInputTerminal === 'function' &&
+      first.input instanceof vscode.TabInputTerminal
+    )
+  }
+
+  /** Checks whether a prior observed group entry in `column` was an owned output-terminal group eligible for wrapper-identity carry-over. */
+  private isPriorOwnedOutputTerminalEntry(
+    entry: PresentationGuards['observedEditorGroups'][number],
+    column: vscode.ViewColumn,
+  ): boolean {
+    if (entry.column !== column) return false
+    const id = this.host.editorGroupIdentities.get(entry.group)
+    return (
+      id !== undefined &&
+      this.host.ownedOutputTerminalGroups.has(id) &&
+      this.isOwnedTerminalGroupShape(entry.group)
+    )
+  }
+
+  /** Checks whether `id` is already assigned to another live group in `current`, preventing cross-part identity collisions (e.g. a floating window's column 1). */
+  private identityAlreadyInCurrentGroups(
+    id: symbol,
+    current: readonly vscode.TabGroup[],
+  ): boolean {
+    return current.some(
+      (candidate) => this.host.editorGroupIdentities.get(candidate) === id,
+    )
+  }
+
+  /** Returns the prior observed entry replaced at `group`'s index when that prior object is gone from `current`; used by {@link ownedOutputTerminalWrapperIdentity}. */
+  private replacedPriorTerminalEntry(
+    group: vscode.TabGroup,
+    current: readonly vscode.TabGroup[],
+    previous: PresentationGuards['observedEditorGroups'],
+  ): PresentationGuards['observedEditorGroups'][number] | undefined {
+    const index = current.indexOf(group)
+    if (index < 0) return undefined
+    const prior = previous[index]
+    if (!prior || current.includes(prior.group)) return undefined
+    return prior
+  }
+
+  /** Resolves the carried identity of a replaced owned output-terminal entry when no other group in `current` already owns it. */
+  private unusedOwnedTerminalIdentity(
+    prior: PresentationGuards['observedEditorGroups'][number],
+    column: vscode.ViewColumn,
+    current: readonly vscode.TabGroup[],
+  ): symbol | undefined {
+    if (!this.isPriorOwnedOutputTerminalEntry(prior, column)) return undefined
+    const id = this.host.editorGroupIdentities.get(prior.group)
+    if (!id || this.identityAlreadyInCurrentGroups(id, current))
+      return undefined
+    return id
+  }
+
+  /**
+   * Preserves an owned output-terminal group's identity when Cursor replaces every `TabGroup` wrapper while the owned group stays empty or holds only its terminal tab.
+   * Matches by exact index within the unchanged-length group list so a floating window's `ViewColumn.One` can never inherit the main window's owned terminal identity.
+   */
+  private ownedOutputTerminalWrapperIdentity(
+    group: vscode.TabGroup,
+    current: readonly vscode.TabGroup[],
+    previous: PresentationGuards['observedEditorGroups'],
+  ): symbol | undefined {
     if (
-      !createdSource ||
-      !event ||
-      event.opened.length ||
-      event.closed.length ||
-      current.length !== previous.length
+      !this.host.ownedOutputTerminalGroups.size ||
+      !this.isOwnedTerminalGroupShape(group)
     )
       return undefined
+    const prior = this.replacedPriorTerminalEntry(group, current, previous)
+    if (!prior) return undefined
+    return this.unusedOwnedTerminalIdentity(prior, group.viewColumn, current)
+  }
+
+  /**
+   * Finds the created Source group whose empty wrapper the issued first source insertion replaced; asked by {@link createdGroupWrapperIdentity} after confirming an in-place group-change event.
+   * @param group - The current group that is not yet known.
+   * @param previous - The groups the observer recorded last.
+   * @returns The created Source group's identity when `group` stands in that empty group's column holding exactly the pending source document; otherwise `undefined`.
+   * @example this.createdSourceWrapperIdentity(group, previous) // => the receipt's identity after the first source insertion
+   */
+  private createdSourceWrapperIdentity(
+    group: vscode.TabGroup,
+    previous: PresentationGuards['observedEditorGroups'],
+  ): symbol | undefined {
+    const createdSource = this.host.sourceDerivedGroup
+    if (!createdSource) return undefined
     const wasEmptySource = previous.some(
       (entry) =>
         this.host.editorGroupIdentities.get(entry.group) ===

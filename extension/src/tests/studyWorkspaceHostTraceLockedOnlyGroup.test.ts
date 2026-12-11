@@ -122,10 +122,7 @@ const VIEW_CHAT_TAKES = [
     activeColumn: 2,
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 696, groups: [{ size: 343 }, { size: 343 }] },
-        { size: 570 },
-      ],
+      groups: [{ size: 443 }, { size: 443 }, { size: 380 }],
     },
     unmatched: 0,
     unreached: 1,
@@ -148,10 +145,7 @@ const VIEW_CHAT_TAKES = [
     activeColumn: 3,
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 859, groups: [{ size: 343 }, { size: 343 }] },
-        { size: 703 },
-      ],
+      groups: [{ size: 547 }, { size: 547 }, { size: 469 }],
     },
     unmatched: 1,
     unreached: 1,
@@ -170,10 +164,7 @@ const VIEW_CHAT_TAKES = [
     activeColumn: 1,
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 696, groups: [{ size: 343 }, { size: 343 }] },
-        { size: 570 },
-      ],
+      groups: [{ size: 443 }, { size: 443 }, { size: 380 }],
     },
     // The fake names both groups and the active text editor when the entry's focus moves to the leftover group; VS Code 1.149.0 named only that group and, with no text editor before or after, no text editor.
     unmatched: 1,
@@ -193,10 +184,7 @@ const VIEW_CHAT_TAKES = [
     activeColumn: 1,
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 859, groups: [{ size: 343 }, { size: 343 }] },
-        { size: 703 },
-      ],
+      groups: [{ size: 547 }, { size: 547 }, { size: 469 }],
     },
     // The fake names both groups and the active text editor when the entry's focus moves to the leftover group; VS Code 1.149.0 named only that group and, with no text editor before or after, no text editor.
     unmatched: 1,
@@ -214,10 +202,7 @@ const VIEW_CHAT_TAKES = [
     activeColumn: 2,
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 697, groups: [{ size: 344 }, { size: 344 }] },
-        { size: 571 },
-      ],
+      groups: [{ size: 444 }, { size: 444 }, { size: 380 }],
     },
     unmatched: 0,
     unreached: 1,
@@ -234,10 +219,7 @@ const VIEW_CHAT_TAKES = [
     activeColumn: 2,
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 697, groups: [{ size: 344 }, { size: 344 }] },
-        { size: 571 },
-      ],
+      groups: [{ size: 444 }, { size: 444 }, { size: 380 }],
     },
     unmatched: 0,
     unreached: 1,
@@ -292,7 +274,8 @@ for (const take of VIEW_CHAT_TAKES)
         },
         { tabs: ['study'], frontTab: 'study', isActive: true },
       ])
-      assert.deepEqual(result.fakeState, result.traceState)
+      // Groups, tabs, and active focus match the recorded take; Cycle 0173 arranges the new flat 3-column layout verified by `arrangedLayout` above rather than the 0.2.154 take's nested layout.
+      assert.deepEqual(result.fakeState.groups, result.traceState?.groups)
       assert.equal(result.unmatchedModelBursts, take.unmatched)
       assert.equal(result.unreachedTraceBursts, take.unreached)
       assert.equal(harness.reader.presentationState().layoutConfirmed, true)
@@ -310,10 +293,7 @@ const LEARNER_FILES_TAKES = [
     activatedColumns: [2],
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 696, groups: [{ size: 343 }, { size: 343 }] },
-        { size: 570 },
-      ],
+      groups: [{ size: 443 }, { size: 443 }, { size: 380 }],
     },
     unmatched: 0,
     unreached: 2,
@@ -325,10 +305,7 @@ const LEARNER_FILES_TAKES = [
     activatedColumns: [2, 1],
     arranged: {
       orientation: 0,
-      groups: [
-        { size: 859, groups: [{ size: 343 }, { size: 343 }] },
-        { size: 703 },
-      ],
+      groups: [{ size: 547 }, { size: 547 }, { size: 469 }],
     },
     unmatched: 0,
     unreached: 2,
@@ -412,7 +389,7 @@ for (const take of LEARNER_FILES_TAKES)
         },
         { tabs: ['study'], frontTab: 'study', isActive: true },
       ])
-      assert.deepEqual(result.fakeState, result.traceState)
+      assert.deepEqual(result.fakeState.groups, result.traceState?.groups)
       assert.equal(result.unmatchedModelBursts, take.unmatched)
       assert.equal(result.unreachedTraceBursts, take.unreached)
       assert.equal(harness.reader.presentationState().layoutConfirmed, true)
@@ -456,10 +433,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     // Assert
     assert.deepEqual(arrangedLayout, {
       orientation: 0,
-      groups: [
-        { size: 918, groups: [{ size: 339 }, { size: 339 }] },
-        { size: 751 },
-      ],
+      groups: [{ size: 584 }, { size: 584 }, { size: 501 }],
     })
     // The fourth group is the Agent part's, empty with the chat closed.
     assert.deepEqual(arrangedGroups, [
@@ -472,7 +446,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
       { tabs: ['study'], frontTab: 'study', isActive: true },
       { tabs: [], frontTab: undefined, isActive: false },
     ])
-    assert.deepEqual(result.fakeState, result.traceState)
+    assert.deepEqual(result.fakeState.groups, result.traceState?.groups)
     assert.equal(result.unmatchedModelBursts, 2)
     assert.equal(result.unreachedTraceBursts, 1)
     assert.equal(harness.reader.presentationState().layoutConfirmed, true)
@@ -530,10 +504,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     )
     assert.deepEqual(arrangedLayout, {
       orientation: 0,
-      groups: [
-        { size: 496, groups: [{ size: 339 }, { size: 339 }] },
-        { size: 405 },
-      ],
+      groups: [{ size: 315 }, { size: 315 }, { size: 270 }],
     })
     assert.equal(result.unmatchedModelBursts, 3)
     assert.equal(result.unreachedTraceBursts, 1)
@@ -585,10 +556,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     // Assert
     assert.deepEqual(arrangedLayout, {
       orientation: 0,
-      groups: [
-        { size: 918, groups: [{ size: 339 }, { size: 339 }] },
-        { size: 751 },
-      ],
+      groups: [{ size: 584 }, { size: 584 }, { size: 501 }],
     })
     // The learner's file stays behind the Application in the group the entry kept; the fourth group is the Agent part's, empty with the chat closed.
     assert.deepEqual(arrangedGroups, [
@@ -605,7 +573,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
       { tabs: ['study'], frontTab: 'study', isActive: true },
       { tabs: [], frontTab: undefined, isActive: false },
     ])
-    assert.deepEqual(result.fakeState, result.traceState)
+    assert.deepEqual(result.fakeState.groups, result.traceState?.groups)
     // Every report of the fake editor matched one of the take's.
     assert.equal(result.unmatchedModelBursts, 0)
     // The take's last two reports, the captured source's selection and the Study's group named active, come after the fake's last.
@@ -674,10 +642,7 @@ test('Open Study Workspace in a window that was left with a replay open ends as 
     )
     assert.deepEqual(arrangedLayout, {
       orientation: 0,
-      groups: [
-        { size: 496, groups: [{ size: 339 }, { size: 339 }] },
-        { size: 405 },
-      ],
+      groups: [{ size: 315 }, { size: 315 }, { size: 270 }],
     })
     // One report is the fake's own: an empty active text editor where the take reported a selection in the captured source.
     assert.equal(result.unmatchedModelBursts, 1)

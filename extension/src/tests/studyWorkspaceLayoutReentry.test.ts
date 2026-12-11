@@ -248,7 +248,10 @@ test('actual Return cannot consume another article origin when its native layout
     // Assert
     assert.deepEqual(harness.editorLayout(), {
       orientation: 1,
-      groups: [{ size: 109 }, { size: 107 }, { size: 107 }],
+      groups: [
+        { size: 161, groups: [{ size: 0.5 }, { size: 0.5 }] },
+        { size: 162 },
+      ],
     })
     await harness.reader.action('return-wiki')
     assert.deepEqual(harness.editorLayout(), {
@@ -347,7 +350,10 @@ test('cancelling actual Return during its ownership read preserves Study and per
     // Assert
     assert.deepEqual(harness.editorLayout(), {
       orientation: 1,
-      groups: [{ size: 109 }, { size: 107 }, { size: 107 }],
+      groups: [
+        { size: 161, groups: [{ size: 0.5 }, { size: 0.5 }] },
+        { size: 162 },
+      ],
     })
     await harness.reader.action('return-wiki')
     assert.deepEqual(harness.editorLayout(), {
@@ -399,7 +405,10 @@ test('a new evidence visit drains a cancelled Return layout before restoring its
     assert.equal(harness.controller.state().presentedMs, 100)
     assert.deepEqual(harness.editorLayout(), {
       orientation: 1,
-      groups: [{ size: 109 }, { size: 107 }, { size: 107 }],
+      groups: [
+        { size: 161, groups: [{ size: 0.5 }, { size: 0.5 }] },
+        { size: 162 },
+      ],
     })
     assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
     assert.equal(harness.sourceColumn(), 2)
@@ -845,10 +854,7 @@ for (const cursor of [false, true])
       assert.equal(harness.groups.length, 3)
       assert.deepEqual(harness.editorLayout(), {
         orientation: 0,
-        groups: [
-          { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-          { size: 0.45 },
-        ],
+        groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
       })
     } finally {
       release()
@@ -1164,10 +1170,7 @@ test('a manual pane move during a cancelled reentry layout read never becomes a 
     assert.equal(harness.groups.length, 3)
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.equal(
       harness.commands.filter((command) => command === 'vscode.setEditorLayout')
@@ -1448,10 +1451,7 @@ test('reentry restores the verified Study grid once without evening its saved sp
     // Assert
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.equal(
       harness.commands.filter((command) => command === 'vscode.setEditorLayout')
@@ -1533,10 +1533,7 @@ test('Cursor group contraction preserves pre-merge identities so the next eviden
     assert.equal(harness.panelColumn('codebook.studyContext'), 3)
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.equal(harness.reader.inspect().view?.errors.length, 0)
   } finally {
@@ -1598,14 +1595,14 @@ for (const recording of [false, true])
         recording
           ? {
               orientation: 1,
-              groups: [{ size: 109 }, { size: 107 }, { size: 107 }],
+              groups: [
+                { size: 161, groups: [{ size: 0.5 }, { size: 0.5 }] },
+                { size: 162 },
+              ],
             }
           : {
               orientation: 0,
-              groups: [
-                { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-                { size: 0.45 },
-              ],
+              groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
             },
       )
       assert.equal(harness.reader.inspect().view!.errors.length, 0)

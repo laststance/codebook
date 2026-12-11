@@ -32,6 +32,8 @@ export interface PresentationGuardsHost {
   readonly namesAnotherEditorPartsTab: StudyWorkspace['namesAnotherEditorPartsTab']
   readonly chatPartHasKeyboard: StudyWorkspace['chatPartHasKeyboard']
   readonly arrange: StudyWorkspace['arrange']
+  readonly resetApplicationLayoutToDefault: StudyWorkspace['resetApplicationLayoutToDefault']
+  readonly settleDefaultLayoutReset: StudyWorkspace['settleDefaultLayoutReset']
   readonly showTextDocumentNoted: StudyWorkspace['showTextDocumentNoted']
   readonly isCursorHost: StudyWorkspace['isCursorHost']
   readonly confirmCompositionByReceipt: StudyWorkspace['confirmCompositionByReceipt']
@@ -57,6 +59,7 @@ export interface PresentationGuardsHost {
   readonly holdsDebuggersFileOfPause: StudyWorkspace['holdsDebuggersFileOfPause']
   readonly focusPresentationPanel: StudyWorkspace['focusPresentationPanel']
   readonly editorGroupIdentities: StudyWorkspace['editorGroupIdentities']
+  readonly ownedOutputTerminalGroups: StudyWorkspace['ownedOutputTerminalGroups']
   requestedPresentation: StudyWorkspace['requestedPresentation']
   readonly hasKeyboardInEditors: StudyWorkspace['hasKeyboardInEditors']
   readonly disposables: StudyWorkspace['disposables']
@@ -219,6 +222,10 @@ export function createPresentationGuardsHost(
       workspace['namesAnotherEditorPartsTab'](...args),
     chatPartHasKeyboard: (...args) => workspace['chatPartHasKeyboard'](...args),
     arrange: (...args): Promise<void> => workspace['arrange'](...args),
+    resetApplicationLayoutToDefault: (...args) =>
+      workspace['resetApplicationLayoutToDefault'](...args),
+    settleDefaultLayoutReset: (...args) =>
+      workspace['settleDefaultLayoutReset'](...args),
     showTextDocumentNoted: (...args) =>
       workspace['showTextDocumentNoted'](...args),
     isCursorHost: (...args) => workspace['isCursorHost'](...args),
@@ -267,6 +274,9 @@ export function createPresentationGuardsHost(
       workspace['focusPresentationPanel'](...args),
     get editorGroupIdentities() {
       return workspace['editorGroupIdentities']
+    },
+    get ownedOutputTerminalGroups() {
+      return workspace['ownedOutputTerminalGroups']
     },
     get requestedPresentation() {
       return workspace['requestedPresentation']

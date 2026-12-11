@@ -2,13 +2,15 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 
-import { workspaceHarness } from './studyWorkspaceHarness'
+import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 
 // protects=the learner can still open the stop's source and values when its image was withheld; fails_when=isPauseUninspected requires a captured image and presentation answers PRESENTATION_UNAVAILABLE; no_claim=native Application-view pixels
 test('a live pause whose stop image was withheld can be presented in the Study workspace', async () => {
   // Arrange
   const harness = await workspaceHarness()
   harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  // Stop the reader's background poll so `click`'s own refresh performs and awaits live entry instead of racing `changePresentation` under load.
+  readerSeams(harness).stopOwnTimer()
   let restoreView = (): void => {}
   try {
     await harness.reader.open()
@@ -59,6 +61,8 @@ test('a live pause whose stop image the paused page drew nothing for in time can
   // Arrange
   const harness = await workspaceHarness()
   harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  // Stop the reader's background poll so `click`'s own refresh performs and awaits live entry instead of racing `changePresentation` under load.
+  readerSeams(harness).stopOwnTimer()
   let restoreView = (): void => {}
   try {
     await harness.reader.open()

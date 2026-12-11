@@ -14297,6 +14297,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
                 resolveSourceMapLocations: target.resolveSourceMapLocations(),
               }
             : {}),
+          internalConsoleOptions: 'neverOpen',
           timeout: ACTIVE_TIMEOUT_MS,
         },
         // Without this the editor saves every modified editor of the learner as the session starts, and a cited source written then no longer is the file the run sealed.

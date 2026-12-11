@@ -1,3 +1,5 @@
+import { PassThrough } from 'node:stream'
+
 import type { ConfiguredDescriptor } from '../../configuredStudySchemas'
 import type { StudyError } from '../../errors'
 import type { NodeServerConfiguration } from '../../nodeServerConfigSchemas'
@@ -11,12 +13,20 @@ import type {
   NodeServerStopTarget,
 } from '../../nodeServerDebugger'
 import type { NodeServerHistorySink } from '../../nodeServerHistorySink'
+import type {
+  OutputTerminalEditor,
+  OutputTerminalPlacement,
+} from '../../nodeTestOutputTerminal'
 import {
   createOwnedNodeServerRun,
   type NodeServerRunDependencies,
 } from '../../ownedNodeServerRun'
 import type { NodeServerResponse, NodeServerRuntime } from '../../runtime'
-import type { KnownValueMask } from '../../utils/captureProcessOutput'
+import {
+  captureProcessOutput,
+  type KnownValueMask,
+  type ProcessOutputCapture,
+} from '../../utils/captureProcessOutput'
 import type {
   NodeServerCloseOptions,
   NodeServerExit,
@@ -61,6 +71,8 @@ export type HarnessOptions = {
   /** The loader the fake launch resolves to: node by default; a Bun loader makes the run arm its stops after readiness. */
   launchLoader?: NodeServerLoader
   portTaken?: StudyError
+  /** Optional gate holding `assertPortFree` pending so tests can stop the run mid-port-check. */
+  assertPortFreeGate?: Promise<void>
   listener?: Awaited<ReturnType<NodeServerRunDependencies['verifyListener']>>
   /** Replaces the readiness wait; it gets the run's input. */
   waitForReadiness?: NodeServerRunDependencies['waitForReadiness']
@@ -108,6 +120,14 @@ export type HarnessOptions = {
   createDebugger?: (input: NodeServerDebuggerInput) => NodeServerDebugger
   /** Optional async window-wide learner-secret registration wired to {@link SecretWriteGate}. */
   registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>
+  /** Optional editor presentation hook reserving the left editor column for live masked server output. */
+  prepareOutputTerminalPlace?: (
+    signal?: AbortSignal,
+  ) => Promise<OutputTerminalPlacement>
+  /** Optional native editor API paired with {@link prepareOutputTerminalPlace}. */
+  outputTerminalEditor?: OutputTerminalEditor
+  /** Routes `emitOutput` through the real {@link captureProcessOutput} pipeline so split-chunk masking and sign-in holds run end-to-end. */
+  useRealOutputCapture?: boolean
 }
 
 /** A hand-moved stand-in for the editor's debugger: it records its calls in the shared order and lets the test emit pauses. */
@@ -563,19 +583,61 @@ export function createHarness(options: HarnessOptions = {}) {
     },
     assertPortFree: async () => {
       order.push('assertPortFree')
+      await options.assertPortFreeGate
       if (options.portTaken) throw options.portTaken
     },
     launch: async (launched, _record, onOutput) => {
       order.push('launch')
       calls.launch += 1
       calls.knownValues = launched.knownValues
-      emitServerOutput = async (text, channel = 'stdout') =>
-        void (await onOutput?.({
-          sequence: 1,
-          elapsedMs: 5,
-          channel,
-          text,
-        }))
+      if (options.useRealOutputCapture) {
+        const stdout = new PassThrough()
+        const stderr = new PassThrough()
+        const capture: ProcessOutputCapture = captureProcessOutput(
+          { stdout, stderr },
+          {
+            startedAt: process.hrtime.bigint(),
+            onOutput,
+            pendingLimitBytes: 1_048_576,
+            overflowMessage: 'Node server output capture failed: overflow.',
+            failurePrefix: 'Node server output capture failed',
+            knownValues: launched.knownValues,
+            // Drive holdback release on the fake clock so no unref'd wall-clock timer outlives a stopped harness.
+            scheduleRootRelease: (callback, delayMs) => {
+              const id = clock.setTimeout(callback, delayMs)
+              return (): void => clock.clearTimeout(id)
+            },
+          },
+        )
+        const baseRelease = server.releaseHeldOutput.bind(server)
+        const baseDrop = server.dropHeldOutput.bind(server)
+        const baseClose = server.close.bind(server)
+        server.releaseHeldOutput = (): void => {
+          baseRelease()
+          capture.releaseHeld()
+        }
+        server.dropHeldOutput = (): void => {
+          baseDrop()
+          capture.dropHeld()
+        }
+        server.close = async (detach, closeOptions) => {
+          stdout.end()
+          stderr.end()
+          return baseClose(detach, closeOptions)
+        }
+        emitServerOutput = async (text, channel = 'stdout'): Promise<void> => {
+          ;(channel === 'stderr' ? stderr : stdout).write(text)
+          await capture.settled()
+        }
+      } else {
+        emitServerOutput = async (text, channel = 'stdout') =>
+          void (await onOutput?.({
+            sequence: 1,
+            elapsedMs: 5,
+            channel,
+            text,
+          }))
+      }
       await emitServerOutput('server log line\n')
       return server
     },
@@ -652,6 +714,8 @@ export function createHarness(options: HarnessOptions = {}) {
     runId: options.runId ?? 'run-1',
     history: options.history,
     registerLearnerSecrets: options.registerLearnerSecrets,
+    prepareOutputTerminalPlace: options.prepareOutputTerminalPlace,
+    outputTerminalEditor: options.outputTerminalEditor,
     dependencies,
   })
   return {

@@ -952,6 +952,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         ...(this.runtime === 'bun'
           ? { sourceMapPathOverrides: { '/*': `${input.packageRoot}/*` } }
           : {}),
+        internalConsoleOptions: 'neverOpen',
         timeout: NODE_TEST_ATTACH_TIMEOUT_MS,
       },
       // The editor would save the learner's modified documents as the session starts; a learner's document is saved by the learner alone.

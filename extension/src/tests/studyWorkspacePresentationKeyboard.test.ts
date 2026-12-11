@@ -129,7 +129,7 @@ test('a selection after a first entry that was refused during a paused run opens
   }
 })
 
-/** The editor commands that hide or show a side bar; a reading whose side bars could not be measured runs none of them. */
+/** The editor commands that hide or show a side bar; a measured reading hides both and shows back only the bars that were open. */
 const SIDE_BAR_COMMANDS = [
   'workbench.action.closeSidebar',
   'workbench.action.maximizeEditorHideSidebar',
@@ -143,9 +143,9 @@ for (const open of [
   { primary: false, auxiliary: false },
   { primary: true, auxiliary: true },
 ])
-  // Value: protects=the learner's side bars through a Read of the Application pane during a live run and the Restore that ends it: each bar is open or closed as the learner had it; fails_when=the live arrangement's two rows give the reader no width to measure the bars by, the Read hides both anyway and its end shows both, so a learner who keeps the file explorer or the chat closed gets it opened by every Read; why_new=Cycle 0045 local review study-1 #1 (the "stays closed" tests of NF-22 used the three-pane columns only); seam=the workspace harness's side bar model, the controlled runtime and the fake editor's maximized group
+  // Value: protects=the learner's side bars through a Read of the Application pane during a live run and the Restore that ends it: the side-by-side columns let the reader measure which bars are open, hide both during the Read, and show back only the ones the learner had open; fails_when=the Read leaves a closed bar opened after Restore or leaves an open bar hidden; why_new=Cycle 0045 local review study-1 #1 (updated in Cycle 0173 for side-by-side live columns); seam=the workspace harness's side bar model, the controlled runtime and the fake editor's maximized group
   test(`a Read in the live arrangement and its Restore leave the side bars as the learner has them, with the primary side bar ${open.primary ? 'open' : 'closed'} and the secondary one ${open.auxiliary ? 'open' : 'closed'}`, async () => {
-    // Arrange: a paused live run in its two rows; the learner reads the Application pane enlarged.
+    // Arrange: a paused live run in its two side-by-side columns; the learner reads the Application pane enlarged.
     const harness = await workspaceHarness()
     harness.useNativeLayout({ orientation: 0, groups: [{}] })
     harness.modelSideBars(open)
@@ -171,7 +171,8 @@ for (const open of [
       // Assert
       assert.equal(liveBeforeRead, true)
       assert.deepEqual(duringRead, {
-        ...open,
+        primary: false,
+        auxiliary: false,
         hasKeyboard: false,
         maximized: true,
       })
@@ -179,12 +180,17 @@ for (const open of [
       assert.equal(harness.maximizedEditorGroup(), false)
       assert.equal(restored.layoutConfirmed, true)
       assert.equal(restored.reason, undefined)
-      // No bar is hidden for a measurement that cannot be made, and none is shown.
+      // Side bars are measured and hidden for the Read, and only the bars that were open are shown again on Restore.
       assert.deepEqual(
         harness.commands.filter((command) =>
           SIDE_BAR_COMMANDS.includes(command),
         ),
-        [],
+        [
+          'workbench.action.closeSidebar',
+          'workbench.action.maximizeEditorHideSidebar',
+          ...(open.auxiliary ? ['workbench.action.focusAuxiliaryBar'] : []),
+          ...(open.primary ? ['workbench.action.focusSideBar'] : []),
+        ],
       )
     } finally {
       await harness.close()
@@ -294,9 +300,9 @@ test('a learner who selects another tab while a Restore in a live run ends the m
   }
 })
 
-// Value: protects=the learner's side bars through a Read of the captured source in a recording and Close Study Workspace: a bar the learner keeps closed is closed afterwards and an open one is open; fails_when=the replay arrangement's two rows give no width, the Read hides both bars and Close shows both, which opens the bar the learner had closed; why_new=Cycle 0045 local review study-1 #1 (the replay arrangement was covered only by a test that pinned both show commands); seam=the recorded reader harness, the workspace harness's side bar model and the fake editor's maximized group
+// Value: protects=the learner's side bars through a Read of the captured source in a recording and Close Study Workspace: the side-by-side columns let the reader measure open bars, hide both during Read, and show back only the open one on Close; fails_when=Close opens the primary side bar the learner had closed or leaves the open secondary bar hidden; why_new=Cycle 0045 local review study-1 #1 (updated in Cycle 0173 for side-by-side replay columns); seam=the recorded reader harness, the workspace harness's side bar model and the fake editor's maximized group
 test('a Read in a recording and Close Study Workspace leave a side bar the learner had closed as it was', async () => {
-  // Arrange: a recording is open in its two rows, the primary side bar closed and the secondary one open; the learner reads the captured source enlarged.
+  // Arrange: a recording is open in its two side-by-side columns, the primary side bar closed and the secondary one open; the learner reads the captured source enlarged.
   const harness = await recordedReaderHarness(true)
   harness.useNativeLayout({ orientation: 0, groups: [{}] })
   harness.modelSideBars({ primary: false, auxiliary: true })
@@ -315,7 +321,7 @@ test('a Read in a recording and Close Study Workspace leave a side bar the learn
     // Assert
     assert.deepEqual(duringRead, {
       primary: false,
-      auxiliary: true,
+      auxiliary: false,
       hasKeyboard: false,
       maximized: true,
     })
@@ -327,6 +333,85 @@ test('a Read in a recording and Close Study Workspace leave a side bar the learn
     assert.equal(harness.maximizedEditorGroup(), false)
     assert.deepEqual(
       harness.commands.filter((command) => SIDE_BAR_COMMANDS.includes(command)),
+      [
+        'workbench.action.closeSidebar',
+        'workbench.action.maximizeEditorHideSidebar',
+        'workbench.action.focusAuxiliaryBar',
+      ],
+    )
+    assert.equal(harness.reader.presentationState().state, 'closed')
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=the unmeasurable vertical-stack guard during Read + Restore/Close (Cycle 0045 local review study-1 #1): when the learner manually toggles a live run or replay into a vertical stack (`orientation: 1`), `readEditorAreaWidthPx()` returns `undefined`, so Read runs zero `SIDE_BAR_COMMANDS` and leaves closed side bars untouched through Restore and Close; fails_when=Read hides or toggles side bars without being able to measure which ones were open on a manual vertical stack; no_claim=horizontal side-by-side side-bar measurement (covered above)
+test('a Read in a manual vertical stack runs no side-bar commands and leaves closed side bars untouched through Restore and Close', async () => {
+  // Arrange: open a recording, manually toggle to a vertical stack (`orientation: 1`) so width is unmeasurable, with primary closed and secondary open.
+  const harness = await recordedReaderHarness(true)
+  harness.useNativeLayout({ orientation: 0, groups: [{}] })
+  harness.modelSideBars({ primary: false, auxiliary: true })
+  try {
+    await harness.reader.openRecording(harness.studyId)
+    await harness.controller.settle()
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 1,
+      groups: [{ size: 420 }, { size: 420 }],
+    })
+    const commandsBeforeRead = harness.commands.length
+
+    // Act 1: Read + Restore in manual vertical stack
+    await harness.reader.action('read-source')
+    const duringRead = {
+      ...harness.sideBars(),
+      maximized: harness.maximizedEditorGroup(),
+    }
+    const state = harness.reader.presentationState()
+    await harness.reader.changePresentation({
+      presentationId: state.presentationId,
+      expectedRevision: state.presentationControlRevision,
+      mode: 'study-workspace',
+      action: 'restore',
+    })
+
+    // Assert 1: no side-bar command ran during Read or Restore; bars stayed untouched
+    assert.deepEqual(duringRead, {
+      primary: false,
+      auxiliary: true,
+      hasKeyboard: false,
+      maximized: true,
+    })
+    assert.deepEqual(harness.sideBars(), {
+      primary: false,
+      auxiliary: true,
+      hasKeyboard: false,
+    })
+    assert.deepEqual(
+      harness.commands
+        .slice(commandsBeforeRead)
+        .filter((command) => SIDE_BAR_COMMANDS.includes(command)),
+      [],
+    )
+
+    // Act 2: Read again in manual vertical stack, then Close Study Workspace
+    await harness.editor.commands.executeCommand('vscode.setEditorLayout', {
+      orientation: 1,
+      groups: [{ size: 420 }, { size: 420 }],
+    })
+    const commandsBeforeSecondRead = harness.commands.length
+    await harness.reader.action('read-source')
+    await harness.reader.close()
+
+    // Assert 2: still zero side-bar commands and closed primary bar stayed closed
+    assert.deepEqual(harness.sideBars(), {
+      primary: false,
+      auxiliary: true,
+      hasKeyboard: false,
+    })
+    assert.deepEqual(
+      harness.commands
+        .slice(commandsBeforeSecondRead)
+        .filter((command) => SIDE_BAR_COMMANDS.includes(command)),
       [],
     )
     assert.equal(harness.reader.presentationState().state, 'closed')
@@ -623,7 +708,7 @@ test('an agent’s cold Study selection made while Cursor’s chat tab has the k
       action: 'select',
     })
 
-    // Assert: the live panes are confirmed; no learner file was shown with the keyboard, the first group was focused for one measurement and once more for the Application's new group above it, Cursor's own command gave the chat its keyboard back, and the sentence was told once.
+    // Assert: the live panes are confirmed; no learner file was shown with the keyboard, the first group was focused for one measurement and once more for the Application's new group beside it, Cursor's own command gave the chat its keyboard back, and the sentence was told once.
     assert.deepEqual(
       {
         layoutConfirmed: answer.layoutConfirmed,
@@ -639,7 +724,7 @@ test('an agent’s cold Study selection made while Cursor’s chat tab has the k
           .filter((command) =>
             [
               'workbench.action.focusFirstEditorGroup',
-              'workbench.action.newGroupAbove',
+              'workbench.action.newGroupLeft',
               'composer.focusComposer',
             ].includes(command),
           ),
@@ -652,7 +737,7 @@ test('an agent’s cold Study selection made while Cursor’s chat tab has the k
         focusAndPlacementCommands: [
           'workbench.action.focusFirstEditorGroup',
           'workbench.action.focusFirstEditorGroup',
-          'workbench.action.newGroupAbove',
+          'workbench.action.newGroupLeft',
           'composer.focusComposer',
         ],
         chatHasKeyboard: true,
@@ -681,7 +766,7 @@ test('in Cursor beside its chat part, an agent’s cold Study selection from the
     const selection = harness.reader.presentationState()
     const commandsBefore = harness.commands.length,
       messagesBefore = harness.informationMessages.length
-    const insertion = harness.holdNextCommand('workbench.action.newGroupAbove')
+    const insertion = harness.holdNextCommand('workbench.action.newGroupLeft')
     void insertion.started.then(() => {
       harness.workInActiveTextEditor('mouse')
       insertion.release()
@@ -965,7 +1050,7 @@ test('in Cursor beside its chat part, an agent’s cold Study selection during a
           .filter((command) =>
             [
               'workbench.action.focusFirstEditorGroup',
-              'workbench.action.newGroupAbove',
+              'workbench.action.newGroupLeft',
               'composer.focusComposer',
             ].includes(command),
           ),
@@ -985,7 +1070,7 @@ test('in Cursor beside its chat part, an agent’s cold Study selection during a
         answer: { layoutConfirmed: true },
         focusAndPlacementCommands: [
           'workbench.action.focusFirstEditorGroup',
-          'workbench.action.newGroupAbove',
+          'workbench.action.newGroupLeft',
         ],
         shownWithKeyboard: ['auth.ts@3'],
         keyboardOnBody: false,
@@ -1053,7 +1138,7 @@ async function refusedSelectionOutcome(
       .filter((command) =>
         [
           'workbench.action.focusFirstEditorGroup',
-          'workbench.action.newGroupAbove',
+          'workbench.action.newGroupLeft',
           'composer.focusComposer',
         ].includes(command),
       ),
@@ -1095,7 +1180,7 @@ test('in Cursor beside its chat part, an agent’s cold Study selection refused 
       cause: 'Error: Native layout command failed',
       keyboardCommands: [
         'workbench.action.focusFirstEditorGroup',
-        'workbench.action.newGroupAbove',
+        'workbench.action.newGroupLeft',
       ],
       shownWithKeyboard: ['auth.ts@2'],
       keyboardOnBody: false,
@@ -1127,7 +1212,7 @@ test('in Cursor beside its chat part, an agent’s cold Study selection from the
       keyboardCommands: [
         'workbench.action.focusFirstEditorGroup',
         'workbench.action.focusFirstEditorGroup',
-        'workbench.action.newGroupAbove',
+        'workbench.action.newGroupLeft',
         'composer.focusComposer',
       ],
       shownWithKeyboard: [],
@@ -1163,7 +1248,7 @@ test('in Cursor beside its chat part, an agent’s cold Study selection refused 
       cause: 'Error: Native layout command failed',
       keyboardCommands: [
         'workbench.action.focusFirstEditorGroup',
-        'workbench.action.newGroupAbove',
+        'workbench.action.newGroupLeft',
       ],
       shownWithKeyboard: ['auth.ts@2'],
       keyboardOnBody: false,
@@ -1212,7 +1297,7 @@ test('in Cursor beside its chat part, an agent’s cold Study selection refused 
       cause: 'Error: Native layout command failed',
       keyboardCommands: [
         'workbench.action.focusFirstEditorGroup',
-        'workbench.action.newGroupAbove',
+        'workbench.action.newGroupLeft',
       ],
       shownWithKeyboard: [],
       keyboardOnBody: false,
@@ -1433,7 +1518,7 @@ test('in Cursor beside its chat part, an agent’s cold Study selection from the
         keyboardCommands: [
           'workbench.action.focusFirstEditorGroup',
           'workbench.action.focusFirstEditorGroup',
-          'workbench.action.newGroupAbove',
+          'workbench.action.newGroupLeft',
         ],
         shownWithKeyboard: [],
         keyboardOnBody: false,
@@ -2663,10 +2748,7 @@ test('a learner’s own Study selection that fails after its placement gives the
     harness.focusMutableDraft('actions.ts', 1)
     harness.changeEditorLayout({
       orientation: 0,
-      groups: [
-        { size: 0.7, groups: [{ size: 0.3 }, { size: 0.7 }] },
-        { size: 0.3 },
-      ],
+      groups: [{ size: 0.5 }, { size: 0.2 }, { size: 0.3 }],
     })
     const unconfirmed = await harness.reader.readPresentationState()
     const messagesBefore = harness.informationMessages.length
@@ -3768,7 +3850,7 @@ for (const host of ['VS Code', 'Cursor'] as const)
       harness.receiveContext({ type: 'pane-focus', focused: true })
       const messagesBefore = harness.informationMessages.length,
         commandsBefore = harness.commands.length
-      harness.failNextCommand('workbench.action.newGroupAbove')
+      harness.failNextCommand('workbench.action.newGroupLeft')
 
       // Act: the learner presses Return to current pause in the Study pane.
       let refusal: unknown
@@ -3987,10 +4069,7 @@ test("a restore made from Cursor's chat after the learner resized the panes arra
     })
     harness.changeEditorLayout({
       orientation: 0,
-      groups: [
-        { size: 0.7, groups: [{ size: 0.3 }, { size: 0.7 }] },
-        { size: 0.3 },
-      ],
+      groups: [{ size: 0.5 }, { size: 0.2 }, { size: 0.3 }],
     })
     const unconfirmed = await harness.reader.readPresentationState()
     chat.focus()
@@ -4034,10 +4113,7 @@ test("a restore made from Cursor's chat after the learner resized the panes arra
     // The grid has the sizes of the Study layout again; three groups of the main editor and the chat's, none of them empty.
     assert.deepEqual(harness.editorLayout(), {
       orientation: 0,
-      groups: [
-        { size: 0.55, groups: [{ size: 0.5 }, { size: 0.5 }] },
-        { size: 0.45 },
-      ],
+      groups: [{ size: 0.35 }, { size: 0.35 }, { size: 0.3 }],
     })
     assert.equal(harness.groups.length, 4)
     assert.equal(
