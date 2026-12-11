@@ -509,12 +509,12 @@ class OwnedNodeServerRun implements NodeServerRuntime {
         resolveLaunch: () =>
           this.dependencies.resolveLaunch(workspace, configuration),
         beforeLaunch: async (signal) => {
+          await this.openOutputTerminal(signal)
+          signal.throwIfAborted()
           await this.dependencies.assertPortFree({
             port: configuration.port,
             signal,
           })
-          await this.openOutputTerminal(signal)
-          signal.throwIfAborted()
         },
         // The server's port is claimed from the launch on.
         afterLaunch: () => {

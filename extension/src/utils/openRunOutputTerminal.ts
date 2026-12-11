@@ -138,18 +138,37 @@ export function openNodeProcessOutputTerminal(input: {
  */
 export class ProcessOutputTerminalSlot {
   private surface?: OpenedRunOutputTerminal
+  private opening?: Promise<void>
   private closing?: Promise<void>
   private closed = false
 
-  /** Opens the terminal if the slot has not already been closed; immediately closes an opened surface if `close()` ran concurrently. */
+  /** Reports whether this slot is still idle and eligible to start opening a terminal. */
+  private canStartOpen(): boolean {
+    return !this.closed && !this.opening && !this.surface
+  }
+
+  /** Opens the terminal if the slot has not already been closed or started; immediately closes an opened surface if `close()` ran concurrently. */
   async open(
+    input: Parameters<typeof openNodeProcessOutputTerminal>[0],
+  ): Promise<void> {
+    if (!this.canStartOpen()) return
+    const run = this.openAndAttach(input)
+    this.opening = run
+    try {
+      await run
+    } finally {
+      if (this.opening === run) this.opening = undefined
+    }
+  }
+
+  /** Performs the underlying terminal open and binds or immediately closes the resulting surface depending on {@link closed}. */
+  private async openAndAttach(
     input: Parameters<typeof openNodeProcessOutputTerminal>[0],
   ): Promise<void> {
     const opened = await openNodeProcessOutputTerminal(input)
     if (!opened) return
     if (this.closed) {
-      this.closing = opened.close()
-      await this.closing
+      await opened.close().catch(() => undefined)
       return
     }
     this.surface = opened
@@ -160,15 +179,21 @@ export class ProcessOutputTerminalSlot {
     this.surface?.writeText(text)
   }
 
-  /** Disposes the terminal and awaits full release of any owned empty editor group across all callers. */
+  /** Waits for any in-flight open to finish, then disposes the terminal and releases any owned empty editor group. */
+  private async closeWhenReady(): Promise<void> {
+    const inFlight = this.opening
+    if (inFlight) await inFlight.catch(() => undefined)
+    const surface = this.surface
+    if (!surface) return
+    this.surface = undefined
+    await surface.close().catch(() => undefined)
+  }
+
+  /** Disposes the terminal and awaits full release of any owned empty editor group across all callers, including while `open()` is in flight. */
   close(): Promise<void> {
     this.closed = true
-    const surface = this.surface
-    if (surface) {
-      this.surface = undefined
-      this.closing = surface.close()
-    }
-    return this.closing ?? Promise.resolve()
+    this.closing ??= this.closeWhenReady()
+    return this.closing
   }
 }
 

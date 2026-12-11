@@ -37,10 +37,50 @@ test('inspectCommandLine blocks bare node --test and --test-timeout=0 while allo
       .blocked,
     true,
   )
+  assert.equal(
+    inspectCommandLine(
+      'pnpm --dir extension exec node --test dist/tests/a.test.js',
+    ).blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('node --require ./setup.cjs --test dist/tests/a.test.js')
+      .blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('c8 -r text node --test dist/tests/a.test.js').blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('(node --test dist/tests/a.test.js)').blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine('node \\\n  --test dist/tests/a.test.js').blocked,
+    true,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'node --test --test-timeout=60000 --test-timeout=0 dist/tests/a.test.js',
+    ).blocked,
+    true,
+  )
 
   // Assert: allowed invocations
   assert.equal(
     inspectCommandLine('node --test --test-timeout=60000 dist/tests/a.test.js')
+      .blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine(
+      'node --test --test-timeout \\\n  60000 dist/tests/a.test.js',
+    ).blocked,
+    false,
+  )
+  assert.equal(
+    inspectCommandLine("cat <<'EOF'\nnode --test dist/tests/a.test.js\nEOF")
       .blocked,
     false,
   )
@@ -123,6 +163,14 @@ test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-no
     }),
     encoding: 'utf8',
   })
+  const claudeNullToolCallDeny = spawnSync(process.execPath, [hookScriptPath], {
+    input: JSON.stringify({
+      tool_name: 'Bash',
+      toolCall: null,
+      tool_input: { command: 'node --test extension/dist/tests/a.test.js' },
+    }),
+    encoding: 'utf8',
+  })
 
   // Assert: configs wired
   assert.equal(
@@ -150,4 +198,6 @@ test('Antigravity and Claude Code PreToolUse hooks register and enforce guard-no
   assert.equal(claudeDeny.status, 2)
   assert.match(claudeDeny.stderr, /--test-timeout/)
   assert.equal(claudeAllow.status, 0)
+  assert.equal(claudeNullToolCallDeny.status, 2)
+  assert.match(claudeNullToolCallDeny.stderr, /--test-timeout/)
 })

@@ -137,6 +137,10 @@ const NODE_SERVER_EVENT_FIELDS: Record<
     exitCode: integerField(input.exitCode),
     signal: boundedText(input.signal, NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS),
   }),
+  'node-server.output-surface-closed': () => ({}),
+  'node-server.output-surface-unavailable': (input) => ({
+    cause: boundedText(input.cause, NODE_SERVER_FAILURE_CAUSE_LIMIT_CHARS),
+  }),
 }
 
 /**

@@ -98,6 +98,28 @@ test('hasGroupAtMinimumSize detects squeezed horizontal columns and vertical row
   assert.equal(hasGroupAtMinimumSize(uniformMinimumRows), false)
   assert.equal(hasGroupAtMinimumSize(nestedSqueezedColumnsInRow), true)
   assert.equal(hasGroupAtMinimumSize(nestedSqueezedRowsInColumn), true)
+  // Unspaceable narrow splits where integer pixel division cannot lift every sibling strictly above minimumPx must not be flagged.
+  assert.equal(
+    hasGroupAtMinimumSize({
+      orientation: 0,
+      groups: [{ size: 220 }, { size: 221 }],
+    }),
+    false,
+  )
+  assert.equal(
+    hasGroupAtMinimumSize({
+      orientation: 0,
+      groups: [{ size: 220 }, { size: 220 }, { size: 221 }],
+    }),
+    false,
+  )
+  assert.equal(
+    hasGroupAtMinimumSize({
+      orientation: 1,
+      groups: [{ size: 70 }, { size: 71 }],
+    }),
+    false,
+  )
   assert.equal(hasGroupAtMinimumSize(undefined), false)
   assert.equal(hasGroupAtMinimumSize({ orientation: 2, groups: [] }), false)
 })

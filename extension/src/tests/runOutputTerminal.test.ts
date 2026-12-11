@@ -10,7 +10,9 @@ import {
   type OutputTerminalEditor,
   type OutputTerminalPlacement,
 } from '../nodeTestOutputTerminal'
+import { nodeServerEventDetail } from '../utils/nodeServerEventDetail'
 import {
+  ProcessOutputTerminalSlot,
   openBestEffortOutputTerminal,
   openNodeProcessOutputTerminal,
   openNodeTestOutputTerminal,
@@ -663,7 +665,38 @@ test('OwnedNodeScriptRun streams output into its left editor terminal, handles u
   )
   assert.equal(failHarness.run.view().state, 'ended')
 
-  // Arrange: stop() while openOutputTerminal is pending inside core.prepare() must wait for unwind and never launch
+  // Assert: stop() on script run awaits a gated async placement.release() before resolving
+  const { editor: gatedEditor } = createFakeEditor()
+  let releaseGate!: () => void
+  let gatedReleased = false
+  const gatedHarness = createScriptHarness({
+    runId: 'gt123456-script-run',
+    prepareOutputTerminalPlace: async () => ({
+      viewColumn: 1 as vscode.ViewColumn,
+      finalizeAfterOpen: async () => undefined,
+      release: async (): Promise<void> => {
+        await new Promise<void>((resolve) => {
+          releaseGate = resolve
+        })
+        gatedReleased = true
+      },
+    }),
+    outputTerminalEditor: gatedEditor,
+  })
+  await gatedHarness.run.prepare()
+  let stopSettled = false
+  const stopPromise = gatedHarness.run.stop().then(() => {
+    stopSettled = true
+  })
+  await settle(6)
+  assert.equal(stopSettled, false)
+  assert.equal(gatedReleased, false)
+  releaseGate()
+  await stopPromise
+  assert.equal(gatedReleased, true)
+  assert.equal(stopSettled, true)
+
+  // Assert: stop() while openOutputTerminal is pending inside core.prepare() must wait for unwind and never launch
   const { editor: stopEditor } = createFakeEditor()
   let scriptPlaceEntered!: () => void
   const scriptPlaceReady = new Promise<void>((resolve) => {
@@ -692,4 +725,111 @@ test('OwnedNodeScriptRun streams output into its left editor terminal, handles u
   await assert.rejects(scriptPreparing)
   assert.equal(scriptUnwound, true)
   assert.equal(stopHarness.launches.length, 0)
+})
+
+// Value: protects=ProcessOutputTerminalSlot awaiting in-flight open cleanup on close() and ignoring open() after close(), OwnedNodeServerRun checking assertPortFree AFTER openOutputTerminal so ports claimed during terminal setup abort before launch, and nodeServerEventDetail whitelisting bounded cause for node-server.output-surface-unavailable; fails_when=close() returns before in-flight open releases its group, server spawns onto a port occupied during terminal setup, or production journal drops output-surface-unavailable cause to { omitted: true }; why_new=Pass 1 review findings in openRunOutputTerminal.ts, ownedNodeServerRun.ts, and nodeServerEventDetail.ts; seam=none; no_claim=real OS port bind race after assertPortFree
+test('ProcessOutputTerminalSlot awaits in-flight open on close, server runs assertPortFree after terminal open, and production journal preserves output-surface-unavailable cause', async () => {
+  // Arrange: ProcessOutputTerminalSlot close() while open() is awaiting preparePlace
+  const { editor: slotEditor } = createFakeEditor()
+  let finishPlace!: (placement: OutputTerminalPlacement) => void
+  let slotReleased = false
+  const slot = new ProcessOutputTerminalSlot()
+  const opening = slot.open({
+    kind: 'Server',
+    runId: 'sl123456-slot-run',
+    editor: slotEditor,
+    preparePlace: () =>
+      new Promise<OutputTerminalPlacement>((resolve) => {
+        finishPlace = resolve
+      }),
+    record: () => undefined,
+  })
+
+  // Act: close() before open() resolves must stay pending until open() unwinds and releases the group
+  let closeSettled = false
+  const closing = slot.close().then(() => {
+    closeSettled = true
+  })
+  await settle(4)
+  assert.equal(closeSettled, false)
+  finishPlace({
+    viewColumn: 1,
+    finalizeAfterOpen: async () => undefined,
+    release: async () => {
+      slotReleased = true
+    },
+  })
+  await Promise.all([opening, closing])
+
+  // Assert: close() waited for release, and calling open() after close() reserves nothing
+  assert.equal(slotReleased, true)
+  assert.equal(closeSettled, true)
+  let calledAfterClose = false
+  await slot.open({
+    kind: 'Server',
+    runId: 'sl999999-after-close',
+    editor: slotEditor,
+    preparePlace: async () => {
+      calledAfterClose = true
+      throw new Error('should not reserve after close')
+    },
+    record: () => undefined,
+  })
+  assert.equal(calledAfterClose, false)
+
+  // Arrange: OwnedNodeServerRun runs openOutputTerminal BEFORE assertPortFree and closes terminal when port is occupied
+  let serverReleased = false
+  const { editor: serverEditor, created: serverCreated } = createFakeEditor()
+  const serverHarness = createHarness({
+    runId: 'po123456-port-order',
+    prepareOutputTerminalPlace: async () => {
+      serverHarness.order.push('openOutputTerminal')
+      return {
+        viewColumn: 1 as vscode.ViewColumn,
+        finalizeAfterOpen: async () => undefined,
+        release: async (): Promise<void> => {
+          serverReleased = true
+        },
+      }
+    },
+    outputTerminalEditor: serverEditor,
+    portTaken: new StudyError('RUNTIME_FAILED', 'Port 4100 is already in use'),
+  })
+
+  // Act & Assert: prepare rejects on port conflict without launching, and releases the opened terminal
+  await assert.rejects(
+    serverHarness.run.prepare(),
+    /Port 4100 is already in use/,
+  )
+  assert.deepEqual(serverHarness.order, [
+    'resolveStops',
+    'assertSourcesUnchanged',
+    'resolveLaunch',
+    'openOutputTerminal',
+    'assertPortFree',
+    'debugger.release',
+    'forgetProcess',
+  ])
+  assert.equal(serverHarness.calls.launch, 0)
+  assert.equal(serverCreated[0]!.disposed, true)
+  assert.equal(serverReleased, true)
+
+  // Assert: production nodeServerEventDetail preserves bounded cause and empty closed detail
+  assert.deepEqual(
+    nodeServerEventDetail('node-server.output-surface-unavailable', {
+      cause:
+        'Focus this Codebook window before preparing its output terminal group.',
+      secretExtra: 'dropped',
+    }),
+    {
+      cause:
+        'Focus this Codebook window before preparing its output terminal group.',
+    },
+  )
+  assert.deepEqual(
+    nodeServerEventDetail('node-server.output-surface-closed', {
+      ignored: true,
+    }),
+    {},
+  )
 })

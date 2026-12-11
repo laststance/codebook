@@ -323,7 +323,7 @@ export class PresentationGuards {
       this.host.summaryComposition &&
       this.host.isTestReplayRestore(input, this.host.presentationState())
     )
-      return this.host.restoreTestReplayArrangement()
+      return this.host.restoreTestReplayArrangement(input.action)
     if (this.host.liveComposition || this.host.summaryComposition) {
       this.host.assertCompositionAllows(input)
       // Selecting the arrangement that is confirmed already changes nothing: it is read once more without taking the focus, and only a layout that no longer holds is arranged again.
@@ -387,6 +387,9 @@ export class PresentationGuards {
             focusedPane.beforeScopeFocus,
             undefined,
             input.action === 'select',
+          )
+          rollbackDefaultLayout = this.host.settleDefaultLayoutReset(
+            rollbackDefaultLayout,
           )
           // An arrangement that applied its layout owes no sizes any more; one that arranged nothing (beside a group of the learner's) leaves the groups as an Expand of the reader's left them, and they get their sizes back.
           await this.host.giveGroupSizesBackAfterExpand(() =>
@@ -903,6 +906,9 @@ export class PresentationGuards {
           false,
           undefined,
           focusedPane.beforeScopeFocus,
+        )
+        rollbackDefaultLayout = this.host.settleDefaultLayoutReset(
+          rollbackDefaultLayout,
         )
         transition.cancellation.signal.throwIfAborted()
         this.host.assertLifetime(lifetime)
@@ -3568,7 +3574,7 @@ export class PresentationGuards {
       return undefined
     return (
       this.createdSourceWrapperIdentity(group, previous) ??
-      this.ownedOutputTerminalWrapperIdentity(group, previous)
+      this.ownedOutputTerminalWrapperIdentity(group, current, previous)
     )
   }
 
@@ -3597,11 +3603,49 @@ export class PresentationGuards {
     )
   }
 
+  /** Checks whether `id` is already assigned to another live group in `current`, preventing cross-part identity collisions (e.g. a floating window's column 1). */
+  private identityAlreadyInCurrentGroups(
+    id: symbol,
+    current: readonly vscode.TabGroup[],
+  ): boolean {
+    return current.some(
+      (candidate) => this.host.editorGroupIdentities.get(candidate) === id,
+    )
+  }
+
+  /** Returns the prior observed entry replaced at `group`'s index when that prior object is gone from `current`; used by {@link ownedOutputTerminalWrapperIdentity}. */
+  private replacedPriorTerminalEntry(
+    group: vscode.TabGroup,
+    current: readonly vscode.TabGroup[],
+    previous: PresentationGuards['observedEditorGroups'],
+  ): PresentationGuards['observedEditorGroups'][number] | undefined {
+    const index = current.indexOf(group)
+    if (index < 0) return undefined
+    const prior = previous[index]
+    if (!prior || current.includes(prior.group)) return undefined
+    return prior
+  }
+
+  /** Resolves the carried identity of a replaced owned output-terminal entry when no other group in `current` already owns it. */
+  private unusedOwnedTerminalIdentity(
+    prior: PresentationGuards['observedEditorGroups'][number],
+    column: vscode.ViewColumn,
+    current: readonly vscode.TabGroup[],
+  ): symbol | undefined {
+    if (!this.isPriorOwnedOutputTerminalEntry(prior, column)) return undefined
+    const id = this.host.editorGroupIdentities.get(prior.group)
+    if (!id || this.identityAlreadyInCurrentGroups(id, current))
+      return undefined
+    return id
+  }
+
   /**
    * Preserves an owned output-terminal group's identity when Cursor replaces every `TabGroup` wrapper while the owned group stays empty or holds only its terminal tab.
+   * Matches by exact index within the unchanged-length group list so a floating window's `ViewColumn.One` can never inherit the main window's owned terminal identity.
    */
   private ownedOutputTerminalWrapperIdentity(
     group: vscode.TabGroup,
+    current: readonly vscode.TabGroup[],
     previous: PresentationGuards['observedEditorGroups'],
   ): symbol | undefined {
     if (
@@ -3609,10 +3653,9 @@ export class PresentationGuards {
       !this.isOwnedTerminalGroupShape(group)
     )
       return undefined
-    const prior = previous.find((entry) =>
-      this.isPriorOwnedOutputTerminalEntry(entry, group.viewColumn),
-    )
-    return prior ? this.host.editorGroupIdentities.get(prior.group) : undefined
+    const prior = this.replacedPriorTerminalEntry(group, current, previous)
+    if (!prior) return undefined
+    return this.unusedOwnedTerminalIdentity(prior, group.viewColumn, current)
   }
 
   /**

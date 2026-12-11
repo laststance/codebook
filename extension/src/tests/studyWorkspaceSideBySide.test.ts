@@ -370,12 +370,13 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns
     terminal.dispose()
     await placement.release()
 
-    // Assert: owned empty terminal group retired cleanly, leaving actions.ts in column 1 beside the separate chat part
+    // Assert: owned empty terminal group retired cleanly without stealing Cursor chat focus, leaving actions.ts in column 1 beside the separate chat part
     assert.equal(harness.groups.length, 2)
     assert.equal(
       harness.groups[0]!.tabs.some((tab) => tab.label === 'actions.ts'),
       true,
     )
+    assert.equal(chat.focused(), true)
   } finally {
     await harness.close()
   }
@@ -403,8 +404,9 @@ test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns
     terminal.dispose()
     await placement.release()
 
-    // Assert: group 1 stays because learner-notes.ts is inside it
+    // Assert: group 1 stays because learner-notes.ts is inside it, and Codebook removes its own lock so the learner's tab is not trapped
     assert.equal(preserveHarness.groups.length, 2)
+    assert.equal(preserveHarness.groups[0]!.locked, false)
     assert.equal(
       preserveHarness.groups[0]!.tabs.some(
         (tab) => tab.label === 'learner-notes.ts',
@@ -740,5 +742,171 @@ test('committed Cursor 3.34.8 and Devin 1.141.2 side-by-side host traces confirm
     } finally {
       await harness.close()
     }
+  }
+})
+
+// Value: protects=StudyWorkspace output-terminal ownership invariants under Pass 1 edge cases: closing an Application pane prevents hijacking the old group, Open Study Workspace during an active non-page terminal adopts Column 1 instead of inserting a third column, finalizeAfterOpen fails if no terminal landed in the reserved column, and failed Restore rolls back adopted manual layout while Enlarge stays untouched on retained entry; fails_when=a closed Application group is hijacked and locked, Study opens a 3rd column displacing the live terminal, finalizeAfterOpen reports success without the terminal in Column 1, or failed Restore overwrites owned.layout; why_new=Pass 1 review findings in studyWorkspace.ts and presentationGuards.ts; seam=none; no_claim=real VS Code multi-window drag timing
+test('output-terminal reuse refuses closed Application groups, Study entry adopts an active terminal group, finalize rejects missing terminal, and failed Restore rolls back manual layout', async () => {
+  // 1. Closing the Application pane prevents prepareOutputTerminalPlace from hijacking the old group
+  const closedAppHarness = await workspaceHarness(false)
+  await closedAppHarness.reader.attach(closedAppHarness.service)
+  readerSeams(closedAppHarness).stopOwnTimer()
+  closedAppHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+  closedAppHarness.focusMutableDraft('actions.ts', 1)
+  try {
+    await closedAppHarness.reader.presentation.createViewport(
+      'will-close',
+      () => {},
+      () => {},
+      'normal',
+    )
+    const appTab = closedAppHarness.groups[0]!.tabs[0]
+    assert.ok(appTab)
+    closedAppHarness.closeTabByHand(appTab)
+    const placement =
+      await closedAppHarness.reader.presentation.prepareOutputTerminalPlace!()
+    // Finalize without creating any terminal inside column 1 must reject (terminal did not land)
+    await assert.rejects(
+      placement.finalizeAfterOpen(),
+      /did not open in its reserved left column/i,
+    )
+    await placement.release()
+  } finally {
+    await closedAppHarness.close()
+  }
+
+  // 2. Opening Study Workspace in Live during an active non-page output terminal adopts Column 1 without adding a 3rd column
+  const adoptHarness = await workspaceHarness(false, true)
+  adoptHarness.acknowledgeContext()
+  await adoptHarness.reader.attach(adoptHarness.service)
+  readerSeams(adoptHarness).stopOwnTimer()
+  adoptHarness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+  adoptHarness.focusMutableDraft('actions.ts', 1)
+  try {
+    adoptHarness.service.start({
+      instanceId: adoptHarness.service.instanceId,
+      profile: 'repository-browser',
+      configuration: adoptHarness.configuration,
+      key: 'adopt',
+    })
+    const liveRecord = [...adoptHarness.service.records.values()][0]!
+    await liveRecord.preparation
+    const placement =
+      await adoptHarness.reader.presentation.prepareOutputTerminalPlace!()
+    const terminal = new RunOutputTerminal({
+      name: 'Codebook · Script output adopt123',
+      editor: adoptHarness.editor as unknown as ConstructorParameters<
+        typeof RunOutputTerminal
+      >[0]['editor'],
+      location: { viewColumn: placement.viewColumn, preserveFocus: true },
+      strictSequence: false,
+    })
+    await terminal.ready(new AbortController().signal)
+    await placement.finalizeAfterOpen()
+    assert.equal(adoptHarness.groups.length, 2)
+
+    // Act: trigger Study live open while script terminal owns Column 1
+    await adoptHarness.reader.open()
+
+    // Assert: Column 1 adopted (2 columns = [App+Terminal, actions.ts], not 3 columns displacing terminal to Column 2), actions.ts stayed in Column 2
+    assert.equal(adoptHarness.groups.length, 2)
+    assert.equal(adoptHarness.panelColumn('codebook.scopedBrowser'), 1)
+    assert.equal(
+      adoptHarness.groups[1]!.tabs.some((tab) => tab.label === 'actions.ts'),
+      true,
+    )
+    // Stopping the script disposes only its terminal and keeps the adopted Application group locked
+    terminal.dispose()
+    await placement.release()
+    assert.equal(adoptHarness.groups.length, 2)
+    assert.equal(adoptHarness.groups[0]!.locked, true)
+    assert.equal(adoptHarness.panelColumn('codebook.scopedBrowser'), 1)
+  } finally {
+    await adoptHarness.close()
+  }
+
+  // 3. Failed non-throwing explicit Restore (extra learner group refuses arrangement) rolls back adopted manual layout
+  const rollbackHarness = await recordedReaderHarness(true, true)
+  try {
+    await rollbackHarness.reader.close()
+    rollbackHarness.useNativeLayout({
+      orientation: 0,
+      groups: [{ size: 1100 }],
+    })
+    rollbackHarness.groups.splice(1)
+    rollbackHarness.activateEditorGroup(1)
+    rollbackHarness.focusMutableDraft('actions.ts', 1)
+    await rollbackHarness.reader.openRecording(rollbackHarness.studyId)
+    await rollbackHarness.controller.settle()
+    const manualVertical = {
+      orientation: 1 as const,
+      groups: [{ size: 420 }, { size: 420 }],
+    }
+    await rollbackHarness.editor.commands.executeCommand(
+      'vscode.setEditorLayout',
+      manualVertical,
+    )
+    // Adopt manual vertical layout on return-to-live + Run 2
+    const state1 = rollbackHarness.reader.presentationState()
+    await rollbackHarness.reader.returnToCurrent({
+      presentationId: state1.presentationId,
+      expectedRevision: state1.reader.contentRevision,
+    })
+    await rollbackHarness.reader.presentation.createViewport(
+      'live-2',
+      () => {},
+      () => {},
+      'normal',
+    )
+    assert.deepEqual(rollbackHarness.editorLayout(), manualVertical)
+
+    // Introduce an extra learner group so explicit Restore's arrange() refuses without throwing
+    await rollbackHarness.editor.commands.executeCommand(
+      'vscode.setEditorLayout',
+      {
+        orientation: 0,
+        groups: [{ size: 360 }, { size: 360 }, { size: 360 }],
+      },
+    )
+    rollbackHarness.focusMutableDraft('extra.ts', 3)
+    const beforeState = rollbackHarness.reader.presentationState()
+    await assert.rejects(
+      rollbackHarness.reader.changePresentation(
+        {
+          action: 'restore',
+          mode: 'study-workspace',
+          presentationId: beforeState.presentationId,
+          expectedRevision: beforeState.presentationControlRevision,
+        },
+        'learner',
+      ),
+      /could not be confirmed/i,
+    )
+
+    // Remove the extra group and restore manualVertical -> Run 3 + select must still preserve manualVertical (not snap to defaultLayout)
+    await rollbackHarness.editor.window.tabGroups.close(
+      rollbackHarness.groups[2]!,
+      true,
+    )
+    await rollbackHarness.editor.commands.executeCommand(
+      'vscode.setEditorLayout',
+      manualVertical,
+    )
+    const commandsBeforeRun3 = rollbackHarness.commands.length
+    await rollbackHarness.reader.presentation.createViewport(
+      'live-3',
+      () => {},
+      () => {},
+      'normal',
+    )
+    assert.deepEqual(rollbackHarness.editorLayout(), manualVertical)
+    assert.equal(
+      rollbackHarness.commands
+        .slice(commandsBeforeRun3)
+        .includes('vscode.setEditorLayout'),
+      false,
+    )
+  } finally {
+    await rollbackHarness.close()
   }
 })

@@ -22,7 +22,10 @@ export function isSplitAtMinimumSize(split: EditorLayoutSplit): boolean {
     ? EDITOR_GROUP_MINIMUM_HEIGHT_PX
     : EDITOR_GROUP_MINIMUM_WIDTH_PX
   const sizes = split.groups.map((group) => group.size)
-  return sizes.includes(minimumPx) && sizes.some((size) => size > minimumPx)
+  const total = sizes.reduce((sum, size) => sum + size, 0)
+  return (
+    sizes.includes(minimumPx) && Math.floor(total / sizes.length) > minimumPx
+  )
 }
 
 /**

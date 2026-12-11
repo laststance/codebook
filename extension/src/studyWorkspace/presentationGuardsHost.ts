@@ -33,6 +33,7 @@ export interface PresentationGuardsHost {
   readonly chatPartHasKeyboard: StudyWorkspace['chatPartHasKeyboard']
   readonly arrange: StudyWorkspace['arrange']
   readonly resetApplicationLayoutToDefault: StudyWorkspace['resetApplicationLayoutToDefault']
+  readonly settleDefaultLayoutReset: StudyWorkspace['settleDefaultLayoutReset']
   readonly showTextDocumentNoted: StudyWorkspace['showTextDocumentNoted']
   readonly isCursorHost: StudyWorkspace['isCursorHost']
   readonly confirmCompositionByReceipt: StudyWorkspace['confirmCompositionByReceipt']
@@ -223,6 +224,8 @@ export function createPresentationGuardsHost(
     arrange: (...args): Promise<void> => workspace['arrange'](...args),
     resetApplicationLayoutToDefault: (...args) =>
       workspace['resetApplicationLayoutToDefault'](...args),
+    settleDefaultLayoutReset: (...args) =>
+      workspace['settleDefaultLayoutReset'](...args),
     showTextDocumentNoted: (...args) =>
       workspace['showTextDocumentNoted'](...args),
     isCursorHost: (...args) => workspace['isCursorHost'](...args),
