@@ -70,7 +70,7 @@ test('the rust-test help states the stop rules and the live-only limit without n
   const help = rustTestHelp()
   const text = JSON.stringify(help)
   // Assert
-  assert.equal(help.stops.length, 7)
+  assert.equal(help.stops.length, 8)
   assert.match(
     help.stops[1] ?? '',
     /^Each stop pauses once, the first time the test reaches its line/,
@@ -91,6 +91,78 @@ test('the rust-test help states the stop rules and the live-only limit without n
   )
   assert.equal(help.anchors.RUST_TEST_FAILED, ERROR_RECOVERY.RUST_TEST_FAILED)
   assert.doesNotMatch(text, /Cycle \d|Part 2|rust-tests\.v1/)
+})
+
+// Value: protects=the rules and the limit a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and the macOS library-path limit; fails_when=one of those sentences leaves the help, the skill reference or the README; no_claim=that a chat follows them (the native checks show that)
+test('the help, the skill reference and the README state the stop rules and the macOS library-path limit', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const reference = await readPackaged(
+    'skills',
+    'codebook',
+    'references',
+    'test-extension-script-runs.md',
+  )
+  const help = rustTestHelp()
+  // Act
+  const missing = [
+    {
+      where: 'help',
+      text: help.walkthrough[3] ?? '',
+      phrase:
+        'explain the stop in the chat from those facts before you continue',
+    },
+    {
+      where: 'help',
+      text: help.walkthrough[1] ?? '',
+      phrase:
+        "Every stop's line must lie inside the lines its article anchor cites",
+    },
+    {
+      where: 'help',
+      text: help.stops.join('\n'),
+      phrase: 'Require a name the function binds once',
+    },
+    {
+      where: 'help',
+      text: help.limits.notRun,
+      phrase:
+        'On macOS with System Integrity Protection on, the dynamic library path Cargo sets for a test is not recorded',
+    },
+    {
+      where: 'reference',
+      text: reference,
+      phrase: 'explain in chat from `rustTest.pause.facts` before you continue',
+    },
+    {
+      where: 'reference',
+      text: reference,
+      phrase:
+        "a stop's line must lie inside the lines its own article anchor cites",
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        'On macOS with System Integrity Protection on (the default), the system hides the dynamic library path (`DYLD_FALLBACK_LIBRARY_PATH`)',
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        'A name the function binds more than once (`let input = input.trim();`) reads unavailable to the chat',
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        "the `cargo` and `rustc` versions it lists are your default toolchain's",
+    },
+  ]
+    .filter(({ text, phrase }) => !text.includes(phrase))
+    .map(({ where, phrase }) => `${where}: ${phrase}`)
+  // Assert
+  assert.deepEqual(missing, [])
 })
 
 /** The compiled modules of the Rust test run, whose `details.reason` words the recovery texts name. */
