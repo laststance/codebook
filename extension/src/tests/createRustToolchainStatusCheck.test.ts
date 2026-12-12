@@ -66,8 +66,8 @@ test('the Rust toolchain check lets calls during a running probe wait for it', a
   assert.deepEqual(answers, [READY_TOOLCHAIN, READY_TOOLCHAIN])
 })
 
-// protects=a probe that throws reads as a toolchain that is not ready with a sentence naming the cause and the next step, and never rejects the status call; fails_when=the call rejects or reads ready; no_claim=the probe's own failures
-test('a Rust toolchain probe that throws reads not ready and never rejects', async () => {
+// protects=a probe that throws reads as a toolchain that is not ready with a sentence naming the cause and the next step, states no root Cargo.toml fact it never read, and never rejects the status call; fails_when=the call rejects, reads ready, or claims hasCargoManifest false; no_claim=the probe's own failures
+test('a Rust toolchain probe that throws reads not ready, states no manifest fact and never rejects', async () => {
   // Arrange
   const check = createRustToolchainStatusCheck({
     probe: async () => {
@@ -85,4 +85,29 @@ test('a Rust toolchain probe that throws reads not ready and never rejects', asy
     'Codebook could not check the Rust toolchain (EMFILE: too many open files); nothing was run. Call codebook_status again.',
   ])
   assert.deepEqual(status.executables, {})
+  assert.equal('hasCargoManifest' in status, false)
+})
+
+// protects=a probe that threw answers only the calls that waited for it: the next codebook_status call probes again at once instead of repeating the failure for the reuse time; fails_when=the failed answer is reused within the reuse time; no_claim=the reuse of an answer that succeeded (the first test)
+test('a Rust toolchain probe that threw is probed again at the next call', async () => {
+  // Arrange
+  let probes = 0
+  const check = createRustToolchainStatusCheck({
+    probe: async () => {
+      probes += 1
+      if (probes === 1) throw new Error('EMFILE: too many open files')
+      return READY_TOOLCHAIN
+    },
+    now: () => 0,
+    reuseMs: 10_000,
+  })
+
+  // Act
+  const failed = await check()
+  const next = await check()
+
+  // Assert
+  assert.equal(failed.ready, false)
+  assert.equal(probes, 2)
+  assert.deepEqual(next, READY_TOOLCHAIN)
 })

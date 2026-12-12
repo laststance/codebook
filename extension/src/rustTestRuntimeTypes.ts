@@ -112,7 +112,8 @@ export type RustToolchainStatus = {
   cargoVersion?: string
   rustcVersion?: string
   lldbDapVersion?: string
-  hasCargoManifest: boolean
+  /** Whether the workspace has a root `Cargo.toml`; absent when the probe could not run, so the fact is unknown. */
+  hasCargoManifest?: boolean
   developerMode?: MacDeveloperModeState
   /** The resolved programs, kept for the run and never written into the public status. */
   executables: {
