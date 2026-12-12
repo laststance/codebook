@@ -316,7 +316,9 @@ function sampleManifest(projectRoot, sources) {
         title: 'The package manifest',
         section: 'Guide',
         contentHtml:
-          '<h2 id="scripts">Its scripts</h2><p>Explained from source.</p>',
+          path === PACKAGE_MANIFEST_PAGES.asPublished
+            ? `<h2 id="scripts">Its scripts</h2><p>Explained from <a href="vscode://laststance.codebook/source?root=${encodeURIComponent(projectRoot)}&amp;path=package.json&amp;line=31">package.json:31</a>.</p>`
+            : '<h2 id="scripts">Its scripts</h2><p>Explained from source.</p>',
         sources: [PACKAGE_MANIFEST, { path: 'src/a.ts', line: 1 }],
         outline: [{ id: 'scripts', label: 'Its scripts' }],
       })),
@@ -2425,53 +2427,90 @@ async function check(page, options, collected) {
     )
   }
   const useAntigravityServedPage = async () => {
-    // Arrange: the same published overview served by an Antigravity IDE reader (`antigravity-ide`), where every Codebook link must rebind to `antigravity-ide://` and the right-rail entry must name Antigravity.
+    // Arrange: the published overview and an authored-citation chapter served by an Antigravity IDE reader (`antigravity-ide`), proving right-rail accessibility, single-line fit without rail overflow at column (1200 px) and row (720 px) widths, and rebinding of right-rail, relevant-source, authored inline, update, and settings links to `antigravity-ide://`.
+    const measureServedLayout = () =>
+      page.evaluate(() => {
+        const rail = document.querySelector('.right-rail')
+        const entry = document.querySelector('p.open-in-editor')
+        const entryLink = entry?.querySelector('a')
+        const labelRange = document.createRange()
+        if (entryLink?.firstChild) labelRange.selectNodeContents(entryLink)
+        const labelRects = entryLink?.firstChild
+          ? [...labelRange.getClientRects()]
+          : []
+        const updateLink = document.querySelector(
+          'a[href*="laststance.codebook/update"]',
+        )
+        const settingsLink = document.querySelector(
+          'a[href*="laststance.codebook/settings"]',
+        )
+        const relevantSourceLink = document.querySelector(
+          '.source-files a[href*="laststance.codebook/source"]',
+        )
+        const authoredInlineLink = document.querySelector(
+          '.wiki-article > p a[href*="laststance.codebook/source"]',
+        )
+        const allCodebookHrefs = [...document.links]
+          .map((link) => link.getAttribute('href') ?? '')
+          .filter((href) => href.includes('laststance.codebook/'))
+        const nonAntigravityCodebookHrefs = allCodebookHrefs.filter(
+          (href) =>
+            !href
+              .toLowerCase()
+              .startsWith('antigravity-ide://laststance.codebook/'),
+        )
+        const railRect = rail?.getBoundingClientRect()
+        const entryRect = entry?.getBoundingClientRect()
+        const labelRight = labelRects.reduce(
+          (max, rect) => Math.max(max, rect.right),
+          0,
+        )
+        return {
+          entryHref: entryLink?.getAttribute('href') ?? null,
+          updateHref: updateLink?.getAttribute('href') ?? null,
+          settingsHref: settingsLink?.getAttribute('href') ?? null,
+          relevantSourceHref: relevantSourceLink?.getAttribute('href') ?? null,
+          authoredInlineHref: authoredInlineLink?.getAttribute('href') ?? null,
+          codebookLinkCount: allCodebookHrefs.length,
+          nonAntigravityCodebookHrefs,
+          labelLines: labelRects.length,
+          doesRailAvoidHorizontalScroll: Boolean(
+            rail &&
+            rail.scrollWidth <= rail.clientWidth &&
+            document.documentElement.scrollWidth <=
+              document.documentElement.clientWidth,
+          ),
+          doesEntryAvoidHorizontalOverflow: Boolean(
+            railRect &&
+            entryRect &&
+            entryRect.left >= railRect.left - 1 &&
+            entryRect.right <= railRect.right + 1 &&
+            labelRight <= entryRect.right + 1,
+          ),
+        }
+      })
     await page.setViewportSize({ width: 1200, height: 720 })
     await page.goto(`${options.antigravityUrl}index.html`)
     const accessibility = await entryInAccessibilityTree()
-    await page.fill('#qa-input', options.question)
-    await page.click('#qa-form button[type=submit]')
-    await page.waitForSelector('.qa-answer a')
-    const used = await page.evaluate(() => {
-      const rail = document.querySelector('.right-rail')
-      const entry = document.querySelector('p.open-in-editor')
-      const entryLink = entry?.querySelector('a')
-      const updateLink = document.querySelector(
-        'a[href*="laststance.codebook/update"]',
-      )
-      const settingsLink = document.querySelector(
-        'a[href*="laststance.codebook/settings"]',
-      )
-      const inlineLink = document.querySelector(
-        '.wiki-article a[href*="laststance.codebook/source"]',
-      )
-      const answerCitationLink = document.querySelector('.qa-answer a')
-      const allCodebookHrefs = [...document.links]
-        .map((link) => link.getAttribute('href') ?? '')
-        .filter((href) => href.includes('laststance.codebook/'))
-      const railRect = rail?.getBoundingClientRect()
-      const entryRect = entry?.getBoundingClientRect()
-      return {
-        entryHref: entryLink?.getAttribute('href') ?? null,
-        updateHref: updateLink?.getAttribute('href') ?? null,
-        settingsHref: settingsLink?.getAttribute('href') ?? null,
-        inlineHref: inlineLink?.getAttribute('href') ?? null,
-        answerCitationHref: answerCitationLink?.getAttribute('href') ?? null,
-        remainingVsCodeHrefs: allCodebookHrefs.filter((href) =>
-          href.toLowerCase().startsWith('vscode://'),
-        ),
-        fitsInsideRail:
-          Boolean(railRect && entryRect) &&
-          entryRect.left >= railRect.left - 1 &&
-          entryRect.right <= railRect.right + 1,
-      }
-    })
+    const overviewAt1200 = await measureServedLayout()
+    await page.setViewportSize({ width: 720, height: 720 })
+    const overviewAt720 = await measureServedLayout()
+    await page.setViewportSize({ width: 1200, height: 720 })
+    await page.goto(
+      `${options.antigravityUrl}${options.packageManifestPages.asPublished}`,
+    )
+    const chapterWithInlineCitation = await measureServedLayout()
     // Assert
     const expectedTarget =
       'extension/src/runtimeSupport/utils/removeAbandonedProfiles.ts:95'
     record(
-      'a published overview served by Antigravity IDE labels its right-rail entry Open in Antigravity in Chrome’s accessibility tree, fits within the right rail, and binds right-rail, inline, update, settings, and Q&A citation links to antigravity-ide://laststance.codebook/',
-      { accessibility, used },
+      'a published overview and chapter served by Antigravity IDE label the right-rail entry Open in Antigravity on one line without rail overflow in Chrome’s accessibility tree and bind right-rail, relevant-source, authored inline, update and settings links to antigravity-ide://laststance.codebook/',
+      {
+        accessibility,
+        overviewAt1200,
+        overviewAt720,
+        chapterWithInlineCitation,
+      },
       {
         isLink: accessibility.role === 'link',
         isNamedOpenInAntigravity: accessibility.name === 'Open in Antigravity',
@@ -2480,34 +2519,44 @@ async function check(page, options, collected) {
         doesEntryGiveTheLabelAndTheFileAndLineAlone:
           JSON.stringify(accessibility.texts) ===
           JSON.stringify(['Open in Antigravity', expectedTarget]),
-        doesEntryFitInsideRail: used.fitsInsideRail,
+        doesLabelStayOnOneLineWithoutOverflowAt1200:
+          overviewAt1200.labelLines === 1 &&
+          overviewAt1200.doesRailAvoidHorizontalScroll &&
+          overviewAt1200.doesEntryAvoidHorizontalOverflow,
+        doesLabelStayOnOneLineWithoutOverflowAt720:
+          overviewAt720.labelLines === 1 &&
+          overviewAt720.doesRailAvoidHorizontalScroll &&
+          overviewAt720.doesEntryAvoidHorizontalOverflow,
         doesEntryUseAntigravityScheme: Boolean(
-          used.entryHref?.startsWith(
+          overviewAt1200.entryHref?.startsWith(
             'antigravity-ide://laststance.codebook/source?',
           ),
         ),
         doesUpdateUseAntigravityScheme: Boolean(
-          used.updateHref?.startsWith(
+          overviewAt1200.updateHref?.startsWith(
             'antigravity-ide://laststance.codebook/update?',
           ),
         ),
         doesSettingsUseAntigravityScheme: Boolean(
-          used.settingsHref?.startsWith(
+          overviewAt1200.settingsHref?.startsWith(
             'antigravity-ide://laststance.codebook/settings?',
           ),
         ),
-        doesInlineCitationUseAntigravityScheme: Boolean(
-          used.inlineHref?.startsWith(
+        doesRelevantSourceUseAntigravityScheme: Boolean(
+          overviewAt1200.relevantSourceHref?.startsWith(
             'antigravity-ide://laststance.codebook/source?',
           ),
         ),
-        doesAnswerCitationUseAntigravityScheme: Boolean(
-          used.answerCitationHref?.startsWith(
+        doesAuthoredInlineCitationUseAntigravityScheme: Boolean(
+          chapterWithInlineCitation.authoredInlineHref?.startsWith(
             'antigravity-ide://laststance.codebook/source?',
           ),
         ),
-        hasNoRemainingVsCodeCodebookLinks:
-          used.remainingVsCodeHrefs.length === 0,
+        areAllCodebookLinksBoundToAntigravity:
+          overviewAt1200.codebookLinkCount > 0 &&
+          overviewAt1200.nonAntigravityCodebookHrefs.length === 0 &&
+          chapterWithInlineCitation.codebookLinkCount > 0 &&
+          chapterWithInlineCitation.nonAntigravityCodebookHrefs.length === 0,
       },
     )
   }
@@ -2725,13 +2774,7 @@ try {
   antigravityReader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
-    async () => ({
-      ...ANSWER,
-      citations: ANSWER.citations.map((citation) => ({
-        ...citation,
-        uri: citation.uri.replace('vscode://', 'antigravity-ide://'),
-      })),
-    }),
+    async () => ANSWER,
     'antigravity-ide',
   )
   // The Wiki published from a reader shell with CRLF line endings has a reader of its own.

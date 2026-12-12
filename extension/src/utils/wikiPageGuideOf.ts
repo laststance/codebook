@@ -6,6 +6,7 @@ import {
 } from '../constants'
 
 import { textWithoutTags } from './textWithoutTags'
+import { WIKI_EDITOR_SCHEMES } from './wikiEditorSchemeOf'
 
 /** One page of a published Wiki as a reader question's route request sees it: what the page is called, what its first paragraph says and the source paths it cites. */
 export type WikiPageGuide = {
@@ -29,7 +30,7 @@ const CHARACTER_REFERENCES: Record<string, string> = {
  * The pattern holds no nested repetition, each optional run of spaces is fenced by a fixed character, and each match moves the search past the characters it read, so a scan of a whole article stays linear in its length.
  */
 const INLINE_SOURCE_LINK = new RegExp(
-  `(?<![\\w-])href\\s*=\\s*(?:["']\\s*)?(?:vscode|cursor|devin|antigravity-ide)://laststance\\.codebook/source\\?([^"'<>\\s#]{0,${WIKI_PAGE_GUIDE_LINK_QUERY_CHARS}})`,
+  `(?<![\\w-])href\\s*=\\s*(?:["']\\s*)?(?:${WIKI_EDITOR_SCHEMES.map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})://laststance\\.codebook/source\\?([^"'<>\\s#]{0,${WIKI_PAGE_GUIDE_LINK_QUERY_CHARS}})`,
   'gi',
 )
 

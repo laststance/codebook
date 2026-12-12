@@ -139,7 +139,7 @@ test('Update LLM Wiki in Antigravity refuses at once, tells the learner to ask t
   )
 })
 
-// Value: protects=a learner in Antigravity clicking the browser Update LLM Wiki link (`antigravity-ide://laststance.codebook/update?root=...`) from seeing a misleading Copilot Chat confirmation modal before being refused, while still rejecting links from another checkout; fails_when=the URI handler asks for modal confirmation before antigravityWikiRefusal runs, or skips the project-root check; why_new=Cycle 0175 plan review (Codex finding on handleUri /update path); seam=the stubbed editor URI handler
+// Value: protects=a learner in Antigravity clicking the browser Update LLM Wiki link (`antigravity-ide://laststance.codebook/update?root=...`) from seeing a misleading Copilot Chat confirmation modal before being refused, while still rejecting links from another checkout; fails_when=the URI handler asks for modal confirmation before antigravityWikiRefusal runs, or skips the project-root check; why_new=Cycle 0175 plan review (Codex finding on handleUri /update path); seam=the stubbed editor URI handler; no_claim=the OS protocol prompt (native QA covers browser-to-Antigravity dispatch)
 test('clicking the browser Update LLM Wiki link in Antigravity refuses at once without showing a confirmation modal, while a wrong-root link still fails as another checkout', async (context) => {
   // Arrange
   const project = await openEditorProject(context, 'antigravity')
@@ -187,6 +187,77 @@ test('clicking the browser Update LLM Wiki link in Antigravity refuses at once w
       confirmationsAfterWrongRoot: [],
       chatRequests: [],
       markerLeft: false,
+    },
+  )
+})
+
+// Value: protects=workspace trust enforcement for Antigravity `/update` URI clicks; fails_when=antigravityWikiRefusal runs before requireWorkspace so an untrusted Antigravity workspace skips the trust boundary; why_new=Cycle 0175 OCR review (untrusted workspace /update coverage); seam=the stubbed editor URI handler; no_claim=OS protocol dispatch
+test('clicking the browser Update LLM Wiki link in an untrusted Antigravity workspace refuses at the workspace trust boundary', async (context) => {
+  // Arrange
+  const project = await openProjectWithoutWiki({
+    constants: FAST,
+    editorEnv: EDITORS.antigravity,
+    trusted: false,
+  })
+  context.after(() => project.close())
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+
+  // Act
+  await project.clickUpdate()
+  await waitUntil(
+    () => project.errors.length > 0,
+    'the untrusted workspace refusal',
+    6_000,
+  )
+
+  // Assert
+  assert.deepEqual(
+    {
+      errors: project.errors,
+      warnings: project.warnings,
+      confirmations: project.confirmations,
+      chatRequests: project.chatRequests,
+      markerLeft: await exists(project.markerPath),
+    },
+    {
+      errors: [
+        'Codebook could not start the Wiki update: Trust this workspace before starting the agent server.',
+      ],
+      warnings: [],
+      confirmations: [],
+      chatRequests: [],
+      markerLeft: false,
+    },
+  )
+})
+
+// Value: protects=Devin Desktop's `/update` URI confirmation flow against over-broad host guards when Antigravity skips confirmation; fails_when=handleWikiUpdateUri branches on non-VSCode/Cursor hosts instead of antigravityWikiRefusal so Devin Desktop skips its confirmation modal; why_new=Cycle 0175 OCR review (Devin Desktop /update regression); seam=the stubbed editor URI handler; no_claim=Devin Local chat execution
+test('clicking the browser Update LLM Wiki link in Devin Desktop still asks for confirmation', async (context) => {
+  // Arrange
+  const project = await openProjectWithoutWiki({
+    constants: FAST,
+    editorEnv: EDITORS.devin,
+    declineConfirmation: true,
+  })
+  context.after(() => project.close())
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+
+  // Act
+  await project.clickUpdate()
+
+  // Assert
+  assert.deepEqual(
+    {
+      confirmations: project.confirmations,
+      errors: project.errors,
+      warnings: project.warnings,
+      chatRequests: project.chatRequests,
+    },
+    {
+      confirmations: ['Update this project’s LLM Wiki with the editor agent?'],
+      errors: [],
+      warnings: [],
+      chatRequests: [],
     },
   )
 })

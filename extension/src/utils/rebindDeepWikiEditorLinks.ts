@@ -23,6 +23,16 @@ const OPEN_ENTRY_DESCRIBED_BY_ITS_SHOWN_TARGET =
 /** The file and the line number a rail entry opens, as its address names them. */
 type OpenTarget = { path: string; line: string }
 
+/** Extracts the query portion of `address` before any `#fragment`, matching the URI handler and publisher source parser. */
+function queryWithoutFragment(address: string): string {
+  // Strip any `#fragment` first so a `?` inside a fragment never synthesizes query parameters.
+  const fragmentStart = address.indexOf('#')
+  const beforeFragment =
+    fragmentStart === -1 ? address : address.slice(0, fragmentStart)
+  const queryStart = beforeFragment.indexOf('?')
+  return queryStart === -1 ? '' : beforeFragment.slice(queryStart + 1)
+}
+
 /**
  * Reads the query of the address a published link opens, out of the link's attributes, as a browser reads its first `href` ({@link readHtmlStartTags}, {@link addressAsBrowserReads}): in any case of the name, quoted or bare, with its references read; called by {@link openTargetOf}.
  *
@@ -34,17 +44,6 @@ type OpenTarget = { path: string; line: string }
  * @example
  * publishedQueryOf('HREF=vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12', 'cursor').get('path') // => 'src/a.ts'
  */
-/** Extracts the query portion of `address` before any `#fragment`, matching the URI handler and publisher source parser. */
-function queryWithoutFragment(address: string): string {
-  const queryStart = address.indexOf('?')
-  // An address without a question mark names no query parameter.
-  if (queryStart === -1) return ''
-  const fragmentStart = address.indexOf('#', queryStart + 1)
-  return fragmentStart === -1
-    ? address.slice(queryStart + 1)
-    : address.slice(queryStart + 1, fragmentStart)
-}
-
 function publishedQueryOf(
   linkAttributes: string,
   editorScheme: WikiEditorScheme,

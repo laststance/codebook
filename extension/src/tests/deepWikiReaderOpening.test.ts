@@ -13,17 +13,18 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 
-import { answerDeepWikiQuestionWithPrompt } from '../utils/answerDeepWikiQuestion'
+import type * as AnswerDeepWikiQuestionModule from '../utils/answerDeepWikiQuestion'
 
 import { answeredAtOnce } from './utils/answeredAtOnce'
 import {
   createLinkIfAllowed,
   LINK_NOT_ALLOWED,
 } from './utils/createLinkIfAllowed'
+import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { openWikiOpeningWindow } from './utils/wikiOpeningWindow'
 
@@ -198,8 +199,8 @@ test('a Devin Desktop window serves its Wiki and answers its questions with the 
   }
 })
 
-// Value: protects=Antigravity IDE's Wiki reader and source-cited answers, whose links must use Antigravity's registered `antigravity-ide` URI scheme rather than VS Code's scheme or the bare `antigravity` App scheme; fails_when=activation passes `wikiHost` or the host key `'antigravity'` to the reader or answer path, or answer citation construction omits the registered scheme; why_new=Cycle 0175 (PRODUCT_GOAL.md line 245, Issue #440); seam=the real activation with a stand-in reader and model answer plus direct citation URI check on answerDeepWikiQuestionWithPrompt; no_claim=the macOS protocol prompt (native QA covers activation)
-test('an Antigravity IDE window serves its Wiki and answers its questions with the antigravity-ide URI scheme', async () => {
+// Value: protects=Antigravity IDE's Wiki reader and source-cited answers, whose links must use Antigravity's registered `antigravity-ide` URI scheme rather than VS Code's scheme or the bare `antigravity` App scheme; fails_when=activation passes `wikiHost` or the host key `'antigravity'` to the reader or answer path, or `answerDeepWikiQuestion` drops or mis-orders its `editorScheme` parameter when building citation URIs; why_new=Cycle 0175 (PRODUCT_GOAL.md line 245, Issue #440) + OCR review (real answerDeepWikiQuestion seam); seam=the real activation with a stand-in reader/model answer plus the real `answerDeepWikiQuestion` module loaded with a stubbed model; no_claim=the macOS protocol prompt (native QA covers activation)
+test('an Antigravity IDE window serves its Wiki and answers its questions with the antigravity-ide URI scheme', async (context: TestContext) => {
   // Arrange
   const window = await openWikiOpeningWindow({
     environment: { appName: 'Antigravity IDE', uriScheme: 'antigravity-ide' },
@@ -207,45 +208,51 @@ test('an Antigravity IDE window serves its Wiki and answers its questions with t
       { id: 'gemini-hydrogen', name: 'Gemini Hydrogen', vendor: 'google' },
     ],
   })
+  context.after(() => window.close())
   const sourceDir = await mkdtemp(join(tmpdir(), 'codebook-agy-wiki-qa-'))
-  try {
-    await window.open()
-    const sourceRoot = await realpath(sourceDir)
-    await mkdir(join(sourceRoot, 'src'), { recursive: true })
-    const sourceText = 'export const answer = 42\n'
-    await writeFile(join(sourceRoot, 'src', 'a.ts'), sourceText)
-    const sourceHash = createHash('sha256').update(sourceText).digest('hex')
-
-    // Act
-    await window.readers[0]?.ask('Where is it?', new AbortController().signal)
-    const directAnswer = await answerDeepWikiQuestionWithPrompt(
-      async () =>
-        JSON.stringify({
+  context.after(() => removeTestFolder(sourceDir))
+  await window.open()
+  const sourceRoot = await realpath(sourceDir)
+  await mkdir(join(sourceRoot, 'src'), { recursive: true })
+  const sourceText = 'export const answer = 42\n'
+  await writeFile(join(sourceRoot, 'src', 'a.ts'), sourceText)
+  const sourceHash = createHash('sha256').update(sourceText).digest('hex')
+  const answerModule = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+  const model = {
+    sendRequest: async () => ({
+      text: (async function* () {
+        yield JSON.stringify({
           answer: 'Defined in src/a.ts.',
           citations: [{ id: 'S1', line: 1 }],
-        }),
-      sourceRoot,
-      [{ path: 'src/a.ts', sha256: sourceHash }],
-      'Where is answer defined?',
-      'antigravity-ide',
-    )
-
-    // Assert
-    assert.deepEqual(window.readerSchemes, ['antigravity-ide'])
-    assert.deepEqual(window.answerSchemes, ['antigravity-ide'])
-    assert.equal(
-      directAnswer.citations[0]?.uri,
-      `antigravity-ide://laststance.codebook/source?${new URLSearchParams({
-        root: sourceRoot,
-        path: 'src/a.ts',
-        line: '1',
-        sha256: sourceHash,
-      })}`,
-    )
-  } finally {
-    await window.close()
-    await removeTestFolder(sourceDir)
+        })
+      })(),
+    }),
   }
+
+  // Act
+  await window.readers[0]?.ask('Where is it?', new AbortController().signal)
+  const directAnswer = await answerModule.answerDeepWikiQuestion(
+    model as never,
+    sourceRoot,
+    [{ path: 'src/a.ts', sha256: sourceHash }],
+    'Where is answer defined?',
+    'antigravity-ide',
+  )
+
+  // Assert
+  assert.deepEqual(window.readerSchemes, ['antigravity-ide'])
+  assert.deepEqual(window.answerSchemes, ['antigravity-ide'])
+  assert.equal(
+    directAnswer.citations[0]?.uri,
+    `antigravity-ide://laststance.codebook/source?root=${encodeURIComponent(sourceRoot)}&path=src%2Fa.ts&line=1&sha256=${sourceHash}`,
+  )
 })
 
 // Value: protects=VS Code and Cursor Wiki readers and source-cited answers, which must keep their own registered URI schemes when Devin Desktop and Antigravity are supported; fails_when=the activation scheme choice becomes hard-coded to another editor or keys on the wrong host fact; why_new=Cycle 0150 coverage audit; seam=the real activation with a stand-in reader and model answer; no_claim=the OS protocol prompt (native QA covers it)

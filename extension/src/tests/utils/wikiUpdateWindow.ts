@@ -790,7 +790,19 @@ export async function openWikiUpdateWindow(options: {
           createStatusBarItem,
         },
       },
-      './environment': { requireWorkspace: () => openedWorkspace },
+      './environment': {
+        requireWorkspace: () => {
+          if (!isTrusted)
+            throw new Error(
+              'Trust this workspace before starting the agent server.',
+            )
+          if (!isFolderOpen)
+            throw new Error(
+              'Open a trusted file workspace on this machine or in WSL; other remote and virtual workspaces are not supported.',
+            )
+          return openedWorkspace
+        },
+      },
       // The managed Cursor skill a generation readies; nothing is written to the learner's home.
       './cursorSkillDeployment': {
         verifyManagedCursorSkill: async () => {

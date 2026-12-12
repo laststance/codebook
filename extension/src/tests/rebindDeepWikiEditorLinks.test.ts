@@ -114,3 +114,19 @@ test('an Antigravity reader binds source/update/settings links to antigravity-id
     '<body><p class="open-in-editor"><a href="cursor://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12#L12" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p><a href="cursor://laststance.codebook/update?root=%2Frepo">Update</a><a href="cursor://laststance.codebook/settings?root=%2Frepo">Change location</a><a href="cursor://LastStance.Codebook/source?root=%2Frepo&amp;path=src%2Fb.ts&amp;line=3">Inline</a></body>',
   )
 })
+
+// Value: protects=legacy 0.2.29.0 rail entries whose accepted address holds `?` only inside a `#fragment`; fails_when=queryWithoutFragment scans past `#` and synthesizes a bogus open-target span from fragment text; why_new=Cycle 0175 OCR review (`#` before `?` edge case); seam=none; no_claim=fragment navigation
+test('a legacy rail entry whose question mark lies inside a #fragment gets no synthesized file-and-line target', () => {
+  // Arrange
+  const page =
+    '<body><p class="open-in-editor"><a href="#section?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p></body>'
+
+  // Act
+  const served = rebindDeepWikiEditorLinks(page, 'antigravity-ide')
+
+  // Assert
+  assert.equal(
+    served,
+    '<body><p class="open-in-editor"><a href="#section?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p></body>',
+  )
+})

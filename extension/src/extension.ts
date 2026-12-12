@@ -5193,14 +5193,14 @@ export function activate(
   const confirmAndRunWikiUpdateUri = async (
     projectRoot: string,
   ): Promise<void> => {
-    // A learner who confirms must not be told afterwards that nothing will start.
+    // Any page can open this link and the project root is printed in the Wiki, so only an explicit in-editor choice starts the agent.
+    const updateChoice = 'Update LLM Wiki'
+    const agentAccess = await wikiUpdateUriAccessSummary(projectRoot)
+    // Check after async lookup right before opening the modal so a learner who confirms is never told afterwards that a run was already active.
     if (wikiUpdateRun.isRunning()) {
       showWikiUpdateRunning()
       return
     }
-    // Any page can open this link and the project root is printed in the Wiki, so only an explicit in-editor choice starts the agent.
-    const updateChoice = 'Update LLM Wiki'
-    const agentAccess = await wikiUpdateUriAccessSummary(projectRoot)
     const choice = await vscode.window.showWarningMessage(
       'Update this project’s LLM Wiki with the editor agent?',
       { modal: true, detail: `${projectRoot}\n\n${agentAccess}` },

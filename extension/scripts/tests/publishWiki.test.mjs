@@ -8851,6 +8851,7 @@ test('a page keeps its readable addresses while every Codebook editor link is pu
     '<a href="devin&#9;://laststance.codebook/source?path=c.ts">Devin with a tab reference</a> ' +
     '<a href="ANTIGRAVITY-IDE://LastStance.Codebook/source?path=d.ts">Antigravity in another case</a> ' +
     '<a href="antigravity-ide&#9;://laststance.codebook/source?path=e.ts">Antigravity with a tab reference</a> ' +
+    '<a href="antigravity&#45;ide://laststance.codebook/source?path=f.ts">Antigravity with an encoded hyphen</a> ' +
     '<a href="cursor://laststance.codebook/update?root=&sol;repo">Cursor root reference</a> ' +
     '<img src="flow.png" alt="Flow"></p>' +
     '<pre><code>&lt;img onerror="run()"&gt; &lt;a href="javascript:run()"&gt;</code></pre>' +
@@ -8867,6 +8868,7 @@ test('a page keeps its readable addresses while every Codebook editor link is pu
     '<a href="vscode://laststance.codebook/source?path=c.ts">Devin with a tab reference</a> ' +
     '<a href="vscode://laststance.codebook/source?path=d.ts">Antigravity in another case</a> ' +
     '<a href="vscode://laststance.codebook/source?path=e.ts">Antigravity with a tab reference</a> ' +
+    '<a href="vscode://laststance.codebook/source?path=f.ts">Antigravity with an encoded hyphen</a> ' +
     '<a href="vscode://laststance.codebook/update?root=/repo">Cursor root reference</a> ' +
     '<img src="flow.png" alt="Flow"></p>' +
     '<pre><code>&lt;img onerror="run()"&gt; &lt;a href="javascript:run()"&gt;</code></pre>' +

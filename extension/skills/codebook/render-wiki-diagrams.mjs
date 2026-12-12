@@ -394,8 +394,13 @@ export const unbalancedClauseOf = html => {
 const ADDRESS_SCHEMES = new Set(['http', 'https', 'mailto']);
 /** How Codebook's own addresses start in the four editors, which the reader binds to the editor that serves the page: an address of the editors' schemes is accepted only under Codebook's authority, never another extension's URI handler or the editor's file handler (`vscode://file/…`). */
 const CODEBOOK_ADDRESS_STARTS = ['vscode://laststance.codebook/', 'cursor://laststance.codebook/', 'devin://laststance.codebook/', 'antigravity-ide://laststance.codebook/'];
-/** Whether an address, as {@link isAcceptedAddress} reads it, is one of Codebook's own ({@link CODEBOOK_ADDRESS_STARTS}); the scheme and the authority compare without case, as a browser compares them. Called by {@link isAcceptedAddress}. @example isCodebookAddress('cursor://laststance.codebook/source?path=a.ts') // => true; isCodebookAddress('vscode://file/etc/hosts') // => false */
-const isCodebookAddress = read => CODEBOOK_ADDRESS_STARTS.some(start => read.toLowerCase().startsWith(start));
+/** Lowers ASCII capitals without folding non-ASCII letters such as U+212A (Kelvin sign) into ASCII, matching browsers' URL scheme and opaque-host parsing. @example wikiAsciiLowerCase('ANTIGRAVITY-IDE') // => 'antigravity-ide' */
+export const wikiAsciiLowerCase = text => text.replace(/[A-Z]+/g, part => part.toLowerCase());
+/** Whether an address, as {@link isAcceptedAddress} reads it, is one of Codebook's own ({@link CODEBOOK_ADDRESS_STARTS}); the scheme and the authority compare without ASCII case, as a browser compares them. Called by {@link isAcceptedAddress}. @example isCodebookAddress('cursor://laststance.codebook/source?path=a.ts') // => true; isCodebookAddress('vscode://file/etc/hosts') // => false */
+const isCodebookAddress = read => {
+  const lowered = wikiAsciiLowerCase(read);
+  return CODEBOOK_ADDRESS_STARTS.some(start => lowered.startsWith(start));
+};
 /** The attributes whose value a browser follows, loads or submits to as an address, SVG's `xlink:href` among them; `srcset` holds a list of them, and `cite` names the source of a quote. */
 const ADDRESS_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'srcset', 'cite']);
 /** The attributes a page's content may give its elements: those an article needs, as the 46 pages real chats wrote on the development host show (they use id, href and data-codebook-diagram alone), with the ones of tables, lists, quotes, times, open details and accessibility (`aria-*`); `src` is allowed on an image alone ({@link isAllowedAttribute}). Every other attribute (`style`, `poster`, `background`, `ping`, `srcset`, `target` …) may carry an address or a script of its own and is refused. */
@@ -421,10 +426,10 @@ const isAcceptedAddress = address => {
   const read = withoutAddressEdgeControls(address).replace(/[\t\n\r]/g, '');
   const [head] = read.split(/[/?#]/), schemeEnd = head.indexOf(':');
   if (REFUSED_IN_ANY_ADDRESS.test(read)) return false;
-  return schemeEnd === -1 ? !/&[A-Za-z][A-Za-z0-9]*;/.test(head) : ADDRESS_SCHEMES.has(head.slice(0, schemeEnd).toLowerCase()) || isCodebookAddress(read);
+  return schemeEnd === -1 ? !/&[A-Za-z][A-Za-z0-9]*;/.test(head) : ADDRESS_SCHEMES.has(wikiAsciiLowerCase(head.slice(0, schemeEnd))) || isCodebookAddress(read);
 };
-/** Trims only the C0 controls and ASCII space at an address's ends for {@link isAcceptedAddress}, without rescanning an internal run. @example withoutAddressEdgeControls(' x  y ') // => 'x  y' */
-const withoutAddressEdgeControls = address => {
+/** Trims only the C0 controls and ASCII space at an address's ends for {@link isAcceptedAddress} and {@link browserAddressText}, without rescanning an internal run. @example withoutAddressEdgeControls(' x  y ') // => 'x  y' */
+export const withoutAddressEdgeControls = address => {
   let start = 0, end = address.length;
   // The URL parser removes these characters only at the edges.
   while (start < end && /[\x00-\x20]/.test(address[start])) start++;

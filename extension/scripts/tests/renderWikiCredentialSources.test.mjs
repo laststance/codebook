@@ -423,26 +423,85 @@ test('a page link whose devin scheme starts after a raw NUL is refused rather th
   })
 })
 
-// Value: protects=the owner's secrets against Antigravity-authored links to credential files, including hyphenated scheme with encoded tab in path and raw NUL before scheme; fails_when=sourceQueryOf fails to match hyphenated antigravity-ide so credential links slip through, or strips raw NUL and activates the link; why_new=Cycle 0175 (Antigravity Wiki scheme antigravity-ide); seam=none (the real renderer); no_claim=how the malformed text is shown in the refusal
-test('an antigravity-ide source link to a credential file with a tab reference is refused, and one starting after a raw NUL is refused rather than published', async () => {
+// Value: protects=the owner's secrets against Antigravity-authored links to credential files, including hyphenated scheme with encoded tab, encoded hyphen (`antigravity&#45;ide://`), symlinked targets, dot-segment path bypasses (`/./source`, `/../source`, `/x/%2e%2e/source`), and raw NUL before scheme; fails_when=sourceQueryOf fails to match hyphenated/encoded-hyphen schemes or fails to normalize dot-segments via WHATWG URL so credential links slip through, or strips raw NUL and activates the link; why_new=Cycle 0175 (Antigravity Wiki scheme antigravity-ide + OCR review security findings); seam=none (the real renderer and real symbolic link); no_claim=how the malformed text is shown in the refusal
+test('antigravity-ide source links to credential files (tab, encoded hyphen, symlink, dot-segment routes) and raw-NUL prefixes are refused', async () => {
   await inProject(async (root) => {
     // Arrange
     await writeFile(join(root, '.env'), ENVIRONMENT)
-    const tabManifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
-    tabManifest.pages[0].contentHtml +=
-      '<p>Settings come from <a href="antigravity-ide://laststance.codebook/source?path=.&#9;env&amp;line=1">the environment</a>.</p>'
-    const nulManifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
-    nulManifest.pages[0].contentHtml +=
-      '<p>Settings come from <a href="\u0000antigravity-ide://laststance.codebook/source?path=.env&amp;line=1">the environment</a>.</p>'
+    await writeFile(join(root, '.env.test'), ENVIRONMENT)
+    await mkdir(join(root, 'config'), { recursive: true })
+    await symlink('../.env.test', join(root, 'config/runtime.json'))
+    const linkManifest = async (href) => {
+      const manifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
+      manifest.pages[0].contentHtml += `<p>Settings come from <a href="${href}">the environment</a>.</p>`
+      return manifest
+    }
 
     // Act
-    const tabOutcome = await outcomeOf(tabManifest, root)
-    const nulOutcome = await outcomeOf(nulManifest, root)
+    const tabOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity-ide://laststance.codebook/source?path=.&#9;env&amp;line=1',
+      ),
+      root,
+    )
+    const encodedHyphenOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity&#45;ide://laststance.codebook/source?path=.env&amp;line=1',
+      ),
+      root,
+    )
+    const symlinkOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity-ide://laststance.codebook/source?path=config/runtime.json&amp;line=1',
+      ),
+      root,
+    )
+    const dotSegmentOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity-ide://laststance.codebook/./source?path=.env&amp;line=1',
+      ),
+      root,
+    )
+    const parentSegmentOutcome = await outcomeOf(
+      await linkManifest(
+        'vscode://laststance.codebook/../source?path=.env&amp;line=1',
+      ),
+      root,
+    )
+    const encodedDotSegmentOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity-ide://laststance.codebook/x/%2e%2e/source?path=.env&amp;line=1',
+      ),
+      root,
+    )
+    const nulOutcome = await outcomeOf(
+      await linkManifest(
+        '\u0000antigravity-ide://laststance.codebook/source?path=.env&amp;line=1',
+      ),
+      root,
+    )
 
     // Assert
-    assert.equal(
-      tabOutcome,
-      'A page links to 1 file that can hold credentials: index.html → .env. Remove each link; a Wiki never cites environment files, private keys or password files.',
+    const envRefusal =
+      'A page links to 1 file that can hold credentials: index.html → .env. Remove each link; a Wiki never cites environment files, private keys or password files.'
+    assert.deepEqual(
+      {
+        tabOutcome,
+        encodedHyphenOutcome,
+        symlinkOutcome,
+        dotSegmentOutcome,
+        parentSegmentOutcome,
+        encodedDotSegmentOutcome,
+      },
+      {
+        tabOutcome: envRefusal,
+        encodedHyphenOutcome: envRefusal,
+        symlinkOutcome:
+          'A page links to 1 file that can hold credentials: index.html → config/runtime.json (it resolves to .env.test). Remove each link; a Wiki never cites environment files, private keys or password files.',
+        dotSegmentOutcome: envRefusal,
+        parentSegmentOutcome: envRefusal,
+        encodedDotSegmentOutcome: envRefusal,
+      },
     )
     assert.match(
       nulOutcome,
