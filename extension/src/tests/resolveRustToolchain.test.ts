@@ -193,7 +193,7 @@ test('a workspace without a root Cargo.toml is answered without probing any tool
   })
 })
 
-// protects=a Windows editor reads rust-test not ready with one sentence saying this version does not run Rust tests there, before any stat or tool probe, so no run starts without Cargo's environment; fails_when=Windows probes the tools and reads ready, or stats the workspace first; no_claim=a later version's Windows support
+// protects=a Windows editor reads rust-test not ready with one sentence saying this version does not run Rust tests there, before any stat or tool probe, so no run starts without Cargo's environment, and it states no root Cargo.toml fact it never read; fails_when=Windows probes the tools and reads ready, stats the workspace first, or claims hasCargoManifest false; no_claim=a later version's Windows support
 test('a Windows editor reads not ready without probing a tool or reading a file', async () => {
   // Arrange
   const table = tableProbe(READY_MAC)
@@ -221,7 +221,6 @@ test('a Windows editor reads not ready without probing a tool or reading a file'
     missing: [
       'Rust test runs are not available on Windows in this version of Codebook.',
     ],
-    hasCargoManifest: false,
     executables: {},
   })
   assert.deepEqual(table.calls, [])

@@ -330,22 +330,21 @@ export async function probeRustToolchain(
  * @param platform - The editor host's system.
  * @param fileExists - Whether a path is a regular file.
  * @returns
- * - On Windows: not ready with {@link WINDOWS_UNSUPPORTED_SENTENCE}, `hasCargoManifest: false` (not read), with no file read
+ * - On Windows: not ready with {@link WINDOWS_UNSUPPORTED_SENTENCE}, with no file read and so no `hasCargoManifest`
  * - Without a root `Cargo.toml`: not ready, `hasCargoManifest: false`, from that one `stat`
  * - `undefined` when the tools must be probed
- * @example await statusWithoutProbing('/repo', 'win32', fileExists) // => { ready: false, missing: ['Rust test runs are not available on Windows in this version of Codebook.'], hasCargoManifest: false, executables: {} }
+ * @example await statusWithoutProbing('/repo', 'win32', fileExists) // => { ready: false, missing: ['Rust test runs are not available on Windows in this version of Codebook.'], executables: {} }
  */
 async function statusWithoutProbing(
   workspace: string,
   platform: NodeJS.Platform,
   fileExists: (path: string) => Promise<boolean>,
 ): Promise<RustToolchainStatus | undefined> {
-  // This version captures Cargo's environment through `/bin/sh` and debugs only on macOS and Linux: Windows is refused before any file or process.
+  // This version captures Cargo's environment through `/bin/sh` and debugs only on macOS and Linux: Windows is refused before any file or process, so it states no manifest fact.
   if (platform === 'win32')
     return {
       ready: false,
       missing: [WINDOWS_UNSUPPORTED_SENTENCE],
-      hasCargoManifest: false,
       executables: {},
     }
   // A workspace that is no Cargo workspace (every JavaScript repository `codebook_status` reads) costs no process and no folder.
