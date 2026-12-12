@@ -417,10 +417,15 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       await raceWithTimeout(
         Promise.race([
           Promise.resolve(
-            this.editor.debug.startDebugging(folder, {
-              ...registration.configuration,
-              internalConsoleOptions: 'neverOpen',
-            }),
+            this.editor.debug.startDebugging(
+              folder,
+              {
+                ...registration.configuration,
+                internalConsoleOptions: 'neverOpen',
+              },
+              // Without this the editor saves every modified editor of the learner as the session starts; a learner's document is saved by the learner alone.
+              { suppressSaveBeforeStart: true },
+            ),
           ).then((didStart) =>
             didStart ? release.promise : Promise.reject(notStarted),
           ),

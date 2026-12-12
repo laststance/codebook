@@ -259,3 +259,18 @@ test('a captured environment value holding editor variables launches unchanged a
       'Reads ${workspaceFolder}/data, see ${command:workbench.action.reloadWindow}',
   })
 })
+
+// protects=starting the run's debug session asks the editor not to save the learner's modified editors, as every other Codebook startDebugging call does (review pass 1, save-before-start finding); fails_when=the Rust startDebugging call drops `suppressSaveBeforeStart: true`, so the editor's default `debug.saveBeforeStart` writes the learner's documents to disk after the build; no_claim=how a real editor applies the option
+test('starting the debugger never saves the learner modified editors', async () => {
+  // Arrange
+  const harness = await launchHarness()
+
+  // Act
+  await launchOf(harness)
+
+  // Assert
+  assert.deepEqual(
+    harness.started.map((start) => ({ ...start.options })),
+    [{ suppressSaveBeforeStart: true }],
+  )
+})
