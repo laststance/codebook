@@ -64,6 +64,8 @@ export type RustLldbLaunchInput = {
   stops: readonly CheckedRustStop[]
   initCommands: readonly string[]
   citedSources: ConfiguredDescriptor['sources']
+  /** The run's hider of the window's private folders, handed to {@link inspectRustVariables} so a captured value loses them before its control characters are escaped; without it a value keeps them. */
+  hideRoots?: (text: string) => string
   onOutput(text: string, channel: 'stdout' | 'stderr'): void
   /** The test paused at a declared stop and its values were read. */
   onDeclaredStop(identity: PauseIdentity, capture: RustTestCapture): void
@@ -1477,6 +1479,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       scopesBody?.scopes ?? [],
       inspections,
       signal,
+      this.launchInput?.hideRoots,
     )
   }
 

@@ -105,9 +105,13 @@ const LOCALS_SCOPE: DebugProtocol.Scope[] = [
 /**
  * Reads one `&str` local named `source` through the Rust inspector, as the debugger does at a stop.
  * @param value - The value lldb-dap's formatter gives, quotes included.
+ * @param hideRoots - The run's root hider, which the debugger hands on; none by default.
  * @returns The facts the inspector keeps.
  */
-async function inspectSource(value: string): Promise<NodeTestFact[]> {
+async function inspectSource(
+  value: string,
+  hideRoots?: (text: string) => string,
+): Promise<NodeTestFact[]> {
   const locals: DebugProtocol.Variable[] = [
     { name: 'source', value, type: '&str', variablesReference: 0 },
   ]
@@ -116,6 +120,7 @@ async function inspectSource(value: string): Promise<NodeTestFact[]> {
     LOCALS_SCOPE,
     [{ path: 'source', mode: 'value', required: true }],
     new AbortController().signal,
+    hideRoots,
   )
   return inspected.facts
 }
@@ -452,7 +457,7 @@ test('a carriage return and an escape character in a captured value read as Rust
   ])
 })
 
-// protects=the run hides the window's private folders in each captured value and keeps the rest of the value as the debugger read it, for the current pause and every capture; fails_when=a captured value keeps the workspace path, or its repeated spaces collapse on the way; no_claim=a root cut by the inspector's display limit (such a value is left out whole)
+// protects=the window's private folders in each captured value are hidden with the run's root hider, which the run hands to the debugger's inspector, and the rest of the value stays as the debugger read it, for the current pause and every capture; fails_when=a captured value keeps the workspace path, or its repeated spaces collapse on the way; no_claim=a root cut by the inspector's display limit (such a value is left out whole)
 test('the run hides private folders in captured values and keeps the rest of each value', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -460,22 +465,16 @@ test('the run hides private folders in captured values and keeps the rest of eac
   await harness.run.prepare()
 
   // Act
-  harness.debug.input?.onDeclaredStop(
-    FIRST_PAUSE,
-    captureWith([
-      {
-        path: 'manifest',
-        mode: 'value',
-        display: `"${workspace.root}/Cargo.toml  (read)"`,
-        type: '&str',
-      },
-    ]),
+  const facts = await inspectSource(
+    `"${workspace.root}/Cargo.toml  (read)"`,
+    harness.debug.input?.hideRoots,
   )
+  harness.debug.input?.onDeclaredStop(FIRST_PAUSE, captureWith(facts))
 
   // Assert
   assert.deepEqual(harness.run.view().captures[0]?.facts, [
     {
-      path: 'manifest',
+      path: 'source',
       mode: 'value',
       display: '"<workspace>/Cargo.toml  (read)"',
       type: '&str',

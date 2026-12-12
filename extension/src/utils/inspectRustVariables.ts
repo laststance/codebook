@@ -8,7 +8,7 @@ import {
 } from '../constants'
 import type { RepositoryInspection } from '../repositoryConfigSchemas'
 
-import { escapeRustControlCharacters } from './escapeRustControlCharacters'
+import { formatRustTextForChat } from './formatRustTextForChat'
 import type { NodeTestFact } from './inspectNodeTestVariables'
 import { redactInspectedValue } from './redactInspectedValue'
 import { findSecretSiblingIndexes } from './secretShapes'
@@ -98,24 +98,27 @@ async function walkRustPath(
 }
 
 /**
- * Turns one walked variable into its fact: the redacted value or type with its control characters escaped ({@link escapeRustControlCharacters}), the type kept when short enough.
+ * Turns one walked variable into its fact, its display as the chat receives it: the value or type masked, then its private folders hidden and its control characters escaped ({@link formatRustTextForChat}), the type kept when short enough.
  * Called by {@link inspectRustVariables} for each declared inspection.
  * @param inspection - The declared path and mode.
  * @param match - The variable the path reached, and whether a sibling names it a secret.
- * @returns The fact, or `undefined` when the path reached nothing, nothing displayable, or a display or path over its limit.
- * @example factOf({ path: 'typo', mode: 'value', required: true }, { variable: { name: 'typo', value: '"lenght"', type: '&str', variablesReference: 0 }, siblingSecret: false }) // => { path: 'typo', mode: 'value', display: '"lenght"', type: '&str' }
+ * @param hideRoots - Hides the window's private folders in the display.
+ * @returns The fact, or `undefined` when the path reached nothing, nothing displayable, or a display (as shown) or path over its limit.
+ * @example factOf({ path: 'typo', mode: 'value', required: true }, { variable: { name: 'typo', value: '"lenght"', type: '&str', variablesReference: 0 }, siblingSecret: false }, (text) => text) // => { path: 'typo', mode: 'value', display: '"lenght"', type: '&str' }
  */
 function factOf(
   inspection: RepositoryInspection,
   match:
     { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined,
+  hideRoots: (text: string) => string,
 ): NodeTestFact | undefined {
   const rawDisplay =
     inspection.mode === 'type' ? match?.variable.type : match?.variable.value
   if (!match || rawDisplay === undefined) return undefined
-  // Masked first, on the value as the debugger read it; then a line break or a tab is written as Rust writes it, so no later step can turn it into a space.
-  const display = escapeRustControlCharacters(
+  // Masked first, on the value as the debugger read it; the limit then applies to the display the chat receives.
+  const display = formatRustTextForChat(
     redactedDisplayOf(inspection, match.siblingSecret, rawDisplay),
+    hideRoots,
   )
   if (
     !display ||
@@ -176,11 +179,12 @@ function keptTypeOf(type: string | undefined): { type?: string } {
  * @param scopes - DAP scopes returned for the verified top frame.
  * @param inspections - Declared paths and modes (`value` or `type`) from the run configuration.
  * @param signal - Aborts reads immediately when the pause resumes or the run stops.
- * @returns Captured redacted facts, each display with its control characters written as Rust escapes them, and any required inspections (`<mode>:<path>`) that were unavailable.
+ * @param hideRoots - Hides the window's private folders in each display, before its control characters are escaped (the run's own hider, which the debugger hands on); without it a display keeps them.
+ * @returns Captured redacted facts, each display with its private folders hidden and its control characters written as Rust escapes them, and any required inspections (`<mode>:<path>`) that were unavailable.
  *
  * @example
  * ```ts
- * await inspectRustVariables(readVars, scopes, [{ path: 'order.customer', mode: 'value', required: true }], signal)
+ * await inspectRustVariables(readVars, scopes, [{ path: 'order.customer', mode: 'value', required: true }], signal, hideRoots)
  * // => { facts: [{ path: 'order.customer', mode: 'value', display: '"Ada"', type: 'alloc::string::String' }], unavailable: [] }
  * ```
  */
@@ -189,6 +193,7 @@ export async function inspectRustVariables(
   scopes: readonly DebugProtocol.Scope[],
   inspections: readonly RepositoryInspection[],
   signal: AbortSignal,
+  hideRoots: (text: string) => string = (text) => text,
 ): Promise<{ facts: NodeTestFact[]; unavailable: string[] }> {
   const allowedScopes = scopes.filter(isAllowedRustScope)
   const read = cachedVariablesReader(requestVariables, signal)
@@ -197,7 +202,7 @@ export async function inspectRustVariables(
   for (const inspection of inspections) {
     signal.throwIfAborted()
     const match = await walkRustPath(read, allowedScopes, inspection.path)
-    const fact = factOf(inspection, match)
+    const fact = factOf(inspection, match, hideRoots)
     if (fact) facts.push(fact)
     // A required inspection the frame cannot read is reported; an optional one is left out.
     else if (inspection.required)

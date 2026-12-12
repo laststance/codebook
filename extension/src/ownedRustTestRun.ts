@@ -162,7 +162,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     stdout: createOutputRedactor(),
     stderr: createOutputRedactor(),
   }
-  /** Hides the window's private folders in what the test wrote and in what a stop captured ({@link createRootHider}); the projection quotes both as kept. */
+  /** Hides the window's private folders in what the test wrote and, through the debugger's inspector, in what a stop captured ({@link createRootHider}); the projection quotes both as kept. */
   private readonly hideRoots: (text: string) => string
   private readonly outputTail: RustOutputTail
   /** The bytes the test wrote on both channels, counted as it wrote them, before any masking. */
@@ -358,6 +358,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
       stops: plan.stops,
       initCommands,
       citedSources: this.deps.citedSources,
+      hideRoots: this.hideRoots,
       onOutput: (text, channel): void => this.recordOutput(text, channel),
       onDeclaredStop: (identity, capture): void =>
         this.handleDeclaredStop(identity, capture),
@@ -664,7 +665,8 @@ export class OwnedRustTestRun implements RustTestRuntime {
   ): void {
     if (this.isTerminal()) return
     this.holdRunningLimit()
-    this.captures.push(this.withHiddenRoots(capture))
+    // The capture's values arrive as the chat receives them: the debugger's inspector masked them, hid the folders with this run's hider and escaped them.
+    this.captures.push(capture)
     this.stopsReached.push(capture.stopIndex)
     this.pauseGeneration = identity.generation
     this.heldPause = undefined
@@ -674,22 +676,6 @@ export class OwnedRustTestRun implements RustTestRuntime {
       captureIndex: this.captures.length - 1,
     }
     this.transition('paused')
-  }
-
-  /**
-   * Gives a capture whose values show none of the window's private folders, each display otherwise as the debugger read it (no space collapsed, no line break dropped).
-   * Called by {@link OwnedRustTestRun.handleDeclaredStop} for each capture it keeps, so the current pause and every capture show the same values.
-   * @param capture - The capture the debugger made at a declared stop.
-   * @returns The capture with each fact's display root-hidden.
-   */
-  private withHiddenRoots(capture: RustTestCapture): RustTestCapture {
-    return {
-      ...capture,
-      facts: capture.facts.map((fact) => ({
-        ...fact,
-        display: this.hideRoots(fact.display),
-      })),
-    }
   }
 
   private handleLearnerPause(identity: PauseIdentity, reason: string): void {
