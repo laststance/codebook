@@ -125,6 +125,86 @@ test('the test printing between its name and ok still reads passed', () => {
   assert.equal(verdict.outcome, 'passed')
 })
 
+// protects=a `#[should_panic]` test that panicked as expected (libtest writes `test <name> - should panic ... ok`) reads passed; fails_when=the attribution line must be `test <name> ...` with no mode part; no_claim=libtest's other modes beyond the shape `- <words> ...`
+test('a should-panic test that panicked as expected reads passed', () => {
+  // Arrange
+  const stdoutLines = [
+    'running 1 test',
+    `test ${TEST_NAME} - should panic ... ok`,
+    '',
+    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s',
+  ]
+
+  // Act
+  const verdict = parseRustTestOutput({
+    stdoutLines,
+    testName: TEST_NAME,
+    exitCode: 0,
+    truncated: false,
+  })
+
+  // Assert
+  assert.deepEqual(verdict, {
+    outcome: 'passed',
+    exitCode: 0,
+    passed: 1,
+    failed: 0,
+    ignored: 0,
+    ranCount: 1,
+  })
+})
+
+// protects=a `#[should_panic]` test that did not panic (libtest writes `test <name> - should panic ... FAILED`) reads failed with its exit code; fails_when=the mode part makes the run unattributed; no_claim=the note libtest prints about the missing panic
+test('a should-panic test that did not panic reads failed', () => {
+  // Arrange
+  const stdoutLines = [
+    'running 1 test',
+    `test ${TEST_NAME} - should panic ... FAILED`,
+    'note: test did not panic as expected',
+    'failures:',
+    `    ${TEST_NAME}`,
+    'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s',
+  ]
+
+  // Act
+  const verdict = parseRustTestOutput({
+    stdoutLines,
+    testName: TEST_NAME,
+    exitCode: 101,
+    truncated: false,
+  })
+
+  // Assert
+  assert.equal(verdict.outcome, 'failed')
+  assert.equal(verdict.reason, `Test "${TEST_NAME}" failed with exit code 101.`)
+})
+
+// protects=a line of another test whose name starts with the declared name (`…_typo_twice`, with or without a mode part) does not attribute the run to the declared test; fails_when=the attribution matches a name prefix; no_claim=how libtest could run another test under `--exact`
+test('a test whose name only starts with the declared name does not attribute the run', () => {
+  // Arrange
+  const stdoutLines = [
+    'running 1 test',
+    `test ${TEST_NAME}_twice ... ok`,
+    `test ${TEST_NAME}_twice - should panic ... ok`,
+    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s',
+  ]
+
+  // Act
+  const verdict = parseRustTestOutput({
+    stdoutLines,
+    testName: TEST_NAME,
+    exitCode: 0,
+    truncated: false,
+  })
+
+  // Assert
+  assert.equal(verdict.outcome, 'unverified')
+  assert.equal(
+    verdict.reason,
+    `libtest output did not attribute the run to "${TEST_NAME}".`,
+  )
+})
+
 // protects=a session that ended without an exit code (terminated without exited) never reads passed, whatever the output says; fails_when=a null exit code is taken as 0; no_claim=why the adapter sent no exit code
 test('a missing exit code never reads passed', () => {
   // Arrange

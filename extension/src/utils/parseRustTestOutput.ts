@@ -1,3 +1,5 @@
+import { escapeRegExp } from './escapeRegExp'
+
 /** Summary of a single-test `libtest` execution derived from coherent stdout harness records and the process exit code. */
 export type RustLibtestVerdict = {
   /**
@@ -23,13 +25,23 @@ const RUNNING_HEADER = /^running (\d+) tests?$/
 const RESULT_SUMMARY =
   /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out\b/
 
-/** Matches a libtest per-test status prefix or full line for an exact test name. */
+/**
+ * Says whether some line is libtest's status line of exactly this test: `test <name> ...`, or `test <name> - <mode> ...` for a test libtest runs in a mode (`should panic`, `compile fail`).
+ * Called by {@link incoherenceReason}; a test whose name only starts with this name never matches, since the name must be followed by ` ...` or ` - `.
+ * @param lines - libtest's stdout lines.
+ * @param testName - The declared exact test name.
+ * @returns `true` when one line attributes the run to this test.
+ * @example mentionsExactTestPrefix(['test tests::over_100 - should panic ... ok'], 'tests::over_100') // => true
+ * @example mentionsExactTestPrefix(['test tests::over_100_twice ... ok'], 'tests::over_100') // => false
+ */
 function mentionsExactTestPrefix(
   lines: readonly string[],
   testName: string,
 ): boolean {
-  const prefix = `test ${testName} ...`
-  return lines.some((line) => line.startsWith(prefix))
+  const statusLine = new RegExp(
+    `^test ${escapeRegExp(testName)}(?: - [a-z]+(?: [a-z]+)*)? \\.\\.\\.`,
+  )
+  return lines.some((line) => statusLine.test(line))
 }
 
 /** Extracts the last matching harness header and summary counts from stdout lines. */
