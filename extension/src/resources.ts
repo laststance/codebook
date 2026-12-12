@@ -40,6 +40,7 @@ import {
   REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
   REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS,
   RUST_TEST_PROFILE,
+  REPOSITORY_BROWSER_PROFILE,
 } from './constants'
 import { ERROR_RECOVERY, EvidenceIntegrityError, StudyError } from './errors'
 import { expoWebHelp } from './expoWebHelp'
@@ -143,6 +144,37 @@ const NODE_TEST_HELP_EXAMPLE = {
     ],
   },
 } as const
+
+/** The help resources that are one profile's own help, by URI; {@link readResource} answers each with its help function's result. */
+const PROFILE_HELP_RESOURCES: ReadonlyMap<string, () => unknown> = new Map<
+  string,
+  () => unknown
+>([
+  ['codebook://help/node-server', nodeServerHelp],
+  ['codebook://help/node-script', nodeScriptHelp],
+  ['codebook://help/rust-test', rustTestHelp],
+  ['codebook://help/chrome-extension', chromeExtensionHelp],
+])
+
+/** The `EVIDENCE_UNAVAILABLE` sentence {@link readResource} refuses a run's `images/<phase>` resource with, for every profile but the repository browser's, whose captures are the only application images a run stores; a new profile cannot compile without its sentence. */
+const IMAGELESS_PROFILE_REFUSALS: Record<
+  Exclude<
+    ReturnType<StudyService['record']>['profile'],
+    typeof REPOSITORY_BROWSER_PROFILE
+  >,
+  string
+> = {
+  [CHROME_EXTENSION_PROFILE]:
+    'Extension runs have no stored images: the Application view shows the live surface; read the run resource for the stops, the observation and the failure.',
+  [NODE_SERVER_PROFILE]:
+    'Server runs have no application images: read the run resource for the stop, the response and the failure.',
+  [NODE_SCRIPT_PROFILE]:
+    'Script runs have no application images: read the run resource for the stops, the end and the output.',
+  [RUST_TEST_PROFILE]:
+    'Rust test runs have no application images: read the run resource for the stops, the verdict and the output.',
+  [NODE_TEST_PROFILE]:
+    'Node test images are unavailable until video capture is implemented for this profile.',
+}
 
 export type ResourceContent =
   | {
@@ -388,11 +420,8 @@ export async function readResource(
       recovery: `Source drift, an existing Next lock, ambiguous target or missing source-map binding reject the attempt. Keep its partial evidence. ${OPEN_CITED_SOURCE_HELP} If the reader is showing saved history or Recording while the new run needs its live app, use codebook_return_current with the current presentation reader revision; saved evidence remains. Correct the prerequisite and explicitly start a new run only when you intend another execution. Cancellation releases owned resources and preserves raw tabs, drafts and user breakpoints. Never rerun application input to repair saved history or recording. Only the learner removes a saved study, in the Study workspace; an agent reports a full library and never deletes files.`,
       retainedFormats: `Configured Study v3-v28 (a new save of a version 1 or 2 run is v6; of a version 3 run its base format, v7 to v25, ${PAGE_REQUESTS_FORMAT_CLAUSE}; or format 28 when the study stores redacted citations, indexed inspection keys, withheld HTTP methods or redacted capture hashes for a learner secret, which Codebook 0.2.167.0 and older do not open), books v1/v2, progress v1-v4, recordings v1/v2/v3. Version 2 intent saves recording v3 with per-stop source and participant identity. Corrupt or unsupported preferred formats fail without fallback or deletion. A study saved in a newer format is refused as saved by a newer Codebook and is kept. Direct entry offers Open article; Return to Wiki requires a saved actual origin.`,
     })
-  if (uri === 'codebook://help/node-server') return json(nodeServerHelp())
-  if (uri === 'codebook://help/node-script') return json(nodeScriptHelp())
-  if (uri === 'codebook://help/rust-test') return json(rustTestHelp())
-  if (uri === 'codebook://help/chrome-extension')
-    return json(chromeExtensionHelp())
+  const profileHelp = PROFILE_HELP_RESOURCES.get(uri)
+  if (profileHelp) return json(profileHelp())
   if (uri === 'codebook://help/node-test')
     return json({
       profile: NODE_TEST_PROFILE,
@@ -758,30 +787,11 @@ export async function readResource(
     }
   }
   if (suffix.startsWith('images/')) {
-    if (record.profile === CHROME_EXTENSION_PROFILE)
+    // Only a repository-browser run stores application images; every other run's sentence names what to read instead.
+    if (record.profile !== REPOSITORY_BROWSER_PROFILE)
       throw new StudyError(
         'EVIDENCE_UNAVAILABLE',
-        'Extension runs have no stored images: the Application view shows the live surface; read the run resource for the stops, the observation and the failure.',
-      )
-    if (record.profile === NODE_SERVER_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Server runs have no application images: read the run resource for the stop, the response and the failure.',
-      )
-    if (record.profile === NODE_SCRIPT_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Script runs have no application images: read the run resource for the stops, the end and the output.',
-      )
-    if (record.profile === RUST_TEST_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Rust test runs have no application images: read the run resource for the stops, the verdict and the output.',
-      )
-    if (record.profile === NODE_TEST_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Node test images are unavailable until video capture is implemented for this profile.',
+        IMAGELESS_PROFILE_REFUSALS[record.profile],
       )
     const phase = describeStudy(record).capturePhases.find(
       (value) => `images/${value}` === suffix,
