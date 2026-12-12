@@ -71,7 +71,7 @@ export function describeRustTestProfile(prerequisites: {
     recording: {
       available: false,
       reason:
-        'API 1.52 runs `rust-test` live with native LLDB inspection and left-column test output; durable `rust-tests.v1/` saved learning replay arrives in Part 2 of Cycle 0176.',
+        'API 1.52 runs a Rust test live, with the native debugger and the output terminal, and saves no study or learning replay of it.',
     },
   }
 }

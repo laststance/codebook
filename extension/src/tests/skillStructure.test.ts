@@ -152,7 +152,7 @@ test('the run kinds of SKILL.md send each of five kinds of question to its profi
       '`references/browser-and-server-runs.md` and `references/test-extension-script-runs.md`',
     ],
     [
-      'A test, or library behavior a test exercises',
+      'A JavaScript or TypeScript test, or library behavior such a test exercises',
       '`node-test`',
       '`references/test-extension-script-runs.md`',
     ],
@@ -164,6 +164,11 @@ test('the run kinds of SKILL.md send each of five kinds of question to its profi
     [
       "What a repository's own Node script does when it runs",
       '`node-script`',
+      '`references/test-extension-script-runs.md`',
+    ],
+    [
+      'A Rust test of a Cargo workspace, or what Rust code does when a test calls it',
+      '`rust-test`',
       '`references/test-extension-script-runs.md`',
     ],
   ])

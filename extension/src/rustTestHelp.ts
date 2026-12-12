@@ -5,13 +5,15 @@ import {
   CONFIGURED_OBSERVATION_LIMIT,
   RUST_TEST_API,
   RUST_TEST_BUILD_TIMEOUT_MS,
+  RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
   RUST_TEST_PROFILE,
   RUST_TEST_RUN_TIMEOUT_MS,
 } from './constants'
+import { ERROR_RECOVERY } from './errors'
 import { rustTestConfigSchema } from './rustTestConfigSchemas'
 
 /**
- * Serves the structured `codebook://help/rust-test` MCP help resource documenting the live `rust-test` (`adapter: "cargo-test"`) schema, Cargo package/target rules, native `codebook-lldb` debugging, and every refusal code anchor.
+ * Builds the `codebook://help/rust-test` help resource: what a `rust-test` run compiles and runs, how its stops bind and pause, the steps a chat follows, the limits and the recovery of each refusal code.
  *
  * Why it exists: keeps `SKILL.md` thin by putting exact `rust-test` configuration contracts, worked examples, and error recovery anchors in the public MCP help resource.
  * Called by `readResource` for `codebook://help/rust-test`.
@@ -31,18 +33,30 @@ export function rustTestHelp() {
     adapter: 'cargo-test',
     configurationSchema: z.toJSONSchema(rustTestConfigSchema, { io: 'input' }),
     summary:
-      "Compiles one targeted Cargo crate test (`cargo test --no-run --message-format=json`), verifies the exact `testName` via `<exe> --list --format terse`, runs `--exact <testName> --nocapture --test-threads=1` under Codebook's built-in `codebook-lldb` adapter (`lldb-dap` with `rustc` sysroot pretty-printers when present), streams live masked output to the left editor column, and pauses at verified `.rs` source stops in native Run and Debug.",
+      "Compiles the one Cargo test target that holds the declared test (`cargo test --no-run`), checks that the binary lists exactly `testName`, and runs that test alone (`--exact <testName> --nocapture --test-threads=1`) under Codebook's own `codebook-lldb` debugger (the system `lldb-dap`), with the environment and working folder Cargo itself gives the test. It pauses at the declared `.rs` lines with the test's live values in the editor's Variables and Call Stack views, writes the test's output to the Codebook · Test output terminal in the left editor column, and reports libtest's verdict. The run is live only: this version saves no study of it.",
     prerequisites: [
-      '`cargo` and `rustc` on PATH or in `~/.cargo/bin`',
-      '`lldb-dap` available (macOS: Xcode Command Line Tools via `xcrun --find lldb-dap`; Linux: LLVM `lldb-dap`; Windows: LLVM `lldb-dap.exe`)',
-      'On macOS: Developer Mode enabled (`DevToolsSecurity -status`); when disabled, Codebook refuses upfront instead of hanging',
-      'Trusted local workspace with a root `Cargo.toml`',
+      '`cargo` and `rustc` on PATH or in `~/.cargo/bin`.',
+      '`lldb-dap` (macOS: the Xcode Command Line Tools; Linux: LLVM `lldb-dap`). No debugger extension is needed.',
+      'On macOS, Developer Mode enabled (`DevToolsSecurity -status`); when it is disabled the run is refused before Cargo runs.',
+      'A trusted workspace with a root `Cargo.toml`. A workspace that sets its own Cargo test `runner` is refused.',
+      '`codebook_status` reports all of these for the `rust-test` profile without running a Cargo command of the workspace.',
+    ],
+    stops: [
+      'A stop belongs to its line: the debugger binds the first statement of that line, and `column` is the citation column only.',
+      'Each stop pauses once, the first time the test reaches its line; a line inside a loop does not pause again.',
+      'All stops are armed together and reached in the order the test executes them, which can differ from the declared order: a stop inside a called function pauses before a stop on the calling `assert_eq!` line. Read `rustTest.pause.stopIndex`, never the position in the declaration.',
+      'A line the compiled test holds no code for (a comment, a signature, code compiled out) refuses the run with `RUST_TEST_FAILED` and `details.reason: "breakpoint-unbound"` before the test runs; `details.stops` names each such stop, with `boundLine` when the debugger bound another line.',
+      'For a question about library code, put a stop in the function the test calls, in any member package of the workspace; Codebook compiles each package that holds the test file or a stop with full debug information (`--config profile.test.package.<name>.debug=true`), also when the repository turns it off for tests.',
+      'Require a value that exists before the line runs. A number, a `String`, a `&str`, an `Option` or a field reads as its value; a whole array, slice or struct can read as a size or an address.',
     ],
     walkthrough: [
       '1. Read the repository `.rs` files with `codebook_source` and publish an immutable source-only article first.',
       `2. Call \`codebook_start\` with \`profile: "rust-test"\` and a configuration of \`version: 1\`, \`adapter: "cargo-test"\`, the article \`book\` selection, \`testFile\`, \`testHash\`, \`testName\`, the \`source\` stop (\`.rs\` path, SHA-256 hash, 1-based line) and concrete \`inspections\` (local or argument dot-paths such as \`order.customer\`); add \`package\` and \`target\` only when Cargo cannot infer them from \`testFile\`, and up to ${CONFIGURED_OBSERVATION_LIMIT - 1} \`additionalStops\` (each with its own \`anchorIndex\` and \`inspections\`) for later stops in declared order.`,
-      '3. When paused, inspect `rustTest.pause` (verified source path/line, captured redacted facts) and native Run and Debug Variables/Call Stack, explain the stop in chat, and continue by copying `rustTest.pause.continueArguments` into `codebook_continue`.',
-      '4. Repeat until `rustTest.state === "ended"` (`rustTest.verdict.outcome`: `passed`, `failed`, `ignored`, or `unverified`), or call `codebook_stop` to end cleanly.',
+      "3. Read the run until `rustTest.pause`, `rustTest.verdict` or the run's `error`. The first build of a package can take minutes; a run that reads `building` is compiling.",
+      "4. At a pause, read `rustTest.pause` (`stopIndex`, `path`, `line`, `function`, the captured `facts`, and `unavailable` for a required value that could not be read) and the editor's Variables and Call Stack, explain the stop in the chat from those facts, then call `codebook_continue` with `rustTest.continueArguments` exactly as given.",
+      '5. When the run reads `learner-paused`, the learner holds the pause in the native debugger (`rustTest.heldPause.reason`): ask them to continue there and read the run again. Codebook never resumes that pause.',
+      "6. When the run reads `ended`, `rustTest.verdict.outcome` is `passed`, `failed`, `ignored` or `unverified`, with the exit code; `rustTest.outputTail` holds the last lines the test wrote. A failed test is the test failing, not an error of the run. `unverified` means the output did not confirm the test's own result.",
+      '7. The output stays in the terminal until the run is stopped: call `codebook_stop` when the learner has read it. Nothing is saved, so do not call `codebook_explain` or `codebook_explain_node_history` for this run.',
     ],
     configurationExample: {
       version: 1,
@@ -69,20 +83,20 @@ export function rustTestHelp() {
     limits: {
       buildTimeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
       runningTimeoutMs: RUST_TEST_RUN_TIMEOUT_MS,
+      environmentCaptureTimeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
+      stops: CONFIGURED_OBSERVATION_LIMIT,
       recording:
-        'Live explanation only in API 1.52; durable `rust-tests.v1/` saved replay arrives in Part 2 of Cycle 0176.',
+        'Live explanation only: API 1.52 saves no study and no learning replay of a Rust test run.',
       inspectionScopes:
-        'Reads only allowlisted Rust local/argument scopes (`Locals`, `Local`, `Arguments`); `Globals`, `Registers`, and unknown scopes are excluded and secret values/siblings are masked.',
+        "Codebook reads only the declared paths in the paused function's locals and arguments; globals, registers and any other scope are never read, and secret names and values are masked.",
+      notRun:
+        "Rust binaries (`cargo run`), doc tests, benches, examples and tests behind a project's own Cargo runner do not run in this version; neither does any of this on Windows.",
     },
     anchors: {
-      RUST_TEST_SOURCE_REFUSED:
-        'Check `details.reason` (`cargo-manifest-missing`, `metadata-failed`, `package-not-found`, `outside-package`, `target-ambiguous`, `target-not-found`, `stop-file`, `binary-outside-target`). For `target-ambiguous`, pick one `{ kind, name }` from `details.candidates` and retry.',
-      RUST_TEST_BUILD_FAILED:
-        'Check `details.reason` (`build-error`, `timeout`, `cancelled`, `artifact-missing`, `artifact-ambiguous`, `source-changed`, `cleanup-unconfirmed`). Share masked compiler errors with the learner; do not auto-retry failed builds.',
-      RUST_TEST_NOT_FOUND:
-        'The compiled binary did not list `testName` in `--list --format terse`. Pick the exact path from `details.candidates` and start one new run.',
-      RUST_TEST_FAILED:
-        'Check `details.reason` (`developer-mode-disabled`, `launch-timeout`, `launch-failed`, `binary-changed`, `breakpoint-unbound`, `pause-failed`, `cleanup-unconfirmed`). On macOS `developer-mode-disabled`, ask the learner to enable Developer Mode (`sudo DevToolsSecurity -enable`).',
+      RUST_TEST_SOURCE_REFUSED: ERROR_RECOVERY.RUST_TEST_SOURCE_REFUSED,
+      RUST_TEST_BUILD_FAILED: ERROR_RECOVERY.RUST_TEST_BUILD_FAILED,
+      RUST_TEST_NOT_FOUND: ERROR_RECOVERY.RUST_TEST_NOT_FOUND,
+      RUST_TEST_FAILED: ERROR_RECOVERY.RUST_TEST_FAILED,
     },
   }
 }

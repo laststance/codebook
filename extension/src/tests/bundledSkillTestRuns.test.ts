@@ -7,7 +7,7 @@ import {
 } from './utils/readBundledSkillFile'
 
 // Value: protects=the chat's route for a question about a test: the node-test profile and its public help; fails_when=the skill names no test route and the chat drives a browser run, or none, for a question a test answers; why_new=skill 1.0.45 never named the test flow (C49-7, AC9); seam=none; no_claim=what the chat model does with the sentence (pilot C49-11)
-test('the bundled skill routes a question about a test, or about library behavior a test exercises, to the node-test profile and its help', async () => {
+test('the bundled skill routes a question about a JavaScript or TypeScript test, or about library behavior such a test exercises, to the node-test profile and its help', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile(
     'references/test-extension-script-runs.md',
@@ -17,7 +17,77 @@ test('the bundled skill routes a question about a test, or about library behavio
   assert.match(skill, /\*\*Test runs\.\*\*[^\n]*uses the `node-test` profile/)
   assert.match(
     skill,
-    /about a test, or about library behavior a test exercises/,
+    /about a JavaScript or TypeScript test, or about library behavior such a test exercises/,
+  )
+  assert.match(
+    skill,
+    /\*\*Test runs\.\*\*[^\n]*a Rust test uses `rust-test`, below/,
+  )
+})
+
+// Value: protects=a question about a Rust test answered by a rust-test run only where the profile exists and its toolchain is ready, and a missing prerequisite told to the learner instead of a source-only answer; fails_when=the skill sends a Rust test to node-test, starts rust-test on an API older than 1.52, or lets the chat answer from source as if observed; no_claim=that a chat follows it (native checks)
+test('the bundled skill routes a question about a Rust test to the rust-test profile, only with API 1.52 or later and its prerequisites met', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
+
+  // Assert
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*uses the `rust-test` profile, only when `codebook_status` lists it and reports API 1\.52 or later/,
+  )
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*when the profile's prerequisites name something missing \(`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, a root `Cargo\.toml`\), tell the learner that sentence and do not substitute a source-only answer as if it were observed/,
+  )
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*Read `codebook:\/\/help\/rust-test` before the start/,
+  )
+})
+
+// Value: protects=each Rust pause explained from the stop the run reports, because the stops pause once and in execution order, not in declared order; fails_when=the skill lets the chat explain the first pause as its first declared stop, or expect a loop line to pause again; no_claim=that the run reports stopIndex (rustTestService tests)
+test('the bundled skill explains each Rust pause from the stop the run reports, because stops pause once and in execution order', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
+
+  // Assert
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*a stop belongs to its line, pauses once, the first time the test reaches it, and the stops are reached in the order the test executes them, which can differ from the order you declared/,
+  )
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*explain each pause from its own `rustTest\.pause\.stopIndex`, path and line, never from the position in your declaration/,
+  )
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*`breakpoint-unbound` means a declared line holds no code of the compiled test and the test did not run/,
+  )
+})
+
+// Value: protects=a learner told truthfully that a Rust test run is explained live and saved nowhere, and a learner's own pause left to the learner; fails_when=the skill lets the chat call the save tool for a Rust run, claim a saved replay, or try to resume a pause the learner holds; no_claim=that the tools refuse (rustTestService tests)
+test('the bundled skill saves no learning replay of a Rust test and never resumes a pause the learner holds', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
+
+  // Assert
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*This version explains a Rust test live only and saves no learning replay: do not call `codebook_explain_node_history` for it, and say plainly that the explanation lives in this chat/,
+  )
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*When the run reads `learner-paused`, the learner holds the pause in the native debugger: ask them to continue there, then read the run again; never try to resume it/,
+  )
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*`failed` is the test failing, not a Codebook error/,
   )
 })
 
