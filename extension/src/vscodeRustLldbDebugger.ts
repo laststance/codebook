@@ -6,7 +6,10 @@ import * as vscode from 'vscode'
 
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
+  MILLISECONDS_PER_SECOND,
+  RUST_LLDB_DISARM_ACK_TIMEOUT_MS,
   RUST_LLDB_SESSION_NAME_PREFIX,
+  RUST_LLDB_STACK_TRACE_LEVELS,
   RUST_TEST_LAUNCH_TIMEOUT_MS,
 } from './constants'
 import { StudyError } from './errors'
@@ -35,9 +38,6 @@ import { redactSecretText } from './utils/redactSecretText'
 import { rustTestHarnessArguments } from './utils/rustTestHarnessArguments'
 import { sanitizeCause } from './utils/sanitizeCause'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
-
-/** Timeout waiting for `lldb-dap` to acknowledge the updated `setBreakpoints` after disarming a reached stop. */
-const DISARM_ACK_TIMEOUT_MS = 3_000
 
 /** Input starting one owned `codebook-lldb` session for a compiled Rust test binary. */
 export type RustLldbLaunchInput = {
@@ -428,7 +428,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         ]),
         this.launchTimeoutMs,
         signal,
-        `codebook-lldb did not start the test within ${this.launchTimeoutMs / 1000} s (on macOS, check Developer Mode authorization).`,
+        `codebook-lldb did not start the test within ${this.launchTimeoutMs / MILLISECONDS_PER_SECOND} s (on macOS, check Developer Mode authorization).`,
       )
       const claimed = registration.getClaimed()
       if (!claimed) throw notStarted
@@ -731,7 +731,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       await Promise.race([
         acked,
         new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, DISARM_ACK_TIMEOUT_MS)
+          timer = setTimeout(resolve, RUST_LLDB_DISARM_ACK_TIMEOUT_MS)
         }),
       ])
     } finally {
@@ -1211,7 +1211,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         claimed.session.customRequest('stackTrace', {
           threadId,
           startFrame: 0,
-          levels: 5,
+          levels: RUST_LLDB_STACK_TRACE_LEVELS,
         }),
       ),
       'Rust debugger stackTrace',

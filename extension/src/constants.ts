@@ -2111,6 +2111,56 @@ export const RUST_TEST_LAUNCH_TIMEOUT_MS = 15_000
 export const RUST_TEST_RUN_TIMEOUT_MS = 60_000
 /** Maximum time for an isolated Rust tool version/status probe (`cargo`, `rustc`, `lldb-dap`, `DevToolsSecurity`). */
 export const RUST_TOOLCHAIN_PROBE_TIMEOUT_MS = 5_000
+/** Maximum bytes accepted from a single Rust tool version or path probe line. */
+export const RUST_TOOLCHAIN_PROBE_MAX_LINE_BYTES = 16_384
+/** Maximum bytes accepted from all of a Rust tool version or path probe's stdout. */
+export const RUST_TOOLCHAIN_PROBE_MAX_STDOUT_BYTES = 65_536
+/** The longest first line of a Rust tool's `--version` answer that counts as its version; with a longer one the probe tries the next candidate. */
+export const RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS = 200
+/** Maximum length of a Rust test path (`module::submod::test_name`) accepted in a configuration. */
+export const RUST_TEST_NAME_LIMIT_CHARS = 240
+/** Cap for `cargo metadata --no-deps --format-version 1` stdout (single JSON line), per line and in all. */
+export const RUST_TEST_METADATA_MAX_BYTES = 16 * 1024 * 1024
+/** How many workspace package names a `rust-test` refusal for an unknown declared package lists, so a large workspace keeps the refusal short. */
+export const RUST_TEST_MAX_AVAILABLE_PACKAGES = 20
+/** Maximum bytes of one Cargo JSON message line of `cargo test --no-run --message-format=json`. */
+export const RUST_TEST_CARGO_JSON_MAX_LINE_BYTES = 1024 * 1024
+/** Maximum bytes of the whole Cargo JSON stream of `cargo test --no-run --message-format=json`. */
+export const RUST_TEST_CARGO_JSON_MAX_STDOUT_BYTES = 32 * 1024 * 1024
+/** How many of Cargo's last stderr lines a `RUST_TEST_BUILD_FAILED` message quotes, so it names the compile error without the whole log. */
+export const RUST_TEST_BUILD_FAILURE_STDERR_LINES = 6
+/** Maximum bytes of one line of `<exe> --list --format terse` output. */
+export const RUST_TEST_LIST_MAX_LINE_BYTES = 16_384
+/** Maximum bytes of all `<exe> --list --format terse` output. */
+export const RUST_TEST_LIST_MAX_STDOUT_BYTES = 4 * 1024 * 1024
+/** Maximum candidate test names suggested in `RUST_TEST_NOT_FOUND`. */
+export const RUST_TEST_MAX_SUGGESTED_TESTS = 8
+/** Maximum bytes of one line the environment capture's `cargo test` may print; Codebook's runner prints nothing, so stdout stays small. */
+export const RUST_TEST_ENVIRONMENT_CAPTURE_MAX_LINE_BYTES = 65_536
+/** Maximum bytes the environment capture's `cargo test` may print in all; Codebook's runner prints nothing, so stdout stays small. */
+export const RUST_TEST_ENVIRONMENT_CAPTURE_MAX_STDOUT_BYTES = 1024 * 1024
+/** Maximum lifetime of an unclaimed `codebookRustOwner` launch token before automatic expiry. */
+export const RUST_LLDB_LAUNCH_TOKEN_TTL_MS = 30_000
+/** Maximum DAP message buffer size (16 MiB) from `lldb-dap` to prevent unbounded growth. */
+export const LLDB_DAP_MAX_BUFFER_BYTES = 16 * 1024 * 1024
+/** The blank line that ends a DAP message header from `lldb-dap`; the message body starts right after it. */
+export const LLDB_DAP_HEADER_SEPARATOR = '\r\n\r\n'
+/** The shortest wait after `SIGTERM` to `lldb-dap`'s process group before `SIGKILL`, so the group gets time to exit on its own when half the stop budget is shorter. */
+export const LLDB_DAP_SIGTERM_MIN_WAIT_MS = 50
+/** The longest wait between checks whether `lldb-dap`'s process group is gone while Codebook ends it (at most {@link EXTENSION_BUILD_TREE_POLL_MS}). */
+export const LLDB_DAP_TREE_POLL_MAX_MS = 50
+/** Timeout waiting for `lldb-dap` to acknowledge the updated `setBreakpoints` after disarming a reached stop. */
+export const RUST_LLDB_DISARM_ACK_TIMEOUT_MS = 3_000
+/** How many stack frames the `stackTrace` request of a reached `rust-test` stop asks `lldb-dap` for; only the top one is compared with the stop. */
+export const RUST_LLDB_STACK_TRACE_LEVELS = 5
+/** Maximum captured stdout/stderr bytes buffered in memory for the libtest verdict of a `rust-test` run; the output tail rolls on past it. */
+export const RUST_TEST_VERDICT_OUTPUT_MAX_BYTES = 256 * 1024
+/** How long a failed `rust-test` run waits for its output terminal to close before it reports the failure's cleanup. */
+export const RUST_TEST_FAILED_RUN_TERMINAL_CLOSE_MS = 2_000
+/** How many of the last output lines of a Rust test the run resource shows. */
+export const RUST_OUTPUT_TAIL_LINES = 80
+/** How many characters of one output line the Rust output tail keeps (its start); bounds the tail's memory when a test prints a long line. */
+export const RUST_OUTPUT_TAIL_LINE_CHARS = 4_096
 /** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
 export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
 /** The folder of node-script histories beside `node-servers.v1`, so older Codebooks never read it. */

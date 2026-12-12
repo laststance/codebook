@@ -5,13 +5,18 @@ import { realpathSync } from 'node:fs'
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
 
-import { EXTENSION_BUILD_TREE_POLL_MS, RUST_LLDB_DEBUG_TYPE } from './constants'
+import {
+  EXTENSION_BUILD_TREE_POLL_MS,
+  LLDB_DAP_HEADER_SEPARATOR,
+  LLDB_DAP_MAX_BUFFER_BYTES,
+  LLDB_DAP_SIGTERM_MIN_WAIT_MS,
+  LLDB_DAP_TREE_POLL_MAX_MS,
+  RUST_LLDB_DEBUG_TYPE,
+  RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
+} from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { signalProcessGroup } from './utils/signalProcessGroup'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
-
-/** Maximum lifetime of an unclaimed `codebookRustOwner` launch token before automatic expiry. */
-const LAUNCH_TOKEN_TTL_MS = 30_000
 
 /** The refusal of a `codebook-lldb` session no pending launch token names: a `launch.json` entry, or a token Codebook never registered. */
 const NOT_FROM_LAUNCH_JSON =
@@ -20,9 +25,6 @@ const NOT_FROM_LAUNCH_JSON =
 /** The refusal of a session whose run Codebook stopped before the editor started it (a cancelled or timed-out launch revoked its token). */
 const STOPPED_BEFORE_START =
   'This Codebook rust-test run was stopped before its debugger started; nothing ran. Start a new run from Codebook.'
-
-/** Maximum DAP message buffer size (16 MiB) from `lldb-dap` to prevent unbounded growth. */
-const MAX_DAP_BUFFER_BYTES = 16 * 1024 * 1024
 
 /** Strict allowlist of `session.configuration` keys accepted for an owned `codebook-lldb` launch. */
 const ALLOWED_LAUNCH_CONFIG_KEYS = new Set([
@@ -438,13 +440,20 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
         sig === 'SIGTERM'
           ? Math.min(
               endAt,
-              Date.now() + Math.max(50, Math.floor(deadlineMs / 2)),
+              Date.now() +
+                Math.max(
+                  LLDB_DAP_SIGTERM_MIN_WAIT_MS,
+                  Math.floor(deadlineMs / 2),
+                ),
             )
           : endAt
       while (Date.now() < stepUntil) {
         if (this.proc.isTreeGone()) return true
         await new Promise((resolve) =>
-          setTimeout(resolve, Math.min(EXTENSION_BUILD_TREE_POLL_MS, 50)),
+          setTimeout(
+            resolve,
+            Math.min(EXTENSION_BUILD_TREE_POLL_MS, LLDB_DAP_TREE_POLL_MAX_MS),
+          ),
         )
       }
       if (this.proc.isTreeGone()) return true
@@ -474,9 +483,9 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   /** Frames `lldb-dap`'s stdout into DAP messages; chunks may split or join messages anywhere. */
   private consumeStdout(chunk: Buffer): void {
     if (this.streamFailed) return
-    if (this.buffer.length + chunk.length > MAX_DAP_BUFFER_BYTES) {
+    if (this.buffer.length + chunk.length > LLDB_DAP_MAX_BUFFER_BYTES) {
       this.failStream(
-        `lldb-dap sent a message longer than the ${MAX_DAP_BUFFER_BYTES} bytes Codebook reads`,
+        `lldb-dap sent a message longer than the ${LLDB_DAP_MAX_BUFFER_BYTES} bytes Codebook reads`,
       )
       return
     }
@@ -496,7 +505,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
    */
   private takeFrame(): string | undefined {
     if (this.streamFailed) return undefined
-    const separator = this.buffer.indexOf('\r\n\r\n')
+    const separator = this.buffer.indexOf(LLDB_DAP_HEADER_SEPARATOR)
     if (separator === -1) return undefined
     const header = this.buffer.subarray(0, separator).toString('utf8')
     const length = Number(/Content-Length:\s*(\d+)/i.exec(header)?.[1])
@@ -506,15 +515,17 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       )
       return undefined
     }
-    if (length > MAX_DAP_BUFFER_BYTES) {
+    if (length > LLDB_DAP_MAX_BUFFER_BYTES) {
       this.failStream(
-        `lldb-dap sent a message longer than the ${MAX_DAP_BUFFER_BYTES} bytes Codebook reads`,
+        `lldb-dap sent a message longer than the ${LLDB_DAP_MAX_BUFFER_BYTES} bytes Codebook reads`,
       )
       return undefined
     }
-    const frameEnd = separator + 4 + length
+    const frameEnd = separator + LLDB_DAP_HEADER_SEPARATOR.length + length
     if (this.buffer.length < frameEnd) return undefined
-    const body = this.buffer.subarray(separator + 4, frameEnd).toString('utf8')
+    const body = this.buffer
+      .subarray(separator + LLDB_DAP_HEADER_SEPARATOR.length, frameEnd)
+      .toString('utf8')
     this.buffer = this.buffer.subarray(frameEnd)
     return body
   }
@@ -597,7 +608,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     let claimed: ClaimedLldbLaunch | undefined
     this.pending.set(token, {
       expected,
-      expiresAtMs: this.nowMs() + LAUNCH_TOKEN_TTL_MS,
+      expiresAtMs: this.nowMs() + RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
       onClaimed(claim) {
         claimed = claim
       },
@@ -633,7 +644,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
    */
   private rememberRevoked(token: string): void {
     this.forgetExpiredRevocations()
-    this.revoked.set(token, this.nowMs() + LAUNCH_TOKEN_TTL_MS)
+    this.revoked.set(token, this.nowMs() + RUST_LLDB_LAUNCH_TOKEN_TTL_MS)
   }
 
   /** Forgets each revoked token whose lifetime passed, so the map holds at most the runs of one token lifetime. */
