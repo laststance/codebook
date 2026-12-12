@@ -35,12 +35,23 @@ function rustTestStateWord(
   stopped: boolean,
   ending: boolean,
 ): RustTestStateWord {
-  if (stopped) {
-    if (view?.verdict) return 'ended'
-    return view?.runFailure ? 'failed' : 'stopped'
-  }
+  if (stopped) return releasedRustTestStateWord(view)
   if (ending || view?.runFailure) return 'stopping'
   return view?.state ?? 'preparing'
+}
+
+/**
+ * Says the state word of a released run by why it ended: the test's verdict before the run's own failure.
+ * Called by {@link rustTestStateWord} for a released run.
+ * @param view - The run's view; `undefined` for a run released before it existed.
+ * @returns `ended` once the test exited with a verdict, `failed` for the run's own failure, else `stopped`.
+ * @example releasedRustTestStateWord({ verdict: { outcome: 'passed', exitCode: 0, passed: 1, failed: 0, ignored: 0, ranCount: 1 } }) // => 'ended'
+ */
+function releasedRustTestStateWord(
+  view: Pick<RustTestView, 'runFailure' | 'verdict'> | undefined,
+): 'ended' | 'failed' | 'stopped' {
+  if (view?.verdict) return 'ended'
+  return view?.runFailure ? 'failed' : 'stopped'
 }
 
 /**
