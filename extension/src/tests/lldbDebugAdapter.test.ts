@@ -408,7 +408,7 @@ test('a configurationDone allowed after a stop was admitted is refused', async (
 
 for (const command of ['restart', 'attach'])
   // protects=the editor's Restart button (lldb-dap advertises supportsRestartRequest) or an attach never reaches lldb-dap, which would start a second test process the run never registered; the editor gets an error response for its request (review F3); fails_when=the request is forwarded; no_claim=how the editor shows the error
-  test(`a ${command} request is answered with an error and never reaches lldb-dap`, async () => {
+  test(`the editor's ${command} request is answered with an error and never reaches lldb-dap`, async () => {
     // Arrange
     const fake = await fakeLldbEditor()
     const adapter = startAdapter(
