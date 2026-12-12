@@ -275,35 +275,71 @@ function buildFailureOf(
   plan: RustTestExecutionPlan,
 ): StudyError | undefined {
   const target = `${plan.packageName} (${plan.target.kind}:${plan.target.name})`
-  const fail = (message: string, details: Record<string, unknown>) =>
-    new StudyError(
-      'RUST_TEST_BUILD_FAILED',
-      message,
-      undefined,
-      undefined,
-      undefined,
-      { ...details, cleanupConfirmed: end.treeEnded },
-    )
   if (end.ending === 'cancelled')
-    return fail('Cargo test compilation was cancelled.', {
+    return buildFailed(end, 'Cargo test compilation was cancelled.', {
       reason: 'cancelled',
     })
   if (end.ending === 'timeout')
-    return fail(
+    return buildFailed(
+      end,
       `Cargo test compilation timed out after ${RUST_TEST_BUILD_TIMEOUT_MS / 1000} s; the test did not run.`,
       { reason: 'timeout' },
     )
   if (end.ending === 'stdout-limit')
-    return fail(
+    return buildFailed(
+      end,
       `Cargo wrote more build messages for ${target} than Codebook reads (one message over ${CARGO_JSON_MAX_LINE_BYTES} bytes or ${CARGO_JSON_MAX_STDOUT_BYTES} bytes in all), so Codebook ended the build; the test did not run.`,
       { reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed' },
     )
+  return cargoExitFailureOf(end, target)
+}
+
+/**
+ * Turns a build Cargo itself ended into its `RUST_TEST_BUILD_FAILED` with Cargo's last stderr lines, or nothing for a clean exit.
+ * Called by {@link buildFailureOf} once the build was neither cancelled, timed out nor stopped for its output.
+ * @param end - How `cargo test --no-run` ended.
+ * @param target - The package and target the sentence names, as `fallow-types (lib:fallow_types)`.
+ * @returns The error with `exitCode` (`null` without one), or `undefined` when Cargo exited 0 and its tree is gone.
+ * @example cargoExitFailureOf({ ending: 'exited', exit: { code: 101 }, treeEnded: true, stderrTail: ['error[E0425]'] }, target)?.message // => 'Cargo failed to compile fallow-types (lib:fallow_types): error[E0425]'
+ */
+function cargoExitFailureOf(
+  end: RustCommandEnd,
+  target: string,
+): StudyError | undefined {
   if (end.exit?.code === 0 && end.treeEnded) return undefined
   const tail = end.stderrTail.slice(-6).join(' | ')
-  return fail(`Cargo failed to compile ${target}${tail ? `: ${tail}` : '.'}`, {
-    reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed',
-    exitCode: end.exit?.code ?? null,
-  })
+  return buildFailed(
+    end,
+    `Cargo failed to compile ${target}${tail ? `: ${tail}` : '.'}`,
+    {
+      reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed',
+      exitCode: end.exit?.code ?? null,
+    },
+  )
+}
+
+/**
+ * Builds one `RUST_TEST_BUILD_FAILED` of a build that did not exit cleanly, its details closed by whether the build's process tree is gone.
+ * Called by {@link buildFailureOf} and {@link cargoExitFailureOf}.
+ * @param end - How `cargo test --no-run` ended.
+ * @param message - The sentence the learner reads.
+ * @param details - The failure's own details, as `{ reason: 'timeout' }`.
+ * @returns The error, with `cleanupConfirmed` after the given details.
+ * @example buildFailed(end, 'Cargo test compilation was cancelled.', { reason: 'cancelled' }).details // => { reason: 'cancelled', cleanupConfirmed: true }
+ */
+function buildFailed(
+  end: RustCommandEnd,
+  message: string,
+  details: Record<string, unknown>,
+): StudyError {
+  return new StudyError(
+    'RUST_TEST_BUILD_FAILED',
+    message,
+    undefined,
+    undefined,
+    undefined,
+    { ...details, cleanupConfirmed: end.treeEnded },
+  )
 }
 
 /**
