@@ -532,6 +532,28 @@ export function installWikiUpdateStatus(
     if (isOvertakenBySource(state)) return undefined
     return weighUnsuccessfulEnd(lastAnswer, state, described)
   }
+  /** Whether the served update button targets Antigravity IDE, which refuses directly without a confirmation dialog until Agent-panel hand-over exists. */
+  const isAntigravityUpdate = (): boolean =>
+    Boolean(
+      updateLink &&
+      (updateLink.getAttribute('href') || '').startsWith('antigravity-ide://'),
+    )
+  /** Waiting wording after pressing Update LLM Wiki: Antigravity skips confirmation, while other editors ask in a modal first. */
+  const awaitingPrompt = (): { lead: string; rest: string } =>
+    isAntigravityUpdate()
+      ? { lead: 'Checking with Antigravity…', rest: '' }
+      : { lead: 'Confirm the update in your editor', rest: ' to start it.' }
+  /** Timeout wording when no update state arrived after pressing Update LLM Wiki. */
+  const notStartedPrompt = (): { lead: string; rest: string } =>
+    isAntigravityUpdate()
+      ? {
+          lead: 'No response from Antigravity.',
+          rest: ' Allow opening Antigravity in your browser, or ask the Agent panel: /codebook Update LLM Wiki for this project.',
+        }
+      : {
+          lead: 'No update started.',
+          rest: ' Confirm it in the editor, or press Update LLM Wiki again.',
+        }
   /** Decides what the status line says from everything the page knows; called by {@link show} on every look and press. @returns The sentence of the page's own state (lost contact, awaiting the confirmation, no start), else what {@link describeAnsweredRun} says, which is undefined when the line stays empty. @example describeShown() // => { state: 'awaiting', lead: 'Confirm the update in your editor', rest: ' to start it.', detail: [], output: '', offerReload: false } right after a press */
   const describeShown = (): Shown | undefined => {
     const pageOnly = { detail: [], output: '', offerReload: false }
@@ -546,15 +568,13 @@ export function installWikiUpdateStatus(
     if (isAwaitingStart)
       return {
         state: 'awaiting',
-        lead: 'Confirm the update in your editor',
-        rest: ' to start it.',
+        ...awaitingPrompt(),
         ...pageOnly,
       }
     if (didStartWaitPass)
       return {
         state: 'not-started',
-        lead: 'No update started.',
-        rest: ' Confirm it in the editor, or press Update LLM Wiki again.',
+        ...notStartedPrompt(),
         ...pageOnly,
       }
     return describeAnsweredRun()

@@ -4,6 +4,7 @@ import { setTimeout as sleepFor } from 'node:timers/promises'
 
 import * as constants from '../../constants'
 import { readDeepWikiManifest } from '../../deepWikiReader'
+import { StudyError } from '../../errors'
 import type * as ExtensionModule from '../../extension'
 import type * as ClaimWikiUpdateMarkerModule from '../../utils/claimWikiUpdateMarker'
 import { findWikiUpdateStartBlock } from '../../utils/findWikiUpdateStartBlock'
@@ -299,7 +300,7 @@ export async function openWikiUpdateWindow(options: {
   openTerminal(): void
   runTerminalCommand(commandLine: string): void
   signListenerCount(): number
-  clickUpdate(): Promise<void>
+  clickUpdate(root?: string): Promise<void>
   runUpdateCommand(): Promise<void>
   status(): WikiUpdateStatus
   /** Changes `codebook.wikiOutputDirectory` from now on, as the learner does in the settings; the next update resolves its Wiki folder from it. */
@@ -790,7 +791,22 @@ export async function openWikiUpdateWindow(options: {
           createStatusBarItem,
         },
       },
-      './environment': { requireWorkspace: () => openedWorkspace },
+      './environment': {
+        requireWorkspace: () => {
+          if (!isTrusted)
+            throw new StudyError(
+              'PREREQUISITE_MISSING',
+              'Trust this workspace before starting the agent server.',
+            )
+          // Note: options.remoteName is intentionally not rejected here because llmWikiView.test.ts exercises revealWikiFolder on ssh-remote through wikiLocation().
+          if (!isFolderOpen)
+            throw new StudyError(
+              'PREREQUISITE_MISSING',
+              'Open a trusted file workspace on this machine or in WSL; other remote and virtual workspaces are not supported.',
+            )
+          return openedWorkspace
+        },
+      },
       // The managed Cursor skill a generation readies; nothing is written to the learner's home.
       './cursorSkillDeployment': {
         verifyManagedCursorSkill: async () => {
@@ -1134,11 +1150,11 @@ export async function openWikiUpdateWindow(options: {
       documentOpenListeners.length +
       terminalOpenListeners.length +
       terminalCommandListeners.length,
-    async clickUpdate(): Promise<void> {
+    async clickUpdate(root = projectRoot): Promise<void> {
       if (!handleUri) throw new Error('The window registered no URI handler.')
       await handleUri({
         path: '/update',
-        query: new URLSearchParams({ root: projectRoot }).toString(),
+        query: new URLSearchParams({ root }).toString(),
       })
     },
     async runUpdateCommand(): Promise<void> {

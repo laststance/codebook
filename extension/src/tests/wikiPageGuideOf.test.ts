@@ -144,13 +144,18 @@ test('a page guide offers the files its article cites by inline source links, al
   const pages = [
     {
       title: 'Auth',
-      contentHtml: `<p>Signs a user in.</p><p>See <a href="vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fauth.ts&amp;line=3&amp;sha256=${'a'.repeat(64)}">auth.ts</a>, <a href="CURSOR://laststance.codebook/source?path=src/token.ts&amp;line=1">token.ts</a>, <a href="DEVIN://laststance.codebook/source?path=src/devin.ts&amp;line=2">devin.ts</a>, <a href="https://example.com/laststance.codebook/source?path=src/site.ts">a site</a> and <a href="vscode://other.extension/source?path=src/other.ts">another extension</a>.</p>`,
+      contentHtml: `<p>Signs a user in.</p><p>See <a href="vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fauth.ts&amp;line=3&amp;sha256=${'a'.repeat(64)}">auth.ts</a>, <a href="CURSOR://laststance.codebook/source?path=src/token.ts&amp;line=1">token.ts</a>, <a href="DEVIN://laststance.codebook/source?path=src/devin.ts&amp;line=2">devin.ts</a>, <a href="ANTIGRAVITY-IDE://laststance.codebook/source?path=src/antigravity.ts&amp;line=4">antigravity.ts</a>, <a href="antigravity://laststance.codebook/source?path=src/otherApp.ts&amp;line=1">other app</a>, <a href="https://example.com/laststance.codebook/source?path=src/site.ts">a site</a> and <a href="vscode://other.extension/source?path=src/other.ts">another extension</a>.</p>`,
       sources: [{ path: 'src/index.ts', line: 1 }],
     },
     {
       title: 'Session',
       contentHtml:
         '<p>Keeps the session.</p><p><a href="vscode://laststance.codebook/source?path=src%2Fsession.ts&amp;line=2">session.ts</a></p>',
+    },
+    {
+      title: 'Normalized route',
+      contentHtml:
+        '<p>Uses a dot-segment source link.</p><p><a href="antigravity-ide://laststance.codebook/./source?path=src%2FdotSegment.ts&amp;line=7">dotSegment.ts</a> <a href="antigravity-ide://laststance.codebook/update?path=src%2Fignored.ts">update</a></p>',
     },
   ]
 
@@ -162,12 +167,23 @@ test('a page guide offers the files its article cites by inline source links, al
     {
       title: 'Auth',
       summary: 'Signs a user in.',
-      sources: ['src/index.ts', 'src/auth.ts', 'src/token.ts', 'src/devin.ts'],
+      sources: [
+        'src/index.ts',
+        'src/auth.ts',
+        'src/token.ts',
+        'src/devin.ts',
+        'src/antigravity.ts',
+      ],
     },
     {
       title: 'Session',
       summary: 'Keeps the session.',
       sources: ['src/session.ts'],
+    },
+    {
+      title: 'Normalized route',
+      summary: 'Uses a dot-segment source link.',
+      sources: ['src/dotSegment.ts'],
     },
   ])
 })

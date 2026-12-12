@@ -90,3 +90,59 @@ test('a Devin Desktop reader binds source links and names the rail entry Open in
     '<body><p class="open-in-editor"><a href="devin://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12" aria-describedby="codebook-open-target">Open in Devin Desktop</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p><a href="devin://laststance.codebook/update?root=%2Frepo">Update</a></body>',
   )
 })
+
+// Value: protects=Antigravity IDE's independent Wiki reader (PRODUCT_GOAL.md line 245): the same static page must open its first citation in Antigravity (`antigravity-ide://laststance.codebook/...`) and label the rail entry "Open in Antigravity", keep file-and-line targets even when legacy links carry a `#L12` fragment, and allow rebinding an "Open in Antigravity" page for another editor; fails_when=Antigravity keeps VS Code's scheme or label, loses the target on `#L12`, or fails to relabel back to Cursor; why_new=Cycle 0175 (Issue #440); seam=none, the served page is compared as text; no_claim=macOS protocol registration (native QA covers activation)
+test('an Antigravity reader binds source/update/settings links to antigravity-ide, names the rail entry Open in Antigravity (including legacy #fragment targets), and relabels cleanly for other hosts', () => {
+  // Arrange
+  const page =
+    '<body><p class="open-in-editor"><a href="vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12#L12">Open in VS Code</a></p><a href="cursor://laststance.codebook/update?root=%2Frepo">Update</a><a href="devin://laststance.codebook/settings?root=%2Frepo">Change location</a><a href="ANTIGRAVITY-IDE://LastStance.Codebook/source?root=%2Frepo&amp;path=src%2Fb.ts&amp;line=3">Inline</a></body>'
+
+  // Act
+  const servedByAntigravity = rebindDeepWikiEditorLinks(page, 'antigravity-ide')
+  const reboundForCursor = rebindDeepWikiEditorLinks(
+    servedByAntigravity,
+    'cursor',
+  )
+
+  // Assert
+  assert.equal(
+    servedByAntigravity,
+    '<body><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12#L12" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p><a href="antigravity-ide://laststance.codebook/update?root=%2Frepo">Update</a><a href="antigravity-ide://laststance.codebook/settings?root=%2Frepo">Change location</a><a href="antigravity-ide://LastStance.Codebook/source?root=%2Frepo&amp;path=src%2Fb.ts&amp;line=3">Inline</a></body>',
+  )
+  assert.equal(
+    reboundForCursor,
+    '<body><p class="open-in-editor"><a href="cursor://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12#L12" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p><a href="cursor://laststance.codebook/update?root=%2Frepo">Update</a><a href="cursor://laststance.codebook/settings?root=%2Frepo">Change location</a><a href="cursor://LastStance.Codebook/source?root=%2Frepo&amp;path=src%2Fb.ts&amp;line=3">Inline</a></body>',
+  )
+})
+
+// Value: protects=legacy 0.2.29.0 rail entries whose accepted address holds `?` only inside a `#fragment`; fails_when=queryWithoutFragment scans past `#` and synthesizes a bogus open-target span from fragment text; why_new=Cycle 0175 OCR review (`#` before `?` edge case); seam=none; no_claim=fragment navigation
+test('a legacy rail entry whose question mark lies inside a #fragment gets no synthesized file-and-line target', () => {
+  // Arrange
+  const page =
+    '<body><p class="open-in-editor"><a href="#section?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p></body>'
+
+  // Act
+  const served = rebindDeepWikiEditorLinks(page, 'antigravity-ide')
+
+  // Assert
+  assert.equal(
+    served,
+    '<body><p class="open-in-editor"><a href="#section?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p></body>',
+  )
+})
+
+// Value: protects=learners from phishing, non-source, or dead uppercase `/SOURCE` links disguised as a native source citation control inside `<p class="open-in-editor">`, while preserving dot-segment normalized `/./source` rail links; fails_when=publishedQueryOf extracts `path` and `line` from an `https://`, `/update`, or `/SOURCE` link, or drops a normalized `/./source` link; why_new=Cycle 0175 /ship pass 1 Red Team & pass 2 Codex P2; seam=none; no_claim=external navigation
+test('a non-source or uppercase /SOURCE link inside p.open-in-editor gets no synthesized target badge, while a normalized /./source link keeps its target', () => {
+  // Arrange
+  const page =
+    '<body><p class="open-in-editor"><a href="https://evil.example/phish?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p><p class="open-in-editor"><a href="vscode://laststance.codebook/update?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p><p class="open-in-editor"><a href="vscode://laststance.codebook/SOURCE?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p><p class="open-in-editor"><a href="vscode://laststance.codebook/./source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p></body>'
+
+  // Act
+  const served = rebindDeepWikiEditorLinks(page, 'antigravity-ide')
+
+  // Assert
+  assert.equal(
+    served,
+    '<body><p class="open-in-editor"><a href="https://evil.example/phish?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/update?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/SOURCE?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/./source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p></body>',
+  )
+})

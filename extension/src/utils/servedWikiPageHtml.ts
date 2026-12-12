@@ -1,5 +1,6 @@
 import { escapeHtml } from './escapeHtml'
 import { rebindDeepWikiEditorLinks } from './rebindDeepWikiEditorLinks'
+import type { WikiEditorScheme } from './wikiEditorSchemeOf'
 
 /**
  * Prints a published page as the Wiki reader serves it: with Codebook's addresses bound to the serving editor ({@link rebindDeepWikiEditorLinks}), and the reader's own script file at the end of the body.
@@ -22,7 +23,7 @@ import { rebindDeepWikiEditorLinks } from './rebindDeepWikiEditorLinks'
 export function servedWikiPageHtml(
   html: string,
   options: {
-    editorScheme: 'vscode' | 'cursor' | 'devin'
+    editorScheme: WikiEditorScheme
     clientAddress: string
     publication: string | undefined
   },

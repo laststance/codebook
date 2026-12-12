@@ -392,10 +392,15 @@ export const unbalancedClauseOf = html => {
 };
 /** The schemes an address in a page's content may name for any place: the web's and mail's. Any other (`javascript:`, `data:`, `file:` …) is refused by {@link scriptingClauseOf}, except Codebook's own editor addresses ({@link CODEBOOK_ADDRESS_STARTS}). */
 const ADDRESS_SCHEMES = new Set(['http', 'https', 'mailto']);
-/** How Codebook's own addresses start in the three editors, which the reader binds to the editor that serves the page: an address of the editors' schemes is accepted only under Codebook's authority, never another extension's URI handler or the editor's file handler (`vscode://file/…`). */
-const CODEBOOK_ADDRESS_STARTS = ['vscode://laststance.codebook/', 'cursor://laststance.codebook/', 'devin://laststance.codebook/'];
-/** Whether an address, as {@link isAcceptedAddress} reads it, is one of Codebook's own ({@link CODEBOOK_ADDRESS_STARTS}); the scheme and the authority compare without case, as a browser compares them. Called by {@link isAcceptedAddress}. @example isCodebookAddress('cursor://laststance.codebook/source?path=a.ts') // => true; isCodebookAddress('vscode://file/etc/hosts') // => false */
-const isCodebookAddress = read => CODEBOOK_ADDRESS_STARTS.some(start => read.toLowerCase().startsWith(start));
+/** How Codebook's own addresses start in the four editors, which the reader binds to the editor that serves the page: an address of the editors' schemes is accepted only under Codebook's authority, never another extension's URI handler or the editor's file handler (`vscode://file/…`). */
+const CODEBOOK_ADDRESS_STARTS = ['vscode://laststance.codebook/', 'cursor://laststance.codebook/', 'devin://laststance.codebook/', 'antigravity-ide://laststance.codebook/'];
+/** Lowers ASCII capitals without folding non-ASCII letters such as U+212A (Kelvin sign) into ASCII, matching browsers' URL scheme and opaque-host parsing. @example wikiAsciiLowerCase('ANTIGRAVITY-IDE') // => 'antigravity-ide' */
+export const wikiAsciiLowerCase = text => text.replace(/[A-Z]+/g, part => part.toLowerCase());
+/** Whether an address, as {@link isAcceptedAddress} reads it, is one of Codebook's own ({@link CODEBOOK_ADDRESS_STARTS}); the scheme and the authority compare without ASCII case, as a browser compares them. Called by {@link isAcceptedAddress}. @example isCodebookAddress('cursor://laststance.codebook/source?path=a.ts') // => true; isCodebookAddress('vscode://file/etc/hosts') // => false */
+const isCodebookAddress = read => {
+  const lowered = wikiAsciiLowerCase(read);
+  return CODEBOOK_ADDRESS_STARTS.some(start => lowered.startsWith(start));
+};
 /** The attributes whose value a browser follows, loads or submits to as an address, SVG's `xlink:href` among them; `srcset` holds a list of them, and `cite` names the source of a quote. */
 const ADDRESS_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'srcset', 'cite']);
 /** The attributes a page's content may give its elements: those an article needs, as the 46 pages real chats wrote on the development host show (they use id, href and data-codebook-diagram alone), with the ones of tables, lists, quotes, times, open details and accessibility (`aria-*`); `src` is allowed on an image alone ({@link isAllowedAttribute}). Every other attribute (`style`, `poster`, `background`, `ping`, `srcset`, `target` …) may carry an address or a script of its own and is refused. */
@@ -421,10 +426,10 @@ const isAcceptedAddress = address => {
   const read = withoutAddressEdgeControls(address).replace(/[\t\n\r]/g, '');
   const [head] = read.split(/[/?#]/), schemeEnd = head.indexOf(':');
   if (REFUSED_IN_ANY_ADDRESS.test(read)) return false;
-  return schemeEnd === -1 ? !/&[A-Za-z][A-Za-z0-9]*;/.test(head) : ADDRESS_SCHEMES.has(head.slice(0, schemeEnd).toLowerCase()) || isCodebookAddress(read);
+  return schemeEnd === -1 ? !/&[A-Za-z][A-Za-z0-9]*;/.test(head) : ADDRESS_SCHEMES.has(wikiAsciiLowerCase(head.slice(0, schemeEnd))) || isCodebookAddress(read);
 };
-/** Trims only the C0 controls and ASCII space at an address's ends for {@link isAcceptedAddress}, without rescanning an internal run. @example withoutAddressEdgeControls(' x  y ') // => 'x  y' */
-const withoutAddressEdgeControls = address => {
+/** Trims only the C0 controls and ASCII space at an address's ends for {@link isAcceptedAddress} and {@link browserAddressText}, without rescanning an internal run. @example withoutAddressEdgeControls(' x  y ') // => 'x  y' */
+export const withoutAddressEdgeControls = address => {
   let start = 0, end = address.length;
   // The URL parser removes these characters only at the edges.
   while (start < end && /[\x00-\x20]/.test(address[start])) start++;
@@ -465,10 +470,31 @@ const legacyCharacters = (run, next) => {
 const browserName = (run, next) => Object.hasOwn(ASCII_NAMED_REFERENCES, run) ? ASCII_NAMED_REFERENCES[run] : legacyCharacters(run, next);
 /** Reads an attribute value as a browser's tokenizer reads it ({@link browserNumber}, {@link browserName}), a raw NUL as the replacement character, where {@link attributeText} reads only the references the publisher writes: `/&sol;host/x` is `//host/x` for a browser. Called by {@link addressClauseOf}. @example browserText('/&sol;host/x') // => '//host/x' */
 export const browserText = written => written.replace(/\0/g, '\uFFFD').replace(BROWSER_REFERENCE, (reference, digits, run, offset) => digits === undefined ? browserName(run, written[offset + reference.length]) ?? reference : browserNumber(digits));
+/** Whether a numeric reference falls in the C1 range (0x80–0x9F), which browsers decode via Windows-1252 while {@link browserText} maps to U+FFFD. */
+const isC1NumericReference = digits => {
+  const codePoint = codePointOf(digits);
+  return codePoint >= 0x80 && codePoint <= 0x9f;
+};
+/** The 98 non-ASCII HTML5 legacy named character references browsers decode in attribute values without a semicolon (unless followed by `=`, a letter or a digit); the 8 ASCII ones live in {@link LEGACY_ASCII_NAMES}. */
+const LEGACY_NON_ASCII_NAMES = new Set(['AElig', 'Aacute', 'Acirc', 'Agrave', 'Aring', 'Atilde', 'Auml', 'COPY', 'Ccedil', 'ETH', 'Eacute', 'Ecirc', 'Egrave', 'Euml', 'Iacute', 'Icirc', 'Igrave', 'Iuml', 'Ntilde', 'Oacute', 'Ocirc', 'Ograve', 'Oslash', 'Otilde', 'Ouml', 'REG', 'THORN', 'Uacute', 'Ucirc', 'Ugrave', 'Uuml', 'Yacute', 'aacute', 'acirc', 'acute', 'aelig', 'agrave', 'aring', 'atilde', 'auml', 'brvbar', 'ccedil', 'cedil', 'cent', 'copy', 'curren', 'deg', 'divide', 'eacute', 'ecirc', 'egrave', 'eth', 'euml', 'frac12', 'frac14', 'frac34', 'iacute', 'icirc', 'iexcl', 'igrave', 'iquest', 'iuml', 'laquo', 'macr', 'micro', 'middot', 'nbsp', 'not', 'ntilde', 'oacute', 'ocirc', 'ograve', 'ordf', 'ordm', 'oslash', 'otilde', 'ouml', 'para', 'plusmn', 'pound', 'raquo', 'reg', 'sect', 'shy', 'sup1', 'sup2', 'sup3', 'szlig', 'thorn', 'times', 'uacute', 'ucirc', 'ugrave', 'uml', 'uuml', 'yacute', 'yen', 'yuml']);
+/** Whether a named reference is undecoded by {@link browserName} and could still be decoded by an HTML5 browser (`&eacute;`, `&nbsp;`, or a semicolon-less legacy name such as `&copy/`), without rejecting literal trailing query flags such as `&debug`. */
+const isUnreadNamedReference = (run, next) =>
+  browserName(run, next) === undefined &&
+  (run.endsWith(';') || (LEGACY_NON_ASCII_NAMES.has(run) && !/[=A-Za-z0-9]/.test(next)));
+/** Whether one {@link BROWSER_REFERENCE} match can decode differently in an HTML5 browser than in {@link browserText}. */
+const isUnreadReferenceMatch = (written, match) => {
+  const [reference, digits, run] = match;
+  return digits !== undefined
+    ? isC1NumericReference(digits)
+    : isUnreadNamedReference(run, written[match.index + reference.length] ?? '');
+};
+/** Whether an attribute value holds an HTML5 character reference that {@link browserText} leaves undecoded or maps differently from a browser (non-ASCII named entity or C1 numeric reference). Called by `render-wiki.mjs` `requireNoCredentialLinks`. */
+export const hasUnreadBrowserReference = written =>
+  [...written.matchAll(BROWSER_REFERENCE)].some(match => isUnreadReferenceMatch(written, match));
 
 /** The clause a refusal of an address attribute ends with when one of its addresses names another scheme than {@link ADDRESS_SCHEMES}, is no Codebook address ({@link CODEBOOK_ADDRESS_STARTS}) or is a network path, read as the publisher reads it ({@link attributeText}) or as a browser does ({@link browserText}); called by {@link attributeScriptingClauseOf}. @returns The clause, or undefined for an attribute that is no address or leads nowhere else. @example addressClauseOf('a', 'href', 'javascript:run()') // => 'must link only to … its <a> holds href="javascript:run()".' */
 const addressClauseOf = (tag, name, written) => ADDRESS_ATTRIBUTES.has(name) && [attributeText(written), browserText(written)].some(text => !addressesOf(name, text).every(isAcceptedAddress))
-  ? `must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own vscode://laststance.codebook/, cursor://laststance.codebook/ or devin://laststance.codebook/ address: its <${tag}> holds ${name}="${written.slice(0, LIMITS.markupExcerpt).replace(/[\t\n\f\r ]+/g, ' ')}".`
+  ? `must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own vscode://laststance.codebook/, cursor://laststance.codebook/, devin://laststance.codebook/ or antigravity-ide://laststance.codebook/ address: its <${tag}> holds ${name}="${written.slice(0, LIMITS.markupExcerpt).replace(/[\t\n\f\r ]+/g, ' ')}".`
   : undefined;
 /** The clause a refusal of one attribute of a start tag ends with: an event attribute, or an address of another scheme ({@link addressClauseOf}); called by {@link tagScriptingClauseOf}. @returns The clause, or undefined for an attribute that runs no script and leads nowhere else. @example attributeScriptingClauseOf('a', 'href', 'javascript:run()') // => 'must link only to … its <a> holds href="javascript:run()".' */
 const attributeScriptingClauseOf = (tag, name, written) => {

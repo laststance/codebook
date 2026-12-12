@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
-import { browserText, contentIdsOf, escapeHtml, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, withAttributeValues } from './render-wiki-diagrams.mjs';
+import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withoutAddressEdgeControls } from './render-wiki-diagrams.mjs';
 
 const READER_VERSION = 2;
 const MAX_PAGES = 256;
@@ -49,11 +49,11 @@ const withRenamedContentIds = (page, renamesByPage) => {
   return withAttributeValues(page.contentHtml, (name, value) => name === 'href' ? renamedLink(value) : ID_ATTRIBUTES.has(name) ? renamedIds(value) : value);
 };
 /** One of Codebook's editor addresses at the start of an address, however its scheme and authority are capitalized. The published static page binds every one to VS Code, its durable fallback editor; the serving reader rebinds it to the editor that serves it. */
-const CODEBOOK_EDITOR_ADDRESS = /^(?:vscode|cursor|devin):\/\/laststance\.codebook\//i;
+const CODEBOOK_EDITOR_ADDRESS = /^(?:vscode|cursor|devin|antigravity-ide):\/\/laststance\.codebook\//i;
 /** The start every Codebook editor address has in the published static page. */
 const STATIC_EDITOR_ADDRESS_START = 'vscode://laststance.codebook/';
-/** An address as a browser reads it for the scheme decision: its references and raw NUL as the tokenizer reads them, tab, line feed and carriage return nowhere, spaces and control characters nowhere at its ends. This matches the reader's own accepted-address reading, so a spelling the reader would rebind is also normalized here. */
-const browserAddressText = value => browserText(value).replace(/[\t\n\r]/g, '').replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '');
+/** An address as a browser reads it for the scheme decision: its references and raw NUL as the tokenizer reads them, spaces and control characters nowhere at its ends ({@link withoutAddressEdgeControls}), and tab, line feed and carriage return nowhere. Matches the reader's accepted-address reading in linear time. */
+const browserAddressText = value => withoutAddressEdgeControls(browserText(value)).replace(/[\t\n\r]/g, '');
 /** Gives an address attribute the static page's VS Code fallback when a browser reads it as one of Codebook's editor addresses; every other address keeps its text. Called by {@link withStaticEditorAddresses}. @example staticEditorAddress('CURSOR://LastStance.Codebook/source?path=a.ts') // => 'vscode://laststance.codebook/source?path=a.ts' */
 const staticEditorAddress = (written, unchanged) => {
   const read = browserAddressText(written), match = CODEBOOK_EDITOR_ADDRESS.exec(read);
@@ -257,11 +257,90 @@ const DEPTH_LIST_NAME_SHARE = 0.6;
 const DEPTH_MIN_COPIED_TEXT = 40;
 /** How many of the thinnest pages the depth refusal names. */
 const DEPTH_MAX_NAMED_PAGES = 10;
-/** The query of a Codebook editor source address as a browser and then the editor's URI handler read it: `vscode://`, `cursor://` or `devin://laststance.codebook` (scheme and authority without case) with the route `/source` exactly, and the query without its `#fragment`; `undefined` for any other address. Called by {@link inlineSourceLinksOf}. @example sourceQueryOf('VSCODE://laststance.codebook/source?path=a.ts#L1') // => 'path=a.ts' */
+/** Origins of Codebook's four editor URI handlers (lowercased scheme and authority, no port or userinfo), used by {@link isCodebookAuthority}. */
+const CODEBOOK_ORIGINS = new Set(['vscode://laststance.codebook', 'cursor://laststance.codebook', 'devin://laststance.codebook', 'antigravity-ide://laststance.codebook']);
+/** Parses a browser-normalized address with the WHATWG URL parser so path dot-segments (`/./source`, `/../source`, `/%2e/source`) normalize identically to browser protocol dispatch; returns `undefined` for non-URLs. */
+const parsedUrlOf = text => {
+  try {
+    return new URL(text);
+  } catch {
+    return undefined;
+  }
+};
+/** Whether a parsed URL targets Codebook's own URI handler without userinfo or port, using ASCII case folding so non-ASCII letters (such as U+212A) never match. */
+const isCodebookAuthority = parsed => CODEBOOK_ORIGINS.has(`${parsed.protocol}//${wikiAsciiLowerCase(parsed.host)}`) && !parsed.username && !parsed.password;
+/** Whether `slice` is a valid standalone UTF-8 percent-encoded sequence. */
+const isValidPercentSequence = slice => {
+  try {
+    decodeURIComponent(slice);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** Length in characters (3, 6, 9, or 12) of a valid UTF-8 `%XX` sequence ending at `end` inside `run`, or `0` when none fits. */
+const validPercentStepBefore = (run, end) => {
+  for (let len = 3; len <= 12 && len <= end; len += 3)
+    if (isValidPercentSequence(run.slice(end - len, end))) return len;
+  return 0;
+};
+/** Start offset of the longest valid UTF-8 `%XX` suffix of `run`, matching VS Code/Cursor/Devin/Antigravity `URI.parse` `decodeURIComponentGraceful` in linear time. */
+const validUtf8SuffixStart = run => {
+  let pos = run.length;
+  while (pos >= 3) {
+    const step = validPercentStepBefore(run, pos);
+    if (step === 0) break;
+    pos -= step;
+  }
+  return pos;
+};
+/** Decodes one contiguous run of `%XX` escapes identically to VS Code/Cursor/Devin/Antigravity `URI.parse` (`decodeURIComponentGraceful`). */
+const decodeSingleRun = run => {
+  try {
+    return decodeURIComponent(run);
+  } catch {
+    const start = validUtf8SuffixStart(run);
+    return start === run.length ? run : run.slice(0, start) + decodeURIComponent(run.slice(start));
+  }
+};
+/** Percent-decodes `%XX` runs the same way VS Code, Cursor, Devin Desktop and Antigravity's `URI.parse` (`R4 = /(%[0-9A-Za-z]{2})+/g`) decode `path` and `query` before delivering `incomingUri` to `handleUri`. */
+const decodeEditorPercentRuns = text => text.replace(/(?:%[0-9A-Za-z]{2})+/g, decodeSingleRun);
+/** Whether a parsed URL targets Codebook's own URI handler. */
+const isCodebookLink = parsed => Boolean(parsed) && isCodebookAuthority(parsed);
+/** Whether a parsed URL is a canonical Codebook `/source` link with a non-empty query for code coverage counting. */
+const isCodebookSourceUrl = parsed => Boolean(parsed.search) && isCodebookAuthority(parsed) && parsed.pathname === '/source';
+/** Whether a parsed URL reaches Codebook's `/source` handler once the editor's `URI.parse` percent-decodes `pathname`. */
+const isEditorSourceUrl = parsed => Boolean(parsed.search) && isCodebookAuthority(parsed) && (parsed.pathname === '/source' || decodeEditorPercentRuns(parsed.pathname) === '/source');
+/** Every `path` parameter a Codebook `/source` query exposes either on single parse or after `URI.parse` decodes `query` before `handleUri` runs `URLSearchParams`. */
+const queryPathsOf = rawQuery => [
+  ...new Set([
+    ...new URLSearchParams(rawQuery).getAll('path'),
+    ...new URLSearchParams(decodeEditorPercentRuns(rawQuery)).getAll('path'),
+  ]),
+];
+/** The query of a Codebook editor source address as a browser and then the editor's URI handler read it: `vscode://`, `cursor://`, `devin://` or `antigravity-ide://laststance.codebook` (scheme and authority without ASCII case) whose WHATWG-normalized route is `/source` exactly, and the query without its `#fragment`; `undefined` for any other address. Called by {@link inlineSourceLinksOf}. @example sourceQueryOf('VSCODE://laststance.codebook/source?path=a.ts#L1') // => 'path=a.ts' */
 function sourceQueryOf(address) {
-  const match = /^([A-Za-z]+):\/\/([^/?#]+)\/source\?([^#]*)/s.exec(browserAddressText(address));
-  if (!match || !['vscode', 'cursor', 'devin'].includes(match[1].toLowerCase()) || match[2].toLowerCase() !== 'laststance.codebook') return undefined;
-  return match[3];
+  const parsed = parsedUrlOf(browserAddressText(address));
+  if (!parsed || !isCodebookSourceUrl(parsed)) return undefined;
+  return parsed.search.slice(1);
+}
+/** Inspects one `href` on `pagePath` for unsupported HTML character references (which browsers decode differently from `browserText`) and collects all candidate `/source` `path` parameters. */
+const collectCredentialHrefPaths = (pagePath, written, paths) => {
+  const parsed = parsedUrlOf(browserAddressText(written));
+  if (!isCodebookLink(parsed)) return;
+  // Refuse non-ASCII named entities (&eacute;, &nbsp;, &copy) and C1 numeric references (&#128;) on Codebook links so HTML5 browser decoding cannot smuggle path traversal past URLSearchParams.
+  if (hasUnreadBrowserReference(written))
+    throw new Error(`Wiki page ${pagePath} has a Codebook link with an unsupported HTML character reference; write & as &amp; and encode non-ASCII characters as UTF-8 or percent-encoding.`);
+  if (isEditorSourceUrl(parsed)) paths.push(...queryPathsOf(parsed.search.slice(1)));
+};
+/** Reads every candidate `path` from Codebook `/source` `href` attributes (including percent-encoded routes such as `/%73ource` and double-encoded or `%26`/`%3D`-smuggled query parameters that VS Code/Antigravity `URI.parse` + `URLSearchParams` decode); called by {@link requireNoCredentialLinks}. */
+function credentialSourcePathsOf(page) {
+  const paths = [];
+  withAttributeValues(page.contentHtml, (name, value, written) => {
+    if (name === 'href') collectCredentialHrefPaths(page.path, written, paths);
+    return value;
+  });
+  return paths;
 }
 /** Reads the parameters (`root`, `path`, `line`, `sha256`) of every editor source address ({@link sourceQueryOf}) in an `href` attribute of authored HTML; a comment, escaped text and any other attribute name no link, and character references in the value are read as a browser reads them ({@link withAttributeValues}). Called by {@link verifiedInlinePathsOf}. @example inlineSourceLinksOf('<a href="vscode://laststance.codebook/source?path=a.ts&amp;line=1">a</a>') // => [{ root: undefined, path: 'a.ts', line: '1', sha256: undefined }] */
 function inlineSourceLinksOf(contentHtml) {
@@ -898,12 +977,12 @@ const credentialLinkLabel = (link, target) => target === link.path ? `${link.pag
  * Called by {@link renderWikiPages} after {@link requireNoCredentialSources} and before any source is read.
  * @param manifest - The manifest's pages.
  * @param projectRoot - The repository root the links are opened in.
- * @throws When an editor source link in a page's text ({@link inlineSourceLinksOf}) reaches a credential-shaped path; the message names each page and path, and the file it reaches when that differs, up to {@link MAX_NAMED_UNCOVERED}.
+ * @throws When an editor source link in a page's text ({@link credentialSourcePathsOf}) reaches a credential-shaped path or holds an unsupported HTML character reference; the message names each page and path, and the file it reaches when that differs, up to {@link MAX_NAMED_UNCOVERED}.
  * @example await requireNoCredentialLinks({ pages: [{ path: 'index.html', contentHtml: '<a href="vscode://laststance.codebook/source?path=.env.test&amp;line=1">x</a>' }] }, '/repo') // throws "A page links to 1 file that can hold credentials: index.html → .env.test. …"
  */
 async function requireNoCredentialLinks(manifest, projectRoot) {
   const root = await realpath(projectRoot);
-  const pageLinks = manifest.pages.flatMap(page => inlineSourceLinksOf(page.contentHtml).filter(link => typeof link.path === 'string').map(link => ({ page: page.path, path: link.path })));
+  const pageLinks = manifest.pages.flatMap(page => credentialSourcePathsOf(page).map(path => ({ page: page.path, path })));
   const targets = await Promise.all(pageLinks.map(link => credentialLinkTargetOf(root, link.path)));
   const links = pageLinks.flatMap((link, index) => targets[index] === undefined ? [] : [credentialLinkLabel(link, targets[index])]);
   if (!links.length) return;

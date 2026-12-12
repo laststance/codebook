@@ -1070,6 +1070,7 @@ test('browser addresses trim every C0 control and ASCII space only at their ends
   const addresses = [
     controls + 'vs\tcode://laststance.codebook/source?x=a b' + controls,
     '\u0000devin://laststance.codebook/source?path=.env',
+    '\u0000antigravity-ide://laststance.codebook/source?path=.env',
     '\u0085\u00a0\u1680\u2000\u2028\u3000\ufeffx\ufeff\u3000\u2028\u2000\u1680\u00a0\u0085',
     ' x\v\fy ',
     controls,
@@ -1083,11 +1084,19 @@ test('browser addresses trim every C0 control and ASCII space only at their ends
   assert.deepEqual(read, [
     'vscode://laststance.codebook/source?x=a b',
     '\uFFFDdevin://laststance.codebook/source?path=.env',
+    '\uFFFDantigravity-ide://laststance.codebook/source?path=.env',
     '\u0085\u00a0\u1680\u2000\u2028\u3000\ufeffx\ufeff\u3000\u2028\u2000\u1680\u00a0\u0085',
     'x\v\fy',
     '',
     '',
   ])
+  assert.equal(
+    withServedAddresses(
+      '<a href="\u0000antigravity-ide://laststance.codebook/source?path=.env">x</a>',
+      'antigravity-ide',
+    ),
+    '<a data-codebook-unlinked="\u0000antigravity-ide://laststance.codebook/source?path=.env">x</a>',
+  )
 })
 
 // Value: protects=the reading of an attribute value the filter judges, as a browser reads it; fails_when=a number of the C1 range is read as the replacement character instead of the Windows-1252 character a browser gives it, or a named reference of a character outside ASCII (with or without its semicolon) is left as written, so the reader's text of the value is not the browser's; why_new=S1 (the hand-written decoder gave way to the HTML standard's, `decodeHTMLAttribute` of entities; each expected text is Chrome 151's DOMParser reading of the value); seam=none; no_claim=the filter's judgment of these values, which a character outside ASCII does not change

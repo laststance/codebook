@@ -4,12 +4,17 @@ import { addressAsBrowserReads } from './addressAsBrowserReads'
 import { browserAttributeText } from './browserAttributeText'
 import { escapeHtml } from './escapeHtml'
 import {
+  asciiLowerCase,
   type HtmlAttribute,
   type HtmlReading,
   readHtmlPage,
   readHtmlStartTags,
 } from './readHtmlStartTags'
 import { trimMatchingEnds } from './trimMatchingEnds'
+import {
+  WIKI_EDITOR_SCHEMES,
+  type WikiEditorScheme,
+} from './wikiEditorSchemeOf'
 
 /** The attributes whose value is an address: the ones the publisher holds to its schemes (`ADDRESS_ATTRIBUTES` of `render-wiki-diagrams.mjs`), `cite`, the source of a quote, among them. A test holds the two sets alike. */
 const ADDRESS_ATTRIBUTES = new Set([
@@ -24,11 +29,9 @@ const ADDRESS_ATTRIBUTES = new Set([
 /** The schemes an address may name for any place, as the publisher accepts them (`ADDRESS_SCHEMES` of `render-wiki-diagrams.mjs`): the web's and mail's. */
 const ADDRESS_SCHEMES = new Set(['http', 'https', 'mailto'])
 /** The starts of Codebook's own addresses, in lower case: the publisher compares a scheme and an authority without case, as a browser does (`CODEBOOK_ADDRESS_STARTS` of `render-wiki-diagrams.mjs`). */
-const CODEBOOK_ADDRESS_STARTS = [
-  'vscode://laststance.codebook/',
-  'cursor://laststance.codebook/',
-  'devin://laststance.codebook/',
-]
+const CODEBOOK_ADDRESS_STARTS = WIKI_EDITOR_SCHEMES.map(
+  (scheme) => `${scheme}://laststance.codebook/`,
+)
 /** The character references the publisher reads in an attribute value (`CHARACTER_REFERENCE` of `render-wiki-diagrams.mjs`): a decimal or hexadecimal number and the five names it writes, each with its semicolon. */
 const CHARACTER_REFERENCE =
   /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g
@@ -57,9 +60,11 @@ const REBOUND_ATTRIBUTES = new Set([
   'action',
   'formaction',
 ])
-/** The start of a value that writes Codebook's address plainly, in any case: the scheme the rebinding replaces in place. */
-const CODEBOOK_ADDRESS_AS_WRITTEN =
-  /^(?:vscode|cursor|devin)(?=:\/\/laststance\.codebook\/)/i
+/** The start of a value that writes Codebook's address plainly, in any case: the scheme the rebinding replaces in place, derived from {@link WIKI_EDITOR_SCHEMES}. */
+const CODEBOOK_ADDRESS_AS_WRITTEN = new RegExp(
+  `^(?:${WIKI_EDITOR_SCHEMES.map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?=://laststance\\.codebook/)`,
+  'i',
+)
 /** The rename of an attribute that loses its effect: a data attribute, which no browser follows or acts on. */
 const UNLINKED_NAME = 'data-codebook-unlinked'
 /** A select start tag in any case: only a select element takes the select rules, so a page without one reads alike under those of 2025 and those before. */
@@ -142,15 +147,15 @@ function isAcceptedAddress(address: string): boolean {
   if (REFUSED_IN_ANY_ADDRESS.test(read)) return false
   // Without a colon in its first part the address is a path or a fragment.
   if (schemeEnd === -1) return !UNREAD_NAMED_REFERENCE.test(head)
-  const lowered = read.toLowerCase()
+  const lowered = asciiLowerCase(read)
   return (
-    ADDRESS_SCHEMES.has(head.slice(0, schemeEnd).toLowerCase()) ||
+    ADDRESS_SCHEMES.has(asciiLowerCase(head.slice(0, schemeEnd))) ||
     CODEBOOK_ADDRESS_STARTS.some((start) => lowered.startsWith(start))
   )
 }
 
 /**
- * Whether an address attribute holds an address that the publisher refuses today, read either as the publisher reads it ({@link attributeText}) or as a browser does ({@link browserAttributeText}); called by {@link isRefusedAttribute}.
+ * Whether an address attribute holds an address that the publisher refuses today, read either as the publisher reads it ({@link attributeText}) or as a browser does ({@link browserAttributeText}, with raw NUL turned into the replacement character as the HTML tokenizer and `render-wiki-diagrams.mjs` `browserText` do); called by {@link isRefusedAttribute}.
  * @param name - The attribute's name in lower case, one of {@link ADDRESS_ATTRIBUTES}.
  * @param written - The value as the page writes it.
  * @returns Whether one of its addresses is refused by either reading.
@@ -158,9 +163,10 @@ function isAcceptedAddress(address: string): boolean {
  * isRefusedAddress('src', '/&sol;host/x') // => true: a browser reads `//host/x`
  */
 function isRefusedAddress(name: string, written: string): boolean {
-  return [attributeText(written), browserAttributeText(written)].some(
-    (text) => !addressesOf(name, text).every(isAcceptedAddress),
-  )
+  return [
+    attributeText(written),
+    browserAttributeText(written).replace(/\0/g, '\uFFFD'),
+  ].some((text) => !addressesOf(name, text).every(isAcceptedAddress))
 }
 
 /**
@@ -211,14 +217,14 @@ type Edit = { start: number; end: number; text: string }
  */
 function reboundAddressOf(
   attribute: HtmlAttribute,
-  editorScheme: 'vscode' | 'cursor' | 'devin',
+  editorScheme: WikiEditorScheme,
 ): Edit | undefined {
   const { written } = attribute
   if (written === undefined || !REBOUND_ATTRIBUTES.has(attribute.name))
     return undefined
   const address = addressAsBrowserReads(written)
-  const lowered = address.toLowerCase()
-  const sourceScheme = ['vscode', 'cursor', 'devin'].find((scheme) =>
+  const lowered = asciiLowerCase(address)
+  const sourceScheme = WIKI_EDITOR_SCHEMES.find((scheme) =>
     lowered.startsWith(`${scheme}://laststance.codebook/`),
   )
   if (sourceScheme === undefined) return undefined
@@ -251,7 +257,7 @@ function reboundAddressOf(
 function editOf(
   attribute: HtmlAttribute,
   tagName: string,
-  editorScheme: 'vscode' | 'cursor' | 'devin',
+  editorScheme: WikiEditorScheme,
 ): Edit[] {
   if (isRefusedAttribute(attribute, tagName))
     return [
@@ -405,7 +411,7 @@ function withNoLinkAnyReadingRefuses(servedByChrome: string): string {
  */
 export function withServedAddresses(
   html: string,
-  editorScheme: 'vscode' | 'cursor' | 'devin',
+  editorScheme: WikiEditorScheme,
   tagAtBodyEnd?: string,
 ): string {
   const {

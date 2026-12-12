@@ -423,6 +423,241 @@ test('a page link whose devin scheme starts after a raw NUL is refused rather th
   })
 })
 
+// Value: protects=the owner's secrets against Antigravity-authored links to credential files, including hyphenated scheme with encoded tab, encoded hyphen (`antigravity&#45;ide://`), symlinked targets, dot-segment path bypasses (`/./source`, `/../source`, `/x/%2e%2e/source`), and raw NUL before scheme; fails_when=sourceQueryOf fails to match hyphenated/encoded-hyphen schemes or fails to normalize dot-segments via WHATWG URL so credential links slip through, or strips raw NUL and activates the link; why_new=Cycle 0175 (Antigravity Wiki scheme antigravity-ide + OCR review security findings); seam=none (the real renderer and real symbolic link); no_claim=how the malformed text is shown in the refusal
+test('antigravity-ide source links to credential files (tab, encoded hyphen, symlink, dot-segment routes) and raw-NUL prefixes are refused', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    await writeFile(join(root, '.env'), ENVIRONMENT)
+    await writeFile(join(root, '.env.test'), ENVIRONMENT)
+    await mkdir(join(root, 'config'), { recursive: true })
+    await symlink('../.env.test', join(root, 'config/runtime.json'))
+    const linkManifest = async (href) => {
+      const manifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
+      manifest.pages[0].contentHtml += `<p>Settings come from <a href="${href}">the environment</a>.</p>`
+      return manifest
+    }
+
+    // Act
+    const tabOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity-ide://laststance.codebook/source?path=.&#9;env&amp;line=1',
+      ),
+      root,
+    )
+    const encodedHyphenOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity&#45;ide://laststance.codebook/source?path=.env&amp;line=1',
+      ),
+      root,
+    )
+    const symlinkOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity-ide://laststance.codebook/source?path=config/runtime.json&amp;line=1',
+      ),
+      root,
+    )
+    const dotSegmentOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity-ide://laststance.codebook/./source?path=.env&amp;line=1',
+      ),
+      root,
+    )
+    const parentSegmentOutcome = await outcomeOf(
+      await linkManifest(
+        'vscode://laststance.codebook/../source?path=.env&amp;line=1',
+      ),
+      root,
+    )
+    const encodedDotSegmentOutcome = await outcomeOf(
+      await linkManifest(
+        'antigravity-ide://laststance.codebook/x/%2e%2e/source?path=.env&amp;line=1',
+      ),
+      root,
+    )
+    const nulOutcome = await outcomeOf(
+      await linkManifest(
+        '\u0000antigravity-ide://laststance.codebook/source?path=.env&amp;line=1',
+      ),
+      root,
+    )
+
+    // Assert
+    const envRefusal =
+      'A page links to 1 file that can hold credentials: index.html → .env. Remove each link; a Wiki never cites environment files, private keys or password files.'
+    assert.deepEqual(
+      {
+        tabOutcome,
+        encodedHyphenOutcome,
+        symlinkOutcome,
+        dotSegmentOutcome,
+        parentSegmentOutcome,
+        encodedDotSegmentOutcome,
+      },
+      {
+        tabOutcome: envRefusal,
+        encodedHyphenOutcome: envRefusal,
+        symlinkOutcome:
+          'A page links to 1 file that can hold credentials: index.html → config/runtime.json (it resolves to .env.test). Remove each link; a Wiki never cites environment files, private keys or password files.',
+        dotSegmentOutcome: envRefusal,
+        parentSegmentOutcome: envRefusal,
+        encodedDotSegmentOutcome: envRefusal,
+      },
+    )
+    assert.match(
+      nulOutcome,
+      /^Wiki page index\.html must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own /,
+    )
+  })
+})
+
+// Value: protects=the owner's secrets against VS Code / Antigravity `URI.parse` + `URLSearchParams` percent-decoding mismatches: `/%73ource`, `/a/%2e%2e/%73ource`, double-encoded `path=%252eenv`, `%26` parameter smuggling (`root=%2Frepo%26path=.env%26line=1` and coverage-spoofed `x=1%26path=.env&path=a.ts`), and `%3D` parameter smuggling (`path%3D.env`); fails_when=the publisher decodes pathname or query only once with WHATWG `new URL` so an obfuscated credential link publishes and opens `.env` in Antigravity or VS Code on click; why_new=Cycle 0175 /ship pass 1 (Red Team, Adversarial Native, Batched Specialist); seam=none (the real renderer); no_claim=URI handler runtime decoding beyond VS Code/Antigravity's single `URI.parse` + `URLSearchParams` path
+test('percent-encoded /source routes and double-encoded or %26/%3D-smuggled query parameters to credential files are refused', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    await writeFile(join(root, '.env'), ENVIRONMENT)
+    const linkManifest = async (href) => {
+      const manifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
+      manifest.pages[0].contentHtml += `<p>Settings come from <a href="${href}">the environment</a>.</p>`
+      return manifest
+    }
+    const encodedRoot = encodeURIComponent(root)
+    const encodedRoute = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/%73ource?root=${encodedRoot}&amp;path=.env&amp;line=1`,
+      ),
+      root,
+    )
+    const dotEncodedRoute = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/a/%2e%2e/%73ource?root=${encodedRoot}&amp;path=.env&amp;line=1`,
+      ),
+      root,
+    )
+    const doubleEncodedPath = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=%252eenv&amp;line=1`,
+      ),
+      root,
+    )
+    const smuggledAmpersand = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}%26path=.env%26line=1`,
+      ),
+      root,
+    )
+    const smuggledCoverageSpoof = await outcomeOf(
+      await linkManifest(
+        `vscode://laststance.codebook/source?x=1%26path=.env&amp;path=a.ts&amp;root=${encodedRoot}&amp;line=1`,
+      ),
+      root,
+    )
+    const smuggledEquals = await outcomeOf(
+      await linkManifest(
+        `vscode://laststance.codebook/source?path%3D.env&amp;root=${encodedRoot}&amp;line=1`,
+      ),
+      root,
+    )
+
+    // Assert
+    const envRefusal =
+      'A page links to 1 file that can hold credentials: index.html → .env. Remove each link; a Wiki never cites environment files, private keys or password files.'
+    assert.deepEqual(
+      {
+        encodedRoute,
+        dotEncodedRoute,
+        doubleEncodedPath,
+        smuggledAmpersand,
+        smuggledCoverageSpoof,
+        smuggledEquals,
+      },
+      {
+        encodedRoute: envRefusal,
+        dotEncodedRoute: envRefusal,
+        doubleEncodedPath: envRefusal,
+        smuggledAmpersand: envRefusal,
+        smuggledCoverageSpoof: envRefusal,
+        smuggledEquals: envRefusal,
+      },
+    )
+  })
+})
+
+// Value: protects=the owner's secrets against non-ASCII HTML5 character references (`&eacute;`, `&nbsp;`, `&copy`, `&#128;`) that browsers decode differently from `browserText` to smuggle `/../.env` past `URLSearchParams`, and against VS Code/Antigravity `URI.parse` graceful UTF-8 suffix decoding (`caf%C3%C2%A9` -> symlink `café -> .env`); fails_when=a Codebook link with an unsupported HTML entity publishes or `decodeEditorPercentRuns` leaves valid UTF-8 suffixes undecoded after an invalid percent byte; why_new=Cycle 0175 /ship pass 2 Red Team (Critical & Major findings); seam=none (the real renderer and real symbolic link); no_claim=HTML entities outside Codebook links
+test('Codebook links with unsupported HTML entities or invalid-byte UTF-8 suffix symlinks to credentials are refused', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    await writeFile(join(root, '.env'), ENVIRONMENT)
+    await symlink('.env', join(root, 'café'))
+    const linkManifest = async (href) => {
+      const manifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
+      manifest.pages[0].contentHtml += `<p>Settings come from <a href="${href}">the environment</a>.</p>`
+      return manifest
+    }
+    const encodedRoot = encodeURIComponent(root)
+    const entityRefusal =
+      'Wiki page index.html has a Codebook link with an unsupported HTML character reference; write & as &amp; and encode non-ASCII characters as UTF-8 or percent-encoding.'
+
+    // Act
+    const namedAccent = await outcomeOf(
+      await linkManifest(
+        `vscode://laststance.codebook/source?root=${encodedRoot}&amp;path=&eacute;/../.env&amp;line=1`,
+      ),
+      root,
+    )
+    const namedNbsp = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=a.ts&nbsp;/../.env&amp;line=1`,
+      ),
+      root,
+    )
+    const legacyCopy = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=&copy/../.env&amp;line=1`,
+      ),
+      root,
+    )
+    const c1Numeric = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=&#128;/../.env&amp;line=1`,
+      ),
+      root,
+    )
+    const gracefulUtf8Suffix = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=caf%C3%C2%A9&amp;line=1`,
+      ),
+      root,
+    )
+    const literalTrailingQueryFlag = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&path=a.ts&line=1&debug`,
+      ),
+      root,
+    )
+
+    // Assert
+    assert.deepEqual(
+      {
+        namedAccent,
+        namedNbsp,
+        legacyCopy,
+        c1Numeric,
+        gracefulUtf8Suffix,
+        literalTrailingQueryFlag,
+      },
+      {
+        namedAccent: entityRefusal,
+        namedNbsp: entityRefusal,
+        legacyCopy: entityRefusal,
+        c1Numeric: entityRefusal,
+        gracefulUtf8Suffix:
+          'A page links to 1 file that can hold credentials: index.html → café (it resolves to .env). Remove each link; a Wiki never cites environment files, private keys or password files.',
+        literalTrailingQueryFlag: 'rendered',
+      },
+    )
+  })
+})
+
 // Value: protects=a Wiki whose page holds a malformed editor link whose path decodes to a NUL byte: the editor's handler refuses such a path, so the credential check skips it as the renderer did before it resolved links, instead of failing the render with Node's ERR_INVALID_ARG_VALUE; fails_when=a page link with path=a%00b makes the renderer throw; why_new=Cycle 0116 /ship fix-check (a regression of the link resolution in 60cd55cb); seam=none (the real renderer); no_claim=how the reader shows the malformed link
 test('a page link whose path holds a NUL byte does not stop the render', async () => {
   await inProject(async (root) => {

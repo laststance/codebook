@@ -117,7 +117,7 @@ const FOREIGN_SCOPE_END_TAG_IDS = {
  * @example
  * asciiLowerCase('HREF') // => 'href'
  */
-function asciiLowerCase(name: string): string {
+export function asciiLowerCase(name: string): string {
   // Most names hold no capital: the test costs less than a replace that finds nothing.
   if (!/[A-Z]/.test(name)) return name
   return name.replace(/[A-Z]+/g, (capitals) => capitals.toLowerCase())

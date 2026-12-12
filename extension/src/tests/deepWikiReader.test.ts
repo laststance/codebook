@@ -236,16 +236,26 @@ test('generated Wiki reader refuses malformed source identities rather than show
   }
 })
 
-test('the same published Wiki opens source and update links in VS Code, Cursor or Devin Desktop without rewriting static files', async () => {
+test('the same published Wiki opens source and update links in VS Code, Cursor, Devin Desktop or Antigravity without rewriting static files', async (context) => {
   // Arrange
   const projectDirectory = await mkdtemp(
     join(tmpdir(), 'codebook-wiki-reader-links-'),
   )
+  const readers: Array<{ close(): Promise<void> }> = []
+  // Close all started HTTP readers before removing the temporary project folder (node:test runs multiple context.after hooks FIFO), then rethrow any close failure.
+  context.after(async () => {
+    const settled = await Promise.allSettled(
+      readers.map((reader) => reader.close()),
+    )
+    await removeTestFolder(projectDirectory)
+    const firstFailure = settled.find((result) => result.status === 'rejected')
+    if (firstFailure) throw firstFailure.reason
+  })
   const projectRoot = await realpath(projectDirectory)
   const output = join(projectRoot, '.codebook', 'wiki')
   await mkdir(output, { recursive: true })
   const publishedHtml =
-    '<!doctype html><body><a href="vscode://laststance.codebook/source?path=src%2Fa.ts">Source</a><a href="vscode://laststance.codebook/update?root=%2Frepo">Update</a><a href="vscode://laststance.codebook/settings?root=%2Frepo">Change location</a><a href="cursor://laststance.codebook/source?path=src%2Fb.ts">Older Cursor link</a><a href="https://example.com/wiki">Other</a></body>'
+    '<!doctype html><body><a href="vscode://laststance.codebook/source?path=src%2Fa.ts">Source</a><a href="vscode://laststance.codebook/update?root=%2Frepo">Update</a><a href="vscode://laststance.codebook/settings?root=%2Frepo">Change location</a><a href="cursor://laststance.codebook/source?path=src%2Fb.ts">Older Cursor link</a><a href="antigravity-ide://laststance.codebook/source?path=src%2Fc.ts">Antigravity link</a><a href="https://example.com/wiki">Other</a></body>'
   await writeFile(join(output, 'index.html'), publishedHtml)
   await writeFile(
     join(output, 'codebook-wiki.json'),
@@ -266,86 +276,137 @@ test('the same published Wiki opens source and update links in VS Code, Cursor o
     answer,
     'cursor',
   )
+  readers.push(cursorReader)
   const codeReader = await startDeepWikiReader(
     output,
     projectRoot,
     answer,
     'vscode',
   )
+  readers.push(codeReader)
   const devinReader = await startDeepWikiReader(
     output,
     projectRoot,
     answer,
     'devin',
   )
-  try {
-    // Act
-    const cursorHtml = await (await fetch(cursorReader.url)).text()
-    const codeHtml = await (await fetch(codeReader.url)).text()
-    const devinHtml = await (await fetch(devinReader.url)).text()
+  readers.push(devinReader)
+  const antigravityReader = await startDeepWikiReader(
+    output,
+    projectRoot,
+    answer,
+    'antigravity-ide',
+  )
+  readers.push(antigravityReader)
 
-    // Assert
-    assert.match(
-      cursorHtml,
-      /href="cursor:\/\/laststance\.codebook\/source\?path=src%2Fa\.ts"/,
-    )
-    assert.match(
-      cursorHtml,
-      /href="cursor:\/\/laststance\.codebook\/update\?root=%2Frepo"/,
-    )
-    assert.match(
-      cursorHtml,
-      /href="cursor:\/\/laststance\.codebook\/settings\?root=%2Frepo"/,
-    )
-    assert.match(
-      cursorHtml,
-      /href="cursor:\/\/laststance\.codebook\/source\?path=src%2Fb\.ts"/,
-    )
-    assert.doesNotMatch(cursorHtml, /href="vscode:\/\/laststance\.codebook/)
-    assert.match(
-      codeHtml,
-      /href="vscode:\/\/laststance\.codebook\/source\?path=src%2Fa\.ts"/,
-    )
-    assert.match(
-      codeHtml,
-      /href="vscode:\/\/laststance\.codebook\/settings\?root=%2Frepo"/,
-    )
-    assert.match(
-      codeHtml,
-      /href="vscode:\/\/laststance\.codebook\/source\?path=src%2Fb\.ts"/,
-    )
-    assert.doesNotMatch(codeHtml, /href="cursor:\/\/laststance\.codebook/)
-    assert.match(
-      devinHtml,
-      /href="devin:\/\/laststance\.codebook\/source\?path=src%2Fa\.ts"/,
-    )
-    assert.match(
-      devinHtml,
-      /href="devin:\/\/laststance\.codebook\/update\?root=%2Frepo"/,
-    )
-    assert.match(
-      devinHtml,
-      /href="devin:\/\/laststance\.codebook\/settings\?root=%2Frepo"/,
-    )
-    assert.match(
-      devinHtml,
-      /href="devin:\/\/laststance\.codebook\/source\?path=src%2Fb\.ts"/,
-    )
-    assert.doesNotMatch(devinHtml, /href="vscode:\/\/laststance\.codebook/)
-    assert.doesNotMatch(devinHtml, /href="cursor:\/\/laststance\.codebook/)
-    assert.match(cursorHtml, /href="https:\/\/example\.com\/wiki"/)
-    assert.equal(
-      await readFile(join(output, 'index.html'), 'utf8'),
-      publishedHtml,
-    )
-  } finally {
-    await Promise.all([
-      cursorReader.close(),
-      codeReader.close(),
-      devinReader.close(),
-    ])
-    await removeTestFolder(projectDirectory)
-  }
+  // Act
+  const cursorHtml = await (await fetch(cursorReader.url)).text()
+  const codeHtml = await (await fetch(codeReader.url)).text()
+  const devinHtml = await (await fetch(devinReader.url)).text()
+  const antigravityHtml = await (await fetch(antigravityReader.url)).text()
+
+  // Assert
+  assert.match(
+    cursorHtml,
+    /href="cursor:\/\/laststance\.codebook\/source\?path=src%2Fa\.ts"/,
+  )
+  assert.match(
+    cursorHtml,
+    /href="cursor:\/\/laststance\.codebook\/update\?root=%2Frepo"/,
+  )
+  assert.match(
+    cursorHtml,
+    /href="cursor:\/\/laststance\.codebook\/settings\?root=%2Frepo"/,
+  )
+  assert.match(
+    cursorHtml,
+    /href="cursor:\/\/laststance\.codebook\/source\?path=src%2Fb\.ts"/,
+  )
+  assert.match(
+    cursorHtml,
+    /href="cursor:\/\/laststance\.codebook\/source\?path=src%2Fc\.ts"/,
+  )
+  assert.doesNotMatch(cursorHtml, /href="vscode:\/\/laststance\.codebook/)
+  assert.doesNotMatch(
+    cursorHtml,
+    /href="antigravity-ide:\/\/laststance\.codebook/,
+  )
+  assert.match(
+    codeHtml,
+    /href="vscode:\/\/laststance\.codebook\/source\?path=src%2Fa\.ts"/,
+  )
+  assert.match(
+    codeHtml,
+    /href="vscode:\/\/laststance\.codebook\/settings\?root=%2Frepo"/,
+  )
+  assert.match(
+    codeHtml,
+    /href="vscode:\/\/laststance\.codebook\/source\?path=src%2Fb\.ts"/,
+  )
+  assert.match(
+    codeHtml,
+    /href="vscode:\/\/laststance\.codebook\/source\?path=src%2Fc\.ts"/,
+  )
+  assert.doesNotMatch(codeHtml, /href="cursor:\/\/laststance\.codebook/)
+  assert.doesNotMatch(
+    codeHtml,
+    /href="antigravity-ide:\/\/laststance\.codebook/,
+  )
+  assert.match(
+    devinHtml,
+    /href="devin:\/\/laststance\.codebook\/source\?path=src%2Fa\.ts"/,
+  )
+  assert.match(
+    devinHtml,
+    /href="devin:\/\/laststance\.codebook\/update\?root=%2Frepo"/,
+  )
+  assert.match(
+    devinHtml,
+    /href="devin:\/\/laststance\.codebook\/settings\?root=%2Frepo"/,
+  )
+  assert.match(
+    devinHtml,
+    /href="devin:\/\/laststance\.codebook\/source\?path=src%2Fb\.ts"/,
+  )
+  assert.match(
+    devinHtml,
+    /href="devin:\/\/laststance\.codebook\/source\?path=src%2Fc\.ts"/,
+  )
+  assert.doesNotMatch(devinHtml, /href="vscode:\/\/laststance\.codebook/)
+  assert.doesNotMatch(devinHtml, /href="cursor:\/\/laststance\.codebook/)
+  assert.doesNotMatch(
+    devinHtml,
+    /href="antigravity-ide:\/\/laststance\.codebook/,
+  )
+  assert.match(
+    antigravityHtml,
+    /href="antigravity-ide:\/\/laststance\.codebook\/source\?path=src%2Fa\.ts"/,
+  )
+  assert.match(
+    antigravityHtml,
+    /href="antigravity-ide:\/\/laststance\.codebook\/update\?root=%2Frepo"/,
+  )
+  assert.match(
+    antigravityHtml,
+    /href="antigravity-ide:\/\/laststance\.codebook\/settings\?root=%2Frepo"/,
+  )
+  assert.match(
+    antigravityHtml,
+    /href="antigravity-ide:\/\/laststance\.codebook\/source\?path=src%2Fb\.ts"/,
+  )
+  assert.match(
+    antigravityHtml,
+    /href="antigravity-ide:\/\/laststance\.codebook\/source\?path=src%2Fc\.ts"/,
+  )
+  assert.doesNotMatch(antigravityHtml, /href="vscode:\/\/laststance\.codebook/)
+  assert.doesNotMatch(antigravityHtml, /href="cursor:\/\/laststance\.codebook/)
+  assert.doesNotMatch(antigravityHtml, /href="devin:\/\/laststance\.codebook/)
+  assert.match(cursorHtml, /href="https:\/\/example\.com\/wiki"/)
+  assert.match(antigravityHtml, /href="https:\/\/example\.com\/wiki"/)
+  assert.equal(
+    await readFile(join(output, 'index.html'), 'utf8'),
+    publishedHtml,
+  )
 })
 
 test('a local page without this reader’s private path token cannot read the generated Wiki', async () => {

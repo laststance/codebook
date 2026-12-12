@@ -222,9 +222,19 @@ test('the label and the target of the entry that opens the page’s source keep 
   })
 })
 
-test('the reader’s rail offers to open the page’s source in the editor that serves it', async () => {
+test('the reader’s rail offers to open the page’s source in the editor that serves it', async (context) => {
   // Arrange: a Wiki published by the shipped publisher, whose overview cites source.ts line 1.
   const wiki = await publishedWikiFixture()
+  const readers: Array<{ close(): Promise<void> }> = []
+  // Close all started HTTP readers before cleaning up the fixture directory (context.after runs FIFO), then rethrow any close failure.
+  context.after(async () => {
+    const settled = await Promise.allSettled(
+      readers.map((reader) => reader.close()),
+    )
+    await wiki.cleanup()
+    const firstFailure = settled.find((result) => result.status === 'rejected')
+    if (firstFailure) throw firstFailure.reason
+  })
   const answer = async (): Promise<never> => {
     throw new Error('No model request expected.')
   }
@@ -234,55 +244,88 @@ test('the reader’s rail offers to open the page’s source in the editor that 
     answer,
     'cursor',
   )
+  readers.push(cursorReader)
   const codeReader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
     answer,
     'vscode',
   )
-  try {
-    // Act
-    const publishedPage = await readFile(
-      join(wiki.outputDirectory, 'index.html'),
-      'utf8',
-    )
-    const servedByCursor = await (await fetch(cursorReader.url)).text()
-    const servedByCode = await (await fetch(codeReader.url)).text()
+  readers.push(codeReader)
+  const devinReader = await startDeepWikiReader(
+    wiki.outputDirectory,
+    wiki.projectRoot,
+    answer,
+    'devin',
+  )
+  readers.push(devinReader)
+  const antigravityReader = await startDeepWikiReader(
+    wiki.outputDirectory,
+    wiki.projectRoot,
+    answer,
+    'antigravity-ide',
+  )
+  readers.push(antigravityReader)
 
-    // Assert: the control sits between the outline and the output box. Its link carries the address of the page's first citation and holds the editor's name alone; the file and line it opens are shown beside the link, and a hidden copy of them as written describes it.
-    const firstCitation =
-      /<details class="source-files">.*?<a href="([^"]+)">/.exec(
-        publishedPage,
-      )?.[1] ?? ''
-    assert.match(
-      firstCitation,
-      /^vscode:\/\/laststance\.codebook\/source\?root=[^"]+&amp;path=source\.ts&amp;line=1&amp;sha256=[a-f0-9]{64}$/,
-    )
-    assert.ok(
-      publishedPage.includes(
-        `</ul></nav><p class="open-in-editor"><a href="${firstCitation}" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p><div class="output">`,
-      ),
-    )
-    assert.ok(
-      servedByCode.includes(
-        `</ul></nav><p class="open-in-editor"><a href="${firstCitation}" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p><div class="output">`,
-      ),
-    )
-    assert.ok(
-      servedByCursor.includes(
-        `</ul></nav><p class="open-in-editor"><a href="${firstCitation.replace('vscode://', 'cursor://')}" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p><div class="output">`,
-      ),
-    )
-  } finally {
-    await Promise.all([cursorReader.close(), codeReader.close()])
-    await wiki.cleanup()
-  }
+  // Act
+  const publishedPage = await readFile(
+    join(wiki.outputDirectory, 'index.html'),
+    'utf8',
+  )
+  const servedByCursor = await (await fetch(cursorReader.url)).text()
+  const servedByCode = await (await fetch(codeReader.url)).text()
+  const servedByDevin = await (await fetch(devinReader.url)).text()
+  const servedByAntigravity = await (await fetch(antigravityReader.url)).text()
+
+  // Assert: the control sits between the outline and the output box. Its link carries the address of the page's first citation and holds the editor's name alone; the file and line it opens are shown beside the link, and a hidden copy of them as written describes it.
+  const firstCitation =
+    /<details class="source-files">.*?<a href="([^"]+)">/.exec(
+      publishedPage,
+    )?.[1] ?? ''
+  assert.match(
+    firstCitation,
+    /^vscode:\/\/laststance\.codebook\/source\?root=[^"]+&amp;path=source\.ts&amp;line=1&amp;sha256=[a-f0-9]{64}$/,
+  )
+  assert.ok(
+    publishedPage.includes(
+      `</ul></nav><p class="open-in-editor"><a href="${firstCitation}" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p><div class="output">`,
+    ),
+  )
+  assert.ok(
+    servedByCode.includes(
+      `</ul></nav><p class="open-in-editor"><a href="${firstCitation}" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p><div class="output">`,
+    ),
+  )
+  assert.ok(
+    servedByCursor.includes(
+      `</ul></nav><p class="open-in-editor"><a href="${firstCitation.replace('vscode://', 'cursor://')}" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p><div class="output">`,
+    ),
+  )
+  assert.ok(
+    servedByDevin.includes(
+      `</ul></nav><p class="open-in-editor"><a href="${firstCitation.replace('vscode://', 'devin://')}" aria-describedby="codebook-open-target">Open in Devin Desktop</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p><div class="output">`,
+    ),
+  )
+  assert.ok(
+    servedByAntigravity.includes(
+      `</ul></nav><p class="open-in-editor"><a href="${firstCitation.replace('vscode://', 'antigravity-ide://')}" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p><div class="output">`,
+    ),
+  )
 })
 
-// Value: protects=the rail entry of a Wiki published by 0.2.29.0, whose pages carry the entry as one link, "Open in VS Code", with nothing beside it; fails_when=the reader serves such a page without the file and line the entry opens, so the learner must publish the Wiki again to see where the entry leads, or names the wrong editor in it, or leaves the link without its description; why_new=Cycle 0046 row 28 (design review DR-8, finding F16), row 69; seam=none
-test('a page published by 0.2.29.0 is served by both editors with the entry named after that editor and the file and line read from its address', async () => {
+// Value: protects=the rail entry of a Wiki published by 0.2.29.0, whose pages carry the entry as one link, "Open in VS Code", with nothing beside it; fails_when=the reader serves such a page without the file and line the entry opens, so the learner must publish the Wiki again to see where the entry leads, or names the wrong editor in it, or leaves the link without its description; why_new=Cycle 0046 row 28 (design review DR-8, finding F16), row 69 + Cycle 0175 OCR review (Devin Desktop & Antigravity); seam=none
+test('a page published by 0.2.29.0 is served by all four editors with the entry named after that editor and the file and line read from its address', async (context) => {
   // Arrange: a published Wiki whose overview is put back into the shape 0.2.29.0 printed: the entry is its link alone, with no description and nothing beside it.
   const wiki = await publishedWikiFixture()
+  const readers: Array<{ close(): Promise<void> }> = []
+  context.after(async () => {
+    const settled = await Promise.allSettled(
+      readers.map((reader) => reader.close()),
+    )
+    await wiki.cleanup()
+    const firstFailure = settled.find((result) => result.status === 'rejected')
+    if (firstFailure) throw firstFailure.reason
+  })
   const indexPath = join(wiki.outputDirectory, 'index.html')
   const publishedToday = await readFile(indexPath, 'utf8')
   const publishedBy02290 = publishedToday.replace(
@@ -299,40 +342,64 @@ test('a page published by 0.2.29.0 is served by both editors with the entry name
     answer,
     'cursor',
   )
+  readers.push(cursorReader)
   const codeReader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
     answer,
     'vscode',
   )
-  try {
-    // Act
-    const servedByCursor = await (await fetch(cursorReader.url)).text()
-    const servedByCode = await (await fetch(codeReader.url)).text()
+  readers.push(codeReader)
+  const devinReader = await startDeepWikiReader(
+    wiki.outputDirectory,
+    wiki.projectRoot,
+    answer,
+    'devin',
+  )
+  readers.push(devinReader)
+  const antigravityReader = await startDeepWikiReader(
+    wiki.outputDirectory,
+    wiki.projectRoot,
+    answer,
+    'antigravity-ide',
+  )
+  readers.push(antigravityReader)
 
-    // Assert
-    const address =
-      /<p class="open-in-editor"><a href="([^"]+)">Open in VS Code<\/a><\/p>/.exec(
-        publishedBy02290,
-      )?.[1] ?? ''
-    assert.match(
-      address,
-      /^vscode:\/\/laststance\.codebook\/source\?root=[^"]+&amp;path=source\.ts&amp;line=1&amp;sha256=[a-f0-9]{64}$/,
-    )
-    assert.ok(
-      servedByCode.includes(
-        `<p class="open-in-editor"><a href="${address}" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p>`,
-      ),
-    )
-    assert.ok(
-      servedByCursor.includes(
-        `<p class="open-in-editor"><a href="${address.replace('vscode://', 'cursor://')}" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p>`,
-      ),
-    )
-  } finally {
-    await Promise.all([cursorReader.close(), codeReader.close()])
-    await wiki.cleanup()
-  }
+  // Act
+  const servedByCursor = await (await fetch(cursorReader.url)).text()
+  const servedByCode = await (await fetch(codeReader.url)).text()
+  const servedByDevin = await (await fetch(devinReader.url)).text()
+  const servedByAntigravity = await (await fetch(antigravityReader.url)).text()
+
+  // Assert
+  const address =
+    /<p class="open-in-editor"><a href="([^"]+)">Open in VS Code<\/a><\/p>/.exec(
+      publishedBy02290,
+    )?.[1] ?? ''
+  assert.match(
+    address,
+    /^vscode:\/\/laststance\.codebook\/source\?root=[^"]+&amp;path=source\.ts&amp;line=1&amp;sha256=[a-f0-9]{64}$/,
+  )
+  assert.ok(
+    servedByCode.includes(
+      `<p class="open-in-editor"><a href="${address}" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p>`,
+    ),
+  )
+  assert.ok(
+    servedByCursor.includes(
+      `<p class="open-in-editor"><a href="${address.replace('vscode://', 'cursor://')}" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p>`,
+    ),
+  )
+  assert.ok(
+    servedByDevin.includes(
+      `<p class="open-in-editor"><a href="${address.replace('vscode://', 'devin://')}" aria-describedby="codebook-open-target">Open in Devin Desktop</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p>`,
+    ),
+  )
+  assert.ok(
+    servedByAntigravity.includes(
+      `<p class="open-in-editor"><a href="${address.replace('vscode://', 'antigravity-ide://')}" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">source.ts<wbr>:1</span><span class="sr-only" id="codebook-open-target">source.ts:1</span></p>`,
+    ),
+  )
 })
 
 /**
@@ -468,12 +535,14 @@ test('an entry published with its shown target as the link’s description is se
   const served = [
     rebindDeepWikiEditorLinks(forTheManifest, 'cursor'),
     rebindDeepWikiEditorLinks(withFolders, 'vscode'),
+    rebindDeepWikiEditorLinks(forTheManifest, 'antigravity-ide'),
   ]
 
   // Assert: the same entry the publisher prints today, named after the serving editor.
   assert.deepEqual(served, [
     '<p class="open-in-editor"><a href="cursor://laststance.codebook/source?root=%2Frepo&amp;path=package.json&amp;line=31&amp;sha256=0f" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">package.json<wbr>:31</span><span class="sr-only" id="codebook-open-target">package.json:31</span></p>',
     '<p class="open-in-editor"><a href="vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Futils%2Fa%26b.ts&amp;line=12&amp;sha256=0f" aria-describedby="codebook-open-target">Open in VS Code</a> <span class="open-target" aria-hidden="true">src/<wbr>utils/<wbr>a&amp;b.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/utils/a&amp;b.ts:12</span></p>',
+    '<p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/source?root=%2Frepo&amp;path=package.json&amp;line=31&amp;sha256=0f" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">package.json<wbr>:31</span><span class="sr-only" id="codebook-open-target">package.json:31</span></p>',
   ])
 })
 
@@ -512,6 +581,14 @@ test('a rail entry of each published shape is served as the address filter leave
   const filteredAgain = served.map((page) =>
     withServedAddresses(page, 'cursor'),
   )
+  const servedByAntigravity = [
+    ofTheFirstRelease,
+    describedByItsShownTarget,
+    publishedToday,
+  ].map((page) => rebindDeepWikiEditorLinks(page, 'antigravity-ide'))
+  const filteredAgainByAntigravity = servedByAntigravity.map((page) =>
+    withServedAddresses(page, 'antigravity-ide'),
+  )
 
   // Assert
   const expected = [
@@ -519,8 +596,15 @@ test('a rail entry of each published shape is served as the address filter leave
     '<p class="open-in-editor"><a href="cursor://laststance.codebook/source?root=%2Frepo&amp;path=package.json&amp;line=31&amp;sha256=0f" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">package.json<wbr>:31</span><span class="sr-only" id="codebook-open-target">package.json:31</span></p>',
     '<p class="open-in-editor"><a href="cursor://laststance.codebook/source?root=%2Frepo&amp;path=package.json&amp;line=31&amp;sha256=0f" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">package.json<wbr>:31</span><span class="sr-only" id="codebook-open-target">package.json:31</span></p>',
   ]
+  const expectedAntigravity = [
+    '<p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12&amp;sha256=0f" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p>',
+    '<p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/source?root=%2Frepo&amp;path=package.json&amp;line=31&amp;sha256=0f" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">package.json<wbr>:31</span><span class="sr-only" id="codebook-open-target">package.json:31</span></p>',
+    '<p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/source?root=%2Frepo&amp;path=package.json&amp;line=31&amp;sha256=0f" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">package.json<wbr>:31</span><span class="sr-only" id="codebook-open-target">package.json:31</span></p>',
+  ]
   assert.deepEqual(served, expected)
   assert.deepEqual(filteredAgain, expected)
+  assert.deepEqual(servedByAntigravity, expectedAntigravity)
+  assert.deepEqual(filteredAgainByAntigravity, expectedAntigravity)
 })
 
 // Value: protects=the rail entry of a page of 0.2.29.0 whose link the reader takes away; fails_when=the reader names a file and line beside a link that opens nothing, because it reads the entry's target before the filter judged the link's address; why_new=SEC1 (the filter now runs after the rail rewrites); seam=none
@@ -718,11 +802,14 @@ test('a Codebook address a browser reads through references, a leading space or 
     '<a href=" vscode://laststance.codebook/settings?root=%2Frepo">c</a>' +
     '<a href="\u0001vscode://laststance.codebook/settings?root=%2Frepo">d</a>' +
     '<a href="vs\tcode://laststance.codebook/source?path=e.ts">e</a>' +
-    '<a title="t"href="vscode://laststance.codebook/source?path=f.ts">f</a>'
+    '<a title="t"href="vscode://laststance.codebook/source?path=f.ts">f</a>' +
+    '<a href="antigravity&#45;ide://laststance.codebook/source?path=g.ts">g</a>' +
+    '<a href="antigravity-\tide://laststance.codebook/update?root=%2Frepo">h</a>'
 
   // Act
   const servedByCursor = rebindDeepWikiEditorLinks(page, 'cursor')
   const servedByDevin = rebindDeepWikiEditorLinks(page, 'devin')
+  const servedByAntigravity = rebindDeepWikiEditorLinks(page, 'antigravity-ide')
 
   // Assert
   assert.equal(
@@ -732,7 +819,9 @@ test('a Codebook address a browser reads through references, a leading space or 
       '<a href="cursor://laststance.codebook/settings?root=%2Frepo">c</a>' +
       '<a href="cursor://laststance.codebook/settings?root=%2Frepo">d</a>' +
       '<a href="cursor://laststance.codebook/source?path=e.ts">e</a>' +
-      '<a title="t"href="cursor://laststance.codebook/source?path=f.ts">f</a>',
+      '<a title="t"href="cursor://laststance.codebook/source?path=f.ts">f</a>' +
+      '<a href="cursor://laststance.codebook/source?path=g.ts">g</a>' +
+      '<a href="cursor://laststance.codebook/update?root=%2Frepo">h</a>',
   )
   assert.equal(
     servedByDevin,
@@ -741,7 +830,20 @@ test('a Codebook address a browser reads through references, a leading space or 
       '<a href="devin://laststance.codebook/settings?root=%2Frepo">c</a>' +
       '<a href="devin://laststance.codebook/settings?root=%2Frepo">d</a>' +
       '<a href="devin://laststance.codebook/source?path=e.ts">e</a>' +
-      '<a title="t"href="devin://laststance.codebook/source?path=f.ts">f</a>',
+      '<a title="t"href="devin://laststance.codebook/source?path=f.ts">f</a>' +
+      '<a href="devin://laststance.codebook/source?path=g.ts">g</a>' +
+      '<a href="devin://laststance.codebook/update?root=%2Frepo">h</a>',
+  )
+  assert.equal(
+    servedByAntigravity,
+    '<a href="antigravity-ide://laststance.codebook/source?root=%2Frepo&amp;path=a.ts&amp;line=1">a</a>' +
+      '<a href="antigravity-ide://laststance.codebook/update?root=%2Frepo">b</a>' +
+      '<a href="antigravity-ide://laststance.codebook/settings?root=%2Frepo">c</a>' +
+      '<a href="antigravity-ide://laststance.codebook/settings?root=%2Frepo">d</a>' +
+      '<a href="antigravity-ide://laststance.codebook/source?path=e.ts">e</a>' +
+      '<a title="t"href="antigravity-ide://laststance.codebook/source?path=f.ts">f</a>' +
+      '<a href="antigravity-ide://laststance.codebook/source?path=g.ts">g</a>' +
+      '<a href="antigravity-ide://laststance.codebook/update?root=%2Frepo">h</a>',
   )
 })
 
@@ -770,7 +872,8 @@ test('a Codebook address written in another case, with a bare value, an HREF in 
     '<a href=Vscode://laststance.codebook/settings?root=%2Frepo>c</a>' +
     '<a HREF = "vscode://LASTSTANCE.CODEBOOK/source?path=d.ts">d</a>' +
     '<a href="vscode://laststance.codebook/Source?path=e.ts">e</a>' +
-    '<a href="DEVIN://LastStance.Codebook/source?path=g.ts">g</a>'
+    '<a href="DEVIN://LastStance.Codebook/source?path=g.ts">g</a>' +
+    '<a href="ANTIGRAVITY-IDE://LastStance.Codebook/source?path=h.ts">h</a>'
 
   // Act
   const servedByCursor = rebindDeepWikiEditorLinks(page, 'cursor')
@@ -783,7 +886,8 @@ test('a Codebook address written in another case, with a bare value, an HREF in 
       '<a href=cursor://laststance.codebook/settings?root=%2Frepo>c</a>' +
       '<a HREF = "cursor://LASTSTANCE.CODEBOOK/source?path=d.ts">d</a>' +
       '<a href="cursor://laststance.codebook/Source?path=e.ts">e</a>' +
-      '<a href="cursor://LastStance.Codebook/source?path=g.ts">g</a>',
+      '<a href="cursor://LastStance.Codebook/source?path=g.ts">g</a>' +
+      '<a href="cursor://LastStance.Codebook/source?path=h.ts">h</a>',
   )
 })
 
@@ -881,6 +985,16 @@ test('the reader keeps exactly the addresses the shipped publisher accepts in a 
     'CURSOR://LASTSTANCE.CODEBOOK/update',
     'devin://laststance.codebook/settings?root=%2Fr',
     'DEVIN://LASTSTANCE.CODEBOOK/update',
+    'antigravity-ide://laststance.codebook/settings?root=%2Fr',
+    'ANTIGRAVITY-IDE://LASTSTANCE.CODEBOOK/update',
+    'antigravity&#45;ide://laststance.codebook/source?path=a.ts',
+    'antigravity&#45ide://laststance.codebook/source?path=a.ts',
+    '\u0000antigravity-ide://laststance.codebook/source?path=.env',
+    '\u0000vscode://laststance.codebook/source?path=.env',
+    'antigravity-ide://laststance.codeboo\u212A/source?path=a.ts',
+    'antigravity://laststance.codebook/source?path=a.ts',
+    'antigravity-ide://laststance.codebook.evil/x',
+    'antigravity-ide://file/etc/hosts',
     'vscode://laststance.codebook.evil/x',
     'vscode://file/etc/hosts',
     'devin://laststance.codebook.evil/x',
@@ -934,6 +1048,16 @@ test('the reader keeps exactly the addresses the shipped publisher accepts in a 
       true,
       true,
       true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
       false,
       false,
       false,

@@ -100,6 +100,34 @@ test('pressing Update LLM Wiki tells the learner to confirm the update in the ed
   assert.equal(status?.getAttribute('data-state'), 'awaiting')
 })
 
+// Value: protects=Antigravity learners clicking Update LLM Wiki in the browser reader from being told to confirm a modal Antigravity never shows; fails_when=installWikiUpdateStatus displays "Confirm the update in your editor" or "Confirm it in the editor" for an antigravity-ide:// update link; why_new=Cycle 0175 /ship pass 1 Adversarial Native; seam=the fake Wiki page running the real served client script; no_claim=Chrome's OS protocol prompt
+test('pressing an Antigravity Update LLM Wiki link reports waiting on Antigravity without promising a confirmation modal and gives Agent-panel recovery on timeout', async () => {
+  // Arrange
+  const page = await openFakeWikiPage(
+    await readServedWikiScript(),
+    'published-before-the-group',
+  )
+  const link = page.find('.wiki-update')
+  link?.setAttribute(
+    'href',
+    'antigravity-ide://laststance.codebook/update?root=%2Frepo',
+  )
+  const status = page.find('[data-codebook-update-status]')
+
+  // Act
+  await page.click(link)
+  const textWhileWaiting = status?.textContent
+  await page.advance(120_000)
+  const textAfterTimeout = status?.textContent
+
+  // Assert
+  assert.equal(textWhileWaiting, 'Checking with Antigravity…')
+  assert.equal(
+    textAfterTimeout,
+    'No response from Antigravity. Allow opening Antigravity in your browser, or ask the Agent panel: /codebook Update LLM Wiki for this project.',
+  )
+})
+
 test('the page shows the running update and then its result when the learner confirms in the editor thirty seconds after pressing the button', async () => {
   // Arrange
   const page = await openFakeWikiPage(

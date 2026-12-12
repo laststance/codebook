@@ -66,6 +66,7 @@ import { readWikiFileToOpen } from './utils/readWikiFileToOpen'
 import { readWikiPublicationIdentity } from './utils/readWikiPublicationIdentity'
 import { readWikiPublishedAt } from './utils/readWikiPublishedAt'
 import { takeWikiPagePlace } from './utils/takeWikiPagePlace'
+import type { WikiEditorScheme } from './utils/wikiEditorSchemeOf'
 import { wikiPageGuideOf, type WikiPageGuide } from './utils/wikiPageGuideOf'
 import {
   wikiPageRefusalHtml,
@@ -286,7 +287,7 @@ export async function startDeepWikiReader(
   outputDirectory: string,
   projectRoot: string,
   answerQuestion: AnswerQuestion,
-  editorScheme: 'vscode' | 'cursor' | 'devin' = 'vscode',
+  editorScheme: WikiEditorScheme = 'vscode',
   readUpdateStatus: () => WikiUpdateStatus = () => ({ state: 'idle' }),
 ): Promise<DeepWikiReader> {
   /** What the manifest last read says the Wiki covers: its indexed paths and its exclusions. A reported file change is weighed against them. */

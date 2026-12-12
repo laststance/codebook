@@ -354,8 +354,8 @@ test('an inline source link without the indexed hash, with a wrong hash, a line 
   })
 })
 
-// Value: protects=an agent that writes the editor scheme in another letter case or uses the cursor scheme; fails_when=VSCODE://Laststance.Codebook, or a cursor:// link with plain & separators, does not count as a citation; why_new=C113 review round; seam=none (the real renderer); no_claim=that the link opens the right line
-test('an inline source link with an upper-case scheme and authority, cursor and devin links with plain ampersands, and a devin link with a tab reference cover the file', async () => {
+// Value: protects=an agent that writes the editor scheme in another letter case or uses cursor, devin, or antigravity-ide (including hyphenated and encoded-hyphen forms); fails_when=VSCODE://Laststance.Codebook, cursor://, devin://, or antigravity-ide:// (uppercase, tab reference, or encoded hyphen) does not count as a citation, or bare antigravity:// wrongly counts; why_new=C113 review round + Cycle 0175 Antigravity scheme; seam=none (the real renderer); no_claim=that the link opens the right line
+test('inline source links across VS Code, Cursor, Devin Desktop, and Antigravity IDE (including case, tab, and encoded-hyphen forms) cover the file while bare antigravity:// does not', async () => {
   await inProject(async (root) => {
     // Arrange
     const parameters = { root, path: 'lib/b.ts', line: '1', sha256: B_HASH }
@@ -395,17 +395,108 @@ test('an inline source link with an upper-case scheme and authority, cursor and 
         ),
       },
     )
+    const antigravity = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf(
+            'antigravity-ide://laststance.codebook',
+            parameters,
+            '&',
+          ),
+        ),
+      },
+    )
+    const antigravityUpper = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf(
+            'ANTIGRAVITY-IDE://Laststance.Codebook',
+            parameters,
+            '&amp;',
+          ),
+        ),
+      },
+    )
+    const antigravityEncodedHyphen = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf(
+            'antigravity&#45;ide://laststance.codebook',
+            parameters,
+            '&',
+          ),
+        ),
+      },
+    )
+    const antigravityTab = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf(
+            'antigravity&#9;-ide://laststance.codebook',
+            parameters,
+            '&',
+          ),
+        ),
+      },
+    )
+    const bareAntigravity = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf('antigravity://laststance.codebook', parameters, '&'),
+        ),
+      },
+    )
 
     // Act
     const upperCaseOutcome = await outcomeOf(upperCase, root)
     const cursorOutcome = await outcomeOf(cursor, root)
     const devinOutcome = await outcomeOf(devin, root)
     const devinTabOutcome = await outcomeOf(devinTab, root)
+    const antigravityOutcome = await outcomeOf(antigravity, root)
+    const antigravityUpperOutcome = await outcomeOf(antigravityUpper, root)
+    const antigravityEncodedHyphenOutcome = await outcomeOf(
+      antigravityEncodedHyphen,
+      root,
+    )
+    const antigravityTabOutcome = await outcomeOf(antigravityTab, root)
+    const bareAntigravityOutcome = await outcomeOf(bareAntigravity, root)
 
     // Assert
     assert.deepEqual(
-      [upperCaseOutcome, cursorOutcome, devinOutcome, devinTabOutcome],
-      ['rendered', 'rendered', 'rendered', 'rendered'],
+      [
+        upperCaseOutcome,
+        cursorOutcome,
+        devinOutcome,
+        devinTabOutcome,
+        antigravityOutcome,
+        antigravityUpperOutcome,
+        antigravityEncodedHyphenOutcome,
+        antigravityTabOutcome,
+      ],
+      [
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+      ],
+    )
+    assert.match(
+      bareAntigravityOutcome,
+      /^Wiki page index\.html must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own /,
     )
   })
 })
