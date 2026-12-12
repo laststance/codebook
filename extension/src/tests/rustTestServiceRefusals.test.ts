@@ -145,13 +145,15 @@ test('a Rust test whose cleanup is unconfirmed at the run deadline is not report
   run.pauseAt(0)
   run.stopFailure = new StudyError(
     'RUST_TEST_FAILED',
-    'Codebook could not confirm that every process of the Rust test run ended: debugserver may still be running. End what is still running (by its pid), then stop the run again.',
+    'Codebook could not confirm that every process of the Rust test run ended: lldb-dap (process group 4100) may still be running. End the processes this message names, then stop the run again.',
     undefined,
     undefined,
     undefined,
     {
       reason: 'cleanup-unconfirmed',
-      remainingProcesses: ['debugserver may still be running'],
+      remainingProcesses: [
+        'lldb-dap (process group 4100) may still be running',
+      ],
     },
   )
 

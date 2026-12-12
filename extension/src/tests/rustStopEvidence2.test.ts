@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import type * as vscode from 'vscode'
 
-import type { StudyError } from '../errors'
+import { StudyError } from '../errors'
 import type { ExpectedLldbLaunch } from '../lldbDebugAdapter'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { CheckedRustStop } from '../utils/planRustTestExecution'
@@ -24,6 +24,8 @@ import {
   type FakeLldbDap,
 } from './utils/fakeLldbDap'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { rustTestRunHarness } from './utils/rustTestRunHarness'
+import { createRustWorkspace } from './utils/rustWorkspaceFixture'
 
 /** The test binary the debugger launches. */
 const TEST_BINARY = '/repo/target/debug/deps/fallow_types-1a2b3c'
@@ -390,3 +392,26 @@ test(
     })
   },
 )
+
+// protects=a stop that cannot confirm a group's end tells the learner to end the processes the message names (process groups), never to end anything by its pid (p2/specialist-batched/b 4); fails_when=the message keeps the pid instruction or loses the cleanup-unconfirmed reason; no_claim=the debugger's evidence (debugger tests above)
+test('an unconfirmed stop tells the learner to end the processes it names', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+  harness.debug.stopResults.push({
+    cleanupConfirmed: false,
+    remainingProcesses: ['lldb-dap (process group 4100) may still be running'],
+  })
+
+  // Act
+  const failure = await harness.run.stop().catch((error: unknown) => error)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.details?.reason, 'cleanup-unconfirmed')
+  assert.equal(
+    failure.message,
+    'Codebook could not confirm that every process of the Rust test run ended: lldb-dap (process group 4100) may still be running. End the processes this message names, then stop the run again.',
+  )
+})

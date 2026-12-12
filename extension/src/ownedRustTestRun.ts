@@ -485,7 +485,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     if (!isFinished)
       throw new StudyError(
         'RUST_TEST_FAILED',
-        `Codebook could not confirm that every process of the Rust test run ended: ${remaining.join('; ') || 'the debug session did not confirm its end'}. End what is still running (by its pid), then stop the run again.`,
+        `Codebook could not confirm that every process of the Rust test run ended: ${remaining.join('; ') || 'the debug session did not confirm its end'}. End the processes this message names, then stop the run again.`,
         undefined,
         undefined,
         undefined,
