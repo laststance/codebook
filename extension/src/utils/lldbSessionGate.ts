@@ -228,6 +228,19 @@ export class LldbSessionGate {
     return this.target
   }
 
+  /**
+   * Says whether the debuggee is still paused at the pause of one generation: since its `stopped`, no request that moved the test was answered, no `continued` covered its thread, no newer `stopped` came and the session did not end.
+   * Called through {@link ClaimedLldbLaunch.isCurrentPause} by {@link VscodeRustLldbDebugger} before it inspects a pause and before it publishes one, so a pause the learner resumed while it waited in the queue is dropped.
+   * @param generation - The generation of the pause's `paused` notice.
+   * @returns `true` while that pause is the debuggee's current one.
+   * @example gate.isCurrentPause(1) // => false once lldb-dap answered the learner's `continue` of pause 1
+   */
+  isCurrentPause(generation: number): boolean {
+    return (
+      this.debuggee.kind === 'paused' && this.debuggee.generation === generation
+    )
+  }
+
   /** Applies one forwarded request or one message of `lldb-dap` to the evidence of the test process, in stream order ({@link nextRustTargetEvidence}). */
   private followTarget(message: DebugProtocol.ProtocolMessage): void {
     this.target = nextRustTargetEvidence(this.target, message)

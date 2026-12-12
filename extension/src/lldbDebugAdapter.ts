@@ -118,6 +118,8 @@ export type ClaimedLldbLaunch = {
   terminateOwnedTree(deadlineMs: number): Promise<boolean>
   /** What the session's DAP stream told about the test process so far ({@link LldbSessionGate.targetEvidence}). */
   targetEvidence(): RustTargetEvidence
+  /** Whether the test is still paused at the pause of this generation ({@link LldbSessionGate.isCurrentPause}). */
+  isCurrentPause(generation: number): boolean
 }
 
 /** Pending launch registration returned by {@link LldbDebugAdapterHost.registerLaunch}. */
@@ -516,6 +518,17 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     return this.gate.targetEvidence()
   }
 
+  /**
+   * Says whether the test is still paused at the pause of one generation, as the session's gate keeps it ({@link LldbSessionGate.isCurrentPause}).
+   * Called through {@link ClaimedLldbLaunch.isCurrentPause} by {@link VscodeRustLldbDebugger} before it inspects or publishes a pause.
+   * @param generation - The generation of the pause's `paused` notice.
+   * @returns `true` while that pause is the current one.
+   * @example adapter.isCurrentPause(1) // => false once the learner's `continue` of pause 1 was answered
+   */
+  isCurrentPause(generation: number): boolean {
+    return this.gate.isCurrentPause(generation)
+  }
+
   /** Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe. */
   async terminateOwnedTree(deadlineMs: number): Promise<boolean> {
     if (this.proc.isTreeGone()) return true
@@ -802,6 +815,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
       terminateOwnedTree: (deadlineMs) =>
         adapter.terminateOwnedTree(deadlineMs),
       targetEvidence: () => adapter.targetEvidence(),
+      isCurrentPause: (generation) => adapter.isCurrentPause(generation),
     })
     return new this.editor.DebugAdapterInlineImplementation(adapter)
   }

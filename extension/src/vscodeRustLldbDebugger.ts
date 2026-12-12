@@ -162,6 +162,15 @@ type DeclaredRustPause = {
 /** A pause the learner holds (their step or breakpoint, a signal); Codebook never resumes it. */
 type LearnerRustPause = { identity: PauseIdentity; stopIndex?: undefined }
 
+/** One pause as its handler follows it: the session, the run, the identity the run reads, the adapter's numbering of the pause, and the debugger's `pauseGeneration` the handler took. */
+type RustPauseHandling = {
+  readonly claimed: ClaimedLldbLaunch
+  readonly input: RustLldbLaunchInput
+  readonly identity: PauseIdentity
+  readonly arrived: ArrivedRustPause
+  readonly generation: number
+}
+
 /** Whose pause a debugger stop is: a declared stop reached for the first time, a captured stop's leftover breakpoint, or the learner's. */
 type RustStopAttribution =
   | { kind: 'declared'; binding: OwnedRustStopBinding }
@@ -978,7 +987,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
 
   /**
    * Ends the current pause when the adapter saw the test move again (a request that moved it was answered, or `lldb-dap` reported it continued): a resume in Run and Debug invalidates any in-flight capture immediately.
-   * Called for the gate's `resumed` notice; nothing happens without a pause or a capture under way.
+   * Called for the gate's `resumed` notice; nothing happens without a pause or a capture under way. A pause still queued, or waiting for its attribution, is dropped by its own handler, which asks the adapter whether it is still current ({@link VscodeRustLldbDebugger.processPause}).
    * @example this.endPauseOnResume() // the run reads `running` again
    */
   private endPauseOnResume(): void {
@@ -1058,6 +1067,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     if (this.terminal || !claimed || !input) return
     this.claimed = claimed
     const attribution = await this.resolveOwnedStopBinding(pause)
+    // A pause the learner resumed or stepped from (or a newer stop replaced) while it waited in the queue or for its attribution is over: nothing of it is read, published, failed or resumed.
+    if (!claimed.isCurrentPause(arrived.generation)) return
     if (attribution.kind === 'stale') {
       await this.passStaleStop(claimed, attribution.binding, arrived)
       return
@@ -1071,19 +1082,31 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       threadId: arrived.threadId,
       generation,
     }
+    const handling = { claimed, input, identity, arrived, generation }
     if (attribution.kind === 'learner') {
-      this.publishLearnerPause(input, identity, generation, attribution.reason)
+      this.publishLearnerPause(handling, attribution.reason)
       return
     }
     await this.inspectAndPublishDeclaredStop({
-      claimed,
-      input,
+      ...handling,
       binding: attribution.binding,
-      identity,
-      arrived,
-      generation,
       signal: captureAbort.signal,
     })
+  }
+
+  /**
+   * Says whether a pause's handler may still act for it: the run goes on, no later pause or resume took the debugger's `pauseGeneration`, and the adapter still holds the test at that pause ({@link ClaimedLldbLaunch.isCurrentPause}; the learner's resume or step, or a newer stop, ends it there even when no capture was under way).
+   * Called by {@link VscodeRustLldbDebugger.publishLearnerPause} and {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop} right before a publication, and after an inspection request failed.
+   * @param handling - The pause as its handler follows it.
+   * @returns `true` while the pause is the current one.
+   * @example this.isHandledPauseCurrent(handling) // => false once the learner's continue of that pause was answered
+   */
+  private isHandledPauseCurrent(handling: RustPauseHandling): boolean {
+    return (
+      !this.terminal &&
+      this.pauseGeneration === handling.generation &&
+      handling.claimed.isCurrentPause(handling.arrived.generation)
+    )
   }
 
   /**
@@ -1108,14 +1131,13 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     ).catch(() => undefined)
   }
 
-  /** Publishes a learner-owned pause (no `continueArguments`; Codebook never resumes it). */
+  /** Publishes a learner-owned pause (no `continueArguments`; Codebook never resumes it), only while it is still the current pause. */
   private publishLearnerPause(
-    input: RustLldbLaunchInput,
-    identity: PauseIdentity,
-    generation: number,
+    handling: RustPauseHandling,
     reason: string,
   ): void {
-    if (this.terminal || this.pauseGeneration !== generation) return
+    if (!this.isHandledPauseCurrent(handling)) return
+    const { identity, input } = handling
     // A stop the learner caused (a step, their own breakpoint) is not Codebook's.
     codebookStopLedger.recordStop(identity.sessionId, false)
     this.activePause = { identity }
@@ -1158,17 +1180,14 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       : { kind: 'stale', binding: matched }
   }
 
-  /** Inspects the top stack frame and allowlisted Rust locals for an owned stop and publishes the pause and capture. */
-  private async inspectAndPublishDeclaredStop(context: {
-    claimed: ClaimedLldbLaunch
-    input: RustLldbLaunchInput
-    binding: OwnedRustStopBinding
-    identity: PauseIdentity
-    arrived: ArrivedRustPause
-    generation: number
-    signal: AbortSignal
-  }): Promise<void> {
-    const { claimed, input, binding, identity, generation, signal } = context
+  /** Inspects the top stack frame and allowlisted Rust locals for an owned stop and publishes the pause and capture, only while the pause is still the current one; a request that failed while the pause was no longer current fails nothing. */
+  private async inspectAndPublishDeclaredStop(
+    context: RustPauseHandling & {
+      binding: OwnedRustStopBinding
+      signal: AbortSignal
+    },
+  ): Promise<void> {
+    const { claimed, input, binding, identity, signal } = context
     try {
       const top = await this.readMatchingTopFrame(
         claimed,
@@ -1178,9 +1197,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       )
       if (!top) {
         this.publishLearnerPause(
-          input,
-          identity,
-          generation,
+          context,
           'Paused frame did not match the declared Rust stop source and line.',
         )
         return
@@ -1196,7 +1213,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         binding.stop.inspections,
         signal,
       )
-      if (this.terminal || this.pauseGeneration !== generation) return
+      if (!this.isHandledPauseCurrent(context)) return
       binding.consumed = true
       // A declared stop is Codebook's own: the reader gives it the keyboard as it does for the other owned runs.
       codebookStopLedger.recordStop(claimed.sessionId, true)
@@ -1208,12 +1225,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       }
       input.onDeclaredStop(identity, capture)
     } catch (error) {
-      if (
-        this.terminal ||
-        this.pauseGeneration !== generation ||
-        signal.aborted
-      )
-        return
+      // Decided after the request: a debugger that refused to read a pause the test already left (a resume, a newer stop) shows no failure of the run.
+      if (signal.aborted || !this.isHandledPauseCurrent(context)) return
       this.failTerminally(rustInspectionFailure(error))
     }
   }
