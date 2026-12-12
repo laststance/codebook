@@ -1,0 +1,523 @@
+import assert from 'node:assert/strict'
+import { chmod, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import type { DebugProtocol } from '@vscode/debugprotocol'
+import type * as vscode from 'vscode'
+
+import type { ExpectedLldbLaunch } from '../lldbDebugAdapter'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
+import { defer } from './utils/defer'
+import { dapFrame, fakeLldbEditor } from './utils/fakeLldbDap'
+import { removeTestFolder } from './utils/removeTestFolder'
+
+/** The message every refused launch without a valid token gets. */
+const NOT_FROM_LAUNCH_JSON =
+  "Codebook Rust debugging is started by Codebook's rust-test run, not directly from launch.json."
+
+/** What the adapter hands its owner. */
+type Owner = {
+  events: DebugProtocol.Event[]
+  protocolFailures: string[]
+  exits: Array<number | null>
+}
+
+/**
+ * The launch Codebook registers for one test, with an owner that records what the adapter hands it.
+ * @param overrides - Fields replaced as given.
+ */
+function expectedLaunch(overrides: Partial<ExpectedLldbLaunch> = {}) {
+  const owner: Owner = { events: [], protocolFailures: [], exits: [] }
+  const expected: ExpectedLldbLaunch = {
+    workspace: '/repo',
+    sessionName: 'codebook rust test rust-run-1',
+    lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
+    program: '/repo/target/debug/deps/fallow_types-1a2b3c',
+    args: [
+      '--exact',
+      'levenshtein::tests::closest_match_finds_typo',
+      '--nocapture',
+      '--test-threads=1',
+    ],
+    cwd: '/repo/crates/types',
+    env: { PATH: '/usr/bin:/bin', RUST_MIN_STACK: '16777216' },
+    adapterEnv: { PATH: '/usr/bin:/bin' },
+    initCommands: [
+      'command script import "/rust/lib/rustlib/etc/lldb_lookup.py"',
+    ],
+    isStopAdmitted: () => false,
+    onDapEvent: (event) => owner.events.push(event),
+    onDapResponse: () => undefined,
+    onAdapterExit: (code) => owner.exits.push(code),
+    onProtocolFailure: (reason) => owner.protocolFailures.push(reason),
+    ...overrides,
+  }
+  return { expected, owner }
+}
+
+/** The editor's session for a configuration, as VS Code passes it to the factory. */
+function sessionFor(
+  configuration: vscode.DebugConfiguration,
+  id = 'session-1',
+) {
+  return {
+    id,
+    configuration,
+    workspaceFolder: { uri: { fsPath: '/repo' } },
+  } as unknown as vscode.DebugSession
+}
+
+/** Starts the adapter of a registered launch through the host's factory and returns it. */
+function startAdapter(
+  fake: Awaited<ReturnType<typeof fakeLldbEditor>>,
+  configuration: vscode.DebugConfiguration,
+  id = 'session-1',
+) {
+  const descriptor = fake
+    .factory()
+    ?.createDebugAdapterDescriptor(
+      sessionFor(configuration, id),
+      undefined,
+    ) as unknown as {
+    implementation: vscode.DebugAdapter
+  }
+  return descriptor.implementation
+}
+
+/** Sends one request from the editor to the adapter. */
+function sendRequest(
+  adapter: vscode.DebugAdapter,
+  seq: number,
+  command: string,
+  args?: unknown,
+): void {
+  adapter.handleMessage({ seq, type: 'request', command, arguments: args })
+}
+
+// protects=a launch carrying its registered token starts exactly one lldb-dap, with the trusted allowlisted environment (amendment A1); fails_when=the token does not start the adapter or the adapter gets the test's environment; no_claim=the real spawn
+test('a launch with its registered token starts one lldb-dap with the allowlisted environment', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { expected } = expectedLaunch()
+  const registered = fake.host.registerLaunch(expected)
+
+  // Act
+  startAdapter(fake, registered.configuration)
+
+  // Assert
+  assert.equal(fake.adapters.length, 1)
+  assert.deepEqual(
+    { ...fake.adapters[0]?.environment },
+    { PATH: '/usr/bin:/bin' },
+  )
+  assert.equal(registered.getClaimed()?.sessionId, 'session-1')
+  assert.equal(registered.getClaimed()?.adapterPid, 4100)
+})
+
+// protects=a token claims one launch only, so a replayed configuration cannot start a second debugger; fails_when=the token is not consumed; no_claim=VS Code's own session reuse
+test('a token starts one launch only', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const registered = fake.host.registerLaunch(expectedLaunch().expected)
+  startAdapter(fake, registered.configuration)
+
+  // Act
+  const replay = () => startAdapter(fake, registered.configuration, 'session-2')
+
+  // Assert
+  assert.throws(replay, { message: NOT_FROM_LAUNCH_JSON })
+  assert.equal(fake.adapters.length, 1)
+})
+
+// protects=a token not claimed within its lifetime is refused, so a late start of a cancelled run starts nothing; fails_when=the expiry is not checked; no_claim=the 30 s value
+test('an expired token is refused', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const registered = fake.host.registerLaunch(expectedLaunch().expected)
+  fake.advanceTokenClock(30_001)
+
+  // Act
+  const late = () => startAdapter(fake, registered.configuration)
+
+  // Assert
+  assert.throws(late, {
+    message: 'Codebook Rust debug launch token expired before startup.',
+  })
+  assert.equal(fake.adapters.length, 0)
+})
+
+// protects=a token Codebook never registered starts nothing; fails_when=any string token is accepted; no_claim=guessing a real token
+test('an unknown token is refused', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const registered = fake.host.registerLaunch(expectedLaunch().expected)
+
+  // Act
+  const forged = () =>
+    startAdapter(fake, {
+      ...registered.configuration,
+      codebookRustOwner: 'not-a-token',
+    })
+
+  // Assert
+  assert.throws(forged, { message: NOT_FROM_LAUNCH_JSON })
+  assert.equal(fake.adapters.length, 0)
+})
+
+// protects=a launch.json configuration of the codebook-lldb type without a token starts no debugger; fails_when=a configuration without the owner field is accepted; no_claim=how the editor shows the refusal
+test('a launch.json configuration without a token is refused', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+
+  // Act
+  const fromLaunchJson = () =>
+    startAdapter(fake, {
+      type: 'codebook-lldb',
+      name: 'my debug',
+      request: 'launch',
+      program: '/repo/target/debug/deps/fallow_types-1a2b3c',
+    })
+
+  // Assert
+  assert.throws(fromLaunchJson, { message: NOT_FROM_LAUNCH_JSON })
+  assert.equal(fake.adapters.length, 0)
+})
+
+/** Each field a resolver could change, with its changed value. */
+const CHANGED_FIELDS: Array<[string, unknown]> = [
+  ['program', '/bin/sh'],
+  ['args', ['--include-ignored']],
+  ['cwd', '/tmp'],
+  [
+    'env',
+    {
+      PATH: '/usr/bin:/bin',
+      RUST_MIN_STACK: '16777216',
+      DYLD_INSERT_LIBRARIES: '/tmp/x.dylib',
+    },
+  ],
+  ['initCommands', ['platform shell touch /tmp/owned']],
+]
+
+for (const [field, changedValue] of CHANGED_FIELDS)
+  // protects=the immutable launch check refuses a configuration whose field was changed after registration (a resolver, a provider), and starts no debugger; fails_when=that field's comparison is dropped; no_claim=fields VS Code adds itself
+  test(`a launch whose ${field} changed after registration is refused`, async () => {
+    // Arrange
+    const fake = await fakeLldbEditor()
+    const registered = fake.host.registerLaunch(expectedLaunch().expected)
+
+    // Act
+    const changed = () =>
+      startAdapter(fake, { ...registered.configuration, [field]: changedValue })
+
+    // Assert
+    assert.throws(changed, {
+      message:
+        'codebook-lldb launch configuration did not match the registered Codebook rust-test launch.',
+    })
+    assert.equal(fake.adapters.length, 0)
+  })
+
+// protects=a configuration with a property Codebook never registers (an LLDB option) is refused by name; fails_when=extra keys pass the allowlist; no_claim=VS Code's own internal keys (they are allowed)
+test('a launch with an extra property is refused naming it', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const registered = fake.host.registerLaunch(expectedLaunch().expected)
+
+  // Act
+  const extended = () =>
+    startAdapter(fake, { ...registered.configuration, stopOnEntry: true })
+
+  // Assert
+  assert.throws(extended, {
+    message:
+      'Unexpected codebook-lldb launch property "stopOnEntry" was refused.',
+  })
+})
+
+// protects=the `launch` request that reaches lldb-dap carries the registered program, arguments, folder, environment and init commands even when the editor's request differs; fails_when=the editor's arguments are forwarded; no_claim=other requests' arguments
+test('the launch reaching lldb-dap carries the registered values whatever the editor sent', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { expected } = expectedLaunch()
+  const adapter = startAdapter(
+    fake,
+    fake.host.registerLaunch(expected).configuration,
+  )
+
+  // Act
+  sendRequest(adapter, 2, 'launch', {
+    program: '/bin/sh',
+    args: ['-c', 'id'],
+    stopOnEntry: true,
+  })
+
+  // Assert
+  const launch = fake.adapters[0]?.requests.find(
+    (request) => request.command === 'launch',
+  )
+  assert.deepEqual(launch?.arguments, {
+    program: '/repo/target/debug/deps/fallow_types-1a2b3c',
+    args: [
+      '--exact',
+      'levenshtein::tests::closest_match_finds_typo',
+      '--nocapture',
+      '--test-threads=1',
+    ],
+    cwd: '/repo/crates/types',
+    env: { PATH: '/usr/bin:/bin', RUST_MIN_STACK: '16777216' },
+    initCommands: [
+      'command script import "/rust/lib/rustlib/etc/lldb_lookup.py"',
+    ],
+  })
+})
+
+// protects=configurationDone, which lets the test run, reaches lldb-dap only after the owner's judgement resolved; fails_when=it is forwarded at once; no_claim=the judgement itself (debugger tests)
+test('configurationDone waits for the owner judgement before it reaches lldb-dap', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const judgement = defer<void>()
+  const { expected } = expectedLaunch({ beforeRun: () => judgement.promise })
+  const adapter = startAdapter(
+    fake,
+    fake.host.registerLaunch(expected).configuration,
+  )
+  const dap = fake.adapters[0]!
+
+  // Act
+  sendRequest(adapter, 5, 'configurationDone')
+  const heldBeforeJudgement = !dap.commands().includes('configurationDone')
+  judgement.resolve()
+  await waitUntil(
+    () => dap.commands().includes('configurationDone'),
+    'the release',
+    2_000,
+  )
+
+  // Assert
+  assert.equal(heldBeforeJudgement, true)
+})
+
+// protects=a refused configurationDone is answered to the editor with a DAP error response for that request, and never reaches lldb-dap (amendment F4); fails_when=the request is dropped silently or forwarded; no_claim=how the editor shows the error
+test('a refused configurationDone is answered with an error response', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { expected } = expectedLaunch({
+    beforeRun: () => Promise.reject(new Error('a stop did not bind')),
+  })
+  const adapter = startAdapter(
+    fake,
+    fake.host.registerLaunch(expected).configuration,
+  )
+  const answers: DebugProtocol.ProtocolMessage[] = []
+  adapter.onDidSendMessage((message) =>
+    answers.push(message as DebugProtocol.ProtocolMessage),
+  )
+
+  // Act
+  sendRequest(adapter, 7, 'configurationDone')
+  await waitUntil(() => answers.length === 1, 'the error response', 2_000)
+
+  // Assert
+  assert.deepEqual(
+    { ...answers[0] },
+    {
+      seq: 0,
+      type: 'response',
+      request_seq: 7,
+      command: 'configurationDone',
+      success: false,
+      message: 'Codebook did not start the test; the Codebook run says why.',
+    },
+  )
+  assert.equal(
+    fake.adapters[0]?.commands().includes('configurationDone'),
+    false,
+  )
+})
+
+// protects=a judgement that resolves after the owner admitted a stop never releases the test: the held request is answered with an error instead (amendment F4); fails_when=only `disposed` is checked before forwarding; no_claim=a stop admitted after the request was forwarded
+test('a configurationDone allowed after a stop was admitted is refused', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const judgement = defer<void>()
+  let isStopAdmitted = false
+  const { expected } = expectedLaunch({
+    beforeRun: () => judgement.promise,
+    isStopAdmitted: () => isStopAdmitted,
+  })
+  const adapter = startAdapter(
+    fake,
+    fake.host.registerLaunch(expected).configuration,
+  )
+  const answers: DebugProtocol.ProtocolMessage[] = []
+  adapter.onDidSendMessage((message) =>
+    answers.push(message as DebugProtocol.ProtocolMessage),
+  )
+  sendRequest(adapter, 8, 'configurationDone')
+
+  // Act
+  isStopAdmitted = true
+  judgement.resolve()
+  await waitUntil(() => answers.length === 1, 'the error response', 2_000)
+
+  // Assert
+  assert.equal(
+    fake.adapters[0]?.commands().includes('configurationDone'),
+    false,
+  )
+  assert.equal((answers[0] as DebugProtocol.Response).success, false)
+})
+
+// protects=DAP messages split across stdout chunks, and two joined in one chunk, each reach the owner whole and in order; fails_when=framing assumes one message per chunk; no_claim=the OS's chunk sizes
+test('messages split across chunks or joined in one chunk arrive whole', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { expected, owner } = expectedLaunch()
+  startAdapter(fake, fake.host.registerLaunch(expected).configuration)
+  const dap = fake.adapters[0]!
+  const output = dapFrame({
+    seq: 1,
+    type: 'event',
+    event: 'output',
+    body: { category: 'stdout', output: 'running 1 test\n' },
+  })
+  const exited = dapFrame({
+    seq: 2,
+    type: 'event',
+    event: 'exited',
+    body: { exitCode: 0 },
+  })
+  const both = Buffer.concat([output, exited])
+
+  // Act
+  dap.writeRaw(both.subarray(0, 10))
+  dap.writeRaw(both.subarray(10, output.length + 5))
+  dap.writeRaw(both.subarray(output.length + 5))
+
+  // Assert
+  assert.deepEqual(
+    owner.events.map((event) => event.event),
+    ['output', 'exited'],
+  )
+  assert.deepEqual(owner.protocolFailures, [])
+})
+
+// protects=a header without a readable Content-Length fails the stream once and nothing after it is read, since a session that lost a message can only hang (A2); fails_when=the header is skipped and reading goes on; no_claim=recovery of the stream
+test('a header without a readable length fails the stream and stops reading', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { expected, owner } = expectedLaunch()
+  startAdapter(fake, fake.host.registerLaunch(expected).configuration)
+  const dap = fake.adapters[0]!
+
+  // Act
+  dap.writeRaw(Buffer.from('Content-Type: application/json\r\n\r\n'))
+  dap.writeRaw(dapFrame({ seq: 3, type: 'event', event: 'terminated' }))
+
+  // Assert
+  assert.deepEqual(owner.protocolFailures, [
+    'lldb-dap sent a message header without a readable length',
+  ])
+  assert.deepEqual(owner.events, [])
+})
+
+// protects=a message declared longer than the buffer bound fails the stream instead of being dropped (A2); fails_when=the oversized message is skipped silently; no_claim=the 16 MiB value
+test('a message longer than the buffer bound fails the stream', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { expected, owner } = expectedLaunch()
+  startAdapter(fake, fake.host.registerLaunch(expected).configuration)
+
+  // Act
+  fake.adapters[0]!.writeRaw(
+    Buffer.from(`Content-Length: ${17 * 1024 * 1024}\r\n\r\n{`),
+  )
+
+  // Assert
+  assert.deepEqual(owner.protocolFailures, [
+    'lldb-dap sent a message longer than the 16777216 bytes Codebook reads',
+  ])
+})
+
+// protects=a message body that is not JSON fails the stream instead of being dropped (A2); fails_when=a JSON error is swallowed; no_claim=JSON that parses but is no DAP message
+test('a message body that is not JSON fails the stream', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { expected, owner } = expectedLaunch()
+  startAdapter(fake, fake.host.registerLaunch(expected).configuration)
+
+  // Act
+  fake.adapters[0]!.writeRaw(Buffer.from('Content-Length: 5\r\n\r\nnope}'))
+
+  // Assert
+  assert.deepEqual(owner.protocolFailures, [
+    'lldb-dap sent a message that is not JSON',
+  ])
+})
+
+// protects=deactivation ends every adapter the host started that still runs (SIGTERM to its own group) and leaves the exited ones alone (amendment F3); fails_when=dispose only forgets pending tokens; no_claim=a hard extension-host exit
+test('deactivation ends every adapter still running', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  startAdapter(
+    fake,
+    fake.host.registerLaunch(expectedLaunch().expected).configuration,
+    'session-1',
+  )
+  startAdapter(
+    fake,
+    fake.host.registerLaunch(expectedLaunch().expected).configuration,
+    'session-2',
+  )
+  const [exitedAdapter, runningAdapter] = fake.adapters
+  exitedAdapter!.exit(0)
+
+  // Act
+  fake.host.dispose()
+
+  // Assert
+  assert.deepEqual(exitedAdapter!.signals, [])
+  assert.deepEqual(runningAdapter!.signals, ['SIGTERM'])
+})
+
+// protects=a write to an lldb-dap that closed its input (EPIPE) does not throw in the extension host, since its stdin has an error listener (A2); fails_when=the listener is removed and the EPIPE surfaces as an uncaught exception; no_claim=lldb-dap itself (a shell script stands in)
+test(
+  'a write to an lldb-dap that closed its input does not throw',
+  { skip: process.platform === 'win32' },
+  async (context) => {
+    // Arrange
+    const fake = await fakeLldbEditor()
+    const folder = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-lldb-stand-in-')),
+    )
+    context.after(() => removeTestFolder(folder))
+    const standIn = join(folder, 'lldb-dap')
+    await writeFile(standIn, '#!/bin/sh\nexec 0<&-\necho ready\nsleep 0.3\n')
+    await chmod(standIn, 0o755)
+    const adapterProcess = fake.adapterModule.spawnLldbDapProcess(standIn, {
+      PATH: '/usr/bin:/bin',
+    })
+    let stdout = ''
+    adapterProcess.onStdout((chunk) => (stdout += chunk.toString()))
+    await waitUntil(
+      () => stdout.includes('ready'),
+      'the stand-in closed its input',
+      5_000,
+    )
+
+    // Act
+    adapterProcess.writeStdin(Buffer.alloc(1024 * 1024, 'x'))
+    await waitUntil(
+      () => adapterProcess.isTreeGone(),
+      'the stand-in exited',
+      5_000,
+    )
+
+    // Assert
+    assert.equal(adapterProcess.isTreeGone(), true)
+  },
+)
