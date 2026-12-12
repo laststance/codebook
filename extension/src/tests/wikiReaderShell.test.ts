@@ -225,7 +225,12 @@ test('the label and the target of the entry that opens the page’s source keep 
 test('the reader’s rail offers to open the page’s source in the editor that serves it', async (context) => {
   // Arrange: a Wiki published by the shipped publisher, whose overview cites source.ts line 1.
   const wiki = await publishedWikiFixture()
-  context.after(() => wiki.cleanup())
+  const readers: Array<{ close(): Promise<void> }> = []
+  // Close all started HTTP readers before cleaning up the fixture directory (context.after runs FIFO).
+  context.after(async () => {
+    await Promise.allSettled(readers.map((reader) => reader.close()))
+    await wiki.cleanup()
+  })
   const answer = async (): Promise<never> => {
     throw new Error('No model request expected.')
   }
@@ -235,28 +240,28 @@ test('the reader’s rail offers to open the page’s source in the editor that 
     answer,
     'cursor',
   )
-  context.after(() => cursorReader.close())
+  readers.push(cursorReader)
   const codeReader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
     answer,
     'vscode',
   )
-  context.after(() => codeReader.close())
+  readers.push(codeReader)
   const devinReader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
     answer,
     'devin',
   )
-  context.after(() => devinReader.close())
+  readers.push(devinReader)
   const antigravityReader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
     answer,
     'antigravity-ide',
   )
-  context.after(() => antigravityReader.close())
+  readers.push(antigravityReader)
 
   // Act
   const publishedPage = await readFile(
@@ -308,7 +313,11 @@ test('the reader’s rail offers to open the page’s source in the editor that 
 test('a page published by 0.2.29.0 is served by all four editors with the entry named after that editor and the file and line read from its address', async (context) => {
   // Arrange: a published Wiki whose overview is put back into the shape 0.2.29.0 printed: the entry is its link alone, with no description and nothing beside it.
   const wiki = await publishedWikiFixture()
-  context.after(() => wiki.cleanup())
+  const readers: Array<{ close(): Promise<void> }> = []
+  context.after(async () => {
+    await Promise.allSettled(readers.map((reader) => reader.close()))
+    await wiki.cleanup()
+  })
   const indexPath = join(wiki.outputDirectory, 'index.html')
   const publishedToday = await readFile(indexPath, 'utf8')
   const publishedBy02290 = publishedToday.replace(
@@ -325,28 +334,28 @@ test('a page published by 0.2.29.0 is served by all four editors with the entry 
     answer,
     'cursor',
   )
-  context.after(() => cursorReader.close())
+  readers.push(cursorReader)
   const codeReader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
     answer,
     'vscode',
   )
-  context.after(() => codeReader.close())
+  readers.push(codeReader)
   const devinReader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
     answer,
     'devin',
   )
-  context.after(() => devinReader.close())
+  readers.push(devinReader)
   const antigravityReader = await startDeepWikiReader(
     wiki.outputDirectory,
     wiki.projectRoot,
     answer,
     'antigravity-ide',
   )
-  context.after(() => antigravityReader.close())
+  readers.push(antigravityReader)
 
   // Act
   const servedByCursor = await (await fetch(cursorReader.url)).text()

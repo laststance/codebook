@@ -241,7 +241,12 @@ test('the same published Wiki opens source and update links in VS Code, Cursor, 
   const projectDirectory = await mkdtemp(
     join(tmpdir(), 'codebook-wiki-reader-links-'),
   )
-  context.after(() => removeTestFolder(projectDirectory))
+  const readers: Array<{ close(): Promise<void> }> = []
+  // Close all started HTTP readers before removing the temporary project folder (node:test runs multiple context.after hooks FIFO).
+  context.after(async () => {
+    await Promise.allSettled(readers.map((reader) => reader.close()))
+    await removeTestFolder(projectDirectory)
+  })
   const projectRoot = await realpath(projectDirectory)
   const output = join(projectRoot, '.codebook', 'wiki')
   await mkdir(output, { recursive: true })
@@ -267,28 +272,28 @@ test('the same published Wiki opens source and update links in VS Code, Cursor, 
     answer,
     'cursor',
   )
-  context.after(() => cursorReader.close())
+  readers.push(cursorReader)
   const codeReader = await startDeepWikiReader(
     output,
     projectRoot,
     answer,
     'vscode',
   )
-  context.after(() => codeReader.close())
+  readers.push(codeReader)
   const devinReader = await startDeepWikiReader(
     output,
     projectRoot,
     answer,
     'devin',
   )
-  context.after(() => devinReader.close())
+  readers.push(devinReader)
   const antigravityReader = await startDeepWikiReader(
     output,
     projectRoot,
     answer,
     'antigravity-ide',
   )
-  context.after(() => antigravityReader.close())
+  readers.push(antigravityReader)
 
   // Act
   const cursorHtml = await (await fetch(cursorReader.url)).text()

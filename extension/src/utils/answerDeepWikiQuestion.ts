@@ -24,6 +24,7 @@ import { replaceExcerptIdsWithPaths } from './replaceExcerptIdsWithPaths'
 import { resolveDeepWikiSource } from './resolveDeepWikiSource'
 import { selectWikiSourceLines } from './selectWikiSourceLines'
 import { sourceExclusion } from './sourceExclusion'
+import type { WikiEditorScheme } from './wikiEditorSchemeOf'
 import type { WikiPageGuide } from './wikiPageGuideOf'
 
 export type WikiIncludedSource = { path: string; sha256: string }
@@ -528,7 +529,7 @@ export async function answerDeepWikiQuestion(
   projectRoot: string,
   sources: WikiIncludedSource[],
   question: string,
-  editorScheme: string,
+  editorScheme: WikiEditorScheme,
   cancellationToken?: vscode.CancellationToken,
   pageGuide: WikiPageGuide[] = [],
 ): Promise<WikiAnswer> {
@@ -562,7 +563,7 @@ export async function answerDeepWikiQuestionWithPrompt(
   projectRoot: string,
   sources: WikiIncludedSource[],
   question: string,
-  editorScheme: string,
+  editorScheme: WikiEditorScheme,
   pageGuide: WikiPageGuide[] = [],
 ): Promise<WikiAnswer> {
   const trimmedQuestion = question.trim()

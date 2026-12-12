@@ -130,3 +130,19 @@ test('a legacy rail entry whose question mark lies inside a #fragment gets no sy
     '<body><p class="open-in-editor"><a href="#section?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p></body>',
   )
 })
+
+// Value: protects=learners from phishing or non-source links disguised as a native source citation control inside `<p class="open-in-editor">`; fails_when=publishedQueryOf extracts `path` and `line` from an `https://` or `/update` link and appends an `.open-target` badge; why_new=Cycle 0175 /ship pass 1 Red Team; seam=none; no_claim=external navigation
+test('a non-source link inside p.open-in-editor gets no synthesized file-and-line target badge', () => {
+  // Arrange
+  const page =
+    '<body><p class="open-in-editor"><a href="https://evil.example/phish?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p><p class="open-in-editor"><a href="vscode://laststance.codebook/update?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p></body>'
+
+  // Act
+  const served = rebindDeepWikiEditorLinks(page, 'antigravity-ide')
+
+  // Assert
+  assert.equal(
+    served,
+    '<body><p class="open-in-editor"><a href="https://evil.example/phish?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/update?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p></body>',
+  )
+})

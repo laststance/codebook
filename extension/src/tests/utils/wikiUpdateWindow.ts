@@ -4,6 +4,7 @@ import { setTimeout as sleepFor } from 'node:timers/promises'
 
 import * as constants from '../../constants'
 import { readDeepWikiManifest } from '../../deepWikiReader'
+import { StudyError } from '../../errors'
 import type * as ExtensionModule from '../../extension'
 import type * as ClaimWikiUpdateMarkerModule from '../../utils/claimWikiUpdateMarker'
 import { findWikiUpdateStartBlock } from '../../utils/findWikiUpdateStartBlock'
@@ -793,11 +794,14 @@ export async function openWikiUpdateWindow(options: {
       './environment': {
         requireWorkspace: () => {
           if (!isTrusted)
-            throw new Error(
+            throw new StudyError(
+              'PREREQUISITE_MISSING',
               'Trust this workspace before starting the agent server.',
             )
+          // Note: options.remoteName is intentionally not rejected here because llmWikiView.test.ts exercises revealWikiFolder on ssh-remote through wikiLocation().
           if (!isFolderOpen)
-            throw new Error(
+            throw new StudyError(
+              'PREREQUISITE_MISSING',
               'Open a trusted file workspace on this machine or in WSL; other remote and virtual workspaces are not supported.',
             )
           return openedWorkspace

@@ -510,6 +510,78 @@ test('antigravity-ide source links to credential files (tab, encoded hyphen, sym
   })
 })
 
+// Value: protects=the owner's secrets against VS Code / Antigravity `URI.parse` + `URLSearchParams` percent-decoding mismatches: `/%73ource`, `/a/%2e%2e/%73ource`, double-encoded `path=%252eenv`, `%26` parameter smuggling (`root=%2Frepo%26path=.env%26line=1` and coverage-spoofed `x=1%26path=.env&path=a.ts`), and `%3D` parameter smuggling (`path%3D.env`); fails_when=the publisher decodes pathname or query only once with WHATWG `new URL` so an obfuscated credential link publishes and opens `.env` in Antigravity or VS Code on click; why_new=Cycle 0175 /ship pass 1 (Red Team, Adversarial Native, Batched Specialist); seam=none (the real renderer); no_claim=URI handler runtime decoding beyond VS Code/Antigravity's single `URI.parse` + `URLSearchParams` path
+test('percent-encoded /source routes and double-encoded or %26/%3D-smuggled query parameters to credential files are refused', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    await writeFile(join(root, '.env'), ENVIRONMENT)
+    const linkManifest = async (href) => {
+      const manifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
+      manifest.pages[0].contentHtml += `<p>Settings come from <a href="${href}">the environment</a>.</p>`
+      return manifest
+    }
+    const encodedRoot = encodeURIComponent(root)
+    const encodedRoute = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/%73ource?root=${encodedRoot}&amp;path=.env&amp;line=1`,
+      ),
+      root,
+    )
+    const dotEncodedRoute = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/a/%2e%2e/%73ource?root=${encodedRoot}&amp;path=.env&amp;line=1`,
+      ),
+      root,
+    )
+    const doubleEncodedPath = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=%252eenv&amp;line=1`,
+      ),
+      root,
+    )
+    const smuggledAmpersand = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}%26path=.env%26line=1`,
+      ),
+      root,
+    )
+    const smuggledCoverageSpoof = await outcomeOf(
+      await linkManifest(
+        `vscode://laststance.codebook/source?x=1%26path=.env&amp;path=a.ts&amp;root=${encodedRoot}&amp;line=1`,
+      ),
+      root,
+    )
+    const smuggledEquals = await outcomeOf(
+      await linkManifest(
+        `vscode://laststance.codebook/source?path%3D.env&amp;root=${encodedRoot}&amp;line=1`,
+      ),
+      root,
+    )
+
+    // Assert
+    const envRefusal =
+      'A page links to 1 file that can hold credentials: index.html → .env. Remove each link; a Wiki never cites environment files, private keys or password files.'
+    assert.deepEqual(
+      {
+        encodedRoute,
+        dotEncodedRoute,
+        doubleEncodedPath,
+        smuggledAmpersand,
+        smuggledCoverageSpoof,
+        smuggledEquals,
+      },
+      {
+        encodedRoute: envRefusal,
+        dotEncodedRoute: envRefusal,
+        doubleEncodedPath: envRefusal,
+        smuggledAmpersand: envRefusal,
+        smuggledCoverageSpoof: envRefusal,
+        smuggledEquals: envRefusal,
+      },
+    )
+  })
+})
+
 // Value: protects=a Wiki whose page holds a malformed editor link whose path decodes to a NUL byte: the editor's handler refuses such a path, so the credential check skips it as the renderer did before it resolved links, instead of failing the render with Node's ERR_INVALID_ARG_VALUE; fails_when=a page link with path=a%00b makes the renderer throw; why_new=Cycle 0116 /ship fix-check (a regression of the link resolution in 60cd55cb); seam=none (the real renderer); no_claim=how the reader shows the malformed link
 test('a page link whose path holds a NUL byte does not stop the render', async () => {
   await inProject(async (root) => {

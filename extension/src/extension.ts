@@ -5177,11 +5177,18 @@ export function activate(
       },
       isChoiceCarried,
     )
+  /** Ensures the window still has the confirmed checkout open before starting an update from a browser URI. */
+  const requireSameWikiRoot = async (expectedRoot: string): Promise<void> => {
+    if ((await realpath(requireWorkspace())) !== expectedRoot)
+      throw new Error('The Wiki update link belongs to another checkout.')
+  }
   /** Builds the agent-access warning detail shown before confirming a browser-triggered Wiki update. */
   const wikiUpdateUriAccessSummary = async (
     projectRoot: string,
   ): Promise<string> => {
-    const { outputDirectory } = await wikiLocation()
+    const { projectRoot: currentRoot, outputDirectory } = await wikiLocation()
+    if (currentRoot !== projectRoot)
+      throw new Error('The Wiki update link belongs to another checkout.')
     const isOutputOutsideProject =
       wikiOutputLabel(projectRoot, outputDirectory) === outputDirectory
     // The request starts a new chat where the editor has one, and the chat asks to approve every step outside the workspace; the learner should know both before confirming.
@@ -5207,6 +5214,8 @@ export function activate(
       updateChoice,
     )
     if (choice !== updateChoice) return
+    // Re-check workspace ownership after the modal resolves so switching folders mid-confirmation never updates a different checkout.
+    await requireSameWikiRoot(projectRoot)
     await updateDeepWiki()
   }
   /** Handles `/update` browser links: verifies checkout ownership first, routes Antigravity directly to its truthful refusal without a misleading chat-start confirmation, and otherwise asks for confirmation. */

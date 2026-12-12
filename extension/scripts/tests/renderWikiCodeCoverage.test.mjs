@@ -447,6 +447,15 @@ test('inline source links across VS Code, Cursor, Devin Desktop, and Antigravity
         ),
       },
     )
+    const bareAntigravity = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf('antigravity://laststance.codebook', parameters, '&'),
+        ),
+      },
+    )
 
     // Act
     const upperCaseOutcome = await outcomeOf(upperCase, root)
@@ -460,6 +469,7 @@ test('inline source links across VS Code, Cursor, Devin Desktop, and Antigravity
       root,
     )
     const antigravityTabOutcome = await outcomeOf(antigravityTab, root)
+    const bareAntigravityOutcome = await outcomeOf(bareAntigravity, root)
 
     // Assert
     assert.deepEqual(
@@ -483,6 +493,10 @@ test('inline source links across VS Code, Cursor, Devin Desktop, and Antigravity
         'rendered',
         'rendered',
       ],
+    )
+    assert.match(
+      bareAntigravityOutcome,
+      /^Wiki page index\.html must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own /,
     )
   })
 })

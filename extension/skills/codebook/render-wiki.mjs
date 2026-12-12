@@ -269,12 +269,48 @@ const parsedUrlOf = text => {
 };
 /** Whether a parsed URL targets Codebook's own URI handler without userinfo or port, using ASCII case folding so non-ASCII letters (such as U+212A) never match. */
 const isCodebookAuthority = parsed => CODEBOOK_ORIGINS.has(`${parsed.protocol}//${wikiAsciiLowerCase(parsed.host)}`) && !parsed.username && !parsed.password;
+/** Decodes one contiguous run of `%XX` escapes as VS Code's `URI.parse` does, falling back byte-by-byte on invalid UTF-8 sequences so ASCII escapes beside malformed bytes still decode. */
+const decodeSingleRun = run => {
+  try {
+    return decodeURIComponent(run);
+  } catch {
+    return run.replace(/%[0-9A-Fa-f]{2}/g, byte => {
+      try {
+        return decodeURIComponent(byte);
+      } catch {
+        return byte;
+      }
+    });
+  }
+};
+/** Percent-decodes `%XX` runs the same way VS Code, Cursor, Devin Desktop and Antigravity's `URI.parse` decode `path` and `query` before delivering `incomingUri` to `handleUri`. */
+const decodeEditorPercentRuns = text => text.replace(/(?:%[0-9A-Fa-f]{2})+/g, decodeSingleRun);
+/** Whether a parsed URL is a canonical Codebook `/source` link with a non-empty query for code coverage counting. */
+const isCodebookSourceUrl = parsed => Boolean(parsed.search) && isCodebookAuthority(parsed) && parsed.pathname === '/source';
+/** Whether a parsed URL reaches Codebook's `/source` handler once the editor's `URI.parse` percent-decodes `pathname`. */
+const isEditorSourceUrl = parsed => Boolean(parsed.search) && isCodebookAuthority(parsed) && (parsed.pathname === '/source' || decodeEditorPercentRuns(parsed.pathname) === '/source');
+/** Every `path` parameter a Codebook `/source` query exposes either on single parse or after `URI.parse` decodes `query` before `handleUri` runs `URLSearchParams`. */
+const queryPathsOf = rawQuery => [
+  ...new Set([
+    ...new URLSearchParams(rawQuery).getAll('path'),
+    ...new URLSearchParams(decodeEditorPercentRuns(rawQuery)).getAll('path'),
+  ]),
+];
 /** The query of a Codebook editor source address as a browser and then the editor's URI handler read it: `vscode://`, `cursor://`, `devin://` or `antigravity-ide://laststance.codebook` (scheme and authority without ASCII case) whose WHATWG-normalized route is `/source` exactly, and the query without its `#fragment`; `undefined` for any other address. Called by {@link inlineSourceLinksOf}. @example sourceQueryOf('VSCODE://laststance.codebook/source?path=a.ts#L1') // => 'path=a.ts' */
 function sourceQueryOf(address) {
   const parsed = parsedUrlOf(browserAddressText(address));
-  // Normalize via WHATWG URL so dot-segments like /./source or /x/../source cannot bypass credential-link refusal.
-  if (!parsed?.search || !isCodebookAuthority(parsed) || parsed.pathname !== '/source') return undefined;
+  if (!parsed || !isCodebookSourceUrl(parsed)) return undefined;
   return parsed.search.slice(1);
+}
+/** Reads every candidate `path` from Codebook `/source` `href` attributes (including percent-encoded routes such as `/%73ource` and double-encoded or `%26`/`%3D`-smuggled query parameters that VS Code/Antigravity `URI.parse` + `URLSearchParams` decode); called by {@link requireNoCredentialLinks}. */
+function credentialSourcePathsOf(contentHtml) {
+  const paths = [];
+  withAttributeValues(contentHtml, (name, value, written) => {
+    const parsed = name === 'href' ? parsedUrlOf(browserAddressText(written)) : undefined;
+    if (parsed && isEditorSourceUrl(parsed)) paths.push(...queryPathsOf(parsed.search.slice(1)));
+    return value;
+  });
+  return paths;
 }
 /** Reads the parameters (`root`, `path`, `line`, `sha256`) of every editor source address ({@link sourceQueryOf}) in an `href` attribute of authored HTML; a comment, escaped text and any other attribute name no link, and character references in the value are read as a browser reads them ({@link withAttributeValues}). Called by {@link verifiedInlinePathsOf}. @example inlineSourceLinksOf('<a href="vscode://laststance.codebook/source?path=a.ts&amp;line=1">a</a>') // => [{ root: undefined, path: 'a.ts', line: '1', sha256: undefined }] */
 function inlineSourceLinksOf(contentHtml) {
@@ -916,7 +952,7 @@ const credentialLinkLabel = (link, target) => target === link.path ? `${link.pag
  */
 async function requireNoCredentialLinks(manifest, projectRoot) {
   const root = await realpath(projectRoot);
-  const pageLinks = manifest.pages.flatMap(page => inlineSourceLinksOf(page.contentHtml).filter(link => typeof link.path === 'string').map(link => ({ page: page.path, path: link.path })));
+  const pageLinks = manifest.pages.flatMap(page => credentialSourcePathsOf(page.contentHtml).map(path => ({ page: page.path, path })));
   const targets = await Promise.all(pageLinks.map(link => credentialLinkTargetOf(root, link.path)));
   const links = pageLinks.flatMap((link, index) => targets[index] === undefined ? [] : [credentialLinkLabel(link, targets[index])]);
   if (!links.length) return;

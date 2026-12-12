@@ -26,13 +26,22 @@ const CHARACTER_REFERENCES: Record<string, string> = {
 }
 
 /**
- * An inline editor source link of an article, the address the renderer counts as a citation of its page: an `href` attribute whose value starts with `vscode://`, `cursor://`, `devin://` or `antigravity-ide://laststance.codebook/source?` (attribute name, scheme and authority in any case), with its query up to the end of the value or {@link WIKI_PAGE_GUIDE_LINK_QUERY_CHARS} characters. The same address in the text, in a code example or in another attribute is no citation, as the renderer reads it (`render-wiki.mjs` `inlineSourceLinksOf`; Cycle 0119 hosted review).
+ * An inline editor source link of an article, the address the renderer counts as a citation of its page: an `href` attribute whose value starts with `vscode://`, `cursor://`, `devin://` or `antigravity-ide://laststance.codebook/` (attribute name, scheme and authority in any case) followed by a route that WHATWG URL normalizes to `/source` (including dot-segment spellings such as `/./source`) and its query up to the end of the value or {@link WIKI_PAGE_GUIDE_LINK_QUERY_CHARS} characters. The same address in the text, in a code example or in another attribute is no citation, as the renderer reads it (`render-wiki.mjs` `inlineSourceLinksOf`; Cycle 0119 hosted review).
  * The pattern holds no nested repetition, each optional run of spaces is fenced by a fixed character, and each match moves the search past the characters it read, so a scan of a whole article stays linear in its length.
  */
 const INLINE_SOURCE_LINK = new RegExp(
-  `(?<![\\w-])href\\s*=\\s*(?:["']\\s*)?(?:${WIKI_EDITOR_SCHEMES.map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})://laststance\\.codebook/source\\?([^"'<>\\s#]{0,${WIKI_PAGE_GUIDE_LINK_QUERY_CHARS}})`,
+  `(?<![\\w-])href\\s*=\\s*(?:["']\\s*)?((?:${WIKI_EDITOR_SCHEMES.map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})://laststance\\.codebook/[^"'<>\\s?#]{0,${WIKI_PAGE_GUIDE_LINK_QUERY_CHARS}})\\?([^"'<>\\s#]{0,${WIKI_PAGE_GUIDE_LINK_QUERY_CHARS}})`,
   'gi',
 )
+
+/** Whether a matched Codebook editor link prefix normalizes via WHATWG URL to `/source`, matching `render-wiki.mjs` `sourceQueryOf`. */
+function isNormalizedSourceRoute(urlPrefix: string): boolean {
+  try {
+    return new URL(urlPrefix).pathname === '/source'
+  } catch {
+    return false
+  }
+}
 
 /**
  * The plain text of an article's first paragraph, cut to {@link WIKI_PAGE_GUIDE_SUMMARY_CHARS}: tags removed ({@link textWithoutTags}), the common character references decoded and whitespace collapsed.
@@ -118,8 +127,10 @@ function inlineSourcePathsOf(contentHtml: string): string[] {
   const paths: string[] = []
   // Each link is read as the scan finds it; the matches are never gathered first.
   for (const link of contentHtml.matchAll(INLINE_SOURCE_LINK)) {
+    // Only links whose normalized path is `/source` cite a source file.
+    if (!isNormalizedSourceRoute(link[1] ?? '')) continue
     const path = new URLSearchParams(
-      (link[1] ?? '').replace(/&(?:amp|#38|#x26);/gi, '&'),
+      (link[2] ?? '').replace(/&(?:amp|#38|#x26);/gi, '&'),
     ).get('path')
     if (path) paths.push(path)
   }

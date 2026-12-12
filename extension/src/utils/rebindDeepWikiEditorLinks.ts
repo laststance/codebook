@@ -6,7 +6,7 @@ import {
 import { addressAsBrowserReads } from './addressAsBrowserReads'
 import { browserAttributeText } from './browserAttributeText'
 import { escapeHtml } from './escapeHtml'
-import { readHtmlStartTags } from './readHtmlStartTags'
+import { asciiLowerCase, readHtmlStartTags } from './readHtmlStartTags'
 import type { WikiEditorScheme } from './wikiEditorSchemeOf'
 import { withServedAddresses } from './withServedAddresses'
 
@@ -52,6 +52,13 @@ function publishedQueryOf(
     withServedAddresses(`<a ${linkAttributes}>`, editorScheme),
   )[0]?.attributes.find((attribute) => attribute.name === 'href')
   const address = addressAsBrowserReads(href?.written ?? '')
+  // Only Codebook's own `/source` links carry a file-and-line rail badge; external or `/update` links must not be disguised as source targets.
+  if (
+    !asciiLowerCase(address).startsWith(
+      `${editorScheme}://laststance.codebook/source?`,
+    )
+  )
+    return new URLSearchParams()
   return new URLSearchParams(queryWithoutFragment(address))
 }
 
