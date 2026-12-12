@@ -160,7 +160,11 @@ import {
   type RustTestConfiguration,
 } from './rustTestConfigSchemas'
 import { describeRustTestProfile } from './rustTestProfile'
-import type { RustTestRuntime } from './rustTestRuntimeTypes'
+import type {
+  RustTestPause,
+  RustTestRuntime,
+  RustTestView,
+} from './rustTestRuntimeTypes'
 import {
   explainNodeHistorySchema,
   explainSchema,
@@ -762,6 +766,46 @@ function isRustTestRecord(record: StudyRecord): record is RustTestStudyRecord {
   return record.profile === RUST_TEST_PROFILE && record.rustTest !== undefined
 }
 
+/**
+ * Refuses a rust-test start whose prerequisites are not ready, naming each gap; called by {@link StudyService.startRustTestRun} once the prerequisites answered.
+ * @param prerequisites - What {@link StudyEnvironment.rustTestStartPrerequisites} or the rust-test entry of the full report gave.
+ * @throws `PREREQUISITE_MISSING` with the gaps joined by spaces: the toolchain's gaps are whole sentences.
+ * @example assertRustTestPrerequisitesReady({ ready: false, missing: ['lldb-dap was not found.'] }) // throws 'lldb-dap was not found.'
+ */
+function assertRustTestPrerequisitesReady(prerequisites: {
+  ready: boolean
+  missing: string[]
+}): void {
+  if (!prerequisites.ready)
+    throw new StudyError(
+      'PREREQUISITE_MISSING',
+      prerequisites.missing.join(' '),
+    )
+}
+
+/**
+ * Refuses continuation arguments that name another pause than the rust-test run's current one; called by {@link StudyService.continueRustTest} after the refusals that need no pause.
+ * @param input - The continuation arguments the agent sent.
+ * @param pause - The run's current pause.
+ * @throws `STALE_PAUSE` unless the participant is `server` and session, thread and generation equal the pause's.
+ * @example assertCurrentRustTestPause({ ...args, generation: 1 }, pauseOfGeneration2) // throws STALE_PAUSE
+ */
+function assertCurrentRustTestPause(
+  input: ContinueInput,
+  pause: RustTestPause,
+): void {
+  if (
+    input.participant !== 'server' ||
+    input.sessionId !== pause.sessionId ||
+    input.threadId !== pause.threadId ||
+    input.generation !== pause.generation
+  )
+    throw new StudyError(
+      'STALE_PAUSE',
+      'This is not the current pause of the Rust test. Copy rustTest.continueArguments from the run resource.',
+    )
+}
+
 /** A run state the service drives through its view, as a stop releases it: the run, once created, and its change subscription. */
 type OwnedRunState = {
   run?: { stop(): Promise<unknown> }
@@ -824,6 +868,29 @@ function redirectExtensionExplain(record: StudyRecord): void {
       CHROME_EXTENSION_EXPLAIN_REDIRECT,
     )
 }
+
+/** The `EVIDENCE_UNAVAILABLE` sentence {@link StudyService.snapshot} refuses with, per profile whose stops have no repository-browser snapshot; a profile it lacks goes on to the snapshot lookup. */
+const SNAPSHOTLESS_PROFILE_REFUSALS: ReadonlyMap<
+  StudyRecord['profile'],
+  string
+> = new Map([
+  [
+    NODE_TEST_PROFILE,
+    'Node test stops are saved in their durable history instead: read nodeTest.historyUri and its events, then save learning through codebook_explain_node_history.',
+  ],
+  [
+    NODE_SCRIPT_PROFILE,
+    'Script stops are explained in the chat: read nodeScript.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with nodeScript.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a script explanation is saved after the run ends through codebook_explain_node_history (codebook://help/node-script, section save).',
+  ],
+  [
+    RUST_TEST_PROFILE,
+    'Rust test stops are explained in the chat: read rustTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with rustTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and API 1.52 saves no Rust test explanation (codebook://help/rust-test).',
+  ],
+  [
+    NODE_SERVER_PROFILE,
+    'Server stops are explained in the chat: read nodeServer.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with participants.server.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a server explanation is saved after the run ends through codebook_explain_node_history (codebook://help/node-server, section save).',
+  ],
+])
 
 /**
  * Tells {@link StudyService.selectPresentation} whether a command selects a layout that is retired, so that only a reader already in that layout may keep it.
@@ -3837,26 +3904,8 @@ export class StudyService {
   /** Resolves committed snapshot identity without treating an old capture as a current pause. @example service.snapshot(record, snapshotUri).values */
   snapshot(record: StudyRecord, uri: string): RuntimeSnapshot {
     redirectExtensionExplain(record)
-    if (record.profile === NODE_TEST_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Node test stops are saved in their durable history instead: read nodeTest.historyUri and its events, then save learning through codebook_explain_node_history.',
-      )
-    if (record.profile === NODE_SCRIPT_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Script stops are explained in the chat: read nodeScript.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with nodeScript.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a script explanation is saved after the run ends through codebook_explain_node_history (codebook://help/node-script, section save).',
-      )
-    if (record.profile === RUST_TEST_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Rust test stops are explained in the chat: read rustTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with rustTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and API 1.52 saves no Rust test explanation (codebook://help/rust-test).',
-      )
-    if (record.profile === NODE_SERVER_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Server stops are explained in the chat: read nodeServer.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with participants.server.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a server explanation is saved after the run ends through codebook_explain_node_history (codebook://help/node-server, section save).',
-      )
+    const refusal = SNAPSHOTLESS_PROFILE_REFUSALS.get(record.profile)
+    if (refusal) throw new StudyError('EVIDENCE_UNAVAILABLE', refusal)
     const runtime = record.runtime?.view()
     for (const snapshot of runtime?.snapshots ?? []) {
       if (
@@ -8849,20 +8898,7 @@ export class StudyService {
       this.now,
     )
     this.environment.assertWorkspace?.()
-    // A start waits only on the workspace and the toolchain, not on the other profiles' searches.
-    const prerequisites = this.environment.rustTestStartPrerequisites
-      ? await this.environment.rustTestStartPrerequisites()
-      : await this.environment
-          .prerequisites()
-          .then(
-            (reported) => reported.profiles?.[RUST_TEST_PROFILE] ?? reported,
-          )
-    // The toolchain's gaps are whole sentences, so they are joined as sentences.
-    if (!prerequisites.ready)
-      throw new StudyError(
-        'PREREQUISITE_MISSING',
-        prerequisites.missing.join(' '),
-      )
+    assertRustTestPrerequisitesReady(await this.rustTestStartPrerequisites())
     if (!this.environment.createRustTestRun)
       throw new StudyError(
         'PREREQUISITE_MISSING',
@@ -8883,6 +8919,22 @@ export class StudyService {
     if (this.stopping || record.stopping) return
     await run.prepare()
     record.prepared = true
+  }
+
+  /**
+   * Reads the prerequisites a rust-test start waits on: the environment's own rust-test check when it has one, else the rust-test entry of the full report; called by {@link StudyService.startRustTestRun} once the sources are pinned.
+   * A start waits only on the workspace and the toolchain, not on the other profiles' searches.
+   * @returns The pending prerequisites, `ready` with the toolchain's `missing` sentences.
+   * @example const prerequisites = await this.rustTestStartPrerequisites() // => { ready: false, missing: ['…lldb-dap…'] }
+   */
+  private rustTestStartPrerequisites() {
+    return this.environment.rustTestStartPrerequisites
+      ? this.environment.rustTestStartPrerequisites()
+      : this.environment
+          .prerequisites()
+          .then(
+            (reported) => reported.profiles?.[RUST_TEST_PROFILE] ?? reported,
+          )
   }
 
   /**
@@ -8917,6 +8969,27 @@ export class StudyService {
     record: RustTestStudyRecord,
     input: ContinueInput,
   ) {
+    const { run, pause } = this.currentRustTestPause(record)
+    assertCurrentRustTestPause(input, pause)
+    await run.continue({
+      sessionId: input.sessionId,
+      threadId: input.threadId,
+      generation: input.generation,
+    })
+    return { accepted: true, runUri: this.uri(record.id) }
+  }
+
+  /**
+   * Gives a rust-test run's live pause after the refusals that need no pause identity, in the contract's order: `LEARNER_PAUSED` first, then `NO_PAUSE` for a run not started, `STALE_PAUSE` for a run that is ending, past its deadline or whose test exited, and `NO_PAUSE` for a run not paused; called by {@link StudyService.continueRustTest} before it checks the pause identity.
+   * @param record - The rust-test run.
+   * @returns The run and the pause it holds now.
+   * @throws The codes above.
+   * @example const { run, pause } = this.currentRustTestPause(record)
+   */
+  private currentRustTestPause(record: RustTestStudyRecord): {
+    run: RustTestRuntime
+    pause: RustTestPause
+  } {
     const run = record.rustTest.run
     const view = run?.view()
     if (view?.heldPause)
@@ -8930,14 +9003,7 @@ export class StudyService {
         'The Rust test run is not started yet, so nothing is paused. Read the run resource until it is running.',
       )
     // A run that is ending, failed, past its deadline or whose test exited has only historical pauses.
-    if (
-      record.stopping ||
-      record.stopped ||
-      record.error ||
-      record.cleanupError ||
-      view?.verdict ||
-      this.now() >= record.deadlineAt
-    )
+    if (this.hasRustTestRunEnded(record, view))
       throw new StudyError(
         'STALE_PAUSE',
         'The Rust test run is ending or has ended, so this pause is historical and cannot be resumed.',
@@ -8948,22 +9014,28 @@ export class StudyService {
         'NO_PAUSE',
         'The Rust test is not paused at a declared stop. Read the run resource; continue only a pause it shows.',
       )
-    if (
-      input.participant !== 'server' ||
-      input.sessionId !== pause.sessionId ||
-      input.threadId !== pause.threadId ||
-      input.generation !== pause.generation
+    return { run, pause }
+  }
+
+  /**
+   * Tells whether a rust-test run holds only historical pauses: it is stopping or stopped, failed, its release failed, its test exited with a verdict, or its deadline passed; called by {@link StudyService.currentRustTestPause}.
+   * @param record - The rust-test run.
+   * @param view - The run's view, read once by the caller.
+   * @returns `true` when no pause of the run can be continued; the clock is read only when every other reason is absent.
+   * @example this.hasRustTestRunEnded(record, run.view()) // => true once the test reported its verdict
+   */
+  private hasRustTestRunEnded(
+    record: RustTestStudyRecord,
+    view: RustTestView | undefined,
+  ): boolean {
+    return Boolean(
+      record.stopping ||
+      record.stopped ||
+      record.error ||
+      record.cleanupError ||
+      view?.verdict ||
+      this.now() >= record.deadlineAt,
     )
-      throw new StudyError(
-        'STALE_PAUSE',
-        'This is not the current pause of the Rust test. Copy rustTest.continueArguments from the run resource.',
-      )
-    await run.continue({
-      sessionId: input.sessionId,
-      threadId: input.threadId,
-      generation: input.generation,
-    })
-    return { accepted: true, runUri: this.uri(record.id) }
   }
 
   /**
