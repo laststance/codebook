@@ -71,6 +71,26 @@ const UNREADABLE_DEBUGGER_STOP: RustDebuggerStop = {
   remainingProcesses: ['the debug session did not confirm its end'],
 }
 
+/**
+ * Says whether a stop of the run is finished: nothing it names may still run where a later stop could observe it again. A process no later stop can observe (the debugger's `unconfirmableProcesses`) never keeps a stop unfinished, as a node-script run's group that could not be confirmed after its own exit does not; it is reported with the run's end.
+ * Called by {@link OwnedRustTestRun.performStop}.
+ * @param debuggerStop - What the debugger's stop answered.
+ * @param remaining - Every process of the run that may still run and can be observed again: Cargo trees, the preparation and the debugger's `remainingProcesses`.
+ * @returns `true` when the stop may complete; `false` when it fails `cleanup-unconfirmed` and can be asked again.
+ * @example isStopFinished({ cleanupConfirmed: false, remainingProcesses: [], unconfirmableProcesses: ['the test binary t may still be running: …'] }, []) // => true
+ */
+function isStopFinished(
+  debuggerStop: RustDebuggerStop,
+  remaining: readonly string[],
+): boolean {
+  if (remaining.length > 0) return false
+  // A debugger that confirmed nothing and named nothing it can never check is asked again.
+  return (
+    debuggerStop.cleanupConfirmed ||
+    (debuggerStop.unconfirmableProcesses ?? []).length > 0
+  )
+}
+
 /** Dependencies injectable into {@link OwnedRustTestRun} for full offline unit testing. */
 export type OwnedRustTestRunDependencies = {
   runId: string
@@ -128,6 +148,8 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private verdict?: RustLibtestVerdict
   private runFailure?: StudyError
   private cleanupConfirmed?: boolean
+  /** What the debugger's last stop could never check ({@link RustDebuggerStop.unconfirmableProcesses}); it never holds the run. */
+  private cleanupUnconfirmable: string[] = []
   /** The unfinished last stdout line of the verdict's input; dropped once the input is truncated, so it never joins text from after the gap. */
   private stdoutRemainder = ''
   private readonly stdoutLines: string[] = []
@@ -203,6 +225,9 @@ export class OwnedRustTestRun implements RustTestRuntime {
       outputTruncated: this.outputTruncated,
       ...(this.cleanupConfirmed !== undefined
         ? { cleanupConfirmed: this.cleanupConfirmed }
+        : {}),
+      ...(this.cleanupUnconfirmable.length > 0
+        ? { cleanupUnconfirmable: [...this.cleanupUnconfirmable] }
         : {}),
     }
   }
@@ -447,10 +472,11 @@ export class OwnedRustTestRun implements RustTestRuntime {
         : ['the preparation of the run did not end within the stop deadline']),
       ...debuggerStop.remainingProcesses,
     ]
-    this.cleanupConfirmed =
-      debuggerStop.cleanupConfirmed && remaining.length === 0
+    const isFinished = isStopFinished(debuggerStop, remaining)
+    this.cleanupUnconfirmable = debuggerStop.unconfirmableProcesses ?? []
+    this.cleanupConfirmed = isFinished && this.cleanupUnconfirmable.length === 0
     this.listeners.notify()
-    if (!this.cleanupConfirmed)
+    if (!isFinished)
       throw new StudyError(
         'RUST_TEST_FAILED',
         `Codebook could not confirm that every process of the Rust test run ended: ${remaining.join('; ') || 'the debug session did not confirm its end'}. End what is still running (by its pid), then stop the run again.`,
@@ -536,11 +562,13 @@ export class OwnedRustTestRun implements RustTestRuntime {
 
   /** Ends the debug session and the output terminal of a run that failed, and records whether its process tree is known to be gone. */
   private async releaseAfterFailure(): Promise<void> {
-    const { cleanupConfirmed } = await this.deps.debugger
+    const debuggerStop = await this.deps.debugger
       .stop(NODE_SERVER_STOP_DEADLINE_MS)
       .catch(() => UNREADABLE_DEBUGGER_STOP)
+    this.cleanupUnconfirmable = debuggerStop.unconfirmableProcesses ?? []
     this.cleanupConfirmed =
-      cleanupConfirmed && this.cargoTrees.every(({ tree }) => tree.isTreeGone())
+      debuggerStop.cleanupConfirmed &&
+      this.cargoTrees.every(({ tree }) => tree.isTreeGone())
     await this.terminalSlot.close({
       clock: this.deps.runClock,
       timeoutMs: RUST_TEST_FAILED_RUN_TERMINAL_CLOSE_MS,

@@ -11,6 +11,8 @@ import {
   RUST_LLDB_DISARM_ACK_TIMEOUT_MS,
   RUST_LLDB_SESSION_NAME_PREFIX,
   RUST_LLDB_STACK_TRACE_LEVELS,
+  RUST_LLDB_STOP_TREE_LISTING_BUDGET_DIVISOR,
+  RUST_LLDB_STOP_TREE_LISTING_MAX_MS,
   RUST_TEST_LAUNCH_TIMEOUT_MS,
 } from './constants'
 import { StudyError } from './errors'
@@ -28,17 +30,22 @@ import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceD
 import { causeRootsFor } from './utils/causeRootsFor'
 import {
   findRemainingRustProcesses,
+  mergeAdapterTrees,
   type NamedRustTestProcess,
   REAL_RUST_PROCESS_PROBE,
-  recordAdapterChildren,
-  type RecordedRustProcess,
+  recordAdapterTree,
+  type RecordedAdapterTree,
+  type RustCleanupJudgement,
+  type RustLaunchEvidence,
   type RustProcessProbe,
+  type RustSessionEvidence,
 } from './utils/findRemainingRustProcesses'
 import { inspectRustVariables } from './utils/inspectRustVariables'
 import type { CheckedRustStop } from './utils/planRustTestExecution'
 import { redactSecretText } from './utils/redactSecretText'
 import { rustTestHarnessArguments } from './utils/rustTestHarnessArguments'
 import { sanitizeCause } from './utils/sanitizeCause'
+import { settledWithin } from './utils/settledWithin'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
 
 /** Input starting one owned `codebook-lldb` session for a compiled Rust test binary. */
@@ -93,15 +100,18 @@ export interface RustTestDebugger {
   /** Starts the session and resolves once the test was released to run with every declared stop bound. A rejected launch leaves what it started to {@link RustTestDebugger.stop}. */
   launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void>
   continuePause(input: PauseIdentity): Promise<void>
-  /** Ends the session and `lldb-dap`'s process group within the deadline, then confirms by evidence that the test and the debug helper ended; `cleanupConfirmed` is true only when all are known to be gone. Callers that arrive while a stop runs share it; after an unconfirmed or failed stop the next call tries again. */
+  /** Ends the session and `lldb-dap`'s process group within the deadline, then confirms by evidence that the test and the debug helper ended; `cleanupConfirmed` is true only when all are known to be gone. Callers that arrive while a stop runs share it; after a stop that left a process a later stop can observe again (`remainingProcesses`), or a failed stop, the next call tries again. */
   stop(deadlineMs: number): Promise<RustDebuggerStop>
 }
 
 /** How a debugger stop ended. */
 export type RustDebuggerStop = {
+  /** Whether every process of the session is known to be gone. */
   cleanupConfirmed: boolean
-  /** One sentence per process that may still run, naming its program and pid; empty when cleanup is confirmed. */
+  /** One sentence per process that may still run and that a later stop can observe again, naming its program and pid; while one is listed the stop is unfinished. */
   remainingProcesses: string[]
+  /** One sentence per process whose end no later stop can observe (it was never identified while `lldb-dap` lived, and `lldb-dap` is gone); it never makes the stop unfinished, and the run reports it with its end. Absent when there is none. */
+  unconfirmableProcesses?: string[]
 }
 
 /** What {@link VscodeRustLldbDebugger} reads and acts through besides the editor; each is the real one unless a test names its own. */
@@ -350,6 +360,53 @@ function raceWithTimeout<T>(
 }
 
 /**
+ * Says how long a stop waits for its listing of `lldb-dap`'s tree before it ends the session: a share of the budget left, at most {@link RUST_LLDB_STOP_TREE_LISTING_MAX_MS}, so the graceful disconnect and the kill keep the rest.
+ * Called by {@link VscodeRustLldbDebugger.performStop}.
+ * @param endAt - The stop's absolute deadline (`Date.now()` time).
+ * @returns The wait in milliseconds; 0 with no budget left.
+ * @example treeListingWaitMs(Date.now() + 10_000) // => 2_000
+ */
+function treeListingWaitMs(endAt: number): number {
+  return Math.min(
+    RUST_LLDB_STOP_TREE_LISTING_MAX_MS,
+    Math.floor(
+      Math.max(0, endAt - Date.now()) /
+        RUST_LLDB_STOP_TREE_LISTING_BUDGET_DIVISOR,
+    ),
+  )
+}
+
+/**
+ * Builds a debugger stop's answer from the adapter group's end and the judgement of what it left.
+ * Called by {@link VscodeRustLldbDebugger.performStop}.
+ * @param adapterPid - The `lldb-dap` Codebook spawned, named while its group is not gone.
+ * @param isAdapterGone - Whether `lldb-dap`'s group is known to be gone.
+ * @param judged - What {@link findRemainingRustProcesses} found.
+ * @returns `cleanupConfirmed` only when nothing may still run; `unconfirmableProcesses` only when there is one.
+ * @example debuggerStopOf(4100, true, { remaining: [], unconfirmable: [] }) // => { cleanupConfirmed: true, remainingProcesses: [] }
+ */
+function debuggerStopOf(
+  adapterPid: number | undefined,
+  isAdapterGone: boolean,
+  judged: RustCleanupJudgement,
+): RustDebuggerStop {
+  const remainingProcesses = [
+    ...(isAdapterGone
+      ? []
+      : [`lldb-dap (pid ${adapterPid ?? 'unknown'}) is still running`]),
+    ...judged.remaining,
+  ]
+  const hasUnconfirmable = judged.unconfirmable.length > 0
+  return {
+    cleanupConfirmed: remainingProcesses.length === 0 && !hasUnconfirmable,
+    remainingProcesses,
+    ...(hasUnconfirmable
+      ? { unconfirmableProcesses: judged.unconfirmable }
+      : {}),
+  }
+}
+
+/**
  * Drives Codebook's built-in `codebook-lldb` debug session for one `rust-test` run with explicit pause ownership, macro multi-location stop disarming, and bounded process-group teardown.
  *
  * Why it exists: Rust binaries carry canonical DWARF paths and macro multi-location breakpoints (`1.1`, `1.2`) that double-stop unless the reached owned breakpoint is removed and acknowledged before `continue`, while learner breakpoints on the same line must never be hijacked or removed.
@@ -392,14 +449,20 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private terminal = false
   /** Whether the test was released to run (every stop bound, `configurationDone` let through). */
   private released = false
-  /** How far the launch reached `lldb-dap`: a target may exist only once a `launch` was sent and not refused. */
-  private launchState: 'not-sent' | 'sent' | 'refused' = 'not-sent'
+  /** How far the launch reached `lldb-dap`: a target may exist only once a `launch` was forwarded and not refused. */
+  private launchState: RustLaunchEvidence = 'not-sent'
+  /** Whether `lldb-dap` answered the `launch`: a listing begun after it saw every helper of the launch. */
+  private launchAnswered = false
   /** Whether the adapter reported the target's end (DAP `exited`). */
   private exitedSeen = false
   /** The test process the DAP `process` event named, with its start read begun right then. */
   private testProcess?: NamedRustTestProcess
-  /** `lldb-dap`'s direct children, listed while it lived: when the `process` event came, or at the stop when none came. */
-  private helpers?: Promise<RecordedRustProcess[]>
+  /** What the listings of `lldb-dap`'s tree recorded while `lldb-dap` was in them; absent while none saw it. */
+  private adapterTree?: RecordedAdapterTree
+  /** The listing of `lldb-dap`'s tree under way; listings run one after another and never reject. */
+  private treeListing?: Promise<void>
+  /** Latched once a stop saw `lldb-dap`'s group gone: no listing can show `lldb-dap` again, so none is started. */
+  private adapterGone = false
   /** The stop under way, or the one that confirmed cleanup; callers share it. */
   private stopping?: Promise<RustDebuggerStop>
   private readonly canonicalizePath: (
@@ -642,8 +705,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     ))
     try {
       const result = await attempt
-      // Only a verified success is kept; the next call tries again.
-      if (!result.cleanupConfirmed && this.stopping === attempt)
+      // A result is kept once no later stop can change it; one that left something to observe again is tried again by the next call.
+      if (result.remainingProcesses.length > 0 && this.stopping === attempt)
         this.stopping = undefined
       return result
     } catch (error) {
@@ -653,9 +716,10 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   }
 
   /**
-   * The one cleanup of the session, shared by a failed launch, a cancellation and an explicit stop: the editor's session is asked to end gracefully (also before the test was released), then `lldb-dap`'s own process group gets SIGTERM and SIGKILL, then the test and the debug helper are confirmed gone by evidence ({@link findRemainingRustProcesses}). No process Codebook did not spawn is ever signalled.
+   * The one cleanup of the session, shared by a failed launch, a cancellation and an explicit stop: `lldb-dap`'s tree is listed once more while it may live, the editor's session is asked to end gracefully (also before the test was released), then `lldb-dap`'s own process group gets SIGTERM and SIGKILL, then the test and the debug helper are confirmed gone by evidence ({@link findRemainingRustProcesses}). No process Codebook did not spawn is ever signalled.
+   * Every call observes again what can still be observed; what no later call can observe (never identified while `lldb-dap` lived) is reported in `unconfirmableProcesses` and never makes the stop unfinished, so the run is not held by evidence no retry can change.
    * @param endAt - The absolute deadline (`Date.now()` time); with no budget left nothing is waited for and the result reads unconfirmed unless everything is already known to be gone.
-   * @returns Whether cleanup is confirmed, and what may still run.
+   * @returns Whether cleanup is confirmed, what may still run, and what can never be checked.
    */
   private async performStop(endAt: number): Promise<RustDebuggerStop> {
     this.registration?.revoke()
@@ -666,29 +730,35 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       this.disposeListeners()
       return { cleanupConfirmed: true, remainingProcesses: [] }
     }
-    // The helper of a target no `process` event named is listed now, while `lldb-dap` still lives.
-    this.recordAdapterHelpers()
+    // The helper and a test no `process` event named are listed now, while `lldb-dap` may still live; the wait leaves most of the budget to the disconnect and the kill.
+    await settledWithin(this.listAdapterTree(), treeListingWaitMs(endAt))
     await this.endSessionGracefully(claimed, endAt)
     const isAdapterGone = await claimed.terminateOwnedTree(
       Math.max(0, endAt - Date.now()),
     )
-    const remaining = await findRemainingRustProcesses(
-      {
-        targetMayExist: this.launchState === 'sent',
-        exitedSeen: this.exitedSeen,
-        testProcess: this.testProcess,
-        helpers: this.helpers,
-      },
+    // Latched: a listing begun from now on could not show `lldb-dap`.
+    if (isAdapterGone) this.adapterGone = true
+    // A listing begun while `lldb-dap` may have lived can still record what it saw.
+    await settledWithin(this.treeListing, Math.max(0, endAt - Date.now()))
+    const judged = await findRemainingRustProcesses(
+      this.sessionEvidence(),
       this.processProbe,
       endAt,
     )
     this.disposeListeners()
-    const adapterLeft = isAdapterGone
-      ? []
-      : [`lldb-dap (pid ${claimed.adapterPid ?? 'unknown'}) is still running`]
+    return debuggerStopOf(claimed.adapterPid, isAdapterGone, judged)
+  }
+
+  /** What the session showed about the processes it may have left, for {@link findRemainingRustProcesses}. */
+  private sessionEvidence(): RustSessionEvidence {
     return {
-      cleanupConfirmed: isAdapterGone && remaining.length === 0,
-      remainingProcesses: [...adapterLeft, ...remaining],
+      launch: this.launchState,
+      exitedSeen: this.exitedSeen,
+      testProcess: this.testProcess,
+      adapterTree: this.adapterTree,
+      // Once `lldb-dap` is gone and no listing is under way, nothing unidentified can be identified any more.
+      canStillRecord: !this.adapterGone || this.treeListing !== undefined,
+      testBinary: this.launchInput?.executable ?? 'the test binary',
     }
   }
 
@@ -866,6 +936,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     // The launch's answer is the cleanup's evidence, kept also after the run ended.
     if (response.command === 'launch') {
       this.recordLaunchAnswer(response)
+      // `lldb-dap` has now started its helper and the test stopped at entry (or failed to): list them while it lives.
+      void this.listAdapterTree()
       return
     }
     if (this.terminal) return
@@ -888,6 +960,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * @example this.recordLaunchAnswer({ seq: 3, type: 'response', request_seq: 2, command: 'launch', success: false, message: 'no such file' }) // the run fails as launch-failed
    */
   private recordLaunchAnswer(response: DebugProtocol.Response): void {
+    this.launchAnswered = true
     if (response.success) return
     this.launchState = 'refused'
     const reason = sanitizeCause(
@@ -941,9 +1014,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
 
   /** Follows one event `lldb-dap` sent: the test's output, breakpoint changes, resumes, the test process, its exit and the session's end, and pauses. */
   private handleDapEvent(event: DebugProtocol.Event): void {
-    // The test's identity and end are the cleanup's evidence, kept also after a stop was admitted.
-    if (event.event === 'process') this.recordTestProcess(event.body)
-    if (event.event === 'exited') this.recordExit(event.body)
+    this.recordEvidenceOf(event)
     if (this.terminal) return
     switch (event.event) {
       case 'output':
@@ -1020,7 +1091,21 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         )
   }
 
-  /** Records the test process the adapter started, with its start read now while its id certainly names the test, and the adapter's helpers, as the cleanup's evidence ({@link findRemainingRustProcesses}). */
+  /**
+   * Keeps what an event tells about the processes the session may leave, also after a stop was admitted: the test's identity (`process`), its end (`exited`), and at a pause, while no listing covered the launch yet, another listing of `lldb-dap`'s tree.
+   * Called by {@link VscodeRustLldbDebugger.handleDapEvent} for every event.
+   * @param event - The event `lldb-dap` sent.
+   * @example this.recordEvidenceOf({ seq: 9, type: 'event', event: 'exited', body: { exitCode: 0 } }) // the stop no longer waits for the test
+   */
+  private recordEvidenceOf(event: DebugProtocol.Event): void {
+    if (event.event === 'process') this.recordTestProcess(event.body)
+    if (event.event === 'exited') this.recordExit(event.body)
+    // A listing that failed or saw no `lldb-dap` is tried again at the next pause.
+    if (event.event === 'stopped' && !this.adapterTree?.coversLaunch)
+      void this.listAdapterTree()
+  }
+
+  /** Records the test process the adapter started, with its start read now while its id certainly names the test, and lists the adapter's tree, as the cleanup's evidence ({@link findRemainingRustProcesses}). */
   private recordTestProcess(
     body: DebugProtocol.ProcessEvent['body'] | undefined,
   ): void {
@@ -1035,23 +1120,48 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       program,
       start: this.processProbe.readStart(pid).catch(() => undefined),
     }
-    this.recordAdapterHelpers()
+    void this.listAdapterTree()
   }
 
   /**
-   * Lists `lldb-dap`'s direct children as the cleanup's evidence: `lldb-dap` lives now, so its children are its own, the debug helper (`debugserver` on macOS).
-   * Called by {@link VscodeRustLldbDebugger.recordTestProcess} once the test process is recorded, and by {@link VscodeRustLldbDebugger.performStop} before it ends the session, for a target no `process` event named (a run whose stops did not bind has a target and its helper, but no `process` event). Nothing is listed before the adapter's pid is known, before a `launch` reached `lldb-dap`, or a second time; after a refused launch the children are still listed, since a helper may outlive the refusal.
-   * @example this.recordAdapterHelpers() // this.helpers settles to [{ pid, start, program: 'debugserver' }]
+   * Lists `lldb-dap`'s tree as the cleanup's evidence ({@link recordAdapterTree}): its children (the debug helper, `debugserver` on macOS) and their children that run the test binary, each with its start. A listing that did not show `lldb-dap` records nothing, so a listing taken after `lldb-dap` died never reads as "no helper"; a listing that failed is not kept, and the next opportunity lists again.
+   * Called at the answer to the `launch`, at the `process` event, at a pause while no listing covered the launch, and by every {@link VscodeRustLldbDebugger.performStop} before it ends the session. Nothing is listed before the adapter's pid is known, before a `launch` reached `lldb-dap`, or once a stop saw `lldb-dap`'s group gone; after a refused launch the tree is still listed, since a helper may outlive the refusal.
+   * @returns The listing, queued behind one under way; it never rejects.
+   * @example await this.listAdapterTree() // this.adapterTree.helpers => [{ pid: 4101, start, program: 'debugserver' }]
    */
-  private recordAdapterHelpers(): void {
-    const adapterPid = (this.claimed ?? this.registration?.getClaimed())
-      ?.adapterPid
-    if (adapterPid === undefined || this.helpers) return
-    if (this.launchState === 'not-sent') return
-    const helpers = recordAdapterChildren(adapterPid, this.processProbe)
-    // A failed listing is judged at the stop; until then it is no unhandled rejection.
-    helpers.catch(() => undefined)
-    this.helpers = helpers
+  private listAdapterTree(): Promise<void> {
+    const adapterPid = this.listableAdapterPid()
+    const earlier = this.treeListing ?? Promise.resolve()
+    if (adapterPid === undefined) return earlier
+    // A listing begun after `lldb-dap` answered the launch saw every helper the launch started.
+    const coversLaunch = this.launchAnswered
+    const testProgram = basename(this.launchInput?.executable ?? '')
+    const listing = earlier
+      .then(() => recordAdapterTree(adapterPid, testProgram, this.processProbe))
+      .then((observed) => {
+        if (observed)
+          this.adapterTree = mergeAdapterTrees(
+            this.adapterTree,
+            observed,
+            coversLaunch,
+          )
+      })
+    this.treeListing = listing
+    void listing.then(() => {
+      if (this.treeListing === listing) this.treeListing = undefined
+    })
+    return listing
+  }
+
+  /**
+   * Gives the `lldb-dap` whose tree may be listed now: its pid is known, a `launch` reached it, and no stop saw its group gone.
+   * Called by {@link VscodeRustLldbDebugger.listAdapterTree}.
+   * @returns The pid, or `undefined` when nothing is to be listed.
+   * @example this.listableAdapterPid() // => 4100
+   */
+  private listableAdapterPid(): number | undefined {
+    if (this.launchState === 'not-sent' || this.adapterGone) return undefined
+    return (this.claimed ?? this.registration?.getClaimed())?.adapterPid
   }
 
   /** Keeps the adapter's report of the target's end and its exit code. */

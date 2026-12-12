@@ -44,6 +44,14 @@ const ALLOWED_LAUNCH_CONFIG_KEYS = new Set([
 /** Requests the adapter answers with an error and never forwards: Codebook runs the test once, and `lldb-dap` would start a process the run never registered (it advertises `supportsRestartRequest`, so the editor's Restart button sends `restart`). */
 const REFUSED_REQUESTS = new Set(['restart', 'attach'])
 
+/** The answer to a request that would run the test a second time: `restart`, `attach`, or a second `launch`. */
+const RUNS_ONCE =
+  'Codebook runs the test once; start a new Codebook run to run it again.'
+
+/** The answer to a `launch` that arrives after the owner admitted a stop or a failure of the run: no test is started for a run that ended. */
+const LAUNCH_AFTER_END =
+  'This Codebook rust-test run ended before its test was launched; nothing ran. Start a new run from Codebook.'
+
 /** Immutable launch specification bound to one single-use `codebookRustOwner` token. */
 export type ExpectedLldbLaunch = {
   workspace: string
@@ -57,13 +65,14 @@ export type ExpectedLldbLaunch = {
   /** `lldb-dap`'s own environment: the trusted allowlist of {@link buildRustEnvironment}; a repository's `[env]` value never reaches the debugger process. */
   adapterEnv: Readonly<Record<string, string>>
   initCommands: readonly string[]
+  /** Hears each editor request the adapter does not refuse, before it goes on to `lldb-dap`; a refused one ({@link InlineLldbDebugAdapter.refusalOf}) is never heard. */
   onDapRequest?(message: DebugProtocol.Request): void
   /**
    * Called when the editor has sent every breakpoint and asks the debuggee to run (`configurationDone`).
    * The request reaches `lldb-dap` only once this settles without throwing, so a run whose stops did not bind never executes the test; after a refusal the debuggee stays stopped at its entry until the owner ends the session.
    */
   beforeRun?(): Promise<void>
-  /** Whether the owner admitted a stop or a failure of the run; a held `configurationDone` is never forwarded then, even when `beforeRun` resolved. */
+  /** Whether the owner admitted a stop or a failure of the run; a held `configurationDone` is never forwarded then, even when `beforeRun` resolved, and a `launch` arriving then is refused. */
   isStopAdmitted(): boolean
   onDapEvent(message: DebugProtocol.Event): void
   onDapResponse(message: DebugProtocol.Response): void
@@ -334,6 +343,8 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   private disposed = false
   /** Set once the stream could not be read; nothing after it is read. */
   private streamFailed = false
+  /** Set once a `launch` was forwarded to `lldb-dap`; a second one is refused. */
+  private launchForwarded = false
 
   constructor(
     private readonly proc: SpawnedLldbProcess,
@@ -356,15 +367,15 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     // Defense-in-depth: rewrite wire-level `launch` request arguments strictly to the immutable registered launch.
     if (payload.type === 'request') {
       const request = payload as DebugProtocol.Request
-      this.expected.onDapRequest?.(request)
-      if (REFUSED_REQUESTS.has(request.command)) {
-        this.answerWithError(
-          request,
-          'Codebook runs the test once; start a new Codebook run to run it again.',
-        )
+      const refusal = this.refusalOf(request)
+      // A refused request never reaches lldb-dap, and the owner never counts it as sent.
+      if (refusal) {
+        this.answerWithError(request, refusal)
         return
       }
+      this.expected.onDapRequest?.(request)
       if (request.command === 'launch') {
+        this.launchForwarded = true
         const sealed: DebugProtocol.Request = {
           seq: request.seq,
           type: 'request',
@@ -387,6 +398,20 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       }
     }
     this.proc.writeStdin(encodeDapMessage(message))
+  }
+
+  /**
+   * Gives the error an editor request is answered with instead of reaching `lldb-dap`: a request of {@link REFUSED_REQUESTS} always, and a `launch` once a `launch` was forwarded (the test runs once) or the owner admitted a stop or a failure of the run (a run that ended starts no test).
+   * Called by {@link InlineLldbDebugAdapter.handleMessage} before the owner hears of the request.
+   * @param request - The editor's request.
+   * @returns The message the editor shows, or `undefined` for a request that goes on.
+   * @example this.refusalOf({ seq: 3, type: 'request', command: 'launch' }) // => RUNS_ONCE after a first launch was forwarded
+   */
+  private refusalOf(request: DebugProtocol.Request): string | undefined {
+    if (REFUSED_REQUESTS.has(request.command)) return RUNS_ONCE
+    if (request.command !== 'launch') return undefined
+    if (this.launchForwarded) return RUNS_ONCE
+    return this.expected.isStopAdmitted() ? LAUNCH_AFTER_END : undefined
   }
 
   /**
@@ -415,7 +440,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
 
   /**
    * Answers an editor request with a DAP error response instead of forwarding it, so the editor waits on no request.
-   * Called by {@link InlineLldbDebugAdapter.handleMessage} for a refused request ({@link REFUSED_REQUESTS}) and by {@link InlineLldbDebugAdapter.forwardOnceAllowed} for a held `configurationDone` the owner refused.
+   * Called by {@link InlineLldbDebugAdapter.handleMessage} for a refused request ({@link InlineLldbDebugAdapter.refusalOf}) and by {@link InlineLldbDebugAdapter.forwardOnceAllowed} for a held `configurationDone` the owner refused.
    * @param request - The editor's request.
    * @param message - What the editor shows.
    * @example this.answerWithError(restartRequest, 'Codebook runs the test once; start a new Codebook run to run it again.')

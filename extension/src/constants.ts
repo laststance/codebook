@@ -2166,6 +2166,11 @@ export const RUST_TOOLCHAIN_STATUS_WAIT_MS = 2_000
 
 /** How long Codebook waits for `lldb-dap` to acknowledge the `continue` that resumes a `rust-test` pause; past it the test's state is unknown and the run fails (`pause-failed`) instead of leaving `codebook_continue` waiting. */
 export const RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS = 10_000
+
+/** The longest a `rust-test` stop waits for its listing of `lldb-dap`'s process tree before it ends the debug session; the listing that is still under way then may still record what it saw. */
+export const RUST_LLDB_STOP_TREE_LISTING_MAX_MS = 2_000
+/** Which share of a `rust-test` stop's budget left its listing of `lldb-dap`'s tree may wait at most (the budget divided by this), so a short budget still leaves the disconnect and the kill most of their time. */
+export const RUST_LLDB_STOP_TREE_LISTING_BUDGET_DIVISOR = 4
 /** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
 export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
 /** The folder of node-script histories beside `node-servers.v1`, so older Codebooks never read it. */

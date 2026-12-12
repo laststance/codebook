@@ -84,6 +84,32 @@ function stopsNotReachedOf(
 }
 
 /**
+ * Gives the cleanup fields of the `rustTest` block once the run ended: whether every process is known gone, and each process Codebook can never check, its private roots hidden (the test binary's path names the workspace).
+ * Called by {@link projectRustTestState}.
+ * @param view - The run's view.
+ * @param sanitize - Replaces the private roots of a text.
+ * @returns `cleanupConfirmed` when the view has it, and `cleanupUnconfirmable` when it names a process.
+ * @example cleanupFieldsOf({ cleanupConfirmed: false, cleanupUnconfirmable: ['… running /Users/ada/repo/target/debug/deps/t)'] }, sanitize) // => { cleanupConfirmed: false, cleanupUnconfirmable: ['… running <workspace>/target/debug/deps/t)'] }
+ */
+function cleanupFieldsOf(
+  view: Pick<RustTestView, 'cleanupConfirmed' | 'cleanupUnconfirmable'>,
+  sanitize: (text: string) => string,
+): { cleanupConfirmed?: boolean; cleanupUnconfirmable?: string[] } {
+  return {
+    ...(view.cleanupConfirmed === undefined
+      ? {}
+      : { cleanupConfirmed: view.cleanupConfirmed }),
+    ...(view.cleanupUnconfirmable
+      ? {
+          cleanupUnconfirmable: view.cleanupUnconfirmable.map((sentence) =>
+            sanitize(sentence),
+          ),
+        }
+      : {}),
+  }
+}
+
+/**
  * Projects a `rust-test` run into the fields the run resource and `codebook_status` show: the state, the next actions, the server participant with the continuation arguments of a pause at a declared stop, and the `rustTest` block with the Cargo target, the stops, the pause with its values, the verdict and the output tail.
  * Called by {@link StudyService.state} for a run of the `rust-test` profile.
  * @param input - The service's record of the run ({@link RustTestProjectionInput}).
@@ -163,9 +189,7 @@ export function projectRustTestState(input: RustTestProjectionInput) {
       // Quoted as the test wrote it: the run already masked its secrets and hid its private roots, and a cause's rewording (a dropped `Error: `, collapsed spaces) would change what the chat quotes.
       outputTail: view.outputTail,
       outputTruncated: view.outputTruncated,
-      ...(view.cleanupConfirmed === undefined
-        ? {}
-        : { cleanupConfirmed: view.cleanupConfirmed }),
+      ...cleanupFieldsOf(view, input.sanitize),
     },
   }
 }

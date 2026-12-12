@@ -83,6 +83,8 @@ export type RustTestView = {
   outputTruncated: boolean
   /** After the run ended: whether every process it started is known to be gone. */
   cleanupConfirmed?: boolean
+  /** After the run ended: one sentence per process whose end Codebook can never check (the debugger ended before the process was identified), naming the test binary's path where it is the test; the stop completed anyway, and {@link RustTestView.cleanupConfirmed} reads `false`. Absent when there is none. */
+  cleanupUnconfirmable?: string[]
 }
 
 /**
@@ -98,7 +100,7 @@ export interface RustTestRuntime {
   onDidChange(listener: () => void): { dispose(): void }
   /** Continues the current pause at a declared stop: disarms that stop, then resumes. Throws `STALE_PAUSE` for another pause and `LEARNER_PAUSED` while the learner holds one. */
   continue(pause: PauseIdentity): Promise<void>
-  /** Ends the run: the debug session, every process it started and the output terminal, within one stop deadline. Idempotent; throws `RUST_TEST_FAILED` (`reason: 'cleanup-unconfirmed'`) when a process may still be alive, and can then be called again. */
+  /** Ends the run: the debug session, every process it started and the output terminal, within one stop deadline. Idempotent; throws `RUST_TEST_FAILED` (`reason: 'cleanup-unconfirmed'`) when a process may still be alive that a later stop can check again, and can then be called again. A process no later stop can check is named in {@link RustTestView.cleanupUnconfirmable} and never makes it throw. */
   stop(): Promise<void>
 }
 
