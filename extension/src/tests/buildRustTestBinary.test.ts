@@ -191,6 +191,84 @@ test('the binary of the planned package is chosen among same-named targets of ot
   assert.equal(built.executable, coreBinary)
 })
 
+// protects=a test of a binary target builds and records with `--bin <name>`, and one of an integration test with `--test <name>`, so Cargo compiles the planned target and no other; fails_when=a target kind maps to another flag or loses its name; no_claim=the library flag (the first test of this file)
+test('a binary or integration test target is selected by its own Cargo flag and name', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const mainBinary = await writeBinary(workspace, 'fallow-5e5e5e')
+  const corePlan = {
+    packageId: workspace.packageIds['fallow-core'],
+    packageName: 'fallow-core',
+    packageRoot: workspace.packageRoots['fallow-core'],
+    debugInfoPackages: ['fallow-core'],
+  }
+  const binPlan = rustPlan(workspace, {
+    ...corePlan,
+    target: {
+      kind: 'bin',
+      name: 'fallow',
+      srcRealPath: workspace.file('crates/core/src/main.rs'),
+    },
+  })
+  const testPlan = rustPlan(workspace, {
+    ...corePlan,
+    target: {
+      kind: 'test',
+      name: 'api',
+      srcRealPath: workspace.file('crates/core/tests/api.rs'),
+    },
+  })
+
+  // Act
+  const binBuild = await buildWith(workspace, binPlan, {
+    build: (control) => {
+      control.stdout(
+        artifactLine({
+          packageId: workspace.packageIds['fallow-core'] ?? '',
+          name: 'fallow',
+          kind: 'bin',
+          srcPath: workspace.file('crates/core/src/main.rs'),
+          executable: mainBinary,
+        }),
+      )
+      control.exit(0)
+    },
+    capture: async (control) => {
+      const record = cargoRunnerRecord(workspace, control.request)
+      await writeCaptureRecord(control.request, {
+        ...record,
+        arguments: [mainBinary, ...record.arguments.slice(1)],
+      })
+      control.exit(0)
+    },
+  })
+  const testBuild = await buildWith(workspace, testPlan, {
+    build: (control) => control.exit(101),
+  })
+
+  // Assert
+  assert.ok(binBuild.built, String(binBuild.failure))
+  assert.deepEqual(binBuild.cargo.requestsOf('build')[0]?.arguments, [
+    'test',
+    '--no-run',
+    '--message-format=json',
+    '--package',
+    'fallow-core',
+    '--bin',
+    'fallow',
+    '--config',
+    'profile.test.package.fallow-core.debug=true',
+  ])
+  assert.deepEqual(
+    binBuild.cargo.requestsOf('capture')[0]?.arguments.slice(1, 5),
+    ['--package', 'fallow-core', '--bin', 'fallow'],
+  )
+  assert.deepEqual(
+    testBuild.cargo.requestsOf('build')[0]?.arguments.slice(3, 7),
+    ['--package', 'fallow-core', '--test', 'api'],
+  )
+})
+
 // protects=a build that emitted no test binary of the planned target fails as artifact-missing instead of running something else; fails_when=an empty artifact list is accepted; no_claim=why Cargo emitted none
 test('a build that emits no matching test binary fails as artifact-missing', async (context) => {
   // Arrange
