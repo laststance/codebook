@@ -41,6 +41,7 @@ import {
   MAX_RUNS,
   MAX_SECRET_EPOCH_RETRIES,
   MAX_UI_TEXT_CHARS,
+  MS_PER_MINUTE,
   EXTENSION_CLICK_ACTION,
   NODE_SERVER_ACTION,
   NODE_SCRIPT_PROFILE,
@@ -781,6 +782,23 @@ function assertRustTestPrerequisitesReady(prerequisites: {
       'PREREQUISITE_MISSING',
       prerequisites.missing.join(' '),
     )
+}
+
+/**
+ * Words the end of a rust-test run whose test had not exited when the whole-run deadline passed, as the run's own failure: the run saves no history and has no click, so the shared deadline error ("history only") does not apply to it; called by {@link StudyService.endRustTestAtDeadline}.
+ * @returns `RUST_TEST_FAILED` with `details.reason: 'run-deadline'`, naming the limit in minutes from {@link REPOSITORY_RUN_TIMEOUT_MS}.
+ * @example rustTestRunDeadlineError().details // => { reason: 'run-deadline' }
+ */
+function rustTestRunDeadlineError(): StudyError {
+  const limitMinutes = REPOSITORY_RUN_TIMEOUT_MS / MS_PER_MINUTE
+  return new StudyError(
+    'RUST_TEST_FAILED',
+    `The Rust test run reached its whole-run limit of ${limitMinutes} minutes before the test exited, so Codebook stopped the test and its debugger. Nothing was saved. Start one new run.`,
+    undefined,
+    undefined,
+    undefined,
+    { reason: 'run-deadline' },
+  )
 }
 
 /**
@@ -5511,7 +5529,7 @@ export class StudyService {
     if (this.hasRunEnded(record)) return
     // A server whose request was answered or failed reaches the deadline as a normal stop: its request was observed, so no error is added.
     if (this.endNodeServerAtDeadline(record)) return
-    // A Rust test that exited by itself reaches the deadline as a normal stop: its verdict was observed, and the deadline only closes its output.
+    // A Rust test run ends at the deadline by its own rule: a test that exited is released without an error, one still on its way gets the run's own deadline error.
     if (this.endRustTestAtDeadline(record)) return
     // A script run bounds itself by the same deadline and ends as a `run-deadline` limit, not as an error.
     if (record.nodeScript?.run) return
@@ -5545,16 +5563,22 @@ export class StudyService {
   }
 
   /**
-   * Releases a rust-test run whose test exited by itself (its verdict is set) when the whole-run deadline passes, without an error; called by {@link StudyService.expireAtDeadline}.
+   * Ends a rust-test run when the whole-run deadline passes: a test that exited by itself (its verdict is set) is released without an error, and a run whose test has not exited gets {@link rustTestRunDeadlineError}, which the next maintenance turn releases; called by {@link StudyService.expireAtDeadline}.
+   * A rust-test run saves no history and has no click, so the shared deadline error ("history only") would send the chat to read a history that does not exist.
    * @param record - The run whose deadline passed.
-   * @returns `true` for such a run (its release was started); `false` otherwise, so the deadline error applies.
-   * @example this.endRustTestAtDeadline(record) // => true once the test exited
+   * @returns `true` for a rust-test run; `false` for a run of another profile, so the shared deadline error applies.
+   * @example this.endRustTestAtDeadline(record) // => true, with record.error.details.reason === 'run-deadline' while the test is paused
    */
   private endRustTestAtDeadline(record: StudyRecord): boolean {
-    if (!record.rustTest?.run?.view().verdict) return false
-    void this.stopRecord(record).catch((error) => {
-      this.failByRelease(record, error)
-    })
+    if (!record.rustTest) return false
+    if (record.rustTest.run?.view().verdict) {
+      void this.stopRecord(record).catch((error) => {
+        this.failByRelease(record, error)
+      })
+      return true
+    }
+    // An earlier error of the run stays its cause.
+    record.error ??= rustTestRunDeadlineError()
     return true
   }
 

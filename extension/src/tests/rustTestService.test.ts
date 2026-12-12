@@ -591,6 +591,32 @@ test('an exited Rust test is released without an error when the run deadline pas
   assert.equal(service.state(record).state, 'ended')
 })
 
+// protects=a Rust test still paused when the whole-run deadline passes ends with its own RUST_TEST_FAILED error, details.reason run-deadline and a sentence naming the 10-minute limit, and the run is released and reads failed; fails_when=the run gets the shared "history only" deadline error (a run that saves no history), stays unreleased, or reads stopped; no_claim=the real timer
+test('a paused Rust test at the run deadline fails with its own run-deadline error and is released', async (context) => {
+  // Arrange
+  let nowMs = 1_000_000
+  const harness = await createRustTestHarness({ now: () => nowMs })
+  context.after(() => harness.close())
+  const { service, record, run } = await startFakeRustTestRun(harness)
+  run.pauseAt(0)
+
+  // Act
+  nowMs = record.deadlineAt + 1
+  service.maintain()
+  await waitUntil(() => record.stopped, 'the run past its deadline released')
+  const resource = await runJson(service, record)
+
+  // Assert
+  assert.equal(resource.error.code, 'RUST_TEST_FAILED')
+  assert.deepEqual(resource.error.details, { reason: 'run-deadline' })
+  assert.equal(
+    resource.error.message,
+    'The Rust test run reached its whole-run limit of 10 minutes before the test exited, so Codebook stopped the test and its debugger. Nothing was saved. Start one new run.',
+  )
+  assert.deepEqual(run.calls, ['prepare', 'stop'])
+  assert.equal(resource.state, 'failed')
+})
+
 // ------------------------------------------------------------------ history
 
 // protects=a Rust test run is no saved-study candidate in API 1.52: the reader's checkpoint is refused for it; fails_when=beginHistory reserves a checkpoint revision for it; no_claim=Part 2's saved replay
