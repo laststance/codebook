@@ -1,27 +1,35 @@
 import assert from 'node:assert/strict'
+import { mkdtemp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 import type * as vscode from 'vscode'
 
-import { NODE_SERVER_STOP_DEADLINE_MS } from '../constants'
 import { StudyError } from '../errors'
+import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import {
   NodeTestOutputTerminal,
   RunOutputTerminal,
   type OutputTerminalEditor,
   type OutputTerminalPlacement,
 } from '../nodeTestOutputTerminal'
+import type * as OwnedNodeTestRunModule from '../ownedNodeTestRun'
 import { nodeServerEventDetail } from '../utils/nodeServerEventDetail'
 import {
   ProcessOutputTerminalSlot,
   openBestEffortOutputTerminal,
   openNodeProcessOutputTerminal,
   openNodeTestOutputTerminal,
+  type OutputTerminalCloseBound,
 } from '../utils/openRunOutputTerminal'
+import type { NodeTestExecutionPlan } from '../utils/planNodeTestExecution'
 
 import { createManualClock } from './utils/createManualClock'
+import { loadModule } from './utils/loadModule'
 import { createScriptHarness, settle } from './utils/nodeScriptRunHarness'
 import { createHarness, until } from './utils/nodeServerRunHarness'
+import { removeTestFolder } from './utils/removeTestFolder'
 
 function createFakeEditor(
   options: {
@@ -950,7 +958,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
         true,
       )
 
-      harness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 1)
+      harness.clock.advance(9_999)
       await settle(4)
       assert.equal(stopSettled, false)
 
@@ -998,7 +1006,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       await rejectHarness.run.prepare()
       const rejectStop = rejectHarness.run.stop()
       await settle(6)
-      rejectHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      rejectHarness.clock.advance(10_000)
       await rejectStop
       rejectRelease(new Error('late layout failure'))
       await settle(4)
@@ -1046,7 +1054,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       assert.equal(releaseCalls, 1)
       assert.equal(stopSettled, false)
 
-      harness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 3_001)
+      harness.clock.advance(6_999)
       await settle(4)
       assert.equal(stopSettled, false)
 
@@ -1100,7 +1108,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       )
       await settle(8)
       assert.equal(failPrepSettled, false)
-      failPrepHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      failPrepHarness.clock.advance(10_000)
       await settle(6)
       assert.equal(failPrepSettled, true)
       const failPrepError = await failPrep
@@ -1136,7 +1144,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       await retryHarness.run.prepare()
       const firstStop = retryHarness.run.stop().catch((error: unknown) => error)
       await settle(4)
-      retryHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      retryHarness.clock.advance(10_000)
       const firstStopError = await firstStop
       assert.ok(firstStopError instanceof StudyError)
       // Advance 2,000 ms then retry stop() once the process group has exited: stop() must wait for release() instead of getting 0 ms budget
@@ -1197,7 +1205,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       assert.equal(stopSettled, false)
 
       // Remaining budget is 6,000 ms (not a fresh 10,000 ms)
-      harness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 4_001)
+      harness.clock.advance(5_999)
       await settle(4)
       assert.equal(stopSettled, false)
       harness.clock.advance(1)
@@ -1256,7 +1264,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       assert.equal(finCreated[0]!.disposed, true)
       assert.equal(finReleaseCalls, 1)
       assert.equal(finStopSettled, false)
-      finHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 1)
+      finHarness.clock.advance(9_999)
       await settle(4)
       assert.equal(finStopSettled, false)
       finHarness.clock.advance(1)
@@ -1305,7 +1313,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       await settle(8)
       assert.equal(portCreated[0]!.disposed, true)
       assert.equal(portPrepSettled, false)
-      portHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      portHarness.clock.advance(10_000)
       await settle(6)
       assert.equal(portPrepSettled, true)
       const portError = await portPrep
@@ -1584,7 +1592,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       )
       assert.equal(wakeStopSettled, false)
       // Stop bounds the handed-off release cleanly at NODE_SERVER_STOP_DEADLINE_MS from stop() without false stop failure
-      wakeHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+      wakeHarness.clock.advance(10_000)
       await wakeStop
       await wakePrepare
       assert.equal(wakeStopSettled, true)
@@ -1634,7 +1642,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
         },
       )
       await singleReleaseReady
-      singleBudgetHarness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS - 1)
+      singleBudgetHarness.clock.advance(9_999)
       await settle(4)
       assert.equal(singleBudgetSettled, false)
       // At exactly NODE_SERVER_STOP_DEADLINE_MS (10,000 ms), openOutputTerminal gives up, portTaken fails, and slot.close() does NOT spend a second 10,000 ms wait
@@ -1933,6 +1941,308 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       assert.equal(slotDisposeCalls, 2)
       assert.equal(slotNotedClosed, 1)
       assert.equal(slotReleaseCalls, 1)
+    },
+  )
+
+  // Value: protects=PR #439 hosted CodeRabbit Major on OwnedNodeTestRun stop deadline: OwnedNodeTestRun.stop() records its absolute stop deadline BEFORE aborting prepare() so time spent unwinding startDebugging() or finalizeAfterOpen() is subtracted from the terminal-release wait budget in both releaseOwned() and openNodeTestOutputTerminal's catch path, while non-stop prepare failures keep an independent 10 s bound; fails_when=releaseOwned() starts a fresh 10 s clock after prepare() finishes or openNodeTestOutputTerminal uses a fixed 10 s releaseBound, letting Stop wait ~13 s past its 10 s deadline; seam=loadModule on ownedNodeTestRun.js with real openNodeTestOutputTerminal and mocked performance.now; no_claim=Vitest/Bun process execution
+  await t.test(
+    'OwnedNodeTestRun.stop() shares one stop-start deadline across prepare unwind and terminal release, while non-stop prepare failures keep an independent 10 s bound',
+    async () => {
+      const origNow = performance.now.bind(performance)
+      let nowMs = 1_000
+      performance.now = (): number => nowMs
+      const tempDirs: string[] = []
+
+      const runScenario = async (
+        mode:
+          | 'stop-during-attach'
+          | 'stop-during-finalize'
+          | 'non-stop-finalize-error'
+          | 'stop-joins-cleanup',
+      ) => {
+        const reportDir = await mkdtemp(join(tmpdir(), 'codebook-c174-stop-'))
+        tempDirs.push(reportDir)
+        const capturedReleaseBounds: Array<number | undefined> = []
+        const capturedOpenBounds: Array<number | undefined> = []
+        let unblockStartDebugging!: () => void
+        let startDebuggingEntered!: () => void
+        const startDebuggingReady = new Promise<void>((resolveReady) => {
+          startDebuggingEntered = resolveReady
+        })
+        let unblockFinalize!: () => void
+        let finalizeEntered!: () => void
+        const finalizeReady = new Promise<void>((resolveReady) => {
+          finalizeEntered = resolveReady
+        })
+        let unblockOwnedClose!: () => void
+        let ownedCloseEntered!: () => void
+        const ownedCloseReady = new Promise<void>((resolveReady) => {
+          ownedCloseEntered = resolveReady
+        })
+        const fakeEditor = createFakeEditor()
+        const vscodeStub = {
+          ViewColumn: { One: 1 },
+          Uri: { file: (fsPath: string) => ({ fsPath }) },
+          workspace: {
+            textDocuments: [],
+            getWorkspaceFolder: () => undefined,
+          },
+          window: fakeEditor.editor.window,
+          EventEmitter: fakeEditor.editor.EventEmitter,
+          debug: {
+            breakpoints: [],
+            registerDebugAdapterTrackerFactory: () => ({
+              dispose: () => undefined,
+            }),
+            onDidTerminateDebugSession: () => ({ dispose: () => undefined }),
+            startDebugging: async (): Promise<boolean> => {
+              if (mode === 'stop-joins-cleanup') return false
+              startDebuggingEntered()
+              await new Promise<void>((resolveDone) => {
+                unblockStartDebugging = resolveDone
+              })
+              return false
+            },
+            stopDebugging: async (): Promise<void> => undefined,
+          },
+        }
+        const ownedModule = await loadModule<typeof OwnedNodeTestRunModule>(
+          resolve(__dirname, '../ownedNodeTestRun.js'),
+          {
+            vscode: vscodeStub,
+            './ownedRepositoryBreakpoint': {
+              OwnedRepositoryBreakpoint: class {
+                remove(): void {}
+              },
+              OwnedBreakpointMovedError: class extends Error {},
+            },
+            './utils/prepareBunTestLaunch': {
+              prepareBunTestLaunch: async () => ({
+                runner: 'bun-test',
+                workspace: '/repo',
+                program: '/opt/bun/bin/bun',
+                args: ['test'],
+                cwd: '/repo',
+                workingFolder: '/repo',
+                stops: [
+                  {
+                    file: '/repo/src/example.ts',
+                    source: { path: 'src/example.ts', line: 1, column: 1 },
+                  },
+                ],
+                report: {
+                  directory: reportDir,
+                  file: join(reportDir, 'r.json'),
+                },
+                execution: {
+                  bunVersion: '1.4.5',
+                  testFile: 'test/example.test.ts',
+                  testTitles: ['works'],
+                },
+              }),
+              verifyBunTestWorkingFolder: async () => undefined,
+              verifyBunTestFile: async () => undefined,
+            },
+            './utils/launchNodeTest': {
+              launchNodeTest: async () => ({
+                processGroup: 9101,
+                inspectorEndpoint: async () => 'ws://127.0.0.1:59101/owned',
+                elapsedMs: () => 10,
+                output: () => '',
+                result: async () => ({
+                  exitCode: 0,
+                  signal: null,
+                  output: '',
+                }),
+                waitForExit: async () => undefined,
+                close: async (): Promise<void> => {
+                  if (mode !== 'stop-joins-cleanup') return
+                  ownedCloseEntered()
+                  await new Promise<void>((resolveDone) => {
+                    unblockOwnedClose = resolveDone
+                  })
+                },
+              }),
+            },
+            './utils/openRunOutputTerminal': {
+              openNodeTestOutputTerminal: async (
+                input: Parameters<typeof openNodeTestOutputTerminal>[0],
+              ) => {
+                const wrappedInput = {
+                  ...input,
+                  releaseBound:
+                    typeof input.releaseBound === 'function'
+                      ? () => {
+                          const resolved = (
+                            input.releaseBound as () => OutputTerminalCloseBound
+                          )()
+                          capturedOpenBounds.push(resolved.timeoutMs)
+                          return { ...resolved, timeoutMs: 0 }
+                        }
+                      : input.releaseBound
+                        ? (() => {
+                            capturedOpenBounds.push(
+                              input.releaseBound.timeoutMs,
+                            )
+                            return { ...input.releaseBound, timeoutMs: 0 }
+                          })()
+                        : undefined,
+                }
+                const opened = await openNodeTestOutputTerminal(wrappedInput)
+                return {
+                  terminal: opened.terminal,
+                  release: async (
+                    bound?: OutputTerminalCloseBound,
+                  ): Promise<void> => {
+                    capturedReleaseBounds.push(bound?.timeoutMs)
+                    await opened.release(
+                      bound ? { ...bound, timeoutMs: 0 } : undefined,
+                    )
+                  },
+                }
+              },
+            },
+          },
+        )
+        const config = {
+          version: 1,
+          adapter: 'bun-test',
+          book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
+          testFile: 'test/example.test.ts',
+          testTitles: ['works'],
+          testHash: '0'.repeat(64),
+          source: {
+            path: 'src/example.ts',
+            line: 1,
+            column: 1,
+            hash: '0'.repeat(64),
+          },
+          inspections: [],
+        } as unknown as NodeTestConfiguration
+        const plan = {
+          runner: 'bun-test',
+          workingFolder: '/repo',
+          testPath: './test/example.test.ts',
+          bunfigIdentity: undefined,
+          bun: { executable: '/opt/bun/bin/bun', version: '1.4.5' },
+          summary: {
+            bunVersion: '1.4.5',
+            testFile: 'test/example.test.ts',
+            testTitles: ['works'],
+          },
+        } as unknown as NodeTestExecutionPlan
+        const run = new ownedModule.OwnedNodeTestRun(
+          '/repo',
+          config,
+          '',
+          () => undefined,
+          [],
+          plan,
+          undefined,
+          async () => ({
+            viewColumn: 1,
+            finalizeAfterOpen: async (): Promise<void> => {
+              if (mode === 'stop-during-finalize') {
+                finalizeEntered()
+                await new Promise<void>((resolveDone) => {
+                  unblockFinalize = resolveDone
+                })
+                throw new Error('finalize aborted after unwind')
+              }
+              if (mode === 'non-stop-finalize-error')
+                throw new Error('finalize failed without stop')
+            },
+            release: async () => undefined,
+          }),
+        )
+        return {
+          run,
+          capturedReleaseBounds,
+          capturedOpenBounds,
+          startDebuggingReady,
+          finalizeReady,
+          ownedCloseReady,
+          unblockStartDebugging: (): void => unblockStartDebugging(),
+          unblockFinalize: (): void => unblockFinalize(),
+          unblockOwnedClose: (): void => unblockOwnedClose(),
+        }
+      }
+
+      try {
+        // Case 1: stop() called while startDebugging() takes 3_000 ms to unwind -> releaseOwned() passes remaining 7_000 ms (not 10_000 ms)
+        nowMs = 1_000
+        const attachCase = await runScenario('stop-during-attach')
+        const preparingAttach = attachCase.run.prepare()
+        await Promise.race([
+          attachCase.startDebuggingReady,
+          preparingAttach.then(
+            () => {
+              throw new Error(
+                'prepare unexpectedly resolved before startDebugging',
+              )
+            },
+            (error: unknown) => {
+              throw error
+            },
+          ),
+        ])
+        const attachSettled = preparingAttach.catch(() => undefined)
+        const stoppingAttach = attachCase.run.stop()
+        // A second concurrent stop() arriving later must keep the earliest active deadline (11_000 ms), not extend it.
+        nowMs = 2_500
+        const stoppingAttachConcurrent = attachCase.run.stop()
+        nowMs = 4_000
+        attachCase.unblockStartDebugging()
+        await Promise.all([
+          attachSettled,
+          stoppingAttach,
+          stoppingAttachConcurrent,
+        ])
+        assert.deepEqual(attachCase.capturedReleaseBounds, [7_000])
+
+        // Case 2: stop() called while openNodeTestOutputTerminal finalizeAfterOpen() takes 3_000 ms to unwind -> catch release receives remaining 7_000 ms (not 10_000 ms)
+        nowMs = 2_000
+        const finalizeCase = await runScenario('stop-during-finalize')
+        const preparingFinalize = finalizeCase.run.prepare()
+        await Promise.race([
+          finalizeCase.finalizeReady,
+          preparingFinalize.then(
+            () => {
+              throw new Error('prepare unexpectedly resolved before finalize')
+            },
+            (error: unknown) => {
+              throw error
+            },
+          ),
+        ])
+        const finalizeSettled = preparingFinalize.catch(() => undefined)
+        const stoppingFinalize = finalizeCase.run.stop()
+        nowMs = 5_000
+        finalizeCase.unblockFinalize()
+        await Promise.all([finalizeSettled, stoppingFinalize])
+        assert.deepEqual(finalizeCase.capturedOpenBounds, [7_000])
+
+        // Case 3: non-stop prepare() failure inside finalizeAfterOpen() keeps an independent 10_000 ms release budget
+        nowMs = 3_000
+        const nonStopCase = await runScenario('non-stop-finalize-error')
+        await assert.rejects(() => nonStopCase.run.prepare())
+        assert.deepEqual(nonStopCase.capturedOpenBounds, [10_000])
+
+        // Case 4: stop() joining an in-flight non-stop cleanup preserves the earlier cleanup deadline instead of extending it by another 10_000 ms
+        nowMs = 1_000
+        const joinCase = await runScenario('stop-joins-cleanup')
+        const failingPrepare = joinCase.run.prepare()
+        const failingPrepareSettled = failingPrepare.catch(() => undefined)
+        await joinCase.ownedCloseReady
+        nowMs = 9_000
+        const joiningStop = joinCase.run.stop()
+        joinCase.unblockOwnedClose()
+        await Promise.all([failingPrepareSettled, joiningStop])
+        assert.deepEqual(joinCase.capturedReleaseBounds, [2_000])
+      } finally {
+        performance.now = origNow
+        await Promise.all(tempDirs.map((dir) => removeTestFolder(dir)))
+      }
     },
   )
 })

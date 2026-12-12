@@ -16,6 +16,17 @@ export interface OutputTerminalCloseBound {
   readonly timeoutMs: number
 }
 
+/** Static close bound or lazy provider evaluated when cleanup actually starts so elapsed abort/unwind time is subtracted accurately. */
+type OutputTerminalCloseBoundSource =
+  OutputTerminalCloseBound | (() => OutputTerminalCloseBound)
+
+/** Evaluates a static or lazy close bound at the moment cleanup starts. */
+function resolveCloseBound(
+  bound: OutputTerminalCloseBoundSource | undefined,
+): OutputTerminalCloseBound | undefined {
+  return typeof bound === 'function' ? bound() : bound
+}
+
 /** Schedules a native timer and returns an idempotent cancellation function so {@link awaitWithinBound} works with or without an injected {@link RunClock}. */
 function scheduleNativeTimeout(
   resolve: () => void,
@@ -203,7 +214,7 @@ interface OpenNodeTestOutputTerminalInput {
     signal?: AbortSignal,
   ) => Promise<OutputTerminalPlacement>
   readonly fallbackViewColumn?: vscode.ViewColumn
-  readonly releaseBound?: OutputTerminalCloseBound
+  readonly releaseBound?: OutputTerminalCloseBoundSource
   readonly onPlacementFallback: (error: unknown) => void
 }
 
@@ -535,7 +546,7 @@ export async function openNodeTestOutputTerminal(
     if (placement)
       await awaitOptionalBound(
         safeReleasePlacement(placement),
-        input.releaseBound,
+        resolveCloseBound(input.releaseBound),
       )
     if (input.signal.aborted) throw error
     input.onPlacementFallback(error)
@@ -566,7 +577,7 @@ export async function openNodeTestOutputTerminal(
     safeDisposeTerminal(terminal)
     await awaitOptionalBound(
       safeReleasePlacement(activePlacement),
-      input.releaseBound,
+      resolveCloseBound(input.releaseBound),
     )
     throw error
   }

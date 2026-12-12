@@ -247,6 +247,10 @@ export class OwnedNodeTestRun {
   private preparation?: Promise<NodeTestSourceStop>
   /** The release under way ({@link release}); a failed one is dropped, so the next call runs it again. */
   private cleanup?: Promise<void>
+  /** Count of in-flight {@link stop} calls sharing {@link stopDeadlineAtMs}. */
+  private activeStopCalls = 0
+  /** Earliest absolute `performance.now()` deadline among active {@link stop} calls so prepare unwind and terminal release share one 10 s budget. */
+  private stopDeadlineAtMs?: number
   /** Set by the first {@link release}: from then on {@link advance} and {@link complete} refuse, also while a failed release waits to be run again. */
   private releaseBegun = false
   private acceptedStop?: NodeTestSourceStop
@@ -631,7 +635,9 @@ export class OwnedNodeTestRun {
         ),
       preparePlace: this.prepareOutputTerminalPlace,
       fallbackViewColumn: vscode.ViewColumn?.One,
-      releaseBound: { timeoutMs: NODE_SERVER_STOP_DEADLINE_MS },
+      releaseBound: () => ({
+        timeoutMs: this.remainingTerminalReleaseMs(performance.now()),
+      }),
       onPlacementFallback: (error) => {
         this.record('node-test.output-surface-placement-fallback', {
           cause: sanitizeCause(error, this.privateRoots),
@@ -2642,9 +2648,21 @@ export class OwnedNodeTestRun {
 
   /** Cancels the run and releases only its tracked native sessions, breakpoint and process group. @example await run.stop() */
   async stop(): Promise<void> {
-    this.abort.abort()
-    await this.preparation?.catch(() => undefined)
-    await this.release()
+    // Record the earliest active stop deadline before aborting so prepare() unwind time counts toward the same 10 s terminal-release budget.
+    const deadlineAtMs = performance.now() + NODE_SERVER_STOP_DEADLINE_MS
+    this.activeStopCalls += 1
+    this.stopDeadlineAtMs = Math.min(
+      this.stopDeadlineAtMs ?? deadlineAtMs,
+      deadlineAtMs,
+    )
+    try {
+      this.abort.abort()
+      await this.preparation?.catch(() => undefined)
+      await this.release()
+    } finally {
+      this.activeStopCalls -= 1
+      if (this.activeStopCalls === 0) this.stopDeadlineAtMs = undefined
+    }
   }
 
   /**
@@ -2827,6 +2845,17 @@ export class OwnedNodeTestRun {
     }
   }
 
+  /** Computes remaining terminal-release budget using the earlier of an active {@link stop} deadline and the 10 s bound from `fallbackStartedAtMs`, so joining an in-flight cleanup never extends it. */
+  private remainingTerminalReleaseMs(fallbackStartedAtMs: number): number {
+    const fallbackDeadlineAtMs =
+      fallbackStartedAtMs + NODE_SERVER_STOP_DEADLINE_MS
+    const deadlineAtMs = Math.min(
+      this.stopDeadlineAtMs ?? fallbackDeadlineAtMs,
+      fallbackDeadlineAtMs,
+    )
+    return Math.max(0, deadlineAtMs - performance.now())
+  }
+
   /** Releases the owned output terminal's column within the remaining stop deadline once `disposeOutputTerminalForRetry()` succeeded. */
   private async releaseOutputTerminalPlaceIfDisposed(
     startedAtMs: number,
@@ -2836,10 +2865,7 @@ export class OwnedNodeTestRun {
     const releaseTerminalPlace = this.releaseOutputTerminalPlace
     this.releaseOutputTerminalPlace = undefined
     await releaseTerminalPlace({
-      timeoutMs: Math.max(
-        0,
-        NODE_SERVER_STOP_DEADLINE_MS - (performance.now() - startedAtMs),
-      ),
+      timeoutMs: this.remainingTerminalReleaseMs(startedAtMs),
     })
   }
 
