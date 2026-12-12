@@ -31,7 +31,7 @@ export type RustSessionEvidence = {
   exitedSeen: boolean
   /** The test process the DAP `process` event named; absent when no such event came. */
   testProcess?: NamedRustTestProcess
-  /** `lldb-dap`'s direct children (the debug helper, `debugserver` on macOS) listed when the `process` event came, while `lldb-dap` lived; rejects when the listing failed. */
+  /** `lldb-dap`'s direct children (the debug helper, `debugserver` on macOS) listed while `lldb-dap` lived: when the `process` event came, or at the stop when none came; rejects when the listing failed. */
   helpers?: Promise<RecordedRustProcess[]>
 }
 
@@ -67,7 +67,7 @@ export const REAL_RUST_PROCESS_PROBE: RustProcessProbe = {
 
 /**
  * Records `lldb-dap`'s direct children with their starts while `lldb-dap` lives, so the stop can later tell them gone without signalling them.
- * Called by {@link VscodeRustLldbDebugger} when the DAP `process` event arrives.
+ * Called by {@link VscodeRustLldbDebugger} when the DAP `process` event arrives, or at its stop when none came.
  * @param adapterPid - The `lldb-dap` process Codebook spawned.
  * @param probe - The probes in use.
  * @returns The children; rejects when the listing failed.

@@ -599,6 +599,28 @@ test('a launch lldb-dap refused fails with its reason and its stop confirms once
   })
 })
 
+// protects=a refused launch created no test process, but lldb-dap's children are still listed at the stop, so a debug helper that outlived the refusal is named and cleanup reads unconfirmed (review F6, F1); fails_when=the helper listing is skipped after a refused launch; no_claim=whether the real lldb-dap leaves a helper after a refusal
+test('a debug helper that outlived a refused launch is named at the stop', async () => {
+  // Arrange
+  const harness = await rustDebugger(
+    { refusesLaunch: 'process launch failed' },
+    {
+      running: { 4101: 'Sat Dec 12 18:42:19 2026' },
+      children: { 4100: [{ pid: 4101, program: 'debugserver' }] },
+    },
+  )
+  await launchOf(harness)
+
+  // Act
+  const stop = await harness.debug.stop(300)
+
+  // Assert
+  assert.deepEqual(plain(stop), {
+    cleanupConfirmed: false,
+    remainingProcesses: ['debugserver (pid 4101) is still running'],
+  })
+})
+
 // protects=a debugger that never answers the launch handshake ends the launch at its time limit as launch-timeout; fails_when=the launch waits forever; no_claim=the real 15 s limit
 test('a launch that never starts ends at its time limit', async () => {
   // Arrange

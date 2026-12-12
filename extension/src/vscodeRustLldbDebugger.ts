@@ -338,7 +338,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private exitedSeen = false
   /** The test process the DAP `process` event named, with its start read begun right then. */
   private testProcess?: NamedRustTestProcess
-  /** `lldb-dap`'s direct children, listed when the `process` event came. */
+  /** `lldb-dap`'s direct children, listed while it lived: when the `process` event came, or at the stop when none came. */
   private helpers?: Promise<RecordedRustProcess[]>
   /** The stop under way, or the one that confirmed cleanup; callers share it. */
   private stopping?: Promise<RustDebuggerStop>
@@ -932,14 +932,14 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
 
   /**
    * Lists `lldb-dap`'s direct children as the cleanup's evidence: `lldb-dap` lives now, so its children are its own, the debug helper (`debugserver` on macOS).
-   * Called by {@link VscodeRustLldbDebugger.recordTestProcess} once the test process is recorded, and by {@link VscodeRustLldbDebugger.performStop} before it ends the session, for a target no `process` event named (a run whose stops did not bind has a target and its helper, but no `process` event). Nothing is listed before the adapter's pid is known, without a target, or a second time.
+   * Called by {@link VscodeRustLldbDebugger.recordTestProcess} once the test process is recorded, and by {@link VscodeRustLldbDebugger.performStop} before it ends the session, for a target no `process` event named (a run whose stops did not bind has a target and its helper, but no `process` event). Nothing is listed before the adapter's pid is known, before a `launch` reached `lldb-dap`, or a second time; after a refused launch the children are still listed, since a helper may outlive the refusal.
    * @example this.recordAdapterHelpers() // this.helpers settles to [{ pid, start, program: 'debugserver' }]
    */
   private recordAdapterHelpers(): void {
     const adapterPid = (this.claimed ?? this.registration?.getClaimed())
       ?.adapterPid
     if (adapterPid === undefined || this.helpers) return
-    if (this.launchState !== 'sent') return
+    if (this.launchState === 'not-sent') return
     const helpers = recordAdapterChildren(adapterPid, this.processProbe)
     // A failed listing is judged at the stop; until then it is no unhandled rejection.
     helpers.catch(() => undefined)
