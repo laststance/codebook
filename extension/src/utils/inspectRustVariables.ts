@@ -112,28 +112,54 @@ function factOf(
   const rawDisplay =
     inspection.mode === 'type' ? match?.variable.type : match?.variable.value
   if (!match || rawDisplay === undefined) return undefined
-  const display =
-    match.siblingSecret && inspection.mode === 'value'
-      ? REDACTION_MASK
-      : redactInspectedValue(
-          { mode: inspection.mode, path: inspection.path },
-          rawDisplay,
-        )
+  const display = redactedDisplayOf(inspection, match.siblingSecret, rawDisplay)
   if (
     !display ||
     display.length > REPOSITORY_LITERAL_LIMIT_CHARS ||
     inspection.path.length > NODE_TEST_FACT_PATH_LIMIT_CHARS
   )
     return undefined
-  const { type } = match.variable
   return {
     path: inspection.path,
     mode: inspection.mode,
     display,
-    ...(type !== undefined && type.length <= NODE_TEST_FACT_TYPE_LIMIT_CHARS
-      ? { type }
-      : {}),
+    ...keptTypeOf(match.variable.type),
   }
+}
+
+/**
+ * Gives the display a Rust fact may show: the mask for a value a sibling names secret, else the display redacted by its path and shape.
+ * Called by {@link factOf}.
+ * @param inspection - The declared path and mode.
+ * @param siblingSecret - Whether a sibling of the variable names it a secret.
+ * @param rawDisplay - The debugger's value or type, by the inspection's mode.
+ * @returns The display to keep; a type is never masked by a sibling.
+ * @example redactedDisplayOf({ path: 'pair.value', mode: 'value', required: true }, true, '"hunter2"') // => REDACTION_MASK
+ */
+function redactedDisplayOf(
+  inspection: RepositoryInspection,
+  siblingSecret: boolean,
+  rawDisplay: string,
+): string {
+  return siblingSecret && inspection.mode === 'value'
+    ? REDACTION_MASK
+    : redactInspectedValue(
+        { mode: inspection.mode, path: inspection.path },
+        rawDisplay,
+      )
+}
+
+/**
+ * Keeps a debugger type name on a fact only when it fits the saved fact's limit; an oversized type name is supplementary and left out.
+ * Called by {@link factOf}.
+ * @param type - The variable's debugger type, if the debugger gave one.
+ * @returns `{ type }` within {@link NODE_TEST_FACT_TYPE_LIMIT_CHARS}, else an empty object to spread.
+ * @example keptTypeOf('&str') // => { type: '&str' }
+ */
+function keptTypeOf(type: string | undefined): { type?: string } {
+  return type !== undefined && type.length <= NODE_TEST_FACT_TYPE_LIMIT_CHARS
+    ? { type }
+    : {}
 }
 
 /**
