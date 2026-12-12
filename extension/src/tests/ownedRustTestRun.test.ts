@@ -517,7 +517,7 @@ test('a Cargo tree that outlives a stop is named by its pid and a later stop res
   assert.ok(first instanceof StudyError)
   assert.equal(first.details?.reason, 'cleanup-unconfirmed')
   assert.deepEqual(first.details?.remainingProcesses, [
-    'cargo (pid 4102) may still be running',
+    'cargo (process group 4102) may still be running',
   ])
   assert.deepEqual(harness.cargo.signals, [
     { kind: 'build', signal: 'SIGTERM' },

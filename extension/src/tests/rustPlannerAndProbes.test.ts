@@ -351,7 +351,7 @@ test('a toolchain probe that outlives its timeout is named at the stop and signa
   assert.ok(first instanceof StudyError)
   assert.equal(first.details?.reason, 'cleanup-unconfirmed')
   assert.deepEqual(first.details?.remainingProcesses, [
-    'DevToolsSecurity (pid 4104) may still be running',
+    'DevToolsSecurity (process group 4104) may still be running',
   ])
   assert.deepEqual(probing.cargo.signals, [
     { kind: 'other', signal: 'SIGTERM' },
@@ -391,7 +391,7 @@ test('a rustc sysroot probe that outlives its timeout is named at the stop', asy
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.details?.reason, 'cleanup-unconfirmed')
   assert.deepEqual(failure.details?.remainingProcesses, [
-    'rustc (pid 4110) may still be running',
+    'rustc (process group 4110) may still be running',
   ])
   assert.equal(probing.run.view().cleanupConfirmed, false)
   probing.held[0]?.exit(null)

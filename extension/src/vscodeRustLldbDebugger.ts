@@ -843,7 +843,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       .join('; ')
     const error = new StudyError(
       'RUST_TEST_FAILED',
-      `The debugger found no code of the compiled test binary on a declared line: ${described}. The test did not run. Declare each stop on a line that holds a statement the test executes.`,
+      `A declared stop did not bind before the test started: ${described}. Either the compiled test binary holds no code on that line, or the stop's breakpoint was removed. The test did not run. Declare each stop on a line that holds a statement the test executes.`,
       undefined,
       undefined,
       undefined,

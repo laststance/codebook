@@ -171,10 +171,10 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private failureRelease?: Promise<void>
   /** The preparation under way, settled whatever its outcome; a stop waits for it, since a cancelled Cargo call ends its own process tree. */
   private preparation?: Promise<void>
-  /** Every process tree a Cargo command of the run started (metadata, build, capture, test listing), with its program's name, so a stop can signal again and name each tree not yet gone. */
+  /** Every process tree the run started through its recording spawner (the toolchain probes, `rustc --print sysroot` and its Cargo commands: metadata, build, capture, test listing), with its program's name, so a stop can signal again and name each tree not yet gone. */
   private readonly cargoTrees: Array<{ program: string; tree: BuildProcess }> =
     []
-  /** The spawner of the run's Cargo commands: the injected or real one, recording each tree it starts in {@link OwnedRustTestRun.cargoTrees}. */
+  /** The spawner of the run's probes and Cargo commands: the injected or real one, recording each tree it starts in {@link OwnedRustTestRun.cargoTrees}. */
   private readonly cargoSpawner: BuildSpawner
 
   constructor(private readonly deps: OwnedRustTestRunDependencies) {
@@ -465,7 +465,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
       ...remainingCargoTrees.map(({ program, tree }) =>
         tree.pid === undefined
           ? `${program} may still be running`
-          : `${program} (pid ${tree.pid}) may still be running`,
+          : `${program} (process group ${tree.pid}) may still be running`,
       ),
       ...(isPreparationSettled
         ? []

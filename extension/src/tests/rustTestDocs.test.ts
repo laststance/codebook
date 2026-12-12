@@ -40,6 +40,15 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'the run reads `learner-paused` and Codebook does not resume it',
     '`passed`, `failed`, `ignored`, or `unverified`',
     'A `launch.json` entry of type `codebook-lldb` is refused',
+    "the debug session's configuration, which other extensions can read, names only the session",
+    'Starting the debugger saves none of your modified editors',
+    'goes to the Debug Console, not into a notification',
+    'Secrets are masked there and in the output terminal, also when the test prints one across two writes',
+    'a captured string shows its line breaks and tabs as Rust writes them',
+    '`rustTest.cleanupUnconfirmable` names each one, the test binary by its path so you can look for it',
+    '`rustTest.cleanupConfirmed` says whether they ended, and a new run can start once it reads true',
+    'a declared `target` that cannot compile the test file (`target-not-found` with `details.path`)',
+    'says the check is still running and names no version',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
   assert.deepEqual(missing, [])
