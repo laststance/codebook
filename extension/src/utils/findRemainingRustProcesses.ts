@@ -14,14 +14,23 @@ export type RecordedRustProcess = {
   program: string
 }
 
+/** The test process the DAP `process` event named: its id and program known at once, its start a read begun right then, while the id certainly named the test. */
+export type NamedRustTestProcess = Pick<
+  RecordedRustProcess,
+  'pid' | 'program'
+> & {
+  /** What {@link readProcessStart} reads; `undefined` when it could not be read. Never rejects. */
+  start: Promise<string | undefined>
+}
+
 /** What a `rust-test` debug session showed about the processes it may have left: the evidence {@link findRemainingRustProcesses} judges. */
 export type RustSessionEvidence = {
   /** Whether a `launch` request reached `lldb-dap`; without one no target was created. */
   launchSent: boolean
   /** Whether the adapter reported the target's end (DAP `exited`). */
   exitedSeen: boolean
-  /** The test process the DAP `process` event named, with its start read right then; absent when no such event came. */
-  testProcess?: Promise<RecordedRustProcess | undefined>
+  /** The test process the DAP `process` event named; absent when no such event came. */
+  testProcess?: NamedRustTestProcess
   /** `lldb-dap`'s direct children (the debug helper, `debugserver` on macOS) listed when the `process` event came, while `lldb-dap` lived; rejects when the listing failed. */
   helpers?: Promise<RecordedRustProcess[]>
 }
@@ -145,11 +154,15 @@ async function remainingTest(
 ): Promise<string | undefined> {
   // No launch reached the adapter, so no target exists; or the adapter reported the target's end.
   if (!evidence.launchSent || evidence.exitedSeen) return undefined
-  const recorded =
-    evidence.testProcess &&
-    (await beforeDeadline(evidence.testProcess, deadlineAtMs))
-  if (!recorded)
+  const named = evidence.testProcess
+  if (!named)
     return 'the test process may still be running (the debugger reported neither its id nor its end)'
+  // A start read still under way at the deadline leaves the test unknown, named by its id.
+  const recorded: RecordedRustProcess = {
+    pid: named.pid,
+    program: named.program,
+    start: await beforeDeadline(named.start, deadlineAtMs),
+  }
   const state = await identityState(recorded, probe, deadlineAtMs)
   return state === 'gone' ? undefined : describeRemaining(recorded, state)
 }

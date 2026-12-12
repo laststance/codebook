@@ -22,6 +22,7 @@ import type { RustTestCapture } from './rustTestRuntimeTypes'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import {
   findRemainingRustProcesses,
+  type NamedRustTestProcess,
   REAL_RUST_PROCESS_PROBE,
   recordAdapterChildren,
   type RecordedRustProcess,
@@ -320,8 +321,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private launchSent = false
   /** Whether the adapter reported the target's end (DAP `exited`). */
   private exitedSeen = false
-  /** The test process the DAP `process` event named, with its start read right then. */
-  private testProcess?: Promise<RecordedRustProcess | undefined>
+  /** The test process the DAP `process` event named, with its start read begun right then. */
+  private testProcess?: NamedRustTestProcess
   /** `lldb-dap`'s direct children, listed when the `process` event came. */
   private helpers?: Promise<RecordedRustProcess[]>
   /** The stop under way, or the one that confirmed cleanup; callers share it. */
@@ -858,10 +859,12 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1)
       return
     const program = basename(body?.name ?? '') || 'the test process'
-    this.testProcess = this.processProbe
-      .readStart(pid)
-      .catch(() => undefined)
-      .then((start) => ({ pid, start, program }))
+    // The id and program are kept at once: a stop that comes while the start is still being read still names the test.
+    this.testProcess = {
+      pid,
+      program,
+      start: this.processProbe.readStart(pid).catch(() => undefined),
+    }
     this.recordAdapterHelpers()
   }
 

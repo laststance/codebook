@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import {
   findRemainingRustProcesses,
+  type NamedRustTestProcess,
   recordAdapterChildren,
   type RecordedRustProcess,
   type RustProcessProbe,
@@ -11,11 +12,11 @@ import {
 
 /** The start a process read while the debugger held it. */
 const TEST_START = 'Sat Dec 12 18:42:20 2026'
-/** The test process the DAP `process` event named. */
-const TEST_PROCESS: RecordedRustProcess = {
+/** The test process the DAP `process` event named, its start read. */
+const TEST_PROCESS: NamedRustTestProcess = {
   pid: 4242,
-  start: TEST_START,
   program: 'fallow_types-1a2b3c',
+  start: Promise.resolve(TEST_START),
 }
 /** The debug helper `lldb-dap` started. */
 const HELPER: RecordedRustProcess = {
@@ -47,7 +48,7 @@ function evidenceOf(
   return {
     launchSent: true,
     exitedSeen: false,
-    testProcess: Promise.resolve(TEST_PROCESS),
+    testProcess: TEST_PROCESS,
     ...overrides,
   }
 }
@@ -153,6 +154,30 @@ test('a launched test with neither its id nor its end may still be running', asy
   // Assert
   assert.deepEqual(remaining, [
     'the test process may still be running (the debugger reported neither its id nor its end)',
+  ])
+})
+
+// protects=a test the process event named whose start is still being read when the stop's deadline comes is named by its program and pid as maybe running, not as a test the debugger never named (review F5); fails_when=the id waits on the start read; no_claim=why the read is slow
+test('a named test whose start is still being read at the deadline may still be running', async () => {
+  // Arrange
+  const evidence = evidenceOf({
+    testProcess: {
+      pid: 4242,
+      program: 'fallow_types-1a2b3c',
+      start: new Promise<string | undefined>(() => undefined),
+    },
+  })
+
+  // Act
+  const remaining = await findRemainingRustProcesses(
+    evidence,
+    tableProbe({ 4242: TEST_START }),
+    Date.now(),
+  )
+
+  // Assert
+  assert.deepEqual(remaining, [
+    'fallow_types-1a2b3c (pid 4242) may still be running',
   ])
 })
 

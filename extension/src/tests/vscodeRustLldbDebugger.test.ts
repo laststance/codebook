@@ -76,27 +76,34 @@ type Heard = {
  * A fake editor, the real adapter host and the real debugger, with a probe over a table of running processes.
  * @param script - How the fake `lldb-dap` behaves.
  * @param options.running - Processes the probe sees running, with their starts; empty means every process ended.
+ * @param options.children - The children the probe lists for a parent pid, changeable during the test; none by default.
+ * @param options.pendingStarts - Pids whose start read never settles.
  */
 async function rustDebugger(
   script: FakeDapScript = {},
   options: {
     running?: Record<number, string | undefined>
+    children?: Record<number, Array<{ pid: number; program: string }>>
+    pendingStarts?: number[]
     launchTimeoutMs?: number
   } = {},
 ) {
   const fake = await fakeLldbEditor({ ...LOCALS, ...script })
   const running = options.running ?? {}
+  const children = options.children ?? {}
   const probeReads: string[] = []
   const processProbe: RustProcessProbe = {
     isProcessGone: (pid) => {
       probeReads.push(`gone? ${pid}`)
       return !Object.hasOwn(running, pid)
     },
-    readStart: async (pid) => {
+    readStart: (pid) => {
       probeReads.push(`start? ${pid}`)
-      return running[pid]
+      if (options.pendingStarts?.includes(pid))
+        return new Promise<string | undefined>(() => undefined)
+      return Promise.resolve(running[pid])
     },
-    listChildren: async () => [],
+    listChildren: async (parentPid) => children[parentPid] ?? [],
   }
   const debug = new fake.debuggerModule.VscodeRustLldbDebugger(
     fake.host,
@@ -142,7 +149,7 @@ async function rustDebugger(
     onEnded: (exitCode) => heard.ended.push(exitCode),
     onFailed: (error) => heard.failed.push(error),
   }
-  return { ...fake, debug, heard, input, running, probeReads }
+  return { ...fake, debug, heard, input, running, children, probeReads }
 }
 
 /** Launches and returns what the launch threw, if anything. */
@@ -632,6 +639,41 @@ test('a test id taken by another process counts as ended', async () => {
   assert.deepEqual(plain(stop), {
     cleanupConfirmed: true,
     remainingProcesses: [],
+  })
+})
+
+// protects=a stop that comes while the test's start is still being read names the test the process event reported, by program and pid, as maybe running (review F5); fails_when=the pid waits on the start read and the sentence says the debugger reported neither the id nor the end; no_claim=how long the real start read takes
+test('a stop while the test start is still being read names the test by its pid', async () => {
+  // Arrange
+  const harness = await rustDebugger(
+    {
+      onDisconnect: (dap, request) => {
+        dap.send({
+          type: 'response',
+          request_seq: request.seq,
+          command: 'disconnect',
+          success: true,
+        })
+        dap.event('terminated')
+        dap.exit(0)
+      },
+    },
+    { running: { 4242: TEST_START }, pendingStarts: [4242] },
+  )
+  await launchOf(harness)
+  await waitUntil(
+    () => harness.probeReads.includes('start? 4242'),
+    'the test start read began',
+    2_000,
+  )
+
+  // Act
+  const stop = await harness.debug.stop(300)
+
+  // Assert
+  assert.deepEqual(plain(stop), {
+    cleanupConfirmed: false,
+    remainingProcesses: ['fallow_types-1a2b3c (pid 4242) may still be running'],
   })
 })
 
