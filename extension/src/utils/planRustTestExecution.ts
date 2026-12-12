@@ -173,6 +173,28 @@ async function checkRustSourceFile(
   return { declaredPath, realPath, hash: actualHash }
 }
 
+/**
+ * Refuses a declaration with two stops on one line of one file, judged by canonical path, so two spellings of a file meet the same check: a line binds one breakpoint, so the second stop would take the first one's pause and leave it listed as never reached.
+ * Called by {@link planRustTestExecution} once every stop's real path is known, before any Cargo command runs.
+ * @param stops - The checked stops, in declared order.
+ * @throws `RUST_TEST_SOURCE_REFUSED` with `stop-file`, naming both stops by index and their line.
+ * @example assertOneStopPerLine([stopAt('src/lib.rs', 18, 0), stopAt('src/lib.rs', 18, 1)]) // throws 'Stops 0 and 1 both pause at line 18 of "src/lib.rs". A line holds one stop: …'
+ */
+function assertOneStopPerLine(stops: readonly CheckedRustStop[]): void {
+  const firstStopByLine = new Map<string, CheckedRustStop>()
+  for (const stop of stops) {
+    const lineKey = `${stop.line}:${stop.realPath}`
+    const earlier = firstStopByLine.get(lineKey)
+    if (earlier)
+      throw rustSourceRefusal(
+        'stop-file',
+        `Stops ${earlier.index} and ${stop.index} both pause at line ${stop.line} of "${stop.declaredPath}". A line holds one stop: declare the line once and put the inspections of both stops in that stop. Nothing was built or run.`,
+        { path: stop.declaredPath, line: stop.line },
+      )
+    firstStopByLine.set(lineKey, stop)
+  }
+}
+
 /** Canonicalizes a Cargo target's kind array into the supported `'lib' | 'bin' | 'test'` kind, or `undefined` for unsupported kinds (`example`, `bench`, `custom-build`). */
 function supportedTargetKind(
   kinds: readonly string[],
@@ -533,6 +555,7 @@ export async function planRustTestExecution(
       inspections: stop.inspections,
     })
   }
+  assertOneStopPerLine(stops)
   const { packages, targetDirectory } = await readWorkspacePackages(
     workspaceRoot,
     cargoExecutable,
