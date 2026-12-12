@@ -261,6 +261,41 @@ async function hitStop(harness: Harness, stop: CheckedRustStop): Promise<void> {
   )
 }
 
+/**
+ * Makes the fake `lldb-dap` run `afterAnswer` once, right after it answered its first `setBreakpoints` and before the editor sends `configurationDone`: inside the bind window.
+ * @param afterAnswer - What happens then.
+ * @returns The `onLaunch` hook of a {@link FakeDapScript}.
+ */
+function afterFirstSetBreakpoints(
+  afterAnswer: (dap: FakeDap) => void,
+): NonNullable<FakeDapScript['onLaunch']> {
+  return (dap): void => {
+    const answer = dap.writeStdin.bind(dap)
+    let hasRun = false
+    dap.writeStdin = (frame: Buffer): void => {
+      answer(frame)
+      if (hasRun || commandOf(frame) !== 'setBreakpoints') return
+      hasRun = true
+      afterAnswer(dap)
+    }
+  }
+}
+
+/** Where the debugger binds each line: the learner's line 17 holds no code and moves onto 18; every other line binds as asked. */
+function learnerLineMovesOntoStop(_path: string, line: number): number {
+  return line === 17 ? 18 : line
+}
+
+/** Where the debugger binds each line: the learner's line 17 moves onto 18, Codebook's own line 18 holds no code, line 5 binds as asked. */
+function learnerLineMovesOntoUnboundStop(
+  _path: string,
+  line: number,
+): number | undefined {
+  if (line === 17) return 18
+  if (line === 18) return undefined
+  return line
+}
+
 /** The test reaches stop 0's line again after the learner resumed it in the editor: a hit of Codebook's leftover breakpoint, which Codebook removes and resumes. */
 function hitCapturedStopAgain(dap: FakeDap): void {
   dap.stop(
@@ -463,4 +498,167 @@ test('a continue the debugger never acknowledges fails the run saying the test s
     'The debugger did not confirm within 0.05 s that it resumed the test, so whether the test is running is unknown. Codebook is ending what is left of the run; start the run again.',
   )
   assert.equal(harness.heard.failed[0], failure)
+})
+
+/** The refusal details of a run whose stop 0 (line 18) did not bind. */
+const STOP_ZERO_UNBOUND = {
+  reason: 'breakpoint-unbound',
+  sideEffects: 'none',
+  stops: [{ index: 0, path: 'crates/types/src/levenshtein.rs', line: 18 }],
+}
+
+// protects=a learner breakpoint on a line with no code that LLDB moves onto a declared line never binds that stop: the stop takes only the answer to Codebook's own request, so a stop with no code of its own refuses the run (review pass 1, breakpoint binding finding); fails_when=any verified answer whose line equals the declared line binds the stop; no_claim=where the real LLDB moves a breakpoint
+test('a learner breakpoint the debugger moves onto a declared line does not bind that stop', async () => {
+  // Arrange
+  const harness = await launchHarness(
+    { boundLine: learnerLineMovesOntoUnboundStop },
+    { learnerLinesAtStart: [17] },
+  )
+
+  // Act
+  const failure = await launchOf(harness)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.deepEqual(plain(failure.details), STOP_ZERO_UNBOUND)
+  assert.equal(dapOf(harness).commands().includes('configurationDone'), false)
+})
+
+// protects=a stop whose breakpoint the learner removed (or disabled) inside the bind window reads unbound, since the latest answer for its file no longer carries it, and the run is refused before the test runs (review pass 1, breakpoint binding finding); fails_when=a verified line stays on the stop after a later answer omits Codebook's breakpoint; no_claim=how a real editor sends a disabled breakpoint
+test('a declared stop whose breakpoint the learner removed before the test starts refuses the run', async () => {
+  // Arrange
+  let removeStopZeroBreakpoint = (): void => undefined
+  const harness = await launchHarness({
+    onLaunch: afterFirstSetBreakpoints(() => removeStopZeroBreakpoint()),
+  })
+  removeStopZeroBreakpoint = (): void => {
+    const stopZero = harness
+      .breakpoints()
+      .find((breakpoint) => breakpoint.location.range.start.line === 17)
+    assert.ok(stopZero, 'stop 0 has no breakpoint')
+    harness.editor.debug.removeBreakpoints([stopZero])
+  }
+
+  // Act
+  const failure = await launchOf(harness)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.deepEqual(plain(failure.details), STOP_ZERO_UNBOUND)
+  assert.equal(dapOf(harness).commands().includes('configurationDone'), false)
+})
+
+// protects=a stop whose own breakpoint the debugger reports removed inside the bind window reads unbound and refuses the run, also when the removed breakpoint still reads verified on the line (review pass 1, breakpoint binding finding); fails_when=a `breakpoint` event with reason `removed` is applied like a change and leaves the stop bound; no_claim=when the real lldb-dap sends such an event
+test('a declared stop the debugger reports removed before the test starts refuses the run', async () => {
+  // Arrange
+  const harness = await launchHarness({
+    onLaunch: afterFirstSetBreakpoints((dap) =>
+      dap.event('breakpoint', {
+        reason: 'removed',
+        breakpoint: {
+          id: dap.breakpointId(STOP_FILE, 18),
+          verified: true,
+          line: 18,
+          source: { path: STOP_FILE },
+        },
+      }),
+    ),
+  })
+
+  // Act
+  const failure = await launchOf(harness)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.deepEqual(plain(failure.details), STOP_ZERO_UNBOUND)
+})
+
+// protects=a stop whose own breakpoint the debugger verifies by a later `breakpoint` event (matched by the id of Codebook's answer) binds, and the test is released; fails_when=breakpoint events no longer reach the stop that carries their id; no_claim=when the real lldb-dap verifies a breakpoint late
+test('a declared stop the debugger verifies after its first answer binds and the test runs', async () => {
+  // Arrange
+  const harness = await launchHarness({
+    boundLine: (_path, line) => (line === 18 ? undefined : line),
+    onLaunch: afterFirstSetBreakpoints((dap) =>
+      dap.event('breakpoint', {
+        reason: 'changed',
+        breakpoint: {
+          id: dap.breakpointId(STOP_FILE, 18),
+          verified: true,
+          line: 18,
+          source: { path: STOP_FILE },
+        },
+      }),
+    ),
+  })
+
+  // Act
+  const failure = await launchOf(harness)
+
+  // Assert
+  assert.equal(failure, undefined)
+  await waitUntil(
+    () => dapOf(harness).commands().includes('configurationDone'),
+    'the test was released',
+    2_000,
+  )
+})
+
+// protects=a hit of a learner breakpoint that LLDB moved onto a declared line is the learner's pause, since the stop carries the id of Codebook's own breakpoint, never the learner's (review pass 1, breakpoint binding finding); fails_when=the learner's answer on the declared line overwrites the stop's id, and Codebook captures and later resumes the learner's pause; no_claim=which ids the real lldb-dap names in a hit
+test('a hit of a learner breakpoint the debugger moved onto a declared line is the learner pause', async () => {
+  // Arrange
+  const harness = await launchHarness(
+    { boundLine: learnerLineMovesOntoStop },
+    { learnerLinesAtStart: [17] },
+  )
+  await launchOf(harness)
+  const dap = dapOf(harness)
+
+  // Act
+  dap.stop(
+    { path: STOP_FILE, line: 18, column: 9, name: 'closest_match_finds_typo' },
+    'breakpoint',
+    [dap.breakpointId(STOP_FILE, 17)],
+  )
+  await waitUntil(
+    () => harness.heard.learner.length === 1,
+    'the learner pause',
+    2_000,
+  )
+
+  // Assert
+  assert.equal(harness.heard.declared.length, 0)
+  assert.equal(
+    harness.heard.learner[0]?.reason,
+    'Paused at a breakpoint that is not a stop of this run.',
+  )
+})
+
+// protects=a hit that names both a stop's own breakpoint and a learner breakpoint LLDB moved onto the same line gives the pause to the learner, as the existing rule does for a learner breakpoint on the same editor line, so Codebook never captures or resumes it (review pass 1, breakpoint binding finding); fails_when=only the editor's line of the learner's breakpoint is compared; no_claim=whether the real lldb-dap names every breakpoint of an address in one hit
+test('a hit naming a stop and a learner breakpoint moved onto its line is the learner pause', async () => {
+  // Arrange
+  const harness = await launchHarness(
+    { boundLine: learnerLineMovesOntoStop },
+    { learnerLinesAtStart: [17] },
+  )
+  await launchOf(harness)
+  const dap = dapOf(harness)
+
+  // Act
+  dap.stop(
+    { path: STOP_FILE, line: 18, column: 9, name: 'closest_match_finds_typo' },
+    'breakpoint',
+    [dap.breakpointId(STOP_FILE, 18), dap.breakpointId(STOP_FILE, 17)],
+  )
+  await waitUntil(
+    () => harness.heard.learner.length === 1,
+    'the learner pause',
+    2_000,
+  )
+
+  // Assert
+  assert.equal(harness.heard.declared.length, 0)
+  assert.equal(
+    harness.heard.learner[0]?.reason,
+    'Paused on a line that also holds a breakpoint of the learner; the pause is theirs.',
+  )
 })

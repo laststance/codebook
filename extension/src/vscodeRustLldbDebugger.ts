@@ -910,14 +910,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     breakpoints: readonly DebugProtocol.Breakpoint[],
     pending: { sourcePath: string; lines: number[] } | undefined,
   ): Promise<void> {
-    for (let i = 0; i < breakpoints.length; i += 1) {
-      const bp = breakpoints[i]!
-      await this.recordAdapterBreakpointAsync(
-        bp,
-        pending?.sourcePath,
-        pending?.lines[i],
-      )
-    }
+    // Without the request its answer cannot be told apart by position, so it binds nothing.
+    if (pending) await this.bindOwnedAnswers(breakpoints, pending)
     const targetPaths = sourcePathsOfAnswer(breakpoints, pending)
     if (targetPaths.size === 0 && breakpoints.length === 0) {
       this.resolveAllDisarmWaiters()
@@ -995,15 +989,35 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       this.launchInput?.onOutput(body.output, body.category)
   }
 
-  /** Applies a breakpoint the adapter changed (verified later, moved) in order with the `setBreakpoints` answers. */
+  /** Applies a breakpoint the adapter changed (verified later, moved, removed) in order with the `setBreakpoints` answers. */
   private queueBreakpointChange(
     body: DebugProtocol.BreakpointEvent['body'] | undefined,
   ): void {
-    const breakpoint = body?.breakpoint
-    if (!breakpoint) return
+    if (!body?.breakpoint) return
+    const { breakpoint, reason } = body
     this.breakpointUpdateQueue = this.breakpointUpdateQueue
-      .then(() => this.recordAdapterBreakpointAsync(breakpoint))
+      .then(() => this.followOwnedBreakpointChange(breakpoint, reason))
       .catch(() => undefined)
+  }
+
+  /**
+   * Applies the adapter's change of one breakpoint to the armed stop whose binding carries its id; a breakpoint no stop carries, also one on a declared line, is not Codebook's and changes nothing.
+   * Called by {@link VscodeRustLldbDebugger.queueBreakpointChange} for a `breakpoint` event, in order with the `setBreakpoints` answers.
+   * @param breakpoint - The breakpoint as the event reports it.
+   * @param reason - The event's reason; `removed` leaves the stop unbound.
+   * @example this.followOwnedBreakpointChange({ id: 1, verified: false }, 'changed') // the stop bound to id 1 reads unbound
+   */
+  private followOwnedBreakpointChange(
+    breakpoint: DebugProtocol.Breakpoint,
+    reason: DebugProtocol.BreakpointEvent['body']['reason'],
+  ): void {
+    if (typeof breakpoint.id !== 'number') return
+    for (const binding of this.bindings)
+      if (!binding.removed && binding.adapterId === breakpoint.id)
+        this.bindAdapterBreakpoint(
+          binding,
+          reason === 'removed' ? undefined : breakpoint,
+        )
   }
 
   /** Records the test process the adapter started, with its start read now while its id certainly names the test, and the adapter's helpers, as the cleanup's evidence ({@link findRemainingRustProcesses}). */
@@ -1063,44 +1077,46 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       .catch(() => undefined)
   }
 
-  private async recordAdapterBreakpointAsync(
-    bp: DebugProtocol.Breakpoint,
-    fallbackPath?: string,
-    requestedLine?: number,
+  /**
+   * Binds each armed stop of one file to the adapter's answer for Codebook's own breakpoint of it: the answer at the position where the `setBreakpoints` request carried the stop's line (answers come in the request's order). A learner's breakpoint the adapter bound on a declared line answers at its own position and binds nothing; a request that no longer carried the stop's line (the learner removed or disabled it) leaves the stop unbound.
+   * Called by {@link VscodeRustLldbDebugger.applySetBreakpointsResponse}; each answer is complete for its file, so the latest one decides.
+   * @param breakpoints - The answer's breakpoints, in the request's order.
+   * @param pending - The request: its file and the line of each breakpoint, in order.
+   * @example await this.bindOwnedAnswers([{ id: 1, verified: true, line: 18 }], { sourcePath: '/repo/src/lib.rs', lines: [18] }) // the stop on line 18 reads adapterId 1, verifiedLine 18
+   */
+  private async bindOwnedAnswers(
+    breakpoints: readonly DebugProtocol.Breakpoint[],
+    pending: { sourcePath: string; lines: number[] },
   ): Promise<void> {
-    const bpPath = bp.source?.path ?? fallbackPath
-    if (!bpPath || typeof bp.id !== 'number') return
-    const canonical = await this.canonicalizePath(bpPath)
+    const canonical = await this.canonicalizePath(pending.sourcePath)
     if (!canonical) return
-    this.bindAdapterBreakpoint(bp, bp.id, canonical, requestedLine)
+    for (const binding of this.bindings) {
+      if (binding.removed || binding.stop.realPath !== canonical) continue
+      const position = pending.lines.indexOf(binding.stop.line)
+      this.bindAdapterBreakpoint(
+        binding,
+        position === -1 ? undefined : breakpoints[position],
+      )
+    }
   }
 
   /**
-   * Stores an adapter breakpoint on every owned binding it answers: a binding still armed in the same canonical file whose declared line the breakpoint or its request names, or that already carries its id; a verified breakpoint also gives the line it bound.
-   * Called by {@link VscodeRustLldbDebugger.recordAdapterBreakpointAsync} once the breakpoint's file is canonical.
-   * @param bp - The breakpoint as the adapter answered it.
-   * @param adapterId - The breakpoint's adapter id, which the caller checked is a number.
-   * @param canonical - The canonical path of the breakpoint's file.
-   * @param requestedLine - The line the `setBreakpoints` request asked for at this position, if known.
-   * @example this.bindAdapterBreakpoint({ id: 4, verified: true, line: 12 }, 4, '/repo/src/lib.rs', 12) // the stop on line 12 reads adapterId 4, verifiedLine 12
+   * Sets one armed stop's binding from the adapter's report of Codebook's own breakpoint for it: its id, and the line it bound while verified. No report (the breakpoint is gone), a removal or an unverified report leaves the line unbound, so the run never starts on a binding the adapter withdrew.
+   * Called by {@link VscodeRustLldbDebugger.bindOwnedAnswers} for a `setBreakpoints` answer and by {@link VscodeRustLldbDebugger.followOwnedBreakpointChange} for a `breakpoint` event.
+   * @param binding - The armed stop.
+   * @param reported - The adapter's report of the stop's own breakpoint, or `undefined` when it has none.
+   * @example this.bindAdapterBreakpoint(binding, { id: 4, verified: true, line: 12 }) // the stop reads adapterId 4, verifiedLine 12
    */
   private bindAdapterBreakpoint(
-    bp: DebugProtocol.Breakpoint,
-    adapterId: number,
-    canonical: string,
-    requestedLine: number | undefined,
+    binding: OwnedRustStopBinding,
+    reported: DebugProtocol.Breakpoint | undefined,
   ): void {
-    for (const binding of this.bindings) {
-      if (binding.removed || binding.stop.realPath !== canonical) continue
-      const matchesLine =
-        bp.line === binding.stop.line ||
-        requestedLine === binding.stop.line ||
-        binding.adapterId === adapterId
-      if (!matchesLine) continue
-      binding.adapterId = adapterId
-      if (bp.verified && typeof bp.line === 'number')
-        binding.verifiedLine = bp.line
-    }
+    binding.adapterId =
+      typeof reported?.id === 'number' ? reported.id : undefined
+    binding.verifiedLine =
+      reported?.verified && typeof reported.line === 'number'
+        ? reported.line
+        : undefined
   }
 
   /** Checks whether the learner has an enabled breakpoint of their own on the exact same canonical file and line. */
@@ -1220,10 +1236,13 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         kind: 'learner',
         reason: 'Paused at a breakpoint that is not a stop of this run.',
       }
-    const competing = await this.hasCompetingLearnerBreakpoint(
-      matched.stop.realPath,
-      matched.stop.line,
-    )
+    // A hit that also names a breakpoint no stop owns (a learner's the adapter bound on this line) shares the line with the learner, as one on the same editor line does.
+    const competing =
+      hitIds.some((id) => !hitBindings.some((item) => item.adapterId === id)) ||
+      (await this.hasCompetingLearnerBreakpoint(
+        matched.stop.realPath,
+        matched.stop.line,
+      ))
     if (competing)
       return {
         kind: 'learner',
