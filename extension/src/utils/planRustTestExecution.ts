@@ -83,7 +83,7 @@ export type RustTestExecutionPlan = {
 }
 
 /** Dependencies injectable into {@link planRustTestExecution}. */
-export type PlanRustTestDependencies = {
+type PlanRustTestDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv

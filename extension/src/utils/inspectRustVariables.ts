@@ -16,7 +16,7 @@ import { findSecretSiblingIndexes } from './secretShapes'
 const ALLOWED_RUST_SCOPE_NAMES = new Set(['locals', 'local', 'arguments'])
 
 /** Callback requesting DAP `variables` children for one `variablesReference`. */
-export type RustVariablesRequester = (
+type RustVariablesRequester = (
   variablesReference: number,
 ) => Promise<DebugProtocol.Variable[]>
 

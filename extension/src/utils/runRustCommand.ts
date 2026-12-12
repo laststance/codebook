@@ -10,7 +10,7 @@ import { createBuildSpawner } from './createBuildSpawner'
 import { endBuildTree } from './endBuildTree'
 
 /** Default production clock for Rust process timeouts and kill grace windows. */
-export const rustProcessClock: BuildClock = {
+const rustProcessClock: BuildClock = {
   nowMs: () => Date.now(),
   delay(delayMs: number, signal: AbortSignal): Promise<void> {
     return new Promise((resolve) => {

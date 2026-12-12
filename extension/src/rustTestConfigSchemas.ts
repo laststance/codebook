@@ -48,7 +48,7 @@ const rustAdditionalStopSchema = nodeTestStopSchema.extend({
 })
 
 /** Optional Cargo target selector disambiguating a file compiled by multiple targets (`lib`, `bin`, or integration `test`). */
-export const rustTargetSelectorSchema = z
+const rustTargetSelectorSchema = z
   .strictObject({
     kind: z.enum(['lib', 'bin', 'test']),
     name: cargoNameSchema.optional(),

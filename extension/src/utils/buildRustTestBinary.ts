@@ -63,7 +63,7 @@ export type BuiltRustTestBinary = {
 }
 
 /** Injectable dependencies for {@link buildAndVerifyRustTestBinary}. */
-export type BuildRustBinaryDependencies = {
+type BuildRustBinaryDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv

@@ -50,7 +50,7 @@ export type RustTestLaunchEnvironment = {
 }
 
 /** Dependencies injectable into {@link captureRustTestEnvironment}. */
-export type CaptureRustEnvironmentDependencies = {
+type CaptureRustEnvironmentDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
