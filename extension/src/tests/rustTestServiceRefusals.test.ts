@@ -74,6 +74,62 @@ test('the images resource of a Rust test run is refused and names the run resour
   )
 })
 
+// protects=a Rust test start whose additional stop lies outside the lines its anchor cites is refused before Cargo or the debugger starts, with a sentence that names the run's own profile (rust-test preparation refused) and the lines to send; fails_when=the refusal opens with "node-test preparation refused" for a Rust test run, or the run is created anyway; no_claim=the Node runs' refusal wording (describeCitedStopMismatch and prepareNodeTestStudy tests)
+test('a Rust test start whose stop lies outside its cited lines is refused as a rust-test preparation', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { configuration } = harness
+  // Revision 2 of the article cites only closest_match (lines 1 to 4), so the stop on line 10 lies outside it.
+  await harness.service.repository!.publish({
+    bookId: 'crate',
+    expectedRevision: 1,
+    key: 'narrow',
+    document: {
+      title: 'Crate',
+      summary: 'How closest_match measures a typo.',
+      nodes: [
+        {
+          id: 'closest-match',
+          title: 'Closest match',
+          sections: [
+            { title: 'Closest match', text: 'Source-derived explanation.' },
+          ],
+          anchors: [
+            {
+              path: 'src/lib.rs',
+              hash: configuration.testHash,
+              startLine: 1,
+              endLine: 4,
+            },
+          ],
+          observations: [],
+        },
+      ],
+      edges: [],
+    },
+  })
+
+  // Act
+  const { service, record, run } = await startFakeRustTestRun({
+    service: harness.service,
+    configuration: {
+      ...configuration,
+      book: { ...configuration.book, revision: 2 },
+    },
+  })
+  const resource = await readResource(service, service.uri(record.id))
+  const state = JSON.parse('text' in resource ? resource.text : '{}')
+
+  // Assert
+  assert.equal(state.error.code, 'INVALID_CONFIGURATION')
+  assert.equal(
+    state.error.message,
+    'rust-test preparation refused: additionalStops[0] sends line 10, but anchorIndex 0 cites src/lib.rs lines 1 to 4 only. Send a line from 1 to 4. Cause: Configured position differs from its selected citation.',
+  )
+  assert.deepEqual(run.calls, [])
+})
+
 // protects=the run-deadline error of a Rust test says Codebook is ending the test and its debugger, not that they were stopped, and sends the chat to rustTest.cleanupConfirmed before a new start, because a stop whose cleanup is unconfirmed keeps the run's resources and a new start then answers BUSY; fails_when=the error claims the test and the debugger were stopped and tells the chat to start one new run while cleanupError reads cleanup-unconfirmed; no_claim=the real debugger's teardown (ownedRustTestRun and vscodeRustLldbDebugger tests)
 test('a Rust test whose cleanup is unconfirmed at the run deadline is not reported as stopped', async (context) => {
   // Arrange

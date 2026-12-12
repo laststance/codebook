@@ -1,3 +1,4 @@
+import { RUST_TEST_PROFILE } from '../constants'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
 
 import { prepareNodeServerStudy } from './prepareNodeServerStudy'
@@ -5,7 +6,7 @@ import { prepareNodeServerStudy } from './prepareNodeServerStudy'
 /**
  * Pins a `rust-test` run's declared `.rs` stops to the exact retained article revision before Cargo compiles or `codebook-lldb` launches anything, so a stop whose citation or file changed is refused with zero side effects.
  *
- * Why it exists: shares `prepareNodeServerStudy`'s immutable book-node pinning while naming the run `Rust test` in refusals.
+ * Why it exists: shares `prepareNodeServerStudy`'s immutable book-node pinning while naming the run `Rust test` in refusals, and `rust-test` in the opening of a cited-stop refusal (`rust-test preparation refused: …`).
  * Called by `StudyService` as the first asynchronous step of `rust-test` preparation.
  *
  * @param configuration - The strictly parsed `rust-test` configuration.
@@ -26,5 +27,12 @@ export function prepareRustTestStudy(
   control: Parameters<typeof prepareNodeServerStudy>[2],
   now = Date.now,
 ) {
-  return prepareNodeServerStudy(configuration, books, control, now, 'Rust test')
+  return prepareNodeServerStudy(
+    configuration,
+    books,
+    control,
+    now,
+    'Rust test',
+    RUST_TEST_PROFILE,
+  )
 }
