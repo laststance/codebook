@@ -3,6 +3,7 @@ import { test } from 'node:test'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
+import { OUTPUT_REDACTION_HOLD_LIMIT_CHARS } from '../constants'
 import { createRustOutputTail } from '../utils/createRustOutputTail'
 import { inspectRustVariables } from '../utils/inspectRustVariables'
 import { maskLearnerSecretData } from '../utils/maskLearnerSecretData'
@@ -10,7 +11,10 @@ import { maskLearnerSecretJsonText } from '../utils/maskLearnerSecretJsonText'
 import { createRootHider } from '../utils/sanitizeCause'
 
 import { rustTestRunHarness } from './utils/rustTestRunHarness'
-import { createRustWorkspace } from './utils/rustWorkspaceFixture'
+import {
+  createRustWorkspace,
+  RUST_TEST_NAME,
+} from './utils/rustWorkspaceFixture'
 
 // Credential-shaped fixtures are joined at run time, so this file holds no literal a secret scanner takes for a real credential.
 /** A GitHub-shaped token: the prefix and 24 characters, long enough for the token rule. */
@@ -23,6 +27,15 @@ const HOME_ROOTS = { storage: [], home: '/Users/learner' }
 
 /** 1,361 words of `ab ` (4,083 characters), so a path written after them starts 13 characters before the tail's 4,096-character cut. */
 const FILLER_BEFORE_CUT = 'ab '.repeat(1361)
+
+/**
+ * Everything the run wrote to its output terminal, in one text.
+ * @param harness - The run's harness.
+ * @returns The terminal's written text.
+ */
+function terminalText(harness: ReturnType<typeof rustTestRunHarness>): string {
+  return harness.terminals[0]?.written.join('') ?? ''
+}
 
 // protects=a private folder that starts before the tail's 4,096-character cut and ends after it is hidden on the whole line, so rustTest.outputTail shows none of its path; fails_when=the line is cut before its folders are hidden, so `/Users/learne` stays as a fragment no root pattern matches; no_claim=a line longer than the 65,536-character raw bound (it reads as a marker line)
 test('a private folder across the tail line cut shows none of its path', () => {
@@ -170,4 +183,85 @@ test('a learner secret holding a backslash is masked in a captured value the cha
 
   // Assert
   assert.equal(served[0]?.display, '"[masked]"')
+})
+
+// protects=a token whose first character came in an earlier output event than the rest reaches the output terminal masked, since the run hands its redactor whole words only; fails_when=each event goes to the shared redactor as it came, which releases the lone `g` and then cannot recognize `hp_…`; no_claim=token shapes the shared redactor does not know
+test('a token whose first character came in an earlier write reads masked in the output terminal', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output('using g')
+  harness.debug.output(`${GITHUB_TOKEN.slice(1)} accepted\r\n`)
+
+  // Assert
+  assert.equal(terminalText(harness), 'using [masked] accepted\r\n')
+})
+
+// protects=text that ends in a blank (libtest's `test … ... ` before the test's result) shows in the output terminal at once, so the learner sees which test runs while it is paused; fails_when=the run holds output until a line break; no_claim=a word without a blank after it (the next test)
+test('a line that ends in a blank shows in the output terminal at once', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output(`running 1 test\r\ntest ${RUST_TEST_NAME} ... `)
+
+  // Assert
+  assert.equal(
+    terminalText(harness),
+    'running 1 test\r\ntest levenshtein::tests::closest_match_finds_typo ... ',
+  )
+})
+
+// protects=a word without a blank after it waits until a blank or line break ends it, then shows whole in the output terminal; fails_when=the run hands the redactor a write that ends inside a word, which is what lets a token's first character through; no_claim=how long a test leaves a word unfinished
+test('a word shows in the output terminal once a blank ends it', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output('step 1 of 3: load')
+  const beforeTheBlank = terminalText(harness)
+  harness.debug.output('ing done\n')
+
+  // Assert
+  assert.equal(beforeTheBlank, 'step 1 of 3: ')
+  assert.equal(terminalText(harness), 'step 1 of 3: loading done\r\n')
+})
+
+// protects=a word the test leaves without a blank after it shows in the output terminal and the tail when the test exits; fails_when=the channel's end drops the held word; no_claim=a word held when the run fails or is stopped (the same end)
+test('a word left without a blank after it shows when the test exits', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output('all done')
+  harness.debug.end(0)
+
+  // Assert
+  assert.equal(terminalText(harness), 'all done')
+  assert.deepEqual(harness.run.view().outputTail, ['all done'])
+})
+
+// protects=a run without blanks that outgrows the 8 KiB hold reads `[masked]` in the output terminal and the tail and its remaining characters are dropped up to the next blank, so a token cut right after its first character at the end of such a run never shows; fails_when=the oversized run goes to the shared redactor as it is, which releases a run with no secret start and then cannot recognize `hp_…`; no_claim=the 8 KiB value
+test('a run without blanks longer than the hold reads masked in the terminal and the tail', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output(`${'-'.repeat(OUTPUT_REDACTION_HOLD_LIMIT_CHARS)}g`)
+  harness.debug.output(`${GITHUB_TOKEN.slice(1)}\n`)
+
+  // Assert
+  assert.equal(terminalText(harness), '[masked]\r\n')
+  assert.deepEqual(harness.run.view().outputTail, ['[masked]'])
 })

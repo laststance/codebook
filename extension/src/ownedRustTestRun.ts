@@ -41,6 +41,7 @@ import {
   createRustOutputTail,
   type RustOutputTail,
 } from './utils/createRustOutputTail'
+import { createWordBoundaryRedactor } from './utils/createWordBoundaryRedactor'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import {
   parseRustTestOutput,
@@ -156,11 +157,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private readonly stdoutLines: string[] = []
   /**
    * One streaming redactor per channel, so a secret split across the debugger's output events is masked whole before the terminal or the tail sees a character of it.
-   * Each channel holds its own text: a possible secret's start that one channel holds can reach the terminal after a later line of the other channel, and stays unshown while the test is paused.
+   * Each redactor is handed whole words only ({@link createWordBoundaryRedactor}): text up to and including the last whitespace character, the run after it held until more text comes or the channel ends, so a token is never split between two writes, also when an event ends right after its first character.
+   * Each channel holds its own text: a word or a possible secret's start that one channel holds can reach the terminal after a later line of the other channel, and stays unshown while the test is paused.
    */
   private readonly redactors = {
-    stdout: createOutputRedactor(),
-    stderr: createOutputRedactor(),
+    stdout: createWordBoundaryRedactor(createOutputRedactor()),
+    stderr: createWordBoundaryRedactor(createOutputRedactor()),
   }
   /** Hides the window's private folders in what the test wrote and, through the debugger's inspector, in what a stop captured ({@link createRootHider}); the projection quotes both as kept. */
   private readonly hideRoots: (text: string) => string
@@ -603,7 +605,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   }
 
   /**
-   * Hands one chunk the test wrote to its two consumers: the verdict's input as written, and the channel's redactor, whose release goes on to the terminal and the tail.
+   * Hands one chunk the test wrote to its two consumers: the verdict's input as written, and the channel's redactor, whose release goes on to the terminal and the tail; the redactor takes whole words only, so a word without whitespace after it shows once more text or the channel's end completes it.
    * Called by the debugger for each output event of the test ({@link RustLldbLaunchInput.onOutput}); a terminal run records no more output.
    * @param text - The chunk as the test wrote it.
    * @param channel - The channel it came from.
@@ -627,7 +629,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   }
 
   /**
-   * Releases what each channel's redactor still holds, masked, to the terminal and the tail, then ends each channel's unfinished tail line.
+   * Releases what each channel's redactor still holds (a last word, a possible secret), masked, to the terminal and the tail, then ends each channel's unfinished tail line.
    * Called once, as the run turns terminal: by {@link OwnedRustTestRun.handleEnded}, by {@link OwnedRustTestRun.handleFailure} and by the stop of a live run; a terminal run records no more output.
    */
   private finishOutput(): void {

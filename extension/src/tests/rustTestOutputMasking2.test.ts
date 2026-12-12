@@ -145,7 +145,7 @@ const REPORT_STOP: CheckedRustStop = {
   inspections: [{ path: 'report', mode: 'value', required: true }],
 }
 
-// protects=a token the stream redactor releases in two parts because an output event ends right after its first character (`using g` + `hp_…`) reaches rustTest.outputTail masked, since the tail masks each whole line once more; fails_when=the tail keeps the redactor's output as released, so the joined line shows the whole token; no_claim=the output terminal, which still shows such a token (the shared redactor holds a possible start only from two characters)
+// protects=a token an output event cuts right after its first character (`using g` + `hp_…`) reaches rustTest.outputTail masked, since the run hands its redactors whole words and the tail masks each whole line once more; fails_when=neither sees the token whole, so the joined line shows it; no_claim=the output terminal (rustTestOutputMasking3.test.ts)
 test('a token cut right after its first character reaches the output tail masked', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
