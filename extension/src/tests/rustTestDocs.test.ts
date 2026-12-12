@@ -70,7 +70,7 @@ test('the rust-test help states the stop rules and the live-only limit without n
   const help = rustTestHelp()
   const text = JSON.stringify(help)
   // Assert
-  assert.equal(help.stops.length, 8)
+  assert.equal(help.stops.length, 9)
   assert.match(
     help.stops[1] ?? '',
     /^Each stop pauses once, the first time the test reaches its line/,
@@ -122,6 +122,29 @@ test('the help, the skill reference and the README state the stop rules and the 
       where: 'help',
       text: help.stops.join('\n'),
       phrase: 'Require a name the function binds once',
+    },
+    {
+      where: 'help',
+      text: help.stops.join('\n'),
+      phrase:
+        'a name whose last word is `token`, `tokens`, `secret`, `password`, `cookie`, `session` or `credential` reads `[masked]` whatever it holds',
+    },
+    {
+      where: 'help',
+      text: help.walkthrough[1] ?? '',
+      phrase: 'do not run Cargo yourself to list tests',
+    },
+    {
+      where: 'reference',
+      text: reference,
+      phrase:
+        'do not run Cargo yourself to list or build tests, which compiles the workspace a second time outside Codebook',
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        "reads `[masked]` to the chat whatever it holds, a lexer's `tokens` count included, while the editor's own Variables view still shows it to you",
     },
     {
       where: 'help',
