@@ -470,6 +470,25 @@ const legacyCharacters = (run, next) => {
 const browserName = (run, next) => Object.hasOwn(ASCII_NAMED_REFERENCES, run) ? ASCII_NAMED_REFERENCES[run] : legacyCharacters(run, next);
 /** Reads an attribute value as a browser's tokenizer reads it ({@link browserNumber}, {@link browserName}), a raw NUL as the replacement character, where {@link attributeText} reads only the references the publisher writes: `/&sol;host/x` is `//host/x` for a browser. Called by {@link addressClauseOf}. @example browserText('/&sol;host/x') // => '//host/x' */
 export const browserText = written => written.replace(/\0/g, '\uFFFD').replace(BROWSER_REFERENCE, (reference, digits, run, offset) => digits === undefined ? browserName(run, written[offset + reference.length]) ?? reference : browserNumber(digits));
+/** Whether a numeric reference falls in the C1 range (0x80–0x9F), which browsers decode via Windows-1252 while {@link browserText} maps to U+FFFD. */
+const isC1NumericReference = digits => {
+  const codePoint = codePointOf(digits);
+  return codePoint >= 0x80 && codePoint <= 0x9f;
+};
+/** Whether a named reference is undecoded by {@link browserName} and could still be decoded by an HTML5 browser (`&eacute;`, `&nbsp;`, legacy `&copy/`). */
+const isUnreadNamedReference = (run, next) =>
+  browserName(run, next) === undefined &&
+  (run.endsWith(';') || (run.length >= 2 && !/[=A-Za-z0-9]/.test(next)));
+/** Whether one {@link BROWSER_REFERENCE} match can decode differently in an HTML5 browser than in {@link browserText}. */
+const isUnreadReferenceMatch = (written, match) => {
+  const [reference, digits, run] = match;
+  return digits !== undefined
+    ? isC1NumericReference(digits)
+    : isUnreadNamedReference(run, written[match.index + reference.length] ?? '');
+};
+/** Whether an attribute value holds an HTML5 character reference that {@link browserText} leaves undecoded or maps differently from a browser (non-ASCII named entity or C1 numeric reference). Called by `render-wiki.mjs` `requireNoCredentialLinks`. */
+export const hasUnreadBrowserReference = written =>
+  [...written.matchAll(BROWSER_REFERENCE)].some(match => isUnreadReferenceMatch(written, match));
 
 /** The clause a refusal of an address attribute ends with when one of its addresses names another scheme than {@link ADDRESS_SCHEMES}, is no Codebook address ({@link CODEBOOK_ADDRESS_STARTS}) or is a network path, read as the publisher reads it ({@link attributeText}) or as a browser does ({@link browserText}); called by {@link attributeScriptingClauseOf}. @returns The clause, or undefined for an attribute that is no address or leads nowhere else. @example addressClauseOf('a', 'href', 'javascript:run()') // => 'must link only to … its <a> holds href="javascript:run()".' */
 const addressClauseOf = (tag, name, written) => ADDRESS_ATTRIBUTES.has(name) && [attributeText(written), browserText(written)].some(text => !addressesOf(name, text).every(isAcceptedAddress))

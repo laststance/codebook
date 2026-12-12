@@ -242,10 +242,14 @@ test('the same published Wiki opens source and update links in VS Code, Cursor, 
     join(tmpdir(), 'codebook-wiki-reader-links-'),
   )
   const readers: Array<{ close(): Promise<void> }> = []
-  // Close all started HTTP readers before removing the temporary project folder (node:test runs multiple context.after hooks FIFO).
+  // Close all started HTTP readers before removing the temporary project folder (node:test runs multiple context.after hooks FIFO), then rethrow any close failure.
   context.after(async () => {
-    await Promise.allSettled(readers.map((reader) => reader.close()))
+    const settled = await Promise.allSettled(
+      readers.map((reader) => reader.close()),
+    )
     await removeTestFolder(projectDirectory)
+    const firstFailure = settled.find((result) => result.status === 'rejected')
+    if (firstFailure) throw firstFailure.reason
   })
   const projectRoot = await realpath(projectDirectory)
   const output = join(projectRoot, '.codebook', 'wiki')

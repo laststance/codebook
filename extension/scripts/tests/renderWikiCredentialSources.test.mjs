@@ -582,6 +582,68 @@ test('percent-encoded /source routes and double-encoded or %26/%3D-smuggled quer
   })
 })
 
+// Value: protects=the owner's secrets against non-ASCII HTML5 character references (`&eacute;`, `&nbsp;`, `&copy`, `&#128;`) that browsers decode differently from `browserText` to smuggle `/../.env` past `URLSearchParams`, and against VS Code/Antigravity `URI.parse` graceful UTF-8 suffix decoding (`caf%C3%C2%A9` -> symlink `café -> .env`); fails_when=a Codebook link with an unsupported HTML entity publishes or `decodeEditorPercentRuns` leaves valid UTF-8 suffixes undecoded after an invalid percent byte; why_new=Cycle 0175 /ship pass 2 Red Team (Critical & Major findings); seam=none (the real renderer and real symbolic link); no_claim=HTML entities outside Codebook links
+test('Codebook links with unsupported HTML entities or invalid-byte UTF-8 suffix symlinks to credentials are refused', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    await writeFile(join(root, '.env'), ENVIRONMENT)
+    await symlink('.env', join(root, 'café'))
+    const linkManifest = async (href) => {
+      const manifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
+      manifest.pages[0].contentHtml += `<p>Settings come from <a href="${href}">the environment</a>.</p>`
+      return manifest
+    }
+    const encodedRoot = encodeURIComponent(root)
+    const entityRefusal =
+      'Wiki page index.html has a Codebook link with an unsupported HTML character reference; write & as &amp; and encode non-ASCII characters as UTF-8 or percent-encoding.'
+
+    // Act
+    const namedAccent = await outcomeOf(
+      await linkManifest(
+        `vscode://laststance.codebook/source?root=${encodedRoot}&amp;path=&eacute;/../.env&amp;line=1`,
+      ),
+      root,
+    )
+    const namedNbsp = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=a.ts&nbsp;/../.env&amp;line=1`,
+      ),
+      root,
+    )
+    const legacyCopy = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=&copy/../.env&amp;line=1`,
+      ),
+      root,
+    )
+    const c1Numeric = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=&#128;/../.env&amp;line=1`,
+      ),
+      root,
+    )
+    const gracefulUtf8Suffix = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&amp;path=caf%C3%C2%A9&amp;line=1`,
+      ),
+      root,
+    )
+
+    // Assert
+    assert.deepEqual(
+      { namedAccent, namedNbsp, legacyCopy, c1Numeric, gracefulUtf8Suffix },
+      {
+        namedAccent: entityRefusal,
+        namedNbsp: entityRefusal,
+        legacyCopy: entityRefusal,
+        c1Numeric: entityRefusal,
+        gracefulUtf8Suffix:
+          'A page links to 1 file that can hold credentials: index.html → café (it resolves to .env). Remove each link; a Wiki never cites environment files, private keys or password files.',
+      },
+    )
+  })
+})
+
 // Value: protects=a Wiki whose page holds a malformed editor link whose path decodes to a NUL byte: the editor's handler refuses such a path, so the credential check skips it as the renderer did before it resolved links, instead of failing the render with Node's ERR_INVALID_ARG_VALUE; fails_when=a page link with path=a%00b makes the renderer throw; why_new=Cycle 0116 /ship fix-check (a regression of the link resolution in 60cd55cb); seam=none (the real renderer); no_claim=how the reader shows the malformed link
 test('a page link whose path holds a NUL byte does not stop the render', async () => {
   await inProject(async (root) => {

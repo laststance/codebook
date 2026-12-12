@@ -44,6 +44,32 @@ function queryWithoutFragment(address: string): string {
  * @example
  * publishedQueryOf('HREF=vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12', 'cursor').get('path') // => 'src/a.ts'
  */
+/** Whether a parsed URL targets Codebook's own origin for `editorScheme` without userinfo or port. */
+const hasServedCodebookOrigin = (
+  parsed: URL,
+  editorScheme: WikiEditorScheme,
+): boolean =>
+  !parsed.username &&
+  !parsed.password &&
+  `${parsed.protocol}//${asciiLowerCase(parsed.host)}` ===
+    `${editorScheme}://laststance.codebook`
+
+/** Whether `address` routes to Codebook's `/source` handler for `editorScheme` after WHATWG URL normalization (case-sensitive `/source` pathname, dot-segments resolved). */
+function isServedSourceAddress(
+  address: string,
+  editorScheme: WikiEditorScheme,
+): boolean {
+  try {
+    const parsed = new URL(address)
+    return (
+      hasServedCodebookOrigin(parsed, editorScheme) &&
+      parsed.pathname === '/source'
+    )
+  } catch {
+    return false
+  }
+}
+
 function publishedQueryOf(
   linkAttributes: string,
   editorScheme: WikiEditorScheme,
@@ -52,12 +78,8 @@ function publishedQueryOf(
     withServedAddresses(`<a ${linkAttributes}>`, editorScheme),
   )[0]?.attributes.find((attribute) => attribute.name === 'href')
   const address = addressAsBrowserReads(href?.written ?? '')
-  // Only Codebook's own `/source` links carry a file-and-line rail badge; external or `/update` links must not be disguised as source targets.
-  if (
-    !asciiLowerCase(address).startsWith(
-      `${editorScheme}://laststance.codebook/source?`,
-    )
-  )
+  // Only Codebook's own normalized `/source` links carry a file-and-line rail badge; external, `/update`, or `/SOURCE` links must not synthesize one.
+  if (!isServedSourceAddress(address, editorScheme))
     return new URLSearchParams()
   return new URLSearchParams(queryWithoutFragment(address))
 }

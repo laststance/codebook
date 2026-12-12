@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
-import { browserText, contentIdsOf, escapeHtml, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withoutAddressEdgeControls } from './render-wiki-diagrams.mjs';
+import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withoutAddressEdgeControls } from './render-wiki-diagrams.mjs';
 
 const READER_VERSION = 2;
 const MAX_PAGES = 256;
@@ -269,22 +269,44 @@ const parsedUrlOf = text => {
 };
 /** Whether a parsed URL targets Codebook's own URI handler without userinfo or port, using ASCII case folding so non-ASCII letters (such as U+212A) never match. */
 const isCodebookAuthority = parsed => CODEBOOK_ORIGINS.has(`${parsed.protocol}//${wikiAsciiLowerCase(parsed.host)}`) && !parsed.username && !parsed.password;
-/** Decodes one contiguous run of `%XX` escapes as VS Code's `URI.parse` does, falling back byte-by-byte on invalid UTF-8 sequences so ASCII escapes beside malformed bytes still decode. */
+/** Whether `slice` is a valid standalone UTF-8 percent-encoded sequence. */
+const isValidPercentSequence = slice => {
+  try {
+    decodeURIComponent(slice);
+    return true;
+  } catch {
+    return false;
+  }
+};
+/** Length in characters (3, 6, 9, or 12) of a valid UTF-8 `%XX` sequence ending at `end` inside `run`, or `0` when none fits. */
+const validPercentStepBefore = (run, end) => {
+  for (let len = 3; len <= 12 && len <= end; len += 3)
+    if (isValidPercentSequence(run.slice(end - len, end))) return len;
+  return 0;
+};
+/** Start offset of the longest valid UTF-8 `%XX` suffix of `run`, matching VS Code/Cursor/Devin/Antigravity `URI.parse` `decodeURIComponentGraceful` in linear time. */
+const validUtf8SuffixStart = run => {
+  let pos = run.length;
+  while (pos >= 3) {
+    const step = validPercentStepBefore(run, pos);
+    if (step === 0) break;
+    pos -= step;
+  }
+  return pos;
+};
+/** Decodes one contiguous run of `%XX` escapes identically to VS Code/Cursor/Devin/Antigravity `URI.parse` (`decodeURIComponentGraceful`). */
 const decodeSingleRun = run => {
   try {
     return decodeURIComponent(run);
   } catch {
-    return run.replace(/%[0-9A-Fa-f]{2}/g, byte => {
-      try {
-        return decodeURIComponent(byte);
-      } catch {
-        return byte;
-      }
-    });
+    const start = validUtf8SuffixStart(run);
+    return start === run.length ? run : run.slice(0, start) + decodeURIComponent(run.slice(start));
   }
 };
-/** Percent-decodes `%XX` runs the same way VS Code, Cursor, Devin Desktop and Antigravity's `URI.parse` decode `path` and `query` before delivering `incomingUri` to `handleUri`. */
-const decodeEditorPercentRuns = text => text.replace(/(?:%[0-9A-Fa-f]{2})+/g, decodeSingleRun);
+/** Percent-decodes `%XX` runs the same way VS Code, Cursor, Devin Desktop and Antigravity's `URI.parse` (`R4 = /(%[0-9A-Za-z]{2})+/g`) decode `path` and `query` before delivering `incomingUri` to `handleUri`. */
+const decodeEditorPercentRuns = text => text.replace(/(?:%[0-9A-Za-z]{2})+/g, decodeSingleRun);
+/** Whether a parsed URL targets Codebook's own URI handler. */
+const isCodebookLink = parsed => Boolean(parsed) && isCodebookAuthority(parsed);
 /** Whether a parsed URL is a canonical Codebook `/source` link with a non-empty query for code coverage counting. */
 const isCodebookSourceUrl = parsed => Boolean(parsed.search) && isCodebookAuthority(parsed) && parsed.pathname === '/source';
 /** Whether a parsed URL reaches Codebook's `/source` handler once the editor's `URI.parse` percent-decodes `pathname`. */
@@ -302,12 +324,20 @@ function sourceQueryOf(address) {
   if (!parsed || !isCodebookSourceUrl(parsed)) return undefined;
   return parsed.search.slice(1);
 }
+/** Inspects one `href` on `pagePath` for unsupported HTML character references (which browsers decode differently from `browserText`) and collects all candidate `/source` `path` parameters. */
+const collectCredentialHrefPaths = (pagePath, written, paths) => {
+  const parsed = parsedUrlOf(browserAddressText(written));
+  if (!isCodebookLink(parsed)) return;
+  // Refuse non-ASCII named entities (&eacute;, &nbsp;, &copy) and C1 numeric references (&#128;) on Codebook links so HTML5 browser decoding cannot smuggle path traversal past URLSearchParams.
+  if (hasUnreadBrowserReference(written))
+    throw new Error(`Wiki page ${pagePath} has a Codebook link with an unsupported HTML character reference; write & as &amp; and encode non-ASCII characters as UTF-8 or percent-encoding.`);
+  if (isEditorSourceUrl(parsed)) paths.push(...queryPathsOf(parsed.search.slice(1)));
+};
 /** Reads every candidate `path` from Codebook `/source` `href` attributes (including percent-encoded routes such as `/%73ource` and double-encoded or `%26`/`%3D`-smuggled query parameters that VS Code/Antigravity `URI.parse` + `URLSearchParams` decode); called by {@link requireNoCredentialLinks}. */
-function credentialSourcePathsOf(contentHtml) {
+function credentialSourcePathsOf(page) {
   const paths = [];
-  withAttributeValues(contentHtml, (name, value, written) => {
-    const parsed = name === 'href' ? parsedUrlOf(browserAddressText(written)) : undefined;
-    if (parsed && isEditorSourceUrl(parsed)) paths.push(...queryPathsOf(parsed.search.slice(1)));
+  withAttributeValues(page.contentHtml, (name, value, written) => {
+    if (name === 'href') collectCredentialHrefPaths(page.path, written, paths);
     return value;
   });
   return paths;
@@ -947,12 +977,12 @@ const credentialLinkLabel = (link, target) => target === link.path ? `${link.pag
  * Called by {@link renderWikiPages} after {@link requireNoCredentialSources} and before any source is read.
  * @param manifest - The manifest's pages.
  * @param projectRoot - The repository root the links are opened in.
- * @throws When an editor source link in a page's text ({@link inlineSourceLinksOf}) reaches a credential-shaped path; the message names each page and path, and the file it reaches when that differs, up to {@link MAX_NAMED_UNCOVERED}.
+ * @throws When an editor source link in a page's text ({@link credentialSourcePathsOf}) reaches a credential-shaped path or holds an unsupported HTML character reference; the message names each page and path, and the file it reaches when that differs, up to {@link MAX_NAMED_UNCOVERED}.
  * @example await requireNoCredentialLinks({ pages: [{ path: 'index.html', contentHtml: '<a href="vscode://laststance.codebook/source?path=.env.test&amp;line=1">x</a>' }] }, '/repo') // throws "A page links to 1 file that can hold credentials: index.html → .env.test. …"
  */
 async function requireNoCredentialLinks(manifest, projectRoot) {
   const root = await realpath(projectRoot);
-  const pageLinks = manifest.pages.flatMap(page => credentialSourcePathsOf(page.contentHtml).map(path => ({ page: page.path, path })));
+  const pageLinks = manifest.pages.flatMap(page => credentialSourcePathsOf(page).map(path => ({ page: page.path, path })));
   const targets = await Promise.all(pageLinks.map(link => credentialLinkTargetOf(root, link.path)));
   const links = pageLinks.flatMap((link, index) => targets[index] === undefined ? [] : [credentialLinkLabel(link, targets[index])]);
   if (!links.length) return;

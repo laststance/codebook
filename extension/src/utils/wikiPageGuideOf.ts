@@ -35,12 +35,21 @@ const INLINE_SOURCE_LINK = new RegExp(
 )
 
 /** Whether a matched Codebook editor link prefix normalizes via WHATWG URL to `/source`, matching `render-wiki.mjs` `sourceQueryOf`. */
-function isNormalizedSourceRoute(urlPrefix: string): boolean {
+function isNormalizedSourceRoute(urlPrefix: string | undefined): boolean {
+  if (!urlPrefix) return false
   try {
     return new URL(urlPrefix).pathname === '/source'
   } catch {
     return false
   }
+}
+
+/** Extracts the `path` query parameter from one matched {@link INLINE_SOURCE_LINK} when its normalized route is `/source`. */
+function inlineSourcePathOf(link: RegExpExecArray): string | null {
+  if (!isNormalizedSourceRoute(link[1])) return null
+  return new URLSearchParams(
+    (link[2] ?? '').replace(/&(?:amp|#38|#x26);/gi, '&'),
+  ).get('path')
 }
 
 /**
@@ -127,11 +136,7 @@ function inlineSourcePathsOf(contentHtml: string): string[] {
   const paths: string[] = []
   // Each link is read as the scan finds it; the matches are never gathered first.
   for (const link of contentHtml.matchAll(INLINE_SOURCE_LINK)) {
-    // Only links whose normalized path is `/source` cite a source file.
-    if (!isNormalizedSourceRoute(link[1] ?? '')) continue
-    const path = new URLSearchParams(
-      (link[2] ?? '').replace(/&(?:amp|#38|#x26);/gi, '&'),
-    ).get('path')
+    const path = inlineSourcePathOf(link)
     if (path) paths.push(path)
   }
   return paths

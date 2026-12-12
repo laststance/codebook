@@ -131,11 +131,11 @@ test('a legacy rail entry whose question mark lies inside a #fragment gets no sy
   )
 })
 
-// Value: protects=learners from phishing or non-source links disguised as a native source citation control inside `<p class="open-in-editor">`; fails_when=publishedQueryOf extracts `path` and `line` from an `https://` or `/update` link and appends an `.open-target` badge; why_new=Cycle 0175 /ship pass 1 Red Team; seam=none; no_claim=external navigation
-test('a non-source link inside p.open-in-editor gets no synthesized file-and-line target badge', () => {
+// Value: protects=learners from phishing, non-source, or dead uppercase `/SOURCE` links disguised as a native source citation control inside `<p class="open-in-editor">`, while preserving dot-segment normalized `/./source` rail links; fails_when=publishedQueryOf extracts `path` and `line` from an `https://`, `/update`, or `/SOURCE` link, or drops a normalized `/./source` link; why_new=Cycle 0175 /ship pass 1 Red Team & pass 2 Codex P2; seam=none; no_claim=external navigation
+test('a non-source or uppercase /SOURCE link inside p.open-in-editor gets no synthesized target badge, while a normalized /./source link keeps its target', () => {
   // Arrange
   const page =
-    '<body><p class="open-in-editor"><a href="https://evil.example/phish?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p><p class="open-in-editor"><a href="vscode://laststance.codebook/update?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p></body>'
+    '<body><p class="open-in-editor"><a href="https://evil.example/phish?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p><p class="open-in-editor"><a href="vscode://laststance.codebook/update?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p><p class="open-in-editor"><a href="vscode://laststance.codebook/SOURCE?path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p><p class="open-in-editor"><a href="vscode://laststance.codebook/./source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12">Open in VS Code</a></p></body>'
 
   // Act
   const served = rebindDeepWikiEditorLinks(page, 'antigravity-ide')
@@ -143,6 +143,6 @@ test('a non-source link inside p.open-in-editor gets no synthesized file-and-lin
   // Assert
   assert.equal(
     served,
-    '<body><p class="open-in-editor"><a href="https://evil.example/phish?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/update?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p></body>',
+    '<body><p class="open-in-editor"><a href="https://evil.example/phish?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/update?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/SOURCE?path=src%2Fa.ts&amp;line=12">Open in Antigravity</a></p><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/./source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p></body>',
   )
 })

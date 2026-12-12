@@ -226,10 +226,14 @@ test('the reader’s rail offers to open the page’s source in the editor that 
   // Arrange: a Wiki published by the shipped publisher, whose overview cites source.ts line 1.
   const wiki = await publishedWikiFixture()
   const readers: Array<{ close(): Promise<void> }> = []
-  // Close all started HTTP readers before cleaning up the fixture directory (context.after runs FIFO).
+  // Close all started HTTP readers before cleaning up the fixture directory (context.after runs FIFO), then rethrow any close failure.
   context.after(async () => {
-    await Promise.allSettled(readers.map((reader) => reader.close()))
+    const settled = await Promise.allSettled(
+      readers.map((reader) => reader.close()),
+    )
     await wiki.cleanup()
+    const firstFailure = settled.find((result) => result.status === 'rejected')
+    if (firstFailure) throw firstFailure.reason
   })
   const answer = async (): Promise<never> => {
     throw new Error('No model request expected.')
@@ -315,8 +319,12 @@ test('a page published by 0.2.29.0 is served by all four editors with the entry 
   const wiki = await publishedWikiFixture()
   const readers: Array<{ close(): Promise<void> }> = []
   context.after(async () => {
-    await Promise.allSettled(readers.map((reader) => reader.close()))
+    const settled = await Promise.allSettled(
+      readers.map((reader) => reader.close()),
+    )
     await wiki.cleanup()
+    const firstFailure = settled.find((result) => result.status === 'rejected')
+    if (firstFailure) throw firstFailure.reason
   })
   const indexPath = join(wiki.outputDirectory, 'index.html')
   const publishedToday = await readFile(indexPath, 'utf8')

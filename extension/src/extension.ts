@@ -4771,15 +4771,27 @@ export function activate(
       host: wikiHost,
     }
   }
-  /** Starts a project-bound skill update from the browser or command, coalescing repeated clicks. @param acknowledgedLeftovers - Given when the learner pressed "Update anyway": the leftovers named by the refusals it was pressed on, one press after the other, which alone are ignored; every other leftover, there already or appeared since, refuses the start with a notice of its own, and another window's running update still refuses it. @param isChoiceCarried - Whether the press carries a choice (Update anyway, the offer's Update), which a start under way would not apply ({@link runWikiAttempt}). @example await updateDeepWiki() */
+  /** Resolves the opened project, Wiki folder, and editor host, refusing the update when a browser-confirmed checkout no longer matches the active workspace. */
+  const wikiRunPlaceFor = async (confirmedProjectRoot?: string) => {
+    const place = await wikiRunPlace()
+    if (
+      confirmedProjectRoot !== undefined &&
+      place.projectRoot !== confirmedProjectRoot
+    )
+      throw new Error('The Wiki update link belongs to another checkout.')
+    return place
+  }
+  /** Starts a project-bound skill update from the browser or command, coalescing repeated clicks. @param acknowledgedLeftovers - Given when the learner pressed "Update anyway": the leftovers named by the refusals it was pressed on, one press after the other, which alone are ignored; every other leftover, there already or appeared since, refuses the start with a notice of its own, and another window's running update still refuses it. @param isChoiceCarried - Whether the press carries a choice (Update anyway, the offer's Update), which a start under way would not apply ({@link runWikiAttempt}). @param confirmedProjectRoot - When started from a browser `/update` link, the canonical checkout root confirmed by the learner so the update target is bound to it directly. @example await updateDeepWiki() */
   const updateDeepWiki = (
     acknowledgedLeftovers: readonly WikiLeftover[] = [],
     isChoiceCarried = false,
+    confirmedProjectRoot?: string,
   ): Promise<void> =>
     runWikiAttempt(
       'update',
       async () => {
-        const { projectRoot, wikiOutput, host } = await wikiRunPlace()
+        const { projectRoot, wikiOutput, host } =
+          await wikiRunPlaceFor(confirmedProjectRoot)
         // Antigravity has no Copilot Chat to hand the request to and no hand-over to its Agent panel yet (Issue 412, I7): say how to ask the panel, before any check, marker or chat.
         const agentPanelRefusal = antigravityWikiRefusal(editorKind, 'update')
         if (agentPanelRefusal !== undefined) {
@@ -5177,11 +5189,6 @@ export function activate(
       },
       isChoiceCarried,
     )
-  /** Ensures the window still has the confirmed checkout open before starting an update from a browser URI. */
-  const requireSameWikiRoot = async (expectedRoot: string): Promise<void> => {
-    if ((await realpath(requireWorkspace())) !== expectedRoot)
-      throw new Error('The Wiki update link belongs to another checkout.')
-  }
   /** Builds the agent-access warning detail shown before confirming a browser-triggered Wiki update. */
   const wikiUpdateUriAccessSummary = async (
     projectRoot: string,
@@ -5196,7 +5203,7 @@ export function activate(
       ? 'Cursor Agent runs without further prompts and can edit files and run commands in this project.'
       : `${describeWikiChatHandOver(await vscode.commands.getCommands(true))}${isOutputOutsideProject ? ` ${WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE}` : ''}`
   }
-  /** Asks the learner to confirm a browser-triggered Wiki update and starts {@link updateDeepWiki} on confirmation. */
+  /** Asks the learner to confirm a browser-triggered Wiki update and starts {@link updateDeepWiki} bound to the confirmed checkout root. */
   const confirmAndRunWikiUpdateUri = async (
     projectRoot: string,
   ): Promise<void> => {
@@ -5214,9 +5221,8 @@ export function activate(
       updateChoice,
     )
     if (choice !== updateChoice) return
-    // Re-check workspace ownership after the modal resolves so switching folders mid-confirmation never updates a different checkout.
-    await requireSameWikiRoot(projectRoot)
-    await updateDeepWiki()
+    // Bind the actual update target inside wikiRunPlaceFor to the confirmed checkout root so a concurrent workspace switch can never start work in another repo.
+    await updateDeepWiki([], false, projectRoot)
   }
   /** Handles `/update` browser links: verifies checkout ownership first, routes Antigravity directly to its truthful refusal without a misleading chat-start confirmation, and otherwise asks for confirmation. */
   const handleWikiUpdateUri = async (
@@ -5227,7 +5233,7 @@ export function activate(
       throw new Error('The Wiki update link belongs to another checkout.')
     // Antigravity does not hand updates to the Agent panel yet; skip the misleading confirmation modal and show the truthful refusal directly.
     if (antigravityWikiRefusal(editorKind, 'update')) {
-      await updateDeepWiki()
+      await updateDeepWiki([], false, projectRoot)
       return
     }
     await confirmAndRunWikiUpdateUri(projectRoot)
