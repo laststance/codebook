@@ -8,8 +8,15 @@ import {
 import { z } from 'zod'
 
 import {
+  MILLISECONDS_PER_SECOND,
+  RUST_TEST_BUILD_FAILURE_STDERR_LINES,
   RUST_TEST_BUILD_TIMEOUT_MS,
+  RUST_TEST_CARGO_JSON_MAX_LINE_BYTES,
+  RUST_TEST_CARGO_JSON_MAX_STDOUT_BYTES,
+  RUST_TEST_LIST_MAX_LINE_BYTES,
+  RUST_TEST_LIST_MAX_STDOUT_BYTES,
   RUST_TEST_LIST_TIMEOUT_MS,
+  RUST_TEST_MAX_SUGGESTED_TESTS,
 } from '../constants'
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -25,17 +32,6 @@ import { hashFileSha256 } from './hashFileSha256'
 import { isInsideFolder } from './isInsideFolder'
 import type { RustTestExecutionPlan } from './planRustTestExecution'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
-
-/** Maximum bytes for one Cargo JSON message line and total Cargo JSON stream. */
-const CARGO_JSON_MAX_LINE_BYTES = 1024 * 1024
-const CARGO_JSON_MAX_STDOUT_BYTES = 32 * 1024 * 1024
-
-/** Maximum bytes for `<exe> --list --format terse` output. */
-const LIST_MAX_LINE_BYTES = 16_384
-const LIST_MAX_STDOUT_BYTES = 4 * 1024 * 1024
-
-/** Maximum candidate test names suggested in `RUST_TEST_NOT_FOUND`. */
-const MAX_SUGGESTED_TESTS = 8
 
 const cargoArtifactSchema = z.object({
   reason: z.literal('compiler-artifact'),
@@ -186,7 +182,7 @@ export async function verifyRustBinaryIdentity(
     )
 }
 
-/** Ranks up to 8 candidate test names sharing tokens with `testName` for `RUST_TEST_NOT_FOUND` guidance. */
+/** Ranks up to {@link RUST_TEST_MAX_SUGGESTED_TESTS} candidate test names sharing tokens with `testName` for `RUST_TEST_NOT_FOUND` guidance. */
 function suggestClosestTests(
   allTests: readonly string[],
   testName: string,
@@ -198,7 +194,7 @@ function suggestClosestTests(
   )
   return (matching.length > 0 ? matching : allTests).slice(
     0,
-    MAX_SUGGESTED_TESTS,
+    RUST_TEST_MAX_SUGGESTED_TESTS,
   )
 }
 
@@ -220,8 +216,8 @@ async function verifyTestListed(
     environment: launch.environment,
     timeoutMs: RUST_TEST_LIST_TIMEOUT_MS,
     signal,
-    maxLineBytes: LIST_MAX_LINE_BYTES,
-    maxStdoutBytes: LIST_MAX_STDOUT_BYTES,
+    maxLineBytes: RUST_TEST_LIST_MAX_LINE_BYTES,
+    maxStdoutBytes: RUST_TEST_LIST_MAX_STDOUT_BYTES,
     onStdoutLine(line) {
       if (line === expectedLine) exactMatch = true
       if (line.endsWith(': test'))
@@ -285,13 +281,13 @@ function buildFailureOf(
   if (end.ending === 'timeout')
     return buildFailed(
       end,
-      `Cargo test compilation timed out after ${RUST_TEST_BUILD_TIMEOUT_MS / 1000} s; the test did not run.`,
+      `Cargo test compilation timed out after ${RUST_TEST_BUILD_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; the test did not run.`,
       { reason: 'timeout' },
     )
   if (end.ending === 'stdout-limit')
     return buildFailed(
       end,
-      `Cargo wrote more build messages for ${target} than Codebook reads (one message over ${CARGO_JSON_MAX_LINE_BYTES} bytes or ${CARGO_JSON_MAX_STDOUT_BYTES} bytes in all), so Codebook ended the build; the test did not run.`,
+      `Cargo wrote more build messages for ${target} than Codebook reads (one message over ${RUST_TEST_CARGO_JSON_MAX_LINE_BYTES} bytes or ${RUST_TEST_CARGO_JSON_MAX_STDOUT_BYTES} bytes in all), so Codebook ended the build; the test did not run.`,
       { reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed' },
     )
   return cargoExitFailureOf(end, target)
@@ -310,7 +306,9 @@ function cargoExitFailureOf(
   target: string,
 ): StudyError | undefined {
   if (end.exit?.code === 0 && end.treeEnded) return undefined
-  const tail = end.stderrTail.slice(-6).join(' | ')
+  const tail = end.stderrTail
+    .slice(-RUST_TEST_BUILD_FAILURE_STDERR_LINES)
+    .join(' | ')
   return buildFailed(
     end,
     `Cargo failed to compile ${target}${tail ? `: ${tail}` : '.'}`,
@@ -383,8 +381,8 @@ export async function buildAndVerifyRustTestBinary(
     environment: buildRustEnvironment(deps.env ?? process.env),
     timeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
     signal,
-    maxLineBytes: CARGO_JSON_MAX_LINE_BYTES,
-    maxStdoutBytes: CARGO_JSON_MAX_STDOUT_BYTES,
+    maxLineBytes: RUST_TEST_CARGO_JSON_MAX_LINE_BYTES,
+    maxStdoutBytes: RUST_TEST_CARGO_JSON_MAX_STDOUT_BYTES,
     onStdoutLine(line) {
       if (!line.startsWith('{')) return
       let parsedJson: unknown

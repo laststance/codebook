@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   CONFIGURED_OBSERVATION_LIMIT,
   REPOSITORY_CONFIG_LIMIT_BYTES,
+  RUST_TEST_NAME_LIMIT_CHARS,
 } from './constants'
 import { nodeTestStopSchema } from './nodeTestConfigSchemas'
 import {
@@ -12,9 +13,6 @@ import {
 } from './repositoryConfigSchemas'
 import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
 import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
-
-/** Maximum length of a Rust test path (`module::submod::test_name`) accepted in a configuration. */
-const RUST_TEST_NAME_LIMIT_CHARS = 240
 
 /** Cargo package or target name: alphanumeric start, ASCII identifier plus `-` / `_`, never leading `-`. */
 export const CARGO_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/

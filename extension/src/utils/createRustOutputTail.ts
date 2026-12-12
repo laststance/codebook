@@ -1,7 +1,7 @@
-/** How many of the last output lines of a Rust test the run resource shows. */
-const RUST_OUTPUT_TAIL_LINES = 80
-/** How many characters of one output line the tail keeps (its start); bounds the tail's memory when a test prints a long line. */
-const RUST_OUTPUT_TAIL_LINE_CHARS = 4_096
+import {
+  RUST_OUTPUT_TAIL_LINE_CHARS,
+  RUST_OUTPUT_TAIL_LINES,
+} from '../constants'
 
 /** The last lines a Rust test wrote, as the run resource shows them. */
 type RustOutputTail = {

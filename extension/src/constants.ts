@@ -2147,7 +2147,7 @@ export const LLDB_DAP_MAX_BUFFER_BYTES = 16 * 1024 * 1024
 export const LLDB_DAP_HEADER_SEPARATOR = '\r\n\r\n'
 /** The shortest wait after `SIGTERM` to `lldb-dap`'s process group before `SIGKILL`, so the group gets time to exit on its own when half the stop budget is shorter. */
 export const LLDB_DAP_SIGTERM_MIN_WAIT_MS = 50
-/** The longest wait between checks whether `lldb-dap`'s process group is gone while Codebook ends it (at most {@link EXTENSION_BUILD_TREE_POLL_MS}). */
+/** The longest wait between checks whether `lldb-dap`'s process group is gone while Codebook ends it; the shorter of it and {@link EXTENSION_BUILD_TREE_POLL_MS} applies. */
 export const LLDB_DAP_TREE_POLL_MAX_MS = 50
 /** Timeout waiting for `lldb-dap` to acknowledge the updated `setBreakpoints` after disarming a reached stop. */
 export const RUST_LLDB_DISARM_ACK_TIMEOUT_MS = 3_000

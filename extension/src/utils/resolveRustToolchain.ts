@@ -2,7 +2,13 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-import { RUST_TOOLCHAIN_PROBE_TIMEOUT_MS } from '../constants'
+import {
+  MILLISECONDS_PER_SECOND,
+  RUST_TOOLCHAIN_PROBE_MAX_LINE_BYTES,
+  RUST_TOOLCHAIN_PROBE_MAX_STDOUT_BYTES,
+  RUST_TOOLCHAIN_PROBE_TIMEOUT_MS,
+  RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS,
+} from '../constants'
 import type {
   MacDeveloperModeState,
   RustToolchainStatus,
@@ -15,10 +21,6 @@ import {
   type RustPrettyPrinterCommands,
 } from './buildRustEnvironment'
 import { runRustCommand } from './runRustCommand'
-
-/** Maximum bytes accepted from a single tool version or path probe line. */
-const PROBE_MAX_LINE_BYTES = 16_384
-const PROBE_MAX_STDOUT_BYTES = 65_536
 
 /** Injectable probe runner for testing toolchain detection without spawning real OS binaries. `timedOut` says the program ran but did not finish in time, which is not the same as a missing program. */
 export type RustToolProbe = (
@@ -69,8 +71,8 @@ function createDefaultProbe(
       environment: env,
       timeoutMs: RUST_TOOLCHAIN_PROBE_TIMEOUT_MS,
       signal,
-      maxLineBytes: PROBE_MAX_LINE_BYTES,
-      maxStdoutBytes: PROBE_MAX_STDOUT_BYTES,
+      maxLineBytes: RUST_TOOLCHAIN_PROBE_MAX_LINE_BYTES,
+      maxStdoutBytes: RUST_TOOLCHAIN_PROBE_MAX_STDOUT_BYTES,
       onStdoutLine(line) {
         lines.push(line)
       },
@@ -114,7 +116,11 @@ async function findToolByVersion(
   for (const candidate of candidates) {
     const result = await probe(candidate, ['--version'], cwd)
     const firstLine = result.stdout.split('\n')[0]?.trim() ?? ''
-    if (result.ok && firstLine.length > 0 && firstLine.length <= 200)
+    if (
+      result.ok &&
+      firstLine.length > 0 &&
+      firstLine.length <= RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS
+    )
       return { status: 'found', executable: candidate, version: firstLine }
     if (result.timedOut) didAnyTimeOut = true
   }
@@ -123,7 +129,7 @@ async function findToolByVersion(
 
 /** The sentence for a tool whose version probe ran out of time: the tool may be installed, so no install advice. */
 function toolTimedOutSentence(tool: string): string {
-  return `\`${tool} --version\` did not answer within ${RUST_TOOLCHAIN_PROBE_TIMEOUT_MS / 1000} s; the machine may be busy. Start the run again.`
+  return `\`${tool} --version\` did not answer within ${RUST_TOOLCHAIN_PROBE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; the machine may be busy. Start the run again.`
 }
 
 /** What the version probes found for each tool. */

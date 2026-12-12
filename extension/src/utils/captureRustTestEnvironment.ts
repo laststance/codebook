@@ -2,7 +2,12 @@ import { mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
-import { RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS } from '../constants'
+import {
+  MILLISECONDS_PER_SECOND,
+  RUST_TEST_ENVIRONMENT_CAPTURE_MAX_LINE_BYTES,
+  RUST_TEST_ENVIRONMENT_CAPTURE_MAX_STDOUT_BYTES,
+  RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
+} from '../constants'
 import { StudyError } from '../errors'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
@@ -44,10 +49,6 @@ const RUNNER_CONFLICTS = [
   "several matching instances of `target.'cfg(..)'.runner`",
   'failed to merge config value',
 ]
-
-/** Bounds of what the capture's `cargo test` may print; Codebook's runner prints nothing, so stdout stays small. */
-const CAPTURE_MAX_LINE_BYTES = 65_536
-const CAPTURE_MAX_STDOUT_BYTES = 1024 * 1024
 
 /** How the debugger starts the test so it sees what `cargo test` gives it. */
 export type RustTestLaunchEnvironment = {
@@ -236,7 +237,7 @@ function captureCancelled(end: RustCommandEnd): StudyError {
 function captureStepOutcome(end: RustCommandEnd): string {
   if (end.ending === 'exited') return `exit code ${end.exit?.code ?? 'none'}`
   if (end.ending === 'timeout')
-    return `no answer within ${RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS / 1000} s`
+    return `no answer within ${RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s`
   return end.ending
 }
 
@@ -456,8 +457,8 @@ async function recordCargoRun(
     environment: buildRustEnvironment(deps.env ?? process.env),
     timeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
     signal: input.signal,
-    maxLineBytes: CAPTURE_MAX_LINE_BYTES,
-    maxStdoutBytes: CAPTURE_MAX_STDOUT_BYTES,
+    maxLineBytes: RUST_TEST_ENVIRONMENT_CAPTURE_MAX_LINE_BYTES,
+    maxStdoutBytes: RUST_TEST_ENVIRONMENT_CAPTURE_MAX_STDOUT_BYTES,
     onStdoutLine: () => undefined,
     spawner: deps.spawner,
     clock: deps.clock,

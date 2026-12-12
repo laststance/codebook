@@ -2,8 +2,11 @@ import { basename } from 'node:path'
 
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
+  MILLISECONDS_PER_SECOND,
   NODE_SERVER_STOP_DEADLINE_MS,
+  RUST_TEST_FAILED_RUN_TERMINAL_CLOSE_MS,
   RUST_TEST_RUN_TIMEOUT_MS,
+  RUST_TEST_VERDICT_OUTPUT_MAX_BYTES,
 } from './constants'
 import { StudyError } from './errors'
 import type {
@@ -58,10 +61,6 @@ import type {
   RustTestDebugger,
 } from './vscodeRustLldbDebugger'
 
-/** Maximum captured stdout/stderr bytes buffered in memory for the libtest verdict; the output tail rolls on past it. */
-const MAX_OUTPUT_BYTES = 256 * 1024
-/** How long a failed run waits for its output terminal to close before it reports the failure's cleanup. */
-const FAILED_RUN_TERMINAL_CLOSE_MS = 2_000
 /** What a debugger stop that threw says: nothing is confirmed. */
 const UNREADABLE_DEBUGGER_STOP: RustDebuggerStop = {
   cleanupConfirmed: false,
@@ -130,7 +129,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private readonly stdoutLines: string[] = []
   private readonly outputTail = createRustOutputTail()
   private outputBytes = 0
-  /** Whether the verdict's input reached {@link MAX_OUTPUT_BYTES}; from then on it is frozen and the verdict reads unverified. */
+  /** Whether the verdict's input reached {@link RUST_TEST_VERDICT_OUTPUT_MAX_BYTES}; from then on it is frozen and the verdict reads unverified. */
   private outputTruncated = false
   /** The generation of the pause a continue is resuming; a second continue of it is stale before the first one's await ends. */
   private continuingGeneration?: number
@@ -483,7 +482,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.handleFailure(
       new StudyError(
         'RUST_TEST_FAILED',
-        `The Rust test ran for more than ${RUST_TEST_RUN_TIMEOUT_MS / 1000} s without pausing or ending.`,
+        `The Rust test ran for more than ${RUST_TEST_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s without pausing or ending.`,
         undefined,
         undefined,
         undefined,
@@ -526,7 +525,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
       cleanupConfirmed && this.cargoTrees.every(({ tree }) => tree.isTreeGone())
     await this.terminalSlot.close({
       clock: this.deps.runClock,
-      timeoutMs: FAILED_RUN_TERMINAL_CLOSE_MS,
+      timeoutMs: RUST_TEST_FAILED_RUN_TERMINAL_CLOSE_MS,
     })
     this.listeners.notify()
   }
@@ -560,7 +559,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   }
 
   /**
-   * Keeps the test's stdout lines for libtest's verdict, up to {@link MAX_OUTPUT_BYTES} of all output.
+   * Keeps the test's stdout lines for libtest's verdict, up to {@link RUST_TEST_VERDICT_OUTPUT_MAX_BYTES} of all output.
    * Past the bound the input freezes and its unfinished line is dropped: a summary may be lost, so the verdict reads unverified, and no kept line joins text from after the gap.
    * @param masked - One masked output chunk.
    * @param channel - Its channel; only stdout carries libtest's records.
@@ -568,7 +567,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private keepVerdictInput(masked: string, channel: 'stdout' | 'stderr'): void {
     if (this.outputTruncated) return
     const bytes = Buffer.byteLength(masked, 'utf8')
-    if (this.outputBytes + bytes > MAX_OUTPUT_BYTES) {
+    if (this.outputBytes + bytes > RUST_TEST_VERDICT_OUTPUT_MAX_BYTES) {
       this.outputTruncated = true
       this.stdoutRemainder = ''
       return

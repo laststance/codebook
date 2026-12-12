@@ -3,7 +3,12 @@ import { dirname, relative } from 'node:path'
 
 import { z } from 'zod'
 
-import { RUST_TEST_METADATA_TIMEOUT_MS } from '../constants'
+import {
+  MILLISECONDS_PER_SECOND,
+  RUST_TEST_MAX_AVAILABLE_PACKAGES,
+  RUST_TEST_METADATA_MAX_BYTES,
+  RUST_TEST_METADATA_TIMEOUT_MS,
+} from '../constants'
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import {
@@ -18,9 +23,6 @@ import { isInsideFolder } from './isInsideFolder'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
-
-/** Cap for `cargo metadata --no-deps --format-version 1` stdout (single JSON line). */
-const METADATA_MAX_BYTES = 16 * 1024 * 1024
 
 /** Lines rustup writes while it installs a toolchain a repository pins (`info: syncing channel updates…`, `info: downloading component…`). */
 const RUSTUP_INSTALL_LINE =
@@ -124,7 +126,7 @@ function metadataTimeout(
   const isInstalling = stderrTail.some((line) => RUSTUP_INSTALL_LINE.test(line))
   return new StudyError(
     'RUST_TEST_BUILD_FAILED',
-    `cargo metadata did not finish within ${RUST_TEST_METADATA_TIMEOUT_MS / 1000} s, so nothing was built or run. When the repository pins a Rust toolchain (rust-toolchain.toml) that rustup has not installed yet, rustup downloads it during this first Cargo call. Ask the learner to run \`cargo metadata\` (or \`rustup show\`) once in the repository's terminal so rustup installs the pinned toolchain, then start the run again.`,
+    `cargo metadata did not finish within ${RUST_TEST_METADATA_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s, so nothing was built or run. When the repository pins a Rust toolchain (rust-toolchain.toml) that rustup has not installed yet, rustup downloads it during this first Cargo call. Ask the learner to run \`cargo metadata\` (or \`rustup show\`) once in the repository's terminal so rustup installs the pinned toolchain, then start the run again.`,
     undefined,
     undefined,
     undefined,
@@ -247,8 +249,8 @@ async function readCargoMetadata(
     environment: buildRustEnvironment(deps.env ?? process.env),
     timeoutMs: RUST_TEST_METADATA_TIMEOUT_MS,
     signal,
-    maxLineBytes: METADATA_MAX_BYTES,
-    maxStdoutBytes: METADATA_MAX_BYTES,
+    maxLineBytes: RUST_TEST_METADATA_MAX_BYTES,
+    maxStdoutBytes: RUST_TEST_METADATA_MAX_BYTES,
     onStdoutLine(line) {
       if (line.trim()) stdoutLines.push(line)
     },
@@ -358,7 +360,9 @@ function selectPackage(
         `Cargo workspace has no member package named "${declaredPackage}".`,
         {
           package: declaredPackage,
-          availablePackages: packages.map((pkg) => pkg.name).slice(0, 20),
+          availablePackages: packages
+            .map((pkg) => pkg.name)
+            .slice(0, RUST_TEST_MAX_AVAILABLE_PACKAGES),
         },
       )
     if (!isInsideFolder(named.root, testFileRealPath))
