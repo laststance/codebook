@@ -65,7 +65,7 @@ test('a node-server start with a valid declaration prepares to ready and offers 
 })
 
 // protects=the unsupported-profile refusal lists every profile the service has; fails_when=node-server is missing from the list, so an agent cannot learn that it exists from the refusal; no_claim=status
-test('an unknown profile is refused as UNSUPPORTED_PROFILE naming all five profiles', async (context) => {
+test('an unknown profile is refused as UNSUPPORTED_PROFILE naming every profile', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
