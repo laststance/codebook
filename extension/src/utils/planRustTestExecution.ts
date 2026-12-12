@@ -17,7 +17,7 @@ import { buildRustEnvironment } from './buildRustEnvironment'
 import { isInsideFolder } from './isInsideFolder'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
-import { runRustCommand } from './runRustCommand'
+import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 
 /** Cap for `cargo metadata --no-deps --format-version 1` stdout (single JSON line). */
 const METADATA_MAX_BYTES = 16 * 1024 * 1024
@@ -201,6 +201,33 @@ type ResolvedPackage = {
 }
 
 /**
+ * Throws unless `cargo metadata` exited 0 and its process tree is gone, so its stdout is whole before it is parsed.
+ * Called by {@link readCargoMetadata}.
+ * @param end - How `cargo metadata` ended.
+ * @throws `RUST_TEST_BUILD_FAILED` (`cancelled`; `timeout` with `stage: 'metadata'`, {@link metadataTimeout}) or `RUST_TEST_SOURCE_REFUSED` (`metadata-failed`, naming Cargo's last stderr line).
+ * @example assertMetadataExited({ ending: 'exited', exit: { code: 101 }, treeEnded: true, stderrTail: ['error: no Cargo.toml'] }) // throws 'cargo metadata failed (exited: error: no Cargo.toml).'
+ */
+function assertMetadataExited(end: RustCommandEnd): void {
+  if (end.ending === 'cancelled')
+    throw new StudyError(
+      'RUST_TEST_BUILD_FAILED',
+      'Rust test planning was cancelled while reading Cargo metadata.',
+      undefined,
+      undefined,
+      undefined,
+      { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
+    )
+  if (end.ending === 'timeout')
+    throw metadataTimeout(end.stderrTail, end.treeEnded)
+  if (end.ending !== 'exited' || end.exit?.code !== 0 || !end.treeEnded)
+    throw rustSourceRefusal(
+      'metadata-failed',
+      `cargo metadata failed (${end.ending}${end.stderrTail.length ? `: ${end.stderrTail.at(-1)}` : ''}).`,
+      { cleanupConfirmed: end.treeEnded },
+    )
+}
+
+/**
  * Runs `cargo metadata --no-deps --format-version 1` in the workspace and parses its JSON.
  * @returns The parsed metadata.
  * @throws `RUST_TEST_BUILD_FAILED` (`cancelled`; `timeout` with `stage: 'metadata'`, {@link metadataTimeout}) or `RUST_TEST_SOURCE_REFUSED` (`metadata-failed`, naming Cargo's last stderr line).
@@ -228,23 +255,7 @@ async function readCargoMetadata(
     spawner: deps.spawner,
     clock: deps.clock,
   })
-  if (end.ending === 'cancelled')
-    throw new StudyError(
-      'RUST_TEST_BUILD_FAILED',
-      'Rust test planning was cancelled while reading Cargo metadata.',
-      undefined,
-      undefined,
-      undefined,
-      { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
-    )
-  if (end.ending === 'timeout')
-    throw metadataTimeout(end.stderrTail, end.treeEnded)
-  if (end.ending !== 'exited' || end.exit?.code !== 0 || !end.treeEnded)
-    throw rustSourceRefusal(
-      'metadata-failed',
-      `cargo metadata failed (${end.ending}${end.stderrTail.length ? `: ${end.stderrTail.at(-1)}` : ''}).`,
-      { cleanupConfirmed: end.treeEnded },
-    )
+  assertMetadataExited(end)
   let rawJson: unknown
   try {
     rawJson = JSON.parse(stdoutLines.join('\n'))
@@ -368,6 +379,37 @@ function selectPackage(
   return deepest
 }
 
+/**
+ * Selects the Cargo target the configuration names: the first target of the declared kind, with the declared name when one is given.
+ * Called by {@link selectTarget} when the configuration declares `target`.
+ * @param pkg - The owning workspace package.
+ * @param declaredTarget - The declared target kind and optional name.
+ * @returns The matching target.
+ * @throws `RUST_TEST_SOURCE_REFUSED` with `target-not-found`, listing the package's targets, when none matches.
+ * @example selectDeclaredTarget(pkg, { kind: 'lib' }).name // => 'fallow_types'
+ */
+function selectDeclaredTarget(
+  pkg: ResolvedPackage,
+  declaredTarget: RustTargetSelector,
+): ResolvedPackage['targets'][number] {
+  const match = pkg.targets.find(
+    (candidate) =>
+      candidate.kind === declaredTarget.kind &&
+      (declaredTarget.name === undefined ||
+        candidate.name === declaredTarget.name),
+  )
+  if (!match)
+    throw rustSourceRefusal(
+      'target-not-found',
+      `Package "${pkg.name}" has no ${declaredTarget.kind} target${declaredTarget.name ? ` named "${declaredTarget.name}"` : ''}.`,
+      {
+        package: pkg.name,
+        candidates: pkg.targets.map(({ kind, name }) => ({ kind, name })),
+      },
+    )
+  return match
+}
+
 /** Selects the exact Cargo target (`lib`, `bin`, or integration `test`) for `testFileRealPath` inside `pkg`. */
 function selectTarget(
   pkg: ResolvedPackage,
@@ -375,24 +417,7 @@ function selectTarget(
   declaredTarget: RustTargetSelector | undefined,
   declaredTestFile: string,
 ): ResolvedPackage['targets'][number] {
-  if (declaredTarget) {
-    const match = pkg.targets.find(
-      (candidate) =>
-        candidate.kind === declaredTarget.kind &&
-        (declaredTarget.name === undefined ||
-          candidate.name === declaredTarget.name),
-    )
-    if (!match)
-      throw rustSourceRefusal(
-        'target-not-found',
-        `Package "${pkg.name}" has no ${declaredTarget.kind} target${declaredTarget.name ? ` named "${declaredTarget.name}"` : ''}.`,
-        {
-          package: pkg.name,
-          candidates: pkg.targets.map(({ kind, name }) => ({ kind, name })),
-        },
-      )
-    return match
-  }
+  if (declaredTarget) return selectDeclaredTarget(pkg, declaredTarget)
   // Exact src_path match wins immediately (handles integration tests `tests/*.rs`, `src/lib.rs`, `src/main.rs`, `src/bin/*.rs`).
   const exact = pkg.targets.filter(
     (candidate) => candidate.srcRealPath === testFileRealPath,
