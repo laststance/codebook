@@ -209,3 +209,94 @@ test('refuses a declaration with more stops than a run may hold', () => {
   // Assert
   assert.deepEqual(messages, ['Too big: expected array to have <=7 items'])
 })
+
+// protects=a Rust local or field named like a JavaScript word (`export`, `import`, `class`, `function`, `default`, `new`, `this`) can be required at a stop, in the first stop and in an additional one: a Rust value is read by its name from the debugger's lists, never as an expression; fails_when=the Rust inspections reuse the JavaScript path rule, whose reserved roots refuse these names; no_claim=whether the paused function holds such a name, which the run reports as unavailable
+test('accepts a Rust inspection whose root is a JavaScript reserved word', () => {
+  // Arrange
+  const input = declaration({
+    inspections: [
+      { path: 'export.is_type_only', mode: 'value', required: true },
+      { path: 'import', mode: 'value', required: false },
+      { path: 'class', mode: 'value', required: false },
+      { path: 'function', mode: 'value', required: false },
+    ],
+    additionalStops: [
+      {
+        path: 'crates/types/src/levenshtein.rs',
+        hash: 'b'.repeat(64),
+        line: 5,
+        column: 13,
+        anchorIndex: 1,
+        inspections: [
+          { path: 'default', mode: 'value', required: true },
+          { path: 'new', mode: 'value', required: false },
+          { path: 'this.package', mode: 'value', required: false },
+        ],
+      },
+    ],
+  })
+
+  // Act
+  const parsed = rustTestConfigSchema.parse(input)
+
+  // Assert
+  assert.deepEqual(parsed, input)
+})
+
+// protects=a Rust field named `constructor` or `prototype` (a syntax tree of JavaScript written in Rust has both) is read like any field; fails_when=the JavaScript rule against prototype access is applied to Rust paths; no_claim=JavaScript profiles, which keep that rule
+test('accepts a Rust inspection path through a field named constructor or prototype', () => {
+  // Arrange
+  const input = declaration({
+    inspections: [
+      { path: 'class.constructor.span', mode: 'value', required: true },
+      { path: 'node.prototype', mode: 'value', required: false },
+    ],
+  })
+
+  // Act
+  const parsed = rustTestConfigSchema.parse(input)
+
+  // Assert
+  assert.deepEqual(parsed, input)
+})
+
+// protects=a Rust inspection path stays a short list of names: more than four segments is refused with a sentence that says what a path may be; fails_when=the Rust path rule loses its segment limit; no_claim=the limit's value
+test('refuses a Rust inspection path of five segments', () => {
+  // Arrange
+  const input = declaration({
+    inspections: [{ path: 'a.b.c.d.e', mode: 'value', required: true }],
+  })
+
+  // Act
+  const messages = refusalMessages(input)
+
+  // Assert
+  assert.deepEqual(messages, [
+    'Use up to 4 Rust identifiers joined by dots (letters, digits and "_", none starting with a digit), for example `order.customer`.',
+  ])
+})
+
+// protects=a Rust inspection path holds Rust identifiers only: a dollar sign, a dash, an empty segment, a tuple index and a call are each refused with the same sentence, so no text other than names reaches the debugger's lists; fails_when=the path pattern admits another character; no_claim=tuple fields, which this version cannot require
+test('refuses a Rust inspection path that holds more than Rust identifiers', () => {
+  // Arrange
+  const paths = ['$scope', 'a-b', 'a..b', 'pair.0', 'items.len()', '0abc']
+
+  // Act
+  const messages = paths.map((path) =>
+    refusalMessages(
+      declaration({ inspections: [{ path, mode: 'value', required: true }] }),
+    ),
+  )
+
+  // Assert
+  const sentence =
+    'Use up to 4 Rust identifiers joined by dots (letters, digits and "_", none starting with a digit), for example `order.customer`.'
+  assert.deepEqual(messages, [
+    [sentence],
+    [sentence],
+    [sentence],
+    [sentence],
+    [sentence],
+    [sentence],
+  ])
+})

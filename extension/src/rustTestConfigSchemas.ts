@@ -3,11 +3,13 @@ import { z } from 'zod'
 import {
   CONFIGURED_OBSERVATION_LIMIT,
   REPOSITORY_CONFIG_LIMIT_BYTES,
+  REPOSITORY_INSPECTION_LIMIT,
+  REPOSITORY_INSPECTION_PATH_LIMIT_CHARS,
+  REPOSITORY_INSPECTION_SEGMENT_LIMIT,
   RUST_TEST_NAME_LIMIT_CHARS,
 } from './constants'
 import { nodeTestStopSchema } from './nodeTestConfigSchemas'
 import {
-  nodeTestStopInspectionsSchema,
   repositoryBookSelectionSchema,
   repositorySourceStopSchema,
 } from './repositoryConfigSchemas'
@@ -43,12 +45,39 @@ const rustStopSchema = repositorySourceStopSchema.extend({
 
 /** What a chat reads about the inspections of a Rust stop, in the `codebook://help/rust-test` schema: what the paused Rust function can give, and no JavaScript callback advice. */
 const RUST_INSPECTIONS_DESCRIPTION =
-  'Every stop needs at least one inspection with mode "value" and required true, of a value the paused function holds in its locals or arguments; type inspections may be added beside it, and a stop cannot consist of type inspections only. A required value is read when the debugger pauses, before the stop\'s line runs, so a binding that the stop\'s own line declares has no value there; require a value that already exists before that line, or declare the stop on a later line. A number, a `String`, a `&str`, an `Option` or a field of a struct (as `config.name`) reads as its value; a whole array, slice or struct can read as a size or an address, so require one of its fields instead.'
+  'Every stop needs at least one inspection with mode "value" and required true, of a value the paused function holds in its locals or arguments; type inspections may be added beside it, and a stop cannot consist of type inspections only. A required value is read when the debugger pauses, before the stop\'s line runs, so a binding that the stop\'s own line declares has no value there; require a value that already exists before that line, or declare the stop on a later line. A number, a `String`, a `&str`, an `Option` or a field of a struct (as `config.name`) reads as its value; a whole array, slice or struct can read as a size or an address, so require one of its fields instead. A path is a name or up to four names joined by dots; a name that is a word of another language (`export`, `import`, `class`) is an ordinary Rust name here.'
 
-/** The inspections of one Rust stop: the node-test validation unchanged, with {@link RUST_INSPECTIONS_DESCRIPTION}; both `inspections` fields of the declaration (the first stop's and each additional stop's) are this schema. */
-const rustStopInspectionsSchema = nodeTestStopInspectionsSchema.describe(
-  RUST_INSPECTIONS_DESCRIPTION,
-)
+/** One to {@link REPOSITORY_INSPECTION_SEGMENT_LIMIT} Rust identifiers joined by dots (the segment count is checked beside it). */
+const RUST_INSPECTION_PATH_PATTERN =
+  /^[A-Za-z_][A-Za-z\d_]*(?:\.[A-Za-z_][A-Za-z\d_]*)*$/
+
+/**
+ * The path of a value a Rust stop reads: a local or argument, or a field below it, as Rust names it.
+ * Why its own rule and not {@link inspectionPathSchema}: the JavaScript profiles turn a path into a property read the debugger evaluates, so they refuse JavaScript's reserved words as a root and `constructor`, `prototype` and `__proto__` as a segment. A Rust path is never evaluated: {@link inspectRustVariables} finds each name in the lists of variables the debugger reports. `export`, `import`, `class` or `function` is an ordinary local in Rust code about JavaScript, and `constructor` an ordinary field.
+ */
+const rustInspectionPathSchema = z
+  .string()
+  .min(1)
+  .max(REPOSITORY_INSPECTION_PATH_LIMIT_CHARS)
+  .refine(
+    (path) =>
+      RUST_INSPECTION_PATH_PATTERN.test(path) &&
+      path.split('.').length <= REPOSITORY_INSPECTION_SEGMENT_LIMIT,
+    `Use up to ${REPOSITORY_INSPECTION_SEGMENT_LIMIT} Rust identifiers joined by dots (letters, digits and "_", none starting with a digit), for example \`order.customer\`.`,
+  )
+
+/** The inspections of one Rust stop, with {@link RUST_INSPECTIONS_DESCRIPTION}: the shape and bounds of every profile's inspections, and Rust's own path rule ({@link rustInspectionPathSchema}); both `inspections` fields of the declaration (the first stop's and each additional stop's) are this schema, and {@link addStopInspectionIssues} adds the rule that a stop needs a required value. */
+const rustStopInspectionsSchema = z
+  .array(
+    z.strictObject({
+      path: rustInspectionPathSchema,
+      mode: z.enum(['value', 'type']),
+      required: z.boolean(),
+    }),
+  )
+  .min(1)
+  .max(REPOSITORY_INSPECTION_LIMIT)
+  .describe(RUST_INSPECTIONS_DESCRIPTION)
 
 const rustAdditionalStopSchema = nodeTestStopSchema.extend({
   path: rustSourcePathSchema,
