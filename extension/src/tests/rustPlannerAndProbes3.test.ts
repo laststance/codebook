@@ -4,6 +4,7 @@ import { test } from 'node:test'
 
 import { StudyError } from '../errors'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
+import { createRustToolchainStatusCheck } from '../utils/createRustToolchainStatusCheck'
 import {
   planRustTestExecution,
   type RustTestExecutionPlan,
@@ -142,4 +143,70 @@ test('two declared stops on different lines of one file are both planned', async
       { index: 1, declaredPath: 'crates/types/src/levenshtein.rs', line: 19 },
     ],
   )
+})
+
+// ------------------------------------------------------------------ toolchain probe errors
+
+// protects=a toolchain probe that throws a system error whose message holds a private path (a failed mkdtemp under the learner's home) gives codebook_status a sentence with the system error name only; fails_when=the error's message or any path reaches the missing sentence; no_claim=errors of the run's own preparation
+test('a toolchain probe error with a private path gives codebook_status its system error name only', async () => {
+  // Arrange
+  const check = createRustToolchainStatusCheck({
+    probe: async () => {
+      throw Object.assign(
+        new Error("EACCES: permission denied, mkdtemp '/Users/ada/tmp/x'"),
+        { code: 'EACCES' },
+      )
+    },
+    now: () => 0,
+  })
+
+  // Act
+  const status = await check()
+
+  // Assert
+  assert.equal(status.ready, false)
+  assert.deepEqual(status.missing, [
+    'Codebook could not check the Rust toolchain (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) because of system error EACCES; nothing was run. Call codebook_status again.',
+  ])
+  assert.equal(JSON.stringify(status).includes('/Users/'), false)
+})
+
+// protects=a toolchain probe that throws an error with no system error name gives codebook_status "an unexpected error" and none of the error's message; fails_when=the message (here a private path) reaches the missing sentence; no_claim=none beyond protects
+test('a toolchain probe error without a system error name reads as an unexpected error', async () => {
+  // Arrange
+  const check = createRustToolchainStatusCheck({
+    probe: async () => {
+      throw new Error('/Users/ada/tmp/x could not be created')
+    },
+    now: () => 0,
+  })
+
+  // Act
+  const status = await check()
+
+  // Assert
+  assert.deepEqual(status.missing, [
+    'Codebook could not check the Rust toolchain (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) because of an unexpected error; nothing was run. Call codebook_status again.',
+  ])
+})
+
+// protects=a code that is no system error name (text a library put there) is never named, so a path in it cannot reach codebook_status; fails_when=any string code is copied into the sentence; no_claim=none beyond protects
+test('a toolchain probe error whose code is no system error name reads as an unexpected error', async () => {
+  // Arrange
+  const check = createRustToolchainStatusCheck({
+    probe: async () => {
+      throw Object.assign(new Error('probe failed'), {
+        code: '/Users/ada/tmp/x',
+      })
+    },
+    now: () => 0,
+  })
+
+  // Act
+  const status = await check()
+
+  // Assert
+  assert.deepEqual(status.missing, [
+    'Codebook could not check the Rust toolchain (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) because of an unexpected error; nothing was run. Call codebook_status again.',
+  ])
 })

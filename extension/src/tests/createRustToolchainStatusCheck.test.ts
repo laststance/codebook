@@ -66,12 +66,14 @@ test('the Rust toolchain check lets calls during a running probe wait for it', a
   assert.deepEqual(answers, [READY_TOOLCHAIN, READY_TOOLCHAIN])
 })
 
-// protects=a probe that throws reads as a toolchain that is not ready with a sentence naming the cause and the next step, states no root Cargo.toml fact it never read, and never rejects the status call; fails_when=the call rejects, reads ready, or claims hasCargoManifest false; no_claim=the probe's own failures
+// protects=a probe that throws reads as a toolchain that is not ready with a sentence naming the system error and the next step, states no root Cargo.toml fact it never read, and never rejects the status call; fails_when=the call rejects, reads ready, or claims hasCargoManifest false; no_claim=the probe's own failures, and an error message with a path (rustPlannerAndProbes3.test.ts)
 test('a Rust toolchain probe that throws reads not ready, states no manifest fact and never rejects', async () => {
   // Arrange
   const check = createRustToolchainStatusCheck({
     probe: async () => {
-      throw new Error('EMFILE: too many open files')
+      throw Object.assign(new Error('EMFILE: too many open files'), {
+        code: 'EMFILE',
+      })
     },
     now: () => 0,
   })
@@ -82,7 +84,7 @@ test('a Rust toolchain probe that throws reads not ready, states no manifest fac
   // Assert
   assert.equal(status.ready, false)
   assert.deepEqual(status.missing, [
-    'Codebook could not check the Rust toolchain (EMFILE: too many open files); nothing was run. Call codebook_status again.',
+    'Codebook could not check the Rust toolchain (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) because of system error EMFILE; nothing was run. Call codebook_status again.',
   ])
   assert.deepEqual(status.executables, {})
   assert.equal('hasCargoManifest' in status, false)

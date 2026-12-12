@@ -3,6 +3,7 @@ import type { RustToolchainStatus } from '../rustTestRuntimeTypes'
 
 import { secondsText } from './secondsText'
 import { sleepUntilAborted } from './sleepUntilAborted'
+import { systemErrorCode } from './systemErrorCode'
 import { waitWithin } from './waitWithin'
 
 /** What {@link createRustToolchainStatusCheck} probes with and how it ages an answer. */
@@ -25,18 +26,25 @@ type RememberedProbe = {
   answeredAtMs?: number
 }
 
+/** A system error name (`EACCES`, `ENOENT`, `ERR_…`): the only part of a thrown probe error the chat is given, since its message can hold a private path. */
+const SYSTEM_ERROR_NAME = /^[A-Z][A-Z0-9_]*$/
+
 /**
  * Words a probe that threw as a toolchain that is not ready, so the readiness never rejects.
  * @param error - What the probe threw.
- * @returns Not ready, with one sentence naming the cause and the next step; no program path, and no `hasCargoManifest`, since the probe never looked for the manifest.
- * @example unprobedStatus(new Error('EMFILE: too many open files')).missing[0] // => 'Codebook could not check the Rust toolchain (EMFILE: too many open files); nothing was run. Call codebook_status again.'
+ * @returns Not ready, with one sentence naming what could not be checked, the system error name ({@link systemErrorCode}) or "an unexpected error" when it has none, and the next step; never the error's message, which can hold a private path; no `hasCargoManifest`, since the probe never looked for the manifest.
+ * @example unprobedStatus(Object.assign(new Error('EACCES: permission denied, mkdtemp \'/Users/ada/tmp/x\''), { code: 'EACCES' })).missing[0] // => 'Codebook could not check the Rust toolchain (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) because of system error EACCES; nothing was run. Call codebook_status again.'
  */
 function unprobedStatus(error: unknown): RustToolchainStatus {
-  const cause = error instanceof Error ? error.message : String(error)
+  const code = systemErrorCode(error)
+  // Only a code of the system's own shape is named; anything else could be text of the error's.
+  const cause = SYSTEM_ERROR_NAME.test(code)
+    ? `system error ${code}`
+    : 'an unexpected error'
   return {
     ready: false,
     missing: [
-      `Codebook could not check the Rust toolchain (${cause}); nothing was run. Call codebook_status again.`,
+      `Codebook could not check the Rust toolchain (\`cargo\`, \`rustc\`, \`lldb-dap\`, macOS Developer Mode) because of ${cause}; nothing was run. Call codebook_status again.`,
     ],
     executables: {},
   }
