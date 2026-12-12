@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { rustTestConfigSchema } from '../rustTestConfigSchemas'
+
+/** A valid declaration of one Rust unit test with one stop; each test changes one field. */
+function declaration(overrides: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    adapter: 'cargo-test',
+    book: {
+      bookId: 'rust-book',
+      revision: 1,
+      nodeId: 'closest-match',
+      anchorIndex: 0,
+    },
+    testFile: 'crates/types/src/levenshtein.rs',
+    testHash: 'a'.repeat(64),
+    testName: 'levenshtein::tests::closest_match_finds_typo',
+    source: {
+      path: 'crates/types/src/levenshtein.rs',
+      hash: 'a'.repeat(64),
+      line: 18,
+      column: 9,
+    },
+    inspections: [{ path: 'typo', mode: 'value', required: true }],
+    ...overrides,
+  }
+}
+
+/** The messages of the issues a refused declaration reports. */
+function refusalMessages(input: unknown): string[] {
+  const result = rustTestConfigSchema.safeParse(input)
+  assert.equal(result.success, false, 'the declaration was accepted')
+  return result.error?.issues.map((issue) => issue.message) ?? []
+}
+
+// protects=the declared shape a chat sends for one Rust test (package, lib target, test file, exact test name, a stop with inspections, an additional stop) parses unchanged; fails_when=a field of the accepted shape is refused or dropped; no_claim=that the files exist (the planner checks them)
+test('accepts a declaration of one Rust test with its package, target and two stops', () => {
+  // Arrange
+  const input = declaration({
+    package: 'fallow-types',
+    target: { kind: 'lib' },
+    additionalStops: [
+      {
+        path: 'crates/types/src/levenshtein.rs',
+        hash: 'b'.repeat(64),
+        line: 5,
+        column: 13,
+        anchorIndex: 1,
+        inspections: [{ path: 'candidate', mode: 'value', required: true }],
+      },
+    ],
+  })
+
+  // Act
+  const parsed = rustTestConfigSchema.parse(input)
+
+  // Assert
+  assert.deepEqual(parsed, input)
+})
+
+// protects=only a .rs file can be the test file, so Cargo never compiles or Codebook never hashes another kind of file as the test; fails_when=the .rs refinement is removed; no_claim=a .rs file that is not compiled
+test('refuses a test file that is not a Rust source file', () => {
+  // Arrange
+  const input = declaration({ testFile: 'crates/types/src/levenshtein.py' })
+
+  // Act
+  const messages = refusalMessages(input)
+
+  // Assert
+  assert.deepEqual(messages, ['Select a Rust source file ending with ".rs".'])
+})
+
+// protects=a stop path that starts with "-" never reaches a Cargo or lldb argument where it could read as a flag; fails_when=the leading-dash refinement is removed; no_claim=other flag injection routes (the argv is shell-free)
+test('refuses a stop path that begins with a dash', () => {
+  // Arrange
+  const input = declaration({
+    source: {
+      path: '-crates.rs',
+      hash: 'a'.repeat(64),
+      line: 18,
+      column: 9,
+    },
+  })
+
+  // Act
+  const messages = refusalMessages(input)
+
+  // Assert
+  assert.deepEqual(messages, ['A Rust source file path cannot begin with "-".'])
+})
+
+// protects=a bin or integration-test target is selected by its Cargo name, so `--bin`/`--test` never get an empty value; fails_when=the name requirement for non-lib kinds is removed; no_claim=that the name exists in the package (the planner checks it)
+test('refuses a bin target declared without its Cargo target name', () => {
+  // Arrange
+  const input = declaration({ target: { kind: 'bin' } })
+
+  // Act
+  const messages = refusalMessages(input)
+
+  // Assert
+  assert.deepEqual(messages, [
+    'Target kind "bin" requires its Cargo target name.',
+  ])
+})
+
+// protects=the exact libtest name passed after `--exact` holds no whitespace, so it stays one argument naming one test; fails_when=the test-name pattern allows whitespace; no_claim=that the test exists (the `--list` check proves it)
+test('refuses a test name holding whitespace', () => {
+  // Arrange
+  const input = declaration({ testName: 'levenshtein::tests closest' })
+
+  // Act
+  const messages = refusalMessages(input)
+
+  // Assert
+  assert.equal(messages.length, 1)
+  assert.match(messages[0] ?? '', /no whitespace or leading "-"/)
+})
+
+// protects=a test name starting with "-" can never be read by libtest as one of its flags; fails_when=the test-name pattern allows a leading dash; no_claim=libtest's own parsing
+test('refuses a test name that begins with a dash', () => {
+  // Arrange
+  const input = declaration({ testName: '--include-ignored' })
+
+  // Act
+  const messages = refusalMessages(input)
+
+  // Assert
+  assert.equal(messages.length, 1)
+  assert.match(messages[0] ?? '', /no whitespace or leading "-"/)
+})
+
+// protects=a run declares at most 8 stops (the source and 7 additional ones), the bound every owned run shares; fails_when=the additionalStops maximum is raised or removed; no_claim=the bound's value itself
+test('refuses a declaration with more stops than a run may hold', () => {
+  // Arrange
+  const extraStop = {
+    path: 'crates/types/src/levenshtein.rs',
+    hash: 'b'.repeat(64),
+    line: 5,
+    column: 13,
+    anchorIndex: 1,
+    inspections: [{ path: 'candidate', mode: 'value', required: true }],
+  }
+  const input = declaration({
+    additionalStops: Array.from({ length: 8 }, () => extraStop),
+  })
+
+  // Act
+  const messages = refusalMessages(input)
+
+  // Assert
+  assert.deepEqual(messages, ['Too big: expected array to have <=7 items'])
+})
