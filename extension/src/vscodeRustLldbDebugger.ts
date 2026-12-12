@@ -559,6 +559,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       this.disposeListeners()
       return { cleanupConfirmed: true, remainingProcesses: [] }
     }
+    // The helper of a target no `process` event named is listed now, while `lldb-dap` still lives.
+    this.recordAdapterHelpers()
     await this.endSessionGracefully(claimed, endAt)
     const isAdapterGone = await claimed.terminateOwnedTree(
       Math.max(0, endAt - Date.now()),
@@ -915,13 +917,14 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
 
   /**
    * Lists `lldb-dap`'s direct children as the cleanup's evidence: `lldb-dap` lives now, so its children are its own, the debug helper (`debugserver` on macOS).
-   * Called by {@link VscodeRustLldbDebugger.recordTestProcess} once the test process is recorded; nothing is listed before the adapter's pid is known.
+   * Called by {@link VscodeRustLldbDebugger.recordTestProcess} once the test process is recorded, and by {@link VscodeRustLldbDebugger.performStop} before it ends the session, for a target no `process` event named (a run whose stops did not bind has a target and its helper, but no `process` event). Nothing is listed before the adapter's pid is known, without a target, or a second time.
    * @example this.recordAdapterHelpers() // this.helpers settles to [{ pid, start, program: 'debugserver' }]
    */
   private recordAdapterHelpers(): void {
     const adapterPid = (this.claimed ?? this.registration?.getClaimed())
       ?.adapterPid
-    if (adapterPid === undefined) return
+    if (adapterPid === undefined || this.helpers) return
+    if (this.launchState !== 'sent') return
     const helpers = recordAdapterChildren(adapterPid, this.processProbe)
     // A failed listing is judged at the stop; until then it is no unhandled rejection.
     helpers.catch(() => undefined)

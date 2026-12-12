@@ -603,9 +603,72 @@ test('a stop after a bind refusal is unconfirmed while lldb-dap lives and confir
   ])
 })
 
-// protects=a test process still alive after lldb-dap is gone (same pid, same start) is reported unconfirmed by name, and the only signals ever sent go to lldb-dap's own group, never to the test's pid (amendment A2); fails_when=the test is signalled by pid or cleanup reads confirmed; no_claim=that LLDB ends its target
-test('a test still alive after the adapter is gone is reported and never signalled', async () => {
+// protects=after a bind refusal (a target and its debug helper exist, but no process event came) the stop lists lldb-dap's children while it lives, so a debugserver that survives reads unconfirmed by name, and confirmed once it is gone (review F1); fails_when=the helpers are listed only at the process event, or the stop does not judge them; no_claim=the real ps listing
+test('a stop after a bind refusal names a debug helper that survives and confirms once it is gone', async () => {
   // Arrange
+  const harness = await rustDebugger(
+    { boundLine: () => undefined },
+    {
+      running: { 4101: 'Sat Dec 12 18:42:19 2026' },
+      children: { 4100: [{ pid: 4101, program: 'debugserver' }] },
+    },
+  )
+  await launchOf(harness)
+
+  // Act
+  const first = await harness.debug.stop(300)
+  delete harness.running[4101]
+  const second = await harness.debug.stop(300)
+
+  // Assert
+  assert.deepEqual(plain(first), {
+    cleanupConfirmed: false,
+    remainingProcesses: ['debugserver (pid 4101) is still running'],
+  })
+  assert.deepEqual(plain(second), {
+    cleanupConfirmed: true,
+    remainingProcesses: [],
+  })
+})
+
+// protects=the debug helper is listed when the process event comes, while lldb-dap lives, so a helper that outlives a crashed lldb-dap (reparented, no longer listed as its child) is still named at the stop (review F9); fails_when=the process event lists no helper, or the stop does not hand the helpers to the judgement; no_claim=the real ps listing
+test('a debug helper that outlives a crashed lldb-dap is named at the stop', async () => {
+  // Arrange
+  const harness = await rustDebugger(
+    {},
+    {
+      running: { 4101: 'Sat Dec 12 18:42:19 2026' },
+      children: { 4100: [{ pid: 4101, program: 'debugserver' }] },
+    },
+  )
+  await launchOf(harness)
+  await waitUntil(
+    () => harness.probeReads.includes('start? 4101'),
+    'the helper start was read',
+    2_000,
+  )
+  dapOf(harness).exit(1)
+  // The helper lost its parent: lldb-dap's children list it no more.
+  harness.children[4100] = []
+
+  // Act
+  const stop = await harness.debug.stop(500)
+
+  // Assert
+  assert.deepEqual(plain(stop), {
+    cleanupConfirmed: false,
+    remainingProcesses: ['debugserver (pid 4101) is still running'],
+  })
+})
+
+// protects=a test process still alive after lldb-dap is gone (same pid, same start) is reported unconfirmed by name, and the only signals ever sent go to lldb-dap's own group, never to the test's pid (amendment A2, review F9); fails_when=the test is signalled by pid (any process.kill naming it) or cleanup reads confirmed; no_claim=that LLDB ends its target
+test('a test still alive after the adapter is gone is reported and never signalled', async (context) => {
+  // Arrange
+  const signalled: number[] = []
+  context.mock.method(process, 'kill', (pid: number) => {
+    signalled.push(pid)
+    return true
+  })
   const harness = await rustDebugger(
     {
       onDisconnect: (dap, request) => {
@@ -636,10 +699,9 @@ test('a test still alive after the adapter is gone is reported and never signall
     remainingProcesses: ['fallow_types-1a2b3c (pid 4242) is still running'],
   })
   assert.deepEqual(dapOf(harness).signals, ['SIGTERM'])
-  assert.ok(
-    harness.probeReads.every(
-      (read) => read.startsWith('gone?') || read.startsWith('start?'),
-    ),
+  assert.deepEqual(
+    signalled.filter((pid) => Math.abs(pid) === 4242),
+    [],
   )
 })
 
