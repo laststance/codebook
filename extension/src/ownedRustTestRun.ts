@@ -72,10 +72,10 @@ const UNREADABLE_DEBUGGER_STOP: RustDebuggerStop = {
 }
 
 /**
- * Says whether a stop of the run is finished: nothing it names may still run where a later stop could observe it again. A process no later stop can observe (the debugger's `unconfirmableProcesses`) never keeps a stop unfinished, as a node-script run's group that could not be confirmed after its own exit does not; it is reported with the run's end.
+ * Says whether a stop of the run is finished: nothing it names may still run where a later stop could observe it again. A test whose exit the debugger did not confirm once `lldb-dap` is gone (the debugger's `unconfirmableProcesses`) never keeps a stop unfinished, as a node-script run's group that could not be confirmed after its own exit does not; it is reported with the run's end.
  * Called by {@link OwnedRustTestRun.performStop}.
  * @param debuggerStop - What the debugger's stop answered.
- * @param remaining - Every process of the run that may still run and can be observed again: Cargo trees, the preparation and the debugger's `remainingProcesses`.
+ * @param remaining - Every group of the run a later stop can still observe and signal: Cargo trees, the preparation and the debugger's `remainingProcesses` (`lldb-dap`'s group).
  * @returns `true` when the stop may complete; `false` when it fails `cleanup-unconfirmed` and can be asked again.
  * @example isStopFinished({ cleanupConfirmed: false, remainingProcesses: [], unconfirmableProcesses: ['the test binary t may still be running: …'] }, []) // => true
  */

@@ -81,9 +81,12 @@ export type RustTestView = {
   /** The last lines the test wrote, as it wrote them except that secrets are masked (also one split across output events), private roots hidden, and backslashes, control and bidirectional formatting characters written as Rust escapes them (`\\`, `\t`, `\u{1b}`). */
   outputTail: string[]
   outputTruncated: boolean
-  /** After the run ended: whether every process it started is known to be gone. */
+  /**
+   * After the run ended: whether its cleanup is confirmed. `true` means: the test ended (the debugger reported its exit with an exit code, or no test was launched), the `lldb-dap` Codebook started is gone, and every Cargo and probe command of the run ended.
+   * Not checked: the debugger's own helper (`debugserver` on macOS), which serves one debug connection and exits with it (no `debugserver` remained in any measured run), and processes the test itself started. Codebook reads no process it did not spawn.
+   */
   cleanupConfirmed?: boolean
-  /** After the run ended: one sentence per process whose end Codebook can never check (the debugger ended before the process was identified), naming the test binary's path where it is the test; the stop completed anyway, and {@link RustTestView.cleanupConfirmed} reads `false`. Absent when there is none. */
+  /** After the run ended: set when `lldb-dap` is gone and the debugger did not confirm the test's exit (it ended before reporting it, it refused the launch, or a command typed in the Debug Console reached it): one sentence naming the test binary by file name and path. The stop completed anyway, and {@link RustTestView.cleanupConfirmed} reads `false`. Absent otherwise. */
   cleanupUnconfirmable?: string[]
 }
 
@@ -100,7 +103,7 @@ export interface RustTestRuntime {
   onDidChange(listener: () => void): { dispose(): void }
   /** Continues the current pause at a declared stop: disarms that stop, then resumes. Throws `STALE_PAUSE` for another pause and `LEARNER_PAUSED` while the learner holds one. */
   continue(pause: PauseIdentity): Promise<void>
-  /** Ends the run: the debug session, every process it started and the output terminal, within one stop deadline. Idempotent; throws `RUST_TEST_FAILED` (`reason: 'cleanup-unconfirmed'`) when a process may still be alive that a later stop can check again, and can then be called again. A process no later stop can check is named in {@link RustTestView.cleanupUnconfirmable} and never makes it throw. */
+  /** Ends the run: the debug session, the `lldb-dap` and Cargo and probe processes it started and the output terminal, within one stop deadline. Idempotent; throws `RUST_TEST_FAILED` (`reason: 'cleanup-unconfirmed'`) while one of those process groups may still be alive (a later stop signals it again), and can then be called again. A test whose exit the debugger did not confirm is named in {@link RustTestView.cleanupUnconfirmable} and never makes it throw; what {@link RustTestView.cleanupConfirmed} covers is stated there. */
   stop(): Promise<void>
 }
 

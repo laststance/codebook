@@ -20,6 +20,7 @@ import {
   type LldbGateNotice,
   type LldbGateStop,
 } from './utils/lldbSessionGate'
+import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
 import { signalProcessGroup } from './utils/signalProcessGroup'
 import { watchBuildTree } from './utils/watchBuildTree'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
@@ -112,9 +113,11 @@ export type LldbProcessSpawner = (
 export type ClaimedLldbLaunch = {
   readonly sessionId: string
   readonly session: vscode.DebugSession
-  /** The `lldb-dap` process Codebook spawned for the session. */
+  /** The `lldb-dap` process Codebook spawned for the session; it leads its own process group, so the id also names that group. */
   readonly adapterPid: number | undefined
   terminateOwnedTree(deadlineMs: number): Promise<boolean>
+  /** What the session's DAP stream told about the test process so far ({@link LldbSessionGate.targetEvidence}). */
+  targetEvidence(): RustTargetEvidence
 }
 
 /** Pending launch registration returned by {@link LldbDebugAdapterHost.registerLaunch}. */
@@ -349,9 +352,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   private disposed = false
   /** Set once the stream could not be read; nothing after it is read. */
   private streamFailed = false
-  /** Set once a `launch` was forwarded to `lldb-dap`; a second one is refused. */
-  private launchForwarded = false
-  /** The one record of the session's state every message passes, in order: who may resume a pause, which breakpoints are Codebook's stops, whether the test may run. */
+  /** The one record of the session's state every message passes, in order: who may resume a pause, which breakpoints are Codebook's stops, whether the test may run, and what the stream told about the test process (a `launch` already forwarded is refused a second time from it). */
   private readonly gate: LldbSessionGate
   /** The editor's `configurationDone`, held until the gate decides it ({@link InlineLldbDebugAdapter.settleHeldConfigurationDone}). */
   private heldConfigurationDone?: DebugProtocol.Request
@@ -419,7 +420,6 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
 
   /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held. */
   private forwardSealedLaunch(request: DebugProtocol.Request): void {
-    this.launchForwarded = true
     const sealed: DebugProtocol.Request = {
       seq: request.seq,
       type: 'request',
@@ -432,6 +432,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
         initCommands: [...this.expected.initCommands],
       },
     }
+    this.gate.forwardLaunch(sealed)
     this.proc.writeStdin(encodeDapMessage(sealed))
   }
 
@@ -480,7 +481,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   private refusalOf(request: DebugProtocol.Request): string | undefined {
     if (REFUSED_REQUESTS.has(request.command)) return RUNS_ONCE
     if (request.command !== 'launch') return undefined
-    if (this.launchForwarded) return RUNS_ONCE
+    if (this.gate.targetEvidence().target !== 'not-launched') return RUNS_ONCE
     return this.expected.isStopAdmitted() ? LAUNCH_AFTER_END : undefined
   }
 
@@ -504,6 +505,16 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       message,
     }
     this.emitter.fire(refusal)
+  }
+
+  /**
+   * Gives what the session's DAP stream told about the test process so far, as the session's gate keeps it ({@link LldbSessionGate.targetEvidence}): the stop's only evidence of the test's end.
+   * Called through {@link ClaimedLldbLaunch.targetEvidence} by {@link VscodeRustLldbDebugger} at its stop and at the session's end. Every message `lldb-dap` wrote before it exited is in it once {@link InlineLldbDebugAdapter.terminateOwnedTree} reports the group gone, since the process record counts the adapter gone only after its output closed.
+   * @returns The evidence.
+   * @example adapter.targetEvidence() // => { target: 'exited', isInDoubt: false, exitCode: 9 } after `exited` with exit code 9
+   */
+  targetEvidence(): RustTargetEvidence {
+    return this.gate.targetEvidence()
   }
 
   /** Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe. */
@@ -791,6 +802,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
       adapterPid: proc.pid,
       terminateOwnedTree: (deadlineMs) =>
         adapter.terminateOwnedTree(deadlineMs),
+      targetEvidence: () => adapter.targetEvidence(),
     })
     return new this.editor.DebugAdapterInlineImplementation(adapter)
   }

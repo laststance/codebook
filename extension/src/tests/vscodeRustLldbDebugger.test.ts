@@ -5,7 +5,6 @@ import { StudyError } from '../errors'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture } from '../rustTestRuntimeTypes'
-import type { RustProcessProbe } from '../utils/findRemainingRustProcesses'
 import type { CheckedRustStop } from '../utils/planRustTestExecution'
 import type {
   RustLldbEditorApi,
@@ -16,8 +15,6 @@ import { fakeLldbEditor, type FakeDapScript } from './utils/fakeLldbDap'
 
 /** The file both declared stops lie in (paths are canonical as given: the debugger's canonicalizer is the identity here). */
 const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
-/** The test's start the process event's pid answers while the test lives. */
-const TEST_START = 'Sat Dec 12 18:42:20 2026'
 
 /** Two declared stops: line 18 reading `typo`, line 5 reading `candidate`. */
 const STOPS: CheckedRustStop[] = [
@@ -73,44 +70,20 @@ type Heard = {
 }
 
 /**
- * A fake editor, the real adapter host and the real debugger, with a probe over a table of running processes.
+ * A fake editor, the real adapter host and the real debugger.
  * @param script - How the fake `lldb-dap` behaves.
- * @param options.running - Processes the probe sees running, with their starts; empty means every process ended.
- * @param options.children - The children the probe lists for a parent pid, changeable during the test; none by default.
- * @param options.pendingStarts - Pids whose start read never settles.
+ * @param options.launchTimeoutMs - How long the launch may take.
  */
 async function rustDebugger(
   script: FakeDapScript = {},
-  options: {
-    running?: Record<number, string | undefined>
-    children?: Record<number, Array<{ pid: number; program: string }>>
-    pendingStarts?: number[]
-    launchTimeoutMs?: number
-  } = {},
+  options: { launchTimeoutMs?: number } = {},
 ) {
   const fake = await fakeLldbEditor({ ...LOCALS, ...script })
-  const running = options.running ?? {}
-  const children = options.children ?? {}
-  const probeReads: string[] = []
-  const processProbe: RustProcessProbe = {
-    isProcessGone: (pid) => {
-      probeReads.push(`gone? ${pid}`)
-      return !Object.hasOwn(running, pid)
-    },
-    readStart: (pid) => {
-      probeReads.push(`start? ${pid}`)
-      if (options.pendingStarts?.includes(pid))
-        return new Promise<string | undefined>(() => undefined)
-      return Promise.resolve(running[pid])
-    },
-    listChildren: async (parentPid) => children[parentPid] ?? [],
-  }
   const debug = new fake.debuggerModule.VscodeRustLldbDebugger(
     fake.host,
     fake.editor as unknown as RustLldbEditorApi,
     {
       canonicalizePath: async (path) => path,
-      processProbe,
       launchTimeoutMs: options.launchTimeoutMs ?? 5_000,
     },
   )
@@ -149,7 +122,7 @@ async function rustDebugger(
     onEnded: (exitCode) => heard.ended.push(exitCode),
     onFailed: (error) => heard.failed.push(error),
   }
-  return { ...fake, debug, heard, input, running, children, probeReads }
+  return { ...fake, debug, heard, input }
 }
 
 /** Launches and returns what the launch threw, if anything. */
@@ -595,8 +568,8 @@ test('an adapter exit before the release rejects the launch', async () => {
   assert.deepEqual(harness.heard.ended, [])
 })
 
-// protects=a launch lldb-dap refuses fails the run as launch-failed with the debugger's reason (its private paths hidden) before the test is released, and since a refused launch created no target, the stop confirms cleanup once the adapter group is gone (review F6); fails_when=the refusal is ignored, or the stop still waits for a test process that never existed; no_claim=which launches the real lldb-dap refuses
-test('a launch lldb-dap refused fails with its reason and its stop confirms once the adapter is gone', async () => {
+// protects=a launch lldb-dap refuses fails the run as launch-failed with the debugger's reason (its private paths hidden) before the test is released, and since LLDB can refuse a launch after it created the process (stop-path-2 Codex P1), the stop completes with the test binary named instead of a confirmed cleanup; fails_when=the refusal is ignored, the message claims the test did not run, or the stop confirms cleanup on the refusal; no_claim=which launches the real lldb-dap refuses
+test('a launch lldb-dap refused fails with its reason and its stop names the test binary it may have created', async () => {
   // Arrange
   const harness = await rustDebugger({
     refusesLaunch:
@@ -622,34 +595,15 @@ test('a launch lldb-dap refused fails with its reason and its stop confirms once
   assert.equal(failure.details?.reason, 'launch-failed')
   assert.equal(
     failure.message,
-    "The debugger refused to start the test (unable to find executable '<workspace>/target/debug/deps/fallow_types-1a2b3c'). The test did not run; fix what the debugger names, then start the run again.",
+    "The debugger refused to start the test (unable to find executable '<workspace>/target/debug/deps/fallow_types-1a2b3c'). Fix what the debugger names, then start the run again.",
   )
   assert.equal(dapOf(harness).commands().includes('configurationDone'), false)
   assert.deepEqual(plain(stop), {
-    cleanupConfirmed: true,
-    remainingProcesses: [],
-  })
-})
-
-// protects=a refused launch created no test process, but lldb-dap's children are still listed at the stop, so a debug helper that outlived the refusal is named and cleanup reads unconfirmed (review F6, F1); fails_when=the helper listing is skipped after a refused launch; no_claim=whether the real lldb-dap leaves a helper after a refusal
-test('a debug helper that outlived a refused launch is named at the stop', async () => {
-  // Arrange
-  const harness = await rustDebugger(
-    { refusesLaunch: 'process launch failed' },
-    {
-      running: { 4101: 'Sat Dec 12 18:42:19 2026' },
-      children: { 4100: [{ pid: 4101, program: 'debugserver' }] },
-    },
-  )
-  await launchOf(harness)
-
-  // Act
-  const stop = await harness.debug.stop(300)
-
-  // Assert
-  assert.deepEqual(plain(stop), {
     cleanupConfirmed: false,
-    remainingProcesses: ['debugserver (pid 4101) is still running'],
+    remainingProcesses: [],
+    unconfirmableProcesses: [
+      "the test binary fallow_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for /repo/target/debug/deps/fallow_types-1a2b3c",
+    ],
   })
 })
 
@@ -669,7 +623,7 @@ test('a launch that never starts ends at its time limit', async () => {
   assert.equal(failure.details?.reason, 'launch-timeout')
 })
 
-// protects=after a bind refusal the one cleanup ends the session the registration claimed (no `claimed` yet): it reads unconfirmed while lldb-dap lives and confirmed once it exited with the target's end (amendment F1); fails_when=stop takes a no-claim branch and reports confirmed, or caches the unconfirmed result; no_claim=the real disconnect
+// protects=after a bind refusal the one cleanup ends the session the registration claimed (no `claimed` yet): it reads unconfirmed, naming lldb-dap's process group, while lldb-dap lives, and confirmed once it exited after the target's end (amendment F1); fails_when=stop takes a no-claim branch and reports confirmed, or caches the unconfirmed result; no_claim=the real disconnect
 test('a stop after a bind refusal is unconfirmed while lldb-dap lives and confirmed after it exits', async () => {
   // Arrange
   const harness = await rustDebugger({
@@ -689,8 +643,7 @@ test('a stop after a bind refusal is unconfirmed while lldb-dap lives and confir
   // Assert
   assert.equal(first.cleanupConfirmed, false)
   assert.deepEqual(plain(first.remainingProcesses), [
-    'lldb-dap (pid 4100) is still running',
-    'the test process may still be running (the debugger reported neither its id nor its end)',
+    'lldb-dap (process group 4100) may still be running',
   ])
   assert.deepEqual(plain(second), {
     cleanupConfirmed: true,
@@ -702,92 +655,26 @@ test('a stop after a bind refusal is unconfirmed while lldb-dap lives and confir
   ])
 })
 
-// protects=after a bind refusal (a target and its debug helper exist, but no process event came) the stop lists lldb-dap's children while it lives, so a debugserver that survives reads unconfirmed by name, and confirmed once it is gone (review F1); fails_when=the helpers are listed only at the process event, or the stop does not judge them; no_claim=the real ps listing
-test('a stop after a bind refusal names a debug helper that survives and confirms once it is gone', async () => {
-  // Arrange
-  const harness = await rustDebugger(
-    { boundLine: () => undefined },
-    {
-      running: { 4101: 'Sat Dec 12 18:42:19 2026' },
-      children: { 4100: [{ pid: 4101, program: 'debugserver' }] },
-    },
-  )
-  await launchOf(harness)
-
-  // Act
-  const first = await harness.debug.stop(300)
-  delete harness.running[4101]
-  const second = await harness.debug.stop(300)
-
-  // Assert
-  assert.deepEqual(plain(first), {
-    cleanupConfirmed: false,
-    remainingProcesses: ['debugserver (pid 4101) is still running'],
-  })
-  assert.deepEqual(plain(second), {
-    cleanupConfirmed: true,
-    remainingProcesses: [],
-  })
-})
-
-// protects=the debug helper is listed when the process event comes, while lldb-dap lives, so a helper that outlives a crashed lldb-dap (reparented, no longer listed as its child) is still named at the stop (review F9); fails_when=the process event lists no helper, or the stop does not hand the helpers to the judgement; no_claim=the real ps listing
-test('a debug helper that outlives a crashed lldb-dap is named at the stop', async () => {
-  // Arrange
-  const harness = await rustDebugger(
-    {},
-    {
-      running: { 4101: 'Sat Dec 12 18:42:19 2026' },
-      children: { 4100: [{ pid: 4101, program: 'debugserver' }] },
-    },
-  )
-  await launchOf(harness)
-  await waitUntil(
-    () => harness.probeReads.includes('start? 4101'),
-    'the helper start was read',
-    2_000,
-  )
-  dapOf(harness).exit(1)
-  // The helper lost its parent: lldb-dap's children list it no more.
-  harness.children[4100] = []
-
-  // Act
-  const stop = await harness.debug.stop(500)
-
-  // Assert
-  assert.deepEqual(plain(stop), {
-    cleanupConfirmed: false,
-    remainingProcesses: ['debugserver (pid 4101) is still running'],
-  })
-})
-
-// protects=a test process still alive after lldb-dap is gone (same pid, same start) is reported unconfirmed by name, and the only signals ever sent go to lldb-dap's own group, never to the test's pid (amendment A2, review F9); fails_when=the test is signalled by pid (any process.kill naming it) or cleanup reads confirmed; no_claim=that LLDB ends its target
-test('a test still alive after the adapter is gone is reported and never signalled', async (context) => {
+// protects=a test the debugger named but whose exit it never reported, once lldb-dap is gone, is named by its binary as unconfirmable (the stop completes), and the only signals ever sent go to lldb-dap's own group, never to the test's pid (amendment A2, review F9, p2/outside-voice 2); fails_when=the test is signalled or read by pid (any process.kill naming it), or cleanup reads confirmed; no_claim=that LLDB ends its target
+test('a test whose exit the debugger never reported is named by its binary and never signalled', async (context) => {
   // Arrange
   const signalled: number[] = []
   context.mock.method(process, 'kill', (pid: number) => {
     signalled.push(pid)
     return true
   })
-  const harness = await rustDebugger(
-    {
-      onDisconnect: (dap, request) => {
-        dap.send({
-          type: 'response',
-          request_seq: request.seq,
-          command: 'disconnect',
-          success: true,
-        })
-        dap.event('terminated')
-      },
+  const harness = await rustDebugger({
+    onDisconnect: (dap, request) => {
+      dap.send({
+        type: 'response',
+        request_seq: request.seq,
+        command: 'disconnect',
+        success: true,
+      })
+      dap.event('terminated')
     },
-    { running: { 4242: TEST_START } },
-  )
+  })
   await launchOf(harness)
-  await waitUntil(
-    () => harness.probeReads.includes('start? 4242'),
-    'the test start was read',
-    2_000,
-  )
 
   // Act
   const stop = await harness.debug.stop(500)
@@ -795,83 +682,16 @@ test('a test still alive after the adapter is gone is reported and never signall
   // Assert
   assert.deepEqual(plain(stop), {
     cleanupConfirmed: false,
-    remainingProcesses: ['fallow_types-1a2b3c (pid 4242) is still running'],
+    remainingProcesses: [],
+    unconfirmableProcesses: [
+      "the test binary fallow_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for /repo/target/debug/deps/fallow_types-1a2b3c",
+    ],
   })
   assert.deepEqual(dapOf(harness).signals, ['SIGTERM'])
   assert.deepEqual(
     signalled.filter((pid) => Math.abs(pid) === 4242),
     [],
   )
-})
-
-// protects=a test process whose id now names another process (another start) counts as ended, and the stop confirms cleanup; fails_when=pid reuse reads as the test alive; no_claim=the start reader's precision
-test('a test id taken by another process counts as ended', async () => {
-  // Arrange
-  const harness = await rustDebugger(
-    {
-      onDisconnect: (dap, request) => {
-        dap.send({
-          type: 'response',
-          request_seq: request.seq,
-          command: 'disconnect',
-          success: true,
-        })
-        dap.exit(0)
-      },
-    },
-    { running: { 4242: TEST_START } },
-  )
-  await launchOf(harness)
-  await waitUntil(
-    () => harness.probeReads.includes('start? 4242'),
-    'the test start was read',
-    2_000,
-  )
-  harness.running[4242] = 'Sat Dec 12 19:03:44 2026'
-
-  // Act
-  const stop = await harness.debug.stop(500)
-
-  // Assert
-  assert.deepEqual(plain(stop), {
-    cleanupConfirmed: true,
-    remainingProcesses: [],
-  })
-})
-
-// protects=a stop that comes while the test's start is still being read names the test the process event reported, by program and pid, as maybe running (review F5); fails_when=the pid waits on the start read and the sentence says the debugger reported neither the id nor the end; no_claim=how long the real start read takes
-test('a stop while the test start is still being read names the test by its pid', async () => {
-  // Arrange
-  const harness = await rustDebugger(
-    {
-      onDisconnect: (dap, request) => {
-        dap.send({
-          type: 'response',
-          request_seq: request.seq,
-          command: 'disconnect',
-          success: true,
-        })
-        dap.event('terminated')
-        dap.exit(0)
-      },
-    },
-    { running: { 4242: TEST_START }, pendingStarts: [4242] },
-  )
-  await launchOf(harness)
-  await waitUntil(
-    () => harness.probeReads.includes('start? 4242'),
-    'the test start read began',
-    2_000,
-  )
-
-  // Act
-  const stop = await harness.debug.stop(300)
-
-  // Assert
-  assert.deepEqual(plain(stop), {
-    cleanupConfirmed: false,
-    remainingProcesses: ['fallow_types-1a2b3c (pid 4242) may still be running'],
-  })
 })
 
 // protects=a cleanup that throws (a failed probe) is not cached: the next stop tries again and can confirm; fails_when=the rejection is kept as the stop's result; no_claim=which probe fails

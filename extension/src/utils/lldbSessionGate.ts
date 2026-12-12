@@ -1,6 +1,11 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import { isSameExistingFile } from './isSameExistingFile'
+import {
+  NO_RUST_TARGET,
+  nextRustTargetEvidence,
+  type RustTargetEvidence,
+} from './nextRustTargetEvidence'
 
 /** A stop Codebook declared, as the gate needs it: its index, the canonical file Codebook placed its breakpoint in, and its line. */
 export type LldbGateStop = {
@@ -145,10 +150,10 @@ function plainEntryPosition(
 }
 
 /**
- * The one record of a `codebook-lldb` session's state that every DAP message passes, in order: whether Codebook may resume a pause, which breakpoint ids are Codebook's stops, and whether the test may be released.
+ * The one record of a `codebook-lldb` session's state that every DAP message passes, in order: whether Codebook may resume a pause, which breakpoint ids are Codebook's stops, whether the test may be released, and what the stream told about the test process ({@link LldbSessionGate.targetEvidence}: the stop's evidence of the test's end).
  *
  * Why it exists: those decisions were taken on a copy kept from `lldb-dap`'s events, which lags the debugger (the learner's own Continue is a request, seen only if `lldb-dap` sends `continued`; Codebook's request crosses the editor before it reaches `lldb-dap`). Here they are taken where each message passes, synchronously, before it goes on.
- * Created by {@link InlineLldbDebugAdapter} for one session and fed by it: {@link LldbSessionGate.admitRequest} for each editor request, {@link LldbSessionGate.observe} for each `lldb-dap` message, {@link LldbSessionGate.launchVerdict} for the held `configurationDone`. It performs no I/O besides reading file identities.
+ * Created by {@link InlineLldbDebugAdapter} for one session and fed by it: {@link LldbSessionGate.admitRequest} for each editor request, {@link LldbSessionGate.forwardLaunch} for the sealed `launch`, {@link LldbSessionGate.observe} for each `lldb-dap` message, {@link LldbSessionGate.launchVerdict} for the held `configurationDone`. It performs no I/O besides reading file identities.
  *
  * @example
  * const gate = new LldbSessionGate([{ index: 0, realPath: '/repo/src/lib.rs', line: 18 }], () => true)
@@ -156,6 +161,8 @@ function plainEntryPosition(
  */
 export class LldbSessionGate {
   private debuggee: DebuggeeState = { kind: 'running' }
+  /** What the stream told about the test process, apart from the debuggee's state: the debuggee also ends at `terminated` or `disconnect`, the test only at its own reported exit. Changed only by {@link LldbSessionGate.followTarget}. */
+  private target: RustTargetEvidence = NO_RUST_TARGET
   private generation = 0
   private pendingCodebookContinue?: {
     seq: number
@@ -197,7 +204,33 @@ export class LldbSessionGate {
     else if (request.command === 'evaluate')
       notices.push(...this.takeAt(request))
     else if (request.command === 'setBreakpoints') this.keepSent(request)
+    this.followTarget(request)
     return { admission: { kind: 'forward', request }, notices }
+  }
+
+  /**
+   * Takes the sealed `launch` the adapter forwards to `lldb-dap` (it passes no other check of the gate): a test process may exist from now on.
+   * Called by {@link InlineLldbDebugAdapter} right before it writes the `launch`.
+   * @param launch - The sealed `launch` request.
+   * @example gate.forwardLaunch({ seq: 2, type: 'request', command: 'launch' }) // targetEvidence().target => 'launched'
+   */
+  forwardLaunch(launch: DebugProtocol.Request): void {
+    this.followTarget(launch)
+  }
+
+  /**
+   * Gives what the stream told about the test process so far: whether a `launch` reached `lldb-dap`, whether the test reported its exit and with which code, and whether anything puts that exit in doubt. The stop's only evidence of the test's end, and the session end's evidence of the test's own end.
+   * Called through {@link ClaimedLldbLaunch.targetEvidence} by {@link VscodeRustLldbDebugger}, and by {@link InlineLldbDebugAdapter} to refuse a second `launch`.
+   * @returns The evidence.
+   * @example gate.targetEvidence() // => { target: 'exited', isInDoubt: false, exitCode: 0 }
+   */
+  targetEvidence(): RustTargetEvidence {
+    return this.target
+  }
+
+  /** Applies one forwarded request or one message of `lldb-dap` to the evidence of the test process, in stream order ({@link nextRustTargetEvidence}). */
+  private followTarget(message: DebugProtocol.ProtocolMessage): void {
+    this.target = nextRustTargetEvidence(this.target, message)
   }
 
   /**
@@ -206,6 +239,7 @@ export class LldbSessionGate {
    * @returns The notices for the owner, in order.
    */
   observe(message: DebugProtocol.ProtocolMessage): LldbGateNotice[] {
+    this.followTarget(message)
     if (message.type === 'response')
       return this.observeResponse(message as DebugProtocol.Response)
     if (message.type !== 'event') return []

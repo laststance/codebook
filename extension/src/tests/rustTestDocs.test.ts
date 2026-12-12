@@ -208,7 +208,6 @@ const RUST_RUN_MODULES = [
   'utils/buildRustTestBinary.js',
   'utils/captureRustTestEnvironment.js',
   'utils/resolveRustToolchain.js',
-  'utils/findRemainingRustProcesses.js',
   'utils/runRustCommand.js',
 ]
 

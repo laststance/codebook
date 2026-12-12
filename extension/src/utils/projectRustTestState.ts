@@ -84,12 +84,12 @@ function stopsNotReachedOf(
 }
 
 /**
- * Gives the cleanup fields of the `rustTest` block once the run ended: whether every process is known gone, and each process Codebook can never check, its private roots hidden (the test binary's path names the workspace).
+ * Gives the cleanup fields of the `rustTest` block once the run ended: whether cleanup is confirmed, and the test binary whose exit the debugger did not confirm, its private roots hidden (the test binary's path names the workspace).
  * Called by {@link projectRustTestState}.
  * @param view - The run's view.
  * @param sanitize - Replaces the private roots of a text.
- * @returns `cleanupConfirmed` when the view has it, and `cleanupUnconfirmable` when it names a process.
- * @example cleanupFieldsOf({ cleanupConfirmed: false, cleanupUnconfirmable: ['… running /Users/ada/repo/target/debug/deps/t)'] }, sanitize) // => { cleanupConfirmed: false, cleanupUnconfirmable: ['… running <workspace>/target/debug/deps/t)'] }
+ * @returns `cleanupConfirmed` when the view has it, and `cleanupUnconfirmable` when it names the test binary.
+ * @example cleanupFieldsOf({ cleanupConfirmed: false, cleanupUnconfirmable: ['… look for /Users/ada/repo/target/debug/deps/t'] }, sanitize) // => { cleanupConfirmed: false, cleanupUnconfirmable: ['… look for <workspace>/target/debug/deps/t'] }
  */
 function cleanupFieldsOf(
   view: Pick<RustTestView, 'cleanupConfirmed' | 'cleanupUnconfirmable'>,

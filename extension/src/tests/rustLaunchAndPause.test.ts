@@ -8,7 +8,6 @@ import { StudyError } from '../errors'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture } from '../rustTestRuntimeTypes'
-import type { RustProcessProbe } from '../utils/findRemainingRustProcesses'
 import type { CheckedRustStop } from '../utils/planRustTestExecution'
 import type {
   RustLldbEditorApi,
@@ -150,17 +149,11 @@ async function launchHarness(
       : configuration
     return startDebugging(folder, resolved)
   }
-  const processProbe: RustProcessProbe = {
-    isProcessGone: () => true,
-    readStart: async () => undefined,
-    listChildren: async () => [],
-  }
   const debug = new fake.debuggerModule.VscodeRustLldbDebugger(
     fake.host,
     fake.editor as unknown as RustLldbEditorApi,
     {
       canonicalizePath: async (path) => path,
-      processProbe,
       launchTimeoutMs: 5_000,
       continueAckTimeoutMs: options.continueAckTimeoutMs ?? 2_000,
     },

@@ -1,0 +1,392 @@
+import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
+import { chmod, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import type { DebugProtocol } from '@vscode/debugprotocol'
+import type * as vscode from 'vscode'
+
+import type { StudyError } from '../errors'
+import type { ExpectedLldbLaunch } from '../lldbDebugAdapter'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { CheckedRustStop } from '../utils/planRustTestExecution'
+import type {
+  RustLldbEditorApi,
+  RustLldbLaunchInput,
+} from '../vscodeRustLldbDebugger'
+
+import {
+  dapFrame,
+  type FakeDapScript,
+  fakeLldbEditor,
+  type FakeLldbDap,
+} from './utils/fakeLldbDap'
+import { removeTestFolder } from './utils/removeTestFolder'
+
+/** The test binary the debugger launches. */
+const TEST_BINARY = '/repo/target/debug/deps/fallow_types-1a2b3c'
+/** What a stop names once `lldb-dap` is gone and the debugger did not confirm the test's exit. */
+const TEST_BINARY_NOTICE =
+  "the test binary fallow_types-1a2b3c may still be running: the debugger did not confirm the test's exit; look for /repo/target/debug/deps/fallow_types-1a2b3c"
+/** A stop whose cleanup is confirmed. */
+const CONFIRMED = { cleanupConfirmed: true, remainingProcesses: [] }
+/** A stop that completes with the test binary named. */
+const TEST_UNCONFIRMED = {
+  cleanupConfirmed: false,
+  remainingProcesses: [],
+  unconfirmableProcesses: [TEST_BINARY_NOTICE],
+}
+
+/** The one declared stop of the debugger runs. */
+const STOP: CheckedRustStop = {
+  index: 0,
+  declaredPath: 'crates/types/src/levenshtein.rs',
+  realPath: '/repo/crates/types/src/levenshtein.rs',
+  hash: 'a'.repeat(64),
+  line: 18,
+  column: 9,
+  inspections: [{ path: 'typo', mode: 'value', required: true }],
+}
+
+/** Copies a value out of the loaded module's realm, so deep equality compares plain data. */
+function plain<Value>(value: Value): Value {
+  return JSON.parse(JSON.stringify(value)) as Value
+}
+
+/** An `lldb-dap` that answers the disconnect and ends at the first signal, but never reports the test's exit. */
+function endsWithoutExit(
+  dap: FakeLldbDap,
+  request: DebugProtocol.Request,
+): void {
+  dap.send({
+    type: 'response',
+    request_seq: request.seq,
+    command: 'disconnect',
+    success: true,
+  })
+  dap.event('terminated')
+}
+
+/**
+ * A fake editor, the real adapter host and the real debugger, with no process probe: the debugger has none any more.
+ * @param script - How the fake `lldb-dap` behaves.
+ */
+async function stopPathDebugger(script: FakeDapScript = {}) {
+  const fake = await fakeLldbEditor(script)
+  const debug = new fake.debuggerModule.VscodeRustLldbDebugger(
+    fake.host,
+    fake.editor as unknown as RustLldbEditorApi,
+    { canonicalizePath: async (path) => path, launchTimeoutMs: 5_000 },
+  )
+  const heard = {
+    failed: [] as StudyError[],
+    ended: [] as Array<number | null>,
+  }
+  const input: RustLldbLaunchInput = {
+    runId: 'rust-run-1',
+    workspace: '/repo',
+    cwd: '/repo/crates/types',
+    environment: { PATH: '/usr/bin:/bin' },
+    adapterEnvironment: { PATH: '/usr/bin:/bin' },
+    lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
+    executable: TEST_BINARY,
+    testName: 'levenshtein::tests::closest_match_finds_typo',
+    stops: [STOP],
+    initCommands: [],
+    citedSources: [],
+    onOutput: () => undefined,
+    onDeclaredStop: () => undefined,
+    onLearnerPause: () => undefined,
+    onResumed: () => undefined,
+    onEnded: (exitCode) => heard.ended.push(exitCode),
+    onFailed: (error) => heard.failed.push(error),
+  }
+  const launch = () =>
+    debug.launch(input, new AbortController().signal).then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  const dap = () => {
+    const [first] = fake.adapters
+    assert.ok(first, 'no lldb-dap was spawned')
+    return first
+  }
+  return { ...fake, debug, heard, launch, dap }
+}
+
+/** The launch Codebook registers for one test; the owner hears nothing. */
+function expectedLaunch(isStopAdmitted: () => boolean): ExpectedLldbLaunch {
+  return {
+    workspace: '/repo',
+    sessionName: 'codebook rust test rust-run-1',
+    lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
+    program: TEST_BINARY,
+    args: ['--exact', 'levenshtein::tests::closest_match_finds_typo'],
+    cwd: '/repo/crates/types',
+    env: { PATH: '/usr/bin:/bin' },
+    adapterEnv: { PATH: '/usr/bin:/bin' },
+    initCommands: [],
+    isStopAdmitted,
+    onDapEvent: () => undefined,
+    onDapResponse: () => undefined,
+    onAdapterExit: () => undefined,
+    onProtocolFailure: () => undefined,
+  }
+}
+
+/**
+ * Starts the adapter of a registered launch through the host's factory, as the editor does, and gives the adapter and the session's claim.
+ * @param script - How the fake `lldb-dap` behaves.
+ * @param isStopAdmitted - Whether the owner admitted a stop.
+ */
+async function claimedAdapter(
+  script: FakeDapScript,
+  isStopAdmitted: () => boolean = () => false,
+) {
+  const fake = await fakeLldbEditor(script)
+  const registered = fake.host.registerLaunch(expectedLaunch(isStopAdmitted))
+  const descriptor = fake.factory()?.createDebugAdapterDescriptor(
+    {
+      id: 'session-1',
+      configuration: registered.configuration,
+      workspaceFolder: { uri: { fsPath: '/repo' } },
+    } as unknown as vscode.DebugSession,
+    undefined,
+  ) as unknown as { implementation: vscode.DebugAdapter }
+  const claim = registered.getClaimed()
+  assert.ok(claim, 'the session was not claimed')
+  const [dap] = fake.adapters
+  assert.ok(dap, 'no lldb-dap was spawned')
+  return { adapter: descriptor.implementation, claim, dap }
+}
+
+/** Sends one editor request through the adapter. */
+function request(
+  adapter: vscode.DebugAdapter,
+  seq: number,
+  command: string,
+  args: unknown = {},
+): void {
+  adapter.handleMessage({ seq, type: 'request', command, arguments: args })
+}
+
+// protects=the stop's evidence is the debugger's own report: a test that exited (the default disconnect answers `exited` 9) and lldb-dap's group gone confirm cleanup, with nothing asked about the debugger's helper (stop-path withdrawal); fails_when=the stop asks about debugserver or the test's pid, so cleanup reads unconfirmed while everything ended; no_claim=a real debugserver
+test('a stop of a running test confirms cleanup once the debugger reported the test exit and lldb-dap is gone', async () => {
+  // Arrange
+  const harness = await stopPathDebugger()
+  await harness.launch()
+
+  // Act
+  const stop = await harness.debug.stop(1_000)
+
+  // Assert
+  assert.deepEqual(plain(stop), CONFIRMED)
+  assert.deepEqual(harness.stopDebuggingCalls, ['lldb-session-1'])
+})
+
+// protects=Codebook never asks the system about a process it did not spawn: no process listing (ps), no start read, no signal 0 to the test's pid, at the launch, the process event, a pause or the stop, also when the debugger never reported the test's exit (codex-structured-p2 P1-2 and P1-3, p2/outside-voice 2, p2/specialist-batched 1, 3 and 4: the listing class is withdrawn); fails_when=any listing or probe of the test or the debugger's helper runs again (the probe of the named test's pid comes inside the stop); no_claim=a listing started in the background and still pending when the stop returns, and lldb-dap's own group, which the fake signals without process.kill
+test('a run and its stop read no process Codebook did not spawn', async (context) => {
+  // Arrange
+  const started: string[] = []
+  const killed: Array<[number, unknown]> = []
+  context.mock.method(childProcess, 'execFile', (file: string) => {
+    started.push(file)
+    throw new Error('A rust-test stop lists no process.')
+  })
+  context.mock.method(childProcess, 'spawn', (file: string) => {
+    started.push(file)
+    throw new Error('A rust-test stop starts no process.')
+  })
+  context.mock.method(process, 'kill', (pid: number, signal?: unknown) => {
+    killed.push([pid, signal])
+    return true
+  })
+  const harness = await stopPathDebugger({ onDisconnect: endsWithoutExit })
+  await harness.launch()
+  harness.dap().stop(
+    {
+      path: STOP.realPath,
+      line: STOP.line,
+      column: 9,
+      name: 'closest_match',
+    },
+    'breakpoint',
+    [harness.dap().breakpointId(STOP.realPath, STOP.line)],
+  )
+
+  // Act
+  const stop = await harness.debug.stop(1_000)
+
+  // Assert
+  assert.deepEqual(started, [])
+  assert.deepEqual(killed, [])
+  assert.deepEqual(plain(stop), TEST_UNCONFIRMED)
+})
+
+// protects=the BUSY-forever class without listings: a debugger that never named the test, never answered the disconnect and ended only at SIGKILL leaves the test's exit unconfirmed; the stop completes with the test binary named, and a later stop answers the same without ending the session again; fails_when=the stop holds the run or reads confirmed; no_claim=whether the test still runs
+test('a stop after a debugger that ended without reporting the test exit completes once and names the test binary', async () => {
+  // Arrange
+  const harness = await stopPathDebugger({
+    onConfigurationDone: () => undefined,
+    onDisconnect: () => undefined,
+    endsOn: 'SIGKILL',
+  })
+  await harness.launch()
+
+  // Act
+  const first = await harness.debug.stop(1_000)
+  const second = await harness.debug.stop(1_000)
+
+  // Assert
+  assert.deepEqual(plain(first), TEST_UNCONFIRMED)
+  assert.deepEqual(plain(second), TEST_UNCONFIRMED)
+  assert.deepEqual(harness.stopDebuggingCalls, ['lldb-session-1'])
+  assert.deepEqual(harness.dap().signals, ['SIGTERM', 'SIGKILL'])
+})
+
+// protects=an `exited` LLDB sends with exit code -1 (a lost connection to its helper) is no exit of the test: the run fails as debugger-exited, not as the test's end, and the stop names the test binary (stop-path-2 Codex P1); fails_when=-1 reads as the test's end or confirms cleanup; no_claim=when the real LLDB loses its connection
+test('an exit code of -1 is not taken for the test end', async () => {
+  // Arrange
+  const harness = await stopPathDebugger({ onDisconnect: endsWithoutExit })
+  await harness.launch()
+
+  // Act
+  harness.dap().event('exited', { exitCode: -1 })
+  harness.dap().event('terminated')
+  const stop = await harness.debug.stop(1_000)
+
+  // Assert
+  assert.deepEqual(harness.heard.ended, [])
+  assert.deepEqual(
+    harness.heard.failed.map((error) => error.details?.reason),
+    ['debugger-exited'],
+  )
+  assert.deepEqual(plain(stop), TEST_UNCONFIRMED)
+})
+
+// protects=a launch lldb-dap refused may have created the test process first (LLDB can fail a launch after creating it), so an exit reported later does not confirm cleanup (stop-path-2 Codex P1); fails_when=a refused launch, or an exit after it, confirms cleanup; no_claim=which launches the real lldb-dap refuses after creating the process
+test('an exit reported after a refused launch leaves the test unconfirmed', async () => {
+  // Arrange
+  const harness = await stopPathDebugger({
+    refusesLaunch: 'process launch failed',
+  })
+  await harness.launch()
+
+  // Act
+  const stop = await harness.debug.stop(1_000)
+
+  // Assert
+  assert.deepEqual(plain(stop), TEST_UNCONFIRMED)
+  assert.deepEqual(
+    harness.editorEvents
+      .filter((message) => (message as DebugProtocol.Event).event === 'exited')
+      .map((message) => (message as DebugProtocol.ExitedEvent).body.exitCode),
+    [9],
+  )
+})
+
+// protects=a command typed in the Debug Console reaches lldb-dap and can detach the test or start another process, so a later exit no longer vouches for the test Codebook launched; an expression of the hover or the Variables view does not (stop-path-2 Codex P1); fails_when=an exit after a Debug Console command confirms the test's end, or a hover casts doubt; no_claim=which inputs lldb-dap runs as debugger commands
+test('a Debug Console command leaves a later exit in doubt and a hover does not', async () => {
+  // Arrange
+  const consoleRun = await claimedAdapter({})
+  const hoverRun = await claimedAdapter({})
+  request(consoleRun.adapter, 2, 'launch')
+  request(hoverRun.adapter, 2, 'launch')
+
+  // Act
+  request(consoleRun.adapter, 3, 'evaluate', {
+    expression: 'process detach',
+    context: 'repl',
+  })
+  request(hoverRun.adapter, 3, 'evaluate', {
+    expression: 'typo',
+    context: 'hover',
+  })
+  consoleRun.dap.event('exited', { exitCode: 0 })
+  hoverRun.dap.event('exited', { exitCode: 0 })
+
+  // Assert
+  assert.deepEqual(plain(consoleRun.claim.targetEvidence()), {
+    target: 'exited',
+    isInDoubt: true,
+    exitCode: 0,
+  })
+  assert.deepEqual(plain(hoverRun.claim.targetEvidence()), {
+    target: 'exited',
+    isInDoubt: false,
+    exitCode: 0,
+  })
+})
+
+// protects=the evidence counts a launch only when the adapter forwards it: a launch refused after a stop was admitted leaves no test, so the stop of a run that ended before its launch confirms; fails_when=the evidence follows the editor's request before the refusal; no_claim=how the editor shows the refusal
+test('a launch the adapter refused counts as no test launched', async () => {
+  // Arrange
+  const run = await claimedAdapter({}, () => true)
+
+  // Act
+  request(run.adapter, 2, 'launch')
+
+  // Assert
+  assert.deepEqual(run.dap.commands(), [])
+  assert.deepEqual(plain(run.claim.targetEvidence()), {
+    target: 'not-launched',
+    isInDoubt: false,
+  })
+})
+
+// protects=every message lldb-dap wrote before it exited is in the evidence once the adapter's group reads gone, since the process record counts lldb-dap gone only after its output closed (stop-path-2 Codex P2 on the last stdout frame, disproved); fails_when=the evidence misses the final `exited` frame of a real child process; no_claim=lldb-dap itself (cat stands in, printing one frame)
+test(
+  'the exit lldb-dap wrote right before it ended is read before its group reads gone',
+  { skip: process.platform === 'win32' },
+  async (context) => {
+    // Arrange
+    const fake = await fakeLldbEditor()
+    const folder = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-lldb-last-frame-')),
+    )
+    context.after(() => removeTestFolder(folder))
+    const frame = join(folder, 'exited.frame')
+    await writeFile(
+      frame,
+      dapFrame({
+        seq: 7,
+        type: 'event',
+        event: 'exited',
+        body: { exitCode: 0 },
+      }),
+    )
+    const standIn = join(folder, 'lldb-dap')
+    await writeFile(standIn, `#!/bin/sh\nexec /bin/cat '${frame}'\n`)
+    await chmod(standIn, 0o755)
+    const adapterProcess = fake.adapterModule.spawnLldbDapProcess(standIn, {
+      PATH: '/usr/bin:/bin',
+    })
+    const adapter = new fake.adapterModule.InlineLldbDebugAdapter(
+      adapterProcess,
+      expectedLaunch(() => false),
+    )
+    request(adapter, 2, 'launch')
+    let evidenceWhenGone: unknown
+
+    // Act
+    await waitUntil(
+      () => {
+        if (!adapterProcess.isTreeGone()) return false
+        // The first look that reads the group gone takes the evidence at that moment.
+        evidenceWhenGone = plain(adapter.targetEvidence())
+        return true
+      },
+      'the stand-in group read gone',
+      5_000,
+    )
+
+    // Assert
+    assert.deepEqual(evidenceWhenGone, {
+      target: 'exited',
+      isInDoubt: false,
+      exitCode: 0,
+    })
+  },
+)
