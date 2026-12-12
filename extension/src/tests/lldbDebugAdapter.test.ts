@@ -372,6 +372,43 @@ test('a configurationDone allowed after a stop was admitted is refused', async (
   assert.equal((answers[0] as DebugProtocol.Response).success, false)
 })
 
+for (const command of ['restart', 'attach'])
+  // protects=the editor's Restart button (lldb-dap advertises supportsRestartRequest) or an attach never reaches lldb-dap, which would start a second test process the run never registered; the editor gets an error response for its request (review F3); fails_when=the request is forwarded; no_claim=how the editor shows the error
+  test(`a ${command} request is answered with an error and never reaches lldb-dap`, async () => {
+    // Arrange
+    const fake = await fakeLldbEditor()
+    const adapter = startAdapter(
+      fake,
+      fake.host.registerLaunch(expectedLaunch().expected).configuration,
+    )
+    const answers: DebugProtocol.ProtocolMessage[] = []
+    adapter.onDidSendMessage((message) =>
+      answers.push(message as DebugProtocol.ProtocolMessage),
+    )
+
+    // Act
+    sendRequest(adapter, 11, command, {
+      arguments: { program: '/repo/target/debug/deps/fallow_types-1a2b3c' },
+    })
+
+    // Assert
+    assert.deepEqual(
+      answers.map((answer) => ({ ...answer })),
+      [
+        {
+          seq: 0,
+          type: 'response',
+          request_seq: 11,
+          command,
+          success: false,
+          message:
+            'Codebook runs the test once; start a new Codebook run to run it again.',
+        },
+      ],
+    )
+    assert.deepEqual(fake.adapters[0]?.requests, [])
+  })
+
 // protects=DAP messages split across stdout chunks, and two joined in one chunk, each reach the owner whole and in order; fails_when=framing assumes one message per chunk; no_claim=the OS's chunk sizes
 test('messages split across chunks or joined in one chunk arrive whole', async () => {
   // Arrange

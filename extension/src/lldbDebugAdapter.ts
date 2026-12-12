@@ -32,6 +32,9 @@ const ALLOWED_LAUNCH_CONFIG_KEYS = new Set([
   '__sessionId',
 ])
 
+/** Requests the adapter answers with an error and never forwards: Codebook runs the test once, and `lldb-dap` would start a process the run never registered (it advertises `supportsRestartRequest`, so the editor's Restart button sends `restart`). */
+const REFUSED_REQUESTS = new Set(['restart', 'attach'])
+
 /** Immutable launch specification bound to one single-use `codebookRustOwner` token. */
 export type ExpectedLldbLaunch = {
   workspace: string
@@ -313,6 +316,13 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     if (payload.type === 'request') {
       const request = payload as DebugProtocol.Request
       this.expected.onDapRequest?.(request)
+      if (REFUSED_REQUESTS.has(request.command)) {
+        this.answerWithError(
+          request,
+          'Codebook runs the test once; start a new Codebook run to run it again.',
+        )
+        return
+      }
       if (request.command === 'launch') {
         const sealed: DebugProtocol.Request = {
           seq: request.seq,
@@ -356,13 +366,30 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       this.proc.writeStdin(encodeDapMessage(request))
       return
     }
+    this.answerWithError(
+      request,
+      'Codebook did not start the test; the Codebook run says why.',
+    )
+  }
+
+  /**
+   * Answers an editor request with a DAP error response instead of forwarding it, so the editor waits on no request.
+   * Called by {@link InlineLldbDebugAdapter.handleMessage} for a refused request ({@link REFUSED_REQUESTS}) and by {@link InlineLldbDebugAdapter.forwardOnceAllowed} for a held `configurationDone` the owner refused.
+   * @param request - The editor's request.
+   * @param message - What the editor shows.
+   * @example this.answerWithError(restartRequest, 'Codebook runs the test once; start a new Codebook run to run it again.')
+   */
+  private answerWithError(
+    request: DebugProtocol.Request,
+    message: string,
+  ): void {
     const refusal: DebugProtocol.Response = {
       seq: 0,
       type: 'response',
       request_seq: request.seq,
       command: request.command,
       success: false,
-      message: 'Codebook did not start the test; the Codebook run says why.',
+      message,
     }
     this.emitter.fire(refusal)
   }
