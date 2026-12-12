@@ -10,7 +10,6 @@ import type * as vscode from 'vscode'
 import type { ExpectedLldbLaunch } from '../lldbDebugAdapter'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
-import { defer } from './utils/defer'
 import { dapFrame, fakeLldbEditor } from './utils/fakeLldbDap'
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -359,38 +358,58 @@ test('the launch reaching lldb-dap carries the registered values whatever the ed
   })
 })
 
-// protects=configurationDone, which lets the test run, reaches lldb-dap only after the owner's judgement resolved; fails_when=it is forwarded at once; no_claim=the judgement itself (debugger tests)
-test('configurationDone waits for the owner judgement before it reaches lldb-dap', async () => {
+/** The file of the one declared stop the adapter tests name. */
+const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
+
+/**
+ * Makes a fake `lldb-dap` take each `setBreakpoints` without answering it until `release` is called.
+ * @returns The answers held so far, each sent when called.
+ */
+function holdSetBreakpointsAnswers(
+  dap: Awaited<ReturnType<typeof fakeLldbEditor>>['adapters'][number],
+): Array<() => void> {
+  const held: Array<() => void> = []
+  const answer = dap.writeStdin.bind(dap)
+  dap.writeStdin = (frame: Buffer): void => {
+    if (frame.toString('utf8').includes('"command":"setBreakpoints"'))
+      held.push(() => answer(frame))
+    else answer(frame)
+  }
+  return held
+}
+
+// protects=configurationDone, which lets the test run, reaches lldb-dap only once every setBreakpoints the adapter forwarded is answered, so the release is decided on breakpoint traffic that stopped moving (review pass 2, codex-structured-p2 P1-6); fails_when=it is forwarded while a setBreakpoints answer is outstanding; no_claim=the binding rule itself (debugger tests)
+test('configurationDone waits until every setBreakpoints is answered before it reaches lldb-dap', async () => {
   // Arrange
   const fake = await fakeLldbEditor()
-  const judgement = defer<void>()
-  const { expected } = expectedLaunch({ beforeRun: () => judgement.promise })
+  const { expected } = expectedLaunch()
   const adapter = startAdapter(
     fake,
     fake.host.registerLaunch(expected).configuration,
   )
   const dap = fake.adapters[0]!
+  const heldAnswers = holdSetBreakpointsAnswers(dap)
+  sendRequest(adapter, 4, 'setBreakpoints', {
+    source: { path: STOP_FILE },
+    breakpoints: [{ line: 18 }],
+  })
 
   // Act
   sendRequest(adapter, 5, 'configurationDone')
-  const heldBeforeJudgement = !dap.commands().includes('configurationDone')
-  judgement.resolve()
-  await waitUntil(
-    () => dap.commands().includes('configurationDone'),
-    'the release',
-    2_000,
-  )
+  const heldBeforeAnswer = !dap.commands().includes('configurationDone')
+  for (const release of heldAnswers.splice(0)) release()
 
   // Assert
-  assert.equal(heldBeforeJudgement, true)
+  assert.equal(heldBeforeAnswer, true)
+  assert.equal(dap.commands().at(-1), 'configurationDone')
 })
 
-// protects=a refused configurationDone is answered to the editor with a DAP error response for that request, and never reaches lldb-dap (amendment F4); fails_when=the request is dropped silently or forwarded; no_claim=how the editor shows the error
+// protects=a refused configurationDone is answered to the editor with a DAP error response for that request, and never reaches lldb-dap, when a declared stop is not bound (amendment F4); fails_when=the request is dropped silently or forwarded; no_claim=how the editor shows the error
 test('a refused configurationDone is answered with an error response', async () => {
   // Arrange
   const fake = await fakeLldbEditor()
   const { expected } = expectedLaunch({
-    beforeRun: () => Promise.reject(new Error('a stop did not bind')),
+    declaredStops: [{ index: 0, realPath: STOP_FILE, line: 18 }],
   })
   const adapter = startAdapter(
     fake,
@@ -423,37 +442,39 @@ test('a refused configurationDone is answered with an error response', async () 
   )
 })
 
-// protects=a judgement that resolves after the owner admitted a stop never releases the test: the held request is answered with an error instead (amendment F4); fails_when=only `disposed` is checked before forwarding; no_claim=a stop admitted after the request was forwarded
-test('a configurationDone allowed after a stop was admitted is refused', async () => {
+// protects=a held configurationDone whose last setBreakpoints answer arrives after the owner admitted a stop never releases the test: the held request is answered with an error instead (amendment F4); fails_when=only `disposed` is checked before forwarding; no_claim=a stop admitted after the request was forwarded
+test('a configurationDone held while a stop was admitted is refused', async () => {
   // Arrange
   const fake = await fakeLldbEditor()
-  const judgement = defer<void>()
   let isStopAdmitted = false
   const { expected } = expectedLaunch({
-    beforeRun: () => judgement.promise,
     isStopAdmitted: () => isStopAdmitted,
   })
   const adapter = startAdapter(
     fake,
     fake.host.registerLaunch(expected).configuration,
   )
-  const answers: DebugProtocol.ProtocolMessage[] = []
-  adapter.onDidSendMessage((message) =>
-    answers.push(message as DebugProtocol.ProtocolMessage),
-  )
+  const dap = fake.adapters[0]!
+  const heldAnswers = holdSetBreakpointsAnswers(dap)
+  const answers: DebugProtocol.Response[] = []
+  adapter.onDidSendMessage((message) => {
+    const response = message as DebugProtocol.Response
+    if (response.command === 'configurationDone') answers.push(response)
+  })
+  sendRequest(adapter, 7, 'setBreakpoints', {
+    source: { path: STOP_FILE },
+    breakpoints: [{ line: 18 }],
+  })
   sendRequest(adapter, 8, 'configurationDone')
 
   // Act
   isStopAdmitted = true
-  judgement.resolve()
-  await waitUntil(() => answers.length === 1, 'the error response', 2_000)
+  for (const release of heldAnswers.splice(0)) release()
 
   // Assert
-  assert.equal(
-    fake.adapters[0]?.commands().includes('configurationDone'),
-    false,
-  )
-  assert.equal((answers[0] as DebugProtocol.Response).success, false)
+  assert.equal(dap.commands().includes('configurationDone'), false)
+  assert.equal(answers.length, 1)
+  assert.equal(answers[0]?.success, false)
 })
 
 for (const command of ['restart', 'attach'])

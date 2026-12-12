@@ -41,6 +41,12 @@ import {
   type RustSessionEvidence,
 } from './utils/findRemainingRustProcesses'
 import { inspectRustVariables } from './utils/inspectRustVariables'
+import {
+  CODEBOOK_CONTINUE_ARGUMENT,
+  type CodebookContinueOutcome,
+  type LldbGateNotice,
+  type UnboundLldbStop,
+} from './utils/lldbSessionGate'
 import type { CheckedRustStop } from './utils/planRustTestExecution'
 import { redactSecretText } from './utils/redactSecretText'
 import { rustTestHarnessArguments } from './utils/rustTestHarnessArguments'
@@ -137,18 +143,30 @@ async function strictRealpath(target: string): Promise<string | undefined> {
   }
 }
 
-/** Tracks one owned source breakpoint placed in VS Code for a declared Rust stop. */
+/** Tracks one owned source breakpoint placed in VS Code for a declared Rust stop; which `lldb-dap` breakpoint is its own is the adapter's record ({@link LldbSessionGate}). */
 type OwnedRustStopBinding = {
   readonly stop: CheckedRustStop
   readonly breakpoint: vscode.SourceBreakpoint
-  adapterId?: number
-  verifiedLine?: number
   consumed: boolean
   removed: boolean
 }
 
-/** A pause `lldb-dap` reported, kept by object identity from the moment its `stopped` event arrived: a newer `stopped` or a `continued` replaces it as the debugger's current pause. */
-type ArrivedRustPause = { readonly threadId: number }
+/** A pause as the adapter numbered it: the only thing Codebook's `continue` names, so the adapter can refuse it once that pause is over. */
+type ArrivedRustPause = {
+  readonly threadId: number
+  readonly generation: number
+}
+
+/** The adapter's notice of a pause. */
+type PausedNotice = Extract<LldbGateNotice, { kind: 'paused' }>
+
+/** Why a pause on more than one thread at once is the learner's. */
+const SHARED_STOP_REASON =
+  "The test stopped on more than one thread at once; the pause is the learner's, and Codebook does not resume it."
+
+/** Why a declared stop's pause becomes the learner's after a Debug Console command ran at it. */
+const DEBUG_CONSOLE_TAKES_PAUSE =
+  "A command ran in the Debug Console at this pause and may have moved the test; the pause is the learner's now, and Codebook does not resume it."
 
 /** A pause at a declared stop: Codebook may resume it, and only while its {@link ArrivedRustPause} is the debugger's current pause. */
 type DeclaredRustPause = {
@@ -196,25 +214,6 @@ function stalePauseError(): StudyError {
     'STALE_PAUSE',
     'That Rust pause ended before continuation began.',
   )
-}
-
-/**
- * Collects the source files a `setBreakpoints` answer is about: the requested file and every file the adapter named, so their disarm waiters can be resolved.
- * Called by {@link VscodeRustLldbDebugger.applySetBreakpointsResponse}.
- * @param breakpoints - The breakpoints of the answer.
- * @param pending - The request the answer belongs to, if Codebook saw it.
- * @returns The paths as the request and the adapter wrote them, not yet canonical.
- * @example sourcePathsOfAnswer([{ verified: true, source: { path: '/repo/src/lib.rs' } }], undefined) // => Set { '/repo/src/lib.rs' }
- */
-function sourcePathsOfAnswer(
-  breakpoints: readonly DebugProtocol.Breakpoint[],
-  pending: { sourcePath: string; lines: number[] } | undefined,
-): Set<string> {
-  const targetPaths = new Set<string>()
-  if (pending?.sourcePath) targetPaths.add(pending.sourcePath)
-  for (const bp of breakpoints)
-    if (bp.source?.path) targetPaths.add(bp.source.path)
-  return targetPaths
 }
 
 /**
@@ -288,8 +287,8 @@ function launchRefusalReason(response: DebugProtocol.Response): string {
 
 /**
  * Turns a `continue` that failed into the run's failure: a refusal says the debugger did not resume the test, an acknowledgement that never came says the test's state is unknown.
- * Called by {@link VscodeRustLldbDebugger.sendContinue}.
- * @param error - What the request rejected with; a {@link WaitTimeoutError} means no answer within the bound.
+ * Called by {@link VscodeRustLldbDebugger.failContinue}.
+ * @param error - What the request failed with; a {@link WaitTimeoutError} means nothing settled it within the bound, `undefined` that `lldb-dap` answered it with an error.
  * @param refusal - The sentence for a refusal.
  * @param ackTimeoutMs - The bound the acknowledgement had.
  * @returns `RUST_TEST_FAILED` with `reason: 'pause-failed'`.
@@ -428,17 +427,17 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private readonly ownedBreakpointSet = new Set<vscode.Breakpoint>()
   private terminateListener?: vscode.Disposable
   private readonly disposables: vscode.Disposable[] = []
-  private readonly disarmWaiters = new Map<string, Array<() => void>>()
-  private readonly pendingSetBreakpoints = new Map<
+  /** Disarms waiting, per stop index, for the adapter's word that the stop's breakpoint is gone from `lldb-dap`. */
+  private readonly disarmWaiters = new Map<number, Array<() => void>>()
+  /** Codebook's `continue` requests still waited for, by request id; the adapter refuses one that is not here any more. */
+  private readonly continueSettlements = new Map<
     number,
-    { sourcePath: string; lines: number[] }
+    (outcome: CodebookContinueOutcome) => void
   >()
-  private breakpointUpdateQueue: Promise<void> = Promise.resolve()
+  private continueRequestCount = 0
   private pauseGeneration = 0
   /** The current pause the run reads: at a declared stop, or the learner's. */
   private activePause?: DeclaredRustPause | LearnerRustPause
-  /** The pause `lldb-dap` reported last and no `continued` or Codebook's own `continue` followed; set the moment a `stopped` event arrives, before the pause is attributed. */
-  private arrivedPause?: ArrivedRustPause
   /** Settles when the test was released to run (every stop bound) or the launch failed before that. */
   private release?: {
     readonly promise: Promise<void>
@@ -502,8 +501,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       env: { ...input.environment },
       adapterEnv: { ...input.adapterEnvironment },
       initCommands: [...input.initCommands],
+      declaredStops: input.stops,
       onDapRequest: (request) => this.handleDapRequest(request),
-      beforeRun: () => this.assertStopsBound(),
+      onGateNotice: (notice) => this.handleGateNotice(notice),
+      isCodebookContinueLive: (requestId) =>
+        !this.terminal && this.continueSettlements.has(requestId),
       isStopAdmitted: () => this.terminal,
       onDapEvent: (event) => this.handleDapEvent(event),
       onDapResponse: (response) => this.handleDapResponse(response),
@@ -605,15 +607,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     )
     if (bindingToDisarm && !bindingToDisarm.removed)
       await this.disarmOwnedStop(bindingToDisarm)
-    // The learner may have resumed in the editor while the disarm waited, and the test may hold a newer pause now: the sender then sends nothing.
+    // The learner may have resumed in the editor while the disarm waited, and the test may hold a newer pause now: the adapter then refuses the request.
     const sent = await this.sendContinue(
       claimed,
       pause.arrived,
       'The debugger did not resume the test from its declared stop. Start the run again.',
-      () => {
-        this.clearActivePause()
-        this.launchInput?.onResumed()
-      },
     )
     if (!sent) throw stalePauseError()
   }
@@ -630,43 +628,77 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   }
 
   /**
-   * Sends the DAP `continue` that resumes one pause: the only place Codebook resumes the test.
-   * Called by {@link VscodeRustLldbDebugger.continuePause} for a declared stop and by {@link VscodeRustLldbDebugger.passStaleStop} for a captured stop's leftover, each after its own waits. The pause is read again right before the request goes out: once a newer `stopped` or a `continued` arrived, or the run ended, it is no longer the pause asked for, and nothing is sent.
+   * Sends the DAP `continue` that resumes one pause: the only place Codebook resumes the test. The request names the adapter's pause, and the adapter, which sees every message in order, forwards it to `lldb-dap` only while that pause is current and Codebook's to resume ({@link LldbSessionGate}); the pause is cleared, and the run told it resumed, only once the adapter saw the test move.
+   * Called by {@link VscodeRustLldbDebugger.continuePause} for a declared stop and by {@link VscodeRustLldbDebugger.passStaleStop} for a captured stop's leftover, each after its own waits.
    * @param claimed - The owned debug session.
-   * @param arrived - The pause to resume, as its `stopped` event arrived.
+   * @param arrived - The pause to resume, as the adapter numbered it.
    * @param refusal - What the run's failure says when the debugger refuses the request.
-   * @param beforeSend - Runs once the pause is confirmed current, right before the request goes out.
-   * @returns `true` once the debugger acknowledged the resume; `false` when the pause had ended and nothing was sent.
-   * @throws `RUST_TEST_FAILED` (`reason: 'pause-failed'`) when the debugger refused or did not answer within {@link RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS}; the run has failed by then, since the test sits paused with no pause published, or its state is unknown.
+   * @returns `true` once the test resumed (or the session ended under the request, whose end the run reports itself); `false` when the adapter refused it because the pause was over or no longer Codebook's.
+   * @throws `RUST_TEST_FAILED` (`reason: 'pause-failed'`) when the debugger refused the request, or neither answered it nor showed the test moving or ending within {@link RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS}; the run has failed by then, since the test sits paused with no pause Codebook can resume, or its state is unknown.
    * @example await this.sendContinue(claimed, pause.arrived, 'The debugger did not resume the test from its declared stop. Start the run again.') // => true
    */
   private async sendContinue(
     claimed: ClaimedLldbLaunch,
     arrived: ArrivedRustPause,
     refusal: string,
-    beforeSend?: () => void,
   ): Promise<boolean> {
-    if (this.terminal || this.arrivedPause !== arrived) return false
-    // Codebook resumes this pause now: a `stopped` after it is a new pause.
-    this.arrivedPause = undefined
-    beforeSend?.()
+    if (this.terminal) return false
+    let outcome: CodebookContinueOutcome
     try {
-      await awaitResponse(
-        Promise.resolve(
-          claimed.session.customRequest('continue', {
-            threadId: arrived.threadId,
-          }),
-        ),
+      outcome = await this.requestContinue(claimed, arrived)
+    } catch (error) {
+      return this.failContinue(error, refusal)
+    }
+    if (outcome === 'failed') return this.failContinue(undefined, refusal)
+    return outcome !== 'refused'
+  }
+
+  /**
+   * Sends Codebook's `continue` of one pause through the editor and waits for how the adapter settled it: by `lldb-dap`'s answer, by the test moving or ending, or by its own refusal. The editor's own promise decides only for a request the adapter never saw (the session was gone); otherwise the adapter's notice comes first.
+   * Called by {@link VscodeRustLldbDebugger.sendContinue}.
+   * @param claimed - The owned debug session.
+   * @param arrived - The pause to resume, as the adapter numbered it.
+   * @returns The outcome.
+   * @throws {@link WaitTimeoutError} when nothing settled it within {@link RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS}; the request is given up then, so the adapter refuses it should it arrive later.
+   * @example await this.requestContinue(claimed, { threadId: 1, generation: 3 }) // => 'resumed'
+   */
+  private async requestContinue(
+    claimed: ClaimedLldbLaunch,
+    arrived: ArrivedRustPause,
+  ): Promise<CodebookContinueOutcome> {
+    const requestId = (this.continueRequestCount += 1)
+    const settled = new Promise<CodebookContinueOutcome>((resolve) => {
+      this.continueSettlements.set(requestId, resolve)
+    })
+    const delivered = Promise.resolve(
+      claimed.session.customRequest('continue', {
+        threadId: arrived.threadId,
+        [CODEBOOK_CONTINUE_ARGUMENT]: {
+          generation: arrived.generation,
+          requestId,
+        },
+      }),
+    ).then(
+      (): CodebookContinueOutcome => 'resumed',
+      (): CodebookContinueOutcome => 'failed',
+    )
+    try {
+      return await awaitResponse(
+        Promise.race([settled, delivered]),
         'Rust debugger continue',
         undefined,
         this.continueAckTimeoutMs,
       )
-      return true
-    } catch (error) {
-      const failure = continueFailure(error, refusal, this.continueAckTimeoutMs)
-      this.failTerminally(failure)
-      throw failure
+    } finally {
+      this.continueSettlements.delete(requestId)
     }
+  }
+
+  /** Fails the run because Codebook's `continue` did not resume the test (refused, or unsettled within its bound), and throws that failure. */
+  private failContinue(error: unknown, refusal: string): never {
+    const failure = continueFailure(error, refusal, this.continueAckTimeoutMs)
+    this.failTerminally(failure)
+    throw failure
   }
 
   /**
@@ -817,53 +849,51 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     if (created.length > 0) this.editor.debug.addBreakpoints(created)
   }
 
+  /** The adapter let `configurationDone` through with every declared stop bound: the test runs, and the launch is over. */
+  private releaseTest(): void {
+    this.released = true
+    this.release?.resolve()
+  }
+
   /**
-   * Refuses to run the test unless the debugger bound every declared stop on its own line.
-   * Called through the adapter's `beforeRun` when the editor has sent every breakpoint: a line the binary holds no code for (no debug information, a comment, code compiled out) would let the test run to its end with no pause.
-   * @throws `RUST_TEST_FAILED` (`reason: 'breakpoint-unbound'`) naming each stop and the line the debugger bound, if any; the run has failed terminally by then.
+   * Fails the run because the adapter refused to start the test: a declared stop was not bound in its own file on its own line when the editor had sent every breakpoint and every answer was in. A line the binary holds no code for (no debug information, a comment, code compiled out) would let the test run to its end with no pause.
+   * Called for the adapter's `unbound` notice; the adapter answered the editor's `configurationDone` with an error, so the test never ran.
+   * @param unbound - The stops that did not bind, each with the line it bound on in its own file, if any.
+   * @example this.refuseUnboundStops([{ index: 0 }]) // the run fails breakpoint-unbound naming stop 0
    */
-  private async assertStopsBound(): Promise<void> {
-    // The answers to `setBreakpoints` are applied in order; wait for the last one before judging.
-    await this.breakpointUpdateQueue
-    // A run that ended meanwhile (a stop, a broken stream) never lets the test start.
-    if (this.terminal)
-      throw new Error('The Rust test run ended before the test started.')
-    const unbound = this.bindings.filter(
-      (binding) => binding.verifiedLine !== binding.stop.line,
-    )
-    if (unbound.length === 0) {
-      this.released = true
-      this.release?.resolve()
-      return
-    }
-    const described = unbound
-      .map((binding) =>
-        binding.verifiedLine === undefined
-          ? `stop ${binding.stop.index} (${binding.stop.declaredPath}:${binding.stop.line}) did not bind`
-          : `stop ${binding.stop.index} (${binding.stop.declaredPath}:${binding.stop.line}) bound on line ${binding.verifiedLine} instead`,
+  private refuseUnboundStops(unbound: readonly UnboundLldbStop[]): void {
+    const stops = unbound.flatMap(({ index, boundLine }) => {
+      const stop = this.bindings.find(
+        (binding) => binding.stop.index === index,
+      )?.stop
+      return stop ? [{ stop, boundLine }] : []
+    })
+    const described = stops
+      .map(({ stop, boundLine }) =>
+        boundLine === undefined
+          ? `stop ${stop.index} (${stop.declaredPath}:${stop.line}) did not bind`
+          : `stop ${stop.index} (${stop.declaredPath}:${stop.line}) bound on line ${boundLine} instead`,
       )
       .join('; ')
-    const error = new StudyError(
-      'RUST_TEST_FAILED',
-      `A declared stop did not bind before the test started: ${described}. Either the compiled test binary holds no code on that line, or the stop's breakpoint was removed. The test did not run. Declare each stop on a line that holds a statement the test executes.`,
-      undefined,
-      undefined,
-      undefined,
-      {
-        reason: 'breakpoint-unbound',
-        sideEffects: 'none',
-        stops: unbound.map((binding) => ({
-          index: binding.stop.index,
-          path: binding.stop.declaredPath,
-          line: binding.stop.line,
-          ...(binding.verifiedLine === undefined
-            ? {}
-            : { boundLine: binding.verifiedLine }),
-        })),
-      },
+    this.failTerminally(
+      new StudyError(
+        'RUST_TEST_FAILED',
+        `A declared stop did not bind before the test started: ${described}. Either the compiled test binary holds no code on that line, or the stop's breakpoint was removed. The test did not run. Declare each stop on a line that holds a statement the test executes.`,
+        undefined,
+        undefined,
+        undefined,
+        {
+          reason: 'breakpoint-unbound',
+          sideEffects: 'none',
+          stops: stops.map(({ stop, boundLine }) => ({
+            index: stop.index,
+            path: stop.declaredPath,
+            line: stop.line,
+            ...(boundLine === undefined ? {} : { boundLine }),
+          })),
+        },
+      ),
     )
-    this.failTerminally(error)
-    throw error
   }
 
   private removeAllOwnedBreakpoints(): void {
@@ -877,10 +907,10 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     this.ownedBreakpointSet.clear()
   }
 
-  /** Removes only one reached owned breakpoint and awaits `lldb-dap`'s `setBreakpoints` acknowledgement so Rust macro expansions never double-stop. */
+  /** Removes only one reached owned breakpoint and awaits the adapter's word that `lldb-dap` acknowledged its removal (a successful `setBreakpoints` answer without it), so Rust macro expansions never double-stop. */
   private async disarmOwnedStop(binding: OwnedRustStopBinding): Promise<void> {
     binding.removed = true
-    const key = binding.stop.realPath
+    const key = binding.stop.index
     let resolveAck = (): void => undefined
     const acked = new Promise<void>((resolve) => {
       resolveAck = resolve
@@ -925,13 +955,6 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private handleDapRequest(request: DebugProtocol.Request): void {
     // Evidence for the cleanup, kept also after the run ended: without a `launch` no target exists.
     if (request.command === 'launch') this.launchState = 'sent'
-    if (this.terminal || request.command !== 'setBreakpoints') return
-    const args = request.arguments as
-      DebugProtocol.SetBreakpointsArguments | undefined
-    const sourcePath = args?.source?.path
-    if (!sourcePath) return
-    const lines = (args.breakpoints ?? []).map((item) => item.line)
-    this.pendingSetBreakpoints.set(request.seq, { sourcePath, lines })
   }
 
   private handleDapResponse(response: DebugProtocol.Response): void {
@@ -940,19 +963,46 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       this.recordLaunchAnswer(response)
       // `lldb-dap` has now started its helper and the test stopped at entry (or failed to): list them while it lives.
       void this.listAdapterTree()
+    }
+  }
+
+  /**
+   * Follows what the adapter's gate decided, in the order of the messages: a continue's outcome reaches its sender also after the run ended; nothing else does.
+   * Called synchronously by the adapter ({@link ExpectedLldbLaunch.onGateNotice}) before each message goes on.
+   * @param notice - The gate's notice.
+   * @example this.handleGateNotice({ kind: 'resumed' }) // the run reads running
+   */
+  private handleGateNotice(notice: LldbGateNotice): void {
+    if (notice.kind === 'continue-settled') {
+      this.continueSettlements.get(notice.requestId)?.(notice.outcome)
       return
     }
-    if (this.terminal) return
-    if (response.command !== 'setBreakpoints') return
-    const pending = this.pendingSetBreakpoints.get(response.request_seq)
-    this.pendingSetBreakpoints.delete(response.request_seq)
-    if (!response.success) return
-    const body = response.body as
-      DebugProtocol.SetBreakpointsResponse['body'] | undefined
-    const breakpoints = body?.breakpoints ?? []
-    this.breakpointUpdateQueue = this.breakpointUpdateQueue
-      .then(() => this.applySetBreakpointsResponse(breakpoints, pending))
-      .catch(() => undefined)
+    if (!this.terminal) this.followGateNotice(notice)
+  }
+
+  /** Acts on one gate notice of a run that goes on: a pause, its end, a Debug Console command at it, a withdrawn stop, the launch verdict. */
+  private followGateNotice(
+    notice: Exclude<LldbGateNotice, { kind: 'continue-settled' }>,
+  ): void {
+    switch (notice.kind) {
+      case 'paused':
+        this.queuePause(notice)
+        return
+      case 'resumed':
+        this.endPauseOnResume()
+        return
+      case 'taken':
+        this.queueTakenPause(notice.generation)
+        return
+      case 'stop-withdrawn':
+        this.resolveDisarmWaitersOf(notice.stopIndex)
+        return
+      case 'released':
+        this.releaseTest()
+        return
+      case 'unbound':
+        this.refuseUnboundStops(notice.stops)
+    }
   }
 
   /**
@@ -981,69 +1031,32 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     )
   }
 
-  private async applySetBreakpointsResponse(
-    breakpoints: readonly DebugProtocol.Breakpoint[],
-    pending: { sourcePath: string; lines: number[] } | undefined,
-  ): Promise<void> {
-    // Without the request its answer cannot be told apart by position, so it binds nothing.
-    if (pending) await this.bindOwnedAnswers(breakpoints, pending)
-    const targetPaths = sourcePathsOfAnswer(breakpoints, pending)
-    if (targetPaths.size === 0 && breakpoints.length === 0) {
-      this.resolveAllDisarmWaiters()
-      return
-    }
-    await this.resolveDisarmWaitersOf(targetPaths)
-  }
-
   /**
-   * Resolves the disarm waiters of each file a `setBreakpoints` answer is about, by canonical path, in the order the answer named the files.
-   * Called by {@link VscodeRustLldbDebugger.applySetBreakpointsResponse} once the answer's breakpoints are recorded.
-   * @param targetPaths - The files the answer is about, as written.
-   * @example await this.resolveDisarmWaitersOf(new Set(['/repo/src/lib.rs']))
+   * Resolves the disarm waiters of one stop once the adapter saw `lldb-dap` acknowledge that its breakpoint is gone.
+   * Called for the gate's `stop-withdrawn` notice.
+   * @param stopIndex - The stop whose breakpoint a successful `setBreakpoints` answer no longer carried.
+   * @example this.resolveDisarmWaitersOf(0) // stop 0's disarm goes on to its continue
    */
-  private async resolveDisarmWaitersOf(
-    targetPaths: Iterable<string>,
-  ): Promise<void> {
-    for (const target of targetPaths) {
-      const canonical = await this.canonicalizePath(target)
-      if (!canonical) continue
-      const waiters = this.disarmWaiters.get(canonical)
-      if (!waiters) continue
-      this.disarmWaiters.delete(canonical)
-      for (const resolve of waiters) resolve()
-    }
+  private resolveDisarmWaitersOf(stopIndex: number): void {
+    const waiters = this.disarmWaiters.get(stopIndex)
+    this.disarmWaiters.delete(stopIndex)
+    for (const resolve of waiters ?? []) resolve()
   }
 
-  /** Follows one event `lldb-dap` sent: the test's output, breakpoint changes, resumes, the test process, its exit and the session's end, and pauses. */
+  /** Follows one event `lldb-dap` sent: the test's output, the test process, its exit and the session's end; pauses and resumes come as the gate's notices. */
   private handleDapEvent(event: DebugProtocol.Event): void {
     this.recordEvidenceOf(event)
     if (this.terminal) return
-    switch (event.event) {
-      case 'output':
-        this.forwardOutput(event.body)
-        return
-      case 'breakpoint':
-        this.queueBreakpointChange(event.body)
-        return
-      case 'continued':
-        this.endPauseOnResume()
-        return
-      case 'terminated':
-        this.finishIfUnfinished()
-        return
-      case 'stopped':
-        this.queueStoppedEvent(event.body)
-    }
+    if (event.event === 'output') this.forwardOutput(event.body)
+    else if (event.event === 'terminated') this.finishIfUnfinished()
   }
 
   /**
-   * Ends the current pause when the adapter reports the test running again: a resume in Run and Debug invalidates any in-flight capture immediately.
-   * Called by {@link VscodeRustLldbDebugger.handleDapEvent} for a `continued` event; nothing happens without a pause or a capture under way.
+   * Ends the current pause when the adapter saw the test move again (a request that moved it was answered, or `lldb-dap` reported it continued): a resume in Run and Debug invalidates any in-flight capture immediately.
+   * Called for the gate's `resumed` notice; nothing happens without a pause or a capture under way.
    * @example this.endPauseOnResume() // the run reads `running` again
    */
   private endPauseOnResume(): void {
-    // The test runs: no `continue` of Codebook's may reach the pause that ended, also one Codebook never published.
-    this.arrivedPause = undefined
     if (this.activePause || this.activeCaptureAbort) {
       this.clearActivePause()
       this.launchInput?.onResumed()
@@ -1060,37 +1073,6 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       (body.category === 'stdout' || body.category === 'stderr')
     )
       this.launchInput?.onOutput(body.output, body.category)
-  }
-
-  /** Applies a breakpoint the adapter changed (verified later, moved, removed) in order with the `setBreakpoints` answers. */
-  private queueBreakpointChange(
-    body: DebugProtocol.BreakpointEvent['body'] | undefined,
-  ): void {
-    if (!body?.breakpoint) return
-    const { breakpoint, reason } = body
-    this.breakpointUpdateQueue = this.breakpointUpdateQueue
-      .then(() => this.followOwnedBreakpointChange(breakpoint, reason))
-      .catch(() => undefined)
-  }
-
-  /**
-   * Applies the adapter's change of one breakpoint to the armed stop whose binding carries its id; a breakpoint no stop carries, also one on a declared line, is not Codebook's and changes nothing.
-   * Called by {@link VscodeRustLldbDebugger.queueBreakpointChange} for a `breakpoint` event, in order with the `setBreakpoints` answers.
-   * @param breakpoint - The breakpoint as the event reports it.
-   * @param reason - The event's reason; `removed` leaves the stop unbound.
-   * @example this.followOwnedBreakpointChange({ id: 1, verified: false }, 'changed') // the stop bound to id 1 reads unbound
-   */
-  private followOwnedBreakpointChange(
-    breakpoint: DebugProtocol.Breakpoint,
-    reason: DebugProtocol.BreakpointEvent['body']['reason'],
-  ): void {
-    if (typeof breakpoint.id !== 'number') return
-    for (const binding of this.bindings)
-      if (!binding.removed && binding.adapterId === breakpoint.id)
-        this.bindAdapterBreakpoint(
-          binding,
-          reason === 'removed' ? undefined : breakpoint,
-        )
   }
 
   /**
@@ -1175,60 +1157,37 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       this.reportedExitCode = body.exitCode
   }
 
-  /** Records the pause as the debugger's current one the moment its `stopped` event arrives, then queues it behind the one being handled, so pauses are attributed in order. */
-  private queueStoppedEvent(
-    body: DebugProtocol.StoppedEvent['body'] | undefined,
-  ): void {
-    const threadId = body?.threadId
-    // Every `stopped` ends the pause before it, also one Codebook does not follow.
-    const arrived = typeof threadId === 'number' ? { threadId } : undefined
-    this.arrivedPause = arrived
-    if (!body || !arrived) return
+  /** Queues a pause the adapter reported behind the one being handled, so pauses are attributed in order; a stop without a thread names no pause Codebook could follow or resume. */
+  private queuePause(pause: PausedNotice): void {
+    const threadId = pause.threadId
+    if (threadId === undefined) return
+    const arrived = { threadId, generation: pause.generation }
     this.pauseQueue = this.pauseQueue
-      .then(() => this.processStoppedEvent(body, arrived))
+      .then(() => this.processPause(pause, arrived))
+      .catch(() => undefined)
+  }
+
+  /** Queues the hand-over of a pause at which a Debug Console command ran, behind the pause's own handling, so a declared stop captured meanwhile is handed over too. */
+  private queueTakenPause(generation: number): void {
+    this.pauseQueue = this.pauseQueue
+      .then(() => this.giveUpPause(generation))
       .catch(() => undefined)
   }
 
   /**
-   * Binds each armed stop of one file to the adapter's answer for Codebook's own breakpoint of it: the answer at the position where the `setBreakpoints` request carried the stop's line (answers come in the request's order). A learner's breakpoint the adapter bound on a declared line answers at its own position and binds nothing; a request that no longer carried the stop's line (the learner removed or disabled it) leaves the stop unbound.
-   * Called by {@link VscodeRustLldbDebugger.applySetBreakpointsResponse}; each answer is complete for its file, so the latest one decides.
-   * @param breakpoints - The answer's breakpoints, in the request's order.
-   * @param pending - The request: its file and the line of each breakpoint, in order.
-   * @example await this.bindOwnedAnswers([{ id: 1, verified: true, line: 18 }], { sourcePath: '/repo/src/lib.rs', lines: [18] }) // the stop on line 18 reads adapterId 1, verifiedLine 18
+   * Makes a published declared pause the learner's once a Debug Console command ran at it: the command may have moved the test, so the adapter no longer lets Codebook resume it, and the run says whose pause it is.
+   * Called through {@link VscodeRustLldbDebugger.queueTakenPause}; a pause that is over, or already the learner's, is left as it is.
+   * @param generation - The adapter's generation of the pause the command ran at.
+   * @example this.giveUpPause(3) // the run reads learner-paused with the Debug Console reason
    */
-  private async bindOwnedAnswers(
-    breakpoints: readonly DebugProtocol.Breakpoint[],
-    pending: { sourcePath: string; lines: number[] },
-  ): Promise<void> {
-    const canonical = await this.canonicalizePath(pending.sourcePath)
-    if (!canonical) return
-    for (const binding of this.bindings) {
-      if (binding.removed || binding.stop.realPath !== canonical) continue
-      const position = pending.lines.indexOf(binding.stop.line)
-      this.bindAdapterBreakpoint(
-        binding,
-        position === -1 ? undefined : breakpoints[position],
-      )
-    }
-  }
-
-  /**
-   * Sets one armed stop's binding from the adapter's report of Codebook's own breakpoint for it: its id, and the line it bound while verified. No report (the breakpoint is gone), a removal or an unverified report leaves the line unbound, so the run never starts on a binding the adapter withdrew.
-   * Called by {@link VscodeRustLldbDebugger.bindOwnedAnswers} for a `setBreakpoints` answer and by {@link VscodeRustLldbDebugger.followOwnedBreakpointChange} for a `breakpoint` event.
-   * @param binding - The armed stop.
-   * @param reported - The adapter's report of the stop's own breakpoint, or `undefined` when it has none.
-   * @example this.bindAdapterBreakpoint(binding, { id: 4, verified: true, line: 12 }) // the stop reads adapterId 4, verifiedLine 12
-   */
-  private bindAdapterBreakpoint(
-    binding: OwnedRustStopBinding,
-    reported: DebugProtocol.Breakpoint | undefined,
-  ): void {
-    binding.adapterId =
-      typeof reported?.id === 'number' ? reported.id : undefined
-    binding.verifiedLine =
-      reported?.verified && typeof reported.line === 'number'
-        ? reported.line
-        : undefined
+  private giveUpPause(generation: number): void {
+    const pause = this.activePause
+    const input = this.launchInput
+    if (this.terminal || !input || pause?.stopIndex === undefined) return
+    if (pause.arrived.generation !== generation) return
+    this.activePause = { identity: pause.identity }
+    codebookStopLedger.recordStop(pause.identity.sessionId, false)
+    input.onLearnerPause(pause.identity, DEBUG_CONSOLE_TAKES_PAUSE)
   }
 
   /** Checks whether the learner has an enabled breakpoint of their own on the exact same canonical file and line. */
@@ -1246,24 +1205,16 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     return false
   }
 
-  /** Serialized pause handler implementing Codex P1 #6's explicit pause-ownership rule. */
-  private async processStoppedEvent(
-    body: DebugProtocol.StoppedEvent['body'],
+  /** Serialized pause handler implementing Codex P1 #6's explicit pause-ownership rule, on the adapter's attribution of the stop's breakpoints. */
+  private async processPause(
+    pause: PausedNotice,
     arrived: ArrivedRustPause,
   ): Promise<void> {
     const claimed = this.claimed ?? this.registration?.getClaimed()
     const input = this.launchInput
-    if (
-      this.terminal ||
-      !claimed ||
-      !input ||
-      typeof body.threadId !== 'number'
-    )
-      return
+    if (this.terminal || !claimed || !input) return
     this.claimed = claimed
-    // Ensure pending `setBreakpoints` responses have bound their canonical adapter IDs before attributing this pause.
-    await this.breakpointUpdateQueue
-    const attribution = await this.resolveOwnedStopBinding(body)
+    const attribution = await this.resolveOwnedStopBinding(pause)
     if (attribution.kind === 'stale') {
       await this.passStaleStop(claimed, attribution.binding, arrived)
       return
@@ -1274,7 +1225,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     this.activeCaptureAbort = captureAbort
     const identity: PauseIdentity = {
       sessionId: claimed.sessionId,
-      threadId: body.threadId,
+      threadId: arrived.threadId,
       generation,
     }
     if (attribution.kind === 'learner') {
@@ -1295,10 +1246,10 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   /**
    * Lets the test go on from a stop Codebook already captured.
    * Each declared stop pauses once. Its breakpoint is still armed only when the learner resumed that pause themselves (Codebook disarms it in its own continue), and then the line is reached again in a loop: the hit is Codebook's own leftover, never the learner's pause, so Codebook removes the breakpoint and resumes.
-   * The learner may resume in the editor while the removal waits for its acknowledgement and the test may then reach a newer pause: the sender ({@link VscodeRustLldbDebugger.sendContinue}) resumes only the pause that arrived with this stop, so it sends nothing then.
+   * The learner may resume in the editor while the removal waits for its acknowledgement and the test may then reach a newer pause: the request ({@link VscodeRustLldbDebugger.sendContinue}) names the pause this hit made, so the adapter refuses it then.
    * @param claimed - The owned debug session.
    * @param binding - The captured stop whose breakpoint was hit again.
-   * @param arrived - The pause this hit made, as its `stopped` event arrived.
+   * @param arrived - The pause this hit made, as the adapter numbered it.
    */
   private async passStaleStop(
     claimed: ClaimedLldbLaunch,
@@ -1328,17 +1279,15 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     input.onLearnerPause(identity, reason)
   }
 
-  /** Attributes a DAP `stopped` event either to an unconsumed owned binding or to a learner-pause reason string. */
+  /** Attributes a pause the adapter reported either to an unconsumed owned binding or to a learner-pause reason string; the adapter says which stops' breakpoints the stop names. */
   private async resolveOwnedStopBinding(
-    body: DebugProtocol.StoppedEvent['body'],
+    pause: PausedNotice,
   ): Promise<RustStopAttribution> {
-    if (body.reason !== 'breakpoint')
-      return { kind: 'learner', reason: `Paused for ${body.reason}.` }
-    const hitIds = Array.isArray(body.hitBreakpointIds)
-      ? body.hitBreakpointIds
-      : []
-    const hitBindings = this.bindings.filter(
-      (item) => item.adapterId !== undefined && hitIds.includes(item.adapterId),
+    if (pause.sharedStop) return { kind: 'learner', reason: SHARED_STOP_REASON }
+    if (pause.reason !== 'breakpoint')
+      return { kind: 'learner', reason: `Paused for ${pause.reason}.` }
+    const hitBindings = this.bindings.filter((item) =>
+      pause.hitStops.includes(item.stop.index),
     )
     const declared = hitBindings.find((item) => !item.removed && !item.consumed)
     const stale = hitBindings.find((item) => item.consumed)
@@ -1350,7 +1299,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       }
     // A hit that also names a breakpoint no stop owns (a learner's the adapter bound on this line) shares the line with the learner, as one on the same editor line does.
     const competing =
-      hitIds.some((id) => !hitBindings.some((item) => item.adapterId === id)) ||
+      pause.hitsOtherBreakpoint ||
       (await this.hasCompetingLearnerBreakpoint(
         matched.stop.realPath,
         matched.stop.line,
@@ -1447,8 +1396,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     const top = stack?.stackFrames?.[0]
     if (!top?.source?.path) return undefined
     const frameRealPath = await this.canonicalizePath(top.source.path)
-    const expectedLine = binding.verifiedLine ?? binding.stop.line
-    if (frameRealPath !== binding.stop.realPath || top.line !== expectedLine)
+    // The adapter released the test only with each stop bound on its own line.
+    if (
+      frameRealPath !== binding.stop.realPath ||
+      top.line !== binding.stop.line
+    )
       return undefined
     return top
   }

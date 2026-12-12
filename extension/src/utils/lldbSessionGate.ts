@@ -1,0 +1,551 @@
+import type { DebugProtocol } from '@vscode/debugprotocol'
+
+import { isSameExistingFile } from './isSameExistingFile'
+
+/** A stop Codebook declared, as the gate needs it: its index, the canonical file Codebook placed its breakpoint in, and its line. */
+export type LldbGateStop = {
+  readonly index: number
+  readonly realPath: string
+  readonly line: number
+}
+
+/** The argument of Codebook's own `continue` that names the pause it resumes; the adapter strips it before `lldb-dap` sees the request. */
+export const CODEBOOK_CONTINUE_ARGUMENT = 'codebookContinue'
+
+/** What {@link CODEBOOK_CONTINUE_ARGUMENT} carries: the adapter's generation of the pause, and Codebook's id of this one request. */
+type CodebookContinueArgument = {
+  readonly generation: number
+  readonly requestId: number
+}
+
+/** How Codebook's `continue` ended: `lldb-dap` resumed the test, the adapter refused it (the pause was no longer Codebook's to resume), `lldb-dap` answered with an error, or the session ended first. */
+export type CodebookContinueOutcome = 'resumed' | 'refused' | 'failed' | 'ended'
+
+/** A declared stop that did not bind; `boundLine` only for a breakpoint verified in the stop's own file on another line. */
+export type UnboundLldbStop = {
+  readonly index: number
+  readonly boundLine?: number
+}
+
+/** What the gate tells the adapter's owner, synchronously and in the order of the messages that caused it. */
+export type LldbGateNotice =
+  | {
+      kind: 'paused'
+      generation: number
+      threadId: number | undefined
+      reason: string | undefined
+      /** Indexes of the declared stops whose breakpoints the stop names. */
+      hitStops: number[]
+      /** Whether the stop names a breakpoint that is no declared stop's. */
+      hitsOtherBreakpoint: boolean
+      /** Whether the stop is one more thread of a process stop already reported, or cannot be told from one: Codebook resumes none of it. */
+      sharedStop: boolean
+    }
+  | { kind: 'resumed' }
+  | { kind: 'taken'; generation: number }
+  | {
+      kind: 'continue-settled'
+      requestId: number
+      outcome: CodebookContinueOutcome
+    }
+  | { kind: 'stop-withdrawn'; stopIndex: number }
+  | { kind: 'released' }
+  | { kind: 'unbound'; stops: UnboundLldbStop[] }
+
+/** What the adapter does with one editor request. */
+type LldbRequestAdmission =
+  | { kind: 'forward'; request: DebugProtocol.Request }
+  | { kind: 'refuse'; message: string }
+
+/** Whether the held `configurationDone` may go on: wait for answers, refuse it because the session ends, or the gate's decision. */
+type LldbLaunchVerdict =
+  | { kind: 'pending' }
+  | { kind: 'ended' }
+  | Extract<LldbGateNotice, { kind: 'released' | 'unbound' }>
+
+/** The debuggee as the adapter saw it: running (also before the first stop), paused at one generation, or ended (the target exited, the session ends). */
+type DebuggeeState =
+  | { kind: 'running' }
+  | { kind: 'ended' }
+  | {
+      kind: 'paused'
+      generation: number
+      threadId: number | undefined
+      /** Seqs of forwarded requests that may move execution from this pause and are not answered yet. */
+      movingBy: Set<number>
+      /** Whether Codebook may still resume this pause: not a shared stop, and no Debug Console command ran at it. */
+      codebookMayResume: boolean
+    }
+
+/** The latest `setBreakpoints` request the editor sent for one declared stop file, and its answer once it came. */
+type SentBreakpoints = {
+  seq: number
+  entries: readonly DebugProtocol.SourceBreakpoint[]
+  answer?: DebugProtocol.Breakpoint[]
+}
+
+/** Requests that resume or move execution from a pause; `stepInTargets`, `pause`, `evaluate` (outside the Debug Console) and `setVariable` do not. */
+const MOVING_REQUESTS = new Set([
+  'continue',
+  'next',
+  'stepIn',
+  'stepOut',
+  'stepBack',
+  'reverseContinue',
+  'goto',
+  'restartFrame',
+])
+
+/** Requests that end the session: the debuggee is killed or detached, so nothing is resumed through it any more. */
+const ENDING_REQUESTS = new Set(['disconnect', 'terminate'])
+
+/** The adapter's answer to a Codebook `continue` whose pause is no longer Codebook's to resume. */
+const CONTINUE_REFUSAL =
+  'Codebook did not resume the test: the pause it named was over or no longer its own when the request reached the debugger.'
+
+/**
+ * Reads Codebook's {@link CODEBOOK_CONTINUE_ARGUMENT} from a `continue` request.
+ * @param request - An editor request.
+ * @returns The argument, or `undefined` for any request without a well-formed one (the learner's own `continue`).
+ * @example codebookContinueOf({ seq: 7, type: 'request', command: 'continue', arguments: { threadId: 1, codebookContinue: { generation: 2, requestId: 1 } } }) // => { generation: 2, requestId: 1 }
+ */
+function codebookContinueOf(
+  request: DebugProtocol.Request,
+): CodebookContinueArgument | undefined {
+  if (request.command !== 'continue') return undefined
+  const value: unknown = (
+    request.arguments as Record<string, unknown> | undefined
+  )?.[CODEBOOK_CONTINUE_ARGUMENT]
+  if (typeof value !== 'object' || value === null) return undefined
+  const { generation, requestId } = value as Record<string, unknown>
+  return typeof generation === 'number' && typeof requestId === 'number'
+    ? { generation, requestId }
+    : undefined
+}
+
+/**
+ * Gives the position of Codebook's own breakpoint for a line in a `setBreakpoints` request: the first entry on the line with no column, condition, hit condition or log message (Codebook places a plain line breakpoint; a learner's inline, conditional or log point on the line is not it).
+ * @param entries - The request's breakpoints, in order.
+ * @param line - The stop's line.
+ * @returns The position, or -1 when the request carries no plain breakpoint on the line.
+ * @example plainEntryPosition([{ line: 18, condition: 'x > 1' }, { line: 18 }], 18) // => 1
+ */
+function plainEntryPosition(
+  entries: readonly DebugProtocol.SourceBreakpoint[],
+  line: number,
+): number {
+  return entries.findIndex(
+    (entry) =>
+      entry.line === line &&
+      entry.column === undefined &&
+      !entry.condition &&
+      !entry.hitCondition &&
+      !entry.logMessage,
+  )
+}
+
+/**
+ * The one record of a `codebook-lldb` session's state that every DAP message passes, in order: whether Codebook may resume a pause, which breakpoint ids are Codebook's stops, and whether the test may be released.
+ *
+ * Why it exists: those decisions were taken on a copy kept from `lldb-dap`'s events, which lags the debugger (the learner's own Continue is a request, seen only if `lldb-dap` sends `continued`; Codebook's request crosses the editor before it reaches `lldb-dap`). Here they are taken where each message passes, synchronously, before it goes on.
+ * Created by {@link InlineLldbDebugAdapter} for one session and fed by it: {@link LldbSessionGate.admitRequest} for each editor request, {@link LldbSessionGate.observe} for each `lldb-dap` message, {@link LldbSessionGate.launchVerdict} for the held `configurationDone`. It performs no I/O besides reading file identities.
+ *
+ * @example
+ * const gate = new LldbSessionGate([{ index: 0, realPath: '/repo/src/lib.rs', line: 18 }], () => true)
+ * gate.admitRequest({ seq: 3, type: 'request', command: 'setBreakpoints', arguments: { source: { path: '/repo/src/lib.rs' }, breakpoints: [{ line: 18 }] } })
+ */
+export class LldbSessionGate {
+  private debuggee: DebuggeeState = { kind: 'running' }
+  private generation = 0
+  private pendingCodebookContinue?: {
+    seq: number
+    requestId: number
+    threadId: number | undefined
+  }
+  private readonly unansweredSetBreakpoints = new Set<number>()
+  private readonly sentByPath = new Map<string, SentBreakpoints>()
+  /** Breakpoint id -> the declared stop it is Codebook's breakpoint for; an id is taken only from Codebook's own entry, and only until the stop was withdrawn. */
+  private readonly stopOfBreakpointId = new Map<number, number>()
+  /** Stops whose breakpoint an answered request no longer carried: they take no new id. */
+  private readonly withdrawnStops = new Set<number>()
+
+  /**
+   * @param stops - The declared stops.
+   * @param isCodebookContinueLive - Whether Codebook still waits for its `continue` of this id; one it gave up (its bound passed, the run ended) is refused.
+   */
+  constructor(
+    private readonly stops: readonly LldbGateStop[],
+    private readonly isCodebookContinueLive: (requestId: number) => boolean,
+  ) {}
+
+  /**
+   * Takes one editor request before it is forwarded: Codebook's `continue` is let through only for the pause it names, a request that may move execution reserves the pause until it is answered, an ending request ends it, a Debug Console command gives the pause to the learner, and a `setBreakpoints` of a declared stop's file is kept.
+   * The learner's requests are never refused.
+   * @param request - The editor's request.
+   * @returns What to forward (Codebook's argument stripped) or refuse, and the notices for the owner.
+   */
+  admitRequest(request: DebugProtocol.Request): {
+    admission: LldbRequestAdmission
+    notices: LldbGateNotice[]
+  } {
+    const codebookContinue = codebookContinueOf(request)
+    if (codebookContinue)
+      return this.admitCodebookContinue(request, codebookContinue)
+    const notices: LldbGateNotice[] = []
+    if (MOVING_REQUESTS.has(request.command)) this.reserveFor(request.seq)
+    else if (ENDING_REQUESTS.has(request.command)) this.endDebuggee(notices)
+    else if (request.command === 'evaluate')
+      notices.push(...this.takeAt(request))
+    else if (request.command === 'setBreakpoints') this.keepSent(request)
+    return { admission: { kind: 'forward', request }, notices }
+  }
+
+  /**
+   * Takes one message `lldb-dap` sent before the editor gets it.
+   * @param message - A response or an event.
+   * @returns The notices for the owner, in order.
+   */
+  observe(message: DebugProtocol.ProtocolMessage): LldbGateNotice[] {
+    if (message.type === 'response')
+      return this.observeResponse(message as DebugProtocol.Response)
+    if (message.type !== 'event') return []
+    const event = message as DebugProtocol.Event
+    switch (event.event) {
+      case 'stopped':
+        return this.observeStopped(
+          event.body as DebugProtocol.StoppedEvent['body'],
+        )
+      case 'continued':
+        return this.observeContinued(
+          event.body as DebugProtocol.ContinuedEvent['body'],
+        )
+      case 'exited':
+      case 'terminated': {
+        const notices: LldbGateNotice[] = []
+        this.endDebuggee(notices)
+        return notices
+      }
+      case 'breakpoint':
+        this.applyBreakpointChange(
+          event.body as DebugProtocol.BreakpointEvent['body'],
+        )
+    }
+    return []
+  }
+
+  /**
+   * Decides the held `configurationDone`: wait while any `setBreakpoints` is unanswered, refuse it once the session ends, else release only when every declared stop is bound in its own file on its own line by the latest answered request for that file.
+   * @returns The verdict.
+   */
+  launchVerdict(): LldbLaunchVerdict {
+    if (this.debuggee.kind === 'ended') return { kind: 'ended' }
+    if (this.unansweredSetBreakpoints.size > 0) return { kind: 'pending' }
+    const unbound = this.stops.flatMap((stop) => this.unboundOf(stop))
+    return unbound.length === 0
+      ? { kind: 'released' }
+      : { kind: 'unbound', stops: unbound }
+  }
+
+  /** Lets Codebook's `continue` through, its argument stripped, only while the pause it names may be resumed by Codebook; otherwise refuses it and settles it as refused. */
+  private admitCodebookContinue(
+    request: DebugProtocol.Request,
+    codebookContinue: CodebookContinueArgument,
+  ): { admission: LldbRequestAdmission; notices: LldbGateNotice[] } {
+    const { requestId } = codebookContinue
+    const pause = this.resumablePause(request, codebookContinue)
+    if (!pause)
+      return {
+        admission: { kind: 'refuse', message: CONTINUE_REFUSAL },
+        notices: [{ kind: 'continue-settled', requestId, outcome: 'refused' }],
+      }
+    pause.movingBy.add(request.seq)
+    this.pendingCodebookContinue = {
+      seq: request.seq,
+      requestId,
+      threadId: pause.threadId,
+    }
+    const lldbArguments = Object.fromEntries(
+      Object.entries(request.arguments as Record<string, unknown>).filter(
+        ([name]) => name !== CODEBOOK_CONTINUE_ARGUMENT,
+      ),
+    )
+    return {
+      admission: {
+        kind: 'forward',
+        request: { ...request, arguments: lldbArguments },
+      },
+      notices: [],
+    }
+  }
+
+  /**
+   * Gives the pause Codebook's `continue` may resume: Codebook still waits for the request, and the debuggee is paused at the generation and on the thread it names, with no other request moving it and no reason the pause is not Codebook's.
+   * @param request - Codebook's `continue`.
+   * @param codebookContinue - Its {@link CODEBOOK_CONTINUE_ARGUMENT}.
+   * @returns The current pause, or `undefined` when the request must be refused.
+   */
+  private resumablePause(
+    request: DebugProtocol.Request,
+    { generation, requestId }: CodebookContinueArgument,
+  ): Extract<DebuggeeState, { kind: 'paused' }> | undefined {
+    const pause = this.debuggee
+    if (pause.kind !== 'paused' || !this.isCodebookContinueLive(requestId))
+      return undefined
+    const threadId = (request.arguments as { threadId?: unknown }).threadId
+    const isNamedPause =
+      pause.generation === generation && pause.threadId === threadId
+    return isNamedPause && pause.movingBy.size === 0 && pause.codebookMayResume
+      ? pause
+      : undefined
+  }
+
+  /** A request that may move execution reserves the current pause until it is answered: Codebook resumes nothing meanwhile, and the pause stays current if `lldb-dap` refuses the request. */
+  private reserveFor(seq: number): void {
+    if (this.debuggee.kind === 'paused') this.debuggee.movingBy.add(seq)
+  }
+
+  /** The target exited, the session ends, or the editor asked it to end: a pending Codebook `continue` is settled as ended, and nothing can be resumed any more. */
+  private endDebuggee(notices: LldbGateNotice[]): void {
+    notices.push(...this.settleCodebookContinue('ended'))
+    this.debuggee = { kind: 'ended' }
+  }
+
+  /** A command in the Debug Console (an `evaluate` in the REPL context) can move the test by any LLDB command, alias or script: the current pause becomes the learner's, without reading as resumed. */
+  private takeAt(request: DebugProtocol.Request): LldbGateNotice[] {
+    const pause = this.debuggee
+    const context = (
+      request.arguments as DebugProtocol.EvaluateArguments | undefined
+    )?.context
+    if (
+      context !== 'repl' ||
+      pause.kind !== 'paused' ||
+      !pause.codebookMayResume
+    )
+      return []
+    pause.codebookMayResume = false
+    return [{ kind: 'taken', generation: pause.generation }]
+  }
+
+  /** Keeps the latest `setBreakpoints` of a declared stop's file, under the exact canonical path Codebook placed the stop at; another spelling, or a source by reference, is the learner's. */
+  private keepSent(request: DebugProtocol.Request): void {
+    this.unansweredSetBreakpoints.add(request.seq)
+    const args = request.arguments as
+      DebugProtocol.SetBreakpointsArguments | undefined
+    const path = args?.source?.path
+    const hasReference = (args?.source?.sourceReference ?? 0) > 0
+    if (!path || hasReference) return
+    if (!this.stops.some((stop) => stop.realPath === path)) return
+    this.sentByPath.set(path, {
+      seq: request.seq,
+      entries: args?.breakpoints ?? [],
+    })
+  }
+
+  /** Settles what an answer settles: a `setBreakpoints` of a declared file, a request that moved the pause, Codebook's pending `continue`. */
+  private observeResponse(response: DebugProtocol.Response): LldbGateNotice[] {
+    const notices: LldbGateNotice[] = []
+    if (this.unansweredSetBreakpoints.delete(response.request_seq))
+      notices.push(...this.keepAnswer(response))
+    notices.push(...this.settleMove(response))
+    if (this.pendingCodebookContinue?.seq === response.request_seq)
+      notices.push(
+        ...this.settleCodebookContinue(response.success ? 'resumed' : 'failed'),
+      )
+    return notices
+  }
+
+  /** An answer to a request that reserved the current pause: success means the test moved (the pause is over); an error leaves the pause as it was, Codebook's again once nothing else reserves it. */
+  private settleMove(response: DebugProtocol.Response): LldbGateNotice[] {
+    const pause = this.debuggee
+    if (pause.kind !== 'paused' || !pause.movingBy.delete(response.request_seq))
+      return []
+    if (!response.success) return []
+    this.debuggee = { kind: 'running' }
+    return [{ kind: 'resumed' }]
+  }
+
+  /** Settles Codebook's pending `continue` once, with what decided it. */
+  private settleCodebookContinue(
+    outcome: CodebookContinueOutcome,
+  ): LldbGateNotice[] {
+    const pending = this.pendingCodebookContinue
+    if (!pending) return []
+    this.pendingCodebookContinue = undefined
+    return [{ kind: 'continue-settled', requestId: pending.requestId, outcome }]
+  }
+
+  /**
+   * A new pause: a stop on the thread Codebook resumed settles its pending `continue` (the thread ran and stopped again); a stop on another thread decides nothing about it.
+   * A stop on another thread while the process is paused may be one more thread of the same process stop: Codebook resumes none of it ({@link LldbSessionGate.isSharedStop}).
+   */
+  private observeStopped(
+    body: DebugProtocol.StoppedEvent['body'] | undefined,
+  ): LldbGateNotice[] {
+    if (this.debuggee.kind === 'ended') return []
+    const threadId =
+      typeof body?.threadId === 'number' ? body.threadId : undefined
+    // Only the thread Codebook resumed proves its `continue` ran by stopping again.
+    const notices =
+      this.pendingCodebookContinue?.threadId === threadId
+        ? this.settleCodebookContinue('resumed')
+        : []
+    const sharedStop = this.isSharedStop(threadId)
+    this.generation += 1
+    this.debuggee = {
+      kind: 'paused',
+      generation: this.generation,
+      threadId,
+      movingBy: new Set(),
+      codebookMayResume: !sharedStop && threadId !== undefined,
+    }
+    notices.push(this.pausedNotice(body, threadId, sharedStop))
+    return notices
+  }
+
+  /**
+   * Says whether a stop belongs to a process stop already reported, or cannot be told from one: it arrives while the process is paused on another thread (`lldb-dap` reports each thread of one process stop in its own `stopped` event, and one `continue` resumes every thread). A new stop of the paused thread itself means that thread ran again.
+   * @param threadId - The new stop's thread.
+   * @returns `true` when Codebook must resume none of the new pause.
+   */
+  private isSharedStop(threadId: number | undefined): boolean {
+    const previous = this.debuggee
+    return previous.kind === 'paused' && previous.threadId !== threadId
+  }
+
+  /** The `paused` notice of a stop: which declared stops its breakpoints are, and whether it names one that is no stop's. */
+  private pausedNotice(
+    body: DebugProtocol.StoppedEvent['body'] | undefined,
+    threadId: number | undefined,
+    sharedStop: boolean,
+  ): LldbGateNotice {
+    const hitIds = Array.isArray(body?.hitBreakpointIds)
+      ? body.hitBreakpointIds
+      : []
+    const hitStops = [
+      ...new Set(
+        hitIds.flatMap((id) => {
+          const stopIndex = this.stopOfBreakpointId.get(id)
+          return stopIndex === undefined ? [] : [stopIndex]
+        }),
+      ),
+    ]
+    return {
+      kind: 'paused',
+      generation: this.generation,
+      threadId,
+      reason: body?.reason,
+      hitStops,
+      hitsOtherBreakpoint: hitIds.some(
+        (id) => !this.stopOfBreakpointId.has(id),
+      ),
+      sharedStop,
+    }
+  }
+
+  /** The test runs again: the pause ends when the event covers its thread (all threads, or that one), and a pending Codebook `continue` of a covered thread is settled. */
+  private observeContinued(
+    body: DebugProtocol.ContinuedEvent['body'] | undefined,
+  ): LldbGateNotice[] {
+    const covers = (threadId: number | undefined): boolean =>
+      body?.allThreadsContinued !== false || body.threadId === threadId
+    const notices: LldbGateNotice[] = []
+    if (this.debuggee.kind === 'paused' && covers(this.debuggee.threadId)) {
+      this.debuggee = { kind: 'running' }
+      notices.push({ kind: 'resumed' })
+    }
+    if (
+      this.pendingCodebookContinue !== undefined &&
+      covers(this.pendingCodebookContinue.threadId)
+    )
+      notices.push(...this.settleCodebookContinue('resumed'))
+    return notices
+  }
+
+  /**
+   * Keeps the answer to the latest `setBreakpoints` of a declared file (an error answer keeps no breakpoint), takes each stop's id from Codebook's own entry while the stop was not withdrawn, and withdraws a stop whose entry a successful answer no longer carries.
+   * @returns A `stop-withdrawn` notice for each stop withdrawn now.
+   */
+  private keepAnswer(response: DebugProtocol.Response): LldbGateNotice[] {
+    const sent = [...this.sentByPath.values()].find(
+      (candidate) => candidate.seq === response.request_seq,
+    )
+    if (!sent) return []
+    const body = response.body as
+      DebugProtocol.SetBreakpointsResponse['body'] | undefined
+    sent.answer = response.success ? [...(body?.breakpoints ?? [])] : []
+    const notices: LldbGateNotice[] = []
+    for (const stop of this.stopsAnsweredBy(sent)) {
+      const position = plainEntryPosition(sent.entries, stop.line)
+      if (position !== -1) this.takeStopId(stop, sent.answer[position])
+      else if (response.success && !this.withdrawnStops.has(stop.index)) {
+        this.withdrawnStops.add(stop.index)
+        notices.push({ kind: 'stop-withdrawn', stopIndex: stop.index })
+      }
+    }
+    return notices
+  }
+
+  /** The declared stops in the file a kept request is about. */
+  private stopsAnsweredBy(sent: SentBreakpoints): LldbGateStop[] {
+    return this.stops.filter(
+      (stop) => this.sentByPath.get(stop.realPath) === sent,
+    )
+  }
+
+  /** Records the id `lldb-dap` gave Codebook's breakpoint of a stop, unless the stop was withdrawn (a later breakpoint on its line is the learner's). */
+  private takeStopId(
+    stop: LldbGateStop,
+    reported: DebugProtocol.Breakpoint | undefined,
+  ): void {
+    if (this.withdrawnStops.has(stop.index) || typeof reported?.id !== 'number')
+      return
+    this.stopOfBreakpointId.set(reported.id, stop.index)
+  }
+
+  /** Applies `lldb-dap`'s later report of one breakpoint (verified later, moved, removed) to the kept answers, so the launch verdict reads it; a removed one reads unverified. */
+  private applyBreakpointChange(
+    body: DebugProtocol.BreakpointEvent['body'] | undefined,
+  ): void {
+    const changed = body?.breakpoint
+    if (typeof changed?.id !== 'number') return
+    const replacement =
+      body?.reason === 'removed' ? { ...changed, verified: false } : changed
+    for (const sent of this.sentByPath.values())
+      sent.answer = sent.answer?.map((breakpoint) =>
+        breakpoint.id === changed.id ? replacement : breakpoint,
+      )
+  }
+
+  /**
+   * Says why a declared stop is not bound, if it is not: the latest answered request of its file carries Codebook's breakpoint on its line, the answer there is verified, in the stop's own file, on its line.
+   * @returns The stop as unbound (with the line it bound on, in its own file), or nothing when it is bound.
+   */
+  private unboundOf(stop: LldbGateStop): UnboundLldbStop[] {
+    const reported = this.reportedBreakpointOf(stop)
+    if (!reported?.verified || typeof reported.line !== 'number')
+      return [{ index: stop.index }]
+    const reportedPath = reported.source?.path
+    // A breakpoint `lldb-dap` names in another file is not the stop's, whatever its line.
+    if (
+      reportedPath !== undefined &&
+      !isSameExistingFile(reportedPath, stop.realPath)
+    )
+      return [{ index: stop.index }]
+    return reported.line === stop.line
+      ? []
+      : [{ index: stop.index, boundLine: reported.line }]
+  }
+
+  /**
+   * Gives `lldb-dap`'s report of Codebook's own breakpoint of a stop: the answer at the position of Codebook's plain entry on the stop's line in the latest request of the stop's file.
+   * @returns The report, or `undefined` when no request of the file was answered or it no longer carries Codebook's breakpoint.
+   */
+  private reportedBreakpointOf(
+    stop: LldbGateStop,
+  ): DebugProtocol.Breakpoint | undefined {
+    const sent = this.sentByPath.get(stop.realPath)
+    if (!sent?.answer) return undefined
+    const position = plainEntryPosition(sent.entries, stop.line)
+    return position === -1 ? undefined : sent.answer[position]
+  }
+}

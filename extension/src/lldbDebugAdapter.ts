@@ -15,6 +15,11 @@ import {
   RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
 } from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
+import {
+  LldbSessionGate,
+  type LldbGateNotice,
+  type LldbGateStop,
+} from './utils/lldbSessionGate'
 import { signalProcessGroup } from './utils/signalProcessGroup'
 import { watchBuildTree } from './utils/watchBuildTree'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
@@ -65,14 +70,15 @@ export type ExpectedLldbLaunch = {
   /** `lldb-dap`'s own environment: the trusted allowlist of {@link buildRustEnvironment}; a repository's `[env]` value never reaches the debugger process. */
   adapterEnv: Readonly<Record<string, string>>
   initCommands: readonly string[]
-  /** Hears each editor request the adapter does not refuse, before it goes on to `lldb-dap`; a refused one ({@link InlineLldbDebugAdapter.refusalOf}) is never heard. */
+  /** The stops Codebook declared: the editor's `configurationDone`, which lets the test run, reaches `lldb-dap` only once each is bound in its own file on its own line ({@link LldbSessionGate.launchVerdict}); none by default. */
+  declaredStops?: readonly LldbGateStop[]
+  /** Hears each editor request the adapter does not refuse, before it goes on to `lldb-dap`; a refused one ({@link InlineLldbDebugAdapter.refusalOf}, a Codebook `continue` the gate refused) is never heard. */
   onDapRequest?(message: DebugProtocol.Request): void
-  /**
-   * Called when the editor has sent every breakpoint and asks the debuggee to run (`configurationDone`).
-   * The request reaches `lldb-dap` only once this settles without throwing, so a run whose stops did not bind never executes the test; after a refusal the debuggee stays stopped at its entry until the owner ends the session.
-   */
-  beforeRun?(): Promise<void>
-  /** Whether the owner admitted a stop or a failure of the run; a held `configurationDone` is never forwarded then, even when `beforeRun` resolved, and a `launch` arriving then is refused. */
+  /** Hears what the session's gate decided (a pause, its end, the outcome of Codebook's `continue`, a withdrawn stop, the launch verdict), synchronously, in the order of the messages that caused it, before each message goes on. */
+  onGateNotice?(notice: LldbGateNotice): void
+  /** Whether the owner still waits for its `continue` of this id; a request it gave up (its bound passed, the run ended) is refused when it reaches the adapter. None is live by default. */
+  isCodebookContinueLive?(requestId: number): boolean
+  /** Whether the owner admitted a stop or a failure of the run; a held `configurationDone` is never forwarded then, and a `launch` arriving then is refused. */
   isStopAdmitted(): boolean
   onDapEvent(message: DebugProtocol.Event): void
   onDapResponse(message: DebugProtocol.Response): void
@@ -345,6 +351,10 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   private streamFailed = false
   /** Set once a `launch` was forwarded to `lldb-dap`; a second one is refused. */
   private launchForwarded = false
+  /** The one record of the session's state every message passes, in order: who may resume a pause, which breakpoints are Codebook's stops, whether the test may run. */
+  private readonly gate: LldbSessionGate
+  /** The editor's `configurationDone`, held until the gate decides it ({@link InlineLldbDebugAdapter.settleHeldConfigurationDone}). */
+  private heldConfigurationDone?: DebugProtocol.Request
 
   constructor(
     private readonly proc: SpawnedLldbProcess,
@@ -353,6 +363,10 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   ) {
     this.emitter = new EventEmitterCtor<vscode.DebugProtocolMessage>()
     this.onDidSendMessage = this.emitter.event
+    this.gate = new LldbSessionGate(
+      expected.declaredStops ?? [],
+      (requestId) => expected.isCodebookContinueLive?.(requestId) ?? false,
+    )
     this.proc.onStdout((chunk) => this.consumeStdout(chunk))
     this.proc.onStderr(() => undefined)
     this.proc.onExit((code, signal) =>
@@ -364,45 +378,101 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   handleMessage(message: vscode.DebugProtocolMessage): void {
     if (this.disposed) return
     const payload = message as DebugProtocol.ProtocolMessage
-    // Defense-in-depth: rewrite wire-level `launch` request arguments strictly to the immutable registered launch.
-    if (payload.type === 'request') {
-      const request = payload as DebugProtocol.Request
-      const refusal = this.refusalOf(request)
-      // A refused request never reaches lldb-dap, and the owner never counts it as sent.
-      if (refusal) {
-        this.answerWithError(request, refusal)
-        return
-      }
-      this.expected.onDapRequest?.(request)
-      if (request.command === 'launch') {
-        this.launchForwarded = true
-        const sealed: DebugProtocol.Request = {
-          seq: request.seq,
-          type: 'request',
-          command: 'launch',
-          arguments: {
-            program: this.expected.program,
-            args: [...this.expected.args],
-            cwd: this.expected.cwd,
-            env: { ...this.expected.env },
-            initCommands: [...this.expected.initCommands],
-          },
-        }
-        this.proc.writeStdin(encodeDapMessage(sealed))
-        return
-      }
-      // The debuggee starts running at `configurationDone`: hold it until the owner has judged the breakpoints.
-      if (request.command === 'configurationDone' && this.expected.beforeRun) {
-        void this.forwardOnceAllowed(request, this.expected.beforeRun())
-        return
-      }
+    if (payload.type === 'request')
+      this.handleRequest(payload as DebugProtocol.Request)
+    else this.proc.writeStdin(encodeDapMessage(message))
+  }
+
+  /**
+   * Takes one editor request: a refused one is answered with an error; `launch` goes on sealed to the registered launch; `configurationDone` is held until the gate decides it; every other request passes the gate, which may refuse Codebook's `continue` for a pause that is no longer its own.
+   * Called by {@link InlineLldbDebugAdapter.handleMessage}.
+   * @param request - The editor's request.
+   * @example this.handleRequest({ seq: 9, type: 'request', command: 'next', arguments: { threadId: 1 } }) // forwarded; the pause is reserved until lldb-dap answers
+   */
+  private handleRequest(request: DebugProtocol.Request): void {
+    const refusal = this.refusalOf(request)
+    // A refused request never reaches lldb-dap, and the owner never counts it as sent.
+    if (refusal) {
+      this.answerWithError(request, refusal)
+      return
     }
-    this.proc.writeStdin(encodeDapMessage(message))
+    if (
+      request.command === 'launch' ||
+      request.command === 'configurationDone'
+    ) {
+      this.expected.onDapRequest?.(request)
+      if (request.command === 'launch') this.forwardSealedLaunch(request)
+      else this.holdConfigurationDone(request)
+      return
+    }
+    const { admission, notices } = this.gate.admitRequest(request)
+    this.deliverNotices(notices)
+    if (admission.kind === 'refuse') {
+      this.answerWithError(request, admission.message)
+      return
+    }
+    this.expected.onDapRequest?.(admission.request)
+    this.proc.writeStdin(encodeDapMessage(admission.request))
+    // A request that ends the session refuses a held `configurationDone` at once.
+    this.settleHeldConfigurationDone()
+  }
+
+  /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held. */
+  private forwardSealedLaunch(request: DebugProtocol.Request): void {
+    this.launchForwarded = true
+    const sealed: DebugProtocol.Request = {
+      seq: request.seq,
+      type: 'request',
+      command: 'launch',
+      arguments: {
+        program: this.expected.program,
+        args: [...this.expected.args],
+        cwd: this.expected.cwd,
+        env: { ...this.expected.env },
+        initCommands: [...this.expected.initCommands],
+      },
+    }
+    this.proc.writeStdin(encodeDapMessage(sealed))
+  }
+
+  /** The debuggee starts running at `configurationDone`: it is held, then decided as soon as the gate can. */
+  private holdConfigurationDone(request: DebugProtocol.Request): void {
+    this.heldConfigurationDone = request
+    this.settleHeldConfigurationDone()
+  }
+
+  /**
+   * Decides the held `configurationDone`, in the same synchronous step as the message that made it decidable, so no editor message is handled between the decision and the write: it stays held while a `setBreakpoints` is unanswered; it is answered with a DAP error once the owner admitted a stop or failure, the session ends, or a declared stop is not bound (the owner hears `unbound`); else the owner hears `released` and it reaches `lldb-dap`.
+   * Called after each request the gate admitted and after each message of `lldb-dap`; the owner's launch deadline ends a launch that never settles.
+   * @example this.settleHeldConfigurationDone() // writes configurationDone once every declared stop is bound
+   */
+  private settleHeldConfigurationDone(): void {
+    const held = this.heldConfigurationDone
+    if (!held || this.disposed) return
+    const verdict = this.expected.isStopAdmitted()
+      ? { kind: 'ended' as const }
+      : this.gate.launchVerdict()
+    if (verdict.kind === 'pending') return
+    this.heldConfigurationDone = undefined
+    if (verdict.kind !== 'ended') this.expected.onGateNotice?.(verdict)
+    if (verdict.kind === 'released') {
+      this.proc.writeStdin(encodeDapMessage(held))
+      return
+    }
+    this.answerWithError(
+      held,
+      'Codebook did not start the test; the Codebook run says why.',
+    )
+  }
+
+  /** Hands the gate's notices to the owner, in order. */
+  private deliverNotices(notices: readonly LldbGateNotice[]): void {
+    for (const notice of notices) this.expected.onGateNotice?.(notice)
   }
 
   /**
    * Gives the error an editor request is answered with instead of reaching `lldb-dap`: a request of {@link REFUSED_REQUESTS} always, and a `launch` once a `launch` was forwarded (the test runs once) or the owner admitted a stop or a failure of the run (a run that ended starts no test).
-   * Called by {@link InlineLldbDebugAdapter.handleMessage} before the owner hears of the request.
+   * Called by {@link InlineLldbDebugAdapter.handleRequest} before the owner hears of the request.
    * @param request - The editor's request.
    * @returns The message the editor shows, or `undefined` for a request that goes on.
    * @example this.refusalOf({ seq: 3, type: 'request', command: 'launch' }) // => RUNS_ONCE after a first launch was forwarded
@@ -415,32 +485,8 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   /**
-   * Forwards the held `configurationDone` once the owner allows the run. A refusal, or a stop or failure the owner admitted meanwhile (even after `beforeRun` resolved), answers the editor's request with a DAP error response instead, so the editor waits on no request; the owner then ends the session.
-   * @param request - The held `configurationDone` request.
-   * @param allowed - The owner's judgement ({@link ExpectedLldbLaunch.beforeRun}).
-   */
-  private async forwardOnceAllowed(
-    request: DebugProtocol.Request,
-    allowed: Promise<void>,
-  ): Promise<void> {
-    const isAllowed = await allowed.then(
-      () => !this.expected.isStopAdmitted(),
-      () => false,
-    )
-    if (this.disposed) return
-    if (isAllowed) {
-      this.proc.writeStdin(encodeDapMessage(request))
-      return
-    }
-    this.answerWithError(
-      request,
-      'Codebook did not start the test; the Codebook run says why.',
-    )
-  }
-
-  /**
    * Answers an editor request with a DAP error response instead of forwarding it, so the editor waits on no request.
-   * Called by {@link InlineLldbDebugAdapter.handleMessage} for a refused request ({@link InlineLldbDebugAdapter.refusalOf}) and by {@link InlineLldbDebugAdapter.forwardOnceAllowed} for a held `configurationDone` the owner refused.
+   * Called by {@link InlineLldbDebugAdapter.handleRequest} for a refused request ({@link InlineLldbDebugAdapter.refusalOf}, a Codebook `continue` the gate refused) and by {@link InlineLldbDebugAdapter.settleHeldConfigurationDone} for a held `configurationDone` that may not run the test.
    * @param request - The editor's request.
    * @param message - What the editor shows.
    * @example this.answerWithError(restartRequest, 'Codebook runs the test once; start a new Codebook run to run it again.')
@@ -573,16 +619,20 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     this.expected.onProtocolFailure(reason)
   }
 
+  /** Hands one message of `lldb-dap` to the gate and the owner, decides a held `configurationDone` it made decidable, then passes it to the editor. */
   private dispatchIncoming(rawBody: string): void {
     const parsed = parseDapBody(rawBody)
     if (typeof parsed === 'string') {
       this.failStream(parsed)
       return
     }
+    const notices = this.gate.observe(parsed)
     if (parsed.type === 'event')
       this.expected.onDapEvent(parsed as DebugProtocol.Event)
     else if (parsed.type === 'response')
       this.expected.onDapResponse(parsed as DebugProtocol.Response)
+    this.deliverNotices(notices)
+    this.settleHeldConfigurationDone()
     if (!this.disposed) this.emitter.fire(editorMessageOf(parsed))
   }
 }
