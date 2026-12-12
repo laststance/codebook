@@ -4517,12 +4517,13 @@ export class StudyService {
           itemId: record.nodeScript.prepared?.descriptor.itemId,
         })
       : undefined
-    // A Rust test run's state, actions and `rustTest` block come from its run.
+    // A Rust test run's state, actions and `rustTest` block come from its run; its error, also one from before the run existed, makes a released run read failed.
     const rust = isRustTestRecord(record)
       ? projectRustTestState({
           ...viewRun,
           view: record.rustTest.run?.view(),
           itemId: record.rustTest.prepared?.descriptor.itemId,
+          hasError: Boolean(record.error),
         })
       : undefined
     // An extension run's state, actions, pauses and observation come from its run (SR17).

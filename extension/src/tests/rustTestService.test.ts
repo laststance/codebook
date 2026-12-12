@@ -253,6 +253,8 @@ test('a Rust test that exited reads ended with its verdict and keeps the run unt
   assert.equal(resource.state, 'ended')
   assert.equal(resource.rustTest.verdict.outcome, 'failed')
   assert.equal(resource.rustTest.verdict.exitCode, 101)
+  // The test paused at stop 0 only, so stop 1 is the one it never reached.
+  assert.deepEqual(resource.rustTest.stopsNotReached, [1])
   assert.deepEqual(resource.nextActions, ['stop'])
   assert.equal(resource.rustTest.continueArguments, undefined)
   assert.equal(resource.error, undefined)

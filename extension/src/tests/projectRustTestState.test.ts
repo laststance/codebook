@@ -3,10 +3,13 @@ import { test } from 'node:test'
 
 import { StudyError } from '../errors'
 import type { RustTestView } from '../rustTestRuntimeTypes'
+import type { NodeTestFact } from '../utils/inspectNodeTestVariables'
 import { projectRustTestState } from '../utils/projectRustTestState'
 
-/** A view of a run paused at its first declared stop with one captured value. */
-function pausedView(): RustTestView {
+/** A view of a run paused at its first declared stop with one captured value (or the given facts). */
+function pausedView(
+  facts: NodeTestFact[] = [{ path: 'distance', mode: 'value', display: '3' }],
+): RustTestView {
   return {
     state: 'paused',
     testFile: 'src/lib.rs',
@@ -32,7 +35,7 @@ function pausedView(): RustTestView {
           column: 5,
         },
         frame: { name: '/Users/ada/repo::closest_match', line: 3, column: 5 },
-        facts: [{ path: 'distance', mode: 'value', display: '3' }],
+        facts,
         unavailableFacts: [],
         capturedAtMs: 10,
       },
@@ -55,6 +58,7 @@ function inputOf(
     controllable: true,
     stopped: false,
     ending: false,
+    hasError: false,
     sanitize: (text: string) =>
       text.replaceAll('/Users/ada/repo', '<workspace>'),
     ...fields,
@@ -133,4 +137,97 @@ test('a Rust test projection reads ended, failed, stopped or stopping by how the
     'stopping',
     'preparing',
   ])
+})
+
+// protects=a run refused before its run existed (an unready toolchain, a refused source) reads failed once released, since nobody stopped it; a run released before it existed without an error reads stopped; fails_when=the refused run reads stopped; no_claim=the service's wiring of the error (the service tests)
+test('a Rust test released before its run existed reads failed with an error and stopped without one', () => {
+  // Act
+  const refused = projectRustTestState(
+    inputOf(undefined, { stopped: true, hasError: true }),
+  )
+  const stoppedEarly = projectRustTestState(
+    inputOf(undefined, { stopped: true, hasError: false }),
+  )
+
+  // Assert
+  assert.equal(refused.state, 'failed')
+  assert.equal(refused.rustTest, undefined)
+  assert.equal(stoppedEarly.state, 'stopped')
+})
+
+// protects=a captured value that holds an absolute path reaches the current pause and every capture of the run resource with the private roots hidden, as the paused function and the output tail are; fails_when=the learner's home folder shows in rustTest.pause.facts or rustTest.captures[].facts; no_claim=the sanitizer itself
+test('a Rust test projection hides private roots in captured values', () => {
+  // Arrange
+  const view = pausedView([
+    {
+      path: 'manifest',
+      mode: 'value',
+      display: '"/Users/ada/repo/Cargo.toml"',
+      type: '&str',
+    },
+  ])
+
+  // Act
+  const projected = projectRustTestState(inputOf(view))
+
+  // Assert
+  assert.deepEqual(projected.rustTest?.pause?.facts, [
+    {
+      path: 'manifest',
+      mode: 'value',
+      display: '"<workspace>/Cargo.toml"',
+      type: '&str',
+    },
+  ])
+  assert.deepEqual(projected.rustTest?.captures[0]?.facts, [
+    {
+      path: 'manifest',
+      mode: 'value',
+      display: '"<workspace>/Cargo.toml"',
+      type: '&str',
+    },
+  ])
+})
+
+/** A view of a test that exited by itself with two declared stops, having reached the given ones. */
+function exitedView(stopsReached: number[]): RustTestView {
+  return {
+    ...pausedView(),
+    state: 'ended',
+    pause: undefined,
+    stops: [
+      { index: 0, path: 'src/lib.rs', line: 3 },
+      { index: 1, path: 'src/lib.rs', line: 10 },
+    ],
+    stopsReached,
+    verdict: {
+      outcome: 'passed',
+      exitCode: 0,
+      passed: 1,
+      failed: 0,
+      ignored: 0,
+      ranCount: 1,
+    },
+  }
+}
+
+// protects=once the test exited by itself, rustTest.stopsNotReached lists the declared stops it never reached (a stop on a line that binds but never runs) in declared order, and an empty list when every stop was reached; fails_when=the unreached stop is missing, a reached one is listed, or the field is absent after the exit; no_claim=which stops the debugger bound
+test('a Rust test that exited lists the declared stops it never reached', () => {
+  // Act
+  const oneNotReached = projectRustTestState(inputOf(exitedView([0])))
+  const allReached = projectRustTestState(inputOf(exitedView([1, 0])))
+
+  // Assert
+  assert.deepEqual(oneNotReached.rustTest?.stopsNotReached, [1])
+  assert.deepEqual(allReached.rustTest?.stopsNotReached, [])
+})
+
+// protects=before the test exited, rustTest carries no stopsNotReached, since a stop not reached yet may still be reached; fails_when=a paused run lists its later stops as never reached; no_claim=none beyond protects
+test('a paused Rust test lists no stops as never reached', () => {
+  // Act
+  const projected = projectRustTestState(inputOf(pausedView()))
+
+  // Assert
+  assert.ok(projected.rustTest)
+  assert.equal('stopsNotReached' in projected.rustTest, false)
 })
