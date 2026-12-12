@@ -15,6 +15,7 @@ import type { CheckedRustStop } from '../utils/planRustTestExecution'
 import { projectRustTestState } from '../utils/projectRustTestState'
 import { createRootHider, sanitizeCause } from '../utils/sanitizeCause'
 import type {
+  RustLldbDebuggerDependencies,
   RustLldbEditorApi,
   RustLldbLaunchInput,
 } from '../vscodeRustLldbDebugger'
@@ -254,14 +255,8 @@ test('the debugger hides private folders in a captured value with the hider of i
       ],
     },
   })
-  // Left unannotated, so a probe field the debugger no longer reads does not stop this file from compiling.
-  const dependencies = {
+  const dependencies: RustLldbDebuggerDependencies = {
     canonicalizePath: async (path: string) => path,
-    processProbe: {
-      isProcessGone: () => true,
-      readStart: async () => undefined,
-      listChildren: async () => [],
-    },
     launchTimeoutMs: 5_000,
   }
   const debug = new fake.debuggerModule.VscodeRustLldbDebugger(
