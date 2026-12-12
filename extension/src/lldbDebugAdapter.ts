@@ -21,7 +21,7 @@ import {
   type LldbGateStop,
 } from './utils/lldbSessionGate'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
-import { signalProcessGroup } from './utils/signalProcessGroup'
+import { sendGroupSignal } from './utils/sendGroupSignal'
 import { watchBuildTree } from './utils/watchBuildTree'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
 
@@ -170,21 +170,20 @@ export function spawnLldbDapProcess(
       pid === undefined ||
       process.platform === 'win32' ||
       isProcessGroupGone(pid),
-    deliver(signal): void {
-      if (pid === undefined) return
-      if (process.platform !== 'win32') {
-        signalProcessGroup(pid, signal)
-        return
-      }
+    deliver(signal) {
+      if (pid === undefined) return undefined
+      // The system's answer to a group signal reaches the watcher, which latches an end it proves.
+      if (process.platform !== 'win32') return sendGroupSignal(pid, signal)
       const taskkill = windowsSystemProgramPath(['System32', 'taskkill.exe'])
       if (!taskkill) {
         child.kill(signal)
-        return
+        return undefined
       }
       spawn(taskkill, ['/PID', String(pid), '/T', '/F'], {
         stdio: 'ignore',
         windowsHide: true,
       }).on('error', () => undefined)
+      return undefined
     },
     pollMs: EXTENSION_BUILD_TREE_POLL_MS,
   })

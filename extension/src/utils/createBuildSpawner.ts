@@ -9,7 +9,7 @@ import {
 import type { BuildProcess, BuildSpawnRequest } from './buildProcessTypes'
 import { isProcessGroupGone } from './isProcessGroupGone'
 import { observeBuildExit } from './observeBuildExit'
-import { signalProcessGroup } from './signalProcessGroup'
+import { sendGroupSignal } from './sendGroupSignal'
 import { watchBuildTree } from './watchBuildTree'
 import { windowsSystemProgramPath } from './windowsSystemProgramPath'
 
@@ -53,22 +53,22 @@ export function createBuildSpawner(request: BuildSpawnRequest): BuildProcess {
       process.platform === 'win32' || processGroup === undefined
         ? true
         : isProcessGroupGone(processGroup),
-    deliver(signal): void {
-      if (processGroup === undefined) return
-      if (process.platform !== 'win32') {
-        signalProcessGroup(processGroup, signal)
-        return
-      }
+    deliver(signal) {
+      if (processGroup === undefined) return undefined
+      // The system's answer to a group signal reaches the watcher, which latches an end it proves.
+      if (process.platform !== 'win32')
+        return sendGroupSignal(processGroup, signal)
       const taskkill = windowsSystemProgramPath(['System32', 'taskkill.exe'])
       // Without a trusted taskkill path no program is started; the leader alone is signalled.
       if (taskkill === undefined) {
         child.kill(signal)
-        return
+        return undefined
       }
       spawn(taskkill, ['/PID', String(processGroup), '/T', '/F'], {
         stdio: 'ignore',
         windowsHide: true,
       }).on('error', () => undefined)
+      return undefined
     },
     pollMs: EXTENSION_BUILD_TREE_POLL_MS,
   })

@@ -11,7 +11,10 @@ import type * as vscode from 'vscode'
 import { StudyError } from '../errors'
 import type { ExpectedLldbLaunch } from '../lldbDebugAdapter'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { createBuildSpawner } from '../utils/createBuildSpawner'
 import type { CheckedRustStop } from '../utils/planRustTestExecution'
+import { sendGroupSignal } from '../utils/sendGroupSignal'
+import { watchBuildTree } from '../utils/watchBuildTree'
 import type {
   RustLldbEditorApi,
   RustLldbLaunchInput,
@@ -40,6 +43,10 @@ const TEST_UNCONFIRMED = {
   remainingProcesses: [],
   unconfirmableProcesses: [TEST_BINARY_NOTICE],
 }
+/** A poll interval no test waits for: after the watcher's first look at its start, only the test's own calls look at the group. */
+const NO_LATER_POLL_MS = 3_600_000
+/** The real `process.kill`, kept before a test replaces it. */
+const realKill = process.kill.bind(process)
 
 /** The one declared stop of the debugger runs. */
 const STOP: CheckedRustStop = {
@@ -415,3 +422,171 @@ test('an unconfirmed stop tells the learner to end the processes it names', asyn
     'Codebook could not confirm that every process of the Rust test run ended: lldb-dap (process group 4100) may still be running. End the processes this message names, then stop the run again.',
   )
 })
+
+// protects=a signal the system answers with "no such group" after the leader's exit latches the group's end at once, so no later probe or signal reaches an id another group may take (codex-structured-p2 P0-1); fails_when=the watcher probes again after the ESRCH and reads a reused id as live, then signals it; no_claim=real process groups (the probe is injected)
+test('a signal answered with no such group latches the end, so a later stop neither probes nor signals the id', () => {
+  // Arrange
+  let probeCalls = 0
+  const delivered: string[] = []
+  const watch = watchBuildTree({
+    hasLeaderExited: () => true,
+    probe() {
+      probeCalls += 1
+      // A member is left at every probe before the signal, and another group holds the id after it.
+      return false
+    },
+    deliver(signal) {
+      delivered.push(signal)
+      // The last member ended just before the signal arrived.
+      return 'no-such-group'
+    },
+    pollMs: NO_LATER_POLL_MS,
+  })
+  const probesBeforeSignal = probeCalls
+
+  // Act
+  watch.signalTree('SIGTERM')
+  const readAtStop = watch.isTreeGone()
+  watch.signalTree('SIGKILL')
+
+  // Assert
+  assert.equal(readAtStop, true)
+  assert.deepEqual(delivered, ['SIGTERM'])
+  assert.equal(probeCalls, probesBeforeSignal)
+})
+
+// protects=the existing rule kept: before the leader's own exit was seen, a signal answered "no such group" is not the tree's end (the leader's live pid holds the id; an empty group means the leader left it), so the next signal still goes out; fails_when=the ESRCH latches a tree whose leader still runs; no_claim=real process groups
+test('a signal answered with no such group before the leader exited does not end the tree', () => {
+  // Arrange
+  const delivered: string[] = []
+  const watch = watchBuildTree({
+    hasLeaderExited: () => false,
+    probe: () => true,
+    deliver(signal) {
+      delivered.push(signal)
+      return 'no-such-group'
+    },
+    pollMs: NO_LATER_POLL_MS,
+  })
+
+  // Act
+  watch.signalTree('SIGTERM')
+  const readAfterSignal = watch.isTreeGone()
+  watch.signalTree('SIGKILL')
+
+  // Assert
+  assert.equal(readAfterSignal, false)
+  assert.deepEqual(delivered, ['SIGTERM', 'SIGKILL'])
+})
+
+// protects=the group signal tells its caller what the system answered: no such group for ESRCH, the group exists for a delivered signal and for macOS's EPERM of members not reaped yet (codex-structured-p2 P0-1); fails_when=ESRCH is swallowed with no answer; no_claim=other errors, which still throw (signalProcessGroup tests, whose delivery it keeps)
+test('a group signal reports whether the group still exists', (context) => {
+  // Arrange
+  context.mock.property(process, 'platform', 'darwin')
+  const answers: Array<Error | true> = [
+    true,
+    Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' }),
+    Object.assign(new Error('kill EPERM'), { code: 'EPERM' }),
+  ]
+  context.mock.method(process, 'kill', (): true => {
+    const answer = answers.shift()
+    if (answer instanceof Error) throw answer
+    return true
+  })
+
+  // Act
+  const outcomes = [
+    sendGroupSignal(4242, 'SIGTERM'),
+    sendGroupSignal(4242, 'SIGTERM'),
+    sendGroupSignal(4242, 'SIGTERM'),
+  ]
+
+  // Assert
+  assert.deepEqual(outcomes, ['group-exists', 'no-such-group', 'group-exists'])
+})
+
+// protects=a Cargo tree whose last member ended right before the stop's signal is latched by that signal's ESRCH, so a later stop never probes or signals the id when another group took it (codex-structured-p2 P0-1, through the real createBuildSpawner); fails_when=the spawner drops the signal's answer and the next probe reads the reused id as live; no_claim=a real reuse of the id (process.kill answers for it as for a live group)
+test(
+  'a Cargo tree whose signal finds no group is never probed or signalled again',
+  { skip: process.platform === 'win32' },
+  async (context) => {
+    // Arrange
+    const tree = createBuildSpawner({
+      executable: '/bin/sh',
+      arguments: ['-c', 'exit 0'],
+      cwd: tmpdir(),
+      environment: { PATH: '/usr/bin:/bin' },
+      onOutput: () => undefined,
+    })
+    const group = -(tree.pid ?? 0)
+    const sentToGroup: Array<string | number | undefined> = []
+    context.mock.method(
+      process,
+      'kill',
+      (pid: number, signal?: string | number): true => {
+        if (pid !== group) return realKill(pid, signal)
+        // A member is left at every probe (and then another group holds the id); the signal itself finds nobody.
+        if (signal === 0) return true
+        sentToGroup.push(signal)
+        throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' })
+      },
+    )
+    await tree.exited
+
+    // Act
+    tree.signalTree('SIGTERM')
+    const readAfterSignal = tree.isTreeGone()
+    tree.signalTree('SIGKILL')
+
+    // Assert
+    assert.equal(readAfterSignal, true)
+    assert.deepEqual(sentToGroup, ['SIGTERM'])
+  },
+)
+
+// protects=lldb-dap's group whose SIGTERM finds no group is latched gone by that answer, so the stop reports it gone and sends no SIGKILL to an id another group may hold (codex-structured-p2 P0-1, through the real spawnLldbDapProcess); fails_when=the adapter record drops the signal's answer, probes the reused id as live and sends SIGKILL; no_claim=lldb-dap itself (a shell script stands in) and a real reuse of the id
+test(
+  "a stop whose SIGTERM finds lldb-dap's group gone reports it gone and sends nothing more",
+  { skip: process.platform === 'win32' },
+  async (context) => {
+    // Arrange
+    const fake = await fakeLldbEditor()
+    const folder = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-lldb-esrch-')),
+    )
+    context.after(() => removeTestFolder(folder))
+    const standIn = join(folder, 'lldb-dap')
+    await writeFile(standIn, '#!/bin/sh\nexit 0\n')
+    await chmod(standIn, 0o755)
+    const adapterProcess = fake.adapterModule.spawnLldbDapProcess(standIn, {
+      PATH: '/usr/bin:/bin',
+    })
+    const group = -(adapterProcess.pid ?? 0)
+    const sentToGroup: Array<string | number | undefined> = []
+    context.mock.method(
+      process,
+      'kill',
+      (pid: number, signal?: string | number): true => {
+        if (pid !== group) return realKill(pid, signal)
+        // A member is left at every probe (and then another group holds the id); the signal itself finds nobody.
+        if (signal === 0) return true
+        sentToGroup.push(signal)
+        throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' })
+      },
+    )
+    let hasClosed = false
+    adapterProcess.onExit(() => (hasClosed = true))
+    await waitUntil(() => hasClosed, 'the stand-in closed', 5_000)
+    const adapter = new fake.adapterModule.InlineLldbDebugAdapter(
+      adapterProcess,
+      expectedLaunch(() => false),
+    )
+
+    // Act
+    const isConfirmedGone = await adapter.terminateOwnedTree(1_000)
+
+    // Assert
+    assert.equal(isConfirmedGone, true)
+    assert.deepEqual(sentToGroup, ['SIGTERM'])
+  },
+)

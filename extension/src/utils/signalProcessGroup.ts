@@ -1,11 +1,9 @@
-import { assertOwnedProcessGroup } from './assertOwnedProcessGroup'
-import { isUnreapedProcessGroupError } from './isUnreapedProcessGroupError'
-import { systemErrorCode } from './systemErrorCode'
+import { sendGroupSignal } from './sendGroupSignal'
 
 /**
  * Sends a signal to every member of an owned process group and treats a group with nobody left to receive it as already released.
  *
- * The caller decides afterwards, with {@link isProcessGroupGone} inside its own bound, whether the group has ended; this function only delivers.
+ * The caller decides afterwards, with {@link isProcessGroupGone} inside its own bound, whether the group has ended; this function only delivers. An owner that needs the system's answer uses {@link sendGroupSignal}.
  * Called by the release of the owned Vitest listing in {@link listVitestTestFiles} and by the closers of {@link launchNodeTest} and {@link launchDevelopmentServer}, first with `SIGTERM` and then with `SIGKILL`.
  *
  * @param processGroup - Process group id, the pid of the detached group leader.
@@ -21,14 +19,5 @@ export function signalProcessGroup(
   processGroup: number,
   signal: NodeJS.Signals,
 ): void {
-  assertOwnedProcessGroup(processGroup)
-  try {
-    process.kill(-processGroup, signal)
-  } catch (error) {
-    if (
-      systemErrorCode(error) !== 'ESRCH' &&
-      !isUnreapedProcessGroupError(error)
-    )
-      throw error
-  }
+  sendGroupSignal(processGroup, signal)
 }

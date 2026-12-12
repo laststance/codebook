@@ -100,7 +100,9 @@ test('keeps signalling and probing a group whose leader exited while members rem
   const watch = watchBuildTree({
     hasLeaderExited: () => true,
     probe: () => membersLeft === 0,
-    deliver: (signal) => delivered.push(signal),
+    deliver(signal) {
+      delivered.push(signal)
+    },
     pollMs: NO_LATER_POLL_MS,
   })
 
@@ -161,7 +163,9 @@ test('refuses every signal once a probe of the group failed and still confirms a
         throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
       return true
     },
-    deliver: (signal) => delivered.push(signal),
+    deliver(signal) {
+      delivered.push(signal)
+    },
     pollMs: 1,
   })
   let hasTreeGoneSettled = false
