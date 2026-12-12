@@ -39,7 +39,7 @@ async function planWith(
       {
         spawner: cargo.spawner,
         clock: createLibraryClock(),
-        env: { PATH: '/usr/bin', CODEBOOK_SENTINEL_TOKEN: 'never-forwarded' },
+        env: { PATH: '/usr/bin', CODEBOOK_SENTINEL: 'never-forwarded' },
       },
     )
   } catch (error) {

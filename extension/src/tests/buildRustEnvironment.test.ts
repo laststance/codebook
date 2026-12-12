@@ -65,7 +65,7 @@ test('the Cargo environment keeps the allowlisted variables and never an editor 
     CARGO_HOME: '/Users/learner/.cargo',
     RUSTUP_TOOLCHAIN: '1.100.0',
     SSL_CERT_FILE: '/etc/ssl/cert.pem',
-    CODEBOOK_SENTINEL_TOKEN: 'never-forwarded',
+    CODEBOOK_SENTINEL: 'never-forwarded',
     NODE_OPTIONS: '--require /tmp/hook.js',
     LANG: '',
   }

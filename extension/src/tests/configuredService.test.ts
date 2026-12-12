@@ -4942,7 +4942,11 @@ test('API 1.8 discovery exposes the bounded configured profile and its executabl
   assert.equal(profile.minimumExtensionVersion, '0.2.0')
   assert.equal(profile.helpUri, 'codebook://help/repository-browser')
   assert.equal(profile.limits.runTimeoutMs, 600000)
-  assert.equal(profile.limits.pauseHoldTimeoutMs, 300000)
+  // Read through JSON as the next line does: not every profile's limits hold a pause-hold bound (a Rust test run has none).
+  assert.equal(
+    JSON.parse(JSON.stringify(profile.limits)).pauseHoldTimeoutMs,
+    300000,
+  )
   assert.deepEqual(JSON.parse(JSON.stringify(profile.limits)).sourceBytes, {
     typescript: 262144,
     javascript: 8388608,

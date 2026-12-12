@@ -33,7 +33,11 @@ test('codebook_status lists the node-server profile with its action, limits and 
   assert.deepEqual(profile.actions, [
     { id: 'http-request', title: 'Send the declared request' },
   ])
-  assert.equal(profile.limits.pauseHoldTimeoutMs, 300_000)
+  // Read through JSON: not every profile's limits hold a pause-hold bound (a Rust test run has none).
+  assert.equal(
+    JSON.parse(JSON.stringify(profile.limits)).pauseHoldTimeoutMs,
+    300_000,
+  )
   assert.equal(profile.limits.runTimeoutMs, 600_000)
   assert.equal(profile.prerequisites.ready, true)
   assert.deepEqual(profile.prerequisites.missing, [])

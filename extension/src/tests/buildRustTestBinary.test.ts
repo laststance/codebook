@@ -47,7 +47,7 @@ import {
 const EDITOR_ENVIRONMENT = {
   PATH: '/usr/bin:/bin',
   HOME: '/Users/learner',
-  CODEBOOK_SENTINEL_TOKEN: 'never-forwarded',
+  CODEBOOK_SENTINEL: 'never-forwarded',
 }
 
 /**

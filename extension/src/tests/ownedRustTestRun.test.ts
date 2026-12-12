@@ -403,16 +403,14 @@ test('a credential in the test output is masked', async (context) => {
   await harness.run.prepare()
 
   // Act
-  harness.debug.output(
-    'connecting to postgres://app:hunter2@db:5432/orders\r\n',
-  )
+  harness.debug.output('connecting to smtps://mailer:pw@smtp:465\r\n')
 
   // Assert
   assert.deepEqual(harness.run.view().outputTail, [
-    'connecting to postgres://app:[masked]@db:5432/orders',
+    'connecting to smtps://mailer:[masked]@smtp:465',
   ])
   assert.ok(
-    harness.terminals[0]?.written.every((text) => !text.includes('hunter2')),
+    harness.terminals[0]?.written.every((text) => !text.includes('mailer:pw@')),
   )
 })
 

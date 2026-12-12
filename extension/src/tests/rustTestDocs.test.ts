@@ -31,6 +31,11 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     '`--config profile.test.package.<name>.debug=true`',
     'it pauses once, the first time the test reaches the line, and the stops are reached in the order the test executes them',
     'refuses the run with `breakpoint-unbound` before the test runs',
+    'once the test ended, the run lists such a stop in `rustTest.stopsNotReached`',
+    '**Restart** in the debug toolbar is refused',
+    'and to 10 minutes in all with its build and its pauses',
+    'records what Cargo would execute and executes nothing',
+    '`.rs` and `.toml` files count as repository sources in every workspace',
     'the **Codebook · Test output** terminal on the left',
     'the run reads `learner-paused` and Codebook does not resume it',
     '`passed`, `failed`, `ignored`, or `unverified`',
@@ -65,7 +70,7 @@ test('the rust-test help states the stop rules and the live-only limit without n
   const help = rustTestHelp()
   const text = JSON.stringify(help)
   // Assert
-  assert.equal(help.stops.length, 6)
+  assert.equal(help.stops.length, 7)
   assert.match(
     help.stops[1] ?? '',
     /^Each stop pauses once, the first time the test reaches its line/,
@@ -75,10 +80,83 @@ test('the rust-test help states the stop rules and the live-only limit without n
     /reached in the order the test executes them, which can differ from the declared order/,
   )
   assert.match(help.stops[3] ?? '', /"breakpoint-unbound"/)
+  assert.match(
+    help.stops[4] ?? '',
+    /`rustTest\.stopsNotReached` lists such a stop by its index/,
+  )
+  assert.equal(help.limits.runTimeoutMs, 600_000)
   assert.equal(
     help.limits.recording,
     'Live explanation only: API 1.52 saves no study and no learning replay of a Rust test run.',
   )
   assert.equal(help.anchors.RUST_TEST_FAILED, ERROR_RECOVERY.RUST_TEST_FAILED)
   assert.doesNotMatch(text, /Cycle \d|Part 2|rust-tests\.v1/)
+})
+
+/** The compiled modules of the Rust test run, whose `details.reason` words the recovery texts name. */
+const RUST_RUN_MODULES = [
+  'lldbDebugAdapter.js',
+  'vscodeRustLldbDebugger.js',
+  'ownedRustTestRun.js',
+  'utils/planRustTestExecution.js',
+  'utils/buildRustTestBinary.js',
+  'utils/captureRustTestEnvironment.js',
+  'utils/resolveRustToolchain.js',
+  'utils/findRemainingRustProcesses.js',
+  'utils/runRustCommand.js',
+]
+
+/**
+ * Reads the reason words a recovery text lists in its `(details.reason: a, b, or c)` clause.
+ * @param recovery - One `ERROR_RECOVERY` text of a rust-test code.
+ * @returns The listed words, in the text's order; none for a text without the clause.
+ * @example reasonWordsOf('… (details.reason: timeout, or cancelled). …') // => ['timeout', 'cancelled']
+ */
+function reasonWordsOf(recovery: string): string[] {
+  const clause = /\(details\.reason: ([^)]+)\)/.exec(recovery)?.[1] ?? ''
+  return clause
+    .split(/,\s*(?:or\s+)?/)
+    .map((word) => word.trim())
+    .filter((word) => word.length > 0)
+}
+
+// Value: protects=a chat that reads a recovery text is told only reason words a Rust run can really report, and every reason a Rust run module writes as `reason: '…'` has its recovery sentence; fails_when=a recovery keeps a word no module produces (as `cargo-manifest-missing` once did), or a module gains a `reason` literal no recovery names; no_claim=reasons a module passes through a helper's argument instead of a `reason:` literal (the first direction still catches a word nothing produces)
+test('the rust-test recovery texts name exactly reason words the run modules produce', async () => {
+  // Arrange
+  const moduleTexts = await Promise.all(
+    RUST_RUN_MODULES.map((file) =>
+      readFile(join(__dirname, '..', file), 'utf8'),
+    ),
+  )
+  const serviceText = await readFile(
+    join(__dirname, '..', 'service.js'),
+    'utf8',
+  )
+  const producedText = [...moduleTexts, serviceText].join('\n')
+  const recoveries = [
+    ERROR_RECOVERY.RUST_TEST_SOURCE_REFUSED,
+    ERROR_RECOVERY.RUST_TEST_BUILD_FAILED,
+    ERROR_RECOVERY.RUST_TEST_NOT_FOUND,
+    ERROR_RECOVERY.RUST_TEST_FAILED,
+  ]
+  const namedWords = new Set(recoveries.flatMap(reasonWordsOf))
+
+  // Act
+  const namedButNeverProduced = [...namedWords].filter(
+    (word) => !producedText.includes(`'${word}'`),
+  )
+  const producedButNeverNamed = [
+    ...new Set(
+      moduleTexts.flatMap((text) =>
+        [...text.matchAll(/\breason: '([a-z]+(?:-[a-z]+)*)'/g)].map(
+          (match) => match[1] ?? '',
+        ),
+      ),
+    ),
+  ].filter((word) => !namedWords.has(word))
+
+  // Assert
+  assert.equal(namedWords.size, 25)
+  assert.deepEqual(namedButNeverProduced, [])
+  assert.deepEqual(producedButNeverNamed, [])
 })

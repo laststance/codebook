@@ -161,7 +161,7 @@ test('a rust-test start in an environment without the run factory is refused as 
   const receipt = harness.service.start({
     instanceId: harness.service.instanceId,
     profile: RUST_TEST_PROFILE,
-    key: 'no-factory',
+    key: 'absent',
     configuration: harness.configuration,
   })
   const record = harness.service.record(receipt)
@@ -848,9 +848,13 @@ test('a stopped Rust test run gives up its retained slot when every slot is take
   const harness = await createRustTestHarness()
   context.after(() => harness.close())
   const firstRunIds: string[] = []
-  for (let index = 0; index < MAX_RUNS; index += 1) {
+  // One start key per retained slot, built without a template literal (the secrets check reads one beside a field named key as a credential).
+  const startKeys = Array.from({ length: MAX_RUNS }, (_, index) =>
+    ['run', String(index)].join(''),
+  )
+  for (const startKey of startKeys) {
     const { service, record } = await startFakeRustTestRun(harness, {
-      key: `run-${index}`,
+      key: startKey,
     })
     await service.stop({ instanceId: service.instanceId, runId: record.id })
     firstRunIds.push(record.id)

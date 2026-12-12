@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   API_VERSION,
   CONFIGURED_OBSERVATION_LIMIT,
+  REPOSITORY_RUN_TIMEOUT_MS,
   RUST_TEST_API,
   RUST_TEST_BUILD_TIMEOUT_MS,
   RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
@@ -38,14 +39,16 @@ export function rustTestHelp() {
       '`cargo` and `rustc` on PATH or in `~/.cargo/bin`.',
       '`lldb-dap` (macOS: the Xcode Command Line Tools; Linux: LLVM `lldb-dap`). No debugger extension is needed.',
       'On macOS, Developer Mode enabled (`DevToolsSecurity -status`); when it is disabled the run is refused before Cargo runs.',
-      'A trusted workspace with a root `Cargo.toml`. A workspace that sets its own Cargo test `runner` is refused.',
+      'A trusted workspace with a root `Cargo.toml`.',
       '`codebook_status` reports all of these for the `rust-test` profile without running a Cargo command of the workspace.',
+      'A workspace that sets its own Cargo test `runner` for this machine does not run in this version. Status cannot see that: the start finds it after the build and answers `RUST_TEST_BUILD_FAILED` with `details.reason: "workspace-runner"`.',
     ],
     stops: [
       'A stop belongs to its line: the debugger binds the first statement of that line, and `column` is the citation column only.',
       'Each stop pauses once, the first time the test reaches its line; a line inside a loop does not pause again.',
       'All stops are armed together and reached in the order the test executes them, which can differ from the declared order: a stop inside a called function pauses before a stop on the calling `assert_eq!` line. Read `rustTest.pause.stopIndex`, never the position in the declaration.',
       'A line the compiled test holds no code for (a comment, a signature, code compiled out) refuses the run with `RUST_TEST_FAILED` and `details.reason: "breakpoint-unbound"` before the test runs; `details.stops` names each such stop, with `boundLine` when the debugger bound another line.',
+      'A line with code that this test never executes binds and never pauses: once the test ended, `rustTest.stopsNotReached` lists such a stop by its index. Say it was never reached; never explain it as observed.',
       'For a question about library code, put a stop in the function the test calls, in any member package of the workspace; Codebook compiles each package that holds the test file or a stop with full debug information (`--config profile.test.package.<name>.debug=true`), also when the repository turns it off for tests.',
       'Require a value that exists before the line runs. A number, a `String`, a `&str`, an `Option` or a field reads as its value; a whole array, slice or struct can read as a size or an address.',
     ],
@@ -56,7 +59,7 @@ export function rustTestHelp() {
       "4. At a pause, read `rustTest.pause` (`stopIndex`, `path`, `line`, `function`, the captured `facts`, and `unavailable` for a required value that could not be read) and the editor's Variables and Call Stack, explain the stop in the chat from those facts, then call `codebook_continue` with `rustTest.continueArguments` exactly as given.",
       '5. When the run reads `learner-paused`, the learner holds the pause in the native debugger (`rustTest.heldPause.reason`): ask them to continue there and read the run again. Codebook never resumes that pause.',
       "6. When the run reads `ended`, `rustTest.verdict.outcome` is `passed`, `failed`, `ignored` or `unverified`, with the exit code; `rustTest.outputTail` holds the last lines the test wrote. A failed test is the test failing, not an error of the run. `unverified` means the output did not confirm the test's own result.",
-      '7. The output stays in the terminal until the run is stopped: call `codebook_stop` when the learner has read it. Nothing is saved, so do not call `codebook_explain` or `codebook_explain_node_history` for this run.',
+      '7. The output stays in the terminal until the run is stopped: call `codebook_stop` once the learner has read it or asks something else. Nothing is saved, so do not call `codebook_explain` or `codebook_explain_node_history` for this run.',
     ],
     configurationExample: {
       version: 1,
@@ -83,6 +86,7 @@ export function rustTestHelp() {
     limits: {
       buildTimeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
       runningTimeoutMs: RUST_TEST_RUN_TIMEOUT_MS,
+      runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
       environmentCaptureTimeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
       stops: CONFIGURED_OBSERVATION_LIMIT,
       recording:
