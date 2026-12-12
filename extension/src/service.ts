@@ -786,6 +786,7 @@ function assertRustTestPrerequisitesReady(prerequisites: {
 
 /**
  * Words the end of a rust-test run whose test had not exited when the whole-run deadline passed, as the run's own failure: the run saves no history and has no click, so the shared deadline error ("history only") does not apply to it; called by {@link StudyService.endRustTestAtDeadline}.
+ * The error is set before the release that ends the test and its debugger, and it stays the run's error when that release cannot confirm its cleanup, so it names the stop as under way and sends the chat to `rustTest.cleanupConfirmed` before a new start.
  * @returns `RUST_TEST_FAILED` with `details.reason: 'run-deadline'`, naming the limit in minutes from {@link REPOSITORY_RUN_TIMEOUT_MS}.
  * @example rustTestRunDeadlineError().details // => { reason: 'run-deadline' }
  */
@@ -793,7 +794,7 @@ function rustTestRunDeadlineError(): StudyError {
   const limitMinutes = REPOSITORY_RUN_TIMEOUT_MS / MS_PER_MINUTE
   return new StudyError(
     'RUST_TEST_FAILED',
-    `The Rust test run reached its whole-run limit of ${limitMinutes} minutes before the test exited, so Codebook stopped the test and its debugger. Nothing was saved. Start one new run.`,
+    `The Rust test run reached its whole-run limit of ${limitMinutes} minutes before the test exited, so Codebook is ending the test and its debugger. Nothing was saved. rustTest.cleanupConfirmed in the run resource says whether they ended: once it reads true, start one new run; if it reads false, end what cleanupError names, then stop the run again.`,
     undefined,
     undefined,
     undefined,

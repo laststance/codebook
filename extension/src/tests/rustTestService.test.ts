@@ -797,7 +797,7 @@ test('an exited Rust test is released without an error when the run deadline pas
   assert.equal(service.state(record).state, 'ended')
 })
 
-// protects=a Rust test still paused when the whole-run deadline passes ends with its own RUST_TEST_FAILED error, details.reason run-deadline and a sentence naming the 10-minute limit, and the run is released and reads failed; fails_when=the run gets the shared "history only" deadline error (a run that saves no history), stays unreleased, or reads stopped; no_claim=the real timer
+// protects=a Rust test still paused when the whole-run deadline passes ends with its own RUST_TEST_FAILED error, details.reason run-deadline and a sentence naming the 10-minute limit and rustTest.cleanupConfirmed, and the run is released, reads failed and shows cleanupConfirmed true; fails_when=the run gets the shared "history only" deadline error (a run that saves no history), stays unreleased, or reads stopped; no_claim=the real timer
 test('a paused Rust test at the run deadline fails with its own run-deadline error and is released', async (context) => {
   // Arrange
   let nowMs = 1_000_000
@@ -817,8 +817,9 @@ test('a paused Rust test at the run deadline fails with its own run-deadline err
   assert.deepEqual(resource.error.details, { reason: 'run-deadline' })
   assert.equal(
     resource.error.message,
-    'The Rust test run reached its whole-run limit of 10 minutes before the test exited, so Codebook stopped the test and its debugger. Nothing was saved. Start one new run.',
+    'The Rust test run reached its whole-run limit of 10 minutes before the test exited, so Codebook is ending the test and its debugger. Nothing was saved. rustTest.cleanupConfirmed in the run resource says whether they ended: once it reads true, start one new run; if it reads false, end what cleanupError names, then stop the run again.',
   )
+  assert.equal(resource.rustTest.cleanupConfirmed, true)
   assert.deepEqual(run.calls, ['prepare', 'stop'])
   assert.equal(resource.state, 'failed')
 })
