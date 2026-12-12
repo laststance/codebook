@@ -27,13 +27,13 @@ export async function prepareNodeServerStudy<
     NonNullable<Parameters<RepositorySourceService['prepare']>[1]>
   >,
   now = Date.now,
-  subject: 'Node server' | 'Node script' = 'Node server',
+  subject: 'Node server' | 'Node script' | 'Rust test' = 'Node server',
 ) {
   const assertActive = (): void => {
     if (control.signal.aborted || now() >= control.deadlineAt)
       throw new StudyError(
         'RUNTIME_FAILED',
-        `${subject} preparation expired or was cancelled before the ${subject === 'Node server' ? 'server' : 'script'} started.`,
+        `${subject} preparation expired or was cancelled before the ${subject === 'Node server' ? 'server' : subject === 'Node script' ? 'script' : 'Rust test'} started.`,
       )
   }
   assertActive()

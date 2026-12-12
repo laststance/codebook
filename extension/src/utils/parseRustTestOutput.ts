@@ -1,0 +1,155 @@
+/** Summary of a single-test `libtest` execution derived from coherent stdout harness records and the process exit code. */
+export type RustLibtestVerdict = {
+  /**
+   * - `passed`: harness reported `running 1 test`, `test result: ok. 1 passed; 0 failed; 0 ignored`, and `exitCode === 0`
+   * - `failed`: harness reported `running 1 test`, `test result: FAILED. 0 passed; 1 failed; 0 ignored`, and non-zero `exitCode`
+   * - `ignored`: harness reported `running 1 test` with `1 ignored` (the test body never executed)
+   * - `unverified`: zero tests ran, multiple tests ran, output truncated/incoherent, or `exitCode` was missing (`terminated` without `exited`)
+   */
+  outcome: 'passed' | 'failed' | 'ignored' | 'unverified'
+  exitCode: number | null
+  passed: number
+  failed: number
+  ignored: number
+  ranCount: number | null
+  /** Human-readable explanation when `outcome` is not `passed`. */
+  reason?: string
+}
+
+/** Matches libtest's `running N test(s)` header line. */
+const RUNNING_HEADER = /^running (\d+) tests?$/
+
+/** Matches libtest's final summary line (`test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.01s`). */
+const RESULT_SUMMARY =
+  /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out\b/
+
+/** Matches a libtest per-test status prefix or full line for an exact test name. */
+function mentionsExactTestPrefix(
+  lines: readonly string[],
+  testName: string,
+): boolean {
+  const prefix = `test ${testName} ...`
+  return lines.some((line) => line.startsWith(prefix))
+}
+
+/** Extracts the last matching harness header and summary counts from stdout lines. */
+function scanLibtestLines(stdoutLines: readonly string[]) {
+  let ranCount: number | null = null
+  let summary:
+    | {
+        status: 'ok' | 'FAILED'
+        passed: number
+        failed: number
+        ignored: number
+      }
+    | undefined
+  for (const raw of stdoutLines) {
+    const line = raw.trim()
+    const runMatch = RUNNING_HEADER.exec(line)
+    if (runMatch) ranCount = Number(runMatch[1])
+    const sumMatch = RESULT_SUMMARY.exec(line)
+    if (sumMatch) {
+      summary = {
+        status: sumMatch[1] === 'ok' ? 'ok' : 'FAILED',
+        passed: Number(sumMatch[2]),
+        failed: Number(sumMatch[3]),
+        ignored: Number(sumMatch[4]),
+      }
+    }
+  }
+  return { ranCount, summary }
+}
+
+/**
+ * Evaluates a Rust `libtest` execution (`--exact <testName> --nocapture --test-threads=1`) by combining structured stdout harness records with the debuggee's reported exit code.
+ *
+ * Why it exists: with `--nocapture`, a test's own `println!` output can interleave between `test <name> ... ` and `ok`, and a test itself could print fake `ok` lines; requiring coherent `running 1 test`, exact test prefix, summary counts, and a non-null `exitCode` prevents false passes and ensures a missing exit code (`terminated` without `exited`) never becomes `0`.
+ * Called by {@link OwnedRustTestRun} when the debug session ends.
+ *
+ * @param input - Collected stdout lines (framed per channel), configured exact `testName`, reported `exitCode` (`null` if missing), and whether stdout was truncated.
+ * @returns The coherent {@link RustLibtestVerdict}.
+ *
+ * @example
+ * ```ts
+ * parseRustTestOutput({
+ *   stdoutLines: ['running 1 test', 'test tests::adds ... SUM=5', 'ok', 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'],
+ *   testName: 'tests::adds',
+ *   exitCode: 0,
+ *   truncated: false,
+ * })
+ * // => { outcome: 'passed', exitCode: 0, passed: 1, failed: 0, ignored: 0, ranCount: 1 }
+ * ```
+ */
+export function parseRustTestOutput(input: {
+  stdoutLines: readonly string[]
+  testName: string
+  exitCode: number | null
+  truncated: boolean
+}): RustLibtestVerdict {
+  const { ranCount, summary } = scanLibtestLines(input.stdoutLines)
+  const base = {
+    exitCode: input.exitCode,
+    passed: summary?.passed ?? 0,
+    failed: summary?.failed ?? 0,
+    ignored: summary?.ignored ?? 0,
+    ranCount,
+  }
+  if (input.exitCode === null)
+    return {
+      ...base,
+      outcome: 'unverified',
+      reason: 'The Rust test process ended without reporting an exit code.',
+    }
+  if (input.truncated)
+    return {
+      ...base,
+      outcome: 'unverified',
+      reason:
+        'Rust test output exceeded the capture limit before the summary could be verified.',
+    }
+  if (ranCount !== 1 || !summary)
+    return {
+      ...base,
+      outcome: 'unverified',
+      reason:
+        ranCount === 0
+          ? `Cargo test ran 0 tests for "${input.testName}".`
+          : `Expected libtest to report exactly 1 test for "${input.testName}" (observed ${ranCount ?? 'no header'}).`,
+    }
+  if (!mentionsExactTestPrefix(input.stdoutLines, input.testName))
+    return {
+      ...base,
+      outcome: 'unverified',
+      reason: `libtest output did not attribute the run to "${input.testName}".`,
+    }
+  const total = summary.passed + summary.failed + summary.ignored
+  if (total !== 1)
+    return {
+      ...base,
+      outcome: 'unverified',
+      reason: `libtest summary counts (${total}) did not match a single test execution.`,
+    }
+  if (summary.ignored === 1)
+    return {
+      ...base,
+      outcome: 'ignored',
+      reason: `Test "${input.testName}" is marked #[ignore] and did not execute.`,
+    }
+  if (summary.status === 'ok' && summary.passed === 1 && input.exitCode === 0)
+    return { ...base, outcome: 'passed' }
+  if (
+    summary.status === 'FAILED' &&
+    summary.failed === 1 &&
+    input.exitCode !== 0
+  )
+    return {
+      ...base,
+      outcome: 'failed',
+      reason: `Test "${input.testName}" failed with exit code ${input.exitCode}.`,
+    }
+  return {
+    ...base,
+    outcome: 'unverified',
+    reason: `libtest summary (${summary.status}) conflicted with exit code ${input.exitCode}.`,
+  }
+}

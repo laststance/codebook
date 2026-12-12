@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.52 is additive: the `rust-test` profile (`adapter: "cargo-test"`, `codebook://help/rust-test`) runs one declared Rust crate test (`cargo test --no-run --message-format=json`, exact `--list --format terse` check, and Codebook's built-in owner-gated `codebook-lldb` adapter wrapping `lldb-dap` with `rustc` sysroot pretty-printers when present). Stops pause natively in Run and Debug with left-column `Codebook · Test output` beside the `.rs` source on the right (bottom panel closed), inspect declared local/argument paths with redaction, disarm reached stops before continuing so macro expansions do not double-stop, and report coherent `libtest` verdicts (`passed`, `failed`, `ignored`, `unverified`). `rust-test` is live-only in API 1.52 (durable `rust-tests.v1/` replay saving follows in Part 2 of Cycle 0176). Refusals add `RUST_TEST_SOURCE_REFUSED`, `RUST_TEST_BUILD_FAILED`, `RUST_TEST_NOT_FOUND`, and `RUST_TEST_FAILED`.
  * 1.51 is additive: a learner secret typed later in a run, or in another run of the same window, no longer breaks later checkpoints of the run when it collides with an earlier saved explanation, cited fact, learning summary or failed-image reason (Cycle 0172, Issue #432). A study that holds a redacted citation (`{ inspectionIndex, redacted: true }`), an indexed observation key (`inspection:<index>`), a redacted `type:` fact, a withheld HTTP method (`[masked]`), a hash-withheld capture (`hashRedacted: true`) or a redacted terminal reference (`captureHashRedacted: true`) is saved as format 28 ({@link REDACTED_CITATION_STUDY_VERSION}), which Codebook older than API 1.51 lists as saved by a newer Codebook; `codebook_explain` also accepts `inspection:<index>` references and hash-free terminal references (`captureHashRedacted: true`).
  * 1.50 is additive: a server stop of a browser run with operations (`repository-browser`, configuration version 3) whose page had drawn nothing of the requested page when its image timed out (the server paused after the page's document committed and before the browser drew anything of it, for example after it sent the headers or the head, so the browser made no frame; Cycle 0170, Task 11) has its image `absent` with {@link SERVER_STOP_PAGE_NOT_DRAWN_TEXT}, owes no image and leaves the run's outcome as its other evidence decides, instead of `failed` and partial; its observation carries `pageDrawn: false`, and a study that holds one is saved as format 27 ({@link PAGE_NOT_DRAWN_STUDY_VERSION}), which a Codebook older than API 1.50 lists as saved by a newer Codebook. A server stop image that times out on a page that had drawn, or whose paint entries could not be read in an isolated world of the main frame's document when the server paused (in the entry load, the document the entry's own navigation named, also when the browser reported its commit only after the pause; a stop before the requested page's document committed, or a document committed since), stays `failed` and the run partial, as before.
  * 1.49 is additive: a study saved from a browser run with operations (`repository-browser`, configuration version 3) keeps each pause's `pageRequests` on its observation, key for key, as study format 26 ({@link PAGE_REQUESTS_STUDY_VERSION}), and its replay shows the fact's sentence with the selected Observed moment; in a format 26 study a moment whose pause carried no fact reads "Page requests were not recorded at this moment.", and a study saved by an older Codebook holds none and shows no such line. A study none of whose observations holds the fact keeps its earlier format, and a Codebook older than API 1.49 lists a format 26 study as saved by a newer Codebook. The live fact's own minimum stays {@link PAGE_REQUESTS_MINIMUM_API}. From 1.49 both request facts, `pageRequests.requests[].path` and `apiRequest.path`, keep a path only exactly as the page sent it in plain characters and read `/[masked]` otherwise, never a path in part, by the rule of the repository-browser help's `pageRequests` section; `apiRequest` reads the request's URL with its fragment, so a learner secret that runs on into the fragment is found.
@@ -56,7 +57,13 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.51'
+export const API_VERSION = '1.52'
+
+/** The API that first serves the `rust-test` profile (`adapter: "cargo-test"`, Cycle 0176 Part 1). */
+export const RUST_TEST_API = '1.52'
+
+/** The first extension version that offers the `rust-test` profile, for `codebook_status`. */
+export const RUST_TEST_MINIMUM_EXTENSION_VERSION = '0.2.172'
 
 /** The API that first accepts `loader: "bun"` in a node-server configuration (Cycle 0152). */
 export const BUN_LOADER_API = '1.46'
@@ -1548,6 +1555,8 @@ export const REPOSITORY_SOURCE_EXTENSIONS = [
   '.html',
   '.json',
   '.jsonc',
+  '.rs',
+  '.toml',
 ] as const
 export const WIKI_QUESTION_LIMIT_CHARS = 2_000
 export const WIKI_SOURCE_LIMIT_BYTES = 131_072
@@ -2082,6 +2091,24 @@ export const NODE_TEST_PROFILE = 'node-test'
 export const NODE_SERVER_PROFILE = 'node-server'
 /** The profile of one run of a repository-owned Node script: no port and no request, stopped in the script's own source, ended by the script's exit. */
 export const NODE_SCRIPT_PROFILE = 'node-script'
+/** The profile of one run of a repository-owned Rust crate test under Codebook's built-in `codebook-lldb` adapter (API 1.52, Cycle 0176). */
+export const RUST_TEST_PROFILE = 'rust-test'
+/** Debug type contributed by Codebook for owner-gated `lldb-dap` sessions. */
+export const RUST_LLDB_DEBUG_TYPE = 'codebook-lldb'
+/** Prefix of the debug session name of a `rust-test` run (`codebook rust test <runId>`). */
+export const RUST_LLDB_SESSION_NAME_PREFIX = 'codebook rust test '
+/** Maximum time allowed for `cargo metadata --no-deps --format-version 1` during a `rust-test` start. */
+export const RUST_TEST_METADATA_TIMEOUT_MS = 15_000
+/** Maximum time allowed for `cargo test --no-run --message-format=json` to compile the targeted test binary. */
+export const RUST_TEST_BUILD_TIMEOUT_MS = 180_000
+/** Maximum time allowed for `<test-binary> --list --format terse` to verify exact test existence. */
+export const RUST_TEST_LIST_TIMEOUT_MS = 10_000
+/** Maximum time allowed for `codebook-lldb` to start and answer its initial launch handshake. */
+export const RUST_TEST_LAUNCH_TIMEOUT_MS = 15_000
+/** Maximum active running time a `rust-test` run may spend outside pauses before ending as timed out. */
+export const RUST_TEST_RUN_TIMEOUT_MS = 60_000
+/** Maximum time for an isolated Rust tool version/status probe (`cargo`, `rustc`, `lldb-dap`, `DevToolsSecurity`). */
+export const RUST_TOOLCHAIN_PROBE_TIMEOUT_MS = 5_000
 /** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
 export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
 /** The folder of node-script histories beside `node-servers.v1`, so older Codebooks never read it. */

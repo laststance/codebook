@@ -37,7 +37,7 @@ export async function pinCitedBookNode(
   control: Required<
     NonNullable<Parameters<RepositorySourceService['prepare']>[1]>
   >,
-  subject: 'Node test' | 'Node server' | 'Node script',
+  subject: 'Node test' | 'Node server' | 'Node script' | 'Rust test',
   assertActive: () => void,
 ) {
   const selected = await books.readDefinition(

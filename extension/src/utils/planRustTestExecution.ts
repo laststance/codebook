@@ -1,0 +1,457 @@
+import { readFile, realpath } from 'node:fs/promises'
+import { dirname, relative } from 'node:path'
+
+import { z } from 'zod'
+
+import { RUST_TEST_METADATA_TIMEOUT_MS } from '../constants'
+import { StudyError } from '../errors'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import {
+  CARGO_NAME_PATTERN,
+  type RustTargetSelector,
+  type RustTestConfiguration,
+} from '../rustTestConfigSchemas'
+
+import type { BuildClock, BuildSpawner } from './buildProcessTypes'
+import { buildRustEnvironment } from './buildRustEnvironment'
+import { isInsideFolder } from './isInsideFolder'
+import { repositoryPosixPath } from './repositoryPosixPath'
+import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
+import { runRustCommand } from './runRustCommand'
+
+/** Cap for `cargo metadata --no-deps --format-version 1` stdout (single JSON line). */
+const METADATA_MAX_BYTES = 16 * 1024 * 1024
+
+const cargoTargetSchema = z.object({
+  name: z.string().min(1),
+  kind: z.array(z.string()),
+  src_path: z.string().min(1),
+})
+
+const cargoPackageSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  manifest_path: z.string().min(1),
+  targets: z.array(cargoTargetSchema),
+})
+
+const cargoMetadataSchema = z.object({
+  packages: z.array(cargoPackageSchema),
+  workspace_members: z.array(z.string()),
+  target_directory: z.string().min(1),
+  workspace_root: z.string().min(1),
+})
+
+/** One verified Rust stop location bound to its canonical realpath and checked SHA-256 hash. */
+export type CheckedRustStop = {
+  index: number
+  /** Repository-relative POSIX path from the declaration. */
+  declaredPath: string
+  /** Canonical filesystem realpath verified inside the opened workspace. */
+  realPath: string
+  hash: string
+  line: number
+  column: number
+  inspections: RustTestConfiguration['inspections']
+}
+
+/** Resolved Cargo workspace target and verified `.rs` sources ready for `cargo test --no-run`. */
+export type RustTestExecutionPlan = {
+  workspace: string
+  packageId: string
+  packageName: string
+  packageRoot: string
+  targetDirectory: string
+  target: {
+    kind: 'lib' | 'bin' | 'test'
+    name: string
+    srcRealPath: string
+  }
+  testFile: {
+    declaredPath: string
+    realPath: string
+    hash: string
+  }
+  testName: string
+  stops: CheckedRustStop[]
+  /** Names of the workspace packages that own the test file or a declared stop. Cargo compiles each with full debug information, so a project that turns debug information off (`[profile.test] debug = false`) still binds its stops. */
+  debugInfoPackages: string[]
+}
+
+/** Dependencies injectable into {@link planRustTestExecution}. */
+export type PlanRustTestDependencies = {
+  spawner?: BuildSpawner
+  clock?: BuildClock
+  env?: NodeJS.ProcessEnv
+}
+
+/** Builds a structured `RUST_TEST_SOURCE_REFUSED` error with `details.reason` and `sideEffects: 'none'`. */
+function rustSourceRefusal(
+  reason: string,
+  message: string,
+  extra?: Record<string, unknown>,
+): StudyError {
+  return new StudyError(
+    'RUST_TEST_SOURCE_REFUSED',
+    message,
+    message,
+    undefined,
+    undefined,
+    {
+      reason,
+      sideEffects: 'none',
+      ...extra,
+    },
+  )
+}
+
+/** Verifies one repository-relative `.rs` file resolves inside `workspaceRoot` and matches its expected SHA-256 hash. */
+async function checkRustSourceFile(
+  workspaceRoot: string,
+  declaredPath: string,
+  expectedHash: string,
+  label: string,
+): Promise<{ declaredPath: string; realPath: string; hash: string }> {
+  const realPath = await resolveOwnedRepositoryFile(workspaceRoot, declaredPath)
+  if (!realPath)
+    throw rustSourceRefusal(
+      'stop-file',
+      `${label} "${declaredPath}" does not resolve inside the opened repository.`,
+      { path: declaredPath },
+    )
+  const bytes = await readFile(realPath).catch(() => undefined)
+  if (!bytes)
+    throw rustSourceRefusal(
+      'stop-file',
+      `${label} "${declaredPath}" could not be read.`,
+      { path: declaredPath },
+    )
+  const actualHash = sha256(bytes)
+  if (actualHash !== expectedHash)
+    throw new StudyError(
+      'SOURCE_CHANGED',
+      `${label} "${declaredPath}" has SHA-256 ${actualHash}, not declared ${expectedHash}.`,
+      undefined,
+      undefined,
+      undefined,
+      { path: declaredPath },
+    )
+  return { declaredPath, realPath, hash: actualHash }
+}
+
+/** Canonicalizes a Cargo target's kind array into the supported `'lib' | 'bin' | 'test'` kind, or `undefined` for unsupported kinds (`example`, `bench`, `custom-build`). */
+function supportedTargetKind(
+  kinds: readonly string[],
+): 'lib' | 'bin' | 'test' | undefined {
+  if (kinds.includes('test')) return 'test'
+  if (kinds.includes('bin')) return 'bin'
+  if (
+    kinds.includes('lib') ||
+    kinds.includes('rlib') ||
+    kinds.includes('dylib') ||
+    kinds.includes('cdylib') ||
+    kinds.includes('staticlib') ||
+    kinds.includes('proc-macro')
+  )
+    return 'lib'
+  return undefined
+}
+
+type ResolvedPackage = {
+  id: string
+  name: string
+  root: string
+  targets: Array<{
+    kind: 'lib' | 'bin' | 'test'
+    name: string
+    srcRealPath: string
+  }>
+}
+
+/** Parses workspace packages from `cargo metadata` and canonicalizes their manifest folders and target `src_path` entries. */
+async function readWorkspacePackages(
+  workspaceRoot: string,
+  cargoExecutable: string,
+  signal: AbortSignal,
+  deps: PlanRustTestDependencies,
+): Promise<{ packages: ResolvedPackage[]; targetDirectory: string }> {
+  const stdoutLines: string[] = []
+  const end = await runRustCommand({
+    executable: cargoExecutable,
+    arguments: ['metadata', '--no-deps', '--format-version', '1'],
+    cwd: workspaceRoot,
+    environment: buildRustEnvironment(deps.env ?? process.env),
+    timeoutMs: RUST_TEST_METADATA_TIMEOUT_MS,
+    signal,
+    maxLineBytes: METADATA_MAX_BYTES,
+    maxStdoutBytes: METADATA_MAX_BYTES,
+    onStdoutLine(line) {
+      if (line.trim()) stdoutLines.push(line)
+    },
+    spawner: deps.spawner,
+    clock: deps.clock,
+  })
+  if (end.ending === 'cancelled')
+    throw new StudyError(
+      'RUST_TEST_BUILD_FAILED',
+      'Rust test planning was cancelled while reading Cargo metadata.',
+      undefined,
+      undefined,
+      undefined,
+      { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
+    )
+  if (end.ending !== 'exited' || end.exit?.code !== 0 || !end.treeEnded)
+    throw rustSourceRefusal(
+      'metadata-failed',
+      `cargo metadata failed (${end.ending}${end.stderrTail.length ? `: ${end.stderrTail.at(-1)}` : ''}).`,
+      { cleanupConfirmed: end.treeEnded },
+    )
+  let rawJson: unknown
+  try {
+    rawJson = JSON.parse(stdoutLines.join('\n'))
+  } catch {
+    throw rustSourceRefusal(
+      'metadata-failed',
+      'cargo metadata returned unreadable JSON.',
+    )
+  }
+  const parsed = cargoMetadataSchema.safeParse(rawJson)
+  if (!parsed.success)
+    throw rustSourceRefusal(
+      'metadata-failed',
+      'cargo metadata output did not match the expected workspace shape.',
+    )
+  const memberSet = new Set(parsed.data.workspace_members)
+  const targetDirectory = await realpath(parsed.data.target_directory).catch(
+    () => parsed.data.target_directory,
+  )
+  const packages: ResolvedPackage[] = []
+  for (const pkg of parsed.data.packages) {
+    if (!memberSet.has(pkg.id)) continue
+    if (!CARGO_NAME_PATTERN.test(pkg.name)) continue
+    const manifestReal = await realpath(pkg.manifest_path).catch(
+      () => undefined,
+    )
+    if (!manifestReal || !isInsideFolder(workspaceRoot, manifestReal)) continue
+    const root = dirname(manifestReal)
+    const targets: ResolvedPackage['targets'] = []
+    for (const target of pkg.targets) {
+      const kind = supportedTargetKind(target.kind)
+      if (!kind || !CARGO_NAME_PATTERN.test(target.name)) continue
+      const srcRealPath = await realpath(target.src_path).catch(() => undefined)
+      if (!srcRealPath || !isInsideFolder(workspaceRoot, srcRealPath)) continue
+      targets.push({ kind, name: target.name, srcRealPath })
+    }
+    packages.push({ id: pkg.id, name: pkg.name, root, targets })
+  }
+  return { packages, targetDirectory }
+}
+
+/**
+ * Finds the workspace package a source file belongs to: the member whose folder holds the file, the deepest one when members nest.
+ * @param packages - The workspace members read from `cargo metadata`.
+ * @param fileRealPath - Canonical path of a `.rs` file inside the workspace.
+ * @returns The owning member, or `undefined` when no member's folder holds the file.
+ * @example owningPackage(packages, '/repo/crates/types/src/lib.rs')?.name // => 'fallow-types'
+ */
+function owningPackage(
+  packages: readonly ResolvedPackage[],
+  fileRealPath: string,
+): ResolvedPackage | undefined {
+  return packages
+    .filter((pkg) => isInsideFolder(pkg.root, fileRealPath))
+    .toSorted((first, second) => second.root.length - first.root.length)[0]
+}
+
+/** Selects the owning Cargo workspace package for `testFileRealPath`, honoring an explicit `package` field when provided. */
+function selectPackage(
+  packages: readonly ResolvedPackage[],
+  testFileRealPath: string,
+  declaredPackage: string | undefined,
+  declaredTestFile: string,
+): ResolvedPackage {
+  if (declaredPackage !== undefined) {
+    const named = packages.find((pkg) => pkg.name === declaredPackage)
+    if (!named)
+      throw rustSourceRefusal(
+        'package-not-found',
+        `Cargo workspace has no member package named "${declaredPackage}".`,
+        {
+          package: declaredPackage,
+          availablePackages: packages.map((pkg) => pkg.name).slice(0, 20),
+        },
+      )
+    if (!isInsideFolder(named.root, testFileRealPath))
+      throw rustSourceRefusal(
+        'outside-package',
+        `Test file "${declaredTestFile}" does not lie inside package "${declaredPackage}".`,
+        { package: declaredPackage, path: declaredTestFile },
+      )
+    return named
+  }
+  const deepest = owningPackage(packages, testFileRealPath)
+  if (!deepest)
+    throw rustSourceRefusal(
+      'outside-package',
+      `Test file "${declaredTestFile}" does not belong to any Cargo workspace member.`,
+      { path: declaredTestFile },
+    )
+  return deepest
+}
+
+/** Selects the exact Cargo target (`lib`, `bin`, or integration `test`) for `testFileRealPath` inside `pkg`. */
+function selectTarget(
+  pkg: ResolvedPackage,
+  testFileRealPath: string,
+  declaredTarget: RustTargetSelector | undefined,
+  declaredTestFile: string,
+): ResolvedPackage['targets'][number] {
+  if (declaredTarget) {
+    const match = pkg.targets.find(
+      (candidate) =>
+        candidate.kind === declaredTarget.kind &&
+        (declaredTarget.name === undefined ||
+          candidate.name === declaredTarget.name),
+    )
+    if (!match)
+      throw rustSourceRefusal(
+        'target-not-found',
+        `Package "${pkg.name}" has no ${declaredTarget.kind} target${declaredTarget.name ? ` named "${declaredTarget.name}"` : ''}.`,
+        {
+          package: pkg.name,
+          candidates: pkg.targets.map(({ kind, name }) => ({ kind, name })),
+        },
+      )
+    return match
+  }
+  // Exact src_path match wins immediately (handles integration tests `tests/*.rs`, `src/lib.rs`, `src/main.rs`, `src/bin/*.rs`).
+  const exact = pkg.targets.filter(
+    (candidate) => candidate.srcRealPath === testFileRealPath,
+  )
+  if (exact.length === 1 && exact[0]) return exact[0]
+  // Non-root module inside `src/` (e.g. `src/parser.rs`) belongs to `lib` or `bin` targets of this package.
+  const relFromPkg = relative(pkg.root, testFileRealPath).replaceAll('\\', '/')
+  const inSrc = relFromPkg.startsWith('src/')
+  const candidates = inSrc
+    ? pkg.targets.filter(
+        (candidate) => candidate.kind === 'lib' || candidate.kind === 'bin',
+      )
+    : pkg.targets
+  if (candidates.length === 1 && candidates[0]) return candidates[0]
+  if (candidates.length === 0)
+    throw rustSourceRefusal(
+      'target-not-found',
+      `Package "${pkg.name}" has no testable Cargo target for "${declaredTestFile}".`,
+      { package: pkg.name, path: declaredTestFile },
+    )
+  throw rustSourceRefusal(
+    'target-ambiguous',
+    `Multiple Cargo targets in "${pkg.name}" could compile "${declaredTestFile}"; declare target explicitly.`,
+    {
+      package: pkg.name,
+      path: declaredTestFile,
+      candidates: candidates.map(({ kind, name }) => ({ kind, name })),
+    },
+  )
+}
+
+/**
+ * Resolves a validated `rust-test` configuration against the trusted repository's Cargo workspace metadata and verifies every `.rs` source file and SHA-256 hash before compiling anything.
+ *
+ * Why it exists: Cargo workspaces such as `fallow` and `oxc` hold dozens of crates with identically named targets; pinning `packageId`, `target.kind`, `target.name`, and canonical `.rs` realpaths before compilation guarantees deterministic artifact selection and prevents symlink or flag escapes.
+ * Called by {@link OwnedRustTestRun} during preparation after workspace trust is confirmed.
+ *
+ * @param workspace - Opened repository root.
+ * @param cargoExecutable - Verified `cargo` executable path.
+ * @param configuration - Parsed `rust-test` configuration.
+ * @param signal - Run cancellation signal.
+ * @param deps - Injectable spawner/clock/env for tests.
+ * @returns Sealed {@link RustTestExecutionPlan}.
+ *
+ * @example
+ * ```ts
+ * const plan = await planRustTestExecution('/repo', '/usr/bin/cargo', config, signal)
+ * ```
+ */
+export async function planRustTestExecution(
+  workspace: string,
+  cargoExecutable: string,
+  configuration: RustTestConfiguration,
+  signal: AbortSignal,
+  deps: PlanRustTestDependencies = {},
+): Promise<RustTestExecutionPlan> {
+  signal.throwIfAborted()
+  const workspaceRoot = await realpath(workspace)
+  const testFile = await checkRustSourceFile(
+    workspaceRoot,
+    configuration.testFile,
+    configuration.testHash,
+    'Test file',
+  )
+  // The first stop is the configuration's own source; the rest are its additional stops, in declared order.
+  const declaredStops = [
+    { ...configuration.source, inspections: configuration.inspections },
+    ...(configuration.additionalStops ?? []),
+  ]
+  const stops: CheckedRustStop[] = []
+  for (const [index, stop] of declaredStops.entries()) {
+    signal.throwIfAborted()
+    const checked = await checkRustSourceFile(
+      workspaceRoot,
+      stop.path,
+      stop.hash,
+      `Stop ${index} source`,
+    )
+    stops.push({
+      index,
+      declaredPath: repositoryPosixPath(workspaceRoot, checked.realPath),
+      realPath: checked.realPath,
+      hash: checked.hash,
+      line: stop.line,
+      column: stop.column,
+      inspections: stop.inspections,
+    })
+  }
+  const { packages, targetDirectory } = await readWorkspacePackages(
+    workspaceRoot,
+    cargoExecutable,
+    signal,
+    deps,
+  )
+  const pkg = selectPackage(
+    packages,
+    testFile.realPath,
+    configuration.package,
+    configuration.testFile,
+  )
+  const target = selectTarget(
+    pkg,
+    testFile.realPath,
+    configuration.target,
+    configuration.testFile,
+  )
+  const debugInfoPackages = new Set([pkg.name])
+  for (const stop of stops) {
+    const owner = owningPackage(packages, stop.realPath)
+    // A stop outside every workspace member is code Cargo does not compile for this workspace, so its line could never bind.
+    if (!owner)
+      throw rustSourceRefusal(
+        'outside-package',
+        `Stop ${stop.index} source "${stop.declaredPath}" does not belong to any Cargo workspace member.`,
+        { path: stop.declaredPath },
+      )
+    debugInfoPackages.add(owner.name)
+  }
+  return {
+    workspace: workspaceRoot,
+    packageId: pkg.id,
+    packageName: pkg.name,
+    packageRoot: pkg.root,
+    targetDirectory,
+    target,
+    testFile,
+    testName: configuration.testName,
+    stops,
+    debugInfoPackages: [...debugInfoPackages],
+  }
+}
