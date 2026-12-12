@@ -43,11 +43,13 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     "the debug session's configuration, which other extensions can read, names only the session",
     'Starting the debugger saves none of your modified editors',
     'goes to the Debug Console, not into a notification',
-    'Secrets are masked there and in the output terminal, also when the test prints one across two writes',
+    'Secrets are masked there, also when the test prints one across two writes',
+    'a token whose first character came in an earlier write than the rest can show there',
     'a captured string shows its line breaks and tabs as Rust writes them',
-    '`rustTest.cleanupUnconfirmable` names each one, the test binary by its path so you can look for it',
+    '`rustTest.cleanupUnconfirmable` names the test binary by its path so you can look for it',
+    "`cleanupConfirmed: true` covers the test, `lldb-dap` and the run's Cargo commands",
     'a new run can start once the run is released, which the run resource shows',
-    'a declared `target` that cannot compile the test file (`target-not-found` with `details.path`)',
+    'a declared `target` when the test file is the root file of another target (`target-not-found` with `details.path`)',
     'says the check is still running and names no version',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
