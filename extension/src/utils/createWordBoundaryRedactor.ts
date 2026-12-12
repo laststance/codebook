@@ -8,11 +8,22 @@ type OutputRedactor = ReturnType<typeof createOutputRedactor>
 /** A whitespace character, the same class the redactor reads a run by. */
 const WHITESPACE = /\s/
 
-/** A whole run without whitespace longer than {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}, counted as `String.length` counts, like the held run. */
-const OVERSIZED_RUN = new RegExp(
-  `\\S{${OUTPUT_REDACTION_HOLD_LIMIT_CHARS + 1},}`,
-  'g',
-)
+/** Each whole run without whitespace; matched once per run, so a long text is scanned once. */
+const RUN_WITHOUT_WHITESPACE = /\S+/g
+
+/**
+ * Masks each whole run without whitespace that is longer than {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}, counted as `String.length` counts, like the held run.
+ * Called by {@link createWordBoundaryRedactor} on the text it hands its redactor.
+ * @param text - Text that ends in whitespace, or the last word of a stream.
+ * @returns The text with each such run read as {@link REDACTION_MASK}.
+ * @example
+ * maskOversizedRuns('ok ' + '-'.repeat(8193) + ' done') // => 'ok [masked] done'
+ */
+function maskOversizedRuns(text: string): string {
+  return text.replace(RUN_WITHOUT_WHITESPACE, (run) =>
+    run.length > OUTPUT_REDACTION_HOLD_LIMIT_CHARS ? REDACTION_MASK : run,
+  )
+}
 
 /**
  * Finds where the text after a text's last whitespace character starts.
@@ -77,7 +88,7 @@ export function createWordBoundaryRedactor(
     }
     // A run that outgrew the hold reads the mask also when its end came with this chunk, so the same text shows the same however it was split.
     const released = redactor.write(
-      (held + rest.slice(0, wordsEnd)).replace(OVERSIZED_RUN, REDACTION_MASK),
+      maskOversizedRuns(held + rest.slice(0, wordsEnd)),
     )
     hold(rest.slice(wordsEnd))
     return released

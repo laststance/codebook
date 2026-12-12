@@ -310,3 +310,30 @@ test('a waiting run that outgrows the hold in the event that ends it reads maske
   assert.equal(terminalText(harness), '[masked] done\r\n')
   assert.deepEqual(harness.run.view().outputTail, ['[masked] done'])
 })
+
+// protects=a token whose color changes halfway (a color code, the token's first part, another color code, its rest) shows no part of itself in the output tail; fails_when=each stretch between two color codes is masked before the joined line is read, so the first part reads `[masked]` and the rest, which is no token alone, stays in the line; no_claim=the other words of such a line, which the tail gives up together with it
+test('a token that changes color halfway shows no part in the output tail', () => {
+  // Arrange
+  const tail = createRustOutputTail()
+
+  // Act
+  tail.push(
+    `token: \u001b[32m${GITHUB_TOKEN}\u001b[33m${'pw'.repeat(12)}\u001b[0m accepted\n`,
+    'stdout',
+  )
+
+  // Assert
+  assert.deepEqual(tail.lines(), ['[masked]'])
+})
+
+// protects=an ordinary colored line with a token set off by a blank keeps its other words in the output tail: both readings of the line agree, so only the token reads masked; fails_when=the tail gives up a whole line whenever it holds a color code and a secret; no_claim=a line whose two readings differ, which reads `[masked]` whole
+test('a colored token set off by a blank reads masked and the words around it stay', () => {
+  // Arrange
+  const tail = createRustOutputTail()
+
+  // Act
+  tail.push(`token: \u001b[32m${GITHUB_TOKEN}\u001b[0m accepted\n`, 'stdout')
+
+  // Assert
+  assert.deepEqual(tail.lines(), ['token: [masked] accepted'])
+})

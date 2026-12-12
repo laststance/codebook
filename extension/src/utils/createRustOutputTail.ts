@@ -1,4 +1,5 @@
 import {
+  REDACTION_MASK,
   RUST_OUTPUT_TAIL_LINE_CHARS,
   RUST_OUTPUT_TAIL_LINES,
   RUST_OUTPUT_TAIL_RAW_LINE_CHARS,
@@ -28,8 +29,9 @@ const TERMINAL_SEQUENCE =
 const OVERSIZED_LINE_MARKER = `[line not shown: longer than ${RUST_OUTPUT_TAIL_RAW_LINE_CHARS.toLocaleString('en-US')} characters]`
 
 /**
- * Gives one whole output line as the chat reads it, before its private folders are hidden: masked as written, then each stretch between two of the terminal's escape sequences masked on its own, then the stretches joined without the sequences and masked again; a line longer than {@link RUST_OUTPUT_TAIL_RAW_LINE_CHARS} reads {@link OVERSIZED_LINE_MARKER}.
- * Why three masks: a sequence whose last character is a token's first (`ESC[g` + `hp_…`) would take that character with it, so the line as written shows that token; a token that only a color change separates from the word before it (`key` + `ESC[32m` + `ghp_…`) follows a letter both with the sequence (its `m`) and without it (the `y`), so only the stretch after the sequence, read on its own, shows where it starts; a secret a sequence splits (`password=` + a color + the value) shows only in the joined line. The chat reads the line without sequences, since colors carry nothing there.
+ * Gives one whole output line as the chat reads it, before its private folders are hidden: masked as written, then read twice without the terminal's escape sequences, once as the joined line and once stretch by stretch between two sequences; a line longer than {@link RUST_OUTPUT_TAIL_RAW_LINE_CHARS} reads {@link OVERSIZED_LINE_MARKER}.
+ * Why as written first: a sequence whose last character is a token's first (`ESC[g` + `hp_…`) would take that character with it. Why two readings after that: the joined line shows a secret a color change splits (`password=` + a color + the value, a token that changes color halfway); a stretch read on its own shows a token that only a color change separates from the word before it (`key` + `ESC[32m` + `ghp_…`), which the joined line reads as one word.
+ * The result never shows more than the joined reading does: where the readings agree, or no stretch shows a secret by itself, the line is the joined reading; where only a stretch shows one, the line ends at that stretch's first mask, since the secret's end is unknown once the sequences are gone; where both show secrets and differ, the whole line reads {@link REDACTION_MASK}.
  * Called by {@link createRustOutputTail} for each line it keeps.
  * @param line - A whole line as the channel's redactor released it.
  * @returns The line's text for the tail, its folders not yet hidden.
@@ -39,11 +41,22 @@ const OVERSIZED_LINE_MARKER = `[line not shown: longer than ${RUST_OUTPUT_TAIL_R
 function lineForChat(line: string): string {
   if (line.length > RUST_OUTPUT_TAIL_RAW_LINE_CHARS)
     return OVERSIZED_LINE_MARKER
-  // Each stretch between two sequences is masked on its own before the stretches are joined: a color change is a boundary for a token although the shown text has none.
-  const stretches = redactSecretText(line)
-    .split(TERMINAL_SEQUENCE)
+  const stretches = redactSecretText(line).split(TERMINAL_SEQUENCE)
+  const joined = stretches.join('')
+  const maskedJoined = redactSecretText(joined)
+  const maskedApart = stretches
     .map((stretch) => redactSecretText(stretch))
-  return redactSecretText(stretches.join(''))
+    .join('')
+  // No stretch shows a secret on its own, or both readings agree: the joined line's reading is the whole one.
+  if (maskedApart === joined || maskedApart === maskedJoined)
+    return maskedJoined
+  // The two readings mask different text: neither is known to hold every secret whole, so the line shows nothing.
+  if (maskedJoined !== joined) return REDACTION_MASK
+  // Only a stretch shows the secret (a color change alone separates it from the word before it): its end is unknown once the sequences are gone, so the line ends at its mask.
+  const firstMask = maskedApart.indexOf(REDACTION_MASK)
+  return firstMask === -1
+    ? REDACTION_MASK
+    : maskedApart.slice(0, firstMask) + REDACTION_MASK
 }
 
 /**
