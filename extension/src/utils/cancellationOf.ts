@@ -1,5 +1,5 @@
 /** A cancellation to race against a process: it settles when its signal aborts, and its listener is released when the race is over. */
-export type Cancellation = {
+type Cancellation = {
   /** Settles `'cancelled'` when the signal aborts, at once when it already has. */
   cancelled: Promise<'cancelled'>
   /** Removes the signal listener; called once the race ended whatever won it. */
