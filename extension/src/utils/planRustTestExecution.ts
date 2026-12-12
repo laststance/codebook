@@ -384,48 +384,23 @@ function selectPackage(
 }
 
 /**
- * Lists the targets of a package that could compile a test file, read from `cargo metadata` alone (Cargo's module tree is not read).
- * Called by {@link selectTarget} for a declared target and for an inferred one alike.
- * @param pkg - The owning workspace package.
- * @param testFileRealPath - Canonical path of the test file inside `pkg`.
- * @returns
- * - The targets whose root (`src_path`) is the file, when any is (`tests/api.rs`, `src/lib.rs`, `src/main.rs`, `src/bin/*.rs`)
- * - Otherwise, for a module under `src/`, the package's `lib` and `bin` targets
- * - Otherwise every target of the package
- * @example targetsThatCouldCompile(core, '/repo/crates/core/tests/api.rs') // => [{ kind: 'test', name: 'api', srcRealPath: '/repo/crates/core/tests/api.rs' }]
- */
-function targetsThatCouldCompile(
-  pkg: ResolvedPackage,
-  testFileRealPath: string,
-): ResolvedPackage['targets'] {
-  const roots = pkg.targets.filter(
-    (candidate) => candidate.srcRealPath === testFileRealPath,
-  )
-  if (roots.length > 0) return roots
-  // A module below `src/` (e.g. `src/parser.rs`) belongs to the `lib` or a `bin` target of this package, never to an integration test.
-  const relFromPkg = relative(pkg.root, testFileRealPath).replaceAll('\\', '/')
-  return relFromPkg.startsWith('src/')
-    ? pkg.targets.filter(
-        (candidate) => candidate.kind === 'lib' || candidate.kind === 'bin',
-      )
-    : pkg.targets
-}
-
-/**
- * Selects the Cargo target the configuration names: the first target of the declared kind, with the declared name when one is given, that could compile the test file, so a same-named test of another target never runs in the cited file's place.
+ * Selects the Cargo target the configuration names, refusing it only for what `cargo metadata` states: the package has no such target, or the test file is the root file (`src_path`) of another target, which then defines the file's tests at its root.
+ * Cargo's module tree is not read, and a target can compile a file anywhere in its package (`#[path]`, `include!`, a `[[test]]` root under `src/`), so in every other case the declared target is taken as given: the compiled binary's own test list confirms the test name, and a stop in code that binary does not hold refuses the run before the test starts.
  * Called by {@link selectTarget} when the configuration declares `target`.
  * @param pkg - The owning workspace package.
  * @param declaredTarget - The declared target kind and optional name.
- * @param couldCompile - The targets that could compile the test file ({@link targetsThatCouldCompile}).
+ * @param roots - The package's targets whose root file is the test file.
  * @param declaredTestFile - The test file as declared, for the refusal.
- * @returns The matching target.
- * @throws `RUST_TEST_SOURCE_REFUSED` with `target-not-found`: listing the package's targets when none matches the declaration; listing the targets that could compile the test file when the declared one could not.
- * @example selectDeclaredTarget(core, { kind: 'bin', name: 'fallow' }, couldCompile, 'crates/core/src/walk.rs').name // => 'fallow'
+ * @returns
+ * - The declared target whose root file is the test file, when one is
+ * - Otherwise the first target of the declared kind, with the declared name when one is given, when the test file is no target's root
+ * @throws `RUST_TEST_SOURCE_REFUSED` with `target-not-found`: listing the package's targets when none matches the declaration; listing the targets whose root file the test file is when it is another target's root.
+ * @example selectDeclaredTarget(core, { kind: 'test', name: 'api' }, [], 'crates/core/src/shared_tests.rs').name // => 'api'
  */
 function selectDeclaredTarget(
   pkg: ResolvedPackage,
   declaredTarget: RustTargetSelector,
-  couldCompile: ResolvedPackage['targets'],
+  roots: ResolvedPackage['targets'],
   declaredTestFile: string,
 ): ResolvedPackage['targets'][number] {
   const declared = pkg.targets.filter(
@@ -435,7 +410,8 @@ function selectDeclaredTarget(
         candidate.name === declaredTarget.name),
   )
   const namedTarget = `${declaredTarget.kind} target${declaredTarget.name ? ` named "${declaredTarget.name}"` : ''}`
-  if (declared.length === 0)
+  const [firstDeclared] = declared
+  if (!firstDeclared)
     throw rustSourceRefusal(
       'target-not-found',
       `Package "${pkg.name}" has no ${namedTarget}.`,
@@ -444,35 +420,44 @@ function selectDeclaredTarget(
         candidates: pkg.targets.map(({ kind, name }) => ({ kind, name })),
       },
     )
-  const match = declared.find((candidate) => couldCompile.includes(candidate))
-  if (!match)
+  const declaredRoot = declared.find((candidate) => roots.includes(candidate))
+  if (declaredRoot) return declaredRoot
+  // The test file is the root of a target other than the declared one: that target defines its tests.
+  if (roots.length > 0)
     throw rustSourceRefusal(
       'target-not-found',
-      `No ${namedTarget} of package "${pkg.name}" could compile test file "${declaredTestFile}"; declare target as one of details.candidates.`,
+      `Test file "${declaredTestFile}" is the root file of another target of package "${pkg.name}", not of its ${namedTarget}; declare target as one of details.candidates.`,
       {
         package: pkg.name,
         path: declaredTestFile,
-        candidates: couldCompile.map(({ kind, name }) => ({ kind, name })),
+        candidates: roots.map(({ kind, name }) => ({ kind, name })),
       },
     )
-  return match
+  return firstDeclared
 }
 
-/** Selects the exact Cargo target (`lib`, `bin`, or integration `test`) for `testFileRealPath` inside `pkg`: the declared one once it could compile the file, else the one target that could. */
+/** Selects the exact Cargo target (`lib`, `bin`, or integration `test`) for `testFileRealPath` inside `pkg`: the declared one unless the file is another target's root ({@link selectDeclaredTarget}), else the one target the file's place names. */
 function selectTarget(
   pkg: ResolvedPackage,
   testFileRealPath: string,
   declaredTarget: RustTargetSelector | undefined,
   declaredTestFile: string,
 ): ResolvedPackage['targets'][number] {
-  const candidates = targetsThatCouldCompile(pkg, testFileRealPath)
+  const roots = pkg.targets.filter(
+    (candidate) => candidate.srcRealPath === testFileRealPath,
+  )
   if (declaredTarget)
-    return selectDeclaredTarget(
-      pkg,
-      declaredTarget,
-      candidates,
-      declaredTestFile,
-    )
+    return selectDeclaredTarget(pkg, declaredTarget, roots, declaredTestFile)
+  // Exact src_path match wins immediately (handles integration tests `tests/*.rs`, `src/lib.rs`, `src/main.rs`, `src/bin/*.rs`).
+  if (roots.length === 1 && roots[0]) return roots[0]
+  // Non-root module inside `src/` (e.g. `src/parser.rs`) belongs to `lib` or `bin` targets of this package.
+  const relFromPkg = relative(pkg.root, testFileRealPath).replaceAll('\\', '/')
+  const inSrc = relFromPkg.startsWith('src/')
+  const candidates = inSrc
+    ? pkg.targets.filter(
+        (candidate) => candidate.kind === 'lib' || candidate.kind === 'bin',
+      )
+    : pkg.targets
   if (candidates.length === 1 && candidates[0]) return candidates[0]
   if (candidates.length === 0)
     throw rustSourceRefusal(

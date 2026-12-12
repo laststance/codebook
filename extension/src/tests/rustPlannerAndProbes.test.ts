@@ -110,8 +110,8 @@ test('a declared bin target plans a module the library and the binary share', as
   })
 })
 
-// protects=when the package holds two integration targets that each define the test, a declared target whose root is not the cited test file is refused, so the other target's same-named test never runs while the chat explains the cited file; fails_when=the declared target is selected without checking that it could compile the test file; no_claim=a test file in a module below tests/ (every target of the package could compile it)
-test('a declared integration target that does not compile the cited test file is refused', async (context) => {
+// protects=when the package holds two integration targets that each define the test, a declared target is refused when the cited test file is the root file of the other target, naming that target, so the other target's same-named test never runs while the chat explains the cited file; fails_when=the declared target is selected although `cargo metadata` names another target's root as the test file; no_claim=a test file that is no target's root (taken as declared)
+test('a declared integration target is refused when the cited test file is the root file of another target', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   await writeFile(
@@ -148,7 +148,7 @@ test('a declared integration target that does not compile the cited test file is
   assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
   assert.equal(
     failure.message,
-    'No test target named "smoke" of package "fallow-core" could compile test file "crates/core/tests/api.rs"; declare target as one of details.candidates.',
+    'Test file "crates/core/tests/api.rs" is the root file of another target of package "fallow-core", not of its test target named "smoke"; declare target as one of details.candidates.',
   )
   assert.deepEqual(failure.details, {
     reason: 'target-not-found',
@@ -157,31 +157,6 @@ test('a declared integration target that does not compile the cited test file is
     path: 'crates/core/tests/api.rs',
     candidates: [{ kind: 'test', name: 'api' }],
   })
-})
-
-// protects=a module under src/ declared with an integration test target is refused, as the inferred path never gives a src/ module to an integration test; fails_when=a declared integration target is accepted for a library or binary module; no_claim=a module an integration test includes with #[path]
-test('a module under src/ declared with an integration test target is refused', async (context) => {
-  // Arrange
-  const workspace = await createRustWorkspace(context)
-
-  // Act
-  const { plan, failure } = await planWith(
-    workspace,
-    declaredTargetFor(workspace, 'crates/core/src/walk.rs', {
-      kind: 'test',
-      name: 'api',
-    }),
-  )
-
-  // Assert
-  assert.equal(plan, undefined)
-  assert.ok(failure instanceof StudyError)
-  assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
-  assert.equal(failure.details?.reason, 'target-not-found')
-  assert.deepEqual(failure.details?.candidates, [
-    { kind: 'lib', name: 'fallow_core' },
-    { kind: 'bin', name: 'fallow' },
-  ])
 })
 
 // protects=a declared target the package does not have is refused as target-not-found, listing the package's targets so the chat can declare one it has; fails_when=a missing declared target is planned or refused under another reason; no_claim=targets of other packages
