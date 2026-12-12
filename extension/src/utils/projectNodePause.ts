@@ -1,4 +1,5 @@
 import type { NodeServerCapture, NodeServerPause } from '../runtime'
+import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 
 /**
  * Projects the current pause of a node run (server or script) into the run resource's `pause`: the stop, the identity a continuation copies and the captured facts.
@@ -33,14 +34,14 @@ export function projectNodePause(
 /**
  * Builds the arguments a continuation copies for the current pause of a node run, only while it is resumable.
  * @param run - The service's instance and run ids.
- * @param pause - The current pause.
+ * @param pause - The current pause's identity (a node run's or a Rust test run's).
  * @param isResumable - Whether the run is controllable and paused at a declared stop.
  * @returns The `codebook_continue` arguments with `answer: 'next'`, or `undefined`.
  * @example nodeContinueArguments({ instanceId, runId }, pause, true)?.generation // => 3
  */
 export function nodeContinueArguments(
   run: { instanceId: string; runId: string },
-  pause: NodeServerPause | undefined,
+  pause: PauseIdentity | undefined,
   isResumable: boolean,
 ) {
   return isResumable && pause

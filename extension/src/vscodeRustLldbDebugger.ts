@@ -17,7 +17,7 @@ import type {
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
-import type { RustTestCapture, RustTestPause } from './rustTestRuntimeTypes'
+import type { RustTestCapture } from './rustTestRuntimeTypes'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import { buildRustEnvironment } from './utils/buildRustEnvironment'
 import { inspectRustVariables } from './utils/inspectRustVariables'
@@ -40,7 +40,10 @@ export type RustLldbLaunchInput = {
   initCommands: readonly string[]
   citedSources: ConfiguredDescriptor['sources']
   onOutput(text: string, channel: 'stdout' | 'stderr'): void
-  onPause(pause: RustTestPause, capture?: RustTestCapture): void
+  /** The test paused at a declared stop and its values were read. */
+  onDeclaredStop(identity: PauseIdentity, capture: RustTestCapture): void
+  /** The test paused for another reason (the learner's step or breakpoint, a signal); Codebook never resumes it. */
+  onLearnerPause(identity: PauseIdentity, reason: string): void
   onResumed(): void
   onEnded(exitCode: number | null): void
   onFailed(error: StudyError): void
@@ -92,6 +95,12 @@ type OwnedRustStopBinding = {
   consumed: boolean
   removed: boolean
 }
+
+/** Whose pause a debugger stop is: a declared stop reached for the first time, a captured stop's leftover breakpoint, or the learner's. */
+type RustStopAttribution =
+  | { kind: 'declared'; binding: OwnedRustStopBinding }
+  | { kind: 'stale'; binding: OwnedRustStopBinding }
+  | { kind: 'learner'; reason: string }
 
 /** Waits for `promise` up to `timeoutMs` or `signal` abort, cleaning up timers and listeners cleanly. */
 function raceWithTimeout<T>(
@@ -167,7 +176,14 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   >()
   private breakpointUpdateQueue: Promise<void> = Promise.resolve()
   private pauseGeneration = 0
-  private activePause?: RustTestPause
+  /** The current pause: with `stopIndex` at a declared stop, without it the learner's. */
+  private activePause?: { identity: PauseIdentity; stopIndex?: number }
+  /** Settles when the test was released to run (every stop bound) or the launch failed before that. */
+  private release?: {
+    readonly promise: Promise<void>
+    resolve(): void
+    reject(error: unknown): void
+  }
   private activeCaptureAbort?: AbortController
   private pauseQueue: Promise<void> = Promise.resolve()
   private reportedExitCode: number | null = null
@@ -218,16 +234,36 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     const folder = this.editor.workspace.getWorkspaceFolder(
       this.editor.Uri.file(input.workspace),
     )
-    let started: boolean
+    const release = this.openRelease()
+    const notStarted = new StudyError(
+      'RUST_TEST_FAILED',
+      'codebook-lldb did not start an owned debug session.',
+      undefined,
+      undefined,
+      undefined,
+      { reason: 'launch-failed' },
+    )
     try {
-      started = await raceWithTimeout(
-        Promise.resolve(
-          this.editor.debug.startDebugging(folder, registration.configuration),
-        ),
+      // The launch is over once the test was released to run. A refused stop rejects the release, also while the editor still waits for the session to start.
+      await raceWithTimeout(
+        Promise.race([
+          Promise.resolve(
+            this.editor.debug.startDebugging(
+              folder,
+              registration.configuration,
+            ),
+          ).then((didStart) =>
+            didStart ? release.promise : Promise.reject(notStarted),
+          ),
+          release.promise,
+        ]),
         RUST_TEST_LAUNCH_TIMEOUT_MS,
         signal,
-        `codebook-lldb did not finish launching within ${RUST_TEST_LAUNCH_TIMEOUT_MS / 1000} s (on macOS, check Developer Mode authorization).`,
+        `codebook-lldb did not start the test within ${RUST_TEST_LAUNCH_TIMEOUT_MS / 1000} s (on macOS, check Developer Mode authorization).`,
       )
+      const claimed = registration.getClaimed()
+      if (!claimed) throw notStarted
+      this.claimed = claimed
     } catch (error) {
       registration.revoke()
       await this.cleanupAfterFailedLaunch()
@@ -241,26 +277,25 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         { reason: 'launch-failed' },
       )
     }
-    const claimed = registration.getClaimed()
-    if (!started || !claimed) {
-      registration.revoke()
-      await this.cleanupAfterFailedLaunch()
-      throw new StudyError(
-        'RUST_TEST_FAILED',
-        'codebook-lldb did not start an owned debug session.',
-        undefined,
-        undefined,
-        undefined,
-        { reason: 'launch-failed' },
-      )
-    }
-    this.claimed = claimed
+  }
+
+  /** Opens the promise that settles when the test is released to run, or the launch fails before that; a rejection nobody awaits any more is not an unhandled one. */
+  private openRelease(): NonNullable<VscodeRustLldbDebugger['release']> {
+    let resolve = (): void => undefined
+    let reject = (_error: unknown): void => undefined
+    const promise = new Promise<void>((resolvePromise, rejectPromise) => {
+      resolve = resolvePromise
+      reject = rejectPromise
+    })
+    promise.catch(() => undefined)
+    this.release = { promise, resolve, reject }
+    return this.release
   }
 
   async continuePause(input: PauseIdentity): Promise<void> {
     const pause = this.activePause
     const claimed = this.claimed
-    if (pause?.kind === 'learner-pause')
+    if (pause && pause.stopIndex === undefined)
       throw new StudyError(
         'LEARNER_PAUSED',
         'The Rust test is paused by the learner in the native debugger, which Codebook never resumes. Ask the learner to continue it there, then read the run.',
@@ -284,10 +319,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         'STALE_PAUSE',
         'That Rust pause ended before continuation began.',
       )
-    const bindingToDisarm =
-      pause.kind === 'declared-stop' && pause.stopIndex !== undefined
-        ? this.bindings.find((item) => item.stop.index === pause.stopIndex)
-        : undefined
+    const bindingToDisarm = this.bindings.find(
+      (item) => item.stop.index === pause.stopIndex,
+    )
     if (bindingToDisarm && !bindingToDisarm.removed)
       await this.disarmOwnedStop(bindingToDisarm)
     this.clearActivePause()
@@ -377,7 +411,10 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     const unbound = this.bindings.filter(
       (binding) => binding.verifiedLine !== binding.stop.line,
     )
-    if (unbound.length === 0) return
+    if (unbound.length === 0) {
+      this.release?.resolve()
+      return
+    }
     const described = unbound
       .map((binding) =>
         binding.verifiedLine === undefined
@@ -621,6 +658,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     this.claimed = claimed
     // Ensure pending `setBreakpoints` responses have bound their canonical adapter IDs before attributing this pause.
     await this.breakpointUpdateQueue
+    const attribution = await this.resolveOwnedStopBinding(body)
+    if (attribution.kind === 'stale') {
+      await this.passStaleStop(claimed, attribution.binding, body.threadId)
+      return
+    }
     const generation = ++this.pauseGeneration
     this.activeCaptureAbort?.abort()
     const captureAbort = new AbortController()
@@ -630,66 +672,98 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       threadId: body.threadId,
       generation,
     }
-    const owned = await this.resolveOwnedStopBinding(body)
-    if (typeof owned === 'string') {
-      this.publishLearnerPause(input, identity, generation, owned)
+    if (attribution.kind === 'learner') {
+      this.publishLearnerPause(input, identity, generation, attribution.reason)
       return
     }
     await this.inspectAndPublishDeclaredStop({
       claimed,
       input,
-      binding: owned,
+      binding: attribution.binding,
       identity,
       generation,
       signal: captureAbort.signal,
     })
   }
 
+  /**
+   * Lets the test go on from a stop Codebook already captured.
+   * Each declared stop pauses once. Its breakpoint is still armed only when the learner resumed that pause themselves (Codebook disarms it in its own continue), and then the line is reached again in a loop: the hit is Codebook's own leftover, never the learner's pause, so Codebook removes the breakpoint and resumes.
+   * @param claimed - The owned debug session.
+   * @param binding - The captured stop whose breakpoint was hit again.
+   * @param threadId - The stopped thread.
+   */
+  private async passStaleStop(
+    claimed: ClaimedLldbLaunch,
+    binding: OwnedRustStopBinding,
+    threadId: number,
+  ): Promise<void> {
+    if (!binding.removed) await this.disarmOwnedStop(binding)
+    if (this.terminal) return
+    try {
+      await claimed.session.customRequest('continue', { threadId })
+    } catch (error) {
+      // The test is paused with no pause published: end the run rather than leave it reading `running`.
+      this.failTerminally(
+        new StudyError(
+          'RUST_TEST_FAILED',
+          'The debugger did not resume the test after a stop that was already captured.',
+          undefined,
+          undefined,
+          error,
+          { reason: 'pause-failed' },
+        ),
+      )
+    }
+  }
+
   /** Publishes a learner-owned pause (no `continueArguments`; Codebook never resumes it). */
   private publishLearnerPause(
     input: RustLldbLaunchInput,
-    identity: RustTestPause['identity'],
+    identity: PauseIdentity,
     generation: number,
     reason: string,
   ): void {
     if (this.terminal || this.pauseGeneration !== generation) return
     // A stop the learner caused (a step, their own breakpoint) is not Codebook's.
     codebookStopLedger.recordStop(identity.sessionId, false)
-    const pause: RustTestPause = {
-      kind: 'learner-pause',
-      identity,
-      facts: [],
-      unavailableFacts: [],
-      reason,
-    }
-    this.activePause = pause
-    input.onPause(pause)
+    this.activePause = { identity }
+    input.onLearnerPause(identity, reason)
   }
 
   /** Attributes a DAP `stopped` event either to an unconsumed owned binding or to a learner-pause reason string. */
   private async resolveOwnedStopBinding(
     body: DebugProtocol.StoppedEvent['body'],
-  ): Promise<OwnedRustStopBinding | string> {
-    if (body.reason !== 'breakpoint') return `Paused for ${body.reason}.`
+  ): Promise<RustStopAttribution> {
+    if (body.reason !== 'breakpoint')
+      return { kind: 'learner', reason: `Paused for ${body.reason}.` }
     const hitIds = Array.isArray(body.hitBreakpointIds)
       ? body.hitBreakpointIds
       : []
-    const matched = this.bindings.find(
-      (item) =>
-        !item.removed &&
-        !item.consumed &&
-        item.adapterId !== undefined &&
-        hitIds.includes(item.adapterId),
+    const hitBindings = this.bindings.filter(
+      (item) => item.adapterId !== undefined && hitIds.includes(item.adapterId),
     )
+    const declared = hitBindings.find((item) => !item.removed && !item.consumed)
+    const stale = hitBindings.find((item) => item.consumed)
+    const matched = declared ?? stale
     if (!matched)
-      return 'Paused at a breakpoint that does not uniquely match an unconsumed Codebook stop.'
+      return {
+        kind: 'learner',
+        reason: 'Paused at a breakpoint that is not a stop of this run.',
+      }
     const competing = await this.hasCompetingLearnerBreakpoint(
       matched.stop.realPath,
       matched.stop.line,
     )
     if (competing)
-      return 'Paused on a line that also holds a learner breakpoint; preserving learner pause.'
-    return matched
+      return {
+        kind: 'learner',
+        reason:
+          'Paused on a line that also holds a breakpoint of the learner; the pause is theirs.',
+      }
+    return declared
+      ? { kind: 'declared', binding: declared }
+      : { kind: 'stale', binding: matched }
   }
 
   /** Inspects the top stack frame and allowlisted Rust locals for an owned stop and publishes the pause and capture. */
@@ -697,7 +771,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     claimed: ClaimedLldbLaunch
     input: RustLldbLaunchInput
     binding: OwnedRustStopBinding
-    identity: RustTestPause['identity']
+    identity: PauseIdentity
     generation: number
     signal: AbortSignal
   }): Promise<void> {
@@ -753,25 +827,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         unavailableFacts: unavailable,
         capturedAtMs: Date.now(),
       }
-      const pause: RustTestPause = {
-        kind: 'declared-stop',
-        identity,
-        stopIndex: binding.stop.index,
-        source: sourceInfo,
-        frame: frameInfo,
-        facts,
-        unavailableFacts: unavailable,
-        reason: `Paused at declared Rust stop ${binding.stop.index} (${sourceInfo.path}:${sourceInfo.line}).`,
-        continueArguments: {
-          participant: 'rust',
-          sessionId: identity.sessionId,
-          threadId: identity.threadId,
-          generation: identity.generation,
-          answer: 'next',
-        },
-      }
-      this.activePause = pause
-      input.onPause(pause, capture)
+      this.activePause = { identity, stopIndex: binding.stop.index }
+      input.onDeclaredStop(identity, capture)
     } catch (error) {
       if (
         this.terminal ||
@@ -857,6 +914,16 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     this.resolveAllDisarmWaiters()
     this.removeAllOwnedBreakpoints()
     this.disposeListeners()
+    this.release?.reject(
+      new StudyError(
+        'RUST_TEST_FAILED',
+        'The debug session ended before the test started.',
+        undefined,
+        undefined,
+        undefined,
+        { reason: 'launch-failed' },
+      ),
+    )
     this.launchInput?.onEnded(this.reportedExitCode)
   }
 
@@ -867,6 +934,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     this.resolveAllDisarmWaiters()
     this.removeAllOwnedBreakpoints()
     this.disposeListeners()
+    this.release?.reject(error)
     this.launchInput?.onFailed(error)
   }
 }

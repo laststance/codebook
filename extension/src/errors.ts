@@ -371,7 +371,7 @@ export const ERROR_RECOVERY = {
   RUST_TEST_NOT_FOUND:
     'The compiled Rust test binary did not list the exact declared testName in `--list --format terse`. Pick the exact Rust test path from details.candidates (or inspect the test module) and start one new run. See codebook://help/rust-test#RUST_TEST_NOT_FOUND.',
   RUST_TEST_FAILED:
-    'The Rust test debugger session failed or could not verify its stops (details.reason: developer-mode-disabled, launch-timeout, launch-failed, binary-changed, breakpoint-unbound, pause-failed, or cleanup-unconfirmed). Fix the reported prerequisite or stop location and start one new run with a new key. See codebook://help/rust-test#RUST_TEST_FAILED.',
+    'The Rust test debugger session failed or could not verify its stops (details.reason: developer-mode-disabled, launch-timeout, launch-failed, binary-changed, breakpoint-unbound, pause-failed, run-timeout, or cleanup-unconfirmed). Fix the reported prerequisite or stop location and start one new run with a new key. See codebook://help/rust-test#RUST_TEST_FAILED.',
 } as const
 export type ErrorCode = keyof typeof ERROR_RECOVERY
 

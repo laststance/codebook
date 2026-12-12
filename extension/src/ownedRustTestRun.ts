@@ -12,10 +12,11 @@ import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import type { RustTestConfiguration } from './rustTestConfigSchemas'
 import type {
   RustTestCapture,
-  RustTestContinueResult,
+  RustTestHeldPause,
   RustTestPause,
   RustTestRuntime,
   RustTestState,
+  RustTestStop,
   RustTestView,
 } from './rustTestRuntimeTypes'
 import type { BuildClock, BuildSpawner } from './utils/buildProcessTypes'
@@ -63,7 +64,7 @@ export type OwnedRustTestRunDependencies = {
   toolchainDeps?: ResolveRustToolchainDependencies
   spawner?: BuildSpawner
   buildClock?: BuildClock
-  /** The clock the running-time limit and the terminal close bounds read: the real one in the product, a hand-moved one in tests. */
+  /** The clock the running-time limit, the stop deadline and the terminal close bounds read: the real one in the product, a hand-moved one in tests. */
   runClock: RunClock
   env?: NodeJS.ProcessEnv
   /** Allows tests to override `resolveWorkspaceRustPrettyPrinter`. */
@@ -71,15 +72,16 @@ export type OwnedRustTestRunDependencies = {
 }
 
 /**
- * Orchestrates one live `rust-test` run from Cargo metadata and compilation through native `codebook-lldb` pausing, left-column `Codebook · Test output`, coherent `libtest` verdict reporting, and shared-deadline teardown.
+ * One live `rust-test` run: Cargo metadata and compilation, the test under Codebook's `codebook-lldb` debugger with every declared stop bound, the output terminal, the libtest verdict and one bounded teardown.
  *
- * Why it exists: keeps the `rust-test` lifecycle self-contained, monotonic, and free of `vscode` UI imports so `StudyService` drives it identically in production and unit tests.
+ * Why it exists: keeps the run's lifecycle in one place with no editor import, so the service drives it through {@link RustTestRuntime} exactly as it drives a node-script run, and tests drive it with a fake debugger.
  * Created by `StudyEnvironment.createRustTestRun` and owned by `StudyService`.
  *
  * @example
  * ```ts
- * const run = new OwnedRustTestRun(deps)
+ * const run = new OwnedRustTestRun(dependencies)
  * await run.prepare()
+ * run.view().state // => 'running', or 'paused' once the first declared stop was reached
  * ```
  */
 export class OwnedRustTestRun implements RustTestRuntime {
@@ -88,33 +90,41 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private readonly terminalSlot = new ProcessOutputTerminalSlot()
   private readonly runAbort = new AbortController()
   private readonly runningLimit: RunningTimeLimit
+  /** Whether a pause currently holds the running-time limit; keeps holds and releases paired when the debugger reports a resume twice. */
+  private isLimitHeld = false
   private state: RustTestState = 'preparing'
   private packageName?: string
   private target?: { kind: 'lib' | 'bin' | 'test'; name: string }
   private prettyPrintersLoaded = false
+  private readonly stops: RustTestStop[]
+  private readonly stopsReached: number[] = []
+  private pauseGeneration = 0
+  private pause?: RustTestPause
+  private heldPause?: RustTestHeldPause
   private readonly captures: RustTestCapture[] = []
-  private activePause?: RustTestPause
   private verdict?: RustLibtestVerdict
-  private error?: StudyError
+  private runFailure?: StudyError
   private cleanupConfirmed?: boolean
   private stdoutRemainder = ''
   private readonly stdoutLines: string[] = []
   private readonly tailLines: string[] = []
   private outputBytes = 0
   private outputTruncated = false
-  private stopPromise?: Promise<{ cleanupConfirmed: boolean }>
-  private waiter?: {
-    resolve(result: RustTestContinueResult): void
-  }
+  private stopAttempt?: Promise<void>
+  /** The release a failure started; a stop waits for it so the two never end the debugger twice at once. */
+  private failureRelease?: Promise<void>
 
   constructor(private readonly deps: OwnedRustTestRunDependencies) {
     this.id = deps.runId
+    const { configuration } = deps
+    this.stops = [
+      configuration.source,
+      ...(configuration.additionalStops ?? []),
+    ].map((stop, index) => ({ index, path: stop.path, line: stop.line }))
     this.runningLimit = new RunningTimeLimit(
       RUST_TEST_RUN_TIMEOUT_MS,
       deps.runClock,
-      () => {
-        void this.handleRunningTimeout()
-      },
+      () => this.handleRunningTimeout(),
     )
   }
 
@@ -130,15 +140,19 @@ export class OwnedRustTestRun implements RustTestRuntime {
       testFile: this.deps.configuration.testFile,
       testName: this.deps.configuration.testName,
       prettyPrintersLoaded: this.prettyPrintersLoaded,
+      stops: [...this.stops],
+      stopsReached: [...this.stopsReached],
+      pauseGeneration: this.pauseGeneration,
+      ...(this.pause ? { pause: this.pause } : {}),
+      ...(this.heldPause ? { heldPause: this.heldPause } : {}),
       captures: [...this.captures],
-      ...(this.activePause ? { pause: this.activePause } : {}),
       ...(this.verdict ? { verdict: this.verdict } : {}),
+      ...(this.runFailure ? { runFailure: this.runFailure } : {}),
       outputTail: [...this.tailLines],
       outputTruncated: this.outputTruncated,
       ...(this.cleanupConfirmed !== undefined
         ? { cleanupConfirmed: this.cleanupConfirmed }
         : {}),
-      ...(this.error ? { error: this.error } : {}),
     }
   }
 
@@ -209,13 +223,10 @@ export class OwnedRustTestRun implements RustTestRuntime {
         this.runAbort.signal,
         this.deps.toolchainDeps,
       )
-      const initCommands = pretty ? [pretty.initCommand] : []
       this.prettyPrintersLoaded = Boolean(pretty)
       await verifyRustBinaryIdentity(built.executable, built.executableSha256)
       this.runAbort.signal.throwIfAborted()
-      this.transition('running')
       this.runningLimit.start()
-      const firstStop = this.awaitNextSettlement()
       await this.deps.debugger.launch(
         {
           runId: this.id,
@@ -225,19 +236,23 @@ export class OwnedRustTestRun implements RustTestRuntime {
           executable: built.executable,
           testName: plan.testName,
           stops: plan.stops,
-          initCommands,
+          initCommands: pretty ? [pretty.initCommand] : [],
           citedSources: this.deps.citedSources,
           onOutput: (text, channel) => this.recordOutput(text, channel),
-          onPause: (pause, capture) => this.handlePause(pause, capture),
+          onDeclaredStop: (identity, capture) =>
+            this.handleDeclaredStop(identity, capture),
+          onLearnerPause: (identity, reason) =>
+            this.handleLearnerPause(identity, reason),
           onResumed: () => this.handleResumed(),
           onEnded: (exitCode) => this.handleEnded(exitCode),
           onFailed: (error) => this.handleFailure(error),
         },
         this.runAbort.signal,
       )
-      const settled = await firstStop
-      if (settled.outcome === 'failure') throw settled.error
+      // The test may have reached its first stop, or ended, before the launch call returned.
+      if (this.state === 'building') this.transition('running')
     } catch (error) {
+      // A stop that arrived during preparation is the run's end, not its failure.
       if (this.state === 'stopped') return
       const studyError =
         error instanceof StudyError
@@ -255,71 +270,80 @@ export class OwnedRustTestRun implements RustTestRuntime {
     }
   }
 
-  async continuePause(input: PauseIdentity): Promise<RustTestContinueResult> {
-    if (this.state === 'learner-paused')
+  async continue(pause: PauseIdentity): Promise<void> {
+    if (this.heldPause)
       throw new StudyError(
         'LEARNER_PAUSED',
         'The Rust test is paused by the learner in the native debugger, which Codebook never resumes. Ask the learner to continue it there, then read the run.',
       )
-    if (this.state !== 'paused')
+    const current = this.pause
+    if (
+      !current ||
+      current.sessionId !== pause.sessionId ||
+      current.threadId !== pause.threadId ||
+      current.generation !== pause.generation
+    )
       throw new StudyError(
         'STALE_PAUSE',
-        'The Rust test run is not paused right now.',
+        'That is not the current pause of the Rust test; read the run resource for the current state.',
       )
-    const settled = this.awaitNextSettlement()
+    await this.deps.debugger.continuePause(pause)
+  }
+
+  async stop(): Promise<void> {
+    const attempt = (this.stopAttempt ??= this.performStop())
     try {
-      await this.deps.debugger.continuePause(input)
+      await attempt
     } catch (error) {
-      this.waiter = undefined
+      // A stop that could not confirm the cleanup can be asked again.
+      if (this.stopAttempt === attempt) this.stopAttempt = undefined
       throw error
     }
-    return settled
   }
 
-  async stop(): Promise<{ cleanupConfirmed: boolean }> {
-    if (this.stopPromise) return this.stopPromise
-    const running = this.performStop()
-    this.stopPromise = running
-    const result = await running
-    // Allow a retry if process-tree teardown could not be confirmed within the stop deadline.
-    if (!result.cleanupConfirmed) this.stopPromise = undefined
-    return result
-  }
-
-  private async performStop(): Promise<{ cleanupConfirmed: boolean }> {
-    const startedAt = Date.now()
-    const deadlineAt = startedAt + NODE_SERVER_STOP_DEADLINE_MS
+  /** Ends the debug session, the processes and the output terminal within one stop deadline. */
+  private async performStop(): Promise<void> {
+    const { runClock } = this.deps
+    const deadlineAtMs = runClock.now() + NODE_SERVER_STOP_DEADLINE_MS
     this.runningLimit.stop()
     if (!this.isTerminal()) {
-      this.activePause = undefined
+      this.pause = undefined
+      this.heldPause = undefined
       this.transition('stopped')
-      this.settleWaiter({ outcome: 'stopped' })
     }
-    this.runAbort.abort(new Error('Stopped by codebook_stop'))
-    const remainingForDebugger = Math.max(0, deadlineAt - Date.now())
-    const { cleanupConfirmed } =
-      await this.deps.debugger.stop(remainingForDebugger)
-    const remainingForTerminal = Math.max(0, deadlineAt - Date.now())
+    this.runAbort.abort(new Error('The Rust test run was stopped.'))
+    await this.failureRelease
+    const { cleanupConfirmed } = await this.deps.debugger.stop(
+      Math.max(0, deadlineAtMs - runClock.now()),
+    )
     await this.terminalSlot.close({
-      clock: this.deps.runClock,
-      timeoutMs: remainingForTerminal,
+      clock: runClock,
+      timeoutMs: Math.max(0, deadlineAtMs - runClock.now()),
     })
     this.cleanupConfirmed = cleanupConfirmed
     this.listeners.notify()
-    return { cleanupConfirmed }
+    if (!cleanupConfirmed)
+      throw new StudyError(
+        'RUST_TEST_FAILED',
+        'A process of the Rust test run may still be alive after the stop deadline. Stop the run again.',
+        undefined,
+        undefined,
+        undefined,
+        { reason: 'cleanup-unconfirmed' },
+      )
   }
 
-  private async handleRunningTimeout(): Promise<void> {
-    if (this.isTerminal()) return
-    const timeoutError = new StudyError(
-      'RUST_TEST_FAILED',
-      `Rust test exceeded ${RUST_TEST_RUN_TIMEOUT_MS / 1000} s of active running time.`,
-      undefined,
-      undefined,
-      undefined,
-      { reason: 'launch-timeout' },
+  private handleRunningTimeout(): void {
+    this.handleFailure(
+      new StudyError(
+        'RUST_TEST_FAILED',
+        `The Rust test ran for more than ${RUST_TEST_RUN_TIMEOUT_MS / 1000} s without pausing or ending.`,
+        undefined,
+        undefined,
+        undefined,
+        { reason: 'run-timeout' },
+      ),
     )
-    this.handleFailure(timeoutError)
   }
 
   /** Ends the debug session and the output terminal of a run that failed, and records whether its process tree is known to be gone. */
@@ -348,17 +372,11 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.listeners.notify()
   }
 
-  private awaitNextSettlement(): Promise<RustTestContinueResult> {
-    return new Promise<RustTestContinueResult>((resolve) => {
-      this.waiter = { resolve }
-    })
-  }
-
-  private settleWaiter(result: RustTestContinueResult): void {
-    const active = this.waiter
-    if (!active) return
-    this.waiter = undefined
-    active.resolve(result)
+  /** Stops the running-time count while the test is paused; a second pause before a resume changes nothing. */
+  private holdRunningLimit(): void {
+    if (this.isLimitHeld) return
+    this.isLimitHeld = true
+    this.runningLimit.hold()
   }
 
   private recordOutput(text: string, channel: 'stdout' | 'stderr'): void {
@@ -390,32 +408,49 @@ export class OwnedRustTestRun implements RustTestRuntime {
     if (this.tailLines.length > MAX_OUTPUT_TAIL_LINES) this.tailLines.shift()
   }
 
-  private handlePause(pause: RustTestPause, capture?: RustTestCapture): void {
+  private handleDeclaredStop(
+    identity: PauseIdentity,
+    capture: RustTestCapture,
+  ): void {
     if (this.isTerminal()) return
-    this.runningLimit.hold()
-    this.activePause = pause
-    if (capture) this.captures.push(capture)
-    this.transition(
-      pause.kind === 'declared-stop' ? 'paused' : 'learner-paused',
-    )
-    this.settleWaiter(
-      pause.kind === 'declared-stop'
-        ? { outcome: 'paused', pause }
-        : { outcome: 'learner-paused', pause },
-    )
+    this.holdRunningLimit()
+    this.captures.push(capture)
+    this.stopsReached.push(capture.stopIndex)
+    this.pauseGeneration = identity.generation
+    this.heldPause = undefined
+    this.pause = {
+      ...identity,
+      stopIndex: capture.stopIndex,
+      captureIndex: this.captures.length - 1,
+    }
+    this.transition('paused')
+  }
+
+  private handleLearnerPause(identity: PauseIdentity, reason: string): void {
+    if (this.isTerminal()) return
+    this.holdRunningLimit()
+    this.pauseGeneration = identity.generation
+    this.pause = undefined
+    this.heldPause = { reason }
+    this.transition('learner-paused')
   }
 
   private handleResumed(): void {
     if (this.isTerminal()) return
-    this.activePause = undefined
-    this.runningLimit.release()
+    this.pause = undefined
+    this.heldPause = undefined
+    if (this.isLimitHeld) {
+      this.isLimitHeld = false
+      this.runningLimit.release()
+    }
     this.transition('running')
   }
 
   private handleEnded(exitCode: number | null): void {
     if (this.isTerminal()) return
     this.runningLimit.stop()
-    this.activePause = undefined
+    this.pause = undefined
+    this.heldPause = undefined
     if (this.stdoutRemainder.length > 0) {
       this.stdoutLines.push(this.stdoutRemainder)
       this.pushTailLine(this.stdoutRemainder)
@@ -429,16 +464,15 @@ export class OwnedRustTestRun implements RustTestRuntime {
     })
     // The output terminal stays open so the learner reads the result; `stop()` closes it.
     this.transition('ended')
-    this.settleWaiter({ outcome: 'ended', verdict: this.verdict })
   }
 
   private handleFailure(error: StudyError): void {
     if (this.isTerminal()) return
     this.runningLimit.stop()
-    this.activePause = undefined
-    this.error = error
+    this.pause = undefined
+    this.heldPause = undefined
+    this.runFailure = error
     this.transition('failed')
-    this.settleWaiter({ outcome: 'failure', error })
-    void this.releaseAfterFailure()
+    this.failureRelease = this.releaseAfterFailure()
   }
 }
