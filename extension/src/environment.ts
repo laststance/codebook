@@ -19,6 +19,7 @@ import {
   CONFIRM_SAVED_SESSION_OPERATIONS_SETTING,
   PREREQUISITE_TIMEOUT_MS,
   REVIEW_AGAIN_LABEL,
+  RUST_TOOLCHAIN_STATUS_WAIT_MS,
   WSL_REMOTE_NAME,
 } from './constants'
 import { StudyError } from './errors'
@@ -592,8 +593,8 @@ export async function createEnvironment(
         nodeServerMachineGaps(),
         // The machine's part of node-script: the same system and ps, but no listener tool.
         nodeServerMachineGaps({ profile: 'node-script' }),
-        // The machine's part of rust-test: the passive toolchain probe, never a Cargo command of the workspace.
-        checkRustToolchain(),
+        // The machine's part of rust-test: the passive toolchain probe, never a Cargo command of the workspace; a probe slower than the wait reads as still running, and its answer serves the next call.
+        checkRustToolchain({ waitMs: RUST_TOOLCHAIN_STATUS_WAIT_MS }),
       ])
       // WXT projects the chrome-extension profile can build (read without running any config); the external Node is reported only when one is listed.
       const wxtStatus = await readWxtProjectStatus(

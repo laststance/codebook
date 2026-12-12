@@ -2161,6 +2161,8 @@ export const RUST_TEST_FAILED_RUN_TERMINAL_CLOSE_MS = 2_000
 export const RUST_OUTPUT_TAIL_LINES = 80
 /** How many characters of one output line the Rust output tail keeps (its start); bounds the tail's memory when a test prints a long line. */
 export const RUST_OUTPUT_TAIL_LINE_CHARS = 4_096
+/** How long one `codebook_status` waits for the passive Rust toolchain probe before it names the check as still running; the probe itself ends at its own deadlines ({@link RUST_TOOLCHAIN_PROBE_TIMEOUT_MS} per program) and its answer serves the next call, so a hanging rustup proxy never holds the status call longer than this, as the node-test and Bun readiness waits do ({@link NODE_TEST_READINESS_TIMEOUT_MS}, {@link BUN_TEST_STATUS_WAIT_MS}). A `rust-test` start waits for the probe's own answer. */
+export const RUST_TOOLCHAIN_STATUS_WAIT_MS = 2_000
 /** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
 export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
 /** The folder of node-script histories beside `node-servers.v1`, so older Codebooks never read it. */
@@ -2360,7 +2362,7 @@ export const NODE_TEST_READINESS_TIMEOUT_MS = 2_000
 export const BUN_TEST_STATUS_WAIT_MS = 2_000
 /** How long `codebook_status` gives a usable Bun again without asking it, counted from the probe that found it ({@link createBunTestReadinessCheck}); the first status call after it asks Bun again, so a `bun` placed in an earlier PATH folder, or a version manager's shim that now runs another release, is named although the remembered Bun's own file did not change. */
 export const BUN_TEST_READY_REUSE_MS = 10_000
-/** How long `codebook_status` and a `rust-test` start reuse the answer of the last passive Rust toolchain probe (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), counted from when that probe answered ({@link createRustToolchainStatusCheck}); a call made while a probe runs waits for it, so frequent status polls never start the four probes again. */
+/** How long `codebook_status` and a `rust-test` start reuse the answer of the last passive Rust toolchain probe (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), counted from when that probe answered ({@link createRustToolchainStatusCheck}); a call made while a probe runs waits for it (a status call for at most {@link RUST_TOOLCHAIN_STATUS_WAIT_MS}) instead of starting another, so frequent status polls never start the four probes again. */
 export const RUST_TOOLCHAIN_STATUS_REUSE_MS = 10_000
 /** What `codebook_status` says beside the node-test profile's `bunTest`: which runner `ready` and `missing` answer for, and what a start with `adapter: "bun-test"` needs instead. */
 export const NODE_TEST_READINESS_NOTE = `ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API ${BUN_TEST_API}) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search's and the external Node's (codebook.nodeExecutable) applies to it too.`
