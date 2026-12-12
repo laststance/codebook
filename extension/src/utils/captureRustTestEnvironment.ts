@@ -143,18 +143,29 @@ function assertCaptureStepExited(
   const cargoLine = lastCargoLine(end, workspace)
   if (end.stderrTail.some((line) => line.includes(RUNNER_MERGE_FAILURE)))
     throw workspaceRunnerRefusal(cargoLine)
-  const outcome =
-    end.ending === 'exited'
-      ? `exit code ${end.exit?.code ?? 'none'}`
-      : end.ending === 'timeout'
-        ? `no answer within ${RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS / 1000} s`
-        : end.ending
   throw captureFailure(
     'environment-capture-failed',
-    `${command} could not report the environment Cargo gives the test (${outcome}).`,
+    `${command} could not report the environment Cargo gives the test (${captureStepOutcome(end)}).`,
     cargoLine,
     { ending: end.ending, cleanupConfirmed: end.treeEnded },
   )
+}
+
+/**
+ * Says how a capture command that failed ended, for the parenthesis of its `environment-capture-failed` sentence.
+ * Called by {@link assertCaptureStepExited}.
+ * @param end - How the command ended.
+ * @returns
+ * - `exit code <n>` (`exit code none` without a code) for a command that exited
+ * - `no answer within <s> s` for a command that timed out
+ * - the ending's own word otherwise, such as `stdout-limit`
+ * @example captureStepOutcome({ ending: 'exited', exit: { code: 101 }, treeEnded: true, stderrTail: [] }) // => 'exit code 101'
+ */
+function captureStepOutcome(end: RustCommandEnd): string {
+  if (end.ending === 'exited') return `exit code ${end.exit?.code ?? 'none'}`
+  if (end.ending === 'timeout')
+    return `no answer within ${RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS / 1000} s`
+  return end.ending
 }
 
 /**
@@ -224,8 +235,28 @@ function readRunnerRecord(
   if (!Number.isSafeInteger(count) || count < 0) return undefined
   const argv = fields.slice(start + 3, start + 3 + count)
   if (argv.length !== count) return undefined
+  const { environment, stopIndex } = readRunnerEnvironment(
+    fields,
+    start + 3 + count,
+  )
+  if (fields[stopIndex] !== 'end') return undefined
+  return { record: { cwd, argv, environment }, next: stopIndex + 1 }
+}
+
+/**
+ * Reads the environment entries of one runner record, without the variables the capture's shell added.
+ * Called by {@link readRunnerRecord} once the record's arguments are read.
+ * @param fields - Every field of the record file.
+ * @param from - Where the record's first environment entry is.
+ * @returns The environment and the index the reading stopped at: the record's `end` marker, or the fields' length when the marker is missing.
+ * @example readRunnerEnvironment(['record', '/repo', '0', 'A=1', 'SHLVL=1', 'end'], 3) // => { environment: { A: '1' }, stopIndex: 5 }
+ */
+function readRunnerEnvironment(
+  fields: readonly string[],
+  from: number,
+): { environment: Record<string, string>; stopIndex: number } {
   const environment: Record<string, string> = {}
-  let cursor = start + 3 + count
+  let cursor = from
   // Every environment entry holds a `=`; the `end` marker holds none.
   for (; cursor < fields.length && fields[cursor] !== 'end'; cursor++) {
     const entry = fields[cursor] ?? ''
@@ -234,8 +265,7 @@ function readRunnerRecord(
     if (separator > 0 && !SHELL_ADDED_VARIABLES.has(name))
       environment[name] = entry.slice(separator + 1)
   }
-  if (fields[cursor] !== 'end') return undefined
-  return { record: { cwd, argv, environment }, next: cursor + 1 }
+  return { environment, stopIndex: cursor }
 }
 
 /**
@@ -282,6 +312,47 @@ async function classifyRunnerArgv(
 }
 
 /**
+ * Gives the one record of a capture run whose runner Cargo invoked exactly once.
+ * Called by {@link acceptOneRecord} before it checks the record's program and arguments.
+ * @param records - The parsed records, or `undefined` for a record file that is no complete record.
+ * @param cargoLine - Cargo's last stderr line, for the sentence of a refusal.
+ * @returns The one record.
+ * @throws `RUST_TEST_BUILD_FAILED`: `workspace-runner` for no record (another runner ran instead); `artifact-ambiguous` for an unreadable file or two records.
+ * @example onlyRunnerRecord([{ cwd: '/repo', argv: ['/bin/t'], environment: {} }], undefined) // => { cwd: '/repo', argv: ['/bin/t'], environment: {} }
+ */
+function onlyRunnerRecord(
+  records: RunnerRecord[] | undefined,
+  cargoLine: string | undefined,
+): RunnerRecord {
+  // Cargo exited cleanly without running Codebook's runner: the workspace's own runner ran instead.
+  if (records?.length === 0) throw workspaceRunnerRefusal(cargoLine)
+  const [record] = records ?? []
+  if (!records || records.length !== 1 || !record)
+    throw runnerCountRefusal(records, cargoLine)
+  return record
+}
+
+/**
+ * The refusal of a capture whose runner Cargo invoked more than once, or whose record file Codebook cannot read.
+ * Called by {@link onlyRunnerRecord}.
+ * @param records - The parsed records, or `undefined` for a record file that is no complete record.
+ * @param cargoLine - Cargo's last stderr line, for the sentence.
+ * @returns `RUST_TEST_BUILD_FAILED` with `reason: 'artifact-ambiguous'` and `records`, the count or `null`.
+ * @example runnerCountRefusal(undefined, undefined).details // => { reason: 'artifact-ambiguous', stage: 'environment-capture', records: null }
+ */
+function runnerCountRefusal(
+  records: RunnerRecord[] | undefined,
+  cargoLine: string | undefined,
+): StudyError {
+  return captureFailure(
+    'artifact-ambiguous',
+    `Cargo's runner was invoked ${records ? `${records.length} times` : 'in a way Codebook cannot read'} for one test, so Codebook cannot tell which test binary runs.`,
+    cargoLine,
+    { records: records?.length ?? null },
+  )
+}
+
+/**
  * Judges the record file of one capture run: exactly one record of the selected binary with Codebook's arguments.
  * @param recordText - The record file's content.
  * @param input - The capture's plan and selected binary.
@@ -295,17 +366,7 @@ async function acceptOneRecord(
   input: CaptureInput,
   cargoLine: string | undefined,
 ): Promise<RunnerRecord> {
-  const records = parseRunnerRecords(recordText)
-  // Cargo exited cleanly without running Codebook's runner: the workspace's own runner ran instead.
-  if (records?.length === 0) throw workspaceRunnerRefusal(cargoLine)
-  const [record] = records ?? []
-  if (!records || records.length !== 1 || !record)
-    throw captureFailure(
-      'artifact-ambiguous',
-      `Cargo's runner was invoked ${records ? `${records.length} times` : 'in a way Codebook cannot read'} for one test, so Codebook cannot tell which test binary runs.`,
-      cargoLine,
-      { records: records?.length ?? null },
-    )
+  const record = onlyRunnerRecord(parseRunnerRecords(recordText), cargoLine)
   const fit = await classifyRunnerArgv(
     record.argv,
     input.executable,
