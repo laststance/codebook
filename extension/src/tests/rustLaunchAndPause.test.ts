@@ -3,8 +3,9 @@ import { test } from 'node:test'
 
 import type * as vscode from 'vscode'
 
-import type { StudyError } from '../errors'
+import { StudyError } from '../errors'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture } from '../rustTestRuntimeTypes'
 import type { RustProcessProbe } from '../utils/findRemainingRustProcesses'
 import type { CheckedRustStop } from '../utils/planRustTestExecution'
@@ -117,6 +118,7 @@ type StartDebuggingCall = {
  * @param options.environment - The test's captured environment; {@link CAPTURED_ENVIRONMENT} by default.
  * @param options.substitutesVariables - Whether the editor substitutes its variables in the configuration before the adapter factory runs, as VS Code does.
  * @param options.learnerLinesAtStart - Lines of {@link STOP_FILE} where the learner sets a breakpoint as the session starts, after Codebook placed its stops.
+ * @param options.continueAckTimeoutMs - How long the debugger waits for `lldb-dap` to acknowledge a `continue`.
  */
 async function launchHarness(
   script: FakeDapScript = {},
@@ -124,6 +126,7 @@ async function launchHarness(
     environment?: Record<string, string>
     substitutesVariables?: boolean
     learnerLinesAtStart?: number[]
+    continueAckTimeoutMs?: number
   } = {},
 ) {
   const fake = await fakeLldbEditor({ ...LOCALS, ...script })
@@ -158,6 +161,7 @@ async function launchHarness(
       canonicalizePath: async (path) => path,
       processProbe,
       launchTimeoutMs: 5_000,
+      continueAckTimeoutMs: options.continueAckTimeoutMs ?? 2_000,
     },
   )
   const heard: Heard = { declared: [], learner: [], resumed: 0, failed: [] }
@@ -203,6 +207,67 @@ function dapOf(harness: Harness) {
   const [dap] = harness.adapters
   assert.ok(dap, 'no lldb-dap was spawned')
   return dap
+}
+
+/** A fake `lldb-dap` of a harness. */
+type FakeDap = ReturnType<typeof dapOf>
+
+/** The command of one framed DAP request the adapter wrote to `lldb-dap`. */
+function commandOf(frame: Buffer): string {
+  const text = frame.toString('utf8')
+  const request = JSON.parse(text.slice(text.indexOf('\r\n\r\n') + 4)) as {
+    command: string
+  }
+  return request.command
+}
+
+/** How many `setBreakpoints` requests reached the fake `lldb-dap`. */
+function setBreakpointsSent(dap: FakeDap): number {
+  return dap.commands().filter((command) => command === 'setBreakpoints').length
+}
+
+/**
+ * Makes the fake `lldb-dap` take every `continue` and never answer it, as a stalled debugger does.
+ * @returns How many `continue` requests it took.
+ */
+function neverAnswerContinue(dap: FakeDap): () => number {
+  let taken = 0
+  const answer = dap.writeStdin.bind(dap)
+  dap.writeStdin = (frame: Buffer): void => {
+    if (commandOf(frame) === 'continue') taken += 1
+    else answer(frame)
+  }
+  return () => taken
+}
+
+/** Pauses the test at a declared stop's line, naming that stop's breakpoint, and waits for the pause to be published. */
+async function hitStop(harness: Harness, stop: CheckedRustStop): Promise<void> {
+  const dap = dapOf(harness)
+  const before = harness.heard.declared.length + harness.heard.learner.length
+  dap.stop(
+    {
+      path: STOP_FILE,
+      line: stop.line,
+      column: 9,
+      name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+    },
+    'breakpoint',
+    [dap.breakpointId(STOP_FILE, stop.line)],
+  )
+  await waitUntil(
+    () => harness.heard.declared.length + harness.heard.learner.length > before,
+    'the pause was published',
+    2_000,
+  )
+}
+
+/** The test reaches stop 0's line again after the learner resumed it in the editor: a hit of Codebook's leftover breakpoint, which Codebook removes and resumes. */
+function hitCapturedStopAgain(dap: FakeDap): void {
+  dap.stop(
+    { path: STOP_FILE, line: 18, column: 9, name: 'closest_match_finds_typo' },
+    'breakpoint',
+    [dap.breakpointId(STOP_FILE, 18)],
+  )
 }
 
 // protects=the configuration given to the editor's startDebugging carries the session's identity only (type, name, request, console option, token), never the test's program, arguments, folder, environment or init commands, which every other extension could read through session.configuration (review pass 1, debug configuration finding); fails_when=registerLaunch puts a launch field or the captured environment into the configuration again; no_claim=what a real editor adds to the configuration itself
@@ -273,4 +338,129 @@ test('starting the debugger never saves the learner modified editors', async () 
     harness.started.map((start) => ({ ...start.options })),
     [{ suppressSaveBeforeStart: true }],
   )
+})
+
+// protects=the one sender of Codebook's `continue` re-reads the pause right before sending: when the test reached a newer pause (the learner's own breakpoint) while a captured stop's leftover waited for its removal, Codebook sends no `continue`, and the newer pause stays the learner's (review pass 1, stale-stop continue finding; defect class: a continue sent after an await without looking at the pause again); fails_when=passStaleStop sends `continue` after its disarm wait checking only that the run goes on, or the pause is not recorded when its `stopped` event arrives; no_claim=the 3 s fallback when no acknowledgement comes
+test('a captured stop hit again is not resumed by Codebook once a newer pause arrived during its removal', async () => {
+  // Arrange
+  const harness = await launchHarness({ holdsLaterSetBreakpoints: true })
+  await launchOf(harness)
+  await hitStop(harness, STOPS[0]!)
+  const dap = dapOf(harness)
+  dap.event('continued', { threadId: 1 })
+  hitCapturedStopAgain(dap)
+  await waitUntil(
+    () => setBreakpointsSent(dap) === 2,
+    'the leftover removal was sent',
+    2_000,
+  )
+  dap.stop(
+    { path: STOP_FILE, line: 3, column: 5, name: 'closest_match' },
+    'breakpoint',
+    [999],
+  )
+
+  // Act
+  dap.releaseHeldAnswers()
+  await waitUntil(
+    () => harness.heard.learner.length === 1,
+    'the learner pause',
+    2_000,
+  )
+
+  // Assert
+  assert.equal(dap.commands().includes('continue'), false)
+  assert.equal(
+    harness.heard.learner[0]?.reason,
+    'Paused at a breakpoint that is not a stop of this run.',
+  )
+  assert.deepEqual(harness.heard.failed, [])
+})
+
+// protects=when the learner resumed in the editor while a captured stop's leftover waited for its removal and the test then reached the next declared stop, Codebook sends no `continue` for the leftover, and the next declared stop is captured as usual (review pass 1, stale-stop continue finding); fails_when=passStaleStop sends `continue` after its disarm wait without reading the pause again; no_claim=the `continued` event alone (the next test covers it through continuePause)
+test('a captured stop hit again is not resumed by Codebook once the learner resumed it during its removal', async () => {
+  // Arrange
+  const harness = await launchHarness({ holdsLaterSetBreakpoints: true })
+  await launchOf(harness)
+  await hitStop(harness, STOPS[0]!)
+  const dap = dapOf(harness)
+  dap.event('continued', { threadId: 1 })
+  hitCapturedStopAgain(dap)
+  await waitUntil(
+    () => setBreakpointsSent(dap) === 2,
+    'the leftover removal was sent',
+    2_000,
+  )
+  dap.event('continued', { threadId: 1 })
+
+  // Act
+  dap.releaseHeldAnswers()
+  await hitStop(harness, STOPS[1]!)
+
+  // Assert
+  assert.equal(dap.commands().includes('continue'), false)
+  assert.deepEqual(
+    harness.heard.declared.map((declared) => declared.capture.stopIndex),
+    [0, 1],
+  )
+  assert.deepEqual(harness.heard.failed, [])
+})
+
+// protects=the one sender of Codebook's `continue` treats a `continued` event as the end of the pause it was asked to resume: a continue of a declared stop the learner resumed in the editor during its disarm wait is refused as STALE_PAUSE and sends nothing to the test that already runs (review pass 1, stale-stop continue finding; defect class: a continue sent after an await without looking at the pause again); fails_when=a `continued` event leaves the arrived pause current, so the sender resumes a running test; no_claim=whether lldb-dap sends `continued` for the editor's own continue (the existing pause attribution relies on it)
+test('a continue of a declared stop the learner resumed during its disarm is refused and sends nothing', async () => {
+  // Arrange
+  const harness = await launchHarness({ holdsLaterSetBreakpoints: true })
+  await launchOf(harness)
+  await hitStop(harness, STOPS[0]!)
+  const dap = dapOf(harness)
+  const continuing = harness.debug
+    .continuePause(harness.heard.declared[0]!.identity)
+    .catch((error: unknown) => error)
+  await waitUntil(
+    () => setBreakpointsSent(dap) === 2,
+    'the removal was sent',
+    2_000,
+  )
+  dap.event('continued', { threadId: 1 })
+
+  // Act
+  dap.releaseHeldAnswers()
+  const failure = await continuing
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'STALE_PAUSE')
+  assert.equal(dap.commands().includes('continue'), false)
+  assert.equal(harness.heard.resumed, 1)
+})
+
+// protects=a `continue` lldb-dap never acknowledges ends at its bound and fails the run as pause-failed with a sentence saying the test's state is unknown, instead of leaving codebook_continue waiting for ever (review pass 1, unbounded continue finding); fails_when=the acknowledgement is awaited without a deadline; no_claim=the real 10 s bound
+test('a continue the debugger never acknowledges fails the run saying the test state is unknown', async () => {
+  // Arrange
+  const harness = await launchHarness({}, { continueAckTimeoutMs: 50 })
+  await launchOf(harness)
+  await hitStop(harness, STOPS[0]!)
+  const continuesTaken = neverAnswerContinue(dapOf(harness))
+  let isSettled = false
+
+  // Act
+  const continuing = harness.debug
+    .continuePause(harness.heard.declared[0]!.identity)
+    .catch((error: unknown) => error)
+    .finally(() => {
+      isSettled = true
+    })
+  await waitUntil(() => isSettled, 'the continue settled', 2_000)
+  const failure = await continuing
+
+  // Assert
+  assert.equal(continuesTaken(), 1)
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'RUST_TEST_FAILED')
+  assert.equal(failure.details?.reason, 'pause-failed')
+  assert.equal(
+    failure.message,
+    'The debugger did not confirm within 0.05 s that it resumed the test, so whether the test is running is unknown. Codebook is ending what is left of the run; start the run again.',
+  )
+  assert.equal(harness.heard.failed[0], failure)
 })

@@ -7,6 +7,7 @@ import * as vscode from 'vscode'
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   MILLISECONDS_PER_SECOND,
+  RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS,
   RUST_LLDB_DISARM_ACK_TIMEOUT_MS,
   RUST_LLDB_SESSION_NAME_PREFIX,
   RUST_LLDB_STACK_TRACE_LEVELS,
@@ -21,6 +22,7 @@ import type {
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
+import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import type { RustTestCapture } from './rustTestRuntimeTypes'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import { causeRootsFor } from './utils/causeRootsFor'
@@ -110,6 +112,8 @@ export type RustLldbDebuggerDependencies = {
   processProbe?: RustProcessProbe
   /** How long the launch may take until the test is released ({@link RUST_TEST_LAUNCH_TIMEOUT_MS}). */
   launchTimeoutMs?: number
+  /** How long `lldb-dap` may take to acknowledge a `continue` ({@link RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS}). */
+  continueAckTimeoutMs?: number
 }
 
 /** Resolves a filesystem path to its canonical realpath without falling back to unverified input. */
@@ -130,6 +134,19 @@ type OwnedRustStopBinding = {
   consumed: boolean
   removed: boolean
 }
+
+/** A pause `lldb-dap` reported, kept by object identity from the moment its `stopped` event arrived: a newer `stopped` or a `continued` replaces it as the debugger's current pause. */
+type ArrivedRustPause = { readonly threadId: number }
+
+/** A pause at a declared stop: Codebook may resume it, and only while its {@link ArrivedRustPause} is the debugger's current pause. */
+type DeclaredRustPause = {
+  identity: PauseIdentity
+  stopIndex: number
+  arrived: ArrivedRustPause
+}
+
+/** A pause the learner holds (their step or breakpoint, a signal); Codebook never resumes it. */
+type LearnerRustPause = { identity: PauseIdentity; stopIndex?: undefined }
 
 /** Whose pause a debugger stop is: a declared stop reached for the first time, a captured stop's leftover breakpoint, or the learner's. */
 type RustStopAttribution =
@@ -153,6 +170,19 @@ function isSamePause(
     current.generation === requested.generation &&
     current.sessionId === requested.sessionId &&
     current.threadId === requested.threadId
+  )
+}
+
+/**
+ * The refusal of a continuation whose pause ended while it waited (a resume in the editor, a newer pause, the run's end).
+ * Thrown by {@link VscodeRustLldbDebugger.continuePause} after the pause queue's wait and when its sender found the pause over.
+ * @returns `STALE_PAUSE`.
+ * @example stalePauseError().code // => 'STALE_PAUSE'
+ */
+function stalePauseError(): StudyError {
+  return new StudyError(
+    'STALE_PAUSE',
+    'That Rust pause ended before continuation began.',
   )
 }
 
@@ -244,6 +274,34 @@ function launchRefusalReason(response: DebugProtocol.Response): string {
   return body?.error?.format || response.message || 'it gave no reason'
 }
 
+/**
+ * Turns a `continue` that failed into the run's failure: a refusal says the debugger did not resume the test, an acknowledgement that never came says the test's state is unknown.
+ * Called by {@link VscodeRustLldbDebugger.sendContinue}.
+ * @param error - What the request rejected with; a {@link WaitTimeoutError} means no answer within the bound.
+ * @param refusal - The sentence for a refusal.
+ * @param ackTimeoutMs - The bound the acknowledgement had.
+ * @returns `RUST_TEST_FAILED` with `reason: 'pause-failed'`.
+ * @example continueFailure(new WaitTimeoutError('Timed out waiting for Rust debugger continue'), refusal, 10_000).message // => 'The debugger did not confirm within 10 s that it resumed the test, so whether the test is running is unknown. Codebook is ending what is left of the run; start the run again.'
+ */
+function continueFailure(
+  error: unknown,
+  refusal: string,
+  ackTimeoutMs: number,
+): StudyError {
+  const message =
+    error instanceof WaitTimeoutError
+      ? `The debugger did not confirm within ${ackTimeoutMs / MILLISECONDS_PER_SECOND} s that it resumed the test, so whether the test is running is unknown. Codebook is ending what is left of the run; start the run again.`
+      : refusal
+  return new StudyError(
+    'RUST_TEST_FAILED',
+    message,
+    undefined,
+    undefined,
+    error,
+    { reason: 'pause-failed' },
+  )
+}
+
 /** Waits for `promise` up to `timeoutMs` or `signal` abort, cleaning up timers and listeners cleanly. */
 function raceWithTimeout<T>(
   promise: Promise<T>,
@@ -318,8 +376,10 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   >()
   private breakpointUpdateQueue: Promise<void> = Promise.resolve()
   private pauseGeneration = 0
-  /** The current pause: with `stopIndex` at a declared stop, without it the learner's. */
-  private activePause?: { identity: PauseIdentity; stopIndex?: number }
+  /** The current pause the run reads: at a declared stop, or the learner's. */
+  private activePause?: DeclaredRustPause | LearnerRustPause
+  /** The pause `lldb-dap` reported last and no `continued` or Codebook's own `continue` followed; set the moment a `stopped` event arrives, before the pause is attributed. */
+  private arrivedPause?: ArrivedRustPause
   /** Settles when the test was released to run (every stop bound) or the launch failed before that. */
   private release?: {
     readonly promise: Promise<void>
@@ -347,6 +407,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   ) => Promise<string | undefined>
   private readonly processProbe: RustProcessProbe
   private readonly launchTimeoutMs: number
+  private readonly continueAckTimeoutMs: number
 
   constructor(
     private readonly adapterHost: LldbDebugAdapterHost,
@@ -357,6 +418,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     this.processProbe = dependencies.processProbe ?? REAL_RUST_PROCESS_PROBE
     this.launchTimeoutMs =
       dependencies.launchTimeoutMs ?? RUST_TEST_LAUNCH_TIMEOUT_MS
+    this.continueAckTimeoutMs =
+      dependencies.continueAckTimeoutMs ?? RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS
   }
 
   async launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void> {
@@ -477,44 +540,68 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     )
     if (bindingToDisarm && !bindingToDisarm.removed)
       await this.disarmOwnedStop(bindingToDisarm)
-    // The learner may have resumed in the editor while the disarm waited, and the test may hold a newer pause now.
-    this.assertPauseStillActive(pause)
-    this.clearActivePause()
-    this.launchInput?.onResumed()
-    try {
-      await claimed.session.customRequest('continue', {
-        threadId: input.threadId,
-      })
-    } catch (error) {
-      // The test stays paused with no pause published: end the run rather than leave it reading `running`.
-      const failure = new StudyError(
-        'RUST_TEST_FAILED',
-        'The debugger did not resume the test from its declared stop. Start the run again.',
-        undefined,
-        undefined,
-        error,
-        { reason: 'pause-failed' },
-      )
-      this.failTerminally(failure)
-      throw failure
-    }
+    // The learner may have resumed in the editor while the disarm waited, and the test may hold a newer pause now: the sender then sends nothing.
+    const sent = await this.sendContinue(
+      claimed,
+      pause.arrived,
+      'The debugger did not resume the test from its declared stop. Start the run again.',
+      () => {
+        this.clearActivePause()
+        this.launchInput?.onResumed()
+      },
+    )
+    if (!sent) throw stalePauseError()
   }
 
   /**
-   * Refuses a continuation whose pause ended while it waited (a resume in the editor, a newer pause, the run's end), so it never clears a newer pause or resumes a test that runs.
-   * Called by {@link VscodeRustLldbDebugger.continuePause} after each wait: the pause queue and the disarm acknowledgement.
+   * Refuses a continuation whose pause ended while it waited for the pause queue (a resume in the editor, a newer pause, the run's end), so it never disarms a stop for a pause that is over; the wait for the disarm is checked again by {@link VscodeRustLldbDebugger.sendContinue}.
+   * Called by {@link VscodeRustLldbDebugger.continuePause}.
    * @param pause - The pause the continuation began with.
    * @throws `STALE_PAUSE` when that pause is no longer the current one or the run ended.
    * @example this.assertPauseStillActive(pause) // throws after a `continued` event cleared the pause
    */
-  private assertPauseStillActive(
-    pause: NonNullable<VscodeRustLldbDebugger['activePause']>,
-  ): void {
-    if (this.activePause !== pause || this.terminal)
-      throw new StudyError(
-        'STALE_PAUSE',
-        'That Rust pause ended before continuation began.',
+  private assertPauseStillActive(pause: DeclaredRustPause): void {
+    if (this.activePause !== pause || this.terminal) throw stalePauseError()
+  }
+
+  /**
+   * Sends the DAP `continue` that resumes one pause: the only place Codebook resumes the test.
+   * Called by {@link VscodeRustLldbDebugger.continuePause} for a declared stop and by {@link VscodeRustLldbDebugger.passStaleStop} for a captured stop's leftover, each after its own waits. The pause is read again right before the request goes out: once a newer `stopped` or a `continued` arrived, or the run ended, it is no longer the pause asked for, and nothing is sent.
+   * @param claimed - The owned debug session.
+   * @param arrived - The pause to resume, as its `stopped` event arrived.
+   * @param refusal - What the run's failure says when the debugger refuses the request.
+   * @param beforeSend - Runs once the pause is confirmed current, right before the request goes out.
+   * @returns `true` once the debugger acknowledged the resume; `false` when the pause had ended and nothing was sent.
+   * @throws `RUST_TEST_FAILED` (`reason: 'pause-failed'`) when the debugger refused or did not answer within {@link RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS}; the run has failed by then, since the test sits paused with no pause published, or its state is unknown.
+   * @example await this.sendContinue(claimed, pause.arrived, 'The debugger did not resume the test from its declared stop. Start the run again.') // => true
+   */
+  private async sendContinue(
+    claimed: ClaimedLldbLaunch,
+    arrived: ArrivedRustPause,
+    refusal: string,
+    beforeSend?: () => void,
+  ): Promise<boolean> {
+    if (this.terminal || this.arrivedPause !== arrived) return false
+    // Codebook resumes this pause now: a `stopped` after it is a new pause.
+    this.arrivedPause = undefined
+    beforeSend?.()
+    try {
+      await awaitResponse(
+        Promise.resolve(
+          claimed.session.customRequest('continue', {
+            threadId: arrived.threadId,
+          }),
+        ),
+        'Rust debugger continue',
+        undefined,
+        this.continueAckTimeoutMs,
       )
+      return true
+    } catch (error) {
+      const failure = continueFailure(error, refusal, this.continueAckTimeoutMs)
+      this.failTerminally(failure)
+      throw failure
+    }
   }
 
   /**
@@ -525,7 +612,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * @example this.continuablePause({ sessionId, threadId: 1, generation: 2 }).pause.stopIndex // => 0
    */
   private continuablePause(input: PauseIdentity): {
-    pause: NonNullable<VscodeRustLldbDebugger['activePause']>
+    pause: DeclaredRustPause
     claimed: ClaimedLldbLaunch
   } {
     const pause = this.activePause
@@ -888,6 +975,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * @example this.endPauseOnResume() // the run reads `running` again
    */
   private endPauseOnResume(): void {
+    // The test runs: no `continue` of Codebook's may reach the pause that ended, also one Codebook never published.
+    this.arrivedPause = undefined
     if (this.activePause || this.activeCaptureAbort) {
       this.clearActivePause()
       this.launchInput?.onResumed()
@@ -960,13 +1049,17 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       this.reportedExitCode = body.exitCode
   }
 
-  /** Queues a pause behind the one being handled, so pauses are attributed in order. */
+  /** Records the pause as the debugger's current one the moment its `stopped` event arrives, then queues it behind the one being handled, so pauses are attributed in order. */
   private queueStoppedEvent(
     body: DebugProtocol.StoppedEvent['body'] | undefined,
   ): void {
-    if (!body || typeof body.threadId !== 'number') return
+    const threadId = body?.threadId
+    // Every `stopped` ends the pause before it, also one Codebook does not follow.
+    const arrived = typeof threadId === 'number' ? { threadId } : undefined
+    this.arrivedPause = arrived
+    if (!body || !arrived) return
     this.pauseQueue = this.pauseQueue
-      .then(() => this.processStoppedEvent(body))
+      .then(() => this.processStoppedEvent(body, arrived))
       .catch(() => undefined)
   }
 
@@ -1028,6 +1121,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   /** Serialized pause handler implementing Codex P1 #6's explicit pause-ownership rule. */
   private async processStoppedEvent(
     body: DebugProtocol.StoppedEvent['body'],
+    arrived: ArrivedRustPause,
   ): Promise<void> {
     const claimed = this.claimed ?? this.registration?.getClaimed()
     const input = this.launchInput
@@ -1043,7 +1137,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     await this.breakpointUpdateQueue
     const attribution = await this.resolveOwnedStopBinding(body)
     if (attribution.kind === 'stale') {
-      await this.passStaleStop(claimed, attribution.binding, body.threadId)
+      await this.passStaleStop(claimed, attribution.binding, arrived)
       return
     }
     const generation = ++this.pauseGeneration
@@ -1064,6 +1158,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       input,
       binding: attribution.binding,
       identity,
+      arrived,
       generation,
       signal: captureAbort.signal,
     })
@@ -1072,32 +1167,23 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   /**
    * Lets the test go on from a stop Codebook already captured.
    * Each declared stop pauses once. Its breakpoint is still armed only when the learner resumed that pause themselves (Codebook disarms it in its own continue), and then the line is reached again in a loop: the hit is Codebook's own leftover, never the learner's pause, so Codebook removes the breakpoint and resumes.
+   * The learner may resume in the editor while the removal waits for its acknowledgement and the test may then reach a newer pause: the sender ({@link VscodeRustLldbDebugger.sendContinue}) resumes only the pause that arrived with this stop, so it sends nothing then.
    * @param claimed - The owned debug session.
    * @param binding - The captured stop whose breakpoint was hit again.
-   * @param threadId - The stopped thread.
+   * @param arrived - The pause this hit made, as its `stopped` event arrived.
    */
   private async passStaleStop(
     claimed: ClaimedLldbLaunch,
     binding: OwnedRustStopBinding,
-    threadId: number,
+    arrived: ArrivedRustPause,
   ): Promise<void> {
     if (!binding.removed) await this.disarmOwnedStop(binding)
-    if (this.terminal) return
-    try {
-      await claimed.session.customRequest('continue', { threadId })
-    } catch (error) {
-      // The test is paused with no pause published: end the run rather than leave it reading `running`.
-      this.failTerminally(
-        new StudyError(
-          'RUST_TEST_FAILED',
-          'The debugger did not resume the test after a stop that was already captured.',
-          undefined,
-          undefined,
-          error,
-          { reason: 'pause-failed' },
-        ),
-      )
-    }
+    // A refused or unanswered resume has failed the run already.
+    await this.sendContinue(
+      claimed,
+      arrived,
+      'The debugger did not resume the test after a stop that was already captured.',
+    ).catch(() => undefined)
   }
 
   /** Publishes a learner-owned pause (no `continueArguments`; Codebook never resumes it). */
@@ -1155,6 +1241,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     input: RustLldbLaunchInput
     binding: OwnedRustStopBinding
     identity: PauseIdentity
+    arrived: ArrivedRustPause
     generation: number
     signal: AbortSignal
   }): Promise<void> {
@@ -1191,7 +1278,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       // A declared stop is Codebook's own: the reader gives it the keyboard as it does for the other owned runs.
       codebookStopLedger.recordStop(claimed.sessionId, true)
       const capture = declaredStopCapture(binding.stop, top, inspected)
-      this.activePause = { identity, stopIndex: binding.stop.index }
+      this.activePause = {
+        identity,
+        stopIndex: binding.stop.index,
+        arrived: context.arrived,
+      }
       input.onDeclaredStop(identity, capture)
     } catch (error) {
       if (

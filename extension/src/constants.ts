@@ -2163,6 +2163,9 @@ export const RUST_OUTPUT_TAIL_LINES = 80
 export const RUST_OUTPUT_TAIL_LINE_CHARS = 4_096
 /** How long one `codebook_status` waits for the passive Rust toolchain probe before it names the check as still running; the probe itself ends at its own deadlines ({@link RUST_TOOLCHAIN_PROBE_TIMEOUT_MS} per program) and its answer serves the next call, so a hanging rustup proxy never holds the status call longer than this, as the node-test and Bun readiness waits do ({@link NODE_TEST_READINESS_TIMEOUT_MS}, {@link BUN_TEST_STATUS_WAIT_MS}). A `rust-test` start waits for the probe's own answer. */
 export const RUST_TOOLCHAIN_STATUS_WAIT_MS = 2_000
+
+/** How long Codebook waits for `lldb-dap` to acknowledge the `continue` that resumes a `rust-test` pause; past it the test's state is unknown and the run fails (`pause-failed`) instead of leaving `codebook_continue` waiting. */
+export const RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS = 10_000
 /** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
 export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
 /** The folder of node-script histories beside `node-servers.v1`, so older Codebooks never read it. */
