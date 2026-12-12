@@ -381,7 +381,7 @@ const READY_TOOLCHAIN: RustToolchainStatus = {
   executables: { cargo: '/opt/cargo/bin/cargo' },
 }
 
-// protects=a status call whose wait ends while the probe still runs answers not ready, says the check still runs and that the next call answers, and states no version, manifest or Developer Mode fact it did not read; fails_when=the call waits for the probe, or a fact appears that no probe read; no_claim=the length of the editor's wait (the environment test)
+// protects=a status call whose wait ends while the probe still runs answers not ready, says the check still runs and for how long after it answered a status call answers with what it found, and states no version, manifest or Developer Mode fact it did not read; fails_when=the call waits for the probe, or a fact appears that no probe read; no_claim=the length of the editor's wait (the environment test)
 test('a status call past its wait reads the toolchain check as still running and states no fact', async () => {
   // Arrange
   const held = defer<RustToolchainStatus>()
@@ -398,41 +398,10 @@ test('a status call past its wait reads the toolchain check as still running and
   assert.deepEqual(status, {
     ready: false,
     missing: [
-      'The Rust toolchain check (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) did not answer within 0.05 seconds and is still running; nothing of the repository was run. Call codebook_status again: it answers with what the check found.',
+      'The Rust toolchain check (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) did not answer within 0.05 seconds and is still running; nothing of the repository was run. Call codebook_status again: it waits for the check while it runs, and answers with what the check found for 10 seconds after the check answered.',
     ],
     executables: {},
   })
-})
-
-// protects=the answer of a probe that outlasted a status wait serves the next call even after the reuse time, so a slow toolchain never reads "still running" at every poll; the call after that probes again; fails_when=the late answer is dropped once the reuse time passed and a new probe starts; no_claim=a probe that threw (probed again at once)
-test('the answer of a probe that outlasted a status wait serves the next call whatever its age', async () => {
-  // Arrange
-  let nowMs = 0
-  let probes = 0
-  const held = defer<RustToolchainStatus>()
-  const check = createRustToolchainStatusCheck({
-    probe: () => {
-      probes += 1
-      return probes === 1 ? held.promise : Promise.resolve(READY_TOOLCHAIN)
-    },
-    now: () => nowMs,
-    reuseMs: 10_000,
-  })
-  const waiting = await check({ waitMs: 50 })
-  held.resolve({ ...READY_TOOLCHAIN, cargoVersion: 'cargo 1.99.0' })
-  await held.promise
-  nowMs = 60_000
-
-  // Act
-  const next = await check({ waitMs: 50 })
-  const probesForNext = probes
-  await check({ waitMs: 50 })
-
-  // Assert
-  assert.equal(waiting.ready, false)
-  assert.deepEqual(next, { ...READY_TOOLCHAIN, cargoVersion: 'cargo 1.99.0' })
-  assert.equal(probesForNext, 1)
-  assert.equal(probes, 2)
 })
 
 // protects=codebook_status answers within its wait while the passive Rust probe hangs (a rustup proxy installing a toolchain), reading rust-test not ready with no toolchain fact, and the next status call answers with the probe's result; fails_when=the status call waits for the probe without a bound; no_claim=the probe's own per-program deadlines
@@ -483,7 +452,7 @@ test('codebook_status answers within its wait while the Rust toolchain probe sti
   const waiting = structuredClone(answered.profiles?.['rust-test'])
   assert.equal(waiting?.ready, false)
   assert.deepEqual(waiting?.missing, [
-    'The Rust toolchain check (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) did not answer within 2 seconds and is still running; nothing of the repository was run. Call codebook_status again: it answers with what the check found.',
+    'The Rust toolchain check (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) did not answer within 2 seconds and is still running; nothing of the repository was run. Call codebook_status again: it waits for the check while it runs, and answers with what the check found for 10 seconds after the check answered.',
   ])
   assert.equal(JSON.stringify(waiting?.rustToolchain), '{}')
   assert.deepEqual(structuredClone(next.profiles?.['rust-test']), {

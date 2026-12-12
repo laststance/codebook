@@ -23,8 +23,6 @@ type RememberedProbe = {
   status: Promise<RustToolchainStatus>
   /** On the check's clock; absent while the probe runs. */
   answeredAtMs?: number
-  /** Whether a call's wait ended before this probe answered: no call has its answer yet, so the next call is given it whatever its age. */
-  isOwedToNextCall?: boolean
 }
 
 /**
@@ -47,14 +45,18 @@ function unprobedStatus(error: unknown): RustToolchainStatus {
 /**
  * Words a probe still running when one call's wait ended, so `codebook_status` answers in time and states no fact the probe has not read yet.
  * @param waitMs - How long the call waited.
- * @returns Not ready, with one sentence saying the check still runs and that the next status call answers with what it found; no version, no `hasCargoManifest`, no Developer Mode and no program path.
- * @example stillRunningStatus(2_000).missing[0] // => 'The Rust toolchain check (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) did not answer within 2 seconds and is still running; nothing of the repository was run. Call codebook_status again: it answers with what the check found.'
+ * @param reuseMs - How long the check's answer is given again once it answered.
+ * @returns Not ready, with one sentence saying the check still runs and when a status call answers with what it found; no version, no `hasCargoManifest`, no Developer Mode and no program path.
+ * @example stillRunningStatus(2_000, 10_000).missing[0] // => 'The Rust toolchain check (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) did not answer within 2 seconds and is still running; nothing of the repository was run. Call codebook_status again: it waits for the check while it runs, and answers with what the check found for 10 seconds after the check answered.'
  */
-function stillRunningStatus(waitMs: number): RustToolchainStatus {
+function stillRunningStatus(
+  waitMs: number,
+  reuseMs: number,
+): RustToolchainStatus {
   return {
     ready: false,
     missing: [
-      `The Rust toolchain check (\`cargo\`, \`rustc\`, \`lldb-dap\`, macOS Developer Mode) did not answer within ${secondsText(waitMs)} and is still running; nothing of the repository was run. Call codebook_status again: it answers with what the check found.`,
+      `The Rust toolchain check (\`cargo\`, \`rustc\`, \`lldb-dap\`, macOS Developer Mode) did not answer within ${secondsText(waitMs)} and is still running; nothing of the repository was run. Call codebook_status again: it waits for the check while it runs, and answers with what the check found for ${secondsText(reuseMs)} after the check answered.`,
     ],
     executables: {},
   }
@@ -64,7 +66,7 @@ function stillRunningStatus(waitMs: number): RustToolchainStatus {
  * Makes the passive Rust toolchain check behind `codebook_status`'s `rust-test` readiness and a `rust-test` start's prerequisites; created once per editor window by `createEnvironment`.
  *
  * Why it exists: the probe runs four programs (`cargo`, `rustc`, `lldb-dap`, `DevToolsSecurity`), and `codebook_status` is polled often, so one probe answers every call for {@link RUST_TOOLCHAIN_STATUS_REUSE_MS} after it answered, and calls made while it runs wait for it instead of starting another. A probe that threw answers only the calls that waited for it: the next call probes again. A run's own preparation probes again before it builds, so a reused answer never lets a run start on a toolchain that went away.
- * Bound: a call that names a wait (`codebook_status`, {@link RUST_TOOLCHAIN_STATUS_WAIT_MS}) answers "still checking" once it passes, while the probe goes on; the next call is given that probe's answer, whatever its age, once it answered. A call without a wait (a start) waits for the probe's own answer.
+ * Bound: a call that names a wait (`codebook_status`, {@link RUST_TOOLCHAIN_STATUS_WAIT_MS}) answers "still checking" once it passes, while the probe goes on; a call without a wait (a start) waits for the probe's own answer. Either way the answer is stamped when it arrives and given to every call within the reuse time from then, as any answer is; a call after it probes again, so no call is given an answer older than the reuse time.
  *
  * @param inputs - The probe, the clock and the reuse time ({@link RustToolchainStatusInputs}).
  * @returns A function that answers the toolchain status, within the wait it is given; it never rejects (a probe that threw reads as not ready, with no manifest fact).
@@ -84,20 +86,15 @@ export function createRustToolchainStatusCheck(
   // The waits are bounded by their time alone; nothing aborts them.
   const neverAborted = new AbortController().signal
   let remembered: RememberedProbe | undefined
-  /** Gives the probe a call waits for: one still running, one whose answer no call has yet, or one that answered within the reuse time; else a new one. */
-  const probeForCall = (): RememberedProbe => {
-    const known = remembered
-    // A probe still running, one whose answer is owed to this call, or one that answered within the reuse time answers this call too.
+  /** Gives the answer a call waits for: the probe still running, or the one that answered within the reuse time; else a new probe's. */
+  const probeForCall = (): Promise<RustToolchainStatus> => {
+    // A probe still running, or one that answered within the reuse time, answers this call too.
     if (
-      known &&
-      (known.answeredAtMs === undefined ||
-        known.isOwedToNextCall === true ||
-        now() - known.answeredAtMs < reuseMs)
-    ) {
-      // An answered probe owes its answer to no later call once this call has it.
-      if (known.answeredAtMs !== undefined) known.isOwedToNextCall = false
-      return known
-    }
+      remembered &&
+      (remembered.answeredAtMs === undefined ||
+        now() - remembered.answeredAtMs < reuseMs)
+    )
+      return remembered.status
     const current: RememberedProbe = {
       status: probe().then(
         (status) => {
@@ -112,19 +109,17 @@ export function createRustToolchainStatusCheck(
       ),
     }
     remembered = current
-    return current
+    return current.status
   }
   return async (wait) => {
-    const current = probeForCall()
-    if (!wait) return current.status
-    const status = await waitWithin(current.status, {
+    const answer = probeForCall()
+    if (!wait) return answer
+    const status = await waitWithin(answer, {
       timeoutMs: wait.waitMs,
       signal: neverAborted,
       sleep: sleepUntilAborted,
     })
-    if (status) return status
-    // The probe goes on; its answer is owed to the next call.
-    current.isOwedToNextCall = true
-    return stillRunningStatus(wait.waitMs)
+    // The probe goes on; its answer, once it arrives, serves calls for the reuse time like any other.
+    return status ?? stillRunningStatus(wait.waitMs, reuseMs)
   }
 }

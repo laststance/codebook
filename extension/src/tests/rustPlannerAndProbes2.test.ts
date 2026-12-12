@@ -5,11 +5,14 @@ import { test } from 'node:test'
 
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
+import type { RustToolchainStatus } from '../rustTestRuntimeTypes'
+import { createRustToolchainStatusCheck } from '../utils/createRustToolchainStatusCheck'
 import {
   planRustTestExecution,
   type RustTestExecutionPlan,
 } from '../utils/planRustTestExecution'
 
+import { defer } from './utils/defer'
 import { createLibraryClock } from './utils/libraryRouteFixture'
 import {
   createRustSpawner,
@@ -209,4 +212,89 @@ test('a declared test kind without a name plans the integration target whose roo
     name: 'api',
     srcRealPath: workspace.file('crates/core/tests/api.rs'),
   })
+})
+
+/** What the passive probe answers on a Mac whose Developer Mode is off. */
+const DEVELOPER_MODE_OFF: RustToolchainStatus = {
+  ready: false,
+  missing: [
+    'macOS Developer Mode is off: run `sudo DevToolsSecurity -enable`.',
+  ],
+  cargoVersion: 'cargo 1.100.0',
+  hasCargoManifest: true,
+  developerMode: 'disabled',
+  executables: { cargo: '/opt/cargo/bin/cargo' },
+}
+
+/** What the passive probe answers on a ready Mac. */
+const READY_TOOLCHAIN: RustToolchainStatus = {
+  ready: true,
+  missing: [],
+  cargoVersion: 'cargo 1.100.0',
+  hasCargoManifest: true,
+  developerMode: 'enabled',
+  executables: { cargo: '/opt/cargo/bin/cargo' },
+}
+
+// protects=a probe answer that arrived after a codebook_status wait passed is never given to a start made after the reuse time, so a learner who turned Developer Mode on is not refused on the old answer; fails_when=the late answer serves the next call whatever its age; no_claim=the run's own preparation probe before it builds
+test('a start after the reuse time probes again instead of taking a late status answer', async () => {
+  // Arrange
+  let nowMs = 0
+  let probes = 0
+  const late = defer<RustToolchainStatus>()
+  const check = createRustToolchainStatusCheck({
+    probe: () => {
+      probes += 1
+      return probes === 1 ? late.promise : Promise.resolve(READY_TOOLCHAIN)
+    },
+    now: () => nowMs,
+    reuseMs: 10_000,
+  })
+  const waiting = await check({ waitMs: 50 })
+  late.resolve(DEVELOPER_MODE_OFF)
+  await late.promise
+  nowMs = 60_000
+
+  // Act
+  const atStart = await check()
+
+  // Assert
+  assert.equal(waiting.ready, false)
+  assert.equal(probes, 2)
+  assert.deepEqual(atStart, READY_TOOLCHAIN)
+})
+
+// protects=a probe answer that arrived after a codebook_status wait passed serves every call, a start and a status call alike, for the reuse time counted from its arrival, and the call after that probes again; fails_when=the late answer is dropped before the reuse time, its age is counted from the probe's start, or it is kept past the reuse time; no_claim=an answer that arrived within the wait (createRustToolchainStatusCheck.test.ts)
+test('a late status answer serves calls for the reuse time counted from its arrival', async () => {
+  // Arrange
+  let nowMs = 0
+  let probes = 0
+  const late = defer<RustToolchainStatus>()
+  const check = createRustToolchainStatusCheck({
+    probe: () => {
+      probes += 1
+      return probes === 1 ? late.promise : Promise.resolve(READY_TOOLCHAIN)
+    },
+    now: () => nowMs,
+    reuseMs: 10_000,
+  })
+  await check({ waitMs: 50 })
+  nowMs = 30_000
+  late.resolve(DEVELOPER_MODE_OFF)
+  await late.promise
+  nowMs = 39_999
+
+  // Act
+  const atStart = await check()
+  const atStatus = await check({ waitMs: 50 })
+  const probesWithinReuse = probes
+  nowMs = 40_000
+  const afterReuse = await check({ waitMs: 50 })
+
+  // Assert
+  assert.deepEqual(atStart, DEVELOPER_MODE_OFF)
+  assert.deepEqual(atStatus, DEVELOPER_MODE_OFF)
+  assert.equal(probesWithinReuse, 1)
+  assert.equal(probes, 2)
+  assert.deepEqual(afterReuse, READY_TOOLCHAIN)
 })
