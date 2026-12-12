@@ -2167,6 +2167,9 @@ export const RUST_TOOLCHAIN_STATUS_WAIT_MS = 2_000
 /** How long Codebook waits for `lldb-dap` to acknowledge the `continue` that resumes a `rust-test` pause; past it the test's state is unknown and the run fails (`pause-failed`) instead of leaving `codebook_continue` waiting. */
 export const RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS = 10_000
 
+/** The most characters of one output line the Rust output tail holds whole, sixteen times what it shows of a line ({@link RUST_OUTPUT_TAIL_LINE_CHARS}): a line is masked and its private folders hidden on its whole text before it is cut for display, and a line that outgrows this bound is never shown in part but reads as one marker line ({@link createRustOutputTail}). Bounds the memory an unfinished line takes while it waits for its end. */
+export const RUST_OUTPUT_TAIL_RAW_LINE_CHARS = 65_536
+
 /** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
 export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
 /** The folder of node-script histories beside `node-servers.v1`, so older Codebooks never read it. */

@@ -485,8 +485,8 @@ test('the run hides private folders in captured values and keeps the rest of eac
 /** A line a test colors with an ANSI sequence, with a tab and a right-to-left override in it. */
 const COLORED_LINE = 'status \u001b[31mFAILED\u001b[0m\tby \u{202E}rorre'
 
-// protects=a tail line shows an ANSI color sequence, a tab and a right-to-left override as Rust escapes them, so the chat reads the sequence and no terminal sequence or reordering can hide text from it; fails_when=the tail keeps a control or bidirectional formatting character raw, drops it or turns it into a space; no_claim=what the terminal shows (its own test)
-test('a tail line shows an ANSI color sequence and a right-to-left override as Rust escapes them', async (context) => {
+// protects=a tail line leaves out an ANSI color sequence and shows a tab and a right-to-left override as Rust escapes them, so the chat reads the text the test colored and no reordering can hide text from it; fails_when=the tail keeps the color sequence, or keeps a control or bidirectional formatting character raw, drops it or turns it into a space; no_claim=what the terminal shows (its own test)
+test('a tail line leaves out an ANSI color sequence and shows a right-to-left override as Rust escapes it', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
@@ -497,11 +497,11 @@ test('a tail line shows an ANSI color sequence and a right-to-left override as R
 
   // Assert
   assert.deepEqual(harness.run.view().outputTail, [
-    'status \\u{1b}[31mFAILED\\u{1b}[0m\\tby \\u{202e}rorre',
+    'status FAILED\\tby \\u{202e}rorre',
   ])
 })
 
-// protects=the output terminal receives the test's colors as the test wrote them (masked only), while the tail escapes them; fails_when=the escaping of the tail reaches the terminal, so the learner sees `\u{1b}[31m` instead of red text; no_claim=how the editor's terminal renders the sequence
+// protects=the output terminal receives the test's colors as the test wrote them (masked only), while the tail leaves them out; fails_when=the tail's removal or escaping reaches the terminal, so the learner sees `\u{1b}[31m` instead of red text; no_claim=how the editor's terminal renders the sequence
 test('the output terminal receives the color sequence as the test wrote it', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
