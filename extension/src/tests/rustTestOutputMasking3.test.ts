@@ -265,3 +265,48 @@ test('a run without blanks longer than the hold reads masked in the terminal and
   assert.equal(terminalText(harness), '[masked]\r\n')
   assert.deepEqual(harness.run.view().outputTail, ['[masked]'])
 })
+
+// protects=a token that only a color sequence separates from the word before it (`key` + `ESC[32m` + the token) reaches rustTest.outputTail masked: a color change is a boundary for the token rule although the tail shows the text without it; fails_when=only the whole line is masked, as written (the sequence's `m` stands right before the token) and without its sequences (the `y` does), so neither pass sees where the token starts; no_claim=a token joined to a word with no sequence between them, which the shared token rule reads as one word, and the output terminal, whose shared redactor keeps its own token rule
+test('a token a color sequence separates from the word before it reads masked in the output tail', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output(`key\u001b[32m${GITHUB_TOKEN}\u001b[0m\r\n`)
+
+  // Assert
+  assert.deepEqual(harness.run.view().outputTail, ['key[masked]'])
+})
+
+// protects=a run without blanks longer than the 8 KiB hold reads `[masked]` also when it arrives whole with its line break in one output event, so the terminal and the tail show the same for the same text however the debugger split it; fails_when=the limit is applied only to a run that waited for more text, so a whole one goes to the shared redactor as it is and shows; no_claim=a run of exactly the hold's length, which shows
+test('a run without blanks longer than the hold that arrives whole with its line break reads masked', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output(`${'-'.repeat(OUTPUT_REDACTION_HOLD_LIMIT_CHARS + 1)}\n`)
+
+  // Assert
+  assert.equal(terminalText(harness), '[masked]\r\n')
+  assert.deepEqual(harness.run.view().outputTail, ['[masked]'])
+})
+
+// protects=a waiting run that outgrows the 8 KiB hold in the very output event that also brings the blank ending it reads `[masked]`, and the word after the blank shows; fails_when=the waiting run is joined to the event's text and handed on unchecked because the event holds a blank; no_claim=the text after the blank, which is ordinary output
+test('a waiting run that outgrows the hold in the event that ends it reads masked', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output('-'.repeat(OUTPUT_REDACTION_HOLD_LIMIT_CHARS))
+  harness.debug.output('- done\n')
+
+  // Assert
+  assert.equal(terminalText(harness), '[masked] done\r\n')
+  assert.deepEqual(harness.run.view().outputTail, ['[masked] done'])
+})

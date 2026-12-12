@@ -28,8 +28,8 @@ const TERMINAL_SEQUENCE =
 const OVERSIZED_LINE_MARKER = `[line not shown: longer than ${RUST_OUTPUT_TAIL_RAW_LINE_CHARS.toLocaleString('en-US')} characters]`
 
 /**
- * Gives one whole output line as the chat reads it, before its private folders are hidden: masked, with the terminal's escape sequences removed, masked again; a line longer than {@link RUST_OUTPUT_TAIL_RAW_LINE_CHARS} reads {@link OVERSIZED_LINE_MARKER}.
- * Why both masks: a token right after a color sequence (`ESC[32mghp_…`) follows the sequence's last letter, which a token pattern takes for the word the token continues, so only the line without sequences shows it; a sequence whose last character is the token's first (`ESC[g` + `hp_…`) would take that character with it, so only the line as written shows that one. The chat reads the line without sequences, since colors carry nothing there.
+ * Gives one whole output line as the chat reads it, before its private folders are hidden: masked as written, then each stretch between two of the terminal's escape sequences masked on its own, then the stretches joined without the sequences and masked again; a line longer than {@link RUST_OUTPUT_TAIL_RAW_LINE_CHARS} reads {@link OVERSIZED_LINE_MARKER}.
+ * Why three masks: a sequence whose last character is a token's first (`ESC[g` + `hp_…`) would take that character with it, so the line as written shows that token; a token that only a color change separates from the word before it (`key` + `ESC[32m` + `ghp_…`) follows a letter both with the sequence (its `m`) and without it (the `y`), so only the stretch after the sequence, read on its own, shows where it starts; a secret a sequence splits (`password=` + a color + the value) shows only in the joined line. The chat reads the line without sequences, since colors carry nothing there.
  * Called by {@link createRustOutputTail} for each line it keeps.
  * @param line - A whole line as the channel's redactor released it.
  * @returns The line's text for the tail, its folders not yet hidden.
@@ -39,7 +39,11 @@ const OVERSIZED_LINE_MARKER = `[line not shown: longer than ${RUST_OUTPUT_TAIL_R
 function lineForChat(line: string): string {
   if (line.length > RUST_OUTPUT_TAIL_RAW_LINE_CHARS)
     return OVERSIZED_LINE_MARKER
-  return redactSecretText(redactSecretText(line).replace(TERMINAL_SEQUENCE, ''))
+  // Each stretch between two sequences is masked on its own before the stretches are joined: a color change is a boundary for a token although the shown text has none.
+  const stretches = redactSecretText(line)
+    .split(TERMINAL_SEQUENCE)
+    .map((stretch) => redactSecretText(stretch))
+  return redactSecretText(stretches.join(''))
 }
 
 /**

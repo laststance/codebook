@@ -8,6 +8,12 @@ type OutputRedactor = ReturnType<typeof createOutputRedactor>
 /** A whitespace character, the same class the redactor reads a run by. */
 const WHITESPACE = /\s/
 
+/** A whole run without whitespace longer than {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}, counted as `String.length` counts, like the held run. */
+const OVERSIZED_RUN = new RegExp(
+  `\\S{${OUTPUT_REDACTION_HOLD_LIMIT_CHARS + 1},}`,
+  'g',
+)
+
 /**
  * Finds where the text after a text's last whitespace character starts.
  * Read back by hand, so a long run is scanned once, from its end.
@@ -26,7 +32,7 @@ function afterLastWhitespace(text: string): number {
 
 /**
  * Wraps one channel's output redactor so that no write it receives ends inside a word: each write hands it the text up to and including the last whitespace character seen, and the run without whitespace after it waits for more text.
- * Why: the shared redactor holds a trailing run back only when the run already shows a secret's start or two of its first characters, so a write that ends right after a token's first character (`using g` + `hp_…`) releases that character and then cannot recognize the rest; given whole words only, it sees every token whole. A held run longer than {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS} fails closed: it reads {@link REDACTION_MASK} and its remaining characters are dropped up to the next whitespace, so no part of it shows, which is less than the redactor itself releases of such a run.
+ * Why: the shared redactor holds a trailing run back only when the run already shows a secret's start or two of its first characters, so a write that ends right after a token's first character (`using g` + `hp_…`) releases that character and then cannot recognize the rest; given whole words only, it sees every token whole. A run longer than {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS} reads {@link REDACTION_MASK} whether it arrived whole or in parts, so the same text shows the same however the debugger split it. A held run that long fails closed: it reads {@link REDACTION_MASK} and its remaining characters are dropped up to the next whitespace, so no part of it shows, which is less than the redactor itself releases of such a run.
  * Called by {@link OwnedRustTestRun} for each channel of a Rust test's output; a word shows in the output terminal once a whitespace character ends it, or at the stream's end.
  * @param redactor - The channel's own redactor ({@link createOutputRedactor}); this wrapper is its only writer.
  * @returns A redactor with the same `write` and `end`.
@@ -69,7 +75,10 @@ export function createWordBoundaryRedactor(
       hold(held + rest)
       return ''
     }
-    const released = redactor.write(held + rest.slice(0, wordsEnd))
+    // A run that outgrew the hold reads the mask also when its end came with this chunk, so the same text shows the same however it was split.
+    const released = redactor.write(
+      (held + rest.slice(0, wordsEnd)).replace(OVERSIZED_RUN, REDACTION_MASK),
+    )
     hold(rest.slice(wordsEnd))
     return released
   }
