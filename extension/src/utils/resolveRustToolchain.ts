@@ -270,7 +270,7 @@ async function checkMacDeveloperMode(
 }
 
 /**
- * Probes passive Rust toolchain prerequisites (`cargo`, `rustc`, `lldb-dap`, macOS `DevToolsSecurity`, and root `Cargo.toml` presence) without running any repository build or `cargo metadata` command. A workspace without a root `Cargo.toml` is answered from that one `stat`, with no process and no folder.
+ * Probes passive Rust toolchain prerequisites (`cargo`, `rustc`, `lldb-dap`, macOS `DevToolsSecurity`, and root `Cargo.toml` presence) without running any repository build or `cargo metadata` command. Windows is answered not ready with no file read, and a workspace without a root `Cargo.toml` from that one `stat`, both with no process and no folder ({@link statusWithoutProbing}).
  *
  * Why it exists: `codebook_status` must report whether `rust-test` can run on this machine without executing workspace-controlled Cargo hooks or untrusted `Cargo.toml` code.
  * Called by `StudyEnvironment` for `codebook_status` and by `OwnedRustTestRun` before preparing a run.
@@ -292,6 +292,48 @@ export async function probeRustToolchain(
   deps: ResolveRustToolchainDependencies = {},
 ): Promise<RustToolchainStatus> {
   const platform = deps.platform ?? process.platform
+  const answered = await statusWithoutProbing(
+    workspace,
+    platform,
+    deps.fileExists ?? defaultFileExists,
+  )
+  if (answered) return answered
+  const probeFolder = deps.probe
+    ? tmpdir()
+    : await mkdtemp(join(tmpdir(), 'codebook-rust-probe-'))
+  const probe =
+    deps.probe ??
+    createDefaultProbe(
+      buildRustEnvironment(deps.env ?? process.env),
+      signal,
+      deps.spawner,
+      deps.clock,
+    )
+  try {
+    return await probeTools(probe, probeFolder, platform, deps)
+  } finally {
+    if (!deps.probe)
+      await rm(probeFolder, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/**
+ * Answers the toolchain status of a workspace that needs no tool probe, before any process or folder: Windows, where this version does not run Rust tests, and a workspace with no root `Cargo.toml`.
+ * Called by {@link probeRustToolchain} first.
+ * @param workspace - Opened repository root.
+ * @param platform - The editor host's system.
+ * @param fileExists - Whether a path is a regular file.
+ * @returns
+ * - On Windows: not ready with {@link WINDOWS_UNSUPPORTED_SENTENCE}, `hasCargoManifest: false` (not read), with no file read
+ * - Without a root `Cargo.toml`: not ready, `hasCargoManifest: false`, from that one `stat`
+ * - `undefined` when the tools must be probed
+ * @example await statusWithoutProbing('/repo', 'win32', fileExists) // => { ready: false, missing: ['Rust test runs are not available on Windows in this version of Codebook.'], hasCargoManifest: false, executables: {} }
+ */
+async function statusWithoutProbing(
+  workspace: string,
+  platform: NodeJS.Platform,
+  fileExists: (path: string) => Promise<boolean>,
+): Promise<RustToolchainStatus | undefined> {
   // This version captures Cargo's environment through `/bin/sh` and debugs only on macOS and Linux: Windows is refused before any file or process.
   if (platform === 'win32')
     return {
@@ -300,48 +342,53 @@ export async function probeRustToolchain(
       hasCargoManifest: false,
       executables: {},
     }
+  // A workspace that is no Cargo workspace (every JavaScript repository `codebook_status` reads) costs no process and no folder.
+  if (await fileExists(join(workspace, 'Cargo.toml'))) return undefined
+  return {
+    ready: false,
+    missing: ['The opened workspace has no root Cargo.toml.'],
+    hasCargoManifest: false,
+    executables: {},
+  }
+}
+
+/**
+ * Probes `cargo`, `rustc`, `lldb-dap` and, on macOS, Developer Mode, and words what is missing.
+ * Called by {@link probeRustToolchain} once a probe folder exists.
+ * @param probe - The tool probe.
+ * @param probeFolder - The folder every probe runs in.
+ * @param platform - The editor host's system.
+ * @param deps - The home folder and editor environment, when a test gives them.
+ * @returns The toolchain status of a Cargo workspace.
+ * @example await probeTools(probe, '/tmp/codebook-rust-probe-x', 'darwin', {}) // => { ready: true, missing: [], hasCargoManifest: true, … }
+ */
+async function probeTools(
+  probe: RustToolProbe,
+  probeFolder: string,
+  platform: NodeJS.Platform,
+  deps: Pick<ResolveRustToolchainDependencies, 'home' | 'env'>,
+): Promise<RustToolchainStatus> {
   const home = deps.home ?? homedir()
   const inheritedEnv = deps.env ?? process.env
-  const restrictedEnv = buildRustEnvironment(inheritedEnv)
-  const fileExists = deps.fileExists ?? defaultFileExists
-  // A workspace that is no Cargo workspace (every JavaScript repository `codebook_status` reads) costs no process and no folder.
-  if (!(await fileExists(join(workspace, 'Cargo.toml'))))
-    return {
-      ready: false,
-      missing: ['The opened workspace has no root Cargo.toml.'],
-      hasCargoManifest: false,
-      executables: {},
-    }
-  const probeFolder = deps.probe
-    ? tmpdir()
-    : await mkdtemp(join(tmpdir(), 'codebook-rust-probe-'))
-  const probe =
-    deps.probe ??
-    createDefaultProbe(restrictedEnv, signal, deps.spawner, deps.clock)
-  try {
-    const [cargo, rustc, lldbDap, developerMode] = await Promise.all([
-      findToolByVersion(
-        cargoBinaryCandidates('cargo', home, platform, inheritedEnv),
-        probe,
-        probeFolder,
-      ),
-      findToolByVersion(
-        cargoBinaryCandidates('rustc', home, platform, inheritedEnv),
-        probe,
-        probeFolder,
-      ),
-      findLldbDap(probe, probeFolder, platform, inheritedEnv),
-      platform === 'darwin'
-        ? checkMacDeveloperMode(probe, probeFolder)
-        : Promise.resolve(undefined),
-    ])
-    const tools = { cargo, rustc, lldbDap }
-    const missing = missingPrerequisites(tools, platform, developerMode)
-    return toolchainStatus(tools, missing, developerMode)
-  } finally {
-    if (!deps.probe)
-      await rm(probeFolder, { recursive: true, force: true }).catch(() => {})
-  }
+  const [cargo, rustc, lldbDap, developerMode] = await Promise.all([
+    findToolByVersion(
+      cargoBinaryCandidates('cargo', home, platform, inheritedEnv),
+      probe,
+      probeFolder,
+    ),
+    findToolByVersion(
+      cargoBinaryCandidates('rustc', home, platform, inheritedEnv),
+      probe,
+      probeFolder,
+    ),
+    findLldbDap(probe, probeFolder, platform, inheritedEnv),
+    platform === 'darwin'
+      ? checkMacDeveloperMode(probe, probeFolder)
+      : Promise.resolve(undefined),
+  ])
+  const tools = { cargo, rustc, lldbDap }
+  const missing = missingPrerequisites(tools, platform, developerMode)
+  return toolchainStatus(tools, missing, developerMode)
 }
 
 /**
