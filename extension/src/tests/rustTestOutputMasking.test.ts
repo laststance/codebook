@@ -291,6 +291,28 @@ test('a stderr line split across two output events reads as one tail line', asyn
   ])
 })
 
+// protects=the run-timeout failure says what the limit counts: the test's running time in all, its pauses left out; fails_when=the message says the test ran that long without pausing, which a test that paused between two shorter runs never did; no_claim=the 60 s value itself
+test('the run-timeout failure says the test ran 60 seconds in all outside its pauses', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+  harness.clock.advance(40_000)
+  const identity = harness.debug.hit(0)
+  await harness.run.continue(identity)
+
+  // Act
+  harness.clock.advance(20_000)
+
+  // Assert
+  const failure = harness.run.view().runFailure
+  assert.equal(failure?.details?.reason, 'run-timeout')
+  assert.equal(
+    failure?.message,
+    'The Rust test ran for 60 seconds in all, outside its pauses, without ending.',
+  )
+})
+
 // protects=the run resource quotes the output tail exactly as the run kept it: no leading `Error: ` dropped, no spaces collapsed, no line trimmed; fails_when=the projection passes each tail line through the service's cause sanitizer; no_claim=the run's own masking (the tests above)
 test('the projection quotes the output tail as the run kept it, with no cause rewording', () => {
   // Arrange

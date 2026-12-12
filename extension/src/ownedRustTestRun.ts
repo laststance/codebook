@@ -494,7 +494,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.handleFailure(
       new StudyError(
         'RUST_TEST_FAILED',
-        `The Rust test ran for more than ${RUST_TEST_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s without pausing or ending.`,
+        `The Rust test ran for ${RUST_TEST_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} seconds in all, outside its pauses, without ending.`,
         undefined,
         undefined,
         undefined,
