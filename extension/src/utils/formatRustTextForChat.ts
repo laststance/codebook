@@ -18,14 +18,15 @@ const HEXADECIMAL_RADIX = 16
 
 /**
  * Writes each backslash, control character and bidirectional formatting character of a text as Rust source escapes it (`\\`, `\n`, `\r`, `\t`, any other as `\u{…}` with its code point in lowercase hexadecimal); every other character stays as it is.
- * Called by {@link formatRustTextForChat}, last.
+ * Why it is exported: a learner secret the chat must not read is matched in every form a display may carry it, this one included, so {@link expandLearnerSecretForms} passes each secret through it, and the mask of a Rust run's output and values needs no knowledge of who escaped them.
+ * Called by {@link formatRustTextForChat}, last, and by {@link expandLearnerSecretForms}.
  * @param text - Any text.
  * @returns The text with no backslash, control or bidirectional formatting character left unescaped.
  * @example
  * escapeRustText('C:\\temp\n') // => 'C:\\\\temp\\n'
  * escapeRustText('\u001b[31m') // => '\\u{1b}[31m'
  */
-function escapeRustText(text: string): string {
+export function escapeRustText(text: string): string {
   return text.replace(
     ESCAPED_CHARACTER,
     (character) =>

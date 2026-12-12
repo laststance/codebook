@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import type { DebugProtocol } from '@vscode/debugprotocol'
+
 import { createRustOutputTail } from '../utils/createRustOutputTail'
+import { inspectRustVariables } from '../utils/inspectRustVariables'
+import { maskLearnerSecretData } from '../utils/maskLearnerSecretData'
+import { maskLearnerSecretJsonText } from '../utils/maskLearnerSecretJsonText'
 import { createRootHider } from '../utils/sanitizeCause'
 
 import { rustTestRunHarness } from './utils/rustTestRunHarness'
@@ -10,6 +15,8 @@ import { createRustWorkspace } from './utils/rustWorkspaceFixture'
 // Credential-shaped fixtures are joined at run time, so this file holds no literal a secret scanner takes for a real credential.
 /** A GitHub-shaped token: the prefix and 24 characters, long enough for the token rule. */
 const GITHUB_TOKEN = ['ghp', 'pw'.repeat(12)].join('_')
+/** A learner secret that holds a backslash: `pw\pw`. */
+const LEARNER_SECRET = ['pw', 'pw'].join('\\')
 
 /** The window's private roots of the tail tests: `/Users/learner` as home. */
 const HOME_ROOTS = { storage: [], home: '/Users/learner' }
@@ -113,4 +120,54 @@ test('a token whose first letter a terminal sequence would take shows no part in
   assert.equal(lines.length, 1)
   assert.equal(lines[0]?.startsWith('token: '), true)
   assert.equal(lines[0]?.includes('pwpw'), false)
+})
+
+// protects=a learner secret that holds a backslash is masked in the output tail as the MCP answer serves it, as data and as JSON text, although the tail writes its backslash doubled; fails_when=the learner-secret mask knows the raw, URL-encoded and HTML-encoded forms only, so `pw\\pw` reaches the chat; no_claim=a secret the tail's 4,096-character cut splits
+test('a learner secret holding a backslash is masked in the output tail the chat receives', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+  const secrets = new Set([LEARNER_SECRET])
+
+  // Act
+  harness.debug.output(`signed in with ${LEARNER_SECRET}\r\n`)
+  const outputTail = harness.run.view().outputTail
+  const asData = maskLearnerSecretData({ outputTail }, secrets)
+  const asJsonText = maskLearnerSecretJsonText(
+    JSON.stringify({ outputTail }),
+    secrets,
+  )
+
+  // Assert
+  assert.deepEqual(asData.outputTail, ['signed in with [masked]'])
+  assert.equal(asJsonText, '{"outputTail":["signed in with [masked]"]}')
+})
+
+// protects=a learner secret that holds a backslash is masked in a captured value as the MCP answer serves it, although the inspector writes its backslash doubled; fails_when=the learner-secret mask does not know the Rust-escaped form; no_claim=how lldb-dap's formatter writes a backslash (taken here as the raw character)
+test('a learner secret holding a backslash is masked in a captured value the chat receives', async () => {
+  // Arrange
+  const locals: DebugProtocol.Variable[] = [
+    {
+      name: 'typed',
+      value: `"${LEARNER_SECRET}"`,
+      type: '&str',
+      variablesReference: 0,
+    },
+  ]
+  const inspected = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    [{ name: 'Locals', variablesReference: 1, expensive: false }],
+    [{ path: 'typed', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+
+  // Act
+  const served = maskLearnerSecretData(
+    inspected.facts,
+    new Set([LEARNER_SECRET]),
+  )
+
+  // Assert
+  assert.equal(served[0]?.display, '"[masked]"')
 })
