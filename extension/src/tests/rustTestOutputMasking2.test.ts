@@ -317,3 +317,35 @@ test('the debugger hides private folders in a captured value with the hider of i
     '"found:\\n<workspace>/crates/a\\n\\t~/notes.txt"',
   )
 })
+
+// protects=a backslash a captured value holds reads doubled, so `\n` in a display is always a line break the value holds and `\\n` a backslash and an `n` (a lexer test's input), as Rust's own escaping writes them; fails_when=the backslash is left as it is, so both values read `\n`; no_claim=how lldb-dap's formatter writes a backslash (taken here as the raw character)
+test('a backslash a captured value holds reads doubled, apart from a line break it holds', async () => {
+  // Act
+  const facts = await inspectSource('"a\\nb\nc"')
+
+  // Assert
+  assert.deepEqual(facts, [
+    {
+      path: 'source',
+      mode: 'value',
+      display: '"a\\\\nb\\nc"',
+      type: 'alloc::string::String',
+    },
+  ])
+})
+
+// protects=a backslash in an output line reads doubled in rustTest.outputTail, so a written-out control character (`\u{1b}`) never reads like text the test printed; fails_when=the tail leaves a backslash as it is; no_claim=what the terminal shows (the test's own text, masked only)
+test('a backslash in an output line reads doubled in the output tail', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output('wrote C:\\temp\\new and \\u{1b}\r\n')
+
+  // Assert
+  assert.deepEqual(harness.run.view().outputTail, [
+    'wrote C:\\\\temp\\\\new and \\\\u{1b}',
+  ])
+})

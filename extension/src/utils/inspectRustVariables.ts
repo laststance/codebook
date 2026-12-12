@@ -98,7 +98,7 @@ async function walkRustPath(
 }
 
 /**
- * Turns one walked variable into its fact, its display as the chat receives it: the value or type masked, then its private folders hidden and its control characters escaped ({@link formatRustTextForChat}), the type kept when short enough.
+ * Turns one walked variable into its fact, its display as the chat receives it: the value or type masked, then its private folders hidden and its backslashes and control characters escaped ({@link formatRustTextForChat}), the type kept when short enough.
  * Called by {@link inspectRustVariables} for each declared inspection.
  * @param inspection - The declared path and mode.
  * @param match - The variable the path reached, and whether a sibling names it a secret.
@@ -180,7 +180,7 @@ function keptTypeOf(type: string | undefined): { type?: string } {
  * @param inspections - Declared paths and modes (`value` or `type`) from the run configuration.
  * @param signal - Aborts reads immediately when the pause resumes or the run stops.
  * @param hideRoots - Hides the window's private folders in each display, before its control characters are escaped (the run's own hider, which the debugger hands on); without it a display keeps them.
- * @returns Captured redacted facts, each display with its private folders hidden and its control characters written as Rust escapes them, and any required inspections (`<mode>:<path>`) that were unavailable.
+ * @returns Captured redacted facts, each display with its private folders hidden and its backslashes and control characters written as Rust escapes them, and any required inspections (`<mode>:<path>`) that were unavailable.
  *
  * @example
  * ```ts

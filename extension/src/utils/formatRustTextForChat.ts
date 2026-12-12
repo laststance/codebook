@@ -1,12 +1,13 @@
 /**
- * The C0 and C1 control characters, DEL, and the Unicode bidirectional formatting characters that reorder what a reader sees (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069).
+ * A backslash, the C0 and C1 control characters, DEL, and the Unicode bidirectional formatting characters that reorder what a reader sees (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069).
  * Written as `\u{…}` escapes with the `u` flag: the formatter rewrites a `\uXXXX` escape of a printable character into the raw character, which would put invisible characters in this source.
  */
 const ESCAPED_CHARACTER =
-  /[\u{0}-\u{1F}\u{7F}-\u{9F}\u{61C}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}]/gu
+  /[\\\u{0}-\u{1F}\u{7F}-\u{9F}\u{61C}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}]/gu
 
-/** The control characters Rust source writes with a one-letter escape. */
+/** The characters Rust source writes with a one-letter escape, the backslash among them, so a written-out line break never reads like a backslash and an `n` the text holds. */
 const SHORT_ESCAPES: Readonly<Record<string, string>> = {
+  '\\': '\\\\',
   '\n': '\\n',
   '\r': '\\r',
   '\t': '\\t',
@@ -16,15 +17,16 @@ const SHORT_ESCAPES: Readonly<Record<string, string>> = {
 const HEXADECIMAL_RADIX = 16
 
 /**
- * Gives a text a Rust test produced (a captured value, an output line) as the chat receives it: the window's private folders hidden first, then each control character and bidirectional formatting character written as Rust source escapes it (`\n`, `\r`, `\t`, any other as `\u{…}` with its code point in lowercase hexadecimal). Every other character, repeated spaces included, stays as it is.
- * Why: the folders are matched on the text as written, since an escaped line break (`\n`) puts a letter right before a path that a raw line break does not, so hiding after escaping would leave that path in full; doing both here, in this order, leaves no caller a way to do them the other way round. Escaping keeps each line break and tab visible in the chat instead of a space and keeps a terminal sequence or a reordering from hiding text.
+ * Gives a text a Rust test produced (a captured value, an output line) as the chat receives it: the window's private folders hidden first, then each backslash, control character and bidirectional formatting character written as Rust source escapes it (`\\`, `\n`, `\r`, `\t`, any other as `\u{…}` with its code point in lowercase hexadecimal). Every other character, repeated spaces included, stays as it is.
+ * Why: the folders are matched on the text as written, since an escaped line break (`\n`) puts a letter right before a path that a raw line break does not, so hiding after escaping would leave that path in full; doing both here, in this order, leaves no caller a way to do them the other way round. Escaping keeps each line break and tab visible in the chat instead of a space, keeps a terminal sequence or a reordering from hiding text, and a doubled backslash keeps a written-out line break apart from a backslash and an `n` the text holds.
  * Called, after the text's secrets are masked, by {@link inspectRustVariables} for each fact's display and by {@link createRustOutputTail} for each kept output line.
  * @param text - A display as the debugger read it, or an output line as the test wrote it, its secrets already masked.
  * @param hideRoots - Hides the window's private folders ({@link createRootHider}); the identity hides none.
- * @returns The text without private folders and with no control or bidirectional formatting character left unescaped.
+ * @returns The text without private folders and with no backslash, control or bidirectional formatting character left unescaped.
  * @example
  * const hideRoots = createRootHider({ storage: [], home: '/Users/ada' })
  * formatRustTextForChat('"found:\n/Users/ada/a.rs\tx  y"', hideRoots) // => '"found:\\n~/a.rs\\tx  y"'
+ * formatRustTextForChat('"a\\nb"', hideRoots) // => '"a\\\\nb"'
  * formatRustTextForChat('\u001b[31mFAILED\u001b[0m by \u{202E}x', hideRoots) // => '\\u{1b}[31mFAILED\\u{1b}[0m by \\u{202e}x'
  */
 export function formatRustTextForChat(
