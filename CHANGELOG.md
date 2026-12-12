@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.170.0] - 2026-12-12 (development candidate)
+
+Cycle 0174 ([Issue #438](https://github.com/laststance/codebook/issues/438)), a bug-fix cycle. **Opening the Study workspace while a non-page run's live output terminal occupies the left column now adopts that column beside your source in Cursor without timing out, fresh non-page runs no longer fail when VS Code or Cursor auto-locks the new terminal column, and stopping a run stays within its stop deadline even when the editor's layout queue is busy (study format 28, MCP API 1.51 unchanged).**
+
+### Fixed
+
+- **Opening Study adopts an active left-column output terminal beside focused Cursor Agent chat.** When a live test, script or server run is showing its read-only output terminal in the left editor column beside source on the right while Cursor's Agent chat holds keyboard focus, opening the Study workspace now confirms main-editor focus without borrowing floating editor windows, opens the Application view in that left column while keeping your source on the right, and returns keyboard focus to the chat instead of timing out.
+- **Fresh runs without a browser page finalize cleanly when the editor auto-locks editor terminals.** Starting a Vitest or Bun test run, Node script run or Node server run without Study open beforehand no longer rejects the host's silent lock no-op when VS Code or Cursor has `workbench.editor.autoLockGroups` enabled for `terminalEditor` (the default); Codebook accepts the already-locked single-terminal column once two checked lock passes confirm it.
+- **Stopping a non-page run stays within its 10-second stop deadline.** Closing and retiring the run's output terminal now shares the run's 10-second stop deadline so a blocked layout queue cannot hold Stop past that limit. Unfinished cleanup continues safely in the background after re-verifying column ownership, waits for native tab removal when the terminal process closes first, re-locks a reused Application column if its terminal tab was dismissed, and keeps a failed native terminal disposal retryable on a later stop.
+
 ## [0.2.169.0] - 2026-12-12 (development candidate)
 
 Cycle 0173 ([Issue #434](https://github.com/laststance/codebook/issues/434)), a feature cycle. **Live explanations and saved replays now open side by side by default, runs without a browser page show their output in the left editor column instead of the bottom panel, debug attaches no longer reopen the bottom panel, and your manual split changes stay across runs until you restore the default layout (study format 28, MCP API 1.51 unchanged).**

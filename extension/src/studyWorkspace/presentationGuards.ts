@@ -1401,10 +1401,14 @@ export class PresentationGuards {
     const group = vscode.window.tabGroups.activeTabGroup,
       activeTab = group.activeTab
     const heldUri = this.textTabUriHeldByAnotherPart(activeTab, group)
-    // Beside a request no pane's control made a Study pane's tab named without an active pane is held by the chat, as a learner's file is (rows 628, 638); a moved pane's tab may be a preview, which says nothing of the chat. The Repository Wiki's tab named while its panel is not active is held by the chat for every request (row 680).
+    // Beside a request no pane's control made a Study pane's or owned output-terminal tab named without an active pane is held by the chat, as a learner's file is (rows 628, 638); a moved pane's tab may be a preview, which says nothing of the chat. The Repository Wiki's tab named while its panel is not active is held by the chat for every request (row 680).
     const paneHeldByChat =
-      (withoutPanePress && this.isStudyPaneInput(activeTab?.input)) ||
-      this.isWikiTabWithoutKeyboard(activeTab)
+      this.isOwnedPaneHeldByChat(
+        group,
+        activeTab,
+        withoutPanePress,
+        namesEmptyGroupHeldByChat,
+      ) || this.isWikiTabWithoutKeyboard(activeTab)
     // Cursor's Agent chat input has the keyboard while the editor names a main group that shows no tab at all (the empty destination of a run's stop files, Cycle 0134 N3 round 2): no tab is remembered, and the chat itself gets the keyboard back.
     const emptyGroupHeldByChat =
       namesEmptyGroupHeldByChat &&
@@ -1415,6 +1419,7 @@ export class PresentationGuards {
     const tab = paneHeldByChat
       ? activeTab
       : this.foreignTabToReturnTo(
+          group,
           activeTab,
           activatedByClose,
           heldByAnotherPart,
@@ -1467,9 +1472,7 @@ export class PresentationGuards {
       const leftByMeasurement =
         this.host.mainEditorFocusBorrows !== borrowsBefore &&
         !this.showsLearnersOtherTabInFirstGroup() &&
-        (active.viewColumn === vscode.ViewColumn.One ||
-          active.viewColumn === target?.viewColumn ||
-          this.isFirstGroupEditorUnderAnotherPartsName(active))
+        this.isGroupLeftByMeasurement(active, target)
       // The preparation of an Application beside the chat focused the group beside the view itself, so that the stop files open there: the keyboard stands in that group as Codebook's own placement left it, never as the learner's choice (Cycle 0134 N2); the learner's own newer click or key is still checked below.
       const leftByDestinationFocus =
         this.host.stopFileDestinationFocuses !== destinationFocusesBefore &&
@@ -2196,21 +2199,81 @@ export class PresentationGuards {
     return this.isTextTabHeldByAnotherPart(tab, group) ? namedUri : undefined
   }
 
+  /** Reports whether `active` is where a main-editor grid measurement borrow left keyboard focus (Column 1, the remembered target column, a Column-1 editor under another part's stale name, or a Column-2+ borrowed source beside an owned output terminal). */
+  private isGroupLeftByMeasurement(
+    active: vscode.TabGroup,
+    target: vscode.TabGroup | undefined,
+  ): boolean {
+    if (
+      active.viewColumn === vscode.ViewColumn.One ||
+      active.viewColumn === target?.viewColumn
+    )
+      return true
+    return (
+      this.isFirstGroupEditorUnderAnotherPartsName(active) ||
+      this.host.isBorrowedMeasurementSource(active)
+    )
+  }
+
+  /** Reports whether `activeTab` is a chat-held owned output terminal eligible for chat-focus retention. */
+  private isEligibleChatHeldOutputTerminal(
+    group: vscode.TabGroup,
+    activeTab: vscode.Tab,
+    eligible: boolean,
+  ): boolean {
+    return eligible && this.isChatHeldOutputTerminalTab(group, activeTab)
+  }
+
+  /** Reports whether `activeTab` in `group` is a Codebook Study pane (for `withoutPanePress` entries) or a chat-held owned output terminal (for `withoutPanePress` or `namesEmptyGroupHeldByChat` entries such as `StudyWorkspace.open()`). */
+  private isOwnedPaneHeldByChat(
+    group: vscode.TabGroup,
+    activeTab: vscode.Tab | undefined,
+    withoutPanePress: boolean,
+    namesEmptyGroupHeldByChat: boolean,
+  ): boolean {
+    if (!activeTab) return false
+    if (withoutPanePress && this.isStudyPaneInput(activeTab.input)) return true
+    return this.isEligibleChatHeldOutputTerminal(
+      group,
+      activeTab,
+      withoutPanePress || namesEmptyGroupHeldByChat,
+    )
+  }
+
+  /** Reports whether `tab` in `group` is a Codebook-owned output terminal named while a separate chat part holds keyboard focus (Cursor N62), never suppressing normal learner focus return in hosts without a separate chat part. */
+  private isChatHeldOutputTerminalTab(
+    group: vscode.TabGroup,
+    tab: vscode.Tab,
+  ): boolean {
+    if (!this.host.isOwnedOutputTerminalTab(group, tab)) return false
+    return this.host.chatPartHasKeyboard()
+  }
+
+  /** Reports whether `tab` in `group` is a Codebook-owned pane or chat-held live output-terminal tab that holds no foreign learner focus. */
+  private isOwnedCodebookTab(group: vscode.TabGroup, tab: vscode.Tab): boolean {
+    return (
+      this.isStudyPaneInput(tab.input) ||
+      this.isChatHeldOutputTerminalTab(group, tab)
+    )
+  }
+
   /**
-   * Says whether a tab is Codebook's own and has no focus to give back: a captured source without a text editor, or a Study pane's tab; the last condition of {@link isTabWithoutFocusReturn}.
-   * The editor can still name a Study pane's tab as the active one while another editor part has the keyboard: that is no foreign tab to return to (an arrangement of the live panes no pane's control asked for reads it as the chat's place before it asks this, {@link retainForeignTabFocus}'s `withoutPanePress`). A captured source without a text editor has no focus that could be kept.
+   * Says whether a tab is Codebook's own and has no focus to give back: a captured source without a text editor, a Study pane's tab, or Codebook's own read-only output terminal tab while a separate chat part holds keyboard focus; the last condition of {@link isTabWithoutFocusReturn}.
+   * The editor can still name a Study pane's or output terminal's tab as the active one while another editor part has the keyboard: that is no foreign tab to return to (an arrangement of the live panes no pane's control asked for reads it as the chat's place before it asks this, {@link retainForeignTabFocus}'s `withoutPanePress`). A captured source without a text editor has no focus that could be kept.
+   * @param group - The active group containing `tab`.
    * @param tab - The tab the editor names as active.
    * @param heldByAnotherPart - Whether another editor part holds the keyboard over that tab's visible text editor.
-   * @returns `true` for a captured source that is not held by another part, and for an Application or Study pane's tab.
-   * @example this.isCodebookTabWithoutFocus(tab, false)
+   * @returns `true` for a captured source that is not held by another part, and for an Application, Study, or chat-held owned output-terminal tab.
+   * @example this.isCodebookTabWithoutFocus(group, tab, false)
    */
   private isCodebookTabWithoutFocus(
+    group: vscode.TabGroup,
     tab: vscode.Tab,
     heldByAnotherPart: boolean,
   ): boolean {
     return (
       (this.host.isCapturedSourceInput(tab.input) && !heldByAnotherPart) ||
-      this.isStudyPaneInput(tab.input)
+      this.isOwnedCodebookTab(group, tab)
     )
   }
 
@@ -2244,13 +2307,15 @@ export class PresentationGuards {
 
   /**
    * Says whether the active tab is one {@link retainForeignTabFocus} gives no focus back to; asked by {@link foreignTabToReturnTo}.
+   * @param group - The active group containing `tab`.
    * @param tab - The tab the editor names as active.
    * @param activatedByClose - The tab the editor activated in place of a focused leftover tab this selection just closed.
    * @param heldByAnotherPart - Whether another editor part holds the keyboard over that tab's visible text editor.
    * @returns `true` for the tab activated by that close, a preview, and a tab {@link isCodebookTabWithoutFocus} names.
-   * @example this.isTabWithoutFocusReturn(tab, undefined, false)
+   * @example this.isTabWithoutFocusReturn(group, tab, undefined, false)
    */
   private isTabWithoutFocusReturn(
+    group: vscode.TabGroup,
     tab: vscode.Tab,
     activatedByClose: vscode.Tab | undefined,
     heldByAnotherPart: boolean,
@@ -2258,26 +2323,33 @@ export class PresentationGuards {
     return (
       tab === activatedByClose ||
       tab.isPreview ||
-      this.isCodebookTabWithoutFocus(tab, heldByAnotherPart)
+      this.isCodebookTabWithoutFocus(group, tab, heldByAnotherPart)
     )
   }
 
   /**
    * Finds the foreign tab whose group gets the keyboard back after an arrangement; asked by {@link retainForeignTabFocus} about the active tab.
+   * @param group - The active group containing `tab`.
    * @param tab - The tab the editor names as active, if any.
    * @param activatedByClose - The tab the editor activated in place of a focused leftover tab this selection just closed.
    * @param heldByAnotherPart - Whether another editor part holds the keyboard over that tab's visible text editor.
    * @returns The tab, or `undefined` when no tab is active or {@link isTabWithoutFocusReturn} holds for it.
-   * @example const tab = this.foreignTabToReturnTo(group.activeTab, activatedByClose, heldByAnotherPart)
+   * @example const tab = this.foreignTabToReturnTo(group, group.activeTab, activatedByClose, heldByAnotherPart)
    */
   private foreignTabToReturnTo(
+    group: vscode.TabGroup,
     tab: vscode.Tab | undefined,
     activatedByClose: vscode.Tab | undefined,
     heldByAnotherPart: boolean,
   ): vscode.Tab | undefined {
     if (
       !tab ||
-      this.isTabWithoutFocusReturn(tab, activatedByClose, heldByAnotherPart)
+      this.isTabWithoutFocusReturn(
+        group,
+        tab,
+        activatedByClose,
+        heldByAnotherPart,
+      )
     )
       return undefined
     return tab
@@ -3298,11 +3370,13 @@ export class PresentationGuards {
       )
     }
     this.followCreatedSourceGroup(current, issuedColumnShift)
+    this.carryStopDestinationMainIdentity(event, current, previous)
     this.observedEditorGroups = current.map((group) => ({
       group,
       column: group.viewColumn,
       tabCount: group.tabs.length,
     }))
+    this.host.pruneKnownMainEditorGroups(current)
   }
 
   /**
@@ -3576,6 +3650,60 @@ export class PresentationGuards {
       this.createdSourceWrapperIdentity(group, previous) ??
       this.ownedOutputTerminalWrapperIdentity(group, current, previous)
     )
+  }
+
+  /** Reports whether `prior` was an empty group at `group.viewColumn` whose wrapper object left `current`. */
+  private isReplacedEmptyEntry(
+    group: vscode.TabGroup,
+    prior: PresentationGuards['observedEditorGroups'][number] | undefined,
+    current: readonly vscode.TabGroup[],
+  ): prior is PresentationGuards['observedEditorGroups'][number] {
+    return (
+      prior !== undefined &&
+      prior.column === group.viewColumn &&
+      prior.tabCount === 0 &&
+      !current.includes(prior.group)
+    )
+  }
+
+  /** Resolves the prior empty stop-destination identity replaced in place by `group`, if any. */
+  private replacedStopDestinationIdentity(
+    group: vscode.TabGroup,
+    prior: PresentationGuards['observedEditorGroups'][number] | undefined,
+    current: readonly vscode.TabGroup[],
+  ): symbol | undefined {
+    if (!this.isReplacedEmptyEntry(group, prior, current)) return undefined
+    const oldId = this.host.editorGroupIdentities.get(prior.group)
+    return oldId && this.host.outputTerminalStopDestinationIdentities.has(oldId)
+      ? oldId
+      : undefined
+  }
+
+  /** Transfers main-editor membership (without reusing `editorGroupIdentities`) when Cursor replaces an empty `createOutputTerminalStopDestination` group's wrapper in place. */
+  private transferStopDestinationIfReplaced(
+    group: vscode.TabGroup,
+    prior: PresentationGuards['observedEditorGroups'][number] | undefined,
+    current: readonly vscode.TabGroup[],
+  ): void {
+    const oldId = this.replacedStopDestinationIdentity(group, prior, current)
+    const newId = this.host.editorGroupIdentities.get(group)
+    if (!oldId || !newId) return
+    this.host.knownMainEditorGroupIdentities.add(newId)
+    this.host.outputTerminalStopDestinationIdentities.delete(oldId)
+    if (group.tabs.length === 0)
+      this.host.outputTerminalStopDestinationIdentities.add(newId)
+  }
+
+  /** Carries `knownMainEditorGroupIdentities` across Cursor's in-place wrapper replacement for empty right-hand stop-destination columns created by `createOutputTerminalStopDestination`. */
+  private carryStopDestinationMainIdentity(
+    event: vscode.TabGroupChangeEvent | undefined,
+    current: readonly vscode.TabGroup[],
+    previous: PresentationGuards['observedEditorGroups'],
+  ): void {
+    if (!this.host.outputTerminalStopDestinationIdentities.size) return
+    if (!this.isInPlaceGroupChangeEvent(event, current, previous)) return
+    for (const [index, group] of current.entries())
+      this.transferStopDestinationIfReplaced(group, previous[index], current)
   }
 
   /** Returns whether `target` holds either no tabs or a single editor-terminal tab; used by {@link ownedOutputTerminalWrapperIdentity}. */

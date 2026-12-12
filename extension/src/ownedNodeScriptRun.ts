@@ -216,6 +216,8 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   private packageCopies?: RepositoryPackageCopy[]
   /** Optional read-only editor-area terminal showing live script output in the left column. */
   private readonly outputTerminal = new ProcessOutputTerminalSlot()
+  /** Shared bounded terminal-close wait latched once `core.stop()` succeeds so repeat `stop()` calls do not wait another full deadline. */
+  private stopTerminalClose?: Promise<void>
 
   constructor(private readonly input: NodeScriptRunInput) {
     this.id = input.runId
@@ -436,11 +438,32 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       if (this.released && this.exit !== undefined && !this.visibleFailure())
         return
       this.cancelTimers()
-      await this.outputTerminal.close()
+      await this.closeOutputTerminalAfterPrepareFailure()
       // A library built for a script that never started is removed with the failure.
       if (!this.core.launched) await this.releaseLibrary()
       throw this.core.launched ? this.afterSpawn(error) : error
     }
+  }
+
+  /** Remaining milliseconds of {@link NODE_SERVER_STOP_DEADLINE_MS} from `startedAtMs`, clamped at `0`. */
+  private remainingStopBudgetMs(startedAtMs: number): number {
+    return Math.max(
+      0,
+      NODE_SERVER_STOP_DEADLINE_MS -
+        (this.dependencies.clock.now() - startedAtMs),
+    )
+  }
+
+  /** Closes the output terminal when preparation fails: fire-and-forget once `stop()` has been requested (which bounds the wait), otherwise bounded by {@link NODE_SERVER_STOP_DEADLINE_MS}. */
+  private closeOutputTerminalAfterPrepareFailure(): Promise<void> {
+    if (this.stopAskedAt !== undefined) {
+      void this.outputTerminal.close()
+      return Promise.resolve()
+    }
+    return this.outputTerminal.close({
+      clock: this.dependencies.clock,
+      timeoutMs: NODE_SERVER_STOP_DEADLINE_MS,
+    })
   }
 
   /** Throws the stop's own wording when the run was stopped while the learner was asked. */
@@ -808,6 +831,10 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       editor: this.input.outputTerminalEditor,
       preparePlace: this.input.prepareOutputTerminalPlace,
       signal: signal ?? this.core.signal,
+      releaseBound: {
+        clock: this.dependencies.clock,
+        timeoutMs: NODE_SERVER_STOP_DEADLINE_MS,
+      },
       privateRoots: this.core.privateRoots(),
       record: (type, detail) => this.input.record(type, detail),
     })
@@ -955,17 +982,33 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     })()
   }
 
+  /** Closes the run's output terminal within the remaining stop budget, retrying on repeat `stop()` if native `terminal.dispose()` threw earlier. */
+  private async closeOutputTerminalBounded(
+    attemptStartedAtMs: number,
+  ): Promise<void> {
+    if (this.outputTerminal.hasPendingClose())
+      this.stopTerminalClose = undefined
+    this.stopTerminalClose ??= this.outputTerminal.close({
+      clock: this.dependencies.clock,
+      timeoutMs: this.remainingStopBudgetMs(attemptStartedAtMs),
+    })
+    await this.stopTerminalClose
+    if (this.outputTerminal.hasPendingClose())
+      this.stopTerminalClose = undefined
+  }
+
   async stop(): Promise<void> {
     // A script that already ended, or a limit already under way, keeps its own cause.
     if (!this.cause && this.exit === undefined && !this.end)
       this.cause = { kind: 'stopped' }
-    this.stopAskedAt ??= this.dependencies.clock.now()
+    const attemptStartedAtMs = this.dependencies.clock.now()
+    this.stopAskedAt ??= attemptStartedAtMs
     this.confirmAbort.abort()
     this.disclosureAbort.abort()
     // A stop that finds the library building waits for the build's own ending within the stop bound.
     await this.waitForBuild()
     await this.core.stop()
-    await this.outputTerminal.close()
+    await this.closeOutputTerminalBounded(attemptStartedAtMs)
     this.finalizeIfStopped()
     await this.libraryEnding
     // A library built for a script that never ended is removed with the stop.

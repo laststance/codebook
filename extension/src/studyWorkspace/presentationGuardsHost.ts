@@ -15,6 +15,8 @@ export interface PresentationGuardsHost {
   readonly learnerTabKey: StudyWorkspace['learnerTabKey']
   readonly sourceUri: StudyWorkspace['sourceUri']
   readonly isCodebookPaneInput: StudyWorkspace['isCodebookPaneInput']
+  readonly isOwnedOutputTerminalTab: StudyWorkspace['isOwnedOutputTerminalTab']
+  readonly isBorrowedMeasurementSource: StudyWorkspace['isBorrowedMeasurementSource']
   readonly hasActiveStudyPane: StudyWorkspace['hasActiveStudyPane']
   readonly app: StudyWorkspace['app']
   readonly activeTextDocumentUri: StudyWorkspace['activeTextDocumentUri']
@@ -60,6 +62,9 @@ export interface PresentationGuardsHost {
   readonly focusPresentationPanel: StudyWorkspace['focusPresentationPanel']
   readonly editorGroupIdentities: StudyWorkspace['editorGroupIdentities']
   readonly ownedOutputTerminalGroups: StudyWorkspace['ownedOutputTerminalGroups']
+  readonly knownMainEditorGroupIdentities: StudyWorkspace['knownMainEditorGroupIdentities']
+  readonly outputTerminalStopDestinationIdentities: StudyWorkspace['outputTerminalStopDestinationIdentities']
+  readonly pruneKnownMainEditorGroups: StudyWorkspace['pruneKnownMainEditorGroups']
   requestedPresentation: StudyWorkspace['requestedPresentation']
   readonly hasKeyboardInEditors: StudyWorkspace['hasKeyboardInEditors']
   readonly disposables: StudyWorkspace['disposables']
@@ -181,6 +186,10 @@ export function createPresentationGuardsHost(
       return workspace['sourceUri']
     },
     isCodebookPaneInput: (...args) => workspace['isCodebookPaneInput'](...args),
+    isOwnedOutputTerminalTab: (...args) =>
+      workspace['isOwnedOutputTerminalTab'](...args),
+    isBorrowedMeasurementSource: (...args) =>
+      workspace['isBorrowedMeasurementSource'](...args),
     hasActiveStudyPane: (...args) => workspace['hasActiveStudyPane'](...args),
     get app() {
       return workspace['app']
@@ -278,6 +287,14 @@ export function createPresentationGuardsHost(
     get ownedOutputTerminalGroups() {
       return workspace['ownedOutputTerminalGroups']
     },
+    get knownMainEditorGroupIdentities() {
+      return workspace['knownMainEditorGroupIdentities']
+    },
+    get outputTerminalStopDestinationIdentities() {
+      return workspace['outputTerminalStopDestinationIdentities']
+    },
+    pruneKnownMainEditorGroups: (...args): void =>
+      workspace['pruneKnownMainEditorGroups'](...args),
     get requestedPresentation() {
       return workspace['requestedPresentation']
     },

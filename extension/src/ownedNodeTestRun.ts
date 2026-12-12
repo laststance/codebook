@@ -15,6 +15,7 @@ import {
   NODE_REPLAY_DEBUG_MAX_DEPTH,
   NODE_REPLAY_DEBUG_MAX_FRAMES,
   NODE_REPLAY_DEBUG_MAX_VARIABLES,
+  NODE_SERVER_STOP_DEADLINE_MS,
   NODE_TEST_ATTACH_TIMEOUT_MS,
   NODE_TEST_EXIT_GRACE_MS,
   NODE_TEST_EXIT_PROBE_MS,
@@ -74,7 +75,10 @@ import {
   type RetryVitestListingRelease,
 } from './utils/listVitestTestFiles'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
-import { openNodeTestOutputTerminal } from './utils/openRunOutputTerminal'
+import {
+  openNodeTestOutputTerminal,
+  type OutputTerminalCloseBound,
+} from './utils/openRunOutputTerminal'
 import { PausedSessions } from './utils/pausedSessions'
 import type {
   NodeTestExecutionPlan,
@@ -236,11 +240,17 @@ export class OwnedNodeTestRun {
   private owned?: Awaited<ReturnType<typeof launchNodeTest>>
   private breakpoint?: OwnedRepositoryBreakpoint
   private outputTerminal?: NodeTestOutputTerminal
-  private releaseOutputTerminalPlace?: () => Promise<void>
+  private releaseOutputTerminalPlace?: (
+    bound?: OutputTerminalCloseBound,
+  ) => Promise<void>
   private bound?: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
   private preparation?: Promise<NodeTestSourceStop>
   /** The release under way ({@link release}); a failed one is dropped, so the next call runs it again. */
   private cleanup?: Promise<void>
+  /** Count of in-flight {@link stop} calls sharing {@link stopDeadlineAtMs}. */
+  private activeStopCalls = 0
+  /** Earliest absolute `performance.now()` deadline among active {@link stop} calls so prepare unwind and terminal release share one 10 s budget. */
+  private stopDeadlineAtMs?: number
   /** Set by the first {@link release}: from then on {@link advance} and {@link complete} refuse, also while a failed release waits to be run again. */
   private releaseBegun = false
   private acceptedStop?: NodeTestSourceStop
@@ -608,11 +618,12 @@ export class OwnedNodeTestRun {
     signal.throwIfAborted()
     const openedTerminal = await openNodeTestOutputTerminal({
       signal,
-      createTerminal: (location) =>
+      createTerminal: (location, onPlacementTerminalClosed) =>
         new NodeTestOutputTerminal(
           this.id,
           vscode,
           () => {
+            onPlacementTerminalClosed?.()
             this.record('node-test.output-surface-closed')
             this.abort.abort(
               new Error(
@@ -624,6 +635,9 @@ export class OwnedNodeTestRun {
         ),
       preparePlace: this.prepareOutputTerminalPlace,
       fallbackViewColumn: vscode.ViewColumn?.One,
+      releaseBound: () => ({
+        timeoutMs: this.remainingTerminalReleaseMs(performance.now()),
+      }),
       onPlacementFallback: (error) => {
         this.record('node-test.output-surface-placement-fallback', {
           cause: sanitizeCause(error, this.privateRoots),
@@ -2634,9 +2648,21 @@ export class OwnedNodeTestRun {
 
   /** Cancels the run and releases only its tracked native sessions, breakpoint and process group. @example await run.stop() */
   async stop(): Promise<void> {
-    this.abort.abort()
-    await this.preparation?.catch(() => undefined)
-    await this.release()
+    // Record the earliest active stop deadline before aborting so prepare() unwind time counts toward the same 10 s terminal-release budget.
+    const deadlineAtMs = performance.now() + NODE_SERVER_STOP_DEADLINE_MS
+    this.activeStopCalls += 1
+    this.stopDeadlineAtMs = Math.min(
+      this.stopDeadlineAtMs ?? deadlineAtMs,
+      deadlineAtMs,
+    )
+    try {
+      this.abort.abort()
+      await this.preparation?.catch(() => undefined)
+      await this.release()
+    } finally {
+      this.activeStopCalls -= 1
+      if (this.activeStopCalls === 0) this.stopDeadlineAtMs = undefined
+    }
   }
 
   /**
@@ -2807,19 +2833,54 @@ export class OwnedNodeTestRun {
     }
   }
 
+  /** Disposes {@link outputTerminal} if open, clearing the handle only on success so a throwing native close remains retryable on the next `stop()`. */
+  private disposeOutputTerminalForRetry(): unknown {
+    if (!this.outputTerminal) return undefined
+    try {
+      this.outputTerminal.dispose()
+      this.outputTerminal = undefined
+      return undefined
+    } catch (error) {
+      return error
+    }
+  }
+
+  /** Computes remaining terminal-release budget using the earlier of an active {@link stop} deadline and the 10 s bound from `fallbackStartedAtMs`, so joining an in-flight cleanup never extends it. */
+  private remainingTerminalReleaseMs(fallbackStartedAtMs: number): number {
+    const fallbackDeadlineAtMs =
+      fallbackStartedAtMs + NODE_SERVER_STOP_DEADLINE_MS
+    const deadlineAtMs = Math.min(
+      this.stopDeadlineAtMs ?? fallbackDeadlineAtMs,
+      fallbackDeadlineAtMs,
+    )
+    return Math.max(0, deadlineAtMs - performance.now())
+  }
+
+  /** Releases the owned output terminal's column within the remaining stop deadline once `disposeOutputTerminalForRetry()` succeeded. */
+  private async releaseOutputTerminalPlaceIfDisposed(
+    startedAtMs: number,
+    terminalFailure: unknown,
+  ): Promise<void> {
+    if (terminalFailure || !this.releaseOutputTerminalPlace) return
+    const releaseTerminalPlace = this.releaseOutputTerminalPlace
+    this.releaseOutputTerminalPlace = undefined
+    await releaseTerminalPlace({
+      timeoutMs: this.remainingTerminalReleaseMs(startedAtMs),
+    })
+  }
+
   /**
    * Stops the run's debug sessions and releases its CDP connection, breakpoint, output terminal, test process group, every Vitest listing that was not released and private report folder; the body of {@link release}, run again after a failure, so each step is one that can be repeated.
    * A run again stops no session that has ended, and stops one that started after the failure: the run hears of ended and of new sessions until a release has succeeded, and an ended one leaves `active`, a new one joins it. VS Code (1.120 to 1.142) stops an ended session that its debug model still lists without a refusal, but refuses one it no longer lists with "debug session not found", and it drops an ended session, and only an ended one, when a newer session of its name starts: a retry that stopped such a session again would fail for good, and every `codebook_start` would answer BUSY until a reload.
-   * @throws The first debug session stop that failed, else the failure of the process release or of the report folder's removal.
+   * @throws The first debug session stop that failed, else the failure of the process release, terminal close, or report folder's removal.
    * @example await this.releaseOwned()
    */
   private async releaseOwned(): Promise<void> {
+    const startedAtMs = performance.now()
     this.abort.abort()
     this.bound?.cdp.close()
     this.breakpoint?.remove()
-    this.outputTerminal?.dispose()
-    const releaseTerminalPlace = this.releaseOutputTerminalPlace
-    this.releaseOutputTerminalPlace = undefined
+    const terminalFailure = this.disposeOutputTerminalForRetry()
     const results = await Promise.allSettled(
       [...this.active.values()].map((session) =>
         vscode.debug.stopDebugging(session),
@@ -2831,8 +2892,10 @@ export class OwnedNodeTestRun {
     } catch (error) {
       processFailure = error
     }
-    this.outputTerminal = undefined
-    if (releaseTerminalPlace) await releaseTerminalPlace()
+    await this.releaseOutputTerminalPlaceIfDisposed(
+      startedAtMs,
+      terminalFailure,
+    )
     // A listing that may still run is the run's to release: while one cannot be confirmed as ended the release fails, so the next stop tries it again and no next run starts beside it.
     if (!processFailure)
       await releaseVitestListings(this.unreleasedListings).catch(
@@ -2853,6 +2916,7 @@ export class OwnedNodeTestRun {
     const failure = results.find((result) => result.status === 'rejected')
     if (failure?.status === 'rejected') throw failure.reason
     if (processFailure) throw processFailure
+    if (terminalFailure) throw terminalFailure
     // Only a release that succeeded stops hearing of sessions: until then a session that ends leaves `active`, and one that starts joins it (a test process that outlived a failed release can start a child session), so a retry stops what is running and no more.
     this.tracker.dispose()
     this.termination.dispose()

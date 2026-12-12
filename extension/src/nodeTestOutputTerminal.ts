@@ -21,6 +21,8 @@ export interface OutputTerminalPlacement {
     expectedTerminalName?: string,
   ): Promise<void>
   release(): Promise<void>
+  /** Optional notification that the user manually dismissed the run's terminal tab before `release()` ran so ownership tracking drops that label immediately. */
+  noteTerminalClosed?(): void
 }
 
 /** Configuration for {@link RunOutputTerminal}. */
@@ -31,6 +33,8 @@ interface RunOutputTerminalOptions {
   /** When `true`, enforces monotonic sequence numbers and throws on writes/reveals after close (used by {@link NodeTestOutputTerminal}); when `false`, treats user close as benign display dismissal. */
   readonly strictSequence?: boolean
   readonly onUnexpectedClose?: () => void
+  /** Optional notification invoked once when the editor actually closes the pseudoterminal (both user dismissal and programmatic disposal). */
+  readonly onClosed?: () => void
 }
 
 /**
@@ -51,7 +55,9 @@ export class RunOutputTerminal {
   private rejectOpen?: (error: Error) => void
   private isOpen = false
   private closed = false
+  private notifiedClosed = false
   private disposed = false
+  private emitterDisposed = false
   private sequence = 0
   private elapsedMs = 0
 
@@ -81,6 +87,10 @@ export class RunOutputTerminal {
         this.rejectOpen?.(
           new Error(`${this.surfaceLabel} closed before capture was ready.`),
         )
+        if (!this.notifiedClosed) {
+          this.notifiedClosed = true
+          options.onClosed?.()
+        }
         if (!this.disposed && !alreadyClosed) options.onUnexpectedClose?.()
       },
     }
@@ -154,17 +164,23 @@ export class RunOutputTerminal {
     this.emitter.fire(event.text.replace(/\r?\n/g, '\r\n'))
   }
 
-  /** Releases only this run's terminal and event source after owned execution ends. @example output.dispose() */
+  /** Releases only this run's terminal and event source after owned execution ends, keeping native close retryable if `terminal.dispose()` throws. @example output.dispose() */
   dispose(): void {
     if (this.disposed) return
-    this.disposed = true
     this.closed = true
     this.isOpen = false
     this.rejectOpen?.(
       new Error(`${this.surfaceLabel} closed before capture was ready.`),
     )
-    this.terminal.dispose()
-    this.emitter.dispose()
+    try {
+      this.terminal.dispose()
+      this.disposed = true
+    } finally {
+      if (!this.emitterDisposed) {
+        this.emitterDisposed = true
+        this.emitter.dispose()
+      }
+    }
   }
 }
 
