@@ -115,8 +115,8 @@ async function resolveSysrootEtcFile(
 ): Promise<string | undefined> {
   const candidate = join(canonicalSysroot, 'lib', 'rustlib', 'etc', fileName)
   try {
-    const stats = await lstat(candidate)
-    if (!stats.isFile() || stats.isSymbolicLink()) return undefined
+    // `lstat` does not follow the file's own link, so a link reads as no regular file here.
+    if (!(await lstat(candidate)).isFile()) return undefined
     const canonicalFile = await realpath(candidate)
     // The canonical file must stay strictly inside the canonical toolchain sysroot.
     const relativePath = relative(canonicalSysroot, canonicalFile)

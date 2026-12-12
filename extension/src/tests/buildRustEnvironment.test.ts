@@ -15,30 +15,43 @@ import { removeTestFolder } from './utils/removeTestFolder'
  * Writes a toolchain sysroot with `lib/rustlib/etc/lldb_lookup.py` and, when asked, `lldb_commands`.
  * @param context - The test, whose cleanup removes the folder.
  * @param options.prefix - The folder name's start (a quote in it makes the path unquotable).
- * @param options.lldbCommands - `file` writes `lldb_commands`, `link` makes it a link to a file outside the sysroot.
+ * @param options.lldbCommands - `file` writes `lldb_commands`, `link` makes it a link to a regular file inside the same sysroot.
+ * @param options.etcOutside - Makes the `etc` folder a link to a folder outside the sysroot that holds both files.
  * @returns The canonical sysroot and its `etc` folder.
  */
 async function writeSysroot(
   context: TestContext,
-  options: { prefix?: string; lldbCommands?: 'file' | 'link' } = {},
+  options: {
+    prefix?: string
+    lldbCommands?: 'file' | 'link'
+    etcOutside?: boolean
+  } = {},
 ) {
   const sysroot = await realpath(
     await mkdtemp(join(tmpdir(), options.prefix ?? 'codebook-sysroot-')),
   )
   context.after(() => removeTestFolder(sysroot))
   const etc = join(sysroot, 'lib', 'rustlib', 'etc')
-  await mkdir(etc, { recursive: true })
+  const etcFolder = options.etcOutside ? `${sysroot}-outside-etc` : etc
+  if (options.etcOutside) {
+    context.after(() => removeTestFolder(etcFolder))
+    await mkdir(join(sysroot, 'lib', 'rustlib'), { recursive: true })
+    await mkdir(etcFolder)
+    await symlink(etcFolder, etc)
+  } else await mkdir(etc, { recursive: true })
   await writeFile(
-    join(etc, 'lldb_lookup.py'),
+    join(etcFolder, 'lldb_lookup.py'),
     'def __lldb_init_module(d, i): pass\n',
   )
   if (options.lldbCommands === 'file')
-    await writeFile(join(etc, 'lldb_commands'), 'type category enable Rust\n')
+    await writeFile(
+      join(etcFolder, 'lldb_commands'),
+      'type category enable Rust\n',
+    )
   if (options.lldbCommands === 'link') {
-    const outside = `${sysroot}-outside`
-    await writeFile(outside, 'command script import /tmp/evil.py\n')
-    context.after(() => removeTestFolder(outside))
-    await symlink(outside, join(etc, 'lldb_commands'))
+    const inside = join(sysroot, 'lib', 'rustlib', 'lldb_commands.real')
+    await writeFile(inside, 'command script import /tmp/evil.py\n')
+    await symlink(inside, join(etc, 'lldb_commands'))
   }
   return { sysroot, etc }
 }
@@ -102,8 +115,8 @@ test('a toolchain without lldb_commands loads the formatter import alone', async
   ])
 })
 
-// protects=an lldb_commands that links out of the verified sysroot is never sourced into the debugger (it could run any LLDB command); fails_when=the symlink check is dropped for lldb_commands; no_claim=a file replaced inside the sysroot
-test('an lldb_commands that links out of the sysroot is not sourced', async (context) => {
+// protects=an lldb_commands that is a link is never sourced into the debugger (a link can be swapped to any LLDB command file), even when it points inside the sysroot; fails_when=the regular-file check on lstat of the formatter file is dropped (the containment check passes a link inside the sysroot); no_claim=a file replaced inside the sysroot
+test('an lldb_commands that is a link is not sourced', async (context) => {
   // Arrange
   const { sysroot, etc } = await writeSysroot(context, { lldbCommands: 'link' })
 
@@ -114,6 +127,21 @@ test('an lldb_commands that links out of the sysroot is not sourced', async (con
   assert.deepEqual(commands?.initCommands, [
     `command script import "${join(etc, 'lldb_lookup.py')}"`,
   ])
+})
+
+// protects=formatter files reached through a folder link out of the verified sysroot are never loaded into the debugger (they could run any Python or LLDB command); fails_when=the containment check of the canonical file against the canonical sysroot is dropped (lstat sees regular files there); no_claim=a link of the sysroot itself (it is resolved before the check)
+test('formatter files behind a folder link out of the sysroot are not loaded', async (context) => {
+  // Arrange
+  const { sysroot } = await writeSysroot(context, {
+    lldbCommands: 'file',
+    etcOutside: true,
+  })
+
+  // Act
+  const commands = await resolveRustPrettyPrinterCommands(sysroot, 'darwin')
+
+  // Assert
+  assert.equal(commands, undefined)
 })
 
 // protects=a sysroot path with a quote cannot break out of the quoted LLDB argument, so no formatter command is given at all; fails_when=the safe-path check is removed and the quote reaches initCommands; no_claim=other LLDB quoting rules
