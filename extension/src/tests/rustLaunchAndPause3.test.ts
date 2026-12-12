@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
@@ -8,6 +11,7 @@ import type { StudyError } from '../errors'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture } from '../rustTestRuntimeTypes'
+import { LldbSessionGate } from '../utils/lldbSessionGate'
 import type { CheckedRustStop } from '../utils/planRustTestExecution'
 import type {
   RustLldbEditorApi,
@@ -15,6 +19,7 @@ import type {
 } from '../vscodeRustLldbDebugger'
 
 import { fakeLldbEditor, type FakeDapScript } from './utils/fakeLldbDap'
+import { removeTestFolder } from './utils/removeTestFolder'
 
 /** The file both declared stops lie in (paths are canonical as given: the debugger's canonicalizer is the identity here unless a test names its own). */
 const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
@@ -557,4 +562,66 @@ test('a declared stop nobody resumed is published with its values and resumed by
   assert.equal(continued, undefined)
   assert.equal(sentCount(dap, 'continue'), 1)
   assert.deepEqual(harness.heard.failed, [])
+})
+
+// protects=a breakpoint request of the learner for the stop file under a real symlinked spelling belongs to the learner and changes nothing of Codebook's stop: the stop stays bound and the test is released; the existing case in rustLaunchAndPause2 uses paths that do not exist, so only this one fails for a gate that keys requests by the file system's identity (realpath, device and inode) instead of the exact path Codebook placed its breakpoint at (review pass 3, specialist testing on rustLaunchAndPause2 line 476); fails_when=the gate canonicalizes a request path, so the learner's request, which lacks the declared line, unbinds the stop; no_claim=how the real lldb-dap keys breakpoints of two spellings
+test('a learner breakpoint request under a real symlink of the stop file leaves the stop bound', async () => {
+  // Arrange
+  const folder = await mkdtemp(join(tmpdir(), 'codebook-gate-'))
+  try {
+    const crate = join(await realpath(folder), 'crate')
+    await mkdir(join(crate, 'src'), { recursive: true })
+    const realPath = join(crate, 'src', 'lib.rs')
+    await writeFile(realPath, 'fn main() {\n    let typo = "lenght";\n}\n')
+    await symlink(crate, join(folder, 'alias'))
+    const gate = new LldbSessionGate(
+      [{ index: 0, realPath, line: 2 }],
+      () => true,
+    )
+    gate.admitRequest({
+      seq: 1,
+      type: 'request',
+      command: 'setBreakpoints',
+      arguments: { source: { path: realPath }, breakpoints: [{ line: 2 }] },
+    })
+    gate.observe({
+      seq: 1,
+      type: 'response',
+      request_seq: 1,
+      command: 'setBreakpoints',
+      success: true,
+      body: {
+        breakpoints: [
+          { id: 1, verified: true, line: 2, source: { path: realPath } },
+        ],
+      },
+    } as DebugProtocol.Response)
+    const learnerPath = join(folder, 'alias', 'src', 'lib.rs')
+
+    // Act
+    gate.admitRequest({
+      seq: 2,
+      type: 'request',
+      command: 'setBreakpoints',
+      arguments: { source: { path: learnerPath }, breakpoints: [{ line: 3 }] },
+    })
+    gate.observe({
+      seq: 2,
+      type: 'response',
+      request_seq: 2,
+      command: 'setBreakpoints',
+      success: true,
+      body: {
+        breakpoints: [
+          { id: 2, verified: true, line: 3, source: { path: learnerPath } },
+        ],
+      },
+    } as DebugProtocol.Response)
+    const verdict = plain(gate.launchVerdict())
+
+    // Assert
+    assert.deepEqual(verdict, { kind: 'released' })
+  } finally {
+    await removeTestFolder(folder)
+  }
 })

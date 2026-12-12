@@ -369,7 +369,7 @@ test('starting the debugger never saves the learner modified editors', async () 
   )
 })
 
-// protects=the one sender of Codebook's `continue` re-reads the pause right before sending: when the test reached a newer pause (the learner's own breakpoint) while a captured stop's leftover waited for its removal, Codebook sends no `continue`, and the newer pause stays the learner's (review pass 1, stale-stop continue finding; defect class: a continue sent after an await without looking at the pause again); fails_when=passStaleStop sends `continue` after its disarm wait checking only that the run goes on, or the pause is not recorded when its `stopped` event arrives; no_claim=the 3 s fallback when no acknowledgement comes
+// protects=Codebook's `continue` of a captured stop's leftover names the pause that hit made, and the adapter's gate refuses it once that pause is no longer current: when the test reached a newer pause (the learner's own breakpoint) while the leftover waited for its removal, no `continue` reaches lldb-dap, and the newer pause stays the learner's (review pass 1, stale-stop continue finding; defect class: a continue sent after an await without looking at the pause again); fails_when=the gate forwards a Codebook `continue` whose generation is not its current pause, or passStaleStop's continue names no pause; no_claim=the 3 s fallback when no acknowledgement comes
 test('a captured stop hit again is not resumed by Codebook once a newer pause arrived during its removal', async () => {
   // Arrange
   const harness = await launchHarness({ holdsLaterSetBreakpoints: true })
@@ -406,7 +406,7 @@ test('a captured stop hit again is not resumed by Codebook once a newer pause ar
   assert.deepEqual(harness.heard.failed, [])
 })
 
-// protects=when the learner resumed in the editor while a captured stop's leftover waited for its removal and the test then reached the next declared stop, Codebook sends no `continue` for the leftover, and the next declared stop is captured as usual (review pass 1, stale-stop continue finding); fails_when=passStaleStop sends `continue` after its disarm wait without reading the pause again; no_claim=the `continued` event alone (the next test covers it through continuePause)
+// protects=when lldb-dap reported the test continued (a `continued` event) while a captured stop's leftover waited for its removal and the test then reached the next declared stop, the adapter's gate refuses Codebook's `continue` of the leftover's pause, nothing reaches lldb-dap, and the next declared stop is captured as usual (review pass 1, stale-stop continue finding); fails_when=a `continued` event leaves the leftover's pause current in the gate, so Codebook's continue resumes a running test; no_claim=a resume by the learner's own request, which ends the pause at its answer (rustLaunchAndPause2 covers it)
 test('a captured stop hit again is not resumed by Codebook once the learner resumed it during its removal', async () => {
   // Arrange
   const harness = await launchHarness({ holdsLaterSetBreakpoints: true })
@@ -435,7 +435,7 @@ test('a captured stop hit again is not resumed by Codebook once the learner resu
   assert.deepEqual(harness.heard.failed, [])
 })
 
-// protects=the one sender of Codebook's `continue` treats a `continued` event as the end of the pause it was asked to resume: a continue of a declared stop the learner resumed in the editor during its disarm wait is refused as STALE_PAUSE and sends nothing to the test that already runs (review pass 1, stale-stop continue finding; defect class: a continue sent after an await without looking at the pause again); fails_when=a `continued` event leaves the arrived pause current, so the sender resumes a running test; no_claim=whether lldb-dap sends `continued` for the editor's own continue (the existing pause attribution relies on it)
+// protects=a `continued` event of lldb-dap during the disarm of a declared stop ends that pause in the adapter's gate: Codebook's continue of it is refused as STALE_PAUSE, nothing reaches the test that already runs, and the run reads resumed once (review pass 1, stale-stop continue finding; defect class: a continue sent after an await without looking at the pause again); fails_when=the gate leaves the pause current after a `continued` event that covers its thread, so Codebook's continue resumes a running test; no_claim=whether lldb-dap sends `continued` for the editor's own continue (the gate also ends the pause at the answer to that request)
 test('a continue of a declared stop the learner resumed during its disarm is refused and sends nothing', async () => {
   // Arrange
   const harness = await launchHarness({ holdsLaterSetBreakpoints: true })
