@@ -395,17 +395,94 @@ test('an inline source link with an upper-case scheme and authority, cursor and 
         ),
       },
     )
+    const antigravity = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf(
+            'antigravity-ide://laststance.codebook',
+            parameters,
+            '&',
+          ),
+        ),
+      },
+    )
+    const antigravityUpper = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf(
+            'ANTIGRAVITY-IDE://Laststance.Codebook',
+            parameters,
+            '&amp;',
+          ),
+        ),
+      },
+    )
+    const antigravityEncodedHyphen = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf(
+            'antigravity&#45;ide://laststance.codebook',
+            parameters,
+            '&',
+          ),
+        ),
+      },
+    )
+    const antigravityTab = await manifestOf(
+      root,
+      { 'a.ts': A, 'lib/b.ts': B },
+      {
+        contentHtml: articleWith(
+          inlineLinkOf(
+            'antigravity&#9;-ide://laststance.codebook',
+            parameters,
+            '&',
+          ),
+        ),
+      },
+    )
 
     // Act
     const upperCaseOutcome = await outcomeOf(upperCase, root)
     const cursorOutcome = await outcomeOf(cursor, root)
     const devinOutcome = await outcomeOf(devin, root)
     const devinTabOutcome = await outcomeOf(devinTab, root)
+    const antigravityOutcome = await outcomeOf(antigravity, root)
+    const antigravityUpperOutcome = await outcomeOf(antigravityUpper, root)
+    const antigravityEncodedHyphenOutcome = await outcomeOf(
+      antigravityEncodedHyphen,
+      root,
+    )
+    const antigravityTabOutcome = await outcomeOf(antigravityTab, root)
 
     // Assert
     assert.deepEqual(
-      [upperCaseOutcome, cursorOutcome, devinOutcome, devinTabOutcome],
-      ['rendered', 'rendered', 'rendered', 'rendered'],
+      [
+        upperCaseOutcome,
+        cursorOutcome,
+        devinOutcome,
+        devinTabOutcome,
+        antigravityOutcome,
+        antigravityUpperOutcome,
+        antigravityEncodedHyphenOutcome,
+        antigravityTabOutcome,
+      ],
+      [
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+        'rendered',
+      ],
     )
   })
 })

@@ -423,6 +423,34 @@ test('a page link whose devin scheme starts after a raw NUL is refused rather th
   })
 })
 
+// Value: protects=the owner's secrets against Antigravity-authored links to credential files, including hyphenated scheme with encoded tab in path and raw NUL before scheme; fails_when=sourceQueryOf fails to match hyphenated antigravity-ide so credential links slip through, or strips raw NUL and activates the link; why_new=Cycle 0175 (Antigravity Wiki scheme antigravity-ide); seam=none (the real renderer); no_claim=how the malformed text is shown in the refusal
+test('an antigravity-ide source link to a credential file with a tab reference is refused, and one starting after a raw NUL is refused rather than published', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    await writeFile(join(root, '.env'), ENVIRONMENT)
+    const tabManifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
+    tabManifest.pages[0].contentHtml +=
+      '<p>Settings come from <a href="antigravity-ide://laststance.codebook/source?path=.&#9;env&amp;line=1">the environment</a>.</p>'
+    const nulManifest = await manifestOf(root, { 'a.ts': CODE }, ['a.ts'])
+    nulManifest.pages[0].contentHtml +=
+      '<p>Settings come from <a href="\u0000antigravity-ide://laststance.codebook/source?path=.env&amp;line=1">the environment</a>.</p>'
+
+    // Act
+    const tabOutcome = await outcomeOf(tabManifest, root)
+    const nulOutcome = await outcomeOf(nulManifest, root)
+
+    // Assert
+    assert.equal(
+      tabOutcome,
+      'A page links to 1 file that can hold credentials: index.html → .env. Remove each link; a Wiki never cites environment files, private keys or password files.',
+    )
+    assert.match(
+      nulOutcome,
+      /^Wiki page index\.html must link only to a relative path, a #fragment, an http, https or mailto address, or Codebook’s own /,
+    )
+  })
+})
+
 // Value: protects=a Wiki whose page holds a malformed editor link whose path decodes to a NUL byte: the editor's handler refuses such a path, so the credential check skips it as the renderer did before it resolved links, instead of failing the render with Node's ERR_INVALID_ARG_VALUE; fails_when=a page link with path=a%00b makes the renderer throw; why_new=Cycle 0116 /ship fix-check (a regression of the link resolution in 60cd55cb); seam=none (the real renderer); no_claim=how the reader shows the malformed link
 test('a page link whose path holds a NUL byte does not stop the render', async () => {
   await inProject(async (root) => {

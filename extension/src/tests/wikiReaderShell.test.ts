@@ -718,11 +718,14 @@ test('a Codebook address a browser reads through references, a leading space or 
     '<a href=" vscode://laststance.codebook/settings?root=%2Frepo">c</a>' +
     '<a href="\u0001vscode://laststance.codebook/settings?root=%2Frepo">d</a>' +
     '<a href="vs\tcode://laststance.codebook/source?path=e.ts">e</a>' +
-    '<a title="t"href="vscode://laststance.codebook/source?path=f.ts">f</a>'
+    '<a title="t"href="vscode://laststance.codebook/source?path=f.ts">f</a>' +
+    '<a href="antigravity&#45;ide://laststance.codebook/source?path=g.ts">g</a>' +
+    '<a href="antigravity-\tide://laststance.codebook/update?root=%2Frepo">h</a>'
 
   // Act
   const servedByCursor = rebindDeepWikiEditorLinks(page, 'cursor')
   const servedByDevin = rebindDeepWikiEditorLinks(page, 'devin')
+  const servedByAntigravity = rebindDeepWikiEditorLinks(page, 'antigravity-ide')
 
   // Assert
   assert.equal(
@@ -732,7 +735,9 @@ test('a Codebook address a browser reads through references, a leading space or 
       '<a href="cursor://laststance.codebook/settings?root=%2Frepo">c</a>' +
       '<a href="cursor://laststance.codebook/settings?root=%2Frepo">d</a>' +
       '<a href="cursor://laststance.codebook/source?path=e.ts">e</a>' +
-      '<a title="t"href="cursor://laststance.codebook/source?path=f.ts">f</a>',
+      '<a title="t"href="cursor://laststance.codebook/source?path=f.ts">f</a>' +
+      '<a href="cursor://laststance.codebook/source?path=g.ts">g</a>' +
+      '<a href="cursor://laststance.codebook/update?root=%2Frepo">h</a>',
   )
   assert.equal(
     servedByDevin,
@@ -741,7 +746,20 @@ test('a Codebook address a browser reads through references, a leading space or 
       '<a href="devin://laststance.codebook/settings?root=%2Frepo">c</a>' +
       '<a href="devin://laststance.codebook/settings?root=%2Frepo">d</a>' +
       '<a href="devin://laststance.codebook/source?path=e.ts">e</a>' +
-      '<a title="t"href="devin://laststance.codebook/source?path=f.ts">f</a>',
+      '<a title="t"href="devin://laststance.codebook/source?path=f.ts">f</a>' +
+      '<a href="devin://laststance.codebook/source?path=g.ts">g</a>' +
+      '<a href="devin://laststance.codebook/update?root=%2Frepo">h</a>',
+  )
+  assert.equal(
+    servedByAntigravity,
+    '<a href="antigravity-ide://laststance.codebook/source?root=%2Frepo&amp;path=a.ts&amp;line=1">a</a>' +
+      '<a href="antigravity-ide://laststance.codebook/update?root=%2Frepo">b</a>' +
+      '<a href="antigravity-ide://laststance.codebook/settings?root=%2Frepo">c</a>' +
+      '<a href="antigravity-ide://laststance.codebook/settings?root=%2Frepo">d</a>' +
+      '<a href="antigravity-ide://laststance.codebook/source?path=e.ts">e</a>' +
+      '<a title="t"href="antigravity-ide://laststance.codebook/source?path=f.ts">f</a>' +
+      '<a href="antigravity-ide://laststance.codebook/source?path=g.ts">g</a>' +
+      '<a href="antigravity-ide://laststance.codebook/update?root=%2Frepo">h</a>',
   )
 })
 
@@ -770,7 +788,8 @@ test('a Codebook address written in another case, with a bare value, an HREF in 
     '<a href=Vscode://laststance.codebook/settings?root=%2Frepo>c</a>' +
     '<a HREF = "vscode://LASTSTANCE.CODEBOOK/source?path=d.ts">d</a>' +
     '<a href="vscode://laststance.codebook/Source?path=e.ts">e</a>' +
-    '<a href="DEVIN://LastStance.Codebook/source?path=g.ts">g</a>'
+    '<a href="DEVIN://LastStance.Codebook/source?path=g.ts">g</a>' +
+    '<a href="ANTIGRAVITY-IDE://LastStance.Codebook/source?path=h.ts">h</a>'
 
   // Act
   const servedByCursor = rebindDeepWikiEditorLinks(page, 'cursor')
@@ -783,7 +802,8 @@ test('a Codebook address written in another case, with a bare value, an HREF in 
       '<a href=cursor://laststance.codebook/settings?root=%2Frepo>c</a>' +
       '<a HREF = "cursor://LASTSTANCE.CODEBOOK/source?path=d.ts">d</a>' +
       '<a href="cursor://laststance.codebook/Source?path=e.ts">e</a>' +
-      '<a href="cursor://LastStance.Codebook/source?path=g.ts">g</a>',
+      '<a href="cursor://LastStance.Codebook/source?path=g.ts">g</a>' +
+      '<a href="cursor://LastStance.Codebook/source?path=h.ts">h</a>',
   )
 })
 
@@ -881,6 +901,11 @@ test('the reader keeps exactly the addresses the shipped publisher accepts in a 
     'CURSOR://LASTSTANCE.CODEBOOK/update',
     'devin://laststance.codebook/settings?root=%2Fr',
     'DEVIN://LASTSTANCE.CODEBOOK/update',
+    'antigravity-ide://laststance.codebook/settings?root=%2Fr',
+    'ANTIGRAVITY-IDE://LASTSTANCE.CODEBOOK/update',
+    'antigravity://laststance.codebook/source?path=a.ts',
+    'antigravity-ide://laststance.codebook.evil/x',
+    'antigravity-ide://file/etc/hosts',
     'vscode://laststance.codebook.evil/x',
     'vscode://file/etc/hosts',
     'devin://laststance.codebook.evil/x',
@@ -934,6 +959,11 @@ test('the reader keeps exactly the addresses the shipped publisher accepts in a 
       true,
       true,
       true,
+      true,
+      true,
+      false,
+      false,
+      false,
       false,
       false,
       false,

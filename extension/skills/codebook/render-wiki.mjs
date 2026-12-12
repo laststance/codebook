@@ -49,7 +49,7 @@ const withRenamedContentIds = (page, renamesByPage) => {
   return withAttributeValues(page.contentHtml, (name, value) => name === 'href' ? renamedLink(value) : ID_ATTRIBUTES.has(name) ? renamedIds(value) : value);
 };
 /** One of Codebook's editor addresses at the start of an address, however its scheme and authority are capitalized. The published static page binds every one to VS Code, its durable fallback editor; the serving reader rebinds it to the editor that serves it. */
-const CODEBOOK_EDITOR_ADDRESS = /^(?:vscode|cursor|devin):\/\/laststance\.codebook\//i;
+const CODEBOOK_EDITOR_ADDRESS = /^(?:vscode|cursor|devin|antigravity-ide):\/\/laststance\.codebook\//i;
 /** The start every Codebook editor address has in the published static page. */
 const STATIC_EDITOR_ADDRESS_START = 'vscode://laststance.codebook/';
 /** An address as a browser reads it for the scheme decision: its references and raw NUL as the tokenizer reads them, tab, line feed and carriage return nowhere, spaces and control characters nowhere at its ends. This matches the reader's own accepted-address reading, so a spelling the reader would rebind is also normalized here. */
@@ -257,10 +257,10 @@ const DEPTH_LIST_NAME_SHARE = 0.6;
 const DEPTH_MIN_COPIED_TEXT = 40;
 /** How many of the thinnest pages the depth refusal names. */
 const DEPTH_MAX_NAMED_PAGES = 10;
-/** The query of a Codebook editor source address as a browser and then the editor's URI handler read it: `vscode://`, `cursor://` or `devin://laststance.codebook` (scheme and authority without case) with the route `/source` exactly, and the query without its `#fragment`; `undefined` for any other address. Called by {@link inlineSourceLinksOf}. @example sourceQueryOf('VSCODE://laststance.codebook/source?path=a.ts#L1') // => 'path=a.ts' */
+/** The query of a Codebook editor source address as a browser and then the editor's URI handler read it: `vscode://`, `cursor://`, `devin://` or `antigravity-ide://laststance.codebook` (scheme and authority without case) with the route `/source` exactly, and the query without its `#fragment`; `undefined` for any other address. Called by {@link inlineSourceLinksOf}. @example sourceQueryOf('VSCODE://laststance.codebook/source?path=a.ts#L1') // => 'path=a.ts' */
 function sourceQueryOf(address) {
-  const match = /^([A-Za-z]+):\/\/([^/?#]+)\/source\?([^#]*)/s.exec(browserAddressText(address));
-  if (!match || !['vscode', 'cursor', 'devin'].includes(match[1].toLowerCase()) || match[2].toLowerCase() !== 'laststance.codebook') return undefined;
+  const match = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]+)\/source\?([^#]*)/s.exec(browserAddressText(address));
+  if (!match || !['vscode', 'cursor', 'devin', 'antigravity-ide'].includes(match[1].toLowerCase()) || match[2].toLowerCase() !== 'laststance.codebook') return undefined;
   return match[3];
 }
 /** Reads the parameters (`root`, `path`, `line`, `sha256`) of every editor source address ({@link sourceQueryOf}) in an `href` attribute of authored HTML; a comment, escaped text and any other attribute name no link, and character references in the value are read as a browser reads them ({@link withAttributeValues}). Called by {@link verifiedInlinePathsOf}. @example inlineSourceLinksOf('<a href="vscode://laststance.codebook/source?path=a.ts&amp;line=1">a</a>') // => [{ root: undefined, path: 'a.ts', line: '1', sha256: undefined }] */

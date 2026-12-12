@@ -2424,6 +2424,93 @@ async function check(page, options, collected) {
       },
     )
   }
+  const useAntigravityServedPage = async () => {
+    // Arrange: the same published overview served by an Antigravity IDE reader (`antigravity-ide`), where every Codebook link must rebind to `antigravity-ide://` and the right-rail entry must name Antigravity.
+    await page.setViewportSize({ width: 1200, height: 720 })
+    await page.goto(`${options.antigravityUrl}index.html`)
+    const accessibility = await entryInAccessibilityTree()
+    await page.fill('#qa-input', options.question)
+    await page.click('#qa-form button[type=submit]')
+    await page.waitForSelector('.qa-answer a')
+    const used = await page.evaluate(() => {
+      const rail = document.querySelector('.right-rail')
+      const entry = document.querySelector('p.open-in-editor')
+      const entryLink = entry?.querySelector('a')
+      const updateLink = document.querySelector(
+        'a[href*="laststance.codebook/update"]',
+      )
+      const settingsLink = document.querySelector(
+        'a[href*="laststance.codebook/settings"]',
+      )
+      const inlineLink = document.querySelector(
+        '.wiki-article a[href*="laststance.codebook/source"]',
+      )
+      const answerCitationLink = document.querySelector('.qa-answer a')
+      const allCodebookHrefs = [...document.links]
+        .map((link) => link.getAttribute('href') ?? '')
+        .filter((href) => href.includes('laststance.codebook/'))
+      const railRect = rail?.getBoundingClientRect()
+      const entryRect = entry?.getBoundingClientRect()
+      return {
+        entryHref: entryLink?.getAttribute('href') ?? null,
+        updateHref: updateLink?.getAttribute('href') ?? null,
+        settingsHref: settingsLink?.getAttribute('href') ?? null,
+        inlineHref: inlineLink?.getAttribute('href') ?? null,
+        answerCitationHref: answerCitationLink?.getAttribute('href') ?? null,
+        remainingVsCodeHrefs: allCodebookHrefs.filter((href) =>
+          href.toLowerCase().startsWith('vscode://'),
+        ),
+        fitsInsideRail:
+          Boolean(railRect && entryRect) &&
+          entryRect.left >= railRect.left - 1 &&
+          entryRect.right <= railRect.right + 1,
+      }
+    })
+    // Assert
+    const expectedTarget =
+      'extension/src/runtimeSupport/utils/removeAbandonedProfiles.ts:95'
+    record(
+      'a published overview served by Antigravity IDE labels its right-rail entry Open in Antigravity in Chrome’s accessibility tree, fits within the right rail, and binds right-rail, inline, update, settings, and Q&A citation links to antigravity-ide://laststance.codebook/',
+      { accessibility, used },
+      {
+        isLink: accessibility.role === 'link',
+        isNamedOpenInAntigravity: accessibility.name === 'Open in Antigravity',
+        isDescribedByTheFileAndLineAsWritten:
+          accessibility.description === expectedTarget,
+        doesEntryGiveTheLabelAndTheFileAndLineAlone:
+          JSON.stringify(accessibility.texts) ===
+          JSON.stringify(['Open in Antigravity', expectedTarget]),
+        doesEntryFitInsideRail: used.fitsInsideRail,
+        doesEntryUseAntigravityScheme: Boolean(
+          used.entryHref?.startsWith(
+            'antigravity-ide://laststance.codebook/source?',
+          ),
+        ),
+        doesUpdateUseAntigravityScheme: Boolean(
+          used.updateHref?.startsWith(
+            'antigravity-ide://laststance.codebook/update?',
+          ),
+        ),
+        doesSettingsUseAntigravityScheme: Boolean(
+          used.settingsHref?.startsWith(
+            'antigravity-ide://laststance.codebook/settings?',
+          ),
+        ),
+        doesInlineCitationUseAntigravityScheme: Boolean(
+          used.inlineHref?.startsWith(
+            'antigravity-ide://laststance.codebook/source?',
+          ),
+        ),
+        doesAnswerCitationUseAntigravityScheme: Boolean(
+          used.answerCitationHref?.startsWith(
+            'antigravity-ide://laststance.codebook/source?',
+          ),
+        ),
+        hasNoRemainingVsCodeCodebookLinks:
+          used.remainingVsCodeHrefs.length === 0,
+      },
+    )
+  }
   const useWikiPublishedFromCrlfShell = async () => {
     // Arrange: a Wiki the shipped publisher rendered from a reader shell with CRLF line endings, served by a reader of its own and opened from disk.
     await page.setViewportSize({ width: 1200, height: 720 })
@@ -2524,6 +2611,7 @@ async function check(page, options, collected) {
     usePageWithForeignEditorLinks,
     usePageWithEncodedRefusals,
     usePagesWithOtherHostReferences,
+    useAntigravityServedPage,
     useWikiPublishedFromCrlfShell,
   ])
     await step()
@@ -2601,6 +2689,7 @@ const otherHost = createServer((request, response) => {
   response.end(JSON.stringify(path === '/fetched' ? fetchedFromOtherHost : []))
 })
 let reader
+let antigravityReader
 let crlfReader
 let isBrowserOpen = false
 // Every step that makes a resource runs inside the try, so a failed publish, listen or page rewrite still releases what was made before it.
@@ -2632,6 +2721,19 @@ try {
     'vscode',
     () => answeredUpdateStatus,
   )
+  // The same published Wiki served for Antigravity IDE (`antigravity-ide`), proving right-rail label, accessibility tree, and link rebinding without touching the static files on disk.
+  antigravityReader = await startDeepWikiReader(
+    wiki.outputDirectory,
+    wiki.projectRoot,
+    async () => ({
+      ...ANSWER,
+      citations: ANSWER.citations.map((citation) => ({
+        ...citation,
+        uri: citation.uri.replace('vscode://', 'antigravity-ide://'),
+      })),
+    }),
+    'antigravity-ide',
+  )
   // The Wiki published from a reader shell with CRLF line endings has a reader of its own.
   crlfReader = await startDeepWikiReader(
     crlfWiki.outputDirectory,
@@ -2646,6 +2748,7 @@ try {
     readerDomFlowText(check, {
       // The reader's address names its overview; the flow opens pages beside it.
       url: new URL('.', reader.url).href,
+      antigravityUrl: new URL('.', antigravityReader.url).href,
       output,
       expectedEntryText: `Open in VS Code ${OPEN_TARGET.path}:${OPEN_TARGET.line}`,
       expectedTargetText: `${OPEN_TARGET.path}:${OPEN_TARGET.line}`,
@@ -2695,6 +2798,9 @@ try {
     },
     async () => {
       if (reader) await reader.close()
+    },
+    async () => {
+      if (antigravityReader) await antigravityReader.close()
     },
     async () => {
       if (crlfReader) await crlfReader.close()

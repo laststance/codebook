@@ -278,11 +278,18 @@ test('the same published Wiki opens source and update links in VS Code, Cursor o
     answer,
     'devin',
   )
+  const antigravityReader = await startDeepWikiReader(
+    output,
+    projectRoot,
+    answer,
+    'antigravity-ide',
+  )
   try {
     // Act
     const cursorHtml = await (await fetch(cursorReader.url)).text()
     const codeHtml = await (await fetch(codeReader.url)).text()
     const devinHtml = await (await fetch(devinReader.url)).text()
+    const antigravityHtml = await (await fetch(antigravityReader.url)).text()
 
     // Assert
     assert.match(
@@ -333,6 +340,31 @@ test('the same published Wiki opens source and update links in VS Code, Cursor o
     )
     assert.doesNotMatch(devinHtml, /href="vscode:\/\/laststance\.codebook/)
     assert.doesNotMatch(devinHtml, /href="cursor:\/\/laststance\.codebook/)
+    assert.match(
+      antigravityHtml,
+      /href="antigravity-ide:\/\/laststance\.codebook\/source\?path=src%2Fa\.ts"/,
+    )
+    assert.match(
+      antigravityHtml,
+      /href="antigravity-ide:\/\/laststance\.codebook\/update\?root=%2Frepo"/,
+    )
+    assert.match(
+      antigravityHtml,
+      /href="antigravity-ide:\/\/laststance\.codebook\/settings\?root=%2Frepo"/,
+    )
+    assert.match(
+      antigravityHtml,
+      /href="antigravity-ide:\/\/laststance\.codebook\/source\?path=src%2Fb\.ts"/,
+    )
+    assert.doesNotMatch(
+      antigravityHtml,
+      /href="vscode:\/\/laststance\.codebook/,
+    )
+    assert.doesNotMatch(
+      antigravityHtml,
+      /href="cursor:\/\/laststance\.codebook/,
+    )
+    assert.doesNotMatch(antigravityHtml, /href="devin:\/\/laststance\.codebook/)
     assert.match(cursorHtml, /href="https:\/\/example\.com\/wiki"/)
     assert.equal(
       await readFile(join(output, 'index.html'), 'utf8'),
@@ -343,6 +375,7 @@ test('the same published Wiki opens source and update links in VS Code, Cursor o
       cursorReader.close(),
       codeReader.close(),
       devinReader.close(),
+      antigravityReader.close(),
     ])
     await removeTestFolder(projectDirectory)
   }

@@ -7,11 +7,12 @@ import { addressAsBrowserReads } from './addressAsBrowserReads'
 import { browserAttributeText } from './browserAttributeText'
 import { escapeHtml } from './escapeHtml'
 import { readHtmlStartTags } from './readHtmlStartTags'
+import type { WikiEditorScheme } from './wikiEditorSchemeOf'
 import { withServedAddresses } from './withServedAddresses'
 
 /** The label of the rail's entry inside its link, the pattern of 0.2.29.0: every page since carries "Open in VS Code" as the link's whole text, so each reader can name its own editor there. */
 const OPEN_ENTRY_LABEL =
-  /(<p class="open-in-editor"><a [^>]*>)Open in (?:VS Code|Cursor|Devin Desktop)(<\/a>)/g
+  /(<p class="open-in-editor"><a [^>]*>)Open in (?:VS Code|Cursor|Devin Desktop|Antigravity)(<\/a>)/g
 /** A rail entry that ends with its link, as a site published by 0.2.29.0 carries it: no element beside the link names the target. The second group is the link's attributes. */
 const OPEN_ENTRY_WITHOUT_TARGET =
   /(<p class="open-in-editor"><a )([^>]*)(>[^<]*<\/a>)(<\/p>)/g
@@ -33,19 +34,26 @@ type OpenTarget = { path: string; line: string }
  * @example
  * publishedQueryOf('HREF=vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12', 'cursor').get('path') // => 'src/a.ts'
  */
+/** Extracts the query portion of `address` before any `#fragment`, matching the URI handler and publisher source parser. */
+function queryWithoutFragment(address: string): string {
+  const queryStart = address.indexOf('?')
+  // An address without a question mark names no query parameter.
+  if (queryStart === -1) return ''
+  const fragmentStart = address.indexOf('#', queryStart + 1)
+  return fragmentStart === -1
+    ? address.slice(queryStart + 1)
+    : address.slice(queryStart + 1, fragmentStart)
+}
+
 function publishedQueryOf(
   linkAttributes: string,
-  editorScheme: 'vscode' | 'cursor' | 'devin',
+  editorScheme: WikiEditorScheme,
 ): URLSearchParams {
   const href = readHtmlStartTags(
     withServedAddresses(`<a ${linkAttributes}>`, editorScheme),
   )[0]?.attributes.find((attribute) => attribute.name === 'href')
   const address = addressAsBrowserReads(href?.written ?? '')
-  const queryStart = address.indexOf('?')
-  // What follows the first question mark is the query; an address without one names no parameter this entry reads.
-  return new URLSearchParams(
-    queryStart === -1 ? '' : address.slice(queryStart + 1),
-  )
+  return new URLSearchParams(queryWithoutFragment(address))
 }
 
 /**
@@ -61,7 +69,7 @@ function publishedQueryOf(
  */
 function openTargetOf(
   linkAttributes: string,
-  editorScheme: 'vscode' | 'cursor' | 'devin',
+  editorScheme: WikiEditorScheme,
 ): OpenTarget | undefined {
   const query = publishedQueryOf(linkAttributes, editorScheme)
   const path = query.get('path')
@@ -137,15 +145,16 @@ function freeOpenTargetIdIn(html: string): string {
  */
 export function rebindDeepWikiEditorLinks(
   html: string,
-  editorScheme: 'vscode' | 'cursor' | 'devin',
+  editorScheme: WikiEditorScheme,
   tagAtBodyEnd?: string,
 ): string {
   // The published page says VS Code, its fallback; the served one names the editor that opens the source.
-  const editorLabels = {
+  const editorLabels: Readonly<Record<WikiEditorScheme, string>> = {
     vscode: 'VS Code',
     cursor: 'Cursor',
     devin: 'Devin Desktop',
-  } as const
+    'antigravity-ide': 'Antigravity',
+  }
   const openLabel = `Open in ${editorLabels[editorScheme]}`
   const relabeledPage = html
     .replace(

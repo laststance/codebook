@@ -90,3 +90,27 @@ test('a Devin Desktop reader binds source links and names the rail entry Open in
     '<body><p class="open-in-editor"><a href="devin://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12" aria-describedby="codebook-open-target">Open in Devin Desktop</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p><a href="devin://laststance.codebook/update?root=%2Frepo">Update</a></body>',
   )
 })
+
+// Value: protects=Antigravity IDE's independent Wiki reader (PRODUCT_GOAL.md line 245): the same static page must open its first citation in Antigravity (`antigravity-ide://laststance.codebook/...`) and label the rail entry "Open in Antigravity", keep file-and-line targets even when legacy links carry a `#L12` fragment, and allow rebinding an "Open in Antigravity" page for another editor; fails_when=Antigravity keeps VS Code's scheme or label, loses the target on `#L12`, or fails to relabel back to Cursor; why_new=Cycle 0175 (Issue #440); seam=none, the served page is compared as text; no_claim=macOS protocol registration (native QA covers activation)
+test('an Antigravity reader binds source/update/settings links to antigravity-ide, names the rail entry Open in Antigravity (including legacy #fragment targets), and relabels cleanly for other hosts', () => {
+  // Arrange
+  const page =
+    '<body><p class="open-in-editor"><a href="vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12#L12">Open in VS Code</a></p><a href="cursor://laststance.codebook/update?root=%2Frepo">Update</a><a href="devin://laststance.codebook/settings?root=%2Frepo">Change location</a><a href="ANTIGRAVITY-IDE://LastStance.Codebook/source?root=%2Frepo&amp;path=src%2Fb.ts&amp;line=3">Inline</a></body>'
+
+  // Act
+  const servedByAntigravity = rebindDeepWikiEditorLinks(page, 'antigravity-ide')
+  const reboundForCursor = rebindDeepWikiEditorLinks(
+    servedByAntigravity,
+    'cursor',
+  )
+
+  // Assert
+  assert.equal(
+    servedByAntigravity,
+    '<body><p class="open-in-editor"><a href="antigravity-ide://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12#L12" aria-describedby="codebook-open-target">Open in Antigravity</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p><a href="antigravity-ide://laststance.codebook/update?root=%2Frepo">Update</a><a href="antigravity-ide://laststance.codebook/settings?root=%2Frepo">Change location</a><a href="antigravity-ide://LastStance.Codebook/source?root=%2Frepo&amp;path=src%2Fb.ts&amp;line=3">Inline</a></body>',
+  )
+  assert.equal(
+    reboundForCursor,
+    '<body><p class="open-in-editor"><a href="cursor://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12#L12" aria-describedby="codebook-open-target">Open in Cursor</a> <span class="open-target" aria-hidden="true">src/<wbr>a.ts<wbr>:12</span><span class="sr-only" id="codebook-open-target">src/a.ts:12</span></p><a href="cursor://laststance.codebook/update?root=%2Frepo">Update</a><a href="cursor://laststance.codebook/settings?root=%2Frepo">Change location</a><a href="cursor://LastStance.Codebook/source?root=%2Frepo&amp;path=src%2Fb.ts&amp;line=3">Inline</a></body>',
+  )
+})

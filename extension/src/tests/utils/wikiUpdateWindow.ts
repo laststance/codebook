@@ -299,7 +299,7 @@ export async function openWikiUpdateWindow(options: {
   openTerminal(): void
   runTerminalCommand(commandLine: string): void
   signListenerCount(): number
-  clickUpdate(): Promise<void>
+  clickUpdate(root?: string): Promise<void>
   runUpdateCommand(): Promise<void>
   status(): WikiUpdateStatus
   /** Changes `codebook.wikiOutputDirectory` from now on, as the learner does in the settings; the next update resolves its Wiki folder from it. */
@@ -1134,11 +1134,11 @@ export async function openWikiUpdateWindow(options: {
       documentOpenListeners.length +
       terminalOpenListeners.length +
       terminalCommandListeners.length,
-    async clickUpdate(): Promise<void> {
+    async clickUpdate(root = projectRoot): Promise<void> {
       if (!handleUri) throw new Error('The window registered no URI handler.')
       await handleUri({
         path: '/update',
-        query: new URLSearchParams({ root: projectRoot }).toString(),
+        query: new URLSearchParams({ root }).toString(),
       })
     },
     async runUpdateCommand(): Promise<void> {

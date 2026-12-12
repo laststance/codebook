@@ -138,3 +138,55 @@ test('Update LLM Wiki in Antigravity refuses at once, tells the learner to ask t
     },
   )
 })
+
+// Value: protects=a learner in Antigravity clicking the browser Update LLM Wiki link (`antigravity-ide://laststance.codebook/update?root=...`) from seeing a misleading Copilot Chat confirmation modal before being refused, while still rejecting links from another checkout; fails_when=the URI handler asks for modal confirmation before antigravityWikiRefusal runs, or skips the project-root check; why_new=Cycle 0175 plan review (Codex finding on handleUri /update path); seam=the stubbed editor URI handler
+test('clicking the browser Update LLM Wiki link in Antigravity refuses at once without showing a confirmation modal, while a wrong-root link still fails as another checkout', async (context) => {
+  // Arrange
+  const project = await openEditorProject(context, 'antigravity')
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+
+  // Act: matching-root click routes directly to the truthful Agent-panel refusal with zero modal confirmation
+  await project.clickUpdate()
+  await waitUntil(
+    () => project.errors.length + project.warnings.length > 0,
+    'the browser update refusal',
+    6_000,
+  )
+  const matchingShown = [...project.errors, ...project.warnings].map(
+    (sentence) => sentence.replace(/at \d{1,2}:\d{2}(?:\s[AP]M)?/, 'at HH:MM'),
+  )
+  const confirmationsAfterMatching = [...project.confirmations]
+
+  // Act: wrong-root click still refuses as another checkout with zero confirmation
+  const errorsBeforeWrongRoot = project.errors.length
+  await project.clickUpdate('/other-checkout')
+  await waitUntil(
+    () => project.errors.length > errorsBeforeWrongRoot,
+    'the wrong-root refusal',
+    6_000,
+  )
+
+  // Assert
+  assert.deepEqual(
+    {
+      matchingShown,
+      confirmationsAfterMatching,
+      wrongRootErrors: project.errors.slice(errorsBeforeWrongRoot),
+      confirmationsAfterWrongRoot: project.confirmations,
+      chatRequests: project.chatRequests,
+      markerLeft: await exists(project.markerPath),
+    },
+    {
+      matchingShown: [
+        "Update failed at HH:MM: Codebook does not hand the LLM Wiki to Antigravity's Agent panel yet. Open the Agent panel and ask it: /codebook Update LLM Wiki for this project. The last usable site is kept.",
+      ],
+      confirmationsAfterMatching: [],
+      wrongRootErrors: [
+        'Codebook could not start the Wiki update: The Wiki update link belongs to another checkout.',
+      ],
+      confirmationsAfterWrongRoot: [],
+      chatRequests: [],
+      markerLeft: false,
+    },
+  )
+})

@@ -572,7 +572,7 @@ export function activate(
   /** The editor host as the LLM Wiki code names it ({@link WikiUpdateHost}). */
   const wikiHost: WikiUpdateHost = wikiHostOf(editorKind)
   /** The URI scheme of the editor serving this window's Wiki reader. */
-  const wikiEditorScheme = wikiEditorSchemeOf(isDevinHost, wikiHost)
+  const wikiEditorScheme = wikiEditorSchemeOf(editorKind)
   /** Whether a Devin setup run of this window is between its provisional save and its commit or rollback: only then does the provisional workspace count as the setup ({@link effectiveDevinSetupOf}), so a sync during the run does not unmark the run's own mark. */
   let isDevinRunProvisional = false
   /**
@@ -5177,6 +5177,52 @@ export function activate(
       },
       isChoiceCarried,
     )
+  /** Builds the agent-access warning detail shown before confirming a browser-triggered Wiki update. */
+  const wikiUpdateUriAccessSummary = async (
+    projectRoot: string,
+  ): Promise<string> => {
+    const { outputDirectory } = await wikiLocation()
+    const isOutputOutsideProject =
+      wikiOutputLabel(projectRoot, outputDirectory) === outputDirectory
+    // The request starts a new chat where the editor has one, and the chat asks to approve every step outside the workspace; the learner should know both before confirming.
+    return isCursorHost
+      ? 'Cursor Agent runs without further prompts and can edit files and run commands in this project.'
+      : `${describeWikiChatHandOver(await vscode.commands.getCommands(true))}${isOutputOutsideProject ? ` ${WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE}` : ''}`
+  }
+  /** Asks the learner to confirm a browser-triggered Wiki update and starts {@link updateDeepWiki} on confirmation. */
+  const confirmAndRunWikiUpdateUri = async (
+    projectRoot: string,
+  ): Promise<void> => {
+    // A learner who confirms must not be told afterwards that nothing will start.
+    if (wikiUpdateRun.isRunning()) {
+      showWikiUpdateRunning()
+      return
+    }
+    // Any page can open this link and the project root is printed in the Wiki, so only an explicit in-editor choice starts the agent.
+    const updateChoice = 'Update LLM Wiki'
+    const agentAccess = await wikiUpdateUriAccessSummary(projectRoot)
+    const choice = await vscode.window.showWarningMessage(
+      'Update this project’s LLM Wiki with the editor agent?',
+      { modal: true, detail: `${projectRoot}\n\n${agentAccess}` },
+      updateChoice,
+    )
+    if (choice !== updateChoice) return
+    await updateDeepWiki()
+  }
+  /** Handles `/update` browser links: verifies checkout ownership first, routes Antigravity directly to its truthful refusal without a misleading chat-start confirmation, and otherwise asks for confirmation. */
+  const handleWikiUpdateUri = async (
+    citedRoot: string,
+    projectRoot: string,
+  ): Promise<void> => {
+    if (citedRoot !== projectRoot)
+      throw new Error('The Wiki update link belongs to another checkout.')
+    // Antigravity does not hand updates to the Agent panel yet; skip the misleading confirmation modal and show the truthful refusal directly.
+    if (antigravityWikiRefusal(editorKind, 'update')) {
+      await updateDeepWiki()
+      return
+    }
+    await confirmAndRunWikiUpdateUri(projectRoot)
+  }
   if (vscode.window?.registerUriHandler)
     context.subscriptions.push(
       vscode.window.registerUriHandler({
@@ -5204,32 +5250,7 @@ export function activate(
               return
             }
             if (incomingUri.path === '/update') {
-              if (citedRoot !== projectRoot)
-                throw new Error(
-                  'The Wiki update link belongs to another checkout.',
-                )
-              // Any page can open this link and the project root is printed in the Wiki, so only an explicit in-editor choice starts the agent.
-              const updateChoice = 'Update LLM Wiki'
-              const { outputDirectory } = await wikiLocation()
-              const isOutputOutsideProject =
-                wikiOutputLabel(projectRoot, outputDirectory) ===
-                outputDirectory
-              // The request starts a new chat where the editor has one, and the chat asks to approve every step outside the workspace; the learner should know both before confirming.
-              const agentAccess = isCursorHost
-                ? 'Cursor Agent runs without further prompts and can edit files and run commands in this project.'
-                : `${describeWikiChatHandOver(await vscode.commands.getCommands(true))}${isOutputOutsideProject ? ` ${WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE}` : ''}`
-              // A learner who confirms must not be told afterwards that nothing will start.
-              if (wikiUpdateRun.isRunning()) {
-                showWikiUpdateRunning()
-                return
-              }
-              const choice = await vscode.window.showWarningMessage(
-                'Update this project’s LLM Wiki with the editor agent?',
-                { modal: true, detail: `${projectRoot}\n\n${agentAccess}` },
-                updateChoice,
-              )
-              if (choice !== updateChoice) return
-              await updateDeepWiki()
+              await handleWikiUpdateUri(citedRoot, projectRoot)
               return
             }
             const citedPath = parameters.get('path') ?? ''

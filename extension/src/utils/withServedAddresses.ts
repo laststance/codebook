@@ -10,6 +10,10 @@ import {
   readHtmlStartTags,
 } from './readHtmlStartTags'
 import { trimMatchingEnds } from './trimMatchingEnds'
+import {
+  WIKI_EDITOR_SCHEMES,
+  type WikiEditorScheme,
+} from './wikiEditorSchemeOf'
 
 /** The attributes whose value is an address: the ones the publisher holds to its schemes (`ADDRESS_ATTRIBUTES` of `render-wiki-diagrams.mjs`), `cite`, the source of a quote, among them. A test holds the two sets alike. */
 const ADDRESS_ATTRIBUTES = new Set([
@@ -24,11 +28,9 @@ const ADDRESS_ATTRIBUTES = new Set([
 /** The schemes an address may name for any place, as the publisher accepts them (`ADDRESS_SCHEMES` of `render-wiki-diagrams.mjs`): the web's and mail's. */
 const ADDRESS_SCHEMES = new Set(['http', 'https', 'mailto'])
 /** The starts of Codebook's own addresses, in lower case: the publisher compares a scheme and an authority without case, as a browser does (`CODEBOOK_ADDRESS_STARTS` of `render-wiki-diagrams.mjs`). */
-const CODEBOOK_ADDRESS_STARTS = [
-  'vscode://laststance.codebook/',
-  'cursor://laststance.codebook/',
-  'devin://laststance.codebook/',
-]
+const CODEBOOK_ADDRESS_STARTS = WIKI_EDITOR_SCHEMES.map(
+  (scheme) => `${scheme}://laststance.codebook/`,
+)
 /** The character references the publisher reads in an attribute value (`CHARACTER_REFERENCE` of `render-wiki-diagrams.mjs`): a decimal or hexadecimal number and the five names it writes, each with its semicolon. */
 const CHARACTER_REFERENCE =
   /&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g
@@ -59,7 +61,7 @@ const REBOUND_ATTRIBUTES = new Set([
 ])
 /** The start of a value that writes Codebook's address plainly, in any case: the scheme the rebinding replaces in place. */
 const CODEBOOK_ADDRESS_AS_WRITTEN =
-  /^(?:vscode|cursor|devin)(?=:\/\/laststance\.codebook\/)/i
+  /^(?:vscode|cursor|devin|antigravity-ide)(?=:\/\/laststance\.codebook\/)/i
 /** The rename of an attribute that loses its effect: a data attribute, which no browser follows or acts on. */
 const UNLINKED_NAME = 'data-codebook-unlinked'
 /** A select start tag in any case: only a select element takes the select rules, so a page without one reads alike under those of 2025 and those before. */
@@ -211,14 +213,14 @@ type Edit = { start: number; end: number; text: string }
  */
 function reboundAddressOf(
   attribute: HtmlAttribute,
-  editorScheme: 'vscode' | 'cursor' | 'devin',
+  editorScheme: WikiEditorScheme,
 ): Edit | undefined {
   const { written } = attribute
   if (written === undefined || !REBOUND_ATTRIBUTES.has(attribute.name))
     return undefined
   const address = addressAsBrowserReads(written)
   const lowered = address.toLowerCase()
-  const sourceScheme = ['vscode', 'cursor', 'devin'].find((scheme) =>
+  const sourceScheme = WIKI_EDITOR_SCHEMES.find((scheme) =>
     lowered.startsWith(`${scheme}://laststance.codebook/`),
   )
   if (sourceScheme === undefined) return undefined
@@ -251,7 +253,7 @@ function reboundAddressOf(
 function editOf(
   attribute: HtmlAttribute,
   tagName: string,
-  editorScheme: 'vscode' | 'cursor' | 'devin',
+  editorScheme: WikiEditorScheme,
 ): Edit[] {
   if (isRefusedAttribute(attribute, tagName))
     return [
@@ -405,7 +407,7 @@ function withNoLinkAnyReadingRefuses(servedByChrome: string): string {
  */
 export function withServedAddresses(
   html: string,
-  editorScheme: 'vscode' | 'cursor' | 'devin',
+  editorScheme: WikiEditorScheme,
   tagAtBodyEnd?: string,
 ): string {
   const {

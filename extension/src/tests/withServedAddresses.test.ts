@@ -1070,6 +1070,7 @@ test('browser addresses trim every C0 control and ASCII space only at their ends
   const addresses = [
     controls + 'vs\tcode://laststance.codebook/source?x=a b' + controls,
     '\u0000devin://laststance.codebook/source?path=.env',
+    '\u0000antigravity-ide://laststance.codebook/source?path=.env',
     '\u0085\u00a0\u1680\u2000\u2028\u3000\ufeffx\ufeff\u3000\u2028\u2000\u1680\u00a0\u0085',
     ' x\v\fy ',
     controls,
@@ -1083,6 +1084,7 @@ test('browser addresses trim every C0 control and ASCII space only at their ends
   assert.deepEqual(read, [
     'vscode://laststance.codebook/source?x=a b',
     '\uFFFDdevin://laststance.codebook/source?path=.env',
+    '\uFFFDantigravity-ide://laststance.codebook/source?path=.env',
     '\u0085\u00a0\u1680\u2000\u2028\u3000\ufeffx\ufeff\u3000\u2028\u2000\u1680\u00a0\u0085',
     'x\v\fy',
     '',
