@@ -5,7 +5,7 @@ export type RustLibtestVerdict = {
   /**
    * - `passed`: harness reported `running 1 test`, `test result: ok. 1 passed; 0 failed; 0 ignored`, and `exitCode === 0`
    * - `failed`: harness reported `running 1 test`, `test result: FAILED. 0 passed; 1 failed; 0 ignored`, and non-zero `exitCode`
-   * - `ignored`: harness reported `running 1 test` with `1 ignored` (the test body never executed)
+   * - `ignored`: harness reported `running 1 test`, `test result: ok. 0 passed; 0 failed; 1 ignored`, and `exitCode === 0` (the test body never executed)
    * - `unverified`: zero tests ran, multiple tests ran, output truncated/incoherent, or `exitCode` was missing (`terminated` without `exited`)
    */
   outcome: 'passed' | 'failed' | 'ignored' | 'unverified'
@@ -44,17 +44,18 @@ function mentionsExactTestPrefix(
   return lines.some((line) => statusLine.test(line))
 }
 
+/** libtest's final summary line, read: its status word and its counts. */
+type LibtestSummary = {
+  status: 'ok' | 'FAILED'
+  passed: number
+  failed: number
+  ignored: number
+}
+
 /** Extracts the last matching harness header and summary counts from stdout lines. */
 function scanLibtestLines(stdoutLines: readonly string[]) {
   let ranCount: number | null = null
-  let summary:
-    | {
-        status: 'ok' | 'FAILED'
-        passed: number
-        failed: number
-        ignored: number
-      }
-    | undefined
+  let summary: LibtestSummary | undefined
   for (const raw of stdoutLines) {
     const line = raw.trim()
     const runMatch = RUNNING_HEADER.exec(line)
@@ -126,11 +127,13 @@ export function parseRustTestOutput(input: {
   truncated: boolean
 }): RustLibtestVerdict {
   const { ranCount, summary } = scanLibtestLines(input.stdoutLines)
+  // Without a summary every count reads 0.
+  const counts = summary ?? { passed: 0, failed: 0, ignored: 0 }
   const base = {
     exitCode: input.exitCode,
-    passed: summary?.passed ?? 0,
-    failed: summary?.failed ?? 0,
-    ignored: summary?.ignored ?? 0,
+    passed: counts.passed,
+    failed: counts.failed,
+    ignored: counts.ignored,
     ranCount,
   }
   if (input.exitCode === null)
@@ -149,27 +152,48 @@ export function parseRustTestOutput(input: {
   const incoherence = incoherenceReason(input, ranCount, summary)
   if (incoherence || !summary)
     return { ...base, outcome: 'unverified', reason: incoherence }
-  if (summary.ignored === 1)
-    return {
-      ...base,
-      outcome: 'ignored',
-      reason: `Test "${input.testName}" is marked #[ignore] and did not execute.`,
-    }
-  if (summary.status === 'ok' && summary.passed === 1 && input.exitCode === 0)
-    return { ...base, outcome: 'passed' }
-  if (
-    summary.status === 'FAILED' &&
-    summary.failed === 1 &&
-    input.exitCode !== 0
-  )
-    return {
-      ...base,
-      outcome: 'failed',
-      reason: `Test "${input.testName}" failed with exit code ${input.exitCode}.`,
-    }
   return {
     ...base,
+    ...summaryOutcome(summary, input.testName, input.exitCode),
+  }
+}
+
+/**
+ * Reads the outcome of one test from libtest's coherent summary and the process's exit code: each outcome needs both to agree.
+ * Called by {@link parseRustTestOutput} once the header, the test's own line and the summary agree on one test.
+ * @param summary - libtest's last summary, its counts summing to one.
+ * @param testName - The declared exact test name.
+ * @param exitCode - The exit code the debugger reported.
+ * @returns
+ * - `ignored`: an `ok` summary with the one test ignored and exit code 0
+ * - `passed`: an `ok` summary with the one test passed and exit code 0
+ * - `failed`: a `FAILED` summary with the one test failed and a nonzero exit code
+ * - `unverified` otherwise, naming the summary's status and the exit code
+ * @example
+ * summaryOutcome({ status: 'ok', passed: 0, failed: 0, ignored: 1 }, 'a', 101) // => { outcome: 'unverified', reason: 'libtest summary (ok) conflicted with exit code 101.' }
+ */
+function summaryOutcome(
+  summary: LibtestSummary,
+  testName: string,
+  exitCode: number,
+): Pick<RustLibtestVerdict, 'outcome' | 'reason'> {
+  const isCleanExit = exitCode === 0
+  // An ignored test never ran, so only libtest's own ok and a clean exit confirm it, as they confirm a pass.
+  if (summary.status === 'ok' && isCleanExit) {
+    if (summary.ignored === 1)
+      return {
+        outcome: 'ignored',
+        reason: `Test "${testName}" is marked #[ignore] and did not execute.`,
+      }
+    if (summary.passed === 1) return { outcome: 'passed' }
+  }
+  if (summary.status === 'FAILED' && summary.failed === 1 && !isCleanExit)
+    return {
+      outcome: 'failed',
+      reason: `Test "${testName}" failed with exit code ${exitCode}.`,
+    }
+  return {
     outcome: 'unverified',
-    reason: `libtest summary (${summary.status}) conflicted with exit code ${input.exitCode}.`,
+    reason: `libtest summary (${summary.status}) conflicted with exit code ${exitCode}.`,
   }
 }
