@@ -6,6 +6,7 @@ import { StudyError } from '../errors'
 import { readResource } from '../resources'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
+import { defer } from './utils/defer'
 import {
   FakeRustTestRuntime,
   FAKE_RUST_SESSION_ID,
@@ -344,6 +345,101 @@ test('continuing a Rust test that is not paused is refused as NO_PAUSE', async (
   assert.ok(refusal instanceof StudyError)
   assert.equal(refusal.code, 'NO_PAUSE')
   assert.deepEqual(run.calls, ['prepare'])
+})
+
+/** Continuation arguments of the fake's first pause, for a run that never paused. */
+function firstPauseArguments(
+  service: Awaited<ReturnType<typeof createRustTestHarness>>['service'],
+  record: { id: string },
+): Parameters<typeof service.continue>[0] {
+  return {
+    instanceId: service.instanceId,
+    runId: record.id,
+    participant: 'server',
+    sessionId: FAKE_RUST_SESSION_ID,
+    threadId: FAKE_RUST_THREAD_ID,
+    generation: 1,
+  }
+}
+
+// protects=codebook_continue of a run refused before its run existed (an unready toolchain) is answered STALE_PAUSE, since that run will never start, and the released run reads failed, since nobody stopped it; fails_when=the chat is answered NO_PAUSE "not started yet" and waits for a run that never comes, or the run reads stopped; no_claim=the refusal's own sentences (the unready-toolchain test)
+test('continuing a Rust test refused before its run existed is answered STALE_PAUSE and the run reads failed', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { service } = harness
+  service.environment.rustTestStartPrerequisites = async () => ({
+    ready: false,
+    missing: ['lldb-dap was not found.'],
+  })
+  service.environment.createRustTestRun = async () => new FakeRustTestRuntime()
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: RUST_TEST_PROFILE,
+    key: 'refused',
+    configuration: harness.configuration,
+  })
+  const record = service.record(receipt)
+  await record.preparation
+  await waitUntil(() => record.stopped, 'the refused run was released')
+
+  // Act
+  const refusal = await service
+    .continue(firstPauseArguments(service, record))
+    .catch((error: unknown) => error)
+
+  // Assert
+  assert.equal(record.rustTest?.run, undefined)
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'STALE_PAUSE')
+  assert.equal(service.state(record).state, 'failed')
+})
+
+// protects=codebook_continue of a run stopped before its run existed (a stop while the start waited on its prerequisites) is answered STALE_PAUSE, and the run reads stopped with no run created; fails_when=the chat is answered NO_PAUSE "not started yet", the run is created after the stop, or it reads failed; no_claim=the stop of a run that exists (the stop tests)
+test('continuing a Rust test stopped before its run existed is answered STALE_PAUSE', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { service } = harness
+  const prerequisites = defer<{ ready: boolean; missing: string[] }>()
+  let isAskingPrerequisites = false
+  let created = 0
+  service.environment.rustTestStartPrerequisites = () => {
+    isAskingPrerequisites = true
+    return prerequisites.promise
+  }
+  service.environment.createRustTestRun = async () => {
+    created += 1
+    return new FakeRustTestRuntime()
+  }
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: RUST_TEST_PROFILE,
+    key: 'stopped',
+    configuration: harness.configuration,
+  })
+  const record = service.record(receipt)
+  await waitUntil(
+    () => isAskingPrerequisites,
+    'the start waits on its prerequisites',
+  )
+  const stopping = service.stop({
+    instanceId: service.instanceId,
+    runId: record.id,
+  })
+  prerequisites.resolve({ ready: true, missing: [] })
+  await stopping
+
+  // Act
+  const refusal = await service
+    .continue(firstPauseArguments(service, record))
+    .catch((error: unknown) => error)
+
+  // Assert
+  assert.equal(created, 0)
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'STALE_PAUSE')
+  assert.equal(service.state(record).state, 'stopped')
 })
 
 // protects=a continuation that names another generation or another session, or a pause of a test that already exited, is refused as STALE_PAUSE and never resumes the test; fails_when=any of the three reaches the run; no_claim=the run's own check of the identity

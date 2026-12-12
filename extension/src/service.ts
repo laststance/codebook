@@ -9005,7 +9005,7 @@ export class StudyService {
   }
 
   /**
-   * Gives a rust-test run's live pause after the refusals that need no pause identity, in the contract's order: `LEARNER_PAUSED` first, then `NO_PAUSE` for a run not started, `STALE_PAUSE` for a run that is ending, past its deadline or whose test exited, and `NO_PAUSE` for a run not paused; called by {@link StudyService.continueRustTest} before it checks the pause identity.
+   * Gives a rust-test run's live pause after the refusals that need no pause identity, in the contract's order: `LEARNER_PAUSED` first, then `STALE_PAUSE` for a run that is ending, failed, past its deadline or whose test exited (also one that failed or was stopped before its run existed), `NO_PAUSE` for a run not started yet, and `NO_PAUSE` for a run not paused; called by {@link StudyService.continueRustTest} before it checks the pause identity.
    * @param record - The rust-test run.
    * @returns The run and the pause it holds now.
    * @throws The codes above.
@@ -9022,16 +9022,16 @@ export class StudyService {
         'LEARNER_PAUSED',
         'The Rust test is paused by the learner in the native debugger, which Codebook never resumes. Ask the learner to continue it there, then read the run.',
       )
-    if (!run)
-      throw new StudyError(
-        'NO_PAUSE',
-        'The Rust test run is not started yet, so nothing is paused. Read the run resource until it is running.',
-      )
-    // A run that is ending, failed, past its deadline or whose test exited has only historical pauses.
+    // A run that is ending, failed, past its deadline or whose test exited has only historical pauses; also one refused or stopped before its run existed, which will never start.
     if (this.hasRustTestRunEnded(record, view))
       throw new StudyError(
         'STALE_PAUSE',
         'The Rust test run is ending or has ended, so this pause is historical and cannot be resumed.',
+      )
+    if (!run)
+      throw new StudyError(
+        'NO_PAUSE',
+        'The Rust test run is not started yet, so nothing is paused. Read the run resource until it is running.',
       )
     const pause = view?.pause
     if (!pause)
