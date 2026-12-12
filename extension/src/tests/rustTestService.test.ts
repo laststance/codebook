@@ -797,7 +797,7 @@ test('an exited Rust test is released without an error when the run deadline pas
   assert.equal(service.state(record).state, 'ended')
 })
 
-// protects=a Rust test still paused when the whole-run deadline passes ends with its own RUST_TEST_FAILED error, details.reason run-deadline and a sentence naming the 10-minute limit and rustTest.cleanupConfirmed, and the run is released, reads failed and shows cleanupConfirmed true; fails_when=the run gets the shared "history only" deadline error (a run that saves no history), stays unreleased, or reads stopped; no_claim=the real timer
+// protects=a Rust test still paused when the whole-run deadline passes ends with its own RUST_TEST_FAILED error, details.reason run-deadline and a sentence naming the 10-minute limit, cleanupError (what may still run) and rustTest.cleanupUnconfirmable (what Codebook could not check), and the run is released, reads failed and shows cleanupConfirmed true; fails_when=the run gets the shared "history only" deadline error (a run that saves no history), stays unreleased, or reads stopped; no_claim=the real timer
 test('a paused Rust test at the run deadline fails with its own run-deadline error and is released', async (context) => {
   // Arrange
   let nowMs = 1_000_000

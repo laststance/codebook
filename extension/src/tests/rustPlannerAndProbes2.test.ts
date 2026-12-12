@@ -175,8 +175,8 @@ test('a declared [[test]] target whose root lies under src/ plans a module of it
   })
 })
 
-// protects=a declared target kind without a name plans the target of that kind whose root file is the cited test file, not the first of that kind, so another integration test's same-named test never runs in its place; fails_when=the first target of the kind is planned, or the declaration is refused although one target of the kind has the file as its root; no_claim=a declared name (exactly one target of a kind has it)
-test('a declared test kind without a name plans the integration target whose root is the cited test file', async (context) => {
+// protects=a declared integration target whose root file is the cited test file is planned, with another integration target listed before it, so another integration test's same-named test never runs in its place; fails_when=the declaration is refused as naming another target's root, or the first target of the kind is planned; no_claim=a declared target the cited file is no root of (the #[path] case above)
+test('a declared integration target whose root is the cited test file is planned, not the first of its kind', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   await writeWorkspaceFile(
@@ -200,7 +200,7 @@ test('a declared test kind without a name plans the integration target whose roo
       workspace,
       'crates/core/tests/api.rs',
       workspace.hash('crates/core/tests/api.rs'),
-      { kind: 'test' },
+      { kind: 'test', name: 'api' },
     ),
     metadataAnswer(metadata),
   )

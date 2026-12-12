@@ -130,7 +130,7 @@ test('a Rust test start whose stop lies outside its cited lines is refused as a 
   assert.deepEqual(run.calls, [])
 })
 
-// protects=the run-deadline error of a Rust test says Codebook is ending the test and its debugger, not that they were stopped, and sends the chat to rustTest.cleanupConfirmed before a new start, because a stop whose cleanup is unconfirmed keeps the run's resources and a new start then answers BUSY; fails_when=the error claims the test and the debugger were stopped and tells the chat to start one new run while cleanupError reads cleanup-unconfirmed; no_claim=the real debugger's teardown (ownedRustTestRun and vscodeRustLldbDebugger tests)
+// protects=the run-deadline error of a Rust test says Codebook is ending the test and its debugger, not that they were stopped, and sends the chat to cleanupError (end what it names, then stop again) before a new start, because a stop whose cleanup is unconfirmed keeps the run's resources and a new start then answers BUSY; fails_when=the error claims the test and the debugger were stopped and tells the chat to start one new run while cleanupError reads cleanup-unconfirmed; no_claim=the real debugger's teardown (ownedRustTestRun and vscodeRustLldbDebugger tests)
 test('a Rust test whose cleanup is unconfirmed at the run deadline is not reported as stopped', async (context) => {
   // Arrange
   let nowMs = 1_000_000
