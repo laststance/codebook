@@ -78,7 +78,7 @@ export type RustTestView = {
   verdict?: RustLibtestVerdict
   /** The run's own failure (a refused source, a failed build, an unbound stop, a debugger failure); never the test's own failing result, which is its {@link RustTestView.verdict}. */
   runFailure?: StudyError
-  /** The last lines the test wrote, as it wrote them except that secrets are masked (also one split across output events) and private roots hidden. */
+  /** The last lines the test wrote, as it wrote them except that secrets are masked (also one split across output events), private roots hidden, and control and bidirectional formatting characters written as Rust escapes them (`\t`, `\u{1b}`). */
   outputTail: string[]
   outputTruncated: boolean
   /** After the run ended: whether every process it started is known to be gone. */
