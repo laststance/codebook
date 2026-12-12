@@ -25,8 +25,8 @@ export type NamedRustTestProcess = Pick<
 
 /** What a `rust-test` debug session showed about the processes it may have left: the evidence {@link findRemainingRustProcesses} judges. */
 export type RustSessionEvidence = {
-  /** Whether a `launch` request reached `lldb-dap`; without one no target was created. */
-  launchSent: boolean
+  /** Whether a target may exist: a `launch` request reached `lldb-dap` and `lldb-dap` did not refuse it. Without one, or after a refusal, no target was created. */
+  targetMayExist: boolean
   /** Whether the adapter reported the target's end (DAP `exited`). */
   exitedSeen: boolean
   /** The test process the DAP `process` event named; absent when no such event came. */
@@ -152,8 +152,8 @@ async function remainingTest(
   probe: RustProcessProbe,
   deadlineAtMs: number,
 ): Promise<string | undefined> {
-  // No launch reached the adapter, so no target exists; or the adapter reported the target's end.
-  if (!evidence.launchSent || evidence.exitedSeen) return undefined
+  // No launch reached the adapter or the adapter refused it, so no target exists; or the adapter reported the target's end.
+  if (!evidence.targetMayExist || evidence.exitedSeen) return undefined
   const named = evidence.testProcess
   if (!named)
     return 'the test process may still be running (the debugger reported neither its id nor its end)'
@@ -194,7 +194,7 @@ async function remainingHelpers(
 /**
  * Finds the processes of a `rust-test` debug session that may still run after the adapter's process group ended, by evidence only: Codebook never signals a process it did not spawn, since its id can be reused between a look and a signal.
  *
- * The test ended when no `launch` reached the adapter, when the adapter reported `exited`, or when no process has the recorded id with the recorded start. Each helper recorded while `lldb-dap` lived must likewise be gone. Anything that cannot be read is unknown, and unknown counts as remaining.
+ * The test ended when no `launch` reached the adapter or the adapter refused it, when the adapter reported `exited`, or when no process has the recorded id with the recorded start. Each helper recorded while `lldb-dap` lived must likewise be gone. Anything that cannot be read is unknown, and unknown counts as remaining.
  * Called by {@link VscodeRustLldbDebugger} at the end of its stop, after the graceful disconnect and the adapter group's end.
  *
  * @param evidence - What the session showed.
@@ -202,7 +202,7 @@ async function remainingHelpers(
  * @param deadlineAtMs - When the stop deadline ends (`Date.now()` time); a read still pending then is unknown.
  * @returns One sentence per process that may still run, naming its program and pid; empty when every process is known to be gone.
  * @example
- * await findRemainingRustProcesses({ launchSent: true, exitedSeen: true }, REAL_RUST_PROCESS_PROBE, Date.now() + 5_000) // => []
+ * await findRemainingRustProcesses({ targetMayExist: true, exitedSeen: true }, REAL_RUST_PROCESS_PROBE, Date.now() + 5_000) // => []
  */
 export async function findRemainingRustProcesses(
   evidence: RustSessionEvidence,

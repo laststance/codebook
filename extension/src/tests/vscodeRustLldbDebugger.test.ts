@@ -518,6 +518,42 @@ test('an adapter exit before the release rejects the launch', async () => {
   assert.deepEqual(harness.heard.ended, [])
 })
 
+// protects=a launch lldb-dap refuses fails the run as launch-failed with the debugger's reason (its private paths hidden) before the test is released, and since a refused launch created no target, the stop confirms cleanup once the adapter group is gone (review F6); fails_when=the refusal is ignored, or the stop still waits for a test process that never existed; no_claim=which launches the real lldb-dap refuses
+test('a launch lldb-dap refused fails with its reason and its stop confirms once the adapter is gone', async () => {
+  // Arrange
+  const harness = await rustDebugger({
+    refusesLaunch:
+      "unable to find executable '/repo/target/debug/deps/fallow_types-1a2b3c'",
+    onDisconnect: (dap, request) => {
+      dap.send({
+        type: 'response',
+        request_seq: request.seq,
+        command: 'disconnect',
+        success: true,
+      })
+      dap.event('terminated')
+      dap.exit(0)
+    },
+  })
+
+  // Act
+  const failure = await launchOf(harness)
+  const stop = await harness.debug.stop(300)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.details?.reason, 'launch-failed')
+  assert.equal(
+    failure.message,
+    "The debugger refused to start the test (unable to find executable '<workspace>/target/debug/deps/fallow_types-1a2b3c'). The test did not run; fix what the debugger names, then start the run again.",
+  )
+  assert.equal(dapOf(harness).commands().includes('configurationDone'), false)
+  assert.deepEqual(plain(stop), {
+    cleanupConfirmed: true,
+    remainingProcesses: [],
+  })
+})
+
 // protects=a debugger that never answers the launch handshake ends the launch at its time limit as launch-timeout; fails_when=the launch waits forever; no_claim=the real 15 s limit
 test('a launch that never starts ends at its time limit', async () => {
   // Arrange

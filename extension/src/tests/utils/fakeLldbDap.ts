@@ -37,6 +37,8 @@ export type FakeDapScript = {
   answersInitialize?: boolean
   /** Called on `launch` after the answer. */
   onLaunch?: (dap: FakeLldbDap) => void
+  /** The reason `lldb-dap` refuses the `launch` with (an error answer, no target); default: the launch is accepted. */
+  refusesLaunch?: string
   /** Called on `configurationDone` after the answer; default: the `process` event of pid 4242. */
   onConfigurationDone?: (dap: FakeLldbDap) => void
   /** Called on `disconnect`; default: answer, `exited` (code 9), `terminated`, then the adapter exits. */
@@ -185,7 +187,16 @@ export class FakeLldbDap implements SpawnedLldbProcess {
         if (this.script.answersInitialize !== false) this.respond(request, {})
         return
       case 'launch':
-        this.respond(request)
+        if (this.script.refusesLaunch === undefined) this.respond(request)
+        else
+          this.send({
+            type: 'response',
+            request_seq: request.seq,
+            command: 'launch',
+            success: false,
+            message: 'error',
+            body: { error: { id: 1, format: this.script.refusesLaunch } },
+          })
         this.script.onLaunch?.(this)
         return
       case 'setBreakpoints':

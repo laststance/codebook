@@ -20,6 +20,7 @@ import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import type { RustTestCapture } from './rustTestRuntimeTypes'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
+import { causeRootsFor } from './utils/causeRootsFor'
 import {
   findRemainingRustProcesses,
   type NamedRustTestProcess,
@@ -32,6 +33,7 @@ import { inspectRustVariables } from './utils/inspectRustVariables'
 import type { CheckedRustStop } from './utils/planRustTestExecution'
 import { redactSecretText } from './utils/redactSecretText'
 import { rustTestHarnessArguments } from './utils/rustTestHarnessArguments'
+import { sanitizeCause } from './utils/sanitizeCause'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
 
 /** Timeout waiting for `lldb-dap` to acknowledge the updated `setBreakpoints` after disarming a reached stop. */
@@ -229,6 +231,19 @@ function rustInspectionFailure(error: unknown): StudyError {
       )
 }
 
+/**
+ * Gives the reason `lldb-dap` gave in an error answer: the message of the answer's error body, else its short message.
+ * Called by {@link VscodeRustLldbDebugger.recordLaunchAnswer} for a refused `launch`.
+ * @param response - The error answer.
+ * @returns The reason as `lldb-dap` wrote it, private paths not yet hidden.
+ * @example launchRefusalReason({ seq: 3, type: 'response', request_seq: 2, command: 'launch', success: false, message: 'error', body: { error: { id: 1, format: 'unable to find executable' } } }) // => 'unable to find executable'
+ */
+function launchRefusalReason(response: DebugProtocol.Response): string {
+  const body = response.body as DebugProtocol.ErrorResponse['body'] | undefined
+  // An empty text names nothing, so the next one is taken.
+  return body?.error?.format || response.message || 'it gave no reason'
+}
+
 /** Waits for `promise` up to `timeoutMs` or `signal` abort, cleaning up timers and listeners cleanly. */
 function raceWithTimeout<T>(
   promise: Promise<T>,
@@ -317,8 +332,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private terminal = false
   /** Whether the test was released to run (every stop bound, `configurationDone` let through). */
   private released = false
-  /** Whether a `launch` request reached `lldb-dap`, so a target may exist. */
-  private launchSent = false
+  /** How far the launch reached `lldb-dap`: a target may exist only once a `launch` was sent and not refused. */
+  private launchState: 'not-sent' | 'sent' | 'refused' = 'not-sent'
   /** Whether the adapter reported the target's end (DAP `exited`). */
   private exitedSeen = false
   /** The test process the DAP `process` event named, with its start read begun right then. */
@@ -550,7 +565,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     )
     const remaining = await findRemainingRustProcesses(
       {
-        launchSent: this.launchSent,
+        targetMayExist: this.launchState === 'sent',
         exitedSeen: this.exitedSeen,
         testProcess: this.testProcess,
         helpers: this.helpers,
@@ -728,7 +743,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
 
   private handleDapRequest(request: DebugProtocol.Request): void {
     // Evidence for the cleanup, kept also after the run ended: without a `launch` no target exists.
-    if (request.command === 'launch') this.launchSent = true
+    if (request.command === 'launch') this.launchState = 'sent'
     if (this.terminal || request.command !== 'setBreakpoints') return
     const args = request.arguments as
       DebugProtocol.SetBreakpointsArguments | undefined
@@ -739,6 +754,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   }
 
   private handleDapResponse(response: DebugProtocol.Response): void {
+    // The launch's answer is the cleanup's evidence, kept also after the run ended.
+    if (response.command === 'launch') {
+      this.recordLaunchAnswer(response)
+      return
+    }
     if (this.terminal) return
     if (response.command !== 'setBreakpoints') return
     const pending = this.pendingSetBreakpoints.get(response.request_seq)
@@ -750,6 +770,31 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     this.breakpointUpdateQueue = this.breakpointUpdateQueue
       .then(() => this.applySetBreakpointsResponse(breakpoints, pending))
       .catch(() => undefined)
+  }
+
+  /**
+   * Keeps `lldb-dap`'s answer to the `launch`: a refused launch created no target, so the cleanup waits for no test process, and the run fails with the debugger's reason.
+   * Called by {@link VscodeRustLldbDebugger.handleDapResponse}; a launch `lldb-dap` accepted changes nothing.
+   * @param response - The answer to the `launch` request.
+   * @example this.recordLaunchAnswer({ seq: 3, type: 'response', request_seq: 2, command: 'launch', success: false, message: 'no such file' }) // the run fails as launch-failed
+   */
+  private recordLaunchAnswer(response: DebugProtocol.Response): void {
+    if (response.success) return
+    this.launchState = 'refused'
+    const reason = sanitizeCause(
+      launchRefusalReason(response),
+      causeRootsFor([], this.launchInput?.workspace),
+    )
+    this.failTerminally(
+      new StudyError(
+        'RUST_TEST_FAILED',
+        `The debugger refused to start the test (${reason}). The test did not run; fix what the debugger names, then start the run again.`,
+        undefined,
+        undefined,
+        undefined,
+        { reason: 'launch-failed' },
+      ),
+    )
   }
 
   private async applySetBreakpointsResponse(

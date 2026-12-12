@@ -46,7 +46,7 @@ function evidenceOf(
   overrides: Partial<RustSessionEvidence> = {},
 ): RustSessionEvidence {
   return {
-    launchSent: true,
+    targetMayExist: true,
     exitedSeen: false,
     testProcess: TEST_PROCESS,
     ...overrides,
@@ -58,10 +58,10 @@ function remainingOf(evidence: RustSessionEvidence, probe: RustProcessProbe) {
   return findRemainingRustProcesses(evidence, probe, Date.now() + 5_000)
 }
 
-// protects=a session whose launch never reached lldb-dap created no target, so nothing of the test can remain; fails_when=a run refused before launch reads unconfirmed; no_claim=a launch the editor sent but the adapter dropped
-test('no launch request means no test process remains', async () => {
+// protects=a session whose launch never reached lldb-dap, or that lldb-dap refused, created no target, so nothing of the test can remain; fails_when=a run refused before launch reads unconfirmed; no_claim=a launch the editor sent but the adapter dropped
+test('no target means no test process remains', async () => {
   // Arrange
-  const evidence = evidenceOf({ launchSent: false, testProcess: undefined })
+  const evidence = evidenceOf({ targetMayExist: false, testProcess: undefined })
 
   // Act
   const remaining = await remainingOf(evidence, tableProbe({}))
