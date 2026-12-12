@@ -172,9 +172,13 @@ export function runCaptureRunnerWithShell(
   const environment: Record<string, string> = {}
   for (const [name, value] of Object.entries(control.request.environment))
     if (value !== undefined) environment[name] = value
+  // Cargo is no Node process. While this test process collects coverage (the health check's c8 run, CI's coverage shards), Node copies NODE_V8_COVERAGE into every child it starts, whatever `env` says, and the runner would record it; `env -u` starts the runner without it, as Cargo does.
   const result = spawnSync(
-    program,
+    '/usr/bin/env',
     [
+      '-u',
+      'NODE_V8_COVERAGE',
+      program,
       ...runnerArguments,
       workspace.binary,
       ...argumentsAfterDashes(control.request),
