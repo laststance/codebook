@@ -46,7 +46,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'Secrets are masked there and in the output terminal, also when the test prints one across two writes',
     'a captured string shows its line breaks and tabs as Rust writes them',
     '`rustTest.cleanupUnconfirmable` names each one, the test binary by its path so you can look for it',
-    '`rustTest.cleanupConfirmed` says whether they ended, and a new run can start once it reads true',
+    'a new run can start once the run is released, which the run resource shows',
     'a declared `target` that cannot compile the test file (`target-not-found` with `details.path`)',
     'says the check is still running and names no version',
   ].filter((phrase) => !readme.includes(phrase))
