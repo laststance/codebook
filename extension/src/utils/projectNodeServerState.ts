@@ -4,6 +4,7 @@ import {
   currentNodePause,
   nodeContinueArguments,
   projectNodePause,
+  projectServerParticipant,
 } from './projectNodePause'
 
 /** What {@link projectNodeServerState} reads of the service's record of the run. */
@@ -71,15 +72,12 @@ export function projectNodeServerState(input: NodeServerProjectionInput) {
   return {
     state,
     nextActions,
-    participant: {
-      snapshotUri: undefined,
-      sourceUri: undefined,
-      itemId: input.itemId,
-      actionId: undefined,
-      phase: pause ? ('paused' as const) : ('running' as const),
-      resumable: isResumable,
-      continueArguments: nodeContinueArguments(input, pause, isResumable),
-    },
+    participant: projectServerParticipant(
+      input.itemId,
+      pause !== undefined,
+      isResumable,
+      nodeContinueArguments(input, pause, isResumable),
+    ),
     nodeServer: view && {
       address: view.address,
       stops: view.stops,

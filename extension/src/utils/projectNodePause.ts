@@ -58,6 +58,73 @@ export function nodeContinueArguments(
 }
 
 /**
+ * Projects the run resource's `server` participant of a run the service drives through its view (node-server, node-script, rust-test): no snapshot or source URI, the article node's item, the phase and the continuation of a pause at a declared stop.
+ * Called by {@link projectNodeServerState}, {@link projectNodeScriptState} and {@link projectRustTestState}.
+ * @param itemId - The article node's item id, once the preparation pinned it.
+ * @param isPaused - Whether the run is paused now (at a declared stop, or for the learner where the profile counts that pause).
+ * @param isResumable - Whether the run is controllable and paused at a declared stop.
+ * @param continueArguments - What {@link nodeContinueArguments} gave for the pause.
+ * @returns The participant: `phase` `paused` or `running`, `resumable` and `continueArguments` as given.
+ * @example projectServerParticipant('repository/interface/theme', true, true, args).phase // => 'paused'
+ */
+export function projectServerParticipant(
+  itemId: string | undefined,
+  isPaused: boolean,
+  isResumable: boolean,
+  continueArguments: ReturnType<typeof nodeContinueArguments>,
+) {
+  return {
+    snapshotUri: undefined,
+    sourceUri: undefined,
+    itemId,
+    actionId: undefined,
+    phase: isPaused ? ('paused' as const) : ('running' as const),
+    resumable: isResumable,
+    continueArguments,
+  }
+}
+
+/**
+ * Projects how the chat drives a run whose only ways forward are continuing a pause at a declared stop and stopping (node-script, rust-test): the continuation arguments, the next actions and the `server` participant.
+ * Called by {@link projectNodeScriptState} and {@link projectRustTestState}.
+ * @param input - The service's ids of the run, the article node's item id and whether the run was released.
+ * @param pause - The run's current pause at a declared stop, if any.
+ * @param isPaused - Whether the participant reads paused (the profile decides whether a learner's pause counts).
+ * @param isResumable - Whether the run is controllable and paused at a declared stop.
+ * @returns
+ * - `continueArguments`: what {@link nodeContinueArguments} gives
+ * - `nextActions`: `continue-server` while resumable, `stop` until the run is released
+ * - `participant`: what {@link projectServerParticipant} gives
+ * @example projectPauseControl({ instanceId, runId, itemId, stopped: false }, pause, true, true).nextActions // => ['continue-server', 'stop']
+ */
+export function projectPauseControl(
+  input: {
+    instanceId: string
+    runId: string
+    itemId: string | undefined
+    stopped: boolean
+  },
+  pause: PauseIdentity | undefined,
+  isPaused: boolean,
+  isResumable: boolean,
+) {
+  const continueArguments = nodeContinueArguments(input, pause, isResumable)
+  return {
+    continueArguments,
+    nextActions: [
+      isResumable ? 'continue-server' : undefined,
+      !input.stopped ? 'stop' : undefined,
+    ].filter((action) => action !== undefined),
+    participant: projectServerParticipant(
+      input.itemId,
+      isPaused,
+      isResumable,
+      continueArguments,
+    ),
+  }
+}
+
+/**
  * Reads the current pause of a node run's view, its capture and whether the run may be continued now.
  * Called by {@link projectNodeServerState} and {@link projectNodeScriptState}.
  * @param view - The run's view; `undefined` before the run exists.

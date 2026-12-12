@@ -1,6 +1,6 @@
 import type { RustTestState, RustTestView } from '../rustTestRuntimeTypes'
 
-import { nodeContinueArguments } from './projectNodePause'
+import { projectPauseControl } from './projectNodePause'
 
 /** What {@link projectRustTestState} reads of the service's record of the run. */
 type RustTestProjectionInput = {
@@ -61,23 +61,17 @@ export function projectRustTestState(input: RustTestProjectionInput) {
   const pause = state === 'paused' ? view?.pause : undefined
   const capture = pause ? view?.captures[pause.captureIndex] : undefined
   const isResumable = input.controllable && pause !== undefined
-  const continueArguments = nodeContinueArguments(input, pause, isResumable)
+  // A pause the learner holds reads paused too, with nothing to continue.
+  const { continueArguments, nextActions, participant } = projectPauseControl(
+    input,
+    pause,
+    Boolean(pause || view?.heldPause),
+    isResumable,
+  )
   return {
     state,
-    nextActions: [
-      isResumable ? 'continue-server' : undefined,
-      !input.stopped ? 'stop' : undefined,
-    ].filter((action) => action !== undefined),
-    participant: {
-      snapshotUri: undefined,
-      sourceUri: undefined,
-      itemId: input.itemId,
-      actionId: undefined,
-      phase:
-        pause || view?.heldPause ? ('paused' as const) : ('running' as const),
-      resumable: isResumable,
-      continueArguments,
-    },
+    nextActions,
+    participant,
     rustTest: view && {
       state,
       ...(view.packageName ? { packageName: view.packageName } : {}),

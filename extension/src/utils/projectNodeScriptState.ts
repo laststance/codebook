@@ -2,8 +2,8 @@ import type { NodeScriptState, NodeScriptView } from '../nodeScriptRuntimeTypes'
 
 import {
   currentNodePause,
-  nodeContinueArguments,
   projectNodePause,
+  projectPauseControl,
 } from './projectNodePause'
 
 /** What {@link projectNodeScriptState} reads of the service's record of the run. */
@@ -63,22 +63,16 @@ export function projectNodeScriptState(input: NodeScriptProjectionInput) {
     state,
     input.controllable,
   )
-  const continueArguments = nodeContinueArguments(input, pause, isResumable)
+  const { continueArguments, nextActions, participant } = projectPauseControl(
+    input,
+    pause,
+    pause !== undefined,
+    isResumable,
+  )
   return {
     state,
-    nextActions: [
-      isResumable ? 'continue-server' : undefined,
-      !input.stopped ? 'stop' : undefined,
-    ].filter((action) => action !== undefined),
-    participant: {
-      snapshotUri: undefined,
-      sourceUri: undefined,
-      itemId: input.itemId,
-      actionId: undefined,
-      phase: pause ? ('paused' as const) : ('running' as const),
-      resumable: isResumable,
-      continueArguments,
-    },
+    nextActions,
+    participant,
     nodeScript: view && {
       state,
       confirmation: view.confirmation,
