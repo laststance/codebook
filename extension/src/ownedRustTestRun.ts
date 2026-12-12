@@ -36,7 +36,11 @@ import {
   verifyRustBinaryIdentity,
 } from './utils/buildRustTestBinary'
 import { createBuildSpawner } from './utils/createBuildSpawner'
-import { createRustOutputTail } from './utils/createRustOutputTail'
+import { createOutputRedactor } from './utils/createOutputRedactor'
+import {
+  createRustOutputTail,
+  type RustOutputTail,
+} from './utils/createRustOutputTail'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import {
   parseRustTestOutput,
@@ -46,7 +50,6 @@ import {
   planRustTestExecution,
   type RustTestExecutionPlan,
 } from './utils/planRustTestExecution'
-import { redactSecretText } from './utils/redactSecretText'
 import {
   probeRustToolchain,
   resolveWorkspaceRustPrettyPrinter,
@@ -127,7 +130,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
   /** The unfinished last stdout line of the verdict's input; dropped once the input is truncated, so it never joins text from after the gap. */
   private stdoutRemainder = ''
   private readonly stdoutLines: string[] = []
-  private readonly outputTail = createRustOutputTail()
+  /** One streaming redactor per channel, so a secret split across the debugger's output events is masked whole before the terminal, the tail or the verdict's input sees a character of it. */
+  private readonly redactors = {
+    stdout: createOutputRedactor(),
+    stderr: createOutputRedactor(),
+  }
+  private readonly outputTail: RustOutputTail
   private outputBytes = 0
   /** Whether the verdict's input reached {@link RUST_TEST_VERDICT_OUTPUT_MAX_BYTES}; from then on it is frozen and the verdict reads unverified. */
   private outputTruncated = false
@@ -146,6 +154,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
 
   constructor(private readonly deps: OwnedRustTestRunDependencies) {
     this.id = deps.runId
+    this.outputTail = createRustOutputTail(deps.privateRoots)
     const { configuration } = deps
     this.stops = [
       configuration.source,
@@ -403,6 +412,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     if (!this.isTerminal()) {
       this.pause = undefined
       this.heldPause = undefined
+      this.finishOutput()
       this.transition('stopped')
     }
     this.runAbort.abort(new Error('The Rust test run was stopped.'))
@@ -554,10 +564,30 @@ export class OwnedRustTestRun implements RustTestRuntime {
 
   private recordOutput(text: string, channel: 'stdout' | 'stderr'): void {
     if (this.isTerminal() || !text) return
-    const masked = redactSecretText(text)
+    this.showOutput(this.redactors[channel].write(text), channel)
+  }
+
+  /**
+   * Hands masked output on to the terminal, the tail and the verdict's input, in that order.
+   * Called by {@link OwnedRustTestRun.recordOutput} with what a channel's redactor released, and by {@link OwnedRustTestRun.finishOutput} with what it still held.
+   * @param masked - Text a channel's redactor released; nothing happens for an empty one.
+   * @param channel - The channel it came from.
+   */
+  private showOutput(masked: string, channel: 'stdout' | 'stderr'): void {
+    if (!masked) return
     this.terminalSlot.writeText(masked)
     this.outputTail.push(masked, channel)
     this.keepVerdictInput(masked, channel)
+  }
+
+  /**
+   * Releases what each channel's redactor still holds, masked, the way all output goes, then ends each channel's unfinished tail line.
+   * Called once, as the run turns terminal: by {@link OwnedRustTestRun.handleEnded} before the verdict is read, by {@link OwnedRustTestRun.handleFailure} and by the stop of a live run; a terminal run records no more output.
+   */
+  private finishOutput(): void {
+    for (const channel of ['stdout', 'stderr'] as const)
+      this.showOutput(this.redactors[channel].end(), channel)
+    this.outputTail.flush()
   }
 
   /**
@@ -578,7 +608,8 @@ export class OwnedRustTestRun implements RustTestRuntime {
     if (channel !== 'stdout') return
     const parts = (this.stdoutRemainder + masked).split(/\r?\n/)
     this.stdoutRemainder = parts.pop() ?? ''
-    this.stdoutLines.push(...parts)
+    // One line at a time: spread as arguments, an event of many short lines passes the engine's argument limit and throws.
+    for (const line of parts) this.stdoutLines.push(line)
   }
 
   private handleDeclaredStop(
@@ -624,7 +655,8 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.runningLimit.stop()
     this.pause = undefined
     this.heldPause = undefined
-    this.outputTail.flush()
+    // What the redactors still hold (a last line without its break) reaches the tail and the verdict's input first.
+    this.finishOutput()
     if (this.stdoutRemainder.length > 0) {
       this.stdoutLines.push(this.stdoutRemainder)
       this.stdoutRemainder = ''
@@ -644,6 +676,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.runningLimit.stop()
     this.pause = undefined
     this.heldPause = undefined
+    this.finishOutput()
     this.runFailure = error
     this.transition('failed')
     this.failureRelease = this.releaseAfterFailure()

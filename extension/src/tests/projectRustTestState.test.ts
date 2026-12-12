@@ -82,8 +82,8 @@ test('a paused Rust test offers its continuation only while it is controllable',
   assert.equal(uncontrollable.rustTest?.continueArguments, undefined)
 })
 
-// protects=the paused function's name and the output the test wrote reach the resource with the private roots hidden; fails_when=a workspace path reaches the pause or the output tail; no_claim=the sanitizer itself
-test('a Rust test projection hides private roots in the paused function and the output', () => {
+// protects=the paused function's name reaches the resource with the private roots hidden; fails_when=a workspace path reaches the pause; no_claim=the sanitizer itself, and the output tail, whose roots the run hides (rustTestOutputMasking tests)
+test('a Rust test projection hides private roots in the paused function', () => {
   // Act
   const projected = projectRustTestState(inputOf(pausedView()))
 
@@ -92,9 +92,6 @@ test('a Rust test projection hides private roots in the paused function and the 
     projected.rustTest?.pause?.function,
     '<workspace>::closest_match',
   )
-  assert.deepEqual(projected.rustTest?.outputTail, [
-    'running 1 test from <workspace>',
-  ])
 })
 
 // protects=a released run reads ended after the test's own exit, failed after the run's own failure and stopped otherwise, and a run being released reads stopping; fails_when=any of the four reads another word; no_claim=the service's release itself

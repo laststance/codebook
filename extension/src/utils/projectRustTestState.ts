@@ -18,7 +18,7 @@ type RustTestProjectionInput = {
   ending: boolean
   /** Whether the service holds an error of the run (a refused start, the run's own failure, its deadline), also one that came before the run existed. */
   hasError: boolean
-  /** Replaces the private roots of a text the debugger or the test wrote. */
+  /** Replaces the private roots of a text the debugger gave (the paused function, a held pause's reason, a captured value); the output tail arrives with its roots already hidden by the run. */
   sanitize: (text: string) => string
 }
 
@@ -64,7 +64,7 @@ function releasedRustTestStateWord(
 }
 
 /**
- * Gives captured facts with the private roots of their values hidden, as the paused function and the output tail are: a local that holds an absolute path would show the learner's home folder.
+ * Gives captured facts with the private roots of their values hidden, as the paused function's are: a local that holds an absolute path would show the learner's home folder.
  * Called by {@link projectRustTestState} for the current pause and every capture.
  * @param facts - The facts of one capture.
  * @param sanitize - The service's replacement of private roots.
@@ -175,7 +175,8 @@ export function projectRustTestState(input: RustTestProjectionInput) {
         unavailable: reached.unavailableFacts,
       })),
       verdict: view.verdict,
-      outputTail: view.outputTail.map((line) => input.sanitize(line)),
+      // Quoted as the test wrote it: the run already masked its secrets and hid its private roots, and a cause's rewording (a dropped `Error: `, collapsed spaces) would change what the chat quotes.
+      outputTail: view.outputTail,
       outputTruncated: view.outputTruncated,
       ...(view.cleanupConfirmed === undefined
         ? {}
