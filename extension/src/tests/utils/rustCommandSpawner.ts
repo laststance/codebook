@@ -236,8 +236,8 @@ function defaultScript(
  * A fake spawner for the Cargo, rustc and test-binary commands of a `rust-test` run: each request is answered by the test's script for its kind, else by a clean default for the fixture workspace.
  * @param workspace - The fixture workspace the defaults answer for.
  * @param scripts - Scripts replacing a kind's default.
- * @param options.endsOn - Which signal ends a process tree; `never` keeps it alive.
- * @returns The spawner, each request in order, each signal with the kind it reached.
+ * @param options.endsOn - Which signal ends a process tree; `never` keeps it alive (a script's `exit` still ends it).
+ * @returns The spawner, each request in order, each signal with the kind it reached. Each fake process has the pid 4100 plus its request's place (the first is 4101).
  * @example const cargo = createRustSpawner(workspace, { build: (control) => control.exit(101) })
  */
 export function createRustSpawner(
@@ -266,6 +266,8 @@ export function createRustSpawner(
       exited,
       treeGone,
       isTreeGone: () => treeIsGone,
+      // The first request is pid 4101, the second 4102, and so on.
+      pid: 4100 + requests.length,
       signalTree(signal) {
         signals.push({ kind, signal })
         if (signal === (options.endsOn ?? 'SIGTERM'))

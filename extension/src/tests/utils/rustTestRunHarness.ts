@@ -38,6 +38,8 @@ export class FakeRustDebugger implements RustTestDebugger {
   readonly stopResults: RustDebuggerStop[] = []
   /** Holds every stop until it settles, so a release stays under way. */
   stopGate?: Promise<void>
+  /** Holds every continue until it settles; a rejected gate refuses the continue, as an adapter refusing it does. */
+  continueGate?: Promise<void>
   private generation = 0
 
   constructor(
@@ -57,6 +59,7 @@ export class FakeRustDebugger implements RustTestDebugger {
 
   async continuePause(identity: PauseIdentity): Promise<void> {
     this.continued.push(identity)
+    await this.continueGate
     this.input?.onResumed()
   }
 
@@ -188,27 +191,35 @@ function terminalEditor() {
  * A `rust-test` run over the fixture workspace: a fake toolchain probe, a fake Cargo, a fake debugger the test drives, a terminal editor, and a run clock the test moves.
  * @param workspace - The fixture workspace.
  * @param options.scripts - Cargo scripts replacing a command's default.
+ * @param options.endsOn - Which signal ends a fake Cargo tree ({@link createRustSpawner}); `SIGTERM` by default.
  * @param options.launch - How the debugger's launch ends.
  * @param options.developerMode - What `DevToolsSecurity -status` says.
  * @param options.hasLldbDap - Whether the probe finds lldb-dap.
  * @param options.configuration - Overrides of the declaration (two stops by default: line 18 and line 5).
+ * @param options.runClass - The run class to construct: {@link OwnedRustTestRun} by default, or one a test loaded with a held dependency.
  */
 export function rustTestRunHarness(
   workspace: RustWorkspace,
   options: {
     scripts?: RustCommandScripts
+    endsOn?: 'SIGTERM' | 'SIGKILL' | 'never'
     launch?: 'release' | 'hold' | StudyError
     developerMode?: 'enabled' | 'disabled'
     hasLldbDap?: boolean
     configuration?: Partial<RustTestConfiguration>
+    runClass?: typeof OwnedRustTestRun
   } = {},
 ) {
-  const cargo = createRustSpawner(workspace, options.scripts)
+  const cargo = createRustSpawner(workspace, options.scripts, {
+    endsOn: options.endsOn,
+  })
   const debug = new FakeRustDebugger(options.launch)
   const clock = createManualClock()
+  const buildClock = createLibraryClock()
   const terminal = terminalEditor()
   const states: RustTestState[] = []
-  const run = new OwnedRustTestRun({
+  const RunClass = options.runClass ?? OwnedRustTestRun
+  const run = new RunClass({
     runId: 'rust-run-1',
     workspace: workspace.root,
     configuration: rustConfiguration(workspace, {
@@ -243,7 +254,7 @@ export function rustTestRunHarness(
       fileExists: async () => true,
     },
     spawner: cargo.spawner,
-    buildClock: createLibraryClock(),
+    buildClock,
     runClock: {
       now: clock.now,
       set: (callback, delayMs) => {
@@ -263,5 +274,13 @@ export function rustTestRunHarness(
     const { state } = run.view()
     if (states.at(-1) !== state) states.push(state)
   })
-  return { run, debug, cargo, clock, terminals: terminal.terminals, states }
+  return {
+    run,
+    debug,
+    cargo,
+    clock,
+    buildClock,
+    terminals: terminal.terminals,
+    states,
+  }
 }

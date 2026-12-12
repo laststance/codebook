@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
 import { test } from 'node:test'
 
-import { RUST_TEST_RUN_TIMEOUT_MS } from '../constants'
+import {
+  EXTENSION_BUILD_KILL_GRACE_MS,
+  NODE_SERVER_STOP_DEADLINE_MS,
+  RUST_TEST_RUN_TIMEOUT_MS,
+} from '../constants'
 import { StudyError } from '../errors'
+import type * as OwnedRustTestRunModule from '../ownedRustTestRun'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { planRustTestExecution } from '../utils/planRustTestExecution'
 
 import { defer } from './utils/defer'
-import type { RustCommandScripts } from './utils/rustCommandSpawner'
+import { loadModule } from './utils/loadModule'
+import type {
+  RustCommandScripts,
+  RustProcessControl,
+} from './utils/rustCommandSpawner'
 import { rustTestRunHarness } from './utils/rustTestRunHarness'
 import {
   createRustWorkspace,
@@ -403,4 +414,232 @@ test('a credential in the test output is masked', async (context) => {
   assert.ok(
     harness.terminals[0]?.written.every((text) => !text.includes('hunter2')),
   )
+})
+
+/**
+ * Loads the run with its plan held once it returned, so a test can stop the run after `cargo metadata` exited and before the build, while a real plan would still read the workspace's files.
+ * @returns The loaded run class, a promise that settles once the plan returned, and the release of the held plan.
+ */
+async function loadRunWithHeldPlan() {
+  const planReturned = defer<void>()
+  const planRelease = defer<void>()
+  const heldPlanModule = {
+    planRustTestExecution: async (
+      ...planArguments: Parameters<typeof planRustTestExecution>
+    ) => {
+      const plan = await planRustTestExecution(...planArguments)
+      planReturned.resolve()
+      await planRelease.promise
+      return plan
+    },
+  }
+  const loaded = await loadModule<typeof OwnedRustTestRunModule>(
+    resolve(__dirname, '../ownedRustTestRun.js'),
+    { './utils/planRustTestExecution': heldPlanModule },
+  )
+  return {
+    RunClass: loaded.OwnedRustTestRun,
+    planReturned: planReturned.promise,
+    releasePlan: planRelease.resolve,
+  }
+}
+
+// protects=a stop that lands after `cargo metadata` exited and before the build (the plan still canonicalizes a large workspace's members) ends the run as stopped: prepare resolves, no failure is recorded, the run never reads building and no build starts; fails_when=the plan's return moves the stopped run to building, so the build's cancellation reads as the run's failure; no_claim=the length of the real window; seam=the plan the loaded run calls, held after it returned
+test('a stop after cargo metadata exited and before the build leaves the run stopped', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const held = await loadRunWithHeldPlan()
+  const harness = rustTestRunHarness(workspace, { runClass: held.RunClass })
+  const preparing = harness.run.prepare().then(
+    () => 'resolved',
+    (error: unknown) => error,
+  )
+  await held.planReturned
+
+  // Act
+  const stopping = harness.run.stop()
+  held.releasePlan()
+  const prepared = await preparing
+  await stopping
+
+  // Assert
+  assert.equal(prepared, 'resolved')
+  const view = harness.run.view()
+  assert.equal(view.state, 'stopped')
+  assert.equal(view.runFailure, undefined)
+  assert.equal(view.cleanupConfirmed, true)
+  assert.deepEqual(harness.states, ['stopped'])
+  assert.equal(harness.cargo.requestsOf('metadata').length, 1)
+  assert.equal(harness.cargo.requestsOf('build').length, 0)
+})
+
+// protects=a Cargo process tree that outlives the stop's own end is signalled again and named by its program and pid in cleanup-unconfirmed, and a later stop resolves once the tree is gone, so the run can be released and a new start is not BUSY until the window reloads; fails_when=one unconfirmed Cargo cleanup leaves every later stop refused, or the sentence names no pid; no_claim=a real process group (the fake ignores both signals)
+test('a Cargo tree that outlives a stop is named by its pid and a later stop resolves once it is gone', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  let build: RustProcessControl | undefined
+  const harness = rustTestRunHarness(workspace, {
+    endsOn: 'never',
+    scripts: {
+      build: (control): void => {
+        build = control
+      },
+    },
+  })
+  const preparing = harness.run.prepare()
+  await waitUntil(() => build !== undefined, 'the build started', 5_000)
+  const firstStop = harness.run.stop().catch((error: unknown) => error)
+  // The build's own end: SIGTERM, then SIGKILL after the grace; the fake tree outlives both.
+  await waitUntil(
+    () => harness.cargo.signals.length === 1,
+    'the build was sent SIGTERM',
+    5_000,
+  )
+  await harness.buildClock.advance(EXTENSION_BUILD_KILL_GRACE_MS)
+  await waitUntil(
+    () => harness.cargo.signals.length === 2,
+    'the build was sent SIGKILL',
+    5_000,
+  )
+  await harness.buildClock.advance(EXTENSION_BUILD_KILL_GRACE_MS)
+  await waitUntil(
+    () => harness.cargo.signals.length === 3,
+    'the stop signalled the tree again',
+    5_000,
+  )
+  harness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+  const first = await firstStop
+  await preparing
+
+  // Act
+  build?.exit(null)
+  await harness.run.stop()
+
+  // Assert
+  assert.ok(first instanceof StudyError)
+  assert.equal(first.details?.reason, 'cleanup-unconfirmed')
+  assert.deepEqual(first.details?.remainingProcesses, [
+    'cargo (pid 4102) may still be running',
+  ])
+  assert.deepEqual(harness.cargo.signals, [
+    { kind: 'build', signal: 'SIGTERM' },
+    { kind: 'build', signal: 'SIGKILL' },
+    { kind: 'build', signal: 'SIGKILL' },
+  ])
+  assert.equal(harness.run.view().state, 'stopped')
+  assert.equal(harness.run.view().cleanupConfirmed, true)
+})
+
+/** libtest's summary of the fixture's test failing. */
+const FAILED_SUMMARY =
+  'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.01s'
+
+// protects=past the 256 KiB bound the output tail keeps rolling, so the chat reads the end of the run (the panic, libtest's summary), while the verdict's input stays frozen and reads unverified; fails_when=the tail freezes at the bound, or truncated output is judged; no_claim=the 80-line and 256 KiB values
+test('output past the bound keeps a rolling tail with the run end and the verdict unverified', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+  // 1,024 bytes a line: 256 lines fill the bound exactly, so no later chunk fits in it.
+  const filler = `${'filler '.repeat(146)}\r\n`
+
+  // Act
+  for (let chunk = 0; chunk < 300; chunk++) harness.debug.output(filler)
+  harness.debug.output(
+    `thread '${RUST_TEST_NAME}' panicked at crates/types/src/levenshtein.rs:33:9\n`,
+    'stderr',
+  )
+  harness.debug.output(`${FAILED_SUMMARY}\r\n`)
+  harness.debug.end(101)
+
+  // Assert
+  const view = harness.run.view()
+  assert.equal(view.outputTruncated, true)
+  assert.equal(view.verdict?.outcome, 'unverified')
+  assert.equal(view.outputTail.length, 80)
+  assert.deepEqual(view.outputTail.slice(-2), [
+    `[stderr] thread '${RUST_TEST_NAME}' panicked at crates/types/src/levenshtein.rs:33:9`,
+    FAILED_SUMMARY,
+  ])
+})
+
+// protects=an unfinished line written before output went past the bound is never joined to text written after it, so the tail shows no line the test never wrote; fails_when=the line before the gap joins the next small chunk (`test … ... ok`); no_claim=where a long line is cut
+test('a line unfinished before the bound is never joined to output after it', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output(`running 1 test\r\ntest ${RUST_TEST_NAME} ... `)
+  harness.debug.output(`${'x'.repeat(300 * 1024)}\n`)
+  harness.debug.output('ok\r\n')
+  harness.debug.end(0)
+
+  // Assert
+  const view = harness.run.view()
+  assert.equal(view.verdict?.outcome, 'unverified')
+  assert.equal(view.outputTail.at(-1), 'ok')
+  assert.ok(
+    view.outputTail.every((line) => line !== `test ${RUST_TEST_NAME} ... ok`),
+    'a line joined text from both sides of the bound',
+  )
+})
+
+// protects=two continues of one pause reach the debugger once: the second, sent while the first still waits on the debugger, is refused as STALE_PAUSE at once, and the first resumes the test; fails_when=the pause is reserved only after the debugger's continue, so a second continue fails the run or resumes past the next stop; no_claim=the debugger's own recheck after its disarm wait
+test('a second continue of a pause that is being continued is refused as stale', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+  const identity = harness.debug.hit(0)
+  const continueGate = defer<void>()
+  harness.debug.continueGate = continueGate.promise
+
+  // Act
+  const first = harness.run.continue(identity)
+  let second: unknown = 'pending'
+  void harness.run.continue(identity).then(
+    () => (second = 'resolved'),
+    (error: unknown) => (second = error),
+  )
+  await waitUntil(
+    () => second !== 'pending',
+    'the second continue was answered while the first waited',
+    5_000,
+  )
+  continueGate.resolve()
+  await first
+
+  // Assert
+  assert.ok(second instanceof StudyError)
+  assert.equal(second.code, 'STALE_PAUSE')
+  assert.deepEqual(harness.debug.continued, [identity])
+  assert.equal(harness.run.view().state, 'running')
+})
+
+// protects=a continue the debugger refused leaves the pause current, so the same pause can be continued again; fails_when=a refused continue keeps the pause reserved and every later continue of it is stale; no_claim=why the adapter refused
+test('a pause whose continue the debugger refused can be continued again', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+  const identity = harness.debug.hit(0)
+  const refusedGate = defer<void>()
+  harness.debug.continueGate = refusedGate.promise
+  const refusing = harness.run
+    .continue(identity)
+    .catch((error: unknown) => error)
+  refusedGate.reject(new Error('the adapter refused the continue'))
+  const refused = await refusing
+  harness.debug.continueGate = undefined
+
+  // Act
+  await harness.run.continue(identity)
+
+  // Assert
+  assert.ok(refused instanceof Error)
+  assert.equal(refused.message, 'the adapter refused the continue')
+  assert.deepEqual(harness.debug.continued, [identity, identity])
+  assert.equal(harness.run.view().state, 'running')
 })

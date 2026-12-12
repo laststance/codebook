@@ -1,3 +1,5 @@
+import { basename } from 'node:path'
+
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   NODE_SERVER_STOP_DEADLINE_MS,
@@ -19,13 +21,19 @@ import type {
   RustTestStop,
   RustTestView,
 } from './rustTestRuntimeTypes'
-import type { BuildClock, BuildSpawner } from './utils/buildProcessTypes'
+import type {
+  BuildClock,
+  BuildProcess,
+  BuildSpawner,
+} from './utils/buildProcessTypes'
 import { buildRustEnvironment } from './utils/buildRustEnvironment'
 import {
   buildAndVerifyRustTestBinary,
   type BuiltRustTestBinary,
   verifyRustBinaryIdentity,
 } from './utils/buildRustTestBinary'
+import { createBuildSpawner } from './utils/createBuildSpawner'
+import { createRustOutputTail } from './utils/createRustOutputTail'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import {
   parseRustTestOutput,
@@ -50,10 +58,8 @@ import type {
   RustTestDebugger,
 } from './vscodeRustLldbDebugger'
 
-/** Maximum captured stdout/stderr bytes buffered in memory for libtest verdict & tail reporting. */
+/** Maximum captured stdout/stderr bytes buffered in memory for the libtest verdict; the output tail rolls on past it. */
 const MAX_OUTPUT_BYTES = 256 * 1024
-/** Maximum masked output tail lines returned in the run resource view. */
-const MAX_OUTPUT_TAIL_LINES = 80
 /** How long a failed run waits for its output terminal to close before it reports the failure's cleanup. */
 const FAILED_RUN_TERMINAL_CLOSE_MS = 2_000
 /** What a debugger stop that threw says: nothing is confirmed. */
@@ -119,18 +125,25 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private verdict?: RustLibtestVerdict
   private runFailure?: StudyError
   private cleanupConfirmed?: boolean
+  /** The unfinished last stdout line of the verdict's input; dropped once the input is truncated, so it never joins text from after the gap. */
   private stdoutRemainder = ''
   private readonly stdoutLines: string[] = []
-  private readonly tailLines: string[] = []
+  private readonly outputTail = createRustOutputTail()
   private outputBytes = 0
+  /** Whether the verdict's input reached {@link MAX_OUTPUT_BYTES}; from then on it is frozen and the verdict reads unverified. */
   private outputTruncated = false
+  /** The generation of the pause a continue is resuming; a second continue of it is stale before the first one's await ends. */
+  private continuingGeneration?: number
   private stopAttempt?: Promise<void>
   /** The release a failure started; a stop waits for it so the two never end the debugger twice at once. */
   private failureRelease?: Promise<void>
   /** The preparation under way, settled whatever its outcome; a stop waits for it, since a cancelled Cargo call ends its own process tree. */
   private preparation?: Promise<void>
-  /** Whether a Cargo call of the preparation reported a process tree it could not confirm gone. */
-  private hasUnconfirmedCargoTree = false
+  /** Every process tree a Cargo command of the run started (metadata, build, capture, test listing), with its program's name, so a stop can signal again and name each tree not yet gone. */
+  private readonly cargoTrees: Array<{ program: string; tree: BuildProcess }> =
+    []
+  /** The spawner of the run's Cargo commands: the injected or real one, recording each tree it starts in {@link OwnedRustTestRun.cargoTrees}. */
+  private readonly cargoSpawner: BuildSpawner
 
   constructor(private readonly deps: OwnedRustTestRunDependencies) {
     this.id = deps.runId
@@ -144,6 +157,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
       deps.runClock,
       () => this.handleRunningTimeout(),
     )
+    const spawn = deps.spawner ?? createBuildSpawner
+    this.cargoSpawner = (request) => {
+      const tree = spawn(request)
+      this.cargoTrees.push({ program: basename(request.executable), tree })
+      return tree
+    }
   }
 
   onDidChange(listener: () => void): { dispose(): void } {
@@ -166,7 +185,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
       captures: [...this.captures],
       ...(this.verdict ? { verdict: this.verdict } : {}),
       ...(this.runFailure ? { runFailure: this.runFailure } : {}),
-      outputTail: [...this.tailLines],
+      outputTail: this.outputTail.lines(),
       outputTruncated: this.outputTruncated,
       ...(this.cleanupConfirmed !== undefined
         ? { cleanupConfirmed: this.cleanupConfirmed }
@@ -219,7 +238,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private async runStages(): Promise<void> {
     const toolchain = await this.checkToolchain()
     const cargoDependencies = {
-      spawner: this.deps.spawner,
+      spawner: this.cargoSpawner,
       clock: this.deps.buildClock,
       env: this.deps.env,
     }
@@ -230,9 +249,11 @@ export class OwnedRustTestRun implements RustTestRuntime {
       this.runAbort.signal,
       cargoDependencies,
     )
+    // A stop may land after `cargo metadata` exited, while the plan still read the workspace's files.
+    this.runAbort.signal.throwIfAborted()
     this.packageName = plan.packageName
     this.target = { kind: plan.target.kind, name: plan.target.name }
-    this.transition('building')
+    if (this.state === 'preparing') this.transition('building')
     await this.terminalSlot.open({
       kind: 'Test',
       runId: this.id,
@@ -308,13 +329,8 @@ export class OwnedRustTestRun implements RustTestRuntime {
    * @throws The preparation's error as a {@link StudyError}.
    */
   private async failPreparation(error: unknown): Promise<void> {
-    // A Cargo call that could not confirm its tree gone leaves the run's cleanup unconfirmed, also when a stop cancelled it.
-    if (
-      error instanceof StudyError &&
-      error.details?.cleanupConfirmed === false
-    )
-      this.hasUnconfirmedCargoTree = true
-    if (this.state === 'stopped') return
+    // The abort is the stop's own mark: what the preparation threw after it is the stop's cancellation, not a failure.
+    if (this.runAbort.signal.aborted) return
     const studyError =
       error instanceof StudyError
         ? error
@@ -337,18 +353,35 @@ export class OwnedRustTestRun implements RustTestRuntime {
         'LEARNER_PAUSED',
         'The Rust test is paused by the learner in the native debugger, which Codebook never resumes. Ask the learner to continue it there, then read the run.',
       )
-    const current = this.pause
+    // The pause is reserved before the first await, so a second continue of it never reaches the debugger.
     if (
-      !current ||
-      current.sessionId !== pause.sessionId ||
-      current.threadId !== pause.threadId ||
-      current.generation !== pause.generation
+      !this.isCurrentPause(pause) ||
+      this.continuingGeneration === pause.generation
     )
       throw new StudyError(
         'STALE_PAUSE',
         'That is not the current pause of the Rust test; read the run resource for the current state.',
       )
-    await this.deps.debugger.continuePause(pause)
+    this.continuingGeneration = pause.generation
+    try {
+      await this.deps.debugger.continuePause(pause)
+    } catch (error) {
+      // A refused continue leaves the pause as it was, so the same pause can be continued again.
+      if (this.continuingGeneration === pause.generation)
+        this.continuingGeneration = undefined
+      throw error
+    }
+  }
+
+  /** Whether a pause identity names the current pause at a declared stop: its session, thread and generation. */
+  private isCurrentPause(pause: PauseIdentity): boolean {
+    const current = this.pause
+    return (
+      current !== undefined &&
+      current.sessionId === pause.sessionId &&
+      current.threadId === pause.threadId &&
+      current.generation === pause.generation
+    )
   }
 
   async stop(): Promise<void> {
@@ -386,10 +419,16 @@ export class OwnedRustTestRun implements RustTestRuntime {
       clock: runClock,
       timeoutMs: Math.max(0, deadlineAtMs - runClock.now()),
     })
+    const remainingCargoTrees = await this.endRemainingCargoTrees(deadlineAtMs)
     const remaining = [
-      ...(isPreparationSettled && !this.hasUnconfirmedCargoTree
+      ...remainingCargoTrees.map(({ program, tree }) =>
+        tree.pid === undefined
+          ? `${program} may still be running`
+          : `${program} (pid ${tree.pid}) may still be running`,
+      ),
+      ...(isPreparationSettled
         ? []
-        : ['a Cargo command of the run may still be running']),
+        : ['the preparation of the run did not end within the stop deadline']),
       ...debuggerStop.remainingProcesses,
     ]
     this.cleanupConfirmed =
@@ -404,6 +443,40 @@ export class OwnedRustTestRun implements RustTestRuntime {
         undefined,
         { reason: 'cleanup-unconfirmed', remainingProcesses: remaining },
       )
+  }
+
+  /**
+   * Signals again each Cargo process tree of the run that is not gone yet, and waits for it until the stop deadline.
+   * Called by every {@link OwnedRustTestRun.stop}: a tree that outlived its command's own end is a group Codebook started itself, so it may signal it again, and a later stop finds the tree gone once it is.
+   * @param deadlineAtMs - The stop deadline on {@link OwnedRustTestRunDependencies.runClock}.
+   * @returns The trees still not gone at the deadline, with their program's name.
+   */
+  private async endRemainingCargoTrees(
+    deadlineAtMs: number,
+  ): Promise<Array<{ program: string; tree: BuildProcess }>> {
+    const live = this.cargoTrees.filter(({ tree }) => !tree.isTreeGone())
+    await Promise.all(
+      live.map(({ tree }) => this.signalTreeAgain(tree, deadlineAtMs)),
+    )
+    return live.filter(({ tree }) => !tree.isTreeGone())
+  }
+
+  /**
+   * Sends one Cargo process tree `SIGKILL` again and waits for it to be gone, at most until the stop deadline.
+   * Called by {@link OwnedRustTestRun.endRemainingCargoTrees} for each tree not gone yet.
+   * @param tree - A tree a Cargo command of the run started.
+   * @param deadlineAtMs - The stop deadline on {@link OwnedRustTestRunDependencies.runClock}.
+   */
+  private async signalTreeAgain(
+    tree: BuildProcess,
+    deadlineAtMs: number,
+  ): Promise<void> {
+    try {
+      tree.signalTree('SIGKILL')
+    } catch {
+      // A signal that failed (the group ended in between, or the system refused) leaves the answer to the re-check.
+    }
+    await this.settlesBefore(tree.treeGone, deadlineAtMs)
   }
 
   private handleRunningTimeout(): void {
@@ -449,7 +522,8 @@ export class OwnedRustTestRun implements RustTestRuntime {
     const { cleanupConfirmed } = await this.deps.debugger
       .stop(NODE_SERVER_STOP_DEADLINE_MS)
       .catch(() => UNREADABLE_DEBUGGER_STOP)
-    this.cleanupConfirmed = cleanupConfirmed && !this.hasUnconfirmedCargoTree
+    this.cleanupConfirmed =
+      cleanupConfirmed && this.cargoTrees.every(({ tree }) => tree.isTreeGone())
     await this.terminalSlot.close({
       clock: this.deps.runClock,
       timeoutMs: FAILED_RUN_TERMINAL_CLOSE_MS,
@@ -481,29 +555,29 @@ export class OwnedRustTestRun implements RustTestRuntime {
     if (this.isTerminal() || !text) return
     const masked = redactSecretText(text)
     this.terminalSlot.writeText(masked)
+    this.outputTail.push(masked, channel)
+    this.keepVerdictInput(masked, channel)
+  }
+
+  /**
+   * Keeps the test's stdout lines for libtest's verdict, up to {@link MAX_OUTPUT_BYTES} of all output.
+   * Past the bound the input freezes and its unfinished line is dropped: a summary may be lost, so the verdict reads unverified, and no kept line joins text from after the gap.
+   * @param masked - One masked output chunk.
+   * @param channel - Its channel; only stdout carries libtest's records.
+   */
+  private keepVerdictInput(masked: string, channel: 'stdout' | 'stderr'): void {
+    if (this.outputTruncated) return
     const bytes = Buffer.byteLength(masked, 'utf8')
     if (this.outputBytes + bytes > MAX_OUTPUT_BYTES) {
       this.outputTruncated = true
+      this.stdoutRemainder = ''
       return
     }
     this.outputBytes += bytes
-    if (channel === 'stdout') {
-      const combined = this.stdoutRemainder + masked
-      const parts = combined.split(/\r?\n/)
-      this.stdoutRemainder = parts.pop() ?? ''
-      for (const line of parts) {
-        this.stdoutLines.push(line)
-        this.pushTailLine(line)
-      }
-      return
-    }
-    for (const line of masked.split(/\r?\n/))
-      if (line.length > 0) this.pushTailLine(`[stderr] ${line}`)
-  }
-
-  private pushTailLine(line: string): void {
-    this.tailLines.push(line)
-    if (this.tailLines.length > MAX_OUTPUT_TAIL_LINES) this.tailLines.shift()
+    if (channel !== 'stdout') return
+    const parts = (this.stdoutRemainder + masked).split(/\r?\n/)
+    this.stdoutRemainder = parts.pop() ?? ''
+    this.stdoutLines.push(...parts)
   }
 
   private handleDeclaredStop(
@@ -549,9 +623,9 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.runningLimit.stop()
     this.pause = undefined
     this.heldPause = undefined
+    this.outputTail.flush()
     if (this.stdoutRemainder.length > 0) {
       this.stdoutLines.push(this.stdoutRemainder)
-      this.pushTailLine(this.stdoutRemainder)
       this.stdoutRemainder = ''
     }
     this.verdict = parseRustTestOutput({

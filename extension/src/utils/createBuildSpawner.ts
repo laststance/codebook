@@ -54,6 +54,7 @@ export function createBuildSpawner(request: BuildSpawnRequest): BuildProcess {
     exited,
     treeGone,
     isTreeGone,
+    pid: processGroup,
     signalTree(signal): void {
       if (processGroup === undefined) return
       if (process.platform !== 'win32') {

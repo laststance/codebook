@@ -28,6 +28,8 @@ export type BuildProcess = {
   treeGone: Promise<void>
   /** Whether no member of the tree is left right now. */
   isTreeGone(): boolean
+  /** The leader's process id, which is the tree's process group on macOS and Linux; absent when the start gave none. A refusal names it so the learner can end what is left. */
+  readonly pid?: number
 }
 
 /** Starts the build process; production uses {@link createBuildSpawner}, tests pass a fake. */
