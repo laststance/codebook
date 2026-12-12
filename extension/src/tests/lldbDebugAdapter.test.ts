@@ -220,8 +220,8 @@ test('a launch.json configuration without a token is refused', async () => {
   assert.equal(fake.adapters.length, 0)
 })
 
-/** Each field a resolver could change, with its changed value. */
-const CHANGED_FIELDS: Array<[string, unknown]> = [
+/** Each launch field a resolver could add, with its value: the registered configuration carries none of them (the sealed `launch` sends them to lldb-dap), so any of them is a property Codebook never registered. */
+const ADDED_LAUNCH_FIELDS: Array<[string, unknown]> = [
   ['program', '/bin/sh'],
   ['args', ['--include-ignored']],
   ['cwd', '/tmp'],
@@ -234,6 +234,28 @@ const CHANGED_FIELDS: Array<[string, unknown]> = [
     },
   ],
   ['initCommands', ['platform shell touch /tmp/owned']],
+]
+
+for (const [field, addedValue] of ADDED_LAUNCH_FIELDS)
+  // protects=the configuration check refuses a configuration that carries a launch field beyond the session's identity (a resolver, a provider added it), by name, and starts no debugger; fails_when=that field joins the allowlist again; no_claim=fields VS Code adds itself
+  test(`a launch configuration carrying ${field} is refused naming it`, async () => {
+    // Arrange
+    const fake = await fakeLldbEditor()
+    const registered = fake.host.registerLaunch(expectedLaunch().expected)
+
+    // Act
+    const added = () =>
+      startAdapter(fake, { ...registered.configuration, [field]: addedValue })
+
+    // Assert
+    assert.throws(added, {
+      message: `Unexpected codebook-lldb launch property "${field}" was refused.`,
+    })
+    assert.equal(fake.adapters.length, 0)
+  })
+
+/** Each identity field a resolver could change, with its changed value. */
+const CHANGED_FIELDS: Array<[string, unknown]> = [
   // Value: protects=a resolver that sets the session to open the Debug Console is refused, so the bottom panel stays closed during a Rust run (frozen falsifier of Issue 443); fails_when=the console option is dropped from the comparison; why_new=no row changed it; seam=none; no_claim=how the editor opens the panel
   ['internalConsoleOptions', 'openOnSessionStart'],
 ]

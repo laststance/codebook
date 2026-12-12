@@ -27,16 +27,14 @@ const NOT_FROM_LAUNCH_JSON =
 const STOPPED_BEFORE_START =
   'This Codebook rust-test run was stopped before its debugger started; nothing ran. Start a new run from Codebook.'
 
-/** Strict allowlist of `session.configuration` keys accepted for an owned `codebook-lldb` launch. */
+/**
+ * Strict allowlist of `session.configuration` keys accepted for an owned `codebook-lldb` launch: the session's identity only.
+ * The test's program, arguments, folder, environment and init commands never enter the configuration: other extensions read a session's configuration, and the editor substitutes `${…}` variables in it before the adapter starts. The sealed `launch` sends them to `lldb-dap` from the registration.
+ */
 const ALLOWED_LAUNCH_CONFIG_KEYS = new Set([
   'type',
   'name',
   'request',
-  'program',
-  'args',
-  'cwd',
-  'env',
-  'initCommands',
   'internalConsoleOptions',
   'codebookRustOwner',
   '__configurationTarget',
@@ -107,6 +105,7 @@ export type ClaimedLldbLaunch = {
 /** Pending launch registration returned by {@link LldbDebugAdapterHost.registerLaunch}. */
 export type RegisteredLldbLaunch = {
   readonly token: string
+  /** The session's identity for `startDebugging`: type, name, request, console option and token; no launch field and no environment. */
   readonly configuration: vscode.DebugConfiguration
   /** Synchronously populated before `createDebugAdapterDescriptor` returns. */
   getClaimed(): ClaimedLldbLaunch | undefined
@@ -232,30 +231,6 @@ function parseDapBody(rawBody: string): DebugProtocol.ProtocolMessage | string {
   return parsed as DebugProtocol.ProtocolMessage
 }
 
-/** Compares two string arrays for exact element-by-element equality. */
-function sameStringArray(a: unknown, b: readonly string[]): boolean {
-  return (
-    Array.isArray(a) &&
-    a.length === b.length &&
-    a.every((item, index) => item === b[index])
-  )
-}
-
-/** Compares a configuration `env` object against the immutable expected environment map. */
-function sameStringRecord(
-  actual: unknown,
-  expected: Readonly<Record<string, string>>,
-): boolean {
-  if (!actual || typeof actual !== 'object' || Array.isArray(actual))
-    return false
-  const actualEntries = Object.entries(actual as Record<string, unknown>)
-  const expectedEntries = Object.entries(expected)
-  if (actualEntries.length !== expectedEntries.length) return false
-  return expectedEntries.every(
-    ([key, value]) => (actual as Record<string, unknown>)[key] === value,
-  )
-}
-
 /** Canonicalizes a path best-effort via `realpathSync` for workspace ownership checks. */
 function tryCanonicalPath(target: string): string {
   try {
@@ -266,18 +241,18 @@ function tryCanonicalPath(target: string): string {
 }
 
 /**
- * Tells whether every launch field of a session configuration equals the registered launch.
+ * Tells whether the identity fields of a session configuration equal the registered launch.
  *
- * Why it exists: the adapter accepts only the exact launch Codebook registered, so each field is compared, not merely present.
+ * Why it exists: the adapter accepts only the session Codebook registered, so each field the configuration carries is compared, not merely present; the launch itself is sealed from the registration ({@link InlineLldbDebugAdapter}).
  * Called by {@link validateLaunchConfiguration} after the key allowlist passed.
  *
  * @param config - The `session.configuration` VS Code passes to the adapter factory.
  * @param expected - The immutable launch Codebook registered for this run.
- * @returns `true` only when type, request, name, program, cwd, console option, args, init commands and env all match.
+ * @returns `true` only when type, request, name and console option all match.
  *
  * @example
  * ```ts
- * matchesRegisteredLaunch({ ...registered, cwd: '/elsewhere' }, expected) // => false
+ * matchesRegisteredLaunch({ ...registered, internalConsoleOptions: 'openOnSessionStart' }, expected) // => false
  * ```
  */
 function matchesRegisteredLaunch(
@@ -288,16 +263,11 @@ function matchesRegisteredLaunch(
     config.type === RUST_LLDB_DEBUG_TYPE &&
     config.request === 'launch' &&
     config.name === expected.sessionName &&
-    config.program === expected.program &&
-    config.cwd === expected.cwd &&
-    config.internalConsoleOptions === 'neverOpen' &&
-    sameStringArray(config.args, expected.args) &&
-    sameStringArray(config.initCommands, expected.initCommands) &&
-    sameStringRecord(config.env, expected.env)
+    config.internalConsoleOptions === 'neverOpen'
   )
 }
 
-/** Validates that a VS Code debug session configuration matches the immutable registered launch with zero extra LLDB fields. */
+/** Validates that a VS Code debug session configuration carries the registered session's identity and nothing else (no LLDB field, no launch field). */
 function validateLaunchConfiguration(
   session: vscode.DebugSession,
   expected: ExpectedLldbLaunch,
@@ -612,7 +582,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     )
   }
 
-  /** Registers one immutable launch expectation and returns its single-use launch configuration and revocation handle. */
+  /** Registers one immutable launch expectation and returns its single-use configuration (the session's identity only; {@link ExpectedLldbLaunch} stays with the host) and revocation handle. */
   registerLaunch(expected: ExpectedLldbLaunch): RegisteredLldbLaunch {
     if (this.closed)
       throw new Error('Codebook Rust debug adapter host is disposed.')
@@ -625,15 +595,11 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
         claimed = claim
       },
     })
+    // Identity only: the program, arguments, folder, environment and init commands travel in the sealed `launch`, out of the editor's reach.
     const configuration: vscode.DebugConfiguration = {
       type: RUST_LLDB_DEBUG_TYPE,
       name: expected.sessionName,
       request: 'launch',
-      program: expected.program,
-      args: [...expected.args],
-      cwd: expected.cwd,
-      env: { ...expected.env },
-      initCommands: [...expected.initCommands],
       internalConsoleOptions: 'neverOpen',
       codebookRustOwner: token,
     }
