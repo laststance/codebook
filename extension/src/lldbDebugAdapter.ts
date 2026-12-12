@@ -189,6 +189,27 @@ function encodeDapMessage(message: unknown): Buffer {
   return Buffer.concat([header, body])
 }
 
+/**
+ * Reads one DAP message body `lldb-dap` sent.
+ * Called by {@link InlineLldbDebugAdapter} for each framed message; a failure ends the stream, since reading the `type` of `null` would throw inside the stdout listener.
+ * @param rawBody - The message body, as framed.
+ * @returns The message, or the reason the stream fails: a body that is not JSON, or JSON that is no object (`null`, a number, an array).
+ * @example
+ * parseDapBody('{"seq":1,"type":"event","event":"terminated"}') // => { seq: 1, type: 'event', event: 'terminated' }
+ * parseDapBody('null') // => 'lldb-dap sent a message that is not a JSON object'
+ */
+function parseDapBody(rawBody: string): DebugProtocol.ProtocolMessage | string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawBody)
+  } catch {
+    return 'lldb-dap sent a message that is not JSON'
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+    return 'lldb-dap sent a message that is not a JSON object'
+  return parsed as DebugProtocol.ProtocolMessage
+}
+
 /** Compares two string arrays for exact element-by-element equality. */
 function sameStringArray(a: unknown, b: readonly string[]): boolean {
   return (
@@ -493,11 +514,9 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   private dispatchIncoming(rawBody: string): void {
-    let parsed: DebugProtocol.ProtocolMessage
-    try {
-      parsed = JSON.parse(rawBody) as DebugProtocol.ProtocolMessage
-    } catch {
-      this.failStream('lldb-dap sent a message that is not JSON')
+    const parsed = parseDapBody(rawBody)
+    if (typeof parsed === 'string') {
+      this.failStream(parsed)
       return
     }
     if (parsed.type === 'event')

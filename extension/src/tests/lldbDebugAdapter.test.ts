@@ -496,6 +496,25 @@ test('a message body that is not JSON fails the stream', async () => {
   ])
 })
 
+for (const body of ['null', '42', '[]'])
+  // protects=a message body that parses as JSON but is no object fails the stream once, instead of throwing a TypeError inside the stdout listener (an uncaught exception in the extension host) or reaching the owner as a message (review F8); fails_when=the parsed value's `type` is read unchecked; no_claim=objects that are no DAP message
+  test(`a message body of JSON ${body} fails the stream`, async () => {
+    // Arrange
+    const fake = await fakeLldbEditor()
+    const { expected, owner } = expectedLaunch()
+    startAdapter(fake, fake.host.registerLaunch(expected).configuration)
+    const frame = Buffer.from(`Content-Length: ${body.length}\r\n\r\n${body}`)
+
+    // Act
+    fake.adapters[0]!.writeRaw(frame)
+
+    // Assert
+    assert.deepEqual(owner.protocolFailures, [
+      'lldb-dap sent a message that is not a JSON object',
+    ])
+    assert.deepEqual(owner.events, [])
+  })
+
 // protects=deactivation ends every adapter the host started that still runs (SIGTERM to its own group) and leaves the exited ones alone (amendment F3); fails_when=dispose only forgets pending tokens; no_claim=a hard extension-host exit
 test('deactivation ends every adapter still running', async () => {
   // Arrange
