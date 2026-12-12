@@ -475,10 +475,12 @@ const isC1NumericReference = digits => {
   const codePoint = codePointOf(digits);
   return codePoint >= 0x80 && codePoint <= 0x9f;
 };
-/** Whether a named reference is undecoded by {@link browserName} and could still be decoded by an HTML5 browser (`&eacute;`, `&nbsp;`, legacy `&copy/`). */
+/** The 98 non-ASCII HTML5 legacy named character references browsers decode in attribute values without a semicolon (unless followed by `=`, a letter or a digit); the 8 ASCII ones live in {@link LEGACY_ASCII_NAMES}. */
+const LEGACY_NON_ASCII_NAMES = new Set(['AElig', 'Aacute', 'Acirc', 'Agrave', 'Aring', 'Atilde', 'Auml', 'COPY', 'Ccedil', 'ETH', 'Eacute', 'Ecirc', 'Egrave', 'Euml', 'Iacute', 'Icirc', 'Igrave', 'Iuml', 'Ntilde', 'Oacute', 'Ocirc', 'Ograve', 'Oslash', 'Otilde', 'Ouml', 'REG', 'THORN', 'Uacute', 'Ucirc', 'Ugrave', 'Uuml', 'Yacute', 'aacute', 'acirc', 'acute', 'aelig', 'agrave', 'aring', 'atilde', 'auml', 'brvbar', 'ccedil', 'cedil', 'cent', 'copy', 'curren', 'deg', 'divide', 'eacute', 'ecirc', 'egrave', 'eth', 'euml', 'frac12', 'frac14', 'frac34', 'iacute', 'icirc', 'iexcl', 'igrave', 'iquest', 'iuml', 'laquo', 'macr', 'micro', 'middot', 'nbsp', 'not', 'ntilde', 'oacute', 'ocirc', 'ograve', 'ordf', 'ordm', 'oslash', 'otilde', 'ouml', 'para', 'plusmn', 'pound', 'raquo', 'reg', 'sect', 'shy', 'sup1', 'sup2', 'sup3', 'szlig', 'thorn', 'times', 'uacute', 'ucirc', 'ugrave', 'uml', 'uuml', 'yacute', 'yen', 'yuml']);
+/** Whether a named reference is undecoded by {@link browserName} and could still be decoded by an HTML5 browser (`&eacute;`, `&nbsp;`, or a semicolon-less legacy name such as `&copy/`), without rejecting literal trailing query flags such as `&debug`. */
 const isUnreadNamedReference = (run, next) =>
   browserName(run, next) === undefined &&
-  (run.endsWith(';') || (run.length >= 2 && !/[=A-Za-z0-9]/.test(next)));
+  (run.endsWith(';') || (LEGACY_NON_ASCII_NAMES.has(run) && !/[=A-Za-z0-9]/.test(next)));
 /** Whether one {@link BROWSER_REFERENCE} match can decode differently in an HTML5 browser than in {@link browserText}. */
 const isUnreadReferenceMatch = (written, match) => {
   const [reference, digits, run] = match;

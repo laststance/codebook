@@ -5221,7 +5221,9 @@ export function activate(
       updateChoice,
     )
     if (choice !== updateChoice) return
-    // Bind the actual update target inside wikiRunPlaceFor to the confirmed checkout root so a concurrent workspace switch can never start work in another repo.
+    // Re-check workspace ownership before coalescing with any existing run in runWikiAttempt, and keep wikiRunPlaceFor bound to projectRoot for fresh starts.
+    if ((await realpath(requireWorkspace())) !== projectRoot)
+      throw new Error('The Wiki update link belongs to another checkout.')
     await updateDeepWiki([], false, projectRoot)
   }
   /** Handles `/update` browser links: verifies checkout ownership first, routes Antigravity directly to its truthful refusal without a misleading chat-start confirmation, and otherwise asks for confirmation. */

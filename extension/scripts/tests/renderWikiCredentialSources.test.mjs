@@ -628,10 +628,23 @@ test('Codebook links with unsupported HTML entities or invalid-byte UTF-8 suffix
       ),
       root,
     )
+    const literalTrailingQueryFlag = await outcomeOf(
+      await linkManifest(
+        `antigravity-ide://laststance.codebook/source?root=${encodedRoot}&path=a.ts&line=1&debug`,
+      ),
+      root,
+    )
 
     // Assert
     assert.deepEqual(
-      { namedAccent, namedNbsp, legacyCopy, c1Numeric, gracefulUtf8Suffix },
+      {
+        namedAccent,
+        namedNbsp,
+        legacyCopy,
+        c1Numeric,
+        gracefulUtf8Suffix,
+        literalTrailingQueryFlag,
+      },
       {
         namedAccent: entityRefusal,
         namedNbsp: entityRefusal,
@@ -639,6 +652,7 @@ test('Codebook links with unsupported HTML entities or invalid-byte UTF-8 suffix
         c1Numeric: entityRefusal,
         gracefulUtf8Suffix:
           'A page links to 1 file that can hold credentials: index.html → café (it resolves to .env). Remove each link; a Wiki never cites environment files, private keys or password files.',
+        literalTrailingQueryFlag: 'rendered',
       },
     )
   })

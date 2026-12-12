@@ -33,17 +33,6 @@ function queryWithoutFragment(address: string): string {
   return queryStart === -1 ? '' : beforeFragment.slice(queryStart + 1)
 }
 
-/**
- * Reads the query of the address a published link opens, out of the link's attributes, as a browser reads its first `href` ({@link readHtmlStartTags}, {@link addressAsBrowserReads}): in any case of the name, quoted or bare, with its references read; called by {@link openTargetOf}.
- *
- * The link is read as the reader serves it ({@link withServedAddresses}), so a link whose address the reader takes away names no target.
- *
- * @param linkAttributes - The attributes of the link as the page carries them, with the escaped `href`.
- * @param editorScheme - The scheme registered by the editor serving this request.
- * @returns The address's query; empty when the attributes hold no `href` the reader keeps or the address has no query.
- * @example
- * publishedQueryOf('HREF=vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12', 'cursor').get('path') // => 'src/a.ts'
- */
 /** Whether a parsed URL targets Codebook's own origin for `editorScheme` without userinfo or port. */
 const hasServedCodebookOrigin = (
   parsed: URL,
@@ -70,6 +59,17 @@ function isServedSourceAddress(
   }
 }
 
+/**
+ * Reads the query of the address a published link opens, out of the link's attributes, as a browser reads its first `href` ({@link readHtmlStartTags}, {@link addressAsBrowserReads}): in any case of the name, quoted or bare, with its references read; called by {@link openTargetOf}.
+ *
+ * The link is read as the reader serves it ({@link withServedAddresses}), so a link whose address the reader takes away names no target.
+ *
+ * @param linkAttributes - The attributes of the link as the page carries them, with the escaped `href`.
+ * @param editorScheme - The scheme registered by the editor serving this request.
+ * @returns The address's query; empty when the attributes hold no `href` the reader keeps or the address has no query.
+ * @example
+ * publishedQueryOf('HREF=vscode://laststance.codebook/source?root=%2Frepo&amp;path=src%2Fa.ts&amp;line=12', 'cursor').get('path') // => 'src/a.ts'
+ */
 function publishedQueryOf(
   linkAttributes: string,
   editorScheme: WikiEditorScheme,
