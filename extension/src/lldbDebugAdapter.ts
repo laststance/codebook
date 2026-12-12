@@ -16,6 +16,7 @@ import {
 } from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
 import { signalProcessGroup } from './utils/signalProcessGroup'
+import { watchBuildTree } from './utils/watchBuildTree'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
 
 /** The refusal of a `codebook-lldb` session no pending launch token names: a `launch.json` entry, or a token Codebook never registered. */
@@ -116,6 +117,7 @@ export type RegisteredLldbLaunch = {
 /**
  * Spawns real `lldb-dap` in a detached POSIX process group (or Windows `taskkill /T /F` tree); the default {@link LldbProcessSpawner} of {@link LldbDebugAdapterHost}.
  * Every stream and the process get an `error` listener: a write after the adapter exited (`EPIPE`) or a failed signal must not throw in the extension host.
+ * The adapter's group is watched from its exit on ({@link watchBuildTree}): once seen gone, its id is never probed or signalled again, since the system may hand it to another group.
  * @param executable - The verified `lldb-dap` path.
  * @param env - The adapter's complete environment.
  * @returns The process handle.
@@ -142,6 +144,37 @@ export function spawnLldbDapProcess(
   // A write to an adapter that has exited fails asynchronously on its stdin; the exit itself reports the end.
   child.stdin?.on('error', () => undefined)
   const pid = child.pid
+  const group = watchBuildTree({
+    // Only the adapter's own exit counts: an `error` of a live child (a failed signal) is none.
+    hasLeaderExited: () =>
+      pid === undefined || child.exitCode !== null || child.signalCode !== null,
+    // Windows has no process group to probe; the adapter's exit is the best signal there.
+    probe: () =>
+      pid === undefined ||
+      process.platform === 'win32' ||
+      isProcessGroupGone(pid),
+    deliver(signal): void {
+      if (pid === undefined) return
+      if (process.platform !== 'win32') {
+        signalProcessGroup(pid, signal)
+        return
+      }
+      const taskkill = windowsSystemProgramPath(['System32', 'taskkill.exe'])
+      if (!taskkill) {
+        child.kill(signal)
+        return
+      }
+      spawn(taskkill, ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      }).on('error', () => undefined)
+    },
+    pollMs: EXTENSION_BUILD_TREE_POLL_MS,
+  })
+  // The first look comes at the adapter's exit itself, not at its `close`, which waits for every holder of its output to let go.
+  child.once('exit', () => {
+    group.isTreeGone()
+  })
   return {
     pid,
     writeStdin(data): void {
@@ -163,31 +196,10 @@ export function spawnLldbDapProcess(
         if (child.pid === undefined) listener(error)
       })
     },
-    signalTree(signal): void {
-      if (pid === undefined) return
-      if (process.platform !== 'win32') {
-        signalProcessGroup(pid, signal)
-        return
-      }
-      const taskkill = windowsSystemProgramPath(['System32', 'taskkill.exe'])
-      if (!taskkill) {
-        child.kill(signal)
-        return
-      }
-      spawn(taskkill, ['/PID', String(pid), '/T', '/F'], {
-        stdio: 'ignore',
-        windowsHide: true,
-      }).on('error', () => undefined)
-    },
+    signalTree: group.signalTree,
     isTreeGone() {
-      if (pid === undefined) return true
-      if (process.platform === 'win32') return exited
-      try {
-        return exited && isProcessGroupGone(pid)
-      } catch {
-        // A probe that failed proves nothing: the group counts as present, and the stop reports it unconfirmed.
-        return false
-      }
+      // The adapter counts as ended once its output closed as well; a failed probe reads present, and the stop reports it unconfirmed.
+      return pid === undefined || (exited && group.isTreeGone())
     },
   }
 }
@@ -425,7 +437,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     this.emitter.fire(refusal)
   }
 
-  /** Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed. */
+  /** Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe. */
   async terminateOwnedTree(deadlineMs: number): Promise<boolean> {
     if (this.proc.isTreeGone()) return true
     const endAt = Date.now() + Math.max(0, deadlineMs)

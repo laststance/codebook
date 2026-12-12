@@ -22,11 +22,11 @@ export type BuildSpawnRequest = {
 export type BuildProcess = {
   /** Settles when the leader has exited; it never rejects (a failed start is an exit with no code). */
   exited: Promise<BuildProcessExit>
-  /** Delivers a signal to the whole tree (process group, or `taskkill /T` on Windows). */
+  /** Delivers a signal to the whole tree (process group, or `taskkill /T` on Windows); sends nothing once the tree was seen gone, and throws once a check of the tree failed. */
   signalTree(signal: 'SIGTERM' | 'SIGKILL'): void
   /** Settles when no member of the tree is left; it never rejects. */
   treeGone: Promise<void>
-  /** Whether no member of the tree is left right now. */
+  /** Whether no member of the tree is left; once `true` it stays `true` and the tree's group id is never probed again. */
   isTreeGone(): boolean
   /** The leader's process id, which is the tree's process group on macOS and Linux; absent when the start gave none. A refusal names it so the learner can end what is left. */
   readonly pid?: number

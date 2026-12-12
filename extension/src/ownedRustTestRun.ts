@@ -447,6 +447,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   /**
    * Signals again each Cargo process tree of the run that is not gone yet, and waits for it until the stop deadline.
    * Called by every {@link OwnedRustTestRun.stop}: a tree that outlived its command's own end is a group Codebook started itself, so it may signal it again, and a later stop finds the tree gone once it is.
+   * It only asks each tree's owner ({@link createBuildSpawner}): a tree once seen gone reads gone without a probe and is never signalled again, so a group id the system handed to another group later is never touched.
    * @param deadlineAtMs - The stop deadline on {@link OwnedRustTestRunDependencies.runClock}.
    * @returns The trees still not gone at the deadline, with their program's name.
    */

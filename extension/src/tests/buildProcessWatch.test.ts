@@ -46,6 +46,7 @@ test('treats a throwing process-group probe as not confirmed gone and stops poll
       probeCalls += 1
       throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
     },
+    deliver: () => undefined,
     pollMs: 1,
   })
   // Act
@@ -64,6 +65,7 @@ test('settles treeGone once the leader exited and the probe reports the group go
   const watch = watchBuildTree({
     hasLeaderExited: () => true,
     probe: () => probeAnswers.shift() ?? true,
+    deliver: () => undefined,
     pollMs: 1,
   })
   // Act
