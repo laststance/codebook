@@ -47,6 +47,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'the terminal shows a word once a blank or a line break ends it, or once the test ends',
     'a token printed right after a color code can show in the terminal (never in what the chat receives)',
     'a line longer than 65,536 characters reads `[line not shown: longer than 65,536 characters]`',
+    'A colored output line that shows a secret reads `[masked]` as a whole',
     'A line holds one stop: two declared stops on one line of a file',
     'names the system error code (for example `EACCES`) and no path',
     'If you continue or step from a pause before Codebook has read it, Codebook reports nothing of that pause',

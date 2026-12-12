@@ -29,34 +29,53 @@ const TERMINAL_SEQUENCE =
 const OVERSIZED_LINE_MARKER = `[line not shown: longer than ${RUST_OUTPUT_TAIL_RAW_LINE_CHARS.toLocaleString('en-US')} characters]`
 
 /**
- * Gives one whole output line as the chat reads it, before its private folders are hidden: masked as written, then read twice without the terminal's escape sequences, once as the joined line and once stretch by stretch between two sequences; a line longer than {@link RUST_OUTPUT_TAIL_RAW_LINE_CHARS} reads {@link OVERSIZED_LINE_MARKER}.
- * Why as written first: a sequence whose last character is a token's first (`ESC[g` + `hp_…`) would take that character with it. Why two readings after that: the joined line shows a secret a color change splits (`password=` + a color + the value, a token that changes color halfway); a stretch read on its own shows a token that only a color change separates from the word before it (`key` + `ESC[32m` + `ghp_…`), which the joined line reads as one word.
- * The result never shows more than the joined reading does: where the readings agree, or no stretch shows a secret by itself, the line is the joined reading; where only a stretch shows one, the line ends at that stretch's first mask, since the secret's end is unknown once the sequences are gone; where both show secrets and differ, the whole line reads {@link REDACTION_MASK}.
+ * Gives one whole output line as the chat reads it, before its private folders are hidden: a line without terminal sequences reads masked as written; a line with sequences reads without them when no reading of it shows a secret, and reads {@link REDACTION_MASK} as a whole when one does ({@link showsSecretInAnyReading}); a line longer than {@link RUST_OUTPUT_TAIL_RAW_LINE_CHARS} reads {@link OVERSIZED_LINE_MARKER}.
+ * Why nothing of such a line: the tail removes the sequences, since colors carry nothing in a chat, and without them no rule can say where a secret that a sequence touched begins or ends; showing a part would be a guess.
  * Called by {@link createRustOutputTail} for each line it keeps.
  * @param line - A whole line as the channel's redactor released it.
  * @returns The line's text for the tail, its folders not yet hidden.
  * @example
- * lineForChat('token \u001b[32mghp_' + 'x'.repeat(24) + '\u001b[0m') // => 'token [masked]'
+ * lineForChat('test a ... \u001b[32mok\u001b[0m') // => 'test a ... ok'
+ * lineForChat('token \u001b[32mghp_' + 'x'.repeat(24) + '\u001b[0m') // => '[masked]'
  */
 function lineForChat(line: string): string {
   if (line.length > RUST_OUTPUT_TAIL_RAW_LINE_CHARS)
     return OVERSIZED_LINE_MARKER
-  const stretches = redactSecretText(line).split(TERMINAL_SEQUENCE)
+  const written = redactSecretText(line)
+  const stretches = written.split(TERMINAL_SEQUENCE)
+  // A line without a sequence has one reading.
+  if (stretches.length === 1) return written
   const joined = stretches.join('')
-  const maskedJoined = redactSecretText(joined)
-  const maskedApart = stretches
-    .map((stretch) => redactSecretText(stretch))
-    .join('')
-  // No stretch shows a secret on its own, or both readings agree: the joined line's reading is the whole one.
-  if (maskedApart === joined || maskedApart === maskedJoined)
-    return maskedJoined
-  // The two readings mask different text: neither is known to hold every secret whole, so the line shows nothing.
-  if (maskedJoined !== joined) return REDACTION_MASK
-  // Only a stretch shows the secret (a color change alone separates it from the word before it): its end is unknown once the sequences are gone, so the line ends at its mask.
-  const firstMask = maskedApart.indexOf(REDACTION_MASK)
-  return firstMask === -1
+  return showsSecretInAnyReading(line, written, stretches, joined)
     ? REDACTION_MASK
-    : maskedApart.slice(0, firstMask) + REDACTION_MASK
+    : joined
+}
+
+/**
+ * Says whether a line that holds terminal sequences shows a secret under any reading of it: as written, as the joined text without its sequences, or as one of the stretches between two sequences; a mask an earlier step left in it counts too.
+ * Why any reading: a sequence hides where a secret starts or ends (a color code right before a token, a token that changes color halfway, a token a color change alone separates from the word before it), and once the sequences are gone nothing says how far the secret reaches, so such a line is not shown in part.
+ * Called by {@link lineForChat} for a line with at least one sequence.
+ * @param line - The line as the channel's redactor released it.
+ * @param written - That line masked as written.
+ * @param stretches - The masked line's text between its sequences.
+ * @param joined - The stretches joined, which is the masked line without its sequences.
+ * @returns `true` when any reading masks something or a mask is already there.
+ * @example
+ * // 'key' + ESC[32m + a token: only the stretch after the color code shows the token
+ * showsSecretInAnyReading(line, line, ['key', token, ''], 'key' + token) // => true
+ */
+function showsSecretInAnyReading(
+  line: string,
+  written: string,
+  stretches: readonly string[],
+  joined: string,
+): boolean {
+  return (
+    written !== line ||
+    joined.includes(REDACTION_MASK) ||
+    redactSecretText(joined) !== joined ||
+    stretches.some((stretch) => redactSecretText(stretch) !== stretch)
+  )
 }
 
 /**

@@ -107,7 +107,7 @@ test('a whole stderr line over the raw bound reads as the marker line', () => {
 })
 
 // protects=a token a test prints right after a color sequence reaches rustTest.outputTail masked, and the tail leaves the color sequences out; fails_when=the line is masked with its sequences in place, so the `m` that ends `ESC[32m` stands right before the token and the token rule takes it for part of a word; no_claim=the output terminal, which shows the test's colors and masks with the shared redactor
-test('a token printed right after a color sequence reads masked in the output tail', async (context) => {
+test('a colored line with a token right after a color sequence reads masked as a whole in the output tail', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
@@ -117,7 +117,7 @@ test('a token printed right after a color sequence reads masked in the output ta
   harness.debug.output(`token: \u001b[32m${GITHUB_TOKEN}\u001b[0m\r\n`)
 
   // Assert
-  assert.deepEqual(harness.run.view().outputTail, ['token: [masked]'])
+  assert.deepEqual(harness.run.view().outputTail, ['[masked]'])
 })
 
 // protects=a token right after a sequence introducer whose final character would be the token's first (`ESC[` + `ghp_…`) is kept out of the tail's line with no part of it, since the tail masks a line as written before it removes its sequences; fails_when=only the line without sequences is masked, so removing `ESC[g` leaves `hp_…` and the rest of the token reads as text; no_claim=how such a line reads otherwise (the run's stream redactor masks this token before the tail sees it, so this is the tail's own contract)
@@ -129,10 +129,7 @@ test('a token whose first letter a terminal sequence would take shows no part in
   tail.push(`token: \u001b[${GITHUB_TOKEN}\n`, 'stdout')
 
   // Assert
-  const lines = tail.lines()
-  assert.equal(lines.length, 1)
-  assert.equal(lines[0]?.startsWith('token: '), true)
-  assert.equal(lines[0]?.includes('pwpw'), false)
+  assert.deepEqual(tail.lines(), ['[masked]'])
 })
 
 // protects=a learner secret that holds a backslash is masked in the output tail as the MCP answer serves it, as data and as JSON text, although the tail writes its backslash doubled; fails_when=the learner-secret mask knows the raw, URL-encoded and HTML-encoded forms only, so `pw\\pw` reaches the chat; no_claim=a secret the tail's 4,096-character cut splits
@@ -267,7 +264,7 @@ test('a run without blanks longer than the hold reads masked in the terminal and
 })
 
 // protects=a token that only a color sequence separates from the word before it (`key` + `ESC[32m` + the token) reaches rustTest.outputTail masked: a color change is a boundary for the token rule although the tail shows the text without it; fails_when=only the whole line is masked, as written (the sequence's `m` stands right before the token) and without its sequences (the `y` does), so neither pass sees where the token starts; no_claim=a token joined to a word with no sequence between them, which the shared token rule reads as one word, and the output terminal, whose shared redactor keeps its own token rule
-test('a token a color sequence separates from the word before it reads masked in the output tail', async (context) => {
+test('a line with a token that only a color sequence separates from the word before it reads masked as a whole', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
@@ -277,7 +274,7 @@ test('a token a color sequence separates from the word before it reads masked in
   harness.debug.output(`key\u001b[32m${GITHUB_TOKEN}\u001b[0m\r\n`)
 
   // Assert
-  assert.deepEqual(harness.run.view().outputTail, ['key[masked]'])
+  assert.deepEqual(harness.run.view().outputTail, ['[masked]'])
 })
 
 // protects=a run without blanks longer than the 8 KiB hold reads `[masked]` also when it arrives whole with its line break in one output event, so the terminal and the tail show the same for the same text however the debugger split it; fails_when=the limit is applied only to a run that waited for more text, so a whole one goes to the shared redactor as it is and shows; no_claim=a run of exactly the hold's length, which shows
@@ -312,7 +309,7 @@ test('a waiting run that outgrows the hold in the event that ends it reads maske
 })
 
 // protects=a token whose color changes halfway (a color code, the token's first part, another color code, its rest) shows no part of itself in the output tail; fails_when=each stretch between two color codes is masked before the joined line is read, so the first part reads `[masked]` and the rest, which is no token alone, stays in the line; no_claim=the other words of such a line, which the tail gives up together with it
-test('a token that changes color halfway shows no part in the output tail', () => {
+test('a line with a token that changes color halfway reads masked as a whole', () => {
   // Arrange
   const tail = createRustOutputTail()
 
@@ -326,14 +323,30 @@ test('a token that changes color halfway shows no part in the output tail', () =
   assert.deepEqual(tail.lines(), ['[masked]'])
 })
 
-// protects=an ordinary colored line with a token set off by a blank keeps its other words in the output tail: both readings of the line agree, so only the token reads masked; fails_when=the tail gives up a whole line whenever it holds a color code and a secret; no_claim=a line whose two readings differ, which reads `[masked]` whole
-test('a colored token set off by a blank reads masked and the words around it stay', () => {
+// protects=a token that starts uncolored and changes color halfway shows no part of itself in rustTest.outputTail, also though the run's stream redactor already masked its first part before the tail saw the line: a line with a color code and a mask reads `[masked]` as a whole; fails_when=the tail shows such a line without its color codes, so the token's second half follows the mask; no_claim=the output terminal, which shows the redactor's own text
+test('a line with a token that starts uncolored and changes color halfway reads masked as a whole', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output(
+    `token: ${GITHUB_TOKEN}\u001b[33m${'pw'.repeat(12)}\u001b[0m accepted\r\n`,
+  )
+
+  // Assert
+  assert.deepEqual(harness.run.view().outputTail, ['[masked]'])
+})
+
+// protects=a colored line without a secret keeps its words in the output tail and loses only its color codes, so libtest's colored result still reads; fails_when=the tail gives up every line that holds a color code; no_claim=a colored line that shows a secret under any reading, which reads `[masked]` whole
+test('a colored line without a secret shows its words without the color codes', () => {
   // Arrange
   const tail = createRustOutputTail()
 
   // Act
-  tail.push(`token: \u001b[32m${GITHUB_TOKEN}\u001b[0m accepted\n`, 'stdout')
+  tail.push('test parses_rules ... \u001b[32mok\u001b[0m\n', 'stdout')
 
   // Assert
-  assert.deepEqual(tail.lines(), ['token: [masked] accepted'])
+  assert.deepEqual(tail.lines(), ['test parses_rules ... ok'])
 })
