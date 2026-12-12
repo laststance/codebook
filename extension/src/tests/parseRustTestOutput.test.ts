@@ -230,6 +230,35 @@ test('a missing exit code never reads passed', () => {
   )
 })
 
+// Value: protects=a test libtest reports ok whose process still exits with a failure code (a panic in a destructor after the test, an abort at exit) reads unverified with both facts named, never passed; fails_when=the passed branch stops requiring exit code 0, so a crashed test process reads passed; why_new=the passed test uses exit 0 and the missing-code test uses null, no test pairs an ok summary with a failure code; seam=none; no_claim=which exit codes libtest and the platform use
+test('an ok summary from a test process that exits with a failure code reads unverified', () => {
+  // Arrange
+  const stdoutLines = [
+    'running 1 test',
+    `test ${TEST_NAME} ... ok`,
+    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s',
+  ]
+
+  // Act
+  const verdict = parseRustTestOutput({
+    stdoutLines,
+    testName: TEST_NAME,
+    exitCode: 134,
+    truncated: false,
+  })
+
+  // Assert
+  assert.deepEqual(verdict, {
+    outcome: 'unverified',
+    reason: 'libtest summary (ok) conflicted with exit code 134.',
+    exitCode: 134,
+    passed: 1,
+    failed: 0,
+    ignored: 0,
+    ranCount: 1,
+  })
+})
+
 // protects=output cut at the capture bound reads unverified, since a fake summary printed by the test could stand in for the real one; fails_when=truncated output is judged; no_claim=the bound's size
 test('truncated output reads unverified', () => {
   // Arrange

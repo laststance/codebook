@@ -234,6 +234,8 @@ const CHANGED_FIELDS: Array<[string, unknown]> = [
     },
   ],
   ['initCommands', ['platform shell touch /tmp/owned']],
+  // Value: protects=a resolver that sets the session to open the Debug Console is refused, so the bottom panel stays closed during a Rust run (frozen falsifier of Issue 443); fails_when=the console option is dropped from the comparison; why_new=no row changed it; seam=none; no_claim=how the editor opens the panel
+  ['internalConsoleOptions', 'openOnSessionStart'],
 ]
 
 for (const [field, changedValue] of CHANGED_FIELDS)
@@ -254,6 +256,32 @@ for (const [field, changedValue] of CHANGED_FIELDS)
     })
     assert.equal(fake.adapters.length, 0)
   })
+
+// Value: protects=a token is bound to the workspace Codebook registered it for, so a session the editor starts for it in another workspace folder is refused and starts no lldb-dap (Codex plan review P0, workspace-bound token); fails_when=the comparison of the session's workspace folder with the registered workspace is dropped; why_new=every other test starts the session in the registered folder; seam=none; no_claim=multi-root windows of a real editor
+test('a launch from another workspace folder is refused', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const registered = fake.host.registerLaunch(expectedLaunch().expected)
+  const sessionInOtherFolder = {
+    id: 'session-1',
+    configuration: registered.configuration,
+    workspaceFolder: { uri: { fsPath: '/other-repo' } },
+  } as unknown as vscode.DebugSession
+
+  // Act
+  const elsewhere = () =>
+    fake
+      .factory()
+      ?.createDebugAdapterDescriptor(sessionInOtherFolder, undefined)
+
+  // Assert
+  assert.throws(elsewhere, {
+    message:
+      'codebook-lldb launch workspace did not match the registered Codebook workspace.',
+  })
+  assert.equal(fake.adapters.length, 0)
+  assert.equal(registered.getClaimed(), undefined)
+})
 
 // protects=a configuration with a property Codebook never registers (an LLDB option) is refused by name; fails_when=extra keys pass the allowlist; no_claim=VS Code's own internal keys (they are allowed)
 test('a launch with an extra property is refused naming it', async () => {

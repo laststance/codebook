@@ -133,6 +133,54 @@ test('a value beside a sibling that names a secret is masked', async () => {
   ])
 })
 
+// Value: protects=a declared path that goes below a value whose sibling names a secret reads as the mask and the debugger is never asked for that value's children, so a field inside a secret (whose own siblings name nothing) cannot leak; fails_when=the walk expands the children of a sibling-secret variable; why_new=the masking test above stops at the secret value itself; seam=none; no_claim=secret shapes other than a name and value pair (the path's words name no secret, so only the sibling rule masks it)
+test('a path below a value a sibling names secret is masked and its fields are never read', async () => {
+  // Arrange
+  const entryFields: Record<number, DebugProtocol.Variable[]> = {
+    1: [
+      {
+        name: 'entry',
+        value: '{name:"sid", value:{raw:"abc123"}}',
+        type: 'store::Entry',
+        variablesReference: 30,
+      },
+    ],
+    30: [
+      { name: 'name', value: '"sid"', type: '&str', variablesReference: 0 },
+      {
+        name: 'value',
+        value: '{raw:"abc123"}',
+        type: 'store::EntryValue',
+        variablesReference: 40,
+      },
+    ],
+    40: [
+      { name: 'raw', value: '"abc123"', type: '&str', variablesReference: 0 },
+    ],
+  }
+  const requested: number[] = []
+  const read = async (reference: number) => {
+    requested.push(reference)
+    return entryFields[reference] ?? []
+  }
+
+  // Act
+  const result = await inspectRustVariables(
+    read,
+    RUST_SCOPES,
+    [{ path: 'entry.value.raw', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map(({ path, mode, display }) => ({ path, mode, display })),
+    [{ path: 'entry.value.raw', mode: 'value', display: '[masked]' }],
+  )
+  assert.deepEqual(result.unavailable, [])
+  assert.deepEqual(requested, [1, 30])
+})
+
 // protects=a required inspection the frame cannot read is listed as unavailable, never silently dropped, while an optional one is just left out; fails_when=unavailable stays empty for a missing required path; no_claim=why the variable is missing (optimized out, not in scope)
 test('a missing required inspection is listed as unavailable', async () => {
   // Arrange

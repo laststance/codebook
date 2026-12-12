@@ -389,6 +389,38 @@ test('a stop line shared with a learner breakpoint is the learner pause', async 
   )
 })
 
+// Value: protects=a hit of a stop's breakpoint whose top frame is on another line than the stop is handed to the learner and no values are published for the stop, so the chat never explains a frame the run did not pause in as the declared line; fails_when=the top frame's line is not compared with the stop's before its values are read; why_new=every other stop test pauses on the stop's own line; seam=none; no_claim=a frame in another file (only the line is varied here); when lldb-dap reports such a frame
+test('a stop breakpoint hit whose frame is on another line is the learner pause', async () => {
+  // Arrange
+  const harness = await rustDebugger()
+  await launchOf(harness)
+  const dap = dapOf(harness)
+
+  // Act
+  dap.stop(
+    {
+      path: STOP_FILE,
+      line: 20,
+      column: 9,
+      name: 'fallow_types::levenshtein::tests::closest_match_finds_typo',
+    },
+    'breakpoint',
+    [dap.breakpointId(STOP_FILE, 18)],
+  )
+  await waitUntil(
+    () => harness.heard.learner.length === 1,
+    'the learner pause',
+    2_000,
+  )
+
+  // Assert
+  assert.equal(harness.heard.declared.length, 0)
+  assert.equal(
+    harness.heard.learner[0]?.reason,
+    'Paused frame did not match the declared Rust stop source and line.',
+  )
+})
+
 // protects=continuing a declared stop removes that stop's breakpoint and sends `continue` only after lldb-dap acknowledged the removal, so a macro expansion does not stop twice; fails_when=continue goes out before the acknowledgement or the breakpoint stays; no_claim=the 3 s fallback when no acknowledgement comes
 test('continue disarms the reached stop and waits for the acknowledgement', async () => {
   // Arrange
