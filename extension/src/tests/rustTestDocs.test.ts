@@ -49,6 +49,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'a line longer than 65,536 characters reads `[line not shown: longer than 65,536 characters]`',
     'A colored output line that shows a secret reads `[masked]` as a whole',
     'a name that is a word of JavaScript (`export`, `import`, `class`) is an ordinary Rust name here',
+    'the run goes on without the terminal: its events name the cause',
     'A line holds one stop: two declared stops on one line of a file',
     'names the system error code (for example `EACCES`) and no path',
     'If you continue or step from a pause before Codebook has read it, Codebook reports nothing of that pause',
@@ -111,6 +112,11 @@ test('the rust-test help states the stop rules and the live-only limit without n
   )
   assert.equal(help.anchors.RUST_TEST_FAILED, ERROR_RECOVERY.RUST_TEST_FAILED)
   assert.doesNotMatch(text, /Cycle \d|Part 2|rust-tests\.v1/)
+  // A run whose output terminal could not be placed says so only in its events: the help sends the chat there.
+  assert.match(
+    help.walkthrough[2] ?? '',
+    /an event of type `node-server\.output-surface-unavailable` means the \*\*Codebook · Test output\*\* terminal could not be placed/,
+  )
 })
 
 // Value: protects=the rules and the limit a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and the macOS library-path limit; fails_when=one of those sentences leaves the help, the skill reference or the README; no_claim=that a chat follows them (the native checks show that)
