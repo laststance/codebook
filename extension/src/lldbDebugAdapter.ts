@@ -444,10 +444,16 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     return this.proc.isTreeGone()
   }
 
+  /**
+   * Ends the adapter: it reads and sends nothing more, and `lldb-dap`'s own process group gets SIGTERM unless it is gone.
+   * The editor calls it when the session ends; {@link LldbDebugAdapterHost.dispose} calls it again at deactivation, and the signal goes out on every call while the group lives, since an `lldb-dap` can outlive the first SIGTERM.
+   * @example adapter.dispose() // SIGTERM to the group of a live lldb-dap
+   */
   dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    this.emitter.dispose()
+    if (!this.disposed) {
+      this.disposed = true
+      this.emitter.dispose()
+    }
     if (!this.proc.isTreeGone()) {
       try {
         this.proc.signalTree('SIGTERM')
@@ -608,7 +614,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     }
   }
 
-  /** Deactivation: refuses later launches, forgets pending tokens, and ends every adapter still running (SIGTERM to its own group; `dispose` cannot wait). */
+  /** Deactivation: refuses later launches, forgets pending tokens, and ends every adapter whose `lldb-dap` still runs, also one the editor disposed already (SIGTERM to its own group; `dispose` cannot wait). */
   dispose(): void {
     this.closed = true
     this.pending.clear()

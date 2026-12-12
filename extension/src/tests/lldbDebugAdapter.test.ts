@@ -540,6 +540,23 @@ test('deactivation ends every adapter still running', async () => {
   assert.deepEqual(runningAdapter!.signals, ['SIGTERM'])
 })
 
+// protects=deactivation signals an lldb-dap that outlived the editor's dispose (its first SIGTERM) again, since the adapter stays in the host's list until its process exits (review F7); fails_when=a disposed adapter's dispose returns before signalling; no_claim=an lldb-dap that ignores SIGTERM for good (the run's stop sends SIGKILL)
+test('deactivation signals again an lldb-dap that outlived the editor dispose', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor({ endsOn: 'never' })
+  const adapter = startAdapter(
+    fake,
+    fake.host.registerLaunch(expectedLaunch().expected).configuration,
+  )
+  adapter.dispose()
+
+  // Act
+  fake.host.dispose()
+
+  // Assert
+  assert.deepEqual(fake.adapters[0]?.signals, ['SIGTERM', 'SIGTERM'])
+})
+
 // protects=a write to an lldb-dap that closed its input (EPIPE) does not throw in the extension host, since its stdin has an error listener (A2); fails_when=the listener is removed and the EPIPE surfaces as an uncaught exception; no_claim=lldb-dap itself (a shell script stands in)
 test(
   'a write to an lldb-dap that closed its input does not throw',
