@@ -219,6 +219,38 @@ function tryCanonicalPath(target: string): string {
   }
 }
 
+/**
+ * Tells whether every launch field of a session configuration equals the registered launch.
+ *
+ * Why it exists: the adapter accepts only the exact launch Codebook registered, so each field is compared, not merely present.
+ * Called by {@link validateLaunchConfiguration} after the key allowlist passed.
+ *
+ * @param config - The `session.configuration` VS Code passes to the adapter factory.
+ * @param expected - The immutable launch Codebook registered for this run.
+ * @returns `true` only when type, request, name, program, cwd, console option, args, init commands and env all match.
+ *
+ * @example
+ * ```ts
+ * matchesRegisteredLaunch({ ...registered, cwd: '/elsewhere' }, expected) // => false
+ * ```
+ */
+function matchesRegisteredLaunch(
+  config: vscode.DebugConfiguration,
+  expected: ExpectedLldbLaunch,
+): boolean {
+  return (
+    config.type === RUST_LLDB_DEBUG_TYPE &&
+    config.request === 'launch' &&
+    config.name === expected.sessionName &&
+    config.program === expected.program &&
+    config.cwd === expected.cwd &&
+    config.internalConsoleOptions === 'neverOpen' &&
+    sameStringArray(config.args, expected.args) &&
+    sameStringArray(config.initCommands, expected.initCommands) &&
+    sameStringRecord(config.env, expected.env)
+  )
+}
+
 /** Validates that a VS Code debug session configuration matches the immutable registered launch with zero extra LLDB fields. */
 function validateLaunchConfiguration(
   session: vscode.DebugSession,
@@ -231,17 +263,7 @@ function validateLaunchConfiguration(
         `Unexpected codebook-lldb launch property "${key}" was refused.`,
       )
   }
-  if (
-    config.type !== RUST_LLDB_DEBUG_TYPE ||
-    config.request !== 'launch' ||
-    config.name !== expected.sessionName ||
-    config.program !== expected.program ||
-    config.cwd !== expected.cwd ||
-    config.internalConsoleOptions !== 'neverOpen' ||
-    !sameStringArray(config.args, expected.args) ||
-    !sameStringArray(config.initCommands, expected.initCommands) ||
-    !sameStringRecord(config.env, expected.env)
-  )
+  if (!matchesRegisteredLaunch(config, expected))
     throw new Error(
       'codebook-lldb launch configuration did not match the registered Codebook rust-test launch.',
     )
