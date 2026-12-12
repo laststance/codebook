@@ -466,16 +466,14 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     const { pause, claimed } = this.continuablePause(input)
     // Serialize continuation behind any in-flight pause processing.
     await this.pauseQueue
-    if (this.activePause !== pause || this.terminal)
-      throw new StudyError(
-        'STALE_PAUSE',
-        'That Rust pause ended before continuation began.',
-      )
+    this.assertPauseStillActive(pause)
     const bindingToDisarm = this.bindings.find(
       (item) => item.stop.index === pause.stopIndex,
     )
     if (bindingToDisarm && !bindingToDisarm.removed)
       await this.disarmOwnedStop(bindingToDisarm)
+    // The learner may have resumed in the editor while the disarm waited, and the test may hold a newer pause now.
+    this.assertPauseStillActive(pause)
     this.clearActivePause()
     this.launchInput?.onResumed()
     try {
@@ -495,6 +493,23 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       this.failTerminally(failure)
       throw failure
     }
+  }
+
+  /**
+   * Refuses a continuation whose pause ended while it waited (a resume in the editor, a newer pause, the run's end), so it never clears a newer pause or resumes a test that runs.
+   * Called by {@link VscodeRustLldbDebugger.continuePause} after each wait: the pause queue and the disarm acknowledgement.
+   * @param pause - The pause the continuation began with.
+   * @throws `STALE_PAUSE` when that pause is no longer the current one or the run ended.
+   * @example this.assertPauseStillActive(pause) // throws after a `continued` event cleared the pause
+   */
+  private assertPauseStillActive(
+    pause: NonNullable<VscodeRustLldbDebugger['activePause']>,
+  ): void {
+    if (this.activePause !== pause || this.terminal)
+      throw new StudyError(
+        'STALE_PAUSE',
+        'That Rust pause ended before continuation began.',
+      )
   }
 
   /**

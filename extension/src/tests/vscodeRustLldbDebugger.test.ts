@@ -423,6 +423,51 @@ test('continue disarms the reached stop and waits for the acknowledgement', asyn
   assert.equal(harness.heard.resumed, 1)
 })
 
+// protects=a continue whose disarm wait outlasts its pause (the learner resumed in the editor and the test reached the next declared stop) is refused as STALE_PAUSE and sends no continue, so the newer pause stays published and can be continued itself (review F2); fails_when=the pause is not checked again after the disarm wait, and the old continue clears the newer pause and resumes past it; no_claim=the 3 s fallback when no acknowledgement comes
+test('a continue whose pause ended during the disarm wait is refused and leaves the newer pause', async () => {
+  // Arrange
+  const harness = await rustDebugger({ holdsLaterSetBreakpoints: true })
+  await launchOf(harness)
+  await hitStop(harness, STOPS[0]!)
+  const dap = dapOf(harness)
+  const setBreakpointsSent = () =>
+    dap.commands().filter((command) => command === 'setBreakpoints').length
+  const continuingFirst = harness.debug
+    .continuePause(harness.heard.declared[0]!.identity)
+    .catch((error: unknown) => error)
+  await waitUntil(
+    () => setBreakpointsSent() === 2,
+    'the first removal was sent',
+    2_000,
+  )
+  dap.event('continued', { threadId: 1 })
+  await hitStop(harness, STOPS[1]!)
+
+  // Act
+  dap.releaseHeldAnswers()
+  const firstFailure = await continuingFirst
+
+  // Assert
+  assert.ok(firstFailure instanceof StudyError)
+  assert.equal(firstFailure.code, 'STALE_PAUSE')
+  assert.equal(dap.commands().includes('continue'), false)
+  assert.equal(harness.heard.resumed, 1)
+  const continuingSecond = harness.debug.continuePause(
+    harness.heard.declared[1]!.identity,
+  )
+  await waitUntil(
+    () => setBreakpointsSent() === 3,
+    'the second removal was sent',
+    2_000,
+  )
+  dap.releaseHeldAnswers()
+  await continuingSecond
+  assert.deepEqual(
+    dap.commands().filter((command) => command === 'continue'),
+    ['continue'],
+  )
+})
+
 // protects=a captured stop the learner resumed in the editor and the loop reaches again is Codebook's leftover: it is removed and resumed with no new pause; fails_when=the second hit reads as the learner's pause or is captured twice; no_claim=E1's measured loop
 test('a captured stop hit again is removed and resumed without a pause', async () => {
   // Arrange
