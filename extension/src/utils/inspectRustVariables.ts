@@ -50,13 +50,16 @@ function cachedVariablesReader(
   }
 }
 
-/** Finds a variable in a list and checks whether a sibling marks it as a secret (e.g. `{ name: 'API_KEY', value: '...' }`). */
+/** Finds the one variable of a name in a list and checks whether a sibling marks it as a secret (e.g. `{ name: 'API_KEY', value: '...' }`); a name the list holds twice finds nothing. */
 function findVariableWithSiblingMask(
   variables: readonly DebugProtocol.Variable[],
   name: string,
 ): { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined {
-  const index = variables.findIndex((candidate) => candidate.name === name)
-  if (index === -1) return undefined
+  const isNamed = (candidate: DebugProtocol.Variable) => candidate.name === name
+  const index = variables.findIndex(isNamed)
+  // Two entries of one name are two bindings (a `let` that shadows another): neither is the name's one value.
+  if (index === -1 || index !== variables.findLastIndex(isNamed))
+    return undefined
   const secretIndexes = findSecretSiblingIndexes(variables)
   const variable = variables[index]
   if (!variable) return undefined
@@ -75,12 +78,10 @@ async function walkRustPath(
   let current:
     { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined
   for (const scope of scopes) {
-    const found = findVariableWithSiblingMask(
-      await read(scope.variablesReference),
-      root,
-    )
-    if (found) {
-      current = found
+    const variables = await read(scope.variablesReference)
+    // The first scope that lists the name is the one read; a name it lists twice is read nowhere else.
+    if (variables.some((candidate) => candidate.name === root)) {
+      current = findVariableWithSiblingMask(variables, root)
       break
     }
   }

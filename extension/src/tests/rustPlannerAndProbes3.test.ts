@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import { symlink } from 'node:fs/promises'
 import { test } from 'node:test'
 
+import type { DebugProtocol } from '@vscode/debugprotocol'
+
 import { StudyError } from '../errors'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
 import { createRustToolchainStatusCheck } from '../utils/createRustToolchainStatusCheck'
+import { inspectRustVariables } from '../utils/inspectRustVariables'
 import {
   planRustTestExecution,
   type RustTestExecutionPlan,
@@ -209,4 +212,114 @@ test('a toolchain probe error whose code is no system error name reads as an une
   assert.deepEqual(status.missing, [
     'Codebook could not check the Rust toolchain (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode) because of an unexpected error; nothing was run. Call codebook_status again.',
   ])
+})
+
+// ------------------------------------------------------------------ a name bound twice
+
+/** A `variables` reader over the given lists by reference that records each reference it was asked for. */
+function readerOf(
+  variablesByReference: Record<number, DebugProtocol.Variable[]>,
+) {
+  const requested: number[] = []
+  const read = async (reference: number) => {
+    requested.push(reference)
+    return variablesByReference[reference] ?? []
+  }
+  return { read, requested }
+}
+
+/** The Locals scope at reference 1 and the Arguments scope at reference 2. */
+const LOCALS_AND_ARGUMENTS: DebugProtocol.Scope[] = [
+  { name: 'Locals', variablesReference: 1, expensive: false },
+  { name: 'Arguments', variablesReference: 2, expensive: false },
+]
+
+// protects=a name the frame binds twice (`let input = input.trim();`), which the debugger lists as two entries of that exact name, reads unavailable instead of the first binding's value; fails_when=the first or the last entry's value becomes the fact; no_claim=how a real lldb-dap names shadowed bindings
+test('a declared name the scope lists twice reads unavailable', async () => {
+  // Arrange
+  const reader = readerOf({
+    1: [
+      {
+        name: 'input',
+        value: '"  Ada  "',
+        type: '&str',
+        variablesReference: 0,
+      },
+      { name: 'input', value: '"Ada"', type: '&str', variablesReference: 0 },
+    ],
+  })
+
+  // Act
+  const result = await inspectRustVariables(
+    reader.read,
+    LOCALS_AND_ARGUMENTS,
+    [{ path: 'input', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(result, { facts: [], unavailable: ['value:input'] })
+})
+
+// protects=a name Locals lists twice is not read from Arguments either, where only the first binding (the argument) is listed; fails_when=the walk goes on to the next scope and the argument's old value becomes the fact; no_claim=a name only Arguments lists (read there)
+test('a declared name Locals lists twice is not read from Arguments', async () => {
+  // Arrange
+  const reader = readerOf({
+    1: [
+      { name: 'input', value: '"Ada"', type: '&str', variablesReference: 0 },
+      { name: 'input', value: '"ada"', type: '&str', variablesReference: 0 },
+    ],
+    2: [
+      {
+        name: 'input',
+        value: '"  Ada  "',
+        type: '&str',
+        variablesReference: 0,
+      },
+    ],
+  })
+
+  // Act
+  const result = await inspectRustVariables(
+    reader.read,
+    LOCALS_AND_ARGUMENTS,
+    [{ path: 'input', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(result, { facts: [], unavailable: ['value:input'] })
+  assert.deepEqual(reader.requested, [1])
+})
+
+// protects=a debugger that names each binding of a shadowed name `name @ file:line` gives no entry of the declared name, so the name reads unavailable; fails_when=a suffixed entry is taken for the declared name; no_claim=none beyond protects
+test('a declared name the debugger lists only with a line suffix reads unavailable', async () => {
+  // Arrange
+  const reader = readerOf({
+    1: [
+      {
+        name: 'input @ src/lib.rs:2',
+        value: '"  Ada  "',
+        type: '&str',
+        variablesReference: 0,
+      },
+      {
+        name: 'input @ src/lib.rs:3',
+        value: '"Ada"',
+        type: '&str',
+        variablesReference: 0,
+      },
+    ],
+  })
+
+  // Act
+  const result = await inspectRustVariables(
+    reader.read,
+    LOCALS_AND_ARGUMENTS,
+    [{ path: 'input', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(result, { facts: [], unavailable: ['value:input'] })
 })
