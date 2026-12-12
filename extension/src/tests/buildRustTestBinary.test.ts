@@ -1,26 +1,31 @@
 import assert from 'node:assert/strict'
+import * as fileSystemPromises from 'node:fs/promises'
 import {
   chmod,
-  mkdir,
   mkdtemp,
+  readFile,
   realpath,
   stat,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 import { RUST_TEST_BUILD_TIMEOUT_MS } from '../constants'
 import { StudyError } from '../errors'
+import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type * as BuildRustTestBinaryModule from '../utils/buildRustTestBinary'
 import {
   buildAndVerifyRustTestBinary,
   type BuiltRustTestBinary,
+  verifyRustBinaryIdentity,
 } from '../utils/buildRustTestBinary'
 import type { RustTestExecutionPlan } from '../utils/planRustTestExecution'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
+import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 import {
   artifactLine,
@@ -48,7 +53,6 @@ const EDITOR_ENVIRONMENT = {
 /**
  * Builds the plan with a fake Cargo and returns the build or what it threw, with the fake.
  * @param options.signal - The run's signal; a fresh one by default.
- * @param options.platform - The system whose capture route is taken; macOS by default.
  */
 async function buildWith(
   workspace: RustWorkspace,
@@ -56,7 +60,6 @@ async function buildWith(
   scripts: RustCommandScripts = {},
   options: {
     signal?: AbortSignal
-    platform?: NodeJS.Platform
     clock?: ReturnType<typeof createLibraryClock>
     cargo?: ReturnType<typeof createRustSpawner>
   } = {},
@@ -66,14 +69,13 @@ async function buildWith(
   let failure: unknown
   try {
     built = await buildAndVerifyRustTestBinary(
-      { cargo: 'cargo', rustc: 'rustc' },
+      { cargo: 'cargo' },
       plan,
       options.signal ?? new AbortController().signal,
       {
         spawner: cargo.spawner,
         clock: options.clock ?? createLibraryClock(),
         env: EDITOR_ENVIRONMENT,
-        platform: options.platform ?? 'darwin',
       },
     )
   } catch (error) {
@@ -631,7 +633,7 @@ test(
     ])
     assert.match(
       capture?.arguments[7] ?? '',
-      /^target\.aarch64-apple-darwin\.runner=\["\/bin\/sh","-c",".*","codebook-capture","[^"]*\/record"\]$/,
+      /^target\.'cfg\(all\(\)\)'\.runner=\["\/bin\/sh","-c",".*","codebook-capture","[^"]*\/record"\]$/,
     )
     assert.deepEqual(capture?.environment, {
       PATH: '/usr/bin:/bin',
@@ -677,7 +679,7 @@ test('a capture naming another program than the built binary fails as artifact-a
   })
 })
 
-// protects=a capture Cargo could not run fails the run naming Cargo's last stderr line (no silent fall back to another environment), and its private folder is removed; fails_when=the failure falls back, loses Cargo's line, or leaves the folder; no_claim=Cargo's wording
+// protects=a capture Cargo ended with an error and no record fails the run naming Cargo's last stderr line and saying the test may have run (no record proves Codebook's runner started), with no silent fall back to another environment, and its private folder is removed; fails_when=the failure falls back, loses Cargo's line, claims the test did not run, or leaves the folder; no_claim=Cargo's wording
 test('a failed capture fails the run with Cargo last line and removes its folder', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -700,14 +702,15 @@ test('a failed capture fails the run with Cargo last line and removes its folder
   assert.equal(failure.details?.reason, 'environment-capture-failed')
   assert.match(
     failure.message,
-    /^`cargo test` could not report the environment Cargo gives the test \(exit code 101\)\. The test did not run\. Cargo's last line: error: test failed, to rerun pass `-p fallow-types --lib`/,
+    /^`cargo test` could not report the environment Cargo gives the test \(exit code 101\)\. The test may have run once, outside Codebook's debugger, through another runner\. Cargo's last line: error: test failed, to rerun pass `-p fallow-types --lib`/,
   )
+  assert.doesNotMatch(failure.message, /The test did not run/)
   assert.notEqual(captureFolder, '')
   assert.equal(await exists(captureFolder), false)
 })
 
-// protects=Cargo that exits cleanly without Codebook's runner writing a record (the workspace's own runner ran instead) refuses the workspace's runner; fails_when=no record falls back to the allowlisted environment or reads as another failure; no_claim=which runner ran
-test('a capture with no record refuses the workspace own runner', async (context) => {
+// protects=Cargo that exits cleanly without Codebook's runner writing a record (the workspace's own runner started the test instead) refuses the workspace's runner and says the test may have run once outside the debugger, never that it did not run; fails_when=no record falls back to the allowlisted environment, reads as another failure, or claims the test did not run; no_claim=which runner ran
+test('a capture with no record refuses the workspace own runner and says the test may have run', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
 
@@ -719,14 +722,123 @@ test('a capture with no record refuses the workspace own runner', async (context
   // Assert
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.code, 'RUST_TEST_BUILD_FAILED')
-  assert.equal(failure.details?.reason, 'workspace-runner')
-  assert.match(
+  assert.deepEqual(failure.details, {
+    reason: 'workspace-runner',
+    stage: 'environment-capture',
+  })
+  assert.equal(
     failure.message,
-    /^This workspace sets its own Cargo test runner/,
+    "This workspace sets its own Cargo test runner (`runner` under `[target]` in its Cargo configuration), which this version of Codebook does not run, and Cargo started the test through it instead of Codebook's recorder. The test may have run once, outside Codebook's debugger, through another runner.",
   )
 })
 
-// protects=a project string runner that Cargo cannot merge with Codebook's array runner (measured with Cargo 1.100) is refused as the workspace's own runner, with Cargo's line and no private path of the repository; fails_when=the merge failure reads as a generic capture failure or names the repository's absolute path; no_claim=Cargo's wording in other versions
+/** The runner a workspace's own Cargo configuration sets, in the four cases measured with Cargo 1.100 on 2026-12-12. */
+type WorkspaceRunner = 'none' | 'host-triple' | 'cfg-unix' | 'other-triple'
+
+/**
+ * A capture that answers as Cargo 1.100 answered when measured: which runner Cargo starts, given the key of Codebook's `--config` runner and the workspace's own runner.
+ * With Codebook's `cfg(all())` key, a runner of the host triple takes precedence (Cargo exits 0 and the workspace's runner runs the test, no record), another `cfg` runner conflicts (exit 101, nothing runs), and no runner or one of another triple leaves Codebook's runner. With a key naming the host triple, Codebook's array replaces the workspace's runner in every case and Codebook's runner records.
+ * @param workspace - The fixture workspace.
+ * @param workspaceRunner - What the workspace's own configuration sets.
+ * @returns The capture script.
+ */
+function cargoResolvingRunner(
+  workspace: RustWorkspace,
+  workspaceRunner: WorkspaceRunner,
+): NonNullable<RustCommandScripts['capture']> {
+  return async (control): Promise<void> => {
+    const hasCfgKey = control.request.arguments.some((argument) =>
+      argument.startsWith("target.'cfg(all())'.runner="),
+    )
+    const codebookRunnerWins =
+      !hasCfgKey ||
+      workspaceRunner === 'none' ||
+      workspaceRunner === 'other-triple'
+    if (codebookRunnerWins) {
+      await writeCaptureRecord(
+        control.request,
+        cargoRunnerRecord(workspace, control.request),
+      )
+      control.exit(0)
+      return
+    }
+    if (workspaceRunner === 'host-triple') {
+      // The workspace's runner ran the test binary itself.
+      control.stdout(
+        `running 1 test\ntest ${RUST_TEST_NAME} ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s\n`,
+      )
+      control.exit(0)
+      return
+    }
+    control.stderr(
+      "error: several matching instances of `target.'cfg(..)'.runner` in configurations\n",
+    )
+    control.exit(101)
+  }
+}
+
+/** Each workspace runner of the measured table, with what the capture must answer. */
+const WORKSPACE_RUNNER_ROWS: Array<{
+  workspaceRunner: WorkspaceRunner
+  title: string
+  expected: { built: true } | { reason: 'workspace-runner'; message: RegExp }
+}> = [
+  {
+    workspaceRunner: 'none',
+    title:
+      'a workspace with no runner of its own is captured by Codebook runner',
+    expected: { built: true },
+  },
+  {
+    workspaceRunner: 'host-triple',
+    title:
+      'a workspace runner of the host target is refused, saying the test may have run',
+    expected: {
+      reason: 'workspace-runner',
+      message:
+        /Cargo started the test through it instead of Codebook's recorder\. The test may have run once, outside Codebook's debugger, through another runner\.$/,
+    },
+  },
+  {
+    workspaceRunner: 'cfg-unix',
+    title: 'a workspace runner of a cfg target is refused, saying nothing ran',
+    expected: {
+      reason: 'workspace-runner',
+      message:
+        /which this version of Codebook does not run\. The test did not run\. Cargo's last line: error: several matching instances of `target\.'cfg\(\.\.\)'\.runner` in configurations$/,
+    },
+  },
+  {
+    workspaceRunner: 'other-triple',
+    title:
+      'a workspace runner of another target leaves Codebook runner in place',
+    expected: { built: true },
+  },
+]
+
+for (const row of WORKSPACE_RUNNER_ROWS)
+  // protects=Codebook's capture runner is keyed on `target.'cfg(all())'.runner`, so a workspace's own runner is never silently replaced: per the measured row, Cargo starts Codebook's runner (the build goes on) or the run is refused as workspace-runner with a true sentence about whether the test ran; fails_when=the key names the host triple (Codebook's array then replaces the workspace's runner), or a refusal claims the wrong thing about the test running; no_claim=Cargo's precedence rules beyond the four measured rows
+  test(row.title, async (context) => {
+    // Arrange
+    const workspace = await createRustWorkspace(context)
+
+    // Act
+    const { built, failure } = await buildWith(workspace, rustPlan(workspace), {
+      capture: cargoResolvingRunner(workspace, row.workspaceRunner),
+    })
+
+    // Assert
+    if ('built' in row.expected) {
+      assert.ok(built, String(failure))
+      assert.equal(built.launch.environment.RUST_MIN_STACK, '16777216')
+      return
+    }
+    assert.ok(failure instanceof StudyError)
+    assert.equal(failure.details?.reason, row.expected.reason)
+    assert.match(failure.message, row.expected.message)
+  })
+
+// protects=a project string runner under Codebook's own key that Cargo cannot merge with Codebook's array runner (measured with Cargo 1.100) is refused as the workspace's own runner, saying the test did not run, with Cargo's line and no private path of the repository; fails_when=the merge failure reads as a generic capture failure or names the repository's absolute path; no_claim=Cargo's wording in other versions
 test('a project runner Cargo cannot merge is refused as the workspace own runner', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -749,7 +861,7 @@ test('a project runner Cargo cannot merge is refused as the workspace own runner
   assert.equal(failure.details?.reason, 'workspace-runner')
   assert.match(
     failure.message,
-    /Cargo's last line: failed to merge config value from `--config cli option` into `\.\/\.cargo\/config\.toml`: expected string, but found array$/,
+    /does not run\. The test did not run\. Cargo's last line: failed to merge config value from `--config cli option` into `\.\/\.cargo\/config\.toml`: expected string, but found array$/,
   )
 })
 
@@ -799,7 +911,7 @@ test('a capture with two records fails as artifact-ambiguous', async (context) =
   })
 })
 
-// protects=a run stopped during the capture reports cancelled (not a capture failure), ends Cargo's tree and removes the private folder; fails_when=cancellation reads as a failure or the folder stays; no_claim=a stop during `rustc -vV`
+// protects=a run stopped during the capture reports cancelled (not a capture failure), ends Cargo's tree and removes the private folder; fails_when=cancellation reads as a failure or the folder stays; no_claim=a stop before the capture starts
 test('a capture cancelled while Cargo runs ends its tree and removes its folder', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -859,26 +971,73 @@ test('a successful capture removes its private folder', async (context) => {
   assert.equal(await exists(captureFolder), false)
 })
 
-// protects=on Windows (no /bin/sh) the build skips the capture without crashing and the test keeps the allowlisted environment in its package folder; fails_when=Windows starts the shell capture or throws; no_claim=Windows debugging itself (a later cycle)
-test('on Windows the capture is skipped and the allowlisted environment is kept', async (context) => {
+/**
+ * Loads the builder with a file system that records every whole-file read of one path, so a test sees whether the builder holds that file whole in memory.
+ * @param watchedPath - The canonical path whose whole reads are recorded.
+ * @returns The loaded builder and the recorded reads.
+ */
+async function loadBuilderWatchingWholeReads(watchedPath: string) {
+  const wholeReads: string[] = []
+  const fileSystem = {
+    ...fileSystemPromises,
+    readFile: (...readArguments: Parameters<typeof readFile>) => {
+      if (String(readArguments[0]) === watchedPath)
+        wholeReads.push(String(readArguments[0]))
+      return readFile(...readArguments)
+    },
+  }
+  const builder = await loadModule<typeof BuildRustTestBinaryModule>(
+    resolve(__dirname, '../utils/buildRustTestBinary.js'),
+    { 'node:fs/promises': fileSystem },
+  )
+  return { builder, wholeReads }
+}
+
+// protects=the extension host is never blocked by reading a test binary of hundreds of megabytes whole: the build's hash and the recheck before launch read the binary through a stream, with the same digest; fails_when=either hash reads the binary whole with readFile; no_claim=the event loop's timing; seam=the file system the loaded builder reads through
+test('the test binary is hashed through a stream at the build and before launch', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
-  await mkdir(join(workspace.targetDirectory, 'debug'), { recursive: true })
+  const binary = await realpath(workspace.binary)
+  const { builder, wholeReads } = await loadBuilderWatchingWholeReads(binary)
+  const cargo = createRustSpawner(workspace)
 
   // Act
-  const { built, failure, cargo } = await buildWith(
-    workspace,
+  const built = await builder.buildAndVerifyRustTestBinary(
+    { cargo: 'cargo' },
     rustPlan(workspace),
-    {},
-    { platform: 'win32' },
+    new AbortController().signal,
+    {
+      spawner: cargo.spawner,
+      clock: createLibraryClock(),
+      env: EDITOR_ENVIRONMENT,
+    },
+  )
+  await builder.verifyRustBinaryIdentity(
+    built.executable,
+    built.executableSha256,
   )
 
   // Assert
+  assert.equal(built.executableSha256, sha256('#!/bin/sh\nexit 0\n'))
+  assert.deepEqual(wholeReads, [])
+})
+
+// protects=a binary rewritten after the build is refused before the debugger starts it, with binary-changed; fails_when=the recheck before launch compares nothing or accepts other bytes; no_claim=a rewrite after the recheck
+test('a binary rewritten after the build is refused as binary-changed before launch', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const { built, failure } = await buildWith(workspace, rustPlan(workspace))
   assert.ok(built, String(failure))
-  assert.equal(cargo.requestsOf('capture').length, 0)
-  assert.equal(cargo.requestsOf('host').length, 0)
-  assert.deepEqual(built.launch, {
-    environment: { PATH: '/usr/bin:/bin', HOME: '/Users/learner' },
-    cwd: workspace.packageRoots['fallow-types'],
-  })
+  await writeFile(built.executable, '#!/bin/sh\nexit 1\n')
+
+  // Act
+  const refusal = await verifyRustBinaryIdentity(
+    built.executable,
+    built.executableSha256,
+  ).catch((error: unknown) => error)
+
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'RUST_TEST_FAILED')
+  assert.deepEqual(refusal.details, { reason: 'binary-changed' })
 })

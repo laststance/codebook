@@ -13,7 +13,7 @@ import { RUST_TEST_NAME } from './rustWorkspaceFixture'
 
 /** Which Rust command a spawn request is. */
 export type RustCommandKind =
-  'metadata' | 'build' | 'capture' | 'host' | 'list' | 'other'
+  'metadata' | 'build' | 'capture' | 'list' | 'other'
 
 /** What a scripted fake process can do. */
 export type RustProcessControl = {
@@ -37,7 +37,6 @@ export function rustCommandKind(
 ): RustCommandKind {
   const [first] = request.arguments
   if (first === 'metadata') return 'metadata'
-  if (first === '-vV') return 'host'
   if (first === '--list') return 'list'
   if (first === 'test')
     return request.arguments.includes('--no-run') ? 'build' : 'capture'
@@ -84,7 +83,7 @@ export type CaptureRecord = {
 }
 
 /**
- * The runner array of the capture's `cargo test` request, from its `--config target.<host>.runner=[…]` argument.
+ * The runner array of the capture's `cargo test` request, from its `--config target.<key>.runner=[…]` argument (Codebook's key is `'cfg(all())'`).
  * @example captureRunner(request) // => ['/bin/sh', '-c', '<script>', 'codebook-capture', '/tmp/codebook-rust-environment-x/record']
  */
 export function captureRunner(request: BuildSpawnRequest): string[] {
@@ -159,7 +158,7 @@ export function cargoRunnerRecord(
 }
 
 /**
- * Runs the capture's runner the way Cargo runs it, with the real `/bin/sh`: the runner array from `--config target.<host>.runner=…`, then the binary and the test's arguments, in the package folder, with Cargo's environment.
+ * Runs the capture's runner the way Cargo runs it, with the real `/bin/sh`: the runner array from `--config target.'cfg(all())'.runner=…`, then the binary and the test's arguments, in the package folder, with Cargo's environment.
  * @param control - The capture's fake `cargo test` process.
  * @param workspace - The fixture workspace.
  * @param cargoVariables - Variables Cargo and the repository's `[env]` add for the test.
@@ -188,7 +187,7 @@ export function runCaptureRunnerWithShell(
   control.exit(result.status)
 }
 
-/** The default answer of each command for the fixture workspace: the metadata, one test artifact of `fallow-types`, the host, the runner's record, the test list. */
+/** The default answer of each command for the fixture workspace: the metadata, one test artifact of `fallow-types`, the runner's record, the test list. */
 function defaultScript(
   kind: RustCommandKind,
   workspace: RustWorkspace,
@@ -211,13 +210,6 @@ function defaultScript(
           }),
         )
         control.stdout('{"reason":"build-finished","success":true}\n')
-        control.exit(0)
-      }
-    case 'host':
-      return (control): void => {
-        control.stdout(
-          'rustc 1.100.0 (3c1a2b9d4 2026-11-20)\nbinary: rustc\nhost: aarch64-apple-darwin\nrelease: 1.100.0\n',
-        )
         control.exit(0)
       }
     case 'capture':

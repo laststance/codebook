@@ -31,13 +31,21 @@ const CAPTURE_SCRIPT = [
 /** Variables the capture's own `/bin/sh` adds; `cargo test` gives the test none of them, since the Cargo environment carries no `PWD` or `SHLVL`. */
 const SHELL_ADDED_VARIABLES = new Set(['PWD', 'OLDPWD', 'SHLVL', '_'])
 
-/** A host target name Cargo takes as a bare TOML key in `target.<host>.runner`. */
-const HOST_TRIPLE_PATTERN = /^[A-Za-z0-9_-]+$/
+/**
+ * The Cargo configuration key of Codebook's runner: a `cfg` that holds for every target, so no project runner is ever silently replaced (measured with Cargo 1.100).
+ * A project runner under `[target.<host triple>]` takes precedence, so Cargo exits 0 with no record (the project's runner ran the test); one under another `[target.'cfg(…)']` makes Cargo refuse the two before anything runs; one for another target leaves Codebook's runner in place.
+ */
+const CAPTURE_RUNNER_KEY = "target.'cfg(all())'.runner"
 
-/** What Cargo prints when a project's own string runner meets Codebook's array runner (measured with Cargo 1.100: an array runner is replaced, a string runner cannot be merged). */
-const RUNNER_MERGE_FAILURE = 'failed to merge config value'
+/**
+ * What Cargo prints when it refuses to combine a project's own runner with Codebook's before anything runs (measured with Cargo 1.100): two matching `cfg` runners, or a string runner under Codebook's key that cannot merge with its array.
+ */
+const RUNNER_CONFLICTS = [
+  "several matching instances of `target.'cfg(..)'.runner`",
+  'failed to merge config value',
+]
 
-/** Bounds of what `rustc -vV` and the capture's `cargo test` may print; the runner prints nothing, so stdout stays small. */
+/** Bounds of what the capture's `cargo test` may print; Codebook's runner prints nothing, so stdout stays small. */
 const CAPTURE_MAX_LINE_BYTES = 65_536
 const CAPTURE_MAX_STDOUT_BYTES = 1024 * 1024
 
@@ -54,13 +62,11 @@ type CaptureRustEnvironmentDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
-  platform?: NodeJS.Platform
 }
 
-/** What one capture needs: the toolchain, the sealed plan and the binary the build selected. */
+/** What one capture needs: Cargo, the sealed plan and the binary the build selected. */
 type CaptureInput = {
   cargoExecutable: string
-  rustcExecutable: string
   plan: RustTestExecutionPlan
   /** Canonical path of the test binary the build selected. */
   executable: string
@@ -85,75 +91,141 @@ function lastCargoLine(
   return end.stderrTail.at(-1)?.trim().replaceAll(workspace, '.')
 }
 
-/** Builds a `RUST_TEST_BUILD_FAILED` of the capture with its reason, the sentence, Cargo's last line and what to do. */
+/**
+ * What a capture refusal says about the test: Codebook's runner records and executes nothing, so the test did not run only where Cargo started that runner (a record exists) or refused before anything ran; where Cargo started no recorder, another runner may have run the test.
+ */
+type TestRunClaim = 'did-not-run' | 'may-have-run'
+
+/** The sentence of each {@link TestRunClaim}. */
+const TEST_RUN_SENTENCES: Record<TestRunClaim, string> = {
+  'did-not-run': 'The test did not run.',
+  'may-have-run':
+    "The test may have run once, outside Codebook's debugger, through another runner.",
+}
+
+/**
+ * Builds a `RUST_TEST_BUILD_FAILED` of the capture with its reason, the sentence, what is known about the test running, Cargo's last line and what to do.
+ * Called by every refusal of the capture.
+ * @param refusal - The reason word, the sentence of what happened, and the {@link TestRunClaim}.
+ * @param cargoLine - Cargo's last stderr line, or `undefined` when Cargo wrote none.
+ * @param details - More details beside `reason` and `stage`.
+ * @returns The error.
+ * @example captureFailure({ reason: 'artifact-ambiguous', sentence: 'Cargo ran two binaries.', testRun: 'did-not-run' }, undefined).message // => 'Cargo ran two binaries. The test did not run. Run `cargo test` for this test once …'
+ */
 function captureFailure(
-  reason:
-    'environment-capture-failed' | 'artifact-ambiguous' | 'workspace-runner',
-  sentence: string,
+  refusal: {
+    reason:
+      'environment-capture-failed' | 'artifact-ambiguous' | 'workspace-runner'
+    sentence: string
+    testRun: TestRunClaim
+  },
   cargoLine: string | undefined,
   details: Record<string, unknown> = {},
 ): StudyError {
   const cargoSays = cargoLine ? ` Cargo's last line: ${cargoLine}` : ''
+  // A workspace runner is no failure a retry fixes, so it gets no rerun advice.
   const next =
-    reason === 'workspace-runner'
+    refusal.reason === 'workspace-runner'
       ? ''
       : " Run `cargo test` for this test once in the repository's terminal to read Cargo's whole message, then start the run again."
   return new StudyError(
     'RUST_TEST_BUILD_FAILED',
-    `${sentence} The test did not run.${cargoSays}${next}`,
+    `${refusal.sentence} ${TEST_RUN_SENTENCES[refusal.testRun]}${cargoSays}${next}`,
     undefined,
     undefined,
     undefined,
-    { reason, stage: 'environment-capture', ...details },
+    { reason: refusal.reason, stage: 'environment-capture', ...details },
   )
 }
 
-/** The refusal of a workspace whose own Cargo test runner would decide what the test gets. */
+/** What every workspace-runner refusal starts with: the workspace's own runner, which this version does not run. */
+const WORKSPACE_RUNNER_SENTENCE =
+  'This workspace sets its own Cargo test runner (`runner` under `[target]` in its Cargo configuration), which this version of Codebook does not run'
+
+/**
+ * The refusal of a workspace whose own runner Cargo would combine with Codebook's: Cargo refused the two before anything ran, or started Codebook's runner wrapped in the workspace's command.
+ * @param cargoLine - Cargo's last stderr line, for the sentence.
+ * @returns `RUST_TEST_BUILD_FAILED` with `reason: 'workspace-runner'`; the test did not run.
+ * @example workspaceRunnerRefusal(undefined).details // => { reason: 'workspace-runner', stage: 'environment-capture' }
+ */
 function workspaceRunnerRefusal(cargoLine: string | undefined): StudyError {
   return captureFailure(
-    'workspace-runner',
-    'This workspace sets its own Cargo test runner (`runner` under `[target]` in its Cargo configuration), which this version of Codebook does not run.',
+    {
+      reason: 'workspace-runner',
+      sentence: `${WORKSPACE_RUNNER_SENTENCE}.`,
+      testRun: 'did-not-run',
+    },
     cargoLine,
   )
 }
 
 /**
- * Throws unless one capture command exited cleanly: a cancellation as `cancelled`, Cargo's refusal to merge a project's string runner as `workspace-runner`, anything else as `environment-capture-failed` naming the command's last stderr line.
- * @param end - How the command ended.
- * @param command - The command as the sentence names it.
- * @param workspace - The repository root, shortened in Cargo's line.
- * @throws `RUST_TEST_BUILD_FAILED` with `reason: 'cancelled'`, `'workspace-runner'` or `'environment-capture-failed'`.
- * @example assertCaptureStepExited(end, '`rustc -vV`', '/repo')
+ * The refusal of a capture whose `cargo test` exited cleanly with no record: Cargo started the test through the workspace's own runner instead of Codebook's recorder (a runner under `[target.<host triple>]` takes precedence over Codebook's `cfg` key).
+ * @param cargoLine - Cargo's last stderr line, for the sentence.
+ * @returns `RUST_TEST_BUILD_FAILED` with `reason: 'workspace-runner'`; the test may have run.
+ * @example workspaceRunnerRanTest(undefined).message // => "This workspace sets its own Cargo test runner …, and Cargo started the test through it instead of Codebook's recorder. The test may have run once, …"
  */
-function assertCaptureStepExited(
+function workspaceRunnerRanTest(cargoLine: string | undefined): StudyError {
+  return captureFailure(
+    {
+      reason: 'workspace-runner',
+      sentence: `${WORKSPACE_RUNNER_SENTENCE}, and Cargo started the test through it instead of Codebook's recorder.`,
+      testRun: 'may-have-run',
+    },
+    cargoLine,
+  )
+}
+
+/**
+ * Throws unless the capture's `cargo test` exited cleanly: a cancellation as `cancelled`, Cargo's refusal to combine a project's runner with Codebook's as `workspace-runner`, anything else as `environment-capture-failed` naming Cargo's last stderr line and whether the test may have run.
+ * @param end - How the command ended.
+ * @param records - The records Codebook's runner wrote, or `undefined` for a record file that is no complete record.
+ * @param cargoLine - Cargo's last stderr line, shortened.
+ * @throws `RUST_TEST_BUILD_FAILED` with `reason: 'workspace-runner'` or `'environment-capture-failed'`.
+ * @example assertCaptureExited(end, [], 'error: test failed') // throws environment-capture-failed for exit code 101
+ */
+function assertCaptureExited(
   end: RustCommandEnd,
-  command: string,
-  workspace: string,
+  records: RunnerRecord[] | undefined,
+  cargoLine: string | undefined,
 ): void {
-  if (end.ending === 'cancelled')
-    throw new StudyError(
-      'RUST_TEST_BUILD_FAILED',
-      'Reading the Rust test environment from Cargo was cancelled.',
-      undefined,
-      undefined,
-      undefined,
-      { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
-    )
   if (end.ending === 'exited' && end.exit?.code === 0 && end.treeEnded) return
-  const cargoLine = lastCargoLine(end, workspace)
-  if (end.stderrTail.some((line) => line.includes(RUNNER_MERGE_FAILURE)))
-    throw workspaceRunnerRefusal(cargoLine)
+  const conflicts = RUNNER_CONFLICTS.some((conflict) =>
+    end.stderrTail.some((line) => line.includes(conflict)),
+  )
+  if (conflicts) throw workspaceRunnerRefusal(cargoLine)
   throw captureFailure(
-    'environment-capture-failed',
-    `${command} could not report the environment Cargo gives the test (${captureStepOutcome(end)}).`,
+    {
+      reason: 'environment-capture-failed',
+      sentence: `\`cargo test\` could not report the environment Cargo gives the test (${captureStepOutcome(end)}).`,
+      // Only a record proves Cargo started Codebook's runner, which runs nothing.
+      testRun: records?.length ? 'did-not-run' : 'may-have-run',
+    },
     cargoLine,
     { ending: end.ending, cleanupConfirmed: end.treeEnded },
   )
 }
 
 /**
+ * The refusal of a capture the run's stop cancelled.
+ * @param end - How the command ended.
+ * @returns `RUST_TEST_BUILD_FAILED` with `reason: 'cancelled'` and whether the command's tree is gone.
+ * @example captureCancelled(end).details // => { reason: 'cancelled', cleanupConfirmed: true }
+ */
+function captureCancelled(end: RustCommandEnd): StudyError {
+  return new StudyError(
+    'RUST_TEST_BUILD_FAILED',
+    'Reading the Rust test environment from Cargo was cancelled.',
+    undefined,
+    undefined,
+    undefined,
+    { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
+  )
+}
+
+/**
  * Says how a capture command that failed ended, for the parenthesis of its `environment-capture-failed` sentence.
- * Called by {@link assertCaptureStepExited}.
+ * Called by {@link assertCaptureExited}.
  * @param end - How the command ended.
  * @returns
  * - `exit code <n>` (`exit code none` without a code) for a command that exited
@@ -166,46 +238,6 @@ function captureStepOutcome(end: RustCommandEnd): string {
   if (end.ending === 'timeout')
     return `no answer within ${RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS / 1000} s`
   return end.ending
-}
-
-/**
- * Reads the host target of the toolchain the workspace uses, so the capture's runner is the one Cargo would really use for the test.
- * Runs `rustc -vV` in the workspace folder, which honors a pinned toolchain.
- * @returns The `host:` value of `rustc -vV`.
- * @throws `RUST_TEST_BUILD_FAILED` (`cancelled`, `environment-capture-failed`).
- * @example await readHostTriple(input, environment, deps) // => 'aarch64-apple-darwin'
- */
-async function readHostTriple(
-  input: CaptureInput,
-  environment: Record<string, string>,
-  deps: CaptureRustEnvironmentDependencies,
-): Promise<string> {
-  let host: string | undefined
-  const end = await runRustCommand({
-    executable: input.rustcExecutable,
-    arguments: ['-vV'],
-    cwd: input.plan.workspace,
-    environment,
-    timeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
-    signal: input.signal,
-    maxLineBytes: CAPTURE_MAX_LINE_BYTES,
-    maxStdoutBytes: CAPTURE_MAX_STDOUT_BYTES,
-    onStdoutLine(line) {
-      const match = /^host: (\S+)$/.exec(line)
-      if (match) host = match[1]
-    },
-    spawner: deps.spawner,
-    clock: deps.clock,
-  })
-  assertCaptureStepExited(end, '`rustc -vV`', input.plan.workspace)
-  if (!host || !HOST_TRIPLE_PATTERN.test(host))
-    throw captureFailure(
-      'environment-capture-failed',
-      '`rustc -vV` named no host target Codebook can hand to Cargo.',
-      undefined,
-      { host: host ?? null },
-    )
-  return host
 }
 
 /**
@@ -317,15 +349,15 @@ async function classifyRunnerArgv(
  * @param records - The parsed records, or `undefined` for a record file that is no complete record.
  * @param cargoLine - Cargo's last stderr line, for the sentence of a refusal.
  * @returns The one record.
- * @throws `RUST_TEST_BUILD_FAILED`: `workspace-runner` for no record (another runner ran instead); `artifact-ambiguous` for an unreadable file or two records.
+ * @throws `RUST_TEST_BUILD_FAILED`: `workspace-runner` for no record (the workspace's own runner started the test); `artifact-ambiguous` for an unreadable file or two records.
  * @example onlyRunnerRecord([{ cwd: '/repo', argv: ['/bin/t'], environment: {} }], undefined) // => { cwd: '/repo', argv: ['/bin/t'], environment: {} }
  */
 function onlyRunnerRecord(
   records: RunnerRecord[] | undefined,
   cargoLine: string | undefined,
 ): RunnerRecord {
-  // Cargo exited cleanly without running Codebook's runner: the workspace's own runner ran instead.
-  if (records?.length === 0) throw workspaceRunnerRefusal(cargoLine)
+  // Cargo exited cleanly without starting Codebook's runner: the workspace's own runner started the test instead.
+  if (records?.length === 0) throw workspaceRunnerRanTest(cargoLine)
   const [record] = records ?? []
   if (!records || records.length !== 1 || !record)
     throw runnerCountRefusal(records, cargoLine)
@@ -337,7 +369,7 @@ function onlyRunnerRecord(
  * Called by {@link onlyRunnerRecord}.
  * @param records - The parsed records, or `undefined` for a record file that is no complete record.
  * @param cargoLine - Cargo's last stderr line, for the sentence.
- * @returns `RUST_TEST_BUILD_FAILED` with `reason: 'artifact-ambiguous'` and `records`, the count or `null`.
+ * @returns `RUST_TEST_BUILD_FAILED` with `reason: 'artifact-ambiguous'` and `records`, the count or `null`; with no complete record the test may have run.
  * @example runnerCountRefusal(undefined, undefined).details // => { reason: 'artifact-ambiguous', stage: 'environment-capture', records: null }
  */
 function runnerCountRefusal(
@@ -345,28 +377,31 @@ function runnerCountRefusal(
   cargoLine: string | undefined,
 ): StudyError {
   return captureFailure(
-    'artifact-ambiguous',
-    `Cargo's runner was invoked ${records ? `${records.length} times` : 'in a way Codebook cannot read'} for one test, so Codebook cannot tell which test binary runs.`,
+    {
+      reason: 'artifact-ambiguous',
+      sentence: `Cargo's runner was invoked ${records ? `${records.length} times` : 'in a way Codebook cannot read'} for one test, so Codebook cannot tell which test binary runs.`,
+      testRun: records ? 'did-not-run' : 'may-have-run',
+    },
     cargoLine,
     { records: records?.length ?? null },
   )
 }
 
 /**
- * Judges the record file of one capture run: exactly one record of the selected binary with Codebook's arguments.
- * @param recordText - The record file's content.
+ * Judges the records of one capture run: exactly one record of the selected binary with Codebook's arguments.
+ * @param records - The parsed records, or `undefined` for a record file that is no complete record.
  * @param input - The capture's plan and selected binary.
  * @param cargoLine - Cargo's last stderr line, for the sentence of a refusal.
  * @returns The one record.
- * @throws `RUST_TEST_BUILD_FAILED`: `workspace-runner` for no record (another runner ran instead) or a wrapped command; `artifact-ambiguous` for an unreadable file, two records, or another program or other arguments.
- * @example await acceptOneRecord(text, input, undefined) // => { cwd: '/repo/crates/types', argv: [...], environment: {...} }
+ * @throws `RUST_TEST_BUILD_FAILED`: `workspace-runner` for no record (the workspace's own runner started the test) or a wrapped command; `artifact-ambiguous` for an unreadable file, two records, or another program or other arguments.
+ * @example await acceptOneRecord(records, input, undefined) // => { cwd: '/repo/crates/types', argv: [...], environment: {...} }
  */
 async function acceptOneRecord(
-  recordText: string,
+  records: RunnerRecord[] | undefined,
   input: CaptureInput,
   cargoLine: string | undefined,
 ): Promise<RunnerRecord> {
-  const record = onlyRunnerRecord(parseRunnerRecords(recordText), cargoLine)
+  const record = onlyRunnerRecord(records, cargoLine)
   const fit = await classifyRunnerArgv(
     record.argv,
     input.executable,
@@ -375,16 +410,20 @@ async function acceptOneRecord(
   if (fit === 'wrapped') throw workspaceRunnerRefusal(cargoLine)
   if (fit === 'other' || !isAbsolute(record.cwd))
     throw captureFailure(
-      'artifact-ambiguous',
-      'Cargo would run a different program for this test than the test binary the build selected, so Codebook cannot tell which binary the test is.',
+      {
+        reason: 'artifact-ambiguous',
+        sentence:
+          'Cargo would run a different program for this test than the test binary the build selected, so Codebook cannot tell which binary the test is.',
+        testRun: 'did-not-run',
+      },
       cargoLine,
     )
   return record
 }
 
 /**
- * Runs the planned `cargo test` once more with Codebook's runner, which records what Cargo would execute into the record file and executes nothing, then judges the record.
- * @param input - The capture's toolchain, plan, selected binary and signal.
+ * Runs the planned `cargo test` once more with Codebook's runner under {@link CAPTURE_RUNNER_KEY}, which records what Cargo would execute into the record file and executes nothing, then judges the records.
+ * @param input - The capture's Cargo, plan, selected binary and signal.
  * @param recordFile - The empty record file Codebook created in its private folder.
  * @param deps - Injectable spawner, clock and editor environment.
  * @returns The one record of the selected binary.
@@ -396,8 +435,6 @@ async function recordCargoRun(
   recordFile: string,
   deps: CaptureRustEnvironmentDependencies,
 ): Promise<RunnerRecord> {
-  const cargoEnvironment = buildRustEnvironment(deps.env ?? process.env)
-  const host = await readHostTriple(input, cargoEnvironment, deps)
   const runner = JSON.stringify([
     '/bin/sh',
     '-c',
@@ -411,12 +448,12 @@ async function recordCargoRun(
       'test',
       ...cargoTestSelectionArgs(input.plan),
       '--config',
-      `target.${host}.runner=${runner}`,
+      `${CAPTURE_RUNNER_KEY}=${runner}`,
       '--',
       ...rustTestHarnessArguments(input.plan.testName),
     ],
     cwd: input.plan.workspace,
-    environment: cargoEnvironment,
+    environment: buildRustEnvironment(deps.env ?? process.env),
     timeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
     signal: input.signal,
     maxLineBytes: CAPTURE_MAX_LINE_BYTES,
@@ -425,39 +462,34 @@ async function recordCargoRun(
     spawner: deps.spawner,
     clock: deps.clock,
   })
-  assertCaptureStepExited(end, '`cargo test`', input.plan.workspace)
-  return acceptOneRecord(
-    await readFile(recordFile, 'utf8'),
-    input,
-    lastCargoLine(end, input.plan.workspace),
-  )
+  if (end.ending === 'cancelled') throw captureCancelled(end)
+  const records = parseRunnerRecords(await readFile(recordFile, 'utf8'))
+  const cargoLine = lastCargoLine(end, input.plan.workspace)
+  assertCaptureExited(end, records, cargoLine)
+  return acceptOneRecord(records, input, cargoLine)
 }
 
 /**
  * Asks Cargo which environment and working folder `cargo test` gives the planned test, so the debugger launches the test the way `cargo test` runs it.
  *
- * Why it exists: `cargo test` gives a test the repository's `[env]` (fallow sets `RUST_MIN_STACK`), `CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, the dynamic library path, `CARGO` and `RUSTUP_TOOLCHAIN`; a test that reads one passes under Cargo and would fail under a plain launch. Cargo runs the build's exact selection again with Codebook's runner (the binary is fresh, so nothing compiles). The runner's record file is created by Codebook, empty and exclusive, in a private folder (`mkdtemp`, mode 0700) and named to the runner as an argument, never through the environment a repository's `[env]` could redirect. What Codebook gives Cargo itself stays the allowlist of {@link buildRustEnvironment}.
+ * Why it exists: `cargo test` gives a test the repository's `[env]` (fallow sets `RUST_MIN_STACK`), `CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, the dynamic library path, `CARGO` and `RUSTUP_TOOLCHAIN`; a test that reads one passes under Cargo and would fail under a plain launch. Cargo runs the build's exact selection again with Codebook's runner under `target.'cfg(all())'.runner` (the binary is fresh, so nothing compiles); that key replaces no runner of the workspace, so a workspace with its own runner is refused, never silently overridden. The runner's record file is created by Codebook, empty and exclusive, in a private folder (`mkdtemp`, mode 0700) and named to the runner as an argument, never through the environment a repository's `[env]` could redirect. What Codebook gives Cargo itself stays the allowlist of {@link buildRustEnvironment}.
  * Called by {@link buildAndVerifyRustTestBinary} after the build selected the binary.
  *
- * @param input - Cargo and rustc paths, the sealed plan, the canonical binary the build selected, and the run's signal.
- * @param deps - Injectable spawner, clock, editor environment and platform.
- * @returns
- * - The recorded environment (without the variables the capture's shell added) and the working folder
- * - `undefined` on Windows, which has no `/bin/sh`: the run then keeps the allowlisted environment and the package folder
- * @throws `RUST_TEST_BUILD_FAILED` with `reason: 'cancelled'`, `'environment-capture-failed'` (the sentence names Cargo's last stderr line), `'workspace-runner'` (the workspace sets its own Cargo test runner), or `'artifact-ambiguous'` (no single record of the selected binary with Codebook's arguments). The private folder is removed in every case.
+ * @param input - Cargo's path, the sealed plan, the canonical binary the build selected, and the run's signal.
+ * @param deps - Injectable spawner, clock and editor environment.
+ * @returns The recorded environment (without the variables the capture's shell added) and the working folder. Windows, which has no `/bin/sh`, never gets here: {@link probeRustToolchain} refuses it before a run prepares.
+ * @throws `RUST_TEST_BUILD_FAILED` with `reason: 'cancelled'`, `'environment-capture-failed'` (the sentence names Cargo's last stderr line), `'workspace-runner'` (the workspace sets its own Cargo test runner: Cargo refused to combine it with Codebook's, or started the test through it, which the sentence says may have run the test once outside the debugger), or `'artifact-ambiguous'` (no single record of the selected binary with Codebook's arguments). A sentence says the test did not run only where Cargo started Codebook's runner or refused before anything ran. The private folder is removed in every case.
  *
  * @example
  * ```ts
- * const launch = await captureRustTestEnvironment({ cargoExecutable, rustcExecutable, plan, executable, signal })
- * launch?.environment.RUST_MIN_STACK // => '16777216'
+ * const launch = await captureRustTestEnvironment({ cargoExecutable, plan, executable, signal })
+ * launch.environment.RUST_MIN_STACK // => '16777216'
  * ```
  */
 export async function captureRustTestEnvironment(
   input: CaptureInput,
   deps: CaptureRustEnvironmentDependencies = {},
-): Promise<RustTestLaunchEnvironment | undefined> {
-  // Windows has no `/bin/sh`; a later cycle brings a capture there.
-  if ((deps.platform ?? process.platform) === 'win32') return undefined
+): Promise<RustTestLaunchEnvironment> {
   const folder = await mkdtemp(join(tmpdir(), 'codebook-rust-environment-'))
   try {
     const recordFile = join(folder, 'record')

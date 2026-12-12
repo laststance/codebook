@@ -21,6 +21,7 @@ import {
   type RustTestLaunchEnvironment,
 } from './captureRustTestEnvironment'
 import { cargoTestSelectionArgs } from './cargoTestSelectionArgs'
+import { hashFileSha256 } from './hashFileSha256'
 import { isInsideFolder } from './isInsideFolder'
 import type { RustTestExecutionPlan } from './planRustTestExecution'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
@@ -58,7 +59,7 @@ export type BuiltRustTestBinary = {
   executableSha256: string
   /** Exact Cargo argv executed for audit transparency. */
   cargoArgs: string[]
-  /** The environment and folder the debugger starts the test with: what `cargo test` gives it, or on Windows the allowlisted environment and the package folder. */
+  /** The environment and folder the debugger starts the test with: what `cargo test` gives it. */
   launch: RustTestLaunchEnvironment
 }
 
@@ -67,8 +68,6 @@ type BuildRustBinaryDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
-  /** The system whose capture route is taken ({@link captureRustTestEnvironment}). */
-  platform?: NodeJS.Platform
 }
 
 /** Checks whether a Cargo artifact's target kinds match the planned `'lib' | 'bin' | 'test'` kind. */
@@ -153,26 +152,30 @@ async function verifyCompiledExecutable(
       { reason: 'artifact-missing' },
     )
   })
-  const bytes = await readFile(canonicalExe)
-  return { executable: canonicalExe, executableSha256: sha256(bytes) }
+  // A test binary with debug information can be hundreds of megabytes: it is hashed through a stream, never held whole.
+  return {
+    executable: canonicalExe,
+    executableSha256: await hashFileSha256(canonicalExe),
+  }
 }
 
 /**
  * Re-verifies that the compiled Rust test executable has not changed on disk between `--list` verification and `codebook-lldb` launch.
  *
- * Why it exists: another build running concurrently could overwrite or remove the test binary between test listing and debugger launch.
+ * Why it exists: another build running concurrently could overwrite or remove the test binary between test listing and debugger launch. The binary is hashed through a stream ({@link hashFileSha256}), so a large binary never sits whole in the extension host's memory.
  * Called by {@link OwnedRustTestRun} immediately before launching `codebook-lldb`.
  *
  * @param executable - Canonical path returned by {@link buildAndVerifyRustTestBinary}.
  * @param expectedSha256 - SHA-256 recorded after build.
- * @throws `RUST_TEST_FAILED` (`reason: 'binary-changed'`) when bytes differ or the binary vanished.
+ * @throws `RUST_TEST_FAILED` (`reason: 'binary-changed'`) when bytes differ, the binary vanished, or its path no longer holds a regular file.
+ * @example await verifyRustBinaryIdentity('/repo/target/debug/deps/fallow_types-1a2b3c', built.executableSha256) // resolves while the binary is unchanged
  */
 export async function verifyRustBinaryIdentity(
   executable: string,
   expectedSha256: string,
 ): Promise<void> {
-  const bytes = await readFile(executable).catch(() => undefined)
-  if (!bytes || sha256(bytes) !== expectedSha256)
+  const digest = await hashFileSha256(executable).catch(() => undefined)
+  if (digest !== expectedSha256)
     throw new StudyError(
       'RUST_TEST_FAILED',
       'Compiled Rust test binary changed before launch; start a new run.',
@@ -348,20 +351,20 @@ function buildFailed(
  * Why it exists: channel-separated streaming JSON parsing handles arbitrarily chunked Cargo output without memory bloat, distinguishes identically named targets across workspace packages via `package_id` and canonical `src_path`, and prevents launching LLDB against missing tests or stale binaries.
  * Called by {@link OwnedRustTestRun} during preparation.
  *
- * @param toolchain - Verified `cargo` and `rustc` executable paths.
+ * @param toolchain - The verified `cargo` executable path.
  * @param plan - Sealed {@link RustTestExecutionPlan}.
  * @param signal - Run cancellation signal.
- * @param deps - Injectable spawner/clock/env/platform for tests.
+ * @param deps - Injectable spawner/clock/env for tests.
  * @returns Canonical executable path, SHA-256 identity, Cargo argv, and the environment and folder the debugger starts the test with.
  *
  * @example
  * ```ts
- * const built = await buildAndVerifyRustTestBinary({ cargo: '/usr/bin/cargo', rustc: '/usr/bin/rustc' }, plan, signal)
+ * const built = await buildAndVerifyRustTestBinary({ cargo: '/usr/bin/cargo' }, plan, signal)
  * built.launch.cwd // => '/repo/crates/types'
  * ```
  */
 export async function buildAndVerifyRustTestBinary(
-  toolchain: { cargo: string; rustc: string },
+  toolchain: { cargo: string },
   plan: RustTestExecutionPlan,
   signal: AbortSignal,
   deps: BuildRustBinaryDependencies = {},
@@ -442,21 +445,15 @@ export async function buildAndVerifyRustTestBinary(
     plan.targetDirectory,
   )
   await recheckPlannedSourceHashes(plan)
-  const captured = await captureRustTestEnvironment(
+  const launch = await captureRustTestEnvironment(
     {
       cargoExecutable: toolchain.cargo,
-      rustcExecutable: toolchain.rustc,
       plan,
       executable,
       signal,
     },
     deps,
   )
-  // Without a capture (Windows) the test starts as before: the allowlisted environment in its package folder.
-  const launch = captured ?? {
-    environment: buildRustEnvironment(deps.env ?? process.env),
-    cwd: plan.packageRoot,
-  }
   await verifyTestListed(executable, plan, launch, signal, deps)
   return { executable, executableSha256, cargoArgs, launch }
 }

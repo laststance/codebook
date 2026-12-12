@@ -133,6 +133,10 @@ type ProbedTools = {
   lldbDap: RustToolLookup
 }
 
+/** Why a Windows editor reads `rust-test` not ready: this version neither captures Cargo's environment nor debugs there. */
+const WINDOWS_UNSUPPORTED_SENTENCE =
+  'Rust test runs are not available on Windows in this version of Codebook.'
+
 /** What `DevToolsSecurity -status` reporting disabled asks of the learner. */
 const DEVELOPER_MODE_DISABLED_SENTENCE =
   'macOS Developer Mode is disabled (`DevToolsSecurity -status`). Run `sudo DevToolsSecurity -enable` or authorize Developer Tools so `lldb-dap` can pause Rust processes without hanging.'
@@ -288,6 +292,14 @@ export async function probeRustToolchain(
   deps: ResolveRustToolchainDependencies = {},
 ): Promise<RustToolchainStatus> {
   const platform = deps.platform ?? process.platform
+  // This version captures Cargo's environment through `/bin/sh` and debugs only on macOS and Linux: Windows is refused before any file or process.
+  if (platform === 'win32')
+    return {
+      ready: false,
+      missing: [WINDOWS_UNSUPPORTED_SENTENCE],
+      hasCargoManifest: false,
+      executables: {},
+    }
   const home = deps.home ?? homedir()
   const inheritedEnv = deps.env ?? process.env
   const restrictedEnv = buildRustEnvironment(inheritedEnv)

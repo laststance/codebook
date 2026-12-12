@@ -246,7 +246,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
       toolchain,
       plan,
       this.runAbort.signal,
-      { ...cargoDependencies, platform: this.deps.toolchainDeps?.platform },
+      cargoDependencies,
     )
     const resolvePretty =
       this.deps.resolvePrettyPrinter ?? resolveWorkspaceRustPrettyPrinter

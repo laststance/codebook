@@ -193,6 +193,41 @@ test('a workspace without a root Cargo.toml is answered without probing any tool
   })
 })
 
+// protects=a Windows editor reads rust-test not ready with one sentence saying this version does not run Rust tests there, before any stat or tool probe, so no run starts without Cargo's environment; fails_when=Windows probes the tools and reads ready, or stats the workspace first; no_claim=a later version's Windows support
+test('a Windows editor reads not ready without probing a tool or reading a file', async () => {
+  // Arrange
+  const table = tableProbe(READY_MAC)
+  const statted: string[] = []
+
+  // Act
+  const status = await probeRustToolchain(
+    'C:\\repo',
+    new AbortController().signal,
+    {
+      probe: table.probe,
+      platform: 'win32',
+      home: 'C:\\Users\\learner',
+      env: {},
+      fileExists: async (path) => {
+        statted.push(path)
+        return true
+      },
+    },
+  )
+
+  // Assert
+  assert.deepEqual(status, {
+    ready: false,
+    missing: [
+      'Rust test runs are not available on Windows in this version of Codebook.',
+    ],
+    hasCargoManifest: false,
+    executables: {},
+  })
+  assert.deepEqual(table.calls, [])
+  assert.deepEqual(statted, [])
+})
+
 // protects=the formatters come from the sysroot the workspace's own rustc names (rust-toolchain.toml honored), asked in the workspace folder; fails_when=the sysroot is read elsewhere or its answer ignored; no_claim=rustup's toolchain resolution
 test('the formatters come from the sysroot the workspace rustc names', async (context) => {
   // Arrange
