@@ -831,6 +831,12 @@ type OwnedRunState = {
   subscription?: { dispose(): void }
 }
 
+/** The record of a run the service drives through its view (node-server, node-script, rust-test, chrome-extension): every profile but the repository browser's and node-test's. */
+type OwnedRunStudyRecord = Exclude<
+  StudyRecord,
+  { profile: typeof REPOSITORY_BROWSER_PROFILE | typeof NODE_TEST_PROFILE }
+>
+
 /**
  * Lists the states of the run a record owns through its view (node-server, node-script, rust-test, chrome-extension), in the order {@link StudyService.stopRecord} releases them; a record holds one at most.
  * @param record - Any run's record.
@@ -2675,35 +2681,11 @@ export class StudyService {
   ): Promise<ContinueAnswer> {
     const startedAtMs = this.now()
     const server = this.records.get(input.runId)
-    // A node-server run waits for its request's next state, not for a runtime snapshot.
-    if (server && isNodeServerRecord(server))
-      return this.continueNodeServerToNextState(
-        server,
-        input,
-        startedAtMs,
-        signal,
-      )
-    if (server && isNodeScriptRecord(server))
-      return this.continueNodeScriptToNextState(
-        server,
-        input,
-        startedAtMs,
-        signal,
-      )
-    if (server && isRustTestRecord(server))
-      return this.continueRustTestToNextState(
-        server,
-        input,
-        startedAtMs,
-        signal,
-      )
-    if (server && isChromeExtensionRecord(server))
-      return this.continueChromeExtensionToNextState(
-        server,
-        input,
-        startedAtMs,
-        signal,
-      )
+    // A run the service drives through its view waits for its own next state, not for a runtime snapshot.
+    const ownedRunAnswer =
+      server &&
+      this.continueOwnedRunToNextState(server, input, startedAtMs, signal)
+    if (ownedRunAnswer) return ownedRunAnswer
     // The snapshots committed before the continuation tell the next observation from the one being continued.
     const committedBefore = new Set(
       this.records
@@ -2726,6 +2708,52 @@ export class StudyService {
       signal,
     )
     return { ...receipt, ...(next && { next }), state: this.state(record) }
+  }
+
+  /**
+   * Continues a run the service drives through its view (node-server, node-script, rust-test, chrome-extension) by its own profile's wait, which answers with its next state instead of a runtime snapshot; called by {@link StudyService.continueToNextState} before the wait of a repository run.
+   * @param record - The run the continuation names.
+   * @param input - The continuation arguments, as the run resource gave them.
+   * @param startedAtMs - When the `codebook_continue` call began, the start of its call budget.
+   * @param signal - The request's cancellation.
+   * @returns The profile's answer; `undefined` for a run of another profile, which {@link StudyService.continueToNextState} continues itself.
+   * @example this.continueOwnedRunToNextState(rustRecord, input, this.now()) // => the answer of continueRustTestToNextState
+   */
+  private continueOwnedRunToNextState(
+    record: StudyRecord,
+    input: ContinueInput,
+    startedAtMs: number,
+    signal?: AbortSignal,
+  ): Promise<ContinueAnswer> | undefined {
+    if (isNodeServerRecord(record))
+      return this.continueNodeServerToNextState(
+        record,
+        input,
+        startedAtMs,
+        signal,
+      )
+    if (isNodeScriptRecord(record))
+      return this.continueNodeScriptToNextState(
+        record,
+        input,
+        startedAtMs,
+        signal,
+      )
+    if (isRustTestRecord(record))
+      return this.continueRustTestToNextState(
+        record,
+        input,
+        startedAtMs,
+        signal,
+      )
+    if (isChromeExtensionRecord(record))
+      return this.continueChromeExtensionToNextState(
+        record,
+        input,
+        startedAtMs,
+        signal,
+      )
+    return undefined
   }
 
   /**
@@ -5634,14 +5662,12 @@ export class StudyService {
 
   /** Acquires the adapter once; cancellation after an await drains rather than abandons it. @example await this.prepare(record) */
   private async prepare(record: StudyRecord): Promise<void> {
-    if (record.profile === NODE_SERVER_PROFILE)
-      return this.prepareNodeServer(record)
-    if (record.profile === NODE_SCRIPT_PROFILE)
-      return this.prepareNodeScript(record)
-    if (record.profile === RUST_TEST_PROFILE)
-      return this.prepareRustTest(record)
-    if (record.profile === CHROME_EXTENSION_PROFILE)
-      return this.prepareChromeExtension(record)
+    // A run the service drives through its view has its own preparer; a repository-browser and a node-test run are prepared below.
+    if (
+      record.profile !== REPOSITORY_BROWSER_PROFILE &&
+      record.profile !== NODE_TEST_PROFILE
+    )
+      return this.prepareOwnedRun(record)
     try {
       // Reserve intent -> immutable article/all citations -> owned adapter -> input; retries never repeat these reads.
       if (record.profile === REPOSITORY_BROWSER_PROFILE) {
@@ -6158,6 +6184,22 @@ export class StudyService {
       queueMicrotask(() => {
         void this.stopRecord(record).catch(() => undefined)
       })
+  }
+
+  /**
+   * Prepares a run the service drives through its view by its own profile's preparer; called by {@link StudyService.prepare} for every run but a repository-browser and a node-test run.
+   * @param record - The run being prepared.
+   * @returns The profile's preparation.
+   * @example await this.prepareOwnedRun(rustRecord) // prepared by prepareRustTest
+   */
+  private prepareOwnedRun(record: OwnedRunStudyRecord): Promise<void> {
+    if (record.profile === NODE_SERVER_PROFILE)
+      return this.prepareNodeServer(record)
+    if (record.profile === NODE_SCRIPT_PROFILE)
+      return this.prepareNodeScript(record)
+    if (record.profile === RUST_TEST_PROFILE)
+      return this.prepareRustTest(record)
+    return this.prepareChromeExtension(record)
   }
 
   /**
