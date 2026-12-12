@@ -3,18 +3,28 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import {
+  EXTENSION_BUILD_KILL_GRACE_MS,
+  NODE_SERVER_STOP_DEADLINE_MS,
+  RUST_TOOLCHAIN_PROBE_TIMEOUT_MS,
+} from '../constants'
 import { StudyError } from '../errors'
+import { OwnedRustTestRun } from '../ownedRustTestRun'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
 import {
   planRustTestExecution,
   type RustTestExecutionPlan,
 } from '../utils/planRustTestExecution'
 
+import { createManualClock } from './utils/createManualClock'
 import { createLibraryClock } from './utils/libraryRouteFixture'
 import {
   createRustSpawner,
   type RustCommandScripts,
+  type RustProcessControl,
 } from './utils/rustCommandSpawner'
+import { FakeRustDebugger } from './utils/rustTestRunHarness'
 import {
   createRustWorkspace,
   rustConfiguration,
@@ -186,4 +196,193 @@ test('a declared target the package does not have is refused with the package ta
     package: 'fallow-types',
     candidates: [{ kind: 'lib', name: 'fallow_types' }],
   })
+})
+
+/** What each toolchain probe of a ready Mac prints, keyed by `<program> <arguments>`; `rustc --print sysroot` names a folder without formatters. */
+const PROBE_ANSWERS: Record<string, string> = {
+  'cargo --version': 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)\n',
+  'rustc --version': 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)\n',
+  '/usr/bin/xcrun --find lldb-dap':
+    '/Library/Developer/CommandLineTools/usr/bin/lldb-dap\n',
+  '/Library/Developer/CommandLineTools/usr/bin/lldb-dap --version':
+    'lldb-dap version 21.0.0\n',
+  '/usr/sbin/DevToolsSecurity -status':
+    'Developer mode is currently enabled.\n',
+  'rustc --print sysroot': '/codebook-test-sysroot\n',
+}
+
+/**
+ * Answers the toolchain probes from {@link PROBE_ANSWERS}, except one that prints nothing and never exits; with `endsOn: 'never'` its tree outlives every signal, as a rustup proxy installing a toolchain can.
+ * @param hangingCall - The `<program> <arguments>` that hangs.
+ * @param held - Receives the hanging probe's control, so the test can end it later.
+ */
+function probeScript(
+  hangingCall: string,
+  held: RustProcessControl[],
+): (control: RustProcessControl) => void {
+  return (control): void => {
+    const call = `${control.request.executable} ${control.request.arguments.join(' ')}`
+    if (call === hangingCall) {
+      held.push(control)
+      return
+    }
+    const answer = PROBE_ANSWERS[call]
+    if (answer !== undefined) control.stdout(answer)
+    control.exit(answer === undefined ? 1 : 0)
+  }
+}
+
+/**
+ * A `rust-test` run whose toolchain probes go to a spawner: the run's own (`spawner`) or the one its toolchain dependencies name, which stays outside the run's record. Both hang the same probe, so only where it went differs.
+ * @param workspace - The fixture workspace.
+ * @param hangingCall - The probe that hangs.
+ * @param resolvesFormatters - Whether the run resolves its formatters itself (`rustc --print sysroot`) instead of a fake that answers none.
+ */
+function probingRun(
+  workspace: RustWorkspace,
+  hangingCall: string,
+  resolvesFormatters: boolean,
+) {
+  const held: RustProcessControl[] = []
+  const cargo = createRustSpawner(
+    workspace,
+    { other: probeScript(hangingCall, held) },
+    { endsOn: 'never' },
+  )
+  const unrecorded = createRustSpawner(
+    workspace,
+    { other: probeScript(hangingCall, held) },
+    { endsOn: 'never' },
+  )
+  const runClock = createManualClock()
+  const buildClock = createLibraryClock()
+  const run = new OwnedRustTestRun({
+    runId: 'rust-run-probes',
+    workspace: workspace.root,
+    configuration: rustConfiguration(workspace),
+    citedSources: [],
+    debugger: new FakeRustDebugger(),
+    toolchainDeps: {
+      platform: 'darwin',
+      home: '/Users/learner',
+      env: {},
+      fileExists: async () => true,
+      spawner: unrecorded.spawner,
+      clock: buildClock,
+    },
+    spawner: cargo.spawner,
+    buildClock,
+    runClock: {
+      now: runClock.now,
+      set: (callback, delayMs) => {
+        const timer = runClock.setTimeout(callback, delayMs)
+        return (): void => runClock.clearTimeout(timer)
+      },
+    },
+    env: { PATH: '/usr/bin:/bin', HOME: '/Users/learner' },
+    ...(resolvesFormatters
+      ? {}
+      : { resolvePrettyPrinter: async () => undefined }),
+  })
+  return { run, cargo, unrecorded, held, runClock, buildClock }
+}
+
+/** Times out the hanging probe: its own deadline, then SIGTERM and SIGKILL, each followed by the kill grace its tree outlives. */
+async function outliveProbeTimeout(
+  probing: ReturnType<typeof probingRun>,
+): Promise<void> {
+  await probing.buildClock.advance(RUST_TOOLCHAIN_PROBE_TIMEOUT_MS)
+  await waitUntil(
+    () => probing.cargo.signals.length === 1,
+    'the probe was sent SIGTERM at its timeout',
+    5_000,
+  )
+  await probing.buildClock.advance(EXTENSION_BUILD_KILL_GRACE_MS)
+  await waitUntil(
+    () => probing.cargo.signals.length === 2,
+    'the probe was sent SIGKILL',
+    5_000,
+  )
+  await probing.buildClock.advance(EXTENSION_BUILD_KILL_GRACE_MS)
+}
+
+// protects=a toolchain probe of the run that outlives its timeout (DevToolsSecurity unread, the run goes on) is recorded like a Cargo tree: the stop signals it again, names it by program and pid in cleanup-unconfirmed, and a later stop resolves once it is gone; fails_when=the run's probes spawn outside its recording spawner, so the stop reads confirmed while the probe tree lives; no_claim=a real process group (the fake ignores every signal)
+test('a toolchain probe that outlives its timeout is named at the stop and signalled again', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const probing = probingRun(
+    workspace,
+    '/usr/sbin/DevToolsSecurity -status',
+    false,
+  )
+  const preparing = probing.run.prepare()
+  await waitUntil(
+    () => probing.held.length === 1,
+    'the Developer Mode probe started',
+    5_000,
+  )
+  await outliveProbeTimeout(probing)
+  await preparing
+
+  // Act
+  const firstStop = probing.run.stop().catch((error: unknown) => error)
+  await waitUntil(
+    () => probing.cargo.signals.length === 3,
+    'the stop signalled the probe tree again',
+    5_000,
+  )
+  probing.runClock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+  const first = await firstStop
+  probing.held[0]?.exit(null)
+  await probing.run.stop()
+
+  // Assert
+  assert.equal(probing.unrecorded.requests.length, 0)
+  assert.ok(first instanceof StudyError)
+  assert.equal(first.details?.reason, 'cleanup-unconfirmed')
+  assert.deepEqual(first.details?.remainingProcesses, [
+    'DevToolsSecurity (pid 4104) may still be running',
+  ])
+  assert.deepEqual(probing.cargo.signals, [
+    { kind: 'other', signal: 'SIGTERM' },
+    { kind: 'other', signal: 'SIGKILL' },
+    { kind: 'other', signal: 'SIGKILL' },
+  ])
+  assert.equal(probing.run.view().cleanupConfirmed, true)
+})
+
+// protects=the run's `rustc --print sysroot`, which runs in the workspace where rustup may install a pinned toolchain, is recorded like a Cargo tree: a tree that outlives its timeout is named at the stop, which then reads unconfirmed; fails_when=the formatter probe spawns outside the run's recording spawner; no_claim=a real rustup install
+test('a rustc sysroot probe that outlives its timeout is named at the stop', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const probing = probingRun(workspace, 'rustc --print sysroot', true)
+  const preparing = probing.run.prepare()
+  await waitUntil(
+    () => probing.held.length === 1,
+    'the sysroot probe started',
+    5_000,
+  )
+  await outliveProbeTimeout(probing)
+  await preparing
+
+  // Act
+  const stopping = probing.run.stop().catch((error: unknown) => error)
+  await waitUntil(
+    () => probing.cargo.signals.length === 3,
+    'the stop signalled the sysroot probe tree again',
+    5_000,
+  )
+  probing.runClock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+  const failure = await stopping
+
+  // Assert
+  assert.equal(probing.unrecorded.requests.length, 0)
+  assert.equal(probing.run.view().prettyPrintersLoaded, false)
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.details?.reason, 'cleanup-unconfirmed')
+  assert.deepEqual(failure.details?.remainingProcesses, [
+    'rustc (pid 4110) may still be running',
+  ])
+  assert.equal(probing.run.view().cleanupConfirmed, false)
+  probing.held[0]?.exit(null)
 })

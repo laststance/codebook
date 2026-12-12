@@ -207,7 +207,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     }
   }
 
-  /** Probes the toolchain, refuses Developer Mode off before any Cargo call, and returns the three programs the run starts. */
+  /** Probes the toolchain through the run's recording spawner, so a probe tree that outlives its timeout is named and signalled again at the stop; refuses Developer Mode off before any Cargo call, and returns the three programs the run starts. */
   private async checkToolchain(): Promise<{
     cargo: string
     rustc: string
@@ -216,7 +216,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     const toolchain = await probeRustToolchain(
       this.deps.workspace,
       this.runAbort.signal,
-      this.deps.toolchainDeps,
+      { ...this.deps.toolchainDeps, spawner: this.cargoSpawner },
     )
     if (toolchain.developerMode === 'disabled')
       throw new StudyError(
@@ -270,11 +270,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
     )
     const resolvePretty =
       this.deps.resolvePrettyPrinter ?? resolveWorkspaceRustPrettyPrinter
+    // `rustc --print sysroot` runs in the workspace, where rustup may install a pinned toolchain: its tree is recorded like a Cargo tree.
     const pretty = await resolvePretty(
       toolchain.rustc,
       plan.workspace,
       this.runAbort.signal,
-      this.deps.toolchainDeps,
+      { ...this.deps.toolchainDeps, spawner: this.cargoSpawner },
     )
     this.prettyPrintersLoaded = Boolean(pretty)
     await verifyRustBinaryIdentity(built.executable, built.executableSha256)
