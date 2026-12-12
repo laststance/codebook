@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { z } from 'zod'
+
 import { rustTestConfigSchema } from '../rustTestConfigSchemas'
+
+/**
+ * The node of a JSON schema at a path of keys, or `undefined` when one is missing.
+ * @example schemaNodeAt({ properties: { a: { description: 'x' } } }, ['properties', 'a', 'description']) // => 'x'
+ */
+function schemaNodeAt(node: unknown, keys: readonly string[]): unknown {
+  let current = node
+  for (const key of keys) {
+    if (typeof current !== 'object' || current === null) return undefined
+    current = Object.entries(current).find(([name]) => name === key)?.[1]
+  }
+  return current
+}
 
 /** A valid declaration of one Rust unit test with one stop; each test changes one field. */
 function declaration(overrides: Record<string, unknown> = {}) {
@@ -129,6 +144,48 @@ test('refuses a test name that begins with a dash', () => {
   // Assert
   assert.equal(messages.length, 1)
   assert.match(messages[0] ?? '', /no whitespace or leading "-"/)
+})
+
+// protects=the `codebook://help/rust-test` schema tells a chat what a Rust stop's inspections read (the paused function's locals and arguments), for the first stop and each additional stop, and carries no JavaScript callback advice; fails_when=a Rust inspections field reuses the node-test description; no_claim=how a chat follows the description
+test('the Rust inspections description names locals and arguments and no JavaScript callback', () => {
+  // Arrange
+  const jsonSchema = z.toJSONSchema(rustTestConfigSchema, { io: 'input' })
+
+  // Act
+  const descriptions = [
+    schemaNodeAt(jsonSchema, ['properties', 'inspections', 'description']),
+    schemaNodeAt(jsonSchema, [
+      'properties',
+      'additionalStops',
+      'items',
+      'properties',
+      'inspections',
+      'description',
+    ]),
+  ]
+
+  // Assert
+  for (const description of descriptions) {
+    assert.ok(typeof description === 'string', 'the field has no description')
+    assert.match(description, /locals or arguments/)
+    assert.match(description, /before the stop's line runs/)
+    assert.doesNotMatch(description, /forEach/)
+  }
+})
+
+// protects=the Rust inspections keep the node-test validation: a stop of type inspections only is refused with the same rule; fails_when=the Rust description replaces the schema's checks; no_claim=every inspection rule (the shared schema's tests)
+test('refuses a stop whose inspections are all of mode type', () => {
+  // Arrange
+  const input = declaration({
+    inspections: [{ path: 'typo', mode: 'type', required: true }],
+  })
+
+  // Act
+  const messages = refusalMessages(input)
+
+  // Assert
+  assert.equal(messages.length, 1)
+  assert.match(messages[0] ?? '', /declares only type inspections/)
 })
 
 // protects=a run declares at most 8 stops (the source and 7 additional ones), the bound every owned run shares; fails_when=the additionalStops maximum is raised or removed; no_claim=the bound's value itself

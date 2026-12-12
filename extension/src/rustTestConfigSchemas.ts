@@ -43,8 +43,18 @@ const rustStopSchema = repositorySourceStopSchema.extend({
   path: rustSourcePathSchema,
 })
 
+/** What a chat reads about the inspections of a Rust stop, in the `codebook://help/rust-test` schema: what the paused Rust function can give, and no JavaScript callback advice. */
+const RUST_INSPECTIONS_DESCRIPTION =
+  'Every stop needs at least one inspection with mode "value" and required true, of a value the paused function holds in its locals or arguments; type inspections may be added beside it, and a stop cannot consist of type inspections only. A required value is read when the debugger pauses, before the stop\'s line runs, so a binding that the stop\'s own line declares has no value there; require a value that already exists before that line, or declare the stop on a later line. A number, a `String`, a `&str`, an `Option` or a field of a struct (as `config.name`) reads as its value; a whole array, slice or struct can read as a size or an address, so require one of its fields instead.'
+
+/** The inspections of one Rust stop: the node-test validation unchanged, with {@link RUST_INSPECTIONS_DESCRIPTION}; both `inspections` fields of the declaration (the first stop's and each additional stop's) are this schema. */
+const rustStopInspectionsSchema = nodeTestStopInspectionsSchema.describe(
+  RUST_INSPECTIONS_DESCRIPTION,
+)
+
 const rustAdditionalStopSchema = nodeTestStopSchema.extend({
   path: rustSourcePathSchema,
+  inspections: rustStopInspectionsSchema,
 })
 
 /** Optional Cargo target selector disambiguating a file compiled by multiple targets (`lib`, `bin`, or integration `test`). */
@@ -114,7 +124,7 @@ export const rustTestConfigSchema = z
         'Provide the exact Rust test path reported by `--list --format terse` (for example `tests::summarizes_order`), with no whitespace or leading "-".',
       ),
     source: rustStopSchema,
-    inspections: nodeTestStopInspectionsSchema,
+    inspections: rustStopInspectionsSchema,
     additionalStops: z
       .array(rustAdditionalStopSchema)
       .max(CONFIGURED_OBSERVATION_LIMIT - 1)
