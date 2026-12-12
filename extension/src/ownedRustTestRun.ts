@@ -20,8 +20,10 @@ import type {
   RustTestView,
 } from './rustTestRuntimeTypes'
 import type { BuildClock, BuildSpawner } from './utils/buildProcessTypes'
+import { buildRustEnvironment } from './utils/buildRustEnvironment'
 import {
   buildAndVerifyRustTestBinary,
+  type BuiltRustTestBinary,
   verifyRustBinaryIdentity,
 } from './utils/buildRustTestBinary'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
@@ -29,7 +31,10 @@ import {
   parseRustTestOutput,
   type RustLibtestVerdict,
 } from './utils/parseRustTestOutput'
-import { planRustTestExecution } from './utils/planRustTestExecution'
+import {
+  planRustTestExecution,
+  type RustTestExecutionPlan,
+} from './utils/planRustTestExecution'
 import { redactSecretText } from './utils/redactSecretText'
 import {
   probeRustToolchain,
@@ -39,7 +44,11 @@ import {
 import { RunChangeListeners } from './utils/RunChangeListeners'
 import { RunningTimeLimit, type RunClock } from './utils/runningTimeLimit'
 import type { CauseRoots } from './utils/sanitizeCause'
-import type { RustTestDebugger } from './vscodeRustLldbDebugger'
+import type {
+  RustDebuggerStop,
+  RustLldbLaunchInput,
+  RustTestDebugger,
+} from './vscodeRustLldbDebugger'
 
 /** Maximum captured stdout/stderr bytes buffered in memory for libtest verdict & tail reporting. */
 const MAX_OUTPUT_BYTES = 256 * 1024
@@ -47,6 +56,11 @@ const MAX_OUTPUT_BYTES = 256 * 1024
 const MAX_OUTPUT_TAIL_LINES = 80
 /** How long a failed run waits for its output terminal to close before it reports the failure's cleanup. */
 const FAILED_RUN_TERMINAL_CLOSE_MS = 2_000
+/** What a debugger stop that threw says: nothing is confirmed. */
+const UNREADABLE_DEBUGGER_STOP: RustDebuggerStop = {
+  cleanupConfirmed: false,
+  remainingProcesses: ['the debug session did not confirm its end'],
+}
 
 /** Dependencies injectable into {@link OwnedRustTestRun} for full offline unit testing. */
 export type OwnedRustTestRunDependencies = {
@@ -113,6 +127,10 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private stopAttempt?: Promise<void>
   /** The release a failure started; a stop waits for it so the two never end the debugger twice at once. */
   private failureRelease?: Promise<void>
+  /** The preparation under way, settled whatever its outcome; a stop waits for it, since a cancelled Cargo call ends its own process tree. */
+  private preparation?: Promise<void>
+  /** Whether a Cargo call of the preparation reported a process tree it could not confirm gone. */
+  private hasUnconfirmedCargoTree = false
 
   constructor(private readonly deps: OwnedRustTestRunDependencies) {
     this.id = deps.runId
@@ -157,117 +175,160 @@ export class OwnedRustTestRun implements RustTestRuntime {
   }
 
   async prepare(): Promise<void> {
+    const preparation = this.runPreparation()
+    this.preparation = preparation.catch(() => undefined)
+    await preparation
+  }
+
+  /** The stages of {@link OwnedRustTestRun.prepare}: toolchain, plan, build, formatters, launch; a failure is reported once its release ended. */
+  private async runPreparation(): Promise<void> {
     try {
-      const toolchain = await probeRustToolchain(
-        this.deps.workspace,
-        this.runAbort.signal,
-        this.deps.toolchainDeps,
-      )
-      if (toolchain.developerMode === 'disabled')
-        throw new StudyError(
-          'RUST_TEST_FAILED',
-          'macOS Developer Mode is disabled (`DevToolsSecurity -status`). Run `sudo DevToolsSecurity -enable` or authorize Developer Tools so `lldb-dap` can pause Rust processes.',
-          undefined,
-          undefined,
-          undefined,
-          { reason: 'developer-mode-disabled' },
-        )
-      if (
-        !toolchain.ready ||
-        !toolchain.executables.cargo ||
-        !toolchain.executables.rustc ||
-        !toolchain.executables.lldbDap
-      )
-        throw new StudyError(
-          'PREREQUISITE_MISSING',
-          toolchain.missing.join(' '),
-        )
-      const plan = await planRustTestExecution(
-        this.deps.workspace,
-        toolchain.executables.cargo,
-        this.deps.configuration,
-        this.runAbort.signal,
-        {
-          spawner: this.deps.spawner,
-          clock: this.deps.buildClock,
-          env: this.deps.env,
-        },
-      )
-      this.packageName = plan.packageName
-      this.target = { kind: plan.target.kind, name: plan.target.name }
-      this.transition('building')
-      await this.terminalSlot.open({
-        kind: 'Test',
-        runId: this.id,
-        editor: this.deps.editor,
-        preparePlace: this.deps.prepareOutputTerminalPlace,
-        signal: this.runAbort.signal,
-        privateRoots: this.deps.privateRoots,
-        record: this.deps.record ?? (() => undefined),
-      })
-      const built = await buildAndVerifyRustTestBinary(
-        toolchain.executables.cargo,
-        plan,
-        this.runAbort.signal,
-        {
-          spawner: this.deps.spawner,
-          clock: this.deps.buildClock,
-          env: this.deps.env,
-        },
-      )
-      const resolvePretty =
-        this.deps.resolvePrettyPrinter ?? resolveWorkspaceRustPrettyPrinter
-      const pretty = await resolvePretty(
-        toolchain.executables.rustc,
-        plan.workspace,
-        this.runAbort.signal,
-        this.deps.toolchainDeps,
-      )
-      this.prettyPrintersLoaded = Boolean(pretty)
-      await verifyRustBinaryIdentity(built.executable, built.executableSha256)
-      this.runAbort.signal.throwIfAborted()
-      this.runningLimit.start()
-      await this.deps.debugger.launch(
-        {
-          runId: this.id,
-          workspace: plan.workspace,
-          packageRoot: plan.packageRoot,
-          lldbDapExecutable: toolchain.executables.lldbDap,
-          executable: built.executable,
-          testName: plan.testName,
-          stops: plan.stops,
-          initCommands: pretty ? [pretty.initCommand] : [],
-          citedSources: this.deps.citedSources,
-          onOutput: (text, channel) => this.recordOutput(text, channel),
-          onDeclaredStop: (identity, capture) =>
-            this.handleDeclaredStop(identity, capture),
-          onLearnerPause: (identity, reason) =>
-            this.handleLearnerPause(identity, reason),
-          onResumed: () => this.handleResumed(),
-          onEnded: (exitCode) => this.handleEnded(exitCode),
-          onFailed: (error) => this.handleFailure(error),
-        },
-        this.runAbort.signal,
-      )
-      // The test may have reached its first stop, or ended, before the launch call returned.
-      if (this.state === 'building') this.transition('running')
+      await this.runStages()
     } catch (error) {
-      // A stop that arrived during preparation is the run's end, not its failure.
-      if (this.state === 'stopped') return
-      const studyError =
-        error instanceof StudyError
-          ? error
-          : new StudyError(
-              'RUST_TEST_FAILED',
-              error instanceof Error ? error.message : String(error),
-              undefined,
-              undefined,
-              error,
-              { reason: 'launch-failed' },
-            )
-      this.handleFailure(studyError)
-      throw studyError
+      await this.failPreparation(error)
     }
+  }
+
+  /** Probes the toolchain, refuses Developer Mode off before any Cargo call, and returns the three programs the run starts. */
+  private async checkToolchain(): Promise<{
+    cargo: string
+    rustc: string
+    lldbDap: string
+  }> {
+    const toolchain = await probeRustToolchain(
+      this.deps.workspace,
+      this.runAbort.signal,
+      this.deps.toolchainDeps,
+    )
+    if (toolchain.developerMode === 'disabled')
+      throw new StudyError(
+        'RUST_TEST_FAILED',
+        'macOS Developer Mode is disabled (`DevToolsSecurity -status`). Run `sudo DevToolsSecurity -enable` or authorize Developer Tools so `lldb-dap` can pause Rust processes.',
+        undefined,
+        undefined,
+        undefined,
+        { reason: 'developer-mode-disabled' },
+      )
+    const { cargo, rustc, lldbDap } = toolchain.executables
+    if (!toolchain.ready || !cargo || !rustc || !lldbDap)
+      throw new StudyError('PREREQUISITE_MISSING', toolchain.missing.join(' '))
+    return { cargo, rustc, lldbDap }
+  }
+
+  /** The stages in order: toolchain, plan, output terminal, build, formatters, binary identity, launch. */
+  private async runStages(): Promise<void> {
+    const toolchain = await this.checkToolchain()
+    const cargoDependencies = {
+      spawner: this.deps.spawner,
+      clock: this.deps.buildClock,
+      env: this.deps.env,
+    }
+    const plan = await planRustTestExecution(
+      this.deps.workspace,
+      toolchain.cargo,
+      this.deps.configuration,
+      this.runAbort.signal,
+      cargoDependencies,
+    )
+    this.packageName = plan.packageName
+    this.target = { kind: plan.target.kind, name: plan.target.name }
+    this.transition('building')
+    await this.terminalSlot.open({
+      kind: 'Test',
+      runId: this.id,
+      editor: this.deps.editor,
+      preparePlace: this.deps.prepareOutputTerminalPlace,
+      signal: this.runAbort.signal,
+      privateRoots: this.deps.privateRoots,
+      record: this.deps.record ?? (() => undefined),
+    })
+    const built = await buildAndVerifyRustTestBinary(
+      toolchain,
+      plan,
+      this.runAbort.signal,
+      { ...cargoDependencies, platform: this.deps.toolchainDeps?.platform },
+    )
+    const resolvePretty =
+      this.deps.resolvePrettyPrinter ?? resolveWorkspaceRustPrettyPrinter
+    const pretty = await resolvePretty(
+      toolchain.rustc,
+      plan.workspace,
+      this.runAbort.signal,
+      this.deps.toolchainDeps,
+    )
+    this.prettyPrintersLoaded = Boolean(pretty)
+    await verifyRustBinaryIdentity(built.executable, built.executableSha256)
+    this.runAbort.signal.throwIfAborted()
+    this.runningLimit.start()
+    await this.deps.debugger.launch(
+      this.launchInput(
+        plan,
+        built,
+        toolchain.lldbDap,
+        pretty?.initCommands ?? [],
+      ),
+      this.runAbort.signal,
+    )
+    // The test may have reached its first stop, or ended, before the launch call returned.
+    if (this.state === 'building') this.transition('running')
+  }
+
+  /** What the debugger starts the test with: Cargo's recorded environment and folder for the test, the allowlist for `lldb-dap`, and the run's callbacks. */
+  private launchInput(
+    plan: RustTestExecutionPlan,
+    built: BuiltRustTestBinary,
+    lldbDapExecutable: string,
+    initCommands: string[],
+  ): RustLldbLaunchInput {
+    return {
+      runId: this.id,
+      workspace: plan.workspace,
+      cwd: built.launch.cwd,
+      environment: built.launch.environment,
+      adapterEnvironment: buildRustEnvironment(this.deps.env ?? process.env),
+      lldbDapExecutable,
+      executable: built.executable,
+      testName: plan.testName,
+      stops: plan.stops,
+      initCommands,
+      citedSources: this.deps.citedSources,
+      onOutput: (text, channel): void => this.recordOutput(text, channel),
+      onDeclaredStop: (identity, capture): void =>
+        this.handleDeclaredStop(identity, capture),
+      onLearnerPause: (identity, reason): void =>
+        this.handleLearnerPause(identity, reason),
+      onResumed: (): void => this.handleResumed(),
+      onEnded: (exitCode): void => this.handleEnded(exitCode),
+      onFailed: (error): void => this.handleFailure(error),
+    }
+  }
+
+  /**
+   * Ends a preparation that threw: a stop that arrived meanwhile is the run's end; anything else is its failure, rethrown once the debugger and the terminal are released, so the view then says whether cleanup was confirmed.
+   * @throws The preparation's error as a {@link StudyError}.
+   */
+  private async failPreparation(error: unknown): Promise<void> {
+    // A Cargo call that could not confirm its tree gone leaves the run's cleanup unconfirmed, also when a stop cancelled it.
+    if (
+      error instanceof StudyError &&
+      error.details?.cleanupConfirmed === false
+    )
+      this.hasUnconfirmedCargoTree = true
+    if (this.state === 'stopped') return
+    const studyError =
+      error instanceof StudyError
+        ? error
+        : new StudyError(
+            'RUST_TEST_FAILED',
+            error instanceof Error ? error.message : String(error),
+            undefined,
+            undefined,
+            error,
+            { reason: 'launch-failed' },
+          )
+    this.handleFailure(studyError)
+    await this.failureRelease
+    throw studyError
   }
 
   async continue(pause: PauseIdentity): Promise<void> {
@@ -312,24 +373,36 @@ export class OwnedRustTestRun implements RustTestRuntime {
       this.transition('stopped')
     }
     this.runAbort.abort(new Error('The Rust test run was stopped.'))
-    await this.failureRelease
-    const { cleanupConfirmed } = await this.deps.debugger.stop(
-      Math.max(0, deadlineAtMs - runClock.now()),
+    // A Cargo call under way ends its own process tree on the abort, and a failure's release joins the debugger's one cleanup; both within this deadline.
+    const isPreparationSettled = await this.settlesBefore(
+      this.preparation,
+      deadlineAtMs,
     )
+    await this.settlesBefore(this.failureRelease, deadlineAtMs)
+    const debuggerStop = await this.deps.debugger
+      .stop(Math.max(0, deadlineAtMs - runClock.now()))
+      .catch(() => UNREADABLE_DEBUGGER_STOP)
     await this.terminalSlot.close({
       clock: runClock,
       timeoutMs: Math.max(0, deadlineAtMs - runClock.now()),
     })
-    this.cleanupConfirmed = cleanupConfirmed
+    const remaining = [
+      ...(isPreparationSettled && !this.hasUnconfirmedCargoTree
+        ? []
+        : ['a Cargo command of the run may still be running']),
+      ...debuggerStop.remainingProcesses,
+    ]
+    this.cleanupConfirmed =
+      debuggerStop.cleanupConfirmed && remaining.length === 0
     this.listeners.notify()
-    if (!cleanupConfirmed)
+    if (!this.cleanupConfirmed)
       throw new StudyError(
         'RUST_TEST_FAILED',
-        'A process of the Rust test run may still be alive after the stop deadline. Stop the run again.',
+        `Codebook could not confirm that every process of the Rust test run ended: ${remaining.join('; ') || 'the debug session did not confirm its end'}. End what is still running (by its pid), then stop the run again.`,
         undefined,
         undefined,
         undefined,
-        { reason: 'cleanup-unconfirmed' },
+        { reason: 'cleanup-unconfirmed', remainingProcesses: remaining },
       )
   }
 
@@ -346,12 +419,37 @@ export class OwnedRustTestRun implements RustTestRuntime {
     )
   }
 
+  /**
+   * Says whether some work settles before the deadline, read on the run's clock.
+   * @param work - Work that never rejects, or `undefined` for none.
+   * @param deadlineAtMs - The deadline on {@link OwnedRustTestRunDependencies.runClock}.
+   * @returns `true` when there is no work or it settled in time.
+   */
+  private settlesBefore(
+    work: Promise<void> | undefined,
+    deadlineAtMs: number,
+  ): Promise<boolean> {
+    if (!work) return Promise.resolve(true)
+    const { runClock } = this.deps
+    return new Promise((resolve) => {
+      const cancelTimer = runClock.set(
+        () => resolve(false),
+        Math.max(0, deadlineAtMs - runClock.now()),
+      )
+      const settle = (): void => {
+        cancelTimer()
+        resolve(true)
+      }
+      void work.then(settle, settle)
+    })
+  }
+
   /** Ends the debug session and the output terminal of a run that failed, and records whether its process tree is known to be gone. */
   private async releaseAfterFailure(): Promise<void> {
     const { cleanupConfirmed } = await this.deps.debugger
       .stop(NODE_SERVER_STOP_DEADLINE_MS)
-      .catch(() => ({ cleanupConfirmed: false }))
-    this.cleanupConfirmed = cleanupConfirmed
+      .catch(() => UNREADABLE_DEBUGGER_STOP)
+    this.cleanupConfirmed = cleanupConfirmed && !this.hasUnconfirmedCargoTree
     await this.terminalSlot.close({
       clock: this.deps.runClock,
       timeoutMs: FAILED_RUN_TERMINAL_CLOSE_MS,

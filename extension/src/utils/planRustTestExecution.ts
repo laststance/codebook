@@ -22,6 +22,10 @@ import { runRustCommand } from './runRustCommand'
 /** Cap for `cargo metadata --no-deps --format-version 1` stdout (single JSON line). */
 const METADATA_MAX_BYTES = 16 * 1024 * 1024
 
+/** Lines rustup writes while it installs a toolchain a repository pins (`info: syncing channel updates…`, `info: downloading component…`). */
+const RUSTUP_INSTALL_LINE =
+  /\b(?:syncing channel|downloading|installing component)\b/i
+
 const cargoTargetSchema = z.object({
   name: z.string().min(1),
   kind: z.array(z.string()),
@@ -105,6 +109,34 @@ function rustSourceRefusal(
   )
 }
 
+/**
+ * Words a `cargo metadata` call that ran out of time: the first Cargo call of a repository that pins a toolchain rustup has not installed is the one that downloads it, and the time limit ends it.
+ * Called by {@link readWorkspacePackages}.
+ * @param stderrTail - Cargo's masked stderr tail; it goes into the details when it shows rustup installing.
+ * @param cleanupConfirmed - Whether the call's process tree is known to be gone.
+ * @returns `RUST_TEST_BUILD_FAILED` with `reason: 'timeout'` and `stage: 'metadata'`.
+ * @example metadataTimeout(['info: downloading component \'cargo\''], true).details // => { reason: 'timeout', stage: 'metadata', cleanupConfirmed: true, rustupOutput: [...] }
+ */
+function metadataTimeout(
+  stderrTail: readonly string[],
+  cleanupConfirmed: boolean,
+): StudyError {
+  const isInstalling = stderrTail.some((line) => RUSTUP_INSTALL_LINE.test(line))
+  return new StudyError(
+    'RUST_TEST_BUILD_FAILED',
+    `cargo metadata did not finish within ${RUST_TEST_METADATA_TIMEOUT_MS / 1000} s, so nothing was built or run. When the repository pins a Rust toolchain (rust-toolchain.toml) that rustup has not installed yet, rustup downloads it during this first Cargo call. Ask the learner to run \`cargo metadata\` (or \`rustup show\`) once in the repository's terminal so rustup installs the pinned toolchain, then start the run again.`,
+    undefined,
+    undefined,
+    undefined,
+    {
+      reason: 'timeout',
+      stage: 'metadata',
+      cleanupConfirmed,
+      ...(isInstalling ? { rustupOutput: [...stderrTail] } : {}),
+    },
+  )
+}
+
 /** Verifies one repository-relative `.rs` file resolves inside `workspaceRoot` and matches its expected SHA-256 hash. */
 async function checkRustSourceFile(
   workspaceRoot: string,
@@ -168,13 +200,18 @@ type ResolvedPackage = {
   }>
 }
 
-/** Parses workspace packages from `cargo metadata` and canonicalizes their manifest folders and target `src_path` entries. */
-async function readWorkspacePackages(
+/**
+ * Runs `cargo metadata --no-deps --format-version 1` in the workspace and parses its JSON.
+ * @returns The parsed metadata.
+ * @throws `RUST_TEST_BUILD_FAILED` (`cancelled`; `timeout` with `stage: 'metadata'`, {@link metadataTimeout}) or `RUST_TEST_SOURCE_REFUSED` (`metadata-failed`, naming Cargo's last stderr line).
+ * @example (await readCargoMetadata('/repo', 'cargo', signal, deps)).workspace_members // => ['path+file:///repo/crates/types#fallow-types@0.1.0']
+ */
+async function readCargoMetadata(
   workspaceRoot: string,
   cargoExecutable: string,
   signal: AbortSignal,
   deps: PlanRustTestDependencies,
-): Promise<{ packages: ResolvedPackage[]; targetDirectory: string }> {
+): Promise<z.infer<typeof cargoMetadataSchema>> {
   const stdoutLines: string[] = []
   const end = await runRustCommand({
     executable: cargoExecutable,
@@ -200,6 +237,8 @@ async function readWorkspacePackages(
       undefined,
       { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
     )
+  if (end.ending === 'timeout')
+    throw metadataTimeout(end.stderrTail, end.treeEnded)
   if (end.ending !== 'exited' || end.exit?.code !== 0 || !end.treeEnded)
     throw rustSourceRefusal(
       'metadata-failed',
@@ -221,28 +260,58 @@ async function readWorkspacePackages(
       'metadata-failed',
       'cargo metadata output did not match the expected workspace shape.',
     )
-  const memberSet = new Set(parsed.data.workspace_members)
-  const targetDirectory = await realpath(parsed.data.target_directory).catch(
-    () => parsed.data.target_directory,
+  return parsed.data
+}
+
+/**
+ * Resolves one workspace member: its canonical folder and the supported targets whose canonical `src_path` lies inside the workspace.
+ * @returns The member, or `undefined` for a name Cargo flags could not carry or a manifest outside the workspace.
+ * @example (await resolveMember(pkg, '/repo'))?.root // => '/repo/crates/types'
+ */
+async function resolveMember(
+  pkg: z.infer<typeof cargoPackageSchema>,
+  workspaceRoot: string,
+): Promise<ResolvedPackage | undefined> {
+  if (!CARGO_NAME_PATTERN.test(pkg.name)) return undefined
+  const manifestReal = await realpath(pkg.manifest_path).catch(() => undefined)
+  if (!manifestReal || !isInsideFolder(workspaceRoot, manifestReal))
+    return undefined
+  const targets: ResolvedPackage['targets'] = []
+  // Examples, benches and build scripts are no test targets; a target outside the workspace is never compiled for a stop.
+  for (const target of pkg.targets) {
+    const kind = supportedTargetKind(target.kind)
+    if (!kind || !CARGO_NAME_PATTERN.test(target.name)) continue
+    const srcRealPath = await realpath(target.src_path).catch(() => undefined)
+    if (!srcRealPath || !isInsideFolder(workspaceRoot, srcRealPath)) continue
+    targets.push({ kind, name: target.name, srcRealPath })
+  }
+  return { id: pkg.id, name: pkg.name, root: dirname(manifestReal), targets }
+}
+
+/** Parses workspace packages from `cargo metadata` and canonicalizes their manifest folders and target `src_path` entries. */
+async function readWorkspacePackages(
+  workspaceRoot: string,
+  cargoExecutable: string,
+  signal: AbortSignal,
+  deps: PlanRustTestDependencies,
+): Promise<{ packages: ResolvedPackage[]; targetDirectory: string }> {
+  const metadata = await readCargoMetadata(
+    workspaceRoot,
+    cargoExecutable,
+    signal,
+    deps,
+  )
+  const memberSet = new Set(metadata.workspace_members)
+  const targetDirectory = await realpath(metadata.target_directory).catch(
+    () => metadata.target_directory,
   )
   const packages: ResolvedPackage[] = []
-  for (const pkg of parsed.data.packages) {
-    if (!memberSet.has(pkg.id)) continue
-    if (!CARGO_NAME_PATTERN.test(pkg.name)) continue
-    const manifestReal = await realpath(pkg.manifest_path).catch(
-      () => undefined,
-    )
-    if (!manifestReal || !isInsideFolder(workspaceRoot, manifestReal)) continue
-    const root = dirname(manifestReal)
-    const targets: ResolvedPackage['targets'] = []
-    for (const target of pkg.targets) {
-      const kind = supportedTargetKind(target.kind)
-      if (!kind || !CARGO_NAME_PATTERN.test(target.name)) continue
-      const srcRealPath = await realpath(target.src_path).catch(() => undefined)
-      if (!srcRealPath || !isInsideFolder(workspaceRoot, srcRealPath)) continue
-      targets.push({ kind, name: target.name, srcRealPath })
-    }
-    packages.push({ id: pkg.id, name: pkg.name, root, targets })
+  // Only workspace members are planned; `--no-deps` lists nothing else, and a member that cannot be resolved is left out.
+  for (const pkg of metadata.packages) {
+    const member = memberSet.has(pkg.id)
+      ? await resolveMember(pkg, workspaceRoot)
+      : undefined
+    if (member) packages.push(member)
   }
   return { packages, targetDirectory }
 }

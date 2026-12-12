@@ -61,6 +61,33 @@ function scanLibtestLines(stdoutLines: readonly string[]) {
 }
 
 /**
+ * Says why libtest's records do not describe one coherent run of the declared test, so its verdict cannot be trusted.
+ * Called by {@link parseRustTestOutput} before it reads the summary's status.
+ * @param input - The stdout lines and the declared test name.
+ * @param ranCount - The count of libtest's `running N tests` header, or `null` without one.
+ * @param summary - libtest's last summary, if any.
+ * @returns The reason, or `undefined` when the header, the test's own line and the summary agree on one test.
+ * @example incoherenceReason({ stdoutLines: ['running 1 test', 'test a ... ok'], testName: 'a' }, 1, undefined) // => 'libtest printed no result summary for "a", so its outcome is unknown.'
+ */
+function incoherenceReason(
+  input: { stdoutLines: readonly string[]; testName: string },
+  ranCount: number | null,
+  summary: { passed: number; failed: number; ignored: number } | undefined,
+): string | undefined {
+  if (ranCount === 0) return `Cargo test ran 0 tests for "${input.testName}".`
+  if (ranCount !== 1)
+    return `Expected libtest to report exactly 1 test for "${input.testName}" (observed ${ranCount ?? 'no header'}).`
+  if (!summary)
+    return `libtest printed no result summary for "${input.testName}", so its outcome is unknown.`
+  if (!mentionsExactTestPrefix(input.stdoutLines, input.testName))
+    return `libtest output did not attribute the run to "${input.testName}".`
+  const total = summary.passed + summary.failed + summary.ignored
+  if (total !== 1)
+    return `libtest summary counts (${total}) did not match a single test execution.`
+  return undefined
+}
+
+/**
  * Evaluates a Rust `libtest` execution (`--exact <testName> --nocapture --test-threads=1`) by combining structured stdout harness records with the debuggee's reported exit code.
  *
  * Why it exists: with `--nocapture`, a test's own `println!` output can interleave between `test <name> ... ` and `ok`, and a test itself could print fake `ok` lines; requiring coherent `running 1 test`, exact test prefix, summary counts, and a non-null `exitCode` prevents false passes and ensures a missing exit code (`terminated` without `exited`) never becomes `0`.
@@ -107,28 +134,9 @@ export function parseRustTestOutput(input: {
       reason:
         'Rust test output exceeded the capture limit before the summary could be verified.',
     }
-  if (ranCount !== 1 || !summary)
-    return {
-      ...base,
-      outcome: 'unverified',
-      reason:
-        ranCount === 0
-          ? `Cargo test ran 0 tests for "${input.testName}".`
-          : `Expected libtest to report exactly 1 test for "${input.testName}" (observed ${ranCount ?? 'no header'}).`,
-    }
-  if (!mentionsExactTestPrefix(input.stdoutLines, input.testName))
-    return {
-      ...base,
-      outcome: 'unverified',
-      reason: `libtest output did not attribute the run to "${input.testName}".`,
-    }
-  const total = summary.passed + summary.failed + summary.ignored
-  if (total !== 1)
-    return {
-      ...base,
-      outcome: 'unverified',
-      reason: `libtest summary counts (${total}) did not match a single test execution.`,
-    }
+  const incoherence = incoherenceReason(input, ranCount, summary)
+  if (incoherence || !summary)
+    return { ...base, outcome: 'unverified', reason: incoherence }
   if (summary.ignored === 1)
     return {
       ...base,

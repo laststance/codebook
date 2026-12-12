@@ -2103,6 +2103,8 @@ export const RUST_TEST_METADATA_TIMEOUT_MS = 15_000
 export const RUST_TEST_BUILD_TIMEOUT_MS = 180_000
 /** Maximum time allowed for `<test-binary> --list --format terse` to verify exact test existence. */
 export const RUST_TEST_LIST_TIMEOUT_MS = 10_000
+/** Maximum time allowed for `rustc -vV` and the `cargo test` run whose runner records the test's environment instead of running it (0.26 s warm on `fallow-rs/fallow`); the binary is already fresh, so nothing compiles. */
+export const RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS = 30_000
 /** Maximum time allowed for `codebook-lldb` to start and answer its initial launch handshake. */
 export const RUST_TEST_LAUNCH_TIMEOUT_MS = 15_000
 /** Maximum active running time a `rust-test` run may spend outside pauses before ending as timed out. */

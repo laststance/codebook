@@ -25,18 +25,29 @@ const RUST_TOOLCHAIN_VARIABLES = [
   'TMP',
 ] as const
 
-/** Safe characters allowed in a sysroot `lldb_lookup.py` path interpolated into an LLDB `command script import` string; quotes, backslashes on POSIX, semicolons and control characters are refused. */
-const SAFE_POSIX_LLDB_IMPORT_PATH = /^[A-Za-z0-9_./ @+-]+$/
-const SAFE_WIN32_LLDB_IMPORT_PATH = /^[A-Za-z0-9_.:\\/ @+-]+$/
+/** Safe characters allowed in a sysroot file path quoted into an LLDB command; quotes, backslashes on POSIX, semicolons and control characters are refused. */
+const SAFE_POSIX_LLDB_PATH = /^[A-Za-z0-9_./ @+-]+$/
+const SAFE_WIN32_LLDB_PATH = /^[A-Za-z0-9_.:\\/ @+-]+$/
+
+/** The LLDB commands that load one of the toolchain's formatter files: the Python module, and the command file older toolchains ship beside it. */
+type LldbFileCommand = 'command script import' | 'command source -s 0'
+
+/** The toolchain's Rust formatters as `lldb-dap` loads them. */
+export type RustPrettyPrinterCommands = {
+  /** Canonical path of `lldb_lookup.py`. */
+  scriptPath: string
+  /** The `initCommands` that load it: the import, then `lldb_commands` when the toolchain ships that file. */
+  initCommands: string[]
+}
 
 /**
  * Builds the restricted environment for owned Cargo builds, Rust test listings, and `lldb-dap` sessions.
  *
  * Why it exists: `buildNodeServerEnvironment` strips `CARGO_HOME`, `RUSTUP_HOME`, `RUSTUP_TOOLCHAIN`, `CARGO_TARGET_DIR`, `DEVELOPER_DIR`, and `SDKROOT`, which Cargo and Xcode's `lldb-dap` rely on, while inheriting the whole editor environment would expose arbitrary account tokens and API keys. Note that a user's `CARGO_HOME` directory on disk remains readable to Cargo itself (filesystem boundary, not an injected secret variable).
- * Called by {@link resolveRustToolchain}, {@link planRustTestExecution}, {@link buildRustTestBinary}, and {@link VscodeRustLldbDebugger}.
+ * Called by {@link probeRustToolchain}, {@link planRustTestExecution}, {@link buildAndVerifyRustTestBinary} and {@link captureRustTestEnvironment}.
  *
  * @param inherited - The editor host environment to filter.
- * @returns An environment containing only the allowlisted basic, certificate, and Rust toolchain variables present in `inherited`.
+ * @returns An environment containing only the allowlisted basic, certificate, and Rust toolchain variables that are set in `inherited`.
  *
  * @example
  * ```ts
@@ -46,90 +57,123 @@ const SAFE_WIN32_LLDB_IMPORT_PATH = /^[A-Za-z0-9_.:\\/ @+-]+$/
  */
 export function buildRustEnvironment(
   inherited: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = {}
+): Record<string, string> {
+  const environment: Record<string, string> = {}
   const allowed = [
     ...INHERITED_VARIABLES,
     ...RUST_CERTIFICATE_VARIABLES,
     ...RUST_TOOLCHAIN_VARIABLES,
   ]
-  for (const name of allowed)
-    if (inherited[name]) environment[name] = inherited[name]
+  for (const name of allowed) {
+    const value = inherited[name]
+    if (value) environment[name] = value
+  }
   return environment
 }
 
 /**
- * Formats an LLDB `command script import` command for a verified `lldb_lookup.py` path, or returns `undefined` when the path cannot be safely represented without shell or LLDB string injection.
+ * Formats an LLDB command that loads one verified toolchain file, or returns `undefined` when the path cannot be quoted without LLDB string injection.
  *
  * Why it exists: LLDB `initCommands` executes command text verbatim; restricting characters and escaping Windows backslashes prevents any quote, semicolon, newline, or control-character injection.
- * Called by {@link resolveRustPrettyPrinterImport} and {@link VscodeRustLldbDebugger}.
+ * Called by {@link resolveRustPrettyPrinterCommands}.
  *
- * @param canonicalPath - The canonical absolute path to `lldb_lookup.py`.
- * @param platform - Target OS platform (`process.platform` by default).
- * @returns The single LLDB command string, or `undefined` when unsafe.
+ * @param command - The LLDB command that loads the file.
+ * @param canonicalPath - The canonical absolute path of the file.
+ * @param platform - Target OS platform.
+ * @returns The LLDB command string, or `undefined` when unsafe.
  *
  * @example
  * ```ts
- * formatLldbScriptImportCommand('/Users/u/.rustup/toolchains/stable/lib/rustlib/etc/lldb_lookup.py', 'darwin')
+ * formatLldbFileCommand('command script import', '/Users/u/.rustup/toolchains/stable/lib/rustlib/etc/lldb_lookup.py', 'darwin')
  * // => 'command script import "/Users/u/.rustup/toolchains/stable/lib/rustlib/etc/lldb_lookup.py"'
  * ```
  */
-export function formatLldbScriptImportCommand(
+function formatLldbFileCommand(
+  command: LldbFileCommand,
   canonicalPath: string,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform,
 ): string | undefined {
-  if (!canonicalPath) return undefined
   if (platform === 'win32') {
-    if (!SAFE_WIN32_LLDB_IMPORT_PATH.test(canonicalPath)) return undefined
-    const escaped = canonicalPath.replaceAll('\\', '\\\\')
-    return `command script import "${escaped}"`
+    if (!SAFE_WIN32_LLDB_PATH.test(canonicalPath)) return undefined
+    return `${command} "${canonicalPath.replaceAll('\\', '\\\\')}"`
   }
-  if (!SAFE_POSIX_LLDB_IMPORT_PATH.test(canonicalPath)) return undefined
-  return `command script import "${canonicalPath}"`
+  if (!SAFE_POSIX_LLDB_PATH.test(canonicalPath)) return undefined
+  return `${command} "${canonicalPath}"`
 }
 
 /**
- * Resolves and verifies `<sysroot>/lib/rustlib/etc/lldb_lookup.py` inside a trusted `rustc` sysroot and returns its single safe LLDB `initCommands` entry.
- *
- * Why it exists: Rust pretty-printers make LLDB display `String`, `Vec`, and `Option` values instead of raw pointers, but importing an untrusted or symlink-escaped Python script into `lldb-dap` would execute arbitrary code.
- * Called by {@link resolveRustToolchain} and before launching `codebook-lldb`.
- *
- * @param sysroot - Absolute path reported by `rustc --print sysroot`.
- * @param platform - Target OS platform (`process.platform` by default).
- * @returns The canonical path and formatted LLDB `initCommand`, or `undefined` if missing, symlink-escaped, non-file, or unsafe to quote.
- *
- * @example
- * ```ts
- * await resolveRustPrettyPrinterImport('/Users/u/.rustup/toolchains/stable')
- * // => { scriptPath: '.../lib/rustlib/etc/lldb_lookup.py', initCommand: 'command script import "..."' }
- * ```
+ * Resolves one file of `<sysroot>/lib/rustlib/etc` to its canonical path, or `undefined` when it is missing, a symbolic link, not a regular file, or outside the sysroot.
+ * Called by {@link resolveRustPrettyPrinterCommands} for `lldb_lookup.py` and `lldb_commands`.
+ * @param canonicalSysroot - The canonical sysroot folder.
+ * @param fileName - The file's name in the `etc` folder.
+ * @returns The canonical path inside the sysroot, or `undefined`.
+ * @example await resolveSysrootEtcFile('/Users/u/.rustup/toolchains/1.95-aarch64-apple-darwin', 'lldb_commands') // => '/Users/u/.rustup/toolchains/1.95-aarch64-apple-darwin/lib/rustlib/etc/lldb_commands'
  */
-export async function resolveRustPrettyPrinterImport(
-  sysroot: string,
-  platform: NodeJS.Platform = process.platform,
-): Promise<{ scriptPath: string; initCommand: string } | undefined> {
-  if (!isAbsolute(sysroot)) return undefined
-  let canonicalSysroot: string
-  let canonicalScript: string
+async function resolveSysrootEtcFile(
+  canonicalSysroot: string,
+  fileName: string,
+): Promise<string | undefined> {
+  const candidate = join(canonicalSysroot, 'lib', 'rustlib', 'etc', fileName)
   try {
-    canonicalSysroot = await realpath(sysroot)
-    const candidate = join(
-      canonicalSysroot,
-      'lib',
-      'rustlib',
-      'etc',
-      'lldb_lookup.py',
-    )
     const stats = await lstat(candidate)
     if (!stats.isFile() || stats.isSymbolicLink()) return undefined
-    canonicalScript = await realpath(candidate)
+    const canonicalFile = await realpath(candidate)
+    // The canonical file must stay strictly inside the canonical toolchain sysroot.
+    const relativePath = relative(canonicalSysroot, canonicalFile)
+    if (
+      !relativePath ||
+      relativePath.startsWith('..') ||
+      isAbsolute(relativePath)
+    )
+      return undefined
+    return canonicalFile
   } catch {
     return undefined
   }
-  // Ensure the canonical script remains strictly inside the canonical toolchain sysroot.
-  const rel = relative(canonicalSysroot, canonicalScript)
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return undefined
-  const initCommand = formatLldbScriptImportCommand(canonicalScript, platform)
-  if (!initCommand) return undefined
-  return { scriptPath: canonicalScript, initCommand }
+}
+
+/**
+ * Resolves and verifies the Rust formatters inside a trusted `rustc` sysroot and returns the safe LLDB `initCommands` that load them, the way `rust-lldb` does.
+ *
+ * Why it exists: Rust pretty-printers make LLDB display `String`, `Vec`, and `Option` values instead of raw pointers, but importing an untrusted or symlink-escaped Python script into `lldb-dap` would execute arbitrary code. Toolchain 1.100 registers everything from `lldb_lookup.py`; older toolchains also need their `lldb_commands` file sourced.
+ * Called by {@link resolveWorkspaceRustPrettyPrinter} before launching `codebook-lldb`.
+ *
+ * @param sysroot - Absolute path reported by `rustc --print sysroot`.
+ * @param platform - Target OS platform (`process.platform` by default).
+ * @returns The canonical `lldb_lookup.py` path and its `initCommands` (the import, then `command source -s 0` of `lldb_commands` when that file is a verified regular file of the same sysroot whose path can be quoted); `undefined` when `lldb_lookup.py` is missing, symlink-escaped, not a file, or unsafe to quote.
+ *
+ * @example
+ * ```ts
+ * await resolveRustPrettyPrinterCommands('/Users/u/.rustup/toolchains/1.95-aarch64-apple-darwin')
+ * // => { scriptPath: '.../etc/lldb_lookup.py', initCommands: ['command script import ".../etc/lldb_lookup.py"', 'command source -s 0 ".../etc/lldb_commands"'] }
+ * ```
+ */
+export async function resolveRustPrettyPrinterCommands(
+  sysroot: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<RustPrettyPrinterCommands | undefined> {
+  if (!isAbsolute(sysroot)) return undefined
+  const canonicalSysroot = await realpath(sysroot).catch(() => undefined)
+  if (!canonicalSysroot) return undefined
+  const scriptPath = await resolveSysrootEtcFile(
+    canonicalSysroot,
+    'lldb_lookup.py',
+  )
+  const importCommand =
+    scriptPath &&
+    formatLldbFileCommand('command script import', scriptPath, platform)
+  if (!scriptPath || !importCommand) return undefined
+  const commandsPath = await resolveSysrootEtcFile(
+    canonicalSysroot,
+    'lldb_commands',
+  )
+  const sourceCommand =
+    commandsPath &&
+    formatLldbFileCommand('command source -s 0', commandsPath, platform)
+  return {
+    scriptPath,
+    initCommands: sourceCommand
+      ? [importCommand, sourceCommand]
+      : [importCommand],
+  }
 }

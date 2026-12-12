@@ -97,6 +97,46 @@ async function walkRustPath(
 }
 
 /**
+ * Turns one walked variable into its fact: the redacted value or type, the type kept when short enough.
+ * Called by {@link inspectRustVariables} for each declared inspection.
+ * @param inspection - The declared path and mode.
+ * @param match - The variable the path reached, and whether a sibling names it a secret.
+ * @returns The fact, or `undefined` when the path reached nothing, nothing displayable, or a display or path over its limit.
+ * @example factOf({ path: 'typo', mode: 'value', required: true }, { variable: { name: 'typo', value: '"lenght"', type: '&str', variablesReference: 0 }, siblingSecret: false }) // => { path: 'typo', mode: 'value', display: '"lenght"', type: '&str' }
+ */
+function factOf(
+  inspection: RepositoryInspection,
+  match:
+    { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined,
+): NodeTestFact | undefined {
+  const rawDisplay =
+    inspection.mode === 'type' ? match?.variable.type : match?.variable.value
+  if (!match || rawDisplay === undefined) return undefined
+  const display =
+    match.siblingSecret && inspection.mode === 'value'
+      ? REDACTION_MASK
+      : redactInspectedValue(
+          { mode: inspection.mode, path: inspection.path },
+          rawDisplay,
+        )
+  if (
+    !display ||
+    display.length > REPOSITORY_LITERAL_LIMIT_CHARS ||
+    inspection.path.length > NODE_TEST_FACT_PATH_LIMIT_CHARS
+  )
+    return undefined
+  const { type } = match.variable
+  return {
+    path: inspection.path,
+    mode: inspection.mode,
+    display,
+    ...(type !== undefined && type.length <= NODE_TEST_FACT_TYPE_LIMIT_CHARS
+      ? { type }
+      : {}),
+  }
+}
+
+/**
  * Reads declared variable paths at a Rust LLDB stop strictly through allowlisted local/argument DAP scopes, redacting secret names, credential shapes, and secret-sibling entries before returning.
  *
  * Why it exists: `inspectNodeTestVariables` embeds JavaScript module-import, Proxy `[[Target]]`, and lazy-getter semantics and only filters `global` scopes, whereas Rust LLDB needs a clean allowlist (`Locals`, `Local`, `Arguments`) that excludes `Globals`, `Registers`, and unknown scopes without altering Node behavior.
@@ -127,38 +167,11 @@ export async function inspectRustVariables(
   for (const inspection of inspections) {
     signal.throwIfAborted()
     const match = await walkRustPath(read, allowedScopes, inspection.path)
-    const rawDisplay =
-      inspection.mode === 'type' ? match?.variable.type : match?.variable.value
-    const display =
-      rawDisplay === undefined
-        ? undefined
-        : match?.siblingSecret && inspection.mode === 'value'
-          ? REDACTION_MASK
-          : redactInspectedValue(
-              { mode: inspection.mode, path: inspection.path },
-              rawDisplay,
-            )
-    const invalid =
-      !match ||
-      !display ||
-      display.length > REPOSITORY_LITERAL_LIMIT_CHARS ||
-      inspection.path.length > NODE_TEST_FACT_PATH_LIMIT_CHARS
-    if (invalid) {
-      if (inspection.required)
-        unavailable.push(`${inspection.mode}:${inspection.path}`)
-      continue
-    }
-    const type =
-      match.variable.type !== undefined &&
-      match.variable.type.length <= NODE_TEST_FACT_TYPE_LIMIT_CHARS
-        ? match.variable.type
-        : undefined
-    facts.push({
-      path: inspection.path,
-      mode: inspection.mode,
-      display,
-      ...(type !== undefined ? { type } : {}),
-    })
+    const fact = factOf(inspection, match)
+    if (fact) facts.push(fact)
+    // A required inspection the frame cannot read is reported; an optional one is left out.
+    else if (inspection.required)
+      unavailable.push(`${inspection.mode}:${inspection.path}`)
   }
   signal.throwIfAborted()
   return { facts, unavailable }

@@ -40,7 +40,10 @@ export type ExpectedLldbLaunch = {
   program: string
   args: readonly string[]
   cwd: string
+  /** The test process's environment, sent only in the DAP `launch` arguments (Cargo's, as {@link captureRustTestEnvironment} recorded it). */
   env: Readonly<Record<string, string>>
+  /** `lldb-dap`'s own environment: the trusted allowlist of {@link buildRustEnvironment}; a repository's `[env]` value never reaches the debugger process. */
+  adapterEnv: Readonly<Record<string, string>>
   initCommands: readonly string[]
   onDapRequest?(message: DebugProtocol.Request): void
   /**
@@ -48,9 +51,13 @@ export type ExpectedLldbLaunch = {
    * The request reaches `lldb-dap` only once this settles without throwing, so a run whose stops did not bind never executes the test; after a refusal the debuggee stays stopped at its entry until the owner ends the session.
    */
   beforeRun?(): Promise<void>
+  /** Whether the owner admitted a stop or a failure of the run; a held `configurationDone` is never forwarded then, even when `beforeRun` resolved. */
+  isStopAdmitted(): boolean
   onDapEvent(message: DebugProtocol.Event): void
   onDapResponse(message: DebugProtocol.Response): void
   onAdapterExit(code: number | null, signal: NodeJS.Signals | null): void
+  /** Called once when `lldb-dap`'s message stream cannot be read any more (a message over the buffer bound, a header without a length, a body that is not JSON); the adapter reads nothing after it, because a session that lost one message can only hang. */
+  onProtocolFailure(reason: string): void
 }
 
 /** Handle to one spawned `lldb-dap` process and its OS process tree, injectable for unit tests. */
@@ -62,6 +69,7 @@ export type SpawnedLldbProcess = {
   onExit(
     listener: (code: number | null, signal: NodeJS.Signals | null) => void,
   ): void
+  /** Called when the adapter could not be started. */
   onError(listener: (error: Error) => void): void
   signalTree(signal: 'SIGTERM' | 'SIGKILL'): void
   isTreeGone(): boolean
@@ -77,6 +85,8 @@ export type LldbProcessSpawner = (
 export type ClaimedLldbLaunch = {
   readonly sessionId: string
   readonly session: vscode.DebugSession
+  /** The `lldb-dap` process Codebook spawned for the session. */
+  readonly adapterPid: number | undefined
   terminateOwnedTree(deadlineMs: number): Promise<boolean>
 }
 
@@ -90,8 +100,15 @@ export type RegisteredLldbLaunch = {
   revoke(): void
 }
 
-/** Spawns real `lldb-dap` in a detached POSIX process group (or Windows `taskkill /T /F` tree). */
-function defaultSpawnLldbProcess(
+/**
+ * Spawns real `lldb-dap` in a detached POSIX process group (or Windows `taskkill /T /F` tree); the default {@link LldbProcessSpawner} of {@link LldbDebugAdapterHost}.
+ * Every stream and the process get an `error` listener: a write after the adapter exited (`EPIPE`) or a failed signal must not throw in the extension host.
+ * @param executable - The verified `lldb-dap` path.
+ * @param env - The adapter's complete environment.
+ * @returns The process handle.
+ * @example const adapter = spawnLldbDapProcess('/Library/Developer/CommandLineTools/usr/bin/lldb-dap', env)
+ */
+export function spawnLldbDapProcess(
   executable: string,
   env: NodeJS.ProcessEnv,
 ): SpawnedLldbProcess {
@@ -105,9 +122,12 @@ function defaultSpawnLldbProcess(
   child.once('close', () => {
     exited = true
   })
-  child.once('error', () => {
-    exited = true
+  // `error` also fires on a live child (a failed signal); only a child that never started has exited by it.
+  child.on('error', () => {
+    if (child.pid === undefined) exited = true
   })
+  // A write to an adapter that has exited fails asynchronously on its stdin; the exit itself reports the end.
+  child.stdin?.on('error', () => undefined)
   const pid = child.pid
   return {
     pid,
@@ -125,7 +145,10 @@ function defaultSpawnLldbProcess(
       child.once('close', (code, signal) => listener(code, signal))
     },
     onError(listener): void {
-      child.once('error', listener)
+      child.on('error', (error) => {
+        // Only a start failure ends the adapter; a failed signal to a live one does not.
+        if (child.pid === undefined) listener(error)
+      })
     },
     signalTree(signal): void {
       if (pid === undefined) return
@@ -146,7 +169,12 @@ function defaultSpawnLldbProcess(
     isTreeGone() {
       if (pid === undefined) return true
       if (process.platform === 'win32') return exited
-      return exited && isProcessGroupGone(pid)
+      try {
+        return exited && isProcessGroupGone(pid)
+      } catch {
+        // A probe that failed proves nothing: the group counts as present, and the stop reports it unconfirmed.
+        return false
+      }
     },
   }
 }
@@ -238,6 +266,8 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   readonly onDidSendMessage: vscode.Event<vscode.DebugProtocolMessage>
   private buffer: Buffer = Buffer.alloc(0)
   private disposed = false
+  /** Set once the stream could not be read; nothing after it is read. */
+  private streamFailed = false
 
   constructor(
     private readonly proc: SpawnedLldbProcess,
@@ -279,24 +309,40 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       }
       // The debuggee starts running at `configurationDone`: hold it until the owner has judged the breakpoints.
       if (request.command === 'configurationDone' && this.expected.beforeRun) {
-        void this.forwardOnceAllowed(message, this.expected.beforeRun())
+        void this.forwardOnceAllowed(request, this.expected.beforeRun())
         return
       }
     }
     this.proc.writeStdin(encodeDapMessage(message))
   }
 
-  /** Forwards a held request once the owner allows the run; a refusal drops it, and the owner ends the session. */
+  /**
+   * Forwards the held `configurationDone` once the owner allows the run. A refusal, or a stop or failure the owner admitted meanwhile (even after `beforeRun` resolved), answers the editor's request with a DAP error response instead, so the editor waits on no request; the owner then ends the session.
+   * @param request - The held `configurationDone` request.
+   * @param allowed - The owner's judgement ({@link ExpectedLldbLaunch.beforeRun}).
+   */
   private async forwardOnceAllowed(
-    message: vscode.DebugProtocolMessage,
+    request: DebugProtocol.Request,
     allowed: Promise<void>,
   ): Promise<void> {
-    try {
-      await allowed
-    } catch {
+    const isAllowed = await allowed.then(
+      () => !this.expected.isStopAdmitted(),
+      () => false,
+    )
+    if (this.disposed) return
+    if (isAllowed) {
+      this.proc.writeStdin(encodeDapMessage(request))
       return
     }
-    if (!this.disposed) this.proc.writeStdin(encodeDapMessage(message))
+    const refusal: DebugProtocol.Response = {
+      seq: 0,
+      type: 'response',
+      request_seq: request.seq,
+      command: request.command,
+      success: false,
+      message: 'Codebook did not start the test; the Codebook run says why.',
+    }
+    this.emitter.fire(refusal)
   }
 
   /** Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed. */
@@ -341,34 +387,60 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     }
   }
 
+  /** Frames `lldb-dap`'s stdout into DAP messages; chunks may split or join messages anywhere. */
   private consumeStdout(chunk: Buffer): void {
+    if (this.streamFailed) return
     if (this.buffer.length + chunk.length > MAX_DAP_BUFFER_BYTES) {
-      this.buffer = Buffer.alloc(0)
+      this.failStream(
+        `lldb-dap sent a message longer than the ${MAX_DAP_BUFFER_BYTES} bytes Codebook reads`,
+      )
       return
     }
     this.buffer = Buffer.concat([this.buffer, chunk])
-    while (true) {
-      const separator = this.buffer.indexOf('\r\n\r\n')
-      if (separator === -1) break
-      const header = this.buffer.subarray(0, separator).toString('utf8')
-      const match = /Content-Length:\s*(\d+)/i.exec(header)
-      if (!match) {
-        this.buffer = this.buffer.subarray(separator + 4)
-        continue
-      }
-      const length = Number(match[1])
-      if (!Number.isSafeInteger(length) || length > MAX_DAP_BUFFER_BYTES) {
-        this.buffer = Buffer.alloc(0)
-        break
-      }
-      const frameEnd = separator + 4 + length
-      if (this.buffer.length < frameEnd) break
-      const rawBody = this.buffer
-        .subarray(separator + 4, frameEnd)
-        .toString('utf8')
-      this.buffer = this.buffer.subarray(frameEnd)
-      this.dispatchIncoming(rawBody)
+    // Every complete message is dispatched; a partial one waits for its next chunk.
+    for (
+      let body = this.takeFrame();
+      body !== undefined;
+      body = this.takeFrame()
+    )
+      this.dispatchIncoming(body)
+  }
+
+  /**
+   * Takes the next complete message body off the buffer.
+   * @returns The body, or `undefined` while no message is complete or after the stream failed (a header without a readable `Content-Length`).
+   */
+  private takeFrame(): string | undefined {
+    if (this.streamFailed) return undefined
+    const separator = this.buffer.indexOf('\r\n\r\n')
+    if (separator === -1) return undefined
+    const header = this.buffer.subarray(0, separator).toString('utf8')
+    const length = Number(/Content-Length:\s*(\d+)/i.exec(header)?.[1])
+    if (!Number.isSafeInteger(length)) {
+      this.failStream(
+        'lldb-dap sent a message header without a readable length',
+      )
+      return undefined
     }
+    if (length > MAX_DAP_BUFFER_BYTES) {
+      this.failStream(
+        `lldb-dap sent a message longer than the ${MAX_DAP_BUFFER_BYTES} bytes Codebook reads`,
+      )
+      return undefined
+    }
+    const frameEnd = separator + 4 + length
+    if (this.buffer.length < frameEnd) return undefined
+    const body = this.buffer.subarray(separator + 4, frameEnd).toString('utf8')
+    this.buffer = this.buffer.subarray(frameEnd)
+    return body
+  }
+
+  /** Stops reading the stream for good and tells the owner, once. */
+  private failStream(reason: string): void {
+    if (this.streamFailed) return
+    this.streamFailed = true
+    this.buffer = Buffer.alloc(0)
+    this.expected.onProtocolFailure(reason)
   }
 
   private dispatchIncoming(rawBody: string): void {
@@ -376,6 +448,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     try {
       parsed = JSON.parse(rawBody) as DebugProtocol.ProtocolMessage
     } catch {
+      this.failStream('lldb-dap sent a message that is not JSON')
       return
     }
     if (parsed.type === 'event')
@@ -396,7 +469,7 @@ type PendingEntry = {
  * Registers Codebook's built-in `codebook-lldb` debug adapter factory and enforces immutable single-use owner tokens for every `rust-test` launch.
  *
  * Why it exists: VS Code exposes every contributed debugger type to `launch.json`; binding a random, expiring, single-use token to the full expected launch prevents unowned or altered LLDB invocations while preserving native Run and Debug UI integration.
- * Instantiated once in `extension.ts` during extension activation and injected into `VscodeRustLldbDebugger`.
+ * Created once per editor window by `createEnvironment` (`src/environment.ts`) and disposed with it; injected into {@link VscodeRustLldbDebugger}.
  *
  * @example
  * ```ts
@@ -407,6 +480,8 @@ type PendingEntry = {
  */
 export class LldbDebugAdapterHost implements vscode.Disposable {
   private readonly pending = new Map<string, PendingEntry>()
+  /** The adapters this host started whose `lldb-dap` has not exited yet; deactivation ends them. */
+  private readonly activeAdapters = new Set<InlineLldbDebugAdapter>()
   private readonly disposable: vscode.Disposable
   private closed = false
 
@@ -418,7 +493,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
       EventEmitter?: typeof vscode.EventEmitter
       debug: Pick<typeof vscode.debug, 'registerDebugAdapterDescriptorFactory'>
     },
-    private readonly spawnLldb: LldbProcessSpawner = defaultSpawnLldbProcess,
+    private readonly spawnLldb: LldbProcessSpawner = spawnLldbDapProcess,
     private readonly nowMs: () => number = () => Date.now(),
   ) {
     this.disposable = this.editor.debug.registerDebugAdapterDescriptorFactory(
@@ -465,10 +540,13 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     }
   }
 
+  /** Deactivation: refuses later launches, forgets pending tokens, and ends every adapter still running (SIGTERM to its own group; `dispose` cannot wait). */
   dispose(): void {
     this.closed = true
     this.pending.clear()
     this.disposable.dispose()
+    for (const adapter of this.activeAdapters) adapter.dispose()
+    this.activeAdapters.clear()
   }
 
   private createDescriptor(
@@ -491,17 +569,22 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
         'Codebook Rust debug launch token expired before startup.',
       )
     validateLaunchConfiguration(session, entry.expected)
+    // The debugger process gets the trusted allowlist only; the test's own environment travels in the `launch` request.
     const proc = this.spawnLldb(entry.expected.lldbDapExecutable, {
-      ...entry.expected.env,
+      ...entry.expected.adapterEnv,
     })
     const adapter = new InlineLldbDebugAdapter(
       proc,
       entry.expected,
       this.editor.EventEmitter ?? vscode.EventEmitter,
     )
+    this.activeAdapters.add(adapter)
+    proc.onExit(() => this.activeAdapters.delete(adapter))
+    proc.onError(() => this.activeAdapters.delete(adapter))
     entry.onClaimed({
       sessionId: session.id,
       session,
+      adapterPid: proc.pid,
       terminateOwnedTree: (deadlineMs) =>
         adapter.terminateOwnedTree(deadlineMs),
     })

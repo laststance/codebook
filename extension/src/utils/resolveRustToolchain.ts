@@ -11,7 +11,8 @@ import type {
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import {
   buildRustEnvironment,
-  resolveRustPrettyPrinterImport,
+  resolveRustPrettyPrinterCommands,
+  type RustPrettyPrinterCommands,
 } from './buildRustEnvironment'
 import { runRustCommand } from './runRustCommand'
 
@@ -125,6 +126,98 @@ function toolTimedOutSentence(tool: string): string {
   return `\`${tool} --version\` did not answer within ${RUST_TOOLCHAIN_PROBE_TIMEOUT_MS / 1000} s; the machine may be busy. Start the run again.`
 }
 
+/** What the version probes found for each tool. */
+type ProbedTools = {
+  cargo: RustToolLookup
+  rustc: RustToolLookup
+  lldbDap: RustToolLookup
+}
+
+/** What `DevToolsSecurity -status` reporting disabled asks of the learner. */
+const DEVELOPER_MODE_DISABLED_SENTENCE =
+  'macOS Developer Mode is disabled (`DevToolsSecurity -status`). Run `sudo DevToolsSecurity -enable` or authorize Developer Tools so `lldb-dap` can pause Rust processes without hanging.'
+
+/**
+ * The sentence for one tool the probe did not find (its install step) or that did not answer in time (no install step).
+ * @returns The sentence, or `undefined` when the tool was found.
+ * @example missingToolSentence({ status: 'missing' }, 'cargo', 'Install Cargo.') // => 'Install Cargo.'
+ */
+function missingToolSentence(
+  lookup: RustToolLookup,
+  tool: string,
+  installSentence: string,
+): string | undefined {
+  if (lookup.status === 'timed-out') return toolTimedOutSentence(tool)
+  if (lookup.status === 'missing') return installSentence
+  return undefined
+}
+
+/**
+ * Lists what the machine lacks for `rust-test` in a Cargo workspace, one sentence each, in a fixed order: cargo, rustc, lldb-dap, Developer Mode.
+ * Called by {@link probeRustToolchain}.
+ * @returns The sentences; empty when everything is ready.
+ * @example missingPrerequisites({ cargo, rustc, lldbDap: { status: 'missing' } }, 'linux', undefined) // => ['Install LLVM `lldb-dap` on PATH so Codebook can debug Rust tests.']
+ */
+function missingPrerequisites(
+  tools: ProbedTools,
+  platform: NodeJS.Platform,
+  developerMode: MacDeveloperModeState | undefined,
+): string[] {
+  const sentences = [
+    missingToolSentence(
+      tools.cargo,
+      'cargo',
+      'Install Cargo (https://rustup.rs) so `cargo` is on PATH or in ~/.cargo/bin.',
+    ),
+    missingToolSentence(
+      tools.rustc,
+      'rustc',
+      'Install rustc (https://rustup.rs) so `rustc` is on PATH or in ~/.cargo/bin.',
+    ),
+    missingToolSentence(
+      tools.lldbDap,
+      'lldb-dap',
+      platform === 'darwin'
+        ? 'Install Xcode Command Line Tools (`xcode-select --install`) so `lldb-dap` is available.'
+        : 'Install LLVM `lldb-dap` on PATH so Codebook can debug Rust tests.',
+    ),
+    developerMode === 'disabled' ? DEVELOPER_MODE_DISABLED_SENTENCE : undefined,
+  ]
+  return sentences.filter((sentence) => sentence !== undefined)
+}
+
+/**
+ * Assembles the toolchain status of a Cargo workspace: each found tool's version and program, never a program of a tool that was not found.
+ * Called by {@link probeRustToolchain}.
+ * @example toolchainStatus(tools, [], 'enabled').executables // => { cargo: 'cargo', rustc: 'rustc', lldbDap: '/Library/…/lldb-dap' }
+ */
+function toolchainStatus(
+  tools: ProbedTools,
+  missing: string[],
+  developerMode: MacDeveloperModeState | undefined,
+): RustToolchainStatus {
+  const status: RustToolchainStatus = {
+    ready: missing.length === 0,
+    missing,
+    hasCargoManifest: true,
+    executables: {},
+  }
+  if (tools.cargo.status === 'found') {
+    status.cargoVersion = tools.cargo.version
+    status.executables.cargo = tools.cargo.executable
+  }
+  if (tools.rustc.status === 'found') {
+    status.rustcVersion = tools.rustc.version
+    status.executables.rustc = tools.rustc.executable
+  }
+  if (tools.lldbDap.status === 'found') {
+    status.lldbDapVersion = tools.lldbDap.version
+    status.executables.lldbDap = tools.lldbDap.executable
+  }
+  if (developerMode !== undefined) status.developerMode = developerMode
+  return status
+}
+
 /** Resolves `lldb-dap` across macOS (xcrun / Command Line Tools / Xcode / PATH), Linux, and Windows. */
 async function findLldbDap(
   probe: RustToolProbe,
@@ -173,7 +266,7 @@ async function checkMacDeveloperMode(
 }
 
 /**
- * Probes passive Rust toolchain prerequisites (`cargo`, `rustc`, `lldb-dap`, macOS `DevToolsSecurity`, and root `Cargo.toml` presence) without running any repository build or `cargo metadata` command.
+ * Probes passive Rust toolchain prerequisites (`cargo`, `rustc`, `lldb-dap`, macOS `DevToolsSecurity`, and root `Cargo.toml` presence) without running any repository build or `cargo metadata` command. A workspace without a root `Cargo.toml` is answered from that one `stat`, with no process and no folder.
  *
  * Why it exists: `codebook_status` must report whether `rust-test` can run on this machine without executing workspace-controlled Cargo hooks or untrusted `Cargo.toml` code.
  * Called by `StudyEnvironment` for `codebook_status` and by `OwnedRustTestRun` before preparing a run.
@@ -199,7 +292,14 @@ export async function probeRustToolchain(
   const inheritedEnv = deps.env ?? process.env
   const restrictedEnv = buildRustEnvironment(inheritedEnv)
   const fileExists = deps.fileExists ?? defaultFileExists
-  const hasCargoManifest = await fileExists(join(workspace, 'Cargo.toml'))
+  // A workspace that is no Cargo workspace (every JavaScript repository `codebook_status` reads) costs no process and no folder.
+  if (!(await fileExists(join(workspace, 'Cargo.toml'))))
+    return {
+      ready: false,
+      missing: ['The opened workspace has no root Cargo.toml.'],
+      hasCargoManifest: false,
+      executables: {},
+    }
   const probeFolder = deps.probe
     ? tmpdir()
     : await mkdtemp(join(tmpdir(), 'codebook-rust-probe-'))
@@ -223,49 +323,9 @@ export async function probeRustToolchain(
         ? checkMacDeveloperMode(probe, probeFolder)
         : Promise.resolve(undefined),
     ])
-    const missing: string[] = []
-    if (cargo.status === 'timed-out')
-      missing.push(toolTimedOutSentence('cargo'))
-    else if (cargo.status === 'missing')
-      missing.push(
-        'Install Cargo (https://rustup.rs) so `cargo` is on PATH or in ~/.cargo/bin.',
-      )
-    if (rustc.status === 'timed-out')
-      missing.push(toolTimedOutSentence('rustc'))
-    else if (rustc.status === 'missing')
-      missing.push(
-        'Install rustc (https://rustup.rs) so `rustc` is on PATH or in ~/.cargo/bin.',
-      )
-    if (lldbDap.status === 'timed-out')
-      missing.push(toolTimedOutSentence('lldb-dap'))
-    else if (lldbDap.status === 'missing')
-      missing.push(
-        platform === 'darwin'
-          ? 'Install Xcode Command Line Tools (`xcode-select --install`) so `lldb-dap` is available.'
-          : 'Install LLVM `lldb-dap` on PATH so Codebook can debug Rust tests.',
-      )
-    if (developerMode === 'disabled')
-      missing.push(
-        'macOS Developer Mode is disabled (`DevToolsSecurity -status`). Run `sudo DevToolsSecurity -enable` or authorize Developer Tools so `lldb-dap` can pause Rust processes without hanging.',
-      )
-    if (!hasCargoManifest)
-      missing.push('The opened workspace has no root Cargo.toml.')
-    return {
-      ready: missing.length === 0,
-      missing,
-      ...(cargo.status === 'found' ? { cargoVersion: cargo.version } : {}),
-      ...(rustc.status === 'found' ? { rustcVersion: rustc.version } : {}),
-      ...(lldbDap.status === 'found'
-        ? { lldbDapVersion: lldbDap.version }
-        : {}),
-      hasCargoManifest,
-      ...(developerMode !== undefined ? { developerMode } : {}),
-      executables: {
-        ...(cargo.status === 'found' ? { cargo: cargo.executable } : {}),
-        ...(rustc.status === 'found' ? { rustc: rustc.executable } : {}),
-        ...(lldbDap.status === 'found' ? { lldbDap: lldbDap.executable } : {}),
-      },
-    }
+    const tools = { cargo, rustc, lldbDap }
+    const missing = missingPrerequisites(tools, platform, developerMode)
+    return toolchainStatus(tools, missing, developerMode)
   } finally {
     if (!deps.probe)
       await rm(probeFolder, { recursive: true, force: true }).catch(() => {})
@@ -273,7 +333,7 @@ export async function probeRustToolchain(
 }
 
 /**
- * Resolves the active workspace toolchain's `rustc --print sysroot` and verifies its `lldb_lookup.py` pretty-printer script.
+ * Resolves the active workspace toolchain's `rustc --print sysroot` and verifies its Rust formatters.
  *
  * Why it exists: running `rustc --print sysroot` inside the trusted workspace honors `rust-toolchain.toml` so pretty-printers match the exact Rust compiler used by `cargo test`.
  * Called by {@link OwnedRustTestRun} during trusted run preparation before launching `codebook-lldb`.
@@ -282,12 +342,12 @@ export async function probeRustToolchain(
  * @param workspace - Trusted opened repository root.
  * @param signal - Run cancellation signal.
  * @param deps - Injectable spawner/clock/env for tests.
- * @returns Verified script path and safe `initCommand`, or `undefined` when unavailable.
+ * @returns Verified script path and safe `initCommands` ({@link resolveRustPrettyPrinterCommands}), or `undefined` when unavailable.
  *
  * @example
  * ```ts
  * await resolveWorkspaceRustPrettyPrinter('/Users/u/.cargo/bin/rustc', '/repo', signal)
- * // => { scriptPath: '.../lldb_lookup.py', initCommand: 'command script import "..."' }
+ * // => { scriptPath: '.../lldb_lookup.py', initCommands: ['command script import "..."'] }
  * ```
  */
 export async function resolveWorkspaceRustPrettyPrinter(
@@ -298,7 +358,7 @@ export async function resolveWorkspaceRustPrettyPrinter(
     ResolveRustToolchainDependencies,
     'platform' | 'env' | 'spawner' | 'clock' | 'probe'
   > = {},
-): Promise<{ scriptPath: string; initCommand: string } | undefined> {
+): Promise<RustPrettyPrinterCommands | undefined> {
   if (signal.aborted) return undefined
   const env = buildRustEnvironment(deps.env ?? process.env)
   const probe =
@@ -306,5 +366,5 @@ export async function resolveWorkspaceRustPrettyPrinter(
   const result = await probe(rustcExecutable, ['--print', 'sysroot'], workspace)
   const sysroot = result.stdout.split('\n')[0]?.trim()
   if (!result.ok || !sysroot) return undefined
-  return resolveRustPrettyPrinterImport(sysroot, deps.platform)
+  return resolveRustPrettyPrinterCommands(sysroot, deps.platform)
 }

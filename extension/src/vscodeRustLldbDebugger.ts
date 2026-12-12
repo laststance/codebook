@@ -1,4 +1,5 @@
 import { realpath } from 'node:fs/promises'
+import { basename } from 'node:path'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
@@ -19,10 +20,17 @@ import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import type { RustTestCapture } from './rustTestRuntimeTypes'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
-import { buildRustEnvironment } from './utils/buildRustEnvironment'
+import {
+  findRemainingRustProcesses,
+  REAL_RUST_PROCESS_PROBE,
+  recordAdapterChildren,
+  type RecordedRustProcess,
+  type RustProcessProbe,
+} from './utils/findRemainingRustProcesses'
 import { inspectRustVariables } from './utils/inspectRustVariables'
 import type { CheckedRustStop } from './utils/planRustTestExecution'
 import { redactSecretText } from './utils/redactSecretText'
+import { rustTestHarnessArguments } from './utils/rustTestHarnessArguments'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
 
 /** Timeout waiting for `lldb-dap` to acknowledge the updated `setBreakpoints` after disarming a reached stop. */
@@ -32,7 +40,12 @@ const DISARM_ACK_TIMEOUT_MS = 3_000
 export type RustLldbLaunchInput = {
   runId: string
   workspace: string
-  packageRoot: string
+  /** The folder the test starts in: Cargo's, as {@link captureRustTestEnvironment} recorded it. */
+  cwd: string
+  /** The test process's complete environment: Cargo's, as {@link captureRustTestEnvironment} recorded it; sent only in the DAP `launch`. */
+  environment: Readonly<Record<string, string>>
+  /** `lldb-dap`'s own environment: the trusted allowlist of {@link buildRustEnvironment}. */
+  adapterEnvironment: Readonly<Record<string, string>>
   lldbDapExecutable: string
   executable: string
   testName: string
@@ -72,9 +85,28 @@ export type RustLldbEditorApi = {
 
 /** Debugger contract consumed by {@link OwnedRustTestRun} (no VS Code implementation details leaked). */
 export interface RustTestDebugger {
+  /** Starts the session and resolves once the test was released to run with every declared stop bound. A rejected launch leaves what it started to {@link RustTestDebugger.stop}. */
   launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void>
   continuePause(input: PauseIdentity): Promise<void>
-  stop(deadlineMs: number): Promise<{ cleanupConfirmed: boolean }>
+  /** Ends the session and `lldb-dap`'s process group within the deadline, then confirms by evidence that the test and the debug helper ended; `cleanupConfirmed` is true only when all are known to be gone. Callers that arrive while a stop runs share it; after an unconfirmed or failed stop the next call tries again. */
+  stop(deadlineMs: number): Promise<RustDebuggerStop>
+}
+
+/** How a debugger stop ended. */
+export type RustDebuggerStop = {
+  cleanupConfirmed: boolean
+  /** One sentence per process that may still run, naming its program and pid; empty when cleanup is confirmed. */
+  remainingProcesses: string[]
+}
+
+/** What {@link VscodeRustLldbDebugger} reads and acts through besides the editor; each is the real one unless a test names its own. */
+export type RustLldbDebuggerDependencies = {
+  /** Resolves a path to its canonical realpath, or `undefined`. */
+  canonicalizePath?: (target: string) => Promise<string | undefined>
+  /** Read-only probes of the test and helper processes ({@link findRemainingRustProcesses}); nothing here can signal them. */
+  processProbe?: RustProcessProbe
+  /** How long the launch may take until the test is released ({@link RUST_TEST_LAUNCH_TIMEOUT_MS}). */
+  launchTimeoutMs?: number
 }
 
 /** Resolves a filesystem path to its canonical realpath without falling back to unverified input. */
@@ -188,40 +220,67 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private pauseQueue: Promise<void> = Promise.resolve()
   private reportedExitCode: number | null = null
   private terminal = false
-  private stopping?: Promise<{ cleanupConfirmed: boolean }>
+  /** Whether the test was released to run (every stop bound, `configurationDone` let through). */
+  private released = false
+  /** Whether a `launch` request reached `lldb-dap`, so a target may exist. */
+  private launchSent = false
+  /** Whether the adapter reported the target's end (DAP `exited`). */
+  private exitedSeen = false
+  /** The test process the DAP `process` event named, with its start read right then. */
+  private testProcess?: Promise<RecordedRustProcess | undefined>
+  /** `lldb-dap`'s direct children, listed when the `process` event came. */
+  private helpers?: Promise<RecordedRustProcess[]>
+  /** The stop under way, or the one that confirmed cleanup; callers share it. */
+  private stopping?: Promise<RustDebuggerStop>
+  private readonly canonicalizePath: (
+    target: string,
+  ) => Promise<string | undefined>
+  private readonly processProbe: RustProcessProbe
+  private readonly launchTimeoutMs: number
 
   constructor(
     private readonly adapterHost: LldbDebugAdapterHost,
     private readonly editor: RustLldbEditorApi = vscode,
-    private readonly env: NodeJS.ProcessEnv = process.env,
-    private readonly canonicalizePath: (
-      target: string,
-    ) => Promise<string | undefined> = strictRealpath,
-  ) {}
+    dependencies: RustLldbDebuggerDependencies = {},
+  ) {
+    this.canonicalizePath = dependencies.canonicalizePath ?? strictRealpath
+    this.processProbe = dependencies.processProbe ?? REAL_RUST_PROCESS_PROBE
+    this.launchTimeoutMs =
+      dependencies.launchTimeoutMs ?? RUST_TEST_LAUNCH_TIMEOUT_MS
+  }
 
   async launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted()
     this.launchInput = input
     const sessionName = `${RUST_LLDB_SESSION_NAME_PREFIX}${input.runId}`
-    const rustEnv = buildRustEnvironment(this.env)
-    const filteredEnv: Record<string, string> = {}
-    for (const [key, value] of Object.entries(rustEnv))
-      if (value !== undefined) filteredEnv[key] = value
     this.placeOwnedBreakpoints(input.stops)
     const registration = this.adapterHost.registerLaunch({
       workspace: input.workspace,
       sessionName,
       lldbDapExecutable: input.lldbDapExecutable,
       program: input.executable,
-      args: ['--exact', input.testName, '--nocapture', '--test-threads=1'],
-      cwd: input.packageRoot,
-      env: filteredEnv,
+      args: rustTestHarnessArguments(input.testName),
+      cwd: input.cwd,
+      env: { ...input.environment },
+      adapterEnv: { ...input.adapterEnvironment },
       initCommands: [...input.initCommands],
       onDapRequest: (request) => this.handleDapRequest(request),
       beforeRun: () => this.assertStopsBound(),
+      isStopAdmitted: () => this.terminal,
       onDapEvent: (event) => this.handleDapEvent(event),
       onDapResponse: (response) => this.handleDapResponse(response),
       onAdapterExit: () => this.finishIfUnfinished(),
+      onProtocolFailure: (reason) =>
+        this.failTerminally(
+          new StudyError(
+            'RUST_TEST_FAILED',
+            `The debugger's message stream broke (${reason}), so Codebook can no longer follow the test. Start the run again.`,
+            undefined,
+            undefined,
+            undefined,
+            { reason: 'pause-failed' },
+          ),
+        ),
     })
     this.registration = registration
     this.terminateListener = this.editor.debug.onDidTerminateDebugSession(
@@ -257,16 +316,17 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
           ),
           release.promise,
         ]),
-        RUST_TEST_LAUNCH_TIMEOUT_MS,
+        this.launchTimeoutMs,
         signal,
-        `codebook-lldb did not start the test within ${RUST_TEST_LAUNCH_TIMEOUT_MS / 1000} s (on macOS, check Developer Mode authorization).`,
+        `codebook-lldb did not start the test within ${this.launchTimeoutMs / 1000} s (on macOS, check Developer Mode authorization).`,
       )
       const claimed = registration.getClaimed()
       if (!claimed) throw notStarted
       this.claimed = claimed
     } catch (error) {
       registration.revoke()
-      await this.cleanupAfterFailedLaunch()
+      // The session, the adapter and the test process are ended by `stop()`, which the owner calls after a failed launch.
+      this.markTerminal()
       if (error instanceof StudyError) throw error
       throw new StudyError(
         'RUST_TEST_FAILED',
@@ -326,54 +386,107 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       await this.disarmOwnedStop(bindingToDisarm)
     this.clearActivePause()
     this.launchInput?.onResumed()
-    await claimed.session.customRequest('continue', {
-      threadId: input.threadId,
-    })
+    try {
+      await claimed.session.customRequest('continue', {
+        threadId: input.threadId,
+      })
+    } catch (error) {
+      // The test stays paused with no pause published: end the run rather than leave it reading `running`.
+      const failure = new StudyError(
+        'RUST_TEST_FAILED',
+        'The debugger did not resume the test from its declared stop. Start the run again.',
+        undefined,
+        undefined,
+        error,
+        { reason: 'pause-failed' },
+      )
+      this.failTerminally(failure)
+      throw failure
+    }
   }
 
-  async stop(deadlineMs: number): Promise<{ cleanupConfirmed: boolean }> {
-    if (this.stopping) return this.stopping
-    const runStop = this.performStop(deadlineMs)
-    this.stopping = runStop
-    const result = await runStop
-    // Retain retry capability if cleanup could not be confirmed within the deadline.
-    if (!result.cleanupConfirmed) this.stopping = undefined
-    return result
+  async stop(deadlineMs: number): Promise<RustDebuggerStop> {
+    // One cleanup at a time: a caller that arrives while it runs shares its absolute deadline, never a fresh one.
+    const attempt = (this.stopping ??= this.performStop(
+      Date.now() + Math.max(0, deadlineMs),
+    ))
+    try {
+      const result = await attempt
+      // Only a verified success is kept; the next call tries again.
+      if (!result.cleanupConfirmed && this.stopping === attempt)
+        this.stopping = undefined
+      return result
+    } catch (error) {
+      if (this.stopping === attempt) this.stopping = undefined
+      throw error
+    }
   }
 
-  private async performStop(
-    deadlineMs: number,
-  ): Promise<{ cleanupConfirmed: boolean }> {
-    this.terminal = true
-    const endAt = Date.now() + Math.max(0, deadlineMs)
+  /**
+   * The one cleanup of the session, shared by a failed launch, a cancellation and an explicit stop: the editor's session is asked to end gracefully (also before the test was released), then `lldb-dap`'s own process group gets SIGTERM and SIGKILL, then the test and the debug helper are confirmed gone by evidence ({@link findRemainingRustProcesses}). No process Codebook did not spawn is ever signalled.
+   * @param endAt - The absolute deadline (`Date.now()` time); with no budget left nothing is waited for and the result reads unconfirmed unless everything is already known to be gone.
+   * @returns Whether cleanup is confirmed, and what may still run.
+   */
+  private async performStop(endAt: number): Promise<RustDebuggerStop> {
     this.registration?.revoke()
+    this.markTerminal()
+    // A launch that failed after the editor claimed its session never set `claimed`; the registration still holds the claim.
+    const claimed = this.claimed ?? this.registration?.getClaimed()
+    if (!claimed) {
+      this.disposeListeners()
+      return { cleanupConfirmed: true, remainingProcesses: [] }
+    }
+    await this.endSessionGracefully(claimed, endAt)
+    const isAdapterGone = await claimed.terminateOwnedTree(
+      Math.max(0, endAt - Date.now()),
+    )
+    const remaining = await findRemainingRustProcesses(
+      {
+        launchSent: this.launchSent,
+        exitedSeen: this.exitedSeen,
+        testProcess: this.testProcess,
+        helpers: this.helpers,
+      },
+      this.processProbe,
+      endAt,
+    )
+    this.disposeListeners()
+    const adapterLeft = isAdapterGone
+      ? []
+      : [`lldb-dap (pid ${claimed.adapterPid ?? 'unknown'}) is still running`]
+    return {
+      cleanupConfirmed: isAdapterGone && remaining.length === 0,
+      remainingProcesses: [...adapterLeft, ...remaining],
+    }
+  }
+
+  /** Asks the editor to end the session (DAP `disconnect`, which ended the adapter, the helper and the test in every measured run) and waits for it at most half of the budget left. */
+  private async endSessionGracefully(
+    claimed: ClaimedLldbLaunch,
+    endAt: number,
+  ): Promise<void> {
+    const ending = stopRunDebugSessions([claimed.session], (session) =>
+      this.editor.debug.stopDebugging(session),
+    ).catch(() => undefined)
+    const gracefulMs = Math.floor(Math.max(0, endAt - Date.now()) / 2)
+    // With no budget left the request goes out and nothing is waited for.
+    if (gracefulMs === 0) return
+    let gracefulTimer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      ending,
+      new Promise((resolve) => {
+        gracefulTimer = setTimeout(resolve, gracefulMs)
+      }),
+    ])
+    clearTimeout(gracefulTimer)
+  }
+
+  /** Marks the run over for this debugger: no pause, no disarm waiting, no owned breakpoint left in the editor. */
+  private markTerminal(): void {
+    this.terminal = true
     this.clearActivePause()
     this.resolveAllDisarmWaiters()
     this.removeAllOwnedBreakpoints()
-    const claimed = this.claimed
-    if (claimed) {
-      const gracefulMs = Math.max(200, Math.floor((endAt - Date.now()) / 2))
-      const gracefulAbort = new AbortController()
-      await Promise.race([
-        stopRunDebugSessions([claimed.session], (session) =>
-          this.editor.debug.stopDebugging(session),
-        ).catch(() => undefined),
-        new Promise((resolve) => setTimeout(resolve, gracefulMs)),
-      ]).finally(() => gracefulAbort.abort())
-      const remainingMs = Math.max(0, endAt - Date.now())
-      const treeGone = await claimed.terminateOwnedTree(remainingMs)
-      this.disposeListeners()
-      return { cleanupConfirmed: treeGone }
-    }
-    this.disposeListeners()
-    return { cleanupConfirmed: true }
-  }
-
-  private async cleanupAfterFailedLaunch(): Promise<void> {
-    this.removeAllOwnedBreakpoints()
-    const claimed = this.registration?.getClaimed()
-    if (claimed) await claimed.terminateOwnedTree(2_000)
-    this.disposeListeners()
   }
 
   private disposeListeners(): void {
@@ -408,10 +521,14 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private async assertStopsBound(): Promise<void> {
     // The answers to `setBreakpoints` are applied in order; wait for the last one before judging.
     await this.breakpointUpdateQueue
+    // A run that ended meanwhile (a stop, a broken stream) never lets the test start.
+    if (this.terminal)
+      throw new Error('The Rust test run ended before the test started.')
     const unbound = this.bindings.filter(
       (binding) => binding.verifiedLine !== binding.stop.line,
     )
     if (unbound.length === 0) {
+      this.released = true
       this.release?.resolve()
       return
     }
@@ -502,6 +619,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   }
 
   private handleDapRequest(request: DebugProtocol.Request): void {
+    // Evidence for the cleanup, kept also after the run ended: without a `launch` no target exists.
+    if (request.command === 'launch') this.launchSent = true
     if (this.terminal || request.command !== 'setBreakpoints') return
     const args = request.arguments as
       DebugProtocol.SetBreakpointsArguments | undefined
@@ -555,54 +674,97 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     }
   }
 
+  /** Follows one event `lldb-dap` sent: the test's output, breakpoint changes, resumes, the test process, its exit and the session's end, and pauses. */
   private handleDapEvent(event: DebugProtocol.Event): void {
+    // The test's identity and end are the cleanup's evidence, kept also after a stop was admitted.
+    if (event.event === 'process') this.recordTestProcess(event.body)
+    if (event.event === 'exited') this.recordExit(event.body)
     if (this.terminal) return
-    if (event.event === 'output') {
-      const body = event.body as DebugProtocol.OutputEvent['body'] | undefined
-      if (
-        body &&
-        typeof body.output === 'string' &&
-        (body.category === 'stdout' || body.category === 'stderr')
-      )
-        this.launchInput?.onOutput(body.output, body.category)
+    switch (event.event) {
+      case 'output':
+        this.forwardOutput(event.body)
+        return
+      case 'breakpoint':
+        this.queueBreakpointChange(event.body)
+        return
+      case 'continued':
+        // Manual resume in Run and Debug invalidates any in-flight capture immediately.
+        if (this.activePause || this.activeCaptureAbort) {
+          this.clearActivePause()
+          this.launchInput?.onResumed()
+        }
+        return
+      case 'terminated':
+        this.finishIfUnfinished()
+        return
+      case 'stopped':
+        this.queueStoppedEvent(event.body)
+    }
+  }
+
+  /** Hands the test's own output (stdout and stderr, never the debugger's console) to the run. */
+  private forwardOutput(
+    body: DebugProtocol.OutputEvent['body'] | undefined,
+  ): void {
+    if (
+      body &&
+      typeof body.output === 'string' &&
+      (body.category === 'stdout' || body.category === 'stderr')
+    )
+      this.launchInput?.onOutput(body.output, body.category)
+  }
+
+  /** Applies a breakpoint the adapter changed (verified later, moved) in order with the `setBreakpoints` answers. */
+  private queueBreakpointChange(
+    body: DebugProtocol.BreakpointEvent['body'] | undefined,
+  ): void {
+    const breakpoint = body?.breakpoint
+    if (!breakpoint) return
+    this.breakpointUpdateQueue = this.breakpointUpdateQueue
+      .then(() => this.recordAdapterBreakpointAsync(breakpoint))
+      .catch(() => undefined)
+  }
+
+  /** Records the test process the adapter started, with its start read now while its id certainly names the test, and the adapter's helpers, as the cleanup's evidence ({@link findRemainingRustProcesses}). */
+  private recordTestProcess(
+    body: DebugProtocol.ProcessEvent['body'] | undefined,
+  ): void {
+    const pid = body?.systemProcessId
+    // Ids 0 and 1 name no test process.
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1)
       return
-    }
-    if (event.event === 'breakpoint') {
-      const body = event.body as
-        DebugProtocol.BreakpointEvent['body'] | undefined
-      if (body?.breakpoint) {
-        const bp = body.breakpoint
-        this.breakpointUpdateQueue = this.breakpointUpdateQueue
-          .then(() => this.recordAdapterBreakpointAsync(bp))
-          .catch(() => undefined)
-      }
-      return
-    }
-    if (event.event === 'continued') {
-      // Manual resume in Run and Debug invalidates any in-flight capture immediately.
-      if (this.activePause || this.activeCaptureAbort) {
-        this.clearActivePause()
-        this.launchInput?.onResumed()
-      }
-      return
-    }
-    if (event.event === 'exited') {
-      const body = event.body as DebugProtocol.ExitedEvent['body'] | undefined
-      if (typeof body?.exitCode === 'number')
-        this.reportedExitCode = body.exitCode
-      return
-    }
-    if (event.event === 'terminated') {
-      this.finishIfUnfinished()
-      return
-    }
-    if (event.event === 'stopped') {
-      const body = event.body as DebugProtocol.StoppedEvent['body'] | undefined
-      if (!body || typeof body.threadId !== 'number') return
-      this.pauseQueue = this.pauseQueue
-        .then(() => this.processStoppedEvent(body))
-        .catch(() => undefined)
-    }
+    const program = basename(body?.name ?? '') || 'the test process'
+    this.testProcess = this.processProbe
+      .readStart(pid)
+      .catch(() => undefined)
+      .then((start) => ({ pid, start, program }))
+    // `lldb-dap` lives now, so its children are its own: the debug helper (`debugserver` on macOS).
+    const adapterPid = (this.claimed ?? this.registration?.getClaimed())
+      ?.adapterPid
+    if (adapterPid === undefined) return
+    const helpers = recordAdapterChildren(adapterPid, this.processProbe)
+    // A failed listing is judged at the stop; until then it is no unhandled rejection.
+    helpers.catch(() => undefined)
+    this.helpers = helpers
+  }
+
+  /** Keeps the adapter's report of the target's end and its exit code. */
+  private recordExit(
+    body: DebugProtocol.ExitedEvent['body'] | undefined,
+  ): void {
+    this.exitedSeen = true
+    if (typeof body?.exitCode === 'number')
+      this.reportedExitCode = body.exitCode
+  }
+
+  /** Queues a pause behind the one being handled, so pauses are attributed in order. */
+  private queueStoppedEvent(
+    body: DebugProtocol.StoppedEvent['body'] | undefined,
+  ): void {
+    if (!body || typeof body.threadId !== 'number') return
+    this.pauseQueue = this.pauseQueue
+      .then(() => this.processStoppedEvent(body))
+      .catch(() => undefined)
   }
 
   private async recordAdapterBreakpointAsync(
@@ -907,32 +1069,46 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     )
   }
 
+  /** The session ended (`terminated`, the adapter's exit, the editor's end of the session): the test's end when the target reported `exited` first, the launch's failure before the test was released, else a failure (`debugger-exited`). */
   private finishIfUnfinished(): void {
     if (this.terminal) return
-    this.terminal = true
-    this.clearActivePause()
-    this.resolveAllDisarmWaiters()
-    this.removeAllOwnedBreakpoints()
+    // A session that ended before the test was released never ran it: the launch failed, the run did not end.
+    if (!this.released) {
+      this.failTerminally(
+        new StudyError(
+          'RUST_TEST_FAILED',
+          'The debug session ended before the test started. Start the run again.',
+          undefined,
+          undefined,
+          undefined,
+          { reason: 'launch-failed' },
+        ),
+      )
+      return
+    }
+    // Only the target's own `exited` before the session's end is the test's end; otherwise the debugger died under it.
+    if (!this.exitedSeen) {
+      this.failTerminally(
+        new StudyError(
+          'RUST_TEST_FAILED',
+          'The debugger ended before the test reported its exit, so the result of the test is unknown. Codebook is ending what is left of the run; start the run again.',
+          undefined,
+          undefined,
+          undefined,
+          { reason: 'debugger-exited' },
+        ),
+      )
+      return
+    }
+    this.markTerminal()
     this.disposeListeners()
-    this.release?.reject(
-      new StudyError(
-        'RUST_TEST_FAILED',
-        'The debug session ended before the test started.',
-        undefined,
-        undefined,
-        undefined,
-        { reason: 'launch-failed' },
-      ),
-    )
     this.launchInput?.onEnded(this.reportedExitCode)
   }
 
+  /** Ends the run as failed: the launch, if still waiting, rejects with the same error the run reports. */
   private failTerminally(error: StudyError): void {
     if (this.terminal) return
-    this.terminal = true
-    this.clearActivePause()
-    this.resolveAllDisarmWaiters()
-    this.removeAllOwnedBreakpoints()
+    this.markTerminal()
     this.disposeListeners()
     this.release?.reject(error)
     this.launchInput?.onFailed(error)

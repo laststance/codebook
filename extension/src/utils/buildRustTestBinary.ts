@@ -16,9 +16,14 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import { buildRustEnvironment } from './buildRustEnvironment'
+import {
+  captureRustTestEnvironment,
+  type RustTestLaunchEnvironment,
+} from './captureRustTestEnvironment'
+import { cargoTestSelectionArgs } from './cargoTestSelectionArgs'
 import { isInsideFolder } from './isInsideFolder'
 import type { RustTestExecutionPlan } from './planRustTestExecution'
-import { runRustCommand } from './runRustCommand'
+import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 
 /** Maximum bytes for one Cargo JSON message line and total Cargo JSON stream. */
 const CARGO_JSON_MAX_LINE_BYTES = 1024 * 1024
@@ -53,6 +58,8 @@ export type BuiltRustTestBinary = {
   executableSha256: string
   /** Exact Cargo argv executed for audit transparency. */
   cargoArgs: string[]
+  /** The environment and folder the debugger starts the test with: what `cargo test` gives it, or on Windows the allowlisted environment and the package folder. */
+  launch: RustTestLaunchEnvironment
 }
 
 /** Injectable dependencies for {@link buildAndVerifyRustTestBinary}. */
@@ -60,34 +67,8 @@ export type BuildRustBinaryDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
-}
-
-/**
- * Constructs the strict shell-free Cargo argv for compiling one planned Rust test target.
- * Each package that owns the test file or a stop gets `--config profile.test.package.<name>.debug=true`: a repository may turn debug information off for its tests (`[profile.test] debug = false`, as `fallow-rs/fallow` does), and a binary without it binds no source breakpoint. The override names those packages only, so Cargo keeps every dependency it already compiled.
- * @param plan - The sealed plan; its package names passed {@link CARGO_NAME_PATTERN}, so each is a bare TOML key.
- * @returns The argv after `cargo`.
- * @example cargoTestBuildArgs(plan) // => ['test', '--no-run', '--message-format=json', '--package', 'fallow-types', '--lib', '--config', 'profile.test.package.fallow-types.debug=true']
- */
-function cargoTestBuildArgs(plan: RustTestExecutionPlan): string[] {
-  const targetArgs =
-    plan.target.kind === 'lib'
-      ? ['--lib']
-      : plan.target.kind === 'bin'
-        ? ['--bin', plan.target.name]
-        : ['--test', plan.target.name]
-  return [
-    'test',
-    '--no-run',
-    '--message-format=json',
-    '--package',
-    plan.packageName,
-    ...targetArgs,
-    ...plan.debugInfoPackages.flatMap((packageName) => [
-      '--config',
-      `profile.test.package.${packageName}.debug=true`,
-    ]),
-  ]
+  /** The system whose capture route is taken ({@link captureRustTestEnvironment}). */
+  platform?: NodeJS.Platform
 }
 
 /** Checks whether a Cargo artifact's target kinds match the planned `'lib' | 'bin' | 'test'` kind. */
@@ -218,10 +199,11 @@ function suggestClosestTests(
   )
 }
 
-/** Runs `<executable> --list --format terse` to prove the exact declared `testName` exists in the compiled test binary. */
+/** Runs `<executable> --list --format terse` with the test's own environment and folder (a binary linked to a Rust dynamic library starts only with Cargo's library path) to prove the exact declared `testName` exists in the compiled test binary. */
 async function verifyTestListed(
   executable: string,
   plan: RustTestExecutionPlan,
+  launch: RustTestLaunchEnvironment,
   signal: AbortSignal,
   deps: BuildRustBinaryDependencies,
 ): Promise<void> {
@@ -231,8 +213,8 @@ async function verifyTestListed(
   const end = await runRustCommand({
     executable,
     arguments: ['--list', '--format', 'terse'],
-    cwd: plan.packageRoot,
-    environment: buildRustEnvironment(deps.env ?? process.env),
+    cwd: launch.cwd,
+    environment: launch.environment,
     timeoutMs: RUST_TEST_LIST_TIMEOUT_MS,
     signal,
     maxLineBytes: LIST_MAX_LINE_BYTES,
@@ -281,32 +263,82 @@ async function verifyTestListed(
 }
 
 /**
- * Compiles the planned Cargo test target via `cargo test --no-run --message-format=json`, selects the exact matching test executable, re-verifies source hashes, and confirms `testName` via `<exe> --list --format terse`.
+ * Turns a build that did not exit cleanly into its `RUST_TEST_BUILD_FAILED`: cancelled, timed out, stopped for output over its bounds, or Cargo's own failure with its last stderr lines.
+ * Called by {@link buildAndVerifyRustTestBinary}.
+ * @param end - How `cargo test --no-run` ended.
+ * @param plan - The sealed plan the sentence names.
+ * @returns The error, or `undefined` when Cargo exited 0 and its tree is gone.
+ * @example buildFailureOf({ ending: 'timeout', exit: undefined, treeEnded: true, stderrTail: [] }, plan)?.details // => { reason: 'timeout', cleanupConfirmed: true }
+ */
+function buildFailureOf(
+  end: RustCommandEnd,
+  plan: RustTestExecutionPlan,
+): StudyError | undefined {
+  const target = `${plan.packageName} (${plan.target.kind}:${plan.target.name})`
+  const fail = (message: string, details: Record<string, unknown>) =>
+    new StudyError(
+      'RUST_TEST_BUILD_FAILED',
+      message,
+      undefined,
+      undefined,
+      undefined,
+      { ...details, cleanupConfirmed: end.treeEnded },
+    )
+  if (end.ending === 'cancelled')
+    return fail('Cargo test compilation was cancelled.', {
+      reason: 'cancelled',
+    })
+  if (end.ending === 'timeout')
+    return fail(
+      `Cargo test compilation timed out after ${RUST_TEST_BUILD_TIMEOUT_MS / 1000} s; the test did not run.`,
+      { reason: 'timeout' },
+    )
+  if (end.ending === 'stdout-limit')
+    return fail(
+      `Cargo wrote more build messages for ${target} than Codebook reads (one message over ${CARGO_JSON_MAX_LINE_BYTES} bytes or ${CARGO_JSON_MAX_STDOUT_BYTES} bytes in all), so Codebook ended the build; the test did not run.`,
+      { reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed' },
+    )
+  if (end.exit?.code === 0 && end.treeEnded) return undefined
+  const tail = end.stderrTail.slice(-6).join(' | ')
+  return fail(`Cargo failed to compile ${target}${tail ? `: ${tail}` : '.'}`, {
+    reason: end.treeEnded ? 'build-error' : 'cleanup-unconfirmed',
+    exitCode: end.exit?.code ?? null,
+  })
+}
+
+/**
+ * Compiles the planned Cargo test target via `cargo test --no-run --message-format=json`, selects the exact matching test executable, re-verifies source hashes, asks Cargo for the test's own environment ({@link captureRustTestEnvironment}), and confirms `testName` via `<exe> --list --format terse`.
  *
  * Why it exists: channel-separated streaming JSON parsing handles arbitrarily chunked Cargo output without memory bloat, distinguishes identically named targets across workspace packages via `package_id` and canonical `src_path`, and prevents launching LLDB against missing tests or stale binaries.
  * Called by {@link OwnedRustTestRun} during preparation.
  *
- * @param cargoExecutable - Verified `cargo` executable path.
+ * @param toolchain - Verified `cargo` and `rustc` executable paths.
  * @param plan - Sealed {@link RustTestExecutionPlan}.
  * @param signal - Run cancellation signal.
- * @param deps - Injectable spawner/clock/env for tests.
- * @returns Canonical executable path, SHA-256 identity, and Cargo argv.
+ * @param deps - Injectable spawner/clock/env/platform for tests.
+ * @returns Canonical executable path, SHA-256 identity, Cargo argv, and the environment and folder the debugger starts the test with.
  *
  * @example
  * ```ts
- * const built = await buildAndVerifyRustTestBinary('/usr/bin/cargo', plan, signal)
+ * const built = await buildAndVerifyRustTestBinary({ cargo: '/usr/bin/cargo', rustc: '/usr/bin/rustc' }, plan, signal)
+ * built.launch.cwd // => '/repo/crates/types'
  * ```
  */
 export async function buildAndVerifyRustTestBinary(
-  cargoExecutable: string,
+  toolchain: { cargo: string; rustc: string },
   plan: RustTestExecutionPlan,
   signal: AbortSignal,
   deps: BuildRustBinaryDependencies = {},
 ): Promise<BuiltRustTestBinary> {
-  const cargoArgs = cargoTestBuildArgs(plan)
+  const cargoArgs = [
+    'test',
+    '--no-run',
+    '--message-format=json',
+    ...cargoTestSelectionArgs(plan),
+  ]
   const candidates: Array<{ srcPath: string; executable: string }> = []
   const end = await runRustCommand({
-    executable: cargoExecutable,
+    executable: toolchain.cargo,
     arguments: cargoArgs,
     cwd: plan.workspace,
     environment: buildRustEnvironment(deps.env ?? process.env),
@@ -343,39 +375,8 @@ export async function buildAndVerifyRustTestBinary(
     spawner: deps.spawner,
     clock: deps.clock,
   })
-  if (end.ending === 'cancelled')
-    throw new StudyError(
-      'RUST_TEST_BUILD_FAILED',
-      'Cargo test compilation was cancelled.',
-      undefined,
-      undefined,
-      undefined,
-      { reason: 'cancelled', cleanupConfirmed: end.treeEnded },
-    )
-  if (end.ending === 'timeout')
-    throw new StudyError(
-      'RUST_TEST_BUILD_FAILED',
-      `Cargo test compilation timed out after ${RUST_TEST_BUILD_TIMEOUT_MS / 1000} s.`,
-      undefined,
-      undefined,
-      undefined,
-      { reason: 'timeout', cleanupConfirmed: end.treeEnded },
-    )
-  if (end.ending !== 'exited' || end.exit?.code !== 0 || !end.treeEnded) {
-    const tail = end.stderrTail.slice(-6).join(' | ')
-    throw new StudyError(
-      'RUST_TEST_BUILD_FAILED',
-      `Cargo failed to compile ${plan.packageName} (${plan.target.kind}:${plan.target.name})${tail ? `: ${tail}` : '.'}`,
-      undefined,
-      undefined,
-      undefined,
-      {
-        reason: !end.treeEnded ? 'cleanup-unconfirmed' : 'build-error',
-        exitCode: end.exit?.code ?? null,
-        cleanupConfirmed: end.treeEnded,
-      },
-    )
-  }
+  const failure = buildFailureOf(end, plan)
+  if (failure) throw failure
   const matched: string[] = []
   for (const candidate of candidates) {
     const realSrc = await realpath(candidate.srcPath).catch(() => undefined)
@@ -405,6 +406,21 @@ export async function buildAndVerifyRustTestBinary(
     plan.targetDirectory,
   )
   await recheckPlannedSourceHashes(plan)
-  await verifyTestListed(executable, plan, signal, deps)
-  return { executable, executableSha256, cargoArgs }
+  const captured = await captureRustTestEnvironment(
+    {
+      cargoExecutable: toolchain.cargo,
+      rustcExecutable: toolchain.rustc,
+      plan,
+      executable,
+      signal,
+    },
+    deps,
+  )
+  // Without a capture (Windows) the test starts as before: the allowlisted environment in its package folder.
+  const launch = captured ?? {
+    environment: buildRustEnvironment(deps.env ?? process.env),
+    cwd: plan.packageRoot,
+  }
+  await verifyTestListed(executable, plan, launch, signal, deps)
+  return { executable, executableSha256, cargoArgs, launch }
 }
