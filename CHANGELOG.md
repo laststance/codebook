@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.171.0] - 2026-12-12 (development candidate)
+
+Cycle 0175 ([Issue #440](https://github.com/laststance/codebook/issues/440)), a feature cycle. **Opening a generated LLM Wiki from Antigravity IDE now serves source, settings, update and Q&A citation links under `antigravity-ide://laststance.codebook/` and labels the right-rail entry Open in Antigravity so links open directly in Antigravity instead of VS Code, while durable static pages on disk keep their VS Code fallback (study format 28, MCP API 1.51 unchanged).**
+
+### Added
+
+- **Antigravity Wiki reader links open cited source and settings in Antigravity IDE.** When Antigravity IDE serves a generated LLM Wiki in your browser, Codebook rebinds source citations, inline citations, repository Q&A citations, **Change location** and **Update LLM Wiki** to `antigravity-ide://laststance.codebook/` and labels the right-rail link **Open in Antigravity** above the cited file and line. Static pages on disk keep `vscode://laststance.codebook/` unchanged so any supported editor can still open the same published site, and VS Code, Cursor and Devin Desktop reader behavior stays unchanged.
+- **The Wiki publisher recognizes Antigravity-authored links.** Publishing a Wiki authored in Antigravity normalizes `antigravity-ide://laststance.codebook/` links to the durable `vscode://` static fallback, counts them toward code coverage and page guides, refuses bare `antigravity://` and `antigravity-ide://file/` links, and enforces the same credential-file refusals across all four editor schemes (`vscode://`, `cursor://`, `devin://` and `antigravity-ide://`), however the path is spelled.
+
+### Changed
+
+- **Clicking Update LLM Wiki from an Antigravity-served browser Wiki goes straight to the Agent-panel notice.** In Antigravity, browser update links no longer open a misleading Copilot Chat confirmation dialog before reporting that Agent-panel Wiki handoff is not yet available, and the browser status panel reads `Checking with Antigravity…` and `No response from Antigravity.` while keeping the existing site readable.
+
 ## [0.2.170.0] - 2026-12-12 (development candidate)
 
 Cycle 0174 ([Issue #438](https://github.com/laststance/codebook/issues/438)), a bug-fix cycle. **Opening the Study workspace while a non-page run's live output terminal occupies the left column now adopts that column beside your source in Cursor without timing out, fresh non-page runs no longer fail when VS Code or Cursor auto-locks the new terminal column, and stopping a run stays within its stop deadline even when the editor's layout queue is busy (study format 28, MCP API 1.51 unchanged).**
