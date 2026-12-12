@@ -39,6 +39,7 @@ import {
   REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT,
   REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
   REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS,
+  RUST_TEST_PROFILE,
 } from './constants'
 import { ERROR_RECOVERY, EvidenceIntegrityError, StudyError } from './errors'
 import { expoWebHelp } from './expoWebHelp'
@@ -57,6 +58,7 @@ import { reactScriptsHelp } from './reactScriptsHelp'
 import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
 import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import { rustTestHelp } from './rustTestHelp'
 import { savedSessionHelp } from './savedSessionHelp'
 import { serverRenderHelp } from './serverRenderHelp'
 import type { StudyService } from './service'
@@ -388,6 +390,7 @@ export async function readResource(
     })
   if (uri === 'codebook://help/node-server') return json(nodeServerHelp())
   if (uri === 'codebook://help/node-script') return json(nodeScriptHelp())
+  if (uri === 'codebook://help/rust-test') return json(rustTestHelp())
   if (uri === 'codebook://help/chrome-extension')
     return json(chromeExtensionHelp())
   if (uri === 'codebook://help/node-test')
@@ -574,6 +577,20 @@ export async function readResource(
           ? `pages/${manifestPage[1]}/${manifestPage[2]}`
           : undefined,
       )
+    if (record.profile === RUST_TEST_PROFILE && record.rustTest?.prepared)
+      return readMaskedJsonPage(
+        service,
+        service.uri(record.id, 'manifest'),
+        {
+          profile: RUST_TEST_PROFILE,
+          configurationHash: record.rustTest.prepared.configurationHash,
+          configuration: record.rustTest.prepared.configuration,
+          descriptor: record.rustTest.prepared.descriptor,
+        },
+        manifestPage
+          ? `pages/${manifestPage[1]}/${manifestPage[2]}`
+          : undefined,
+      )
     if (
       record.profile === CHROME_EXTENSION_PROFILE &&
       record.chromeExtension?.prepared
@@ -615,6 +632,7 @@ export async function readResource(
         record.profile === NODE_TEST_PROFILE ||
         record.profile === NODE_SERVER_PROFILE ||
         record.profile === NODE_SCRIPT_PROFILE ||
+        record.profile === RUST_TEST_PROFILE ||
         record.profile === CHROME_EXTENSION_PROFILE
           ? (record.nodeEvents ?? [])
           : (record.runtime?.view().events ?? [])
@@ -754,6 +772,11 @@ export async function readResource(
       throw new StudyError(
         'EVIDENCE_UNAVAILABLE',
         'Script runs have no application images: read the run resource for the stops, the end and the output.',
+      )
+    if (record.profile === RUST_TEST_PROFILE)
+      throw new StudyError(
+        'EVIDENCE_UNAVAILABLE',
+        'Rust test runs have no application images: read the run resource for the stops, the verdict and the output.',
       )
     if (record.profile === NODE_TEST_PROFILE)
       throw new StudyError(

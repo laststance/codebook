@@ -46,6 +46,7 @@ import {
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
   NODE_TEST_PROFILE,
+  RUST_TEST_PROFILE,
   MILLISECONDS_PER_SECOND,
   NATIVE_RUN_AND_DEBUG_VIEW_COMMAND,
   NODE_HISTORY_LEAVE_SETTLE_MS,
@@ -12942,6 +12943,7 @@ export class StudyWorkspace {
       record.profile !== NODE_TEST_PROFILE &&
       record.profile !== NODE_SERVER_PROFILE &&
       record.profile !== NODE_SCRIPT_PROFILE &&
+      record.profile !== RUST_TEST_PROFILE &&
       record.profile !== CHROME_EXTENSION_PROFILE
         ? describeStudy(
             record.profile === REPOSITORY_BROWSER_PROFILE
@@ -13215,11 +13217,12 @@ export class StudyWorkspace {
         UNRETRYABLE_READER_ERROR_KINDS.has(kind),
       ).length,
       nextAction,
-      // A test run and a server run have no browser Study to show.
+      // A test, server, script, Rust test or extension run has no browser Study to show.
       liveProfile:
         live?.profile === NODE_TEST_PROFILE ||
         live?.profile === NODE_SERVER_PROFILE ||
         live?.profile === NODE_SCRIPT_PROFILE ||
+        live?.profile === RUST_TEST_PROFILE ||
         live?.profile === CHROME_EXTENSION_PROFILE
           ? undefined
           : live?.profile,

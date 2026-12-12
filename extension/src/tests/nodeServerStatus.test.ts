@@ -24,6 +24,7 @@ test('codebook_status lists the node-server profile with its action, limits and 
       'node-server',
       'chrome-extension',
       'node-script',
+      'rust-test',
     ],
   )
   const profile = status.profiles[2]!

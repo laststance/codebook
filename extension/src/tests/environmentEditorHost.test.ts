@@ -8,6 +8,7 @@ import type * as EnvironmentModule from '../environment'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { RUST_TEST_ENVIRONMENT_STUBS } from './utils/rustTestEnvironmentStubs'
 
 /**
  * Loads the real environment as the editor with the given application name and URI scheme would run it, on a temporary folder that stands in for the opened repository and the editor's install.
@@ -40,6 +41,7 @@ async function environmentOf(
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       vscode: {
         workspace: {
           isTrusted: true,

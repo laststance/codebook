@@ -20,6 +20,7 @@ import type { RunBunProgram } from '../utils/resolveBunRuntime'
 import { createHarness } from './helpers'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { RUST_TEST_ENVIRONMENT_STUBS } from './utils/rustTestEnvironmentStubs'
 import { within } from './utils/within'
 
 const LIBRARY_TEXT =
@@ -86,6 +87,7 @@ async function bunTestEnvironment(
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => {
           if (!options.nodeAvailable) throw new Error('no node')

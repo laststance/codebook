@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import {
   API_VERSION,
+  CONFIGURED_OBSERVATION_LIMIT,
   RUST_TEST_API,
   RUST_TEST_BUILD_TIMEOUT_MS,
   RUST_TEST_PROFILE,
@@ -39,7 +40,7 @@ export function rustTestHelp() {
     ],
     walkthrough: [
       '1. Read the repository `.rs` files with `codebook_source` and publish an immutable source-only article first.',
-      '2. Call `codebook_start` with `profile: "rust-test"`, `adapter: "cargo-test"`, `testFile`, `testHash`, `testName`, `source` stop (`.rs` path, SHA-256 hash, 1-based line), and concrete `inspections` (local or argument dot-paths such as `order.customer`).',
+      `2. Call \`codebook_start\` with \`profile: "rust-test"\` and a configuration of \`version: 1\`, \`adapter: "cargo-test"\`, the article \`book\` selection, \`testFile\`, \`testHash\`, \`testName\`, the \`source\` stop (\`.rs\` path, SHA-256 hash, 1-based line) and concrete \`inspections\` (local or argument dot-paths such as \`order.customer\`); add \`package\` and \`target\` only when Cargo cannot infer them from \`testFile\`, and up to ${CONFIGURED_OBSERVATION_LIMIT - 1} \`additionalStops\` (each with its own \`anchorIndex\` and \`inspections\`) for later stops in declared order.`,
       '3. When paused, inspect `rustTest.pause` (verified source path/line, captured redacted facts) and native Run and Debug Variables/Call Stack, explain the stop in chat, and continue by copying `rustTest.pause.continueArguments` into `codebook_continue`.',
       '4. Repeat until `rustTest.state === "ended"` (`rustTest.verdict.outcome`: `passed`, `failed`, `ignored`, or `unverified`), or call `codebook_stop` to end cleanly.',
     ],

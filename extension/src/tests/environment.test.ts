@@ -29,6 +29,7 @@ import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import { createCrossRuntimeStudy } from './utils/createCrossRuntimeStudy'
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { RUST_TEST_ENVIRONMENT_STUBS } from './utils/rustTestEnvironmentStubs'
 
 const execFileAsync = promisify(execFile)
 
@@ -41,7 +42,11 @@ test('untrusted, remote and virtual workspaces reject execution before creating 
     env = { remoteName: '' }
   const boundary = await loadModule<typeof EnvironmentModule>(
     resolve(__dirname, '../environment.js'),
-    { './configuredBrowserRun': {}, vscode: { workspace, env } },
+    {
+      './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
+      vscode: { workspace, env },
+    },
   )
   // Act / Assert
   assert.throws(() => boundary.requireWorkspace(), /Trust this workspace/)
@@ -85,6 +90,7 @@ test('a trusted file workspace opened in WSL is accepted and its prerequisites a
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },
@@ -158,6 +164,7 @@ test('a workspace whose root Vitest is older than 4 makes the node-test profile 
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },
@@ -280,6 +287,7 @@ async function createNodeTestEnvironment(
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },
@@ -543,6 +551,7 @@ for (const scenario of [
       resolve(__dirname, '../environment.js'),
       {
         './configuredBrowserRun': {},
+        ...RUST_TEST_ENVIRONMENT_STUBS,
         './utils/resolveExternalNodeExecutable': {
           resolveExternalNodeExecutable: async () => '/external/node',
         },
@@ -631,6 +640,7 @@ async function linuxEnvironmentWithUnsetChrome(context: TestContext) {
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },
@@ -818,6 +828,7 @@ test('the configured environment routes only owned DAP responses and reveals imm
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': { ConfiguredBrowserRun: SelectedRun },
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },
@@ -1114,6 +1125,7 @@ test('a released configured run is dropped when the next one is created, so the 
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': { ConfiguredBrowserRun: OwnedRun },
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },
@@ -1204,6 +1216,7 @@ test('missing Node Chrome and debugger prerequisites identify configuration keys
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       vscode: {
         workspace: {
           isTrusted: true,
@@ -1296,6 +1309,7 @@ test('saved session setup refuses while a Codebook run is live and returns node,
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': { ConfiguredBrowserRun: LiveRun },
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },
@@ -1378,6 +1392,7 @@ test('saved session setup returns the missing Node and Chrome settings when they
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       vscode: {
         workspace: {
           isTrusted: true,
@@ -1466,6 +1481,7 @@ test('a listed Vite app reads not ready with the shared Chrome gap', async (cont
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },
@@ -1535,6 +1551,7 @@ test('a saved session setup at a declared origin without a usable Chrome fails w
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },
