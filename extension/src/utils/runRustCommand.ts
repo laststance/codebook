@@ -4,6 +4,7 @@ import type {
   BuildSpawner,
   BuildSpawnRequest,
 } from './buildProcessTypes'
+import { cancellationOf } from './cancellationOf'
 import { createBuildOutputTail } from './createBuildOutputTail'
 import { createBuildSpawner } from './createBuildSpawner'
 import { endBuildTree } from './endBuildTree'
@@ -169,12 +170,7 @@ export async function runRustCommand(
     },
   })
   const budget = new AbortController()
-  let onCancel = (): void => undefined
-  const cancelled = new Promise<'cancelled'>((resolve) => {
-    onCancel = (): void => resolve('cancelled')
-    if (options.signal.aborted) onCancel()
-    else options.signal.addEventListener('abort', onCancel, { once: true })
-  })
+  const cancellation = cancellationOf(options.signal)
   let exit: BuildProcessExit | undefined
   try {
     const ending = await Promise.race([
@@ -185,7 +181,7 @@ export async function runRustCommand(
       clock
         .delay(options.timeoutMs, budget.signal)
         .then(() => 'timeout' as const),
-      cancelled,
+      cancellation.cancelled,
       limitExceeded,
     ])
     const treeEnded =
@@ -196,6 +192,6 @@ export async function runRustCommand(
     return { ending, exit, treeEnded, stderrTail: stderr.finish() }
   } finally {
     budget.abort()
-    options.signal.removeEventListener('abort', onCancel)
+    cancellation.release()
   }
 }
