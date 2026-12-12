@@ -167,6 +167,40 @@ test('an unknown token is refused', async () => {
   assert.equal(fake.adapters.length, 0)
 })
 
+// protects=a session the editor starts after Codebook stopped its run (a cancelled or timed-out launch revoked the token) is refused with a sentence that says so, not the launch.json one (review F4); fails_when=a revoked token reads as a launch.json entry or starts a debugger; no_claim=how the editor shows the error
+test('a launch whose run was stopped before its debugger started is refused saying so', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const registered = fake.host.registerLaunch(expectedLaunch().expected)
+  registered.revoke()
+
+  // Act
+  const late = () => startAdapter(fake, registered.configuration)
+
+  // Assert
+  assert.throws(late, {
+    message:
+      'This Codebook rust-test run was stopped before its debugger started; nothing ran. Start a new run from Codebook.',
+  })
+  assert.equal(fake.adapters.length, 0)
+})
+
+// protects=a revoked token is remembered for one token lifetime only, so the memory stays bounded and a later start of it reads as no Codebook launch (review F4); fails_when=revoked tokens are kept for ever; no_claim=the 30 s value
+test('a revoked token past its lifetime is refused as a launch.json entry', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const registered = fake.host.registerLaunch(expectedLaunch().expected)
+  registered.revoke()
+  fake.advanceTokenClock(30_001)
+
+  // Act
+  const late = () => startAdapter(fake, registered.configuration)
+
+  // Assert
+  assert.throws(late, { message: NOT_FROM_LAUNCH_JSON })
+  assert.equal(fake.adapters.length, 0)
+})
+
 // protects=a launch.json configuration of the codebook-lldb type without a token starts no debugger; fails_when=a configuration without the owner field is accepted; no_claim=how the editor shows the refusal
 test('a launch.json configuration without a token is refused', async () => {
   // Arrange

@@ -13,6 +13,14 @@ import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
 /** Maximum lifetime of an unclaimed `codebookRustOwner` launch token before automatic expiry. */
 const LAUNCH_TOKEN_TTL_MS = 30_000
 
+/** The refusal of a `codebook-lldb` session no pending launch token names: a `launch.json` entry, or a token Codebook never registered. */
+const NOT_FROM_LAUNCH_JSON =
+  "Codebook Rust debugging is started by Codebook's rust-test run, not directly from launch.json."
+
+/** The refusal of a session whose run Codebook stopped before the editor started it (a cancelled or timed-out launch revoked its token). */
+const STOPPED_BEFORE_START =
+  'This Codebook rust-test run was stopped before its debugger started; nothing ran. Start a new run from Codebook.'
+
 /** Maximum DAP message buffer size (16 MiB) from `lldb-dap` to prevent unbounded growth. */
 const MAX_DAP_BUFFER_BYTES = 16 * 1024 * 1024
 
@@ -554,6 +562,8 @@ type PendingEntry = {
  */
 export class LldbDebugAdapterHost implements vscode.Disposable {
   private readonly pending = new Map<string, PendingEntry>()
+  /** Tokens revoked while still pending, with the time each is forgotten: the editor may still start their session, and its refusal then says the run was stopped. */
+  private readonly revoked = new Map<string, number>()
   /** The adapters this host started whose `lldb-dap` has not exited yet; deactivation ends them. */
   private readonly activeAdapters = new Set<InlineLldbDebugAdapter>()
   private readonly disposable: vscode.Disposable
@@ -609,15 +619,48 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
       configuration,
       getClaimed: () => claimed,
       revoke: (): void => {
-        this.pending.delete(token)
+        // Only a token still pending is remembered: a claimed one has started its session.
+        if (this.pending.delete(token)) this.rememberRevoked(token)
       },
     }
+  }
+
+  /**
+   * Remembers a revoked token for one token lifetime, so a session the editor starts for it late is refused with {@link STOPPED_BEFORE_START}.
+   * Called by the `revoke` of {@link LldbDebugAdapterHost.registerLaunch} for a token still pending.
+   * @param token - The revoked token.
+   * @example this.rememberRevoked(token) // the editor's late start of this token reads that the run was stopped
+   */
+  private rememberRevoked(token: string): void {
+    this.forgetExpiredRevocations()
+    this.revoked.set(token, this.nowMs() + LAUNCH_TOKEN_TTL_MS)
+  }
+
+  /** Forgets each revoked token whose lifetime passed, so the map holds at most the runs of one token lifetime. */
+  private forgetExpiredRevocations(): void {
+    const nowMs = this.nowMs()
+    for (const [token, forgetAtMs] of this.revoked)
+      if (nowMs > forgetAtMs) this.revoked.delete(token)
+  }
+
+  /**
+   * Gives the refusal of a token no pending launch holds: {@link STOPPED_BEFORE_START} for a token revoked within its lifetime, used up by this refusal, else {@link NOT_FROM_LAUNCH_JSON}.
+   * Called by {@link LldbDebugAdapterHost.createDescriptor}.
+   * @param token - The session's `codebookRustOwner` token.
+   * @returns The error the factory throws.
+   * @example this.refusalOfUnheldToken(revokedToken).message // => STOPPED_BEFORE_START
+   */
+  private refusalOfUnheldToken(token: string): Error {
+    this.forgetExpiredRevocations()
+    const wasRevoked = this.revoked.delete(token)
+    return new Error(wasRevoked ? STOPPED_BEFORE_START : NOT_FROM_LAUNCH_JSON)
   }
 
   /** Deactivation: refuses later launches, forgets pending tokens, and ends every adapter whose `lldb-dap` still runs, also one the editor disposed already (SIGTERM to its own group; `dispose` cannot wait). */
   dispose(): void {
     this.closed = true
     this.pending.clear()
+    this.revoked.clear()
     this.disposable.dispose()
     for (const adapter of this.activeAdapters) adapter.dispose()
     this.activeAdapters.clear()
@@ -628,14 +671,9 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
   ): vscode.DebugAdapterDescriptor {
     const token = session.configuration.codebookRustOwner
     if (this.closed || typeof token !== 'string')
-      throw new Error(
-        "Codebook Rust debugging is started by Codebook's rust-test run, not directly from launch.json.",
-      )
+      throw new Error(NOT_FROM_LAUNCH_JSON)
     const entry = this.pending.get(token)
-    if (!entry)
-      throw new Error(
-        "Codebook Rust debugging is started by Codebook's rust-test run, not directly from launch.json.",
-      )
+    if (!entry) throw this.refusalOfUnheldToken(token)
     // Consume token atomically before any further validation so a failed or replayed token cannot be retried.
     this.pending.delete(token)
     if (this.nowMs() > entry.expiresAtMs)
