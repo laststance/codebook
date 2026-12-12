@@ -500,6 +500,37 @@ test('continuing a Rust test pause with its arguments continues it through the r
   ])
 })
 
+// protects=two codebook_continue calls with the same arguments sent close together resume the pause once: the first is accepted and answers the next stop, the second is answered STALE_PAUSE from the run's reservation, which the service passes on; fails_when=the second resumes the test again or is answered another code; no_claim=the run's reservation itself (the run's own tests)
+test('two continues of the same Rust test pause resume it once and answer the second STALE_PAUSE', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { service, record, run } = await startFakeRustTestRun(harness)
+  run.pauseAt(0)
+  const { continueArguments } = (await runJson(service, record)).rustTest
+
+  // Act
+  const first = service.continueToNextState(continueArguments)
+  const second = await service
+    .continueToNextState(continueArguments)
+    .catch((error: unknown) => error)
+  await waitUntil(
+    () => run.view().state === 'running',
+    'the first continuation resumed the test',
+  )
+  run.pauseAt(1)
+  const firstAnswer = await first
+
+  // Assert
+  assert.equal('next' in firstAnswer && firstAnswer.next, 'paused')
+  assert.ok(second instanceof StudyError)
+  assert.equal(second.code, 'STALE_PAUSE')
+  assert.deepEqual(run.calls, [
+    'prepare',
+    `continue:${FAKE_RUST_SESSION_ID}:${FAKE_RUST_THREAD_ID}:1`,
+  ])
+})
+
 /** Continues the first pause with `answer: "next"`, drives the fake once the run resumed, and gives the answer. */
 async function continueToNext(
   drive: (
@@ -590,12 +621,13 @@ test('continuing with answer next answers failure when the run fails meanwhile',
 
 // ------------------------------------------------------------------ failure
 
-// protects=the run's own failure becomes the run's error with the private roots hidden, and the run is released once however many changes follow; fails_when=the workspace path reaches the error, the failure stays unreleased, or a later change releases it again; no_claim=the run's own wording
+// protects=the run's own failure becomes the run's error with the private roots hidden, and the run is released once however many changes and maintenance turns follow while that release is still under way and after it; fails_when=the workspace path reaches the error, the failure stays unreleased, or a change during the held release or after it starts a second release; no_claim=the run's own wording
 test('a Rust test run failure becomes the run error without private paths and releases the run once', async (context) => {
   // Arrange
   const harness = await createRustTestHarness()
   context.after(() => harness.close())
   const { service, record, run } = await startFakeRustTestRun(harness)
+  run.holdsStop = true
 
   // Act
   run.fail(
@@ -604,6 +636,14 @@ test('a Rust test run failure becomes the run error without private paths and re
       `Cargo did not compile ${harness.directory}/src/lib.rs.`,
     ),
   )
+  await waitUntil(
+    () => run.calls.includes('stop'),
+    'the failed run is being released',
+  )
+  // The first release is held open while the run changes again.
+  run.change({ outputTail: ['output during the release'] })
+  service.maintain()
+  run.stopGate.resolve()
   await waitUntil(() => record.stopped, 'the failed run released')
   run.change({ outputTail: ['late output'] })
   service.maintain()
@@ -612,6 +652,28 @@ test('a Rust test run failure becomes the run error without private paths and re
   assert.equal(record.error?.code, 'RUST_TEST_BUILD_FAILED')
   assert.equal(record.error?.message.includes(harness.directory), false)
   assert.equal(run.calls.filter((call) => call === 'stop').length, 1)
+})
+
+// protects=a failure the run reports inside prepare() (a build that failed) becomes the run's error and releases the run once, although that release starts while the record is not prepared and waits for the preparation it was called from; fails_when=the release hangs on its own preparation, stops the run twice, keeps a listener, or the run reads another word than failed; no_claim=the run's own build
+test('a Rust test that fails inside its preparation becomes the run error and is released once', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const run = new FakeRustTestRuntime()
+  run.prepareFailure = new StudyError(
+    'RUST_TEST_BUILD_FAILED',
+    'Cargo did not compile the test target.',
+  )
+
+  // Act
+  const { service, record } = await startFakeRustTestRun(harness, { run })
+  await waitUntil(() => record.stopped, 'the failed preparation released')
+
+  // Assert
+  assert.equal(record.error?.code, 'RUST_TEST_BUILD_FAILED')
+  assert.deepEqual(run.calls, ['prepare', 'stop'])
+  assert.equal(run.listenerCount, 0)
+  assert.equal(service.state(record).state, 'failed')
 })
 
 // ------------------------------------------------------------------ stop
@@ -636,6 +698,54 @@ test('stopping a Rust test run releases it through the run and drops the subscri
   assert.equal(run.listenerCount, 0)
   assert.equal(record.stopped, true)
   assert.equal(state.state, 'stopped')
+})
+
+// protects=codebook_stop while the run prepares (a Cargo build under way) stops the run at once, so its preparation settles and the stop answers stopped with no error; fails_when=the stop waits on a preparation that never ends, the run reads failed, or the run is stopped twice; no_claim=the run's own abort of Cargo
+test('stopping a Rust test during its preparation ends the preparation and reads stopped', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const run = new FakeRustTestRuntime()
+  run.holdsPrepare = true
+  const { service, record } = await startFakeRustTestRun(harness, {
+    run,
+    awaits: false,
+  })
+  await waitUntil(
+    () => run.calls.includes('prepare'),
+    'the run started preparing',
+  )
+
+  // Act
+  const state = await service.stop({
+    instanceId: service.instanceId,
+    runId: record.id,
+  })
+
+  // Assert
+  assert.deepEqual(run.calls, ['prepare', 'stop'])
+  assert.equal(record.error, undefined)
+  assert.equal(record.stopped, true)
+  assert.equal(run.listenerCount, 0)
+  assert.equal(state.state, 'stopped')
+})
+
+// protects=shutting the service down (the editor window closes) releases a live Rust test run through run.stop() and drops the subscription, so no debugger or test process outlives the window; fails_when=the shutdown leaves the run unstopped or a listener on it; no_claim=the run's teardown of processes
+test('shutting the service down releases a paused Rust test run', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { service, record, run } = await startFakeRustTestRun(harness)
+  run.pauseAt(0)
+
+  // Act
+  await service.shutdown()
+
+  // Assert
+  assert.deepEqual(run.calls, ['prepare', 'stop'])
+  assert.equal(run.listenerCount, 0)
+  assert.equal(record.stopped, true)
+  assert.equal(service.state(record).state, 'stopped')
 })
 
 // protects=a run.stop() that throws (a process that may still be alive) fails the stop, leaves the run unstopped with stop offered again, and a second stop succeeds; fails_when=the failed stop is swallowed, the record reads stopped or the retry is refused; no_claim=the wording of the failure

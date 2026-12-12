@@ -1,4 +1,4 @@
-import type { StudyError } from '../../errors'
+import { StudyError } from '../../errors'
 import type { PauseIdentity } from '../../runtimeSupport/pauseGate'
 import type { RustTestRuntime, RustTestView } from '../../rustTestRuntimeTypes'
 import type { RustLibtestVerdict } from '../../utils/parseRustTestOutput'
@@ -18,15 +18,20 @@ export const FAKE_RUST_THREAD_ID = 7
  */
 export class FakeRustTestRuntime implements RustTestRuntime {
   readonly id = 'fake-rust-run'
-  /** Each call the service made, in order; a continuation names the identity it was given. */
+  /** Each call the service made, in order; a continuation names the identity it was given, and only an accepted one is listed. */
   readonly calls: string[] = []
   /** Makes `prepare()` report this as the run's own failure and reject with it. */
   prepareFailure?: StudyError
+  /** Holds `prepare()` until the test settles it or a `stop()` ends the preparation, as a Cargo build that takes time. */
+  readonly prepareGate = defer<void>()
+  holdsPrepare = false
   /** Holds `stop()` until the test settles it, as a debugger teardown that takes time. */
   readonly stopGate = defer<void>()
   holdsStop = false
   /** Makes `stop()` reject once its gate (if held) settled, as a process that may still be alive. */
   stopFailure?: Error
+  /** The pause generation a continuation reserved, as the real run reserves it before its first await. */
+  private continuedGeneration?: number
   private current: RustTestView = {
     state: 'preparing',
     testFile: 'src/lib.rs',
@@ -51,6 +56,9 @@ export class FakeRustTestRuntime implements RustTestRuntime {
 
   async prepare(): Promise<void> {
     this.calls.push('prepare')
+    if (this.holdsPrepare) await this.prepareGate.promise
+    // A stop that arrived during the preparation is the run's end, as the real run's.
+    if (this.current.state === 'stopped') return
     if (this.prepareFailure) {
       this.change({ state: 'failed', runFailure: this.prepareFailure })
       throw this.prepareFailure
@@ -76,14 +84,25 @@ export class FakeRustTestRuntime implements RustTestRuntime {
   }
 
   async continue(pause: PauseIdentity): Promise<void> {
+    // A second continuation of the pause being continued is refused, as the real run reserves the pause before it resumes the debugger.
+    if (this.continuedGeneration === pause.generation)
+      throw new StudyError(
+        'STALE_PAUSE',
+        'That is not the current pause of the Rust test; read the run resource for the current state.',
+      )
+    this.continuedGeneration = pause.generation
     this.calls.push(
       `continue:${pause.sessionId}:${pause.threadId}:${pause.generation}`,
     )
+    // The pause stays in the view until the debugger answered the resume, as the real run's does.
+    await Promise.resolve()
     this.change({ state: 'running', pause: undefined })
   }
 
   async stop(): Promise<void> {
     this.calls.push('stop')
+    // A stop ends a preparation under way.
+    this.prepareGate.resolve()
     if (this.holdsStop) await this.stopGate.promise
     if (this.stopFailure) throw this.stopFailure
     // A test that exited keeps its end; any other run reads stopped.
