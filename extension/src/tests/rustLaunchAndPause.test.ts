@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import type { DebugProtocol } from '@vscode/debugprotocol'
 import type * as vscode from 'vscode'
 
 import { StudyError } from '../errors'
@@ -661,4 +662,37 @@ test('a hit naming a stop and a learner breakpoint moved onto its line is the le
     harness.heard.learner[0]?.reason,
     'Paused on a line that also holds a breakpoint of the learner; the pause is theirs.',
   )
+})
+
+// protects=an `important` output of lldb-dap (its warning that LLDB has no Rust language plugin, sent at every run) reaches the editor as `console` output with the same text, so it lands in the Debug Console and raises no notification, while the test's stdout reaches the editor unchanged (native run in Cursor on the QA build of 681c5917b); fails_when=the adapter passes the `important` category on to the editor, or changes another category; no_claim=how a real editor shows each category
+test('an important output of lldb-dap reaches the editor as console output with the same text', async () => {
+  // Arrange
+  const harness = await launchHarness()
+  await launchOf(harness)
+  const dap = dapOf(harness)
+
+  // Act
+  dap.event('output', {
+    category: 'important',
+    output:
+      'warning: This version of LLDB has no plugin for the language "rust". Inspection of frame variables will be limited.',
+  })
+  dap.event('output', { category: 'stdout', output: 'running 1 test\r\n' })
+
+  // Assert
+  const outputs = harness.editorEvents
+    .filter(
+      (message) =>
+        message.type === 'event' &&
+        (message as DebugProtocol.Event).event === 'output',
+    )
+    .map((message) => plain((message as DebugProtocol.OutputEvent).body))
+  assert.deepEqual(outputs, [
+    {
+      category: 'console',
+      output:
+        'warning: This version of LLDB has no plugin for the language "rust". Inspection of frame variables will be limited.',
+    },
+    { category: 'stdout', output: 'running 1 test\r\n' },
+  ])
 })

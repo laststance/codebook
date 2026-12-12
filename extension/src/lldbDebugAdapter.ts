@@ -231,6 +231,34 @@ function parseDapBody(rawBody: string): DebugProtocol.ProtocolMessage | string {
   return parsed as DebugProtocol.ProtocolMessage
 }
 
+/**
+ * Gives the message the editor receives for one message `lldb-dap` sent: an `output` event of category `important` goes on with category `console`, its text unchanged; every other message goes on as it came.
+ * Why it exists: the editor shows an `important` output as a notification, and `lldb-dap` sends one at every Rust run (`warning: This version of LLDB has no plugin for the language "rust"…`) although Codebook's formatters read the values; in the Debug Console it raises nothing. The rule is the category, never the text.
+ * Called by {@link InlineLldbDebugAdapter} for each message before the editor gets it; the owner still receives the message as `lldb-dap` sent it.
+ * @param message - The message `lldb-dap` sent.
+ * @returns The message for the editor.
+ * @example
+ * editorMessageOf({ seq: 4, type: 'event', event: 'output', body: { category: 'important', output: 'warning: …' } })
+ * // => { seq: 4, type: 'event', event: 'output', body: { category: 'console', output: 'warning: …' } }
+ */
+function editorMessageOf(
+  message: DebugProtocol.ProtocolMessage,
+): DebugProtocol.ProtocolMessage {
+  if (
+    message.type !== 'event' ||
+    (message as DebugProtocol.Event).event !== 'output'
+  )
+    return message
+  const output = message as DebugProtocol.OutputEvent
+  const body: DebugProtocol.OutputEvent['body'] | undefined = output.body
+  if (body?.category !== 'important') return message
+  const consoleOutput: DebugProtocol.OutputEvent = {
+    ...output,
+    body: { ...body, category: 'console' },
+  }
+  return consoleOutput
+}
+
 /** Canonicalizes a path best-effort via `realpathSync` for workspace ownership checks. */
 function tryCanonicalPath(target: string): string {
   try {
@@ -530,7 +558,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       this.expected.onDapEvent(parsed as DebugProtocol.Event)
     else if (parsed.type === 'response')
       this.expected.onDapResponse(parsed as DebugProtocol.Response)
-    if (!this.disposed) this.emitter.fire(parsed)
+    if (!this.disposed) this.emitter.fire(editorMessageOf(parsed))
   }
 }
 
