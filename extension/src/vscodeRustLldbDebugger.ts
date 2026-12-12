@@ -401,10 +401,10 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       await raceWithTimeout(
         Promise.race([
           Promise.resolve(
-            this.editor.debug.startDebugging(
-              folder,
-              registration.configuration,
-            ),
+            this.editor.debug.startDebugging(folder, {
+              ...registration.configuration,
+              internalConsoleOptions: 'neverOpen',
+            }),
           ).then((didStart) =>
             didStart ? release.promise : Promise.reject(notStarted),
           ),

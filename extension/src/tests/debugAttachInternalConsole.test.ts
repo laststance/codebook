@@ -88,7 +88,7 @@ function findStartDebuggingCalls(
   return found
 }
 
-// Value: protects=bottom panel staying closed across every Codebook debug attach (all 6 `startDebugging` call sites in `extension/src/` pass `internalConsoleOptions: 'neverOpen'` as a final object-literal property via TypeScript AST verification); fails_when=any existing or newly added `startDebugging` call omits `internalConsoleOptions: 'neverOpen'`, comments it out, or overrides it via a trailing spread; no_claim=runtime debugger adapter behavior in the real editor host (verified by Native QA in Space)
+// Value: protects=bottom panel staying closed across every Codebook debug attach (all 7 `startDebugging` call sites in `extension/src/` pass `internalConsoleOptions: 'neverOpen'` as a final object-literal property via TypeScript AST verification); fails_when=any existing or newly added `startDebugging` call omits `internalConsoleOptions: 'neverOpen'`, comments it out, or overrides it via a trailing spread; no_claim=runtime debugger adapter behavior in the real editor host (verified by Native QA in Space)
 test('every vscode.debug.startDebugging call in extension/src/ sets internalConsoleOptions to neverOpen', async () => {
   // Arrange
   const files = await listProductionSources(srcRoot)
@@ -111,6 +111,7 @@ test('every vscode.debug.startDebugging call in extension/src/ sets internalCons
       'runtimeSupport/hostBrowser.ts',
       'vscodeChromeExtensionDebugger.ts',
       'vscodeNodeServerDebugger.ts',
+      'vscodeRustLldbDebugger.ts',
     ],
   )
   assert.deepEqual(
