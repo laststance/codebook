@@ -2115,7 +2115,7 @@ export const RUST_TOOLCHAIN_PROBE_TIMEOUT_MS = 5_000
 export const RUST_TOOLCHAIN_PROBE_MAX_LINE_BYTES = 16_384
 /** Maximum bytes accepted from all of a Rust tool version or path probe's stdout. */
 export const RUST_TOOLCHAIN_PROBE_MAX_STDOUT_BYTES = 65_536
-/** The longest first line of a Rust tool's `--version` answer that counts as its version; with a longer one the probe tries the next candidate. */
+/** The longest version read from a Rust tool's `--version` answer (its first line; for `lldb-dap` the line that holds `version`, with the `liblldb:` build) that counts as its version; with a longer one the probe tries the next candidate. */
 export const RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS = 200
 /** Maximum length of a Rust test path (`module::submod::test_name`) accepted in a configuration. */
 export const RUST_TEST_NAME_LIMIT_CHARS = 240

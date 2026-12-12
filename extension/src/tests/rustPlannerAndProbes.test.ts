@@ -18,6 +18,10 @@ import {
   planRustTestExecution,
   type RustTestExecutionPlan,
 } from '../utils/planRustTestExecution'
+import {
+  probeRustToolchain,
+  type RustToolProbe,
+} from '../utils/resolveRustToolchain'
 import { sleepUntilAborted } from '../utils/sleepUntilAborted'
 import { waitWithin } from '../utils/waitWithin'
 
@@ -518,4 +522,76 @@ test('codebook_status answers within its wait while the Rust toolchain probe sti
       developerMode: 'enabled',
     },
   })
+})
+
+/** The answer of `lldb-dap --version` from Apple Command Line Tools 26.6, line by line, as the probe gives it (trimmed). */
+const COMMAND_LINE_TOOLS_LLDB_DAP_ANSWER = [
+  'lldb-dap: LLVM (http://llvm.org/):',
+  '  LLVM version 21.0.0',
+  '  Optimized build.',
+  'liblldb: lldb-2100.0.17.203',
+  'Apple Swift version 6.3.3 (…)',
+].join('\n')
+
+/**
+ * Probes the toolchain of a Mac with Cargo and rustc whose Command Line Tools' `lldb-dap` answers `--version` as given; no program runs.
+ * @param lldbDapAnswer - What `lldb-dap --version` prints.
+ * @returns The toolchain status.
+ */
+function probeWithLldbDapAnswer(
+  lldbDapAnswer: string,
+): Promise<RustToolchainStatus> {
+  const answers: Record<string, string> = {
+    'cargo --version': 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
+    'rustc --version': 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
+    '/usr/bin/xcrun --find lldb-dap':
+      '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
+    '/Library/Developer/CommandLineTools/usr/bin/lldb-dap --version':
+      lldbDapAnswer,
+    '/usr/sbin/DevToolsSecurity -status':
+      'Developer mode is currently enabled.',
+  }
+  const probe: RustToolProbe = async (program, args) => {
+    const stdout = answers[`${program} ${args.join(' ')}`]
+    return { ok: stdout !== undefined, stdout: stdout ?? '' }
+  }
+  return probeRustToolchain('/repo', new AbortController().signal, {
+    probe,
+    platform: 'darwin',
+    home: '/Users/learner',
+    env: {},
+    fileExists: async () => true,
+  })
+}
+
+// protects=codebook_status names lldb-dap's version from the line that holds it, with the liblldb build, not the header line Apple's lldb-dap prints first (observed in Cursor on the QA build of 681c5917b: "lldb-dap: LLVM (http://llvm.org/):"); fails_when=the first line is read as the version; no_claim=the output of LLVM releases other than Command Line Tools 26.6
+test('lldb-dap reads its LLVM version and liblldb build, not the header line', async () => {
+  // Arrange
+  const answer = COMMAND_LINE_TOOLS_LLDB_DAP_ANSWER
+
+  // Act
+  const status = await probeWithLldbDapAnswer(answer)
+
+  // Assert
+  assert.equal(status.ready, true)
+  assert.equal(
+    status.lldbDapVersion,
+    'LLVM version 21.0.0 (lldb-2100.0.17.203)',
+  )
+  assert.equal(status.cargoVersion, 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)')
+})
+
+// protects=an lldb-dap that answers --version in one line is named by that line, whether or not it holds the word version; fails_when=a one-line answer is dropped or rewritten; no_claim=which lldb-dap releases print one line
+test('a one-line lldb-dap version answer reads that line', async () => {
+  // Arrange
+  const withVersionWord = 'lldb-dap version 21.0.0'
+  const withoutVersionWord = 'lldb-dap 21.0.0'
+
+  // Act
+  const first = await probeWithLldbDapAnswer(withVersionWord)
+  const second = await probeWithLldbDapAnswer(withoutVersionWord)
+
+  // Assert
+  assert.equal(first.lldbDapVersion, 'lldb-dap version 21.0.0')
+  assert.equal(second.lldbDapVersion, 'lldb-dap 21.0.0')
 })

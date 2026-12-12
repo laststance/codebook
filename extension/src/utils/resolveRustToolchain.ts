@@ -103,7 +103,43 @@ function cargoBinaryCandidates(
 }
 
 /**
+ * Reads the version of a tool that prints it on one line (`cargo --version`, `rustc --version`): the first line.
+ * Called by {@link findToolByVersion} by default, and by {@link lldbDapVersionOf} when no line names a version.
+ * @param stdout - The trimmed output of `--version`.
+ * @returns The first line, trimmed; empty for an empty output.
+ * @example firstLineOf('cargo 1.100.0 (8f1c2a3b4 2026-11-14)') // => 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)'
+ */
+function firstLineOf(stdout: string): string {
+  return stdout.split('\n')[0]?.trim() ?? ''
+}
+
+/**
+ * Reads the version of `lldb-dap --version`, whose first line is only a header (`lldb-dap: LLVM (http://llvm.org/):`); called by {@link findLldbDap} through {@link findToolByVersion}.
+ * @param stdout - The trimmed output of `lldb-dap --version`.
+ * @returns
+ * - The first line that holds `version`, trimmed, followed by the `liblldb:` line's value in parentheses when there is one
+ * - The first line ({@link firstLineOf}) when no line holds `version`
+ * @example
+ * lldbDapVersionOf('lldb-dap: LLVM (http://llvm.org/):\n  LLVM version 21.0.0\n  Optimized build.\nliblldb: lldb-2100.0.17.203\nApple Swift version 6.3.3') // => 'LLVM version 21.0.0 (lldb-2100.0.17.203)'
+ * lldbDapVersionOf('lldb-dap 21.0.0') // => 'lldb-dap 21.0.0'
+ */
+function lldbDapVersionOf(stdout: string): string {
+  const lines = stdout.split('\n').map((line) => line.trim())
+  const versionLine = lines.find((line) => line.includes('version'))
+  if (!versionLine) return firstLineOf(stdout)
+  const liblldb = lines
+    .find((line) => line.startsWith('liblldb:'))
+    ?.slice('liblldb:'.length)
+    .trim()
+  return liblldb ? `${versionLine} (${liblldb})` : versionLine
+}
+
+/**
  * Finds the first executable candidate whose `--version` succeeds.
+ * @param candidates - The programs to try, in order.
+ * @param probe - The tool probe.
+ * @param cwd - The folder the probe runs in.
+ * @param readVersion - Reads the version from the output: {@link firstLineOf} unless the tool prints a header first ({@link lldbDapVersionOf}).
  * @returns The tool; `timed-out` when a candidate ran but did not answer in time (a busy machine, not a missing tool); `missing` otherwise.
  * @example await findToolByVersion(['cargo'], probe, '/tmp/probe') // => { status: 'found', executable: 'cargo', version: 'cargo 1.100.0 (…)' }
  */
@@ -111,17 +147,18 @@ async function findToolByVersion(
   candidates: readonly string[],
   probe: RustToolProbe,
   cwd: string,
+  readVersion: (stdout: string) => string = firstLineOf,
 ): Promise<RustToolLookup> {
   let didAnyTimeOut = false
   for (const candidate of candidates) {
     const result = await probe(candidate, ['--version'], cwd)
-    const firstLine = result.stdout.split('\n')[0]?.trim() ?? ''
+    const version = readVersion(result.stdout)
     if (
       result.ok &&
-      firstLine.length > 0 &&
-      firstLine.length <= RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS
+      version.length > 0 &&
+      version.length <= RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS
     )
-      return { status: 'found', executable: candidate, version: firstLine }
+      return { status: 'found', executable: candidate, version }
     if (result.timedOut) didAnyTimeOut = true
   }
   return { status: didAnyTimeOut ? 'timed-out' : 'missing' }
@@ -259,7 +296,7 @@ async function findLldbDap(
       'lldb-vscode',
     )
   }
-  return findToolByVersion(candidates, probe, cwd)
+  return findToolByVersion(candidates, probe, cwd, lldbDapVersionOf)
 }
 
 /** Checks macOS Developer Mode (`DevToolsSecurity -status`) so disabled Developer Mode fails fast instead of hanging `lldb-dap`. */
