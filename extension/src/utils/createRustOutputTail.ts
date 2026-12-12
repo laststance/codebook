@@ -4,10 +4,11 @@ import {
 } from '../constants'
 
 import { escapeRustControlCharacters } from './escapeRustControlCharacters'
+import { redactSecretText } from './redactSecretText'
 
 /** The last lines a Rust test wrote, as the run resource shows them. */
 export type RustOutputTail = {
-  /** Takes one masked chunk of the test's output. */
+  /** Takes one chunk of the test's output, as the channel's streaming redactor released it. */
   push(text: string, channel: 'stdout' | 'stderr'): void
   /** Ends the unfinished last line of each channel, once no more output can come (the test exited, the run failed or was stopped). */
   flush(): void
@@ -17,8 +18,8 @@ export type RustOutputTail = {
 
 /**
  * Keeps a rolling tail of everything a Rust test wrote, so the chat reads the end of the run (the panic, libtest's summary) however much the test printed before it.
- * Each channel is framed into lines on its own (an unfinished line waits for its end, so a line split across output events reads as one); a stderr line is marked `[stderr] `. A line keeps its first {@link RUST_OUTPUT_TAIL_LINE_CHARS} characters, so memory stays bounded, then loses its private roots, and then shows each control or bidirectional formatting character as Rust escapes it ({@link escapeRustControlCharacters}: a color sequence reads `\u{1b}[31m`); nothing else of it changes, so the chat quotes the line as the test wrote it.
- * Called by {@link OwnedRustTestRun} for each masked output chunk; the libtest verdict reads its own bounded copy of stdout, never this tail.
+ * Each channel is framed into lines on its own (an unfinished line waits for its end, so a line split across output events reads as one); a stderr line is marked `[stderr] `. Each whole line is masked once more ({@link redactSecretText}), since the stream's redactor releases the first character of a secret's start that a chunk boundary cut off and then cannot recognize the rest; the line then keeps its first {@link RUST_OUTPUT_TAIL_LINE_CHARS} characters, so memory stays bounded, then loses its private roots, and then shows each control or bidirectional formatting character as Rust escapes it ({@link escapeRustControlCharacters}: a color sequence reads `\u{1b}[31m`); nothing else of it changes, so the chat quotes the line as the test wrote it.
+ * Called by {@link OwnedRustTestRun} for each chunk a channel's redactor released; the libtest verdict reads its own bounded copy of stdout, never this tail.
  * @param hideRoots - Hides the window's private folders in a kept line ({@link createRootHider}); without it a line keeps them.
  * @returns A fresh tail; one per run.
  * @example
@@ -35,7 +36,9 @@ export function createRustOutputTail(
   const keep = (line: string, channel: 'stdout' | 'stderr'): void => {
     // An empty stderr line carries nothing worth a marked line of its own.
     if (channel === 'stderr' && !line) return
-    const marked = channel === 'stderr' ? `[stderr] ${line}` : line
+    // The whole line is masked before the cut, so a secret the cut would split is still seen whole.
+    const masked = redactSecretText(line)
+    const marked = channel === 'stderr' ? `[stderr] ${masked}` : masked
     // The line is cut before its roots are hidden, so text past the cut never moves into the kept part; escaping comes last, so a root is matched as written.
     kept.push(
       escapeRustControlCharacters(

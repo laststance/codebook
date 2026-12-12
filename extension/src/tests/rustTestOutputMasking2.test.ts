@@ -9,6 +9,9 @@ import {
 
 // Credential-shaped fixtures are joined at run time, so this file holds no literal a secret scanner takes for a real credential.
 const PEM_HEADER = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ')
+/** A GitHub-shaped token: the prefix and 24 characters, long enough for the token rule. */
+const GITHUB_TOKEN = ['ghp', 'pw'.repeat(12)].join('_')
+
 /** libtest's summary line of the fixture's test passing. */
 const PASSED_SUMMARY =
   'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s'
@@ -28,6 +31,21 @@ function piecesOf(text: string, size: number): string[] {
     pieces.push(text.slice(start, start + size))
   return pieces
 }
+
+// protects=a token the stream redactor releases in two parts because an output event ends right after its first character (`using g` + `hp_…`) reaches rustTest.outputTail masked, since the tail masks each whole line once more; fails_when=the tail keeps the redactor's output as released, so the joined line shows the whole token; no_claim=the output terminal, which still shows such a token (the shared redactor holds a possible start only from two characters)
+test('a token cut right after its first character reaches the output tail masked', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output('using g')
+  harness.debug.output(`${GITHUB_TOKEN.slice(1)} accepted\r\n`)
+
+  // Assert
+  assert.deepEqual(harness.run.view().outputTail, ['using [masked] accepted'])
+})
 
 // protects=a test that prints a private-key header with no END line (a test of malformed PEM) and then passes reads passed, since the verdict reads the test's stdout as written; the tail still masks from the header on; fails_when=the verdict reads the masked stream, whose redactor holds and masks everything after the open header, libtest's summary with it, so the verdict reads unverified; no_claim=a header printed inside libtest's own status line
 test('an unterminated private-key header the test prints leaves a passing test passed', async (context) => {
