@@ -8,6 +8,7 @@ import {
 } from '../constants'
 import type { RepositoryInspection } from '../repositoryConfigSchemas'
 
+import { escapeRustControlCharacters } from './escapeRustControlCharacters'
 import type { NodeTestFact } from './inspectNodeTestVariables'
 import { redactInspectedValue } from './redactInspectedValue'
 import { findSecretSiblingIndexes } from './secretShapes'
@@ -97,7 +98,7 @@ async function walkRustPath(
 }
 
 /**
- * Turns one walked variable into its fact: the redacted value or type, the type kept when short enough.
+ * Turns one walked variable into its fact: the redacted value or type with its control characters escaped ({@link escapeRustControlCharacters}), the type kept when short enough.
  * Called by {@link inspectRustVariables} for each declared inspection.
  * @param inspection - The declared path and mode.
  * @param match - The variable the path reached, and whether a sibling names it a secret.
@@ -112,7 +113,10 @@ function factOf(
   const rawDisplay =
     inspection.mode === 'type' ? match?.variable.type : match?.variable.value
   if (!match || rawDisplay === undefined) return undefined
-  const display = redactedDisplayOf(inspection, match.siblingSecret, rawDisplay)
+  // Masked first, on the value as the debugger read it; then a line break or a tab is written as Rust writes it, so no later step can turn it into a space.
+  const display = escapeRustControlCharacters(
+    redactedDisplayOf(inspection, match.siblingSecret, rawDisplay),
+  )
   if (
     !display ||
     display.length > REPOSITORY_LITERAL_LIMIT_CHARS ||
@@ -172,7 +176,7 @@ function keptTypeOf(type: string | undefined): { type?: string } {
  * @param scopes - DAP scopes returned for the verified top frame.
  * @param inspections - Declared paths and modes (`value` or `type`) from the run configuration.
  * @param signal - Aborts reads immediately when the pause resumes or the run stops.
- * @returns Captured redacted facts and any required inspections (`<mode>:<path>`) that were unavailable.
+ * @returns Captured redacted facts, each display with its control characters written as Rust escapes them, and any required inspections (`<mode>:<path>`) that were unavailable.
  *
  * @example
  * ```ts

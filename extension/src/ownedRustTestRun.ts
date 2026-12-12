@@ -58,6 +58,7 @@ import {
 import { RunChangeListeners } from './utils/RunChangeListeners'
 import { RunningTimeLimit, type RunClock } from './utils/runningTimeLimit'
 import type { CauseRoots } from './utils/sanitizeCause'
+import { createRootHider } from './utils/sanitizeCause'
 import type {
   RustDebuggerStop,
   RustLldbLaunchInput,
@@ -135,6 +136,8 @@ export class OwnedRustTestRun implements RustTestRuntime {
     stdout: createOutputRedactor(),
     stderr: createOutputRedactor(),
   }
+  /** Hides the window's private folders in what the test wrote and in what a stop captured ({@link createRootHider}); the projection quotes both as kept. */
+  private readonly hideRoots: (text: string) => string
   private readonly outputTail: RustOutputTail
   private outputBytes = 0
   /** Whether the verdict's input reached {@link RUST_TEST_VERDICT_OUTPUT_MAX_BYTES}; from then on it is frozen and the verdict reads unverified. */
@@ -154,7 +157,10 @@ export class OwnedRustTestRun implements RustTestRuntime {
 
   constructor(private readonly deps: OwnedRustTestRunDependencies) {
     this.id = deps.runId
-    this.outputTail = createRustOutputTail(deps.privateRoots)
+    this.hideRoots = deps.privateRoots
+      ? createRootHider(deps.privateRoots)
+      : (text): string => text
+    this.outputTail = createRustOutputTail(this.hideRoots)
     const { configuration } = deps
     this.stops = [
       configuration.source,
@@ -618,7 +624,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   ): void {
     if (this.isTerminal()) return
     this.holdRunningLimit()
-    this.captures.push(capture)
+    this.captures.push(this.withHiddenRoots(capture))
     this.stopsReached.push(capture.stopIndex)
     this.pauseGeneration = identity.generation
     this.heldPause = undefined
@@ -628,6 +634,22 @@ export class OwnedRustTestRun implements RustTestRuntime {
       captureIndex: this.captures.length - 1,
     }
     this.transition('paused')
+  }
+
+  /**
+   * Gives a capture whose values show none of the window's private folders, each display otherwise as the debugger read it (no space collapsed, no line break dropped).
+   * Called by {@link OwnedRustTestRun.handleDeclaredStop} for each capture it keeps, so the current pause and every capture show the same values.
+   * @param capture - The capture the debugger made at a declared stop.
+   * @returns The capture with each fact's display root-hidden.
+   */
+  private withHiddenRoots(capture: RustTestCapture): RustTestCapture {
+    return {
+      ...capture,
+      facts: capture.facts.map((fact) => ({
+        ...fact,
+        display: this.hideRoots(fact.display),
+      })),
+    }
   }
 
   private handleLearnerPause(identity: PauseIdentity, reason: string): void {

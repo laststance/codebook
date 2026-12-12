@@ -3,8 +3,6 @@ import {
   RUST_OUTPUT_TAIL_LINES,
 } from '../constants'
 
-import { createRootHider, type CauseRoots } from './sanitizeCause'
-
 /** The last lines a Rust test wrote, as the run resource shows them. */
 export type RustOutputTail = {
   /** Takes one masked chunk of the test's output. */
@@ -17,22 +15,19 @@ export type RustOutputTail = {
 
 /**
  * Keeps a rolling tail of everything a Rust test wrote, so the chat reads the end of the run (the panic, libtest's summary) however much the test printed before it.
- * Each channel is framed into lines on its own (an unfinished line waits for its end, so a line split across output events reads as one); a stderr line is marked `[stderr] `. A line keeps its first {@link RUST_OUTPUT_TAIL_LINE_CHARS} characters, so memory stays bounded, and then loses its private roots ({@link createRootHider}); nothing else of it changes, so the chat quotes the line as the test wrote it.
+ * Each channel is framed into lines on its own (an unfinished line waits for its end, so a line split across output events reads as one); a stderr line is marked `[stderr] `. A line keeps its first {@link RUST_OUTPUT_TAIL_LINE_CHARS} characters, so memory stays bounded, and then loses its private roots; nothing else of it changes, so the chat quotes the line as the test wrote it.
  * Called by {@link OwnedRustTestRun} for each masked output chunk; the libtest verdict reads its own bounded copy of stdout, never this tail.
- * @param privateRoots - The private folders a kept line hides (`<workspace>`, `~`, `<storage>`); none without them.
+ * @param hideRoots - Hides the window's private folders in a kept line ({@link createRootHider}); without it a line keeps them.
  * @returns A fresh tail; one per run.
  * @example
- * const tail = createRustOutputTail({ storage: [], home: '/Users/ada' })
+ * const tail = createRustOutputTail(createRootHider({ storage: [], home: '/Users/ada' }))
  * tail.push('running 1 test\r\ntest a ... ', 'stdout')
  * tail.push('thread panicked at /Users/ada/x.rs\n', 'stderr')
  * tail.lines() // => ['running 1 test', '[stderr] thread panicked at ~/x.rs']
  */
 export function createRustOutputTail(
-  privateRoots?: CauseRoots,
+  hideRoots: (text: string) => string = (text) => text,
 ): RustOutputTail {
-  const hideRoots = privateRoots
-    ? createRootHider(privateRoots)
-    : (text: string): string => text
   const kept: string[] = []
   const unfinished = { stdout: '', stderr: '' }
   const keep = (line: string, channel: 'stdout' | 'stderr'): void => {

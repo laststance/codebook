@@ -152,35 +152,37 @@ test('a Rust test released before its run existed reads failed with an error and
   assert.equal(stoppedEarly.state, 'stopped')
 })
 
-// protects=a captured value that holds an absolute path reaches the current pause and every capture of the run resource with the private roots hidden, as the paused function and the output tail are; fails_when=the learner's home folder shows in rustTest.pause.facts or rustTest.captures[].facts; no_claim=the sanitizer itself
-test('a Rust test projection hides private roots in captured values', () => {
+// protects=a captured value reaches the current pause and every capture of the run resource exactly as the run kept it (its roots already hidden by the run, its line breaks written as Rust escapes them): no space collapsed, no escape rewritten; fails_when=the projection passes each display through the service's cause sanitizer, which collapses repeated spaces; no_claim=the run's root hiding and the inspector's escaping (rustTestOutputMasking tests)
+test('a Rust test projection quotes captured values as the run kept them', () => {
   // Arrange
   const view = pausedView([
     {
-      path: 'manifest',
+      path: 'source',
       mode: 'value',
-      display: '"/Users/ada/repo/Cargo.toml"',
+      display: '"<workspace>/Cargo.toml\\n  [package]"',
       type: '&str',
     },
   ])
 
   // Act
-  const projected = projectRustTestState(inputOf(view))
+  const projected = projectRustTestState(
+    inputOf(view, { sanitize: (text) => text.replace(/ {2,}/g, ' ') }),
+  )
 
   // Assert
   assert.deepEqual(projected.rustTest?.pause?.facts, [
     {
-      path: 'manifest',
+      path: 'source',
       mode: 'value',
-      display: '"<workspace>/Cargo.toml"',
+      display: '"<workspace>/Cargo.toml\\n  [package]"',
       type: '&str',
     },
   ])
   assert.deepEqual(projected.rustTest?.captures[0]?.facts, [
     {
-      path: 'manifest',
+      path: 'source',
       mode: 'value',
-      display: '"<workspace>/Cargo.toml"',
+      display: '"<workspace>/Cargo.toml\\n  [package]"',
       type: '&str',
     },
   ])

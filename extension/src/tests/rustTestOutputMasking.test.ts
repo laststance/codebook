@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import type { DebugProtocol } from '@vscode/debugprotocol'
+
 import { RUST_TEST_RUN_TIMEOUT_MS } from '../constants'
 import {
   OwnedRustTestRun,
   type OwnedRustTestRunDependencies,
 } from '../ownedRustTestRun'
-import type { RustTestView } from '../rustTestRuntimeTypes'
+import type { RustTestCapture, RustTestView } from '../rustTestRuntimeTypes'
+import type { NodeTestFact } from '../utils/inspectNodeTestVariables'
+import { inspectRustVariables } from '../utils/inspectRustVariables'
 import { projectRustTestState } from '../utils/projectRustTestState'
 import { sanitizeCause } from '../utils/sanitizeCause'
 
@@ -67,6 +71,53 @@ function harnessWithPrivateRoots(workspace: RustWorkspace) {
     }
   }
   return rustTestRunHarness(workspace, { runClass: RunWithPrivateRoots })
+}
+
+/**
+ * What the debugger hands the run at the first declared stop, with the given facts.
+ * @param facts - The facts the inspector read.
+ * @returns The capture of stop 0.
+ */
+function captureWith(facts: NodeTestFact[]): RustTestCapture {
+  return {
+    stopIndex: 0,
+    source: {
+      path: 'crates/types/src/levenshtein.rs',
+      hash: 'a'.repeat(64),
+      line: 18,
+      column: 9,
+    },
+    frame: { name: 'closest_match_finds_typo', line: 18, column: 9 },
+    facts,
+    unavailableFacts: [],
+    capturedAtMs: 0,
+  }
+}
+
+/** The pause identity of the run's first stop. */
+const FIRST_PAUSE = { sessionId: 'lldb-session-1', threadId: 1, generation: 1 }
+
+/** The frame scopes lldb-dap offers: Locals only, reference 1. */
+const LOCALS_SCOPE: DebugProtocol.Scope[] = [
+  { name: 'Locals', variablesReference: 1, expensive: false },
+]
+
+/**
+ * Reads one `&str` local named `source` through the Rust inspector, as the debugger does at a stop.
+ * @param value - The value lldb-dap's formatter gives, quotes included.
+ * @returns The facts the inspector keeps.
+ */
+async function inspectSource(value: string): Promise<NodeTestFact[]> {
+  const locals: DebugProtocol.Variable[] = [
+    { name: 'source', value, type: '&str', variablesReference: 0 },
+  ]
+  const inspected = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    LOCALS_SCOPE,
+    [{ path: 'source', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+  return inspected.facts
 }
 
 /**
@@ -351,5 +402,83 @@ test('the projection quotes the output tail as the run kept it, with no cause re
     'Error: ParseIntError { kind: InvalidDigit }',
     '  left:   1',
     '[stderr] thread main panicked at <workspace>/src/lib.rs:5:9',
+  ])
+})
+
+// protects=a captured string that holds a real line break, a tab and two spaces in a row reaches rustTest.pause.facts and rustTest.captures[].facts with `\n` and `\t` written as Rust writes them and both spaces kept, from the debugger's value through the inspector, the run and the projection (a Cursor run showed a next-line suppression's line break as a space); fails_when=a step on the way turns a control character into a space, drops it, or collapses repeated spaces; no_claim=how lldb-dap's formatter writes a backslash the value itself holds
+test('a captured string keeps its line break, tab and repeated spaces in the run resource, written as Rust escapes them', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  const facts = await inspectSource(
+    '"// fallow-ignore-next-line unused-export\nexport const foo = 1;\n\tx  y"',
+  )
+  harness.debug.input?.onDeclaredStop(FIRST_PAUSE, captureWith(facts))
+  const projected = projectRustTestState({
+    instanceId: 'instance',
+    runId: 'rust-run-1',
+    view: harness.run.view(),
+    itemId: undefined,
+    controllable: true,
+    stopped: false,
+    ending: false,
+    hasError: false,
+    sanitize: (text) => sanitizeCause(text, { storage: [] }),
+  })
+
+  // Assert
+  const shown =
+    '"// fallow-ignore-next-line unused-export\\nexport const foo = 1;\\n\\tx  y"'
+  assert.equal(projected.rustTest?.pause?.facts[0]?.display, shown)
+  assert.equal(projected.rustTest?.captures[0]?.facts[0]?.display, shown)
+})
+
+// protects=a captured value's carriage return and terminal escape character read as Rust escapes them (`\r`, `\u{1b}`), so no control character reaches the chat and none is lost; fails_when=a control character is kept raw, dropped or turned into a space; no_claim=the bidirectional controls, which take the same `\u{…}` path
+test('a carriage return and an escape character in a captured value read as Rust escapes them', async () => {
+  // Act
+  const facts = await inspectSource('"done\rred \u001b[31mtext"')
+
+  // Assert
+  assert.deepEqual(facts, [
+    {
+      path: 'source',
+      mode: 'value',
+      display: '"done\\rred \\u{1b}[31mtext"',
+      type: '&str',
+    },
+  ])
+})
+
+// protects=the run hides the window's private folders in each captured value and keeps the rest of the value as the debugger read it, for the current pause and every capture; fails_when=a captured value keeps the workspace path, or its repeated spaces collapse on the way; no_claim=a root cut by the inspector's display limit (such a value is left out whole)
+test('the run hides private folders in captured values and keeps the rest of each value', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = harnessWithPrivateRoots(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.input?.onDeclaredStop(
+    FIRST_PAUSE,
+    captureWith([
+      {
+        path: 'manifest',
+        mode: 'value',
+        display: `"${workspace.root}/Cargo.toml  (read)"`,
+        type: '&str',
+      },
+    ]),
+  )
+
+  // Assert
+  assert.deepEqual(harness.run.view().captures[0]?.facts, [
+    {
+      path: 'manifest',
+      mode: 'value',
+      display: '"<workspace>/Cargo.toml  (read)"',
+      type: '&str',
+    },
   ])
 })

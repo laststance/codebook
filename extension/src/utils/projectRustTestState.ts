@@ -1,6 +1,5 @@
 import type { RustTestState, RustTestView } from '../rustTestRuntimeTypes'
 
-import type { NodeTestFact } from './inspectNodeTestVariables'
 import { projectPauseControl } from './projectNodePause'
 
 /** What {@link projectRustTestState} reads of the service's record of the run. */
@@ -18,7 +17,7 @@ type RustTestProjectionInput = {
   ending: boolean
   /** Whether the service holds an error of the run (a refused start, the run's own failure, its deadline), also one that came before the run existed. */
   hasError: boolean
-  /** Replaces the private roots of a text the debugger gave (the paused function, a held pause's reason, a captured value); the output tail arrives with its roots already hidden by the run. */
+  /** Replaces the private roots of a text the debugger gave (the paused function, a held pause's reason); captured values and the output tail arrive with their roots already hidden by the run, and are quoted as kept. */
   sanitize: (text: string) => string
 }
 
@@ -61,21 +60,6 @@ function releasedRustTestStateWord(
 ): 'ended' | 'failed' | 'stopped' {
   if (view?.verdict) return 'ended'
   return view?.runFailure || hasError ? 'failed' : 'stopped'
-}
-
-/**
- * Gives captured facts with the private roots of their values hidden, as the paused function's are: a local that holds an absolute path would show the learner's home folder.
- * Called by {@link projectRustTestState} for the current pause and every capture.
- * @param facts - The facts of one capture.
- * @param sanitize - The service's replacement of private roots.
- * @returns The facts with each `display` sanitized; paths, modes and types as they were.
- * @example sanitizedFacts([{ path: 'root', mode: 'value', display: '"/Users/ada/repo/src"' }], hideRoots)[0].display // => '"<workspace>/src"'
- */
-function sanitizedFacts(
-  facts: NodeTestFact[],
-  sanitize: (text: string) => string,
-): NodeTestFact[] {
-  return facts.map((fact) => ({ ...fact, display: sanitize(fact.display) }))
 }
 
 /**
@@ -156,7 +140,8 @@ export function projectRustTestState(input: RustTestProjectionInput) {
               column: capture.source.column,
               sourceHash: capture.source.hash,
               function: input.sanitize(capture.frame.name),
-              facts: sanitizedFacts(capture.facts, input.sanitize),
+              // A value is quoted as the run kept it: a cause's rewording would turn a line break into a space or collapse repeated spaces.
+              facts: capture.facts,
               unavailable: capture.unavailableFacts,
               capturedAtMs: capture.capturedAtMs,
             }
@@ -171,7 +156,7 @@ export function projectRustTestState(input: RustTestProjectionInput) {
         path: reached.source.path,
         line: reached.source.line,
         function: input.sanitize(reached.frame.name),
-        facts: sanitizedFacts(reached.facts, input.sanitize),
+        facts: reached.facts,
         unavailable: reached.unavailableFacts,
       })),
       verdict: view.verdict,
