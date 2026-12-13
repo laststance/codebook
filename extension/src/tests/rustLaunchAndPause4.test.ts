@@ -13,6 +13,7 @@ import type { ExpectedLldbLaunch } from '../lldbDebugAdapter'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture, RustTestView } from '../rustTestRuntimeTypes'
+import { LldbSessionGate } from '../utils/lldbSessionGate'
 import type { CheckedRustStop } from '../utils/planRustTestExecution'
 import { projectRustTestState } from '../utils/projectRustTestState'
 import type {
@@ -847,4 +848,104 @@ test('a correct setBreakpoints list reaches the gate and releases the test', asy
   // Assert
   assert.deepEqual(failures, [])
   assert.deepEqual(notices, ['released'])
+})
+
+/** The declared stop's file and another file of the same crate with code on the same line number. */
+const OWN_FILE = '/repo/crates/a/src/lib.rs'
+const OTHER_FILE = '/repo/crates/b/src/lib.rs'
+
+/**
+ * A gate with one declared stop at {@link OWN_FILE} line 18 whose `setBreakpoints` was answered with the breakpoint as given.
+ * @param reported - The breakpoint `lldb-dap` answered with (id 1).
+ */
+function gateAnswered(reported: DebugProtocol.Breakpoint): LldbSessionGate {
+  const gate = new LldbSessionGate(
+    [{ index: 0, realPath: OWN_FILE, line: 18 }],
+    () => true,
+  )
+  gate.admitRequest({
+    seq: 1,
+    type: 'request',
+    command: 'setBreakpoints',
+    arguments: { source: { path: OWN_FILE }, breakpoints: [{ line: 18 }] },
+  })
+  gate.observe({
+    seq: 1,
+    type: 'response',
+    request_seq: 1,
+    command: 'setBreakpoints',
+    success: true,
+    body: { breakpoints: [reported] },
+  } as DebugProtocol.Response)
+  return gate
+}
+
+/** `lldb-dap`'s `changed` event for breakpoint 1, as LLVM 20.1.4 sends it (no `source`), with the fields given. */
+function changedEvent(
+  breakpoint: Omit<DebugProtocol.Breakpoint, 'id'>,
+): DebugProtocol.Event {
+  return {
+    seq: 2,
+    type: 'event',
+    event: 'breakpoint',
+    body: { reason: 'changed', breakpoint: { id: 1, ...breakpoint } },
+  }
+}
+
+// protects=a stop the debugger bound in another file on the same line number stays refused when a later `changed` event for that breakpoint names no file: the event keeps the known file instead of erasing it (hosted review on PR 444, lldbSessionGate.ts line 562; LLVM 20.1.4's lldb-dap leaves source out of changed events); fails_when=the event replaces the whole report and the line match alone releases the test; no_claim=which events the real lldb-dap sends
+test('a changed breakpoint event that names no file keeps the other file a stop was bound in', () => {
+  // Arrange
+  const gate = gateAnswered({
+    id: 1,
+    verified: true,
+    line: 18,
+    source: { path: OTHER_FILE },
+  })
+
+  // Act
+  gate.observe(changedEvent({ verified: true, line: 18 }))
+
+  // Assert
+  assert.deepEqual(plain(gate.launchVerdict()), {
+    kind: 'unbound',
+    stops: [{ index: 0 }],
+  })
+})
+
+// protects=a later verification of a stop first answered unverified in its own file still binds it when the `changed` event names no file; fails_when=a missing source in the event is read as another file; no_claim=how late a real verification comes
+test('a changed breakpoint event without a file verifies a stop first answered unverified in its own file', () => {
+  // Arrange
+  const gate = gateAnswered({
+    id: 1,
+    verified: false,
+    source: { path: OWN_FILE },
+  })
+
+  // Act
+  gate.observe(changedEvent({ verified: true, line: 18 }))
+
+  // Assert
+  assert.deepEqual(plain(gate.launchVerdict()), { kind: 'released' })
+})
+
+// protects=a `changed` event that names a file updates it: a stop first answered in its own file and then moved by the debugger into another file is refused; fails_when=the known file is kept although the event names another; no_claim=why a real debugger would move it
+test('a changed breakpoint event that names another file moves the stop out of its own file', () => {
+  // Arrange
+  const gate = gateAnswered({
+    id: 1,
+    verified: true,
+    line: 18,
+    source: { path: OWN_FILE },
+  })
+
+  // Act
+  gate.observe(
+    changedEvent({ verified: true, line: 18, source: { path: OTHER_FILE } }),
+  )
+
+  // Assert
+  assert.deepEqual(plain(gate.launchVerdict()), {
+    kind: 'unbound',
+    stops: [{ index: 0 }],
+  })
 })

@@ -150,6 +150,23 @@ function plainEntryPosition(
 }
 
 /**
+ * Gives a breakpoint's report after a `changed` event: the event's breakpoint as it came, keeping the file the earlier report named when the event names none. `lldb-dap` of LLVM 20.1.4 leaves `source` out of `changed` events on purpose, so a missing file says nothing new about where the breakpoint is: without this, a stop bound in another file would lose that file and pass for its own on its line number.
+ * Called by {@link LldbSessionGate.applyBreakpointChange} for the breakpoint the event names.
+ * @param known - The breakpoint as the latest answer or event reported it.
+ * @param changed - The breakpoint the event reports.
+ * @returns The new report.
+ * @example changedBreakpointOf({ id: 1, verified: true, line: 18, source: { path: '/repo/b/lib.rs' } }, { id: 1, verified: true, line: 18 }) // => { id: 1, verified: true, line: 18, source: { path: '/repo/b/lib.rs' } }
+ */
+function changedBreakpointOf(
+  known: DebugProtocol.Breakpoint,
+  changed: DebugProtocol.Breakpoint,
+): DebugProtocol.Breakpoint {
+  return changed.source === undefined && known.source !== undefined
+    ? { ...changed, source: known.source }
+    : changed
+}
+
+/**
  * The one record of a `codebook-lldb` session's state that every DAP message passes, in order: whether Codebook may resume a pause, which breakpoint ids are Codebook's stops, whether the test may be released, and what the stream told about the test process ({@link LldbSessionGate.targetEvidence}: the stop's evidence of the test's end).
  *
  * Why it exists: those decisions were taken on a copy kept from `lldb-dap`'s events, which lags the debugger (the learner's own Continue is a request, seen only if `lldb-dap` sends `continued`; Codebook's request crosses the editor before it reaches `lldb-dap`). Here they are taken where each message passes, synchronously, before it goes on.
@@ -549,7 +566,7 @@ export class LldbSessionGate {
     this.stopOfBreakpointId.set(reported.id, stop.index)
   }
 
-  /** Applies `lldb-dap`'s later report of one breakpoint (verified later, moved, removed) to the kept answers, so the launch verdict reads it; a removed one reads unverified. */
+  /** Applies `lldb-dap`'s later report of one breakpoint (verified later, moved, removed) to the kept answers, so the launch verdict reads it; a removed one reads unverified, and one that names no file keeps the file known ({@link changedBreakpointOf}). */
   private applyBreakpointChange(
     body: DebugProtocol.BreakpointEvent['body'] | undefined,
   ): void {
@@ -559,7 +576,9 @@ export class LldbSessionGate {
       body?.reason === 'removed' ? { ...changed, verified: false } : changed
     for (const sent of this.sentByPath.values())
       sent.answer = sent.answer?.map((breakpoint) =>
-        breakpoint.id === changed.id ? replacement : breakpoint,
+        breakpoint.id === changed.id
+          ? changedBreakpointOf(breakpoint, replacement)
+          : breakpoint,
       )
   }
 
