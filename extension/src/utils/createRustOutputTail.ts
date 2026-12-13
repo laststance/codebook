@@ -98,26 +98,30 @@ function showsSecretInAnyReading(
 /**
  * Keeps a rolling tail of everything a Rust test wrote, so the chat reads the end of the run (the panic, libtest's summary) however much the test printed before it.
  * Each channel is framed into lines on its own (an unfinished line waits for its end, whole, so a line split across output events reads as one); a stderr line is marked `[stderr] `. Each whole line loses the terminal's escape sequences and is masked once more ({@link lineForChat}); then its private folders are hidden and its backslashes and control characters are written as Rust escapes them ({@link formatRustTextForChat}). A line is never shown in part, so a mask the protocol applies later (a learner's secret) always sees each kept line whole: one longer than {@link RUST_OUTPUT_TAIL_LINE_CHARS}, whole or while it waits, reads as one marker line and the rest of it is dropped up to its line break, which also bounds memory; an unfinished line at a stop or a failure of the run reads {@link UNFINISHED_LINE_MARKER}. Nothing else of a line changes, so the chat quotes it as the test wrote it.
+ * Each judged line also goes, synchronously and before the tail keeps it, to `onJudgedLine`: the same text before its chat escaping and without the stderr mark, its private folders hidden, with its channel and a line break; a run's history stores it, so one function owns the rule for the chat and for the journal.
  * Called by {@link OwnedRustTestRun} for each chunk a channel's redactor released; the libtest verdict reads its own bounded copy of stdout, never this tail.
  * @param hideRoots - Hides the window's private folders in a kept line ({@link createRootHider}); without it a line keeps them.
+ * @param onJudgedLine - Told each judged line (an empty stderr line too, which the tail itself leaves out), the marker lines of a too-long line and of a line the run's end cut off included.
  * @returns A fresh tail; one per run.
  * @example
- * const tail = createRustOutputTail(createRootHider({ storage: [], home: '/Users/ada' }))
- * tail.push('running 1 test\r\ntest a ... \u001b[32mok\u001b[0m\r\n', 'stdout')
- * tail.push('thread panicked at /Users/ada/x.rs\n', 'stderr')
+ * const tail = createRustOutputTail(createRootHider({ storage: [], home: '/Users/ada' }), (line, channel) => history.output(elapsed, channel, line))
+ * tail.push('running 1 test\r\ntest a ... \u001b[32mok\u001b[0m\r\n', 'stdout') // history: 'running 1 test\n', 'test a ... ok\n'
+ * tail.push('thread panicked at /Users/ada/x.rs\n', 'stderr') // history: 'thread panicked at ~/x.rs\n' on stderr
  * tail.lines() // => ['running 1 test', 'test a ... ok', '[stderr] thread panicked at ~/x.rs']
  */
 export function createRustOutputTail(
   hideRoots: (text: string) => string = (text) => text,
+  onJudgedLine?: (line: string, channel: 'stdout' | 'stderr') => void,
 ): RustOutputTail {
   const kept: string[] = []
   const unfinished = { stdout: '', stderr: '' }
   // Set once a channel's unfinished line outgrew the line bound: the rest of that line is dropped up to its line break.
   const isDroppingLine = { stdout: false, stderr: false }
   const keep = (line: string, channel: 'stdout' | 'stderr'): void => {
+    const shown = lineForChat(line)
+    onJudgedLine?.(`${hideRoots(shown)}\n`, channel)
     // An empty stderr line carries nothing worth a marked line of its own.
     if (channel === 'stderr' && !line) return
-    const shown = lineForChat(line)
     const marked = channel === 'stderr' ? `[stderr] ${shown}` : shown
     kept.push(formatRustTextForChat(marked, hideRoots))
     if (kept.length > RUST_OUTPUT_TAIL_LINES) kept.shift()
