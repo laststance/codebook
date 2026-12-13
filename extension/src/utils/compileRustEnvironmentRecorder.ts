@@ -110,7 +110,7 @@ type RecorderCompileDependencies = {
 
 /**
  * Says whether a path is a regular file, not a link, that its owner may run.
- * @example await isOwnRunnableFile('/tmp/codebook-rust-environment-x/codebook-rust-recorder') // => true
+ * @example await isOwnRunnableFile('/repo/target/.codebook-rust-environment-x/codebook-rust-recorder') // => true
  */
 async function isOwnRunnableFile(path: string): Promise<boolean> {
   const status = await lstat(path).catch(() => undefined)
@@ -131,7 +131,7 @@ async function isOwnRunnableFile(path: string): Promise<boolean> {
  * @example
  * ```ts
  * await compileRustEnvironmentRecorder({ rustcExecutable: '/Users/u/.cargo/bin/rustc', workspace: '/repo', folder, signal })
- * // => { status: 'compiled', recorder: '/tmp/codebook-rust-environment-x/codebook-rust-recorder' }
+ * // => { status: 'compiled', recorder: '/repo/target/.codebook-rust-environment-x/codebook-rust-recorder' }
  * ```
  */
 export async function compileRustEnvironmentRecorder(

@@ -1,20 +1,28 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { appendFile, readFile, stat, unlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import {
+  appendFile,
+  chmod,
+  readdir,
+  readFile,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 import {
   RUST_TEST_ENVIRONMENT_RECORD_MAX_BYTES,
   RUST_TEST_RECORDER_COMPILE_TIMEOUT_MS,
 } from '../constants'
-import { StudyError } from '../errors'
+import { ERROR_RECOVERY, StudyError } from '../errors'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import {
   buildAndVerifyRustTestBinary,
   type BuiltRustTestBinary,
 } from '../utils/buildRustTestBinary'
+import { captureRustTestEnvironment } from '../utils/captureRustTestEnvironment'
 import { RUST_ENVIRONMENT_RECORDER_SOURCE } from '../utils/compileRustEnvironmentRecorder'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
@@ -147,10 +155,7 @@ test('the run compiles Codebook recorder with the probed rustc in the workspace 
   const [capture] = cargo.requestsOf('capture')
   assert.ok(compile && capture)
   const folder = dirname(recorderOutputPath(compile))
-  assert.ok(
-    folder.startsWith(join(tmpdir(), 'codebook-rust-environment-')),
-    folder,
-  )
+  assert.equal(dirname(folder), workspace.targetDirectory)
   assert.equal(compile.executable, '/opt/rust/bin/rustc')
   assert.equal(compile.cwd, workspace.root)
   assert.deepEqual(compile.arguments, [
@@ -242,7 +247,7 @@ test('a recorder that does not compile refuses the run before Cargo starts and n
   })
   assert.equal(
     failure.message,
-    "Codebook could not compile its environment recorder (exit code 1). Codebook compiles that small program for each run with the probed `rustc`, run in the repository's folder (`rustc --edition 2021 -o <temporary folder>/codebook-rust-recorder <temporary folder>/codebook-rust-recorder.rs`), and Cargo starts it in place of the test to record the environment Cargo gives the test. The test did not run. rustc's first error line: error: could not write output to <temporary folder>/codebook_rust_recorder.o: Permission denied (os error 13). Run `rustc --version` in the repository's terminal to check that its toolchain works, then start the run again.",
+    "Codebook could not compile its environment recorder (exit code 1). Codebook compiles that small program for each run with the probed `rustc`, run in the repository's folder (`rustc --edition 2021 -o <private folder>/codebook-rust-recorder <private folder>/codebook-rust-recorder.rs`), and Cargo starts it in place of the test to record the environment Cargo gives the test. The test did not run. rustc's first error line: error: could not write output to <private folder>/codebook_rust_recorder.o: Permission denied (os error 13). Run `rustc --version` in the repository's terminal to check that its toolchain works, then start the run again.",
   )
   assert.equal(cargo.requestsOf('capture').length, 0)
   assert.equal(cargo.requestsOf('list').length, 0)
@@ -578,7 +583,7 @@ test('a record file replaced at its path is not read as the record', async (cont
   assert.equal(cargo.requestsOf('list').length, 0)
 })
 
-// protects=a Cargo failure line that names the recorder (Cargo could not start its runner) reads `<temporary folder>` instead of the capture's private folder; fails_when=Cargo's line is quoted with only the repository's path shortened; no_claim=Cargo's wording
+// protects=a Cargo failure line that names the recorder (Cargo could not start its runner) reads `<private folder>` instead of the capture's private folder; fails_when=Cargo's line is quoted with only the repository's path shortened; no_claim=Cargo's wording
 test('a Cargo line naming the recorder shows no private folder', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -599,6 +604,232 @@ test('a Cargo line naming the recorder shows no private folder', async (context)
   assert.equal(failure.details?.reason, 'environment-capture-failed')
   assert.match(
     failure.message,
-    /Cargo's last line: error: could not execute process `<temporary folder>\/codebook-rust-recorder /,
+    /Cargo's last line: error: could not execute process `<private folder>\/codebook-rust-recorder /,
   )
+})
+
+/** Runs the capture alone for the fixture's test, with the plan's target directory replaced, and returns what it threw, with the fake. */
+async function captureWith(
+  workspace: RustWorkspace,
+  targetDirectory: string,
+  scripts: RustCommandScripts = {},
+) {
+  const cargo = createRustSpawner(workspace, scripts)
+  let failure: unknown
+  try {
+    await captureRustTestEnvironment(
+      {
+        cargoExecutable: '/opt/cargo/bin/cargo',
+        rustcExecutable: '/opt/rust/bin/rustc',
+        plan: rustPlan(workspace, { targetDirectory }),
+        selectionArgs: ['--package', 'fallow-types', '--lib'],
+        executable: workspace.binary,
+        signal: new AbortController().signal,
+      },
+      {
+        spawner: cargo.spawner,
+        clock: createLibraryClock(),
+        env: EDITOR_ENVIRONMENT,
+      },
+    )
+  } catch (error) {
+    failure = error
+  }
+  return { failure, cargo }
+}
+
+/**
+ * Reads a file the extension package ships; tests run from `dist/tests`.
+ * @example await readPackaged('README.md')
+ */
+function readPackaged(...segments: string[]): Promise<string> {
+  return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
+}
+
+// protects=Cargo has to start the recorder, so it is compiled into a hidden private folder inside Cargo's target directory (where Cargo already starts the test binaries) instead of the system's temporary folder, which a hardened Linux host mounts `noexec`; the folder is the owner's alone (mode 0700) and gone once the run's step succeeded; fails_when=the folder goes back to the system's temporary folder, takes a name Cargo's layout could use, is readable by others, or is left after a successful step; no_claim=that a real `noexec` mount refuses a program (not reproducible on this Mac)
+test('the recorder is compiled in an owner-only folder inside Cargo target directory that is gone after the step', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  let folder = ''
+  let folderMode = 0
+
+  // Act
+  const { built, failure } = await buildWith(workspace, {
+    recorder: async (control) => {
+      folder = dirname(recorderOutputPath(control.request))
+      folderMode = (await stat(folder)).mode & 0o777
+      await writeFile(
+        recorderOutputPath(control.request),
+        '#!/bin/sh\nexit 0\n',
+        { mode: 0o755 },
+      )
+      control.exit(0)
+    },
+  })
+
+  // Assert
+  assert.ok(built, String(failure))
+  assert.equal(dirname(folder), workspace.targetDirectory)
+  assert.match(basename(folder), /^\.codebook-rust-environment-.{6}$/)
+  assert.equal(folderMode, 0o700)
+  assert.equal(await exists(folder), false)
+  assert.deepEqual(await readdir(workspace.targetDirectory), ['debug'])
+})
+
+// protects=a Cargo target directory Codebook may not write to refuses the run with environment-capture-failed (step private-folder), a sentence that says so, that the test did not run and what to check, before the recorder compiles or Cargo starts for the capture; fails_when=the folder falls back to another place, the refusal is a raw file system error, or it claims the test may have run; no_claim=a root user, who may write anywhere
+test(
+  'a Cargo target directory Codebook may not write to refuses the run before the recorder compiles',
+  {
+    skip: process.getuid?.() === 0 ? 'root may write to any folder' : false,
+  },
+  async (context) => {
+    // Arrange
+    const workspace = await createRustWorkspace(context)
+    await chmod(workspace.targetDirectory, 0o500)
+
+    // Act
+    const { failure, cargo } = await buildWith(workspace).finally(() =>
+      chmod(workspace.targetDirectory, 0o755),
+    )
+
+    // Assert
+    assert.ok(failure instanceof StudyError)
+    assert.equal(failure.code, 'RUST_TEST_BUILD_FAILED')
+    assert.deepEqual(failure.details, {
+      reason: 'environment-capture-failed',
+      stage: 'environment-capture',
+      step: 'private-folder',
+    })
+    assert.equal(
+      failure.message,
+      "Codebook could not create its private folder in Cargo's target directory (the directory is not writable), where it compiles its environment recorder for each run. The test did not run. Check that Cargo's target directory (`target_directory` in the output of `cargo metadata`) exists and that you may write to it, then start the run again.",
+    )
+    assert.deepEqual(
+      cargo.requests.map((request) => rustCommandKind(request)),
+      ['build'],
+    )
+  },
+)
+
+// protects=a Cargo target directory removed after the build checked it is refused as such (the directory does not exist), not created again, with no rustc or Cargo call; fails_when=the capture creates the directory, or throws a raw file system error; no_claim=what removed it
+test('a Cargo target directory removed since the build refuses the run and starts nothing', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const removedTarget = join(workspace.root, 'removed-target')
+
+  // Act
+  const { failure, cargo } = await captureWith(workspace, removedTarget)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.details?.step, 'private-folder')
+  assert.match(
+    failure.message,
+    /^Codebook could not create its private folder in Cargo's target directory \(the directory does not exist\), .* The test did not run\. Check that/,
+  )
+  assert.equal(cargo.requests.length, 0)
+  assert.equal(await exists(removedTarget), false)
+})
+
+// protects=when Cargo says it could not execute Codebook's recorder at all (`(never executed)`, as on a folder mounted `noexec`), the refusal says Cargo could not start the recorder and that the test did not run, quoting Cargo's last line; fails_when=that case still says the test may have run through another runner; no_claim=Cargo's exact wording beyond its `could not execute process` line (read from Cargo's source, not run here)
+test('Cargo that could not start the recorder at all says the test did not run', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+
+  // Act
+  const { failure, cargo } = await buildWith(workspace, {
+    capture: (control) => {
+      const runner = captureRunner(control.request).join(' ')
+      const testArguments = cargoRunnerRecord(
+        workspace,
+        control.request,
+      ).arguments.join(' ')
+      control.stderr(
+        `error: test failed, to rerun pass \`-p fallow-types --lib\`\n\nCaused by:\n  could not execute process \`${runner} ${testArguments}\` (never executed)\n\nCaused by:\n  Permission denied (os error 13)\n`,
+      )
+      control.exit(101)
+    },
+  })
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.deepEqual(failure.details, {
+    reason: 'environment-capture-failed',
+    stage: 'environment-capture',
+    ending: 'exited',
+    cleanupConfirmed: true,
+  })
+  assert.equal(
+    failure.message,
+    "`cargo test` could not start Codebook's environment recorder in place of the test, so it could not report the environment Cargo gives the test (exit code 101). The test did not run. Cargo's last line: Permission denied (os error 13) Run `cargo test` for this test once in the repository's terminal to read Cargo's whole message, then start the run again.",
+  )
+  assert.equal(cargo.requestsOf('list').length, 0)
+})
+
+// protects=a `(never executed)` line about another program than Codebook's recorder (a workspace runner set for this machine, which Cargo put in its place) proves nothing about the test, so the refusal still says the test may have run; fails_when=any `(never executed)` line reads as Codebook's recorder never starting; no_claim=which runner Cargo chose
+test('a never executed line about another runner still says the test may have run', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+
+  // Act
+  const { failure } = await buildWith(workspace, {
+    capture: (control) => {
+      const testArguments = cargoRunnerRecord(
+        workspace,
+        control.request,
+      ).arguments.join(' ')
+      control.stderr(
+        `error: test failed, to rerun pass \`-p fallow-types --lib\`\n\nCaused by:\n  could not execute process \`/opt/workspace-runner ${testArguments}\` (never executed)\n\nCaused by:\n  No such file or directory (os error 2)\n`,
+      )
+      control.exit(101)
+    },
+  })
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.match(
+    failure.message,
+    /^`cargo test` could not report the environment Cargo gives the test \(exit code 101\)\. The test may have run once, outside Codebook's debugger, through another runner\./,
+  )
+  assert.doesNotMatch(failure.message, /The test did not run/)
+})
+
+// protects=the learner and the chat read where the recorder's private folder lies, that it is removed, and what a target directory Codebook may not write to asks of them; fails_when=the README still says a private temporary folder, or the README row or the recovery text drops the private-folder step; no_claim=that a chat follows the recovery
+test('the README and the recovery text say the recorder folder lies in Cargo target directory', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+
+  // Act
+  const missing = [
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        "compiles one small program of Codebook's (a recorder that uses only the standard library) into a private folder inside Cargo's target directory, for each run",
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        'which records what Cargo would execute and executes nothing, after which Codebook removes that folder',
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        "With `details.step` `private-folder` Codebook could not create that recorder's private folder in Cargo's target directory and the test did not run",
+    },
+    {
+      where: 'recovery',
+      text: ERROR_RECOVERY.RUST_TEST_BUILD_FAILED,
+      phrase:
+        "could not create that recorder's private folder in Cargo's target directory (details.step private-folder: the test did not run",
+    },
+  ]
+    .filter(({ text, phrase }) => !text.includes(phrase))
+    .map(({ where, phrase }) => `${where}: ${phrase}`)
+
+  // Assert
+  assert.deepEqual(missing, [])
+  assert.doesNotMatch(readme, /private temporary folder/)
 })

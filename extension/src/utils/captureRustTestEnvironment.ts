@@ -1,5 +1,4 @@
 import { mkdtemp, open, realpath, rm, type FileHandle } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
 import {
@@ -22,9 +21,13 @@ import type { RustTestExecutionPlan } from './planRustTestExecution'
 import { readUpToLimit } from './readUpToLimit'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 import { rustTestHarnessArguments } from './rustTestHarnessArguments'
+import { systemErrorCode } from './systemErrorCode'
 
 /** What a quoted Cargo or rustc line says in place of the capture's private folder. */
-const TEMPORARY_FOLDER_WORDS = '<temporary folder>'
+const PRIVATE_FOLDER_WORDS = '<private folder>'
+
+/** The name start of the capture's private folder in Cargo's target directory: a hidden name no folder of Cargo's own layout uses. */
+const CAPTURE_FOLDER_PREFIX = '.codebook-rust-environment-'
 
 /** Decodes one record field; a field whose bytes are not UTF-8 throws instead of turning into replacement characters, and a leading byte order mark stays part of the value. */
 const UTF8_FIELD_DECODER = new TextDecoder('utf-8', {
@@ -81,21 +84,21 @@ type RunnerRecord = {
   environment: Record<string, string>
 }
 
-/** The private paths a quoted Cargo or rustc line may name: the repository's folder, and the capture's private folder as created and as its canonical path (`/var/…` and `/private/var/…` on macOS). */
+/** The private paths a quoted Cargo or rustc line may name: the repository's folder, and the capture's private folder as created and as its canonical path (they differ where Cargo's target directory is reached through a link, such as `/var/…` and `/private/var/…` on macOS). */
 type PrivatePaths = {
   workspace: string
   folders: readonly string[]
 }
 
 /**
- * A Cargo or rustc line as a sentence may show it: the capture's private folder reads `<temporary folder>` and the repository's own path `.`, so the sentence names no private absolute path the run does not already show.
+ * A Cargo or rustc line as a sentence may show it: the capture's private folder reads `<private folder>` and the repository's own path `.`, so the sentence names no private absolute path the run does not already show.
  * @example shortenPrivatePaths('error: failed in /repo/.cargo/config.toml', { workspace: '/repo', folders: [] }) // => 'error: failed in ./.cargo/config.toml'
  */
 function shortenPrivatePaths(line: string, paths: PrivatePaths): string {
   let shortened = line.trim()
-  // The private folder first: when the system's temporary folder lies inside the repository, it is the longer path.
+  // The private folder first: it lies inside Cargo's target directory, usually inside the repository, so it is the longer path.
   for (const folder of paths.folders)
-    shortened = shortened.replaceAll(folder, TEMPORARY_FOLDER_WORDS)
+    shortened = shortened.replaceAll(folder, PRIVATE_FOLDER_WORDS)
   return shortened.replaceAll(paths.workspace, '.')
 }
 
@@ -112,7 +115,7 @@ function lastCargoLine(
 }
 
 /**
- * What a capture refusal says about the test: Codebook's runner records and executes nothing, so the test did not run only where Cargo started that runner (a record exists) or refused before anything ran; where Cargo started no recorder, another runner may have run the test.
+ * What a capture refusal says about the test: Codebook's runner records and executes nothing, so the test did not run only where Cargo started that runner (a record exists), said it could not start it at all, or refused before anything ran; where Cargo started no recorder and says nothing of it, another runner may have run the test.
  */
 type TestRunClaim = 'did-not-run' | 'may-have-run'
 
@@ -197,16 +200,53 @@ function workspaceRunnerRanTest(cargoLine: string | undefined): StudyError {
 }
 
 /**
+ * Says whether Cargo reports that it could not start Codebook's recorder at all: its `could not execute process `<recorder> …` (never executed)` line, which it writes when the system refuses to start the runner (a folder mounted `noexec`, a program that is gone).
+ * Cargo runs the capture's one test binary and stops at its first failure, so nothing of the test ran then. A line about another program, such as a workspace runner Cargo put in front of Codebook's, proves nothing about the test and reads `false`.
+ * Called by {@link assertCaptureExited}.
+ * @param end - How the capture's `cargo test` ended.
+ * @param recorder - The recorder's path as Codebook named it to Cargo.
+ * @returns `true` only for that line about the recorder.
+ * @example cargoCouldNotStartRecorder({ stderrTail: ['could not execute process `/repo/target/.codebook-rust-environment-x/codebook-rust-recorder /repo/target/.codebook-rust-environment-x/record /repo/target/debug/deps/t` (never executed)'], … }, '/repo/target/.codebook-rust-environment-x/codebook-rust-recorder') // => true
+ */
+function cargoCouldNotStartRecorder(
+  end: RustCommandEnd,
+  recorder: string,
+): boolean {
+  const command = `could not execute process \`${recorder} `
+  return end.stderrTail.some(
+    (line) =>
+      line.includes(command) && line.trimEnd().endsWith('(never executed)'),
+  )
+}
+
+/**
+ * The first sentence of a capture whose `cargo test` failed: Cargo could not start Codebook's recorder, or could not report the environment for another reason, with how the command ended.
+ * Called by {@link assertCaptureExited}.
+ * @example failedCaptureSentence(end, true) // => "`cargo test` could not start Codebook's environment recorder in place of the test, so it could not report the environment Cargo gives the test (exit code 101)."
+ */
+function failedCaptureSentence(
+  end: RustCommandEnd,
+  recorderNeverStarted: boolean,
+): string {
+  const outcome = captureStepOutcome(end)
+  return recorderNeverStarted
+    ? `\`cargo test\` could not start Codebook's environment recorder in place of the test, so it could not report the environment Cargo gives the test (${outcome}).`
+    : `\`cargo test\` could not report the environment Cargo gives the test (${outcome}).`
+}
+
+/**
  * Throws unless the capture's `cargo test` exited cleanly: a cancellation as `cancelled`, Cargo's refusal to combine a project's runner with Codebook's as `workspace-runner`, anything else as `environment-capture-failed` naming Cargo's last stderr line and whether the test may have run.
  * @param end - How the command ended.
  * @param records - The records Codebook's runner wrote, or `undefined` for a record file that is no complete record.
+ * @param recorder - The recorder's path as Codebook named it to Cargo.
  * @param cargoLine - Cargo's last stderr line, shortened.
  * @throws `RUST_TEST_BUILD_FAILED` with `reason: 'workspace-runner'` or `'environment-capture-failed'`.
- * @example assertCaptureExited(end, [], 'error: test failed') // throws environment-capture-failed for exit code 101
+ * @example assertCaptureExited(end, [], recorder, 'error: test failed') // throws environment-capture-failed for exit code 101
  */
 function assertCaptureExited(
   end: RustCommandEnd,
   records: RunnerRecord[] | undefined,
+  recorder: string,
   cargoLine: string | undefined,
 ): void {
   if (end.ending === 'exited' && end.exit?.code === 0 && end.treeEnded) return
@@ -214,12 +254,16 @@ function assertCaptureExited(
     end.stderrTail.some((line) => line.includes(conflict)),
   )
   if (conflicts) throw workspaceRunnerRefusal(cargoLine)
+  const recorderNeverStarted = cargoCouldNotStartRecorder(end, recorder)
   throw captureFailure(
     {
       reason: 'environment-capture-failed',
-      sentence: `\`cargo test\` could not report the environment Cargo gives the test (${captureStepOutcome(end)}).`,
-      // Only a record proves Cargo started Codebook's runner, which runs nothing.
-      testRun: records?.length ? 'did-not-run' : 'may-have-run',
+      sentence: failedCaptureSentence(end, recorderNeverStarted),
+      // Only a record, or Cargo's word that it never started the recorder, proves the test did not run: Codebook's runner runs nothing.
+      testRun:
+        records?.length || recorderNeverStarted
+          ? 'did-not-run'
+          : 'may-have-run',
     },
     cargoLine,
     { ending: end.ending, cleanupConfirmed: end.treeEnded },
@@ -248,18 +292,18 @@ type FailedRecorderCompile = Extract<RecorderCompile, { status: 'failed' }>
 
 /** What the compile refusal says Codebook ran, with no private path: the program, its command and its purpose. */
 const RECORDER_COMPILE_SENTENCE =
-  "Codebook compiles that small program for each run with the probed `rustc`, run in the repository's folder (`rustc --edition 2021 -o <temporary folder>/codebook-rust-recorder <temporary folder>/codebook-rust-recorder.rs`), and Cargo starts it in place of the test to record the environment Cargo gives the test."
+  "Codebook compiles that small program for each run with the probed `rustc`, run in the repository's folder (`rustc --edition 2021 -o <private folder>/codebook-rust-recorder <private folder>/codebook-rust-recorder.rs`), and Cargo starts it in place of the test to record the environment Cargo gives the test."
 
 /**
  * Says how a recorder compile that left no recorder ended, for the parenthesis of its refusal.
  * Called by {@link recorderCompileRefusal}.
  * @param compile - The failed compile.
  * @returns A short clause, such as `exit code 1` or `no answer within 30 s`.
- * @example recorderCompileOutcome({ status: 'failed', failure: 'source-unwritable' }) // => 'its source could not be written to its temporary folder'
+ * @example recorderCompileOutcome({ status: 'failed', failure: 'source-unwritable' }) // => 'its source could not be written to its private folder'
  */
 function recorderCompileOutcome(compile: FailedRecorderCompile): string {
   if (compile.failure === 'source-unwritable')
-    return 'its source could not be written to its temporary folder'
+    return 'its source could not be written to its private folder'
   if (compile.failure === 'output-not-runnable')
     return '`rustc` exited 0 but left no runnable program'
   return compilerEnding(compile.end)
@@ -339,7 +383,7 @@ function recorderCompileRefusal(
  * @param deps - Injectable spawner, clock and editor environment.
  * @returns The recorder's path.
  * @throws `RUST_TEST_BUILD_FAILED` with `reason: 'cancelled'` or `'environment-capture-failed'` (`step: 'recorder-compile'`).
- * @example await compileRecorder(input, '/tmp/codebook-rust-environment-x', paths, deps) // => '/tmp/codebook-rust-environment-x/codebook-rust-recorder'
+ * @example await compileRecorder(input, '/repo/target/.codebook-rust-environment-x', paths, deps) // => '/repo/target/.codebook-rust-environment-x/codebook-rust-recorder'
  */
 async function compileRecorder(
   input: CaptureInput,
@@ -676,20 +720,74 @@ async function recordCargoRun(
   if (end.ending === 'cancelled') throw captureCancelled(end)
   const records = await readRunnerRecordFile(files.record)
   const cargoLine = lastCargoLine(end, paths)
-  assertCaptureExited(end, records, cargoLine)
+  assertCaptureExited(end, records, files.recorder, cargoLine)
   return acceptOneRecord(records, input, cargoLine)
+}
+
+/**
+ * Says why the private folder could not be created in Cargo's target directory, for the parenthesis of its refusal.
+ * Called by {@link privateFolderRefusal}.
+ * @param error - What `mkdtemp` threw.
+ * @returns A short clause: the directory is gone, it is not writable, or the system error's name.
+ * @example privateFolderOutcome(Object.assign(new Error('mkdtemp'), { code: 'EACCES' })) // => 'the directory is not writable'
+ */
+function privateFolderOutcome(error: unknown): string {
+  const code = systemErrorCode(error)
+  if (code === 'ENOENT') return 'the directory does not exist'
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS')
+    return 'the directory is not writable'
+  return `system error ${code || 'unknown'}`
+}
+
+/**
+ * The refusal of a run whose private folder could not be created in Cargo's target directory: neither rustc nor Cargo was started for the capture, and the test did not run.
+ * Called by {@link createCaptureFolder}.
+ * @param error - What `mkdtemp` threw.
+ * @returns `RUST_TEST_BUILD_FAILED` with `reason: 'environment-capture-failed'` and `step: 'private-folder'`.
+ * @example privateFolderRefusal(Object.assign(new Error('mkdtemp'), { code: 'ENOENT' })).message // => "Codebook could not create its private folder in Cargo's target directory (the directory does not exist), … The test did not run. Check that …"
+ */
+function privateFolderRefusal(error: unknown): StudyError {
+  return new StudyError(
+    'RUST_TEST_BUILD_FAILED',
+    `Codebook could not create its private folder in Cargo's target directory (${privateFolderOutcome(error)}), where it compiles its environment recorder for each run. ${TEST_RUN_SENTENCES['did-not-run']} Check that Cargo's target directory (\`target_directory\` in the output of \`cargo metadata\`) exists and that you may write to it, then start the run again.`,
+    undefined,
+    undefined,
+    undefined,
+    {
+      reason: 'environment-capture-failed',
+      stage: 'environment-capture',
+      step: 'private-folder',
+    },
+  )
+}
+
+/**
+ * Creates the capture's private folder inside Cargo's target directory: owner-only (mode 0700), with a hidden name of its own ({@link CAPTURE_FOLDER_PREFIX}) beside Cargo's layout, and exclusively the run's (`mkdtemp`).
+ * The target directory, not the system's temporary folder: Cargo has to start the recorder, and it already starts the test binaries from Cargo's target directory, while a hardened host may mount its temporary folder `noexec`. The build checked just before that the target directory holds the binary, so it exists; one removed or not writable since is refused, not created.
+ * Called by {@link captureRustTestEnvironment} before anything of the capture runs.
+ * @param targetDirectory - The plan's canonical Cargo target directory.
+ * @returns The folder's path as created.
+ * @throws `RUST_TEST_BUILD_FAILED` ({@link privateFolderRefusal}) when the folder cannot be created.
+ * @example await createCaptureFolder('/repo/target') // => '/repo/target/.codebook-rust-environment-a1B2c3'
+ */
+async function createCaptureFolder(targetDirectory: string): Promise<string> {
+  try {
+    return await mkdtemp(join(targetDirectory, CAPTURE_FOLDER_PREFIX))
+  } catch (error) {
+    throw privateFolderRefusal(error)
+  }
 }
 
 /**
  * Asks Cargo which environment and working folder `cargo test` gives the planned test, so the debugger launches the test the way `cargo test` runs it.
  *
- * Why it exists: `cargo test` gives a test the repository's `[env]` (fallow sets `RUST_MIN_STACK`), `CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, the dynamic library path (`DYLD_FALLBACK_LIBRARY_PATH` on macOS), `CARGO` and `RUSTUP_TOOLCHAIN`; a test that reads one, or whose binary loads a dynamic library at start, passes under Cargo and would fail under a plain launch. The probed `rustc` first compiles Codebook's recorder ({@link compileRustEnvironmentRecorder}) into a private folder (`mkdtemp`, mode 0700); a program the workspace's own toolchain built receives every variable Cargo sets, where a protected `/bin/sh` loses `DYLD_*` on a Mac with System Integrity Protection on. Cargo then runs the build's exact selection again with that recorder as its runner under `target.'cfg(all())'.runner` (the binary is fresh, so nothing compiles); that key replaces no runner of the workspace, so a workspace with its own runner is refused, never silently overridden. The record file is created by Codebook, empty and exclusive, in the private folder, named to the recorder as an argument (never through the environment a repository's `[env]` could redirect), and read back through the handle that created it, within {@link RUST_TEST_ENVIRONMENT_RECORD_MAX_BYTES}. What Codebook gives Cargo and rustc stays the allowlist of {@link buildRustEnvironment}.
+ * Why it exists: `cargo test` gives a test the repository's `[env]` (fallow sets `RUST_MIN_STACK`), `CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, the dynamic library path (`DYLD_FALLBACK_LIBRARY_PATH` on macOS), `CARGO` and `RUSTUP_TOOLCHAIN`; a test that reads one, or whose binary loads a dynamic library at start, passes under Cargo and would fail under a plain launch. The probed `rustc` first compiles Codebook's recorder ({@link compileRustEnvironmentRecorder}) into a private folder ({@link createCaptureFolder}: inside Cargo's target directory, which Cargo runs test binaries from; a system temporary folder mounted `noexec` would refuse to start it); a program the workspace's own toolchain built receives every variable Cargo sets, where a protected `/bin/sh` loses `DYLD_*` on a Mac with System Integrity Protection on. Cargo then runs the build's exact selection again with that recorder as its runner under `target.'cfg(all())'.runner` (the binary is fresh, so nothing compiles); that key replaces no runner of the workspace, so a workspace with its own runner is refused, never silently overridden. The record file is created by Codebook, empty and exclusive, in the private folder, named to the recorder as an argument (never through the environment a repository's `[env]` could redirect), and read back through the handle that created it, within {@link RUST_TEST_ENVIRONMENT_RECORD_MAX_BYTES}. What Codebook gives Cargo and rustc stays the allowlist of {@link buildRustEnvironment}.
  * Called by {@link buildAndVerifyRustTestBinary} after the build selected the binary.
  *
  * @param input - Cargo's and rustc's paths, the sealed plan, the build's own `cargo test` selection, the canonical binary the build selected, and the run's signal.
  * @param deps - Injectable spawner, clock and editor environment.
  * @returns The recorded environment, exactly the variables Cargo gave the recorder (one that is not UTF-8 left out), and the working folder. Windows never gets here: {@link probeRustToolchain} refuses it before a run prepares, and the recorder uses Unix file and process interfaces.
- * @throws `RUST_TEST_BUILD_FAILED` with `reason: 'cancelled'`, `'environment-capture-failed'` (the recorder did not compile, `step: 'recorder-compile'`, and the test did not run; or Cargo's run of it failed, and the sentence names Cargo's last stderr line), `'workspace-runner'` (the workspace sets its own Cargo test runner: Cargo refused to combine it with Codebook's, or started the test through it, which the sentence says may have run the test once outside the debugger), or `'artifact-ambiguous'` (no single record of the selected binary with Codebook's arguments). A sentence says the test did not run only where Cargo was never started for it, started Codebook's recorder, or refused before anything ran. The private folder's removal is attempted in every case.
+ * @throws `RUST_TEST_BUILD_FAILED` with `reason: 'cancelled'`, `'environment-capture-failed'` (the private folder could not be created, `step: 'private-folder'`, or the recorder did not compile, `step: 'recorder-compile'`, and in both the test did not run; or Cargo's run of it failed, and the sentence names Cargo's last stderr line), `'workspace-runner'` (the workspace sets its own Cargo test runner: Cargo refused to combine it with Codebook's, or started the test through it, which the sentence says may have run the test once outside the debugger), or `'artifact-ambiguous'` (no single record of the selected binary with Codebook's arguments). A sentence says the test did not run only where Cargo was never started for it, started Codebook's recorder, said it could not start the recorder, or refused before anything ran. The private folder's removal is attempted in every case once it exists.
  *
  * @example
  * ```ts
@@ -701,7 +799,7 @@ export async function captureRustTestEnvironment(
   input: CaptureInput,
   deps: CaptureRustEnvironmentDependencies = {},
 ): Promise<RustTestLaunchEnvironment> {
-  const folder = await mkdtemp(join(tmpdir(), 'codebook-rust-environment-'))
+  const folder = await createCaptureFolder(input.plan.targetDirectory)
   let record: FileHandle | undefined
   try {
     const recordPath = join(folder, 'record')
