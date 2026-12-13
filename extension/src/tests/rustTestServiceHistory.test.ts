@@ -591,7 +591,7 @@ test('the rust-test help ends with the saved explanation and its save section st
   )
   assert.match(
     help.save.recorded[2] ?? '',
-    /A value the chat did not declare shows its summary \(nested at most three levels\) and cannot be opened further in the replay \(it reads `Not opened during the run\.`\)\. Caller frames carry their function name and place, and no values\./,
+    /A value the chat did not declare shows its summary as the debugger wrote it during the run \(nested at most three levels when Codebook could limit the toolchain's formatters, see stops\) and cannot be opened further in the replay \(it reads `Not opened during the run\.`\)\. Caller frames carry their function name and place, and no values\./,
   )
   assert.match(
     help.save.recorded[3] ?? '',

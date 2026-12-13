@@ -20,7 +20,7 @@ function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
 }
 
-// Value: protects=the README tells a learner what a Rust crate test run needs, compiles and runs, where it pauses, what it leaves alone, and what its Rust test replay records, saves and shows; fails_when=a later edit drops the prerequisites, the debug-information sentence, the pause rule, the recording, the run resource's history fields, save-node-learning or the replay's limits, or brings back the live-only sentence; no_claim=that the product does what the sentences say (rustTestService, rustTestServiceHistory, ownedRustTestRun and native checks)
+// Value: protects=the README tells a learner what a Rust crate test run needs, compiles and runs, where it pauses, what it leaves alone, and what its Rust test replay records, saves and shows; fails_when=a later edit drops the prerequisites, the debug-information sentence, the pause rule, the recording, the run resource's history fields, save-node-learning or the replay's limits, states the three-level summary limit without its condition, or brings back the live-only sentence; no_claim=that the product does what the sentences say (rustTestService, rustTestServiceHistory, ownedRustTestRun and native checks)
 test('the README describes what a Rust crate test run needs, compiles, pauses at, records and saves as a Rust test replay', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -44,7 +44,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     '`nextActions` offers `save-node-learning` while the explanation does not yet cover every reached stop and the end',
     'The Learning Library lists the run as a Rust test replay',
     'a failing test is complete too, because its failure is what was observed',
-    'values were recorded for the stopped function only, so a caller frame shows none (`Values were recorded for the stopped function only.`); a value the chat did not declare shows its summary (nested at most three levels) and cannot be opened further (`Not opened during the run.`)',
+    'values were recorded for the stopped function only, so a caller frame shows none (`Values were recorded for the stopped function only.`); a value the chat did not declare shows its summary as the debugger wrote it during the run (nested at most three levels when Codebook could limit the formatters, see **Where it pauses**) and cannot be opened further (`Not opened during the run.`)',
     '- **Rust test replay**: the learning replay of a Rust crate test run',
     'Codebook contributes its own debug type, `codebook-lldb`, which works the same in VS Code, Cursor, Devin Desktop and Antigravity',
     'On macOS, Developer Mode must be on (`DevToolsSecurity -status`)',
@@ -73,7 +73,8 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'a name that is a word of JavaScript (`export`, `import`, `class`) is an ordinary Rust name here',
     'the run goes on without the terminal: its events name the cause',
     'a stop whose variables the debugger does not list within 20 seconds is no failure: it reads as reached with its values unavailable',
-    "Codebook limits how deeply the toolchain's formatters nest a struct's summary to three levels",
+    "Codebook limits how deeply the toolchain's formatters nest a struct's summary to three levels, when those formatters load and include the function it limits (`lldb_providers.aggregate_field_summary`)",
+    "When the formatters do not load, or the toolchain's formatters have no such function, a summary reads as the debugger writes it, with no limit.",
     'A line holds one stop: two declared stops on one line of a file',
     'names the system error code (for example `EACCES`) and no path',
     'If you continue or step from a pause before Codebook has read it, Codebook reports nothing of that pause',
@@ -156,7 +157,7 @@ test('the rust-test help states the stop rules and the saved replay without nami
   )
 })
 
-// Value: protects=the rules a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and that a `harness = false` target is refused and not retried; and the learner reads that the macOS library path reaches the test through a recorder the repository's `rustc` builds, and the chat what a recorder compile failure asks; fails_when=one of those sentences leaves the help, the skill reference, the recovery text or the README; no_claim=that a chat follows them (the native checks show that)
+// Value: protects=the rules a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and that a `harness = false` target is refused and not retried; and the learner reads that the macOS library path reaches the test through a recorder the repository's `rustc` builds, and the chat what a recorder compile failure asks; and that the three-level summary limit holds only when the toolchain's formatters load and include the function Codebook limits; fails_when=one of those sentences leaves the help, the skill reference, the recovery text or the README; no_claim=that a chat follows them (the native checks show that)
 test('the help, the skill reference and the README state the stop rules, how the macOS library path is recorded and the harness = false refusal', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -185,6 +186,18 @@ test('the help, the skill reference and the README state the stop rules, how the
       where: 'help',
       text: help.stops.join('\n'),
       phrase: 'Require a name the function binds once',
+    },
+    {
+      where: 'help',
+      text: help.stops.join('\n'),
+      phrase:
+        "When the toolchain's formatters load and include the function Codebook limits (`lldb_providers.aggregate_field_summary`), Codebook limits how deeply they nest a struct's summary",
+    },
+    {
+      where: 'help',
+      text: help.stops.join('\n'),
+      phrase:
+        'otherwise a summary reads as the debugger writes it, with no limit',
     },
     {
       where: 'help',
