@@ -46,6 +46,7 @@ import {
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
   NODE_TEST_PROFILE,
+  RUST_TEST_PROFILE,
   MILLISECONDS_PER_SECOND,
   NATIVE_RUN_AND_DEBUG_VIEW_COMMAND,
   NODE_HISTORY_LEAVE_SETTLE_MS,
@@ -235,6 +236,7 @@ import type {
   RustTestHistorySummary,
   RustTestHistoryTypes,
 } from './rustTestHistoryTypes'
+import { RustTestLearningSave } from './rustTestLearningSave'
 import { explainNodeHistorySchema } from './schemas'
 import type {
   StudyRecord,
@@ -335,6 +337,7 @@ import { describeNodeTestReplay } from './utils/describeNodeTestReplay'
 import { describeOperationStatus } from './utils/describeOperationStatus'
 import { describePaneIdentity } from './utils/describePaneIdentity'
 import { describeRustTestReplayRow } from './utils/describeRustTestReplay'
+import { describeRustTestViewStatus } from './utils/describeRustTestViewStatus'
 import { describeStudy } from './utils/describeStudy'
 import { describeStudyLibraryLine } from './utils/describeStudyLibraryLine'
 import { editorAreaWidthPx } from './utils/editorAreaWidthPx'
@@ -969,6 +972,13 @@ export class StudyWorkspace {
       ...this.saveHostEditorParts(),
     })
 
+  /** Saves a Rust test run's learning replay from the status item; this workspace only wires the item and its command to it. */
+  private readonly rustTestLearningSave = new RustTestLearningSave({
+    service: () => this.service,
+    store: () => this.nodeHistoryRepository?.rustTestHistories,
+    ...this.saveHostEditorParts(),
+  })
+
   /**
    * The runs whose profile owns its Save, by profile: the class that saves the run and the status item it draws. The one table {@link nodeRunSave}, {@link drawProfileSaveItem} and {@link refreshPresentation} read, so a profile's Save is added in one place.
    * A browser run is absent: the workspace saves it and draws its item itself.
@@ -994,6 +1004,13 @@ export class StudyWorkspace {
         {
           owner: this.nodeScriptLearningSave,
           item: (record) => this.scriptSaveItem(record),
+        },
+      ],
+      [
+        RUST_TEST_PROFILE,
+        {
+          owner: this.rustTestLearningSave,
+          item: (record) => this.rustTestSaveItem(record),
         },
       ],
       [
@@ -11271,7 +11288,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Hands the Save of a run whose profile owns its Save (server, test, script, extension) to that class ({@link profileSaves}), refusing a delayed click that names another run.
+   * Hands the Save of a run whose profile owns its Save (server, test, script, Rust test, extension) to that class ({@link profileSaves}), refusing a delayed click that names another run.
    * @param service - The attached service.
    * @param record - The current run.
    * @param expectedStudyId - The study the clicked control named.
@@ -11446,7 +11463,22 @@ export class StudyWorkspace {
   }
 
   /**
-   * Draws the status item of a run whose profile owns its Save (server, test, script, extension; {@link profileSaves}); called by {@link publishLearningSave} before the browser run's own item.
+   * Gives the status item of a Rust test run: its state text from the run's view beside its learning replay state.
+   * @param record - The current Rust test run.
+   * @returns The item, or `undefined` while the run is not yet created.
+   * @example const item = this.rustTestSaveItem(record)
+   */
+  private rustTestSaveItem(record: StudyRecord) {
+    const view = record.rustTest?.run?.view()
+    if (!view) return undefined
+    return this.rustTestLearningSave.item(
+      record,
+      describeRustTestViewStatus(view),
+    )
+  }
+
+  /**
+   * Draws the status item of a run whose profile owns its Save (server, test, script, Rust test, extension; {@link profileSaves}); called by {@link publishLearningSave} before the browser run's own item.
    * @param record - The current run, if any.
    * @param studyId - The run's study id, when a service is attached.
    * @returns `true` when the item was drawn or hidden for this run's profile; `false` for a browser run, which the caller draws.
@@ -11458,7 +11490,7 @@ export class StudyWorkspace {
   ): boolean {
     const save = record && this.profileSaves.get(record.profile)
     if (!record || !save) return false
-    // Each profile's item shows what its Save says of the run; a script or extension run's item puts its state text (C4) beside it.
+    // Each profile's item shows what its Save says of the run; a script, Rust test or extension run's item puts its state text (C4) beside it.
     const view = studyId ? save.item(record) : undefined
     if (!view || !studyId) this.hideLearningSaveItem()
     else

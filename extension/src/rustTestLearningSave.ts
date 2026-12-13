@@ -1,0 +1,65 @@
+import {
+  ChromeExtensionLearningSave,
+  type ChromeExtensionLearningSaveHost,
+  type StructuredSaveKind,
+} from './chromeExtensionLearningSave'
+import { RUST_TEST_PROFILE } from './constants'
+import type { RustTestState } from './rustTestRuntimeTypes'
+import type { StudyRecord } from './service'
+
+/** The Save of a rust-test run: its history state, its words and its counts of the stops and the result. */
+const RUST_TEST_SAVE_KIND: StructuredSaveKind = {
+  profile: RUST_TEST_PROFILE,
+  noticeStudy: 'rust-test-run',
+  words: {
+    noun: 'Rust test',
+    label: 'Rust test',
+    recorded: 'output, executed source, debugger stops and result',
+    outcomeName: 'result',
+  },
+  stateOf: (record) => record.rustTest,
+  stopCounts(record) {
+    const view = record.rustTest?.run?.view()
+    return {
+      reached: new Set(view?.stopsReached ?? []).size,
+      declared: view?.stops.length ?? 0,
+    }
+  },
+  outcomeRecorded: (record) =>
+    record.rustTest?.run?.view().verdict !== undefined,
+}
+
+/** The states in which a Rust test run has ended by itself, the ones the service seals the history at. */
+const RUST_TEST_ENDED_STATES: ReadonlySet<RustTestState> = new Set([
+  'ended',
+  'failed',
+  'stopped',
+])
+
+/**
+ * Owns the Save of a Rust test run's learning replay from the status item: the question before the run is stopped, the one seal Save joins, the single notice after it, and the status item's words.
+ * It is the structured-history Save ({@link ChromeExtensionLearningSave}) with the Rust test's state, words and counts. A run that already ended (the test exited with its verdict, failed or was stopped) counts as ended although its seal may still run: Save asks no stop question and joins that seal.
+ * Created by {@link StudyWorkspace}; the item and the Save command call it for a rust-test run.
+ * @example
+ * const save = new RustTestLearningSave(host)
+ * statusItem.text = save.item(record, 'Paused at stop 1 of 2')?.text
+ * await save.save(record)
+ */
+export class RustTestLearningSave extends ChromeExtensionLearningSave {
+  constructor(host: ChromeExtensionLearningSaveHost) {
+    super(host, RUST_TEST_SAVE_KIND)
+  }
+
+  /**
+   * Whether the run already ended or is ending, so a Save joins its seal without a question: the base's stopped, stopping or no longer recording, or a run whose own view reached an ended state while the service still seals its history.
+   * @param record - The Rust test run.
+   * @returns `true` when no stop question is due.
+   */
+  protected override hasEnded(record: StudyRecord): boolean {
+    const state = record.rustTest?.run?.view().state
+    return (
+      super.hasEnded(record) ||
+      (state !== undefined && RUST_TEST_ENDED_STATES.has(state))
+    )
+  }
+}

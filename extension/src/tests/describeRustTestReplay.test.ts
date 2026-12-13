@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { StudyError } from '../errors'
 import type { RustTestEndEntry } from '../rustTestHistorySchemas'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
+import type { RustTestView } from '../rustTestRuntimeTypes'
 import {
   describeRunEndHeadline,
   describeRunEndRegion,
@@ -15,6 +17,7 @@ import {
   describeRustTestReplayRow,
   describeRustTestSummaryFailure,
 } from '../utils/describeRustTestReplay'
+import { describeRustTestViewStatus } from '../utils/describeRustTestViewStatus'
 
 /** An exited end of a Rust test run with libtest's verdict, at sequence 9. */
 function exitedEnd(
@@ -60,6 +63,21 @@ function savedSummary(
     learningMissingCount: 0,
     materialRevision: 1,
     ...overrides,
+  }
+}
+
+/** A Rust test run's view in a state, with two declared stops. */
+function viewIn(
+  state: RustTestView['state'],
+  extra: Partial<RustTestView> = {},
+): Pick<RustTestView, 'state' | 'pause' | 'stops' | 'verdict' | 'runFailure'> {
+  return {
+    state,
+    stops: [
+      { index: 0, path: 'src/lib.rs', line: 3 },
+      { index: 1, path: 'src/lib.rs', line: 10 },
+    ],
+    ...extra,
   }
 }
 
@@ -296,4 +314,69 @@ test('the unreadable summary line names the Rust test replay and the cause', () 
     line,
     'Learning status of this Rust test replay could not be read: journal unreadable',
   )
+})
+
+// protects=the Save item's run text of a Rust test run for each state: starting, building, running, paused at a declared stop or by the learner, each verdict once ended, stopped, and the run's own failure with its code; fails_when=a state reads as another, the stop number is off by one, or a failure hides its code; no_claim=the learning replay half of the item
+test('the Save item names where a Rust test run stands in each state', () => {
+  // Arrange
+  const verdict = {
+    exitCode: 0,
+    passed: 0,
+    failed: 0,
+    ignored: 0,
+    ranCount: 1,
+  }
+  const views = [
+    viewIn('preparing'),
+    viewIn('building'),
+    viewIn('running'),
+    viewIn('paused', {
+      pause: {
+        sessionId: 'rust-session',
+        threadId: 7,
+        generation: 1,
+        stopIndex: 1,
+        captureIndex: 0,
+      },
+    }),
+    viewIn('paused'),
+    viewIn('learner-paused'),
+    viewIn('ended', { verdict: { outcome: 'passed', ...verdict } }),
+    viewIn('ended', { verdict: { outcome: 'failed', ...verdict } }),
+    viewIn('ended', { verdict: { outcome: 'ignored', ...verdict } }),
+    viewIn('ended', { verdict: { outcome: 'unverified', ...verdict } }),
+    viewIn('stopped'),
+  ]
+
+  // Act
+  const texts = views.map((view) => describeRustTestViewStatus(view))
+
+  // Assert
+  assert.deepEqual(texts, [
+    'Rust test starting',
+    'Building the Rust test…',
+    'Rust test running',
+    'Paused at stop 2 of 2',
+    'Paused by you in the debugger',
+    'Paused by you in the debugger',
+    'Test passed',
+    'Test failed',
+    'Test ignored',
+    'Result unverified',
+    'Stopped',
+  ])
+})
+
+// protects=a Rust test run that failed shows its error code beside Failed in the Save item; fails_when=the code is dropped; no_claim=the run resource's failure words
+test('the Save item of a failed Rust test run names the failure code', () => {
+  // Arrange
+  const failed = viewIn('failed', {
+    runFailure: new StudyError('RUST_TEST_FAILED', 'The debugger exited.'),
+  })
+
+  // Act
+  const text = describeRustTestViewStatus(failed)
+
+  // Assert
+  assert.equal(text, 'Failed: RUST_TEST_FAILED')
 })
