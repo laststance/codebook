@@ -405,8 +405,8 @@ test('a Locals list answered only after the bound publishes the stop with its sc
   assert.deepEqual(harness.heard.ended, [0])
 })
 
-// protects=a pause the learner resumes while its Locals answer is still outstanding publishes nothing (the answer arrives for a pause that is over), and the next pause's snapshot holds that pause's own values, never the old answer (design 10.1); fails_when=the old answer publishes a capture, or the new pause's snapshot shows the old values; no_claim=the real debugger's order of events
-test('a pause resumed while its Locals answer is outstanding publishes nothing and the next pause holds its own values', async () => {
+// protects=a pause the learner resumes while its Locals answer is still outstanding publishes nothing of another pause: lldb-dap writes the held read's answer and the learner's continue answer separately (1 to 9 ms apart, measured), so the stop is either not published or published with that pause's own values, and the next pause's snapshot holds its own values, never an old answer (design 10.1); fails_when=a capture of the resumed pause holds values read after its continue, the resumed pause is published as the learner's, or the new pause's snapshot shows the old values; no_claim=which of the two outcomes the real debugger's timing gives
+test('a pause resumed while its Locals answer is outstanding publishes no other pause values and the next pause holds its own values', async () => {
   // Arrange
   const harness = await launchHarness({
     stops: [STOP_WITH_FIELD, SECOND_STOP],
@@ -425,7 +425,15 @@ test('a pause resumed while its Locals answer is outstanding publishes nothing a
   })
 
   // Act
-  held.release()
+  // First turn: the held Locals list answers alone; the walk's next read (the field `module.path`) queues behind the learner's continue.
+  held.releaseOne()
+  await waitUntil(
+    () => held.queued().includes('variables'),
+    'the field read waits behind the continue',
+    2_000,
+  )
+  // Second turn: the continue answers; the field read is answered only after it, with the values the test holds once running.
+  held.releaseOne()
   await settleAnswers()
   harness.dap.variables = {
     1: [
@@ -437,27 +445,53 @@ test('a pause resumed while its Locals answer is outstanding publishes nothing a
       },
     ],
   }
-  pauseAt(harness.dap, SECOND_STOP)
-  await declaredOrFailed(harness.heard)
+  held.release()
   await settleAnswers()
+  pauseAt(harness.dap, SECOND_STOP)
+  await waitUntil(
+    () =>
+      harness.heard.declared.some(
+        (declared) => declared.capture.stopIndex === 1,
+      ) || harness.heard.failed.length > 0,
+    'the second stop was published',
+    5_000,
+  )
 
   // Assert
   assert.deepEqual(harness.heard.failed, [])
-  assert.deepEqual(
-    harness.heard.declared.map((declared) => declared.capture.stopIndex),
-    [1],
+  assert.deepEqual(harness.heard.learner, [])
+  const firstPause = harness.heard.declared.filter(
+    (declared) => declared.capture.stopIndex === 0,
   )
-  assert.deepEqual(
-    plain(harness.heard.declared[0]?.capture.replaySnapshot?.variables),
-    [
+  assert.ok(firstPause.length <= 1)
+  // Published or not: a capture of the resumed pause holds only what was read while it lasted.
+  for (const declared of firstPause)
+    assert.deepEqual(plain(declared.capture.replaySnapshot?.variables), [
       {
         name: 'export_name',
-        value: '"usedAgain"',
+        value: '"usedOnlyHere"',
         type: '&str',
         children: [],
       },
-    ],
+      {
+        name: 'module',
+        value: '{path:"src/lib.rs"}',
+        type: 'fallow_core::Module',
+        children: [2],
+      },
+      { name: 'path', value: '"src/lib.rs"', type: '&str', children: [] },
+    ])
+  const secondPause = harness.heard.declared.find(
+    (declared) => declared.capture.stopIndex === 1,
   )
+  assert.deepEqual(plain(secondPause?.capture.replaySnapshot?.variables), [
+    {
+      name: 'export_name',
+      value: '"usedAgain"',
+      type: '&str',
+      children: [],
+    },
+  ])
 })
 
 // protects=a stack deeper than the replay keeps is recorded as its first 16 frames with the sentence that the stack below was not recorded, when lldb-dap answers a full page without a total (design 10.1, RUST_REPLAY_DEBUG_MAX_FRAMES); fails_when=a full page reads as the whole stack, or more than 16 frames are kept; no_claim=how the real lldb-dap counts totalFrames

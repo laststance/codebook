@@ -60,6 +60,8 @@ export type HeldDapRequest = {
   queued(): string[]
   /** Answers the held request (as the fake does, or with the debugger's error), then every request behind it in order; later requests are answered at once. */
   release(outcome?: 'answer' | 'error'): void
+  /** Answers the held request alone: the first request waiting behind it becomes the held one and later requests keep waiting behind it, as `lldb-dap` writes each answer on its own; with nothing waiting the hold ends. */
+  releaseOne(): void
 }
 
 /**
@@ -146,6 +148,14 @@ export class FakeLldbDap implements SpawnedLldbProcess {
         if (outcome === 'answer') this.answer(held)
         else this.respond(held, undefined, false)
         for (const request of hold.waiting.splice(0)) this.answer(request)
+      },
+      releaseOne: (): void => {
+        const held = hold.held
+        if (!held) throw new Error('no request was held')
+        hold.held = hold.waiting.shift()
+        // Nothing left behind it: the hold ends and later requests are answered at once.
+        if (!hold.held) hold.released = true
+        this.answer(held)
       },
     }
   }
