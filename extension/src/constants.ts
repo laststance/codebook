@@ -877,6 +877,12 @@ export const STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL = {
   withoutTrash:
     'Codebook cannot list the files of a script replay for removal by hand yet.',
 } as const
+/** What Saved studies answers a removal request for a Rust test replay with, in the same two window kinds, as a script replay's refusal does. */
+export const STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL = {
+  withTrash: 'Rust test replays cannot be deleted here yet.',
+  withoutTrash:
+    'Codebook cannot list the files of a Rust test replay for removal by hand yet.',
+} as const
 /** What Saved studies answers a request for a study's files with in a window without a Trash; the "Remove by hand" disclosure shows it above the files the answer lists, and the reader deletes nothing itself. */
 export const STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE =
   'This window has no Trash, so Codebook cannot delete a saved study here. Remove these files by hand, then press Retry storage / refresh.'
@@ -2178,6 +2184,60 @@ export const RUST_TOOLCHAIN_STATUS_WAIT_MS = 2_000
 
 /** How long Codebook waits for `lldb-dap` to acknowledge the `continue` that resumes a `rust-test` pause; past it the test's state is unknown and the run fails (`pause-failed`) instead of leaving `codebook_continue` waiting. */
 export const RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS = 10_000
+
+/** The folder of rust-test histories beside `node-scripts.v1`, so older Codebooks never read it. */
+export const RUST_TEST_HISTORY_DIRECTORY = 'rust-tests.v1'
+/** The `formatVersion` of a rust-test history header; a header above it fails, so an older reader of a newer history neither lists nor deletes it. */
+export const RUST_TEST_HISTORY_FORMAT_VERSION = 1
+/** The `version` of a rust-test history's seal, separate from the header format so a header change never rejects existing seals. */
+export const RUST_TEST_HISTORY_SEAL_VERSION = 1
+/** How a rust-test run ended, as the `end` entry of its history records it: the test exited by itself (with libtest's verdict), `codebook_stop`, Save or a window close stopped it, or the run itself failed (a debugger failure or the whole-run deadline). */
+export const RUST_TEST_END_KINDS = ['exited', 'stopped', 'failed'] as const
+/** The most characters of a verdict's reason sentence an `end` entry keeps. */
+export const RUST_TEST_END_TEXT_LIMIT_CHARS = 1_024
+/** The most characters of one tool version (`1.100.0`, `1.101.0-nightly`) a `target` entry keeps. */
+export const RUST_TEST_TOOL_VERSION_LIMIT_CHARS = 64
+/** The error codes of a rust-test run's own failure an `end` entry may name; any other code is left out, so no free text reaches the history. */
+export const RUST_TEST_END_FAILURE_CODES = [
+  'RUST_TEST_SOURCE_REFUSED',
+  'RUST_TEST_BUILD_FAILED',
+  'RUST_TEST_NOT_FOUND',
+  'RUST_TEST_FAILED',
+] as const
+/** Every `details.reason` word the rust-test run modules throw, as the recovery texts of the four `RUST_TEST_*` codes list them; an `end` entry keeps a failure's reason only when it is one of these. */
+export const RUST_TEST_FAILURE_REASONS = [
+  'stop-file',
+  'metadata-failed',
+  'package-not-found',
+  'outside-package',
+  'target-not-found',
+  'target-ambiguous',
+  'harness-false',
+  'manifest-unreadable',
+  'binary-outside-target',
+  'build-error',
+  'timeout',
+  'cancelled',
+  'artifact-missing',
+  'artifact-ambiguous',
+  'source-changed',
+  'environment-capture-failed',
+  'workspace-runner',
+  'cleanup-unconfirmed',
+  'launch-timeout',
+  'launch-failed',
+  'binary-changed',
+  'breakpoint-unbound',
+  'pause-failed',
+  'run-timeout',
+  'run-deadline',
+  'debugger-exited',
+  'developer-mode-disabled',
+] as const
+/** The most stack frames a rust-test stop's replay snapshot keeps, the levels the attribution's one `stackTrace` asks for while a history records the run; a starting value the native check sets. */
+export const RUST_REPLAY_DEBUG_MAX_FRAMES = 16
+/** The most locals of the stopped frame a rust-test replay snapshot lists; a Locals scope with more reads as not listed, never cut in the middle. A starting value the native check sets. */
+export const RUST_REPLAY_DEBUG_MAX_VARIABLES = 256
 
 /** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
 export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
@@ -3805,6 +3865,22 @@ export const NODE_SCRIPT_HISTORY_REASON_CODES = {
   sizeLimit: 'SCRIPT_HISTORY_SIZE_LIMIT',
   captureBudgetExhausted: 'SCRIPT_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
   outputTruncated: 'SCRIPT_HISTORY_OUTPUT_TRUNCATED',
+} as const
+/** The stable codes of the reasons a rust-test history is partial; every code in its `captureMissing` is one of these. `captureBudgetExhausted` is required by the shared code type and cannot occur: a Rust run pauses once per declared stop. */
+export const RUST_TEST_HISTORY_REASON_CODES = {
+  endMissing: 'RUST_TEST_HISTORY_END_MISSING',
+  runStopped: 'RUST_TEST_HISTORY_RUN_STOPPED',
+  runFailed: 'RUST_TEST_HISTORY_RUN_FAILED',
+  verdictUnverified: 'RUST_TEST_HISTORY_VERDICT_UNVERIFIED',
+  targetMissing: 'RUST_TEST_HISTORY_TARGET_MISSING',
+  stopNotReached: 'RUST_TEST_HISTORY_STOP_NOT_REACHED',
+  snapshotMissing: 'RUST_TEST_HISTORY_SNAPSHOT_MISSING',
+  sourceUnavailable: 'RUST_TEST_HISTORY_SOURCE_UNAVAILABLE',
+  valueUnavailable: 'RUST_TEST_HISTORY_VALUE_UNAVAILABLE',
+  appendFailed: 'RUST_TEST_HISTORY_APPEND_FAILED',
+  sizeLimit: 'RUST_TEST_HISTORY_SIZE_LIMIT',
+  captureBudgetExhausted: 'RUST_TEST_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
+  outputTruncated: 'RUST_TEST_HISTORY_OUTPUT_TRUNCATED',
 } as const
 /** The profile of a run of the opened repository's unpacked Manifest V3 extension in a browser Codebook owns. */
 export const CHROME_EXTENSION_PROFILE = 'chrome-extension'

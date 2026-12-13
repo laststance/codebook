@@ -1,6 +1,10 @@
 import type { z } from 'zod'
 
-import type { NODE_SCRIPT_PROFILE, NODE_SERVER_PROFILE } from '../constants'
+import type {
+  NODE_SCRIPT_PROFILE,
+  NODE_SERVER_PROFILE,
+  RUST_TEST_PROFILE,
+} from '../constants'
 import { StudyError } from '../errors'
 import type { HistorySealBase, HistoryTypes } from '../historyStorageDescriptor'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
@@ -11,6 +15,7 @@ import type {
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
+import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 
 import { answerUnreadableHistoryEntry } from './answerUnreadableHistoryEntry'
 import { maskSavedFacts } from './maskSavedFacts'
@@ -95,9 +100,12 @@ function readEventsPage<Types extends HistoryTypes>(
   return readJsonPage(`${baseUri}/events/through/${last}`, events, page)
 }
 
-/** The three verdicts and their capped lists as the history resource and the run resource state them, for a server or a script history. */
+/** The three verdicts and their capped lists as the history resource and the run resource state them, for a server, a script or a rust-test history. */
 export function nodeRunVerdicts(
-  profile: typeof NODE_SERVER_PROFILE | typeof NODE_SCRIPT_PROFILE,
+  profile:
+    | typeof NODE_SERVER_PROFILE
+    | typeof NODE_SCRIPT_PROFILE
+    | typeof RUST_TEST_PROFILE,
   summary:
     | Pick<
         NodeServerHistorySummary,
@@ -110,6 +118,7 @@ export function nodeRunVerdicts(
         | 'materialRevision'
       >
     | NodeScriptHistorySummary
+    | RustTestHistorySummary
     | undefined,
   sealed: boolean,
 ) {

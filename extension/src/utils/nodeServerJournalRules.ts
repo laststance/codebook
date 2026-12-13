@@ -10,6 +10,10 @@ import type {
   NodeServerHistoryEntry,
   NodeServerHistoryHeader,
 } from '../nodeServerHistorySchemas'
+import type {
+  RustTestHistoryEntry,
+  RustTestHistoryHeader,
+} from '../rustTestHistorySchemas'
 
 import { headerFormatHasSignIn } from './nodeServerHistoryHeaderFormat'
 
@@ -38,7 +42,9 @@ export type NodeServerJournalProgress = {
   hasLibraryPrepared: boolean
   /** Whether a format 2 node-script journal holds its one `library.observed` entry. */
   hasLibraryObserved: boolean
-  /** Whether a node-script journal holds an observed result: output, or an `end` the run itself reached (exit, signal or limit), as opposed to the `stopped` end a seal derives when the run gave none. */
+  /** Whether a rust-test journal holds its one `target` entry: what Cargo resolved, written before the test is launched. */
+  hasRustTarget: boolean
+  /** Whether a node-script or rust-test journal holds an observed result: output, or an `end` the run itself reached (a script's exit, signal or limit; a Rust test's exit), as opposed to the `stopped` end a seal derives when the run gave none. */
   hasObservedResult: boolean
 }
 
@@ -62,6 +68,7 @@ export function newNodeServerJournalProgress(): NodeServerJournalProgress {
     hasEnd: false,
     hasLibraryPrepared: false,
     hasLibraryObserved: false,
+    hasRustTarget: false,
     hasObservedResult: false,
   }
 }
@@ -136,8 +143,33 @@ export function acceptNodeScriptEntry(
   })
 }
 
+/**
+ * Applies the rust-test journal's ordering rules to the next entry: consecutive sequences, time that never goes back, `target` once and before any source, stop or output, stops only at declared stops after their `source` exists and within the stop limit, and `end` last. A Rust test has no request, so a stop needs no open window. The writer, the incremental scan and the full read each call it, so all three accept the same journals.
+ * @param progress - What the entries before this one established; updated only when the entry is accepted.
+ * @param entry - The next parsed entry.
+ * @param header - The history's header, whose declared stops bound `declaredStopIndex`.
+ * @throws When the entry breaks an ordering rule; `progress` is left as it was.
+ * @example acceptRustTestEntry(progress, targetEntry, header) // progress.hasRustTarget => true
+ */
+export function acceptRustTestEntry(
+  progress: NodeServerJournalProgress,
+  entry: RustTestHistoryEntry,
+  header: Pick<RustTestHistoryHeader, 'declaredStops'>,
+): void {
+  acceptOrderedEntry(progress, entry, RUST_TEST_SUBJECT, () => {
+    // The table is keyed by type, so each entry meets exactly its own rule; the lookup is the one place the union is narrowed.
+    const rule = RUST_TEST_ENTRY_RULES[entry.type] as (
+      progress: NodeServerJournalProgress,
+      entry: RustTestHistoryEntry,
+      header: RuleHeader,
+    ) => void
+    rule(progress, entry, header)
+  })
+}
+
 const SERVER_SUBJECT = 'Node server history'
 const SCRIPT_SUBJECT = 'Node script history'
+const RUST_TEST_SUBJECT = 'Rust test history'
 
 /** The checks every profile shares before an entry's own rule: nothing after `end`, consecutive sequences, time that never goes back; then the entry's rule, then the progress moves on. */
 function acceptOrderedEntry(
@@ -277,6 +309,41 @@ function applyEntryRule(
   rule(progress, entry, header)
 }
 
+/**
+ * The four evidence rules of a journal that an `end` closes and no request window bounds (a script's or a Rust test's): output and its cut count as an observed result, each source is written once, and a stop needs its declared stop, its hit count and its earlier `source`.
+ * Called once per profile table, so the script and the Rust test journals share one copy of these rules.
+ * @param subject - The profile's words for the history in a refusal.
+ * @returns The `output`, `output-truncated`, `source` and `stop` rules.
+ * @example const RULES = { ...endClosedEvidenceRules('Rust test history'), end: … }
+ */
+function endClosedEvidenceRules(subject: string): {
+  output: (progress: NodeServerJournalProgress) => void
+  'output-truncated': (progress: NodeServerJournalProgress) => void
+  source: (
+    progress: NodeServerJournalProgress,
+    entry: EntryOfType<'source'>,
+  ) => void
+  stop: (
+    progress: NodeServerJournalProgress,
+    entry: EntryOfType<'stop'>,
+    header: RuleHeader,
+  ) => void
+} {
+  return {
+    output: (progress): void => {
+      acceptOutput(progress, subject)
+      progress.hasObservedResult = true
+    },
+    'output-truncated': (progress): void => {
+      acceptOutputTruncated(progress, subject)
+      progress.hasObservedResult = true
+    },
+    source: (progress, entry): void => acceptSource(progress, entry, subject),
+    stop: (progress, entry, header): void =>
+      acceptCountedStop(progress, entry, header, subject),
+  }
+}
+
 /** The rules for the script journal: the shared output, source and stop rules (a stop needs no request window) and an `end` that closes the journal. */
 const SCRIPT_ENTRY_RULES: {
   [Type in NodeScriptHistoryEntry['type']]: (
@@ -285,17 +352,7 @@ const SCRIPT_ENTRY_RULES: {
     header: RuleHeader,
   ) => void
 } = {
-  output: (progress) => {
-    acceptOutput(progress, SCRIPT_SUBJECT)
-    progress.hasObservedResult = true
-  },
-  'output-truncated': (progress) => {
-    acceptOutputTruncated(progress, SCRIPT_SUBJECT)
-    progress.hasObservedResult = true
-  },
-  source: (progress, entry) => acceptSource(progress, entry, SCRIPT_SUBJECT),
-  stop: (progress, entry, header) =>
-    acceptCountedStop(progress, entry, header, SCRIPT_SUBJECT),
+  ...endClosedEvidenceRules(SCRIPT_SUBJECT),
   'library.prepared': (progress, _entry, header) => {
     if (header.formatVersion !== NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION)
       throw new Error(
@@ -331,6 +388,36 @@ const SCRIPT_ENTRY_RULES: {
     progress.hasEnd = true
     // A `stopped` end is what a seal derives for a run that gave none; the run's own exit, signal or limit is an observed result.
     if (entry.kind !== 'stopped') progress.hasObservedResult = true
+  },
+}
+
+/** The rules for the rust-test journal: the shared output, source and stop rules, one `target` before anything the test did, and an `end` that closes the journal. */
+const RUST_TEST_ENTRY_RULES: {
+  [Type in RustTestHistoryEntry['type']]: (
+    progress: NodeServerJournalProgress,
+    entry: Extract<RustTestHistoryEntry, { type: Type }>,
+    header: RuleHeader,
+  ) => void
+} = {
+  ...endClosedEvidenceRules(RUST_TEST_SUBJECT),
+  target: (progress) => {
+    if (progress.hasRustTarget)
+      throw new Error('Rust test history records its target twice.')
+    // Cargo resolves the target before the test is launched, so nothing the test did precedes it.
+    if (
+      progress.sources.size > 0 ||
+      progress.stopCount > 0 ||
+      progress.hasObservedResult
+    )
+      throw new Error(
+        'Rust test history records its target after the test began.',
+      )
+    progress.hasRustTarget = true
+  },
+  end: (progress, entry) => {
+    progress.hasEnd = true
+    // Only the test's own exit is an observed result: a `stopped` end is derived, and a `failed` end is the run's failure, not the test's.
+    if (entry.kind === 'exited') progress.hasObservedResult = true
   },
 }
 

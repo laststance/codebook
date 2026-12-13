@@ -3549,6 +3549,12 @@ export class StudyService {
         )
         return scriptMaterial
       }
+      // A Rust test history keeps no explanation in this version; it is refused, never read from the test store.
+      if (resolved?.profile === 'rust-test')
+        throw new StudyError(
+          'EVIDENCE_UNAVAILABLE',
+          `Codebook does not save an explanation for the Rust test history codebook://node-history/${identity.studyId} yet; nothing was written.`,
+        )
       const material = await withKnownNodeHistory(store, identity.studyId, () =>
         store.saveLearningMaterial(
           identity.studyId,

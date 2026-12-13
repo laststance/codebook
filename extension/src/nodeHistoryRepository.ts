@@ -20,14 +20,22 @@ import {
   type NodeHistoryWriterJudge,
   type NodeTestHistorySummary,
 } from './nodeTestHistoryStore'
+import type {
+  RustTestHistorySummary,
+  RustTestHistoryTypes,
+} from './rustTestHistoryTypes'
+import { rustTestStorageDescriptor } from './rustTestStorageDescriptor'
 import { isNodeHistoryIdentity } from './utils/isNodeHistoryIdentity'
 
 /** The profile of every history store the repository keeps. */
 type NodeHistoryProfile =
-  'node-test' | 'node-server' | 'chrome-extension' | 'node-script'
+  'node-test' | 'node-server' | 'chrome-extension' | 'node-script' | 'rust-test'
 
-/** The store a study id resolved to, with the profile that tells which. */
-type ResolvedNodeHistory =
+/**
+ * The store a study id resolved to, with the profile that tells which; produced by {@link NodeHistoryRepository.resolve}.
+ * @example const resolved = repository.resolve(studyId); if (resolved?.profile === 'rust-test') await resolved.store.read(studyId)
+ */
+export type ResolvedNodeHistory =
   | { profile: 'node-test'; store: NodeTestHistoryStore }
   | { profile: 'node-server'; store: NodeHistoryStore<NodeServerHistoryTypes> }
   | {
@@ -35,11 +43,12 @@ type ResolvedNodeHistory =
       store: NodeHistoryStore<ExtensionHistoryTypes>
     }
   | { profile: 'node-script'; store: NodeHistoryStore<NodeScriptHistoryTypes> }
+  | { profile: 'rust-test'; store: NodeHistoryStore<RustTestHistoryTypes> }
 
 /**
- * Holds the stores of every history profile (test, server, chrome-extension and script) under one learning directory and resolves a study id to the store whose folder holds it, so the workspace, resources, MCP and deletion ask one place. It also wires the shared admission: each store counts the other profiles' histories and the saved studies together under the one storage lock, so a test, a server, a script and a browser save race for the same last place and one wins.
+ * Holds the stores of every history profile (test, server, chrome-extension, script and rust-test) under one learning directory and resolves a study id to the store whose folder holds it, so the workspace, resources, MCP and deletion ask one place. It also wires the shared admission: each store counts the other profiles' histories and the saved studies together under the one storage lock, so a test, a server, a script and a browser save race for the same last place and one wins.
  * Every store sits in one list ({@link NodeHistoryRepository.stores}) that admission counting, listing and resolving walk, so a store added to the list cannot be left out of one of them.
- * Built where the workspace builds its history store; a live node-server run writes the server profile's histories and a node-script run the script profile's.
+ * Built where the workspace builds its history store; a live node-server run writes the server profile's histories, a node-script run the script profile's and a rust-test run the rust-test profile's.
  * @example const repository = new NodeHistoryRepository(directory, workspaceKey, () => 64, () => library.savedStudyCount())
  */
 export class NodeHistoryRepository {
@@ -47,6 +56,7 @@ export class NodeHistoryRepository {
   readonly serverHistories: NodeHistoryStore<NodeServerHistoryTypes>
   readonly extensionHistories: NodeHistoryStore<ExtensionHistoryTypes>
   readonly scriptHistories: NodeHistoryStore<NodeScriptHistoryTypes>
+  readonly rustTestHistories: NodeHistoryStore<RustTestHistoryTypes>
   /** Every store with its profile, in the order histories resolve and count; the one list admission, listing and resolving walk. */
   private readonly stores: readonly ResolvedNodeHistory[]
 
@@ -100,11 +110,21 @@ export class NodeHistoryRepository {
       writerJudge,
       (places) => this.countOtherThan(this.scriptHistories, places),
     )
+    this.rustTestHistories = new NodeHistoryStore(
+      rustTestStorageDescriptor,
+      learningDirectory,
+      workspaceKey,
+      capacity,
+      savedArtifactCount,
+      writerJudge,
+      (places) => this.countOtherThan(this.rustTestHistories, places),
+    )
     this.stores = [
       { profile: 'node-test', store: this.testHistories },
       { profile: 'node-server', store: this.serverHistories },
       { profile: 'chrome-extension', store: this.extensionHistories },
       { profile: 'node-script', store: this.scriptHistories },
+      { profile: 'rust-test', store: this.rustTestHistories },
     ]
   }
 
@@ -135,8 +155,9 @@ export class NodeHistoryRepository {
    * @example (await repository.list()).map((summary) => summary.profile) // => ['node-server', 'node-test']
    */
   async list(): Promise<NodeHistorySummary[]> {
-    const { tests, servers, extensions, scripts } = await this.listByProfile()
-    return [...tests, ...servers, ...extensions, ...scripts].sort(
+    const { tests, servers, extensions, scripts, rustTests } =
+      await this.listByProfile()
+    return [...tests, ...servers, ...extensions, ...scripts, ...rustTests].sort(
       (left, right) =>
         right.createdAt === left.createdAt
           ? left.studyId.localeCompare(right.studyId)
@@ -155,19 +176,22 @@ export class NodeHistoryRepository {
     servers: NodeServerHistorySummary[]
     extensions: ExtensionHistorySummary[]
     scripts: NodeScriptHistorySummary[]
+    rustTests: RustTestHistorySummary[]
     unavailable: Array<{ profile: NodeHistoryProfile; error: unknown }>
   }> {
-    const [tests, servers, extensions, scripts] = await Promise.allSettled([
-      this.testHistories.list(),
-      this.serverHistories.list(),
-      this.extensionHistories.list(),
-      this.scriptHistories.list(),
-    ])
+    const [tests, servers, extensions, scripts, rustTests] =
+      await Promise.allSettled([
+        this.testHistories.list(),
+        this.serverHistories.list(),
+        this.extensionHistories.list(),
+        this.scriptHistories.list(),
+        this.rustTestHistories.list(),
+      ])
+    // Only when no profile could be listed does the listing fail, with the first profile's cause.
+    const settled = [tests, servers, extensions, scripts, rustTests]
     if (
       tests.status === 'rejected' &&
-      servers.status === 'rejected' &&
-      extensions.status === 'rejected' &&
-      scripts.status === 'rejected'
+      settled.every((result) => result.status === 'rejected')
     )
       throw tests.reason
     const failures: Array<[NodeHistoryProfile, PromiseSettledResult<unknown>]> =
@@ -176,12 +200,14 @@ export class NodeHistoryRepository {
         ['node-server', servers],
         ['chrome-extension', extensions],
         ['node-script', scripts],
+        ['rust-test', rustTests],
       ]
     return {
       tests: tests.status === 'fulfilled' ? tests.value : [],
       servers: servers.status === 'fulfilled' ? servers.value : [],
       extensions: extensions.status === 'fulfilled' ? extensions.value : [],
       scripts: scripts.status === 'fulfilled' ? scripts.value : [],
+      rustTests: rustTests.status === 'fulfilled' ? rustTests.value : [],
       unavailable: failures.flatMap(([profile, settled]) =>
         settled.status === 'rejected'
           ? [{ profile, error: settled.reason }]

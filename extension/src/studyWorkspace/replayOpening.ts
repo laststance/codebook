@@ -1371,6 +1371,11 @@ export class ReplayOpening {
         request,
         revision,
       )
+    // A Rust test replay does not open in this version; it is refused, never read from the test store.
+    if (resolved?.profile === 'rust-test')
+      throw new Error(
+        'This version of Codebook cannot open a Rust test replay yet.',
+      )
     const store = this.host.nodeHistoryStore!
     // The replay shows the run's moments only, never a storage-only entry of its journal.
     const history = testReplayHistoryOf(await store.read(studyId))

@@ -300,6 +300,12 @@ export async function readResource(
         studyId,
         nodeHistoryMatch[2],
       )
+    // A Rust test history is not served as a resource in this version; it is refused, never read from the test store.
+    if (resolved?.profile === 'rust-test')
+      throw new StudyError(
+        'EVIDENCE_UNAVAILABLE',
+        `Codebook does not serve the Rust test history ${studyId} as a resource yet.`,
+      )
     // A test history has no pinned `through` prefix: that route answers as any unknown resource.
     if (/^events\/through\//.test(nodeHistoryMatch[2] ?? ''))
       throw new StudyError('NOT_FOUND', 'Unknown resource.')

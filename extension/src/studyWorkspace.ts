@@ -229,6 +229,7 @@ import { readsExplicitFocusEditorOnBreak } from './runtimeSupport/utils/readsExp
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
+import type { RustTestHistoryTypes } from './rustTestHistoryTypes'
 import { explainNodeHistorySchema } from './schemas'
 import type {
   StudyRecord,
@@ -12555,6 +12556,7 @@ export class StudyWorkspace {
     | NodeHistoryStore<NodeServerHistoryTypes>
     | NodeHistoryStore<ExtensionHistoryTypes>
     | NodeHistoryStore<NodeScriptHistoryTypes>
+    | NodeHistoryStore<RustTestHistoryTypes>
     | undefined {
     // An unresolved id answers that no history has it; it is not read from the test store.
     if (!this.nodeHistoryRepository) return this.nodeHistoryStore
