@@ -2147,8 +2147,10 @@ export const RUST_TEST_ENVIRONMENT_CAPTURE_MAX_LINE_BYTES = 65_536
 export const RUST_TEST_ENVIRONMENT_CAPTURE_MAX_STDOUT_BYTES = 1024 * 1024
 /** Maximum lifetime of an unclaimed `codebookRustOwner` launch token before automatic expiry. */
 export const RUST_LLDB_LAUNCH_TOKEN_TTL_MS = 30_000
-/** Maximum DAP message buffer size (16 MiB) from `lldb-dap` to prevent unbounded growth. */
-export const LLDB_DAP_MAX_BUFFER_BYTES = 16 * 1024 * 1024
+/** The longest DAP message body (its declared `Content-Length`, 16 MiB) Codebook reads from `lldb-dap`; a longer one fails the session's message stream. */
+export const LLDB_DAP_MAX_BODY_BYTES = 16 * 1024 * 1024
+/** The longest DAP message header Codebook reads from `lldb-dap` before its blank line (a header is `Content-Length: <n>`); a longer one fails the session's message stream. */
+export const LLDB_DAP_MAX_HEADER_BYTES = 1_024
 /** The blank line that ends a DAP message header from `lldb-dap`; the message body starts right after it. */
 export const LLDB_DAP_HEADER_SEPARATOR = '\r\n\r\n'
 /** The shortest wait after `SIGTERM` to `lldb-dap`'s process group before `SIGKILL`, so the group gets time to exit on its own when half the stop budget is shorter. */

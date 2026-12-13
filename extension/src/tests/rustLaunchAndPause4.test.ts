@@ -10,6 +10,8 @@ import type * as vscode from 'vscode'
 
 import {
   EXTENSION_BUILD_KILL_GRACE_MS,
+  LLDB_DAP_MAX_BODY_BYTES,
+  LLDB_DAP_MAX_HEADER_BYTES,
   NODE_SERVER_STOP_DEADLINE_MS,
 } from '../constants'
 import type { StudyError } from '../errors'
@@ -1167,4 +1169,85 @@ test('the run hands the debugger the identity of the binary whose hash it checke
   const input = harness.debug.input
   assert.ok(input?.executableIdentity, 'the launch carries no identity')
   assert.deepEqual(input.executableIdentity, readFileIdentity(input.executable))
+})
+
+/**
+ * An `output` event whose JSON body is exactly `bytes` long, framed as `lldb-dap` writes it.
+ * @param bytes - The body's length in bytes.
+ */
+function outputEventOfBodyLength(bytes: number): Buffer {
+  const empty = JSON.stringify({
+    seq: 1,
+    type: 'event',
+    event: 'output',
+    body: { category: 'stdout', output: '' },
+  })
+  const body = empty.replace(
+    '"output":""',
+    `"output":"${'x'.repeat(bytes - Buffer.byteLength(empty))}"`,
+  )
+  assert.equal(Buffer.byteLength(body), bytes)
+  return Buffer.concat([
+    Buffer.from(`Content-Length: ${bytes}\r\n\r\n`),
+    Buffer.from(body),
+  ])
+}
+
+// protects=a message whose Content-Length equals the body bound is read whole: the bound applies to the declared body, not to header and body together (hosted review on PR 444, lldbDebugAdapter.ts line 590); fails_when=the header's bytes count against the body bound and a message at the bound fails the run; no_claim=how often lldb-dap sends 16 MiB
+test('a message whose body is exactly at the bound is read', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { dap, failures, events } = ownedAdapter(fake)
+
+  // Act
+  dap.writeRaw(outputEventOfBodyLength(LLDB_DAP_MAX_BODY_BYTES))
+
+  // Assert
+  assert.deepEqual(failures, [])
+  assert.deepEqual(
+    events.map((event) => event.event),
+    ['output'],
+  )
+})
+
+// protects=a header has its own small bound: bytes without the blank line that ends a header fail the stream once they pass it, instead of being buffered up to the body bound; fails_when=a header is only bounded by the 16 MiB body bound; no_claim=the 1,024-byte value
+test('a header longer than its bound fails the stream', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { dap, failures } = ownedAdapter(fake)
+
+  // Act
+  dap.writeRaw(
+    Buffer.from(`Content-Length: 2\r\nX-Padding: ${'a'.repeat(2_000)}`),
+  )
+
+  // Assert
+  assert.deepEqual(failures, [
+    `lldb-dap sent a message header longer than the ${LLDB_DAP_MAX_HEADER_BYTES} bytes Codebook reads`,
+  ])
+})
+
+// protects=the bytes of the next message that arrive in the same chunk as the end of a message at the bound are judged as the next message, after the first was taken; fails_when=the chunk's total length is held against the bound before the first message is taken; no_claim=the OS's chunk sizes
+test('a message at the bound followed by the next one in the same chunk reads both', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { dap, failures, events } = ownedAdapter(fake)
+  const exited = dapFrame({
+    seq: 2,
+    type: 'event',
+    event: 'exited',
+    body: { exitCode: 0 },
+  })
+
+  // Act
+  dap.writeRaw(
+    Buffer.concat([outputEventOfBodyLength(LLDB_DAP_MAX_BODY_BYTES), exited]),
+  )
+
+  // Assert
+  assert.deepEqual(failures, [])
+  assert.deepEqual(
+    events.map((event) => event.event),
+    ['output', 'exited'],
+  )
 })

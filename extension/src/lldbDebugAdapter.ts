@@ -8,7 +8,8 @@ import * as vscode from 'vscode'
 import {
   EXTENSION_BUILD_TREE_POLL_MS,
   LLDB_DAP_HEADER_SEPARATOR,
-  LLDB_DAP_MAX_BUFFER_BYTES,
+  LLDB_DAP_MAX_BODY_BYTES,
+  LLDB_DAP_MAX_HEADER_BYTES,
   LLDB_DAP_SIGTERM_MIN_WAIT_MS,
   LLDB_DAP_TREE_POLL_MAX_MS,
   RUST_LLDB_DEBUG_TYPE,
@@ -87,7 +88,7 @@ export type ExpectedLldbLaunch = {
   onDapEvent(message: DebugProtocol.Event): void
   onDapResponse(message: DebugProtocol.Response): void
   onAdapterExit(code: number | null, signal: NodeJS.Signals | null): void
-  /** Called once when `lldb-dap`'s message stream cannot be read any more (a message over the buffer bound, a header without a length, a body that is not JSON); the adapter reads nothing after it, because a session that lost one message can only hang. */
+  /** Called once when `lldb-dap`'s message stream cannot be read any more (a header or a body over its bound, a header without a length, a body that is not JSON, a breakpoint answer without a list); the adapter reads nothing after it, because a session that lost one message can only hang. */
   onProtocolFailure(reason: string): void
 }
 
@@ -646,15 +647,9 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     }
   }
 
-  /** Frames `lldb-dap`'s stdout into DAP messages; chunks may split or join messages anywhere. */
+  /** Frames `lldb-dap`'s stdout into DAP messages; chunks may split or join messages anywhere. The buffer holds at most one header ({@link LLDB_DAP_MAX_HEADER_BYTES}), one body ({@link LLDB_DAP_MAX_BODY_BYTES}) and the rest of the chunk that completed it, since each complete message is taken off before the next one is judged. */
   private consumeStdout(chunk: Buffer): void {
     if (this.streamFailed) return
-    if (this.buffer.length + chunk.length > LLDB_DAP_MAX_BUFFER_BYTES) {
-      this.failStream(
-        `lldb-dap sent a message longer than the ${LLDB_DAP_MAX_BUFFER_BYTES} bytes Codebook reads`,
-      )
-      return
-    }
     this.buffer = Buffer.concat([this.buffer, chunk])
     // Every complete message is dispatched; a partial one waits for its next chunk.
     for (
@@ -666,13 +661,12 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   /**
-   * Takes the next complete message body off the buffer.
-   * @returns The body, or `undefined` while no message is complete or after the stream failed (a header without a readable `Content-Length`).
+   * Takes the next complete message body off the buffer: the header is bounded by {@link LLDB_DAP_MAX_HEADER_BYTES}, the body by its declared `Content-Length` up to {@link LLDB_DAP_MAX_BODY_BYTES}.
+   * @returns The body, or `undefined` while no message is complete or after the stream failed (a header over its bound or without a readable `Content-Length`, a body over its bound).
    */
   private takeFrame(): string | undefined {
-    if (this.streamFailed) return undefined
-    const separator = this.buffer.indexOf(LLDB_DAP_HEADER_SEPARATOR)
-    if (separator === -1) return undefined
+    const separator = this.headerEnd()
+    if (separator === undefined) return undefined
     const header = this.buffer.subarray(0, separator).toString('utf8')
     const length = Number(/Content-Length:\s*(\d+)/i.exec(header)?.[1])
     if (!Number.isSafeInteger(length)) {
@@ -681,9 +675,9 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       )
       return undefined
     }
-    if (length > LLDB_DAP_MAX_BUFFER_BYTES) {
+    if (length > LLDB_DAP_MAX_BODY_BYTES) {
       this.failStream(
-        `lldb-dap sent a message longer than the ${LLDB_DAP_MAX_BUFFER_BYTES} bytes Codebook reads`,
+        `lldb-dap sent a message longer than the ${LLDB_DAP_MAX_BODY_BYTES} bytes Codebook reads`,
       )
       return undefined
     }
@@ -694,6 +688,28 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       .toString('utf8')
     this.buffer = this.buffer.subarray(frameEnd)
     return body
+  }
+
+  /**
+   * Finds where the buffered message's header ends, within the header's own bound.
+   * Called by {@link InlineLldbDebugAdapter.takeFrame} for each message.
+   * @returns The offset of the blank line that ends the header, or `undefined` while it has not arrived, or after the stream failed (also when the header runs past {@link LLDB_DAP_MAX_HEADER_BYTES}, which fails it now).
+   */
+  private headerEnd(): number | undefined {
+    if (this.streamFailed) return undefined
+    const separator = this.buffer.indexOf(LLDB_DAP_HEADER_SEPARATOR)
+    // Without its blank line yet, the buffer's end may hold the first bytes of it.
+    const headerLength =
+      separator === -1
+        ? this.buffer.length - (LLDB_DAP_HEADER_SEPARATOR.length - 1)
+        : separator
+    if (headerLength > LLDB_DAP_MAX_HEADER_BYTES) {
+      this.failStream(
+        `lldb-dap sent a message header longer than the ${LLDB_DAP_MAX_HEADER_BYTES} bytes Codebook reads`,
+      )
+      return undefined
+    }
+    return separator === -1 ? undefined : separator
   }
 
   /** Stops reading the stream for good and tells the owner, once. */
