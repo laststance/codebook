@@ -1019,3 +1019,75 @@ test('a capture with no Debug Console command at its pause is published as the d
     },
   ])
 })
+
+/** The text the article cites for the stop's file. */
+const CITED_TEXT =
+  'fn find_unused_exports() {\n    let export_name = "usedOnlyHere";\n}\n'
+
+/** The article's source of the stop's file, as a run's `citedSources` holds it. */
+const CITED_SOURCE = {
+  path: 'crates/core/src/analyze/unused_exports.rs',
+  hash: 'b'.repeat(64),
+  text: CITED_TEXT,
+  lineCount: 3,
+}
+
+/** The editor's document of the stop's file, holding the text given. */
+function stopFileDocument(text: string) {
+  return {
+    uri: { scheme: 'file', fsPath: STOP_FILE },
+    getText: () => text,
+  }
+}
+
+// protects=a cited source the learner edits in the editor while Codebook reads a declared stop's values refuses the stop as SOURCE_CHANGED, as an edit before the reads does: the documents are checked again right before the capture is published, so the capture never carries the cited hash for code the editor no longer shows (hosted review on PR 444, vscodeRustLldbDebugger.ts line 1216); fails_when=only the check before the reads runs and the stale capture is published; no_claim=how the real editor reports a dirty document
+test('a cited source edited while the values are read refuses the stop as SOURCE_CHANGED', async () => {
+  // Arrange
+  const variables: { held?: HeldRead } = {}
+  const harness = await launchHarness(
+    {
+      onLaunch: servesOneAtATime(isVariablesRead, (held) => {
+        variables.held = held
+      }),
+    },
+    { inspectionTimeoutMs: 5_000 },
+  )
+  harness.input.citedSources = [CITED_SOURCE]
+  const documents = harness.editor.workspace.textDocuments as unknown[]
+  documents.push(stopFileDocument(CITED_TEXT))
+  await launchOf(harness)
+  pauseAtStop(dapOf(harness))
+  await waitUntil(
+    () => variables.held?.isHeld(),
+    'Codebook reads the variables of the stop',
+    2_000,
+  )
+  documents.splice(0, 1, stopFileDocument(`// edited\n${CITED_TEXT}`))
+
+  // Act
+  variables.held?.release('answer')
+  await pauseHandled(harness)
+
+  // Assert
+  assert.deepEqual(harness.heard.declared, [])
+  assert.equal(harness.heard.failed.length, 1)
+  assert.equal(harness.heard.failed[0]?.code, 'SOURCE_CHANGED')
+})
+
+// protects=a cited source whose document still holds the cited text publishes the stop as usual; fails_when=the second check refuses an unchanged document; no_claim=line-end normalization (assertConfiguredSourceDocuments tests own it)
+test('a cited source unchanged while the values are read publishes the stop', async () => {
+  // Arrange
+  const harness = await launchHarness()
+  harness.input.citedSources = [CITED_SOURCE]
+  const documents = harness.editor.workspace.textDocuments as unknown[]
+  documents.push(stopFileDocument(CITED_TEXT))
+  await launchOf(harness)
+
+  // Act
+  pauseAtStop(dapOf(harness))
+  await pauseHandled(harness)
+
+  // Assert
+  assert.deepEqual(harness.heard.failed, [])
+  assert.equal(onlyCapture(harness).stopIndex, 0)
+})

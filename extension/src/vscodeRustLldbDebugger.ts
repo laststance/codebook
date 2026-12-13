@@ -1256,8 +1256,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   }
 
   /**
-   * Publishes a declared stop once its values were read, only while its pause is still the current one: a pause that is over publishes nothing; a pause a Debug Console command ran at while the values were read is no evidence of the stop and becomes the learner's (the adapter's gate says whether Codebook may still resume it); else the stop is recorded as reached with its capture.
+   * Publishes a declared stop once its values were read, only while its pause is still the current one: a pause that is over publishes nothing; a pause a Debug Console command ran at while the values were read is no evidence of the stop and becomes the learner's (the adapter's gate says whether Codebook may still resume it); a cited source the editor now holds with other text refuses the stop; else the stop is recorded as reached with its capture.
    * Called by {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop} after the reads, also when the reads ran out of time.
+   * @throws `SOURCE_CHANGED` when a cited source was edited in the editor while the values were read; the caller fails the run with it.
    * @param context - The pause as its handler follows it, with the stop's binding.
    * @param top - The verified top frame.
    * @param inspected - What the reads gave.
@@ -1275,6 +1276,12 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       this.publishLearnerPause(context, DEBUG_CONSOLE_TAKES_PAUSE)
       return
     }
+    // A cited source edited while the values were read refuses the stop (SOURCE_CHANGED), as one edited before the reads does.
+    assertConfiguredSourceDocuments(
+      input.workspace,
+      input.citedSources,
+      this.editor.workspace.textDocuments,
+    )
     binding.consumed = true
     // A declared stop is Codebook's own: the reader gives it the keyboard as it does for the other owned runs.
     codebookStopLedger.recordStop(claimed.sessionId, true)
