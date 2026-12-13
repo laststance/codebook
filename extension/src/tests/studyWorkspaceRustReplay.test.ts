@@ -424,7 +424,7 @@ test('a Rust test replay cannot be deleted from Saved studies and the refusal na
   }
 })
 
-// protects=after a window reload no Rust test replay reopens by itself, and reopening it lands on the saved stop with its recorded source and debugger presentation; fails_when=the fresh reader shows a replay by itself, the reopen lands on the first stop, or the slot or debugger lacks the saved stop; no_claim=VS Code's own restore of the views
+// protects=after a window reload no Rust test replay reopens by itself, also once the fresh reader's first refresh listed its catalog, and reopening it lands on the saved stop with its recorded source and a debugger presentation of its own; fails_when=the fresh reader selects a replay by itself on its first refresh or listing, presents to the debugger before the reopen, the reopen lands on the first stop, or the reopen presents nothing to the debugger (the closed reader's last presentation does not count); no_claim=VS Code's own restore of the views
 test('after a reload no Rust test replay reopens by itself, and its reopen lands on the saved stop with its source and debugger', async (context) => {
   // Arrange
   const harness = await workspaceHarness()
@@ -444,23 +444,43 @@ test('after a reload no Rust test replay reopens by itself, and its reopen lands
       sequences.stops[1]!,
     )
     await harness.reader.close()
-    const fresh = harness.createReader()
-    await fresh.attach(harness.service)
+    // Both readers push to one presentation list: only entries after this mark are the fresh reader's.
+    const presentedBeforeReload = harness.historicalDebugPresentations.length
 
     // Act
-    const shownAfterReload = fresh.inspect().view?.nodeHistory
+    const fresh = harness.createReader()
+    await fresh.attach(harness.service)
+    // Retry runs the refresh that lists the catalog, where a reader that reopened the last replay by itself would select it.
+    await fresh.action('retry')
+    const afterFirstRefresh = fresh.inspect().view
+    const presentedBeforeReopen = harness.historicalDebugPresentations.length
     await fresh.openLearningReplay(studyId)
     await waitUntil(
       () =>
         fresh.inspect().view?.nodeHistoryPosition?.sequence ===
-          sequences.stops[1] && !fresh.inspect().view?.loading,
+          sequences.stops[1] &&
+        !fresh.inspect().view?.nodeHistoryPosition?.pending &&
+        !fresh.inspect().view?.loading,
       'the reopen lands on the saved stop',
       READER_RESULT_BOUND_MS,
     )
-    const presented = harness.historicalDebugPresentations.at(-1)
+    const presented = harness.historicalDebugPresentations
+      .slice(presentedBeforeReopen)
+      .at(-1)
 
     // Assert
-    assert.equal(shownAfterReload, undefined)
+    assert.deepEqual(
+      afterFirstRefresh?.nodeRustTestHistoryCatalog?.map(
+        (summary) => summary.studyId,
+      ),
+      [studyId],
+    )
+    assert.equal(afterFirstRefresh?.nodeHistory, undefined)
+    assert.equal(
+      presentedBeforeReopen,
+      presentedBeforeReload,
+      'the fresh reader presented to the debugger before the reopen',
+    )
     assert.equal(fresh.inspect().view?.nodeReplayProfile, 'rust-test')
     assert.equal(
       presented?.label,
