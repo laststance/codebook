@@ -509,6 +509,78 @@ test('a Rust history seal past its bound leaves the run released, reads failed, 
   assert.equal(laterState.state, 'running')
 })
 
+// protects=an ignored Rust test keeps a history with its output and its end, and its run resource offers save-node-learning from the history's own summary although no stop was captured; fails_when=the offer still requires a captured stop, so the chat is never asked to explain a kept history; no_claim=the Save item of the status bar (rustTestLearningSave tests)
+test('an ignored Rust test that reached no stop offers save-node-learning for its sealed history', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { repository, run } = await recordRustTestHistories(harness, context)
+  const { service, record } = await startFakeRustTestRun(harness, { run })
+
+  // Act
+  run.print('running 1 test\n')
+  run.exit({ outcome: 'ignored', passed: 0, ignored: 1 })
+  await historySealed(record)
+  const state = await readRun(service, record)
+  const { summary } = await onlyRustSummary(repository)
+
+  // Assert
+  assert.equal(summary.outcome, 'ignored')
+  assert.equal(summary.reachedStopCount, 0)
+  assert.equal(state.rustTest.learningCoverage, 'none')
+  assert.deepEqual(state.nextActions, ['stop', 'save-node-learning'])
+})
+
+// protects=a Rust test that passed without reaching a declared line keeps a history with its output and its end, and its run resource offers save-node-learning from the history's own summary; fails_when=the offer still requires a captured stop; no_claim=why the test skipped the line (the stops list names it)
+test('a Rust test that passed without reaching a declared line offers save-node-learning for its sealed history', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { repository, run } = await recordRustTestHistories(harness, context)
+  const { service, record } = await startFakeRustTestRun(harness, { run })
+
+  // Act
+  run.print('running 1 test\n')
+  run.exit()
+  await historySealed(record)
+  const state = await readRun(service, record)
+  const { summary } = await onlyRustSummary(repository)
+
+  // Assert
+  assert.equal(summary.outcome, 'passed')
+  assert.equal(summary.reachedStopCount, 0)
+  assert.equal(state.rustTest.learningCoverage, 'none')
+  assert.deepEqual(state.nextActions, ['stop', 'save-node-learning'])
+})
+
+// protects=a Rust test run that failed before anything was recorded leaves no history, and its run resource offers no save-node-learning for it; fails_when=the offer reads an absent summary as not complete and asks the chat to explain a history that was removed at its seal; no_claim=the history fields of such a run's resource
+test('a Rust test run that left no history offers no save-node-learning', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { run } = await recordRustTestHistories(harness, context)
+  run.prepareFailure = new StudyError(
+    'RUST_TEST_BUILD_FAILED',
+    'The build failed.',
+    undefined,
+    undefined,
+    undefined,
+    { reason: 'build-error' },
+  )
+
+  // Act
+  const { service, record } = await startFakeRustTestRun(harness, { run })
+  await waitUntil(() => record.stopped, 'the failed run released')
+  await waitUntil(
+    () => record.rustTest?.history?.status === 'sealed',
+    "the failed run's empty history sealed",
+  )
+  const state = await readRun(service, record)
+
+  // Assert
+  assert.deepEqual(state.nextActions, [])
+})
+
 // protects=a Rust run's failure the run did not report to its history is sealed from the service's cause with its code alone, so neither its message nor a path in its reason reaches header.json, events.jsonl or sealed.json, and printed output names the folder by its placeholder; fails_when=the seal derives a stopped end, or a message or an unknown reason word is written; no_claim=the real run's own failure report (ownedRustTestRun tests)
 test('a Rust history keeps no private folder of a failure message, a failure reason or the output', async (context) => {
   // Arrange

@@ -3933,17 +3933,21 @@ export class StudyService {
   }
 
   /**
-   * Says whether a Rust test run has a history whose learning material does not cover it yet: sealed, with a stop captured, and not `complete` in learning coverage, so `save-node-learning` is offered.
+   * Says whether a Rust test run has a history whose learning material does not cover it yet: sealed, with a verified summary, and not `complete` in learning coverage, so `save-node-learning` is offered.
+   * The history's own summary decides, not the run's captures: an ignored test, or one that never reached a declared line, keeps its output and its end to explain, and a history that recorded nothing was removed at its seal, so it has no summary.
    * @param record - The rust-test run.
    * @returns `true` while the chat can still save material for the history.
    * @example this.rustTestLearningIncomplete(record) // => true for a sealed history with no material
    */
   private rustTestLearningIncomplete(record: StudyRecord): boolean {
     const history = record.rustTest?.history
-    // Only a sealed history can be saved, and a run that captured no stop leaves nothing to explain.
+    // Only a sealed history can be saved.
     if (history?.status !== 'sealed') return false
-    if (!record.rustTest?.run?.view().captures.length) return false
-    return history.sealed?.summary?.learningCoverage !== 'complete'
+    const summary = history.sealed?.summary
+    return (
+      summary?.verification === 'verified' &&
+      summary.learningCoverage !== 'complete'
+    )
   }
 
   /**
