@@ -20,6 +20,7 @@ import {
   resolveRustPrettyPrinterCommands,
   type RustPrettyPrinterCommands,
 } from './buildRustEnvironment'
+import { findProgramOnPath } from './findProgramOnPath'
 import { runRustCommand } from './runRustCommand'
 
 /** Injectable probe runner for testing toolchain detection without spawning real OS binaries. `timedOut` says the program ran but did not finish in time, which is not the same as a missing program. */
@@ -29,11 +30,14 @@ export type RustToolProbe = (
   cwd: string,
 ) => Promise<{ ok: boolean; stdout: string; timedOut?: boolean }>
 
-/** What the version probes of one tool found: the tool, or why none of its candidate paths answered. */
+/** What the version probes of one tool found: the tool at the absolute path whose version answered, or why none of its candidate paths answered. */
 type RustToolLookup =
   | { status: 'found'; executable: string; version: string }
   | { status: 'missing' }
   | { status: 'timed-out' }
+
+/** Finds a program's bare name on `PATH` as an absolute path ({@link findProgramOnPath}), or `undefined` when no absolute `PATH` folder holds it. */
+type ProgramLocator = (programName: string) => Promise<string | undefined>
 
 /** Dependencies injectable into {@link probeRustToolchain}. */
 export type ResolveRustToolchainDependencies = {
@@ -42,6 +46,8 @@ export type ResolveRustToolchainDependencies = {
   home?: string
   env?: NodeJS.ProcessEnv
   fileExists?: (path: string) => Promise<boolean>
+  /** Says whether a `PATH` candidate is a program file this user may start; {@link isProgramFile} by default. */
+  isProgramFile?: (path: string) => Promise<boolean>
   spawner?: BuildSpawner
   clock?: BuildClock
 }
@@ -87,17 +93,23 @@ function createDefaultProbe(
   }
 }
 
-/** Returns candidate executable paths for a Cargo/Rustup binary (PATH first, then `~/.cargo/bin`). */
+/**
+ * Lists where a Cargo or rustup program may be: its bare name, found on `PATH` before its probe, then `$CARGO_HOME/bin` and `~/.cargo/bin`.
+ * Called by {@link probeTools} for `cargo` and `rustc`; Windows never gets here ({@link statusWithoutProbing}).
+ * @param name - The program's bare name.
+ * @param home - The learner's home folder.
+ * @param env - The editor's environment, for `CARGO_HOME`.
+ * @returns The candidates in order, without a repeated path.
+ * @example cargoBinaryCandidates('cargo', '/Users/u', {}) // => ['cargo', '/Users/u/.cargo/bin/cargo']
+ */
 function cargoBinaryCandidates(
   name: string,
   home: string,
-  platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
 ): string[] {
-  const exe = platform === 'win32' ? `${name}.exe` : name
   const cargoHome = env.CARGO_HOME || join(home, '.cargo')
-  const candidates = [exe, join(cargoHome, 'bin', exe)]
-  const fallback = join(home, '.cargo', 'bin', exe)
+  const candidates = [name, join(cargoHome, 'bin', name)]
+  const fallback = join(home, '.cargo', 'bin', name)
   if (!candidates.includes(fallback)) candidates.push(fallback)
   return candidates
 }
@@ -134,31 +146,43 @@ function lldbDapVersionOf(stdout: string): string {
   return liblldb ? `${versionLine} (${liblldb})` : versionLine
 }
 
+/** How {@link findToolByVersion} probes candidates: the probe, the folder it runs them in, and how it finds a bare name on `PATH`. */
+type ToolSearch = {
+  probe: RustToolProbe
+  /** The folder every probe runs in. */
+  cwd: string
+  locate: ProgramLocator
+}
+
 /**
- * Finds the first executable candidate whose `--version` succeeds.
- * @param candidates - The programs to try, in order.
- * @param probe - The tool probe.
- * @param cwd - The folder the probe runs in.
+ * Finds the first candidate whose `--version` succeeds, and keeps the absolute path that answered: a bare name is first found on `PATH` ({@link ProgramLocator}), so the later Cargo, rustc and `lldb-dap` calls of the run start that same file whatever folder they run in.
+ * Called by {@link probeTools} for `cargo` and `rustc`, and by {@link findLldbDap}.
+ * @param candidates - The programs to try, in order: absolute paths, or bare names to find on `PATH`.
+ * @param search - The probe, its folder and the `PATH` lookup.
  * @param readVersion - Reads the version from the output: {@link firstLineOf} unless the tool prints a header first ({@link lldbDapVersionOf}).
- * @returns The tool; `timed-out` when a candidate ran but did not answer in time (a busy machine, not a missing tool); `missing` otherwise.
- * @example await findToolByVersion(['cargo'], probe, '/tmp/probe') // => { status: 'found', executable: 'cargo', version: 'cargo 1.100.0 (…)' }
+ * @returns The tool at its absolute path; `timed-out` when a candidate ran but did not answer in time (a busy machine, not a missing tool); `missing` otherwise, also when no `PATH` folder holds a bare name.
+ * @example await findToolByVersion(['cargo'], search, firstLineOf) // => { status: 'found', executable: '/Users/u/.cargo/bin/cargo', version: 'cargo 1.100.0 (…)' }
  */
 async function findToolByVersion(
   candidates: readonly string[],
-  probe: RustToolProbe,
-  cwd: string,
+  search: ToolSearch,
   readVersion: (stdout: string) => string = firstLineOf,
 ): Promise<RustToolLookup> {
   let didAnyTimeOut = false
   for (const candidate of candidates) {
-    const result = await probe(candidate, ['--version'], cwd)
+    const program = isAbsolute(candidate)
+      ? candidate
+      : await search.locate(candidate)
+    // A bare name no absolute PATH folder holds is never started by that name.
+    if (!program) continue
+    const result = await search.probe(program, ['--version'], search.cwd)
     const version = readVersion(result.stdout)
     if (
       result.ok &&
       version.length > 0 &&
       version.length <= RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS
     )
-      return { status: 'found', executable: candidate, version }
+      return { status: 'found', executable: program, version }
     if (result.timedOut) didAnyTimeOut = true
   }
   return { status: didAnyTimeOut ? 'timed-out' : 'missing' }
@@ -236,7 +260,7 @@ function missingPrerequisites(
 /**
  * Assembles the toolchain status of a Cargo workspace: each found tool's version and program, never a program of a tool that was not found.
  * Called by {@link probeRustToolchain}.
- * @example toolchainStatus(tools, [], 'enabled').executables // => { cargo: 'cargo', rustc: 'rustc', lldbDap: '/Library/…/lldb-dap' }
+ * @example toolchainStatus(tools, [], 'enabled').executables // => { cargo: '/Users/u/.cargo/bin/cargo', rustc: '/Users/u/.cargo/bin/rustc', lldbDap: '/Library/…/lldb-dap' }
  */
 function toolchainStatus(
   tools: ProbedTools,
@@ -265,38 +289,44 @@ function toolchainStatus(
   return status
 }
 
-/** Resolves `lldb-dap` across macOS (xcrun / Command Line Tools / Xcode / PATH), Linux, and Windows. */
+/** The `lldb-dap` names a Linux distribution installs on `PATH`, newest first, then the adapter's old name. */
+const LINUX_LLDB_DAP_NAMES = [
+  'lldb-dap',
+  'lldb-dap-21',
+  'lldb-dap-20',
+  'lldb-dap-19',
+  'lldb-dap-18',
+  'lldb-vscode',
+]
+
+/**
+ * Resolves `lldb-dap` on macOS (xcrun, Command Line Tools, Xcode, then `PATH`) and on Linux (its names on `PATH`); Windows never gets here ({@link statusWithoutProbing}).
+ * Called by {@link probeTools}.
+ * @param search - The probe, its folder and the `PATH` lookup.
+ * @param platform - The editor host's system.
+ * @returns The adapter at the absolute path whose version answered, or why none did.
+ * @example await findLldbDap(search, 'darwin') // => { status: 'found', executable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap', version: '…' }
+ */
 async function findLldbDap(
-  probe: RustToolProbe,
-  cwd: string,
+  search: ToolSearch,
   platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
 ): Promise<RustToolLookup> {
+  if (platform !== 'darwin')
+    return findToolByVersion(LINUX_LLDB_DAP_NAMES, search, lldbDapVersionOf)
   const candidates: string[] = []
-  if (platform === 'darwin') {
-    const xcrun = await probe('/usr/bin/xcrun', ['--find', 'lldb-dap'], cwd)
-    const found = xcrun.stdout.split('\n')[0]?.trim()
-    if (xcrun.ok && found && isAbsolute(found)) candidates.push(found)
-    candidates.push(
-      '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
-      '/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap',
-      'lldb-dap',
-    )
-  } else if (platform === 'win32') {
-    candidates.push('lldb-dap.exe')
-    const programFiles = env.ProgramFiles || 'C:\\Program Files'
-    candidates.push(join(programFiles, 'LLVM', 'bin', 'lldb-dap.exe'))
-  } else {
-    candidates.push(
-      'lldb-dap',
-      'lldb-dap-21',
-      'lldb-dap-20',
-      'lldb-dap-19',
-      'lldb-dap-18',
-      'lldb-vscode',
-    )
-  }
-  return findToolByVersion(candidates, probe, cwd, lldbDapVersionOf)
+  const xcrun = await search.probe(
+    '/usr/bin/xcrun',
+    ['--find', 'lldb-dap'],
+    search.cwd,
+  )
+  const found = xcrun.stdout.split('\n')[0]?.trim()
+  if (xcrun.ok && found && isAbsolute(found)) candidates.push(found)
+  candidates.push(
+    '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
+    '/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap',
+    'lldb-dap',
+  )
+  return findToolByVersion(candidates, search, lldbDapVersionOf)
 }
 
 /** Checks macOS Developer Mode (`DevToolsSecurity -status`) so disabled Developer Mode fails fast instead of hanging `lldb-dap`. */
@@ -395,12 +425,12 @@ async function statusWithoutProbing(
 }
 
 /**
- * Probes `cargo`, `rustc`, `lldb-dap` and, on macOS, Developer Mode, and words what is missing.
+ * Probes `cargo`, `rustc`, `lldb-dap` and, on macOS, Developer Mode, and words what is missing; each tool found keeps the absolute path whose version answered.
  * Called by {@link probeRustToolchain} once a probe folder exists.
  * @param probe - The tool probe.
  * @param probeFolder - The folder every probe runs in.
  * @param platform - The editor host's system.
- * @param deps - The home folder and editor environment, when a test gives them.
+ * @param deps - The home folder, the editor environment (its `PATH` finds each bare program name) and the program check, when a test gives them.
  * @returns The toolchain status of a Cargo workspace.
  * @example await probeTools(probe, '/tmp/codebook-rust-probe-x', 'darwin', {}) // => { ready: true, missing: [], hasCargoManifest: true, … }
  */
@@ -408,22 +438,34 @@ async function probeTools(
   probe: RustToolProbe,
   probeFolder: string,
   platform: NodeJS.Platform,
-  deps: Pick<ResolveRustToolchainDependencies, 'home' | 'env'>,
+  deps: Pick<
+    ResolveRustToolchainDependencies,
+    'home' | 'env' | 'isProgramFile'
+  >,
 ): Promise<RustToolchainStatus> {
   const home = deps.home ?? homedir()
   const inheritedEnv = deps.env ?? process.env
+  // The PATH the probes and the run's commands start with: buildRustEnvironment passes it on unchanged.
+  const search: ToolSearch = {
+    probe,
+    cwd: probeFolder,
+    locate: (programName) =>
+      findProgramOnPath(programName, {
+        platform,
+        environment: inheritedEnv,
+        isProgramFile: deps.isProgramFile,
+      }),
+  }
   const [cargo, rustc, lldbDap, developerMode] = await Promise.all([
     findToolByVersion(
-      cargoBinaryCandidates('cargo', home, platform, inheritedEnv),
-      probe,
-      probeFolder,
+      cargoBinaryCandidates('cargo', home, inheritedEnv),
+      search,
     ),
     findToolByVersion(
-      cargoBinaryCandidates('rustc', home, platform, inheritedEnv),
-      probe,
-      probeFolder,
+      cargoBinaryCandidates('rustc', home, inheritedEnv),
+      search,
     ),
-    findLldbDap(probe, probeFolder, platform, inheritedEnv),
+    findLldbDap(search, platform),
     platform === 'darwin'
       ? checkMacDeveloperMode(probe, probeFolder)
       : Promise.resolve(undefined),

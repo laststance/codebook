@@ -117,14 +117,16 @@ export class FakeRustDebugger implements RustTestDebugger {
   }
 }
 
-/** A Mac with every tool (or without lldb-dap) and Developer Mode as given. */
+/** A Mac with every tool (Cargo and rustc in `~/.cargo/bin`, lldb-dap from the Command Line Tools, or without lldb-dap) and Developer Mode as given. */
 function toolchainProbe(
   developerMode: 'enabled' | 'disabled',
   hasLldbDap: boolean,
 ): RustToolProbe {
   const answers: Record<string, string> = {
-    'cargo --version': 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
-    'rustc --version': 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
+    '/Users/learner/.cargo/bin/cargo --version':
+      'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
+    '/Users/learner/.cargo/bin/rustc --version':
+      'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
     '/usr/bin/xcrun --find lldb-dap':
       '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
     '/Library/Developer/CommandLineTools/usr/bin/lldb-dap --version':

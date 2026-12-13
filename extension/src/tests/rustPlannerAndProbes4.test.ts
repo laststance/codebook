@@ -9,6 +9,10 @@ import type {
 } from '../utils/buildProcessTypes'
 import { buildAndVerifyRustTestBinary } from '../utils/buildRustTestBinary'
 import { parseRustTestOutput } from '../utils/parseRustTestOutput'
+import {
+  probeRustToolchain,
+  type RustToolProbe,
+} from '../utils/resolveRustToolchain'
 import { runRustCommand } from '../utils/runRustCommand'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
@@ -304,4 +308,111 @@ test('on Linux the build and the capture keep debug information unstripped and l
     'profile.test.package.fallow-core.strip="none"',
   ])
   assert.deepEqual(selections.capture, selections.build)
+})
+
+// ------------------------------------------------------------------ the probed program's absolute path
+
+/**
+ * A program check that holds programs at the given paths and records every path it was asked about.
+ * @returns `isProgramFile` for the toolchain probe and `asked`, in order.
+ */
+function programFiles(programs: string[]) {
+  const asked: string[] = []
+  const isProgramFile = async (path: string): Promise<boolean> => {
+    asked.push(path)
+    return programs.includes(path)
+  }
+  return { isProgramFile, asked }
+}
+
+/**
+ * A probe that answers `--version` for the given programs and records every call as `<program> <arguments>`.
+ * @returns The probe and its calls.
+ */
+function versionProbe(versions: Record<string, string>) {
+  const calls: string[] = []
+  const probe: RustToolProbe = async (program, args) => {
+    const call = `${program} ${args.join(' ')}`
+    calls.push(call)
+    const version = args[0] === '--version' ? versions[program] : undefined
+    return { ok: version !== undefined, stdout: version ?? '' }
+  }
+  return { probe, calls }
+}
+
+// Value: protects=the run starts the very cargo, rustc and lldb-dap files whose versions the probe read: each bare name is found on PATH as an absolute path before its probe, and that path is what the run keeps, so a relative PATH entry (read from the probe's temporary folder, then from the workspace) can never make the probe and the run start different files; fails_when=a bare name is probed or kept, or a relative PATH entry is looked in; why_new=resolveRustToolchain.test.ts names no PATH; seam=the editor environment's PATH, the program check and the probe; no_claim=what codebook_status shows (environment.ts picks versions only)
+test('the toolchain keeps the absolute PATH programs whose versions answered and never looks in a relative PATH entry', async () => {
+  // Arrange
+  const files = programFiles([
+    'bin/cargo',
+    '/opt/rust/bin/cargo',
+    '/opt/rust/bin/rustc',
+    '/usr/lib/llvm/bin/lldb-dap-21',
+  ])
+  const tools = versionProbe({
+    '/opt/rust/bin/cargo': 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
+    '/opt/rust/bin/rustc': 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
+    '/usr/lib/llvm/bin/lldb-dap-21': 'lldb-dap version 21.0.0',
+  })
+
+  // Act
+  const status = await probeRustToolchain(
+    '/repo',
+    new AbortController().signal,
+    {
+      probe: tools.probe,
+      platform: 'linux',
+      home: '/home/learner',
+      env: { PATH: 'bin::/opt/rust/bin:/usr/lib/llvm/bin' },
+      fileExists: async () => true,
+      isProgramFile: files.isProgramFile,
+    },
+  )
+
+  // Assert
+  assert.equal(status.ready, true)
+  assert.deepEqual(status.executables, {
+    cargo: '/opt/rust/bin/cargo',
+    rustc: '/opt/rust/bin/rustc',
+    lldbDap: '/usr/lib/llvm/bin/lldb-dap-21',
+  })
+  assert.deepEqual(
+    tools.calls.filter((call) => !call.startsWith('/')),
+    [],
+  )
+  assert.deepEqual(
+    files.asked.filter((path) => !path.startsWith('/')),
+    [],
+  )
+})
+
+// Value: protects=a bare name no absolute PATH folder holds is never probed by that name: the probe goes on to `$CARGO_HOME/bin`, and the run keeps that absolute path; fails_when=the bare name is probed when PATH holds no program of that name, so the spawn's own lookup decides which file answers; why_new=the test above finds every program on PATH; seam=the PATH, the program check and the probe; no_claim=none beyond protects
+test('a cargo that no absolute PATH folder holds is probed in CARGO_HOME and never by its bare name', async () => {
+  // Arrange
+  const files = programFiles([])
+  const tools = versionProbe({
+    '/srv/cargo-home/bin/cargo': 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
+    '/srv/cargo-home/bin/rustc': 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
+  })
+
+  // Act
+  const status = await probeRustToolchain(
+    '/repo',
+    new AbortController().signal,
+    {
+      probe: tools.probe,
+      platform: 'linux',
+      home: '/home/learner',
+      env: { PATH: '/usr/bin', CARGO_HOME: '/srv/cargo-home' },
+      fileExists: async () => true,
+      isProgramFile: files.isProgramFile,
+    },
+  )
+
+  // Assert
+  assert.equal(status.executables.cargo, '/srv/cargo-home/bin/cargo')
+  assert.deepEqual(tools.calls, [
+    '/srv/cargo-home/bin/cargo --version',
+    '/srv/cargo-home/bin/rustc --version',
+  ])
 })
