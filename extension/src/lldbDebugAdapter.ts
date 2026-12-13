@@ -21,6 +21,7 @@ import {
   type LldbGateStop,
 } from './utils/lldbSessionGate'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
+import type { FileIdentity } from './utils/readFileIdentity'
 import { sendGroupSignal } from './utils/sendGroupSignal'
 import { watchBuildTree } from './utils/watchBuildTree'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
@@ -64,6 +65,8 @@ export type ExpectedLldbLaunch = {
   sessionName: string
   lldbDapExecutable: string
   program: string
+  /** The test binary's identity recorded where its hash was checked ({@link verifyRustBinaryForLaunch}); the editor's `configurationDone` reaches `lldb-dap` only while {@link ExpectedLldbLaunch.program} still names that file ({@link LldbSessionGate.launchVerdict}). Set by every run; a launch without it (unit tests of the adapter alone) is not compared. */
+  programIdentity?: FileIdentity
   args: readonly string[]
   cwd: string
   /** The test process's environment, sent only in the DAP `launch` arguments (Cargo's, as {@link captureRustTestEnvironment} recorded it). */
@@ -404,6 +407,10 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     this.gate = new LldbSessionGate(
       expected.declaredStops ?? [],
       (requestId) => expected.isCodebookContinueLive?.(requestId) ?? false,
+      expected.programIdentity && {
+        path: expected.program,
+        identity: expected.programIdentity,
+      },
     )
     this.proc.onStdout((chunk) => this.consumeStdout(chunk))
     this.proc.onStderr(() => undefined)
@@ -480,7 +487,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   /**
-   * Decides the held `configurationDone`, in the same synchronous step as the message that made it decidable, so no editor message is handled between the decision and the write: it stays held while a `setBreakpoints` is unanswered; it is answered with a DAP error once the owner admitted a stop or failure, the session ends, or a declared stop is not bound (the owner hears `unbound`); else the owner hears `released` and it reaches `lldb-dap`.
+   * Decides the held `configurationDone`, in the same synchronous step as the message that made it decidable, so no editor message is handled between the decision and the write: it stays held while a `setBreakpoints` is unanswered; it is answered with a DAP error once the owner admitted a stop or failure, the session ends, the launched binary is no longer the one Codebook checked (the owner hears `binary-changed`), or a declared stop is not bound (the owner hears `unbound`); else the owner hears `released` and it reaches `lldb-dap`.
    * Called after each request the gate admitted and after each message of `lldb-dap`; the owner's launch deadline ends a launch that never settles.
    * @example this.settleHeldConfigurationDone() // writes configurationDone once every declared stop is bound
    */

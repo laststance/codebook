@@ -33,7 +33,6 @@ import { buildRustEnvironment } from './utils/buildRustEnvironment'
 import {
   buildAndVerifyRustTestBinary,
   type BuiltRustTestBinary,
-  verifyRustBinaryIdentity,
 } from './utils/buildRustTestBinary'
 import { createBuildSpawner } from './utils/createBuildSpawner'
 import { createOutputRedactor } from './utils/createOutputRedactor'
@@ -51,6 +50,7 @@ import {
   planRustTestExecution,
   type RustTestExecutionPlan,
 } from './utils/planRustTestExecution'
+import type { FileIdentity } from './utils/readFileIdentity'
 import {
   probeRustToolchain,
   resolveWorkspaceRustPrettyPrinter,
@@ -61,6 +61,7 @@ import { RunningTimeLimit, type RunClock } from './utils/runningTimeLimit'
 import { rustSummaryBoundCommand } from './utils/rustSummaryBoundCommand'
 import type { CauseRoots } from './utils/sanitizeCause'
 import { createRootHider } from './utils/sanitizeCause'
+import { verifyRustBinaryForLaunch } from './utils/verifyRustBinaryForLaunch'
 import type {
   RustDebuggerStop,
   RustLldbLaunchInput,
@@ -326,7 +327,11 @@ export class OwnedRustTestRun implements RustTestRuntime {
       { ...this.deps.toolchainDeps, spawner: this.cargoSpawner },
     )
     this.prettyPrintersLoaded = Boolean(pretty)
-    await verifyRustBinaryIdentity(built.executable, built.executableSha256)
+    // The identity the hash covered goes to the launch gate, which lets the test start only while the path still names that file.
+    const executableIdentity = await verifyRustBinaryForLaunch(
+      built.executable,
+      built.executableSha256,
+    )
     this.runAbort.signal.throwIfAborted()
     this.runningLimit.start()
     // The bound wraps a function of the formatters, so it runs right after their commands and only when they load.
@@ -334,7 +339,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
       ? [...pretty.initCommands, rustSummaryBoundCommand()]
       : []
     await this.deps.debugger.launch(
-      this.launchInput(plan, built, toolchain.lldbDap, initCommands),
+      this.launchInput(
+        plan,
+        { ...built, executableIdentity },
+        toolchain.lldbDap,
+        initCommands,
+      ),
       this.runAbort.signal,
     )
     // The test may have reached its first stop, or ended, before the launch call returned.
@@ -344,7 +354,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   /** What the debugger starts the test with: Cargo's recorded environment and folder for the test, the allowlist for `lldb-dap`, and the run's callbacks. */
   private launchInput(
     plan: RustTestExecutionPlan,
-    built: BuiltRustTestBinary,
+    built: BuiltRustTestBinary & { executableIdentity: FileIdentity },
     lldbDapExecutable: string,
     initCommands: string[],
   ): RustLldbLaunchInput {
@@ -356,6 +366,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
       adapterEnvironment: buildRustEnvironment(this.deps.env ?? process.env),
       lldbDapExecutable,
       executable: built.executable,
+      executableIdentity: built.executableIdentity,
       testName: plan.testName,
       stops: plan.stops,
       initCommands,

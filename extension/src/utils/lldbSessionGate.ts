@@ -1,11 +1,13 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import { isSameExistingFile } from './isSameExistingFile'
+import { isUnchangedFile } from './isUnchangedFile'
 import {
   NO_RUST_TARGET,
   nextRustTargetEvidence,
   type RustTargetEvidence,
 } from './nextRustTargetEvidence'
+import type { FileIdentity } from './readFileIdentity'
 
 /** A stop Codebook declared, as the gate needs it: its index, the canonical file Codebook placed its breakpoint in, and its line. */
 export type LldbGateStop = {
@@ -56,6 +58,8 @@ export type LldbGateNotice =
   | { kind: 'stop-withdrawn'; stopIndex: number }
   | { kind: 'released' }
   | { kind: 'unbound'; stops: UnboundLldbStop[] }
+  /** The test binary at the launched path is no longer the file Codebook checked (another file, rewritten, or unreadable): the test is not released. */
+  | { kind: 'binary-changed' }
 
 /** What the adapter does with one editor request. */
 type LldbRequestAdmission =
@@ -66,7 +70,7 @@ type LldbRequestAdmission =
 type LldbLaunchVerdict =
   | { kind: 'pending' }
   | { kind: 'ended' }
-  | Extract<LldbGateNotice, { kind: 'released' | 'unbound' }>
+  | Extract<LldbGateNotice, { kind: 'released' | 'unbound' | 'binary-changed' }>
 
 /** The debuggee as the adapter saw it: running (also before the first stop), paused at one generation, or ended (the target exited, the session ends). */
 type DebuggeeState =
@@ -196,10 +200,15 @@ export class LldbSessionGate {
   /**
    * @param stops - The declared stops.
    * @param isCodebookContinueLive - Whether Codebook still waits for its `continue` of this id; one it gave up (its bound passed, the run ended) is refused.
+   * @param program - The launched test binary's path with the identity recorded where its hash was checked; the test is released only while the path still names that file. None: not compared.
    */
   constructor(
     private readonly stops: readonly LldbGateStop[],
     private readonly isCodebookContinueLive: (requestId: number) => boolean,
+    private readonly program?: {
+      readonly path: string
+      readonly identity: FileIdentity
+    },
   ) {}
 
   /**
@@ -313,11 +322,18 @@ export class LldbSessionGate {
   }
 
   /**
-   * Decides the held `configurationDone`: wait while any `setBreakpoints` is unanswered, refuse it once the session ends, else release only when every declared stop is bound in its own file on its own line by the latest answered request for that file.
+   * Decides the held `configurationDone`: refuse it once the session ends; refuse it as `binary-changed` once the launched path no longer names the binary Codebook checked (read on every call, so a change is reported while answers are still awaited, and once more when everything else would release); wait while any `setBreakpoints` is unanswered; else release only when every declared stop is bound in its own file on its own line by the latest answered request for that file.
+   * Best-effort: it reads the path's identity now, so it cannot see a write between this read and `lldb-dap`'s own open of the file.
    * @returns The verdict.
    */
   launchVerdict(): LldbLaunchVerdict {
     if (this.debuggee.kind === 'ended') return { kind: 'ended' }
+    // Stops bound against another binary are a consequence, not the cause: the binary is judged first.
+    if (
+      this.program &&
+      !isUnchangedFile(this.program.path, this.program.identity)
+    )
+      return { kind: 'binary-changed' }
     if (this.unansweredSetBreakpoints.size > 0) return { kind: 'pending' }
     const unbound = this.stops.flatMap((stop) => this.unboundOf(stop))
     return unbound.length === 0

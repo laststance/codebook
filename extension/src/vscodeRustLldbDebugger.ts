@@ -36,6 +36,7 @@ import {
 } from './utils/lldbSessionGate'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
 import type { CheckedRustStop } from './utils/planRustTestExecution'
+import type { FileIdentity } from './utils/readFileIdentity'
 import { redactSecretText } from './utils/redactSecretText'
 import { rustTestHarnessArguments } from './utils/rustTestHarnessArguments'
 import { sanitizeCause } from './utils/sanitizeCause'
@@ -53,6 +54,8 @@ export type RustLldbLaunchInput = {
   adapterEnvironment: Readonly<Record<string, string>>
   lldbDapExecutable: string
   executable: string
+  /** The identity of {@link RustLldbLaunchInput.executable} recorded where its hash was checked ({@link verifyRustBinaryForLaunch}); the test is released only while the path still names that file. Every run sets it; without it nothing is compared. */
+  executableIdentity?: FileIdentity
   testName: string
   stops: readonly CheckedRustStop[]
   initCommands: readonly string[]
@@ -297,6 +300,23 @@ function rustInspectionFailure(error: unknown): StudyError {
 }
 
 /**
+ * The failure of a launch whose test binary is no longer the file Codebook checked when the adapter would let the test start: another build wrote it, or it cannot be read. Codebook withheld `configurationDone`, so it did not let the test start; whether `lldb-dap` already created the process is not known, and the stop's evidence keeps it in doubt.
+ * Called by {@link VscodeRustLldbDebugger.followGateNotice} for the gate's `binary-changed` notice.
+ * @returns `RUST_TEST_FAILED` with `reason: 'binary-changed'`.
+ * @example binaryChangedError().details // => { reason: 'binary-changed' }
+ */
+function binaryChangedError(): StudyError {
+  return new StudyError(
+    'RUST_TEST_FAILED',
+    'Codebook could not confirm that the test binary is still the one it checked (another build may have written it while the run started), so it did not let the test start. Start the run again.',
+    undefined,
+    undefined,
+    undefined,
+    { reason: 'binary-changed' },
+  )
+}
+
+/**
  * Gives the reason `lldb-dap` gave in an error answer: the message of the answer's error body, else its short message.
  * Called by {@link VscodeRustLldbDebugger.recordLaunchAnswer} for a refused `launch`.
  * @param response - The error answer.
@@ -497,6 +517,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       sessionName,
       lldbDapExecutable: input.lldbDapExecutable,
       program: input.executable,
+      ...(input.executableIdentity
+        ? { programIdentity: input.executableIdentity }
+        : {}),
       args: rustTestHarnessArguments(input.testName),
       cwd: input.cwd,
       env: { ...input.environment },
@@ -973,6 +996,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         return
       case 'unbound':
         this.refuseUnboundStops(notice.stops)
+        return
+      case 'binary-changed':
+        this.failTerminally(binaryChangedError())
     }
   }
 

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { writeFileSync } from 'node:fs'
+import { mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import type * as vscode from 'vscode'
@@ -16,6 +20,7 @@ import type { RustTestCapture, RustTestView } from '../rustTestRuntimeTypes'
 import { LldbSessionGate } from '../utils/lldbSessionGate'
 import type { CheckedRustStop } from '../utils/planRustTestExecution'
 import { projectRustTestState } from '../utils/projectRustTestState'
+import { readFileIdentity } from '../utils/readFileIdentity'
 import type {
   RustLldbEditorApi,
   RustLldbLaunchInput,
@@ -26,6 +31,7 @@ import {
   fakeLldbEditor,
   type FakeDapScript,
 } from './utils/fakeLldbDap'
+import { removeTestFolder } from './utils/removeTestFolder'
 import type { RustProcessControl } from './utils/rustCommandSpawner'
 import { rustTestRunHarness } from './utils/rustTestRunHarness'
 import { createRustWorkspace } from './utils/rustWorkspaceFixture'
@@ -1090,4 +1096,75 @@ test('a cited source unchanged while the values are read publishes the stop', as
   // Assert
   assert.deepEqual(harness.heard.failed, [])
   assert.equal(onlyCapture(harness).stopIndex, 0)
+})
+
+/**
+ * Writes a stand-in test binary into a new folder the test removes, and gives its path and the identity read now, as the run records it where it checks the hash.
+ * @param context - The test.
+ */
+async function checkedBinary(context: TestContext) {
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-rust-binary-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  const path = join(folder, 'fallow_core-1a2b3c')
+  await writeFile(path, 'checked test binary\n')
+  const identity = readFileIdentity(path)
+  assert.ok(identity, 'the stand-in binary has no identity')
+  return { folder, path, identity }
+}
+
+// protects=a test binary another build writes after Codebook checked its hash and before the debugger lets the test start refuses the run as binary-changed, and the editor's configurationDone never reaches lldb-dap, so the test is not released under a binary Codebook did not check (hosted review on PR 444, architecture note); fails_when=the launch gate releases the test without comparing the binary's identity; no_claim=when the real lldb-dap opens or executes the file
+test('a test binary rewritten before the test is released refuses the run as binary-changed', async (context) => {
+  // Arrange
+  const binary = await checkedBinary(context)
+  const harness = await launchHarness({
+    onLaunch: (): void => {
+      writeFileSync(binary.path, 'another build wrote this binary\n')
+    },
+  })
+  harness.input.executable = binary.path
+  harness.input.executableIdentity = binary.identity
+
+  // Act
+  const launchError = (await launchOf(harness)) as StudyError | undefined
+
+  // Assert
+  assert.equal(launchError?.code, 'RUST_TEST_FAILED')
+  assert.deepEqual(plain(launchError?.details), { reason: 'binary-changed' })
+  assert.equal(harness.heard.failed[0], launchError)
+  assert.equal(dapOf(harness).commands().includes('configurationDone'), false)
+})
+
+// protects=a test binary left as Codebook checked it is released as before, also when the launched path is a link to it (the identity follows the link as the debugger's open does); fails_when=the identity check refuses an unchanged binary or a link to it; no_claim=a file system whose device or inode numbers change on their own
+test('an unchanged test binary, also through a link, is released', async (context) => {
+  // Arrange
+  const binary = await checkedBinary(context)
+  const link = join(binary.folder, 'linked-test-binary')
+  await symlink(binary.path, link)
+  const harness = await launchHarness()
+  harness.input.executable = link
+  harness.input.executableIdentity = binary.identity
+
+  // Act
+  const launchError = await launchOf(harness)
+
+  // Assert
+  assert.equal(launchError, undefined)
+  assert.equal(dapOf(harness).commands().includes('configurationDone'), true)
+})
+
+// protects=the run hands the debugger the identity of the binary it checked, read where the hash is verified, so the launch gate compares the file the hash covered; fails_when=the run launches without the identity and the gate compares nothing; no_claim=the build's own checks
+test('the run hands the debugger the identity of the binary whose hash it checked', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+
+  // Act
+  await harness.run.prepare()
+
+  // Assert
+  const input = harness.debug.input
+  assert.ok(input?.executableIdentity, 'the launch carries no identity')
+  assert.deepEqual(input.executableIdentity, readFileIdentity(input.executable))
 })
