@@ -1,4 +1,4 @@
-import { MAX_EXPLANATION_CHARS } from '../constants'
+import { MAX_EXPLANATION_CHARS, RUST_TEST_NAME_LIMIT_CHARS } from '../constants'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
 import type {
   RustTestHistoryHeader,
@@ -65,7 +65,7 @@ function declaredSelection(
 }
 
 /**
- * Builds the header a rust-test history starts with: the run's identity, its question (private roots hidden, secrets masked, cut), the declared test, package and target, the configuration's hash, the declared stops in declared order (the first stop is `source`, then `additionalStops`), the repository revision and the hashes of the declared sources, each `(path, hash)` once.
+ * Builds the header a rust-test history starts with: the run's identity, its question and its declared test name (each with private roots hidden, secrets masked, cut), the declared test file, package and target, the configuration's hash, the declared stops in declared order (the first stop is `source`, then `additionalStops`), the repository revision and the hashes of the declared sources, each `(path, hash)` once.
  * Every path is its {@link recordedPath}, so the header, the source entries, the stops and their snapshots name a file by one string.
  * Called by {@link startRustTestHistory} just before the history starts.
  * @param input - The run's identity and prepared declaration.
@@ -94,7 +94,11 @@ export function buildRustTestHistoryHeader(
     ...declaredSelection(configuration),
     testFile: path(configuration.testFile),
     testHash: configuration.testHash,
-    testName: redactSecretText(configuration.testName),
+    // Hidden and masked whole, then cut: a root's words (`<workspace>`) or a mask can be longer than what they replace, and the header must still meet its bound.
+    testName: cutTextToLength(
+      redactSecretText(hideRoots(configuration.testName)),
+      RUST_TEST_NAME_LIMIT_CHARS,
+    ),
     configurationHash: input.configurationHash,
     declaredStops: stops.map((stop) => ({
       path: path(stop.path),

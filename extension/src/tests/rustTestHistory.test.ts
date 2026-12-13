@@ -1103,3 +1103,83 @@ test('a libtest count beyond the safe integers keeps the unverified end with its
     note: 'Expected libtest to report exactly 1 test for "tests::closest_match_finds_typo" (observed 100000000000000000000).',
   })
 })
+
+// protects=the header written before Cargo plans hides the private folders a declared test name names, so header.json never holds one while the build runs or after a window dies; fails_when=the test name is stored with a private root; no_claim=which roots a window hides
+test('a declared test name that names a private folder reaches header.json hidden', async (context) => {
+  // Arrange
+  const { repository, learningDirectory } = await openServerRepository(context)
+  const header = buildRustTestHistoryHeader({
+    workspaceKey: repository.rustTestHistories.workspaceKey,
+    instanceId: '11111111-1111-4111-8111-111111111111',
+    runId: '22222222-2222-4222-8222-222222222222',
+    createdAtMs: Date.parse('2026-12-13T00:00:00.000Z'),
+    configuration: {
+      ...rustTestConfiguration(1, RUST_SOURCE_PATH),
+      testName: '/Users/ada/work/tests::closest_match_finds_typo',
+    },
+    configurationHash: 'b'.repeat(64),
+    repositoryRevision: { revision: 'f0453e69', dirty: false },
+    hideRoots: (text: string): string => text.replaceAll('/Users/ada', '~'),
+  })
+
+  // Act
+  const writer = await repository.rustTestHistories.start(header)
+  const stored = await readFile(
+    join(
+      learningDirectory,
+      RUST_TEST_HISTORY_DIRECTORY,
+      header.studyId,
+      'header.json',
+    ),
+    'utf8',
+  )
+  // The history holds nothing to replay, so its seal removes the folder the header was read from.
+  await writer.seal()
+
+  // Assert
+  assert.equal(
+    JSON.parse(stored).testName,
+    '~/work/tests::closest_match_finds_typo',
+  )
+  assert.doesNotMatch(stored, /\/Users\/ada/)
+})
+
+// protects=a declared test name that hiding makes longer (a root's words replacing a shorter root) is cut to the header's bound, so the history still starts; fails_when=the hidden name passes the bound and the store refuses the header, leaving the run without a history; no_claim=which roots a window hides
+test('a declared test name that hiding lengthens is cut to the header bound and the history still starts', async (context) => {
+  // Arrange
+  const { repository, learningDirectory } = await openServerRepository(context)
+  const header = buildRustTestHistoryHeader({
+    workspaceKey: repository.rustTestHistories.workspaceKey,
+    instanceId: '11111111-1111-4111-8111-111111111111',
+    runId: '22222222-2222-4222-8222-222222222222',
+    createdAtMs: Date.parse('2026-12-13T00:00:00.000Z'),
+    configuration: {
+      ...rustTestConfiguration(1, RUST_SOURCE_PATH),
+      // 240 characters, the bound; each 2-character root becomes the 11 characters `<workspace>`.
+      testName: '/w'.repeat(120),
+    },
+    configurationHash: 'b'.repeat(64),
+    repositoryRevision: { revision: 'f0453e69', dirty: false },
+    hideRoots: (text: string): string => text.replaceAll('/w', '<workspace>'),
+  })
+
+  // Act
+  const writer = await repository.rustTestHistories.start(header)
+  const stored = await readFile(
+    join(
+      learningDirectory,
+      RUST_TEST_HISTORY_DIRECTORY,
+      header.studyId,
+      'header.json',
+    ),
+    'utf8',
+  )
+  // The history holds nothing to replay, so its seal removes the folder the header was read from.
+  await writer.seal()
+
+  // Assert
+  assert.equal(
+    JSON.parse(stored).testName,
+    `${'<workspace>'.repeat(21)}<workspac`,
+  )
+})
