@@ -18,6 +18,9 @@ export const NODE_RECORDED_SOURCE_TEXT = {
   /** The placeholder of a script replay's slot: the same, naming the script journal. */
   scriptPlaceholder:
     '// Recorded source · Not recorded at this moment\n// The script journal holds no source state for this moment.\n',
+  /** The placeholder of a Rust test replay's slot: the same, naming the Rust test journal; line comments are comments in a `.rs` file too. */
+  rustTestPlaceholder:
+    '// Recorded source · Not recorded at this moment\n// The Rust test journal holds no source state for this moment.\n',
   /** The placeholder of an Extension replay's slot: the same, naming the extension journal. */
   extensionPlaceholder:
     '// Recorded source · Not recorded at this moment\n// The extension journal holds no source state for this moment.\n',
@@ -44,6 +47,8 @@ export type NodeRecordedSourceMessage =
       server?: { hit: number; repeated: boolean }
       /** For a script replay: the same, and the thread then names a script stop and its hit. */
       script?: { hit: number; repeated: boolean }
+      /** For a Rust test replay: the same, and the thread then names a Rust test stop and its hit. */
+      rustTest?: { hit: number; repeated: boolean }
     }
   | {
       /** The Study row of a slot that cannot open. */
@@ -63,6 +68,26 @@ export type NodeRecordedSourceMessage =
     }
 
 /**
+ * Words the replay debugger's thread at a verified stop: the replay's own kind of stop, its number, the hit of a stop hit more than once, and where it stopped.
+ * Called by {@link describeNodeRecordedSource} for the `thread` message.
+ * @param message - The thread message; at most one of `rustTest`, `script` and `server` is set, none for a test replay.
+ * @returns The thread's name.
+ * @example describeRecordedThread({ kind: 'thread', stop: 1, path: 'src/lib.rs', line: 3, rustTest: { hit: 1, repeated: false } }) // => 'Recorded Rust test stop 1 · src/lib.rs:3'
+ */
+function describeRecordedThread(
+  message: Extract<NodeRecordedSourceMessage, { kind: 'thread' }>,
+): string {
+  const [subject, hits]: [string, typeof message.server] = message.rustTest
+    ? ['Rust test', message.rustTest]
+    : message.script
+      ? ['script', message.script]
+      : message.server
+        ? ['server', message.server]
+        : ['test', undefined]
+  return `Recorded ${subject} stop ${message.stop}${hits?.repeated ? ` · hit ${hits.hit}` : ''} · ${stripTerminalControls(message.path)}:${message.line}`
+}
+
+/**
  * Words one recorded-source message of a test replay; {@link StudyWorkspace} calls it for the slot's label and tab, the replay debugger's thread, the slot's open failure and the failure to close an earlier slot tab.
  * A recorded path is shown without terminal and bidirectional controls ({@link stripTerminalControls}), so a control in a file name never reorders the label, the tab title or the thread name around it; the real path stays with the caller for the slot's URI hash and the source identity (F286).
  * @param message - The surface and its values; `stop` is 1-based.
@@ -80,11 +105,7 @@ export function describeNodeRecordedSource(
     case 'label':
       return `Recorded: ${stripTerminalControls(message.path)}:${message.line} · ${formatEventSeconds(message.elapsedMs)} s`
     case 'thread':
-      if (message.script)
-        return `Recorded script stop ${message.stop}${message.script.repeated ? ` · hit ${message.script.hit}` : ''} · ${stripTerminalControls(message.path)}:${message.line}`
-      return message.server
-        ? `Recorded server stop ${message.stop}${message.server.repeated ? ` · hit ${message.server.hit}` : ''} · ${stripTerminalControls(message.path)}:${message.line}`
-        : `Recorded test stop ${message.stop} · ${stripTerminalControls(message.path)}:${message.line}`
+      return describeRecordedThread(message)
     case 'open-failed':
       return message.stop === undefined
         ? `Codebook could not open the recorded source: ${message.cause}. Details: Output › Codebook.`

@@ -5,16 +5,15 @@ import type {
   ServerReplayEvent,
   ServerReplayModel,
 } from './buildServerReplayModel'
-import { describeScriptEndRegion } from './describeNodeScriptEndRegion'
-import { NODE_SCRIPT_REPLAY_TEXT } from './describeNodeScriptReplay'
 import {
   describeServerRequestClaim,
   describeServerResponseState,
   NODE_SERVER_REPLAY_TEXT,
 } from './describeNodeServerReplay'
+import { describeRunEndRegion } from './describeRunEnd'
 import { formatEventSeconds } from './formatEventSeconds'
 import { type NodeTestOutputIndex } from './indexNodeTestOutput'
-import { nodeRunProfileOf, nodeRunReplayWords } from './nodeRunReplayWords'
+import { nodeRunProfileOf, nodeRunReplayTraits } from './nodeRunReplayWords'
 import {
   leftOutLines,
   type NodeTestApplicationView,
@@ -23,13 +22,13 @@ import { stripTerminalControls } from './stripTerminalControls'
 
 /** What the Application pane shows of a server replay at one moment: the fixed request region, the fixed response region, then the output log. It is the test replay's Application view with its server fields, so one document draws both. Every field is text, rendered as text and never as markup. */
 type NodeServerApplicationView = NodeTestApplicationView & {
-  profile: 'node-server' | 'node-script'
+  profile: ServerReplayModel['header']['profile']
 }
 
-/** Words the Application pane's first line and name: `Recorded server output` or, for a script replay, `Recorded script output`. */
+/** Words the Application pane's first line and name: `Recorded server output`, or for a script or Rust test replay `Recorded script output` and `Recorded Rust test output`. */
 function timeWords(
   elapsedMs: number | undefined,
-  subject: 'server' | 'script',
+  subject: ReturnType<typeof nodeRunReplayTraits>['subject'],
 ): string {
   return elapsedMs === undefined
     ? `Recorded ${subject} output`
@@ -37,26 +36,23 @@ function timeWords(
 }
 
 /**
- * Words the end region of a script replay for the selected moment, which takes the place of the response region: before the run's `end` the not-ended-yet line, at or after it how the run ended with the stops it never reached, and for a history that ended with no `end` the reason once the replay reaches its last event.
- * @param model - The script replay model.
+ * Words the end region of a script or Rust test replay for the selected moment, which takes the place of the response region: before the run's `end` the not-ended-yet line, at or after it how the run ended with the stops it never reached, and for a history that ended with no `end` the reason once the replay reaches its last event.
+ * @param model - The script or Rust test replay model.
  * @param selected - The selected event.
+ * @param words - The replay's own lines for an end not reached yet and an end never recorded.
  * @returns The region.
- * @example endRegion(model, selected).state // => 'Exited with code 0'
+ * @example endRegion(model, selected, words).state // => 'Exited with code 0'
  */
 function endRegion(
   model: ServerReplayModel,
   selected: ServerReplayEvent,
+  words: NonNullable<ReturnType<typeof nodeRunReplayTraits>['end']>,
 ): NonNullable<NodeServerApplicationView['response']> {
   const { terminal } = model
   if (terminal?.type === 'end' && selected.sequence >= terminal.sequence)
-    return describeScriptEndRegion(terminal)
+    return describeRunEndRegion(terminal)
   const reachedLast = selected.sequence === model.events.at(-1)?.sequence
-  return {
-    state:
-      terminal || !reachedLast
-        ? NODE_SCRIPT_REPLAY_TEXT.noEndYet
-        : 'No end was recorded: the history ended before the script ended.',
-  }
+  return { state: terminal || !reachedLast ? words.notYet : words.notRecorded }
 }
 
 /**
@@ -161,19 +157,24 @@ function responseRegion(
 }
 
 /**
- * Words what the replay's header declares the run was: a server's request line, or a script's entry file.
+ * Words what the replay's header declares the run was: a server's request line, a script's entry file, or a Rust test's libtest path.
  * @param header - The replay model's header.
- * @returns `<METHOD> <path>` or the script's entry, free of terminal controls.
+ * @returns `<METHOD> <path>`, the script's entry or the test's name, free of terminal controls.
  * @example describeDeclaredRun(model.header) // => 'POST /api/items'
  */
 function describeDeclaredRun(header: ServerReplayModel['header']): string {
-  return header.profile === 'node-script'
-    ? stripTerminalControls(header.entry)
-    : `${header.declaredRequest.method} ${stripTerminalControls(header.declaredRequest.path)}`
+  switch (header.profile) {
+    case 'node-script':
+      return stripTerminalControls(header.entry)
+    case 'rust-test':
+      return stripTerminalControls(header.testName)
+    case 'node-server':
+      return `${header.declaredRequest.method} ${stripTerminalControls(header.declaredRequest.path)}`
+  }
 }
 
 /**
- * Projects the two fixed regions of the Application pane for the selected moment: a server replay's request and response regions, or a script replay's end region, which takes the place of the response region and has no request region.
+ * Projects the two fixed regions of the Application pane for the selected moment: a server replay's request and response regions, or a script or Rust test replay's end region, which takes the place of the response region and has no request region.
  * @param model - The replay model.
  * @param selected - The selected event.
  * @param noResponseReason - The no-response reason of a server history that never answered.
@@ -185,8 +186,9 @@ function momentRegions(
   selected: ServerReplayEvent,
   noResponseReason: string | undefined,
 ): Pick<NodeServerApplicationView, 'request' | 'response'> {
-  if (model.header.profile === 'node-script')
-    return { response: endRegion(model, selected) }
+  // A replay with end words (a script's, a Rust test's) is closed by its end, which takes the response region's place.
+  const endWords = nodeRunReplayTraits(model).end
+  if (endWords) return { response: endRegion(model, selected, endWords) }
   const request = requestRegion(model, selected)
   return {
     ...(request ? { request } : {}),
@@ -216,9 +218,8 @@ export function projectServerApplication(
   },
 ): NodeServerApplicationView {
   const { generation, loading = false, leaving = false } = options
-  const words = nodeRunReplayWords(model)
+  const { text: words, subject } = nodeRunReplayTraits(model)
   const profile = nodeRunProfileOf(model)
-  const subject = profile === 'node-script' ? 'script' : 'server'
   if (loading || !selected)
     return {
       profile,

@@ -9,6 +9,7 @@ import { NODE_EXTENSION_REPLAY_TEXT } from './describeExtensionReplay'
 import { NODE_SCRIPT_REPLAY_TEXT } from './describeNodeScriptReplay'
 import { NODE_SERVER_REPLAY_TEXT } from './describeNodeServerReplay'
 import { NODE_TEST_REPLAY_TEXT } from './describeNodeTestReplay'
+import { RUST_TEST_REPLAY_TEXT } from './describeRustTestReplay'
 import { escapeHtml } from './escapeHtml'
 import { installClampedTitleStop } from './installClampedTitleStop'
 import {
@@ -29,6 +30,8 @@ function applicationWordsOf(profile: NodeTestApplicationView['profile']) {
       return NODE_SCRIPT_REPLAY_TEXT
     case 'node-server':
       return NODE_SERVER_REPLAY_TEXT
+    case 'rust-test':
+      return RUST_TEST_REPLAY_TEXT
     case 'chrome-extension':
       return NODE_EXTENSION_REPLAY_TEXT
     case undefined:
@@ -54,9 +57,9 @@ export function testOutputHtml(
 ): string {
   // The script's options are JSON inside a script element: `<` is written as an escape, so no value can end the element.
   // A server replay words its footer and Jump to latest with the server catalog, and draws its two fixed regions between the header and the output.
-  // A script replay is drawn the same way, with its own catalog.
+  // A script or Rust test replay is drawn the same way, with its own catalog; every profile but an Extension's is such a run.
   const isNodeRun =
-    view.profile === 'node-server' || view.profile === 'node-script'
+    view.profile !== undefined && view.profile !== 'chrome-extension'
   const words = applicationWordsOf(view.profile)
   const scriptOptions = JSON.stringify({
     stderrMark: words.stderrMark,

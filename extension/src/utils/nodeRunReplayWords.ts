@@ -1,30 +1,101 @@
 import type { ServerReplayModel } from './buildServerReplayModel'
+import { NODE_RECORDED_SOURCE_TEXT } from './describeNodeRecordedSource'
 import { NODE_SCRIPT_REPLAY_TEXT } from './describeNodeScriptReplay'
 import { NODE_SERVER_REPLAY_TEXT } from './describeNodeServerReplay'
+import { RUST_TEST_REPLAY_TEXT } from './describeRustTestReplay'
+import type { ReplayKind } from './replayRefusals'
+
+/** The profiles a server-shaped replay model presents: a server run, a script run or a Rust test run. */
+type NodeRunProfile = ServerReplayModel['header']['profile']
+
+/** What differs between the replays a server-shaped model presents, beside the profile itself. */
+type NodeRunReplayTraits = {
+  /** The replay's fixed words. */
+  text:
+    | typeof NODE_SERVER_REPLAY_TEXT
+    | typeof NODE_SCRIPT_REPLAY_TEXT
+    | typeof RUST_TEST_REPLAY_TEXT
+  /** What the Application pane calls the run's output: `Recorded <subject> output`. */
+  subject: 'server' | 'script' | 'Rust test'
+  /** Which form of a refusal sentence names the replay. */
+  kind: Extract<ReplayKind, 'server' | 'script' | 'rust-test'>
+  /** The recorded-source slot's text at a moment that has no recorded stop. */
+  placeholder: string
+  /** The field of the debugger thread's message that names a stop of this replay and its hit. */
+  thread: 'server' | 'script' | 'rustTest'
+  /** The end region of a replay closed by an end, before its `end` and at the last event of a history that ended with none; a server replay has a response region instead. */
+  end?: { notYet: string; notRecorded: string }
+}
+
+/** The traits of each replay a server-shaped model presents, the one table every switch by its profile reads, so no lookup grows a branch per profile. */
+const NODE_RUN_REPLAY_TRAITS: Record<NodeRunProfile, NodeRunReplayTraits> = {
+  'node-server': {
+    text: NODE_SERVER_REPLAY_TEXT,
+    subject: 'server',
+    kind: 'server',
+    placeholder: NODE_RECORDED_SOURCE_TEXT.serverPlaceholder,
+    thread: 'server',
+  },
+  'node-script': {
+    text: NODE_SCRIPT_REPLAY_TEXT,
+    subject: 'script',
+    kind: 'script',
+    placeholder: NODE_RECORDED_SOURCE_TEXT.scriptPlaceholder,
+    thread: 'script',
+    end: {
+      notYet: NODE_SCRIPT_REPLAY_TEXT.noEndYet,
+      notRecorded:
+        'No end was recorded: the history ended before the script ended.',
+    },
+  },
+  'rust-test': {
+    text: RUST_TEST_REPLAY_TEXT,
+    subject: 'Rust test',
+    kind: 'rust-test',
+    placeholder: NODE_RECORDED_SOURCE_TEXT.rustTestPlaceholder,
+    thread: 'rustTest',
+    end: {
+      notYet: RUST_TEST_REPLAY_TEXT.noEndYet,
+      notRecorded:
+        'No end was recorded: the history ended before the test ended.',
+    },
+  },
+}
 
 /**
- * Names which node run a replay model presents, from its header: the one switch every server-shaped projection reads so a script replay is worded with the script catalog and a server replay never changes.
+ * Names which node run a replay model presents, from its header: the one switch every server-shaped projection reads so a script or Rust test replay is worded with its own catalog and a server replay never changes.
  * Called by {@link projectServerApplication}, {@link projectServerSection}, {@link projectServerReplayViews} and the Study workspace.
  * @param model - The replay model, or anything that carries its header.
- * @returns `node-script` for a script replay, `node-server` otherwise.
+ * @returns `node-server`, `node-script` or `rust-test`.
  * @example nodeRunProfileOf(model) // => 'node-server'
  */
 export function nodeRunProfileOf(
   model: Pick<ServerReplayModel, 'header'>,
-): 'node-server' | 'node-script' {
+): NodeRunProfile {
   return model.header.profile
+}
+
+/**
+ * Gives what differs between the replays a model may present: its words, what its output is called, its refusal form, its slot placeholder and its debugger thread's field.
+ * Called by {@link projectServerApplication} and by the Study workspace's lookups (`replayKind`, `recordedSourcePlaceholder`, `serverStopThread`).
+ * @param model - The replay model, or anything that carries its header.
+ * @returns The replay's traits.
+ * @example nodeRunReplayTraits(rustModel).kind // => 'rust-test'
+ */
+export function nodeRunReplayTraits(
+  model: Pick<ServerReplayModel, 'header'>,
+): NodeRunReplayTraits {
+  return NODE_RUN_REPLAY_TRAITS[nodeRunProfileOf(model)]
 }
 
 /**
  * Gives the fixed words of the replay a model presents.
  * @param model - The replay model, or anything that carries its header.
- * @returns The script catalog for a script replay, the server catalog otherwise.
+ * @returns The script catalog for a script replay, the Rust test catalog for a Rust test replay, the server catalog otherwise.
  * @example nodeRunReplayWords(model).heading // => 'Server replay'
  */
 export function nodeRunReplayWords(
   model: Pick<ServerReplayModel, 'header'>,
-): typeof NODE_SERVER_REPLAY_TEXT | typeof NODE_SCRIPT_REPLAY_TEXT {
-  return model.header.profile === 'node-script'
-    ? NODE_SCRIPT_REPLAY_TEXT
-    : NODE_SERVER_REPLAY_TEXT
+): NodeRunReplayTraits['text'] {
+  return nodeRunReplayTraits(model).text
 }

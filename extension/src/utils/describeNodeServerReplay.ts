@@ -4,10 +4,7 @@ import type {
   ServerReplayEvent,
   ServerReplayModel,
 } from './buildServerReplayModel'
-import {
-  describeScriptEndHeadline,
-  describeScriptEndRegion,
-} from './describeNodeScriptEndRegion'
+import { describeRunEndHeadline, describeRunEndRegion } from './describeRunEnd'
 import { formatEventSeconds } from './formatEventSeconds'
 import { stripTerminalControls } from './stripTerminalControls'
 
@@ -296,7 +293,7 @@ export function describeServerPosition(
     case 'request-failed':
       return `Request failed: ${event.code} · ${time}`
     case 'end':
-      return `${describeScriptEndHeadline(event)} · ${time}`
+      return `${describeRunEndHeadline(event)} · ${time}`
   }
 }
 
@@ -350,26 +347,33 @@ export function describeServerStudyStatus(input: {
     : `${input.answer} · capture ${input.status} · ${input.explainedStopCount} of ${input.stopCount} stops explained`
 }
 
+/** What a replay's status line says when its journal holds no answer, by profile: a script and a Rust test never have a response, so an interrupted one has no end or no result. */
+const NO_ANSWER_WORDS: Record<ServerReplayModel['header']['profile'], string> =
+  {
+    'node-server': 'No response recorded',
+    'node-script': 'No end recorded',
+    'rust-test': 'No result recorded',
+  }
+
 /**
  * Words how a server replay answered, for its status line and the response row of its event list.
- * @param terminal - The recorded response, request failure or script end, absent when the journal holds none.
- * @param profile - The replay's profile; a script has no response, so its missing end reads `No end recorded`. Defaults to the server wording.
- * @returns `Response <status>`, `Request failed: <code>`, the script's end headline, `No response recorded` or, for a script, `No end recorded`.
+ * @param terminal - The recorded response, request failure, or script or Rust test end, absent when the journal holds none.
+ * @param profile - The replay's profile, which words a missing answer. Defaults to the server wording.
+ * @returns `Response <status>`, `Request failed: <code>`, the run's end headline, or `No response recorded` (`No end recorded` for a script, `No result recorded` for a Rust test).
  * @example describeServerAnswer(model.terminal) // => 'Response 201'
  */
 export function describeServerAnswer(
   terminal: ServerReplayModel['terminal'],
-  profile: 'node-server' | 'node-script' = 'node-server',
+  profile: ServerReplayModel['header']['profile'] = 'node-server',
 ): string {
   if (terminal?.type === 'response')
     return `${NODE_SERVER_REPLAY_TEXT.eventResult} ${terminal.status}`
-  // A script replay answers with how its run ended.
-  if (terminal?.type === 'end') return describeScriptEndHeadline(terminal)
+  // A script or Rust test replay answers with how its run ended.
+  if (terminal?.type === 'end') return describeRunEndHeadline(terminal)
   if (terminal?.type === 'sign-in')
     return `Sign-in failed: ${terminal.code ?? 'unknown'}`
   if (terminal) return `Request failed: ${terminal.code}`
-  // An interrupted script history has no end entry, and a script never has a response.
-  return profile === 'node-script' ? 'No end recorded' : 'No response recorded'
+  return NO_ANSWER_WORDS[profile]
 }
 
 /**
@@ -430,8 +434,8 @@ export function describeServerEventRow(
       }
     case 'end':
       return {
-        heading: `${describeScriptEndHeadline(event)} · ${time}`,
-        body: describeScriptEndRegion(event).note ?? '',
+        heading: `${describeRunEndHeadline(event)} · ${time}`,
+        body: describeRunEndRegion(event).note ?? '',
       }
   }
 }

@@ -14,6 +14,7 @@ import {
   stripOutputEntries,
   type NodeTestOutputIndex,
 } from './indexNodeTestOutput'
+import { nodeRunReplayTraits } from './nodeRunReplayWords'
 import { stripTerminalControls } from './stripTerminalControls'
 
 type TestShapedEntry = NodeTestHistoryIndex['entries'][number]
@@ -134,14 +135,24 @@ function sanitizeResponseEvent(
 }
 
 /**
- * Strips a script end's printed texts (its signal and the reason its exit code is unknown); called by {@link sanitizeServerReplayEvent}.
- * @param event - The recorded end of a script run.
+ * Strips a run end's printed texts: a script end's signal and the reason its exit code is unknown, a Rust test end's verdict reason (its failure holds known words only); called by {@link sanitizeServerReplayEvent}.
+ * @param event - The recorded end of a script or Rust test run; a Rust end is the one that lists `stopsNotReached`.
  * @returns The end with those texts stripped; fields it lacks stay absent.
  * @example sanitizeEndEvent({ type: 'end', kind: 'signal', signal: 'SIGTERM', … }) // => same end
  */
 function sanitizeEndEvent(
   event: Extract<ServerReplayEvent, { type: 'end' }>,
 ): ServerReplayEvent {
+  if ('stopsNotReached' in event)
+    return event.verdict?.reason
+      ? {
+          ...event,
+          verdict: {
+            ...event.verdict,
+            reason: stripTerminalControls(event.verdict.reason),
+          },
+        }
+      : event
   return {
     ...event,
     ...(event.signal ? { signal: stripTerminalControls(event.signal) } : {}),
@@ -242,8 +253,7 @@ function toTestShapedHistory(model: ServerReplayModel): NodeTestHistoryIndex {
       createdAt: header.createdAt,
       configuration: {
         testFile: stripTerminalControls(
-          header.declaredStops[0]?.path ??
-            (header.profile === 'node-script' ? 'script' : 'server'),
+          header.declaredStops[0]?.path ?? nodeRunReplayTraits(model).subject,
         ),
       },
     },

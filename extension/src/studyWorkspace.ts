@@ -93,6 +93,7 @@ import {
   STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
   STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS,
   STUDY_REMOVAL_EXTENSION_HISTORY_TRASH_REFUSED,
+  STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL,
   STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL,
   STUDY_REMOVAL_SERVER_HISTORY_REFUSAL,
   STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE,
@@ -150,6 +151,7 @@ import {
   type StudyRemoval,
 } from './learningLibrary'
 import { NodeHistoryRepository } from './nodeHistoryRepository'
+import type { NodeHistorySummary } from './nodeHistorySummary'
 import { NodeLearningSave, type NodeLearningSaveHost } from './nodeLearningSave'
 import type {
   NodeScriptHistorySummary,
@@ -229,7 +231,10 @@ import { readsExplicitFocusEditorOnBreak } from './runtimeSupport/utils/readsExp
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
-import type { RustTestHistoryTypes } from './rustTestHistoryTypes'
+import type {
+  RustTestHistorySummary,
+  RustTestHistoryTypes,
+} from './rustTestHistoryTypes'
 import { explainNodeHistorySchema } from './schemas'
 import type {
   StudyRecord,
@@ -254,7 +259,10 @@ import { createPresentationGuardsHost } from './studyWorkspace/presentationGuard
 import { PresentationReceipts } from './studyWorkspace/presentationState'
 import { createPresentationReceiptsHost } from './studyWorkspace/presentationStateHost'
 import { replayInvalidationLabel } from './studyWorkspace/replayInvalidationLabel'
-import { ReplayOpening } from './studyWorkspace/replayOpening'
+import {
+  ReplayOpening,
+  type ReplayOpenDiagnosticIdentity,
+} from './studyWorkspace/replayOpening'
 import { createReplayOpeningHost } from './studyWorkspace/replayOpeningHost'
 import {
   NO_SOURCE_SHOW_ECHO,
@@ -326,6 +334,7 @@ import {
 import { describeNodeTestReplay } from './utils/describeNodeTestReplay'
 import { describeOperationStatus } from './utils/describeOperationStatus'
 import { describePaneIdentity } from './utils/describePaneIdentity'
+import { describeRustTestReplayRow } from './utils/describeRustTestReplay'
 import { describeStudy } from './utils/describeStudy'
 import { describeStudyLibraryLine } from './utils/describeStudyLibraryLine'
 import { editorAreaWidthPx } from './utils/editorAreaWidthPx'
@@ -346,7 +355,6 @@ import type { CodebookDiagnostic } from './utils/formatCodebookDiagnostic'
 import type { StudyRemovalAvailability } from './utils/fullLibraryMessage'
 import { groupAwaitingPaneTab } from './utils/groupAwaitingPaneTab'
 import { groupCreatedAtColumn } from './utils/groupCreatedAtColumn'
-import { hasChromeExtensionProfile } from './utils/hasChromeExtensionProfile'
 import { hasGroupAtMinimumSize } from './utils/hasGroupAtMinimumSize'
 import { holdsEditorTab } from './utils/holdsEditorTab'
 import {
@@ -382,7 +390,10 @@ import { maximizedEditorAreaWidthPx } from './utils/maximizedEditorAreaWidthPx'
 import { nextNodeHistoryStepId } from './utils/nextNodeHistoryStepId'
 import type { NodeHistoryPlaybackController } from './utils/nodeHistoryPlaybackController'
 import { nodeHistoryStepTarget } from './utils/nodeHistoryStepTarget'
-import { nodeRunProfileOf } from './utils/nodeRunReplayWords'
+import {
+  nodeRunProfileOf,
+  nodeRunReplayTraits,
+} from './utils/nodeRunReplayWords'
 import { nodeSourceSlotName } from './utils/nodeSourceSlotName'
 import { nodeSourceSlotPath } from './utils/nodeSourceSlotPath'
 import { nodeStopSourceMatches } from './utils/nodeStopSourceMatches'
@@ -958,6 +969,42 @@ export class StudyWorkspace {
       ...this.saveHostEditorParts(),
     })
 
+  /**
+   * The runs whose profile owns its Save, by profile: the class that saves the run and the status item it draws. The one table {@link nodeRunSave}, {@link drawProfileSaveItem} and {@link refreshPresentation} read, so a profile's Save is added in one place.
+   * A browser run is absent: the workspace saves it and draws its item itself.
+   */
+  private readonly profileSaves: ReadonlyMap<string, ProfileSaveEntry> =
+    new Map<string, ProfileSaveEntry>([
+      [
+        NODE_SERVER_PROFILE,
+        {
+          owner: this.nodeServerLearningSave,
+          item: (record) => this.nodeServerLearningSave.item(record),
+        },
+      ],
+      [
+        NODE_TEST_PROFILE,
+        {
+          owner: this.nodeLearningSave,
+          item: (record) => this.nodeLearningSave.item(record),
+        },
+      ],
+      [
+        NODE_SCRIPT_PROFILE,
+        {
+          owner: this.nodeScriptLearningSave,
+          item: (record) => this.scriptSaveItem(record),
+        },
+      ],
+      [
+        CHROME_EXTENSION_PROFILE,
+        {
+          owner: this.chromeExtensionLearningSave,
+          item: (record) => this.extensionSaveItem(record),
+        },
+      ],
+    ])
+
   private library?: LearningLibrary
   private recordings?: RecordingStore
   private nodeHistoryStore?: NodeTestHistoryStore
@@ -969,6 +1016,8 @@ export class StudyWorkspace {
   private nodeServerHistoryCatalog: NodeServerHistorySummary[] = []
   /** The saved Script replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
   private nodeScriptHistoryCatalog: NodeScriptHistorySummary[] = []
+  /** The saved Rust test replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
+  private nodeRustTestHistoryCatalog: RustTestHistorySummary[] = []
   private selectedNodeHistory?: NodeTestHistoryIndex
   private selectedNodeHistoryLearningDecision?: NodeTestHistoryLearningDecision
   private selectedNodeHistoryLearningMaterial?: NodeLearningMaterialOfHistory
@@ -10650,26 +10699,33 @@ export class StudyWorkspace {
    * @example this.refreshPresentation() // => 'save-item' during a test run whose Study pane is closed
    */
   private refreshPresentation(): 'render' | 'publish' | 'save-item' | 'none' {
-    if (this.opened && !this.closing) {
-      if (this.selectedNodeHistory !== undefined) return 'publish'
-      if (
-        // A same-study Reload keeps the recording it loads on every surface until its load ends (Cycle 0052 task 18).
-        !this.browserReplayShown() &&
-        this.repositoryNavigation === undefined &&
-        !this.presentationTransition &&
-        // A saved study chosen with the editor area hidden is shown by showStudyAwaitingEditorArea once the area is back.
-        !this.studyAwaitsEditorArea()
-      )
-        return 'render'
-    }
+    const shown =
+      this.opened && !this.closing ? this.openReaderPresentation() : undefined
+    if (shown) return shown
     const profile = this.currentRecord()?.profile
-    // A test, server or extension run keeps its status item current while no Study is shown.
-    return profile === NODE_TEST_PROFILE ||
-      profile === NODE_SERVER_PROFILE ||
-      profile === NODE_SCRIPT_PROFILE ||
-      profile === CHROME_EXTENSION_PROFILE
+    // A run whose profile owns its Save keeps its status item current while no Study is shown.
+    return profile !== undefined && this.profileSaves.has(profile)
       ? 'save-item'
       : 'none'
+  }
+
+  /**
+   * Says what a refresh does with an open reader: publish a selected test replay's catalog and status, or render the selection when no recording load, Return, presentation change or hidden editor area owns the surfaces; read by {@link refreshPresentation}.
+   * @returns `publish`, `render`, or `undefined` when the open reader draws nothing now and the run's status item decides.
+   * @example this.openReaderPresentation() // => 'publish' while a test replay is selected
+   */
+  private openReaderPresentation(): 'render' | 'publish' | undefined {
+    if (this.selectedNodeHistory !== undefined) return 'publish'
+    if (
+      // A same-study Reload keeps the recording it loads on every surface until its load ends (Cycle 0052 task 18).
+      !this.browserReplayShown() &&
+      this.repositoryNavigation === undefined &&
+      !this.presentationTransition &&
+      // A saved study chosen with the editor area hidden is shown by showStudyAwaitingEditorArea once the area is back.
+      !this.studyAwaitsEditorArea()
+    )
+      return 'render'
+    return undefined
   }
 
   /** Coalesces observation updates while keeping control operations independent of disk/render work. @example await this.refresh() */
@@ -11215,7 +11271,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Hands the Save of a node-server or node-test run to the class that owns it, refusing a delayed click that names another run.
+   * Hands the Save of a run whose profile owns its Save (server, test, script, extension) to that class ({@link profileSaves}), refusing a delayed click that names another run.
    * @param service - The attached service.
    * @param record - The current run.
    * @param expectedStudyId - The study the clicked control named.
@@ -11228,16 +11284,7 @@ export class StudyWorkspace {
     record: StudyRecord | undefined,
     expectedStudyId: string | undefined,
   ): Promise<void> | undefined {
-    const owner =
-      record?.profile === NODE_SERVER_PROFILE
-        ? this.nodeServerLearningSave
-        : record?.profile === NODE_TEST_PROFILE
-          ? this.nodeLearningSave
-          : record?.profile === CHROME_EXTENSION_PROFILE
-            ? this.chromeExtensionLearningSave
-            : record?.profile === NODE_SCRIPT_PROFILE
-              ? this.nodeScriptLearningSave
-              : undefined
+    const owner = record && this.profileSaves.get(record.profile)?.owner
     if (!service || !record || !owner) return undefined
     if (
       expectedStudyId !== undefined &&
@@ -11399,7 +11446,7 @@ export class StudyWorkspace {
   }
 
   /**
-   * Draws the status item of a run whose profile owns its Save (server, test, extension); called by {@link publishLearningSave} before the browser run's own item.
+   * Draws the status item of a run whose profile owns its Save (server, test, script, extension; {@link profileSaves}); called by {@link publishLearningSave} before the browser run's own item.
    * @param record - The current run, if any.
    * @param studyId - The run's study id, when a service is attached.
    * @returns `true` when the item was drawn or hidden for this run's profile; `false` for a browser run, which the caller draws.
@@ -11409,18 +11456,10 @@ export class StudyWorkspace {
     record: ReturnType<StudyWorkspace['currentRecord']>,
     studyId: string | undefined,
   ): boolean {
-    // A server run's item shows what NodeServerLearningSave says of it, a test run's what NodeLearningSave says.
-    let view
-    if (record?.profile === NODE_SERVER_PROFILE && studyId)
-      view = this.nodeServerLearningSave.item(record)
-    else if (record?.profile === NODE_TEST_PROFILE)
-      view = this.nodeLearningSave.item(record)
-    // An extension run's item shows its phase text (C4) beside what ChromeExtensionLearningSave says of its learning replay.
-    else if (record?.profile === NODE_SCRIPT_PROFILE)
-      view = this.scriptSaveItem(record)
-    else if (record && hasChromeExtensionProfile(record))
-      view = this.extensionSaveItem(record)
-    else return false
+    const save = record && this.profileSaves.get(record.profile)
+    if (!record || !save) return false
+    // Each profile's item shows what its Save says of the run; a script or extension run's item puts its state text (C4) beside it.
+    const view = studyId ? save.item(record) : undefined
     if (!view || !studyId) this.hideLearningSaveItem()
     else
       this.showLearningSaveItem(view.text, view.tooltip, view.command, studyId)
@@ -11688,18 +11727,9 @@ export class StudyWorkspace {
   }
 
   /** Forwards to {@link ReplayOpening.replayOpenDiagnosticIdentity}, where this member's body moved (Cycle 0094 task 13). */
-  private replayOpenDiagnosticIdentity(studyId: string): {
-    surface:
-      | 'open:server-replay'
-      | 'open:script-replay'
-      | 'open:extension-replay'
-      | 'open:test-replay'
-    profile:
-      | typeof NODE_SERVER_PROFILE
-      | typeof NODE_SCRIPT_PROFILE
-      | typeof CHROME_EXTENSION_PROFILE
-      | typeof NODE_TEST_PROFILE
-  } {
+  private replayOpenDiagnosticIdentity(
+    studyId: string,
+  ): ReplayOpenDiagnosticIdentity {
     return this.replayOpening.replayOpenDiagnosticIdentity(studyId)
   }
 
@@ -12565,15 +12595,13 @@ export class StudyWorkspace {
 
   /**
    * Tells which replay is shown, so refusals name it in its own words.
-   * @returns `server` while a server replay is selected, `script` for a script replay, `test` otherwise.
+   * @returns `extension` for an Extension replay; for a server-shaped replay its own kind (`server`, `script` or `rust-test`); `test` otherwise.
    * @example this.replayKind() // => 'server'
    */
   private replayKind(): ReplayKind {
     if (this.selectedExtensionReplay) return 'extension'
     if (this.selectedServerReplay)
-      return nodeRunProfileOf(this.selectedServerReplay.model) === 'node-script'
-        ? 'script'
-        : 'server'
+      return nodeRunReplayTraits(this.selectedServerReplay.model).kind
     return 'test'
   }
 
@@ -12596,9 +12624,7 @@ export class StudyWorkspace {
     if (this.selectedExtensionReplay)
       return NODE_RECORDED_SOURCE_TEXT.extensionPlaceholder
     if (this.selectedServerReplay)
-      return nodeRunProfileOf(this.selectedServerReplay.model) === 'node-script'
-        ? NODE_RECORDED_SOURCE_TEXT.scriptPlaceholder
-        : NODE_RECORDED_SOURCE_TEXT.serverPlaceholder
+      return nodeRunReplayTraits(this.selectedServerReplay.model).placeholder
     return NODE_RECORDED_SOURCE_TEXT.placeholder
   }
 
@@ -12611,8 +12637,12 @@ export class StudyWorkspace {
   private serverStopThread(
     stop: NodeTestHistoryStop,
   ):
-    | { server: { hit: number; repeated: boolean } }
-    | { script: { hit: number; repeated: boolean } }
+    | Partial<
+        Record<
+          ReturnType<typeof nodeRunReplayTraits>['thread'],
+          { hit: number; repeated: boolean }
+        >
+      >
     | undefined {
     const model = this.selectedServerReplay?.model
     const position = model?.indexBySequence.get(stop.sequence)
@@ -12622,10 +12652,8 @@ export class StudyWorkspace {
       hit: event.hit,
       repeated: model.repeatedStops.has(event.declaredStopIndex),
     }
-    // A script stop names itself as one in the debugger's Call Stack.
-    return nodeRunProfileOf(model) === 'node-script'
-      ? { script: hits }
-      : { server: hits }
+    // A script or Rust test stop names itself as one in the debugger's Call Stack.
+    return { [nodeRunReplayTraits(model).thread]: hits }
   }
 
   /**
@@ -12842,7 +12870,7 @@ export class StudyWorkspace {
     repository: NodeHistoryRepository,
   ): Promise<void> {
     await repository.listByProfile().then(
-      ({ tests, servers, extensions, scripts, unavailable }) => {
+      ({ tests, servers, extensions, scripts, rustTests, unavailable }) => {
         const failed = new Set(unavailable.map(({ profile }) => profile))
         if (!failed.has('chrome-extension'))
           this.nodeExtensionHistoryCatalog = extensions.map((summary) => ({
@@ -12865,6 +12893,10 @@ export class StudyWorkspace {
           )
         if (!failed.has('node-script'))
           this.nodeScriptHistoryCatalog = scripts.map((summary) =>
+            stripNodeHistorySummaryTexts(summary),
+          )
+        if (!failed.has('rust-test'))
+          this.nodeRustTestHistoryCatalog = rustTests.map((summary) =>
             stripNodeHistorySummaryTexts(summary),
           )
         for (const { error } of unavailable) this.report('archive', error)
@@ -13019,23 +13051,14 @@ export class StudyWorkspace {
         ...this.nodeServerHistoryCatalog,
         ...this.nodeExtensionHistoryCatalog,
         ...this.nodeScriptHistoryCatalog,
+        ...this.nodeRustTestHistoryCatalog,
       ].map((history) => ({
         id: history.studyId,
         savedAt: history.createdAt,
         profile: history.profile,
-        // Server and Extension replays share the test replay's row format: all open through the Node history reader, told apart by `profile`.
+        // Server, script, Rust test and Extension replays share the test replay's row format: all open through the Node history reader, told apart by `profile`.
         format: 'node-test-history' as const,
-        outcome:
-          history.profile === 'node-server'
-            ? describeServerReplayRow(history)
-            : history.profile === 'node-script'
-              ? describeScriptReplayRow(history)
-              : history.profile === 'chrome-extension'
-                ? describeExtensionReplayRow(history)
-                : describeNodeTestReplay({
-                    kind: 'saved-row',
-                    summary: history,
-                  }),
+        outcome: describeHistoryReplayRow(history),
         metadata:
           history.verification === 'verified'
             ? ('validated' as const)
@@ -13079,6 +13102,7 @@ export class StudyWorkspace {
       nodeHistoryCatalog: this.nodeHistoryCatalog,
       nodeServerHistoryCatalog: this.nodeServerHistoryCatalog,
       nodeScriptHistoryCatalog: this.nodeScriptHistoryCatalog,
+      nodeRustTestHistoryCatalog: this.nodeRustTestHistoryCatalog,
       nodeExtensionHistoryCatalog: this.nodeExtensionHistoryCatalog,
       nodeHistory: selectedNodeHistory && {
         ...this.shownNodeHistory(selectedNodeHistory),
@@ -28305,22 +28329,7 @@ export class StudyWorkspace {
         this.nodeHistoryCatalog.some((history) => history.studyId === studyId),
         sentences.nodeHistory,
       ],
-      [
-        this.nodeServerHistoryCatalog.some(
-          (history) => history.studyId === studyId,
-        ),
-        this.studyRemovalAvailability() === 'no-trash'
-          ? STUDY_REMOVAL_SERVER_HISTORY_REFUSAL.withoutTrash
-          : STUDY_REMOVAL_SERVER_HISTORY_REFUSAL.withTrash,
-      ],
-      [
-        this.nodeScriptHistoryCatalog.some(
-          (history) => history.studyId === studyId,
-        ),
-        this.studyRemovalAvailability() === 'no-trash'
-          ? STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL.withoutTrash
-          : STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL.withTrash,
-      ],
+      ...this.nodeRunRemovalRefusals(studyId),
       [
         !this.catalog.some((entry) => entry.id === studyId),
         sentences.unavailable,
@@ -28336,6 +28345,34 @@ export class StudyWorkspace {
       [this.recordingOpenOrOpening(), sentences.recordingOpen],
     ]
     return refusals.find(([applies]) => applies)?.[1]
+  }
+
+  /**
+   * Gives the refusals of a saved server, script or Rust test replay, which no window deletes yet, in the words of this window (with or without a Trash); read by {@link studyRemovalRefusal} in that order.
+   * @param studyId - The entry the learner chose in Saved studies.
+   * @returns One `[applies, sentence]` pair per replay kind, `applies` when its catalog lists the entry.
+   * @example this.nodeRunRemovalRefusals(rustTestStudyId)[2] // => [true, 'Rust test replays cannot be deleted here yet.']
+   */
+  private nodeRunRemovalRefusals(studyId: string): [boolean, string][] {
+    const form =
+      this.studyRemovalAvailability() === 'no-trash'
+        ? 'withoutTrash'
+        : 'withTrash'
+    const replays: [
+      readonly { studyId: string }[],
+      { withTrash: string; withoutTrash: string },
+    ][] = [
+      [this.nodeServerHistoryCatalog, STUDY_REMOVAL_SERVER_HISTORY_REFUSAL],
+      [this.nodeScriptHistoryCatalog, STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL],
+      [
+        this.nodeRustTestHistoryCatalog,
+        STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL,
+      ],
+    ]
+    return replays.map(([catalog, refusal]) => [
+      catalog.some((history) => history.studyId === studyId),
+      refusal[form],
+    ])
   }
 
   /**
@@ -31081,4 +31118,35 @@ function libraryLineFieldOf(study: {
 }): { libraryLine?: string } {
   const libraryLine = describeStudyLibraryLine(study.library)
   return libraryLine === undefined ? {} : { libraryLine }
+}
+
+/** One profile's Save in {@link StudyWorkspace}'s Save table: the class that saves the run and the status item it draws for it. */
+type ProfileSaveEntry = {
+  owner: { save(record: StudyRecord): Promise<void> }
+  /** The item of the profile's current run; `undefined` while the run is not yet created. */
+  item(
+    record: StudyRecord,
+  ): { text: string; tooltip: string; command?: vscode.Command } | undefined
+}
+
+/**
+ * Words one Saved studies row of a saved history by its profile: a server, script, Rust test, Extension or test replay, each in its own row words.
+ * Called by {@link StudyWorkspace}'s Study message for every history the catalogs list.
+ * @param history - The history's summary, its texts already free of controls.
+ * @returns The row's outcome text.
+ * @example describeHistoryReplayRow(rustSummary) // => 'Finding the closest match · Rust test replay · tests::closest_match_finds_typo → Test passed · 2 of 2 stops · Saved'
+ */
+function describeHistoryReplayRow(history: NodeHistorySummary): string {
+  switch (history.profile) {
+    case 'node-server':
+      return describeServerReplayRow(history)
+    case 'node-script':
+      return describeScriptReplayRow(history)
+    case 'rust-test':
+      return describeRustTestReplayRow(history)
+    case 'chrome-extension':
+      return describeExtensionReplayRow(history)
+    case 'node-test':
+      return describeNodeTestReplay({ kind: 'saved-row', summary: history })
+  }
 }
