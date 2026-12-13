@@ -133,8 +133,13 @@ test('a process that prints more than 32 KiB keeps its first 32 KiB for the anno
   assert.equal(capture.tail().includes('HEAD'), false)
 })
 
-// Value: protects=output keeps its arrival order across channels (pt1 Step 11 Codex structured finding: a partial line held by the redactor was delivered after later output, moving it past a debugger stop), for one word, for several, for a prompt that ends in a letter that begins no label and for a question; fails_when=a plain partial line, one word or several, a prompt ending in the letter `X`, or `Ready?`, is delivered after the other channel's later line; why_new=no test interleaved channels around a partial line; seam=none; no_claim=a partial line ending in the first letters of a Cookie or Authorization label (also the one letter c, a, s or p), or one word that may be a scheme or a secret cookie name, which still wait
-for (const partialLine of ['before', 'before the stop', 'Type X', 'Ready?']) {
+// Value: protects=output that ends in a blank keeps its arrival order across channels (pt1 Step 11 Codex structured finding: a partial line held by the redactor was delivered after later output, moving it past a debugger stop), for one word, for several, for a prompt that ends in the letter `X` and for a question; fails_when=a plain partial line that ends in a blank is delivered after the other channel's later line; why_new=no test interleaved channels around a partial line; seam=none; no_claim=a last word without a blank after it, which waits until a blank, a line break or the end completes it (the shared redactor's word rule, so no token is judged in two halves), and a partial line that may still become a Cookie or Authorization line, which waits for its break
+for (const partialLine of [
+  'before ',
+  'before the stop ',
+  'Type X ',
+  'Ready? ',
+]) {
   test(`a partial plain line "${partialLine}" on stdout is delivered before a later stderr line`, async () => {
     // Arrange
     const child = fakeChild()
@@ -363,11 +368,11 @@ test('a secret printed as a JSON-escaped string reaches no output event', async 
   assert.equal(joined(run.events), '{"password":"[masked]"}\n')
 })
 
-// protects=text held for a possible secret is released masked once its channel stays quiet for the hold; fails_when=a quiet server's last line stays stuck, or is released unmasked; no_claim=the real timer's delay (injected by hand)
+// protects=text held for a possible secret is released masked once its channel stays quiet for the hold; fails_when=a quiet server's last line stays stuck, or is released unmasked; no_claim=the real timer's delay (injected by hand), and a last word without a blank or line break after it, which the shared redactor holds until one completes it
 test('a quiet channel releases its held output masked after the hold', async () => {
   // Arrange
   const run = maskedCapture(new Set(['hunter2-secret']), () => 40)
-  run.child.stdout.write('ready hunter2-secret')
+  run.child.stdout.write('ready hunter2-secret\n')
   await flushStreams()
   const beforeRelease = joined(run.events)
   // Act
@@ -377,7 +382,7 @@ test('a quiet channel releases its held output masked after the hold', async () 
   assert.equal(beforeRelease, '')
   assert.deepEqual(
     run.events.map((event) => event.text),
-    ['ready [masked]'],
+    ['ready [masked]\n'],
   )
 })
 
@@ -582,10 +587,7 @@ test('a capture that drops inspector lines leaves an announcement after unfinish
   // Assert
   assert.deepEqual(
     events.map((event) => [event.channel, event.text]),
-    [
-      ['stderr', 'loading…'],
-      ['stderr', ' done\n'],
-    ],
+    [['stderr', 'loading… done\n']],
   )
   assert.equal(capture.tail(), 'loading… done\n')
   assert.equal(

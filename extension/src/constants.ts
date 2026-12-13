@@ -3746,16 +3746,13 @@ export const SECRET_FRAME_OBSERVER_INTERVALS_MAX = 100
 /** The `sourceURL` the run marks the secret frame gate's own page expressions with, so the script journal leaves them out. */
 export const SECRET_FRAME_SOURCE_URL = 'codebook-secret-frame-gate'
 
-/** The most characters of an incomplete trailing token, private-key block or line an output redactor holds back; past it the held part is released masked when it holds a secret start or a line that still looks like a credential, and with a short carry otherwise ({@link createOutputRedactor}). 8 KiB. */
+/** The most characters of an incomplete trailing word, private-key block or line an output redactor holds back; past it the held part is released masked when it holds a secret start or a line that still looks like a credential, and with a short carry otherwise ({@link createOutputRedactor}). 8 KiB. */
 export const OUTPUT_REDACTION_HOLD_LIMIT_CHARS = 8_192
 
 /** The characters kept back when an over-long run shows no secret shape is released, so a secret marker cut by the release is still seen whole ({@link createOutputRedactor}). */
 export const OUTPUT_REDACTION_CARRY_CHARS = 16
 
-/** The fewest characters of a secret start (`gh`, `Bea`) that a trailing run must already show before an output redactor holds it for the next write; one letter is far more often a word, and holding it moves a prompt behind later output or a debugger stop ({@link createOutputRedactor}). A Cookie or Authorization label is held from its first letter, since only four letters begin one. */
-export const OUTPUT_REDACTION_PREFIX_HOLD_MIN_CHARS = 2
-
-/** The longest single word of an unfinished output line that an output redactor holds back while it may be the start of an Authorization scheme or a secret cookie name before its `=`, and keeps as context once it is released, so the rest of its line is judged with it ({@link createOutputRedactor}); a cookie name is shorter than this. */
+/** The longest single word of an unfinished output line that an output redactor holds back from the line's start, indentation included, while it may be the start of an Authorization scheme or a secret cookie name before its `=`, so the rest of its line is judged with it ({@link createOutputRedactor}); a cookie name is shorter than this. */
 export const OUTPUT_REDACTION_FIRST_WORD_HOLD_CHARS = 64
 
 /** The characters of a dropped private-key body kept to find an END marker split across chunks ({@link createOutputRedactor}); longer than the longest END marker its bounded label allows (about 106 characters). */

@@ -10,6 +10,8 @@ import { createRustWorkspace } from './utils/rustWorkspaceFixture'
 // Fixtures are joined at run time, so this file holds no literal a secret scanner takes for a real credential.
 /** A learner secret of 16 characters, which the protocol masks in what the chat receives; the Rust modules never see it. */
 const LEARNER_SECRET = ['orchid', 'sapphire7'].join('-')
+/** A GitHub-shaped token: the prefix and 24 characters. */
+const GITHUB_TOKEN = ['ghp', 'pw'.repeat(12)].join('_')
 
 /** What the tail shows for a line longer than its 4,096-character bound. */
 const OVERSIZED_LINE = '[line not shown: longer than 4,096 characters]'
@@ -119,4 +121,18 @@ test('a line at the bound whose carriage return and line feed come apart shows w
 
   // Assert
   assert.deepEqual(tail.lines(), ['x'.repeat(4096)])
+})
+
+// protects=a token a Rust test prints right after a color code reads masked in the Codebook output terminal, which keeps the test's colors; fails_when=the shared token rule takes the `m` that ends the color code for a letter of the token's word, so the terminal shows the token (the gap the README named before); no_claim=a token whose color changes halfway, which the terminal can still show
+test('a token right after a color code reads masked in the Rust output terminal and the colors stay', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace)
+  await harness.run.prepare()
+
+  // Act
+  harness.debug.output(`token: \u001b[32m${GITHUB_TOKEN}\u001b[0m\r\n`)
+
+  // Assert
+  assert.equal(terminalText(harness), 'token: \u001b[32m[masked]\u001b[0m\r\n')
 })

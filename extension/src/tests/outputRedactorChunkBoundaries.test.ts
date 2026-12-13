@@ -105,8 +105,8 @@ test('the output redactor holds a line that ends in the first letters of a label
   assert.equal(afterRest, `[info] COOKIE: ${MASK}\n`)
 })
 
-// protects=text that merely ends in letters is not delayed: only the first letters of a label can still become one; fails_when=every partial line is held, so output loses its order around a debugger stop; no_claim=a line that holds a quote, an equals sign or a semicolon, which waits for its break by design
-test('a partial line that ends in an ordinary word is released at once', () => {
+// protects=a partial line of plain words is released up to its last blank at once, so only its last word waits; fails_when=every partial line waits for its line break; no_claim=the last word, which waits until a blank, a line break or the end completes it (outputRedactorWords.test.ts), and a line that holds a quote, an equals sign or a semicolon, which waits for its break by design
+test('a partial line of plain words is released up to its last blank', () => {
   // Arrange
   const redactor = createOutputRedactor()
 
@@ -114,7 +114,7 @@ test('a partial line that ends in an ordinary word is released at once', () => {
   const released = redactor.write('[info] compiled 12 modules in')
 
   // Assert
-  assert.equal(released, '[info] compiled 12 modules in')
+  assert.equal(released, '[info] compiled 12 modules ')
 })
 
 // protects=the header-value array of a secret header name that stays open over several writes (Cycle 0073 pt1 /ship pass 1: only a flag survived each write, so the array depth restarted at 0 and the second value was printed); fails_when=an element in a later write of an array that is still open is released unmasked; no_claim=an array that never closes
@@ -193,8 +193,8 @@ test('an over-long unfinished line that still looks like a credential is masked 
   }
 })
 
-// protects=output keeps its arrival order: a partial line of one plain word is delivered when it is written, so a prompt, a reporter's dot or `loading` does not move behind later stderr output or a debugger stop; fails_when=any one-word partial line waits for its line break; no_claim=a word that may still become a label, a scheme or a secret cookie name, which waits
-test('a partial line of one plain word is released at once', () => {
+// protects=a partial line of one plain word, a reporter's dot and a prompt wait until a line break or the stream's end completes the word, then show whole and in order; fails_when=a write that ends inside a word is released (a token's first character can be that word's end), or the held word is lost at the end; no_claim=the delay, accepted: such a word moves behind later output of the other channel or a debugger stop
+test('a partial line of one plain word waits for the line break or end that completes it', () => {
   // Arrange
   const redactor = createOutputRedactor()
 
@@ -205,14 +205,14 @@ test('a partial line of one plain word is released at once', () => {
   const rest = redactor.end()
 
   // Assert
-  assert.equal(word, 'loading')
-  assert.equal(dot, '.')
-  assert.equal(prompt, '\n>')
-  assert.equal(rest, '')
+  assert.equal(word, '')
+  assert.equal(dot, '')
+  assert.equal(prompt, 'loading.\n')
+  assert.equal(rest, '>')
 })
 
-// protects=a one-word partial line that is released at once is still judged with the rest of its line when that arrives: a cookie header whose first name was cut before its `=` is masked, and nothing is printed twice; fails_when=the released word is forgotten, so `=dark; sid=…` is judged without its first name and printed, or the word is printed again with its line; no_claim=the text already released, which cannot be taken back
-test('a plain first word released before its equals sign still lets the cookie header it starts be masked', () => {
+// protects=a first word cut before its `=` is judged with the rest of its line, so a cookie header whose first name came in an earlier write is masked whole, and nothing is printed twice; fails_when=the first word is released before the rest of its line arrives, so `=dark; sid=…` is judged without its first name and printed, or the word is printed again with its line; no_claim=none
+test('a first word cut before its equals sign is judged with the rest of its cookie header', () => {
   // Arrange
   const cookieHeader = ['theme', `=dark; sid=${SESSION_VALUE}\n`]
   const assignment = ['port', '=3000\n']
@@ -225,7 +225,7 @@ test('a plain first word released before its equals sign still lets the cookie h
 
   // Assert
   assert.equal(releasedHeader.includes(SESSION_VALUE), false)
-  assert.equal(releasedHeader, `theme${MASK}\n`)
+  assert.equal(releasedHeader, `${MASK}\n`)
   assert.equal(releasedAssignment, 'port=3000\n')
   assert.equal(releasedSpaced, '  prefs ok\n')
 })
@@ -307,8 +307,8 @@ test('a request path whose query is cut by a chunk boundary is masked, and a pro
   assert.equal(prompt, 'Continue? ')
 })
 
-// protects=output keeps its arrival order around a debugger stop for a prompt that ends in a letter that begins no label, a question mark or a hash (Cycle 0073 pt1 /ship pass 2: `Ready?` and `C#` waited for the next write, so they were delivered after later output); fails_when=a partial line whose last word is a letter outside c, a, s and p, or whose last word ends in a bare `?` or `#` with no `/` before it, is held; no_claim=a trailing c, a, s or p letter (own test), and a line that holds a quote, an equals sign or a semicolon, which waits for its break by design
-test('a partial line that ends in a letter that begins no label, a question mark or a hash is released at once', () => {
+// protects=a prompt without a blank after it is released up to its last blank, whatever its last word ends in (a letter, a question mark, a hash), so the words before the last one keep their arrival order; fails_when=a partial line waits as a whole, or its last word is released before a blank, a line break or the end completes it; no_claim=a trailing c, a, s or p letter (own test), and a line that holds a quote, an equals sign or a semicolon, which waits for its break by design
+test('a prompt without a blank after it is released up to its last blank', () => {
   // Arrange
   const prompts = ['Type X', 'Option B', 'Press z', 'Ready?', 'Use C#']
 
@@ -316,7 +316,7 @@ test('a partial line that ends in a letter that begins no label, a question mark
   const released = prompts.map((prompt) => createOutputRedactor().write(prompt))
 
   // Assert
-  assert.deepEqual(released, prompts)
+  assert.deepEqual(released, ['Type ', 'Option ', 'Press ', '', 'Use '])
 })
 
 // protects=the cut-label and cut-query leaks stay closed after the hold is narrowed (Cycle 0073 pt1 /ship pass 2: a bare query mark at the end of a run needs a slash before it); fails_when=`[x] Co`, `GET /cb?` or `see https://idp.example/cb#` is released before the next write, or the Cookie value that completes `[x] Co` is printed; no_claim=a label cut after its first letter alone (own test)
@@ -414,8 +414,8 @@ test('a query or fragment cut inside its first parameter name is masked although
   }
 })
 
-// protects=a prompt that asks a yes/no question keeps its arrival order around a debugger stop (Cycle 0073 pt1 /ship pass 3: `(y/n)?` holds a slash before its question mark, so the prompt waited for the next write like a request path); fails_when=a run whose trailing `?` or `#` directly follows `)` or `]` is held, or a request path that ends in the mark is released before its query; no_claim=a URL that itself ends in `)?` or `]?`, which is released with a prompt of that shape
-test('a prompt that ends in a question mark after a closing bracket is released at once, while a request path that ends in one still waits', () => {
+// protects=a yes/no prompt is released up to its last blank and its choices wait like any word, while a request path cut right after its query mark waits whole and its code is masked; fails_when=the choices are released before a blank, a line break or the end completes them, or a request path that ends in the mark is released before its query; no_claim=the delay of the choices, accepted (the word rule)
+test('a yes/no prompt is released up to its last blank, and a request path cut at its query mark is masked', () => {
   // Arrange
   const prompts = ['Continue (y/n)?', 'Overwrite [Y/n]?']
   const pathRedactor = createOutputRedactor()
@@ -426,7 +426,7 @@ test('a prompt that ends in a question mark after a closing bracket is released 
   const pathRest = pathRedactor.write(`code=${SESSION_VALUE} 200\n`)
 
   // Assert
-  assert.deepEqual(released, prompts)
+  assert.deepEqual(released, ['Continue ', 'Overwrite '])
   assert.equal(pathStart, 'GET ')
   assert.equal(pathRest, `/cb?code=${MASK} 200\n`)
 })

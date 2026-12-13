@@ -42,7 +42,6 @@ import {
   type RustOutputEnding,
   type RustOutputTail,
 } from './utils/createRustOutputTail'
-import { createWordBoundaryRedactor } from './utils/createWordBoundaryRedactor'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import {
   parseRustTestOutput,
@@ -158,12 +157,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private readonly stdoutLines: string[] = []
   /**
    * One streaming redactor per channel, so a secret split across the debugger's output events is masked whole before the terminal or the tail sees a character of it.
-   * Each redactor is handed whole words only ({@link createWordBoundaryRedactor}): text up to and including the last whitespace character, the run after it held until more text comes or the channel ends, so a token is never split between two writes, also when an event ends right after its first character.
+   * Each redactor judges whole words ({@link createOutputRedactor}): it releases text up to and including the last whitespace character and holds the word after it until more text comes or the channel ends, so a token is never split between two writes, also when an event ends right after its first character.
    * Each channel holds its own text: a word or a possible secret's start that one channel holds can reach the terminal after a later line of the other channel, and stays unshown while the test is paused.
    */
   private readonly redactors = {
-    stdout: createWordBoundaryRedactor(createOutputRedactor()),
-    stderr: createWordBoundaryRedactor(createOutputRedactor()),
+    stdout: createOutputRedactor(),
+    stderr: createOutputRedactor(),
   }
   /** Hides the window's private folders in what the test wrote and, through the debugger's inspector, in what a stop captured ({@link createRootHider}); the projection quotes both as kept. */
   private readonly hideRoots: (text: string) => string

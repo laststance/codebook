@@ -569,8 +569,8 @@ test('an unbroken run of 20000 plain characters is released whole after the end'
   assert.equal(released, `${run}END`)
 })
 
-// protects=live output is not stalled or reordered: complete lines and a trailing plain word are released at once, and only a trailing run that may still become a secret (here a URL whose password may follow) waits for its next chunk; fails_when=a plain word is held or a URL split before its password leaks the password
-test('complete output lines and a trailing plain word are released at once while a URL waiting for its password is held', () => {
+// protects=live output is not stalled: complete lines and the words before the last blank are released at once, and only the last word waits for its next chunk, so a URL split before its password is judged whole; fails_when=a complete line is held, a word is released before a blank, a line break or the end completes it, or a URL split before its password leaks the password
+test('complete output lines are released at once while the last word, a URL waiting for its password included, is held', () => {
   // Arrange
   const redactor = createOutputRedactor()
   // Act
@@ -578,8 +578,8 @@ test('complete output lines and a trailing plain word are released at once while
   const plainRest = redactor.write('tp\nconnect postgres:')
   const urlRest = redactor.write(`//app:${'hunter2'}@db/x\n`)
   // Assert
-  assert.equal(released, 'ready on port 3000\nlistening ht')
-  assert.equal(plainRest, 'tp\nconnect ')
+  assert.equal(released, 'ready on port 3000\nlistening ')
+  assert.equal(plainRest, 'http\nconnect ')
   assert.equal(urlRest, `${POSTGRES}app:[masked]@db/x\n`)
 })
 

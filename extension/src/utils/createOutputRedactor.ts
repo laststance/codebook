@@ -4,7 +4,6 @@ import {
   OUTPUT_REDACTION_END_MARKER_TAIL_CHARS,
   OUTPUT_REDACTION_FIRST_WORD_HOLD_CHARS,
   OUTPUT_REDACTION_HOLD_LIMIT_CHARS,
-  OUTPUT_REDACTION_PREFIX_HOLD_MIN_CHARS,
   REDACTION_MASK,
 } from '../constants'
 
@@ -15,6 +14,7 @@ import {
 } from './maskSecretShapesInOutput'
 import { redactSecretText } from './redactSecretText'
 import { maskShapedLiterals, type ShapedLiteralsCarry } from './secretShapes'
+import { secretStartBoundary } from './secretStartBoundary'
 
 /** One channel's streaming redactor: feed chunks to `write`, call `end` once at the stream's end. */
 type OutputRedactor = {
@@ -31,47 +31,30 @@ const PRIVATE_KEY_END =
   /-----END [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z0-9 ]{0,40}-----/
 /** A BEGIN marker whose label has not been closed yet, at the start of the held text. */
 const UNFINISHED_BEGIN_AT_START = /^-----BEGIN(?![A-Z0-9 ]{0,100}-----)/
+/** A BEGIN marker at the end of the held text whose label has not been closed yet: nothing after it, or a blank and label words only. */
+const BEGIN_LABEL_OPEN_AT_END = /-----BEGIN(?: [A-Z0-9 ]{0,100})?$/
 /** A complete BEGIN header, its label captured. */
 const BEGIN_HEADER = /^-----BEGIN ([A-Z0-9 ]{0,100})-----/
 /**
- * Where a secret this contract masks starts, anchored exactly as {@link redactSecretText} anchors it, or a URL whose authority has not ended (its password may still follow); the URL scheme is bounded to 32 characters so a long run cannot make the search quadratic.
- * A held run containing one is a possible secret: it waits for more text and fails closed when it outgrows the hold.
+ * Where a secret this contract masks starts, anchored exactly as {@link redactSecretText} anchors it (a terminal escape sequence's end counts as a word's start, {@link secretStartBoundary}), or a URL whose authority has not ended (its password may still follow); the URL scheme is bounded to 32 characters so a long run cannot make the search quadratic.
+ * A held run containing one is a possible secret: it fails closed when it outgrows the hold, and the stream's end masks it from that start on.
  */
-const SECRET_START =
-  /eyJ[A-Za-z0-9_-]|[Bb][Ee][Aa][Rr][Ee][Rr][ \t]|[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s/@]*(?::|$)|(?<![A-Za-z0-9])(?:sk-|[sr]k_|gh[pousr]_|github_pat_|xox[abprs]-|npm_|AIza)|(?<![A-Z0-9])A(?:KI|SI)A|-----BEGIN/
-/** The starts a chunk boundary can cut: a trailing run ending in two or more of their first characters may become a secret with the next chunk. */
-const SECRET_START_MARKERS = [
-  'eyJ',
-  'Bearer',
-  'bearer',
-  'sk-',
-  'sk_',
-  'rk_',
-  'ghp_',
-  'gho_',
-  'ghu_',
-  'ghs_',
-  'ghr_',
-  'github_pat_',
-  'xoxa-',
-  'xoxb-',
-  'xoxp-',
-  'xoxr-',
-  'xoxs-',
-  'npm_',
-  'AIza',
-  'AKIA',
-  'ASIA',
-  '-----BEGIN',
-]
-/** The marks of a URL's query and fragment: the secret name and value that follow one may come with the next chunk, and a query holds no blank, so the run ends where the query does. */
-const QUERY_OR_FRAGMENT_MARK = /[?#]/
+const SECRET_START = new RegExp(
+  `eyJ[A-Za-z0-9_-]|[Bb][Ee][Aa][Rr][Ee][Rr][ \\t]|[A-Za-z][A-Za-z0-9+.-]{0,31}:\\/\\/[^\\s/@]*(?::|$)|${secretStartBoundary('[A-Za-z0-9]')}(?:sk-|[sr]k_|gh[pousr]_|github_pat_|xox[abprs]-|npm_|AIza)|${secretStartBoundary('[A-Z0-9]')}A(?:KI|SI)A|-----BEGIN`,
+)
 
-/** The bracket that closes a prompt's choices (`(y/n)`, `[Y/n]`) right before its question mark. */
-const CLOSING_BRACKET = /[)\]]/
+/** A `Bearer` word at the end of the text, with or without the blank and the first characters of its token: the token may come with the next chunk. Its start reads as {@link redactSecretText} reads it. */
+const TRAILING_BEARER = new RegExp(
+  `${secretStartBoundary('\\w')}Bearer(?:[ \\t]+\\S*)?$`,
+  'i',
+)
 
-/** A trailing scheme (`postgres:`, `https:/`) whose `//user:password@` may come with the next chunk; a scheme is at most 32 characters, which also keeps the search linear on a long run. */
-const TRAILING_SCHEME = /[A-Za-z][A-Za-z0-9+.-]{0,31}:\/{0,2}$/
+/** A terminal escape sequence that has not reached its final character: its introducer (`ESC [` or U+009B for a control sequence, `ESC` for a two-part escape), then only parameter and intermediate characters. A blank is an intermediate, so the word rule alone can cut such a sequence. */
+const UNFINISHED_SEQUENCE = /^(?:(?:\u001B\[|\u009B)[0-?]*[ -/]*|\u001B[ -/]*)$/
+
+/** A control sequence (a color code and the like): introducer, parameters, intermediates and final character. It carries no text of its own, so it can stay next to a mask. */
+const CONTROL_SEQUENCE = /(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]/g
+
 /** What a trailing line without its break may still become once the rest of it arrives: a Cookie or Authorization value (an `=`, a `;`, a quote that opens a printed list element, the words themselves). Such a line waits for its break, so a pair or an element split over writes is judged whole. */
 const PARTIAL_LINE_MAY_BE_SHAPED =
   /['"`=;]|authoriz|cookie|^\s*(?:basic|negotiate|ntlm|token|digest)\b/i
@@ -87,7 +70,7 @@ const CREDENTIAL_LABEL_WORDS: readonly string[] = [
   'proxy-authorization',
 ]
 
-/** The Authorization schemes that start a line which is a credential by itself, in lowercase. `Bearer` is left out: its first characters are held by {@link SECRET_START_MARKERS}. */
+/** The Authorization schemes that start a line which is a credential by itself, in lowercase. `Bearer` is left out: as the last word it waits like any word, and its token waits by {@link TRAILING_BEARER}. */
 const CREDENTIAL_SCHEME_WORDS: readonly string[] = [
   'basic',
   'negotiate',
@@ -157,7 +140,7 @@ function endsInLabelStart(line: string): boolean {
 
 /**
  * Says whether a text is one word of at most {@link OUTPUT_REDACTION_FIRST_WORD_HOLD_CHARS} characters, with or without indentation.
- * Called by {@link mayBecomeShapedLine} and {@link createOutputRedactor}.
+ * Called by {@link mayBecomeShapedLine}.
  * @param partialLine - The text after the last line break.
  * @returns `true` for a short run of non-blank characters that nothing follows.
  * @example
@@ -198,105 +181,119 @@ function mayBecomeShapedLine(partialLine: string): boolean {
 }
 
 /**
- * Says whether a trailing run may be cut inside the name of a query or fragment parameter, or just before it.
- * Why: the `code=…` or `token=…` after a `?` or `#` may come with the next chunk, and a name cut in two (`?to` + `ken=…`) is not a secret name in either half. A run that starts with the mark, or holds characters after one (`app.html?tok`, `#access_to`), is held whether or not a `/` comes before it. A run that ends in a bare mark is held only when it reads like a path or a URL (a `/` before the mark): a word such as `Ready?` or `C#` is no URL, and a prompt such as `(y/n)?` or `[Y/n]?` closes with a bracket, so holding either would move it behind later output. The marks are found by one linear search, so a long run is never rescanned from every start. Called by {@link mayBecomeSecret}.
- * @param run - The trailing run without whitespace.
- * @returns `true` when the run starts with a `?` or `#`, holds one that more characters follow, or ends in one that a `/` (and no closing bracket right before it) precedes.
+ * Finds where the text after a text's last whitespace character starts: the word a chunk boundary may have cut.
+ * Why: a token, a URL with its password, or a query's secret value holds no whitespace, so judging each word whole leaves no rule a part to misread (`using g` + `hp_…`, `GET /cb?co` + `de=…`); called by {@link holdStart}. Read back by hand, so a long run is scanned once, from its end.
+ * @param text - Held text plus the new chunk.
+ * @returns The index right after the last whitespace character, `0` when the text holds none, `text.length` when it ends in one.
  * @example
- * mayBeCutInQuery('?to') // => true
- * mayBeCutInQuery('app.html?tok') // => true
- * mayBeCutInQuery('/cb?') // => true
- * mayBeCutInQuery('Ready?') // => false
- * mayBeCutInQuery('(y/n)?') // => false
+ * afterLastWhitespace('using g') // => 6
+ * afterLastWhitespace('Continue? ') // => 10
  */
-function mayBeCutInQuery(run: string): boolean {
-  const mark = run.search(QUERY_OR_FRAGMENT_MARK)
-  if (mark === -1) return false
-  // The mark starts the run or more characters follow it: the parameter name may end anywhere in them.
-  if (mark === 0 || mark < run.length - 1) return true
-  // A bare mark ends the run: a prompt closes with a bracket before it, and a word has no slash.
-  return !CLOSING_BRACKET.test(run.charAt(mark - 1)) && run.includes('/')
+function afterLastWhitespace(text: string): number {
+  let index = text.length
+  while (index > 0 && !/\s/.test(text.charAt(index - 1))) index--
+  return index
 }
 
 /**
- * Says whether a trailing run without whitespace may still become a secret: it contains a secret start, ends in the first characters of one (at least {@link OUTPUT_REDACTION_PREFIX_HOLD_MIN_CHARS} of them), ends in a URL scheme, or holds the `?` or `#` of a query or fragment whose `code=…` or `token=…` may follow ({@link mayBeCutInQuery}).
- * Why: only such a run waits for the next chunk; any other text is released at once, so output keeps its arrival order and time around a debugger stop.
- * @param run - The trailing run of the text seen so far.
- * @returns `true` when the run must wait for more text.
+ * Finds where the unfinished last line starts when it may still become a Cookie or Authorization line ({@link mayBecomeShapedLine}), so the whole line waits for its break (at most the hold limit).
+ * Called by {@link holdStart}.
+ * @param text - Held text plus the new chunk.
+ * @returns The last line's start, or `text.length` when that line may not become one or the text ends in a break.
  * @example
- * mayBecomeSecret('listening') // => false
- * mayBecomeSecret('Ready?')    // => false
- * mayBecomeSecret('tokenghp')  // => true
- * mayBecomeSecret('/cb?co')    // => true
- * mayBecomeSecret('?to')       // => true
+ * shapedLineHoldStart('ok\n[info] Coo') // => 3
+ * shapedLineHoldStart('ok\nloading') // => 10
  */
-function mayBecomeSecret(run: string): boolean {
-  if (
-    SECRET_START.test(run) ||
-    TRAILING_SCHEME.test(run) ||
-    mayBeCutInQuery(run)
+function shapedLineHoldStart(text: string): number {
+  const lineStart = lastLineStart(text)
+  return lineStart < text.length && mayBecomeShapedLine(text.slice(lineStart))
+    ? lineStart
+    : text.length
+}
+
+/**
+ * Finds where a private-key block that has not ended starts: a BEGIN marker whose label is still unfinished, or a private-key header without its END marker yet.
+ * Called by {@link holdStart}; the block waits from its BEGIN marker until its END marker arrived (an oversized one is dropped, see {@link dropBlockChunk}).
+ * @param text - Held text plus the new chunk.
+ * @returns The BEGIN marker's index, or `text.length` when no block is open.
+ * @example
+ * keyBlockHoldStart('ok -----BEGIN PRIV') // => 3
+ * keyBlockHoldStart('ok -----BEGIN CERTIFICATE-----\nQUJD') // => 35
+ */
+function keyBlockHoldStart(text: string): number {
+  const begin = text.lastIndexOf('-----BEGIN')
+  if (begin === -1) return text.length
+  const fromBegin = text.slice(begin)
+  const header = BEGIN_HEADER.exec(fromBegin)
+  if (header === null) return /\n/.test(fromBegin) ? text.length : begin
+  const isOpenPrivateKey =
+    (header[1] ?? '').includes('PRIVATE KEY') &&
+    !PRIVATE_KEY_END.test(fromBegin)
+  return isOpenPrivateKey ? begin : text.length
+}
+
+/**
+ * Finds where a terminal escape sequence that a text cuts off begins: from its last introducer up to `end` the text holds only the introducer, parameters and intermediates ({@link UNFINISHED_SEQUENCE}), so the final character is still to come.
+ * Why: a token right after a sequence reads as starting a word only when the sequence is seen whole ({@link secretStartBoundary}); a blank inside the sequence would otherwise end the word there, and a carry cut inside it would leave the token after a bare letter. Called by {@link holdStart} for the text's end and by {@link carryStart} for a release's cut.
+ * @param text - The text.
+ * @param end - Where the text is cut.
+ * @returns The introducer's index, or `undefined` when no sequence is cut off at `end`.
+ * @example
+ * unfinishedSequenceStart('ok \u001b[ ', 6) // => 3
+ * unfinishedSequenceStart('ok \u001b[32m', 8) // => undefined
+ */
+function unfinishedSequenceStart(
+  text: string,
+  end: number,
+): number | undefined {
+  const introducer = Math.max(
+    text.lastIndexOf('\u001b', end - 1),
+    text.lastIndexOf('\u009b', end - 1),
   )
-    return true
-  // A chunk boundary inside a start leaves its first characters at the run's end.
-  return SECRET_START_MARKERS.some((marker) => {
-    for (
-      let length = OUTPUT_REDACTION_PREFIX_HOLD_MIN_CHARS;
-      length < marker.length;
-      length++
-    )
-      if (run.endsWith(marker.slice(0, length))) return true
-    return false
-  })
+  if (introducer === -1) return undefined
+  return UNFINISHED_SEQUENCE.test(text.slice(introducer, end))
+    ? introducer
+    : undefined
 }
 
 /**
  * Finds where the text that may still grow into a secret begins; everything before it can be released.
- * Why: a token, a URL password, a `Bearer` header or a PEM block can be split over chunks; called by {@link createOutputRedactor}.
+ * The earliest of: the last word, always (so every token, URL and query value is judged whole, whatever its shape); the unfinished last line while it may become a Cookie or Authorization line; a `Bearer` word and the token after it; an unfinished terminal escape sequence; an open private-key block. Called by {@link createOutputRedactor} for each write.
  * @param text - Held text plus the new chunk.
- * @returns The index of the earliest possibly incomplete secret, or `text.length` when nothing needs holding.
+ * @returns The index of the earliest possibly incomplete secret, or `text.length` when the text ends in whitespace and nothing else needs holding.
  * @example
  * holdStart('ok ghp_abc') // => 3
- * holdStart('ok plain')   // => 8
+ * holdStart('ok plain')   // => 3
+ * holdStart('ok plain ')  // => 9
  */
 function holdStart(text: string): number {
-  let start = text.length
-  // A trailing line that may become a Cookie or Authorization value waits for its line break (at most the hold limit, see `release`).
-  const lineStart = lastLineStart(text)
-  if (lineStart < text.length && mayBecomeShapedLine(text.slice(lineStart)))
-    start = lineStart
-  // A trailing run without whitespace waits only if it may still become a secret.
-  // Scanned backwards by hand: a regular expression would rescan a long run from every start.
-  let runStart = text.length
-  while (runStart > 0 && !/\s/.test(text.charAt(runStart - 1))) runStart--
-  // The line's earlier part waits too, so a line is judged whole, not in two halves.
-  if (runStart < text.length && mayBecomeSecret(text.slice(runStart)))
-    start = Math.min(start, runStart)
-  // `Bearer` and its token may arrive in separate chunks.
-  const bearer = /\bBearer(?:[ \t]+\S*)?$/i.exec(text)
-  if (bearer) start = Math.min(start, bearer.index)
-  // A private-key block is held from its BEGIN marker until its END marker arrived.
-  const begin = text.lastIndexOf('-----BEGIN')
-  if (begin !== -1) {
-    const fromBegin = text.slice(begin)
-    const header = BEGIN_HEADER.exec(fromBegin)
-    const isUnfinishedHeader = header === null && !/\n/.test(fromBegin)
-    const isOpenPrivateKey =
-      header !== null &&
-      (header[1] ?? '').includes('PRIVATE KEY') &&
-      !PRIVATE_KEY_END.test(fromBegin)
-    if (isUnfinishedHeader || isOpenPrivateKey) start = Math.min(start, begin)
-  }
-  return start
+  return Math.min(
+    afterLastWhitespace(text),
+    shapedLineHoldStart(text),
+    TRAILING_BEARER.exec(text)?.index ?? text.length,
+    unfinishedSequenceStart(text, text.length) ?? text.length,
+    keyBlockHoldStart(text),
+  )
 }
 
 /**
- * Finds where a released run's carry starts, never between the two halves of a surrogate pair.
+ * Finds where a released run's carry starts: never between the two halves of a surrogate pair, and never inside a terminal escape sequence, so a token right after the sequence still reads as starting a word.
+ * Called by {@link createOutputRedactor} when a run without a secret start outgrows the hold.
  * @param run - The run being released.
- * @returns {@link OUTPUT_REDACTION_CARRY_CHARS} from the end, or one earlier when that would split a pair.
- * @example carryStart('x'.repeat(20)) // => 4
+ * @returns {@link OUTPUT_REDACTION_CARRY_CHARS} from the end, one earlier when that would split a pair, or the start of a sequence the cut falls in (while the carry stays within {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}).
+ * @example
+ * carryStart('x'.repeat(20)) // => 4
+ * carryStart('x'.repeat(20) + '\u001b[38;2;255;255;255mg') // => 20
  */
 function carryStart(run: string): number {
   const cut = Math.max(0, run.length - OUTPUT_REDACTION_CARRY_CHARS)
+  const sequenceStart = unfinishedSequenceStart(run, cut)
+  // A sequence the cut falls in is carried whole; a carry that long is bounded by the hold, so the held text cannot grow without end.
+  if (
+    sequenceStart !== undefined &&
+    run.length - sequenceStart <= OUTPUT_REDACTION_HOLD_LIMIT_CHARS
+  )
+    return sequenceStart
   const before = run.charCodeAt(cut - 1)
   // A high surrogate just before the cut means the cut falls inside one character.
   return before >= 0xd800 && before <= 0xdbff ? cut - 1 : cut
@@ -372,13 +369,14 @@ const URL_ENDING_IN_HOST_PORT =
   /^[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[[\dA-Fa-f:.]+\]):\d{1,5}$/
 
 /**
- * Masks a held run from its first secret start when the stream ends, so a token cut off by the end of output is never released in part; a URL whose port already closes its authority is complete, so it is released and only what follows it is judged again.
+ * Masks a held run from its first secret start when the stream ends, so a token cut off by the end of output is never released in part; a URL whose port already closes its authority is complete, so it is released and only what follows it is judged again. The control sequences of the masked part (a color code that resets after a colored token) follow the mask, so the terminal's colors end as the test wrote them.
  * @param held - The text still held.
- * @returns The held text redacted, with any part from a secret start on replaced by {@link REDACTION_MASK}, except a complete host:port URL.
+ * @returns The held text redacted, with any part from a secret start on replaced by {@link REDACTION_MASK} and that part's control sequences, except a complete host:port URL.
  * @example
  * maskHeldStart('token ghp_abc') // => 'token [masked]'
  * maskHeldStart('on http://127.0.0.1:4100') // => 'on http://127.0.0.1:4100'
  * maskHeldStart('on http://admin:1234') // => 'on [masked]'
+ * maskHeldStart('\u001b[32mghp_abc\u001b[0m') // => '\u001b[32m[masked]\u001b[0m'
  */
 function maskHeldStart(held: string): string {
   const start = SECRET_START.exec(held)
@@ -393,41 +391,39 @@ function maskHeldStart(held: string): string {
       redactSecretText(held.slice(0, start.index + completeUrl[0].length)) +
       maskHeldStart(fromStart.slice(completeUrl[0].length))
     )
-  return redactSecretText(held.slice(0, start.index)) + REDACTION_MASK
+  return (
+    redactSecretText(held.slice(0, start.index)) +
+    REDACTION_MASK +
+    (fromStart.match(CONTROL_SEQUENCE) ?? []).join('')
+  )
 }
 
 /**
- * Removes from the output of a judged text the start that an earlier write already released.
- * Called by {@link createOutputRedactor} when a line that began with a word released earlier is judged again with the rest of its line.
- * @param output - The text the judgement of the first characters of the text released.
- * @param releasedHead - The characters at the start of that text that were already released, or `''`.
- * @param coveredChars - How many characters at the start of the text the output stands for.
- * @returns `''` when the output stands for no more than the released start; the output without that start when it begins with it; the output as it is when a mask replaced the start (what was released cannot be taken back).
+ * Says whether an overflowing held text opens a private-key block: it holds a complete private-key header, starts with a BEGIN marker whose label is not closed, or ends in a BEGIN marker whose label (a blank and label words, or nothing yet) may still read `PRIVATE KEY`.
+ * Why: a held word can start long before its BEGIN marker (`…x-----BEGIN` + ` PRIVATE KEY-----`), and dropping it as a token would end at the label's blank and release the key's body; a marker that no label can follow any more (`-----BEGIN-CERT`) opens no block, so ordinary output after it is kept. Called by {@link createOutputRedactor} when a held text fails closed.
+ * @param overflow - The held text that outgrew the hold.
+ * @returns `true` when the rest must be dropped as a private-key block.
  * @example
- * withoutReleasedHead('port=3000\n', 'port', 10) // => '=3000\n'
- * withoutReleasedHead('[masked]\n', 'theme', 24) // => '[masked]\n'
- * withoutReleasedHead('the', 'theme', 3) // => ''
+ * opensPrivateKeyBlock('x'.repeat(9000) + '-----BEGIN') // => true
+ * opensPrivateKeyBlock('ghp_' + 'x'.repeat(9000) + '-----BEGIN-CERT') // => false
  */
-function withoutReleasedHead(
-  output: string,
-  releasedHead: string,
-  coveredChars: number,
-): string {
-  if (releasedHead === '') return output
-  if (coveredChars <= releasedHead.length) return ''
-  return output.startsWith(releasedHead)
-    ? output.slice(releasedHead.length)
-    : output
+function opensPrivateKeyBlock(overflow: string): boolean {
+  return (
+    PRIVATE_KEY_BEGIN.test(overflow) ||
+    UNFINISHED_BEGIN_AT_START.test(overflow) ||
+    BEGIN_LABEL_OPEN_AT_END.test(overflow)
+  )
 }
 
 /**
  * Makes the stateful redactor of one output channel (stdout or stderr), so a secret split over chunks is still masked before the output is cut, split or saved.
- * Only a trailing run that may still become a secret waits for the next chunk (at most {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}); past that, a run holding a secret start, or a line that still looks like a credential, fails closed (released as {@link REDACTION_MASK}, the rest of that token, line or private-key block dropped) and any other run is released with a short carry. A one-word partial line that may not become a secret is released at once and kept as context, so the rest of its line is judged with it. Called by {@link captureProcessOutput} and the development server launcher for each channel, before any truncation or event split.
+ * Each write releases its text up to and including the last whitespace character; the word after it waits for more text ({@link holdStart}), so every token, URL and query value is judged whole, also when a chunk ends right after its first character. A word shows once a blank, a line break or the stream's end completes it. An unfinished line that may still become a Cookie or Authorization line waits for its break, a `Bearer` word for its token, an unfinished terminal escape sequence for its end and a private-key block for its END marker. What waits is bounded by {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}; past that, held text with a secret start, or a line that still looks like a credential, fails closed (released as {@link REDACTION_MASK}, the rest of that token, line or private-key block dropped) and any other run is released with a short carry. Called by {@link captureProcessOutput}, the development server launcher, {@link maskSavedOutputEntries}, {@link createBuildOutputTail} and {@link OwnedRustTestRun} for each channel, before any truncation or event split.
  * @returns A fresh {@link OutputRedactor}; one per channel, never shared.
  * @example
  * const redactor = createOutputRedactor()
- * redactor.write('key ghp_') + redactor.write('abcdefghijklmnopqrstuvwxyz\n') + redactor.end()
- * // => 'key [masked]\n'
+ * redactor.write('using g') // => 'using '
+ * redactor.write('hp_abcdefghijklmnopqrstuvwxyz\n') // => '[masked]\n'
+ * redactor.write('done') + redactor.end() // => 'done'
  */
 export function createOutputRedactor(): OutputRedactor {
   let held = ''
@@ -437,8 +433,6 @@ export function createOutputRedactor(): OutputRedactor {
     headerArrayDepth: 0,
     listIndex: undefined,
   }
-  // The characters at the start of `held` that were already released as an unfinished one-word line (`theme` before `=dark; sid=…`): the line is judged whole, and what it releases leaves them out.
-  let releasedHead = ''
   // Set after an overflow: the rest of the oversized token (until whitespace), line (until its break) or private-key block is dropped; `held` stays empty meanwhile.
   let dropping: 'token' | 'line' | 'block' | undefined
   const block: DroppedBlock = { droppedChars: 0, tail: '', atLineStart: false }
@@ -489,61 +483,21 @@ export function createOutputRedactor(): OutputRedactor {
     ).afterHeaderName
 
   /**
-   * Releases what can be released of `text`, holding a possible secret and failing closed past the hold limit.
-   * @param text - Held text plus new text, outside any drop; it may start with the already released {@link releasedHead}.
-   * @returns The redacted text safe to release now.
-   * @example release('ok ghp_abc') // => 'ok ' (the token is held)
+   * Masks the held text that outgrew the hold and starts dropping the rest of it: to the next whitespace for a token, to the line break for a credential line, to the END marker (or past the drop limit) for a private-key block.
+   * Called by {@link releaseOverflow} when the held text holds a secret start or its line still looks like a credential.
+   * @param released - The text before the held part, safe to release.
+   * @param isCredentialLine - Whether the held part's line still looks like a Cookie or Authorization line.
+   * @returns The released text redacted, then {@link REDACTION_MASK}, then whatever follows a private-key block the held part already ends.
+   * @example failClosed('ok ', false) // => 'ok [masked]' (with `held` a long token)
    */
-  const release = (text: string): string => {
-    const emittedHead = releasedHead
-    releasedHead = ''
-    const split = holdStart(text)
-    const released = text.slice(0, split)
-    held = text.slice(split)
-    /** Masks a start of `text` that is judged now, leaving out the characters an earlier write released. */
-    const emit = (covered: string): string =>
-      withoutReleasedHead(shapeAndRedact(covered), emittedHead, covered.length)
-    if (held.length <= OUTPUT_REDACTION_HOLD_LIMIT_CHARS) {
-      const partialLine = text.slice(lastLineStart(text))
-      // A one-word unfinished line is released now; it stays as context, so `=dark; sid=…` that follows is judged with its first name.
-      if (split === text.length && isOneShortWord(partialLine)) {
-        held = partialLine
-        releasedHead = partialLine
-      } else if (split < emittedHead.length) {
-        // The hold starts inside the characters released earlier, which stay the start of what is held.
-        releasedHead = emittedHead.slice(split)
-      }
-      return emit(released)
-    }
-    // A line that may be a Cookie or Authorization line cannot be judged in pieces: a value cut by a release escapes both halves.
-    const isCredentialLine = looksLikeCredential(
-      text.slice(lastLineStart(text)),
-      maskShapedLiterals(
-        released,
-        carry.afterHeaderName,
-        REDACTION_MASK,
-        carry.headerArrayDepth,
-        carry.listIndex,
-      ),
-    )
-    // No secret start in the run: release it, keeping a short carry so a start cut by the release is still seen whole.
-    if (!isCredentialLine && !SECRET_START.test(held)) {
-      const run = held
-      const cut = carryStart(run)
-      held = run.slice(cut)
-      return emit(released + run.slice(0, cut))
-    }
-    // Fail closed: a possible secret outgrew the hold, so mask it and drop the rest of that token, line or block.
+  const failClosed = (released: string, isCredentialLine: boolean): string => {
     const overflow = held
     held = ''
-    const masked = emit(released) + REDACTION_MASK
+    const masked = shapeAndRedact(released) + REDACTION_MASK
     // The dropped text may have held elements of a list, so the position of the next one is no longer known; reset after the release, whose own scan sets the position again.
     carry = { ...carry, listIndex: undefined }
     // Only a private-key header (or one not yet closed) opens a block; a credential line is dropped to its break, any other run is a token dropped to the next whitespace.
-    if (
-      !PRIVATE_KEY_BEGIN.test(overflow) &&
-      !UNFINISHED_BEGIN_AT_START.test(overflow)
-    ) {
+    if (!opensPrivateKeyBlock(overflow)) {
       dropping = isCredentialLine ? 'line' : 'token'
       return masked
     }
@@ -556,6 +510,50 @@ export function createOutputRedactor(): OutputRedactor {
     if (rest === undefined) return masked
     dropping = undefined
     return masked + release(rest)
+  }
+
+  /**
+   * Releases held text that outgrew the hold: with a short carry when it holds no secret start and its line does not look like a credential, else failing closed ({@link failClosed}).
+   * Called by {@link release}.
+   * @param text - Held text plus new text, outside any drop.
+   * @param released - The part of `text` before the held part.
+   * @returns The redacted text safe to release now.
+   * @example releaseOverflow(text, '') // => all but the last 16 characters of a long plain run
+   */
+  const releaseOverflow = (text: string, released: string): string => {
+    // A line that may be a Cookie or Authorization line cannot be judged in pieces: a value cut by a release escapes both halves.
+    const isCredentialLine = looksLikeCredential(
+      text.slice(lastLineStart(text)),
+      maskShapedLiterals(
+        released,
+        carry.afterHeaderName,
+        REDACTION_MASK,
+        carry.headerArrayDepth,
+        carry.listIndex,
+      ),
+    )
+    if (isCredentialLine || SECRET_START.test(held))
+      return failClosed(released, isCredentialLine)
+    // No secret start in the run: release it, keeping a short carry so a start cut by the release is still seen whole.
+    const run = held
+    const cut = carryStart(run)
+    held = run.slice(cut)
+    return shapeAndRedact(released + run.slice(0, cut))
+  }
+
+  /**
+   * Releases what can be released of `text`, holding the last word and any other possible secret ({@link holdStart}) and failing closed past the hold limit.
+   * @param text - Held text plus new text, outside any drop.
+   * @returns The redacted text safe to release now.
+   * @example release('ok ghp_abc') // => 'ok ' (the token is held)
+   */
+  function release(text: string): string {
+    const split = holdStart(text)
+    const released = text.slice(0, split)
+    held = text.slice(split)
+    if (held.length > OUTPUT_REDACTION_HOLD_LIMIT_CHARS)
+      return releaseOverflow(text, released)
+    return shapeAndRedact(released)
   }
 
   const write = (text: string): string => {
@@ -584,8 +582,6 @@ export function createOutputRedactor(): OutputRedactor {
   }
 
   const end = (): string => {
-    const emittedHead = releasedHead
-    releasedHead = ''
     const rest = dropping === undefined ? held : ''
     held = ''
     dropping = undefined
@@ -596,11 +592,7 @@ export function createOutputRedactor(): OutputRedactor {
       carry.headerArrayDepth,
       carry.listIndex,
     )
-    return withoutReleasedHead(
-      maskHeldStart(shaped.text),
-      emittedHead,
-      rest.length,
-    )
+    return maskHeldStart(shaped.text)
   }
 
   return { write, end }

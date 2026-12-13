@@ -45,7 +45,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'goes to the Debug Console, not into a notification',
     'Secrets are masked there, also when the test prints one across two writes',
     'the terminal shows a word once a blank or a line break ends it, or once the test ends',
-    'a token printed right after a color code can show in the terminal (never in what the chat receives)',
+    'a token whose color changes partway through can show in the terminal (never in what the chat receives)',
     'a line longer than 4,096 characters reads `[line not shown: longer than 4,096 characters]`',
     'a line the run was stopped or failed in reads `[line not shown: unfinished when the run ended]`',
     'A colored output line that shows a secret reads `[masked]` as a whole',

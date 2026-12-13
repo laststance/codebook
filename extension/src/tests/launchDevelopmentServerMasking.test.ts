@@ -42,10 +42,10 @@ async function until(read: () => string, text: string): Promise<void> {
 // Value: protects=a secret that crosses the output size limit leaves no fragment in the closed evidence; fails_when=output is cut to its limit before it is masked; why_new=masking precedes every cut; seam=none; no_claim=a secret split over the limit and a chunk
 test('a secret across the output tail limit leaves no fragment in application.closed', async () => {
   // Arrange
-  // 3 characters of 'END' follow the filler, so the last limit bytes start 5 characters into the secret
-  const after = REPOSITORY_APPLICATION_LOG_LIMIT_BYTES + 5 - SECRET.length - 3
+  // 4 characters of 'END' and its line break follow the filler, so the last limit bytes start 5 characters into the secret; the line break completes the last word, which the redactor holds until then
+  const after = REPOSITORY_APPLICATION_LOG_LIMIT_BYTES + 5 - SECRET.length - 4
   const { app, journal } = launch(
-    `process.stdout.write('a'.repeat(300000) + '${SECRET}' + 'b'.repeat(${after}) + 'END');setInterval(()=>{},1000)`,
+    `process.stdout.write('a'.repeat(300000) + '${SECRET}' + 'b'.repeat(${after}) + 'END\\n');setInterval(()=>{},1000)`,
   )
   await until(() => app.outputTail(), 'END')
   // Act
@@ -63,7 +63,7 @@ test('a secret across the output tail limit leaves no fragment in application.cl
 test('a secret split across two chunks is masked whole', async () => {
   // Arrange
   const { app } = launch(
-    `process.stdout.write('x'.repeat(600000) + '${SECRET.slice(0, 12)}');setTimeout(()=>{process.stdout.write('${SECRET.slice(12)} END')},300);setInterval(()=>{},1000)`,
+    `process.stdout.write('x'.repeat(600000) + '${SECRET.slice(0, 12)}');setTimeout(()=>{process.stdout.write('${SECRET.slice(12)} END\\n')},300);setInterval(()=>{},1000)`,
   )
   await until(() => app.outputTail(), 'END')
   // Act
@@ -72,7 +72,7 @@ test('a secret split across two chunks is masked whole', async () => {
   // Assert
   assert.equal(tail.includes(SECRET.slice(0, 8)), false)
   assert.equal(tail.includes(SECRET.slice(12)), false)
-  assert.ok(tail.endsWith('[masked] END'))
+  assert.ok(tail.endsWith('[masked] END\n'))
 })
 
 // Value: protects=project code flooding process.send cannot grow memory; fails_when=every IPC message is queued; why_new=the queue is bounded and only protocol messages are kept; seam=none; no_claim=which messages are dropped
