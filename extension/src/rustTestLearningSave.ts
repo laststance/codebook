@@ -6,20 +6,24 @@ import {
 import { RUST_TEST_PROFILE } from './constants'
 import { RUST_TEST_ENDED_STATES } from './rustTestRuntimeTypes'
 import type { StudyRecord } from './service'
+import type { StructuredSaveWords } from './utils/describeExtensionLearningSave'
+
+/** The words of a rust-test run's Save, which its question, notices and status item read; exported so their tests read the same words. */
+export const RUST_TEST_SAVE_WORDS: StructuredSaveWords = {
+  noun: 'Rust test',
+  label: 'Rust test',
+  recorded: 'output, executed source, debugger stops and result',
+  outcomeName: 'result',
+  // The test's own exit seals the history but keeps the run, so Save may still have a run and its output terminal to release.
+  finishedTooltip:
+    "Save learning replay saves the sealed Rust test history with the chat's learning material. If the test's output terminal is still open, Save stops the run and closes it; the replay keeps the output.",
+}
 
 /** The Save of a rust-test run: its history state, its words and its counts of the stops and the result. */
 const RUST_TEST_SAVE_KIND: StructuredSaveKind = {
   profile: RUST_TEST_PROFILE,
   noticeStudy: 'rust-test-run',
-  words: {
-    noun: 'Rust test',
-    label: 'Rust test',
-    recorded: 'output, executed source, debugger stops and result',
-    outcomeName: 'result',
-    // The test's own exit seals the history but keeps the run, so Save may still have a run and its output terminal to release.
-    finishedTooltip:
-      "Save learning replay saves the sealed Rust test history with the chat's learning material. If the test's output terminal is still open, Save stops the run and closes it; the replay keeps the output.",
-  },
+  words: RUST_TEST_SAVE_WORDS,
   stateOf: (record) => record.rustTest,
   stopCounts(record) {
     const view = record.rustTest?.run?.view()

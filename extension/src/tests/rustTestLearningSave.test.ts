@@ -8,7 +8,10 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestEnd } from '../rustTestHistorySchemas'
 import type { RustTestHistorySink } from '../rustTestHistorySink'
-import { RustTestLearningSave } from '../rustTestLearningSave'
+import {
+  RUST_TEST_SAVE_WORDS,
+  RustTestLearningSave,
+} from '../rustTestLearningSave'
 import { describeExtensionLearningSave } from '../utils/describeExtensionLearningSave'
 import { describeRustTestViewStatus } from '../utils/describeRustTestViewStatus'
 
@@ -26,16 +29,6 @@ before(async () => {
 
 /** The hash of the crate file the harness's declaration cites. */
 const SOURCE_HASH = sha256(RUST_FIXTURE_SOURCE)
-
-/** The words a Rust test run's Save gives, as {@link RustTestLearningSave} configures them. */
-const RUST_TEST_WORDS = {
-  noun: 'Rust test',
-  label: 'Rust test',
-  recorded: 'output, executed source, debugger stops and result',
-  outcomeName: 'result',
-  finishedTooltip:
-    "Save learning replay saves the sealed Rust test history with the chat's learning material. If the test's output terminal is still open, Save stops the run and closes it; the replay keeps the output.",
-} as const
 
 /** The harness's declared stops: line and column of each, as the run would pause there. */
 const DECLARED_STOPS = [
@@ -254,9 +247,12 @@ function rustMaterialCiting(
   }
 }
 
-/** Waits until a Save that ended told its notice, as the host notifies after the state settles. */
-async function settled(): Promise<void> {
-  await new Promise((resolve) => setImmediate(resolve))
+/**
+ * Waits until a Save that ended told its notice, however many turns the host's notice takes after the seal's verdicts are read; fails when no notice comes within the wait's budget.
+ * @param notified - The notices the Save host recorded.
+ */
+async function noticeTold(notified: readonly unknown[]): Promise<void> {
+  await waitUntil(() => notified.length > 0, 'the Save notice')
 }
 
 // protects=the Save item of a Rust test run reads recording with the run's state and the Rust test words, finished once sealed, and saved with Open replay after a Save; fails_when=a state's words or command change, or the item names another run; no_claim=the status bar drawing
@@ -271,7 +267,7 @@ test('the Save item of a Rust test run reads recording, finished and saved with 
   await service.stop({ instanceId: service.instanceId, runId: record.id })
   const finished = save.item(record, describeRustTestViewStatus(run.view()))
   await save.save(record)
-  await settled()
+  await noticeTold(started.notified)
   const saved = save.item(record, describeRustTestViewStatus(run.view()))
 
   // Assert
@@ -361,7 +357,7 @@ test('Save on a Rust test run holding its verdict saves without a question while
 
   // Act
   await save.save(record)
-  await settled()
+  await noticeTold(notified)
 
   // Assert
   assert.equal(statusAtSave, 'recording')
@@ -395,7 +391,7 @@ test('a failing Rust test explained in full is saved as a whole Rust test replay
 
   // Act
   await save.save(record)
-  await settled()
+  await noticeTold(notified)
 
   // Assert
   assert.deepEqual(notified, [
@@ -425,7 +421,7 @@ test('a failing Rust test explained in part is saved as partial', async (context
 
   // Act
   await save.save(record)
-  await settled()
+  await noticeTold(notified)
 
   // Assert
   assert.deepEqual(notified, [
@@ -455,7 +451,7 @@ test('a Rust test run stopped before its end is saved as a partial Rust test rep
 
   // Act
   await save.save(record)
-  await settled()
+  await noticeTold(notified)
 
   // Assert
   assert.equal(notified.length, 1)
@@ -492,16 +488,16 @@ test('Save on a Rust test run with no history tells why and leaves the run live'
   )
 })
 
-// protects=the Save notices and the question are worded for a Rust test replay and a Rust test run; fails_when=a sentence names a script or Extension replay or drops Open replay; no_claim=when each notice appears
+// protects=the Save notices and the question are worded for a Rust test replay and a Rust test run, with the words the Rust test Save itself reads; fails_when=a sentence names a script or Extension replay or drops Open replay, or a word of the Rust test Save (its noun, label or outcome) changes; no_claim=when each notice appears
 test('the Save notices and question are worded for a Rust test replay', () => {
   // Arrange, Act
   const saved = describeExtensionLearningSave(
     { kind: 'saved' },
-    RUST_TEST_WORDS,
+    RUST_TEST_SAVE_WORDS,
   )
   const missing = describeExtensionLearningSave(
     { kind: 'explanation-missing' },
-    RUST_TEST_WORDS,
+    RUST_TEST_SAVE_WORDS,
   )
   const partial = describeExtensionLearningSave(
     {
@@ -509,15 +505,15 @@ test('the Save notices and question are worded for a Rust test replay', () => {
       firstReason: 'Nothing was recorded at declared stop 2.',
       moreCount: 1,
     },
-    RUST_TEST_WORDS,
+    RUST_TEST_SAVE_WORDS,
   )
   const ended = describeExtensionLearningSave(
     { kind: 'question', reached: 2, declared: 2, resultRecorded: true },
-    RUST_TEST_WORDS,
+    RUST_TEST_SAVE_WORDS,
   )
   const nothing = describeExtensionLearningSave(
     { kind: 'nothing-recorded' },
-    RUST_TEST_WORDS,
+    RUST_TEST_SAVE_WORDS,
   )
 
   // Assert
