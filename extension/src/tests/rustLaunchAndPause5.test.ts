@@ -458,3 +458,39 @@ test('a pause resumed while its Locals answer is outstanding publishes nothing a
     ],
   )
 })
+
+// protects=a stack deeper than the replay keeps is recorded as its first 16 frames with the sentence that the stack below was not recorded, when lldb-dap answers a full page without a total (design 10.1, RUST_REPLAY_DEBUG_MAX_FRAMES); fails_when=a full page reads as the whole stack, or more than 16 frames are kept; no_claim=how the real lldb-dap counts totalFrames
+test('a stack deeper than the recorded frames keeps 16 and says the stack below was not recorded', async () => {
+  // Arrange
+  const harness = await launchHarness({
+    stops: [STOP_WITHOUT_VALUES],
+    capturesReplay: true,
+  })
+  const callers = Array.from({ length: 20 }, (_unused, index) => ({
+    ...TEST_CALLER,
+    line: 100 + index,
+  }))
+
+  harness.dap.callers = callers
+
+  // Act
+  harness.dap.stop(
+    {
+      path: STOP_FILE,
+      line: STOP_WITHOUT_VALUES.line,
+      column: 5,
+      name: 'fallow_core::analyze::unused_exports::find_unused_exports',
+    },
+    'breakpoint',
+    [harness.dap.breakpointId(STOP_FILE, STOP_WITHOUT_VALUES.line)],
+  )
+  await declaredOrFailed(harness.heard)
+
+  // Assert
+  const snapshot = harness.heard.declared[0]?.capture.replaySnapshot
+  assert.equal(snapshot?.frames.length, 16)
+  assert.deepEqual(plain(snapshot?.limitations), [
+    'Values were recorded for the stopped function only.',
+    'The stack below these frames was not recorded.',
+  ])
+})
