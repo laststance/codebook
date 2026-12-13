@@ -2169,7 +2169,7 @@ export const LLDB_DAP_SIGTERM_MIN_WAIT_MS = 50
 export const LLDB_DAP_TREE_POLL_MAX_MS = 50
 /** Timeout waiting for `lldb-dap` to acknowledge the updated `setBreakpoints` after disarming a reached stop. */
 export const RUST_LLDB_DISARM_ACK_TIMEOUT_MS = 3_000
-/** How many stack frames the `stackTrace` request of a reached `rust-test` stop asks `lldb-dap` for; only the top one is compared with the stop. */
+/** How many stack frames the `stackTrace` request of a reached `rust-test` stop asks `lldb-dap` for while no history records the run; only the top one is compared with the stop. While a history records the run, the same request asks for {@link RUST_REPLAY_DEBUG_MAX_FRAMES}, the replay's frames. */
 export const RUST_LLDB_STACK_TRACE_LEVELS = 5
 /** How long each `stackTrace`, `scopes` or `variables` read of a reached `rust-test` stop waits for `lldb-dap`; a `stackTrace` past it fails the run (`pause-failed`), a `scopes` or `variables` read past it leaves the stop's values unavailable and the run goes on. */
 export const RUST_LLDB_INSPECTION_TIMEOUT_MS = 20_000
