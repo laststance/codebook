@@ -12,7 +12,6 @@ import { StudyError } from '../errors'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import { buildRustEnvironment } from './buildRustEnvironment'
-import { cargoTestSelectionArgs } from './cargoTestSelectionArgs'
 import type { RustTestExecutionPlan } from './planRustTestExecution'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 import { rustTestHarnessArguments } from './rustTestHarnessArguments'
@@ -65,10 +64,12 @@ type CaptureRustEnvironmentDependencies = {
   env?: NodeJS.ProcessEnv
 }
 
-/** What one capture needs: Cargo, the sealed plan and the binary the build selected. */
+/** What one capture needs: Cargo, the sealed plan, the build's own selection and the binary the build selected. */
 type CaptureInput = {
   cargoExecutable: string
   plan: RustTestExecutionPlan
+  /** The `cargo test` selection the build ran ({@link cargoTestSelectionArgs}), passed again unchanged so Cargo finds the binary fresh. */
+  selectionArgs: readonly string[]
   /** Canonical path of the test binary the build selected. */
   executable: string
   signal: AbortSignal
@@ -447,7 +448,7 @@ async function recordCargoRun(
     executable: input.cargoExecutable,
     arguments: [
       'test',
-      ...cargoTestSelectionArgs(input.plan),
+      ...input.selectionArgs,
       '--config',
       `${CAPTURE_RUNNER_KEY}=${runner}`,
       '--',
@@ -476,14 +477,14 @@ async function recordCargoRun(
  * Why it exists: `cargo test` gives a test the repository's `[env]` (fallow sets `RUST_MIN_STACK`), `CARGO_MANIFEST_DIR`, `CARGO_PKG_*`, the dynamic library path, `CARGO` and `RUSTUP_TOOLCHAIN`; a test that reads one passes under Cargo and would fail under a plain launch. Cargo runs the build's exact selection again with Codebook's runner under `target.'cfg(all())'.runner` (the binary is fresh, so nothing compiles); that key replaces no runner of the workspace, so a workspace with its own runner is refused, never silently overridden. The runner's record file is created by Codebook, empty and exclusive, in a private folder (`mkdtemp`, mode 0700) and named to the runner as an argument, never through the environment a repository's `[env]` could redirect. What Codebook gives Cargo itself stays the allowlist of {@link buildRustEnvironment}.
  * Called by {@link buildAndVerifyRustTestBinary} after the build selected the binary.
  *
- * @param input - Cargo's path, the sealed plan, the canonical binary the build selected, and the run's signal.
+ * @param input - Cargo's path, the sealed plan, the build's own `cargo test` selection, the canonical binary the build selected, and the run's signal.
  * @param deps - Injectable spawner, clock and editor environment.
  * @returns The recorded environment (without the variables the capture's shell added) and the working folder. Windows, which has no `/bin/sh`, never gets here: {@link probeRustToolchain} refuses it before a run prepares.
  * @throws `RUST_TEST_BUILD_FAILED` with `reason: 'cancelled'`, `'environment-capture-failed'` (the sentence names Cargo's last stderr line), `'workspace-runner'` (the workspace sets its own Cargo test runner: Cargo refused to combine it with Codebook's, or started the test through it, which the sentence says may have run the test once outside the debugger), or `'artifact-ambiguous'` (no single record of the selected binary with Codebook's arguments). A sentence says the test did not run only where Cargo started Codebook's runner or refused before anything ran. The private folder is removed in every case.
  *
  * @example
  * ```ts
- * const launch = await captureRustTestEnvironment({ cargoExecutable, plan, executable, signal })
+ * const launch = await captureRustTestEnvironment({ cargoExecutable, plan, selectionArgs, executable, signal })
  * launch.environment.RUST_MIN_STACK // => '16777216'
  * ```
  */

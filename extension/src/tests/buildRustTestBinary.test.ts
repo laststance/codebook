@@ -51,7 +51,7 @@ const EDITOR_ENVIRONMENT = {
 }
 
 /**
- * Builds the plan with a fake Cargo and returns the build or what it threw, with the fake.
+ * Builds the plan with a fake Cargo on Linux and returns the build or what it threw, with the fake.
  * @param options.signal - The run's signal; a fresh one by default.
  */
 async function buildWith(
@@ -76,6 +76,7 @@ async function buildWith(
         spawner: cargo.spawner,
         clock: options.clock ?? createLibraryClock(),
         env: EDITOR_ENVIRONMENT,
+        platform: 'linux',
       },
     )
   } catch (error) {
@@ -103,7 +104,7 @@ async function exists(path: string): Promise<boolean> {
   )
 }
 
-// protects=the build is `cargo test --no-run --message-format=json` for the package and its target, with one `profile.test.package.<name>.debug=true` override per package that owns a stop, run in the workspace with the allowlisted environment; fails_when=an override, the target flag or the allowlist is lost; no_claim=that Cargo applies the override (E1 measured it)
+// protects=the build is `cargo test --no-run --message-format=json` for the package and its target, with one `profile.test.package.<name>.debug=true` and one `strip="none"` override per package that owns a stop, run in the workspace with the allowlisted environment; fails_when=an override, the target flag or the allowlist is lost; no_claim=that Cargo applies the override (E1 measured it)
 test('the build compiles the planned target with debug information for each package that owns a stop', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -127,7 +128,11 @@ test('the build compiles the planned target with debug information for each pack
     '--config',
     'profile.test.package.fallow-types.debug=true',
     '--config',
+    'profile.test.package.fallow-types.strip="none"',
+    '--config',
     'profile.test.package.fallow-core.debug=true',
+    '--config',
+    'profile.test.package.fallow-core.strip="none"',
   ])
   assert.equal(build?.cwd, workspace.root)
   assert.deepEqual(build?.environment, {
@@ -260,6 +265,8 @@ test('a binary or integration test target is selected by its own Cargo flag and 
     'fallow',
     '--config',
     'profile.test.package.fallow-core.debug=true',
+    '--config',
+    'profile.test.package.fallow-core.strip="none"',
   ])
   assert.deepEqual(
     binBuild.cargo.requestsOf('capture')[0]?.arguments.slice(1, 5),
@@ -622,7 +629,7 @@ test(
       cwd: packageRoot,
     })
     const [capture] = cargo.requestsOf('capture')
-    assert.deepEqual(capture?.arguments.slice(0, 7), [
+    assert.deepEqual(capture?.arguments.slice(0, 9), [
       'test',
       '--package',
       'fallow-types',
@@ -630,16 +637,18 @@ test(
       '--config',
       'profile.test.package.fallow-types.debug=true',
       '--config',
+      'profile.test.package.fallow-types.strip="none"',
+      '--config',
     ])
     assert.match(
-      capture?.arguments[7] ?? '',
+      capture?.arguments[9] ?? '',
       /^target\.'cfg\(all\(\)\)'\.runner=\["\/bin\/sh","-c",".*","codebook-capture","[^"]*\/record"\]$/,
     )
     assert.deepEqual(capture?.environment, {
       PATH: '/usr/bin:/bin',
       HOME: '/Users/learner',
     })
-    assert.deepEqual(capture?.arguments.slice(8), [
+    assert.deepEqual(capture?.arguments.slice(10), [
       '--',
       '--exact',
       RUST_TEST_NAME,

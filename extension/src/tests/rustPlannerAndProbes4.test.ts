@@ -7,10 +7,13 @@ import type {
   BuildProcessExit,
   BuildSpawner,
 } from '../utils/buildProcessTypes'
+import { buildAndVerifyRustTestBinary } from '../utils/buildRustTestBinary'
 import { parseRustTestOutput } from '../utils/parseRustTestOutput'
 import { runRustCommand } from '../utils/runRustCommand'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
+import { createRustSpawner } from './utils/rustCommandSpawner'
+import { createRustWorkspace, rustPlan } from './utils/rustWorkspaceFixture'
 
 // ------------------------------------------------------------------ stdout bounds of a Rust command
 
@@ -212,4 +215,93 @@ test("the test's status line printed after the summary does not confirm the run"
     verdict.reason,
     `libtest output did not attribute the run to "${TEST_NAME}".`,
   )
+})
+
+// ------------------------------------------------------------------ debug information a workspace profile strips
+
+/**
+ * Builds the fixture's test on the given system with stops in `fallow-types` and `fallow-core`, with a fake Cargo.
+ * @returns The `cargo test` selection of the build (after its own flags) and the selection of the environment capture (before Codebook's runner).
+ */
+async function selectionsOn(
+  context: { after(callback: () => Promise<void>): void },
+  platform: NodeJS.Platform,
+) {
+  const workspace = await createRustWorkspace(context)
+  const cargo = createRustSpawner(workspace)
+  await buildAndVerifyRustTestBinary(
+    { cargo: 'cargo' },
+    rustPlan(workspace, { debugInfoPackages: ['fallow-types', 'fallow-core'] }),
+    new AbortController().signal,
+    {
+      spawner: cargo.spawner,
+      clock: createLibraryClock(),
+      env: { PATH: '/usr/bin:/bin' },
+      platform,
+    },
+  )
+  const buildArguments = cargo.requestsOf('build')[0]?.arguments ?? []
+  const captureArguments = cargo.requestsOf('capture')[0]?.arguments ?? []
+  const runnerIndex = captureArguments.findIndex((argument) =>
+    argument.startsWith("target.'cfg(all())'.runner="),
+  )
+  return {
+    build: buildArguments.slice(3),
+    // The capture's selection sits between `test` and the `--config` of Codebook's runner.
+    capture: captureArguments.slice(1, runnerIndex - 1),
+  }
+}
+
+// Value: protects=on macOS each package that owns the test file or a stop is built with debug information on, nothing of it stripped and its object files kept (split-debuginfo unpacked), identically in the build and in the environment capture, so a workspace profile with `strip` or `split-debuginfo = "off"` cannot leave the stops unbound and the capture finds the binary fresh; fails_when=strip or split-debuginfo is not overridden, or the capture selects with other settings than the build; why_new=buildRustTestBinary.test.ts pins the Linux list only; seam=the platform the build is given; no_claim=that Cargo applies a package override of strip to the linked test binary (the Cargo book lists strip among the keys a package override may set)
+test('on macOS the build and the capture keep debug information unstripped for each package that owns a stop', async (context) => {
+  // Arrange
+  const platform = 'darwin'
+
+  // Act
+  const selections = await selectionsOn(context, platform)
+
+  // Assert
+  assert.deepEqual(selections.build, [
+    '--package',
+    'fallow-types',
+    '--lib',
+    '--config',
+    'profile.test.package.fallow-types.debug=true',
+    '--config',
+    'profile.test.package.fallow-types.strip="none"',
+    '--config',
+    'profile.test.package.fallow-types.split-debuginfo="unpacked"',
+    '--config',
+    'profile.test.package.fallow-core.debug=true',
+    '--config',
+    'profile.test.package.fallow-core.strip="none"',
+    '--config',
+    'profile.test.package.fallow-core.split-debuginfo="unpacked"',
+  ])
+  assert.deepEqual(selections.capture, selections.build)
+})
+
+// Value: protects=on Linux each package that owns a stop is built with debug information on and nothing of it stripped, and the workspace's own split-debuginfo stays (the debug information then sits in the binary or in files the debugger reads), identically in the build and in the capture; fails_when=strip is not overridden on Linux, or macOS's split-debuginfo setting is passed there too; why_new=the macOS list above differs; seam=the platform the build is given; no_claim=how lldb-dap reads split DWARF
+test('on Linux the build and the capture keep debug information unstripped and leave split-debuginfo alone', async (context) => {
+  // Arrange
+  const platform = 'linux'
+
+  // Act
+  const selections = await selectionsOn(context, platform)
+
+  // Assert
+  assert.deepEqual(selections.build, [
+    '--package',
+    'fallow-types',
+    '--lib',
+    '--config',
+    'profile.test.package.fallow-types.debug=true',
+    '--config',
+    'profile.test.package.fallow-types.strip="none"',
+    '--config',
+    'profile.test.package.fallow-core.debug=true',
+    '--config',
+    'profile.test.package.fallow-core.strip="none"',
+  ])
+  assert.deepEqual(selections.capture, selections.build)
 })

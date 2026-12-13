@@ -64,6 +64,8 @@ type BuildRustBinaryDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
+  /** The system Cargo builds on; `process.platform` when left out. */
+  platform?: NodeJS.Platform
 }
 
 /** Checks whether a Cargo artifact's target kinds match the planned `'lib' | 'bin' | 'test'` kind. */
@@ -367,11 +369,16 @@ export async function buildAndVerifyRustTestBinary(
   signal: AbortSignal,
   deps: BuildRustBinaryDependencies = {},
 ): Promise<BuiltRustTestBinary> {
+  // One selection for the build and the environment capture, so the capture finds the binary fresh.
+  const selectionArgs = cargoTestSelectionArgs(
+    plan,
+    deps.platform ?? process.platform,
+  )
   const cargoArgs = [
     'test',
     '--no-run',
     '--message-format=json',
-    ...cargoTestSelectionArgs(plan),
+    ...selectionArgs,
   ]
   const candidates: Array<{ srcPath: string; executable: string }> = []
   const end = await runRustCommand({
@@ -447,6 +454,7 @@ export async function buildAndVerifyRustTestBinary(
     {
       cargoExecutable: toolchain.cargo,
       plan,
+      selectionArgs,
       executable,
       signal,
     },
