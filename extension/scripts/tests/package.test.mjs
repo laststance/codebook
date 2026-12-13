@@ -1104,6 +1104,57 @@ for (const [label, file, plant, refusal] of [
   })
 }
 
+// Value: protects=the standalone checker ends a refusal through its own exit code: it prints the refusal and exits 1 without Node's uncaught-rejection path, whose process exit sometimes never ends on Linux after the archive was read (the package job then ran into a test's 60-second limit); fails_when=the checker lets the refusal reject at the top level, so Node prints its uncaught-error banner (the `Node.js v…` line and the internal frame that raised it); no_claim=the Linux hang itself, which no single run shows: a container run of 240 refusals measured it
+test('the standalone checker ends a refusal by its own exit code, not through an uncaught rejection', async () => {
+  // Arrange
+  const entries = new Map(original)
+  replaceFile(
+    entries,
+    'skills/codebook/references/deepwiki.md',
+    Buffer.from(
+      `# Notes\nBearer dummy-credential-for-the-leak-test\n${entries.get('extension/skills/codebook/references/deepwiki.md').toString('utf8')}`,
+    ),
+  )
+  const path = await writeArchive(entries, 'refusal-own-exit')
+  // Act
+  const result = await new Promise((resolve) =>
+    execFile(
+      process.execPath,
+      [join(repository, 'extension/scripts/check-package.mjs'), path],
+      { cwd: directory, timeout: 60_000 },
+      (error, stdout, stderr) => resolve({ error, stdout, stderr }),
+    ),
+  )
+  // Assert
+  assert.equal(result.error?.code, 1)
+  assert.match(
+    result.stderr,
+    /Bundled skill contains connection-like or temporary identity material: skills\/codebook\/references\/deepwiki\.md/,
+  )
+  assert.doesNotMatch(result.stderr, /triggerUncaughtException|^Node\.js v/m)
+  assert.equal(result.stdout, '')
+})
+
+// Value: protects=a call without a VSIX path prints the usage sentence and exits 1 through the checker's own exit code; fails_when=the usage error rejects at the top level or exits 0; no_claim=the sentence's wording beyond the command it names
+test('the standalone checker called without a path prints its usage and exits 1', async () => {
+  // Arrange / Act
+  const result = await new Promise((resolve) =>
+    execFile(
+      process.execPath,
+      [join(repository, 'extension/scripts/check-package.mjs')],
+      { cwd: directory, timeout: 60_000 },
+      (error, stdout, stderr) => resolve({ error, stdout, stderr }),
+    ),
+  )
+  // Assert
+  assert.equal(result.error?.code, 1)
+  assert.match(
+    result.stderr,
+    /Usage: pnpm package:check \/path\/to\/codebook\.vsix/,
+  )
+  assert.doesNotMatch(result.stderr, /triggerUncaughtException|^Node\.js v/m)
+})
+
 /** A dummy 64-hex session identity (upper-case, so it also reads as a setup placeholder name inside double braces), built here so the source holds no 64-hex literal. */
 const DUMMY_SESSION_IDENTITY = 'ABCDEF0123456789'.repeat(4)
 
