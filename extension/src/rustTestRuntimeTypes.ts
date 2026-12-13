@@ -1,4 +1,5 @@
 import type { StudyError } from './errors'
+import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import type { NodeTestFact } from './utils/inspectNodeTestVariables'
 import type { RustLibtestVerdict } from './utils/parseRustTestOutput'
@@ -40,6 +41,8 @@ export type RustTestCapture = {
   /** Why no value of the stop was recorded (the debugger did not answer a read of its variables in time), as one sentence; then {@link RustTestCapture.facts} is empty and every required inspection is unavailable. Absent when the values were read. */
   unavailableReason?: string
   capturedAtMs: number
+  /** The stop's stack and its Locals with the verified executed source, built only from what the stop already read ({@link buildRustStopSnapshot}); absent when no history records the run or the source text could not be verified. The run hands it to its history and never keeps it in {@link RustTestView.captures}. */
+  replaySnapshot?: ReplayDebugSnapshot
 }
 
 /** The pause at a declared stop that Codebook can continue: its identity and where its capture is. */
