@@ -5,6 +5,7 @@ import { RUST_TEST_PROFILE } from '../constants'
 import type { NodeScriptLearningMaterialContent } from '../nodeScriptLearningSchemas'
 import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestEnd } from '../rustTestHistorySchemas'
 import type { RustTestHistorySink } from '../rustTestHistorySink'
 import { RustTestLearningSave } from '../rustTestLearningSave'
@@ -32,6 +33,8 @@ const RUST_TEST_WORDS = {
   label: 'Rust test',
   recorded: 'output, executed source, debugger stops and result',
   outcomeName: 'result',
+  finishedTooltip:
+    "Save learning replay saves the sealed Rust test history with the chat's learning material. If the test's output terminal is still open, Save stops the run and closes it; the replay keeps the output.",
 } as const
 
 /** The harness's declared stops: line and column of each, as the run would pause there. */
@@ -287,6 +290,32 @@ test('the Save item of a Rust test run reads recording, finished and saved with 
   )
   assert.equal(saved?.text, '$(warning) Learning partially saved · Open replay')
   assert.equal(saved?.command?.command, 'codebook.openLearningReplay')
+})
+
+// protects=the finished Save item of a Rust test run whose test exited (history sealed, run and output terminal kept) keeps its label and says in its tooltip that Save stops the run and closes the output terminal, and that the replay keeps the output; fails_when=the tooltip says only that Save saves the sealed history, so a click closes the terminal unannounced, or the label changes; no_claim=the status bar's drawing of the tooltip
+test('the finished Save item of a Rust test run whose test exited says Save closes the output terminal', async (context) => {
+  // Arrange
+  const started = await saveOverRustRun(context)
+  const { save, record, run } = started
+  recordFailingTest(started)
+  await waitUntil(
+    () => record.rustTest?.history?.status === 'sealed',
+    'the seal at the test exit',
+  )
+
+  // Act
+  const finished = save.item(record, describeRustTestViewStatus(run.view()))
+
+  // Assert
+  assert.equal(record.stopped, false)
+  assert.equal(
+    finished?.text,
+    '$(save) Recording finished · Save learning replay',
+  )
+  assert.equal(
+    finished?.tooltip,
+    "Save learning replay saves the sealed Rust test history with the chat's learning material. If the test's output terminal is still open, Save stops the run and closes it; the replay keeps the output.",
+  )
 })
 
 // protects=Save on a Rust test run paused at a stop asks one question naming the Rust test run, its reached stops and that no result is recorded yet, then stops the run and seals the history; fails_when=no question is asked, it names another run or wrong counts, or the run is not stopped; no_claim=the modal's drawing

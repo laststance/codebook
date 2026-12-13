@@ -16,6 +16,9 @@ const RUST_TEST_SAVE_KIND: StructuredSaveKind = {
     label: 'Rust test',
     recorded: 'output, executed source, debugger stops and result',
     outcomeName: 'result',
+    // The test's own exit seals the history but keeps the run, so Save may still have a run and its output terminal to release.
+    finishedTooltip:
+      "Save learning replay saves the sealed Rust test history with the chat's learning material. If the test's output terminal is still open, Save stops the run and closes it; the replay keeps the output.",
   },
   stateOf: (record) => record.rustTest,
   stopCounts(record) {
