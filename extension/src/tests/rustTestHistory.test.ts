@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import fsPromises, { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { before, test } from 'node:test'
+import { before, test, type TestContext } from 'node:test'
 
 import { RUST_TEST_HISTORY_DIRECTORY } from '../constants'
 import type { NodeHistoryRepository } from '../nodeHistoryRepository'
@@ -1213,5 +1213,128 @@ test('a declared test name that hiding lengthens is cut to the header bound and 
   assert.equal(
     JSON.parse(stored).testName,
     `${'<workspace>'.repeat(21)}<workspac`,
+  )
+})
+
+/**
+ * Writes a Rust history whose target and first output line are durable, makes its next journal write fail with `error` the way the disk refuses one, seals it, and returns its `sealed.json` as it is on disk.
+ * @param context - The test whose end removes the learning directory.
+ * @param error - What opening the journal throws.
+ * @returns The raw text of `sealed.json`.
+ */
+async function sealedAfterFailedWrite(
+  context: TestContext,
+  error: Error,
+): Promise<string> {
+  const { repository, learningDirectory } = await openServerRepository(context)
+  const header = buildRustTestHistoryHeader({
+    workspaceKey: repository.rustTestHistories.workspaceKey,
+    instanceId: '11111111-1111-4111-8111-111111111111',
+    runId: '22222222-2222-4222-8222-222222222222',
+    createdAtMs: Date.parse('2026-12-13T00:00:00.000Z'),
+    configuration: rustTestConfiguration(1, RUST_SOURCE_PATH),
+    configurationHash: 'b'.repeat(64),
+    repositoryRevision: { revision: 'f0453e69', dirty: false },
+    hideRoots: (text: string): string => text,
+  })
+  const writer = await repository.rustTestHistories.start(header)
+  await writer.appendTarget({
+    elapsedMs: 0,
+    packageName: 'fallow-types',
+    target: { kind: 'lib', name: 'fallow_types' },
+    toolchain: { cargoVersion: '1.100.0' },
+    prettyPrintersLoaded: true,
+  })
+  await writer.appendEntry({
+    type: 'output',
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'running 1 test\n',
+  })
+  const openBefore = fsPromises.open
+  let failJournal = true
+  context.mock.method(
+    fsPromises,
+    'open',
+    async (...input: Parameters<typeof openBefore>) => {
+      if (failJournal && String(input[0]).endsWith('events.jsonl')) throw error
+      return openBefore(...input)
+    },
+  )
+  await writer
+    .appendEntry({
+      type: 'output',
+      elapsedMs: 20,
+      channel: 'stdout',
+      text: `test ${RUST_TEST_NAME} ... ok\n`,
+    })
+    .catch(() => undefined)
+  failJournal = false
+  await writer.seal()
+  context.mock.restoreAll()
+  return (await readHistoryFiles(learningDirectory, header.studyId)).sealed
+}
+
+/** Reads the append-failure reason out of the raw text of a Rust history's `sealed.json`. */
+function appendFailureOf(sealed: string): unknown {
+  return JSON.parse(sealed).reasons.find(
+    (reason: { code: string }) =>
+      reason.code === 'RUST_TEST_HISTORY_APPEND_FAILED',
+  )
+}
+
+// protects=a journal write the disk refuses seals the history partial with the append-failure reason naming the system error's code only, so the error's message, which names a private path, never reaches sealed.json; fails_when=the message or any part of it is stored, or the code is lost; no_claim=which disk errors occur
+test('a Rust history whose journal write failed with a disk error seals partial naming the error code and no word of its message', async (context) => {
+  // Arrange
+  const diskFull = Object.assign(
+    new Error(
+      "ENOSPC: no space left on device, open '/Users/ada/work/.codebook/events.jsonl'",
+    ),
+    { code: 'ENOSPC' },
+  )
+
+  // Act
+  const sealed = await sealedAfterFailedWrite(context, diskFull)
+
+  // Assert
+  assert.equal(JSON.parse(sealed).status, 'partial')
+  assert.deepEqual(appendFailureOf(sealed), {
+    code: 'RUST_TEST_HISTORY_APPEND_FAILED',
+    params: { lastEntry: 'output (entry 2)', cause: 'ENOSPC' },
+    text: 'The history could not be written after output (entry 2): ENOSPC.',
+  })
+  assert.doesNotMatch(sealed, /\/Users\/ada|no space left|device/)
+})
+
+// protects=a failed journal write whose error carries no code, or a code of another shape than a system error's (one that could carry a path), seals partial with fixed words instead of anything the error carries; fails_when=the message or the crafted code reaches sealed.json; no_claim=which errors occur
+test('a Rust history whose journal write failed without a system error code seals partial with fixed words', async (context) => {
+  // Arrange
+  const withoutCode = new Error('write failed under /Users/ada/work')
+  const otherShape = Object.assign(new Error('write failed'), {
+    code: 'ENOSPC at /Users/ada/work',
+  })
+
+  // Act
+  const sealedTexts = [
+    await sealedAfterFailedWrite(context, withoutCode),
+    await sealedAfterFailedWrite(context, otherShape),
+  ]
+
+  // Assert
+  assert.deepEqual(sealedTexts.map(appendFailureOf), [
+    {
+      code: 'RUST_TEST_HISTORY_APPEND_FAILED',
+      params: { lastEntry: 'output (entry 2)', cause: 'the write was refused' },
+      text: 'The history could not be written after output (entry 2): the write was refused.',
+    },
+    {
+      code: 'RUST_TEST_HISTORY_APPEND_FAILED',
+      params: { lastEntry: 'output (entry 2)', cause: 'the write was refused' },
+      text: 'The history could not be written after output (entry 2): the write was refused.',
+    },
+  ])
+  assert.deepEqual(
+    sealedTexts.map((sealed) => /\/Users\/ada|write failed/.test(sealed)),
+    [false, false],
   )
 })
