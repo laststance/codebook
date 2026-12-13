@@ -167,10 +167,11 @@ import type { RustTestHistoryRecorder } from './rustTestHistoryRecorder'
 import type { RustTestEnd } from './rustTestHistorySchemas'
 import type { RustTestSealCause } from './rustTestHistoryWriter'
 import { describeRustTestProfile } from './rustTestProfile'
-import type {
-  RustTestPause,
-  RustTestRuntime,
-  RustTestView,
+import {
+  RUST_TEST_ENDED_STATES,
+  type RustTestPause,
+  type RustTestRuntime,
+  type RustTestView,
 } from './rustTestRuntimeTypes'
 import {
   explainNodeHistorySchema,
@@ -9303,7 +9304,7 @@ export class StudyService {
    * @example this.sealRustTestHistoryAtEnd(record) // seals once the view reads ended
    */
   private sealRustTestHistoryAtEnd(record: StudyRecord): void {
-    const ended = ['ended', 'failed', 'stopped'].includes(
+    const ended = RUST_TEST_ENDED_STATES.has(
       record.rustTest?.run?.view().state ?? 'preparing',
     )
     if (ended) void this.sealRustTestHistory(record)

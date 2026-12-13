@@ -18,6 +18,16 @@ export type RustTestState =
   | 'stopped'
   | 'failed'
 
+/**
+ * The states in which a Rust test run has ended: the test exited, the run failed or it was stopped. The service seals the run's history at them ({@link StudyService.sealRustTestHistoryAtEnd}), and Save asks no stop question at them because it joins that seal ({@link RustTestLearningSave}), so both read this one list.
+ * @example RUST_TEST_ENDED_STATES.has(run.view().state) // => true once the test exited
+ */
+export const RUST_TEST_ENDED_STATES: ReadonlySet<RustTestState> = new Set([
+  'ended',
+  'failed',
+  'stopped',
+])
+
 /** One declared stop of the run, in declared order, as the run resource lists it. */
 export type RustTestStop = {
   /** Zero-based index in the declaration: `source` is 0, `additionalStops[n]` is n + 1. */

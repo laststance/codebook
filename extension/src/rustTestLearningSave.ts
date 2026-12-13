@@ -4,7 +4,7 @@ import {
   type StructuredSaveKind,
 } from './chromeExtensionLearningSave'
 import { RUST_TEST_PROFILE } from './constants'
-import type { RustTestState } from './rustTestRuntimeTypes'
+import { RUST_TEST_ENDED_STATES } from './rustTestRuntimeTypes'
 import type { StudyRecord } from './service'
 
 /** The Save of a rust-test run: its history state, its words and its counts of the stops and the result. */
@@ -31,13 +31,6 @@ const RUST_TEST_SAVE_KIND: StructuredSaveKind = {
   outcomeRecorded: (record) =>
     record.rustTest?.run?.view().verdict !== undefined,
 }
-
-/** The states in which a Rust test run has ended by itself, the ones the service seals the history at. */
-const RUST_TEST_ENDED_STATES: ReadonlySet<RustTestState> = new Set([
-  'ended',
-  'failed',
-  'stopped',
-])
 
 /**
  * Owns the Save of a Rust test run's learning replay from the status item: the question before the run is stopped, the one seal Save joins, the single notice after it, and the status item's words.
