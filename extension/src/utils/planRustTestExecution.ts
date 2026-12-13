@@ -56,8 +56,10 @@ const cargoMetadataSchema = z.object({
 /** One verified Rust stop location bound to its canonical realpath and checked SHA-256 hash. */
 export type CheckedRustStop = {
   index: number
-  /** Repository-relative POSIX path from the declaration. */
+  /** Repository-relative POSIX path of {@link CheckedRustStop.realPath}: the one name every spelling of the file resolves to, which the planner's refusals about where the file lies use (two stops on one line, a stop outside every member). */
   declaredPath: string
+  /** The path as the declaration and the article's cited sources spell it (a symlink inside the repository keeps its own name): the key of the stop's cited source, and what its capture, its replay snapshot and a `breakpoint-unbound` refusal name, so the history's stop and its header's declared stop are one path. */
+  citedPath: string
   /** Canonical filesystem realpath verified inside the opened workspace. */
   realPath: string
   hash: string
@@ -623,6 +625,7 @@ export async function planRustTestExecution(
     stops.push({
       index,
       declaredPath: repositoryPosixPath(workspaceRoot, checked.realPath),
+      citedPath: stop.path,
       realPath: checked.realPath,
       hash: checked.hash,
       line: stop.line,

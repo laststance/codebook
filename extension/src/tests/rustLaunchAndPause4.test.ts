@@ -53,6 +53,7 @@ const NOT_READ_IN_TIME =
 const STOP: CheckedRustStop = {
   index: 0,
   declaredPath: 'crates/core/src/analyze/unused_exports.rs',
+  citedPath: 'crates/core/src/analyze/unused_exports.rs',
   realPath: STOP_FILE,
   hash: 'a'.repeat(64),
   line: 327,

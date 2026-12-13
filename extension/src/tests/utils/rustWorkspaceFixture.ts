@@ -229,6 +229,7 @@ export function rustPlan(
       {
         index: 0,
         declaredPath: 'crates/types/src/levenshtein.rs',
+        citedPath: 'crates/types/src/levenshtein.rs',
         realPath: testFile,
         hash: testHash,
         line: 18,

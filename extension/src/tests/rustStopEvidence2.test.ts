@@ -52,6 +52,7 @@ const realKill = process.kill.bind(process)
 const STOP: CheckedRustStop = {
   index: 0,
   declaredPath: 'crates/types/src/levenshtein.rs',
+  citedPath: 'crates/types/src/levenshtein.rs',
   realPath: '/repo/crates/types/src/levenshtein.rs',
   hash: 'a'.repeat(64),
   line: 18,

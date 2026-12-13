@@ -48,8 +48,8 @@ export type RustStopReads = {
 /** What {@link buildRustStopSnapshot} builds a stop's snapshot from. */
 export type RustStopSnapshotInput = {
   reads: RustStopReads
-  /** The declared stop: its repository-relative path and the SHA-256 Codebook checked before and after the build. */
-  stop: Pick<CheckedRustStop, 'declaredPath' | 'hash'>
+  /** The declared stop: its path as the article cites it and the SHA-256 Codebook checked before and after the build. */
+  stop: Pick<CheckedRustStop, 'citedPath' | 'hash'>
   /** The run's cited sources; the stop's own text is taken from them, never from the checkout. */
   citedSources: ReadonlyArray<{ path: string; text: string }>
   /** The opened workspace folder: a caller frame's file inside it keeps its relative path. */
@@ -121,14 +121,14 @@ function shownText(text: string, hideRoots: (text: string) => string): string {
  * Takes the stop's cited text when it is the text that ran: its SHA-256 must be the stop's, which Codebook checked against the file before and after the build.
  * Called by {@link buildRustStopSnapshot}.
  * @param input - The stop and the run's cited sources.
- * @returns The text, or `undefined` when no cited source has the stop's path or its text hashes otherwise.
- * @example verifiedSourceText({ stop: { declaredPath: 'src/lib.rs', hash: sha256(text) }, citedSources: [{ path: 'src/lib.rs', text }] }) // => text
+ * @returns The text, or `undefined` when no cited source has the stop's cited path or its text hashes otherwise.
+ * @example verifiedSourceText({ stop: { citedPath: 'src/lib.rs', hash: sha256(text) }, citedSources: [{ path: 'src/lib.rs', text }] }) // => text
  */
 function verifiedSourceText(
   input: Pick<RustStopSnapshotInput, 'stop' | 'citedSources'>,
 ): string | undefined {
   const cited = input.citedSources.find(
-    (source) => source.path === input.stop.declaredPath,
+    (source) => source.path === input.stop.citedPath,
   )
   return cited !== undefined && sha256(cited.text) === input.stop.hash
     ? cited.text
@@ -385,7 +385,7 @@ function snapshotOf(
       text,
       hash: input.stop.hash,
       line: top.line,
-      name: recordedPath(input.stop.declaredPath, hideRoots),
+      name: recordedPath(input.stop.citedPath, hideRoots),
     },
     scopes: [locals],
   }
@@ -411,7 +411,7 @@ function snapshotOf(
  * @param input - The stop, what it read, the run's cited sources and the hider of private folders.
  * @returns A snapshot that passes {@link replayDebugSnapshotSchema}; `undefined` when the stop's cited text is missing or does not hash to the stop's hash (or, against every expectation, the snapshot would not pass the schema), so the history stores the stop without one.
  * @example
- * buildRustStopSnapshot({ reads, stop: { declaredPath: 'src/lib.rs', hash }, citedSources, workspaceRoot: '/repo', hideRoots, unavailableFacts: [] })?.frames[0]?.source?.name // => 'src/lib.rs'
+ * buildRustStopSnapshot({ reads, stop: { citedPath: 'src/lib.rs', hash }, citedSources, workspaceRoot: '/repo', hideRoots, unavailableFacts: [] })?.frames[0]?.source?.name // => 'src/lib.rs'
  */
 export function buildRustStopSnapshot(
   input: RustStopSnapshotInput,

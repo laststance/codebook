@@ -46,6 +46,7 @@ const INSPECTION_TIMEOUT_MS = 300
 const STOP_WITH_FIELD: CheckedRustStop = {
   index: 0,
   declaredPath: 'crates/core/src/analyze/unused_exports.rs',
+  citedPath: 'crates/core/src/analyze/unused_exports.rs',
   realPath: STOP_FILE,
   hash: SOURCE_HASH,
   line: 3,

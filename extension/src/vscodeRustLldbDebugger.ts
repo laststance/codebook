@@ -334,7 +334,8 @@ function declaredStopCapture(
 ): RustTestCapture {
   const column = top.column > 0 ? top.column : 1
   const sourceInfo = {
-    path: stop.declaredPath,
+    // The cited spelling, which the history's header and source entries use too; the real path only attributed the frame.
+    path: stop.citedPath,
     hash: stop.hash,
     line: top.line,
     column,
@@ -954,8 +955,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     const described = stops
       .map(({ stop, boundLine }) =>
         boundLine === undefined
-          ? `stop ${stop.index} (${stop.declaredPath}:${stop.line}) did not bind`
-          : `stop ${stop.index} (${stop.declaredPath}:${stop.line}) bound on line ${boundLine} instead`,
+          ? `stop ${stop.index} (${stop.citedPath}:${stop.line}) did not bind`
+          : `stop ${stop.index} (${stop.citedPath}:${stop.line}) bound on line ${boundLine} instead`,
       )
       .join('; ')
     this.failTerminally(
@@ -970,7 +971,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
           sideEffects: 'none',
           stops: stops.map(({ stop, boundLine }) => ({
             index: stop.index,
-            path: stop.declaredPath,
+            path: stop.citedPath,
             line: stop.line,
             ...(boundLine === undefined ? {} : { boundLine }),
           })),

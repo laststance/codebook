@@ -24,6 +24,7 @@ const STOPS: CheckedRustStop[] = [
   {
     index: 0,
     declaredPath: 'crates/types/src/levenshtein.rs',
+    citedPath: 'crates/types/src/levenshtein.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 18,
@@ -33,6 +34,7 @@ const STOPS: CheckedRustStop[] = [
   {
     index: 1,
     declaredPath: 'crates/types/src/levenshtein.rs',
+    citedPath: 'crates/types/src/levenshtein.rs',
     realPath: STOP_FILE,
     hash: 'a'.repeat(64),
     line: 5,

@@ -84,7 +84,7 @@ function snapshotInput(
   const { reads, ...rest } = overrides
   return {
     stop: {
-      declaredPath: 'crates/types/src/levenshtein.rs',
+      citedPath: 'crates/types/src/levenshtein.rs',
       hash: SOURCE_HASH,
     },
     citedSources: [
@@ -402,10 +402,10 @@ test('a deeper stack and an unread required value are named as limitations', () 
 // protects=the stopped frame's source is named by the stop's one recorded path (private folders hidden, a credential-shaped folder name masked), the same string the history records the stop under, so the replay's source check compares like with like (design 10.5); fails_when=the snapshot names the declared path unmasked, or another spelling than the stop's; no_claim=the sink's own path (slice A)
 test('a stop in a folder named like a token names its source by the masked recorded path', () => {
   // Arrange
-  const declaredPath = `ghp_${'a'.repeat(36)}/lib.rs`
+  const citedPath = `ghp_${'a'.repeat(36)}/lib.rs`
   const input = snapshotInput({
-    stop: { declaredPath, hash: SOURCE_HASH },
-    citedSources: [{ path: declaredPath, text: SOURCE_TEXT }],
+    stop: { citedPath, hash: SOURCE_HASH },
+    citedSources: [{ path: citedPath, text: SOURCE_TEXT }],
   })
 
   // Act
