@@ -1,46 +1,22 @@
 import { NODE_SCRIPT_PROFILE } from '../constants'
-import type { NodeScriptHistoryEntry } from '../nodeScriptHistorySchemas'
 import type { NodeScriptHistoryTypes } from '../nodeScriptHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
 
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import {
-  leanEvidenceEvent,
+  leanEndClosedRunEvent,
   nodeRunVerdicts,
   readNodeRunHistoryResource,
-  type LeanRunEvent,
   type NodeRunResourceProfile,
 } from './readNodeRunHistoryResource'
 import { rehydrateMaskedEntries } from './rehydrateServerStopSnapshot'
-
-/**
- * Reduces one script journal entry to its lean, citable form, or to nothing for an entry no learning step may cite (`source` and `output-truncated`).
- * @param entry - A script journal entry whose output was masked again.
- * @returns The lean event, or `undefined` for a storage-only entry.
- * @example leanScriptEvent(endEntry) // => { sequence: 6, type: 'end', elapsedMs: 900, kind: 'exited', exitCode: 0, stopsReached: [0], stopsNeverReached: [] }
- */
-function leanScriptEvent(
-  entry: NodeScriptHistoryEntry,
-): LeanRunEvent | undefined {
-  switch (entry.type) {
-    case 'stop':
-    case 'output':
-      return leanEvidenceEvent(entry)
-    case 'end': {
-      const { type, sequence, elapsedMs, ...end } = entry
-      return { sequence, type, elapsedMs, ...end }
-    }
-    default:
-      return undefined
-  }
-}
 
 /** How a script history is masked, reduced and restored for its resource. */
 const SCRIPT_RESOURCE_PROFILE: NodeRunResourceProfile<NodeScriptHistoryTypes> =
   {
     mask: maskSavedOutputEntries,
-    lean: leanScriptEvent,
+    lean: leanEndClosedRunEvent,
     rehydrate: (entries) =>
       rehydrateMaskedEntries(maskSavedOutputEntries(entries)),
     // A script header declares paths and a loader only, nothing a mask would change.

@@ -65,7 +65,7 @@ export function leanEvidenceEvent(
 
 /**
  * Reduces one entry of a journal an `end` closes (a script's or a Rust test's) to its lean, citable form: a stop or an output as {@link leanEvidenceEvent} gives it, the end whole; any other entry (a source, an output cut, a script's library entries, a Rust `target`) is storage-only.
- * Called by {@link readRustTestHistoryResource} as its profile's `lean`.
+ * Called by {@link readScriptHistoryResource} and {@link readRustTestHistoryResource} as their profile's `lean`.
  * @param entry - A journal entry whose output was masked again.
  * @returns The lean event, or `undefined` for a storage-only entry.
  * @example leanEndClosedRunEvent(endEntry) // => { sequence: 6, type: 'end', elapsedMs: 900, kind: 'exited', verdict, stopsReached: [0], stopsNotReached: [] }
