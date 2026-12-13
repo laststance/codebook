@@ -1,6 +1,13 @@
 import { StudyError } from '../../errors'
+import type { ReplayDebugSnapshot } from '../../replayDebugSchemas'
 import type { PauseIdentity } from '../../runtimeSupport/pauseGate'
-import type { RustTestRuntime, RustTestView } from '../../rustTestRuntimeTypes'
+import { sha256 } from '../../runtimeSupport/utils/sha256'
+import type { RustTestHistorySink } from '../../rustTestHistorySink'
+import type {
+  RustTestCapture,
+  RustTestRuntime,
+  RustTestView,
+} from '../../rustTestRuntimeTypes'
 import type { RustLibtestVerdict } from '../../utils/parseRustTestOutput'
 
 import { defer } from './defer'
@@ -9,8 +16,17 @@ import { defer } from './defer'
 export const FAKE_RUST_SESSION_ID = 'rust-session'
 export const FAKE_RUST_THREAD_ID = 7
 
+/** How a test shapes one fake stop beyond its displayed value. */
+type FakeRustStopOptions = {
+  /** The required inspections the stop could not read, as `<mode>:<path>`. */
+  unavailable?: string[]
+  /** `false` reports a stop whose Locals the debugger did not list in time, so its snapshot holds no value. */
+  localsListed?: boolean
+}
+
 /**
  * A stand-in for the rust-test run that a test drives by hand: it prepares, pauses at declared stops, holds a learner's pause, exits with a verdict, fails and stops, and fires {@link RustTestRuntime.onDidChange} after every change, so the service, the resources and the protocol are tested without Cargo, `lldb-dap` or an editor.
+ * When the service handed it a history sink ({@link FakeRustTestRuntime.history}), it reports to that sink first, as the real run does: the target before the test runs, each stop with its snapshot, each printed line, and the test's exit or the run's failure (a stop reports no end).
  * @example
  * const run = new FakeRustTestRuntime()
  * await run.prepare()
@@ -18,6 +34,12 @@ export const FAKE_RUST_THREAD_ID = 7
  */
 export class FakeRustTestRuntime implements RustTestRuntime {
   readonly id = 'fake-rust-run'
+  /** The sink the service gave `createRustTestRun`; absent when no history started. */
+  history?: RustTestHistorySink
+  /** The text of `src/lib.rs` the run executed: when set, each capture names its SHA-256 and each stop's snapshot carries it; when absent, captures name a hash of no text and stops report no snapshot. */
+  sourceText?: string
+  /** The run's clock in milliseconds since the launch, moved forward by every report to the history. */
+  private clockMs = 0
   /** Each call the service made, in order; a continuation names the identity it was given, and only an accepted one is listed. */
   readonly calls: string[] = []
   /** Makes `prepare()` report this as the run's own failure and reject with it. */
@@ -60,9 +82,16 @@ export class FakeRustTestRuntime implements RustTestRuntime {
     // A stop that arrived during the preparation is the run's end, as the real run's.
     if (this.current.state === 'stopped') return
     if (this.prepareFailure) {
+      this.reportFailure(this.prepareFailure)
       this.change({ state: 'failed', runFailure: this.prepareFailure })
       throw this.prepareFailure
     }
+    this.history?.target(0, {
+      packageName: 'fixture-crate',
+      target: { kind: 'lib', name: 'fixture_crate' },
+      toolchain: { cargoVersion: 'cargo 1.100.0 (abc1234 2026-11-01)' },
+      prettyPrintersLoaded: true,
+    })
     this.change({
       state: 'running',
       packageName: 'fixture-crate',
@@ -120,25 +149,41 @@ export class FakeRustTestRuntime implements RustTestRuntime {
     for (const listener of [...this.listeners]) listener()
   }
 
-  /** The test paused at declared stop `stopIndex`, with a new pause generation and one captured value. */
-  pauseAt(stopIndex: number, display = '3'): void {
+  /** The test paused at declared stop `stopIndex`, with a new pause generation and one captured value; the history is told first. */
+  pauseAt(
+    stopIndex: number,
+    display = '3',
+    options: FakeRustStopOptions = {},
+  ): void {
     const generation = this.current.pauseGeneration + 1
     const line = this.current.stops[stopIndex]?.line ?? 1
+    const capture: RustTestCapture = {
+      stopIndex,
+      source: {
+        path: 'src/lib.rs',
+        hash:
+          this.sourceText === undefined
+            ? 'a'.repeat(64)
+            : sha256(this.sourceText),
+        line,
+        column: 5,
+      },
+      frame: { name: 'fixture_crate::closest_match', line, column: 5 },
+      facts: [{ path: 'distance', mode: 'value', display, type: 'usize' }],
+      unavailableFacts: options.unavailable ?? [],
+      capturedAtMs: 10,
+    }
+    this.history?.stop(
+      this.tick(),
+      generation,
+      capture,
+      this.snapshotOf(capture, options.localsListed ?? true),
+    )
     this.change({
       state: 'paused',
       pauseGeneration: generation,
       stopsReached: [...this.current.stopsReached, stopIndex],
-      captures: [
-        ...this.current.captures,
-        {
-          stopIndex,
-          source: { path: 'src/lib.rs', hash: 'a'.repeat(64), line, column: 5 },
-          frame: { name: 'fixture_crate::closest_match', line, column: 5 },
-          facts: [{ path: 'distance', mode: 'value', display, type: 'usize' }],
-          unavailableFacts: [],
-          capturedAtMs: 10,
-        },
-      ],
+      captures: [...this.current.captures, capture],
       pause: {
         sessionId: FAKE_RUST_SESSION_ID,
         threadId: FAKE_RUST_THREAD_ID,
@@ -159,26 +204,121 @@ export class FakeRustTestRuntime implements RustTestRuntime {
     })
   }
 
-  /** The test process exited by itself with the libtest verdict, as a passing or failing test does. */
+  /** The test process exited by itself with the libtest verdict, as a passing or failing test does; the history is told the end first. */
   exit(verdict: Partial<RustLibtestVerdict> = {}): void {
+    const reported: RustLibtestVerdict = {
+      outcome: 'passed',
+      exitCode: 0,
+      passed: 1,
+      failed: 0,
+      ignored: 0,
+      ranCount: 1,
+      ...verdict,
+    }
+    this.history?.end(this.tick(), {
+      kind: 'exited',
+      verdict: reported,
+      ...this.stopLists(),
+    })
     this.change({
       state: 'ended',
       pause: undefined,
-      verdict: {
-        outcome: 'passed',
-        exitCode: 0,
-        passed: 1,
-        failed: 0,
-        ignored: 0,
-        ranCount: 1,
-        ...verdict,
-      },
+      verdict: reported,
       outputTail: ['running 1 test', 'test result: ok. 1 passed'],
     })
   }
 
-  /** The run's own failure (a build, a launch, an unbound stop, the debugger); never the test's own failing result. */
+  /** The run's own failure (a build, a launch, an unbound stop, the debugger); never the test's own failing result. The history is told its code and reason first. */
   fail(error: StudyError): void {
+    this.reportFailure(error)
     this.change({ state: 'failed', pause: undefined, runFailure: error })
+  }
+
+  /** The test printed `text` (a whole line with its break) on `channel`, as the run's output tail releases it to the history. */
+  print(text: string, channel: 'stdout' | 'stderr' = 'stdout'): void {
+    this.history?.output(this.tick(), channel, text)
+  }
+
+  /** Tells the history the run's own failure: its code and `details.reason`, never its message, as the real run does. */
+  private reportFailure(error: StudyError): void {
+    const reason = error.details?.reason
+    this.history?.end(this.tick(), {
+      kind: 'failed',
+      failure: {
+        code: error.code,
+        ...(typeof reason === 'string' ? { reason } : {}),
+      },
+      ...this.stopLists(),
+    })
+  }
+
+  /** The declared stops reached so far and the ones not reached, in declared order. */
+  private stopLists(): { stopsReached: number[]; stopsNotReached: number[] } {
+    const declared = this.current.stops.map((stop) => stop.index)
+    return {
+      stopsReached: declared.filter((index) =>
+        this.current.stopsReached.includes(index),
+      ),
+      stopsNotReached: declared.filter(
+        (index) => !this.current.stopsReached.includes(index),
+      ),
+    }
+  }
+
+  /** Moves the run's clock forward and gives the time of the next report. */
+  private tick(): number {
+    this.clockMs += 5
+    return this.clockMs
+  }
+
+  /**
+   * The snapshot a stop hands the history: the stopped frame with the executed source and its Locals, as the real capture builds it from what the stop read.
+   * @param capture - The stop's capture.
+   * @param localsListed - `false` for a Locals scope the debugger did not list in time.
+   * @returns The snapshot; `undefined` without {@link FakeRustTestRuntime.sourceText}, as for a stop whose source text could not be verified.
+   */
+  private snapshotOf(
+    capture: RustTestCapture,
+    localsListed: boolean,
+  ): ReplayDebugSnapshot | undefined {
+    if (this.sourceText === undefined) return undefined
+    const { line, column } = capture.source
+    return {
+      version: 1,
+      frames: [
+        {
+          name: capture.frame.name,
+          line,
+          column,
+          source: {
+            name: capture.source.path,
+            text: this.sourceText,
+            hash: capture.source.hash,
+            line,
+          },
+          scopes: [
+            localsListed
+              ? { name: 'Locals', variables: [0] }
+              : {
+                  name: 'Locals',
+                  variables: [],
+                  unavailable:
+                    'The debugger did not list the values of this stop in time.',
+                },
+          ],
+        },
+      ],
+      variables: localsListed
+        ? [
+            {
+              name: 'distance',
+              value: capture.facts[0]?.display ?? '',
+              type: 'usize',
+              children: [],
+            },
+          ]
+        : [],
+      limitations: [],
+    }
   }
 }

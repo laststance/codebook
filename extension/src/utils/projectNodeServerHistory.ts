@@ -2,11 +2,16 @@ import type { NodeScriptHistoryRecorder } from '../nodeScriptHistoryRecorder'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryRecorder } from '../nodeServerHistoryRecorder'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
+import type { RustTestHistoryRecorder } from '../rustTestHistoryRecorder'
 
-/** What {@link projectNodeServerHistory} reads of a server or script run's history. */
+/** What {@link projectNodeServerHistory} reads of a server, script or Rust test run's history. */
 type NodeServerHistoryProjectionInput = {
   studyId: string
-  recorder: NodeServerHistoryRecorder | NodeScriptHistoryRecorder | undefined
+  recorder:
+    | NodeServerHistoryRecorder
+    | NodeScriptHistoryRecorder
+    | RustTestHistoryRecorder
+    | undefined
   /** Why no history started, when none did. */
   unavailable: string | undefined
   /** The history resource of this run, `codebook://node-history/<studyId>`. */
@@ -38,7 +43,7 @@ type NodeServerHistoryProjection = {
 
 /**
  * Projects a server run's history for the run resource: its state, where its journal is read, the verdicts of the sealed history and the issue a history that is unavailable, failing or unsealable reports.
- * Called by {@link StudyService.state} for a node-server run. The verdicts (`learningCoverage`, `learningMissing`, `captureMissing`) exist only once the history was sealed and read: a live run supports no claim of saved learning.
+ * Called by {@link StudyService.state} for a node-server, node-script or rust-test run. The verdicts (`learningCoverage`, `learningMissing`, `captureMissing`) exist only once the history was sealed and read: a live run supports no claim of saved learning.
  * @param input - The run's recorder or the cause it has none, and the history's URI.
  * @returns The `nodeServer` fields of the history.
  * @example projectNodeServerHistory({ studyId, recorder: undefined, unavailable: 'storage is full.', historyUri }).history // => 'unavailable'

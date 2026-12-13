@@ -36,7 +36,6 @@ type NodeHistoryProfile =
  * @example const resolved = repository.resolve(studyId); if (resolved?.profile === 'rust-test') await resolved.store.read(studyId)
  */
 // Exported for the profile guards of the service and the replay opening, which name a resolved store by its profile.
-// fallow-ignore-next-line unused-type
 export type ResolvedNodeHistory =
   | { profile: 'node-test'; store: NodeTestHistoryStore }
   | { profile: 'node-server'; store: NodeHistoryStore<NodeServerHistoryTypes> }

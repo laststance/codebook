@@ -86,6 +86,7 @@ import { readExtensionHistoryResource } from './utils/readExtensionHistoryResour
 import { readMaskedJsonPage } from './utils/readMaskedJsonPage'
 import { readRecordingResource } from './utils/readRecordingResource'
 import { readRepositoryResource } from './utils/readRepositoryResource'
+import { readRustTestHistoryResource } from './utils/readRustTestHistoryResource'
 import { readScriptHistoryResource } from './utils/readScriptHistoryResource'
 import { readServerHistoryResource } from './utils/readServerHistoryResource'
 import {
@@ -300,11 +301,11 @@ export async function readResource(
         studyId,
         nodeHistoryMatch[2],
       )
-    // A Rust test history is not served as a resource in this version; it is refused, never read from the test store.
     if (resolved?.profile === 'rust-test')
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        `Codebook does not serve the Rust test history ${studyId} as a resource yet.`,
+      return readRustTestHistoryResource(
+        resolved.store,
+        studyId,
+        nodeHistoryMatch[2],
       )
     // A test history has no pinned `through` prefix: that route answers as any unknown resource.
     if (/^events\/through\//.test(nodeHistoryMatch[2] ?? ''))
@@ -557,6 +558,7 @@ export async function readResource(
     // A server run's verdicts are read from the stored history now, not only as they were at the seal and at this window's saves.
     await service.refreshNodeServerVerdicts(record)
     await service.refreshNodeScriptVerdicts(record)
+    await service.refreshRustTestVerdicts(record)
     await service.refreshExtensionVerdicts(record)
     return json(service.state(record))
   }

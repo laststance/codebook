@@ -73,10 +73,10 @@ test('refuses a library with an extra member, no package root or a path that lea
   )
 })
 
-// protects=the API version is 1.52 and the library build budget is 180 seconds; fails_when=either constant drifts from the plan; no_claim=that a build finishes in the budget (native check)
-test('serves API 1.52 with a 180 second library build budget', () => {
+// protects=the API version is 1.53 and the library build budget is 180 seconds; fails_when=either constant drifts from the plan; no_claim=that a build finishes in the budget (native check)
+test('serves API 1.53 with a 180 second library build budget', () => {
   // Arrange / Act / Assert
-  assert.equal(API_VERSION, '1.52')
+  assert.equal(API_VERSION, '1.53')
   assert.equal(LIBRARY_BUILD_TIMEOUT_MS, 180_000)
 })
 

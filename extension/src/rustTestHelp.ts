@@ -7,6 +7,7 @@ import {
   RUST_TEST_API,
   RUST_TEST_BUILD_TIMEOUT_MS,
   RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
+  RUST_TEST_HISTORY_API,
   RUST_TEST_PROFILE,
   RUST_TEST_RUN_TIMEOUT_MS,
 } from './constants'
@@ -14,12 +15,62 @@ import { ERROR_RECOVERY } from './errors'
 import { rustTestConfigSchema } from './rustTestConfigSchemas'
 
 /**
- * Builds the `codebook://help/rust-test` help resource: what a `rust-test` run compiles and runs, how its stops bind and pause, the steps a chat follows, the limits and the recovery of each refusal code.
+ * Builds the `save` section of `codebook://help/rust-test`: what a Rust test replay records, when it is complete or partial and why, what its replay shows, and the route that saves the chat's explanation through `codebook_explain_node_history`.
+ * Called by {@link rustTestHelp}; kept in the style of the script save help.
+ * @returns The JSON-serializable section.
+ * @example rustTestSaveHelp().example.tool // => 'codebook_explain_node_history'
+ */
+function rustTestSaveHelp() {
+  return {
+    summary:
+      'A rust-test run is saved as a Rust test replay: Codebook records it from before Cargo builds until the run ends and seals the history then, the chat saves the question, summary and sequence of its explanation through codebook_explain_node_history, and the learner keeps the replay with Save learning replay. Opening the replay never builds or runs the test again.',
+    requires: `codebook_status reports API ${RUST_TEST_HISTORY_API} or later (compare the number after the dot as a whole number); on API ${RUST_TEST_API} a Rust test is explained live only and nothing of it is saved.`,
+    recorded: [
+      'What Cargo resolved: the package and target it built, and the versions of the tools the run started.',
+      "Each output line the test wrote, as the chat's output tail reads it: secrets masked, private folders hidden, color and other terminal sequences left out.",
+      'At each declared stop: the executed `.rs` source (the text Codebook checked against its hash before the build), up to 16 frames of the stack, and every local of the stopped function as the debugger listed it, with the fields the declared values opened. A value the chat did not declare shows its summary (nested at most three levels) and cannot be opened further in the replay (it reads `Not opened during the run.`). Caller frames carry their function name and place, and no values.',
+      "Recording sends the debugger no request of its own: the stack and the values are those the stop's own reads gave. A function with more than 256 locals records none of them, a value longer than 4,096 characters reads `[value not shown: longer than 4,096 characters]`, and a Locals list that did not answer in time reads `The locals of this function were not listed in time.` and leaves the replay partial.",
+      "The end: libtest's verdict with its exit code, or that the run was stopped before the test ended, or that the run failed (its error code and reason word only, never the error's message).",
+    ],
+    complete:
+      "A replay is complete when Cargo's target was recorded, every declared stop was reached with its source and its values, and the test exited with a verdict libtest confirmed. A failing test is complete too: its failure is the observed result.",
+    partial: [
+      'The run was stopped before the test ended (RUST_TEST_HISTORY_RUN_STOPPED).',
+      'The run failed, or reached its whole-run limit, before the test ended (RUST_TEST_HISTORY_RUN_FAILED, with the error code and reason word).',
+      "libtest's output did not confirm the test's result (RUST_TEST_HISTORY_VERDICT_UNVERIFIED).",
+      'A declared stop was never reached, so nothing was recorded there (RUST_TEST_HISTORY_STOP_NOT_REACHED); an ignored test reads so for every stop.',
+      "A stop's locals were not listed in time or numbered more than 256, or its source could not be checked (RUST_TEST_HISTORY_SNAPSHOT_MISSING, RUST_TEST_HISTORY_SOURCE_UNAVAILABLE).",
+      'A declared value could not be read at a stop (RUST_TEST_HISTORY_VALUE_UNAVAILABLE).',
+      "Cargo's resolved target was not recorded (RUST_TEST_HISTORY_TARGET_MISSING).",
+      'The recording stopped taking entries: a write failed, a size limit was reached, or the output was cut (RUST_TEST_HISTORY_APPEND_FAILED, RUST_TEST_HISTORY_SIZE_LIMIT, RUST_TEST_HISTORY_OUTPUT_TRUNCATED).',
+      'The window closed before the recording ended: the Learning Library lists it as interrupted (RUST_TEST_HISTORY_END_MISSING).',
+    ],
+    replay:
+      "The replay opens on the first recorded stop: the recorded `.rs` source at the stop's line, the recorded stack in Call Stack and the stopped function's values in Variables (the declared values under Recorded inspections), and the output the test had written up to that moment; the end shows the verdict once the playhead reaches it. A caller frame shows no values (`Values were recorded for the stopped function only.`), and a stack deeper than 16 frames ends with `The stack below these frames was not recorded.`",
+    route: [
+      'Explain each stop in the chat as before; the history is sealed once the run reads ended, stopped or failed.',
+      'Read rustTest.history: unavailable or failed saves nothing, so say why and keep the explanation in the chat.',
+      'Read the events at rustTest.historyUri, then call codebook_explain_node_history with expectedRevision 0 (or the current revision) and steps that cite every stop you explained (with its sourceHash), the end, and the output you rely on (with its channel). Cite only entries the events list; a step citing anything else is refused with INVALID_REFERENCE.',
+      "Claim a saved replay only when rustTest.learningCoverage is complete and rustTest.captureMissing is empty; otherwise name each missing part in the learner's words. The save stores your explanation only and never marks the learner's understanding.",
+      'Tell the learner that Save learning replay in the status bar keeps the replay and that the Learning Library opens it.',
+    ],
+    example: {
+      tool: 'codebook_explain_node_history',
+      arguments: {
+        studyId: '<the id at the end of rustTest.historyUri>',
+        expectedRevision: 0,
+      },
+    },
+  }
+}
+
+/**
+ * Builds the `codebook://help/rust-test` help resource: what a `rust-test` run compiles and runs, how its stops bind and pause, the steps a chat follows, how the run is saved as a Rust test replay, the limits and the recovery of each refusal code.
  *
  * Why it exists: keeps `SKILL.md` thin by putting exact `rust-test` configuration contracts, worked examples, and error recovery anchors in the public MCP help resource.
  * Called by `readResource` for `codebook://help/rust-test`.
  *
- * @returns JSON-serializable help object covering only live API 1.52 capabilities.
+ * @returns JSON-serializable help object covering the live run and its saved replay.
  *
  * @example
  * ```ts
@@ -34,7 +85,7 @@ export function rustTestHelp() {
     adapter: 'cargo-test',
     configurationSchema: z.toJSONSchema(rustTestConfigSchema, { io: 'input' }),
     summary:
-      "Compiles the one Cargo test target that holds the declared test (`cargo test --no-run`), checks that the binary lists exactly `testName`, and runs that test alone (`--exact <testName> --nocapture --test-threads=1`) under Codebook's own `codebook-lldb` debugger (the system `lldb-dap`), with the environment and working folder Cargo itself gives the test. It pauses at the declared `.rs` lines with the test's live values in the editor's Variables and Call Stack views, writes the test's output to the Codebook · Test output terminal in the left editor column, and reports libtest's verdict. The run is live only: this version saves no study of it.",
+      "Compiles the one Cargo test target that holds the declared test (`cargo test --no-run`), checks that the binary lists exactly `testName`, and runs that test alone (`--exact <testName> --nocapture --test-threads=1`) under Codebook's own `codebook-lldb` debugger (the system `lldb-dap`), with the environment and working folder Cargo itself gives the test. It pauses at the declared `.rs` lines with the test's live values in the editor's Variables and Call Stack views, writes the test's output to the Codebook · Test output terminal in the left editor column, and reports libtest's verdict. The run is recorded from before Cargo builds until it ends: the chat saves its explanation of the recorded run through `codebook_explain_node_history`, the learner keeps it with **Save learning replay** and opens it from the Learning Library as a Rust test replay (see save).",
     prerequisites: [
       '`cargo` and `rustc` on PATH or in `~/.cargo/bin`.',
       '`lldb-dap` (macOS: the Xcode Command Line Tools; Linux: LLVM `lldb-dap`). No debugger extension is needed.',
@@ -61,8 +112,11 @@ export function rustTestHelp() {
       "4. At a pause, read `rustTest.pause` (`stopIndex`, `path`, `line`, `function`, the captured `facts`, in whose `display` a `\\n` or `\\t` is a line break or a tab the value holds and a `\\\\` one backslash, `unavailable` for a required value that could not be read, and `unavailableReason` when the debugger did not answer in time and no value of the stop was read) and the editor's Variables and Call Stack, and explain the stop in the chat from those facts before you continue: the learner is looking at the paused line and its values now, and a continue takes that pause away. Then call `codebook_continue` with `rustTest.continueArguments` exactly as given.",
       '5. When the run reads `learner-paused`, the learner holds the pause in the native debugger (`rustTest.heldPause.reason`): ask them to continue there and read the run again. Codebook never resumes that pause.',
       "6. When the run reads `ended`, `rustTest.verdict.outcome` is `passed`, `failed`, `ignored` or `unverified`, with the exit code; `rustTest.outputTail` holds the last lines the test wrote, as it wrote them, with secrets masked, private folders shown as `<workspace>` or `~`, color and other terminal sequences left out (a colored line that shows a secret reads `[masked]` as a whole), backslashes and control characters escaped; no line is cut: a line longer than 4,096 characters reads `[line not shown: longer than 4,096 characters]`, and a line the run was stopped or failed in reads `[line not shown: unfinished when the run ended]`. A failed test is the test failing, not an error of the run. `unverified` means the output did not confirm the test's own result.",
-      '7. The output stays in the terminal until the run is stopped: call `codebook_stop` once the learner has read it or asks something else. Nothing is saved, so do not call `codebook_explain` or `codebook_explain_node_history` for this run.',
+      '7. After the verdict (or once the run reads `stopped` or `failed`), read `rustTest.history` and `rustTest.historyIssue` in the run resource: `unavailable` or `failed` means nothing of this run was saved, so tell the learner the cause and keep the explanation in the chat. Otherwise read the recorded run at `rustTest.historyUri` (its `events`, and one entry with `events/<sequence>`).',
+      "8. Explain the recorded run with `codebook_explain_node_history` (see save): its steps cite only what the history lists, each stop you explained with its `sourceHash`, the output lines you rely on with their `channel`, and the end. Then read the run again: claim a saved replay only when `rustTest.learningCoverage` is `complete` and `rustTest.captureMissing` is empty, and otherwise name each missing part in the learner's words. Never mark or claim the learner's understanding.",
+      '9. Tell the learner that **Save learning replay** in the status bar keeps the replay and that the Learning Library opens it. The output stays in the terminal until the run is stopped: call `codebook_stop` once the learner has read it or asks something else. Do not call `codebook_explain` for this run.',
     ],
+    save: rustTestSaveHelp(),
     configurationExample: {
       version: 1,
       adapter: 'cargo-test',
@@ -91,10 +145,9 @@ export function rustTestHelp() {
       runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
       environmentCaptureTimeoutMs: RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
       stops: CONFIGURED_OBSERVATION_LIMIT,
-      recording:
-        'Live explanation only: API 1.52 saves no study and no learning replay of a Rust test run.',
+      recording: `Saved as a Rust test replay since API ${RUST_TEST_HISTORY_API} (see save), with no application video; values are recorded for the stopped function only.`,
       inspectionScopes:
-        "Codebook reads only the declared paths in the paused function's locals and arguments; globals, registers and any other scope are never read, and secret names and values are masked.",
+        "Codebook lists the paused function's locals as the debugger gives them, for the replay, and opens only the declared paths; globals, registers and any other scope are never read, and secret names and values are masked.",
       notRun:
         'Rust binaries (`cargo run`), doc tests, benches, examples and tests behind a project\'s own Cargo runner do not run in this version; neither does any of this on Windows. A test target that sets `harness = false` in its package\'s `Cargo.toml` runs its own `main` instead of libtest: the start is refused with `RUST_TEST_SOURCE_REFUSED` and `details.reason: "harness-false"` before anything of that target is built or run, and a `Cargo.toml` Codebook cannot read is refused the same way with `manifest-unreadable`.',
     },

@@ -3,12 +3,16 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
-import { RUST_TEST_PROFILE } from '../../constants'
+import {
+  NODE_SERVER_HISTORY_START_BOUND_MS,
+  RUST_TEST_PROFILE,
+} from '../../constants'
 import { sha256 } from '../../runtimeSupport/utils/sha256'
 import type { StudyService } from '../../service'
 import { createHarness } from '../helpers'
 
 import { FakeRustTestRuntime } from './fakeRustTestRuntime'
+import { openServerRepository } from './nodeServerHistoryFixture'
 
 const executeFile = promisify(execFile)
 
@@ -122,7 +126,11 @@ export async function startFakeRustTestRun(
 ) {
   const { service } = harness
   const run = options.run ?? new FakeRustTestRuntime()
-  service.environment.createRustTestRun = async () => run
+  // The run keeps the history sink the service hands it (the sixth argument), as the real run does; absent when no history started.
+  service.environment.createRustTestRun = async (...creation) => {
+    run.history = creation[5]
+    return run
+  }
   const receipt = service.start({
     instanceId: service.instanceId,
     profile: RUST_TEST_PROFILE,
@@ -132,4 +140,35 @@ export async function startFakeRustTestRun(
   const record = service.record(receipt)
   if (options.awaits !== false) await record.preparation
   return { service, record, run, receipt }
+}
+
+/** The history start bound of a service test that needs its history: far above any load stall, so only a start that never answers runs unrecorded. */
+const HISTORY_TEST_START_BOUND_MS = 60_000
+
+/**
+ * Gives a Rust test harness's service real learning storage, so a rust-test run it starts records its history in `rust-tests.v1/` of a fresh learning directory, and returns a fake run whose stops carry the article's real `src/lib.rs` text and hash.
+ * Called by the service tests of the Rust history before {@link startFakeRustTestRun}.
+ * @param harness - A harness from {@link createRustTestHarness}.
+ * @param context - The test whose end removes the learning directory.
+ * @returns The repository the service writes to, its learning directory and the fake run to start.
+ * @example
+ * const { repository, run } = await recordRustTestHistories(harness, context)
+ * const { record } = await startFakeRustTestRun(harness, { run })
+ */
+export async function recordRustTestHistories(
+  harness: { service: StudyService },
+  context: Parameters<typeof openServerRepository>[0],
+) {
+  const { repository, learningDirectory } = await openServerRepository(context)
+  // The production start bound (2 s) is wall-clock: storage under CPU load can stretch a start past it, and the run would read no history.
+  if (
+    harness.service.nodeServerHistoryStartBoundMs ===
+    NODE_SERVER_HISTORY_START_BOUND_MS
+  )
+    harness.service.nodeServerHistoryStartBoundMs = HISTORY_TEST_START_BOUND_MS
+  harness.service.nodeHistoryRepository = repository
+  harness.service.nodeHistoryStore = repository.testHistories
+  const run = new FakeRustTestRuntime()
+  run.sourceText = RUST_FIXTURE_SOURCE
+  return { repository, learningDirectory, run }
 }

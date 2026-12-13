@@ -69,8 +69,8 @@ test('the bundled skill explains each Rust pause from the stop the run reports, 
   )
 })
 
-// Value: protects=a learner told truthfully that a Rust test run is explained live and saved nowhere, and a learner's own pause left to the learner; fails_when=the skill lets the chat call the save tool for a Rust run, claim a saved replay, or try to resume a pause the learner holds; no_claim=that the tools refuse (rustTestService tests)
-test('the bundled skill saves no learning replay of a Rust test and never resumes a pause the learner holds', async () => {
+// Value: protects=a Rust test route that ends with the saved explanation, as the script route does, and a learner's own pause left to the learner; fails_when=the skill still tells the chat a Rust run is saved nowhere, sends it to the save tool on API 1.52, lets it claim a saved replay before learningCoverage is complete and captureMissing is empty, or lets it resume a pause the learner holds; no_claim=that the save tool accepts the steps (rustTestServiceHistory tests)
+test('the bundled skill ends a Rust test run with its saved explanation on API 1.53 or later and never resumes a pause the learner holds', async () => {
   // Arrange / Act
   const skill = await readBundledSkillFile(
     'references/test-extension-script-runs.md',
@@ -79,7 +79,24 @@ test('the bundled skill saves no learning replay of a Rust test and never resume
   // Assert
   assert.match(
     skill,
-    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*This version explains a Rust test live only and saves no learning replay: do not call `codebook_explain_node_history` for it, and say plainly that the explanation lives in this chat/,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*After the result, save your explanation as \*\*Saving a Rust test run\*\* says/,
+  )
+  assert.doesNotMatch(skill, /saves no learning replay/)
+  assert.match(
+    skill,
+    /\*\*Saving a Rust test run\.\*\*[^\n]*First check that `codebook_status` reports API 1\.53 or later[^\n]*on API 1\.52 nothing of a Rust test is saved, so do not call `codebook_explain_node_history` and say plainly that the explanation lives in this chat/,
+  )
+  assert.match(
+    skill,
+    /\*\*Saving a Rust test run\.\*\*[^\n]*read the history's events at `rustTest\.historyUri` and save the question, summary and sequence with steps that cite only what those events list/,
+  )
+  assert.match(
+    skill,
+    /\*\*Saving a Rust test run\.\*\*[^\n]*Say a Rust test replay is saved only when the run resource reads `rustTest\.learningCoverage` `complete` and an empty `rustTest\.captureMissing`/,
+  )
+  assert.match(
+    skill,
+    /\*\*Saving a Rust test run\.\*\*[^\n]*tell the learner that \*\*Save learning replay\*\* in the status bar keeps the replay and that the Learning Library opens it\. Saving stores your explanation only and never marks the learner's understanding/,
   )
   assert.match(
     skill,

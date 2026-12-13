@@ -16,15 +16,31 @@ function readPackaged(...segments: string[]): Promise<string> {
   return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
 }
 
-// Value: protects=the README tells a learner what a Rust crate test run needs, compiles and runs, where it pauses and what it leaves alone; fails_when=a later edit drops the prerequisites, the debug-information sentence, the pause rule or the live-only limit; no_claim=that the product does what the sentences say (rustTestService, ownedRustTestRun and native checks)
-test('the README describes what a Rust crate test run needs, compiles, pauses at and leaves unsaved', async () => {
+// Value: protects=the README tells a learner what a Rust crate test run needs, compiles and runs, where it pauses, what it leaves alone, and what its Rust test replay records, saves and shows; fails_when=a later edit drops the prerequisites, the debug-information sentence, the pause rule, the recording, the run resource's history fields, save-node-learning or the replay's limits, or brings back the live-only sentence; no_claim=that the product does what the sentences say (rustTestService, rustTestServiceHistory, ownedRustTestRun and native checks)
+test('the README describes what a Rust crate test run needs, compiles, pauses at, records and saves as a Rust test replay', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   // Act
   const missing = [
     '## Run a Rust crate test',
     "The `rust-test` profile (Codebook 0.2.172.0, MCP API 1.52) compiles one test of the opened Cargo workspace and runs it under Codebook's own debugger",
-    'it does not save it as a learning replay yet',
+    'since MCP API 1.53 Codebook records it, so the chat saves its explanation and you keep it as a Rust test replay',
+    '- **What is recorded.** From before Cargo builds until the run ends, Codebook records the run in your learning storage',
+    'every local of the stopped function as the debugger listed it, with the fields the declared values opened',
+    'A function with more than 256 locals records none of them, a value longer than 4,096 characters reads `[value not shown: longer than 4,096 characters]`',
+    'of which only its error code and reason word are kept, never its message',
+    'The history is sealed as soon as the test exits (the output terminal stays open), when the run fails or is stopped, and at the whole-run limit, where it ends as failed with `run-deadline` even when the test exits a moment later',
+    'the run goes on unrecorded and `rustTest.history` reads `unavailable` with the cause',
+    "reads `failed` (`HISTORY_SEAL_FAILED`) and never holds the run's stop or a new start",
+    '`Recording finished · Save learning replay`',
+    'Save on a test that exited asks nothing; it keeps the replay and closes the output terminal',
+    'The chat saves its explanation of the recorded run through `codebook_explain_node_history`',
+    "The run resource's `rustTest` block reads `history` (`recording`, `unavailable`, `failed` or `sealed`), `historyUri`, `historyIssue`, and once sealed `learningCoverage`, `learningMissing`, `captureMissing` and `materialRevision`",
+    '`nextActions` offers `save-node-learning` while the explanation does not yet cover every reached stop and the end',
+    'The Learning Library lists the run as a Rust test replay',
+    'a failing test is complete too, because its failure is what was observed',
+    'values were recorded for the stopped function only, so a caller frame shows none (`Values were recorded for the stopped function only.`); a value the chat did not declare shows its summary (nested at most three levels) and cannot be opened further (`Not opened during the run.`)',
+    '- **Rust test replay**: the learning replay of a Rust crate test run',
     'Codebook contributes its own debug type, `codebook-lldb`, which works the same in VS Code, Cursor, Devin Desktop and Antigravity',
     'On macOS, Developer Mode must be on (`DevToolsSecurity -status`)',
     'with the environment and working folder Cargo itself would give it',
@@ -67,6 +83,8 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
   assert.deepEqual(missing, [])
+  assert.equal(readme.includes('saves no learning replay'), false)
+  assert.equal(readme.includes('Saving the run as a learning replay'), false)
 })
 
 // Value: protects=the README's recovery table names each rust-test refusal code, so a learner who reads a code in the chat finds what it means; fails_when=a code is added to the product and not to the table, or a row is dropped
@@ -88,8 +106,8 @@ test('the README recovery table names every rust-test refusal code', async () =>
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=the help a chat reads before a rust-test start says how stops bind and pause and that nothing is saved, in words that never name an internal work item; fails_when=the help loses a stop rule, tells the chat to save a Rust run, or leaks a cycle or part name into text a learner's chat quotes
-test('the rust-test help states the stop rules and the live-only limit without naming internal work items', () => {
+// Value: protects=the help a chat reads before a rust-test start says how stops bind and pause and that the run is saved as a Rust test replay, in words that never name an internal work item; fails_when=the help loses a stop rule, still says nothing is saved, or leaks a cycle or part name into text a learner's chat quotes
+test('the rust-test help states the stop rules and the saved replay without naming internal work items', () => {
   // Arrange / Act
   const help = rustTestHelp()
   const text = JSON.stringify(help)
@@ -111,8 +129,9 @@ test('the rust-test help states the stop rules and the live-only limit without n
   assert.equal(help.limits.runTimeoutMs, 600_000)
   assert.equal(
     help.limits.recording,
-    'Live explanation only: API 1.52 saves no study and no learning replay of a Rust test run.',
+    'Saved as a Rust test replay since API 1.53 (see save), with no application video; values are recorded for the stopped function only.',
   )
+  assert.doesNotMatch(text, /Nothing is saved|live only: this version/)
   assert.equal(help.anchors.RUST_TEST_FAILED, ERROR_RECOVERY.RUST_TEST_FAILED)
   assert.doesNotMatch(text, /Cycle \d|Part 2|rust-tests\.v1/)
   // A run whose output terminal could not be placed says so only in its events: the help sends the chat there.
