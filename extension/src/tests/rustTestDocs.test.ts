@@ -111,7 +111,7 @@ test('the README recovery table names every rust-test refusal code', async () =>
   assert.deepEqual(missing, [])
 })
 
-// Value: protects=the help a chat reads before a rust-test start says how stops bind and pause and that the run is saved as a Rust test replay, in words that never name an internal work item; fails_when=the help loses a stop rule, still says nothing is saved, or leaks a cycle or part name into text a learner's chat quotes
+// Value: protects=the help a chat reads before a rust-test start says how stops bind and pause and that the run is saved as a Rust test replay, and the RUST_TEST_FAILED recovery the run resource serves says that a run-deadline run's history is kept and explained, in words that never name an internal work item; fails_when=the help loses a stop rule, the help or the recovery still says nothing is saved, or a cycle or part name leaks into text a learner's chat quotes
 test('the rust-test help states the stop rules and the saved replay without naming internal work items', () => {
   // Arrange / Act
   const help = rustTestHelp()
@@ -138,6 +138,16 @@ test('the rust-test help states the stop rules and the saved replay without nami
   )
   assert.doesNotMatch(text, /Nothing is saved|live only: this version/)
   assert.equal(help.anchors.RUST_TEST_FAILED, ERROR_RECOVERY.RUST_TEST_FAILED)
+  // The run resource serves this recovery as error.recovery, so its run-deadline clause names the history the deadline seals.
+  assert.ok(
+    ERROR_RECOVERY.RUST_TEST_FAILED.includes(
+      "run-deadline means the run reached its whole-run limit before the test exited; Codebook ends the test and the debugger, and the run's history, when one records, ends as failed with run-deadline and its explanation is saved as codebook://help/rust-test (section save) says.",
+    ),
+  )
+  assert.doesNotMatch(
+    ERROR_RECOVERY.RUST_TEST_FAILED,
+    /nothing (?:was|is) saved/i,
+  )
   assert.doesNotMatch(text, /Cycle \d|Part 2|rust-tests\.v1/)
   // A run whose output terminal could not be placed says so only in its events: the help sends the chat there.
   assert.match(
