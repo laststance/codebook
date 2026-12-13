@@ -407,7 +407,7 @@ async function statusWithoutProbing(
   platform: NodeJS.Platform,
   fileExists: (path: string) => Promise<boolean>,
 ): Promise<RustToolchainStatus | undefined> {
-  // This version captures Cargo's environment through `/bin/sh` and debugs only on macOS and Linux: Windows is refused before any file or process, so it states no manifest fact.
+  // This version records Cargo's environment with a recorder built on Unix interfaces and debugs only on macOS and Linux: Windows is refused before any file or process, so it states no manifest fact.
   if (platform === 'win32')
     return {
       ready: false,

@@ -351,7 +351,7 @@ function buildFailed(
  * Why it exists: channel-separated streaming JSON parsing handles arbitrarily chunked Cargo output without memory bloat, distinguishes identically named targets across workspace packages via `package_id` and canonical `src_path`, and prevents launching LLDB against missing tests or stale binaries.
  * Called by {@link OwnedRustTestRun} during preparation.
  *
- * @param toolchain - The verified `cargo` executable path.
+ * @param toolchain - The verified `cargo` and `rustc` executable paths ({@link probeRustToolchain}); `rustc` compiles the environment capture's recorder.
  * @param plan - Sealed {@link RustTestExecutionPlan}.
  * @param signal - Run cancellation signal.
  * @param deps - Injectable spawner/clock/env for tests.
@@ -359,12 +359,12 @@ function buildFailed(
  *
  * @example
  * ```ts
- * const built = await buildAndVerifyRustTestBinary({ cargo: '/usr/bin/cargo' }, plan, signal)
+ * const built = await buildAndVerifyRustTestBinary({ cargo: '/usr/bin/cargo', rustc: '/usr/bin/rustc' }, plan, signal)
  * built.launch.cwd // => '/repo/crates/types'
  * ```
  */
 export async function buildAndVerifyRustTestBinary(
-  toolchain: { cargo: string },
+  toolchain: { cargo: string; rustc: string },
   plan: RustTestExecutionPlan,
   signal: AbortSignal,
   deps: BuildRustBinaryDependencies = {},
@@ -453,6 +453,7 @@ export async function buildAndVerifyRustTestBinary(
   const launch = await captureRustTestEnvironment(
     {
       cargoExecutable: toolchain.cargo,
+      rustcExecutable: toolchain.rustc,
       plan,
       selectionArgs,
       executable,

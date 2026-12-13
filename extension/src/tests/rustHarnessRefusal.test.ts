@@ -150,6 +150,7 @@ test('a normal integration test beside a [[bench]] entry with harness = false is
   assert.deepEqual(harness.cargo.requests.map(rustCommandKind), [
     'metadata',
     'build',
+    'recorder',
     'capture',
     'list',
   ])

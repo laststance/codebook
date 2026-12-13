@@ -372,7 +372,7 @@ test('a rustc sysroot probe that outlives its timeout is named at the stop', asy
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.details?.reason, 'cleanup-unconfirmed')
   assert.deepEqual(failure.details?.remainingProcesses, [
-    'rustc (process group 4110) may still be running',
+    'rustc (process group 4111) may still be running',
   ])
   assert.equal(probing.run.view().cleanupConfirmed, false)
   probing.held[0]?.exit(null)

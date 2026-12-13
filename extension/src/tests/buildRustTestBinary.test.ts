@@ -26,13 +26,15 @@ import type { RustTestExecutionPlan } from '../utils/planRustTestExecution'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
 import { loadModule } from './utils/loadModule'
+import { compileWithRealRustc, findRealRustc } from './utils/realRustc'
 import { removeTestFolder } from './utils/removeTestFolder'
 import {
   artifactLine,
   captureRecordFile,
   cargoRunnerRecord,
   createRustSpawner,
-  runCaptureRunnerWithShell,
+  runCaptureRunner,
+  withoutNodeCoverage,
   writeCaptureRecord,
   type RustCommandScripts,
 } from './utils/rustCommandSpawner'
@@ -69,7 +71,7 @@ async function buildWith(
   let failure: unknown
   try {
     built = await buildAndVerifyRustTestBinary(
-      { cargo: 'cargo' },
+      { cargo: 'cargo', rustc: 'rustc' },
       plan,
       options.signal ?? new AbortController().signal,
       {
@@ -590,10 +592,17 @@ test('a test the binary does not list fails as not found with close candidates',
   })
 })
 
-// protects=the test launches with the environment and folder `cargo test` gives it, read from Cargo through a real `/bin/sh` runner: Cargo's variables and the repository's [env] arrive (a value with a newline intact), the capture variable and the shell's own do not, the editor secret never does, and the test listing already runs with them (A1); fails_when=the capture script, its NUL parsing or the filtering breaks, or the list runs with another environment; no_claim=real Cargo (a fake runs the runner as Cargo does)
+/** The installed compiler the tests that build Codebook's real recorder use, or `undefined` where none is installed (they skip). */
+const REAL_RUSTC = findRealRustc()
+
+// protects=the test launches with the environment and folder `cargo test` gives it, read from Cargo through Codebook's real recorder compiled by the real `rustc`: Cargo's variables and the repository's [env] arrive (a value with a newline intact, and `SHLVL` as the repository sets it, which a shell runner overwrote), the record file's path does not, the editor secret never does, and the test listing already runs with them (A1); fails_when=the recorder, its NUL parsing or the record reading breaks, or the list runs with another environment; no_claim=real Cargo (a fake starts the runner as Cargo does)
 test(
   'the launch environment is what Cargo gives the test, read through its runner',
-  { skip: process.platform === 'win32' },
+  {
+    skip: REAL_RUSTC
+      ? false
+      : 'no rustc is installed on this machine to build the recorder',
+  },
   async (context) => {
     // Arrange
     const workspace = await createRustWorkspace(context)
@@ -603,6 +612,7 @@ test(
       CARGO_PKG_NAME: 'fallow-types',
       RUST_MIN_STACK: '16777216',
       FALLOW_NOTE: 'first line\nsecond line',
+      SHLVL: '7',
     }
 
     // Act
@@ -610,24 +620,32 @@ test(
       workspace,
       rustPlan(workspace),
       {
+        recorder: compileWithRealRustc(REAL_RUSTC ?? ''),
         capture: (control) =>
-          runCaptureRunnerWithShell(control, workspace, cargoVariables),
+          runCaptureRunner(control, workspace, cargoVariables),
       },
     )
 
     // Assert
     assert.ok(built, String(failure))
-    assert.deepEqual(built.launch, {
-      environment: {
-        PATH: '/usr/bin:/bin',
-        HOME: '/Users/learner',
-        CARGO_MANIFEST_DIR: packageRoot,
-        CARGO_PKG_NAME: 'fallow-types',
-        RUST_MIN_STACK: '16777216',
-        FALLOW_NOTE: 'first line\nsecond line',
+    assert.deepEqual(
+      {
+        ...built.launch,
+        environment: withoutNodeCoverage(built.launch.environment),
       },
-      cwd: packageRoot,
-    })
+      {
+        environment: {
+          PATH: '/usr/bin:/bin',
+          HOME: '/Users/learner',
+          CARGO_MANIFEST_DIR: packageRoot,
+          CARGO_PKG_NAME: 'fallow-types',
+          RUST_MIN_STACK: '16777216',
+          FALLOW_NOTE: 'first line\nsecond line',
+          SHLVL: '7',
+        },
+        cwd: packageRoot,
+      },
+    )
     const [capture] = cargo.requestsOf('capture')
     assert.deepEqual(capture?.arguments.slice(0, 9), [
       'test',
@@ -642,7 +660,7 @@ test(
     ])
     assert.match(
       capture?.arguments[9] ?? '',
-      /^target\.'cfg\(all\(\)\)'\.runner=\["\/bin\/sh","-c",".*","codebook-capture","[^"]*\/record"\]$/,
+      /^target\.'cfg\(all\(\)\)'\.runner=\["[^"]*\/codebook-rust-recorder","[^"]*\/record"\]$/,
     )
     assert.deepEqual(capture?.environment, {
       PATH: '/usr/bin:/bin',
@@ -1012,7 +1030,7 @@ test('the test binary is hashed through a stream at the build and before launch'
 
   // Act
   const built = await builder.buildAndVerifyRustTestBinary(
-    { cargo: 'cargo' },
+    { cargo: 'cargo', rustc: 'rustc' },
     rustPlan(workspace),
     new AbortController().signal,
     {

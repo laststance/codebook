@@ -2105,6 +2105,10 @@ export const RUST_TEST_BUILD_TIMEOUT_MS = 180_000
 export const RUST_TEST_LIST_TIMEOUT_MS = 10_000
 /** Maximum time allowed for the `cargo test` run whose runner records the test's environment instead of running it (0.26 s warm on `fallow-rs/fallow`); the binary is already fresh, so nothing compiles. */
 export const RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS = 30_000
+/** Maximum time allowed for the probed `rustc` to compile Codebook's environment recorder (a few dozen lines, std only) before the capture's `cargo test` starts it as the test runner. */
+export const RUST_TEST_RECORDER_COMPILE_TIMEOUT_MS = 30_000
+/** Largest record file the environment capture reads; one record is bounded by the system's limit on a program's arguments and environment (1 MiB on macOS, 2 MiB on a default Linux), so a larger file is no record of Codebook's recorder. */
+export const RUST_TEST_ENVIRONMENT_RECORD_MAX_BYTES = 4 * 1024 * 1024
 /** Maximum time allowed for `codebook-lldb` to start and answer its initial launch handshake. */
 export const RUST_TEST_LAUNCH_TIMEOUT_MS = 15_000
 /** Maximum active running time a `rust-test` run may spend outside pauses before ending as timed out. */
@@ -2137,9 +2141,9 @@ export const RUST_TEST_LIST_MAX_LINE_BYTES = 16_384
 export const RUST_TEST_LIST_MAX_STDOUT_BYTES = 4 * 1024 * 1024
 /** Maximum candidate test names suggested in `RUST_TEST_NOT_FOUND`. */
 export const RUST_TEST_MAX_SUGGESTED_TESTS = 8
-/** Maximum bytes of one line the environment capture's `cargo test` may print; Codebook's runner prints nothing, so stdout stays small. */
+/** Maximum bytes of one line the environment capture's commands (the recorder's `rustc` compile and `cargo test`) may print; neither the compiler nor Codebook's recorder writes stdout, so it stays small. */
 export const RUST_TEST_ENVIRONMENT_CAPTURE_MAX_LINE_BYTES = 65_536
-/** Maximum bytes the environment capture's `cargo test` may print in all; Codebook's runner prints nothing, so stdout stays small. */
+/** Maximum bytes the environment capture's commands (the recorder's `rustc` compile and `cargo test`) may print in all; neither the compiler nor Codebook's recorder writes stdout, so it stays small. */
 export const RUST_TEST_ENVIRONMENT_CAPTURE_MAX_STDOUT_BYTES = 1024 * 1024
 /** Maximum lifetime of an unclaimed `codebookRustOwner` launch token before automatic expiry. */
 export const RUST_LLDB_LAUNCH_TOKEN_TTL_MS = 30_000

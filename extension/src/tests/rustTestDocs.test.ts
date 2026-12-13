@@ -121,8 +121,8 @@ test('the rust-test help states the stop rules and the live-only limit without n
   )
 })
 
-// Value: protects=the rules and the limit a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, the macOS library-path limit, and that a `harness = false` target is refused and not retried; fails_when=one of those sentences leaves the help, the skill reference or the README; no_claim=that a chat follows them (the native checks show that)
-test('the help, the skill reference and the README state the stop rules, the macOS library-path limit and the harness = false refusal', async () => {
+// Value: protects=the rules a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and that a `harness = false` target is refused and not retried; and the learner reads that the macOS library path reaches the test through a recorder the repository's `rustc` builds, and the chat what a recorder compile failure asks; fails_when=one of those sentences leaves the help, the skill reference, the recovery text or the README; no_claim=that a chat follows them (the native checks show that)
+test('the help, the skill reference and the README state the stop rules, how the macOS library path is recorded and the harness = false refusal', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   const reference = await readPackaged(
@@ -175,10 +175,10 @@ test('the help, the skill reference and the README state the stop rules, the mac
         "reads `[masked]` to the chat whatever it holds, a lexer's `tokens` count included, while the editor's own Variables view still shows it to you",
     },
     {
-      where: 'help',
-      text: help.limits.notRun,
+      where: 'recovery',
+      text: ERROR_RECOVERY.RUST_TEST_BUILD_FAILED,
       phrase:
-        'On macOS with System Integrity Protection on, the dynamic library path Cargo sets for a test is not recorded',
+        "environment-capture-failed means Codebook could not compile its small environment recorder with the workspace's `rustc` (details.step recorder-compile: the test did not run and Cargo was not started for it",
     },
     {
       where: 'reference',
@@ -195,7 +195,7 @@ test('the help, the skill reference and the README state the stop rules, the mac
       where: 'README',
       text: readme,
       phrase:
-        'On macOS with System Integrity Protection on (the default), the system hides the dynamic library path (`DYLD_FALLBACK_LIBRARY_PATH`)',
+        'Because your own toolchain built the recorder, macOS gives it the dynamic library path Cargo sets (`DYLD_FALLBACK_LIBRARY_PATH`), which System Integrity Protection hides from the system',
     },
     {
       where: 'README',

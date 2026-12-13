@@ -245,7 +245,7 @@ async function selectionsOn(
   const workspace = await createRustWorkspace(context)
   const cargo = createRustSpawner(workspace)
   await buildAndVerifyRustTestBinary(
-    { cargo: 'cargo' },
+    { cargo: 'cargo', rustc: 'rustc' },
     rustPlan(workspace, { debugInfoPackages: ['fallow-types', 'fallow-core'] }),
     new AbortController().signal,
     {

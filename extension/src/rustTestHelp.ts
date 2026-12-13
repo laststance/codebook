@@ -96,7 +96,7 @@ export function rustTestHelp() {
       inspectionScopes:
         "Codebook reads only the declared paths in the paused function's locals and arguments; globals, registers and any other scope are never read, and secret names and values are masked.",
       notRun:
-        'Rust binaries (`cargo run`), doc tests, benches, examples and tests behind a project\'s own Cargo runner do not run in this version; neither does any of this on Windows. A test target that sets `harness = false` in its package\'s `Cargo.toml` runs its own `main` instead of libtest: the start is refused with `RUST_TEST_SOURCE_REFUSED` and `details.reason: "harness-false"` before anything of that target is built or run, and a `Cargo.toml` Codebook cannot read is refused the same way with `manifest-unreadable`. On macOS with System Integrity Protection on, the dynamic library path Cargo sets for a test is not recorded, so a test binary that loads a dynamic library of the workspace or of the toolchain when it starts can fail to start.',
+        'Rust binaries (`cargo run`), doc tests, benches, examples and tests behind a project\'s own Cargo runner do not run in this version; neither does any of this on Windows. A test target that sets `harness = false` in its package\'s `Cargo.toml` runs its own `main` instead of libtest: the start is refused with `RUST_TEST_SOURCE_REFUSED` and `details.reason: "harness-false"` before anything of that target is built or run, and a `Cargo.toml` Codebook cannot read is refused the same way with `manifest-unreadable`.',
     },
     anchors: {
       RUST_TEST_SOURCE_REFUSED: ERROR_RECOVERY.RUST_TEST_SOURCE_REFUSED,
