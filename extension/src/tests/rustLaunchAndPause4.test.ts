@@ -4,7 +4,12 @@ import { test } from 'node:test'
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import type * as vscode from 'vscode'
 
+import {
+  EXTENSION_BUILD_KILL_GRACE_MS,
+  NODE_SERVER_STOP_DEADLINE_MS,
+} from '../constants'
 import type { StudyError } from '../errors'
+import type { ExpectedLldbLaunch } from '../lldbDebugAdapter'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture, RustTestView } from '../rustTestRuntimeTypes'
@@ -16,6 +21,9 @@ import type {
 } from '../vscodeRustLldbDebugger'
 
 import { fakeLldbEditor, type FakeDapScript } from './utils/fakeLldbDap'
+import type { RustProcessControl } from './utils/rustCommandSpawner'
+import { rustTestRunHarness } from './utils/rustTestRunHarness'
+import { createRustWorkspace } from './utils/rustWorkspaceFixture'
 
 /** The file the declared stops lie in (paths are canonical as given: the debugger's canonicalizer is the identity here). */
 const STOP_FILE = '/repo/crates/core/src/analyze/unused_exports.rs'
@@ -542,4 +550,174 @@ test('the run resource names why a stop recorded no values and adds no reason to
       { stopIndex: 0, unavailable: ['value:export_name'], hasReason: true },
     ],
   )
+})
+
+/** The launch Codebook registers for one test, for tests that drive the adapter itself; `onProtocolFailure` records into `failures`. */
+function ownedAdapter(
+  fake: Awaited<ReturnType<typeof fakeLldbEditor>>,
+  overrides: Partial<ExpectedLldbLaunch> = {},
+) {
+  const failures: string[] = []
+  const events: DebugProtocol.Event[] = []
+  const registration = fake.host.registerLaunch({
+    workspace: '/repo',
+    sessionName: 'codebook rust test rust-run-1',
+    lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
+    program: '/repo/target/debug/deps/fallow_core-1a2b3c',
+    args: ['--exact', 'analyze::tests::unused_export_is_reported'],
+    cwd: '/repo/crates/core',
+    env: { PATH: '/usr/bin:/bin' },
+    adapterEnv: { PATH: '/usr/bin:/bin' },
+    initCommands: [],
+    declaredStops: [{ index: 0, realPath: STOP_FILE, line: STOP.line }],
+    isStopAdmitted: () => false,
+    onDapEvent: (event) => events.push(event),
+    onDapResponse: () => undefined,
+    onAdapterExit: () => undefined,
+    onProtocolFailure: (reason) => failures.push(reason),
+    ...overrides,
+  })
+  const session = {
+    id: 'session-1',
+    configuration: registration.configuration,
+    workspaceFolder: { uri: { fsPath: '/repo' } },
+  } as unknown as vscode.DebugSession
+  const descriptor = fake
+    .factory()
+    ?.createDebugAdapterDescriptor(session, undefined) as unknown as {
+    implementation: vscode.DebugAdapter
+  }
+  const claimed = registration.getClaimed()
+  const [dap] = fake.adapters
+  assert.ok(claimed && dap, 'the adapter did not start')
+  return {
+    adapter: descriptor.implementation,
+    claimed,
+    dap,
+    failures,
+    events,
+  }
+}
+
+// protects=a stop whose budget is spent sends lldb-dap's process group no signal at all and reads unconfirmed, so no signal acts after the stop the caller already reported (hosted review on PR 444, lldbDebugAdapter.ts line 539); fails_when=SIGTERM and SIGKILL go out although no time is left; no_claim=a real process group
+test('ending lldb-dap with no budget left sends it no signal', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor({ endsOn: 'never' })
+  const { claimed, dap } = ownedAdapter(fake)
+
+  // Act
+  const isGone = await claimed.terminateOwnedTree(0)
+
+  // Assert
+  assert.equal(isGone, false)
+  assert.deepEqual(dap.signals, [])
+})
+
+// protects=a budget that ends while Codebook waits after SIGTERM sends no SIGKILL past it: the deadline is read right before each signal (hosted review on PR 444, lldbDebugAdapter.ts line 539); fails_when=SIGKILL goes out once the wait resumes after the deadline; no_claim=the exact poll interval
+test('a budget that ends during the wait after SIGTERM sends no SIGKILL', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor({ endsOn: 'never' })
+  const { claimed, dap } = ownedAdapter(fake)
+
+  // Act
+  const isGone = await claimed.terminateOwnedTree(30)
+
+  // Assert
+  assert.equal(isGone, false)
+  assert.deepEqual(dap.signals, ['SIGTERM'])
+})
+
+// protects=the escalation inside the budget stays: a group that outlives SIGTERM gets SIGKILL while time is left; fails_when=the deadline check also stops the escalation within the budget; no_claim=the real group's reaction
+test('a group that outlives SIGTERM within the budget still gets SIGKILL', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor({ endsOn: 'never' })
+  const { claimed, dap } = ownedAdapter(fake)
+
+  // Act
+  await claimed.terminateOwnedTree(400)
+
+  // Assert
+  assert.deepEqual(dap.signals, ['SIGTERM', 'SIGKILL'])
+})
+
+// protects=a Cargo tree still alive once the stop's deadline passed (the preparation and the debugger used the budget up) gets no signal from that stop and is named as not confirmed gone, and a later stop signals it within its own deadline (hosted review on PR 444, ownedRustTestRun.ts line 526); fails_when=the stop sends SIGKILL after its deadline; no_claim=a real process group (the fake ignores both signals)
+test('a Cargo tree alive after the stop deadline gets no signal from that stop and one from the next', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  let build: RustProcessControl | undefined
+  const harness = rustTestRunHarness(workspace, {
+    endsOn: 'never',
+    scripts: {
+      build: (control): void => {
+        build = control
+      },
+    },
+  })
+  const preparing = harness.run.prepare()
+  await waitUntil(() => build !== undefined, 'the build started', 5_000)
+  let releaseDebuggerStop = (): void => undefined
+  harness.debug.stopGate = new Promise<void>((resolve) => {
+    releaseDebuggerStop = resolve
+  })
+  let isFirstStopSettled = false
+  const firstStop = harness.run
+    .stop()
+    .catch((error: unknown) => error)
+    .finally(() => {
+      isFirstStopSettled = true
+    })
+  // The build's own end: SIGTERM, then SIGKILL after the grace; the fake tree outlives both.
+  await waitUntil(
+    () => harness.cargo.signals.length === 1,
+    'the build was sent SIGTERM',
+    5_000,
+  )
+  await harness.buildClock.advance(EXTENSION_BUILD_KILL_GRACE_MS)
+  await waitUntil(
+    () => harness.cargo.signals.length === 2,
+    'the build was sent SIGKILL',
+    5_000,
+  )
+  await harness.buildClock.advance(EXTENSION_BUILD_KILL_GRACE_MS)
+  await waitUntil(
+    () => harness.debug.stops.length === 1,
+    'the stop reached the debugger',
+    5_000,
+  )
+
+  // Act
+  harness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+  releaseDebuggerStop()
+  // A timer the stop sets with no time left falls due at once on the hand-moved clock.
+  await waitUntil(
+    () => {
+      harness.clock.advance(0)
+      return isFirstStopSettled
+    },
+    'the first stop settled',
+    5_000,
+  )
+  const first = await firstStop
+  await preparing
+  const signalsOfFirstStop = harness.cargo.signals.length
+  const secondStop = harness.run.stop().catch((error: unknown) => error)
+  await waitUntil(
+    () => harness.cargo.signals.length === 3,
+    'the second stop signalled the tree',
+    5_000,
+  )
+  build?.exit(null)
+  harness.clock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+  const second = await secondStop
+
+  // Assert
+  assert.ok(first instanceof Error)
+  assert.equal((first as StudyError).details?.reason, 'cleanup-unconfirmed')
+  assert.equal(signalsOfFirstStop, 2)
+  assert.deepEqual(harness.cargo.signals, [
+    { kind: 'build', signal: 'SIGTERM' },
+    { kind: 'build', signal: 'SIGKILL' },
+    { kind: 'build', signal: 'SIGKILL' },
+  ])
+  assert.equal(second, undefined)
 })

@@ -514,7 +514,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
 
   /**
    * Sends one Cargo process tree `SIGKILL` again and waits for it to be gone, at most until the stop deadline.
-   * Called by {@link OwnedRustTestRun.endRemainingCargoTrees} for each tree not gone yet.
+   * Called by {@link OwnedRustTestRun.endRemainingCargoTrees} for each tree not gone yet. With the deadline passed (the preparation or the debugger used the budget up) nothing is sent: the tree stays named as not confirmed gone, and a later stop signals it within its own deadline.
    * @param tree - A tree a Cargo command of the run started.
    * @param deadlineAtMs - The stop deadline on {@link OwnedRustTestRunDependencies.runClock}.
    */
@@ -522,6 +522,8 @@ export class OwnedRustTestRun implements RustTestRuntime {
     tree: BuildProcess,
     deadlineAtMs: number,
   ): Promise<void> {
+    // A signal after the deadline would act past the stop this call reports.
+    if (this.deps.runClock.now() >= deadlineAtMs) return
     try {
       tree.signalTree('SIGKILL')
     } catch {

@@ -529,12 +529,20 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     return this.gate.isCurrentPause(generation)
   }
 
-  /** Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe. */
+  /**
+   * Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe.
+   * The deadline is read on the monotonic clock right before each signal: once it passed, nothing more is sent and the answer is unconfirmed unless the group is gone; a later stop signals again with its own budget.
+   * @param deadlineMs - The budget left; `0` sends nothing.
+   * @returns Whether the group is known to be gone.
+   * @example await adapter.terminateOwnedTree(0) // => false while lldb-dap lives, and no signal was sent
+   */
   async terminateOwnedTree(deadlineMs: number): Promise<boolean> {
     if (this.proc.isTreeGone()) return true
-    const endAt = Date.now() + Math.max(0, deadlineMs)
+    const endAt = performance.now() + Math.max(0, deadlineMs)
     const signals: Array<'SIGTERM' | 'SIGKILL'> = ['SIGTERM', 'SIGKILL']
     for (const sig of signals) {
+      // A signal after the budget is spent would act past the stop the caller reports.
+      if (performance.now() >= endAt) return this.proc.isTreeGone()
       try {
         this.proc.signalTree(sig)
       } catch {
@@ -544,14 +552,14 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
         sig === 'SIGTERM'
           ? Math.min(
               endAt,
-              Date.now() +
+              performance.now() +
                 Math.max(
                   LLDB_DAP_SIGTERM_MIN_WAIT_MS,
                   Math.floor(deadlineMs / 2),
                 ),
             )
           : endAt
-      while (Date.now() < stepUntil) {
+      while (performance.now() < stepUntil) {
         if (this.proc.isTreeGone()) return true
         await new Promise((resolve) =>
           setTimeout(
