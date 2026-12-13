@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { RUST_TEST_BUILD_TIMEOUT_MS } from '../constants'
+import type {
+  BuildProcess,
+  BuildProcessExit,
+  BuildSpawner,
+} from '../utils/buildProcessTypes'
+import { runRustCommand } from '../utils/runRustCommand'
+
+import { createLibraryClock } from './utils/libraryRouteFixture'
+
+// ------------------------------------------------------------------ stdout bounds of a Rust command
+
+/**
+ * A fake command whose leader writes `beforeExit` and exits 0 while a child keeps its tree alive; the SIGTERM that ends the leftover tree makes the child write `onTerm` first, as a child holding the stdout pipe can.
+ * @returns The spawner and the signals the tree received.
+ */
+function leaderExitsChildWritesOnTerm(beforeExit: string[], onTerm: string) {
+  const signals: string[] = []
+  const spawner: BuildSpawner = (request) => {
+    let treeIsGone = false
+    let resolveExit = (_status: BuildProcessExit): void => undefined
+    let resolveTree = (): void => undefined
+    const exited = new Promise<BuildProcessExit>(
+      (resolve) => (resolveExit = resolve),
+    )
+    const treeGone = new Promise<void>((resolve) => (resolveTree = resolve))
+    const command: BuildProcess = {
+      exited,
+      treeGone,
+      isTreeGone: () => treeIsGone,
+      signalTree(signal) {
+        signals.push(signal)
+        request.onOutput(onTerm, 'stdout')
+        treeIsGone = true
+        resolveTree()
+      },
+    }
+    for (const text of beforeExit) request.onOutput(text, 'stdout')
+    resolveExit({ code: 0, signal: null })
+    return command
+  }
+  return { spawner, signals }
+}
+
+/** Runs one command of the fake spawner with a 64-byte line bound and a 256-byte total bound, collecting its stdout lines. */
+async function runBounded(spawner: BuildSpawner, maxLineBytes = 64) {
+  const lines: string[] = []
+  const end = await runRustCommand({
+    executable: 'cargo',
+    arguments: ['test', '--no-run', '--message-format=json'],
+    cwd: '/repo',
+    environment: { PATH: '/usr/bin' },
+    timeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
+    signal: new AbortController().signal,
+    maxLineBytes,
+    maxStdoutBytes: 256,
+    onStdoutLine: (line) => lines.push(line),
+    spawner,
+    clock: createLibraryClock(),
+  })
+  return { end, lines }
+}
+
+// Value: protects=a Cargo build that exited 0 while a child kept writing past the stdout bound as its leftover tree was ended reads stdout-limit, keeping the exit code and the tree's end, so the build never takes a cut artifact list for the whole one; fails_when=the bound reached during the cleanup is forgotten and the command reads exited; why_new=runRustCommand.test.ts reaches the bound only before the exit; seam=the spawner (the leftover tree writes at its SIGTERM); no_claim=how long a real child holds the pipe
+test("stdout over its bound while an exited command's leftover tree is ended reads stdout-limit with the exit code kept", async () => {
+  // Arrange
+  const fake = leaderExitsChildWritesOnTerm(
+    ['{"reason":"compiler-artifact"}\n'],
+    `${'x'.repeat(300)}\n`,
+  )
+
+  // Act
+  const { end, lines } = await runBounded(fake.spawner)
+
+  // Assert
+  assert.equal(end.ending, 'stdout-limit')
+  assert.deepEqual(end.exit, { code: 0, signal: null })
+  assert.equal(end.treeEnded, true)
+  assert.deepEqual(fake.signals, ['SIGTERM'])
+  assert.deepEqual(lines, ['{"reason":"compiler-artifact"}'])
+})
+
+// Value: protects=an exited command whose leftover tree writes nothing more while it is ended still reads exited with its lines whole; fails_when=the check after the cleanup turns every exit with a leftover tree into stdout-limit; why_new=the leftover-tree test of runRustCommand.test.ts writes nothing at the SIGTERM either, but this one pins the same spawner as the test above; seam=the spawner; no_claim=none beyond protects
+test('an exited command whose leftover tree writes within its bound while it is ended reads exited', async () => {
+  // Arrange
+  const fake = leaderExitsChildWritesOnTerm(
+    ['{"reason":"compiler-artifact"}\n'],
+    '{"reason":"build-finished"}\n',
+  )
+
+  // Act
+  const { end, lines } = await runBounded(fake.spawner)
+
+  // Assert
+  assert.equal(end.ending, 'exited')
+  assert.deepEqual(lines, [
+    '{"reason":"compiler-artifact"}',
+    '{"reason":"build-finished"}',
+  ])
+})
+
+// Value: protects=a line that ends in CRLF is measured without its carriage return also when the CR and the LF arrive in two writes, so a line at exactly its bound is read, as it is when both arrive together; fails_when=the unfinished rest is measured with its last CR and the command ends with stdout-limit; why_new=the chunk test of runRustCommand.test.ts splits a CRLF line elsewhere and has room to spare; seam=the spawner; no_claim=a CR that is no line end (it counts once the next character shows it)
+test('a CRLF line at its byte bound split between the CR and the LF is read whole', async () => {
+  // Arrange
+  const fake = leaderExitsChildWritesOnTerm(['abc\r', '\n'], '')
+
+  // Act
+  const { end, lines } = await runBounded(fake.spawner, 3)
+
+  // Assert
+  assert.equal(end.ending, 'exited')
+  assert.deepEqual(lines, ['abc'])
+})
+
+// Value: protects=a carriage return that the next character shows is part of the line counts toward its bound; fails_when=every last CR is left out of the measure for good, so a line one byte over its bound is read; why_new=the CRLF test above only covers a CR the LF completes; seam=the spawner; no_claim=none beyond protects
+test('a carriage return inside a line counts toward the line bound once the next character comes', async () => {
+  // Arrange
+  const fake = leaderExitsChildWritesOnTerm(['abc\r', 'x\n'], '')
+
+  // Act
+  const { end, lines } = await runBounded(fake.spawner, 3)
+
+  // Assert
+  assert.equal(end.ending, 'stdout-limit')
+  assert.deepEqual(lines, [])
+})

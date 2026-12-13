@@ -47,6 +47,7 @@ export type RunRustCommandOptions = Omit<BuildSpawnRequest, 'onOutput'> & {
 
 /** Structured outcome of a channel-separated bounded Rust CLI command (`cargo metadata`, `cargo test --no-run`, `<exe> --list`). */
 export type RustCommandEnd = {
+  /** `stdout-limit` also for a command that exited while its leftover tree went on writing past a bound; `exit` then keeps that exit. */
   ending: 'exited' | 'timeout' | 'cancelled' | 'stdout-limit'
   exit: BuildProcessExit | undefined
   /** Whether no member of the command's process tree remained running when the wait ended. */
@@ -56,9 +57,20 @@ export type RustCommandEnd = {
 }
 
 /**
+ * A line as its bound measures it: without the carriage return of a CRLF line end, which belongs to the line break.
+ * Called by the framer of {@link runRustCommand} for each complete line and for the unfinished rest, whose last carriage return waits for the next character to say whether it ends the line.
+ * @param text - A line without its `\n`, or the unfinished rest of the output.
+ * @returns The text without one trailing `\r`.
+ * @example withoutLineEndReturn('abc\r') // => 'abc'
+ */
+function withoutLineEndReturn(text: string): string {
+  return text.endsWith('\r') ? text.slice(0, -1) : text
+}
+
+/**
  * Buffers raw stdout chunks into complete `\n`-terminated lines while enforcing per-line and total byte caps.
  *
- * Why it exists: Cargo's `--message-format=json` and `--list --format terse` records can split across arbitrary `data` chunks, and a noisy or malicious child must not exhaust extension-host memory.
+ * Why it exists: Cargo's `--message-format=json` and `--list --format terse` records can split across arbitrary `data` chunks, and a noisy or malicious child must not exhaust extension-host memory. The framer remembers that a bound was exceeded, so a bound reached after the command's exit (while its leftover tree is ended) still reads as one.
  * Called by {@link runRustCommand}.
  */
 function createStdoutLineFramer(
@@ -71,11 +83,14 @@ function createStdoutLineFramer(
   let totalBytes = 0
   let overflowed = false
 
+  const overflow = (): void => {
+    overflowed = true
+    onLimitExceeded()
+  }
   const emitLine = (raw: string): void => {
-    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+    const line = withoutLineEndReturn(raw)
     if (Buffer.byteLength(line, 'utf8') > maxLineBytes) {
-      overflowed = true
-      onLimitExceeded()
+      overflow()
       return
     }
     onLine(line)
@@ -86,8 +101,7 @@ function createStdoutLineFramer(
       if (overflowed || !chunk) return
       totalBytes += Buffer.byteLength(chunk, 'utf8')
       if (totalBytes > maxStdoutBytes) {
-        overflowed = true
-        onLimitExceeded()
+        overflow()
         return
       }
       const combined = remainder + chunk
@@ -97,10 +111,12 @@ function createStdoutLineFramer(
         if (overflowed) return
         emitLine(line)
       }
-      if (Buffer.byteLength(remainder, 'utf8') > maxLineBytes) {
-        overflowed = true
-        onLimitExceeded()
-      }
+      // A last carriage return may be the first half of a CRLF the next chunk completes, so it is not counted yet.
+      if (
+        Buffer.byteLength(withoutLineEndReturn(remainder), 'utf8') >
+        maxLineBytes
+      )
+        overflow()
     },
     finish(): void {
       if (overflowed || !remainder) return
@@ -108,7 +124,24 @@ function createStdoutLineFramer(
       remainder = ''
       emitLine(final)
     },
+    /** Whether a bound was exceeded at any time, also after the command exited. */
+    hasOverflowed: (): boolean => overflowed,
   }
+}
+
+/**
+ * Says how a command ended once its tree was ended and its output read to the end: an exit whose stdout went over a bound meanwhile (a child that kept the pipe open wrote on while the leftover tree was ended) is no clean exit.
+ * Called by {@link runRustCommand} after the cleanup and the framer's last line.
+ * @param ending - What ended the wait first.
+ * @param hasOverflowed - Whether stdout went over a bound at any time.
+ * @returns `stdout-limit` for an exit whose stdout went over a bound, else the first ending; a timeout or a cancellation keeps its own word.
+ * @example endingAfterCleanup('exited', true) // => 'stdout-limit'
+ */
+function endingAfterCleanup(
+  ending: RustCommandEnd['ending'],
+  hasOverflowed: boolean,
+): RustCommandEnd['ending'] {
+  return ending === 'exited' && hasOverflowed ? 'stdout-limit' : ending
 }
 
 /**
@@ -189,7 +222,12 @@ export async function runRustCommand(
         ? true
         : await endBuildTree(proc, clock)
     if (ending === 'exited') framer.finish()
-    return { ending, exit, treeEnded, stderrTail: stderr.finish() }
+    return {
+      ending: endingAfterCleanup(ending, framer.hasOverflowed()),
+      exit,
+      treeEnded,
+      stderrTail: stderr.finish(),
+    }
   } finally {
     budget.abort()
     cancellation.release()
