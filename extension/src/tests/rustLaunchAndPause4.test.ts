@@ -19,6 +19,7 @@ import type { ExpectedLldbLaunch } from '../lldbDebugAdapter'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture, RustTestView } from '../rustTestRuntimeTypes'
+import { inspectRustVariables } from '../utils/inspectRustVariables'
 import { LldbSessionGate } from '../utils/lldbSessionGate'
 import type { CheckedRustStop } from '../utils/planRustTestExecution'
 import { projectRustTestState } from '../utils/projectRustTestState'
@@ -1250,4 +1251,81 @@ test('a message at the bound followed by the next one in the same chunk reads bo
     events.map((event) => event.event),
     ['output', 'exited'],
   )
+})
+
+/** A local `entry` whose fields are a name that marks its sibling secret (`name: "sid"`) and the secret `value`, whose own field is `raw`. */
+const SECRET_ENTRY: Record<number, DebugProtocol.Variable[]> = {
+  1: [
+    {
+      name: 'entry',
+      value: '{name:"sid", value:{raw:"abc123"}}',
+      type: 'store::Entry',
+      variablesReference: 30,
+    },
+  ],
+  30: [
+    { name: 'name', value: '"sid"', type: '&str', variablesReference: 0 },
+    {
+      name: 'value',
+      value: '{raw:"abc123"}',
+      type: 'store::EntryValue',
+      variablesReference: 40,
+    },
+  ],
+  40: [{ name: 'raw', value: '"abc123"', type: '&str', variablesReference: 0 }],
+}
+
+// protects=the type of a path below a value a sibling names secret reads unavailable instead of the secret value's own type under the child's path, and the value of such a path reads the mask with no type, while the secret value's own fields are never read (hosted review on PR 444, inspectRustVariables.ts line 92); fails_when=the walk returns the parent variable and its type is reported as the child's; no_claim=the type the debugger would give the child
+test('a path below a value a sibling names secret reads its type unavailable and its value masked with no type', async () => {
+  // Arrange
+  const requested: number[] = []
+  const read = async (reference: number) => {
+    requested.push(reference)
+    return SECRET_ENTRY[reference] ?? []
+  }
+
+  // Act
+  const result = await inspectRustVariables(
+    read,
+    [{ name: 'Locals', variablesReference: 1, expensive: false }],
+    [
+      { path: 'entry.value.raw', mode: 'type', required: true },
+      { path: 'entry.value.raw', mode: 'value', required: true },
+    ],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(result, {
+    facts: [{ path: 'entry.value.raw', mode: 'value', display: '[masked]' }],
+    unavailable: ['type:entry.value.raw'],
+  })
+  assert.deepEqual(requested, [1, 30])
+})
+
+// protects=the secret value's own type inspection still reads its type, since a type is never masked by a sibling; fails_when=the fix for paths below it also drops the type of the value itself; no_claim=other secret shapes
+test('the type of a value a sibling names secret still reads its own type', async () => {
+  // Arrange
+  const read = async (reference: number) => SECRET_ENTRY[reference] ?? []
+
+  // Act
+  const result = await inspectRustVariables(
+    read,
+    [{ name: 'Locals', variablesReference: 1, expensive: false }],
+    [{ path: 'entry.value', mode: 'type', required: true }],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(result, {
+    facts: [
+      {
+        path: 'entry.value',
+        mode: 'type',
+        display: 'store::EntryValue',
+        type: 'store::EntryValue',
+      },
+    ],
+    unavailable: [],
+  })
 })

@@ -66,14 +66,21 @@ function findVariableWithSiblingMask(
   return { variable, siblingSecret: secretIndexes.has(index) }
 }
 
-/** Walks one declared dot-separated path (`order.customer`) through allowlisted Rust local scopes without calling DAP `evaluate`. */
+/** What the walk of one declared path reached: the path's own variable, with whether a sibling names it a secret, or a point below a value a sibling names secret, where nothing of the path was read. */
+type WalkedRustPath =
+  | {
+      kind: 'variable'
+      variable: DebugProtocol.Variable
+      siblingSecret: boolean
+    }
+  | { kind: 'below-secret' }
+
+/** Walks one declared dot-separated path (`order.customer`) through allowlisted Rust local scopes without calling DAP `evaluate`; it stops at a value a sibling names secret and never reads that value's children. */
 async function walkRustPath(
   read: RustVariablesRequester,
   scopes: readonly DebugProtocol.Scope[],
   path: string,
-): Promise<
-  { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined
-> {
+): Promise<WalkedRustPath | undefined> {
   const [root = '', ...segments] = path.split('.')
   let current:
     { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined
@@ -88,31 +95,31 @@ async function walkRustPath(
   if (!current) return undefined
   for (const segment of segments) {
     // Never expand children of a sibling-secret variable.
-    if (current.siblingSecret)
-      return { variable: current.variable, siblingSecret: true }
+    if (current.siblingSecret) return { kind: 'below-secret' }
     const children = await read(current.variable.variablesReference)
     const next = findVariableWithSiblingMask(children, segment)
     if (!next) return undefined
     current = next
   }
-  return current
+  return { kind: 'variable', ...current }
 }
 
 /**
  * Turns one walked variable into its fact, its display as the chat receives it: the value or type masked, then its private folders hidden and its backslashes and control characters escaped ({@link formatRustTextForChat}), the type kept when short enough.
  * Called by {@link inspectRustVariables} for each declared inspection.
  * @param inspection - The declared path and mode.
- * @param match - The variable the path reached, and whether a sibling names it a secret.
+ * @param walked - What the walk reached: the path's variable and whether a sibling names it a secret, or a point below a secret value.
  * @param hideRoots - Hides the window's private folders in the display.
- * @returns The fact, or `undefined` when the path reached nothing, nothing displayable, or a display (as shown) or path over its limit.
- * @example factOf({ path: 'typo', mode: 'value', required: true }, { variable: { name: 'typo', value: '"lenght"', type: '&str', variablesReference: 0 }, siblingSecret: false }, (text) => text) // => { path: 'typo', mode: 'value', display: '"lenght"', type: '&str' }
+ * @returns The fact, or `undefined` when the path reached nothing, nothing displayable, or a display (as shown) or path over its limit. Below a secret value a value reads the mask with no type, and a type reads `undefined` (unavailable): the secret value's own type is no type of the declared path.
+ * @example factOf({ path: 'typo', mode: 'value', required: true }, { kind: 'variable', variable: { name: 'typo', value: '"lenght"', type: '&str', variablesReference: 0 }, siblingSecret: false }, (text) => text) // => { path: 'typo', mode: 'value', display: '"lenght"', type: '&str' }
  */
 function factOf(
   inspection: RepositoryInspection,
-  match:
-    { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined,
+  walked: WalkedRustPath | undefined,
   hideRoots: (text: string) => string,
 ): NodeTestFact | undefined {
+  if (walked?.kind === 'below-secret') return belowSecretFactOf(inspection)
+  const match = walked
   const rawDisplay =
     inspection.mode === 'type' ? match?.variable.type : match?.variable.value
   if (!match || rawDisplay === undefined) return undefined
@@ -133,6 +140,22 @@ function factOf(
     display,
     ...keptTypeOf(match.variable.type),
   }
+}
+
+/**
+ * Gives the fact of a declared path below a value a sibling names secret, where nothing of the path was read: a value reads the mask with no type, a type reads nothing (unavailable), since the secret value's own type is no type of the path.
+ * Called by {@link factOf}.
+ * @param inspection - The declared path and mode.
+ * @returns The masked value fact, or `undefined` for a type inspection or a path over its limit.
+ * @example belowSecretFactOf({ path: 'entry.value.raw', mode: 'value', required: true }) // => { path: 'entry.value.raw', mode: 'value', display: '[masked]' }
+ */
+function belowSecretFactOf(
+  inspection: RepositoryInspection,
+): NodeTestFact | undefined {
+  return inspection.mode === 'value' &&
+    inspection.path.length <= NODE_TEST_FACT_PATH_LIMIT_CHARS
+    ? { path: inspection.path, mode: 'value', display: REDACTION_MASK }
+    : undefined
 }
 
 /**
