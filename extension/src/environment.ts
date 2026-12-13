@@ -1027,8 +1027,9 @@ export async function createEnvironment(
         debugger: new VscodeRustLldbDebugger(lldbAdapterHost),
         editor: vscode,
         prepareOutputTerminalPlace: presentation?.prepareOutputTerminalPlace,
-        ...(privateRoots ? { privateRoots } : {}),
-        ...(history ? { history } : {}),
+        // Both are optional for the run: it reads an absent one and an undefined one alike.
+        privateRoots,
+        history,
         runClock: {
           now: () => performance.now(),
           set: REAL_DEADLINE_TIMERS.set,
