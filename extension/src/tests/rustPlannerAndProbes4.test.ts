@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { RUST_TEST_BUILD_TIMEOUT_MS } from '../constants'
+import { StudyError } from '../errors'
 import type {
   BuildProcess,
   BuildProcessExit,
@@ -9,6 +10,7 @@ import type {
 } from '../utils/buildProcessTypes'
 import { buildAndVerifyRustTestBinary } from '../utils/buildRustTestBinary'
 import { parseRustTestOutput } from '../utils/parseRustTestOutput'
+import { planRustTestExecution } from '../utils/planRustTestExecution'
 import {
   probeRustToolchain,
   type RustToolProbe,
@@ -17,7 +19,11 @@ import { runRustCommand } from '../utils/runRustCommand'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
 import { createRustSpawner } from './utils/rustCommandSpawner'
-import { createRustWorkspace, rustPlan } from './utils/rustWorkspaceFixture'
+import {
+  createRustWorkspace,
+  rustConfiguration,
+  rustPlan,
+} from './utils/rustWorkspaceFixture'
 
 // ------------------------------------------------------------------ stdout bounds of a Rust command
 
@@ -415,4 +421,55 @@ test('a cargo that no absolute PATH folder holds is probed in CARGO_HOME and nev
     '/srv/cargo-home/bin/cargo --version',
     '/srv/cargo-home/bin/rustc --version',
   ])
+})
+
+// ------------------------------------------------------------------ a test file two targets share as their root
+
+// Value: protects=a test file that two targets of its package name as their root (two `[[test]]` entries with one path) is refused as target-ambiguous naming exactly those two when no target is declared, instead of falling through to the package's library, which may not compile the file at all; fails_when=several exact root matches go on to the place-based guess and the library is planned; why_new=planRustTestExecution.test.ts covers one root or none; seam=the metadata the fake Cargo prints; no_claim=how Cargo itself builds two targets with one root
+test('a test file two targets share as their root is refused as target-ambiguous naming those two when no target is declared', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const metadata: {
+    packages: Array<{
+      name: string
+      targets: Array<{ name: string; kind: string[]; src_path: string }>
+    }>
+  } = JSON.parse(workspace.metadataJson())
+  const sharedRoot = workspace.file('crates/types/src/levenshtein.rs')
+  metadata.packages[0]?.targets.push(
+    { name: 'api', kind: ['test'], src_path: sharedRoot },
+    { name: 'smoke', kind: ['test'], src_path: sharedRoot },
+  )
+  const cargo = createRustSpawner(workspace, {
+    metadata: (control) => {
+      control.stdout(`${JSON.stringify(metadata)}\n`)
+      control.exit(0)
+    },
+  })
+
+  // Act
+  const failure = await planRustTestExecution(
+    workspace.root,
+    'cargo',
+    rustConfiguration(workspace),
+    new AbortController().signal,
+    { spawner: cargo.spawner, clock: createLibraryClock(), env: {} },
+  ).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
+  assert.deepEqual(failure.details, {
+    reason: 'target-ambiguous',
+    sideEffects: 'none',
+    package: 'fallow-types',
+    path: 'crates/types/src/levenshtein.rs',
+    candidates: [
+      { kind: 'test', name: 'api' },
+      { kind: 'test', name: 'smoke' },
+    ],
+  })
 })

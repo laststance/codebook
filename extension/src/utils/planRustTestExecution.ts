@@ -458,7 +458,32 @@ function selectDeclaredTarget(
   return firstDeclared
 }
 
-/** Selects the exact Cargo target (`lib`, `bin`, or integration `test`) for `testFileRealPath` inside `pkg`: the declared one unless the file is another target's root ({@link selectDeclaredTarget}), else the one target the file's place names. */
+/**
+ * The refusal of a test file that more than one target of its package could compile, when the configuration declares no target.
+ * Called by {@link selectTarget}.
+ * @param pkg - The owning workspace package.
+ * @param declaredTestFile - The test file as declared, for the sentence.
+ * @param candidates - The targets that could compile it.
+ * @returns `RUST_TEST_SOURCE_REFUSED` with `target-ambiguous`, the package, the path and the candidates by kind and name.
+ * @example ambiguousTarget(core, 'crates/core/src/shared_tests.rs', roots).details?.candidates // => [{ kind: 'test', name: 'api' }, { kind: 'test', name: 'smoke' }]
+ */
+function ambiguousTarget(
+  pkg: ResolvedPackage,
+  declaredTestFile: string,
+  candidates: ResolvedPackage['targets'],
+): StudyError {
+  return rustSourceRefusal(
+    'target-ambiguous',
+    `Multiple Cargo targets in "${pkg.name}" could compile "${declaredTestFile}"; declare target explicitly.`,
+    {
+      package: pkg.name,
+      path: declaredTestFile,
+      candidates: candidates.map(({ kind, name }) => ({ kind, name })),
+    },
+  )
+}
+
+/** Selects the exact Cargo target (`lib`, `bin`, or integration `test`) for `testFileRealPath` inside `pkg`: the declared one unless the file is another target's root ({@link selectDeclaredTarget}), else the one target whose root the file is, else the one target the file's place names. */
 function selectTarget(
   pkg: ResolvedPackage,
   testFileRealPath: string,
@@ -472,6 +497,8 @@ function selectTarget(
     return selectDeclaredTarget(pkg, declaredTarget, roots, declaredTestFile)
   // Exact src_path match wins immediately (handles integration tests `tests/*.rs`, `src/lib.rs`, `src/main.rs`, `src/bin/*.rs`).
   if (roots.length === 1 && roots[0]) return roots[0]
+  // Several targets share the file as their root (two `[[test]]` entries naming one path): only a declared target says which one runs it.
+  if (roots.length > 1) throw ambiguousTarget(pkg, declaredTestFile, roots)
   // Non-root module inside `src/` (e.g. `src/parser.rs`) belongs to `lib` or `bin` targets of this package.
   const relFromPkg = relative(pkg.root, testFileRealPath).replaceAll('\\', '/')
   const inSrc = relFromPkg.startsWith('src/')
@@ -487,15 +514,7 @@ function selectTarget(
       `Package "${pkg.name}" has no testable Cargo target for "${declaredTestFile}".`,
       { package: pkg.name, path: declaredTestFile },
     )
-  throw rustSourceRefusal(
-    'target-ambiguous',
-    `Multiple Cargo targets in "${pkg.name}" could compile "${declaredTestFile}"; declare target explicitly.`,
-    {
-      package: pkg.name,
-      path: declaredTestFile,
-      candidates: candidates.map(({ kind, name }) => ({ kind, name })),
-    },
-  )
+  throw ambiguousTarget(pkg, declaredTestFile, candidates)
 }
 
 /**
