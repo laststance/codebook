@@ -234,12 +234,13 @@ function keyBlockHoldStart(text: string): number {
 
 /**
  * Finds where a terminal escape sequence that a text cuts off begins: from its last introducer up to `end` the text holds only the introducer, parameters and intermediates ({@link UNFINISHED_SEQUENCE}), so the final character is still to come.
- * Why: a token right after a sequence reads as starting a word only when the sequence is seen whole ({@link secretStartBoundary}); a blank inside the sequence would otherwise end the word there, and a carry cut inside it would leave the token after a bare letter. Called by {@link holdStart} for the text's end and by {@link carryStart} for a release's cut.
+ * Why: a token right after a sequence reads as starting a word only when the sequence is seen whole ({@link secretStartBoundary}); a blank inside the sequence would otherwise end the word there, and a carry cut inside it would leave the token after a bare letter. Called by {@link holdStart} for the last word's start and by {@link carryStart} for a release's cut.
  * @param text - The text.
  * @param end - Where the text is cut.
  * @returns The introducer's index, or `undefined` when no sequence is cut off at `end`.
  * @example
  * unfinishedSequenceStart('ok \u001b[ ', 6) // => 3
+ * unfinishedSequenceStart('ok \u001b[2 q', 7) // => 3
  * unfinishedSequenceStart('ok \u001b[32m', 8) // => undefined
  */
 function unfinishedSequenceStart(
@@ -258,20 +259,21 @@ function unfinishedSequenceStart(
 
 /**
  * Finds where the text that may still grow into a secret begins; everything before it can be released.
- * The earliest of: the last word, always (so every token, URL and query value is judged whole, whatever its shape); the unfinished last line while it may become a Cookie or Authorization line; a `Bearer` word and the token after it; an unfinished terminal escape sequence; an open private-key block. Called by {@link createOutputRedactor} for each write.
+ * The earliest of: the last word, always (so every token, URL and query value is judged whole, whatever its shape), from the introducer of a terminal escape sequence whose blank ends the text before it (an unfinished sequence, or a complete one such as `ESC[2 q` right before the word, so the word is judged after the whole sequence); the unfinished last line while it may become a Cookie or Authorization line; a `Bearer` word and the token after it; an open private-key block. Called by {@link createOutputRedactor} for each write.
  * @param text - Held text plus the new chunk.
  * @returns The index of the earliest possibly incomplete secret, or `text.length` when the text ends in whitespace and nothing else needs holding.
  * @example
  * holdStart('ok ghp_abc') // => 3
  * holdStart('ok plain')   // => 3
  * holdStart('ok plain ')  // => 9
+ * holdStart('ok \u001b[2 q') // => 3
  */
 function holdStart(text: string): number {
+  const wordStart = afterLastWhitespace(text)
   return Math.min(
-    afterLastWhitespace(text),
+    unfinishedSequenceStart(text, wordStart) ?? wordStart,
     shapedLineHoldStart(text),
     TRAILING_BEARER.exec(text)?.index ?? text.length,
-    unfinishedSequenceStart(text, text.length) ?? text.length,
     keyBlockHoldStart(text),
   )
 }
@@ -417,7 +419,7 @@ function opensPrivateKeyBlock(overflow: string): boolean {
 
 /**
  * Makes the stateful redactor of one output channel (stdout or stderr), so a secret split over chunks is still masked before the output is cut, split or saved.
- * Each write releases its text up to and including the last whitespace character; the word after it waits for more text ({@link holdStart}), so every token, URL and query value is judged whole, also when a chunk ends right after its first character. A word shows once a blank, a line break or the stream's end completes it. An unfinished line that may still become a Cookie or Authorization line waits for its break, a `Bearer` word for its token, an unfinished terminal escape sequence for its end and a private-key block for its END marker. What waits is bounded by {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}; past that, held text with a secret start, or a line that still looks like a credential, fails closed (released as {@link REDACTION_MASK}, the rest of that token, line or private-key block dropped) and any other run is released with a short carry. Called by {@link captureProcessOutput}, the development server launcher, {@link maskSavedOutputEntries}, {@link createBuildOutputTail} and {@link OwnedRustTestRun} for each channel, before any truncation or event split.
+ * Each write releases its text up to and including the last whitespace character; the word after it waits for more text ({@link holdStart}), so every token, URL and query value is judged whole, also when a chunk ends right after its first character. A word shows once a blank, a line break or the stream's end completes it. An unfinished line that may still become a Cookie or Authorization line waits for its break, a `Bearer` word for its token, an unfinished terminal escape sequence for its end (a complete one that holds a blank waits with the word right after it) and a private-key block for its END marker. What waits is bounded by {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}; past that, held text with a secret start, or a line that still looks like a credential, fails closed (released as {@link REDACTION_MASK}, the rest of that token, line or private-key block dropped) and any other run is released with a short carry. Called by {@link captureProcessOutput}, the development server launcher, {@link maskSavedOutputEntries}, {@link createBuildOutputTail} and {@link OwnedRustTestRun} for each channel, before any truncation or event split.
  * @returns A fresh {@link OutputRedactor}; one per channel, never shared.
  * @example
  * const redactor = createOutputRedactor()
