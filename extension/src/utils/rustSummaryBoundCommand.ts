@@ -1,14 +1,17 @@
 import { RUST_SUMMARY_NESTING_LIMIT } from '../constants'
 
 /**
- * The Python source that bounds how deeply rustc's LLDB formatters nest one summary, as it was verified in the real debugger (`lldb-dap` of LLVM 21.0.0 with toolchain 1.100.0).
- * It wraps `lldb_providers.aggregate_field_summary`, which builds a struct's summary from the summary of every field with no limit on nesting and follows references: past {@link RUST_SUMMARY_NESTING_LIMIT} levels each field reads `…` (written `…` inside the Python string, so the source stays ASCII). It changes nothing when that function does not exist (older and future toolchains) or is already wrapped. It holds no double quote and no backslash besides that escape.
+ * The Python source that bounds how deeply rustc's LLDB formatters nest one summary; the real debugger (`lldb-dap` of LLVM 21.0.0 with toolchain 1.100.0) verified the wrapper's shape, and the SHA-256 that `rustSummaryBound.test.ts` pins names the source a native check verifies.
+ * It wraps `lldb_providers.aggregate_field_summary`, which builds a struct's summary from the summary of every field with no limit on nesting and follows references: past {@link RUST_SUMMARY_NESTING_LIMIT} levels each field reads `…` (written `…` inside the Python string, so the source stays ASCII). The wrapper is a generator, so it changes nothing when that function does not exist (older and future toolchains), is no generator function (a toolchain whose function returns a string or a list), or is already wrapped. It holds no double quote and no backslash besides that escape.
  */
-export const RUST_SUMMARY_BOUND_SOURCE = `import sys
+export const RUST_SUMMARY_BOUND_SOURCE = `import inspect
+import sys
 def _codebook_bound_rust_summaries(limit):
     providers = sys.modules.get('lldb_providers')
     original = getattr(providers, 'aggregate_field_summary', None)
     if original is None or getattr(original, 'codebook_bound', False):
+        return
+    if not inspect.isgeneratorfunction(original):
         return
     state = {'depth': 0}
     def bounded(valobj, _dict):
@@ -35,7 +38,7 @@ _codebook_bound_rust_summaries(${RUST_SUMMARY_NESTING_LIMIT})
  *
  * @returns The init command.
  * @example
- * rustSummaryBoundCommand() // => 'script exec("import sys\\ndef _codebook_bound_rust_summaries(limit):\\n …")'
+ * rustSummaryBoundCommand() // => 'script exec("import inspect\\nimport sys\\ndef _codebook_bound_rust_summaries(limit):\\n …")'
  */
 export function rustSummaryBoundCommand(): string {
   return `script exec(${JSON.stringify(RUST_SUMMARY_BOUND_SOURCE)})`

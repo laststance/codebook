@@ -52,7 +52,7 @@ def nested(levels):
 
 /**
  * Runs the init command's Python the way LLDB's `script` command does (the text after `script `), `runs` times, then prints what the stand-in module reads: the summary of a struct ten levels deep, whether the module still has `aggregate_field_summary`, and whether the second run left the first wrapper in place.
- * argv: the folder of the stand-in module, the file holding the init command, the number of runs, and `absent` to delete the function before the runs.
+ * argv: the folder of the stand-in module, the file holding the init command, the number of runs, and `absent` to delete the function before the runs, or `list` to replace it before the runs with one that returns the fields' summaries as a list instead of yielding them.
  */
 const DRIVER = `import json
 import sys
@@ -61,6 +61,10 @@ import lldb_providers
 command = open(sys.argv[2]).read()
 if sys.argv[4] == 'absent':
     del lldb_providers.aggregate_field_summary
+if sys.argv[4] == 'list':
+    def listed_fields(valobj, _dict):
+        return [child.name + ':' + lldb_providers.summary(child, _dict) for child in valobj.children]
+    lldb_providers.aggregate_field_summary = listed_fields
 first = None
 for run in range(int(sys.argv[3])):
     exec(command[len('script '):])
@@ -112,13 +116,13 @@ function hasPython(): Promise<boolean> {
  * Writes the stand-in module, the driver and the bound command into a new folder and runs the driver.
  * @param context - The test, which removes the folder at its end.
  * @param runs - How many times the command runs.
- * @param mode - `absent` deletes `aggregate_field_summary` before the runs.
+ * @param mode - `absent` deletes `aggregate_field_summary` before the runs; `list` replaces it with a function that returns a list.
  * @returns The driver's report.
  */
 async function runBoundUnderPython(
   context: TestContext,
   runs: number,
-  mode: 'present' | 'absent' = 'present',
+  mode: 'present' | 'absent' | 'list' = 'present',
 ): Promise<DriverReport> {
   const folder = await mkdtemp(join(tmpdir(), 'codebook-rust-bound-'))
   context.after(() => removeTestFolder(folder))
@@ -214,7 +218,7 @@ test('a toolchain without a formatter file gets no summary bound', async (contex
   assert.equal(harness.run.view().prettyPrintersLoaded, false)
 })
 
-// protects=the bound command is one line that hands the debugger's Python exactly the source verified in the real debugger (SHA-256 of the verified file pinned), as one JSON string literal Python reads unchanged: ASCII, no double quote, the ellipsis written as an escape; fails_when=the source drifts by a byte, the limit is not 3, or the command breaks into lines; no_claim=that LLDB runs it (the native probe did)
+// protects=the bound command is one line that hands the debugger's Python exactly the pinned source (its SHA-256 names the source the native check runs in the real debugger), as one JSON string literal Python reads unchanged: ASCII, no double quote, the ellipsis written as an escape; fails_when=the source drifts by a byte, the limit is not 3, or the command breaks into lines; no_claim=that LLDB runs this source (the native probe ran the source without the generator check; the native check of this source is the driving agent's)
 test('the summary bound command is one line carrying the verified Python source', () => {
   // Arrange
   const command = rustSummaryBoundCommand()
@@ -231,7 +235,7 @@ test('the summary bound command is one line carrying the verified Python source'
   assert.equal(decoded, RUST_SUMMARY_BOUND_SOURCE)
   assert.equal(
     createHash('sha256').update(RUST_SUMMARY_BOUND_SOURCE).digest('hex'),
-    'bfb89cd14266d6acfb35101472d149a34814900b990d65e79fe690d39c72ff1e',
+    'c7233d540f725ec502cfefe0e3b9f2c497e0d4d0db6fda1e3815e281ab20be02',
   )
   assert.match(RUST_SUMMARY_BOUND_SOURCE, /^[\x20-\x7e\n]*$/)
   assert.equal(RUST_SUMMARY_BOUND_SOURCE.includes('"'), false)
@@ -269,6 +273,22 @@ test('a formatter module without aggregate_field_summary is left alone by the bo
   assert.deepEqual(report, {
     summary: null,
     hasFunction: false,
+    wrappedOnce: true,
+  })
+})
+
+// protects=a toolchain whose `aggregate_field_summary` returns a list instead of yielding (no generator function) is left as it is: the generator wrapper would change what the function returns for every caller, so the summaries read as that toolchain writes them, unbounded; fails_when=the wrapper is installed over a function that is no generator; no_claim=which toolchains ship such a function (1.100.0's is a generator)
+test('a formatter module whose aggregate_field_summary returns a list is left alone by the bound', async (context) => {
+  // Arrange
+  if (!(await hasPython())) return context.skip('python3 is not on PATH')
+
+  // Act
+  const report = await runBoundUnderPython(context, 1, 'list')
+
+  // Assert
+  assert.deepEqual(report, {
+    summary: '{l1:{l2:{l3:{l4:{l5:{l6:{l7:{l8:{l9:{l10:0}}}}}}}}}}',
+    hasFunction: true,
     wrappedOnce: true,
   })
 })
