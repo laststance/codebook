@@ -25,6 +25,8 @@ type NodeRunReplayTraits = {
   thread: 'server' | 'script' | 'rustTest'
   /** The end region of a replay closed by an end, before its `end` and at the last event of a history that ended with none; a server replay has a response region instead. */
   end?: { notYet: string; notRecorded: string }
+  /** Whether a standard-error line reading like a Node inspector notice is the debugger's own and folds into the muted count ({@link indexNodeTestOutput}); a Rust test runs under no Node inspector, so such a line is its own output. */
+  foldsNodeInspectorLines: boolean
 }
 
 /** The traits of each replay a server-shaped model presents, the one table every switch by its profile reads, so no lookup grows a branch per profile. */
@@ -35,6 +37,7 @@ const NODE_RUN_REPLAY_TRAITS: Record<NodeRunProfile, NodeRunReplayTraits> = {
     kind: 'server',
     placeholder: NODE_RECORDED_SOURCE_TEXT.serverPlaceholder,
     thread: 'server',
+    foldsNodeInspectorLines: true,
   },
   'node-script': {
     text: NODE_SCRIPT_REPLAY_TEXT,
@@ -47,6 +50,7 @@ const NODE_RUN_REPLAY_TRAITS: Record<NodeRunProfile, NodeRunReplayTraits> = {
       notRecorded:
         'No end was recorded: the history ended before the script ended.',
     },
+    foldsNodeInspectorLines: true,
   },
   'rust-test': {
     text: RUST_TEST_REPLAY_TEXT,
@@ -59,6 +63,7 @@ const NODE_RUN_REPLAY_TRAITS: Record<NodeRunProfile, NodeRunReplayTraits> = {
       notRecorded:
         'No end was recorded: the history ended before the test ended.',
     },
+    foldsNodeInspectorLines: false,
   },
 }
 

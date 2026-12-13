@@ -59,6 +59,7 @@ export type NodeTestOutputIndex = {
  * Reads a test replay's output entries once into lines, so the Application pane can show the output up to any selected event without reading every entry again (S1-2); called by the Study workspace once per opened test replay.
  * A line-state machine joins the entries: a chunk of the same channel continues an unfinished line, a chunk of the other channel ends it first, and the Node inspector's own standard-error lines are counted instead of shown, each judged by the text its line ends with (a line feed, the other channel or the output's end), also at the entries that left it unfinished, so where an entry ended never shows a part of the debugger's address; the entries' terminal controls were removed before, across the entries of each channel ({@link stripOutputEntries}). Each line is kept as the offsets of its text in one shared body (F149).
  * @param entries - The shown history's events in sequence order ({@link sanitizeNodeTestHistory} removed their terminal controls, once); only output entries are read.
+ * @param foldsInspectorLines - `false` for output no Node inspector wrote into (a Rust test's), whose lines reading like its notices are the program's own and show as every other line.
  * @returns The index: the output entries' sequences, the shown text, the complete lines' offsets and channels, their running totals and what each output entry leaves behind.
  * @example
  * indexNodeTestOutput([{ type: 'output', sequence: 1, elapsedMs: 5, channel: 'stdout', text: 'RUN\nok' }]).after[0]
@@ -68,6 +69,7 @@ export type NodeTestOutputIndex = {
  */
 export function indexNodeTestOutput(
   entries: readonly OutputReadableEntry[],
+  foldsInspectorLines = true,
 ): NodeTestOutputIndex {
   const outputEntries = entries.filter((entry) => entry.type === 'output')
   // The output is shown text already: stripping it again would pass over the whole output for nothing (F315, F339).
@@ -86,6 +88,7 @@ export function indexNodeTestOutput(
     inspectorLines = 0
   /** Tells whether a line, as far as it goes, is one of the Node inspector's own standard-error lines ({@link isNodeInspectorLine}). */
   const isInspectorLine = (line: NodeTestOutputPendingLine): boolean =>
+    foldsInspectorLines &&
     line.channel === 'stderr' &&
     isNodeInspectorLine(body.slice(line.start, line.end))
   /** Counts an inspector line at the earlier entries that left it unfinished instead of showing it there, so a line is judged by the text it ends with, and an entry that ended inside the debugger's address shows none of it. */

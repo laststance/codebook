@@ -32,7 +32,7 @@ export type ServerReplayPresentation = {
   history: NodeTestHistoryIndex
   /** The same entries as the surfaces print them. */
   shown: NodeTestHistoryIndex
-  /** The shown output read once ({@link indexNodeTestOutput}). */
+  /** The shown output read once ({@link indexNodeTestOutput}); Node inspector notices fold into a muted count except in a Rust test replay. */
   outputIndex: NodeTestOutputIndex
   /** Why the capture is partial or interrupted, every reason, for the replay's capture-reason line. */
   captureReasons: readonly string[]
@@ -283,7 +283,11 @@ export function adaptServerReplay(
     shownModel,
     history: toTestShapedHistory(model),
     shown,
-    outputIndex: indexNodeTestOutput(shown.entries),
+    // A Rust test's standard error that reads like a Node inspector notice is the test's own, so its replay shows it.
+    outputIndex: indexNodeTestOutput(
+      shown.entries,
+      nodeRunReplayTraits(model).foldsNodeInspectorLines,
+    ),
     captureReasons,
     ...(noResponseReason ? { noResponseReason } : {}),
   }

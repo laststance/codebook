@@ -295,6 +295,44 @@ test('the Application pane of a Rust test replay shows the verdict only once the
   }
 })
 
+// protects=the Application pane of a Rust test replay shows a standard-error line the test printed that reads exactly like a Node inspector notice (`Debugger attached.`) as one of the test's own lines, with no muted inspector count; fails_when=the replay folds that line into "Node inspector line not shown" as a Node replay folds the inspector's own notices, so the learner loses a line the test printed; no_claim=the live run's output terminal and the chat's output tail
+test('a Rust test replay shows a standard-error line that reads like a Node inspector notice as the test output it is', async (context) => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const repository = repositoryOf(harness)
+    const { studyId } = await runRustTestHistory(
+      context,
+      {
+        ...TWO_STOPS_PASSED,
+        output: [
+          'running 1 test\n',
+          { channel: 'stderr', text: 'Debugger attached.\n' },
+        ],
+      },
+      repository,
+    )
+    const sequences = await sequencesOf(repository, studyId)
+    await openServerReplay(harness, studyId)
+
+    // Act
+    await selectEvent(harness, studyId, sequences.end)
+    const atEnd = shownApplicationView(harness)
+
+    // Assert
+    assert.deepEqual(
+      atEnd?.lines.map(({ channel, text }) => ({ channel, text })),
+      [
+        { channel: 'stdout', text: 'running 1 test' },
+        { channel: 'stderr', text: 'Debugger attached.' },
+      ],
+    )
+    assert.equal(atEnd?.inspector, undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
 // protects=a Rust test replay of a run Codebook stopped at its first stop opens, names why it is partial, and at its end says the test was stopped with the stop it never reached; fails_when=the partial replay does not open, reads complete, or hides the unreached stop; no_claim=the wording of the seal's reasons beyond naming them
 test('a Rust test replay of a stopped run opens partial and names the stop it never reached', async (context) => {
   // Arrange
