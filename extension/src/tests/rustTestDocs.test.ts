@@ -3,6 +3,10 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
+import {
+  RUST_TEST_END_FAILURE_CODES,
+  RUST_TEST_FAILURE_REASONS,
+} from '../constants'
 import { ERROR_RECOVERY } from '../errors'
 import { rustTestHelp } from '../rustTestHelp'
 
@@ -23,6 +27,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
   // Act
   const missing = [
     '## Run a Rust crate test',
+    // pregate-literal: API_VERSION=1.52 names API 1.52, the API that introduced the rust-test profile, which stays 1.52 after the current API moved on
     "The `rust-test` profile (Codebook 0.2.172.0, MCP API 1.52) compiles one test of the opened Cargo workspace and runs it under Codebook's own debugger",
     'since MCP API 1.53 Codebook records it, so the chat saves its explanation and you keep it as a Rust test replay',
     '- **What is recorded.** From before Cargo builds until the run ends, Codebook records the run in your learning storage',
@@ -274,7 +279,7 @@ function reasonWordsOf(recovery: string): string[] {
     .filter((word) => word.length > 0)
 }
 
-// Value: protects=a chat that reads a recovery text is told only reason words a Rust run can really report, and every reason a Rust run module writes as `reason: '…'` has its recovery sentence; fails_when=a recovery keeps a word no module produces (as `cargo-manifest-missing` once did), or a module gains a `reason` literal no recovery names; no_claim=reasons a module passes through a helper's argument instead of a `reason:` literal (the first direction still catches a word nothing produces)
+// Value: protects=a chat that reads a recovery text is told only reason words a Rust run can really report, every reason a Rust run module writes as `reason: '…'` has its recovery sentence, and a Rust test history keeps exactly those words and codes of a failure (so a failure's reason is never dropped from the replay, and nothing else reaches it); fails_when=a recovery keeps a word no module produces (as `cargo-manifest-missing` once did), a module gains a `reason` literal no recovery names, or RUST_TEST_FAILURE_REASONS or RUST_TEST_END_FAILURE_CODES drifts from the words and codes the recoveries name; no_claim=reasons a module passes through a helper's argument instead of a `reason:` literal (the first direction still catches a word nothing produces)
 test('the rust-test recovery texts name exactly reason words the run modules produce', async () => {
   // Arrange
   const moduleTexts = await Promise.all(
@@ -313,4 +318,12 @@ test('the rust-test recovery texts name exactly reason words the run modules pro
   assert.equal(namedWords.size, 27)
   assert.deepEqual(namedButNeverProduced, [])
   assert.deepEqual(producedButNeverNamed, [])
+  assert.deepEqual(
+    [...RUST_TEST_FAILURE_REASONS].sort(),
+    [...namedWords].sort(),
+  )
+  assert.deepEqual(
+    [...RUST_TEST_END_FAILURE_CODES],
+    Object.keys(ERROR_RECOVERY).filter((code) => code.startsWith('RUST_TEST_')),
+  )
 })
