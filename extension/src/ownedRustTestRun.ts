@@ -39,6 +39,7 @@ import { createBuildSpawner } from './utils/createBuildSpawner'
 import { createOutputRedactor } from './utils/createOutputRedactor'
 import {
   createRustOutputTail,
+  type RustOutputEnding,
   type RustOutputTail,
 } from './utils/createRustOutputTail'
 import { createWordBoundaryRedactor } from './utils/createWordBoundaryRedactor'
@@ -451,7 +452,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     if (!this.isTerminal()) {
       this.pause = undefined
       this.heldPause = undefined
-      this.finishOutput()
+      this.finishOutput('run-interrupted')
       this.transition('stopped')
     }
     this.runAbort.abort(new Error('The Rust test run was stopped.'))
@@ -629,13 +630,14 @@ export class OwnedRustTestRun implements RustTestRuntime {
   }
 
   /**
-   * Releases what each channel's redactor still holds (a last word, a possible secret), masked, to the terminal and the tail, then ends each channel's unfinished tail line.
-   * Called once, as the run turns terminal: by {@link OwnedRustTestRun.handleEnded}, by {@link OwnedRustTestRun.handleFailure} and by the stop of a live run; a terminal run records no more output.
+   * Releases what each channel's redactor still holds (a last word, a possible secret), masked, to the terminal and the tail, then ends each channel's unfinished tail line: shown when the test exited, the tail's unfinished-line marker when the run was stopped or failed first, since the rest of such a line never came.
+   * Called once, as the run turns terminal: by {@link OwnedRustTestRun.handleEnded} (`test-exited`), by {@link OwnedRustTestRun.handleFailure} and by the stop of a live run (`run-interrupted`); a terminal run records no more output.
+   * @param ending - How the test's output ended.
    */
-  private finishOutput(): void {
+  private finishOutput(ending: RustOutputEnding): void {
     for (const channel of ['stdout', 'stderr'] as const)
       this.showOutput(this.redactors[channel].end(), channel)
-    this.outputTail.flush()
+    this.outputTail.flush(ending)
   }
 
   /**
@@ -706,7 +708,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.pause = undefined
     this.heldPause = undefined
     // What the redactors still hold (a last line without its break) reaches the terminal and the tail; the verdict reads its own unmasked input.
-    this.finishOutput()
+    this.finishOutput('test-exited')
     if (this.stdoutRemainder.length > 0) {
       this.stdoutLines.push(this.stdoutRemainder)
       this.stdoutRemainder = ''
@@ -726,7 +728,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.runningLimit.stop()
     this.pause = undefined
     this.heldPause = undefined
-    this.finishOutput()
+    this.finishOutput('run-interrupted')
     this.runFailure = error
     this.transition('failed')
     this.failureRelease = this.releaseAfterFailure()

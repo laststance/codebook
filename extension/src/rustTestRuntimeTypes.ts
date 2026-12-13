@@ -78,7 +78,7 @@ export type RustTestView = {
   verdict?: RustLibtestVerdict
   /** The run's own failure (a refused source, a failed build, an unbound stop, a debugger failure); never the test's own failing result, which is its {@link RustTestView.verdict}. */
   runFailure?: StudyError
-  /** The last lines the test wrote, as it wrote them except that secrets are masked (also one split across output events), color and other terminal sequences left out, private roots hidden, each line cut to its first 4,096 characters (a line longer than 65,536 characters reads as one marker line), and backslashes, control and bidirectional formatting characters written as Rust escapes them (`\\`, `\t`, `\u{202e}`). */
+  /** The last lines the test wrote, as it wrote them except that secrets are masked (also one split across output events), color and other terminal sequences left out, private roots hidden, no line cut (a line longer than 4,096 characters, or one the run was stopped or failed in, reads as one marker line), and backslashes, control and bidirectional formatting characters written as Rust escapes them (`\\`, `\t`, `\u{202e}`). */
   outputTail: string[]
   outputTruncated: boolean
   /**
