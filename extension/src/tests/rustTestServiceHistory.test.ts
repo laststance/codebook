@@ -5,6 +5,7 @@ import { test } from 'node:test'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { z } from 'zod'
 
 import { RUST_TEST_HISTORY_DIRECTORY } from '../constants'
 import { StudyError } from '../errors'
@@ -462,6 +463,74 @@ test('codebook_explain_node_history refuses an unknown sequence, a wrong source 
     assert.ok(refusal instanceof StudyError)
     assert.equal(refusal.code, 'INVALID_REFERENCE')
   }
+  assert.equal(state.rustTest.materialRevision, 0)
+})
+
+// protects=a direct service save of a Rust test explanation answers an observed step without a reference, and a stop whose sourceHash is no SHA-256, with the material schema's parse error naming that field, and only a step citing a node-test result with INVALID_REFERENCE; nothing is saved; fails_when=a missing reference or a malformed field of a stop reads "cites an entry a Rust test history does not hold" (any issue at a step's reference taken for a foreign kind), or the foreign kind loses its INVALID_REFERENCE; no_claim=the MCP tool's input schema, which refuses a missing reference before the service parses
+test('a Rust test explanation step without a reference or with a malformed stop gets the parse error, and one citing a result gets INVALID_REFERENCE', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { run } = await recordRustTestHistories(harness, context)
+  const { service, record } = await startFakeRustTestRun(harness, { run })
+  run.pauseAt(0)
+  run.pauseAt(1)
+  run.exit()
+  await historySealed(record)
+  const studyId = `${service.instanceId}_${record.id}`
+  // Journal: target 1, source 2, stops 3 and 4, end 5.
+  const material = scriptMaterialCiting([
+    { type: 'stop', sequence: 3, sourceHash: SOURCE_HASH },
+  ])
+  const { reference: _reference, ...stepWithoutReference } = material.steps[0]!
+  const saveStep = (
+    step: Parameters<
+      StudyService['explainNodeHistory']
+    >[0]['content']['steps'][number],
+  ) =>
+    service
+      .explainNodeHistory({
+        studyId,
+        expectedRevision: 0,
+        content: { ...material, steps: [step] },
+      })
+      .catch((error: unknown) => error)
+
+  // Act
+  const missing = await saveStep(stepWithoutReference)
+  const malformedStop = await saveStep({
+    ...stepWithoutReference,
+    reference: { type: 'stop', sequence: 3, sourceHash: 'not-a-hash' },
+  })
+  const foreign = await saveStep({
+    ...stepWithoutReference,
+    reference: { type: 'result', sequence: 5 },
+  })
+  const state = await readRun(service, record)
+
+  // Assert
+  assert.ok(missing instanceof z.ZodError)
+  assert.deepEqual(
+    missing.issues.map(({ path, message }) => ({ path, message })),
+    [
+      {
+        path: ['steps', 0, 'reference'],
+        message:
+          'content.steps[0] (step-1) is observed and has no reference. Give it the reference of a stop, an output or the end of this history ({type, sequence}, with sourceHash for a stop and channel for an output), or label it unknown.',
+      },
+    ],
+  )
+  assert.ok(malformedStop instanceof z.ZodError)
+  assert.deepEqual(
+    malformedStop.issues.map(({ path }) => path),
+    [['steps', 0, 'reference', 'sourceHash']],
+  )
+  assert.ok(foreign instanceof StudyError)
+  assert.equal(foreign.code, 'INVALID_REFERENCE')
+  assert.equal(
+    foreign.message,
+    `Step 1 cites an entry a Rust test history does not hold: cite a stop (with its sourceHash), an output (with its channel) or the end. (history codebook://node-history/${studyId})`,
+  )
   assert.equal(state.rustTest.materialRevision, 0)
 })
 

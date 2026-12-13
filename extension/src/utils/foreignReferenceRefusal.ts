@@ -8,7 +8,7 @@ import { StudyError } from '../errors'
  * Called by {@link StudyService.saveEndClosedLearning} when that parse fails.
  * @param error - The failed parse of the content with the script's material schema.
  * @param historyNoun - What the history is called for the learner's chat (`Rust test`, `script`).
- * @returns The refusal naming the first such step by its position; `undefined` when no issue lies in a step's reference, so the parse error stands.
+ * @returns The refusal naming the first such step by its position; `undefined` for every other issue (a missing reference, a field of a stop, an output or the end), so the parse error stands.
  * @example
  * foreignReferenceRefusal(error, 'Rust test')?.message
  * // => 'Step 1 cites an entry a Rust test history does not hold: cite a stop (with its sourceHash), an output (with its channel) or the end.'
@@ -17,13 +17,14 @@ export function foreignReferenceRefusal(
   error: z.ZodError,
   historyNoun: string,
 ): StudyError | undefined {
+  // Only a reference whose `type` the schema's discriminated union does not list cites a kind the history cannot hold.
   const issue = error.issues.find(
-    ({ path }) =>
-      path[0] === 'steps' &&
-      typeof path[1] === 'number' &&
-      path[2] === 'reference',
+    (candidate) =>
+      candidate.code === 'invalid_union' &&
+      candidate.discriminator === 'type' &&
+      candidate.path[0] === 'steps' &&
+      candidate.path[2] === 'reference',
   )
-  // Only a step's reference is a citation to correct; any other issue keeps the parse error.
   if (typeof issue?.path[1] !== 'number') return undefined
   return new StudyError(
     'INVALID_REFERENCE',

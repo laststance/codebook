@@ -4,6 +4,8 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { before, test } from 'node:test'
 
+import { z } from 'zod'
+
 import {
   NODE_SCRIPT_HISTORY_DIRECTORY,
   NODE_SERVER_HISTORY_DIRECTORY,
@@ -420,6 +422,75 @@ test('a script explanation whose second step cites a result is refused as INVALI
   assert.equal(
     refusal.message,
     `Step 2 cites an entry a script history does not hold: cite a stop (with its sourceHash), an output (with its channel) or the end. (history codebook://node-history/${studyId})`,
+  )
+  assert.equal(summary.materialRevision, 0)
+})
+
+// protects=a direct service save of a script explanation answers an observed step without a reference with the material schema's parse error naming that step (its answer before the Rust test work), and a step citing a node-test result with INVALID_REFERENCE; nothing is saved; fails_when=the missing reference reads "cites an entry a script history does not hold" (any issue at a step's reference taken for a foreign kind), or the foreign kind loses its INVALID_REFERENCE; no_claim=the MCP tool's input schema, which refuses a missing reference before the service parses
+test('a script explanation step without a reference gets the parse error, and one citing a result gets INVALID_REFERENCE', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { repository } = await openServerRepository(context)
+  const { studyId } = await runScriptHistory(
+    context,
+    {
+      declaredStops: 1,
+      hits: [0],
+      end: {
+        kind: 'exited',
+        exitCode: 0,
+        stopsReached: [0],
+        stopsNeverReached: [],
+      },
+    },
+    repository,
+  )
+  harness.service.nodeHistoryStore = repository.testHistories
+  harness.service.nodeHistoryRepository = repository
+  // Journal: source 1, stop 2, end 3.
+  const material = scriptMaterialCiting([
+    { type: 'stop', sequence: 2, sourceHash: SOURCE_HASH },
+  ])
+  const { reference: _reference, ...stepWithoutReference } = material.steps[0]!
+  const saveStep = (
+    step: Parameters<
+      typeof harness.service.explainNodeHistory
+    >[0]['content']['steps'][number],
+  ) =>
+    harness.service
+      .explainNodeHistory({
+        studyId,
+        expectedRevision: 0,
+        content: { ...material, steps: [step] },
+      })
+      .catch((error: unknown) => error)
+
+  // Act
+  const missing = await saveStep(stepWithoutReference)
+  const foreign = await saveStep({
+    ...stepWithoutReference,
+    reference: { type: 'result', sequence: 3 },
+  })
+  const summary = await onlyScriptSummary(repository)
+
+  // Assert
+  assert.ok(missing instanceof z.ZodError)
+  assert.deepEqual(
+    missing.issues.map(({ path, message }) => ({ path, message })),
+    [
+      {
+        path: ['steps', 0, 'reference'],
+        message:
+          'content.steps[0] (step-1) is observed and has no reference. Give it the reference of a stop, an output or the end of this history ({type, sequence}, with sourceHash for a stop and channel for an output), or label it unknown.',
+      },
+    ],
+  )
+  assert.ok(foreign instanceof StudyError)
+  assert.equal(foreign.code, 'INVALID_REFERENCE')
+  assert.equal(
+    foreign.message,
+    `Step 1 cites an entry a script history does not hold: cite a stop (with its sourceHash), an output (with its channel) or the end. (history codebook://node-history/${studyId})`,
   )
   assert.equal(summary.materialRevision, 0)
 })
