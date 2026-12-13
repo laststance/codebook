@@ -363,6 +363,67 @@ test('saving a partial script run through the service stores the explanation and
   assert.deepEqual(eventTypes, ['stop', 'end'])
 })
 
+// protects=codebook_explain_node_history refuses a script explanation whose step cites a node-test result, which a script history cannot hold, with INVALID_REFERENCE naming that step, and saves nothing; fails_when=the service's parse error answers as a failed study operation, the refusal names no step or another one, or the material is saved; no_claim=the Rust test half (rustTestServiceHistory tests)
+test('a script explanation whose second step cites a result is refused as INVALID_REFERENCE naming step 2', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { repository } = await openServerRepository(context)
+  const { studyId } = await runScriptHistory(
+    context,
+    {
+      declaredStops: 1,
+      hits: [0],
+      end: {
+        kind: 'exited',
+        exitCode: 0,
+        stopsReached: [0],
+        stopsNeverReached: [],
+      },
+    },
+    repository,
+  )
+  harness.service.nodeHistoryStore = repository.testHistories
+  harness.service.nodeHistoryRepository = repository
+  // Journal: source 1, stop 2, end 3.
+  const material = scriptMaterialCiting([
+    { type: 'stop', sequence: 2, sourceHash: SOURCE_HASH },
+  ])
+
+  // Act
+  const refusal = await harness.service
+    .explainNodeHistory({
+      studyId,
+      expectedRevision: 0,
+      content: {
+        ...material,
+        steps: [
+          ...material.steps,
+          {
+            id: 'step-2',
+            from: 'script',
+            to: 'script',
+            label: 'result 2',
+            explanation: 'The result happens.',
+            evidence: 'observed',
+            reference: { type: 'result', sequence: 3 },
+          },
+        ],
+      },
+    })
+    .catch((error: unknown) => error)
+  const summary = await onlyScriptSummary(repository)
+
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'INVALID_REFERENCE')
+  assert.equal(
+    refusal.message,
+    `Step 2 cites an entry a script history does not hold: cite a stop (with its sourceHash), an output (with its channel) or the end. (history codebook://node-history/${studyId})`,
+  )
+  assert.equal(summary.materialRevision, 0)
+})
+
 // protects=a learning step citing the end must cite the end entry: a step citing a stop sequence as the end is refused with an INVALID_REFERENCE naming the end; fails_when=the citation check lets a step claim a stop is the end; no_claim=citations of outputs, which share the server check
 test('a step that cites a stop sequence as the end is refused as an invalid reference', async (context) => {
   // Arrange
