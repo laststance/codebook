@@ -258,6 +258,21 @@ export class LldbSessionGate {
     )
   }
 
+  /**
+   * Says whether the debuggee is still paused at the pause of one generation and Codebook may still resume it: no Debug Console command ran at it and it is no shared stop of several threads.
+   * Called through {@link ClaimedLldbLaunch.mayCodebookResume} by {@link VscodeRustLldbDebugger} right before it records a declared stop, so values read while the learner's command ran at the pause are never published as the stop's.
+   * @param generation - The generation of the pause's `paused` notice.
+   * @returns `true` while that pause is current and still Codebook's to resume.
+   * @example gate.mayCodebookResume(1) // => false once a Debug Console `evaluate` ran at pause 1
+   */
+  mayCodebookResume(generation: number): boolean {
+    return (
+      this.debuggee.kind === 'paused' &&
+      this.debuggee.generation === generation &&
+      this.debuggee.codebookMayResume
+    )
+  }
+
   /** Applies one forwarded request or one message of `lldb-dap` to the evidence of the test process, in stream order ({@link nextRustTargetEvidence}). */
   private followTarget(message: DebugProtocol.ProtocolMessage): void {
     this.target = nextRustTargetEvidence(this.target, message)

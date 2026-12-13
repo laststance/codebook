@@ -107,10 +107,11 @@ type Heard = {
  * A fake editor whose requests reach the real adapter host and the real debugger; the learner's own requests reach the adapter directly.
  * @param script - How the fake `lldb-dap` behaves.
  * @param options.stops - The declared stops; {@link STOP} by default.
+ * @param options.inspectionTimeoutMs - The bound of each read of a stop; {@link INSPECTION_TIMEOUT_MS} by default.
  */
 async function launchHarness(
   script: FakeDapScript = {},
-  options: { stops?: CheckedRustStop[] } = {},
+  options: { stops?: CheckedRustStop[]; inspectionTimeoutMs?: number } = {},
 ) {
   const fake = await fakeLldbEditor({ ...LOCALS, ...script })
   const adapterOf: { send?: (message: DebugProtocol.Request) => void } = {}
@@ -129,7 +130,7 @@ async function launchHarness(
       canonicalizePath: async (path) => path,
       launchTimeoutMs: 5_000,
       continueAckTimeoutMs: 2_000,
-      inspectionTimeoutMs: INSPECTION_TIMEOUT_MS,
+      inspectionTimeoutMs: options.inspectionTimeoutMs ?? INSPECTION_TIMEOUT_MS,
     },
   )
   const heard: Heard = {
@@ -948,4 +949,73 @@ test('a changed breakpoint event that names another file moves the stop out of i
     kind: 'unbound',
     stops: [{ index: 0 }],
   })
+})
+
+/** A command the learner types in the Debug Console at the pause, as the editor sends it. */
+const DEBUG_CONSOLE_COMMAND: DebugProtocol.Request = {
+  seq: 902,
+  type: 'request',
+  command: 'evaluate',
+  arguments: { expression: 'thread step-over', context: 'repl', frameId: 1 },
+}
+
+/** Why a declared stop's pause becomes the learner's after a Debug Console command ran at it. */
+const DEBUG_CONSOLE_TAKES_PAUSE =
+  "A command ran in the Debug Console at this pause and may have moved the test; the pause is the learner's now, and Codebook does not resume it."
+
+// protects=a declared stop whose values were still being read when the learner ran a Debug Console command at its pause is not recorded as reached: the command may have moved the test, so the values are no evidence of the stop; the pause, still current, is published as the learner's with the Debug Console reason, and the stop stays unreached (hosted review on PR 444, vscodeRustLldbDebugger.ts line 1026); fails_when=the capture completes first and is recorded as the declared stop before the hand-over; no_claim=what the real command does to the test
+test('a capture still in flight when a Debug Console command runs at its pause is published as the learner pause', async () => {
+  // Arrange
+  const variables: { held?: HeldRead } = {}
+  const harness = await launchHarness(
+    {
+      onLaunch: servesOneAtATime(isVariablesRead, (held) => {
+        variables.held = held
+      }),
+    },
+    { inspectionTimeoutMs: 5_000 },
+  )
+  await launchOf(harness)
+  pauseAtStop(dapOf(harness))
+  await waitUntil(
+    () => variables.held?.isHeld(),
+    'Codebook reads the variables of the stop',
+    2_000,
+  )
+  harness.sendFromLearner(DEBUG_CONSOLE_COMMAND)
+
+  // Act
+  variables.held?.release('answer')
+  await pauseHandled(harness)
+  await settleAnswers()
+
+  // Assert
+  assert.deepEqual(harness.heard.declared, [])
+  assert.deepEqual(
+    harness.heard.learner.map((pause) => pause.reason),
+    [DEBUG_CONSOLE_TAKES_PAUSE],
+  )
+  assert.deepEqual(harness.heard.failed, [])
+})
+
+// protects=without a Debug Console command the capture of a declared stop is published as before (the check asks the adapter's gate, which still lets Codebook resume the pause), and its continue reaches the debugger; fails_when=the ownership check drops every capture; no_claim=the real debugger's values
+test('a capture with no Debug Console command at its pause is published as the declared stop', async () => {
+  // Arrange
+  const harness = await launchHarness()
+  await launchOf(harness)
+
+  // Act
+  pauseAtStop(dapOf(harness))
+  await pauseHandled(harness)
+
+  // Assert
+  assert.deepEqual(harness.heard.learner, [])
+  assert.deepEqual(onlyCapture(harness).facts, [
+    {
+      path: 'export_name',
+      mode: 'value',
+      display: '"usedOnlyHere"',
+      type: '&str',
+    },
+  ])
 })

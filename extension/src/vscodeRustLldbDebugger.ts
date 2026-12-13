@@ -1053,7 +1053,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       .catch(() => undefined)
   }
 
-  /** Queues the hand-over of a pause at which a Debug Console command ran, behind the pause's own handling, so a declared stop captured meanwhile is handed over too. */
+  /** Queues the hand-over of a pause at which a Debug Console command ran, behind the pause's own handling: a declared stop published before the command is handed over here, and one whose values were still read publishes itself as the learner's pause ({@link VscodeRustLldbDebugger.publishInspectedStop}). */
   private queueTakenPause(generation: number): void {
     this.pauseQueue = this.pauseQueue
       .then(() => this.giveUpPause(generation))
@@ -1214,7 +1214,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       : { kind: 'stale', binding: matched }
   }
 
-  /** Inspects the top stack frame and allowlisted Rust locals for an owned stop and publishes the pause and capture, only while the pause is still the current one; a request that failed while the pause was no longer current fails nothing. */
+  /** Inspects the top stack frame and allowlisted Rust locals for an owned stop and publishes the pause and capture ({@link VscodeRustLldbDebugger.publishInspectedStop}); a request that failed while the pause was no longer current fails nothing. */
   private async inspectAndPublishDeclaredStop(
     context: RustPauseHandling & {
       binding: OwnedRustStopBinding
@@ -1247,22 +1247,40 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         binding.stop.inspections,
         signal,
       )
-      if (!this.isHandledPauseCurrent(context)) return
-      binding.consumed = true
-      // A declared stop is Codebook's own: the reader gives it the keyboard as it does for the other owned runs.
-      codebookStopLedger.recordStop(claimed.sessionId, true)
-      const capture = declaredStopCapture(binding.stop, top, inspected)
-      this.activePause = {
-        identity,
-        stopIndex: binding.stop.index,
-        arrived: context.arrived,
-      }
-      input.onDeclaredStop(identity, capture)
+      this.publishInspectedStop(context, top, inspected)
     } catch (error) {
       // Decided after the request: a debugger that refused to read a pause the test already left (a resume, a newer stop) shows no failure of the run.
       if (signal.aborted || !this.isHandledPauseCurrent(context)) return
       this.failTerminally(rustInspectionFailure(error))
     }
+  }
+
+  /**
+   * Publishes a declared stop once its values were read, only while its pause is still the current one: a pause that is over publishes nothing; a pause a Debug Console command ran at while the values were read is no evidence of the stop and becomes the learner's (the adapter's gate says whether Codebook may still resume it); else the stop is recorded as reached with its capture.
+   * Called by {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop} after the reads, also when the reads ran out of time.
+   * @param context - The pause as its handler follows it, with the stop's binding.
+   * @param top - The verified top frame.
+   * @param inspected - What the reads gave.
+   * @example this.publishInspectedStop(context, top, { facts: [], unavailable: [] }) // the run reads paused at the stop
+   */
+  private publishInspectedStop(
+    context: RustPauseHandling & { binding: OwnedRustStopBinding },
+    top: DebugProtocol.StackFrame,
+    inspected: RustFrameFacts,
+  ): void {
+    if (!this.isHandledPauseCurrent(context)) return
+    const { claimed, input, binding, identity, arrived } = context
+    // The command may have moved the test while the values were read: they are not the stop's, and the stop stays unreached.
+    if (!claimed.mayCodebookResume(arrived.generation)) {
+      this.publishLearnerPause(context, DEBUG_CONSOLE_TAKES_PAUSE)
+      return
+    }
+    binding.consumed = true
+    // A declared stop is Codebook's own: the reader gives it the keyboard as it does for the other owned runs.
+    codebookStopLedger.recordStop(claimed.sessionId, true)
+    const capture = declaredStopCapture(binding.stop, top, inspected)
+    this.activePause = { identity, stopIndex: binding.stop.index, arrived }
+    input.onDeclaredStop(identity, capture)
   }
 
   /** Reads the top DAP stack frame and verifies its canonical path and line match `binding`. */

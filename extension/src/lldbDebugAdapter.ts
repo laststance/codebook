@@ -120,6 +120,8 @@ export type ClaimedLldbLaunch = {
   targetEvidence(): RustTargetEvidence
   /** Whether the test is still paused at the pause of this generation ({@link LldbSessionGate.isCurrentPause}). */
   isCurrentPause(generation: number): boolean
+  /** Whether that pause is still current and Codebook's to resume: no Debug Console command ran at it ({@link LldbSessionGate.mayCodebookResume}). */
+  mayCodebookResume(generation: number): boolean
 }
 
 /** Pending launch registration returned by {@link LldbDebugAdapterHost.registerLaunch}. */
@@ -564,6 +566,17 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   /**
+   * Says whether the pause of one generation is still current and Codebook's to resume, as the session's gate keeps it ({@link LldbSessionGate.mayCodebookResume}).
+   * Called through {@link ClaimedLldbLaunch.mayCodebookResume} by {@link VscodeRustLldbDebugger} before it records a declared stop.
+   * @param generation - The generation of the pause's `paused` notice.
+   * @returns `true` while that pause is current and no Debug Console command ran at it.
+   * @example adapter.mayCodebookResume(1) // => false once a Debug Console command ran at pause 1
+   */
+  mayCodebookResume(generation: number): boolean {
+    return this.gate.mayCodebookResume(generation)
+  }
+
+  /**
    * Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe.
    * The deadline is read on the monotonic clock right before each signal: once it passed, nothing more is sent and the answer is unconfirmed unless the group is gone; a later stop signals again with its own budget.
    * @param deadlineMs - The budget left; `0` sends nothing.
@@ -858,6 +871,7 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
         adapter.terminateOwnedTree(deadlineMs),
       targetEvidence: () => adapter.targetEvidence(),
       isCurrentPause: (generation) => adapter.isCurrentPause(generation),
+      mayCodebookResume: (generation) => adapter.mayCodebookResume(generation),
     })
     return new this.editor.DebugAdapterInlineImplementation(adapter)
   }
