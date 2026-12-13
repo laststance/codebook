@@ -30,6 +30,7 @@ import type { RustTestCapture } from './rustTestRuntimeTypes'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import {
   buildRustStopSnapshot,
+  type RustLocalsNotListed,
   type RustStopReads,
 } from './utils/buildRustStopSnapshot'
 import { causeRootsFor } from './utils/causeRootsFor'
@@ -235,10 +236,58 @@ type AttributedRustFrame = {
   stack: Pick<RustStopReads, 'frames' | 'moreFrames'>
 }
 
-/** What a stop whose reads ran out of time keeps for its snapshot: the Locals scope not listed, nothing opened. */
-const LOCALS_READ_TIMED_OUT: Pick<RustStopReads, 'locals' | 'opened'> = {
-  locals: { notListed: 'timeout' },
-  opened: new Map(),
+/** Which read of a declared stop's values ran out of time: the frame's `scopes` or its Locals list (`timeout`), or a declared value's read after the Locals list answered (`value-timeout`). */
+type RustReadTimeout = Extract<RustLocalsNotListed, 'timeout' | 'value-timeout'>
+
+/**
+ * Finds the frame's Locals scope by its name, as `lldb-dap` names it (`Locals`).
+ * Called by {@link keptLocalsReads} and {@link timedOutReadOf}.
+ * @param scopes - The frame's scopes as the debugger answered them.
+ * @returns The Locals scope, or `undefined` when the debugger listed none.
+ * @example findLocalsScope([{ name: 'Locals', variablesReference: 1, expensive: false }])?.variablesReference // => 1
+ */
+function findLocalsScope(
+  scopes: readonly DebugProtocol.Scope[],
+): DebugProtocol.Scope | undefined {
+  return scopes.find((scope) => scope.name.trim().toLowerCase() === 'locals')
+}
+
+/**
+ * Says which read of a declared stop ran out of time, from what the reads answered before it: a Locals list that answered means the walk was reading a declared value, else the Locals were not listed.
+ * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts} for a {@link WaitTimeoutError} of its `scopes` read or of the declared paths' walk.
+ * @param scopes - The frame's scopes; empty when the `scopes` read itself timed out.
+ * @param answers - Every `variables` answer of the walk, by reference.
+ * @returns `value-timeout` once the Locals list answered, else `timeout`.
+ * @example timedOutReadOf([{ name: 'Locals', variablesReference: 1, expensive: false }], new Map([[1, locals]])) // => 'value-timeout'
+ */
+function timedOutReadOf(
+  scopes: readonly DebugProtocol.Scope[],
+  answers: ReadonlyMap<number, DebugProtocol.Variable[]>,
+): RustReadTimeout {
+  const locals = findLocalsScope(scopes)
+  return locals !== undefined && answers.has(locals.variablesReference)
+    ? 'value-timeout'
+    : 'timeout'
+}
+
+/**
+ * Lists the Locals scope for the replay alone, where the declared paths' walk did not list it (a stop that declares no value): whatever the list fails with stays in the snapshot as a fixed reason word, so this request never changes the live result.
+ * Called by {@link keptLocalsReads}.
+ * @param reference - The Locals scope's reference.
+ * @param requestVariables - Lists one reference, under the reads' own bound and signal.
+ * @returns The list, or `timeout` when it did not answer in time and `refused` for any other failure (an error answer, the pause's end).
+ * @example await replayLocalsOf(1, request) // => { listed: [...] }
+ */
+function replayLocalsOf(
+  reference: number,
+  requestVariables: (reference: number) => Promise<DebugProtocol.Variable[]>,
+): Promise<RustStopReads['locals']> {
+  return requestVariables(reference).then(
+    (listed): RustStopReads['locals'] => ({ listed }),
+    (error: unknown): RustStopReads['locals'] => ({
+      notListed: error instanceof WaitTimeoutError ? 'timeout' : 'refused',
+    }),
+  )
 }
 
 /**
@@ -263,13 +312,12 @@ function keptStackOf(
 }
 
 /**
- * Keeps what a declared stop's facts read answered, for its replay snapshot: the Locals scope's list (asked for here only when the declared paths' walk did not list it, as at a stop that declares no value) and the children the walk opened.
+ * Keeps what a declared stop's facts read answered, for its replay snapshot: the Locals scope's list (asked for here only when the declared paths' walk did not list it, as at a stop that declares no value, through {@link replayLocalsOf}) and the children the walk opened.
  * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts} while a history records the run, after the walk; nothing is asked twice.
  * @param scopes - The frame's scopes as the debugger answered them.
  * @param answers - Every `variables` answer of the walk, by reference.
  * @param requestVariables - Lists one reference, under the reads' own bound and signal.
- * @returns The Locals list, or `no-locals-scope`, and the opened children (a scope's own list is not among them).
- * @throws What the one Locals request failed with: a {@link WaitTimeoutError} is the caller's to turn into unavailable values.
+ * @returns The Locals list, or why it is not listed (`no-locals-scope`, or the replay-only list's `timeout` or `refused`), and the opened children (a scope's own list is not among them). It never rejects: the replay-only list cannot change the live result.
  * @example await keptLocalsReads([{ name: 'Locals', variablesReference: 1, expensive: false }], answers, request) // => { locals: { listed: [...] }, opened: Map {} }
  */
 async function keptLocalsReads(
@@ -283,36 +331,44 @@ async function keptLocalsReads(
   const opened = new Map(
     [...answers].filter(([reference]) => !scopeReferences.has(reference)),
   )
-  const localsScope = scopes.find(
-    (scope) => scope.name.trim().toLowerCase() === 'locals',
-  )
+  const localsScope = findLocalsScope(scopes)
   if (!localsScope) return { locals: { notListed: 'no-locals-scope' }, opened }
   const reference = localsScope.variablesReference
   // The walk lists the Locals scope first at a stop with declared values; its answer is kept then, never asked for again.
-  const listed =
-    answers.get(reference) ??
-    (reference > 0 ? await requestVariables(reference) : [])
-  return { locals: { listed }, opened }
+  const walked = answers.get(reference)
+  if (walked !== undefined) return { locals: { listed: walked }, opened }
+  if (reference <= 0) return { locals: { listed: [] }, opened }
+  return { locals: await replayLocalsOf(reference, requestVariables), opened }
 }
 
 /**
- * Gives the facts of a declared stop whose `scopes` or `variables` read the debugger did not answer in time: no value at all (a fact read before the timeout is dropped too, so the capture never mixes values with a reason that none were read), every required inspection unavailable, and the reason the chat reads.
- * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts} for a {@link WaitTimeoutError}; the run goes on at the stop.
+ * Gives the facts of a declared stop whose `scopes` or `variables` read the debugger did not answer in time: no value at all (a fact read before the timeout is dropped too, so the capture never mixes values with a reason that none were read), every required inspection unavailable, the reason the chat reads, and the snapshot's Locals as not listed for that reason.
+ * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts} for a {@link WaitTimeoutError} of a read its declared values need; the run goes on at the stop.
  * @param inspections - The stop's declared inspections.
  * @param timeoutMs - The bound each read had.
+ * @param timedOut - Which read ran out of time ({@link timedOutReadOf}): the Locals list, or a declared value's read after it.
  * @returns The facts with their reason.
- * @example valuesNotReadInTime([{ path: 'typo', mode: 'value', required: true }], 20_000) // => { facts: [], unavailable: ['value:typo'], unavailableReason: 'The debugger did not answer a read of this stop's variables within 20 s, …' }
+ * @example
+ * valuesNotReadInTime([{ path: 'typo', mode: 'value', required: true }], 20_000, 'timeout').unavailableReason // => 'The debugger did not answer a read of this stop's variables within 20 s, …'
+ * valuesNotReadInTime([{ path: 'typo', mode: 'value', required: true }], 20_000, 'value-timeout').unavailableReason // => 'The debugger listed this stop's locals but did not answer the read of a declared value within 20 s, …'
  */
 function valuesNotReadInTime(
   inspections: CheckedRustStop['inspections'],
   timeoutMs: number,
+  timedOut: RustReadTimeout,
 ): RustFrameFacts {
+  const seconds = timeoutMs / MILLISECONDS_PER_SECOND
+  const unanswered =
+    timedOut === 'timeout'
+      ? `did not answer a read of this stop's variables within ${seconds} s`
+      : `listed this stop's locals but did not answer the read of a declared value within ${seconds} s`
   return {
     facts: [],
     unavailable: inspections
       .filter((inspection) => inspection.required)
       .map((inspection) => `${inspection.mode}:${inspection.path}`),
-    unavailableReason: `The debugger did not answer a read of this stop's variables within ${timeoutMs / MILLISECONDS_PER_SECOND} s, so Codebook recorded none of its values; the editor's Variables view may still show them once the debugger answers.`,
+    unavailableReason: `The debugger ${unanswered}, so Codebook recorded none of its values; the editor's Variables view may still show them once the debugger answers.`,
+    kept: { locals: { notListed: timedOut }, opened: new Map() },
   }
 }
 
@@ -1474,8 +1530,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * @param frameId - The verified top frame.
    * @param inspections - The stop's declared inspections.
    * @param signal - Ends the reads when the pause ends.
-   * @returns The facts, with the kept answers while a history records the run; when the debugger did not answer a `scopes` or `variables` read in time, none, every required inspection unavailable and the reason ({@link valuesNotReadInTime}), and the Locals scope as not listed.
-   * @throws What a read failed with otherwise: the debugger's refusal, or the cancellation of a pause that ended.
+   * @returns The facts, with the kept answers while a history records the run (a replay-only Locals list that failed is kept as not listed and changes no fact); when the debugger did not answer the `scopes` read or a `variables` read of the walk in time, none, every required inspection unavailable and the reason, and the Locals scope as not listed for which read it was ({@link valuesNotReadInTime}).
+   * @throws What the `scopes` read or the walk failed with otherwise: the debugger's refusal, or the cancellation of a pause that ended.
    * @example await this.readRustFrameFacts(claimed, 1, [{ path: 'typo', mode: 'value', required: true }], signal) // => { facts: [{ path: 'typo', … }], unavailable: [] }
    */
   private async readRustFrameFacts(
@@ -1506,34 +1562,37 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       answers.set(variablesReference, variables)
       return variables
     }
+    let scopes: readonly DebugProtocol.Scope[] = []
+    let inspected: Awaited<ReturnType<typeof inspectRustVariables>>
     try {
       const scopesBody = (await read(
         'scopes',
         { frameId },
         'Rust debugger scopes',
       )) as DebugProtocol.ScopesResponse['body']
-      const scopes = scopesBody?.scopes ?? []
+      scopes = scopesBody?.scopes ?? []
       // Awaited here, so a `variables` read that times out inside the walk is caught below too.
-      const inspected = await inspectRustVariables(
+      inspected = await inspectRustVariables(
         requestVariables,
         scopes,
         inspections,
         signal,
         this.launchInput?.hideRoots,
       )
-      if (!this.launchInput?.capturesReplay) return inspected
-      return {
-        ...inspected,
-        kept: await keptLocalsReads(scopes, answers, requestVariables),
-      }
     } catch (error) {
       // Only the bound passing keeps the run: the stop is published with its values unavailable.
-      if (error instanceof WaitTimeoutError)
-        return {
-          ...valuesNotReadInTime(inspections, this.inspectionTimeoutMs),
-          kept: LOCALS_READ_TIMED_OUT,
-        }
-      throw error
+      if (!(error instanceof WaitTimeoutError)) throw error
+      return valuesNotReadInTime(
+        inspections,
+        this.inspectionTimeoutMs,
+        timedOutReadOf(scopes, answers),
+      )
+    }
+    if (!this.launchInput?.capturesReplay) return inspected
+    // Outside the catch: the replay-only Locals list keeps its own failure as a reason word and never reaches the live facts.
+    return {
+      ...inspected,
+      kept: await keptLocalsReads(scopes, answers, requestVariables),
     }
   }
 

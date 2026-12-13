@@ -49,6 +49,10 @@ const INSPECTION_TIMEOUT_MS = 300
 const NOT_READ_IN_TIME =
   "The debugger did not answer a read of this stop's variables within 0.3 s, so Codebook recorded none of its values; the editor's Variables view may still show them once the debugger answers."
 
+/** The reason a stop carries whose Locals list answered and whose declared value's read did not answer in time, with the bound of these tests. */
+const VALUE_NOT_READ_IN_TIME =
+  "The debugger listed this stop's locals but did not answer the read of a declared value within 0.3 s, so Codebook recorded none of its values; the editor's Variables view may still show them once the debugger answers."
+
 /** One declared stop at line 327 reading the local `export_name`. */
 const STOP: CheckedRustStop = {
   index: 0,
@@ -408,7 +412,7 @@ test('a variables read the debugger never answers publishes the stop once and it
   )
 })
 
-// protects=a timeout of a later variables read (a field below a local) after an earlier value was read still keeps the run and records no value at all: the capture never mixes a value with the sentence that none was recorded; fails_when=the timeout of a read inside the walk escapes the catch (an unawaited return) and fails the run, or the earlier value is kept; no_claim=which field the real debugger is slow on
+// protects=a timeout of a later variables read (a field below a local) after an earlier value was read still keeps the run and records no value at all, with the reason that a declared value's read (not the Locals list) did not answer: the capture never mixes a value with the sentence that none was recorded; fails_when=the timeout of a read inside the walk escapes the catch (an unawaited return) and fails the run, the earlier value is kept, or the reason says the variables were not listed; no_claim=which field the real debugger is slow on
 test('a field read that times out after a local was read records no value of the stop and keeps the run', async () => {
   // Arrange
   const harness = await launchHarness(
@@ -441,7 +445,7 @@ test('a field read that times out after a local was read records no value of the
     {
       facts: [],
       unavailableFacts: ['value:export_name', 'value:module.path'],
-      unavailableReason: NOT_READ_IN_TIME,
+      unavailableReason: VALUE_NOT_READ_IN_TIME,
     },
   )
 })

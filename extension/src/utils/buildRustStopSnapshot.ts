@@ -23,8 +23,12 @@ import { recordedPath } from './recordedPath'
 import { redactSecretText } from './redactSecretText'
 import { findSecretSiblingIndexes } from './secretShapes'
 
-/** Why the Locals scope of a stopped frame was not listed: its list was not answered in time, or the debugger reported no Locals scope. */
-type RustLocalsNotListed = 'timeout' | 'no-locals-scope'
+/**
+ * Why the Locals scope of a stopped frame holds no value: its list (or the frame's `scopes`) was not answered in time, or was answered with an error; the debugger reported no Locals scope; or the list answered but a read of a declared value did not answer in time, so the stop's reads recorded no value at all.
+ * Set by {@link VscodeRustLldbDebugger} in {@link RustStopReads.locals}; each word has one fixed sentence here.
+ */
+export type RustLocalsNotListed =
+  'timeout' | 'refused' | 'no-locals-scope' | 'value-timeout'
 
 /**
  * What a declared stop of a rust-test run already read, kept for its replay snapshot: the attribution's one `stackTrace` and the facts read's `scopes` and `variables` answers. Nothing in it was requested for the replay alone.
@@ -73,7 +77,10 @@ const LOCALS_NOT_LISTED: Readonly<
   Record<RustLocalsNotListed | 'too-many', string>
 > = {
   timeout: 'The locals of this function were not listed in time.',
+  refused: 'The debugger did not list the locals of this function.',
   'no-locals-scope': 'The debugger listed no locals scope for this function.',
+  'value-timeout':
+    'A declared value of this function was not read in time, so none of its locals were recorded.',
   'too-many': `This function had more than ${RUST_REPLAY_DEBUG_MAX_VARIABLES.toLocaleString('en-US')} locals, so none were recorded.`,
 }
 
@@ -333,12 +340,14 @@ class RecordedVariables {
 }
 
 /**
- * Builds the stopped frame's one scope: every listed local with the fields the declared paths opened, or no value and the sentence why when the list was not answered, there was none, or it held more locals than {@link RUST_REPLAY_DEBUG_MAX_VARIABLES} (nothing is cut in the middle).
+ * Builds the stopped frame's one scope: every listed local with the fields the declared paths opened, or no value and the sentence why when the list was not answered (in time, or at all), there was none, a declared value's read ran out of time, or it held more locals than {@link RUST_REPLAY_DEBUG_MAX_VARIABLES} (nothing is cut in the middle).
  * Called by {@link buildRustStopSnapshot}.
  * @param reads - What the stop read.
  * @param recorded - The snapshot's variable list.
  * @returns The scope.
- * @example localsScopeOf({ ...reads, locals: { notListed: 'timeout' } }, recorded).unavailable // => 'The debugger did not list the values of this function in time, so none were recorded.'
+ * @example
+ * localsScopeOf({ ...reads, locals: { notListed: 'timeout' } }, recorded).unavailable // => 'The locals of this function were not listed in time.'
+ * localsScopeOf({ ...reads, locals: { notListed: 'value-timeout' } }, recorded).unavailable // => 'A declared value of this function was not read in time, so none of its locals were recorded.'
  */
 function localsScopeOf(
   reads: Pick<RustStopReads, 'locals'>,

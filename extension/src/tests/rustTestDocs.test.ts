@@ -33,6 +33,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     '- **What is recorded.** From before Cargo builds until the run ends, Codebook records the run in your learning storage',
     'every local of the stopped function as the debugger listed it, with the fields the declared values opened',
     'A function with more than 256 locals records none of them, a value longer than 4,096 characters reads `[value not shown: longer than 4,096 characters]`',
+    "as a stop whose locals were listed but whose declared value's read did not answer in time does with `A declared value of this function was not read in time, so none of its locals were recorded.`",
     'of which only its error code and reason word are kept, never its message',
     'The history is sealed as soon as the test exits (the output terminal stays open), when the run fails or is stopped, and at the whole-run limit, where it ends as failed with `run-deadline` even when the test exits a moment later',
     'the run goes on unrecorded and `rustTest.history` reads `unavailable` with the cause',

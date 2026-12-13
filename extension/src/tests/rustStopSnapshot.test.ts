@@ -303,6 +303,37 @@ test('a Locals scope that was not listed records no value and its fixed reason',
   ])
 })
 
+// protects=a Locals list the debugger answered with an error, and a stop whose declared value's read ran out of time after the list answered, each record the scope with no value and their own fixed sentence, so a replay never says the locals were not listed in time when the list answered (review slice 3, findings on the replay-only list and on the timeout's description); fails_when=either reason reads another reason's sentence, a value appears, or the scope is dropped; no_claim=which read the debugger timed out (rustLaunchAndPause6)
+test('a refused Locals list and a timed-out value read record no value and their own fixed reasons', () => {
+  // Arrange
+  const refused = snapshotInput({
+    reads: { locals: { notListed: 'refused' }, opened: new Map() },
+  })
+  const valueTimedOut = snapshotInput({
+    reads: { locals: { notListed: 'value-timeout' }, opened: new Map() },
+  })
+
+  // Act
+  const scopes = [refused, valueTimedOut].map((input) =>
+    localsScopeOf(buildRustStopSnapshot(input)),
+  )
+
+  // Assert
+  assert.deepEqual(scopes, [
+    {
+      name: 'Locals',
+      variables: [],
+      unavailable: 'The debugger did not list the locals of this function.',
+    },
+    {
+      name: 'Locals',
+      variables: [],
+      unavailable:
+        'A declared value of this function was not read in time, so none of its locals were recorded.',
+    },
+  ])
+})
+
 // protects=a frame with more locals than the snapshot keeps reads its Locals as not listed instead of a list cut in the middle (design 10.1, RUST_REPLAY_DEBUG_MAX_VARIABLES 256); fails_when=the first 256 locals are kept as if they were all; no_claim=the bound's final value (the native check sets it)
 test('a frame with more locals than the bound records none of them', () => {
   // Arrange

@@ -769,7 +769,7 @@ test('the rust-test help ends with the saved explanation and its save section st
   )
   assert.match(
     help.save.recorded[3] ?? '',
-    /A function with more than 256 locals records none of them, a value longer than 4,096 characters reads `\[value not shown: longer than 4,096 characters\]`, and a Locals list that did not answer in time reads `The locals of this function were not listed in time\.` and leaves the replay partial\./,
+    /A function with more than 256 locals records none of them, a value longer than 4,096 characters reads `\[value not shown: longer than 4,096 characters\]`, and a Locals list that did not answer in time reads `The locals of this function were not listed in time\.` and leaves the replay partial, as a declared value whose read did not answer in time after the list answered does with `A declared value of this function was not read in time, so none of its locals were recorded\.`$/,
   )
   assert.match(
     help.save.complete,

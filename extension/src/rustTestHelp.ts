@@ -29,7 +29,7 @@ function rustTestSaveHelp() {
       'What Cargo resolved: the package and target it built, and the versions of the tools the run started.',
       "Each output line the test wrote, as the chat's output tail reads it: secrets masked, private folders hidden, color and other terminal sequences left out.",
       "At each declared stop: the executed `.rs` source (the text Codebook checked against its hash before the build), up to 16 frames of the stack, and every local of the stopped function as the debugger listed it, with the fields the declared values opened. A value the chat did not declare shows its summary as the debugger wrote it during the run (nested at most three levels when Codebook could limit the toolchain's formatters, see stops) and cannot be opened further in the replay (it reads `Not opened during the run.`). Caller frames carry their function name and place, and no values.",
-      "Recording sends the debugger no request of its own: the stack and the values are those the stop's own reads gave. A function with more than 256 locals records none of them, a value longer than 4,096 characters reads `[value not shown: longer than 4,096 characters]`, and a Locals list that did not answer in time reads `The locals of this function were not listed in time.` and leaves the replay partial.",
+      "Recording sends the debugger no request of its own: the stack and the values are those the stop's own reads gave. A function with more than 256 locals records none of them, a value longer than 4,096 characters reads `[value not shown: longer than 4,096 characters]`, and a Locals list that did not answer in time reads `The locals of this function were not listed in time.` and leaves the replay partial, as a declared value whose read did not answer in time after the list answered does with `A declared value of this function was not read in time, so none of its locals were recorded.`",
       "The end: libtest's verdict with its exit code, or that the run was stopped before the test ended, or that the run failed (its error code and reason word only, never the error's message).",
     ],
     complete:
@@ -39,7 +39,7 @@ function rustTestSaveHelp() {
       'The run failed, or reached its whole-run limit, before the test ended (RUST_TEST_HISTORY_RUN_FAILED, with the error code and reason word).',
       "libtest's output did not confirm the test's result (RUST_TEST_HISTORY_VERDICT_UNVERIFIED).",
       'A declared stop was never reached, so nothing was recorded there (RUST_TEST_HISTORY_STOP_NOT_REACHED); an ignored test reads so for every stop.',
-      "A stop's locals were not listed in time or numbered more than 256, or its source could not be checked (RUST_TEST_HISTORY_SNAPSHOT_MISSING, RUST_TEST_HISTORY_SOURCE_UNAVAILABLE).",
+      "A stop's locals were not listed in time or numbered more than 256, a read of a declared value did not answer in time, or its source could not be checked (RUST_TEST_HISTORY_SNAPSHOT_MISSING, RUST_TEST_HISTORY_SOURCE_UNAVAILABLE).",
       'A declared value could not be read at a stop (RUST_TEST_HISTORY_VALUE_UNAVAILABLE).',
       "Cargo's resolved target was not recorded (RUST_TEST_HISTORY_TARGET_MISSING).",
       'The recording stopped taking entries: a write failed, a size limit was reached, or the output was cut (RUST_TEST_HISTORY_APPEND_FAILED, RUST_TEST_HISTORY_SIZE_LIMIT, RUST_TEST_HISTORY_OUTPUT_TRUNCATED).',
