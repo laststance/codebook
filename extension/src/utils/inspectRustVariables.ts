@@ -124,8 +124,10 @@ function factOf(
     inspection.mode === 'type' ? match?.variable.type : match?.variable.value
   if (!match || rawDisplay === undefined) return undefined
   // Masked first, on the value as the debugger read it; the limit then applies to the display the chat receives.
-  const display = formatRustTextForChat(
-    redactedDisplayOf(inspection, match.siblingSecret, rawDisplay),
+  const display = rustDisplayOf(
+    inspection,
+    match.siblingSecret,
+    rawDisplay,
     hideRoots,
   )
   if (
@@ -159,8 +161,33 @@ function belowSecretFactOf(
 }
 
 /**
+ * Gives the text a Rust value or type reads as wherever Codebook shows or records it: masked on the whole text as the debugger read it (the mask for a value a sibling names secret, else by its path and shape), then the window's private folders hidden and its backslashes and control characters escaped ({@link formatRustTextForChat}); nothing is cut.
+ * Why it is exported: a value in a stop's facts and the same value in its replay snapshot must be one text, and a value the facts mask must be masked in the snapshot by construction, so both use this one function.
+ * Called by {@link factOf} for each declared inspection and by {@link buildRustStopSnapshot} for each recorded local and field.
+ * @param inspection - The value's path from a local of the stopped frame (`module.path`) and whether its value or its type is shown.
+ * @param siblingSecret - Whether a sibling of the variable names it a secret.
+ * @param rawDisplay - The debugger's value or type, by the mode.
+ * @param hideRoots - Hides the window's private folders in the display.
+ * @returns The display; a type is never masked by a sibling.
+ * @example
+ * rustDisplayOf({ path: 'pair.value', mode: 'value' }, true, '"hunter2"', (text) => text) // => '[masked]'
+ * rustDisplayOf({ path: 'typo', mode: 'value' }, false, '"len\nght"', (text) => text) // => '"len\\nght"'
+ */
+export function rustDisplayOf(
+  inspection: Pick<RepositoryInspection, 'mode' | 'path'>,
+  siblingSecret: boolean,
+  rawDisplay: string,
+  hideRoots: (text: string) => string,
+): string {
+  return formatRustTextForChat(
+    redactedDisplayOf(inspection, siblingSecret, rawDisplay),
+    hideRoots,
+  )
+}
+
+/**
  * Gives the display a Rust fact may show: the mask for a value a sibling names secret, else the display redacted by its path and shape.
- * Called by {@link factOf}.
+ * Called by {@link rustDisplayOf}.
  * @param inspection - The declared path and mode.
  * @param siblingSecret - Whether a sibling of the variable names it a secret.
  * @param rawDisplay - The debugger's value or type, by the inspection's mode.
@@ -168,7 +195,7 @@ function belowSecretFactOf(
  * @example redactedDisplayOf({ path: 'pair.value', mode: 'value', required: true }, true, '"hunter2"') // => REDACTION_MASK
  */
 function redactedDisplayOf(
-  inspection: RepositoryInspection,
+  inspection: Pick<RepositoryInspection, 'mode' | 'path'>,
   siblingSecret: boolean,
   rawDisplay: string,
 ): string {
