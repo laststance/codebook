@@ -9,6 +9,7 @@ import type { RunBunProgram } from '../../utils/resolveBunRuntime'
 
 import { loadModule } from './loadModule'
 import { removeTestFolder } from './removeTestFolder'
+import { RUST_TEST_ENVIRONMENT_STUBS } from './rustTestEnvironmentStubs'
 
 /**
  * Creates the real environment over a temporary trusted workspace with a fake editor, whose node-server machine check answers the given gaps, so a test reads what `prerequisites()` and the confirmation hook do without a real `lsof` or `ps`.
@@ -34,6 +35,8 @@ export async function createEnvironmentWith(
     packageManagerStatusFails?: boolean
     /** Answers for the Bun the bun-test readiness asks, in place of a real Bun; the real program reader by default. */
     bunProgram?: RunBunProgram
+    /** The rust-test modules the environment loads in place of the editor-bound ones ({@link RUST_TEST_ENVIRONMENT_STUBS} by default), so a test can count the debug adapter host and the toolchain probes. */
+    rustTestModules?: Record<string, unknown>
   },
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-server-env-'))
@@ -59,6 +62,7 @@ export async function createEnvironmentWith(
     resolve(__dirname, '../../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...(options.rustTestModules ?? RUST_TEST_ENVIRONMENT_STUBS),
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => {
           if (options.nodeUnavailable) throw new Error('no node')

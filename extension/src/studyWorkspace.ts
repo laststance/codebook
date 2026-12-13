@@ -12937,17 +12937,13 @@ export class StudyWorkspace {
                   ? 'pending'
                   : 'partial'))
     const descriptor = describeStudy(study ?? this.selection)
+    // Only a repository-browser run has a browser Study to show; a test, server, script, Rust test or extension run has none.
     const liveDescriptor =
-      record &&
-      record.profile !== NODE_TEST_PROFILE &&
-      record.profile !== NODE_SERVER_PROFILE &&
-      record.profile !== NODE_SCRIPT_PROFILE &&
-      record.profile !== CHROME_EXTENSION_PROFILE
-        ? describeStudy(
-            record.profile === REPOSITORY_BROWSER_PROFILE
-              ? { ...record, descriptor: record.definition?.descriptor }
-              : record,
-          )
+      record?.profile === REPOSITORY_BROWSER_PROFILE
+        ? describeStudy({
+            ...record,
+            descriptor: record.definition?.descriptor,
+          })
         : undefined
     const nextAction = liveDescriptor?.actions.find((action) =>
       live?.nextActions.includes(action.id),
@@ -13215,14 +13211,9 @@ export class StudyWorkspace {
         UNRETRYABLE_READER_ERROR_KINDS.has(kind),
       ).length,
       nextAction,
-      // A test run and a server run have no browser Study to show.
+      // A test, server, script, Rust test or extension run has no browser Study to show.
       liveProfile:
-        live?.profile === NODE_TEST_PROFILE ||
-        live?.profile === NODE_SERVER_PROFILE ||
-        live?.profile === NODE_SCRIPT_PROFILE ||
-        live?.profile === CHROME_EXTENSION_PROFILE
-          ? undefined
-          : live?.profile,
+        live?.profile === REPOSITORY_BROWSER_PROFILE ? live.profile : undefined,
       liveTitle: liveDescriptor?.title,
       profiles: [descriptor].map((profile) => ({
         id: profile.id,

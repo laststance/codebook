@@ -19,9 +19,11 @@ import {
   CONFIRM_SAVED_SESSION_OPERATIONS_SETTING,
   PREREQUISITE_TIMEOUT_MS,
   REVIEW_AGAIN_LABEL,
+  RUST_TOOLCHAIN_STATUS_WAIT_MS,
   WSL_REMOTE_NAME,
 } from './constants'
 import { StudyError } from './errors'
+import { LldbDebugAdapterHost } from './lldbDebugAdapter'
 import type { NodeScriptConfiguration } from './nodeScriptConfigSchemas'
 import type { NodeScriptHistorySink } from './nodeScriptHistorySink'
 import type { NodeServerConfiguration } from './nodeServerConfigSchemas'
@@ -46,6 +48,7 @@ import type {
 } from './runtimeSupport/savedSessionTypes'
 import { assertSupportedChromeVersion } from './runtimeSupport/utils/assertSupportedChromeVersion'
 import { managedProfileRoot } from './runtimeSupport/utils/managedProfileRoot'
+import type { RustToolchainStatus } from './rustTestRuntimeTypes'
 import { startSavedSessionServer } from './savedSessionServer'
 import { createStateChangingRequestAsker } from './utils/askToSendStateChangingRequest'
 import { assertBunTestPreparationActive } from './utils/assertBunTestPreparationActive'
@@ -64,6 +67,7 @@ import { createLearnerSecretAsker } from './utils/createLearnerSecretAsker'
 import { createMemoryOrphanStore } from './utils/createMemoryOrphanStore'
 import { createNodeScriptRunAsker } from './utils/createNodeScriptRunAsker'
 import { createNodeServerRunUtilities } from './utils/createNodeServerRunUtilities'
+import { createRustToolchainStatusCheck } from './utils/createRustToolchainStatusCheck'
 import { createSavedSessionOperationsAsker } from './utils/createSavedSessionOperationsAsker'
 import { createViteLibraryRunAsker } from './utils/createViteLibraryRunAsker'
 import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
@@ -92,11 +96,13 @@ import {
   resolveExternalNode,
   resolveExternalNodeExecutable,
 } from './utils/resolveExternalNodeExecutable'
+import { probeRustToolchain } from './utils/resolveRustToolchain'
 import { sanitizeCause } from './utils/sanitizeCause'
 import type { CauseRoots } from './utils/sanitizeCause'
 import { savedSessionPortOf } from './utils/savedSessionPortOf'
 import { searchRepositoryVitest } from './utils/searchRepositoryVitest'
 import { showPlainNotice } from './utils/showPlainNotice'
+import { REAL_DEADLINE_TIMERS } from './utils/slotDeadline'
 
 export interface StudyPresentation {
   createViewport: BrowserViewportFactory
@@ -166,16 +172,55 @@ export function requireWorkspace(): string {
  * editorPrerequisiteGaps('/repo') // => [] in the trusted window that still has /repo open
  */
 function editorPrerequisiteGaps(workspace: string): string[] {
-  const missing: string[] = []
+  return [
+    ...workspaceIdentityGaps(workspace),
+    ...(vscode.extensions.getExtension('ms-vscode.js-debug')
+      ? []
+      : ['Enable the bundled JavaScript Debugger (ms-vscode.js-debug).']),
+  ]
+}
+
+/**
+ * Names why the window's workspace can no longer serve the agent server it was started for: it changed, or it can no longer be used; the part of the editor's prerequisites every profile shares, and the only one a rust-test run needs (it runs no JavaScript debugger).
+ * @param workspace - The workspace folder the agent server was started for.
+ * @returns One sentence when the workspace changed or cannot be used; empty while the window still has it open.
+ * @example workspaceIdentityGaps('/repo') // => [] in the trusted window that still has /repo open
+ */
+function workspaceIdentityGaps(workspace: string): string[] {
   try {
-    if (requireWorkspace() !== workspace)
-      missing.push('Workspace identity changed; restart the agent server.')
+    return requireWorkspace() === workspace
+      ? []
+      : ['Workspace identity changed; restart the agent server.']
   } catch (error) {
-    missing.push(String(error))
+    return [String(error)]
   }
-  if (!vscode.extensions.getExtension('ms-vscode.js-debug'))
-    missing.push('Enable the bundled JavaScript Debugger (ms-vscode.js-debug).')
-  return missing
+}
+
+/**
+ * Words what the passive Rust toolchain probe found as the rust-test readiness: the workspace's gap and the toolchain's, with the versions and machine facts the probe read and never its resolved program paths.
+ * Called by the environment's `prerequisites` for `codebook_status` and by its `rustTestStartPrerequisites` for a start.
+ * @param workspaceGaps - What {@link workspaceIdentityGaps} named.
+ * @param toolchain - What the probe found.
+ * @returns `ready` and `missing`, and `rustToolchain` with the versions, `hasCargoManifest` and `developerMode`.
+ * @example rustTestReadinessOf([], { ready: true, missing: [], hasCargoManifest: true, executables: { cargo: '/Users/ada/.cargo/bin/cargo' } }).rustToolchain // => { hasCargoManifest: true, … } with no `executables`
+ */
+function rustTestReadinessOf(
+  workspaceGaps: string[],
+  toolchain: RustToolchainStatus,
+) {
+  const missing = [...workspaceGaps, ...toolchain.missing]
+  return {
+    ready: missing.length === 0,
+    missing,
+    // Picked field by field: the resolved programs stay private.
+    rustToolchain: {
+      cargoVersion: toolchain.cargoVersion,
+      rustcVersion: toolchain.rustcVersion,
+      lldbDapVersion: toolchain.lldbDapVersion,
+      hasCargoManifest: toolchain.hasCargoManifest,
+      developerMode: toolchain.developerMode,
+    },
+  }
 }
 
 /**
@@ -271,6 +316,12 @@ export async function createEnvironment(
   const termination = vscode.debug.onDidTerminateDebugSession((session) => {
     for (const run of runs.values())
       if (run.owner(session)) run.terminated(session)
+  })
+  // One host for the window's environment: it registers the codebook-lldb adapter, so a launch.json entry of that type meets its refusal, and it is disposed with the environment.
+  const lldbAdapterHost = new LldbDebugAdapterHost(vscode)
+  // One passive toolchain check for the window's life: status polls and starts reuse its answer for a short time.
+  const checkRustToolchain = createRustToolchainStatusCheck({
+    probe: () => probeRustToolchain(workspace),
   })
   const focus = vscode.debug.onDidChangeActiveDebugSession((session) => {
     // Closed history must not grow with unrelated future editor activity.
@@ -520,6 +571,7 @@ export async function createEnvironment(
         vitestSearch,
         machineMissing,
         scriptMachineMissing,
+        rustToolchain,
       ] = await Promise.all([
         resolvePrerequisites(),
         // Even during a run, recheck dependencies and directories; only its exact live lock is permitted.
@@ -541,6 +593,8 @@ export async function createEnvironment(
         nodeServerMachineGaps(),
         // The machine's part of node-script: the same system and ps, but no listener tool.
         nodeServerMachineGaps({ profile: 'node-script' }),
+        // The machine's part of rust-test: the passive toolchain probe, never a Cargo command of the workspace; a probe slower than the wait reads as still running, and its answer serves the next call.
+        checkRustToolchain({ waitMs: RUST_TOOLCHAIN_STATUS_WAIT_MS }),
       ])
       // WXT projects the chrome-extension profile can build (read without running any config); the external Node is reported only when one is listed.
       const wxtStatus = await readWxtProjectStatus(
@@ -667,6 +721,10 @@ export async function createEnvironment(
             missing: [...nodeMissing, ...scriptMachineMissing],
             repositoryPackageManager,
           },
+          'rust-test': rustTestReadinessOf(
+            workspaceIdentityGaps(workspace),
+            rustToolchain,
+          ),
           'chrome-extension': (() => {
             // The editor's gaps (a disabled js-debug, a workspace mismatch) count; the Node executable does not.
             const gaps = chromeExtensionGaps(
@@ -767,6 +825,13 @@ export async function createEnvironment(
       ])
       const missing = [...nodeMissing, ...machineMissing]
       return { ready: missing.length === 0, missing }
+    },
+    async rustTestStartPrerequisites() {
+      const { ready, missing } = rustTestReadinessOf(
+        workspaceIdentityGaps(workspace),
+        await checkRustToolchain(),
+      )
+      return { ready, missing }
     },
     async nodeTestStartPrerequisites(adapter) {
       // A bun-test start runs on the learner's Bun alone, which its pre-history check looks for: the external Node does not hold it, the editor's own gaps and native Windows (whose attach and cleanup cannot work yet) do.
@@ -932,6 +997,40 @@ export async function createEnvironment(
         }),
       })
     },
+    async createRustTestRun(
+      configuration,
+      record,
+      citedSources,
+      runId,
+      privateRoots,
+    ) {
+      if (requireWorkspace() !== workspace)
+        throw new StudyError(
+          'STALE_INSTANCE',
+          'Workspace identity changed before the Rust test run.',
+        )
+      // Load the VS Code-backed run and debugger only after a caller selects this profile; environment unit tests run in plain Node.
+      const [{ OwnedRustTestRun }, { VscodeRustLldbDebugger }] =
+        await Promise.all([
+          import('./ownedRustTestRun.js'),
+          import('./vscodeRustLldbDebugger.js'),
+        ])
+      return new OwnedRustTestRun({
+        runId,
+        workspace,
+        configuration,
+        citedSources,
+        record,
+        debugger: new VscodeRustLldbDebugger(lldbAdapterHost),
+        editor: vscode,
+        prepareOutputTerminalPlace: presentation?.prepareOutputTerminalPlace,
+        ...(privateRoots ? { privateRoots } : {}),
+        runClock: {
+          now: () => performance.now(),
+          set: REAL_DEADLINE_TIMERS.set,
+        },
+      })
+    },
     async chromeExtensionStartPrerequisites() {
       const { chromeMissing, chrome } = await resolveChrome()
       const missing = chromeExtensionGaps(
@@ -1074,6 +1173,7 @@ export async function createEnvironment(
       tracker.dispose()
       termination.dispose()
       focus.dispose()
+      lldbAdapterHost.dispose()
     },
   }
 }

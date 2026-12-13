@@ -10,6 +10,7 @@ import type * as EnvironmentModule from '../environment'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { RUST_TEST_ENVIRONMENT_STUBS } from './utils/rustTestEnvironmentStubs'
 
 const execFileAsync = promisify(execFile)
 
@@ -57,6 +58,7 @@ test('a listed react-scripts app reads not ready with the shared Chrome gap', as
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },

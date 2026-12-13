@@ -28,9 +28,10 @@ Follow the public Codebook help/resources and the returned current state to sele
 | --- | --- | --- |
 | The repository's own web app (a page, a screen, signing in, a form, a button) or what its server does for it, or a Node HTTP server or API route asked on its own | `repository-browser`, or `node-server` for a server with no screen | `references/browser-and-server-runs.md` |
 | An Example app in a library repository, run on the checked-out library (an Example of a bundler with `library.packageRoot`) | `repository-browser` | `references/browser-and-server-runs.md` and `references/test-extension-script-runs.md` |
-| A test, or library behavior a test exercises | `node-test` | `references/test-extension-script-runs.md` |
+| A JavaScript or TypeScript test, or library behavior such a test exercises | `node-test` | `references/test-extension-script-runs.md` |
 | The repository's own Chrome extension | `chrome-extension` | `references/test-extension-script-runs.md` |
 | What a repository's own Node script does when it runs | `node-script` | `references/test-extension-script-runs.md` |
+| A Rust test of a Cargo workspace, or what Rust code does when a test calls it | `rust-test` | `references/test-extension-script-runs.md` |
 
 Publishing an immutable source article supplies the citations needed by a managed run. `codebook_open_book` opens the separate repository reader; it is not a preparation step for `codebook_start`. For a live request, use source reads to check citations and keep the Study app/source layout in place. Open the repository reader when the learner asks to read the article, or after the live run, because its native tabs can change the Study layout receipt.
 

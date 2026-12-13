@@ -41,6 +41,7 @@ import {
   MAX_RUNS,
   MAX_SECRET_EPOCH_RETRIES,
   MAX_UI_TEXT_CHARS,
+  MS_PER_MINUTE,
   EXTENSION_CLICK_ACTION,
   NODE_SERVER_ACTION,
   NODE_SCRIPT_PROFILE,
@@ -71,6 +72,7 @@ import {
   NODE_SERVER_HISTORY_START_BOUND_MS,
   NODE_SERVER_SIGN_IN_SECRET_MIN_CHARS,
   NODE_SCRIPT_LIBRARY_PACKAGE_LIMIT_CHARS,
+  RUST_TEST_PROFILE,
 } from './constants'
 import {
   BUSY_AWAITING_CONFIRMATION_RECOVERY,
@@ -155,6 +157,16 @@ import type {
 } from './runtimeSupport/savedSessionTypes'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import {
+  rustTestConfigSchema,
+  type RustTestConfiguration,
+} from './rustTestConfigSchemas'
+import { describeRustTestProfile } from './rustTestProfile'
+import type {
+  RustTestPause,
+  RustTestRuntime,
+  RustTestView,
+} from './rustTestRuntimeTypes'
+import {
   explainNodeHistorySchema,
   explainSchema,
   startIntentSchema,
@@ -235,6 +247,7 @@ import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
 import { namesLineNumber } from './utils/namesLineNumber'
 import { nextNodeScriptState } from './utils/nextNodeScriptState'
 import { nextNodeServerState } from './utils/nextNodeServerState'
+import { nextRustTestState } from './utils/nextRustTestState'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
 import { parseChromeExtensionConfiguration } from './utils/parseChromeExtensionConfiguration'
@@ -245,6 +258,7 @@ import { prepareNodeScriptStudy } from './utils/prepareNodeScriptStudy'
 import { prepareNodeServerStudy } from './utils/prepareNodeServerStudy'
 import { prepareNodeTestStudy } from './utils/prepareNodeTestStudy'
 import { prepareRepositoryStudy } from './utils/prepareRepositoryStudy'
+import { prepareRustTestStudy } from './utils/prepareRustTestStudy'
 import { projectChromeExtensionHistory } from './utils/projectChromeExtensionHistory'
 import { projectChromeExtensionState } from './utils/projectChromeExtensionState'
 import { projectExplanationReceipt } from './utils/projectExplanationReceipt'
@@ -257,6 +271,7 @@ import {
 } from './utils/projectNodeTestOutcome'
 import { projectPageLoadStatus } from './utils/projectPageLoadStatus'
 import { projectLiveExplanationForOutput } from './utils/projectResourceSecrets'
+import { projectRustTestState } from './utils/projectRustTestState'
 import { readerNotFollowingRunRefusal } from './utils/readerNotFollowingRunRefusal'
 import { readLibraryPackageName } from './utils/readLibraryPackageName'
 import type { RepositoryAdapterReadiness } from './utils/readRepositoryAdapterReadiness'
@@ -423,6 +438,20 @@ interface NodeScriptRecordState {
   /** Why the run has no history (storage unavailable, a full store, a refused or slow start); the live run goes on. */
   historyUnavailable?: string
 }
+/** What the service keeps of a rust-test run beside the fields every run has; API 1.52 keeps no history of it. */
+interface RustTestRecordState {
+  run?: RustTestRuntime
+  /** The configuration with its hash and the pinned article node, once the preparation pinned the cited sources. */
+  prepared?: {
+    configuration: RustTestConfiguration
+    configurationHash: string
+    descriptor: ConfiguredDescriptor
+  }
+  /** Stops listening to the run's changes once the run is released. */
+  subscription?: { dispose(): void }
+  /** The failures already written to the Output channel (by code), so one failure is written once. */
+  loggedFailures: Set<string>
+}
 /** What the service keeps of a chrome-extension run beside the fields every run has (Cycle 0061 pt2). */
 interface ChromeExtensionRecordState {
   run?: ChromeExtensionRuntime
@@ -457,6 +486,11 @@ type NodeScriptStudyRecord = StudyRecord & {
   profile: typeof NODE_SCRIPT_PROFILE
   nodeScript: NodeScriptRecordState
 }
+/** A rust-test run's record with its run state, as the narrowing {@link isRustTestRecord} gives. */
+type RustTestStudyRecord = StudyRecord & {
+  profile: typeof RUST_TEST_PROFILE
+  rustTest: RustTestRecordState
+}
 /** A node-server run's record with its server state, as the narrowing {@link isNodeServerRecord} gives. */
 type NodeServerStudyRecord = StudyRecord & {
   profile: typeof NODE_SERVER_PROFILE
@@ -474,6 +508,7 @@ export type StudyRecord = StudyRecordState &
     }
     nodeServer?: NodeServerRecordState
     nodeScript?: NodeScriptRecordState
+    rustTest?: RustTestRecordState
     chromeExtension?: ChromeExtensionRecordState
   }
 /**
@@ -627,7 +662,27 @@ const SUPPORTED_PROFILES: readonly string[] = [
   NODE_SERVER_PROFILE,
   NODE_SCRIPT_PROFILE,
   CHROME_EXTENSION_PROFILE,
+  RUST_TEST_PROFILE,
 ]
+
+/** The profiles whose declaration the tool boundary takes as any object, each with the schema {@link StudyService.start} parses it with, so a refusal lists every violation and names the profile's help (D4). */
+const SERVICE_PARSED_DECLARATIONS = {
+  [NODE_SERVER_PROFILE]: nodeServerConfigSchema,
+  [NODE_SCRIPT_PROFILE]: nodeScriptConfigSchema,
+  [RUST_TEST_PROFILE]: rustTestConfigSchema,
+}
+
+/**
+ * Says whether a start names a profile whose declaration the service parses itself ({@link SERVICE_PARSED_DECLARATIONS}).
+ * @param profile - The profile the start names.
+ * @returns `true` for node-server, node-script and rust-test; `false` for every other profile.
+ * @example hasServiceParsedDeclaration('rust-test') // => true
+ */
+function hasServiceParsedDeclaration(
+  profile: string,
+): profile is keyof typeof SERVICE_PARSED_DECLARATIONS {
+  return Object.hasOwn(SERVICE_PARSED_DECLARATIONS, profile)
+}
 
 /**
  * Gives the fields a new run's record starts with because it is a node-server run: its events and its server state.
@@ -688,6 +743,116 @@ function isNodeScriptRecord(
 }
 
 /**
+ * Gives the fields a new run's record starts with because it is a rust-test run: its journal and its run state.
+ * @param profile - The profile of the start.
+ * @returns The fields for a rust-test run; none for another profile.
+ * @example rustTestRecordFields('rust-test').nodeEvents // => []
+ */
+function rustTestRecordFields(profile: string) {
+  return profile === RUST_TEST_PROFILE
+    ? {
+        nodeEvents: [],
+        rustTest: { loggedFailures: new Set<string>() },
+      }
+    : {}
+}
+
+/**
+ * Narrows a run's record to a rust-test run, for the code paths that exist only for that profile.
+ * @param record - Any run's record.
+ * @returns `true` for a record of the rust-test profile, which always holds its run state.
+ * @example if (isRustTestRecord(record)) record.rustTest.run?.view()
+ */
+function isRustTestRecord(record: StudyRecord): record is RustTestStudyRecord {
+  return record.profile === RUST_TEST_PROFILE && record.rustTest !== undefined
+}
+
+/**
+ * Refuses a rust-test start whose prerequisites are not ready, naming each gap; called by {@link StudyService.startRustTestRun} once the prerequisites answered.
+ * @param prerequisites - What {@link StudyEnvironment.rustTestStartPrerequisites} or the rust-test entry of the full report gave.
+ * @throws `PREREQUISITE_MISSING` with the gaps joined by spaces: the toolchain's gaps are whole sentences.
+ * @example assertRustTestPrerequisitesReady({ ready: false, missing: ['lldb-dap was not found.'] }) // throws 'lldb-dap was not found.'
+ */
+function assertRustTestPrerequisitesReady(prerequisites: {
+  ready: boolean
+  missing: string[]
+}): void {
+  if (!prerequisites.ready)
+    throw new StudyError(
+      'PREREQUISITE_MISSING',
+      prerequisites.missing.join(' '),
+    )
+}
+
+/**
+ * Words the end of a rust-test run whose test had not exited when the whole-run deadline passed, as the run's own failure: the run saves no history and has no click, so the shared deadline error ("history only") does not apply to it; called by {@link StudyService.endRustTestAtDeadline}.
+ * The error is set before the release that ends the test and its debugger, and it stays the run's error when that release cannot confirm its cleanup, so it names the stop as under way and sends the chat to the run resource's `cleanupError` and `rustTest.cleanupUnconfirmable` before a new start.
+ * @returns `RUST_TEST_FAILED` with `details.reason: 'run-deadline'`, naming the limit in minutes from {@link REPOSITORY_RUN_TIMEOUT_MS}.
+ * @example rustTestRunDeadlineError().details // => { reason: 'run-deadline' }
+ */
+function rustTestRunDeadlineError(): StudyError {
+  const limitMinutes = REPOSITORY_RUN_TIMEOUT_MS / MS_PER_MINUTE
+  return new StudyError(
+    'RUST_TEST_FAILED',
+    `The Rust test run reached its whole-run limit of ${limitMinutes} minutes before the test exited, so Codebook is ending the test and its debugger. Nothing was saved. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.`,
+    undefined,
+    undefined,
+    undefined,
+    { reason: 'run-deadline' },
+  )
+}
+
+/**
+ * Refuses continuation arguments that name another pause than the rust-test run's current one; called by {@link StudyService.continueRustTest} after the refusals that need no pause.
+ * @param input - The continuation arguments the agent sent.
+ * @param pause - The run's current pause.
+ * @throws `STALE_PAUSE` unless the participant is `server` and session, thread and generation equal the pause's.
+ * @example assertCurrentRustTestPause({ ...args, generation: 1 }, pauseOfGeneration2) // throws STALE_PAUSE
+ */
+function assertCurrentRustTestPause(
+  input: ContinueInput,
+  pause: RustTestPause,
+): void {
+  if (
+    input.participant !== 'server' ||
+    input.sessionId !== pause.sessionId ||
+    input.threadId !== pause.threadId ||
+    input.generation !== pause.generation
+  )
+    throw new StudyError(
+      'STALE_PAUSE',
+      'This is not the current pause of the Rust test. Copy rustTest.continueArguments from the run resource.',
+    )
+}
+
+/** A run state the service drives through its view, as a stop releases it: the run, once created, and its change subscription. */
+type OwnedRunState = {
+  run?: { stop(): Promise<unknown> }
+  subscription?: { dispose(): void }
+}
+
+/** The record of a run the service drives through its view (node-server, node-script, rust-test, chrome-extension): every profile but the repository browser's and node-test's. */
+type OwnedRunStudyRecord = Exclude<
+  StudyRecord,
+  { profile: typeof REPOSITORY_BROWSER_PROFILE | typeof NODE_TEST_PROFILE }
+>
+
+/**
+ * Lists the states of the run a record owns through its view (node-server, node-script, rust-test, chrome-extension), in the order {@link StudyService.stopRecord} releases them; a record holds one at most.
+ * @param record - Any run's record.
+ * @returns The record's run state, or none for a browser or node-test run.
+ * @example ownedRunStatesOf(record).length // => 1 for a rust-test run
+ */
+function ownedRunStatesOf(record: StudyRecord): OwnedRunState[] {
+  return [
+    record.nodeServer,
+    record.nodeScript,
+    record.rustTest,
+    record.chromeExtension,
+  ].filter((state) => state !== undefined)
+}
+
+/**
  * Gives the fields a new run's record starts with because it is a chrome-extension run: its journal list and its click keys.
  * @param profile - The profile of the start.
  * @returns The fields for a chrome-extension run; none for another profile.
@@ -728,6 +893,29 @@ function redirectExtensionExplain(record: StudyRecord): void {
       CHROME_EXTENSION_EXPLAIN_REDIRECT,
     )
 }
+
+/** The `EVIDENCE_UNAVAILABLE` sentence {@link StudyService.snapshot} refuses with, per profile whose stops have no repository-browser snapshot; a profile it lacks goes on to the snapshot lookup. */
+const SNAPSHOTLESS_PROFILE_REFUSALS: ReadonlyMap<
+  StudyRecord['profile'],
+  string
+> = new Map([
+  [
+    NODE_TEST_PROFILE,
+    'Node test stops are saved in their durable history instead: read nodeTest.historyUri and its events, then save learning through codebook_explain_node_history.',
+  ],
+  [
+    NODE_SCRIPT_PROFILE,
+    'Script stops are explained in the chat: read nodeScript.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with nodeScript.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a script explanation is saved after the run ends through codebook_explain_node_history (codebook://help/node-script, section save).',
+  ],
+  [
+    RUST_TEST_PROFILE,
+    'Rust test stops are explained in the chat: read rustTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with rustTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and API 1.52 saves no Rust test explanation (codebook://help/rust-test).',
+  ],
+  [
+    NODE_SERVER_PROFILE,
+    'Server stops are explained in the chat: read nodeServer.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with participants.server.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a server explanation is saved after the run ends through codebook_explain_node_history (codebook://help/node-server, section save).',
+  ],
+])
 
 /**
  * Tells {@link StudyService.selectPresentation} whether a command selects a layout that is retired, so that only a reader already in that layout may keep it.
@@ -1535,6 +1723,7 @@ export class StudyService {
         ),
         // Listed last so the older profiles keep their positions.
         this.nodeScriptProfileEntry(profilePrerequisites, commonPrerequisites),
+        this.rustTestProfileEntry(profilePrerequisites, commonPrerequisites),
       ],
       capabilities: [
         'start',
@@ -1680,6 +1869,37 @@ export class StudyService {
                 .repositoryPackageManager,
           }
         : {}),
+    })
+  }
+
+  /**
+   * Describes the rust-test profile for `codebook_status` with everything that keeps it from starting here: the environment's missing items (the passive toolchain probe and the workspace), a missing run factory and missing repository storage, beside the versions and machine facts the probe read.
+   * @param profilePrerequisites - The environment's prerequisites by profile, when it reports any.
+   * @param commonPrerequisites - The shared prerequisites, used when the environment reports none for the profile.
+   * @returns The profile entry ({@link describeRustTestProfile}); it names no program path.
+   * @example this.rustTestProfileEntry(undefined, { ready: true, missing: [] }).prerequisites.ready // => true when the adapter and storage exist
+   */
+  private rustTestProfileEntry(
+    profilePrerequisites: Awaited<
+      ReturnType<StudyEnvironment['prerequisites']>
+    >['profiles'],
+    commonPrerequisites: { ready: boolean; missing: string[] },
+  ) {
+    const reported =
+      profilePrerequisites?.[RUST_TEST_PROFILE] ?? commonPrerequisites
+    const missing = [
+      ...reported.missing,
+      ...(this.environment.createRustTestRun
+        ? []
+        : ['The owned Rust test adapter is unavailable.']),
+      ...(this.repository
+        ? []
+        : ['Repository source/book storage is unavailable.']),
+    ]
+    return describeRustTestProfile({
+      ...profilePrerequisites?.[RUST_TEST_PROFILE]?.rustToolchain,
+      ready: reported.ready && missing.length === 0,
+      missing,
     })
   }
 
@@ -2186,6 +2406,7 @@ export class StudyService {
         : {}),
       ...nodeServerRecordFields(intent.profile),
       ...nodeScriptRecordFields(intent.profile),
+      ...rustTestRecordFields(intent.profile),
       ...chromeExtensionRecordFields(intent.profile),
       // A reader refresh can arrive before the admission answers; until then the run is not a checkpoint candidate.
       ...(intent.profile === REPOSITORY_BROWSER_PROFILE && this.recordings
@@ -2199,14 +2420,13 @@ export class StudyService {
   }
 
   /**
-   * Refuses a start whose declaration does not parse for the profiles whose declarations the tool boundary leaves to the service (node-server and chrome-extension); called by {@link StudyService.start} for a start that begins a new run.
+   * Refuses a start whose declaration does not parse for the profiles whose declarations the tool boundary leaves to the service (node-server, node-script, rust-test and chrome-extension); called by {@link StudyService.start} for a start that begins a new run.
    * @param input - The start as the tool received it.
-   * @throws What {@link StudyService.assertNodeServerDeclaration} or {@link parseChromeExtensionConfiguration} throws; nothing for another profile.
+   * @throws What {@link StudyService.assertServiceParsedDeclaration} or {@link parseChromeExtensionConfiguration} throws; nothing for another profile.
    * @example this.assertProfileDeclaration({ ...input, profile: 'chrome-extension', configuration: { ...declaration, inspections: [] } }) // throws INVALID_CONFIGURATION
    */
   private assertProfileDeclaration(input: StartInput): void {
-    this.assertNodeServerDeclaration(input)
-    this.assertNodeScriptDeclaration(input)
+    this.assertServiceParsedDeclaration(input)
     // A library run needs the Example's nested packageRoot; the refusal carries its reason before the generic parse.
     if (input.profile === REPOSITORY_BROWSER_PROFILE) {
       assertViteLibraryNeedsPackageRoot(input.configuration)
@@ -2217,18 +2437,25 @@ export class StudyService {
   }
 
   /**
-   * Refuses a node-server start whose declaration does not parse, listing every violation with its field path and naming `codebook://help/node-server`; called by {@link StudyService.start} for a start that begins a new run.
+   * Refuses a node-server, node-script or rust-test start whose declaration does not parse, listing every violation with its field path and naming the profile's help (`codebook://help/<profile>`); called by {@link StudyService.assertProfileDeclaration} for a start that begins a new run.
    * @param input - The start as the tool received it.
-   * @throws `INVALID_CONFIGURATION` with {@link describeNodeServerConfigurationIssues} for a node-server start; nothing for another profile.
-   * @example this.assertNodeServerDeclaration({ ...input, configuration: { ...declaration, port: 80 } }) // throws 'configuration.port: expected an integer from 1024 to 65535, …'
+   * @throws `INVALID_CONFIGURATION` with {@link describeNodeServerConfigurationIssues} for such a start; nothing for another profile.
+   * @example
+   * this.assertServiceParsedDeclaration({ ...input, profile: 'node-server', configuration: { ...declaration, port: 80 } }) // throws 'configuration.port: expected an integer from 1024 to 65535, …'
+   * this.assertServiceParsedDeclaration({ ...input, profile: 'rust-test', configuration: { ...declaration, testName: '-x' } }) // throws '… See codebook://help/rust-test.'
    */
-  private assertNodeServerDeclaration(input: StartInput): void {
-    if (input.profile !== NODE_SERVER_PROFILE) return
-    const declaration = nodeServerConfigSchema.safeParse(input.configuration)
+  private assertServiceParsedDeclaration(input: StartInput): void {
+    if (!hasServiceParsedDeclaration(input.profile)) return
+    const declaration = SERVICE_PARSED_DECLARATIONS[input.profile].safeParse(
+      input.configuration,
+    )
     if (!declaration.success)
       throw new StudyError(
         'INVALID_CONFIGURATION',
-        describeNodeServerConfigurationIssues(declaration.error.issues),
+        describeNodeServerConfigurationIssues(
+          declaration.error.issues,
+          input.profile,
+        ),
       )
   }
 
@@ -2244,25 +2471,6 @@ export class StudyService {
         record.nodeScript?.run?.view().confirmation === 'awaiting-learner',
     )
     if (asking) throw this.busyWhileAsking(asking, 'script-run')
-  }
-
-  /**
-   * Refuses a node-script start whose configuration does not parse, listing every violation with its field path and naming `codebook://help/node-script`; called by {@link StudyService.start} for a start that begins a new run.
-   * @param input - The start as the tool received it.
-   * @throws `INVALID_CONFIGURATION` with {@link describeNodeServerConfigurationIssues} for a node-script start; nothing for another profile.
-   * @example this.assertNodeScriptDeclaration({ ...input, configuration: { ...declaration, port: 80 } }) // throws 'configuration: Unrecognized key: "port". See codebook://help/node-script.'
-   */
-  private assertNodeScriptDeclaration(input: StartInput): void {
-    if (input.profile !== NODE_SCRIPT_PROFILE) return
-    const declaration = nodeScriptConfigSchema.safeParse(input.configuration)
-    if (!declaration.success)
-      throw new StudyError(
-        'INVALID_CONFIGURATION',
-        describeNodeServerConfigurationIssues(
-          declaration.error.issues,
-          'node-script',
-        ),
-      )
   }
 
   /**
@@ -2295,7 +2503,7 @@ export class StudyService {
    */
   private evictOldestExcludedRecord(): boolean {
     // Map iteration follows insertion order, so the first excluded record is the oldest.
-    // A stopped server run is forgotten too: its history is on disk, where the library and the history resources read it.
+    // A stopped server run is forgotten too: its history is on disk, where the library and the history resources read it. A stopped Rust test run holds no history at all, so it goes then as well.
     const retained = [...this.records.values()]
     // A refused or removed run goes first; a stopped server run only when no such run exists.
     const evicted =
@@ -2306,6 +2514,7 @@ export class StudyService {
         (record) =>
           (record.profile === NODE_SERVER_PROFILE ||
             record.profile === NODE_SCRIPT_PROFILE ||
+            record.profile === RUST_TEST_PROFILE ||
             record.profile === CHROME_EXTENSION_PROFILE) &&
           record.stopped,
       )
@@ -2472,28 +2681,11 @@ export class StudyService {
   ): Promise<ContinueAnswer> {
     const startedAtMs = this.now()
     const server = this.records.get(input.runId)
-    // A node-server run waits for its request's next state, not for a runtime snapshot.
-    if (server && isNodeServerRecord(server))
-      return this.continueNodeServerToNextState(
-        server,
-        input,
-        startedAtMs,
-        signal,
-      )
-    if (server && isNodeScriptRecord(server))
-      return this.continueNodeScriptToNextState(
-        server,
-        input,
-        startedAtMs,
-        signal,
-      )
-    if (server && isChromeExtensionRecord(server))
-      return this.continueChromeExtensionToNextState(
-        server,
-        input,
-        startedAtMs,
-        signal,
-      )
+    // A run the service drives through its view waits for its own next state, not for a runtime snapshot.
+    const ownedRunAnswer =
+      server &&
+      this.continueOwnedRunToNextState(server, input, startedAtMs, signal)
+    if (ownedRunAnswer) return ownedRunAnswer
     // The snapshots committed before the continuation tell the next observation from the one being continued.
     const committedBefore = new Set(
       this.records
@@ -2516,6 +2708,52 @@ export class StudyService {
       signal,
     )
     return { ...receipt, ...(next && { next }), state: this.state(record) }
+  }
+
+  /**
+   * Continues a run the service drives through its view (node-server, node-script, rust-test, chrome-extension) by its own profile's wait, which answers with its next state instead of a runtime snapshot; called by {@link StudyService.continueToNextState} before the wait of a repository run.
+   * @param record - The run the continuation names.
+   * @param input - The continuation arguments, as the run resource gave them.
+   * @param startedAtMs - When the `codebook_continue` call began, the start of its call budget.
+   * @param signal - The request's cancellation.
+   * @returns The profile's answer; `undefined` for a run of another profile, which {@link StudyService.continueToNextState} continues itself.
+   * @example this.continueOwnedRunToNextState(rustRecord, input, this.now()) // => the answer of continueRustTestToNextState
+   */
+  private continueOwnedRunToNextState(
+    record: StudyRecord,
+    input: ContinueInput,
+    startedAtMs: number,
+    signal?: AbortSignal,
+  ): Promise<ContinueAnswer> | undefined {
+    if (isNodeServerRecord(record))
+      return this.continueNodeServerToNextState(
+        record,
+        input,
+        startedAtMs,
+        signal,
+      )
+    if (isNodeScriptRecord(record))
+      return this.continueNodeScriptToNextState(
+        record,
+        input,
+        startedAtMs,
+        signal,
+      )
+    if (isRustTestRecord(record))
+      return this.continueRustTestToNextState(
+        record,
+        input,
+        startedAtMs,
+        signal,
+      )
+    if (isChromeExtensionRecord(record))
+      return this.continueChromeExtensionToNextState(
+        record,
+        input,
+        startedAtMs,
+        signal,
+      )
+    return undefined
   }
 
   /**
@@ -2629,6 +2867,24 @@ export class StudyService {
   }
 
   /**
+   * Continues the pause of a run the service drives through its view, by the run's profile: node-server, node-script, rust-test or chrome-extension; the first step of {@link StudyService.continue}.
+   * @param record - The run the arguments name.
+   * @param input - The continuation arguments.
+   * @returns The profile's continuation, which answers once it is acknowledged; `undefined` for a browser or node-test run, which {@link StudyService.continue} continues itself.
+   * @example const owned = this.continueOwnedRun(record, input) // => the rust-test continuation for a rust-test run
+   */
+  private continueOwnedRun(record: StudyRecord, input: ContinueInput) {
+    if (isNodeServerRecord(record))
+      return this.continueNodeServer(record, input)
+    if (isNodeScriptRecord(record))
+      return this.continueNodeScript(record, input)
+    if (isRustTestRecord(record)) return this.continueRustTest(record, input)
+    if (isChromeExtensionRecord(record))
+      return this.continueChromeExtension(record, input)
+    return undefined
+  }
+
+  /**
    * Continues the current pause through the runtime's atomic pause reservation, never a focused debug session, and answers once the continuation is acknowledged; called by {@link StudyService.continueToNextState} for the tool and by the Study pane's Continue.
    * `answer` in the arguments is not read here: the pane sends the run resource's arguments as they are and needs the acknowledgement only.
    * @example await service.continue(runState.participants.server.continueArguments)
@@ -2637,12 +2893,8 @@ export class StudyService {
     this.assertMutable(input.instanceId)
     const record = this.record(input)
     this.presentationController?.assertPresentationIdle()
-    if (isNodeServerRecord(record))
-      return this.continueNodeServer(record, input)
-    if (isNodeScriptRecord(record))
-      return this.continueNodeScript(record, input)
-    if (isChromeExtensionRecord(record))
-      return this.continueChromeExtension(record, input)
+    const owned = this.continueOwnedRun(record, input)
+    if (owned) return owned
     if (record.profile === NODE_TEST_PROFILE) {
       const current = record.nodeStops?.at(-1)
       if (
@@ -3699,21 +3951,8 @@ export class StudyService {
   /** Resolves committed snapshot identity without treating an old capture as a current pause. @example service.snapshot(record, snapshotUri).values */
   snapshot(record: StudyRecord, uri: string): RuntimeSnapshot {
     redirectExtensionExplain(record)
-    if (record.profile === NODE_TEST_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Node test stops are saved in their durable history instead: read nodeTest.historyUri and its events, then save learning through codebook_explain_node_history.',
-      )
-    if (record.profile === NODE_SCRIPT_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Script stops are explained in the chat: read nodeScript.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with nodeScript.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a script explanation is saved after the run ends through codebook_explain_node_history (codebook://help/node-script, section save).',
-      )
-    if (record.profile === NODE_SERVER_PROFILE)
-      throw new StudyError(
-        'EVIDENCE_UNAVAILABLE',
-        'Server stops are explained in the chat: read nodeServer.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with participants.server.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a server explanation is saved after the run ends through codebook_explain_node_history (codebook://help/node-server, section save).',
-      )
+    const refusal = SNAPSHOTLESS_PROFILE_REFUSALS.get(record.profile)
+    if (refusal) throw new StudyError('EVIDENCE_UNAVAILABLE', refusal)
     const runtime = record.runtime?.view()
     for (const snapshot of runtime?.snapshots ?? []) {
       if (
@@ -3813,12 +4052,13 @@ export class StudyService {
     return revision
   }
 
-  /** Says whether a run is no checkpoint candidate: a Node test run keeps its own journal, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
+  /** Says whether a run is no checkpoint candidate: a Node test run keeps its own journal, a Rust test run keeps none in API 1.52, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
   private holdsNoStudyHistory(record: StudyRecord): boolean {
     return (
       record.profile === NODE_TEST_PROFILE ||
       record.profile === NODE_SERVER_PROFILE ||
       record.profile === NODE_SCRIPT_PROFILE ||
+      record.profile === RUST_TEST_PROFILE ||
       record.profile === CHROME_EXTENSION_PROFILE ||
       historyExclusionState(record.historyExcluded) !== 'kept'
     )
@@ -4265,6 +4505,27 @@ export class StudyService {
       : {}
   }
 
+  /**
+   * Gives what each projection of a run the service drives through its view (node-server, node-script, rust-test, chrome-extension) reads of the service: the ids, whether input is accepted, whether the run was released or is ending, and the sanitizer of private roots; read by {@link StudyService.state}.
+   * @param record - The run.
+   * @param controllable - Whether the service still accepts input for the run.
+   * @returns The shared part of the projection's input; `ending` holds while a stop is in flight, after a failed release and once the run has an error.
+   * @example projectRustTestState({ ...this.viewRunProjectionInput(record, true), view, itemId })
+   */
+  private viewRunProjectionInput(record: StudyRecord, controllable: boolean) {
+    return {
+      instanceId: this.instanceId,
+      runId: record.id,
+      controllable,
+      stopped: record.stopped,
+      ending:
+        record.stopping ||
+        Boolean(record.cleanupError) ||
+        Boolean(record.error),
+      sanitize: (text: string) => this.sanitizedCause(text),
+    }
+  }
+
   /** Projects bounded current state and actionable next steps without copying the full event log; a completed run whose final save is under way shows no result yet ({@link StudyService.shownRuntimeOf}). @example service.state(record).nextActions */
   state(record: StudyRecord) {
     const { runtime, runtimeOutcome } = this.shownRuntimeOf(record)
@@ -4286,51 +4547,37 @@ export class StudyService {
       !record.cleanupError &&
       !terminalReason &&
       this.now() < record.deadlineAt
+    const viewRun = this.viewRunProjectionInput(record, canControl)
     // A server run's state, actions, participant and request facts come from its run (D1); a request failure shows in `error` but is never the terminal reason.
     const server = isNodeServerRecord(record)
       ? projectNodeServerState({
-          instanceId: this.instanceId,
-          runId: record.id,
+          ...viewRun,
           view: record.nodeServer.run?.view(),
           itemId: record.nodeServer.prepared?.descriptor.itemId,
-          controllable: canControl,
-          stopped: record.stopped,
-          ending:
-            record.stopping ||
-            Boolean(record.cleanupError) ||
-            Boolean(record.error),
-          sanitize: (text) => this.sanitizedCause(text),
         })
       : undefined
     // A script run's state, actions and `nodeScript` block come from its run.
     const script = isNodeScriptRecord(record)
       ? projectNodeScriptState({
-          instanceId: this.instanceId,
-          runId: record.id,
+          ...viewRun,
           view: record.nodeScript.run?.view(),
           itemId: record.nodeScript.prepared?.descriptor.itemId,
-          controllable: canControl,
-          stopped: record.stopped,
-          ending:
-            record.stopping ||
-            Boolean(record.cleanupError) ||
-            Boolean(record.error),
-          sanitize: (text) => this.sanitizedCause(text),
+        })
+      : undefined
+    // A Rust test run's state, actions and `rustTest` block come from its run; its error, also one from before the run existed, makes a released run read failed.
+    const rust = isRustTestRecord(record)
+      ? projectRustTestState({
+          ...viewRun,
+          view: record.rustTest.run?.view(),
+          itemId: record.rustTest.prepared?.descriptor.itemId,
+          hasError: Boolean(record.error),
         })
       : undefined
     // An extension run's state, actions, pauses and observation come from its run (SR17).
     const extension = isChromeExtensionRecord(record)
       ? projectChromeExtensionState({
-          instanceId: this.instanceId,
-          runId: record.id,
+          ...viewRun,
           view: record.chromeExtension.run?.view(),
-          controllable: canControl,
-          stopped: record.stopped,
-          ending:
-            record.stopping ||
-            Boolean(record.cleanupError) ||
-            Boolean(record.error),
-          sanitize: (text) => this.sanitizedCause(text),
         })
       : undefined
     const nodeStop = record.nodeStops?.at(-1)
@@ -4421,6 +4668,7 @@ export class StudyService {
       ...(nodeParticipants ?? {}),
       ...(server ? { server: server.participant } : {}),
       ...(script ? { server: script.participant } : {}),
+      ...(rust ? { server: rust.participant } : {}),
       ...(extension ? { extension: extension.participant } : {}),
       browser: participantView('browser'),
     }
@@ -4486,17 +4734,19 @@ export class StudyService {
               ? ['save-node-learning']
               : []),
           ]
-        : server
-          ? [
-              ...server.nextActions,
-              // A server history whose learning material does not yet cover it asks for codebook_explain_node_history, as a test run's does.
-              ...(this.nodeServerLearningIncomplete(record)
-                ? ['save-node-learning']
-                : []),
-            ]
-          : record.cleanupError && !record.stopped
-            ? ['stop']
-            : availableActions
+        : rust
+          ? rust.nextActions
+          : server
+            ? [
+                ...server.nextActions,
+                // A server history whose learning material does not yet cover it asks for codebook_explain_node_history, as a test run's does.
+                ...(this.nodeServerLearningIncomplete(record)
+                  ? ['save-node-learning']
+                  : []),
+              ]
+            : record.cleanupError && !record.stopped
+              ? ['stop']
+              : availableActions
     // The words of a version 3 run's progress, for the chat as for the status item (DES-5).
     const operationStatus = describeOperationStatus(
       runtime?.operations,
@@ -4770,6 +5020,9 @@ export class StudyService {
       ...(script && isNodeScriptRecord(record)
         ? this.nodeScriptMaterial(record, script)
         : {}),
+      ...(rust && isRustTestRecord(record)
+        ? this.rustTestMaterial(record, rust)
+        : {}),
       ...(extension && isChromeExtensionRecord(record)
         ? this.chromeExtensionMaterial(record, extension)
         : {}),
@@ -5022,6 +5275,37 @@ export class StudyService {
   }
 
   /**
+   * Gives the fields of the run resource that a rust-test run replaces: its state, its `rustTest` block with the configuration hash, the manifest it freezes and the run's own error.
+   * @param record - The rust-test run.
+   * @param rust - Its projection ({@link projectRustTestState}).
+   * @returns The fields, which the resource spreads over the generic ones so they enter the material signature.
+   * @example this.rustTestMaterial(record, rust).state // => 'paused'
+   */
+  private rustTestMaterial(
+    record: RustTestStudyRecord,
+    rust: ReturnType<typeof projectRustTestState>,
+  ) {
+    const prepared = record.rustTest.prepared
+    return {
+      state: rust.state,
+      // API 1.52 saves no Rust test run as a study: it reads pending-teardown while it lives and not-demonstrated once released or failed.
+      finalOutcome:
+        record.stopped || record.error
+          ? ('not-demonstrated' as const)
+          : ('pending-teardown' as const),
+      runtimeState: rust.state,
+      runtimeRunId: record.rustTest.run?.id,
+      rustTest: rust.rustTest && {
+        ...rust.rustTest,
+        configurationHash: prepared?.configurationHash,
+      },
+      manifestUri: prepared ? this.uri(record.id, 'manifest') : undefined,
+      manifestHash: prepared?.configurationHash,
+      error: record.error?.describe(),
+    }
+  }
+
+  /**
    * The declaration and hash a chrome-extension run's manifest resource serves: click input texts shown as `[pending]` until typed, masked when secret, with the hash over the canonical redacted form.
    * Called by {@link chromeExtensionMaterial} and the manifest resource.
    * @param record - A chrome-extension run whose declaration is prepared.
@@ -5199,6 +5483,7 @@ export class StudyService {
       // A server's own failure ends its run; a failed request never does (D1).
       this.adoptNodeServerFailure(record)
       this.adoptNodeScriptEnd(record)
+      this.adoptRustTestEnd(record)
       this.adoptChromeExtensionEnd(record)
       const evidenceFailure = record.runtime?.evidence.failure
       if (evidenceFailure) {
@@ -5273,6 +5558,8 @@ export class StudyService {
     if (this.hasRunEnded(record)) return
     // A server whose request was answered or failed reaches the deadline as a normal stop: its request was observed, so no error is added.
     if (this.endNodeServerAtDeadline(record)) return
+    // A Rust test run ends at the deadline by its own rule: a test that exited is released without an error, one still on its way gets the run's own deadline error.
+    if (this.endRustTestAtDeadline(record)) return
     // A script run bounds itself by the same deadline and ends as a `run-deadline` limit, not as an error.
     if (record.nodeScript?.run) return
     record.error ??= new StudyError(
@@ -5301,6 +5588,26 @@ export class StudyService {
     void this.stopRecord(record).catch((error) => {
       this.failByRelease(record, error)
     })
+    return true
+  }
+
+  /**
+   * Ends a rust-test run when the whole-run deadline passes: a test that exited by itself (its verdict is set) is released without an error, and a run whose test has not exited gets {@link rustTestRunDeadlineError}, which the next maintenance turn releases; called by {@link StudyService.expireAtDeadline}.
+   * A rust-test run saves no history and has no click, so the shared deadline error ("history only") would send the chat to read a history that does not exist.
+   * @param record - The run whose deadline passed.
+   * @returns `true` for a rust-test run; `false` for a run of another profile, so the shared deadline error applies.
+   * @example this.endRustTestAtDeadline(record) // => true, with record.error.details.reason === 'run-deadline' while the test is paused
+   */
+  private endRustTestAtDeadline(record: StudyRecord): boolean {
+    if (!record.rustTest) return false
+    if (record.rustTest.run?.view().verdict) {
+      void this.stopRecord(record).catch((error) => {
+        this.failByRelease(record, error)
+      })
+      return true
+    }
+    // An earlier error of the run stays its cause.
+    record.error ??= rustTestRunDeadlineError()
     return true
   }
 
@@ -5355,12 +5662,12 @@ export class StudyService {
 
   /** Acquires the adapter once; cancellation after an await drains rather than abandons it. @example await this.prepare(record) */
   private async prepare(record: StudyRecord): Promise<void> {
-    if (record.profile === NODE_SERVER_PROFILE)
-      return this.prepareNodeServer(record)
-    if (record.profile === NODE_SCRIPT_PROFILE)
-      return this.prepareNodeScript(record)
-    if (record.profile === CHROME_EXTENSION_PROFILE)
-      return this.prepareChromeExtension(record)
+    // A run the service drives through its view has its own preparer; a repository-browser and a node-test run are prepared below.
+    if (
+      record.profile !== REPOSITORY_BROWSER_PROFILE &&
+      record.profile !== NODE_TEST_PROFILE
+    )
+      return this.prepareOwnedRun(record)
     try {
       // Reserve intent -> immutable article/all citations -> owned adapter -> input; retries never repeat these reads.
       if (record.profile === REPOSITORY_BROWSER_PROFILE) {
@@ -5880,6 +6187,22 @@ export class StudyService {
   }
 
   /**
+   * Prepares a run the service drives through its view by its own profile's preparer; called by {@link StudyService.prepare} for every run but a repository-browser and a node-test run.
+   * @param record - The run being prepared.
+   * @returns The profile's preparation.
+   * @example await this.prepareOwnedRun(rustRecord) // prepared by prepareRustTest
+   */
+  private prepareOwnedRun(record: OwnedRunStudyRecord): Promise<void> {
+    if (record.profile === NODE_SERVER_PROFILE)
+      return this.prepareNodeServer(record)
+    if (record.profile === NODE_SCRIPT_PROFILE)
+      return this.prepareNodeScript(record)
+    if (record.profile === RUST_TEST_PROFILE)
+      return this.prepareRustTest(record)
+    return this.prepareChromeExtension(record)
+  }
+
+  /**
    * Names why a run's preparation failed, for {@link StudyService.prepare}'s catch.
    * A runtime that ends itself during preparation (a pause it did not declare, such as a learner's breakpoint on a line the page load runs) closes its own transport, and the preparation then rejects with that closure ("CDP disconnected"). The reason the runtime recorded first is the one an agent can act on, so it becomes the message and the cause.
    * @param record - The run whose preparation rejected.
@@ -6096,28 +6419,20 @@ export class StudyService {
       if (cancelling) void cancelling.catch(() => undefined)
       const cancellingNode = cancellingNodeRun?.stop()
       if (cancellingNode) void cancellingNode.catch(() => undefined)
-      const cancellingServerRun = record.prepared
-        ? undefined
-        : record.nodeServer?.run
-      const cancellingServer = cancellingServerRun?.stop()
-      if (cancellingServer) void cancellingServer.catch(() => undefined)
-      const cancellingScriptRun = record.prepared
-        ? undefined
-        : record.nodeScript?.run
-      const cancellingScript = cancellingScriptRun?.stop()
-      if (cancellingScript) void cancellingScript.catch(() => undefined)
-      const cancellingExtensionRun = record.prepared
-        ? undefined
-        : record.chromeExtension?.run
-      const cancellingExtension = cancellingExtensionRun?.stop()
-      if (cancellingExtension) void cancellingExtension.catch(() => undefined)
+      // A run the service drives through its view (server, script, Rust test, extension) and that is not prepared yet is stopped at once, so a launch it holds settles.
+      const cancelledOwnedRuns = record.prepared
+        ? []
+        : ownedRunStatesOf(record).flatMap((owned) =>
+            owned.run ? [owned.run] : [],
+          )
+      const cancellingOwnedRuns = cancelledOwnedRuns.map((run) => run.stop())
+      for (const cancellingOwned of cancellingOwnedRuns)
+        void cancellingOwned.catch(() => undefined)
       await record.preparation
       await cancelling
       await cancellingNode
-      await cancellingServer
-      // A script run stopped before it was prepared releases its process group before this stop reports stopped; a failed stop fails this stop, like the server run's.
-      await cancellingScript
-      await cancellingExtension
+      // Such a run releases what it started before this stop reports stopped; a failed stop fails this stop.
+      for (const cancellingOwned of cancellingOwnedRuns) await cancellingOwned
       await Promise.allSettled(
         [...record.explanationKeys.values()].map((value) => value.result),
       )
@@ -6158,18 +6473,12 @@ export class StudyService {
       }
       if (record.nodeRun && record.nodeRun !== cancellingNodeRun)
         await record.nodeRun.stop()
-      // The server's process group, debugger and listeners are released in one bounded stop; a failed stop leaves the run stopping and retryable (D9).
-      const serverRun = record.nodeServer?.run
-      if (serverRun && serverRun !== cancellingServerRun) await serverRun.stop()
-      record.nodeServer?.subscription?.dispose()
-      // The extension's browser, debugger and profile folder are released in the run's one cleanup path; it is safe to ask again.
-      const scriptRun = record.nodeScript?.run
-      if (scriptRun && scriptRun !== cancellingScriptRun) await scriptRun.stop()
-      record.nodeScript?.subscription?.dispose()
-      const extensionRun = record.chromeExtension?.run
-      if (extensionRun && extensionRun !== cancellingExtensionRun)
-        await extensionRun.stop()
-      record.chromeExtension?.subscription?.dispose()
+      // Each run the service drives through its view releases what it started (process group, debugger, output terminal, browser and profile folder) in one bounded stop; a failed stop leaves the run stopping and retryable (D9).
+      for (const owned of ownedRunStatesOf(record)) {
+        if (owned.run && !cancelledOwnedRuns.includes(owned.run))
+          await owned.run.stop()
+        owned.subscription?.dispose()
+      }
       await this.sealChromeExtensionHistory(record)
       // The history ends with the run: stopped, closed or failed, sealed once however many callers join this stop.
       await this.sealNodeServerHistory(record)
@@ -6507,6 +6816,11 @@ export class StudyService {
       throw new StudyError(
         'INVALID_CONFIGURATION',
         'A node-script run has no actions: the script starts itself once the learner confirms it. Read the run, continue its pauses and stop it.',
+      )
+    if (isRustTestRecord(record))
+      throw new StudyError(
+        'INVALID_CONFIGURATION',
+        'A rust-test run has no actions: the test starts by itself once Codebook compiled it, and nothing was sent. Read the run, continue its pauses and stop it.',
       )
     return input.action === REPOSITORY_OPERATION_ACTION
       ? this.sendOperation(record, input)
@@ -7569,7 +7883,8 @@ export class StudyService {
     record: StudyRecord,
     failure: { code: string; message: string },
   ): void {
-    const logged = (record.nodeServer ?? record.nodeScript)?.loggedFailures
+    const logged = (record.nodeServer ?? record.nodeScript ?? record.rustTest)
+      ?.loggedFailures
     const identity = `${failure.code}\u0000${failure.message}`
     if (!logged || logged.has(identity)) return
     logged.add(identity)
@@ -8062,7 +8377,7 @@ export class StudyService {
   }
 
   /**
-   * Runs a node-server or node-script preparation: a rejection is the run's error unless a stop cancelled the preparation, and a failed run is released once the preparation settled.
+   * Runs a node-server, node-script or rust-test preparation: a rejection is the run's error unless a stop cancelled the preparation, and a failed run is released once the preparation settled.
    * @param record - The run.
    * @param start - The profile's preparation steps.
    * @example await this.prepareNodeRecord(record, () => this.startNodeServerRun(record))
@@ -8605,6 +8920,234 @@ export class StudyService {
     this.adoptNodeScriptEnd(record)
     const view = record.nodeScript.run?.view()
     return nextNodeScriptState(view, generationBefore, {
+      failed: Boolean(record.error || view?.runFailure),
+      ended: Boolean(
+        record.stopping ||
+        record.stopped ||
+        record.cleanupError ||
+        this.stopping,
+      ),
+    })
+  }
+
+  // ---------------------------------------------------------------- rust-test
+
+  /**
+   * Prepares a rust-test run asynchronously: workspace trust first, the cited `.rs` sources pinned from the published book node, the profile's prerequisites, then the environment's run and its own preparation (toolchain, Cargo plan, build, test check, launch under `codebook-lldb`); a rejection is the run's error and the run is released.
+   * @param record - The rust-test run.
+   * @example record.preparation = this.prepareRustTest(record)
+   */
+  private async prepareRustTest(record: StudyRecord): Promise<void> {
+    // Every rust-test record is created with its run state.
+    if (!isRustTestRecord(record)) return
+    await this.prepareNodeRecord(record, () => this.startRustTestRun(record))
+  }
+
+  /**
+   * The steps of a rust-test preparation, each of which can refuse the run before the next one starts; Cargo runs only inside the run's own preparation, the last step.
+   * @param record - The rust-test run.
+   * @throws `PREREQUISITE_MISSING` for an untrusted workspace, missing storage, an unready toolchain or an environment without the run factory; the pinning's refusals; the run's rejection.
+   * @example await this.startRustTestRun(record)
+   */
+  private async startRustTestRun(record: RustTestStudyRecord): Promise<void> {
+    // A replay on screen refuses the run before Cargo or the debugger starts.
+    this.assertReaderFollowsRun(record)
+    this.environment.assertWorkspace?.()
+    if (!this.repository)
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        'Repository source/book storage is unavailable in this editor.',
+      )
+    const state = record.rustTest
+    state.prepared = await prepareRustTestStudy(
+      record.configuration,
+      this.repository,
+      this.preparationControl(record),
+      this.now,
+    )
+    this.environment.assertWorkspace?.()
+    assertRustTestPrerequisitesReady(await this.rustTestStartPrerequisites())
+    if (!this.environment.createRustTestRun)
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        'The owned Rust test adapter is unavailable.',
+      )
+    if (this.stopping || record.stopping) return
+    // One snapshot of the private roots for this run: the journal and the run's own masking hide the same folders.
+    const runRoots = this.causeRoots
+    const run = await this.environment.createRustTestRun(
+      state.prepared.configuration,
+      this.nodeRunJournal(record, runRoots),
+      state.prepared.descriptor.sources,
+      record.id,
+      runRoots,
+    )
+    state.run = run
+    state.subscription = run.onDidChange(() => this.adoptRustTestEnd(record))
+    if (this.stopping || record.stopping) return
+    await run.prepare()
+    record.prepared = true
+  }
+
+  /**
+   * Reads the prerequisites a rust-test start waits on: the environment's own rust-test check when it has one, else the rust-test entry of the full report; called by {@link StudyService.startRustTestRun} once the sources are pinned.
+   * A start waits only on the workspace and the toolchain, not on the other profiles' searches.
+   * @returns The pending prerequisites, `ready` with the toolchain's `missing` sentences.
+   * @example const prerequisites = await this.rustTestStartPrerequisites() // => { ready: false, missing: ['…lldb-dap…'] }
+   */
+  private rustTestStartPrerequisites() {
+    return this.environment.rustTestStartPrerequisites
+      ? this.environment.rustTestStartPrerequisites()
+      : this.environment
+          .prerequisites()
+          .then(
+            (reported) => reported.profiles?.[RUST_TEST_PROFILE] ?? reported,
+          )
+  }
+
+  /**
+   * Gives a rust-test run's own failure (`view.runFailure`) the run's error and releases the run once; the test's own exit (its verdict, a failing test included) is an observed end that keeps the run, so its output terminal stays for the learner until `codebook_stop` or the run's deadline releases it.
+   * Called when the run reports a change and at each maintenance turn.
+   * @param record - The rust-test run.
+   * @example run.onDidChange(() => this.adoptRustTestEnd(record))
+   */
+  private adoptRustTestEnd(record: StudyRecord): void {
+    const runFailure = record.rustTest?.run?.view().runFailure
+    // A release that failed waits for an explicit retry, so a later change of the run starts no second one.
+    if (!runFailure || record.stopped || record.stopping || record.cleanupError)
+      return
+    if (!record.error) {
+      record.error = this.sanitizedError(runFailure)
+      this.logNodeServerFailure(record, record.error)
+    }
+    void this.stopRecord(record).catch((error) => {
+      this.failByRelease(record, error)
+    })
+  }
+
+  /**
+   * Continues a rust-test run's current pause with the arguments the run resource gave, after the refusals of the contract: `LEARNER_PAUSED` first, then a run that is ending, past its deadline or whose test exited, `NO_PAUSE`, and `STALE_PAUSE` for another pause; called by {@link StudyService.continue}.
+   * @param record - The rust-test run.
+   * @param input - The continuation arguments.
+   * @returns The acknowledgement: `accepted` and the run's URI.
+   * @throws The codes above; what the run throws when it continues the pause.
+   * @example await this.continueRustTest(record, state.rustTest.continueArguments)
+   */
+  private async continueRustTest(
+    record: RustTestStudyRecord,
+    input: ContinueInput,
+  ) {
+    const { run, pause } = this.currentRustTestPause(record)
+    assertCurrentRustTestPause(input, pause)
+    await run.continue({
+      sessionId: input.sessionId,
+      threadId: input.threadId,
+      generation: input.generation,
+    })
+    return { accepted: true, runUri: this.uri(record.id) }
+  }
+
+  /**
+   * Gives a rust-test run's live pause after the refusals that need no pause identity, in the contract's order: `LEARNER_PAUSED` first, then `STALE_PAUSE` for a run that is ending, failed, past its deadline or whose test exited (also one that failed or was stopped before its run existed), `NO_PAUSE` for a run not started yet, and `NO_PAUSE` for a run not paused; called by {@link StudyService.continueRustTest} before it checks the pause identity.
+   * @param record - The rust-test run.
+   * @returns The run and the pause it holds now.
+   * @throws The codes above.
+   * @example const { run, pause } = this.currentRustTestPause(record)
+   */
+  private currentRustTestPause(record: RustTestStudyRecord): {
+    run: RustTestRuntime
+    pause: RustTestPause
+  } {
+    const run = record.rustTest.run
+    const view = run?.view()
+    if (view?.heldPause)
+      throw new StudyError(
+        'LEARNER_PAUSED',
+        'The Rust test is paused by the learner in the native debugger, which Codebook never resumes. Ask the learner to continue it there, then read the run.',
+      )
+    // A run that is ending, failed, past its deadline or whose test exited has only historical pauses; also one refused or stopped before its run existed, which will never start.
+    if (this.hasRustTestRunEnded(record, view))
+      throw new StudyError(
+        'STALE_PAUSE',
+        'The Rust test run is ending or has ended, so this pause is historical and cannot be resumed.',
+      )
+    if (!run)
+      throw new StudyError(
+        'NO_PAUSE',
+        'The Rust test run is not started yet, so nothing is paused. Read the run resource until it is running.',
+      )
+    const pause = view?.pause
+    if (!pause)
+      throw new StudyError(
+        'NO_PAUSE',
+        'The Rust test is not paused at a declared stop. Read the run resource; continue only a pause it shows.',
+      )
+    return { run, pause }
+  }
+
+  /**
+   * Tells whether a rust-test run holds only historical pauses: it is stopping or stopped, failed, its release failed, its test exited with a verdict, or its deadline passed; called by {@link StudyService.currentRustTestPause}.
+   * @param record - The rust-test run.
+   * @param view - The run's view, read once by the caller.
+   * @returns `true` when no pause of the run can be continued; the clock is read only when every other reason is absent.
+   * @example this.hasRustTestRunEnded(record, run.view()) // => true once the test reported its verdict
+   */
+  private hasRustTestRunEnded(
+    record: RustTestStudyRecord,
+    view: RustTestView | undefined,
+  ): boolean {
+    return Boolean(
+      record.stopping ||
+      record.stopped ||
+      record.error ||
+      record.cleanupError ||
+      view?.verdict ||
+      this.now() >= record.deadlineAt,
+    )
+  }
+
+  /**
+   * Continues a rust-test run and, with `answer: "next"`, waits for what the test does next: the next stop, its exit, a pause of the learner, the run's stop or its failure (bounded as the other profiles' wait).
+   * @param record - The rust-test run.
+   * @param input - The continuation arguments.
+   * @param startedAtMs - When the call began, for the call's budget.
+   * @param signal - The request's cancellation.
+   * @returns The acknowledgement; with `answer: "next"` also `next` (the word of {@link nextRustTestState}, absent at the bound) and the run's `state`.
+   * @throws What {@link StudyService.continueRustTest} throws; nothing is awaited after a refusal.
+   * @example await this.continueRustTestToNextState(record, args, this.now())
+   */
+  private async continueRustTestToNextState(
+    record: RustTestStudyRecord,
+    input: ContinueInput,
+    startedAtMs: number,
+    signal?: AbortSignal,
+  ) {
+    const generationBefore = record.rustTest.run?.view().pauseGeneration ?? 0
+    const receipt = await this.continue(input)
+    if (input.answer !== 'next') return receipt
+    const next = await this.waitForContinuation(
+      () => this.nextRustTestStep(record, generationBefore),
+      startedAtMs,
+      signal,
+    )
+    return { ...receipt, ...(next && { next }), state: this.state(record) }
+  }
+
+  /**
+   * Reads what a continued rust-test run did, at every turn of the wait of {@link StudyService.continueRustTestToNextState}.
+   * @param record - The rust-test run.
+   * @param generationBefore - The pause generation when the call began.
+   * @returns See {@link nextRustTestState}.
+   * @example this.nextRustTestStep(record, 1) // => 'ended' once the test exited
+   */
+  private nextRustTestStep(
+    record: RustTestStudyRecord,
+    generationBefore: number,
+  ) {
+    this.expireAtDeadline(record)
+    this.adoptRustTestEnd(record)
+    const view = record.rustTest.run?.view()
+    return nextRustTestState(view, generationBefore, {
       failed: Boolean(record.error || view?.runFailure),
       ended: Boolean(
         record.stopping ||

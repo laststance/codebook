@@ -8,6 +8,7 @@ import type * as EnvironmentModule from '../environment'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { RUST_TEST_ENVIRONMENT_STUBS } from './utils/rustTestEnvironmentStubs'
 
 type InspectedSetting = { globalValue?: boolean; workspaceValue?: boolean }
 
@@ -37,6 +38,7 @@ async function environmentOver(
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       vscode: {
         window: {
           showWarningMessage: async (...args: unknown[]) => {

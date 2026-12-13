@@ -20,6 +20,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { RUST_TEST_ENVIRONMENT_STUBS } from './utils/rustTestEnvironmentStubs'
 
 const SOURCE_TEXT = 'export const nextRun = schedule(job, 5_000)\n'
 const TEST_TEXT = 'test("runs a delayed job after its timer", () => {})\n'
@@ -73,6 +74,7 @@ async function environmentWithRepository(
     resolve(__dirname, '../environment.js'),
     {
       './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
       './utils/resolveExternalNodeExecutable': {
         resolveExternalNodeExecutable: async () => '/external/node',
       },

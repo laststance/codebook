@@ -1,8 +1,10 @@
+import { NODE_TEST_PROFILE } from '../constants'
 import { StudyError } from '../errors'
 import type { RepositoryBookStore } from '../repositoryBook'
 import type { RepositorySourceService } from '../repositorySource'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import type { CitedStopRefusalProfile } from './describeCitedStopMismatch'
 import { pinCitedBookNode, type CitedStopDeclaration } from './pinCitedBookNode'
 
 /**
@@ -13,6 +15,7 @@ import { pinCitedBookNode, type CitedStopDeclaration } from './pinCitedBookNode'
  * @param control - Shared cancellation and preparation deadline.
  * @param now - The clock the deadline is compared with.
  * @param subject - How the refusals name the run; a node-script preparation ({@link prepareNodeScriptStudy}) passes `Node script`.
+ * @param refusalProfile - The profile a cited-stop refusal's opening names ({@link describeCitedStopMismatch}); `node-test`, as the Node runs' refusals read, unless a Rust test preparation ({@link prepareRustTestStudy}) passes `rust-test`.
  * @returns The declaration, its SHA-256 as the manifest names it, and the article node's descriptor with the cited sources at their retained revision.
  * @throws `RUNTIME_FAILED` when the preparation expired or was cancelled; what {@link pinCitedBookNode} throws otherwise.
  * @example
@@ -27,13 +30,14 @@ export async function prepareNodeServerStudy<
     NonNullable<Parameters<RepositorySourceService['prepare']>[1]>
   >,
   now = Date.now,
-  subject: 'Node server' | 'Node script' = 'Node server',
+  subject: 'Node server' | 'Node script' | 'Rust test' = 'Node server',
+  refusalProfile: CitedStopRefusalProfile = NODE_TEST_PROFILE,
 ) {
   const assertActive = (): void => {
     if (control.signal.aborted || now() >= control.deadlineAt)
       throw new StudyError(
         'RUNTIME_FAILED',
-        `${subject} preparation expired or was cancelled before the ${subject === 'Node server' ? 'server' : 'script'} started.`,
+        `${subject} preparation expired or was cancelled before the ${subject === 'Node server' ? 'server' : subject === 'Node script' ? 'script' : 'Rust test'} started.`,
       )
   }
   assertActive()
@@ -43,6 +47,7 @@ export async function prepareNodeServerStudy<
     control,
     subject,
     assertActive,
+    refusalProfile,
   )
   return {
     configuration,

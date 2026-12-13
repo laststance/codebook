@@ -1,0 +1,214 @@
+import type { DebugProtocol } from '@vscode/debugprotocol'
+
+import {
+  NODE_TEST_FACT_PATH_LIMIT_CHARS,
+  NODE_TEST_FACT_TYPE_LIMIT_CHARS,
+  REDACTION_MASK,
+  REPOSITORY_LITERAL_LIMIT_CHARS,
+} from '../constants'
+import type { RepositoryInspection } from '../repositoryConfigSchemas'
+
+import { formatRustTextForChat } from './formatRustTextForChat'
+import type { NodeTestFact } from './inspectNodeTestVariables'
+import { redactInspectedValue } from './redactInspectedValue'
+import { findSecretSiblingIndexes } from './secretShapes'
+
+/** Explicit allowlist of LLDB DAP scope names permitted for Rust local inspection; Globals, Registers, Statics, and unknown scopes are never read. */
+const ALLOWED_RUST_SCOPE_NAMES = new Set(['locals', 'local', 'arguments'])
+
+/** Callback requesting DAP `variables` children for one `variablesReference`. */
+type RustVariablesRequester = (
+  variablesReference: number,
+) => Promise<DebugProtocol.Variable[]>
+
+/**
+ * Checks whether a DAP scope is an allowed Rust local or argument scope.
+ *
+ * Why it exists: LLDB exposes `Globals`, `Registers`, and potentially custom or unknown scopes that must never leak into Rust explanations.
+ * Called by {@link inspectRustVariables}.
+ */
+function isAllowedRustScope(scope: DebugProtocol.Scope): boolean {
+  return ALLOWED_RUST_SCOPE_NAMES.has(scope.name.trim().toLowerCase())
+}
+
+/** Caches DAP `variables` lookups per pause pass so shared parent structs are read once. */
+function cachedVariablesReader(
+  requestVariables: RustVariablesRequester,
+  signal: AbortSignal,
+): RustVariablesRequester {
+  const cache = new Map<number, Promise<DebugProtocol.Variable[]>>()
+  return (reference) => {
+    signal.throwIfAborted()
+    if (!Number.isSafeInteger(reference) || reference <= 0)
+      return Promise.resolve([])
+    const existing = cache.get(reference)
+    if (existing) return existing
+    const reading = requestVariables(reference)
+    cache.set(reference, reading)
+    reading.catch(() => cache.delete(reference))
+    return reading
+  }
+}
+
+/** Finds the one variable of a name in a list and checks whether a sibling marks it as a secret (e.g. `{ name: 'API_KEY', value: '...' }`); a name the list holds twice finds nothing. */
+function findVariableWithSiblingMask(
+  variables: readonly DebugProtocol.Variable[],
+  name: string,
+): { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined {
+  const isNamed = (candidate: DebugProtocol.Variable) => candidate.name === name
+  const index = variables.findIndex(isNamed)
+  // Two entries of one name are two bindings (a `let` that shadows another): neither is the name's one value.
+  if (index === -1 || index !== variables.findLastIndex(isNamed))
+    return undefined
+  const secretIndexes = findSecretSiblingIndexes(variables)
+  const variable = variables[index]
+  if (!variable) return undefined
+  return { variable, siblingSecret: secretIndexes.has(index) }
+}
+
+/** Walks one declared dot-separated path (`order.customer`) through allowlisted Rust local scopes without calling DAP `evaluate`. */
+async function walkRustPath(
+  read: RustVariablesRequester,
+  scopes: readonly DebugProtocol.Scope[],
+  path: string,
+): Promise<
+  { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined
+> {
+  const [root = '', ...segments] = path.split('.')
+  let current:
+    { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined
+  for (const scope of scopes) {
+    const variables = await read(scope.variablesReference)
+    // The first scope that lists the name is the one read; a name it lists twice is read nowhere else.
+    if (variables.some((candidate) => candidate.name === root)) {
+      current = findVariableWithSiblingMask(variables, root)
+      break
+    }
+  }
+  if (!current) return undefined
+  for (const segment of segments) {
+    // Never expand children of a sibling-secret variable.
+    if (current.siblingSecret)
+      return { variable: current.variable, siblingSecret: true }
+    const children = await read(current.variable.variablesReference)
+    const next = findVariableWithSiblingMask(children, segment)
+    if (!next) return undefined
+    current = next
+  }
+  return current
+}
+
+/**
+ * Turns one walked variable into its fact, its display as the chat receives it: the value or type masked, then its private folders hidden and its backslashes and control characters escaped ({@link formatRustTextForChat}), the type kept when short enough.
+ * Called by {@link inspectRustVariables} for each declared inspection.
+ * @param inspection - The declared path and mode.
+ * @param match - The variable the path reached, and whether a sibling names it a secret.
+ * @param hideRoots - Hides the window's private folders in the display.
+ * @returns The fact, or `undefined` when the path reached nothing, nothing displayable, or a display (as shown) or path over its limit.
+ * @example factOf({ path: 'typo', mode: 'value', required: true }, { variable: { name: 'typo', value: '"lenght"', type: '&str', variablesReference: 0 }, siblingSecret: false }, (text) => text) // => { path: 'typo', mode: 'value', display: '"lenght"', type: '&str' }
+ */
+function factOf(
+  inspection: RepositoryInspection,
+  match:
+    { variable: DebugProtocol.Variable; siblingSecret: boolean } | undefined,
+  hideRoots: (text: string) => string,
+): NodeTestFact | undefined {
+  const rawDisplay =
+    inspection.mode === 'type' ? match?.variable.type : match?.variable.value
+  if (!match || rawDisplay === undefined) return undefined
+  // Masked first, on the value as the debugger read it; the limit then applies to the display the chat receives.
+  const display = formatRustTextForChat(
+    redactedDisplayOf(inspection, match.siblingSecret, rawDisplay),
+    hideRoots,
+  )
+  if (
+    !display ||
+    display.length > REPOSITORY_LITERAL_LIMIT_CHARS ||
+    inspection.path.length > NODE_TEST_FACT_PATH_LIMIT_CHARS
+  )
+    return undefined
+  return {
+    path: inspection.path,
+    mode: inspection.mode,
+    display,
+    ...keptTypeOf(match.variable.type),
+  }
+}
+
+/**
+ * Gives the display a Rust fact may show: the mask for a value a sibling names secret, else the display redacted by its path and shape.
+ * Called by {@link factOf}.
+ * @param inspection - The declared path and mode.
+ * @param siblingSecret - Whether a sibling of the variable names it a secret.
+ * @param rawDisplay - The debugger's value or type, by the inspection's mode.
+ * @returns The display to keep; a type is never masked by a sibling.
+ * @example redactedDisplayOf({ path: 'pair.value', mode: 'value', required: true }, true, '"hunter2"') // => REDACTION_MASK
+ */
+function redactedDisplayOf(
+  inspection: RepositoryInspection,
+  siblingSecret: boolean,
+  rawDisplay: string,
+): string {
+  return siblingSecret && inspection.mode === 'value'
+    ? REDACTION_MASK
+    : redactInspectedValue(
+        { mode: inspection.mode, path: inspection.path },
+        rawDisplay,
+      )
+}
+
+/**
+ * Keeps a debugger type name on a fact only when it fits the saved fact's limit; an oversized type name is supplementary and left out.
+ * Called by {@link factOf}.
+ * @param type - The variable's debugger type, if the debugger gave one.
+ * @returns `{ type }` within {@link NODE_TEST_FACT_TYPE_LIMIT_CHARS}, else an empty object to spread.
+ * @example keptTypeOf('&str') // => { type: '&str' }
+ */
+function keptTypeOf(type: string | undefined): { type?: string } {
+  return type !== undefined && type.length <= NODE_TEST_FACT_TYPE_LIMIT_CHARS
+    ? { type }
+    : {}
+}
+
+/**
+ * Reads declared variable paths at a Rust LLDB stop strictly through allowlisted local/argument DAP scopes, redacting secret names, credential shapes, and secret-sibling entries before returning.
+ *
+ * Why it exists: `inspectNodeTestVariables` embeds JavaScript module-import, Proxy `[[Target]]`, and lazy-getter semantics and only filters `global` scopes, whereas Rust LLDB needs a clean allowlist (`Locals`, `Local`, `Arguments`) that excludes `Globals`, `Registers`, and unknown scopes without altering Node behavior.
+ * Called by {@link VscodeRustLldbDebugger} at each verified Rust stop.
+ *
+ * @param requestVariables - Requests DAP `variables` children for one `variablesReference`.
+ * @param scopes - DAP scopes returned for the verified top frame.
+ * @param inspections - Declared paths and modes (`value` or `type`) from the run configuration.
+ * @param signal - Aborts reads immediately when the pause resumes or the run stops.
+ * @param hideRoots - Hides the window's private folders in each display, before its control characters are escaped (the run's own hider, which the debugger hands on); without it a display keeps them.
+ * @returns Captured redacted facts, each display with its private folders hidden and its backslashes and control characters written as Rust escapes them, and any required inspections (`<mode>:<path>`) that were unavailable.
+ *
+ * @example
+ * ```ts
+ * await inspectRustVariables(readVars, scopes, [{ path: 'order.customer', mode: 'value', required: true }], signal, hideRoots)
+ * // => { facts: [{ path: 'order.customer', mode: 'value', display: '"Ada"', type: 'alloc::string::String' }], unavailable: [] }
+ * ```
+ */
+export async function inspectRustVariables(
+  requestVariables: RustVariablesRequester,
+  scopes: readonly DebugProtocol.Scope[],
+  inspections: readonly RepositoryInspection[],
+  signal: AbortSignal,
+  hideRoots: (text: string) => string = (text) => text,
+): Promise<{ facts: NodeTestFact[]; unavailable: string[] }> {
+  const allowedScopes = scopes.filter(isAllowedRustScope)
+  const read = cachedVariablesReader(requestVariables, signal)
+  const facts: NodeTestFact[] = []
+  const unavailable: string[] = []
+  for (const inspection of inspections) {
+    signal.throwIfAborted()
+    const match = await walkRustPath(read, allowedScopes, inspection.path)
+    const fact = factOf(inspection, match, hideRoots)
+    if (fact) facts.push(fact)
+    // A required inspection the frame cannot read is reported; an optional one is left out.
+    else if (inspection.required)
+      unavailable.push(`${inspection.mode}:${inspection.path}`)
+  }
+  signal.throwIfAborted()
+  return { facts, unavailable }
+}

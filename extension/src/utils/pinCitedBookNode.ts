@@ -1,4 +1,5 @@
 import { configuredDescriptorSchema } from '../configuredStudySchemas'
+import { NODE_TEST_PROFILE } from '../constants'
 import { StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import type { RepositoryBookStore } from '../repositoryBook'
@@ -9,7 +10,10 @@ import {
   CitedStopMismatchError,
 } from './assertConfiguredDescriptor'
 import { citationContext } from './citationContext'
-import { describeCitedStopMismatch } from './describeCitedStopMismatch'
+import {
+  describeCitedStopMismatch,
+  type CitedStopRefusalProfile,
+} from './describeCitedStopMismatch'
 import { describeMissingBookNode } from './describeMissingBookNode'
 
 /** What a profile that stops in cited source declares of its book and stops: the shape node-test and node-server share. */
@@ -26,6 +30,7 @@ export type CitedStopDeclaration = Pick<
  * @param control - Shared cancellation and preparation deadline.
  * @param subject - How the profile's refusals name the run, `Node test`, `Node server` or `Node script`.
  * @param assertActive - Throws when the preparation expired or was cancelled; called after each awaited read.
+ * @param refusalProfile - The profile a cited-stop refusal's opening names ({@link describeCitedStopMismatch}); `node-test` unless a Rust test preparation passes `rust-test`.
  * @returns The article node's descriptor with its cited sources at the retained revision.
  * @throws `BOOK_UNAVAILABLE` for a missing node, `INVALID_CONFIGURATION` for a node with another identity or a stop that is no exact position of a citation, the source service's refusals for a changed file.
  * @example
@@ -37,8 +42,9 @@ export async function pinCitedBookNode(
   control: Required<
     NonNullable<Parameters<RepositorySourceService['prepare']>[1]>
   >,
-  subject: 'Node test' | 'Node server' | 'Node script',
+  subject: 'Node test' | 'Node server' | 'Node script' | 'Rust test',
   assertActive: () => void,
+  refusalProfile: CitedStopRefusalProfile = NODE_TEST_PROFILE,
 ) {
   const selected = await books.readDefinition(
     configuration.book.bookId,
@@ -101,6 +107,7 @@ export async function pinCitedBookNode(
             declared.source,
             declared.anchorIndex,
             descriptor,
+            refusalProfile,
           )
         : `${subject} stops must identify exact positions in their retained citations.`,
       String(error),

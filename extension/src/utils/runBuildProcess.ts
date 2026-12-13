@@ -4,6 +4,7 @@ import type {
   BuildSpawner,
   BuildSpawnRequest,
 } from './buildProcessTypes'
+import { cancellationOf } from './cancellationOf'
 import { createBuildOutputTail } from './createBuildOutputTail'
 import { endBuildTree } from './endBuildTree'
 
@@ -39,13 +40,7 @@ export async function runBuildProcess(
   const output = createBuildOutputTail()
   const build = spawner({ ...request, onOutput: output.push })
   const budget = new AbortController()
-  let onCancel = (): void => undefined
-  const cancelled = new Promise<'cancelled'>((resolve) => {
-    onCancel = (): void => resolve('cancelled')
-    // An already aborted signal never fires `abort` again: a stop between the caller's last check and the spawn is answered at once.
-    if (signal.aborted) onCancel()
-    else signal.addEventListener('abort', onCancel, { once: true })
-  })
+  const cancellation = cancellationOf(signal)
   let exit: BuildProcessExit | undefined
   try {
     const ending = await Promise.race([
@@ -54,7 +49,7 @@ export async function runBuildProcess(
         return 'exited' as const
       }),
       clock.delay(timeoutMs, budget.signal).then(() => 'timeout' as const),
-      cancelled,
+      cancellation.cancelled,
     ])
     // A build that exited may still have left members behind; every other ending ends the tree.
     const treeEnded =
@@ -64,6 +59,6 @@ export async function runBuildProcess(
     return { ending, exit, treeEnded, outputLines: output.finish() }
   } finally {
     budget.abort()
-    signal.removeEventListener('abort', onCancel)
+    cancellation.release()
   }
 }

@@ -1,0 +1,283 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { ERROR_RECOVERY } from '../errors'
+import { rustTestHelp } from '../rustTestHelp'
+
+/**
+ * Reads a file the extension package ships; tests run from `dist/tests`.
+ * @param segments - The path below the package root.
+ * @returns The file's text.
+ * @example await readPackaged('README.md')
+ */
+function readPackaged(...segments: string[]): Promise<string> {
+  return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
+}
+
+// Value: protects=the README tells a learner what a Rust crate test run needs, compiles and runs, where it pauses and what it leaves alone; fails_when=a later edit drops the prerequisites, the debug-information sentence, the pause rule or the live-only limit; no_claim=that the product does what the sentences say (rustTestService, ownedRustTestRun and native checks)
+test('the README describes what a Rust crate test run needs, compiles, pauses at and leaves unsaved', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  // Act
+  const missing = [
+    '## Run a Rust crate test',
+    "The `rust-test` profile (Codebook 0.2.172.0, MCP API 1.52) compiles one test of the opened Cargo workspace and runs it under Codebook's own debugger",
+    'it does not save it as a learning replay yet',
+    'Codebook contributes its own debug type, `codebook-lldb`, which works the same in VS Code, Cursor, Devin Desktop and Antigravity',
+    'On macOS, Developer Mode must be on (`DevToolsSecurity -status`)',
+    'with the environment and working folder Cargo itself would give it',
+    '`--config profile.test.package.<name>.debug=true`',
+    'it pauses once, the first time the test reaches the line, and the stops are reached in the order the test executes them',
+    'refuses the run with `breakpoint-unbound` before the test runs',
+    'once the test ended, the run lists such a stop in `rustTest.stopsNotReached`',
+    '**Restart** in the debug toolbar is refused',
+    'and to 10 minutes in all with its build and its pauses',
+    'records what Cargo would execute and executes nothing',
+    '`.rs` and `.toml` files count as repository sources in every workspace',
+    'the **Codebook · Test output** terminal on the left',
+    'the run reads `learner-paused` and Codebook does not resume it',
+    '`passed`, `failed`, `ignored`, or `unverified`',
+    'A `launch.json` entry of type `codebook-lldb` is refused',
+    "the debug session's configuration, which other extensions can read, names only the session",
+    'Starting the debugger saves none of your modified editors',
+    'goes to the Debug Console, not into a notification',
+    'Secrets are masked there, also when the test prints one across two writes',
+    'the terminal shows a word once a blank or a line break ends it, or once the test ends',
+    'a token printed right after a color code can show in the terminal (never in what the chat receives)',
+    'a line longer than 65,536 characters reads `[line not shown: longer than 65,536 characters]`',
+    'A colored output line that shows a secret reads `[masked]` as a whole',
+    'a name that is a word of JavaScript (`export`, `import`, `class`) is an ordinary Rust name here',
+    'the run goes on without the terminal: its events name the cause',
+    "or did not list a stop's variables within 20 seconds",
+    'A line holds one stop: two declared stops on one line of a file',
+    'names the system error code (for example `EACCES`) and no path',
+    'If you continue or step from a pause before Codebook has read it, Codebook reports nothing of that pause',
+    'is refused the same way, naming every stop: activate them and start again',
+    'A target with `harness = false` is not supported',
+    'a captured string shows its line breaks and tabs as Rust writes them',
+    '`rustTest.cleanupUnconfirmable` names the test binary by its path so you can look for it',
+    "`cleanupConfirmed: true` covers the test, `lldb-dap` and the run's Cargo commands",
+    'a new run can start once the run is released, which the run resource shows',
+    'a declared `target` when the test file is the root file of another target (`target-not-found` with `details.path`)',
+    'says the check is still running and names no version',
+  ].filter((phrase) => !readme.includes(phrase))
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=the README's recovery table names each rust-test refusal code, so a learner who reads a code in the chat finds what it means; fails_when=a code is added to the product and not to the table, or a row is dropped
+test('the README recovery table names every rust-test refusal code', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const codes = Object.keys(ERROR_RECOVERY).filter((code) =>
+    code.startsWith('RUST_TEST_'),
+  )
+  // Act
+  const missing = codes.filter((code) => !readme.includes(`| \`${code}\``))
+  // Assert
+  assert.deepEqual(codes, [
+    'RUST_TEST_SOURCE_REFUSED',
+    'RUST_TEST_BUILD_FAILED',
+    'RUST_TEST_NOT_FOUND',
+    'RUST_TEST_FAILED',
+  ])
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=the help a chat reads before a rust-test start says how stops bind and pause and that nothing is saved, in words that never name an internal work item; fails_when=the help loses a stop rule, tells the chat to save a Rust run, or leaks a cycle or part name into text a learner's chat quotes
+test('the rust-test help states the stop rules and the live-only limit without naming internal work items', () => {
+  // Arrange / Act
+  const help = rustTestHelp()
+  const text = JSON.stringify(help)
+  // Assert
+  assert.equal(help.stops.length, 9)
+  assert.match(
+    help.stops[1] ?? '',
+    /^Each stop pauses once, the first time the test reaches its line/,
+  )
+  assert.match(
+    help.stops[2] ?? '',
+    /reached in the order the test executes them, which can differ from the declared order/,
+  )
+  assert.match(help.stops[3] ?? '', /"breakpoint-unbound"/)
+  assert.match(
+    help.stops[4] ?? '',
+    /`rustTest\.stopsNotReached` lists such a stop by its index/,
+  )
+  assert.equal(help.limits.runTimeoutMs, 600_000)
+  assert.equal(
+    help.limits.recording,
+    'Live explanation only: API 1.52 saves no study and no learning replay of a Rust test run.',
+  )
+  assert.equal(help.anchors.RUST_TEST_FAILED, ERROR_RECOVERY.RUST_TEST_FAILED)
+  assert.doesNotMatch(text, /Cycle \d|Part 2|rust-tests\.v1/)
+  // A run whose output terminal could not be placed says so only in its events: the help sends the chat there.
+  assert.match(
+    help.walkthrough[2] ?? '',
+    /an event of type `node-server\.output-surface-unavailable` means the \*\*Codebook · Test output\*\* terminal could not be placed/,
+  )
+})
+
+// Value: protects=the rules and the limit a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and the macOS library-path limit; fails_when=one of those sentences leaves the help, the skill reference or the README; no_claim=that a chat follows them (the native checks show that)
+test('the help, the skill reference and the README state the stop rules and the macOS library-path limit', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const reference = await readPackaged(
+    'skills',
+    'codebook',
+    'references',
+    'test-extension-script-runs.md',
+  )
+  const help = rustTestHelp()
+  // Act
+  const missing = [
+    {
+      where: 'help',
+      text: help.walkthrough[3] ?? '',
+      phrase:
+        'explain the stop in the chat from those facts before you continue',
+    },
+    {
+      where: 'help',
+      text: help.walkthrough[1] ?? '',
+      phrase:
+        "Every stop's line must lie inside the lines its article anchor cites",
+    },
+    {
+      where: 'help',
+      text: help.stops.join('\n'),
+      phrase: 'Require a name the function binds once',
+    },
+    {
+      where: 'help',
+      text: help.stops.join('\n'),
+      phrase:
+        'a name whose last word is `token`, `tokens`, `secret`, `password`, `cookie`, `session` or `credential` reads `[masked]` whatever it holds',
+    },
+    {
+      where: 'help',
+      text: help.walkthrough[1] ?? '',
+      phrase: 'do not run Cargo yourself to list tests',
+    },
+    {
+      where: 'reference',
+      text: reference,
+      phrase:
+        'do not run Cargo yourself to list or build tests, which compiles the workspace a second time outside Codebook',
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        "reads `[masked]` to the chat whatever it holds, a lexer's `tokens` count included, while the editor's own Variables view still shows it to you",
+    },
+    {
+      where: 'help',
+      text: help.limits.notRun,
+      phrase:
+        'On macOS with System Integrity Protection on, the dynamic library path Cargo sets for a test is not recorded',
+    },
+    {
+      where: 'reference',
+      text: reference,
+      phrase: 'explain in chat from `rustTest.pause.facts` before you continue',
+    },
+    {
+      where: 'reference',
+      text: reference,
+      phrase:
+        "a stop's line must lie inside the lines its own article anchor cites",
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        'On macOS with System Integrity Protection on (the default), the system hides the dynamic library path (`DYLD_FALLBACK_LIBRARY_PATH`)',
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        'A name the function binds more than once (`let input = input.trim();`) reads unavailable to the chat',
+    },
+    {
+      where: 'README',
+      text: readme,
+      phrase:
+        "the `cargo` and `rustc` versions it lists are your default toolchain's",
+    },
+  ]
+    .filter(({ text, phrase }) => !text.includes(phrase))
+    .map(({ where, phrase }) => `${where}: ${phrase}`)
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
+/** The compiled modules of the Rust test run, whose `details.reason` words the recovery texts name. */
+const RUST_RUN_MODULES = [
+  'lldbDebugAdapter.js',
+  'vscodeRustLldbDebugger.js',
+  'ownedRustTestRun.js',
+  'utils/planRustTestExecution.js',
+  'utils/buildRustTestBinary.js',
+  'utils/captureRustTestEnvironment.js',
+  'utils/resolveRustToolchain.js',
+  'utils/runRustCommand.js',
+]
+
+/**
+ * Reads the reason words a recovery text lists in its `(details.reason: a, b, or c)` clause.
+ * @param recovery - One `ERROR_RECOVERY` text of a rust-test code.
+ * @returns The listed words, in the text's order; none for a text without the clause.
+ * @example reasonWordsOf('… (details.reason: timeout, or cancelled). …') // => ['timeout', 'cancelled']
+ */
+function reasonWordsOf(recovery: string): string[] {
+  const clause = /\(details\.reason: ([^)]+)\)/.exec(recovery)?.[1] ?? ''
+  return clause
+    .split(/,\s*(?:or\s+)?/)
+    .map((word) => word.trim())
+    .filter((word) => word.length > 0)
+}
+
+// Value: protects=a chat that reads a recovery text is told only reason words a Rust run can really report, and every reason a Rust run module writes as `reason: '…'` has its recovery sentence; fails_when=a recovery keeps a word no module produces (as `cargo-manifest-missing` once did), or a module gains a `reason` literal no recovery names; no_claim=reasons a module passes through a helper's argument instead of a `reason:` literal (the first direction still catches a word nothing produces)
+test('the rust-test recovery texts name exactly reason words the run modules produce', async () => {
+  // Arrange
+  const moduleTexts = await Promise.all(
+    RUST_RUN_MODULES.map((file) =>
+      readFile(join(__dirname, '..', file), 'utf8'),
+    ),
+  )
+  const serviceText = await readFile(
+    join(__dirname, '..', 'service.js'),
+    'utf8',
+  )
+  const producedText = [...moduleTexts, serviceText].join('\n')
+  const recoveries = [
+    ERROR_RECOVERY.RUST_TEST_SOURCE_REFUSED,
+    ERROR_RECOVERY.RUST_TEST_BUILD_FAILED,
+    ERROR_RECOVERY.RUST_TEST_NOT_FOUND,
+    ERROR_RECOVERY.RUST_TEST_FAILED,
+  ]
+  const namedWords = new Set(recoveries.flatMap(reasonWordsOf))
+
+  // Act
+  const namedButNeverProduced = [...namedWords].filter(
+    (word) => !producedText.includes(`'${word}'`),
+  )
+  const producedButNeverNamed = [
+    ...new Set(
+      moduleTexts.flatMap((text) =>
+        [...text.matchAll(/\breason: '([a-z]+(?:-[a-z]+)*)'/g)].map(
+          (match) => match[1] ?? '',
+        ),
+      ),
+    ),
+  ].filter((word) => !namedWords.has(word))
+
+  // Assert
+  assert.equal(namedWords.size, 25)
+  assert.deepEqual(namedButNeverProduced, [])
+  assert.deepEqual(producedButNeverNamed, [])
+})

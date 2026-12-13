@@ -37,6 +37,7 @@ import type {
   OperationKind,
   PressRefusalReason,
   REVERSE_PROXY_STATES,
+  RUST_TEST_PROFILE,
 } from './constants'
 import type { DevelopmentServerAdapterName } from './developmentServerAdapter'
 import type { ErrorCode, StudyError } from './errors'
@@ -57,6 +58,7 @@ import type {
   SavedSessionOperationsQuestion,
 } from './operationsConfirmationTypes'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
+import type { OwnedRustTestRunDependencies } from './ownedRustTestRun'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
 import type { Evidence, RecordedEvent } from './runtimeSupport/evidence'
@@ -71,6 +73,10 @@ import type {
   SignInRequiredReason,
 } from './runtimeSupport/savedSessionTypes'
 import type { SecretFrameWithholdReason } from './runtimeSupport/secretFrameGate'
+import type {
+  RustTestRuntime,
+  RustToolchainStatus,
+} from './rustTestRuntimeTypes'
 import type { SourceMapLimits } from './sourceMapLimits'
 import type { StateChangingRequestQuestion } from './utils/askToSendStateChangingRequest'
 import type { BunTestReadiness } from './utils/createBunTestReadinessCheck'
@@ -791,6 +797,7 @@ export interface StudyEnvironment {
         | typeof NODE_TEST_PROFILE
         | typeof NODE_SERVER_PROFILE
         | typeof NODE_SCRIPT_PROFILE
+        | typeof RUST_TEST_PROFILE
         | typeof CHROME_EXTENSION_PROFILE,
         {
           ready: boolean
@@ -805,6 +812,11 @@ export interface StudyEnvironment {
           wxtNode?: { nodeVersion: string | null; nodeReady: boolean }
           /** node-script only: the package manager the library route builds the repository with ({@link describeRepositoryPackageManager}). */
           repositoryPackageManager?: RepositoryPackageManagerStatus
+          /** rust-test only: the versions and machine facts the passive toolchain probe read, never the resolved program paths. */
+          rustToolchain?: Omit<
+            RustToolchainStatus,
+            'ready' | 'missing' | 'executables'
+          >
         }
       >
     >
@@ -826,6 +838,11 @@ export interface StudyEnvironment {
   }>
   /** The prerequisites a node-script start waits on: the editor's own, Node, a supported system and `ps`, never a listener tool. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}. */
   nodeScriptStartPrerequisites?(): Promise<{
+    ready: boolean
+    missing: string[]
+  }>
+  /** The prerequisites a rust-test start waits on: the window's workspace and the passive Rust toolchain probe (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), never another profile's checks and never a Cargo command of the workspace. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}. */
+  rustTestStartPrerequisites?(): Promise<{
     ready: boolean
     missing: string[]
   }>
@@ -900,6 +917,21 @@ export interface StudyEnvironment {
     privateRoots?: CauseRoots,
     traceUri?: string,
   ): Promise<NodeScriptRuntime>
+  /**
+   * Creates the rust-test run of a parsed configuration ({@link RustTestRuntime}); its {@link RustTestRuntime.prepare} checks the toolchain, compiles the declared test and launches it under Codebook's `codebook-lldb` debugger. Environments without it read rust-test as not ready.
+   * @param configuration - The strictly parsed rust-test configuration.
+   * @param record - Journals the run's events.
+   * @param citedSources - The article's text of every source the selected node cites.
+   * @param runId - The service's run id, named in the debug session.
+   * @param privateRoots - The service's private roots, hidden in the test's output and the debugger's text.
+   */
+  createRustTestRun?(
+    configuration: OwnedRustTestRunDependencies['configuration'],
+    record: NonNullable<OwnedRustTestRunDependencies['record']>,
+    citedSources: OwnedRustTestRunDependencies['citedSources'],
+    runId: OwnedRustTestRunDependencies['runId'],
+    privateRoots?: OwnedRustTestRunDependencies['privateRoots'],
+  ): Promise<RustTestRuntime>
   /**
    * Creates the chrome-extension run of a parsed declaration ({@link ChromeExtensionRuntime}); its {@link ChromeExtensionRuntime.prepare} resolves the extension, launches the owned Chrome and attaches. Environments without it read chrome-extension as not ready.
    */

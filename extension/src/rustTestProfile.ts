@@ -1,0 +1,74 @@
+import {
+  ACTIVE_TIMEOUT_MS,
+  CONFIGURED_OBSERVATION_LIMIT,
+  REPOSITORY_CONFIG_LIMIT_BYTES,
+  REPOSITORY_INSPECTION_LIMIT,
+  REPOSITORY_RUN_TIMEOUT_MS,
+  REPOSITORY_SOURCE_LIMIT_BYTES,
+  RUST_TEST_BUILD_TIMEOUT_MS,
+  RUST_TEST_MINIMUM_EXTENSION_VERSION,
+  RUST_TEST_PROFILE,
+  RUST_TEST_RUN_TIMEOUT_MS,
+} from './constants'
+import type { MacDeveloperModeState } from './rustTestRuntimeTypes'
+
+/**
+ * Describes the `rust-test` profile for `codebook_status`: its limits, passive toolchain prerequisites (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), and live-only recording status in API 1.52.
+ *
+ * Why it exists: lets an AI chat verify Rust debugging readiness before preparing an immutable article or starting a run, without running workspace Cargo commands during passive status discovery.
+ * Called by `StudyService.status`.
+ *
+ * @param prerequisites - Passive toolchain status (never includes private absolute home paths).
+ * @returns The profile entry for `codebook_status.profiles`.
+ *
+ * @example
+ * ```ts
+ * describeRustTestProfile({ ready: true, missing: [], hasCargoManifest: true }).id // => 'rust-test'
+ * ```
+ */
+export function describeRustTestProfile(prerequisites: {
+  ready: boolean
+  missing: string[]
+  hasCargoManifest?: boolean
+  cargoVersion?: string
+  rustcVersion?: string
+  lldbDapVersion?: string
+  developerMode?: MacDeveloperModeState
+}) {
+  return {
+    id: RUST_TEST_PROFILE,
+    title: 'Repository Rust crate test',
+    description:
+      "Compile one Cargo workspace crate test target (`cargo test --no-run`) and run the single declared test under Codebook's built-in `codebook-lldb` debugger (`lldb-dap`), pausing at verified `.rs` stops beside live left-column test output.",
+    requiresConfiguration: true,
+    configurationVersions: [1],
+    minimumExtensionVersion: RUST_TEST_MINIMUM_EXTENSION_VERSION,
+    helpUri: 'codebook://help/rust-test',
+    adapter: 'cargo-test',
+    actions: [],
+    items: [],
+    expectations: [],
+    requiredLinks: [],
+    capturePhases: [],
+    limits: {
+      runTimeoutMs: REPOSITORY_RUN_TIMEOUT_MS,
+      buildTimeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
+      testRunningTimeoutMs: RUST_TEST_RUN_TIMEOUT_MS,
+      activeTimeoutMs: ACTIVE_TIMEOUT_MS,
+      configurationBytes: REPOSITORY_CONFIG_LIMIT_BYTES,
+      stops: CONFIGURED_OBSERVATION_LIMIT,
+      inspections: REPOSITORY_INSPECTION_LIMIT,
+      sourceBytes: { rust: REPOSITORY_SOURCE_LIMIT_BYTES },
+    },
+    prerequisites: {
+      ...prerequisites,
+      repositoryChecks:
+        'Workspace Cargo packages, targets, and exact test existence (`--list --format terse`) are verified inside the trusted workspace when `rust-test` starts, never during passive `codebook_status`.',
+    },
+    recording: {
+      available: false,
+      reason:
+        'API 1.52 runs a Rust test live, with the native debugger and the output terminal, and saves no study or learning replay of it.',
+    },
+  }
+}

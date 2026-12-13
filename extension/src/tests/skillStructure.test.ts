@@ -115,7 +115,7 @@ test('the docs tests’ list of skill files is SKILL.md plus every file of the r
 })
 
 // Value: protects=every step on a run follows the reference of the run's kind: a new run takes its profile from the question and codebook_status, a run already in progress (one an earlier chat started included) takes the profile its run resource holds, and a saved study takes the profile of the run it saved; the chat reads that reference before the run's first codebook_start, before inspecting, continuing, saving or replaying a run and before answering such a question without a run; a stop needs no reference, so a stop the learner asks for, or of a branch whose reference cannot be read, reaches codebook_stop; a web app or server question reads the browser and server runs; an Example app of a library run on the checked-out library reads both references (its pack-route rules sit in the script runs); a test, extension or script question reads the test, extension and script runs; a question that spans two kinds reads both; fails_when=the Run kinds paragraph loses the every-step rule, the run resource's profile, the saved study's profile, a read trigger, the stop-needs-no-reference sentence or the spans-two-kinds sentence, or changes any other word, or the table loses or gains a row, swaps a question cell, or sends a row to another profile or file; no_claim=that a chat picks the right row, reads at those steps or stops a run (native checks)
-test('the run kinds of SKILL.md send each of five kinds of question to its profile and reference, take the profile of a run already in progress from its run resource and of a saved study from the run it saved, and read that reference before every step on a run except a stop', async () => {
+test('the run kinds of SKILL.md send each of six kinds of question to its profile and reference, take the profile of a run already in progress from its run resource and of a saved study from the run it saved, and read that reference before every step on a run except a stop', async () => {
   // Arrange
   const lines = (await readBundledSkillFile('SKILL.md')).split('\n')
   const runKinds = lines.findIndex((line) => line.startsWith('**Run kinds.**'))
@@ -152,7 +152,7 @@ test('the run kinds of SKILL.md send each of five kinds of question to its profi
       '`references/browser-and-server-runs.md` and `references/test-extension-script-runs.md`',
     ],
     [
-      'A test, or library behavior a test exercises',
+      'A JavaScript or TypeScript test, or library behavior such a test exercises',
       '`node-test`',
       '`references/test-extension-script-runs.md`',
     ],
@@ -164,6 +164,11 @@ test('the run kinds of SKILL.md send each of five kinds of question to its profi
     [
       "What a repository's own Node script does when it runs",
       '`node-script`',
+      '`references/test-extension-script-runs.md`',
+    ],
+    [
+      'A Rust test of a Cargo workspace, or what Rust code does when a test calls it',
+      '`rust-test`',
       '`references/test-extension-script-runs.md`',
     ],
   ])
