@@ -6,6 +6,7 @@ import { before, test } from 'node:test'
 import { RUST_TEST_HISTORY_DIRECTORY } from '../constants'
 import type { NodeHistoryRepository } from '../nodeHistoryRepository'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import type { RustTestHistoryEntryInput } from '../rustTestHistorySchemas'
 import { buildRustTestHistoryHeader } from '../utils/buildRustTestHistoryHeader'
 import { describeRustTestEndRegion } from '../utils/describeRustTestEnd'
 import {
@@ -802,8 +803,8 @@ test('a stop without a target entry seals partial as TARGET_MISSING', async (con
   )
 })
 
-// protects=the journal's order rules: one target, before anything the test did, and nothing after the end; the writer, the scan and the full read apply this one function; fails_when=a second target, a target after a stop, or an entry after the end is accepted; no_claim=the rules of the shared evidence entries
-test('the Rust journal refuses a second target, a target after a stop, and an entry after the end', () => {
+// protects=the journal's order rules: one target, before anything the test did (a source, a stop, an output line, an output cut), and nothing after the end; the writer, the scan and the full read apply this one function; fails_when=a second target, a target after any of those, or an entry after the end is accepted; no_claim=the rules of the shared evidence entries
+test('the Rust journal refuses a second target, a target after a source, a stop, an output line or an output cut, and an entry after the end', () => {
   // Arrange
   const header = { declaredStops: [{ path: RUST_SOURCE_PATH, line: 4 }] }
   const target = {
@@ -819,44 +820,75 @@ test('the Rust journal refuses a second target, a target after a stop, and an en
     hash: SOURCE_HASH,
     text: RUST_SOURCE_TEXT,
   }
-  const twice = newNodeServerJournalProgress()
-  acceptRustTestEntry(twice, { ...target, sequence: 1 }, header)
-  const afterSource = newNodeServerJournalProgress()
-  acceptRustTestEntry(afterSource, { ...source, sequence: 1 }, header)
-  const afterEnd = newNodeServerJournalProgress()
-  acceptRustTestEntry(
-    afterEnd,
-    {
-      type: 'end',
-      sequence: 1,
-      elapsedMs: 2,
-      kind: 'stopped',
-      stopsReached: [],
-      stopsNotReached: [0],
-    },
-    header,
-  )
+  const stop = {
+    type: 'stop' as const,
+    elapsedMs: 2,
+    declaredStopIndex: 0,
+    hit: 1,
+    generation: 1,
+    source: { path: RUST_SOURCE_PATH, hash: SOURCE_HASH, line: 4, column: 9 },
+    frame: { name: 'levenshtein::closest_match' },
+    facts: {},
+    unavailable: [],
+    debuggerSnapshot: rustStopSnapshot({ line: 4, path: RUST_SOURCE_PATH }),
+  }
+  const output = {
+    type: 'output' as const,
+    elapsedMs: 1,
+    channel: 'stdout' as const,
+    text: 'running 1 test\n',
+  }
+  const outputCut = {
+    type: 'output-truncated' as const,
+    elapsedMs: 1,
+    limit: 'bytes' as const,
+  }
+  const end = {
+    type: 'end' as const,
+    elapsedMs: 2,
+    kind: 'stopped' as const,
+    stopsReached: [],
+    stopsNotReached: [0],
+  }
+  /** Offers a target to a fresh journal after the given entries (numbered from 1) and returns the journal's refusal, or `accepted`. */
+  const refusalOfTargetAfter = (
+    entries: RustTestHistoryEntryInput[],
+  ): string => {
+    const progress = newNodeServerJournalProgress()
+    entries.forEach((entry, index) =>
+      acceptRustTestEntry(progress, { ...entry, sequence: index + 1 }, header),
+    )
+    try {
+      acceptRustTestEntry(
+        progress,
+        { ...target, sequence: entries.length + 1 },
+        header,
+      )
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+    return 'accepted'
+  }
 
   // Act
   const refusals = [
-    [twice, { ...target, sequence: 2 }],
-    [afterSource, { ...target, sequence: 2 }],
-    [afterEnd, { ...target, sequence: 2 }],
-  ] as const
+    [target],
+    [source],
+    [source, stop],
+    [output],
+    [outputCut],
+    [end],
+  ].map(refusalOfTargetAfter)
 
   // Assert
-  assert.throws(
-    () => acceptRustTestEntry(refusals[0][0], refusals[0][1], header),
-    /Rust test history records its target twice\./,
-  )
-  assert.throws(
-    () => acceptRustTestEntry(refusals[1][0], refusals[1][1], header),
-    /Rust test history records its target after the test began\./,
-  )
-  assert.throws(
-    () => acceptRustTestEntry(refusals[2][0], refusals[2][1], header),
-    /Rust test history has an entry after its end\./,
-  )
+  assert.deepEqual(refusals, [
+    'Rust test history records its target twice.',
+    'Rust test history records its target after the test began.',
+    'Rust test history records its target after the test began.',
+    'Rust test history records its target after the test began.',
+    'Rust test history records its target after the test began.',
+    'Rust test history has an entry after its end.',
+  ])
 })
 
 // protects=the repository keeps Rust histories in their own store, lists them under rustTests and resolves their ids to rust-test only, while the other profiles keep resolving their own; fails_when=a Rust id resolves to another store, is listed elsewhere, or a script id resolves to the Rust store; no_claim=the Library's catalog
