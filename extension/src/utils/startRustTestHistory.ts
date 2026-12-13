@@ -12,7 +12,7 @@ import { readRepositoryRevision } from './readRepositoryRevision'
 import type { CauseRoots } from './sanitizeCause'
 
 /** What {@link startRustTestHistory} needs of the run and the service; the option names beside `run` are {@link startNodeScriptHistory}'s, so one helper of the service fills both. */
-export type StartRustTestHistoryInput = {
+type StartRustTestHistoryInput = {
   /** The workspace's history repository; `undefined` when learning storage is unavailable in this editor. */
   repository: NodeHistoryRepository | undefined
   /** The workspace folder whose repository revision the header pins. */

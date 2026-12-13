@@ -49,7 +49,11 @@ function describeRustHistoryWriteFailure(error: unknown): string {
     : 'the write was refused'
 }
 
-/** What a seal without the run's own end is told by the service: the run's failure (the whole-run deadline's, for example), so the derived end reads `failed` instead of `stopped`. */
+/**
+ * What a seal without the run's own end is told by the service: the run's failure (the whole-run deadline's, for example), so the derived end reads `failed` instead of `stopped`.
+ * Passed to {@link RustTestHistoryRecorder.seal} by the service's seal.
+ * @example await recorder.seal({ failure: { code: 'RUST_TEST_FAILED', reason: 'run-deadline' } }, 10_000)
+ */
 export type RustTestSealCause = { failure: RustTestFailureReport }
 
 /**

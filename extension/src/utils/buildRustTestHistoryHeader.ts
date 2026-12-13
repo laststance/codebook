@@ -9,7 +9,7 @@ import { cutTextToLength } from './cutTextToLength'
 import { recordedPath } from './recordedPath'
 import { redactSecretText } from './redactSecretText'
 
-/** What {@link buildRustTestHistoryHeader} reads of the run. */
+/** What {@link buildRustTestHistoryHeader} reads of the run; {@link startRustTestHistory} fills the workspace key, the revision and the root hider. @example buildRustTestHistoryHeader({ workspaceKey, instanceId, runId, createdAtMs, configuration, configurationHash, repositoryRevision, hideRoots }) */
 export type RustTestHistoryHeaderInput = {
   workspaceKey: string
   instanceId: string
@@ -25,6 +25,43 @@ export type RustTestHistoryHeaderInput = {
   repositoryRevision: RustTestHistoryHeader['repositoryRevision']
   /** Hides the private roots of a text, frozen for the run; every path and the question go through it. */
   hideRoots: (text: string) => string
+}
+
+/**
+ * Records the run's question: private roots hidden, secrets masked, cut to the header's bound; a generic one when the run gave none.
+ * @param question - The question the run answers, if any.
+ * @param hideRoots - Hides the private roots of a text.
+ * @returns The question the header keeps.
+ * @example recordedQuestion(undefined, (text) => text) // => 'Rust crate test run'
+ */
+function recordedQuestion(
+  question: string | undefined,
+  hideRoots: (text: string) => string,
+): string {
+  const kept = cutTextToLength(
+    redactSecretText(hideRoots(question ?? '')),
+    MAX_EXPLANATION_CHARS,
+  )
+  return kept || 'Rust crate test run'
+}
+
+/**
+ * The Cargo package and target the declaration names, each only when it names one.
+ * @param configuration - The run's declaration.
+ * @returns The header's `declaredPackage` and `declaredTarget`.
+ * @example declaredSelection({ package: 'fallow-types', … }) // => { declaredPackage: 'fallow-types' }
+ */
+function declaredSelection(
+  configuration: RustTestConfiguration,
+): Pick<RustTestHistoryHeader, 'declaredPackage' | 'declaredTarget'> {
+  return {
+    ...(configuration.package === undefined
+      ? {}
+      : { declaredPackage: configuration.package }),
+    ...(configuration.target === undefined
+      ? {}
+      : { declaredTarget: configuration.target }),
+  }
 }
 
 /**
@@ -45,10 +82,6 @@ export function buildRustTestHistoryHeader(
     { path: path(configuration.testFile), hash: configuration.testHash },
     ...stops.map((stop) => ({ path: path(stop.path), hash: stop.hash })),
   ]
-  const question = cutTextToLength(
-    redactSecretText(hideRoots(input.question ?? '')),
-    MAX_EXPLANATION_CHARS,
-  )
   return {
     profile: 'rust-test',
     workspaceKey: input.workspaceKey,
@@ -56,14 +89,9 @@ export function buildRustTestHistoryHeader(
     instanceId: input.instanceId,
     runId: input.runId,
     createdAt: new Date(input.createdAtMs).toISOString(),
-    question: question || 'Rust crate test run',
+    question: recordedQuestion(input.question, hideRoots),
     adapter: 'cargo-test',
-    ...(configuration.package === undefined
-      ? {}
-      : { declaredPackage: configuration.package }),
-    ...(configuration.target === undefined
-      ? {}
-      : { declaredTarget: configuration.target }),
+    ...declaredSelection(configuration),
     testFile: path(configuration.testFile),
     testHash: configuration.testHash,
     testName: redactSecretText(configuration.testName),

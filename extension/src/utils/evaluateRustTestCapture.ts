@@ -26,17 +26,40 @@ function endReason(end: RustTestEndEntry): NodeServerSealReason | undefined {
       params: {},
       text: 'The run was stopped before the test ended on its own.',
     }
-  if (end.kind === 'failed') {
-    const code = end.failure?.code ?? 'unknown'
-    const reason = end.failure?.reason ?? 'unknown'
-    return {
-      code: CODES.runFailed,
-      params: { code, reason },
-      text: `The run failed with ${code} (reason ${reason}) before the test ended on its own.`,
-    }
+  if (end.kind === 'failed') return runFailedReason(end.failure ?? {})
+  return end.verdict?.outcome === 'unverified'
+    ? verdictUnverifiedReason(end.verdict.reason)
+    : undefined
+}
+
+/**
+ * The reason of a run that failed on its own error, naming its code and reason word, or `unknown` for a word the history left out.
+ * @param failure - The `end` entry's failure.
+ * @returns The `runFailed` reason.
+ * @example runFailedReason({ code: 'RUST_TEST_FAILED' }).params // => { code: 'RUST_TEST_FAILED', reason: 'unknown' }
+ */
+function runFailedReason(
+  failure: NonNullable<RustTestEndEntry['failure']>,
+): NodeServerSealReason {
+  const code = failure.code ?? 'unknown'
+  const reason = failure.reason ?? 'unknown'
+  return {
+    code: CODES.runFailed,
+    params: { code, reason },
+    text: `The run failed with ${code} (reason ${reason}) before the test ended on its own.`,
   }
-  if (end.verdict?.outcome !== 'unverified') return undefined
-  const reason = end.verdict.reason ?? 'libtest gave no reason'
+}
+
+/**
+ * The reason of a verdict libtest's output could not confirm, its text the verdict's own reason.
+ * @param verdictReason - The verdict's reason sentence, absent when libtest gave none.
+ * @returns The `verdictUnverified` reason.
+ * @example verdictUnverifiedReason(undefined).params // => { reason: 'libtest gave no reason' }
+ */
+function verdictUnverifiedReason(
+  verdictReason: string | undefined,
+): NodeServerSealReason {
+  const reason = verdictReason ?? 'libtest gave no reason'
   return {
     code: CODES.verdictUnverified,
     params: { reason },
@@ -45,20 +68,53 @@ function endReason(end: RustTestEndEntry): NodeServerSealReason | undefined {
 }
 
 /**
- * The reason of a journal whose story is missing its end: only an interrupted history (no seal, no writer) without a failed append, whose own reason says why instead.
+ * The reason the journal's end gives, when it is a gap: the run's own end (see {@link endReason}), or no end at all in an interrupted history (no seal, no writer) without a failed append, whose own reason says why instead.
+ * @param entries - The journal's entries.
  * @param facts - What the writer or the store knows.
- * @returns The `endMissing` reason, or `undefined`.
- * @example missingEndReason({ interrupted: true })?.code // => 'RUST_TEST_HISTORY_END_MISSING'
+ * @returns The one reason, or none.
+ * @example endGapReasons([], { interrupted: true })[0]?.code // => 'RUST_TEST_HISTORY_END_MISSING'
  */
-function missingEndReason(
+function endGapReasons(
+  entries: readonly RustTestHistoryEntry[],
   facts: NodeServerCaptureFacts,
-): NodeServerSealReason | undefined {
-  if (facts.interrupted !== true || facts.appendFailure) return undefined
-  return {
-    code: CODES.endMissing,
-    params: {},
-    text: 'The recording ended before the test ended.',
+): NodeServerSealReason[] {
+  const end = entries.find((entry) => entry.type === 'end')
+  if (end) {
+    const reason = endReason(end)
+    return reason ? [reason] : []
   }
+  if (facts.interrupted !== true || facts.appendFailure) return []
+  return [
+    {
+      code: CODES.endMissing,
+      params: {},
+      text: 'The recording ended before the test ended.',
+    },
+  ]
+}
+
+/**
+ * The reason of a journal whose test ran (a stop, or its own exit) without the `target` entry of the Cargo target it ran in; a run that failed or was stopped before the plan resolved one needs none.
+ * @param entries - The journal's entries.
+ * @returns The one reason, or none.
+ * @example targetMissingReasons([stopEntry])[0]?.code // => 'RUST_TEST_HISTORY_TARGET_MISSING'
+ */
+function targetMissingReasons(
+  entries: readonly RustTestHistoryEntry[],
+): NodeServerSealReason[] {
+  const testRan = entries.some(
+    (entry) =>
+      entry.type === 'stop' ||
+      (entry.type === 'end' && entry.kind === 'exited'),
+  )
+  if (!testRan || entries.some((entry) => entry.type === 'target')) return []
+  return [
+    {
+      code: CODES.targetMissing,
+      params: {},
+      text: "Cargo's resolved package and target were not recorded.",
+    },
+  ]
 }
 
 /**
@@ -75,24 +131,10 @@ export function evaluateRustTestCapture(
   entries: readonly RustTestHistoryEntry[],
   facts: NodeServerCaptureFacts = {},
 ): NodeServerSealReason[] {
-  const end = entries.find((entry) => entry.type === 'end')
   const stops = entries.filter((entry) => entry.type === 'stop')
-  const endGap = end ? endReason(end) : missingEndReason(facts)
-  // A test that ran (a stop, or its own exit) ran in a target Cargo resolved; a run failed or stopped before the plan needs none.
-  const targetMissing =
-    !entries.some((entry) => entry.type === 'target') &&
-    (stops.length > 0 || end?.kind === 'exited')
   return [
-    ...(endGap ? [endGap] : []),
-    ...(targetMissing
-      ? [
-          {
-            code: CODES.targetMissing,
-            params: {},
-            text: "Cargo's resolved package and target were not recorded.",
-          },
-        ]
-      : []),
+    ...endGapReasons(entries, facts),
+    ...targetMissingReasons(entries),
     ...unreachedStopReasons(header, stops, (index) => ({
       code: CODES.stopNotReached,
       params: { stop: index + 1 },

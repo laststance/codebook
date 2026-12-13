@@ -7,6 +7,7 @@ import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type {
   RustTestEnd,
   RustTestEndInput,
+  RustTestEndVerdict,
   RustTestTargetFacts,
 } from './rustTestHistorySchemas'
 import type { RustTestHistoryWriter } from './rustTestHistoryWriter'
@@ -40,7 +41,7 @@ export interface RustTestHistorySink {
   flush(): void
 }
 
-/** What {@link RustTestHistorySinkImpl} needs from outside. */
+/** What {@link RustTestHistorySinkImpl} needs from outside; {@link startRustTestHistory} fills it. @example new RustTestHistorySinkImpl({ writer, sanitize: hideRoots, roots }) */
 export type RustTestHistorySinkInput =
   NodeRunHistorySinkInput<RustTestHistoryWriter>
 
@@ -170,24 +171,32 @@ export class RustTestHistorySinkImpl
         failure: recordRustTestFailure(end.failure),
       }
     if (end.kind === 'stopped') return { ...stops, kind: 'stopped' }
-    // Each field is copied by name, so a verdict object with more fields still meets the strict entry schema.
+    return {
+      ...stops,
+      kind: 'exited',
+      verdict: this.recordedVerdict(end.verdict),
+    }
+  }
+
+  /**
+   * Shapes libtest's verdict for the journal: each field copied by name, so a verdict object with more fields still meets the strict entry schema, and the reason hidden of private roots, masked and cut.
+   * @param verdict - The verdict as the run reported it.
+   * @returns The verdict the `end` entry keeps; without `reason` when the run gave none.
+   */
+  private recordedVerdict(verdict: RustTestEndVerdict): RustTestEndVerdict {
     const { outcome, exitCode, passed, failed, ignored, ranCount, reason } =
-      end.verdict
+      verdict
     const kept = reason
       ? cutTextToLength(this.hide(reason), RUST_TEST_END_TEXT_LIMIT_CHARS)
       : ''
     return {
-      ...stops,
-      kind: 'exited',
-      verdict: {
-        outcome,
-        exitCode,
-        passed,
-        failed,
-        ignored,
-        ranCount,
-        ...(kept ? { reason: kept } : {}),
-      },
+      outcome,
+      exitCode,
+      passed,
+      failed,
+      ignored,
+      ranCount,
+      ...(kept ? { reason: kept } : {}),
     }
   }
 }

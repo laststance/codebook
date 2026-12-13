@@ -1,46 +1,23 @@
 import { RUST_TEST_PROFILE } from '../constants'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
-import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
 import type { RustTestHistoryTypes } from '../rustTestHistoryTypes'
 
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import {
-  leanEvidenceEvent,
+  leanEndClosedRunEvent,
   nodeRunVerdicts,
   readNodeRunHistoryResource,
-  type LeanRunEvent,
   type NodeRunResourceProfile,
 } from './readNodeRunHistoryResource'
 import { rehydrateMaskedEntries } from './rehydrateServerStopSnapshot'
-
-/**
- * Reduces one rust-test journal entry to its lean, citable form, or to nothing for an entry no learning step may cite (`target`, `source` and `output-truncated`).
- * @param entry - A rust-test journal entry whose output was masked again.
- * @returns The lean event, or `undefined` for a storage-only entry.
- * @example leanRustTestEvent(endEntry) // => { sequence: 6, type: 'end', elapsedMs: 900, kind: 'exited', verdict, stopsReached: [0], stopsNotReached: [] }
- */
-function leanRustTestEvent(
-  entry: RustTestHistoryEntry,
-): LeanRunEvent | undefined {
-  switch (entry.type) {
-    case 'stop':
-    case 'output':
-      return leanEvidenceEvent(entry)
-    case 'end': {
-      const { type, sequence, elapsedMs, ...end } = entry
-      return { sequence, type, elapsedMs, ...end }
-    }
-    default:
-      return undefined
-  }
-}
 
 /** How a rust-test history is masked, reduced and restored for its resource. */
 const RUST_TEST_RESOURCE_PROFILE: NodeRunResourceProfile<RustTestHistoryTypes> =
   {
     mask: maskSavedOutputEntries,
-    lean: leanRustTestEvent,
+    // `target`, `source` and `output-truncated` are storage-only; a stop, an output and the end are citable.
+    lean: leanEndClosedRunEvent,
     rehydrate: (entries) =>
       rehydrateMaskedEntries(maskSavedOutputEntries(entries)),
     // The header's question and paths were hidden and masked before they were written; nothing else in it is free text.

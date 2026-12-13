@@ -158,7 +158,11 @@ const rustTestEndEntrySchema = rustTestEndShape.superRefine((end, context) => {
     })
 })
 
-/** One entry of a rust-test journal; each carries its journal `sequence` and `elapsedMs` since launch. */
+/**
+ * One entry of a rust-test journal; each carries its journal `sequence` and `elapsedMs` since launch: the shared `output`, `source`, `stop` and `output-truncated` entries, and the profile's own `target` and `end`.
+ * Parsed by the writer before each append, by the incremental scan and by the store's full read.
+ * @example rustTestHistoryEntrySchema.parse({ type: 'end', sequence: 6, elapsedMs: 900, kind: 'stopped', stopsReached: [0], stopsNotReached: [1] })
+ */
 export const rustTestHistoryEntrySchema = z.discriminatedUnion('type', [
   nodeRunOutputEntrySchema,
   nodeRunSourceEntrySchema,
@@ -168,30 +172,34 @@ export const rustTestHistoryEntrySchema = z.discriminatedUnion('type', [
   rustTestEndEntrySchema,
 ])
 
-/** The seal of a rust-test history: its status, every reason uncut, the capture outcome and the journal's hash. */
+/**
+ * The seal of a rust-test history: its status, every reason uncut, the capture outcome and the journal's hash; complete exactly when it names no reason.
+ * Built by the writer's rules at the seal; read by the store.
+ * @example rustTestHistorySealSchema.parse(JSON.parse(sealedJson)).status // => 'complete'
+ */
 export const rustTestHistorySealSchema = buildStructuredHistorySealSchema(
   RUST_TEST_HISTORY_SEAL_VERSION,
   NODE_SERVER_HISTORY_MAX_ENTRIES,
 )
 
-/** The header of a rust-test history, as the store reads and writes it. */
+/** The header of a rust-test history, as the store reads and writes it. @example header.testName // => 'tests::closest_match_finds_typo' */
 export type RustTestHistoryHeader = z.infer<typeof rustTestHistoryHeaderSchema>
-/** A header before the store stamps its `formatVersion`. */
+/** A header before the store stamps its `formatVersion`; built by {@link buildRustTestHistoryHeader}. @example repository.rustTestHistories.start(draft) */
 export type RustTestHistoryHeaderDraft = Omit<
   RustTestHistoryHeader,
   'formatVersion'
 >
-/** One entry of a rust-test journal. */
+/** One entry of a rust-test journal, as {@link rustTestHistoryEntrySchema} parses it. @example history.entries.filter((entry) => entry.type === 'stop') */
 export type RustTestHistoryEntry = z.infer<typeof rustTestHistoryEntrySchema>
-/** A rust-test journal entry before its sequence is assigned, as the writer accepts it. */
+/** A rust-test journal entry before its sequence is assigned, as {@link RustTestHistoryWriter.appendEntry} accepts it. @example writer.appendEntry({ type: 'output', elapsedMs: 3, channel: 'stdout', text: 'running 1 test\n' }) */
 export type RustTestHistoryEntryInput = RustTestHistoryEntry extends infer Entry
   ? Entry extends RustTestHistoryEntry
     ? Omit<Entry, 'sequence'>
     : never
   : never
-/** The seal of a rust-test history. */
+/** The seal of a rust-test history, as {@link rustTestHistorySealSchema} parses it. @example seal.reasons.map((reason) => reason.code) // => ['RUST_TEST_HISTORY_RUN_STOPPED'] */
 export type RustTestHistorySeal = z.infer<typeof rustTestHistorySealSchema>
-/** The `target` entry of a rust-test journal. */
+/** The `target` entry of a rust-test journal: what Cargo resolved and the run used. @example entry.toolchain // => { cargoVersion: '1.100.0' } */
 export type RustTestTargetEntry = z.infer<typeof rustTestTargetEntrySchema>
 /**
  * What the run tells its history once Cargo resolved the target: the `target` entry without its type, sequence and time. The run may pass each tool's whole version line (`cargo 1.100.0 (…)`); the sink keeps the version number only.
@@ -201,13 +209,13 @@ export type RustTestTargetFacts = Omit<
   RustTestTargetEntry,
   'type' | 'sequence' | 'elapsedMs'
 >
-/** The `end` entry of a rust-test journal. */
+/** The `end` entry of a rust-test journal; the replay's end words and the summary read it. @example end.kind === 'exited' && end.verdict.outcome // => 'passed' */
 export type RustTestEndEntry = z.infer<typeof rustTestEndEntrySchema>
-/** The `end` of a rust-test run with its time, before its sequence is assigned, as the writer accepts it: its failure already reduced to known words. */
+/** The `end` of a rust-test run with its time, before its sequence is assigned, as {@link RustTestHistoryWriter.appendEnd} accepts it: its failure already reduced to known words. @example writer.appendEnd({ elapsedMs: 900, kind: 'stopped', stopsReached: [0], stopsNotReached: [] }) */
 export type RustTestEndInput = Omit<RustTestEndEntry, 'type' | 'sequence'>
-/** libtest's verdict as an exited run reports it; {@link RustLibtestVerdict} has this shape. */
+/** libtest's verdict as an exited run reports it; {@link RustLibtestVerdict} has this shape. @example { outcome: 'passed', exitCode: 0, passed: 1, failed: 0, ignored: 0, ranCount: 1 } */
 export type RustTestEndVerdict = NonNullable<RustTestEndEntry['verdict']>
-/** The run's own failure as its error carries it: the error's code and its `details.reason`, before the history keeps only known words. */
+/** The run's own failure as its error carries it: the error's code and its `details.reason`, before the history keeps only known words ({@link recordRustTestFailure}). @example { code: 'RUST_TEST_FAILED', reason: 'run-deadline' } */
 export type RustTestFailureReport = { code: string; reason?: string }
 /** The stop lists every `end` carries. */
 type RustTestEndStops = Pick<

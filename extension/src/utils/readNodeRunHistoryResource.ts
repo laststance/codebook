@@ -7,6 +7,7 @@ import type {
 } from '../constants'
 import { StudyError } from '../errors'
 import type { HistorySealBase, HistoryTypes } from '../historyStorageDescriptor'
+import type { NodeScriptHistoryEntry } from '../nodeScriptHistorySchemas'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type {
   nodeRunOutputEntrySchema,
@@ -15,6 +16,7 @@ import type {
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
+import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 
 import { answerUnreadableHistoryEntry } from './answerUnreadableHistoryEntry'
@@ -58,6 +60,29 @@ export function leanEvidenceEvent(
     sourceHash: entry.source.hash,
     facts: maskSavedFacts(entry.facts),
     unavailable: entry.unavailable,
+  }
+}
+
+/**
+ * Reduces one entry of a journal an `end` closes (a script's or a Rust test's) to its lean, citable form: a stop or an output as {@link leanEvidenceEvent} gives it, the end whole; any other entry (a source, an output cut, a script's library entries, a Rust `target`) is storage-only.
+ * Called by {@link readRustTestHistoryResource} as its profile's `lean`.
+ * @param entry - A journal entry whose output was masked again.
+ * @returns The lean event, or `undefined` for a storage-only entry.
+ * @example leanEndClosedRunEvent(endEntry) // => { sequence: 6, type: 'end', elapsedMs: 900, kind: 'exited', verdict, stopsReached: [0], stopsNotReached: [] }
+ */
+export function leanEndClosedRunEvent(
+  entry: NodeScriptHistoryEntry | RustTestHistoryEntry,
+): LeanRunEvent | undefined {
+  switch (entry.type) {
+    case 'stop':
+    case 'output':
+      return leanEvidenceEvent(entry)
+    case 'end': {
+      const { type, sequence, elapsedMs, ...end } = entry
+      return { sequence, type, elapsedMs, ...end }
+    }
+    default:
+      return undefined
   }
 }
 

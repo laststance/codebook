@@ -62,6 +62,7 @@ export type RustTestHistorySummary = {
 /**
  * The types the rust-test profile fixes: its header, entries, seal and summary, the script's learning material (a step cites a stop, an output or the end) and its writer.
  * Given to {@link NodeHistoryStore} through {@link rustTestStorageDescriptor}.
+ * @example const store: NodeHistoryStore<RustTestHistoryTypes> = repository.rustTestHistories
  */
 export type RustTestHistoryTypes = {
   Header: RustTestHistoryHeader
