@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { RUST_TEST_BUILD_TIMEOUT_MS } from '../constants'
@@ -8,6 +11,7 @@ import type {
   BuildProcessExit,
   BuildSpawner,
 } from '../utils/buildProcessTypes'
+import { resolveRustPrettyPrinterCommands } from '../utils/buildRustEnvironment'
 import { buildAndVerifyRustTestBinary } from '../utils/buildRustTestBinary'
 import { parseRustTestOutput } from '../utils/parseRustTestOutput'
 import { planRustTestExecution } from '../utils/planRustTestExecution'
@@ -18,6 +22,7 @@ import {
 import { runRustCommand } from '../utils/runRustCommand'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
+import { removeTestFolder } from './utils/removeTestFolder'
 import { createRustSpawner } from './utils/rustCommandSpawner'
 import {
   createRustWorkspace,
@@ -472,4 +477,58 @@ test('a test file two targets share as their root is refused as target-ambiguous
       { kind: 'test', name: 'smoke' },
     ],
   })
+})
+
+// ------------------------------------------------------------------ the Rust formatters under a non-ASCII folder
+
+/**
+ * Writes a toolchain sysroot with `lib/rustlib/etc/lldb_lookup.py` in a new folder whose name holds `name`.
+ * @returns The canonical sysroot and the canonical path of `lldb_lookup.py`.
+ */
+async function sysrootNamed(
+  context: { after(callback: () => Promise<void>): void },
+  name: string,
+) {
+  const parent = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-sysroot-')),
+  )
+  context.after(() => removeTestFolder(parent))
+  const sysroot = join(parent, name)
+  const etc = join(sysroot, 'lib', 'rustlib', 'etc')
+  await mkdir(etc, { recursive: true })
+  await writeFile(
+    join(etc, 'lldb_lookup.py'),
+    'def __lldb_init_module(d, i): pass\n',
+  )
+  return { sysroot, script: await realpath(join(etc, 'lldb_lookup.py')) }
+}
+
+// Value: protects=a rustup home in a folder named in Japanese, or with a letter written as a base letter and a combining accent, still loads the toolchain's Rust formatters, so String and Vec read as values there too; fails_when=the safe-path check accepts ASCII only and initCommands stays empty; why_new=buildRustEnvironment.test.ts uses ASCII folders only; seam=the sysroot folder on disk; no_claim=that lldb-dap's Python imports a module from a non-ASCII folder (no lldb-dap runs here)
+test('the Rust formatters load from a sysroot whose folder name holds Japanese letters and a combining accent', async (context) => {
+  // Arrange
+  const { sysroot, script } = await sysrootNamed(
+    context,
+    '開発-cafe\u0301 toolchain',
+  )
+
+  // Act
+  const commands = await resolveRustPrettyPrinterCommands(sysroot, 'darwin')
+
+  // Assert
+  assert.deepEqual(commands, {
+    scriptPath: script,
+    initCommands: [`command script import "${script}"`],
+  })
+})
+
+// Value: protects=a sysroot folder name holding a text-direction mark (a format character that makes the command read otherwise than it runs) still gets no formatter command; fails_when=the safe-path check is widened to every character; why_new=the Unicode test above shows letters pass, this one that the widening stops at format characters; seam=the sysroot folder on disk; no_claim=every format character
+test('a sysroot folder name holding a text-direction mark gets no formatter command', async (context) => {
+  // Arrange
+  const { sysroot } = await sysrootNamed(context, 'toolchain\u202e')
+
+  // Act
+  const commands = await resolveRustPrettyPrinterCommands(sysroot, 'darwin')
+
+  // Assert
+  assert.equal(commands, undefined)
 })
