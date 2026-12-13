@@ -722,7 +722,11 @@ test('every reader of saved debugger history is classified and each serving read
     'replayDebugSchemas.ts',
   ]
   /** Parse what the capture just produced; the capture masks it itself. */
-  const captureWriters = ['utils/captureReplayDebugSnapshot.ts']
+  const captureWriters = [
+    // A Rust stop's snapshot is built from the stop's own reads: its values go through the display the facts use, and the node run sink masks it again before it is stored.
+    'utils/buildRustStopSnapshot.ts',
+    'utils/captureReplayDebugSnapshot.ts',
+  ]
   /** Parse a saved snapshot to serve or replay it. */
   const servingReaders = [
     'replayDebugAdapter.ts',
