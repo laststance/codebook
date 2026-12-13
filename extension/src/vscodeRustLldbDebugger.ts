@@ -9,6 +9,7 @@ import {
   MILLISECONDS_PER_SECOND,
   RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS,
   RUST_LLDB_DISARM_ACK_TIMEOUT_MS,
+  RUST_LLDB_INSPECTION_TIMEOUT_MS,
   RUST_LLDB_SESSION_NAME_PREFIX,
   RUST_LLDB_STACK_TRACE_LEVELS,
   RUST_TEST_LAUNCH_TIMEOUT_MS,
@@ -116,6 +117,8 @@ export type RustLldbDebuggerDependencies = {
   launchTimeoutMs?: number
   /** How long `lldb-dap` may take to acknowledge a `continue` ({@link RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS}). */
   continueAckTimeoutMs?: number
+  /** How long each read of a reached stop (`stackTrace`, `scopes`, `variables`) may take ({@link RUST_LLDB_INSPECTION_TIMEOUT_MS}). */
+  inspectionTimeoutMs?: number
 }
 
 /** Resolves a filesystem path to its canonical realpath without falling back to unverified input. */
@@ -209,19 +212,44 @@ function stalePauseError(): StudyError {
   )
 }
 
+/** What a declared stop's reads gave: the facts, the required inspections not read, and, when the debugger did not answer a read in time, why none of the stop's values were recorded. */
+type RustFrameFacts = Awaited<ReturnType<typeof inspectRustVariables>> &
+  Pick<RustTestCapture, 'unavailableReason'>
+
+/**
+ * Gives the facts of a declared stop whose `scopes` or `variables` read the debugger did not answer in time: no value at all (a fact read before the timeout is dropped too, so the capture never mixes values with a reason that none were read), every required inspection unavailable, and the reason the chat reads.
+ * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts} for a {@link WaitTimeoutError}; the run goes on at the stop.
+ * @param inspections - The stop's declared inspections.
+ * @param timeoutMs - The bound each read had.
+ * @returns The facts with their reason.
+ * @example valuesNotReadInTime([{ path: 'typo', mode: 'value', required: true }], 20_000) // => { facts: [], unavailable: ['value:typo'], unavailableReason: 'The debugger did not answer a read of this stop's variables within 20 s, …' }
+ */
+function valuesNotReadInTime(
+  inspections: CheckedRustStop['inspections'],
+  timeoutMs: number,
+): RustFrameFacts {
+  return {
+    facts: [],
+    unavailable: inspections
+      .filter((inspection) => inspection.required)
+      .map((inspection) => `${inspection.mode}:${inspection.path}`),
+    unavailableReason: `The debugger did not answer a read of this stop's variables within ${timeoutMs / MILLISECONDS_PER_SECOND} s, so Codebook recorded none of its values; the editor's Variables view may still show them once the debugger answers.`,
+  }
+}
+
 /**
  * Builds the capture of a declared stop from its verified top frame and the facts read there; a column the adapter did not give reads 1.
  * Called by {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop} once the pause is still current.
  * @param stop - The declared stop the pause reached.
  * @param top - The top stack frame, already matched to the stop's file and line.
- * @param inspected - The facts read and the required inspections that could not be read.
+ * @param inspected - The facts read, the required inspections that could not be read, and why no value was read, if the debugger did not answer in time.
  * @returns The capture, its frame name redacted and its time now.
  * @example declaredStopCapture(stop, { id: 1, name: 'closest_match', line: 12, column: 0 }, { facts: [], unavailable: [] }).source.column // => 1
  */
 function declaredStopCapture(
   stop: CheckedRustStop,
   top: DebugProtocol.StackFrame,
-  inspected: Awaited<ReturnType<typeof inspectRustVariables>>,
+  inspected: RustFrameFacts,
 ): RustTestCapture {
   const column = top.column > 0 ? top.column : 1
   const sourceInfo = {
@@ -241,6 +269,9 @@ function declaredStopCapture(
     frame: frameInfo,
     facts: inspected.facts,
     unavailableFacts: inspected.unavailable,
+    ...(inspected.unavailableReason === undefined
+      ? {}
+      : { unavailableReason: inspected.unavailableReason }),
     capturedAtMs: Date.now(),
   }
 }
@@ -440,6 +471,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   ) => Promise<string | undefined>
   private readonly launchTimeoutMs: number
   private readonly continueAckTimeoutMs: number
+  private readonly inspectionTimeoutMs: number
 
   constructor(
     private readonly adapterHost: LldbDebugAdapterHost,
@@ -451,6 +483,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       dependencies.launchTimeoutMs ?? RUST_TEST_LAUNCH_TIMEOUT_MS
     this.continueAckTimeoutMs =
       dependencies.continueAckTimeoutMs ?? RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS
+    this.inspectionTimeoutMs =
+      dependencies.inspectionTimeoutMs ?? RUST_LLDB_INSPECTION_TIMEOUT_MS
   }
 
   async launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void> {
@@ -1238,6 +1272,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     threadId: number,
     signal: AbortSignal,
   ): Promise<DebugProtocol.StackFrame | undefined> {
+    // A stack the debugger does not give in time attributes nothing: the run fails (pause-failed).
     const stack = (await awaitResponse(
       Promise.resolve(
         claimed.session.customRequest('stackTrace', {
@@ -1248,6 +1283,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       ),
       'Rust debugger stackTrace',
       signal,
+      this.inspectionTimeoutMs,
     )) as DebugProtocol.StackTraceResponse['body']
     const top = stack?.stackFrames?.[0]
     if (!top?.source?.path) return undefined
@@ -1261,34 +1297,57 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     return top
   }
 
-  /** Reads scopes and declared variable paths for one paused Rust frame. */
+  /**
+   * Reads the scopes and the declared variable paths of one paused Rust frame, each read bounded by {@link RUST_LLDB_INSPECTION_TIMEOUT_MS}.
+   * Called by {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop} once the frame matched the stop.
+   * @param claimed - The owned debug session.
+   * @param frameId - The verified top frame.
+   * @param inspections - The stop's declared inspections.
+   * @param signal - Ends the reads when the pause ends.
+   * @returns The facts; when the debugger did not answer a `scopes` or `variables` read in time, none, every required inspection unavailable and the reason ({@link valuesNotReadInTime}).
+   * @throws What a read failed with otherwise: the debugger's refusal, or the cancellation of a pause that ended.
+   * @example await this.readRustFrameFacts(claimed, 1, [{ path: 'typo', mode: 'value', required: true }], signal) // => { facts: [{ path: 'typo', … }], unavailable: [] }
+   */
   private async readRustFrameFacts(
     claimed: ClaimedLldbLaunch,
     frameId: number,
     inspections: CheckedRustStop['inspections'],
     signal: AbortSignal,
-  ) {
-    const scopesBody = (await awaitResponse(
-      Promise.resolve(claimed.session.customRequest('scopes', { frameId })),
-      'Rust debugger scopes',
-      signal,
-    )) as DebugProtocol.ScopesResponse['body']
-    return inspectRustVariables(
-      async (variablesReference) => {
-        const response = (await awaitResponse(
-          Promise.resolve(
-            claimed.session.customRequest('variables', { variablesReference }),
-          ),
-          'Rust debugger variables',
-          signal,
-        )) as DebugProtocol.VariablesResponse['body']
-        return Array.isArray(response?.variables) ? response.variables : []
-      },
-      scopesBody?.scopes ?? [],
-      inspections,
-      signal,
-      this.launchInput?.hideRoots,
-    )
+  ): Promise<RustFrameFacts> {
+    const read = (command: string, args: unknown, description: string) =>
+      awaitResponse(
+        Promise.resolve(claimed.session.customRequest(command, args)),
+        description,
+        signal,
+        this.inspectionTimeoutMs,
+      )
+    try {
+      const scopesBody = (await read(
+        'scopes',
+        { frameId },
+        'Rust debugger scopes',
+      )) as DebugProtocol.ScopesResponse['body']
+      // Awaited here, so a `variables` read that times out inside the walk is caught below too.
+      return await inspectRustVariables(
+        async (variablesReference) => {
+          const response = (await read(
+            'variables',
+            { variablesReference },
+            'Rust debugger variables',
+          )) as DebugProtocol.VariablesResponse['body']
+          return Array.isArray(response?.variables) ? response.variables : []
+        },
+        scopesBody?.scopes ?? [],
+        inspections,
+        signal,
+        this.launchInput?.hideRoots,
+      )
+    } catch (error) {
+      // Only the bound passing keeps the run: the stop is published with its values unavailable.
+      if (error instanceof WaitTimeoutError)
+        return valuesNotReadInTime(inspections, this.inspectionTimeoutMs)
+      throw error
+    }
   }
 
   /** The session ended (`terminated`, the adapter's exit, the editor's end of the session): the test's end when the target reported `exited` first, the launch's failure before the test was released, else a failure (`debugger-exited`). */

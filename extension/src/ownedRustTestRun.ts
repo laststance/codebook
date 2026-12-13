@@ -58,6 +58,7 @@ import {
 } from './utils/resolveRustToolchain'
 import { RunChangeListeners } from './utils/RunChangeListeners'
 import { RunningTimeLimit, type RunClock } from './utils/runningTimeLimit'
+import { rustSummaryBoundCommand } from './utils/rustSummaryBoundCommand'
 import type { CauseRoots } from './utils/sanitizeCause'
 import { createRootHider } from './utils/sanitizeCause'
 import type {
@@ -328,13 +329,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
     await verifyRustBinaryIdentity(built.executable, built.executableSha256)
     this.runAbort.signal.throwIfAborted()
     this.runningLimit.start()
+    // The bound wraps a function of the formatters, so it runs right after their commands and only when they load.
+    const initCommands = pretty
+      ? [...pretty.initCommands, rustSummaryBoundCommand()]
+      : []
     await this.deps.debugger.launch(
-      this.launchInput(
-        plan,
-        built,
-        toolchain.lldbDap,
-        pretty?.initCommands ?? [],
-      ),
+      this.launchInput(plan, built, toolchain.lldbDap, initCommands),
       this.runAbort.signal,
     )
     // The test may have reached its first stop, or ended, before the launch call returned.

@@ -37,6 +37,8 @@ export type RustTestCapture = {
   facts: NodeTestFact[]
   /** The required inspections that could not be read, as `<mode>:<path>`. */
   unavailableFacts: string[]
+  /** Why no value of the stop was recorded (the debugger did not answer a read of its variables in time), as one sentence; then {@link RustTestCapture.facts} is empty and every required inspection is unavailable. Absent when the values were read. */
+  unavailableReason?: string
   capturedAtMs: number
 }
 

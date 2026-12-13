@@ -2159,6 +2159,10 @@ export const LLDB_DAP_TREE_POLL_MAX_MS = 50
 export const RUST_LLDB_DISARM_ACK_TIMEOUT_MS = 3_000
 /** How many stack frames the `stackTrace` request of a reached `rust-test` stop asks `lldb-dap` for; only the top one is compared with the stop. */
 export const RUST_LLDB_STACK_TRACE_LEVELS = 5
+/** How long each `stackTrace`, `scopes` or `variables` read of a reached `rust-test` stop waits for `lldb-dap`; a `stackTrace` past it fails the run (`pause-failed`), a `scopes` or `variables` read past it leaves the stop's values unavailable and the run goes on. */
+export const RUST_LLDB_INSPECTION_TIMEOUT_MS = 20_000
+/** How many levels deep the toolchain's Rust formatters nest one struct's summary once Codebook bounds them ({@link rustSummaryBoundCommand}); below it a field reads `…`. Measured at a stop whose local owned a parsed program: no answer in 5 minutes without a bound, 3.9 s for the whole Locals list with this one. */
+export const RUST_SUMMARY_NESTING_LIMIT = 3
 /** Maximum captured stdout/stderr bytes buffered in memory for the libtest verdict of a `rust-test` run; the output tail rolls on past it. */
 export const RUST_TEST_VERDICT_OUTPUT_MAX_BYTES = 256 * 1024
 /** How long a failed `rust-test` run waits for its output terminal to close before it reports the failure's cleanup. */

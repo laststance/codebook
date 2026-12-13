@@ -11,6 +11,7 @@ import { StudyError } from '../errors'
 import type * as OwnedRustTestRunModule from '../ownedRustTestRun'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { planRustTestExecution } from '../utils/planRustTestExecution'
+import { rustSummaryBoundCommand } from '../utils/rustSummaryBoundCommand'
 
 import { defer } from './utils/defer'
 import { loadModule } from './utils/loadModule'
@@ -92,6 +93,7 @@ test('the launch gets the recorded environment, the allowlisted adapter environm
   })
   assert.deepEqual(input?.initCommands, [
     'command script import "/rust/lib/rustlib/etc/lldb_lookup.py"',
+    rustSummaryBoundCommand(),
   ])
 })
 
