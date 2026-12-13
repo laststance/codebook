@@ -93,11 +93,16 @@ type PrivatePaths = {
 /**
  * A Cargo or rustc line as a sentence may show it: the capture's private folder reads `<private folder>` and the repository's own path `.`, so the sentence names no private absolute path the run does not already show.
  * @example shortenPrivatePaths('error: failed in /repo/.cargo/config.toml', { workspace: '/repo', folders: [] }) // => 'error: failed in ./.cargo/config.toml'
+ * @example shortenPrivatePaths('error: /private/var/t/.codebook-rust-environment-x/a.o', { workspace: '/repo', folders: ['/var/t/.codebook-rust-environment-x', '/private/var/t/.codebook-rust-environment-x'] }) // => 'error: <private folder>/a.o'
  */
 function shortenPrivatePaths(line: string, paths: PrivatePaths): string {
   let shortened = line.trim()
-  // The private folder first: it lies inside Cargo's target directory, usually inside the repository, so it is the longer path.
-  for (const folder of paths.folders)
+  // The longer spelling of the private folder first, so it is replaced whole: the canonical `/private/var/…` holds the created `/var/…`.
+  const folders = [...paths.folders].sort(
+    (left, right) => right.length - left.length,
+  )
+  // The private folder before the repository's path: it lies inside Cargo's target directory, usually inside the repository, so it is the longer path.
+  for (const folder of folders)
     shortened = shortened.replaceAll(folder, PRIVATE_FOLDER_WORDS)
   return shortened.replaceAll(paths.workspace, '.')
 }

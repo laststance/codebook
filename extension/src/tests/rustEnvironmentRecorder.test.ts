@@ -3,9 +3,12 @@ import { spawnSync } from 'node:child_process'
 import {
   appendFile,
   chmod,
+  mkdir,
   readdir,
   readFile,
+  realpath,
   stat,
+  symlink,
   unlink,
   writeFile,
 } from 'node:fs/promises'
@@ -792,6 +795,36 @@ test('a never executed line about another runner still says the test may have ru
     /^`cargo test` could not report the environment Cargo gives the test \(exit code 101\)\. The test may have run once, outside Codebook's debugger, through another runner\./,
   )
   assert.doesNotMatch(failure.message, /The test did not run/)
+})
+
+// protects=a quoted rustc line that names the private folder by its canonical path reads `<private folder>` whole, also where the path the folder was created by lies inside that canonical path (Cargo's target directory reached through a link, as `/var/…` inside `/private/var/…` on macOS); fails_when=the shorter spelling is replaced first and the line reads `…/mirror<private folder>`; no_claim=rustc's wording
+test('a rustc line naming the canonical private folder shows it whole when the created path lies inside it', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const linkedTarget = join(workspace.root, 'linked-target')
+  const canonicalTarget = join(workspace.root, 'mirror', linkedTarget)
+  await mkdir(canonicalTarget, { recursive: true })
+  await symlink(canonicalTarget, linkedTarget)
+
+  // Act
+  const { failure } = await captureWith(workspace, linkedTarget, {
+    recorder: async (control) => {
+      const canonicalFolder = await realpath(
+        dirname(recorderOutputPath(control.request)),
+      )
+      control.stderr(
+        `error: could not write output to ${canonicalFolder}/codebook_rust_recorder.o: Permission denied (os error 13)\n`,
+      )
+      control.exit(1)
+    },
+  })
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.match(
+    failure.message,
+    / rustc's first error line: error: could not write output to <private folder>\/codebook_rust_recorder\.o: Permission denied \(os error 13\)\. /,
+  )
 })
 
 // protects=the learner and the chat read where the recorder's private folder lies, that it is removed, and what a target directory Codebook may not write to asks of them; fails_when=the README still says a private temporary folder, or the README row or the recovery text drops the private-folder step; no_claim=that a chat follows the recovery
