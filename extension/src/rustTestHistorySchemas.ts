@@ -34,8 +34,8 @@ import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
 const cargoName = z.string().regex(CARGO_NAME_PATTERN)
 /** The Cargo target kinds a rust-test run builds. */
 const cargoTargetKind = z.enum(['lib', 'bin', 'test'])
-/** A tool's version number only: `major.minor.patch` with an optional pre-release (`1.101.0-nightly`), never the rest of the tool's version line. */
-const toolVersion = z
+/** A tool's version number only: `major.minor.patch` with an optional pre-release (`1.101.0-nightly`), never the rest of the tool's version line. The sink keeps a version only when this schema accepts it. */
+export const rustTestToolVersionSchema = z
   .string()
   .max(RUST_TEST_TOOL_VERSION_LIMIT_CHARS)
   .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/)
@@ -99,7 +99,7 @@ export const rustTestHistoryHeaderSchema = z
   )
 
 /**
- * The `target` entry: what Cargo resolved and the run used, written once before the test is launched and before any source, stop or output. Names match {@link CARGO_NAME_PATTERN}; each tool version is its version number only, and a version of another shape is left out.
+ * The `target` entry: what Cargo resolved and the run used, written once before the test is launched and before any source, stop or output. Names match {@link CARGO_NAME_PATTERN}; each tool version is its version number only, and a version {@link rustTestToolVersionSchema} refuses (another shape, or longer than its bound) is left out.
  */
 const rustTestTargetEntrySchema = z.strictObject({
   type: z.literal('target'),
@@ -107,9 +107,9 @@ const rustTestTargetEntrySchema = z.strictObject({
   packageName: cargoName,
   target: z.strictObject({ kind: cargoTargetKind, name: cargoName }),
   toolchain: z.strictObject({
-    cargoVersion: toolVersion.optional(),
-    rustcVersion: toolVersion.optional(),
-    lldbDapVersion: toolVersion.optional(),
+    cargoVersion: rustTestToolVersionSchema.optional(),
+    rustcVersion: rustTestToolVersionSchema.optional(),
+    lldbDapVersion: rustTestToolVersionSchema.optional(),
   }),
   prettyPrintersLoaded: z.boolean(),
 })

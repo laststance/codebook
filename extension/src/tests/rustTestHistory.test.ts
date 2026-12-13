@@ -1011,3 +1011,43 @@ test('the Rust header masks the question, records the declared stops in order an
     { path: 'src/levenshtein.rs', hash: SOURCE_HASH },
   ])
 })
+
+// protects=a tool version the target entry cannot store is left out, so the journal's first entry is still written and the run's stop, output and end survive the seal; fails_when=an over-long version is stored, or it fails the target entry and the seal deletes the whole history; no_claim=the probe that read the version lines
+test('a tool version longer than the target entry stores is left out and the run keeps its target, output, stop and end', async (context) => {
+  // Arrange
+  const target = {
+    ...RUST_TARGET_FACTS,
+    toolchain: {
+      // 64 characters, the bound: kept.
+      cargoVersion: `cargo 1.100.0-${'a'.repeat(56)} (5f3e1a2b4 2026-11-20)`,
+      // 65 characters: left out.
+      rustcVersion: `rustc 1.101.0-${'b'.repeat(57)} (8c1b2d3e4 2026-11-20)`,
+    },
+  }
+  const script = {
+    target,
+    output: ['running 1 test\n'],
+    stops: [{ index: 0 }],
+    end: {
+      kind: 'exited' as const,
+      verdict: RUST_PASSED_VERDICT,
+      stopsReached: [0],
+      stopsNotReached: [],
+    },
+  }
+
+  // Act
+  const { repository, studyId } = await runRustTestHistory(context, script)
+  const history = await repository.rustTestHistories.read(studyId)
+  const entry = history.entries.find((candidate) => candidate.type === 'target')
+
+  // Assert
+  assert.equal(history.status, 'complete')
+  assert.deepEqual(
+    history.entries.map((candidate) => candidate.type),
+    ['target', 'output', 'source', 'stop', 'end'],
+  )
+  assert.deepEqual(entry?.type === 'target' && entry.toolchain, {
+    cargoVersion: `1.100.0-${'a'.repeat(56)}`,
+  })
+})

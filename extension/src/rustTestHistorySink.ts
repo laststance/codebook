@@ -4,11 +4,12 @@ import {
   type NodeRunHistorySinkInput,
 } from './nodeRunHistorySink'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
-import type {
-  RustTestEnd,
-  RustTestEndInput,
-  RustTestEndVerdict,
-  RustTestTargetFacts,
+import {
+  rustTestToolVersionSchema,
+  type RustTestEnd,
+  type RustTestEndInput,
+  type RustTestEndVerdict,
+  type RustTestTargetFacts,
 } from './rustTestHistorySchemas'
 import type { RustTestHistoryWriter } from './rustTestHistoryWriter'
 import type { RustTestCapture } from './rustTestRuntimeTypes'
@@ -54,17 +55,21 @@ const MISSING_SNAPSHOT: ReplayDebugSnapshot = {
 }
 
 /**
- * Keeps a tool's version number only (`1.100.0`, `1.101.0-nightly`) from the version line a probe printed.
+ * Keeps a tool's version number only (`1.100.0`, `1.101.0-nightly`) from the version line a probe printed, and only in a form the `target` entry stores, so a version can never fail the journal's first entry.
  * @param line - The tool's version line, or `undefined` when the probe gave none.
- * @returns The first stand-alone `major.minor.patch` (with its pre-release) of the line; `undefined` for a line of another shape.
+ * @returns The first stand-alone `major.minor.patch` (with its pre-release) of the line; `undefined` for a line of another shape or a version {@link rustTestToolVersionSchema} refuses (a pre-release longer than its bound).
  * @example
  * versionNumberOf('cargo 1.100.0 (abc 2026-01-01)') // => '1.100.0'
  * versionNumberOf('lldb-2100.0.17.203') // => undefined
+ * versionNumberOf(`rustc 1.101.0-${'a'.repeat(60)}`) // => undefined
  */
 function versionNumberOf(line: string | undefined): string | undefined {
-  return line?.match(
+  const version = line?.match(
     /(?<![\w.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?![\w.])/,
   )?.[1]
+  return rustTestToolVersionSchema.safeParse(version).success
+    ? version
+    : undefined
 }
 
 /**
