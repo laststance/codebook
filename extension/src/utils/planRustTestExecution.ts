@@ -74,6 +74,8 @@ export type RustTestExecutionPlan = {
   packageId: string
   packageName: string
   packageRoot: string
+  /** Canonical path of the package's `Cargo.toml`, which {@link assertTargetRunsLibtest} reads before the build, after the build and again before the binary's `--list`. */
+  manifestPath: string
   targetDirectory: string
   target: {
     kind: 'lib' | 'bin' | 'test'
@@ -540,37 +542,63 @@ const MANIFEST_FAILURE_WORDS: Record<CargoManifestFailure, string> = {
 }
 
 /**
- * Refuses the selected target when its package's `Cargo.toml` sets `harness = false` for it, or gives no answer: such a target's test binary is its own `main`, which the build's listing step would run once outside the debugger.
- * Called by {@link planRustTestExecution} once the target is selected, so nothing of the target is built or run.
- * @param workspaceRoot - The canonical workspace root, for the manifest's name in the sentence.
- * @param pkg - The selected package.
- * @param target - The selected target.
- * @throws `RUST_TEST_SOURCE_REFUSED` with `harness-false`, or `manifest-unreadable` when the manifest could not be read, is over {@link RUST_TEST_MANIFEST_MAX_BYTES} or does not parse; both name the package, the target and the manifest (`details.path`, repository-relative).
- * @example await assertTargetRunsLibtest('/repo', core, { kind: 'test', name: 'bench_main', srcRealPath }) // throws 'The target "bench_main" (test) of package "fallow-core" sets `harness = false` in "crates/core/Cargo.toml": …'
+ * When the harness check reads the manifest:
+ * - `before-build`: the planner, once the target is selected; nothing of the target was built
+ * - `after-build`: the builder, after `cargo test --no-run` and again after the environment capture (the two Cargo commands that read the manifest again and can rebuild), before the binary's `--list`; Cargo built the target
  */
-async function assertTargetRunsLibtest(
-  workspaceRoot: string,
-  pkg: ResolvedPackage,
-  target: ResolvedPackage['targets'][number],
+type HarnessCheckMoment = 'before-build' | 'after-build'
+
+/** What a refusal at each {@link HarnessCheckMoment} says ran, as its last sentence and as `details.sideEffects`. */
+const HARNESS_CHECK_OUTCOMES: Record<
+  HarnessCheckMoment,
+  { ran: string; sideEffects: 'none' | 'partial' }
+> = {
+  'before-build': {
+    ran: 'Nothing of the target was built or run.',
+    sideEffects: 'none',
+  },
+  'after-build': {
+    ran: 'The target was built; nothing of it was run.',
+    sideEffects: 'partial',
+  },
+}
+
+/**
+ * Refuses the selected target when its package's `Cargo.toml` sets `harness = false` for it, or gives no answer: such a target's test binary is its own `main`, which the binary's `--list` would run once outside the debugger.
+ * Called by {@link planRustTestExecution} once the target is selected, and by {@link buildAndVerifyRustTestBinary} after the build and again before `--list`, because Cargo reads the manifest again at the build and at the environment capture.
+ * @param plan - The canonical workspace (for the manifest's name in the sentence), the package's name and manifest, and the selected target.
+ * @param moment - When the check runs; it decides what the refusal says ran ({@link HARNESS_CHECK_OUTCOMES}).
+ * @throws `RUST_TEST_SOURCE_REFUSED` with `harness-false`, or `manifest-unreadable` when the manifest could not be read, is over {@link RUST_TEST_MANIFEST_MAX_BYTES} or does not parse; both name the package, the target and the manifest (`details.path`, repository-relative), and `details.sideEffects` is `none` before the build and `partial` after it.
+ * @example await assertTargetRunsLibtest({ workspace: '/repo', packageName: 'fallow-core', manifestPath: '/repo/crates/core/Cargo.toml', target: { kind: 'test', name: 'bench_main', srcRealPath } }, 'before-build') // throws 'The target "bench_main" (test) of package "fallow-core" sets `harness = false` in "crates/core/Cargo.toml": …'
+ */
+export async function assertTargetRunsLibtest(
+  plan: Pick<
+    RustTestExecutionPlan,
+    'workspace' | 'packageName' | 'manifestPath' | 'target'
+  >,
+  moment: HarnessCheckMoment,
 ): Promise<void> {
-  const harness = await readCargoTargetHarness(pkg.manifestPath, target)
+  const { target } = plan
+  const harness = await readCargoTargetHarness(plan.manifestPath, target)
   if (harness.outcome === 'libtest') return
-  const manifest = repositoryPosixPath(workspaceRoot, pkg.manifestPath)
+  const manifest = repositoryPosixPath(plan.workspace, plan.manifestPath)
+  const { ran, sideEffects } = HARNESS_CHECK_OUTCOMES[moment]
   const details = {
-    package: pkg.name,
+    package: plan.packageName,
     target: { kind: target.kind, name: target.name },
     path: manifest,
+    sideEffects,
   }
   const namedTarget = `target "${target.name}" (${target.kind})`
   if (harness.outcome === 'harness-false')
     throw rustSourceRefusal(
       'harness-false',
-      `The ${namedTarget} of package "${pkg.name}" sets \`harness = false\` in "${manifest}": it runs its own \`main\` instead of libtest, so Codebook cannot run one test of it or pause in it by name. Nothing of the target was built or run.`,
+      `The ${namedTarget} of package "${plan.packageName}" sets \`harness = false\` in "${manifest}": it runs its own \`main\` instead of libtest, so Codebook cannot run one test of it or pause in it by name. ${ran}`,
       details,
     )
   throw rustSourceRefusal(
     'manifest-unreadable',
-    `The package manifest "${manifest}" ${MANIFEST_FAILURE_WORDS[harness.cause]}, so Codebook cannot tell whether the ${namedTarget} runs libtest or its own \`main\`; finding out would mean running that unknown \`main\`. Nothing of the target was built or run.`,
+    `The package manifest "${manifest}" ${MANIFEST_FAILURE_WORDS[harness.cause]}, so Codebook cannot tell whether the ${namedTarget} runs libtest or its own \`main\`; finding out would mean running that unknown \`main\`. ${ran}`,
     details,
   )
 }
@@ -652,7 +680,15 @@ export async function planRustTestExecution(
     configuration.target,
     configuration.testFile,
   )
-  await assertTargetRunsLibtest(workspaceRoot, pkg, target)
+  await assertTargetRunsLibtest(
+    {
+      workspace: workspaceRoot,
+      packageName: pkg.name,
+      manifestPath: pkg.manifestPath,
+      target,
+    },
+    'before-build',
+  )
   const debugInfoPackages = new Set([pkg.name])
   for (const stop of stops) {
     const owner = owningPackage(packages, stop.realPath)
@@ -670,6 +706,7 @@ export async function planRustTestExecution(
     packageId: pkg.id,
     packageName: pkg.name,
     packageRoot: pkg.root,
+    manifestPath: pkg.manifestPath,
     targetDirectory,
     target,
     testFile,

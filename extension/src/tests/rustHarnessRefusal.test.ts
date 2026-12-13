@@ -13,9 +13,11 @@ import {
 import { createLibraryClock } from './utils/libraryRouteFixture'
 import {
   artifactLine,
+  cargoRunnerRecord,
   createRustSpawner,
   rustCommandKind,
   type RustCommandScripts,
+  writeCaptureRecord,
 } from './utils/rustCommandSpawner'
 import { rustTestRunHarness } from './utils/rustTestRunHarness'
 import {
@@ -342,3 +344,182 @@ for (const manifest of MANIFESTS_WITHOUT_ANSWER)
     )
     assert.deepEqual(harness.cargo.requests.map(rustCommandKind), ['metadata'])
   })
+
+/** The fixture library's manifest as written when the run starts: no `[lib]` table, so the library keeps libtest. */
+const TYPES_MANIFEST = '[package]\nname = "fallow-types"\n'
+
+// protects=a manifest that turns `harness = false` after planning, while `cargo test --no-run` builds the target, refuses the run right after the build (before compiling the environment recorder, before the environment capture's Cargo run, and before `--list` or launch), saying that the target was built and nothing of it ran; fails_when=the builder skips re-reading the manifest right after the build and starts the environment capture or lists the binary; no_claim=real Cargo (that it builds the custom `main` when the edit lands before Cargo reads the manifest)
+test('a manifest that sets harness = false during the build is refused before the environment capture or listing', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace, {
+    scripts: {
+      build: async (control): Promise<void> => {
+        await writeFile(
+          workspace.file('crates/types/Cargo.toml'),
+          `${TYPES_MANIFEST}\n[lib]\nharness = false\n`,
+        )
+        control.stdout(
+          artifactLine({
+            packageId: workspace.packageIds['fallow-types'] ?? '',
+            name: 'fallow_types',
+            kind: 'lib',
+            srcPath: workspace.file('crates/types/src/lib.rs'),
+            executable: workspace.binary,
+          }),
+        )
+        control.stdout('{"reason":"build-finished","success":true}\n')
+        control.exit(0)
+      },
+    },
+  })
+
+  // Act
+  const failure = await preparedFailure(harness)
+
+  // Assert
+  assert.ok(failure instanceof StudyError, String(failure))
+  assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
+  assert.deepEqual(failure.details, {
+    reason: 'harness-false',
+    sideEffects: 'partial',
+    package: 'fallow-types',
+    target: { kind: 'lib', name: 'fallow_types' },
+    path: 'crates/types/Cargo.toml',
+  })
+  assert.equal(
+    failure.message,
+    'The target "fallow_types" (lib) of package "fallow-types" sets `harness = false` in "crates/types/Cargo.toml": it runs its own `main` instead of libtest, so Codebook cannot run one test of it or pause in it by name. The target was built; nothing of it was run.',
+  )
+  assert.deepEqual(harness.cargo.requests.map(rustCommandKind), [
+    'metadata',
+    'build',
+  ])
+  assert.equal(harness.debug.input, undefined)
+})
+
+/**
+ * Cargo's answers for the fixture library where an edit lands while the environment capture runs, the last Cargo command before the binary's `--list`: the edit, then the capture's usual record.
+ * @param workspace - The fixture workspace.
+ * @param edit - What changes in the workspace meanwhile.
+ * @returns The scripts; every other command keeps its default answer.
+ */
+function editDuringCapture(
+  workspace: RustWorkspace,
+  edit: () => Promise<void>,
+): RustCommandScripts {
+  return {
+    capture: async (control): Promise<void> => {
+      await edit()
+      await writeCaptureRecord(
+        control.request,
+        cargoRunnerRecord(workspace, control.request),
+      )
+      control.exit(0)
+    },
+  }
+}
+
+// protects=a manifest that turns `harness = false` after planning, while Cargo's last command before the listing runs and rebuilds the binary as that target's own `main`, refuses the run with harness-false before the built binary's `--list` would run that `main`, and before any launch, saying that the target was built and nothing of it ran; fails_when=the builder executes the binary without reading the manifest again after the environment capture, or compares the binary's hash first and so names a changed binary instead of the harness; no_claim=real Cargo (that it rebuilds such a binary under the same path)
+test('a manifest that sets harness = false after planning is refused before the built binary is listed or launched', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace, {
+    scripts: editDuringCapture(workspace, async () => {
+      await writeFile(
+        workspace.file('crates/types/Cargo.toml'),
+        `${TYPES_MANIFEST}\n[lib]\nharness = false\n`,
+      )
+      await writeFile(workspace.binary, '#!/bin/sh\necho custom main\n')
+    }),
+  })
+
+  // Act
+  const failure = await preparedFailure(harness)
+
+  // Assert
+  assert.ok(failure instanceof StudyError, String(failure))
+  assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
+  assert.deepEqual(failure.details, {
+    reason: 'harness-false',
+    sideEffects: 'partial',
+    package: 'fallow-types',
+    target: { kind: 'lib', name: 'fallow_types' },
+    path: 'crates/types/Cargo.toml',
+  })
+  assert.equal(
+    failure.message,
+    'The target "fallow_types" (lib) of package "fallow-types" sets `harness = false` in "crates/types/Cargo.toml": it runs its own `main` instead of libtest, so Codebook cannot run one test of it or pause in it by name. The target was built; nothing of it was run.',
+  )
+  assert.deepEqual(harness.cargo.requests.map(rustCommandKind), [
+    'metadata',
+    'build',
+    'recorder',
+    'capture',
+  ])
+  assert.equal(harness.debug.input, undefined)
+})
+
+// protects=a manifest that stops parsing after planning refuses the run with the manifest reason before the built binary's `--list` runs a target Codebook can no longer tell from a `harness = false` one, and before any launch; fails_when=the second read is missing, or a manifest without an answer reads as libtest there; no_claim=real Cargo
+test('a manifest that stops parsing after planning is refused before the built binary is listed or launched', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const harness = rustTestRunHarness(workspace, {
+    scripts: editDuringCapture(workspace, () =>
+      writeFile(
+        workspace.file('crates/types/Cargo.toml'),
+        '[package\nname = "fallow-types"\n',
+      ),
+    ),
+  })
+
+  // Act
+  const failure = await preparedFailure(harness)
+
+  // Assert
+  assert.ok(failure instanceof StudyError, String(failure))
+  assert.equal(failure.code, 'RUST_TEST_SOURCE_REFUSED')
+  assert.equal(failure.details?.reason, 'manifest-unreadable')
+  assert.equal(failure.details?.sideEffects, 'partial')
+  assert.equal(failure.details?.path, 'crates/types/Cargo.toml')
+  assert.equal(
+    failure.message,
+    'The package manifest "crates/types/Cargo.toml" does not parse as a Cargo manifest, so Codebook cannot tell whether the target "fallow_types" (lib) runs libtest or its own `main`; finding out would mean running that unknown `main`. The target was built; nothing of it was run.',
+  )
+  assert.deepEqual(harness.cargo.requests.map(rustCommandKind), [
+    'metadata',
+    'build',
+    'recorder',
+    'capture',
+  ])
+  assert.equal(harness.debug.input, undefined)
+})
+
+// protects=a binary the environment capture's Cargo rebuilt from a manifest that said `harness = false` only while Cargo read it is refused as binary-changed before its `--list` runs it, so a manifest changed back before the second read cannot hide that rebuild; fails_when=the builder lists a binary without comparing it with the build's hash first; no_claim=a rebuild that lands after that comparison, within the milliseconds before `--list` starts
+test('a binary rebuilt while the manifest said harness = false is refused before it is listed, even when the manifest is changed back', async (context) => {
+  // Arrange
+  const workspace = await createRustWorkspace(context)
+  const manifest = workspace.file('crates/types/Cargo.toml')
+  const harness = rustTestRunHarness(workspace, {
+    scripts: editDuringCapture(workspace, async () => {
+      await writeFile(manifest, `${TYPES_MANIFEST}\n[lib]\nharness = false\n`)
+      await writeFile(workspace.binary, '#!/bin/sh\necho custom main\n')
+      await writeFile(manifest, TYPES_MANIFEST)
+    }),
+  })
+
+  // Act
+  const failure = await preparedFailure(harness)
+
+  // Assert
+  assert.ok(failure instanceof StudyError, String(failure))
+  assert.equal(failure.code, 'RUST_TEST_FAILED')
+  assert.deepEqual(failure.details, { reason: 'binary-changed' })
+  assert.deepEqual(harness.cargo.requests.map(rustCommandKind), [
+    'metadata',
+    'build',
+    'recorder',
+    'capture',
+  ])
+  assert.equal(harness.debug.input, undefined)
+})

@@ -130,7 +130,7 @@ async function findTargetEntry(
  * Answers whether a package's own `Cargo.toml` sets `harness = false` for one target, read with a TOML parser.
  *
  * Why it exists: such a target has no libtest harness, so its test binary is the target's own `main`; Cargo's build messages and the binary's `--list` cannot tell (running it runs that `main`), and `cargo metadata` has no harness field. The manifest is the only place that says it.
- * Called by {@link planRustTestExecution} once the target is selected, before any build.
+ * Called by {@link assertTargetRunsLibtest}: once the target is selected, before any build, after the build, and again before the built binary's `--list`.
  *
  * Covered, as Cargo's book ("Cargo Targets") defines them: the `[lib]` table for the library target; a `[[bin]]` or `[[test]]` entry whose `name` is the target's name; an entry without `name` whose `path`, resolved against the manifest's folder, is the target's root file (Cargo requires `name` for every target but `[lib]` and refuses such an entry, so this match only fails toward a refusal); a target with no entry, which Cargo discovered by itself, has Cargo's default `harness = true`. `[[bench]]` and `[[example]]` entries are not read: the planner selects no bench or example target.
  *

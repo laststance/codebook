@@ -208,11 +208,14 @@ export function rustPlan(
 ): RustTestExecutionPlan {
   const testFile = workspace.file('crates/types/src/levenshtein.rs')
   const testHash = workspace.hash('crates/types/src/levenshtein.rs')
+  const packageRoot =
+    overrides.packageRoot ?? workspace.packageRoots['fallow-types'] ?? ''
   return {
     workspace: workspace.root,
     packageId: workspace.packageIds['fallow-types'] ?? '',
     packageName: 'fallow-types',
-    packageRoot: workspace.packageRoots['fallow-types'] ?? '',
+    packageRoot,
+    manifestPath: join(packageRoot, 'Cargo.toml'),
     targetDirectory: workspace.targetDirectory,
     target: {
       kind: 'lib',
