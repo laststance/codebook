@@ -7,6 +7,7 @@ import type {
   BuildProcessExit,
   BuildSpawner,
 } from '../utils/buildProcessTypes'
+import { parseRustTestOutput } from '../utils/parseRustTestOutput'
 import { runRustCommand } from '../utils/runRustCommand'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
@@ -126,4 +127,89 @@ test('a carriage return inside a line counts toward the line bound once the next
   // Assert
   assert.equal(end.ending, 'stdout-limit')
   assert.deepEqual(lines, [])
+})
+
+// ------------------------------------------------------------------ libtest's last section
+
+const TEST_NAME = 'levenshtein::tests::closest_match_finds_typo'
+
+const OK_SUMMARY =
+  'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 0.00s'
+
+// Value: protects=a libtest header printed after a complete section (a child test binary's or the test's own `--nocapture` output) whose section never prints its summary reads unverified, never the earlier section's pass; fails_when=the summary of an earlier section confirms the last one; why_new=parseRustTestOutput.test.ts covers one section only; seam=none (pure parser); no_claim=which output prints the later header
+test('a libtest header after a complete section reads unverified when its own summary never came', () => {
+  // Arrange
+  const stdoutLines = [
+    'running 1 test',
+    `test ${TEST_NAME} ... ok`,
+    OK_SUMMARY,
+    'running 1 test',
+  ]
+
+  // Act
+  const verdict = parseRustTestOutput({
+    stdoutLines,
+    testName: TEST_NAME,
+    exitCode: 0,
+    truncated: false,
+  })
+
+  // Assert
+  assert.deepEqual(verdict, {
+    outcome: 'unverified',
+    reason: `libtest printed no result summary for "${TEST_NAME}", so its outcome is unknown.`,
+    exitCode: 0,
+    passed: 0,
+    failed: 0,
+    ignored: 0,
+    ranCount: 1,
+  })
+})
+
+// Value: protects=the test's status line must lie in the same section as the summary that confirms it: a later section with a summary but without the test's own line reads unverified; fails_when=the status line is searched across all sections; why_new=no test splits the status line and the summary across two headers; seam=none; no_claim=none beyond protects
+test('a later section whose summary has no status line of the test in it reads unverified', () => {
+  // Arrange
+  const stdoutLines = [
+    'running 1 test',
+    `test ${TEST_NAME} ... ok`,
+    OK_SUMMARY,
+    'running 1 test',
+    OK_SUMMARY,
+  ]
+
+  // Act
+  const verdict = parseRustTestOutput({
+    stdoutLines,
+    testName: TEST_NAME,
+    exitCode: 0,
+    truncated: false,
+  })
+
+  // Assert
+  assert.equal(verdict.outcome, 'unverified')
+  assert.equal(
+    verdict.reason,
+    `libtest output did not attribute the run to "${TEST_NAME}".`,
+  )
+})
+
+// Value: protects=the header, the test's status line and the summary must come in that order: a status line printed only after the summary does not confirm it; fails_when=the status line may follow the summary; why_new=no test orders the status line after the summary; seam=none; no_claim=none beyond protects
+test("the test's status line printed after the summary does not confirm the run", () => {
+  // Arrange
+  const stdoutLines = ['running 1 test', OK_SUMMARY, `test ${TEST_NAME} ... ok`]
+
+  // Act
+  const verdict = parseRustTestOutput({
+    stdoutLines,
+    testName: TEST_NAME,
+    exitCode: 0,
+    truncated: false,
+  })
+
+  // Assert
+  assert.equal(verdict.outcome, 'unverified')
+  assert.equal(
+    verdict.reason,
+    `libtest output did not attribute the run to "${TEST_NAME}".`,
+  )
 })

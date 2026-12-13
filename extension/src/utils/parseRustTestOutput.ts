@@ -27,7 +27,7 @@ const RESULT_SUMMARY =
 
 /**
  * Says whether some line is libtest's status line of exactly this test: `test <name> ...`, or `test <name> - <mode> ...` for a test libtest runs in a mode (`should panic`, `compile fail`).
- * Called by {@link incoherenceReason}; a test whose name only starts with this name never matches, since the name must be followed by ` ...` or ` - `.
+ * Called by {@link incoherenceReason} for the lines of the last section before its summary; a test whose name only starts with this name never matches, since the name must be followed by ` ...` or ` - `.
  * @param lines - libtest's stdout lines.
  * @param testName - The declared exact test name.
  * @returns `true` when one line attributes the run to this test.
@@ -52,48 +52,83 @@ type LibtestSummary = {
   ignored: number
 }
 
-/** Extracts the last matching harness header and summary counts from stdout lines. */
-function scanLibtestLines(stdoutLines: readonly string[]) {
-  let ranCount: number | null = null
-  let summary: LibtestSummary | undefined
-  for (const raw of stdoutLines) {
-    const line = raw.trim()
-    const runMatch = RUNNING_HEADER.exec(line)
-    if (runMatch) ranCount = Number(runMatch[1])
-    const sumMatch = RESULT_SUMMARY.exec(line)
-    if (sumMatch) {
-      summary = {
-        status: sumMatch[1] === 'ok' ? 'ok' : 'FAILED',
-        passed: Number(sumMatch[2]),
-        failed: Number(sumMatch[3]),
-        ignored: Number(sumMatch[4]),
-      }
-    }
+/** libtest's last run section: the count of its `running N tests` header, the lines after that header that come before the section's last summary, and that summary. */
+type LibtestSection = {
+  /** The header's count, or `null` when stdout holds no header. */
+  ranCount: number | null
+  /** The section's lines up to its last summary, or all of them when it has none. */
+  linesBeforeSummary: readonly string[]
+  summary: LibtestSummary | undefined
+}
+
+/**
+ * Reads libtest's summary line.
+ * @param line - One trimmed stdout line.
+ * @returns The status word and counts, or `undefined` for any other line.
+ * @example readSummary('test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out') // => { status: 'ok', passed: 1, failed: 0, ignored: 0 }
+ */
+function readSummary(line: string): LibtestSummary | undefined {
+  const sumMatch = RESULT_SUMMARY.exec(line)
+  if (!sumMatch) return undefined
+  return {
+    status: sumMatch[1] === 'ok' ? 'ok' : 'FAILED',
+    passed: Number(sumMatch[2]),
+    failed: Number(sumMatch[3]),
+    ignored: Number(sumMatch[4]),
   }
-  return { ranCount, summary }
+}
+
+/**
+ * Reads libtest's last run section: from the last `running N tests` header to the end of stdout, so a summary printed before a later header never stands for that later section.
+ * Called by {@link parseRustTestOutput}; the header, the test's status line and the summary must all lie in this section, in that order.
+ * @param stdoutLines - libtest's stdout lines.
+ * @returns The last header's count, the section's lines before its last summary, and that summary; no summary when the section has none, and `ranCount: null` with no lines when stdout holds no header.
+ * @example lastLibtestSection(['running 1 test', 'test a ... ok', 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out', 'running 1 test']) // => { ranCount: 1, linesBeforeSummary: [], summary: undefined }
+ */
+function lastLibtestSection(stdoutLines: readonly string[]): LibtestSection {
+  // Headers and summaries are read trimmed; the status lines stay as printed.
+  const trimmed = stdoutLines.map((raw) => raw.trim())
+  const headerIndex = trimmed.findLastIndex((line) => RUNNING_HEADER.test(line))
+  if (headerIndex === -1)
+    return { ranCount: null, linesBeforeSummary: [], summary: undefined }
+  const ranCount = Number(RUNNING_HEADER.exec(trimmed[headerIndex] ?? '')?.[1])
+  const summaryIndex = trimmed.findLastIndex((line) =>
+    Boolean(readSummary(line)),
+  )
+  // A summary before the last header belongs to an earlier section.
+  if (summaryIndex < headerIndex)
+    return {
+      ranCount,
+      linesBeforeSummary: stdoutLines.slice(headerIndex + 1),
+      summary: undefined,
+    }
+  return {
+    ranCount,
+    linesBeforeSummary: stdoutLines.slice(headerIndex + 1, summaryIndex),
+    summary: readSummary(trimmed[summaryIndex] ?? ''),
+  }
 }
 
 /**
  * Says why libtest's records do not describe one coherent run of the declared test, so its verdict cannot be trusted.
  * Called by {@link parseRustTestOutput} before it reads the summary's status.
- * @param input - The stdout lines and the declared test name.
- * @param ranCount - The count of libtest's `running N tests` header, or `null` without one.
- * @param summary - libtest's last summary, if any.
- * @returns The reason, or `undefined` when the header, the test's own line and the summary agree on one test.
- * @example incoherenceReason({ stdoutLines: ['running 1 test', 'test a ... ok'], testName: 'a' }, 1, undefined) // => 'libtest printed no result summary for "a", so its outcome is unknown.'
+ * @param section - libtest's last run section ({@link lastLibtestSection}).
+ * @param testName - The declared exact test name.
+ * @returns The reason, or `undefined` when the section's header, the test's own line and the section's summary agree on one test, in that order.
+ * @example incoherenceReason({ ranCount: 1, linesBeforeSummary: ['test a ... ok'], summary: undefined }, 'a') // => 'libtest printed no result summary for "a", so its outcome is unknown.'
  */
 function incoherenceReason(
-  input: { stdoutLines: readonly string[]; testName: string },
-  ranCount: number | null,
-  summary: { passed: number; failed: number; ignored: number } | undefined,
+  section: LibtestSection,
+  testName: string,
 ): string | undefined {
-  if (ranCount === 0) return `Cargo test ran 0 tests for "${input.testName}".`
+  const { ranCount, summary } = section
+  if (ranCount === 0) return `Cargo test ran 0 tests for "${testName}".`
   if (ranCount !== 1)
-    return `Expected libtest to report exactly 1 test for "${input.testName}" (observed ${ranCount ?? 'no header'}).`
+    return `Expected libtest to report exactly 1 test for "${testName}" (observed ${ranCount ?? 'no header'}).`
   if (!summary)
-    return `libtest printed no result summary for "${input.testName}", so its outcome is unknown.`
-  if (!mentionsExactTestPrefix(input.stdoutLines, input.testName))
-    return `libtest output did not attribute the run to "${input.testName}".`
+    return `libtest printed no result summary for "${testName}", so its outcome is unknown.`
+  if (!mentionsExactTestPrefix(section.linesBeforeSummary, testName))
+    return `libtest output did not attribute the run to "${testName}".`
   const total = summary.passed + summary.failed + summary.ignored
   if (total !== 1)
     return `libtest summary counts (${total}) did not match a single test execution.`
@@ -103,7 +138,7 @@ function incoherenceReason(
 /**
  * Evaluates a Rust `libtest` execution (`--exact <testName> --nocapture --test-threads=1`) by combining structured stdout harness records with the debuggee's reported exit code.
  *
- * Why it exists: with `--nocapture`, a test's own `println!` output can interleave between `test <name> ... ` and `ok`, and a test itself could print fake `ok` lines; requiring coherent `running 1 test`, exact test prefix, summary counts, and a non-null `exitCode` prevents false passes and ensures a missing exit code (`terminated` without `exited`) never becomes `0`.
+ * Why it exists: with `--nocapture`, a test's own `println!` output can interleave between `test <name> ... ` and `ok`, and a test itself could print fake `ok` lines or a whole libtest report; requiring the last `running 1 test` header, the exact test's status line after it and a summary after that line with coherent counts, plus a non-null `exitCode`, prevents false passes (a summary printed before a later header never confirms that later section) and ensures a missing exit code (`terminated` without `exited`) never becomes `0`.
  * Called by {@link OwnedRustTestRun} when the debug session ends.
  *
  * @param input - Collected stdout lines (framed per channel), configured exact `testName`, reported `exitCode` (`null` if missing), and whether stdout was truncated.
@@ -126,8 +161,9 @@ export function parseRustTestOutput(input: {
   exitCode: number | null
   truncated: boolean
 }): RustLibtestVerdict {
-  const { ranCount, summary } = scanLibtestLines(input.stdoutLines)
-  // Without a summary every count reads 0.
+  const section = lastLibtestSection(input.stdoutLines)
+  const { ranCount, summary } = section
+  // Without a summary in the last section every count reads 0.
   const counts = summary ?? { passed: 0, failed: 0, ignored: 0 }
   const base = {
     exitCode: input.exitCode,
@@ -149,7 +185,7 @@ export function parseRustTestOutput(input: {
       reason:
         'Rust test output exceeded the capture limit before the summary could be verified.',
     }
-  const incoherence = incoherenceReason(input, ranCount, summary)
+  const incoherence = incoherenceReason(section, input.testName)
   if (incoherence || !summary)
     return { ...base, outcome: 'unverified', reason: incoherence }
   return {
