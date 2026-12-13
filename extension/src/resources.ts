@@ -45,6 +45,7 @@ import {
 import { ERROR_RECOVERY, EvidenceIntegrityError, StudyError } from './errors'
 import { expoWebHelp } from './expoWebHelp'
 import { nextHelp, REPOSITORY_BROWSER_START_HERE } from './nextHelp'
+import type { ResolvedNodeHistory } from './nodeHistoryRepository'
 import type { NodeHistorySummary } from './nodeHistorySummary'
 import { nodeScriptHelp } from './nodeScriptHelp'
 import { nodeServerHelp } from './nodeServerHelp'
@@ -233,6 +234,35 @@ function projectEventForResource<
   } as Event
 }
 
+/**
+ * Starts the read of a node-history resource whose profile has a resource module of its own (server, Chrome extension, script, Rust test): lean events, per-entry detail and the verdicts.
+ * Called by {@link readResource} for a `codebook://node-history/<study id>` URI, which reads a test history itself.
+ * @param resolved - The store that holds the study, with its profile.
+ * @param studyId - The history's study id.
+ * @param suffix - The URI's part after the study id (`events`, `learning`, an entry's detail), or `undefined` for the history itself.
+ * @returns The read under way, or `undefined` for a test history.
+ * @example readOwnProfileHistoryResource({ profile: 'rust-test', store }, studyId, 'events') // => a promise of the history's lean events page
+ */
+function readOwnProfileHistoryResource(
+  resolved: ResolvedNodeHistory,
+  studyId: string,
+  suffix: string | undefined,
+): Promise<ResourceContent> | undefined {
+  switch (resolved.profile) {
+    case 'node-server':
+      return readServerHistoryResource(resolved.store, studyId, suffix)
+    case 'chrome-extension':
+      return readExtensionHistoryResource(resolved.store, studyId, suffix)
+    case 'node-script':
+      return readScriptHistoryResource(resolved.store, studyId, suffix)
+    case 'rust-test':
+      return readRustTestHistoryResource(resolved.store, studyId, suffix)
+    default:
+      // A test history has no resource module of its own here.
+      return undefined
+  }
+}
+
 /** Resolves only canonical instance/run resources, preserving historical captured bytes after runtime exit. @example await readResource(service, runUri) */
 export async function readResource(
   service: StudyService,
@@ -281,32 +311,13 @@ export async function readResource(
       )
     const store = service.nodeHistoryStore,
       studyId = nodeHistoryMatch[1]
-    // A server history reads through its own resource module: lean events, per-entry detail and the three verdicts.
+    // A server, extension, script or Rust test history reads through its own resource module.
     const resolved = service.nodeHistoryRepository?.resolve(studyId)
-    if (resolved?.profile === 'node-server')
-      return readServerHistoryResource(
-        resolved.store,
-        studyId,
-        nodeHistoryMatch[2],
-      )
-    if (resolved?.profile === 'chrome-extension')
-      return readExtensionHistoryResource(
-        resolved.store,
-        studyId,
-        nodeHistoryMatch[2],
-      )
-    if (resolved?.profile === 'node-script')
-      return readScriptHistoryResource(
-        resolved.store,
-        studyId,
-        nodeHistoryMatch[2],
-      )
-    if (resolved?.profile === 'rust-test')
-      return readRustTestHistoryResource(
-        resolved.store,
-        studyId,
-        nodeHistoryMatch[2],
-      )
+    const ownProfileResource =
+      resolved === undefined
+        ? undefined
+        : readOwnProfileHistoryResource(resolved, studyId, nodeHistoryMatch[2])
+    if (ownProfileResource !== undefined) return ownProfileResource
     // A test history has no pinned `through` prefix: that route answers as any unknown resource.
     if (/^events\/through\//.test(nodeHistoryMatch[2] ?? ''))
       throw new StudyError('NOT_FOUND', 'Unknown resource.')

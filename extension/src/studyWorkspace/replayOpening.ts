@@ -18,6 +18,7 @@ import {
 import { StudyError, UnreportedEditorFocusError } from '../errors'
 import { ExtensionReplayFrameCache } from '../extensionReplayFrameCache'
 import type { HistoryIndexOf, HistoryTypes } from '../historyStorageDescriptor'
+import type { ResolvedNodeHistory } from '../nodeHistoryRepository'
 import type { NodeScriptHistoryTypes } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryTypes } from '../nodeServerHistoryTypes'
 import {
@@ -1366,51 +1367,12 @@ export class ReplayOpening {
     revision: number,
   ): Promise<NodeHistoryOpening | undefined> {
     const resolved = this.host.nodeHistoryRepository?.resolve(studyId)
-    if (resolved?.profile === 'node-server')
-      return this.readServerHistoryOpening(
-        resolved.store,
-        studyId,
-        request,
-        revision,
-        {
-          stillRecording: NODE_SERVER_REPLAY_TEXT.stillRecording,
-          summaryFailure: describeServerSummaryFailure,
-          present: presentServerHistory,
-        },
-      )
-    // A script replay opens through the same path, dressed with the script's words.
-    if (resolved?.profile === 'node-script')
-      return this.readServerHistoryOpening(
-        resolved.store,
-        studyId,
-        request,
-        revision,
-        {
-          stillRecording: NODE_SCRIPT_REPLAY_TEXT.stillRecording,
-          summaryFailure: describeScriptSummaryFailure,
-          present: presentScriptHistory,
-        },
-      )
-    if (resolved?.profile === 'chrome-extension')
-      return this.readExtensionHistoryOpening(
-        resolved.store,
-        studyId,
-        request,
-        revision,
-      )
-    // A Rust test replay opens through the same path, dressed with the Rust test's words.
-    if (resolved?.profile === 'rust-test')
-      return this.readServerHistoryOpening(
-        resolved.store,
-        studyId,
-        request,
-        revision,
-        {
-          stillRecording: RUST_TEST_REPLAY_TEXT.stillRecording,
-          summaryFailure: describeRustTestSummaryFailure,
-          present: presentRustTestHistory,
-        },
-      )
+    // A server, script, extension or Rust test replay opens through its own profile's path.
+    const ownOpening =
+      resolved === undefined
+        ? undefined
+        : this.readOwnProfileOpening(resolved, studyId, request, revision)
+    if (ownOpening !== undefined) return ownOpening
     const store = this.host.nodeHistoryStore!
     // The replay shows the run's moments only, never a storage-only entry of its journal.
     const history = testReplayHistoryOf(await store.read(studyId))
@@ -1422,6 +1384,72 @@ export class ReplayOpening {
       revision,
     )
     return sidecars && { history, ...sidecars }
+  }
+
+  /**
+   * Starts the opening of a resolved history whose profile has an opening path of its own (server, script, Rust test, Chrome extension); called by {@link readNodeHistoryOpening}, which reads a test history itself.
+   * A script replay and a Rust test replay open through the server's path, each dressed with its own words.
+   * @param resolved - The store that holds the study, with its profile.
+   * @param studyId - The history's study id.
+   * @param request - The open's request token.
+   * @param revision - The reader revision the open belongs to.
+   * @returns The opening under way, or `undefined` for a test history.
+   * @example this.readOwnProfileOpening({ profile: 'rust-test', store }, studyId, request, this.revision) // => a promise of { history, serverReplay, savedSequence }
+   */
+  private readOwnProfileOpening(
+    resolved: ResolvedNodeHistory,
+    studyId: string,
+    request: number,
+    revision: number,
+  ): Promise<NodeHistoryOpening | undefined> | undefined {
+    switch (resolved.profile) {
+      case 'node-server':
+        return this.readServerHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+          {
+            stillRecording: NODE_SERVER_REPLAY_TEXT.stillRecording,
+            summaryFailure: describeServerSummaryFailure,
+            present: presentServerHistory,
+          },
+        )
+      case 'node-script':
+        return this.readServerHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+          {
+            stillRecording: NODE_SCRIPT_REPLAY_TEXT.stillRecording,
+            summaryFailure: describeScriptSummaryFailure,
+            present: presentScriptHistory,
+          },
+        )
+      case 'chrome-extension':
+        return this.readExtensionHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+        )
+      case 'rust-test':
+        return this.readServerHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+          {
+            stillRecording: RUST_TEST_REPLAY_TEXT.stillRecording,
+            summaryFailure: describeRustTestSummaryFailure,
+            present: presentRustTestHistory,
+          },
+        )
+      default:
+        // A test history has no opening path of its own here.
+        return undefined
+    }
   }
 
   /**
