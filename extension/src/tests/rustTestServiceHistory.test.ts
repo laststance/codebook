@@ -509,6 +509,108 @@ test('a Rust history seal past its bound leaves the run released, reads failed, 
   assert.equal(laterState.state, 'running')
 })
 
+// protects=a Rust history whose seal at the test's verdict runs out of time tells the chat the truth about a run that still holds its output terminal: stop stays in nextActions, the HISTORY_SEAL_FAILED issue asks for that stop instead of forbidding it, and codebook_stop then frees the slot so a later start runs; fails_when=the issue says the run is stopped or must not be stopped again, so a chat that obeys leaves the run holding the slot and every later start answers BUSY; no_claim=a stall on a real disk
+test('a Rust history seal that runs out of time at the verdict asks for the stop, and after codebook_stop a later start runs', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { run } = await recordRustTestHistories(harness, context)
+  const { service, record } = await startFakeRustTestRun(harness, { run })
+  service.nodeServerHistorySealBoundMs = 30
+  run.pauseAt(0)
+  run.pauseAt(1)
+  const writer = record.rustTest?.history?.writer
+  assert.ok(writer)
+  writer.seal = () => new Promise<never>(() => undefined)
+
+  // Act
+  run.exit()
+  await waitUntil(
+    () => record.rustTest?.history?.status === 'failed',
+    'the seal at the verdict ran out of time',
+  )
+  const atVerdict = await readRun(service, record)
+  await service.stopForTool({
+    instanceId: service.instanceId,
+    runId: record.id,
+  })
+  const later = await startFakeRustTestRun(harness, { key: 'second' })
+  const laterState = await readRun(service, later.record)
+
+  // Assert
+  assert.equal(atVerdict.state, 'ended')
+  assert.deepEqual(atVerdict.nextActions, ['stop'])
+  assert.equal(atVerdict.rustTest.history, 'failed')
+  assert.deepEqual(atVerdict.rustTest.historyIssue, {
+    code: 'HISTORY_SEAL_FAILED',
+    message: 'Learning replay could not be saved: timed out after 0.03 s.',
+    preserved:
+      'The learning replay could not be saved; what was recorded stays on disk. The run is not released yet and still holds its output terminal.',
+    next: 'Do not claim saved learning; tell the learner the learning replay could not be saved, then stop the run as nextActions says (codebook_stop).',
+  })
+  assert.equal(record.stopped, true)
+  assert.equal(later.record.error, undefined)
+  assert.equal(laterState.state, 'running')
+})
+
+// protects=a Rust history sealed at the stopped transition of a stop whose cleanup is unconfirmed, and whose seal fails, reads no contradiction: the issue asks for the stop as nextActions and cleanupError do; fails_when=the issue says the run is stopped and must not be stopped again while cleanupError asks to stop it again; no_claim=the real run's process checks (ownedRustTestRun tests)
+test('a failed Rust history seal at a stop whose cleanup is unconfirmed asks for the stop again, as the cleanup error does', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { run } = await recordRustTestHistories(harness, context)
+  const { service, record } = await startFakeRustTestRun(harness, { run })
+  service.nodeServerHistorySealBoundMs = 30
+  run.pauseAt(0)
+  const writer = record.rustTest?.history?.writer
+  assert.ok(writer)
+  writer.seal = () => new Promise<never>(() => undefined)
+  // As the real run's stop: the view turns stopped first, which seals the history, then the stop fails because lldb-dap may still run; a later stop (the harness's shutdown) confirms its cleanup.
+  const confirmedStop = run.stop.bind(run)
+  let stopCalls = 0
+  run.stop = async (): Promise<void> => {
+    stopCalls++
+    if (stopCalls > 1) return confirmedStop()
+    run.change({ state: 'stopped', pause: undefined, cleanupConfirmed: false })
+    throw new StudyError(
+      'RUST_TEST_FAILED',
+      'Codebook could not confirm that every process of the Rust test run ended: lldb-dap (process group 4242) may still be running. End the processes this message names, then stop the run again.',
+      undefined,
+      undefined,
+      undefined,
+      {
+        reason: 'cleanup-unconfirmed',
+        remainingProcesses: [
+          'lldb-dap (process group 4242) may still be running',
+        ],
+      },
+    )
+  }
+
+  // Act
+  const stopFailure = await service
+    .stop({ instanceId: service.instanceId, runId: record.id })
+    .catch((error: unknown) => error)
+  await waitUntil(
+    () => record.rustTest?.history?.status === 'failed',
+    'the seal at the stopped transition ran out of time',
+  )
+  const state = await readRun(service, record)
+
+  // Assert
+  assert.ok(stopFailure instanceof StudyError)
+  assert.equal(record.stopped, false)
+  assert.deepEqual(state.nextActions, ['stop'])
+  assert.match(state.cleanupError.message, /then stop the run again\.$/)
+  assert.deepEqual(state.rustTest.historyIssue, {
+    code: 'HISTORY_SEAL_FAILED',
+    message: 'Learning replay could not be saved: timed out after 0.03 s.',
+    preserved:
+      'The learning replay could not be saved; what was recorded stays on disk. The run is not released yet and still holds its output terminal.',
+    next: 'Do not claim saved learning; tell the learner the learning replay could not be saved, then stop the run as nextActions says (codebook_stop).',
+  })
+})
+
 // protects=an ignored Rust test keeps a history with its output and its end, and its run resource offers save-node-learning from the history's own summary although no stop was captured; fails_when=the offer still requires a captured stop, so the chat is never asked to explain a kept history; no_claim=the Save item of the status bar (rustTestLearningSave tests)
 test('an ignored Rust test that reached no stop offers save-node-learning for its sealed history', async (context) => {
   // Arrange

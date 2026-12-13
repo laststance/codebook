@@ -5435,6 +5435,8 @@ export class StudyService {
           recorder: record.nodeServer.history,
           unavailable: record.nodeServer.historyUnavailable,
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
+          // A server run seals inside its stop, once its run ended.
+          released: true,
         }),
       },
       manifestUri: prepared ? this.uri(record.id, 'manifest') : undefined,
@@ -5486,6 +5488,8 @@ export class StudyService {
           recorder: record.nodeScript.history,
           unavailable: record.nodeScript.historyUnavailable,
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
+          // A script run seals inside its stop, once its run ended.
+          released: true,
         }),
       },
       manifestUri: prepared ? this.uri(record.id, 'manifest') : undefined,
@@ -5523,6 +5527,8 @@ export class StudyService {
           recorder: record.rustTest.history,
           unavailable: record.rustTest.historyUnavailable,
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
+          // A Rust test run seals at its verdict and keeps its output terminal until it is released.
+          released: record.stopped,
         }),
       },
       manifestUri: prepared ? this.uri(record.id, 'manifest') : undefined,
