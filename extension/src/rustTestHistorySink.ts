@@ -73,6 +73,20 @@ function versionNumberOf(line: string | undefined): string | undefined {
 }
 
 /**
+ * Keeps a libtest count the `end` entry can store as the count libtest printed. The parser reads any run of digits, so a test that prints a libtest line of its own can report a number beyond the safe integers; that was never a real count, and it is stored as unknown instead of making the whole `end` fail.
+ * @param count - A count the parser read from libtest's output, or `null` when it read none.
+ * @returns The count when it is a non-negative safe integer, else `null`.
+ * @example
+ * recordedCount(1) // => 1
+ * recordedCount(1e20) // => null
+ */
+function recordedCount(count: number | null): number | null {
+  return count !== null && Number.isSafeInteger(count) && count >= 0
+    ? count
+    : null
+}
+
+/**
  * Keeps the three tool versions of a `target` report as version numbers, leaving out each one of another shape.
  * @param toolchain - The versions as the run reported them.
  * @returns The versions the `target` entry keeps.
@@ -184,7 +198,7 @@ export class RustTestHistorySinkImpl
   }
 
   /**
-   * Shapes libtest's verdict for the journal: each field copied by name, so a verdict object with more fields still meets the strict entry schema, and the reason hidden of private roots, masked and cut.
+   * Shapes libtest's verdict for the journal: each field copied by name, so a verdict object with more fields still meets the strict entry schema, each count kept only when it is a real libtest count ({@link recordedCount}), and the reason hidden of private roots, masked and cut.
    * @param verdict - The verdict as the run reported it.
    * @returns The verdict the `end` entry keeps; without `reason` when the run gave none.
    */
@@ -197,10 +211,10 @@ export class RustTestHistorySinkImpl
     return {
       outcome,
       exitCode,
-      passed,
-      failed,
-      ignored,
-      ranCount,
+      passed: recordedCount(passed),
+      failed: recordedCount(failed),
+      ignored: recordedCount(ignored),
+      ranCount: recordedCount(ranCount),
       ...(kept ? { reason: kept } : {}),
     }
   }

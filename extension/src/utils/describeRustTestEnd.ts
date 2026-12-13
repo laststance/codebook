@@ -45,15 +45,22 @@ export function describeRustTestEndHeadline(
 /**
  * Words the notes an exited run's verdict adds under the headline: libtest's reason sentence and its counts.
  * @param verdict - The exited run's verdict, absent for a run that did not exit.
- * @returns The sentences, none for a run that did not exit.
+ * @returns The sentences, none for a run that did not exit; without the counts when one of them was no real libtest count (stored as `null`).
  * @example verdictNotes({ outcome: 'passed', passed: 1, failed: 0, ignored: 0, … }) // => ['libtest counted 1 passed, 0 failed, 0 ignored.']
  */
 function verdictNotes(verdict: RustTestEndVerdict | undefined): string[] {
   if (!verdict) return []
   const reason = verdict.reason ? stripTerminalControls(verdict.reason) : ''
+  const { passed, failed, ignored } = verdict
+  // A count the history could not keep is left out with its sentence: the reason already says what libtest printed.
+  const counted = passed !== null && failed !== null && ignored !== null
   return [
     ...(reason ? [reason] : []),
-    `libtest counted ${verdict.passed} passed, ${verdict.failed} failed, ${verdict.ignored} ignored.`,
+    ...(counted
+      ? [
+          `libtest counted ${passed} passed, ${failed} failed, ${ignored} ignored.`,
+        ]
+      : []),
   ]
 }
 

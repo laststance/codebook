@@ -114,13 +114,13 @@ const rustTestTargetEntrySchema = z.strictObject({
   prettyPrintersLoaded: z.boolean(),
 })
 
-/** libtest's verdict as the `end` of an exited run keeps it; `reason` is one of the parser's own sentences, private roots hidden, secrets masked and cut. */
+/** libtest's verdict as the `end` of an exited run keeps it; `reason` is one of the parser's own sentences, private roots hidden, secrets masked and cut. A count is `null` when the output held no real libtest count for it: a number beyond the safe integers, which only a test printing a libtest line of its own produces. */
 const rustTestVerdictSchema = z.strictObject({
   outcome: z.enum(['passed', 'failed', 'ignored', 'unverified']),
   exitCode: z.number().int().nullable(),
-  passed: z.number().int().nonnegative(),
-  failed: z.number().int().nonnegative(),
-  ignored: z.number().int().nonnegative(),
+  passed: z.number().int().nonnegative().nullable(),
+  failed: z.number().int().nonnegative().nullable(),
+  ignored: z.number().int().nonnegative().nullable(),
   ranCount: z.number().int().nonnegative().nullable(),
   reason: z.string().min(1).max(RUST_TEST_END_TEXT_LIMIT_CHARS).optional(),
 })

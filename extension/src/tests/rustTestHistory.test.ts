@@ -7,10 +7,12 @@ import { RUST_TEST_HISTORY_DIRECTORY } from '../constants'
 import type { NodeHistoryRepository } from '../nodeHistoryRepository'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { buildRustTestHistoryHeader } from '../utils/buildRustTestHistoryHeader'
+import { describeRustTestEndRegion } from '../utils/describeRustTestEnd'
 import {
   acceptRustTestEntry,
   newNodeServerJournalProgress,
 } from '../utils/nodeServerJournalRules'
+import { parseRustTestOutput } from '../utils/parseRustTestOutput'
 import { readRustTestHistoryResource } from '../utils/readRustTestHistoryResource'
 
 import { runScriptHistory } from './utils/nodeScriptHistoryFixture'
@@ -1049,5 +1051,55 @@ test('a tool version longer than the target entry stores is left out and the run
   )
   assert.deepEqual(entry?.type === 'target' && entry.toolchain, {
     cargoVersion: `1.100.0-${'a'.repeat(56)}`,
+  })
+})
+
+// protects=a libtest count beyond the safe integers (only a test printing libtest lines of its own produces one) keeps the exited end with its unverified verdict and reason, stores no number for that count, and the replay's end region names no count; fails_when=the count fails the end entry so the journal loses its end and the seal reads APPEND_FAILED, a clamped or invented number is stored, or the region words a count; no_claim=the parser's rules
+test('a libtest count beyond the safe integers keeps the unverified end with its reason, stores no number for it, and the replay names no count', async (context) => {
+  // Arrange
+  const verdict = parseRustTestOutput({
+    stdoutLines: [
+      'running 99999999999999999999 tests',
+      `test ${RUST_TEST_NAME} ... ok`,
+      'test result: ok. 99999999999999999999 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out',
+    ],
+    testName: RUST_TEST_NAME,
+    exitCode: 0,
+    truncated: false,
+  })
+  const script = {
+    stops: [{ index: 0 }],
+    end: {
+      kind: 'exited' as const,
+      verdict,
+      stopsReached: [0],
+      stopsNotReached: [],
+    },
+  }
+
+  // Act
+  const { repository, studyId } = await runRustTestHistory(context, script)
+  const summary = await onlyRustSummary(repository)
+  const history = await repository.rustTestHistories.read(studyId)
+  const end = history.entries.find((entry) => entry.type === 'end')
+
+  // Assert
+  assert.deepEqual(
+    summary.captureMissing.map((reason) => reason.code),
+    ['RUST_TEST_HISTORY_VERDICT_UNVERIFIED'],
+  )
+  assert.deepEqual(end?.type === 'end' && end.verdict, {
+    outcome: 'unverified',
+    exitCode: 0,
+    passed: null,
+    failed: 0,
+    ignored: 0,
+    ranCount: null,
+    reason:
+      'Expected libtest to report exactly 1 test for "tests::closest_match_finds_typo" (observed 100000000000000000000).',
+  })
+  assert.deepEqual(end?.type === 'end' && describeRustTestEndRegion(end), {
+    state: 'Result unverified · exit code 0',
+    note: 'Expected libtest to report exactly 1 test for "tests::closest_match_finds_typo" (observed 100000000000000000000).',
   })
 })
