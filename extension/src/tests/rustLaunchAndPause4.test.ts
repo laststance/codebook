@@ -20,7 +20,11 @@ import type {
   RustLldbLaunchInput,
 } from '../vscodeRustLldbDebugger'
 
-import { fakeLldbEditor, type FakeDapScript } from './utils/fakeLldbDap'
+import {
+  dapFrame,
+  fakeLldbEditor,
+  type FakeDapScript,
+} from './utils/fakeLldbDap'
 import type { RustProcessControl } from './utils/rustCommandSpawner'
 import { rustTestRunHarness } from './utils/rustTestRunHarness'
 import { createRustWorkspace } from './utils/rustWorkspaceFixture'
@@ -720,4 +724,127 @@ test('a Cargo tree alive after the stop deadline gets no signal from that stop a
     { kind: 'build', signal: 'SIGKILL' },
   ])
   assert.equal(second, undefined)
+})
+
+/** Codebook's `setBreakpoints` for the declared stop's file, as the editor sends it. */
+const STOP_FILE_BREAKPOINTS: DebugProtocol.Request = {
+  seq: 5,
+  type: 'request',
+  command: 'setBreakpoints',
+  arguments: { source: { path: STOP_FILE }, breakpoints: [{ line: 327 }] },
+}
+
+// protects=a successful setBreakpoints answer whose `breakpoints` is no list (here an object) fails the debugger's message stream once instead of throwing out of the stdout listener when the session's gate spreads it (hosted review on PR 444, lldbDebugAdapter.ts line 652); fails_when=the answer reaches the gate unchecked and a TypeError escapes the stdout callback; no_claim=which lldb-dap sends such an answer
+test('a setBreakpoints answer whose breakpoints is no list fails the stream and throws nothing', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { adapter, dap, failures } = ownedAdapter(fake)
+  // lldb-dap takes the request; the test writes its answer.
+  dap.writeStdin = (): void => undefined
+  adapter.handleMessage(STOP_FILE_BREAKPOINTS)
+
+  // Act
+  dap.writeRaw(
+    dapFrame({
+      seq: 1,
+      type: 'response',
+      request_seq: 5,
+      command: 'setBreakpoints',
+      success: true,
+      body: { breakpoints: {} },
+    }),
+  )
+
+  // Assert
+  assert.deepEqual(failures, [
+    'lldb-dap answered a breakpoint request without a list of breakpoints',
+  ])
+})
+
+// protects=an entry of the breakpoint list that is no object (null) fails the stream too, since the gate reads each entry's fields when a later event changes one; fails_when=only the list itself is checked; no_claim=which lldb-dap sends such an entry
+test('a setBreakpoints answer with an entry that is no object fails the stream', async () => {
+  // Arrange
+  const fake = await fakeLldbEditor()
+  const { adapter, dap, failures } = ownedAdapter(fake)
+  dap.writeStdin = (): void => undefined
+  adapter.handleMessage(STOP_FILE_BREAKPOINTS)
+
+  // Act
+  dap.writeRaw(
+    dapFrame({
+      seq: 1,
+      type: 'response',
+      request_seq: 5,
+      command: 'setBreakpoints',
+      success: true,
+      body: { breakpoints: [null] },
+    }),
+  )
+
+  // Assert
+  assert.deepEqual(failures, [
+    'lldb-dap answered a breakpoint request without a list of breakpoints',
+  ])
+})
+
+/** The editor's `configurationDone`, which the adapter holds until the gate decides it. */
+const CONFIGURATION_DONE: DebugProtocol.Request = {
+  seq: 9,
+  type: 'request',
+  command: 'configurationDone',
+}
+
+/**
+ * Answers Codebook's `setBreakpoints` of the stop file with the answer given, then sends the editor's `configurationDone`, and gives what the gate decided and the stream failures.
+ * @param answer - The response fields after `request_seq`.
+ */
+async function launchVerdictAfter(answer: Record<string, unknown>) {
+  const fake = await fakeLldbEditor()
+  const notices: string[] = []
+  const { adapter, dap, failures } = ownedAdapter(fake, {
+    onGateNotice: (notice) => notices.push(notice.kind),
+  })
+  dap.writeStdin = (): void => undefined
+  adapter.handleMessage(STOP_FILE_BREAKPOINTS)
+  dap.writeRaw(
+    dapFrame({
+      seq: 1,
+      type: 'response',
+      request_seq: 5,
+      command: 'setBreakpoints',
+      ...answer,
+    }),
+  )
+  adapter.handleMessage(CONFIGURATION_DONE)
+  return { notices, failures }
+}
+
+// protects=an ordinary error answer to setBreakpoints still reaches the gate without failing the stream: the stop reads unbound and the test is not released; fails_when=the shape check refuses an error answer; no_claim=the wording of lldb-dap's error
+test('a setBreakpoints error answer reaches the gate and leaves the stop unbound', async () => {
+  // Arrange / Act
+  const { notices, failures } = await launchVerdictAfter({
+    success: false,
+    message: 'breakpoints could not be set',
+  })
+
+  // Assert
+  assert.deepEqual(failures, [])
+  assert.deepEqual(notices, ['unbound'])
+})
+
+// protects=a correct breakpoint list still reaches the gate and binds the stop, so the test is released; fails_when=the shape check refuses a valid list; no_claim=the real lldb-dap's fields beyond id, verified, line and source
+test('a correct setBreakpoints list reaches the gate and releases the test', async () => {
+  // Arrange / Act
+  const { notices, failures } = await launchVerdictAfter({
+    success: true,
+    body: {
+      breakpoints: [
+        { id: 1, verified: true, line: 327, source: { path: STOP_FILE } },
+      ],
+    },
+  })
+
+  // Assert
+  assert.deepEqual(failures, [])
+  assert.deepEqual(notices, ['released'])
 })

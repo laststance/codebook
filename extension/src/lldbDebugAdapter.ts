@@ -247,7 +247,41 @@ function parseDapBody(rawBody: string): DebugProtocol.ProtocolMessage | string {
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
     return 'lldb-dap sent a message that is not a JSON object'
-  return parsed as DebugProtocol.ProtocolMessage
+  const message = parsed as DebugProtocol.ProtocolMessage
+  return malformedBreakpointsReason(message) ?? message
+}
+
+/**
+ * Says why a successful answer's breakpoint list cannot be read: the session's gate spreads a `setBreakpoints` answer's `breakpoints` and reads each entry's fields, so a list that is missing, no array, or holds an entry that is no object would throw inside the stdout listener.
+ * Called by {@link parseDapBody} for each message, before the gate sees it; an error answer keeps no breakpoint and is not checked.
+ * @param message - A message `lldb-dap` sent, already known to be an object.
+ * @returns The reason the stream fails, or `undefined` when the message carries no breakpoint list to check or a well-formed one.
+ * @example
+ * malformedBreakpointsReason({ seq: 4, type: 'response', request_seq: 3, command: 'setBreakpoints', success: true, body: { breakpoints: {} } }) // => 'lldb-dap answered a breakpoint request without a list of breakpoints'
+ * malformedBreakpointsReason({ seq: 5, type: 'response', request_seq: 4, command: 'setBreakpoints', success: false }) // => undefined
+ */
+function malformedBreakpointsReason(
+  message: DebugProtocol.ProtocolMessage,
+): string | undefined {
+  if (message.type !== 'response') return undefined
+  const response = message as DebugProtocol.Response
+  if (!response.success) return undefined
+  const breakpoints: unknown = (
+    response.body as { breakpoints?: unknown } | undefined
+  )?.breakpoints
+  // Only a `setBreakpoints` answer must carry the list; another answer may carry one (setFunctionBreakpoints), checked alike.
+  if (breakpoints === undefined && response.command !== 'setBreakpoints')
+    return undefined
+  const isList =
+    Array.isArray(breakpoints) &&
+    breakpoints.every(
+      (entry: unknown) =>
+        typeof entry === 'object' && entry !== null && !Array.isArray(entry),
+    )
+  // A fixed sentence: the command text is lldb-dap's and reaches the run's error.
+  return isList
+    ? undefined
+    : 'lldb-dap answered a breakpoint request without a list of breakpoints'
 }
 
 /**
