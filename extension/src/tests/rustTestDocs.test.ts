@@ -56,7 +56,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'names the system error code (for example `EACCES`) and no path',
     'If you continue or step from a pause before Codebook has read it, Codebook reports nothing of that pause',
     'is refused the same way, naming every stop: activate them and start again',
-    'A target with `harness = false` is not supported',
+    'the start is refused (`RUST_TEST_SOURCE_REFUSED`, `harness-false`) before anything of that target is built or run',
     'a captured string shows its line breaks and tabs as Rust writes them',
     '`rustTest.cleanupUnconfirmable` names the test binary by its path so you can look for it',
     "`cleanupConfirmed: true` covers the test, `lldb-dap` and the run's Cargo commands",
@@ -121,8 +121,8 @@ test('the rust-test help states the stop rules and the live-only limit without n
   )
 })
 
-// Value: protects=the rules and the limit a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and the macOS library-path limit; fails_when=one of those sentences leaves the help, the skill reference or the README; no_claim=that a chat follows them (the native checks show that)
-test('the help, the skill reference and the README state the stop rules and the macOS library-path limit', async () => {
+// Value: protects=the rules and the limit a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, the macOS library-path limit, and that a `harness = false` target is refused and not retried; fails_when=one of those sentences leaves the help, the skill reference or the README; no_claim=that a chat follows them (the native checks show that)
+test('the help, the skill reference and the README state the stop rules, the macOS library-path limit and the harness = false refusal', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
   const reference = await readPackaged(
@@ -209,6 +209,18 @@ test('the help, the skill reference and the README state the stop rules and the 
       phrase:
         "the `cargo` and `rustc` versions it lists are your default toolchain's",
     },
+    {
+      where: 'help',
+      text: help.limits.notRun,
+      phrase:
+        "A test target that sets `harness = false` in its package's `Cargo.toml` runs its own `main` instead of libtest",
+    },
+    {
+      where: 'reference',
+      text: reference,
+      phrase:
+        "Neither does a test target that sets `harness = false` in its package's `Cargo.toml`",
+    },
   ]
     .filter(({ text, phrase }) => !text.includes(phrase))
     .map(({ where, phrase }) => `${where}: ${phrase}`)
@@ -278,7 +290,7 @@ test('the rust-test recovery texts name exactly reason words the run modules pro
   ].filter((word) => !namedWords.has(word))
 
   // Assert
-  assert.equal(namedWords.size, 25)
+  assert.equal(namedWords.size, 27)
   assert.deepEqual(namedButNeverProduced, [])
   assert.deepEqual(producedButNeverNamed, [])
 })

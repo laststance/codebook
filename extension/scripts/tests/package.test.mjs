@@ -105,7 +105,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.bunTestBootstrapParses, true)
   assert.equal(checked.extension.version, '0.2.172')
   assert.equal(checked.extension.apiVersion, '1.52')
-  assert.equal(checked.entries, 43)
+  assert.equal(checked.entries, 44)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -129,7 +129,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     /\(__dirname, "baselineTierOff\.js"\)/,
   )
   assert.ok(original.has('extension/dist/baselineTierOff.js'))
-  assert.equal(receipt.dependencies.length, 16)
+  assert.equal(receipt.dependencies.length, 17)
   assert.deepEqual(
     original.get('extension/skills/codebook/SKILL.md'),
     await readFile(join(repository, 'extension/skills/codebook/SKILL.md')),

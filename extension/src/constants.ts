@@ -2121,6 +2121,8 @@ export const RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS = 200
 export const RUST_TEST_NAME_LIMIT_CHARS = 240
 /** Cap for `cargo metadata --no-deps --format-version 1` stdout (single JSON line), per line and in all. */
 export const RUST_TEST_METADATA_MAX_BYTES = 16 * 1024 * 1024
+/** The largest package `Cargo.toml` a `rust-test` plan reads to learn whether the selected target sets `harness = false`; a larger manifest refuses the run before any of it is parsed. */
+export const RUST_TEST_MANIFEST_MAX_BYTES = 1024 * 1024
 /** How many workspace package names a `rust-test` refusal for an unknown declared package lists, so a large workspace keeps the refusal short. */
 export const RUST_TEST_MAX_AVAILABLE_PACKAGES = 20
 /** Maximum bytes of one Cargo JSON message line of `cargo test --no-run --message-format=json`. */

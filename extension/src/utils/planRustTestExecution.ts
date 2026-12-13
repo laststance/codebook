@@ -5,6 +5,7 @@ import { z } from 'zod'
 
 import {
   MILLISECONDS_PER_SECOND,
+  RUST_TEST_MANIFEST_MAX_BYTES,
   RUST_TEST_MAX_AVAILABLE_PACKAGES,
   RUST_TEST_METADATA_MAX_BYTES,
   RUST_TEST_METADATA_TIMEOUT_MS,
@@ -20,6 +21,10 @@ import {
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import { buildRustEnvironment } from './buildRustEnvironment'
 import { isInsideFolder } from './isInsideFolder'
+import {
+  type CargoManifestFailure,
+  readCargoTargetHarness,
+} from './readCargoTargetHarness'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
@@ -217,6 +222,8 @@ type ResolvedPackage = {
   id: string
   name: string
   root: string
+  /** Canonical path of the package's `Cargo.toml`, inside the workspace. */
+  manifestPath: string
   targets: Array<{
     kind: 'lib' | 'bin' | 'test'
     name: string
@@ -320,7 +327,13 @@ async function resolveMember(
     if (!srcRealPath || !isInsideFolder(workspaceRoot, srcRealPath)) continue
     targets.push({ kind, name: target.name, srcRealPath })
   }
-  return { id: pkg.id, name: pkg.name, root: dirname(manifestReal), targets }
+  return {
+    id: pkg.id,
+    name: pkg.name,
+    root: dirname(manifestReal),
+    manifestPath: manifestReal,
+    targets,
+  }
 }
 
 /** Parses workspace packages from `cargo metadata` and canonicalizes their manifest folders and target `src_path` entries. */
@@ -517,6 +530,49 @@ function selectTarget(
   throw ambiguousTarget(pkg, declaredTestFile, candidates)
 }
 
+/** How a `manifest-unreadable` refusal says why the package's `Cargo.toml` gave no answer, after the manifest's name. */
+const MANIFEST_FAILURE_WORDS: Record<CargoManifestFailure, string> = {
+  unreadable: 'could not be read',
+  'over-limit': `is larger than ${RUST_TEST_MANIFEST_MAX_BYTES.toLocaleString('en-US')} bytes or changed while Codebook read it`,
+  'not-a-manifest': 'does not parse as a Cargo manifest',
+}
+
+/**
+ * Refuses the selected target when its package's `Cargo.toml` sets `harness = false` for it, or gives no answer: such a target's test binary is its own `main`, which the build's listing step would run once outside the debugger.
+ * Called by {@link planRustTestExecution} once the target is selected, so nothing of the target is built or run.
+ * @param workspaceRoot - The canonical workspace root, for the manifest's name in the sentence.
+ * @param pkg - The selected package.
+ * @param target - The selected target.
+ * @throws `RUST_TEST_SOURCE_REFUSED` with `harness-false`, or `manifest-unreadable` when the manifest could not be read, is over {@link RUST_TEST_MANIFEST_MAX_BYTES} or does not parse; both name the package, the target and the manifest (`details.path`, repository-relative).
+ * @example await assertTargetRunsLibtest('/repo', core, { kind: 'test', name: 'bench_main', srcRealPath }) // throws 'The target "bench_main" (test) of package "fallow-core" sets `harness = false` in "crates/core/Cargo.toml": …'
+ */
+async function assertTargetRunsLibtest(
+  workspaceRoot: string,
+  pkg: ResolvedPackage,
+  target: ResolvedPackage['targets'][number],
+): Promise<void> {
+  const harness = await readCargoTargetHarness(pkg.manifestPath, target)
+  if (harness.outcome === 'libtest') return
+  const manifest = repositoryPosixPath(workspaceRoot, pkg.manifestPath)
+  const details = {
+    package: pkg.name,
+    target: { kind: target.kind, name: target.name },
+    path: manifest,
+  }
+  const namedTarget = `target "${target.name}" (${target.kind})`
+  if (harness.outcome === 'harness-false')
+    throw rustSourceRefusal(
+      'harness-false',
+      `The ${namedTarget} of package "${pkg.name}" sets \`harness = false\` in "${manifest}": it runs its own \`main\` instead of libtest, so Codebook cannot run one test of it or pause in it by name. Nothing of the target was built or run.`,
+      details,
+    )
+  throw rustSourceRefusal(
+    'manifest-unreadable',
+    `The package manifest "${manifest}" ${MANIFEST_FAILURE_WORDS[harness.cause]}, so Codebook cannot tell whether the ${namedTarget} runs libtest or its own \`main\`; finding out would mean running that unknown \`main\`. Nothing of the target was built or run.`,
+    details,
+  )
+}
+
 /**
  * Resolves a validated `rust-test` configuration against the trusted repository's Cargo workspace metadata and verifies every `.rs` source file and SHA-256 hash before compiling anything.
  *
@@ -593,6 +649,7 @@ export async function planRustTestExecution(
     configuration.target,
     configuration.testFile,
   )
+  await assertTargetRunsLibtest(workspaceRoot, pkg, target)
   const debugInfoPackages = new Set([pkg.name])
   for (const stop of stops) {
     const owner = owningPackage(packages, stop.realPath)
