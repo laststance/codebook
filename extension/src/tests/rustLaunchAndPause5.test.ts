@@ -275,7 +275,6 @@ test('a stop recorded for a replay sends no request beyond its own reads and car
           path: 'crates/core/src/analyze/unused_exports.rs',
         },
         scopes: [],
-        unavailable: 'Values were recorded for the stopped function only.',
       },
     ],
     variables: [
@@ -293,7 +292,7 @@ test('a stop recorded for a replay sends no request beyond its own reads and car
       },
       { name: 'path', value: '"src/lib.rs"', type: '&str', children: [] },
     ],
-    limitations: [],
+    limitations: ['Values were recorded for the stopped function only.'],
   })
 })
 
@@ -396,8 +395,7 @@ test('a Locals list answered only after the bound publishes the stop with its sc
     {
       name: 'Locals',
       variables: [],
-      unavailable:
-        'The debugger did not list the values of this function in time, so none were recorded.',
+      unavailable: 'The locals of this function were not listed in time.',
     },
   ])
   assert.deepEqual(published.replaySnapshot?.variables, [])

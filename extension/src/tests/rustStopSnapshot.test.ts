@@ -144,7 +144,6 @@ test('a stop snapshot holds the stack, every local, the opened fields and the ve
           path: 'crates/types/src/levenshtein.rs',
         },
         scopes: [],
-        unavailable: 'Values were recorded for the stopped function only.',
       },
       {
         name: 'core::ops::function::FnOnce::call_once',
@@ -152,7 +151,6 @@ test('a stop snapshot holds the stack, every local, the opened fields and the ve
         column: 5,
         recordedLocation: { name: 'function.rs' },
         scopes: [],
-        unavailable: 'Values were recorded for the stopped function only.',
       },
     ],
     variables: [
@@ -172,7 +170,7 @@ test('a stop snapshot holds the stack, every local, the opened fields and the ve
       },
       { name: '[0]', value: '"length"', type: '&str', children: [] },
     ],
-    limitations: [],
+    limitations: ['Values were recorded for the stopped function only.'],
   })
   assert.equal(replayDebugSnapshotSchema.safeParse(snapshot).success, true)
 })
@@ -295,14 +293,12 @@ test('a Locals scope that was not listed records no value and its fixed reason',
     {
       name: 'Locals',
       variables: [],
-      unavailable:
-        'The debugger did not list the values of this function in time, so none were recorded.',
+      unavailable: 'The locals of this function were not listed in time.',
     },
     {
       name: 'Locals',
       variables: [],
-      unavailable:
-        'The debugger reported no Locals scope for this function, so no values were recorded.',
+      unavailable: 'The debugger listed no locals scope for this function.',
     },
   ])
 })
@@ -326,7 +322,7 @@ test('a frame with more locals than the bound records none of them', () => {
     name: 'Locals',
     variables: [],
     unavailable:
-      'This function had more than 256 values in scope, so none were recorded.',
+      'This function had more than 256 locals, so none were recorded.',
   })
   assert.deepEqual(snapshot?.variables, [])
 })
@@ -401,4 +397,20 @@ test('a deeper stack and an unread required value are named as limitations', () 
     'The stack below these frames was not recorded.',
     'Required fact value:typo could not be read at this stop.',
   ])
+})
+
+// protects=the stopped frame's source is named by the stop's one recorded path (private folders hidden, a credential-shaped folder name masked), the same string the history records the stop under, so the replay's source check compares like with like (design 10.5); fails_when=the snapshot names the declared path unmasked, or another spelling than the stop's; no_claim=the sink's own path (slice A)
+test('a stop in a folder named like a token names its source by the masked recorded path', () => {
+  // Arrange
+  const declaredPath = `ghp_${'a'.repeat(36)}/lib.rs`
+  const input = snapshotInput({
+    stop: { declaredPath, hash: SOURCE_HASH },
+    citedSources: [{ path: declaredPath, text: SOURCE_TEXT }],
+  })
+
+  // Act
+  const snapshot = buildRustStopSnapshot(input)
+
+  // Assert
+  assert.equal(snapshot?.frames[0]?.source?.name, '[masked]/lib.rs')
 })

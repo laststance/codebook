@@ -72,14 +72,12 @@ const LOCALS_SCOPE_NAME = 'Locals'
 const LOCALS_NOT_LISTED: Readonly<
   Record<RustLocalsNotListed | 'too-many', string>
 > = {
-  timeout:
-    'The debugger did not list the values of this function in time, so none were recorded.',
-  'no-locals-scope':
-    'The debugger reported no Locals scope for this function, so no values were recorded.',
-  'too-many': `This function had more than ${RUST_REPLAY_DEBUG_MAX_VARIABLES.toLocaleString('en-US')} values in scope, so none were recorded.`,
+  timeout: 'The locals of this function were not listed in time.',
+  'no-locals-scope': 'The debugger listed no locals scope for this function.',
+  'too-many': `This function had more than ${RUST_REPLAY_DEBUG_MAX_VARIABLES.toLocaleString('en-US')} locals, so none were recorded.`,
 }
 
-/** What a caller frame says where the learner selects it: the run read the stopped function's values only. */
+/** The snapshot's limitation when it holds caller frames: the run read the stopped function's values only, and the replay shows the sentence wherever the learner selects a frame. */
 const CALLER_VALUES_NOT_RECORDED =
   'Values were recorded for the stopped function only.'
 
@@ -177,12 +175,12 @@ function callerLocationOf(
 }
 
 /**
- * Builds a caller frame of the snapshot: its name and place, where it ran, and no values, with the sentence that says so.
+ * Builds a caller frame of the snapshot: its name and place and where it ran, with no values (the snapshot's limitations say so).
  * Called by {@link buildRustStopSnapshot} for each frame below the stopped one.
  * @param frame - The debugger's frame.
  * @param input - The snapshot's input.
  * @returns The recorded frame.
- * @example callerFrameOf({ id: 2, name: 'run_test', line: 40, column: 5 }, input).unavailable // => 'Values were recorded for the stopped function only.'
+ * @example callerFrameOf({ id: 2, name: 'run_test', line: 40, column: 5 }, input).scopes // => []
  */
 function callerFrameOf(
   frame: DebugProtocol.StackFrame,
@@ -195,7 +193,6 @@ function callerFrameOf(
     column: Math.max(1, frame.column),
     ...callerLocationOf(frame.source, input.workspaceRoot, input.hideRoots),
     scopes: [],
-    unavailable: CALLER_VALUES_NOT_RECORDED,
   }
 }
 
@@ -397,6 +394,7 @@ function snapshotOf(
     frames: [topFrame, ...callers.map((frame) => callerFrameOf(frame, input))],
     variables: recorded.list,
     limitations: [
+      ...(callers.length > 0 ? [CALLER_VALUES_NOT_RECORDED] : []),
       ...(reads.moreFrames ? [STACK_BELOW_NOT_RECORDED] : []),
       ...input.unavailableFacts.map(
         (fact) => `Required fact ${fact} could not be read at this stop.`,
