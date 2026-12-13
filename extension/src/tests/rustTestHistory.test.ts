@@ -6,6 +6,7 @@ import { before, test, type TestContext } from 'node:test'
 import { RUST_TEST_HISTORY_DIRECTORY } from '../constants'
 import type { NodeHistoryRepository } from '../nodeHistoryRepository'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestHistoryEntryInput } from '../rustTestHistorySchemas'
 import { buildRustTestHistoryHeader } from '../utils/buildRustTestHistoryHeader'
 import { describeRustTestEndRegion } from '../utils/describeRustTestEnd'
@@ -800,6 +801,42 @@ test('a stop without a target entry seals partial as TARGET_MISSING', async (con
   assert.deepEqual(
     summary.captureMissing.map((reason) => reason.code),
     ['RUST_TEST_HISTORY_TARGET_MISSING'],
+  )
+})
+
+// Value: protects=an editor that closes mid-run, or a seal past its bound, leaves a Rust journal with no seal that the repository lists as interrupted, its recorded stop counted and its missing end named; fails_when=the summary of an unsealed Rust history takes its reasons from a seal only, or reads the journal as not interrupted, so no missing end is named; why_new=every other Rust repository test seals its history first, so the summary of an unsealed Rust journal never ran; seam=none; no_claim=a real window's death and another window reading the folder (the writer's abandon stands in for both)
+test('a Rust history whose writer is abandoned before its seal lists as interrupted with its recorded stop and the missing end', async (context) => {
+  // Arrange
+  const { repository } = await openServerRepository(context)
+  const { recorder, studyId } = await startRustTestRecorder(repository, {
+    declaredStops: 2,
+  })
+  recorder.sink.target(0, RUST_TARGET_FACTS)
+  recorder.sink.stop(
+    10,
+    1,
+    rustStopCapture({ index: 0 }, RUST_SOURCE_PATH),
+    rustStopSnapshot({ line: 4, path: RUST_SOURCE_PATH }),
+  )
+  // The target and the stop are durable before the editor "closes".
+  await waitUntil(
+    async () =>
+      (await repository.rustTestHistories.read(studyId)).entries.some(
+        (entry) => entry.type === 'stop',
+      ),
+    'the target and the stop to be durable',
+  )
+
+  // Act
+  await recorder.writer.abandon()
+  const summary = await onlyRustSummary(repository)
+
+  // Assert
+  assert.equal(summary.status, 'interrupted')
+  assert.equal(summary.reachedStopCount, 1)
+  assert.deepEqual(
+    summary.captureMissing.map((reason) => reason.code),
+    ['RUST_TEST_HISTORY_END_MISSING', 'RUST_TEST_HISTORY_STOP_NOT_REACHED'],
   )
 })
 

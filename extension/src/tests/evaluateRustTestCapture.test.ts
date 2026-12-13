@@ -115,6 +115,32 @@ test('a failing test with a confirmed exit, its target and every declared stop i
   assert.deepEqual(reasons, [])
 })
 
+// Value: protects=a passing Rust test whose output the history cut at its bound names the cut as its one capture reason; fails_when=the Rust evaluator no longer reads the journal's output-truncated entry, so a replay missing output lines names no reason; why_new=no Rust journal that reaches the evaluator or a seal in the tests holds an output-truncated entry; seam=none; no_claim=which bound the writer reached and when (the shared writer's bound tests)
+test('a passing test whose output the history cut reads OUTPUT_TRUNCATED', () => {
+  // Arrange
+  const entries: RustTestHistoryEntry[] = [
+    targetEntry(1),
+    sourceEntry(2),
+    stopEntry(3, 0, 4),
+    { type: 'output-truncated', sequence: 4, elapsedMs: 20, limit: 'bytes' },
+    endEntry(5, {
+      kind: 'exited',
+      verdict: RUST_PASSED_VERDICT,
+      stopsReached: [0],
+      stopsNotReached: [],
+    }),
+  ]
+
+  // Act
+  const codes = evaluateRustTestCapture(
+    { declaredStops: [TWO_STOP_HEADER.declaredStops[0]!] },
+    entries,
+  ).map((reason) => reason.code)
+
+  // Assert
+  assert.deepEqual(codes, ['RUST_TEST_HISTORY_OUTPUT_TRUNCATED'])
+})
+
 // protects=a recording that ended without its end (the window died) names the missing end; fails_when=an interrupted Rust journal reads complete or names another reason first; no_claim=how the store detects that no writer is alive
 test('an interrupted Rust journal without an end reads END_MISSING', () => {
   // Arrange

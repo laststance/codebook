@@ -142,6 +142,76 @@ test('a Rust test run stopped at its first pause is saved as partial with RUN_ST
   assert.equal(state.rustTest.captureMissingCount, 2)
 })
 
+// Value: protects=closing the editor window (the service's shutdown) at a pause seals the Rust history with a derived stopped end, read as partial with RUN_STOPPED, so a closed window leaves a replay and no unsealed folder; fails_when=the shutdown releases the run without sealing its history (a seal skipped while the service shuts down), so the folder lists as recording or interrupted; why_new=every other Rust seal test ends the run through codebook_stop, the verdict, a failure or the deadline, never the shutdown; seam=none; no_claim=the editor's own deactivation order
+test('closing the window at a pause seals the Rust test history as partial with RUN_STOPPED', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { repository, run } = await recordRustTestHistories(harness, context)
+  const { service, record } = await startFakeRustTestRun(harness, { run })
+  run.pauseAt(0)
+
+  // Act
+  await service.shutdown()
+  const { summary, codes } = await onlyRustSummary(repository)
+
+  // Assert
+  assert.equal(record.rustTest?.history?.status, 'sealed')
+  assert.equal(summary.status, 'partial')
+  assert.equal(summary.endKind, 'stopped')
+  assert.deepEqual(codes, [
+    'RUST_TEST_HISTORY_RUN_STOPPED',
+    'RUST_TEST_HISTORY_STOP_NOT_REACHED',
+  ])
+})
+
+// Value: protects=a stop (the stop path codebook_stop, Save and the learner share) that lands while the Rust history is starting creates no run (no Cargo, no debugger) and the stop seals the begun history, which leaves no folder since nothing was recorded; fails_when=the run is still created once the history began (the check after the history's start is dropped), or the begun history is left unsealed on disk; why_new=the other stop tests stop before the start or during the run's own preparation, never while the history starts; seam=none; no_claim=the real storage's start time
+test('a stop while the Rust test history starts creates no run and leaves no history folder', async (context) => {
+  // Arrange
+  const harness = await createRustTestHarness()
+  context.after(() => harness.close())
+  const { repository, learningDirectory, run } = await recordRustTestHistories(
+    harness,
+    context,
+  )
+  const histories = repository.rustTestHistories
+  const startHistory = histories.start.bind(histories)
+  let releaseStart = (): void => undefined
+  const startHeld = new Promise<void>((resolve) => {
+    releaseStart = resolve
+  })
+  let startAsked = false
+  histories.start = async (...input: Parameters<typeof startHistory>) => {
+    startAsked = true
+    await startHeld
+    return startHistory(...input)
+  }
+  const { service, record } = await startFakeRustTestRun(harness, {
+    run,
+    awaits: false,
+  })
+  await waitUntil(() => startAsked, 'the Rust test history start was asked')
+
+  // Act
+  const stopped = service.stop({
+    instanceId: service.instanceId,
+    runId: record.id,
+  })
+  await waitUntil(() => record.stopping, 'the stop reached the run')
+  releaseStart()
+  const state = await stopped
+  const folders = await readdir(
+    join(learningDirectory, RUST_TEST_HISTORY_DIRECTORY),
+  ).catch(() => [])
+
+  // Assert
+  assert.equal(state.state, 'stopped')
+  assert.deepEqual(run.calls, [])
+  assert.equal(run.history, undefined)
+  assert.equal(record.rustTest?.history?.status, 'sealed')
+  assert.deepEqual(folders, [])
+})
+
 // protects=a stop whose required value could not be read keeps the Rust history partial with VALUE_UNAVAILABLE although the test passed; fails_when=the unread value is dropped on its way to the history, so the run reads complete; no_claim=how the debugger fails to read a value (vscodeRustLldbDebugger tests)
 test('a Rust test run with an unread required value reads partial with VALUE_UNAVAILABLE', async (context) => {
   // Arrange
