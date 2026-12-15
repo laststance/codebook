@@ -8,10 +8,11 @@ import {
 } from '../constants'
 import type { RepositoryInspection } from '../repositoryConfigSchemas'
 
+import { findRustSecretSiblingIndexes } from './findRustSecretSiblingIndexes'
 import { formatRustTextForChat } from './formatRustTextForChat'
 import type { NodeTestFact } from './inspectNodeTestVariables'
 import { redactInspectedValue } from './redactInspectedValue'
-import { findSecretSiblingIndexes } from './secretShapes'
+import { rustSummaryPairsSecretName } from './rustSummaryPairsSecretName'
 
 /** Explicit allowlist of LLDB DAP scope names permitted for Rust local inspection; Globals, Registers, Statics, and unknown scopes are never read. */
 const ALLOWED_RUST_SCOPE_NAMES = new Set(['locals', 'local', 'arguments'])
@@ -50,7 +51,7 @@ function cachedVariablesReader(
   }
 }
 
-/** Finds the one variable of a name in a list and checks whether a sibling marks it as a secret (e.g. `{ name: 'API_KEY', value: '...' }`); a name the list holds twice finds nothing. */
+/** Finds the one variable of a name in a list and checks whether a sibling marks it as a secret (`{ name: 'API_KEY', value: '...' }`, or a tuple field beside one that holds a secret name: {@link findRustSecretSiblingIndexes}); a name the list holds twice finds nothing. */
 function findVariableWithSiblingMask(
   variables: readonly DebugProtocol.Variable[],
   name: string,
@@ -60,7 +61,7 @@ function findVariableWithSiblingMask(
   // Two entries of one name are two bindings (a `let` that shadows another): neither is the name's one value.
   if (index === -1 || index !== variables.findLastIndex(isNamed))
     return undefined
-  const secretIndexes = findSecretSiblingIndexes(variables)
+  const secretIndexes = findRustSecretSiblingIndexes(variables)
   const variable = variables[index]
   if (!variable) return undefined
   return { variable, siblingSecret: secretIndexes.has(index) }
@@ -161,7 +162,7 @@ function belowSecretFactOf(
 }
 
 /**
- * Gives the text a Rust value or type reads as wherever Codebook shows or records it: masked on the whole text as the debugger read it (the mask for a value a sibling names secret, else by its path and shape), then the window's private folders hidden and its backslashes and control characters escaped ({@link formatRustTextForChat}); nothing is cut.
+ * Gives the text a Rust value or type reads as wherever Codebook shows or records it: masked on the whole text as the debugger read it (the mask for a value a sibling names secret or whose summary pairs a secret name with another element, else by its path and shape), then the window's private folders hidden and its backslashes and control characters escaped ({@link formatRustTextForChat}); nothing is cut.
  * Why it is exported: a value in a stop's facts and the same value in its replay snapshot must be one text, and a value the facts mask must be masked in the snapshot by construction, so both use this one function.
  * Called by {@link factOf} for each declared inspection and by {@link buildRustStopSnapshot} for each recorded local and field.
  * @param inspection - The value's path from a local of the stopped frame (`module.path`) and whether its value or its type is shown.
@@ -171,6 +172,7 @@ function belowSecretFactOf(
  * @returns The display; a type is never masked by a sibling.
  * @example
  * rustDisplayOf({ path: 'pair.value', mode: 'value' }, true, '"hunter2"', (text) => text) // => '[masked]'
+ * rustDisplayOf({ path: 'pair', mode: 'value' }, false, '("password", "hunter2")', (text) => text) // => '[masked]'
  * rustDisplayOf({ path: 'typo', mode: 'value' }, false, '"len\nght"', (text) => text) // => '"len\\nght"'
  */
 export function rustDisplayOf(
@@ -186,20 +188,24 @@ export function rustDisplayOf(
 }
 
 /**
- * Gives the display a Rust fact may show: the mask for a value a sibling names secret, else the display redacted by its path and shape.
+ * Gives the display a Rust fact may show: the mask for a value a sibling names secret or whose summary pairs a quoted secret name with another element ({@link rustSummaryPairsSecretName}), else the display redacted by its path and shape.
  * Called by {@link rustDisplayOf}.
  * @param inspection - The declared path and mode.
  * @param siblingSecret - Whether a sibling of the variable names it a secret.
  * @param rawDisplay - The debugger's value or type, by the inspection's mode.
- * @returns The display to keep; a type is never masked by a sibling.
- * @example redactedDisplayOf({ path: 'pair.value', mode: 'value', required: true }, true, '"hunter2"') // => REDACTION_MASK
+ * @returns The display to keep; a type is never masked by a sibling or a pair.
+ * @example
+ * redactedDisplayOf({ path: 'pair.value', mode: 'value', required: true }, true, '"hunter2"') // => REDACTION_MASK
+ * redactedDisplayOf({ path: 'pair', mode: 'value', required: true }, false, '("password", "hunter2")') // => REDACTION_MASK
  */
 function redactedDisplayOf(
   inspection: Pick<RepositoryInspection, 'mode' | 'path'>,
   siblingSecret: boolean,
   rawDisplay: string,
 ): string {
-  return siblingSecret && inspection.mode === 'value'
+  // A summary is judged whole, as the debugger gave it, before anything else reads it.
+  return inspection.mode === 'value' &&
+    (siblingSecret || rustSummaryPairsSecretName(rawDisplay))
     ? REDACTION_MASK
     : redactInspectedValue(
         { mode: inspection.mode, path: inspection.path },

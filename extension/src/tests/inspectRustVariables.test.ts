@@ -181,6 +181,489 @@ test('a path below a value a sibling names secret is masked and its fields are n
   assert.deepEqual(requested, [1, 30])
 })
 
+// protects=a two-element tuple summary that pairs a secret name with its value (`("x-api-key", key)`, how rustc's LLDB formatters summarize a tuple) reads masked whole, while its type stays readable (ship pass 1, findings 19 and 39); fails_when=the tuple's value text reaches the facts; no_claim=what the real lldb-dap writes for a tuple
+test('a tuple local that pairs a secret name with its value reads masked whole in the facts', async () => {
+  // Arrange
+  const locals: DebugProtocol.Variable[] = [
+    {
+      name: 'header',
+      value: '("x-api-key", "live-7f3a9c")',
+      type: '(&str, &str)',
+      variablesReference: 0,
+    },
+  ]
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    RUST_SCOPES,
+    [
+      { path: 'header', mode: 'value', required: true },
+      { path: 'header', mode: 'type', required: true },
+    ],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(result.facts, [
+    {
+      path: 'header',
+      mode: 'value',
+      display: '[masked]',
+      type: '(&str, &str)',
+    },
+    {
+      path: 'header',
+      mode: 'type',
+      display: '(&str, &str)',
+      type: '(&str, &str)',
+    },
+  ])
+})
+
+// protects=a tuple of three elements that holds a secret name reads masked whole, since its positions alone do not say which element is the value (ship pass 1, findings 19 and 39); fails_when=the summary of a longer tuple reaches the facts; no_claim=which element is the secret
+test('a three-element tuple that holds a secret name reads masked whole in the facts', async () => {
+  // Arrange
+  const locals: DebugProtocol.Variable[] = [
+    {
+      name: 'login',
+      value: '("password", "hunter2", 3)',
+      type: '(&str, &str, i32)',
+      variablesReference: 0,
+    },
+  ]
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    RUST_SCOPES,
+    [{ path: 'login', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map((fact) => fact.display),
+    ['[masked]'],
+  )
+})
+
+// protects=a struct whose summary holds a tuple field pairing a secret name with its value reads masked whole, though the struct's own field names name no secret (ship pass 1, findings 19 and 39); fails_when=a pair nested inside another value's summary reaches the facts; no_claim=the struct's other fields stay readable (the whole summary is masked)
+test('a struct whose summary nests a pair of a secret name and its value reads masked whole in the facts', async () => {
+  // Arrange
+  const locals: DebugProtocol.Variable[] = [
+    {
+      name: 'config',
+      value: '{creds:("password", "hunter2"), user:"ada"}',
+      type: 'app::Config',
+      variablesReference: 0,
+    },
+  ]
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    RUST_SCOPES,
+    [{ path: 'config', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map((fact) => fact.display),
+    ['[masked]'],
+  )
+})
+
+// protects=an array whose summary lists tuples, one pairing a secret name with its value, reads masked whole (ship pass 1, findings 19 and 39); fails_when=a pair inside a sequence summary reaches the facts; no_claim=a Vec summary with the Rust formatters (`size=2`), which shows no element
+test('an array whose summary lists pairs of a secret name and its value reads masked whole in the facts', async () => {
+  // Arrange
+  const locals: DebugProtocol.Variable[] = [
+    {
+      name: 'pairs',
+      value: '{("password", "hunter2"), ("user", "ada")}',
+      type: '[(&str, &str); 2]',
+      variablesReference: 0,
+    },
+  ]
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    RUST_SCOPES,
+    [{ path: 'pairs', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map((fact) => fact.display),
+    ['[masked]'],
+  )
+})
+
+// protects=a HashMap entry, which the Rust formatters list as a tuple element `[0]`, reads masked when it pairs a secret name with its value, while the map's own summary keeps its size (ship pass 1, findings 19 and 39); fails_when=the entry's summary reaches the facts, or the map's size is masked; no_claim=a map entry whose name holds no secret word
+test('a HashMap entry that pairs a secret name with its value reads masked while the map keeps its size', async () => {
+  // Arrange
+  const answers: Record<number, DebugProtocol.Variable[]> = {
+    1: [
+      {
+        name: 'env',
+        value: 'size=1',
+        type: 'std::collections::hash::map::HashMap<&str, &str>',
+        variablesReference: 10,
+      },
+    ],
+    10: [
+      {
+        name: '[0]',
+        value: '("DATABASE_PASSWORD", "hunter2")',
+        type: '(&str, &str)',
+        variablesReference: 0,
+      },
+    ],
+  }
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => answers[reference] ?? [],
+    RUST_SCOPES,
+    [
+      { path: 'env', mode: 'value', required: true },
+      { path: 'env.[0]', mode: 'value', required: true },
+    ],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map(({ path, display }) => ({ path, display })),
+    [
+      { path: 'env', display: 'size=1' },
+      { path: 'env.[0]', display: '[masked]' },
+    ],
+  )
+})
+
+// protects=lldb-dap's own summary of a tuple (`{0:"password", 1:"hunter2"}`, written when no Rust formatter summarizes it) reads masked whole like the formatters' `(…)` form (ship pass 1, findings 19 and 39); fails_when=the field-keyed form of a pair reaches the facts; no_claim=which form a given toolchain writes
+test('a tuple summary keyed by field positions that pairs a secret name with its value reads masked whole in the facts', async () => {
+  // Arrange
+  const locals: DebugProtocol.Variable[] = [
+    {
+      name: 'pair',
+      value: '{0:"password", 1:"hunter2"}',
+      type: '(&str, &str)',
+      variablesReference: 0,
+    },
+  ]
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    RUST_SCOPES,
+    [{ path: 'pair', mode: 'value', required: true }],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map((fact) => fact.display),
+    ['[masked]'],
+  )
+})
+
+// protects=an array of a secret name and its value (summarized `{"password", "hunter2"}` or `["password", "hunter2"]`) reads masked whole (ship pass 1, findings 19 and 39); fails_when=a pair kept in either array form reaches the facts; no_claim=an array of names alone is told apart (it is masked too)
+test('an array of a secret name and its value reads masked whole in the facts', async () => {
+  // Arrange
+  const locals: DebugProtocol.Variable[] = [
+    {
+      name: 'entry',
+      value: '{"password", "hunter2"}',
+      type: '[&str; 2]',
+      variablesReference: 0,
+    },
+    {
+      name: 'preview',
+      value: '["password", "hunter2"]',
+      type: '[&str; 2]',
+      variablesReference: 0,
+    },
+  ]
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    RUST_SCOPES,
+    [
+      { path: 'entry', mode: 'value', required: true },
+      { path: 'preview', mode: 'value', required: true },
+    ],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map((fact) => fact.display),
+    ['[masked]', '[masked]'],
+  )
+})
+
+// protects=a cut tuple summary fails closed, a reversed pair, an equals-keyed tuple, a bracket-indexed sequence and a tuple after a double-quote char literal read masked whole, while a Rust lifetime apostrophe and a quoted string longer than the secret-name scan cap stay readable (ship pass 1, findings 19 and 39); fails_when=any of the paired shapes leaks its text or either benign shape is masked; no_claim=how a given LLDB version cuts or punctuates a summary
+test('a cut tuple, a reversed pair, an equals-keyed tuple and a pair after a char literal read masked while lifetimes and oversized names stay readable', async () => {
+  // Arrange
+  const longWord = 'A'.repeat(300)
+  const locals: DebugProtocol.Variable[] = [
+    {
+      name: 'cut',
+      value: '("password", "hunter2',
+      type: '(&str, &str)',
+      variablesReference: 0,
+    },
+    {
+      name: 'reversed',
+      value: '("hunter2", "password")',
+      type: '(&str, &str)',
+      variablesReference: 0,
+    },
+    {
+      name: 'equalsKeyed',
+      value: '{0 = "password", 1 = "hunter2"}',
+      type: '(&str, &str)',
+      variablesReference: 0,
+    },
+    {
+      name: 'bracketIndexed',
+      value: '[[0]:"password", [1]:"hunter2"]',
+      type: '[&str; 2]',
+      variablesReference: 0,
+    },
+    {
+      name: 'afterQuoteChar',
+      value: `('"', "password", "hunter2")`,
+      type: '(char, &str, &str)',
+      variablesReference: 0,
+    },
+    {
+      name: 'lifetime',
+      value: "Cow<'_, str>",
+      type: 'alloc::borrow::Cow<str>',
+      variablesReference: 0,
+    },
+    {
+      name: 'oversized',
+      value: `("${longWord}", "ok")`,
+      type: '(&str, &str)',
+      variablesReference: 0,
+    },
+  ]
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    RUST_SCOPES,
+    [
+      'cut',
+      'reversed',
+      'equalsKeyed',
+      'bracketIndexed',
+      'afterQuoteChar',
+      'lifetime',
+      'oversized',
+    ].map((path) => ({ path, mode: 'value' as const, required: true })),
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map((fact) => fact.display),
+    [
+      '[masked]',
+      '[masked]',
+      '[masked]',
+      '[masked]',
+      '[masked]',
+      "Cow<'_, str>",
+      `("${longWord}", "ok")`,
+    ],
+  )
+})
+
+// protects=an opened tuple's field beside a field that holds a secret name is masked by structure, the field holding the name stays readable, and a path below the masked field reads the mask without its fields ever being asked for (ship pass 1, findings 19 and 39: the sibling rule the struct form has); fails_when=the value field shows its text, or the walk reads below it; no_claim=a secret name wrapped in another value (`Some("password")`)
+test('an opened tuple field beside a field that holds a secret name is masked and its own fields are never read', async () => {
+  // Arrange
+  const answers: Record<number, DebugProtocol.Variable[]> = {
+    1: [
+      {
+        name: 'pair',
+        value: '("password", {raw:"hunter2"})',
+        type: '(&str, app::Secret)',
+        variablesReference: 30,
+      },
+    ],
+    30: [
+      { name: '0', value: '"password"', type: '&str', variablesReference: 0 },
+      {
+        name: '1',
+        value: '{raw:"hunter2"}',
+        type: 'app::Secret',
+        variablesReference: 40,
+      },
+    ],
+    40: [
+      { name: 'raw', value: '"hunter2"', type: '&str', variablesReference: 0 },
+    ],
+  }
+  const requested: number[] = []
+  const read = async (reference: number) => {
+    requested.push(reference)
+    return answers[reference] ?? []
+  }
+
+  // Act
+  const result = await inspectRustVariables(
+    read,
+    RUST_SCOPES,
+    [
+      { path: 'pair.0', mode: 'value', required: true },
+      { path: 'pair.1', mode: 'value', required: true },
+      { path: 'pair.1.raw', mode: 'value', required: true },
+    ],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map(({ path, display }) => ({ path, display })),
+    [
+      { path: 'pair.0', display: '"password"' },
+      { path: 'pair.1', display: '[masked]' },
+      { path: 'pair.1.raw', display: '[masked]' },
+    ],
+  )
+  assert.deepEqual(requested, [1, 30])
+})
+
+// protects=an opened sequence's element (`[1]`) and a tuple variant's raw field (`__1`) beside an element that holds a secret name are masked by structure, like a tuple's `1` (ship pass 1, findings 19 and 39); fails_when=either positional field shows its text; no_claim=a sequence of plain words (no element names a secret)
+test('an opened sequence element and a raw tuple field beside a secret name are masked', async () => {
+  // Arrange
+  const answers: Record<number, DebugProtocol.Variable[]> = {
+    1: [
+      {
+        name: 'words',
+        value: 'size=2',
+        type: 'alloc::vec::Vec<&str>',
+        variablesReference: 50,
+      },
+      {
+        name: 'grant',
+        value: '{__0:"token", __1:"abc123"}',
+        type: 'app::Grant',
+        variablesReference: 60,
+      },
+      {
+        name: 'bothSecrets',
+        value: '("password", "token")',
+        type: '(&str, &str)',
+        variablesReference: 70,
+      },
+    ],
+    50: [
+      { name: '[0]', value: '"password"', type: '&str', variablesReference: 0 },
+      { name: '[1]', value: '"hunter2"', type: '&str', variablesReference: 0 },
+    ],
+    60: [
+      { name: '__0', value: '"token"', type: '&str', variablesReference: 0 },
+      { name: '__1', value: '"abc123"', type: '&str', variablesReference: 0 },
+    ],
+    70: [
+      { name: '0', value: '"password"', type: '&str', variablesReference: 0 },
+      { name: '1', value: '"token"', type: '&str', variablesReference: 0 },
+    ],
+  }
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => answers[reference] ?? [],
+    RUST_SCOPES,
+    [
+      { path: 'words.[0]', mode: 'value', required: true },
+      { path: 'words.[1]', mode: 'value', required: true },
+      { path: 'grant.__1', mode: 'value', required: true },
+      { path: 'bothSecrets.0', mode: 'value', required: true },
+      { path: 'bothSecrets.1', mode: 'value', required: true },
+    ],
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map(({ path, display }) => ({ path, display })),
+    [
+      { path: 'words.[0]', display: '"password"' },
+      { path: 'words.[1]', display: '[masked]' },
+      { path: 'grant.__1', display: '[masked]' },
+      { path: 'bothSecrets.0', display: '[masked]' },
+      { path: 'bothSecrets.1', display: '[masked]' },
+    ],
+  )
+})
+
+// protects=the pair rule masks only a secret name paired with another element: a lone secret name, a name in a one-element wrapper, a one-field tuple, a plain pair and a struct's `name` field keep their text (the struct form masking only its `value`), so the facts stay readable where nothing is paired (ship pass 1, findings 19 and 39); fails_when=any of these reads masked whole; no_claim=a name wrapped inside a pair (`(Some("password"), x)`), which is not masked
+test('a lone secret name, a one-element wrapper and a struct name field keep their readable text in the facts', async () => {
+  // Arrange
+  const locals: DebugProtocol.Variable[] = [
+    { name: 'field', value: '"password"', type: '&str', variablesReference: 0 },
+    {
+      name: 'maybe',
+      value: 'Some("password")',
+      type: 'core::option::Option<&str>',
+      variablesReference: 0,
+    },
+    {
+      name: 'single',
+      value: '{0:"password"}',
+      type: '(&str,)',
+      variablesReference: 0,
+    },
+    {
+      name: 'user',
+      value: '("name", "ada")',
+      type: '(&str, &str)',
+      variablesReference: 0,
+    },
+    {
+      name: 'record',
+      value: '{name:"password", value:"hunter2"}',
+      type: 'app::Record',
+      variablesReference: 0,
+    },
+  ]
+
+  // Act
+  const result = await inspectRustVariables(
+    async (reference) => (reference === 1 ? locals : []),
+    RUST_SCOPES,
+    ['field', 'maybe', 'single', 'user', 'record'].map((path) => ({
+      path,
+      mode: 'value' as const,
+      required: true,
+    })),
+    new AbortController().signal,
+  )
+
+  // Assert
+  assert.deepEqual(
+    result.facts.map((fact) => fact.display),
+    [
+      '"password"',
+      'Some("password")',
+      '{0:"password"}',
+      '("name", "ada")',
+      '{name:"password", value:[masked]}',
+    ],
+  )
+})
+
 // protects=a required inspection the frame cannot read is listed as unavailable, never silently dropped, while an optional one is just left out; fails_when=unavailable stays empty for a missing required path; no_claim=why the variable is missing (optimized out, not in scope)
 test('a missing required inspection is listed as unavailable', async () => {
   // Arrange

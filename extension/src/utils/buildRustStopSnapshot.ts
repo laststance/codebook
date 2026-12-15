@@ -15,13 +15,13 @@ import {
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { cutTextToLength } from './cutTextToLength'
+import { findRustSecretSiblingIndexes } from './findRustSecretSiblingIndexes'
 import { formatRustTextForChat } from './formatRustTextForChat'
 import { rustDisplayOf } from './inspectRustVariables'
 import { isInsideFolder } from './isInsideFolder'
 import type { CheckedRustStop } from './planRustTestExecution'
 import { recordedPath } from './recordedPath'
 import { redactSecretText } from './redactSecretText'
-import { findSecretSiblingIndexes } from './secretShapes'
 
 /**
  * Why the Locals scope of a stopped frame holds no value: its list (or the frame's `scopes`) was not answered in time, or was answered with an error; the debugger reported no Locals scope; or the list answered but a read of a declared value did not answer in time, so the stop's reads recorded no value at all.
@@ -213,7 +213,7 @@ type WaitingFields = {
 
 /**
  * Records a stopped frame's locals and the children the declared paths opened as the snapshot's flat variable list: every local first, in the debugger's order, then their opened fields breadth first, so each child comes after its parent.
- * Each value and type is displayed by {@link rustDisplayOf}, the function the stop's facts use; a value a sibling names secret never shows its fields.
+ * Each value and type is displayed by {@link rustDisplayOf}, and each list's secret siblings are found by {@link findRustSecretSiblingIndexes}, the functions the stop's facts use; a value a sibling names secret never shows its fields.
  * Created by {@link buildRustStopSnapshot} for one stop.
  * @example
  * const recorded = new RecordedVariables(opened, hideRoots)
@@ -241,7 +241,7 @@ class RecordedVariables {
     parentPath: string,
     depth: number,
   ): number[] {
-    const secretIndexes = findSecretSiblingIndexes(variables)
+    const secretIndexes = findRustSecretSiblingIndexes(variables)
     return variables.map((variable, position) => {
       const path = parentPath ? `${parentPath}.${variable.name}` : variable.name
       const isSiblingSecret = secretIndexes.has(position)

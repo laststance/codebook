@@ -273,6 +273,119 @@ test('a value the facts mask or hide reads the same text in the snapshot', async
   )
 })
 
+// protects=a tuple local that pairs a secret name with its value — whether undeclared and unopened or opened into fields, including an expandable struct field — reads masked in the snapshot exactly as the facts read it: the tuple's summary whole, of its opened fields the value beside the name, and never any child below a masked field (ship pass 1, findings 19 and 39); fails_when=the snapshot keeps the value's text anywhere, expands a masked tuple field, or reads another text than the facts; no_claim=what the real lldb-dap writes for a tuple
+test('a tuple local that pairs a secret name with its value reads masked in the snapshot as in the facts', async () => {
+  // Arrange
+  const locals: DebugProtocol.Variable[] = [
+    {
+      name: 'header',
+      value: '("api_key", "live-7f3a9c")',
+      type: '(&str, &str)',
+      variablesReference: 5,
+    },
+    {
+      name: 'creds',
+      value: '("DATABASE_PASSWORD", "hunter2")',
+      type: '(&str, &str)',
+      variablesReference: 0,
+    },
+    {
+      name: 'nested',
+      value: '("token", {raw:"live-9e2b1d"})',
+      type: '(&str, app::Secret)',
+      variablesReference: 8,
+    },
+  ]
+  const headerFields: DebugProtocol.Variable[] = [
+    { name: '0', value: '"api_key"', type: '&str', variablesReference: 0 },
+    { name: '1', value: '"live-7f3a9c"', type: '&str', variablesReference: 0 },
+  ]
+  const nestedFields: DebugProtocol.Variable[] = [
+    { name: '0', value: '"token"', type: '&str', variablesReference: 0 },
+    {
+      name: '1',
+      value: '{raw:"live-9e2b1d"}',
+      type: 'app::Secret',
+      variablesReference: 9,
+    },
+  ]
+  const nestedInner: DebugProtocol.Variable[] = [
+    {
+      name: 'raw',
+      value: '"live-9e2b1d"',
+      type: '&str',
+      variablesReference: 0,
+    },
+  ]
+  const answers: Record<number, DebugProtocol.Variable[]> = {
+    1: locals,
+    5: headerFields,
+    8: nestedFields,
+    9: nestedInner,
+  }
+  const inspected = await inspectRustVariables(
+    async (reference) => answers[reference] ?? [],
+    [{ name: 'Locals', variablesReference: 1, expensive: false }],
+    [
+      { path: 'header', mode: 'value', required: true },
+      { path: 'header.0', mode: 'value', required: true },
+      { path: 'header.1', mode: 'value', required: true },
+      { path: 'nested.1', mode: 'value', required: true },
+    ],
+    new AbortController().signal,
+  )
+
+  // Act
+  const snapshot = buildRustStopSnapshot(
+    snapshotInput({
+      reads: {
+        locals: { listed: locals },
+        opened: new Map([
+          [5, headerFields],
+          [8, nestedFields],
+          [9, nestedInner],
+        ]),
+      },
+    }),
+  )
+
+  // Assert
+  assert.deepEqual(
+    inspected.facts.map((fact) => fact.display),
+    ['[masked]', '"api_key"', '[masked]', '[masked]'],
+  )
+  assert.deepEqual(snapshot?.variables, [
+    {
+      name: 'header',
+      value: '[masked]',
+      type: '(&str, &str)',
+      children: [3, 4],
+    },
+    { name: 'creds', value: '[masked]', type: '(&str, &str)', children: [] },
+    {
+      name: 'nested',
+      value: '[masked]',
+      type: '(&str, app::Secret)',
+      children: [5, 6],
+    },
+    { name: '0', value: '"api_key"', type: '&str', children: [] },
+    { name: '1', value: '[masked]', type: '&str', children: [] },
+    { name: '0', value: '"token"', type: '&str', children: [] },
+    {
+      name: '1',
+      value: '[masked]',
+      type: 'app::Secret',
+      children: [],
+      unavailable: 'The fields of a masked value are not recorded.',
+    },
+  ])
+  const serialized = JSON.stringify(snapshot)
+  assert.equal(serialized.includes('live-7f3a9c'), false)
+  assert.equal(serialized.includes('hunter2'), false)
+  assert.equal(serialized.includes('live-9e2b1d'), false)
+  assert.equal(replayDebugSnapshotSchema.safeParse(snapshot).success, true)
+})
+
 // protects=a stop whose Locals list was not answered in time, or whose frame had no Locals scope, records the scope with no value and one fixed sentence, never the debugger's text, so the history reads it as not presentable by structure (design 10.1); fails_when=a value or a debugger message appears, or the scope is dropped; no_claim=the run's timeout itself (rustLaunchAndPause5)
 test('a Locals scope that was not listed records no value and its fixed reason', () => {
   // Arrange
