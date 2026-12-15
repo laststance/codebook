@@ -19,10 +19,20 @@ export type LldbGateStop = {
 /** The argument of Codebook's own `continue` that names the pause it resumes; the adapter strips it before `lldb-dap` sees the request. */
 export const CODEBOOK_CONTINUE_ARGUMENT = 'codebookContinue'
 
+/** The argument of Codebook's own top-level scope `variables` read that names the pause and frame it expects; the adapter strips it before `lldb-dap` sees the request, or refuses the read when another frame's `scopes` ran since. */
+export const CODEBOOK_SCOPE_FRAME_ARGUMENT = 'codebookScopeFrame'
+
 /** What {@link CODEBOOK_CONTINUE_ARGUMENT} carries: the adapter's generation of the pause, and Codebook's id of this one request. */
 type CodebookContinueArgument = {
   readonly generation: number
   readonly requestId: number
+}
+
+/** What {@link CODEBOOK_SCOPE_FRAME_ARGUMENT} carries: the adapter's pause generation, the frame id whose scopes Codebook expects `lldb-dap` to hold, and Codebook's id of this read. */
+type CodebookScopeFrameArgument = {
+  readonly generation: number
+  readonly frameId: number
+  readonly readId: number
 }
 
 /** How Codebook's `continue` ended: `lldb-dap` resumed the test, the adapter refused it (the pause was no longer Codebook's to resume), `lldb-dap` answered with an error, or the session ended first. */
@@ -84,6 +94,10 @@ type DebuggeeState =
       movingBy: Set<number>
       /** Whether Codebook may still resume this pause: not a shared stop, and no Debug Console command ran at it. */
       codebookMayResume: boolean
+      /** The `frameId` of the latest `scopes` request forwarded at this pause (`lldb-dap` overwrites its shared `VARREF_LOCALS` slot on every `scopes` request); `undefined` before any valid `scopes` or after one without an integer `frameId`. */
+      activeScopesFrameId: number | undefined
+      /** Ids of Codebook top-level scope `variables` reads refused at this pause because another frame's `scopes` ran before the read reached the adapter. */
+      frameChangedScopeReads: Set<number>
     }
 
 /** The latest `setBreakpoints` request the editor sent for one declared stop file, and its answer once it came. */
@@ -111,6 +125,58 @@ const ENDING_REQUESTS = new Set(['disconnect', 'terminate'])
 /** The adapter's answer to a Codebook `continue` whose pause is no longer Codebook's to resume. */
 const CONTINUE_REFUSAL =
   'Codebook did not resume the test: the pause it named was over or no longer its own when the request reached the debugger.'
+
+/** The adapter's answer to a Codebook top-level scope `variables` read after another frame's `scopes` ran at the same pause. */
+const SCOPE_FRAME_CHANGED_REFUSAL =
+  "Codebook did not read this stop's locals: another stack frame was selected before the read reached the debugger."
+
+/** The adapter's answer to a Codebook top-level scope `variables` read whose pause had already ended. */
+const SCOPE_PAUSE_ENDED_REFUSAL =
+  "Codebook did not read this stop's locals: the pause it named was over when the request reached the debugger."
+
+/** Says whether `value` is a safe integer number (`typeof` + `Number.isSafeInteger`). */
+function isSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value)
+}
+
+/**
+ * Reads Codebook's {@link CODEBOOK_SCOPE_FRAME_ARGUMENT} from a `variables` request.
+ * @param request - An editor request.
+ * @returns The argument, or `undefined` for any request without a well-formed one (the learner's own `variables` or a child expansion).
+ * @example codebookScopeFrameOf({ seq: 8, type: 'request', command: 'variables', arguments: { variablesReference: 1, codebookScopeFrame: { generation: 1, frameId: 1, readId: 1 } } }) // => { generation: 1, frameId: 1, readId: 1 }
+ */
+function codebookScopeFrameOf(
+  request: DebugProtocol.Request,
+): CodebookScopeFrameArgument | undefined {
+  if (request.command !== 'variables') return undefined
+  const value: unknown = (
+    request.arguments as Record<string, unknown> | undefined
+  )?.[CODEBOOK_SCOPE_FRAME_ARGUMENT]
+  if (typeof value !== 'object' || value === null) return undefined
+  const { generation, frameId, readId } = value as Record<string, unknown>
+  return isSafeInt(generation) && isSafeInt(frameId) && isSafeInt(readId)
+    ? { generation, frameId, readId }
+    : undefined
+}
+
+/**
+ * Returns a copy of `request` with one Codebook-internal argument removed before forwarding to `lldb-dap`.
+ * @param request - The editor request carrying an internal Codebook field.
+ * @param key - The argument property name to strip.
+ * @returns The request with clean DAP arguments.
+ * @example withoutArgument({ seq: 1, type: 'request', command: 'variables', arguments: { variablesReference: 1, codebookScopeFrame: {} } }, 'codebookScopeFrame').arguments // => { variablesReference: 1 }
+ */
+function withoutArgument(
+  request: DebugProtocol.Request,
+  key: string,
+): DebugProtocol.Request {
+  const lldbArguments = Object.fromEntries(
+    Object.entries(request.arguments as Record<string, unknown>).filter(
+      ([name]) => name !== key,
+    ),
+  )
+  return { ...request, arguments: lldbArguments }
+}
 
 /**
  * Reads Codebook's {@link CODEBOOK_CONTINUE_ARGUMENT} from a `continue` request.
@@ -224,12 +290,16 @@ export class LldbSessionGate {
     const codebookContinue = codebookContinueOf(request)
     if (codebookContinue)
       return this.admitCodebookContinue(request, codebookContinue)
+    const codebookScopeFrame = codebookScopeFrameOf(request)
+    if (codebookScopeFrame)
+      return this.admitCodebookScopeRead(request, codebookScopeFrame)
     const notices: LldbGateNotice[] = []
     if (MOVING_REQUESTS.has(request.command)) this.reserveFor(request.seq)
     else if (ENDING_REQUESTS.has(request.command)) this.endDebuggee(notices)
     else if (request.command === 'evaluate')
       notices.push(...this.takeAt(request))
     else if (request.command === 'setBreakpoints') this.keepSent(request)
+    else if (request.command === 'scopes') this.observeScopesRequest(request)
     this.followTarget(request)
     return { admission: { kind: 'forward', request }, notices }
   }
@@ -279,6 +349,22 @@ export class LldbSessionGate {
       this.debuggee.kind === 'paused' &&
       this.debuggee.generation === generation &&
       this.debuggee.codebookMayResume
+    )
+  }
+
+  /**
+   * Says whether one of Codebook's top-level scope `variables` reads at `generation` was refused by the gate because another stack frame's `scopes` ran before the read reached `lldb-dap`.
+   * Called through {@link ClaimedLldbLaunch.wasScopeReadFrameChanged} by {@link VscodeRustLldbDebugger} when a tagged scope read rejects, so a frame-selection race omits unverified locals cleanly instead of failing the run as a debugger error.
+   * @param generation - The generation of the pause's `paused` notice.
+   * @param readId - The read id Codebook sent in {@link CODEBOOK_SCOPE_FRAME_ARGUMENT}.
+   * @returns `true` only while that pause is still current and `readId` was refused for a frame change.
+   * @example gate.wasScopeReadFrameChanged(1, 1) // => true after learner sent scopes(2) before Codebook's variables(1)
+   */
+  wasScopeReadFrameChanged(generation: number, readId: number): boolean {
+    return (
+      this.debuggee.kind === 'paused' &&
+      this.debuggee.generation === generation &&
+      this.debuggee.frameChangedScopeReads.has(readId)
     )
   }
 
@@ -359,18 +445,48 @@ export class LldbSessionGate {
       requestId,
       threadId: pause.threadId,
     }
-    const lldbArguments = Object.fromEntries(
-      Object.entries(request.arguments as Record<string, unknown>).filter(
-        ([name]) => name !== CODEBOOK_CONTINUE_ARGUMENT,
-      ),
-    )
     return {
       admission: {
         kind: 'forward',
-        request: { ...request, arguments: lldbArguments },
+        request: withoutArgument(request, CODEBOOK_CONTINUE_ARGUMENT),
       },
       notices: [],
     }
+  }
+
+  /**
+   * Lets Codebook's top-level scope `variables` read through, its internal argument stripped, only while the named pause is current and its latest forwarded `scopes` request was for `scopeRead.frameId`.
+   * Otherwise refuses it without writing to `lldb-dap`, recording `scopeRead.readId` on a frame-change refusal at the same pause so the debugger omits unverified locals without failing the run.
+   */
+  private admitCodebookScopeRead(
+    request: DebugProtocol.Request,
+    scopeRead: CodebookScopeFrameArgument,
+  ): { admission: LldbRequestAdmission; notices: LldbGateNotice[] } {
+    const pause = this.debuggee
+    if (pause.kind !== 'paused' || pause.generation !== scopeRead.generation)
+      return {
+        admission: { kind: 'refuse', message: SCOPE_PAUSE_ENDED_REFUSAL },
+        notices: [],
+      }
+    if (pause.activeScopesFrameId !== scopeRead.frameId) {
+      pause.frameChangedScopeReads.add(scopeRead.readId)
+      return {
+        admission: { kind: 'refuse', message: SCOPE_FRAME_CHANGED_REFUSAL },
+        notices: [],
+      }
+    }
+    const forwarded = withoutArgument(request, CODEBOOK_SCOPE_FRAME_ARGUMENT)
+    this.followTarget(forwarded)
+    return { admission: { kind: 'forward', request: forwarded }, notices: [] }
+  }
+
+  /** Records the `frameId` of a forwarded `scopes` request on the current pause; a missing or non-integer `frameId` clears the active frame fail-closed. */
+  private observeScopesRequest(request: DebugProtocol.Request): void {
+    if (this.debuggee.kind !== 'paused') return
+    const frameId = (
+      request.arguments as DebugProtocol.ScopesArguments | undefined
+    )?.frameId
+    this.debuggee.activeScopesFrameId = isSafeInt(frameId) ? frameId : undefined
   }
 
   /**
@@ -492,6 +608,8 @@ export class LldbSessionGate {
       threadId,
       movingBy: new Set(),
       codebookMayResume: !sharedStop && threadId !== undefined,
+      activeScopesFrameId: undefined,
+      frameChangedScopeReads: new Set(),
     }
     notices.push(this.pausedNotice(body, threadId, sharedStop))
     return notices

@@ -47,6 +47,8 @@ export type FakeDapScript = {
   holdsLaterSetBreakpoints?: boolean
   /** Which signal ends the adapter's process group; `never` keeps it alive. */
   endsOn?: 'SIGTERM' | 'SIGKILL' | 'never'
+  /** Called on `scopes` before the answer, e.g. to mirror `lldb-dap` replacing shared `VARREF_LOCALS` with the requested frame's locals. */
+  onScopes?: (dap: FakeLldbDap, request: DebugProtocol.Request) => void
   /** The scopes and variables answered for every paused frame. */
   scopes?: DebugProtocol.Scope[]
   variables?: Record<number, DebugProtocol.Variable[]>
@@ -296,6 +298,7 @@ export class FakeLldbDap implements SpawnedLldbProcess {
         this.answerStackTrace(request)
         return
       case 'scopes':
+        this.script.onScopes?.(this, request)
         this.respond(request, { scopes: this.script.scopes ?? [] })
         return
       case 'variables': {

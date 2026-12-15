@@ -37,6 +37,7 @@ import { causeRootsFor } from './utils/causeRootsFor'
 import { inspectRustVariables } from './utils/inspectRustVariables'
 import {
   CODEBOOK_CONTINUE_ARGUMENT,
+  CODEBOOK_SCOPE_FRAME_ARGUMENT,
   type CodebookContinueOutcome,
   type LldbGateNotice,
   type UnboundLldbStop,
@@ -270,12 +271,20 @@ function timedOutReadOf(
     : 'timeout'
 }
 
+/** Thrown by {@link createScopedVariablesReader} when the adapter gate refused a top-level scope `variables` read because another stack frame was selected before it reached `lldb-dap`. */
+class ScopeFrameChangedError extends Error {
+  constructor() {
+    super('Another stack frame was selected while reading this stop.')
+    this.name = 'ScopeFrameChangedError'
+  }
+}
+
 /**
  * Lists the Locals scope for the replay alone, where the declared paths' walk did not list it (a stop that declares no value): whatever the list fails with stays in the snapshot as a fixed reason word, so this request never changes the live result.
  * Called by {@link keptLocalsReads}.
  * @param reference - The Locals scope's reference.
  * @param requestVariables - Lists one reference, under the reads' own bound and signal.
- * @returns The list, or `timeout` when it did not answer in time and `refused` for any other failure (an error answer, the pause's end).
+ * @returns The list, or `timeout` when it did not answer in time, `frame-changed` when another frame was selected first, and `refused` for any other failure (an error answer, the pause's end).
  * @example await replayLocalsOf(1, request) // => { listed: [...] }
  */
 function replayLocalsOf(
@@ -285,7 +294,12 @@ function replayLocalsOf(
   return requestVariables(reference).then(
     (listed): RustStopReads['locals'] => ({ listed }),
     (error: unknown): RustStopReads['locals'] => ({
-      notListed: error instanceof WaitTimeoutError ? 'timeout' : 'refused',
+      notListed:
+        error instanceof WaitTimeoutError
+          ? 'timeout'
+          : error instanceof ScopeFrameChangedError
+            ? 'frame-changed'
+            : 'refused',
     }),
   )
 }
@@ -369,6 +383,83 @@ function valuesNotReadInTime(
       .map((inspection) => `${inspection.mode}:${inspection.path}`),
     unavailableReason: `The debugger ${unanswered}, so Codebook recorded none of its values; the editor's Variables view may still show them once the debugger answers.`,
     kept: { locals: { notListed: timedOut }, opened: new Map() },
+  }
+}
+
+/**
+ * Gives the facts of a declared stop whose top-level scope read was skipped because another stack frame was selected before the read reached `lldb-dap`: no value at all (any earlier scope read is dropped too), every required inspection unavailable, the fixed reason the chat reads, and the snapshot's Locals as `frame-changed`.
+ * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts} on {@link ScopeFrameChangedError}; the run stays paused at the stop cleanly.
+ * @param inspections - The stop's declared inspections.
+ * @returns The facts with their fixed reason.
+ * @example valuesNotFromStopFrame([{ path: 'typo', mode: 'value', required: true }]).unavailableReason // => "Another stack frame was selected while reading this stop's locals, so Codebook recorded none of its values."
+ */
+function valuesNotFromStopFrame(
+  inspections: CheckedRustStop['inspections'],
+): RustFrameFacts {
+  return {
+    facts: [],
+    unavailable: inspections
+      .filter((inspection) => inspection.required)
+      .map((inspection) => `${inspection.mode}:${inspection.path}`),
+    unavailableReason:
+      "Another stack frame was selected while reading this stop's locals, so Codebook recorded none of its values.",
+    kept: { locals: { notListed: 'frame-changed' }, opened: new Map() },
+  }
+}
+
+/**
+ * Builds the `variables` requester used during one declared stop's inspection: top-level scope references are tagged with {@link CODEBOOK_SCOPE_FRAME_ARGUMENT} so {@link LldbSessionGate} verifies the stopped frame still owns `lldb-dap`'s shared scope slots before forwarding, while child variable references pass untouched.
+ * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts}.
+ * @param options - The owned session, pause generation, stopped frame id, scope references, read helper, answer cache, and read-id allocator.
+ * @returns A `variables` requester that caches each verified answer and throws {@link ScopeFrameChangedError} when the gate refused a top-level scope read for a frame change.
+ */
+function createScopedVariablesReader(options: {
+  claimed: ClaimedLldbLaunch
+  generation: number
+  frameId: number
+  scopeReferences: ReadonlySet<number>
+  allocateReadId: () => number
+  read: (
+    command: string,
+    args: unknown,
+    description: string,
+  ) => Promise<unknown>
+  answers: Map<number, DebugProtocol.Variable[]>
+}): (variablesReference: number) => Promise<DebugProtocol.Variable[]> {
+  return async (variablesReference) => {
+    const readId = options.scopeReferences.has(variablesReference)
+      ? options.allocateReadId()
+      : undefined
+    const args =
+      readId === undefined
+        ? { variablesReference }
+        : {
+            variablesReference,
+            [CODEBOOK_SCOPE_FRAME_ARGUMENT]: {
+              generation: options.generation,
+              frameId: options.frameId,
+              readId,
+            },
+          }
+    try {
+      const response = (await options.read(
+        'variables',
+        args,
+        'Rust debugger variables',
+      )) as DebugProtocol.VariablesResponse['body']
+      const variables = Array.isArray(response?.variables)
+        ? response.variables
+        : []
+      options.answers.set(variablesReference, variables)
+      return variables
+    } catch (error) {
+      if (
+        readId !== undefined &&
+        options.claimed.wasScopeReadFrameChanged(options.generation, readId)
+      )
+        throw new ScopeFrameChangedError()
+      throw error
+    }
   }
 }
 
@@ -606,6 +697,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     (outcome: CodebookContinueOutcome) => void
   >()
   private continueRequestCount = 0
+  private scopeReadCount = 0
   private pauseGeneration = 0
   /** The current pause the run reads: at a declared stop, or the learner's. */
   private activePause?: DeclaredRustPause | LearnerRustPause
@@ -1412,6 +1504,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       )
       const inspected = await this.readRustFrameFacts(
         claimed,
+        context.arrived.generation,
         attributed.top.id,
         binding.stop.inspections,
         signal,
@@ -1534,15 +1627,17 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * Reads the scopes and the declared variable paths of one paused Rust frame, each read bounded by {@link RUST_LLDB_INSPECTION_TIMEOUT_MS}. While a history records the run it keeps every answer for the stop's replay snapshot and lists the Locals scope once if the walk did not ({@link keptLocalsReads}); nothing is asked twice, and without a history every request is the live run's alone.
    * Called by {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop} once the frame matched the stop.
    * @param claimed - The owned debug session.
+   * @param generation - The adapter's generation of this pause, sent on top-level scope reads so {@link LldbSessionGate} verifies the stopped frame still owns `lldb-dap`'s shared scope slots.
    * @param frameId - The verified top frame.
    * @param inspections - The stop's declared inspections.
    * @param signal - Ends the reads when the pause ends.
-   * @returns The facts, with the kept answers while a history records the run (a replay-only Locals list that failed is kept as not listed and changes no fact); when the debugger did not answer the `scopes` read or a `variables` read of the walk in time, none, every required inspection unavailable and the reason, and the Locals scope as not listed for which read it was ({@link valuesNotReadInTime}).
+   * @returns The facts, with the kept answers while a history records the run (a replay-only Locals list that failed is kept as not listed and changes no fact); when another stack frame was selected before a top-level scope read reached `lldb-dap`, none, every required inspection unavailable, and `frame-changed` ({@link valuesNotFromStopFrame}); when the debugger did not answer in time, {@link valuesNotReadInTime}.
    * @throws What the `scopes` read or the walk failed with otherwise: the debugger's refusal, or the cancellation of a pause that ended.
-   * @example await this.readRustFrameFacts(claimed, 1, [{ path: 'typo', mode: 'value', required: true }], signal) // => { facts: [{ path: 'typo', … }], unavailable: [] }
+   * @example await this.readRustFrameFacts(claimed, 1, 1, [{ path: 'typo', mode: 'value', required: true }], signal) // => { facts: [{ path: 'typo', … }], unavailable: [] }
    */
   private async readRustFrameFacts(
     claimed: ClaimedLldbLaunch,
+    generation: number,
     frameId: number,
     inspections: CheckedRustStop['inspections'],
     signal: AbortSignal,
@@ -1555,20 +1650,16 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         this.inspectionTimeoutMs,
       )
     const answers = new Map<number, DebugProtocol.Variable[]>()
-    const requestVariables = async (
-      variablesReference: number,
-    ): Promise<DebugProtocol.Variable[]> => {
-      const response = (await read(
-        'variables',
-        { variablesReference },
-        'Rust debugger variables',
-      )) as DebugProtocol.VariablesResponse['body']
-      const variables = Array.isArray(response?.variables)
-        ? response.variables
-        : []
-      answers.set(variablesReference, variables)
-      return variables
-    }
+    const scopeReferences = new Set<number>()
+    const requestVariables = createScopedVariablesReader({
+      claimed,
+      generation,
+      frameId,
+      scopeReferences,
+      allocateReadId: () => (this.scopeReadCount += 1),
+      read,
+      answers,
+    })
     let scopes: readonly DebugProtocol.Scope[] = []
     let inspected: Awaited<ReturnType<typeof inspectRustVariables>>
     try {
@@ -1578,7 +1669,10 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         'Rust debugger scopes',
       )) as DebugProtocol.ScopesResponse['body']
       scopes = scopesBody?.scopes ?? []
-      // Awaited here, so a `variables` read that times out inside the walk is caught below too.
+      for (const scope of scopes)
+        if (scope.variablesReference > 0)
+          scopeReferences.add(scope.variablesReference)
+      // Awaited here, so a `variables` read that times out or hits a frame change inside the walk is caught below too.
       inspected = await inspectRustVariables(
         requestVariables,
         scopes,
@@ -1587,6 +1681,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         this.launchInput?.hideRoots,
       )
     } catch (error) {
+      if (error instanceof ScopeFrameChangedError)
+        return valuesNotFromStopFrame(inspections)
       // Only the bound passing keeps the run: the stop is published with its values unavailable.
       if (!(error instanceof WaitTimeoutError)) throw error
       return valuesNotReadInTime(

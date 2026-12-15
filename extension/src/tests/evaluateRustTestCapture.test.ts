@@ -400,3 +400,46 @@ test('a stop whose Locals scope was not listed reads SNAPSHOT_MISSING', () => {
   // Assert
   assert.deepEqual(codes, ['RUST_TEST_HISTORY_SNAPSHOT_MISSING'])
 })
+
+// Value: protects=a stop whose Locals scope was skipped for a frame-selection race (`frame-changed`) marks the Rust test replay partial with RUST_TEST_HISTORY_SNAPSHOT_MISSING by structure (Cycle 0177 Task 1); fails_when=a frame-changed snapshot passes as complete; seam=evaluateRustTestCapture; no_claim=how buildRustStopSnapshot creates the sentence (rustStopSnapshot)
+test('a stop whose Locals scope reads frame-changed marks the capture partial with SNAPSHOT_MISSING', () => {
+  // Arrange
+  const whole = rustStopSnapshot({ line: 4, path: RUST_SOURCE_PATH })
+  const frameChanged: ReplayDebugSnapshot = {
+    ...whole,
+    frames: [
+      {
+        ...whole.frames[0]!,
+        scopes: [
+          {
+            name: 'Locals',
+            variables: [],
+            unavailable:
+              'Another stack frame was selected while reading the locals of this function, so none were recorded.',
+          },
+        ],
+      },
+    ],
+    variables: [],
+  }
+  const entries = [
+    targetEntry(1),
+    sourceEntry(2),
+    stopEntry(3, 0, 4, frameChanged),
+    endEntry(4, {
+      kind: 'exited',
+      verdict: RUST_PASSED_VERDICT,
+      stopsReached: [0],
+      stopsNotReached: [],
+    }),
+  ]
+
+  // Act
+  const codes = evaluateRustTestCapture(
+    { declaredStops: [TWO_STOP_HEADER.declaredStops[0]!] },
+    entries,
+  ).map((reason) => reason.code)
+
+  // Assert
+  assert.deepEqual(codes, ['RUST_TEST_HISTORY_SNAPSHOT_MISSING'])
+})
