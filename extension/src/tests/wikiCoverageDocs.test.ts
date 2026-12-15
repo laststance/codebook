@@ -648,3 +648,16 @@ test('the bundled skill and the README document Cargo workspace import verificat
     ),
   )
 })
+
+// Value: protects=the learner's README describing browser Q&A's Rust indexing behavior named in CHANGELOG 0.2.175.0 (declarations, outer attributes, signatures, control flow, `::`-qualified identifiers, supporting paths, and local module imports); fails_when=extension/README.md loses the Rust browser Q&A sentence; why_new=Cycle 0178 (PR #449 CodeRabbit path-instructions check on CHANGELOG.md:11); seam=none (packaged README text); no_claim=runtime Q&A accuracy (covered by declaredNamesOf/selectWikiSourceLines/answerDeepWikiQuestion tests)
+test('the README documents Rust-aware browser Q&A declarations, attributes, route identifiers and local module imports', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'In Rust sources, browser Q&A recognizes Rust declarations (`fn`, `struct`, `enum`, `trait`, `impl`, `mod`, `macro_rules!`, `pub type`, `pub const`, `static` and `static mut`), single- and multi-line `#[…]` outer attributes, `where`/`->`/bare-`{` signatures, `match` and `loop` control flow, `::`-qualified route identifiers, `benches/` and `tests.rs` supporting paths, and local `mod`, `self::`, `super::` and `crate::` module imports while keeping directly named sources alongside their imported targets.',
+    ),
+  )
+})
