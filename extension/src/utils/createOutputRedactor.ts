@@ -4,6 +4,7 @@ import {
   OUTPUT_REDACTION_END_MARKER_TAIL_CHARS,
   OUTPUT_REDACTION_FIRST_WORD_HOLD_CHARS,
   OUTPUT_REDACTION_HOLD_LIMIT_CHARS,
+  OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS,
   REDACTION_MASK,
 } from '../constants'
 
@@ -43,11 +44,9 @@ const SECRET_START = new RegExp(
   `eyJ[A-Za-z0-9_-]|[Bb][Ee][Aa][Rr][Ee][Rr][ \\t]|[A-Za-z][A-Za-z0-9+.-]{0,31}:\\/\\/[^\\s/@]*(?::|$)|${secretStartBoundary('[A-Za-z0-9]')}(?:sk-|[sr]k_|gh[pousr]_|github_pat_|xox[abprs]-|npm_|AIza)|${secretStartBoundary('[A-Z0-9]')}A(?:KI|SI)A|-----BEGIN`,
 )
 
-/** A `Bearer` word at the end of the text, with or without the blank and the first characters of its token: the token may come with the next chunk. Its start reads as {@link redactSecretText} reads it. */
-const TRAILING_BEARER = new RegExp(
-  `${secretStartBoundary('\\w')}Bearer(?:[ \\t]+\\S*)?$`,
-  'i',
-)
+/** A complete terminal escape sequence anchored at both ends, matching {@link secretStartBoundary}: a control sequence ending in `[@-~]` or a two-part escape ending in `[0-~]`. */
+const COMPLETE_SEQUENCE =
+  /^(?:(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]|\u001B[ -/]*[0-~])$/
 
 /** A terminal escape sequence that has not reached its final character: its introducer (`ESC [` or U+009B for a control sequence, `ESC` for a two-part escape), then only parameter and intermediate characters. A blank is an intermediate, so the word rule alone can cut such a sequence. */
 const UNFINISHED_SEQUENCE = /^(?:(?:\u001B\[|\u009B)[0-?]*[ -/]*|\u001B[ -/]*)$/
@@ -158,7 +157,7 @@ function isOneShortWord(partialLine: string): boolean {
 
 /**
  * Says whether an unfinished line may still become a Cookie or Authorization line once the rest of it arrives.
- * Why: such a line waits for its break, so a pair, a label or an element split over writes is judged whole; called by {@link holdStart}. A line of plain words, or one plain word, is not held: it is released at once, so output keeps its order around a debugger stop.
+ * Why: such a line waits as a whole for its break, so a pair, a label or an element split over writes is judged together; called by {@link shapedLineHoldStart}. Any other unfinished line is not held whole by this rule (its words up to the last blank release at once, and only its last word waits in {@link holdStart}).
  * @param partialLine - The text after the last line break.
  * @returns `true` when it holds a quote, `=` or `;`, a Cookie or Authorization word or scheme ({@link PARTIAL_LINE_MAY_BE_SHAPED}), when it ends in the first letters of a header label ({@link endsInLabelStart}), or when its only word begins an Authorization scheme or is a secret cookie name that an `=` may follow.
  * @example
@@ -181,16 +180,17 @@ function mayBecomeShapedLine(partialLine: string): boolean {
 }
 
 /**
- * Finds where the text after a text's last whitespace character starts: the word a chunk boundary may have cut.
- * Why: a token, a URL with its password, or a query's secret value holds no whitespace, so judging each word whole leaves no rule a part to misread (`using g` + `hp_…`, `GET /cb?co` + `de=…`); called by {@link holdStart}. Read back by hand, so a long run is scanned once, from its end.
+ * Finds where the non-whitespace word containing `cutIndex` begins: right after the nearest whitespace character before `cutIndex`, or `0` when none precedes it.
+ * Why: a token, URL userinfo password or query value holds no whitespace, so walking back to its word start ensures a hold cut never splits a credential across two writes (`using g` + `hp_…`, a URL password holding `-----BEGIN`); called by {@link holdStart} and {@link expandToWholeToken}. Read back by hand so a long run is scanned once from `cutIndex`.
  * @param text - Held text plus the new chunk.
- * @returns The index right after the last whitespace character, `0` when the text holds none, `text.length` when it ends in one.
+ * @param cutIndex - Candidate cut position in `text`.
+ * @returns The index right after the nearest whitespace before `cutIndex`, `0` when none precedes it, or `cutIndex` when `text` has whitespace right before `cutIndex`.
  * @example
- * afterLastWhitespace('using g') // => 6
- * afterLastWhitespace('Continue? ') // => 10
+ * wordStartAt('using g', 7) // => 6
+ * wordStartAt('Continue? ', 10) // => 10
  */
-function afterLastWhitespace(text: string): number {
-  let index = text.length
+function wordStartAt(text: string, cutIndex: number): number {
+  let index = cutIndex
   while (index > 0 && !/\s/.test(text.charAt(index - 1))) index--
   return index
 }
@@ -233,8 +233,24 @@ function keyBlockHoldStart(text: string): number {
 }
 
 /**
+ * Finds the last terminal escape sequence introducer (`ESC` or U+009B) strictly before `end`.
+ * Called by {@link unfinishedSequenceStart} and {@link endsWithSequence}.
+ * @param text - The text to inspect.
+ * @param end - Exclusive upper index to search before.
+ * @returns The introducer's index, or `-1` when none precedes `end`.
+ * @example lastSequenceIntroducer('ok \u001b[32m', 8) // => 3
+ */
+function lastSequenceIntroducer(text: string, end: number): number {
+  if (end <= 0) return -1
+  return Math.max(
+    text.lastIndexOf('\u001b', end - 1),
+    text.lastIndexOf('\u009b', end - 1),
+  )
+}
+
+/**
  * Finds where a terminal escape sequence that a text cuts off begins: from its last introducer up to `end` the text holds only the introducer, parameters and intermediates ({@link UNFINISHED_SEQUENCE}), so the final character is still to come.
- * Why: a token right after a sequence reads as starting a word only when the sequence is seen whole ({@link secretStartBoundary}); a blank inside the sequence would otherwise end the word there, and a carry cut inside it would leave the token after a bare letter. Called by {@link holdStart} for the last word's start and by {@link carryStart} for a release's cut.
+ * Why: a token right after a sequence reads as starting a word only when the sequence is seen whole ({@link secretStartBoundary}); a blank inside the sequence would otherwise end the word there, and a cut inside it would leave the token after a bare letter. Called by {@link cutOutsideSequence} and {@link tokenDropSequenceFrom}.
  * @param text - The text.
  * @param end - Where the text is cut.
  * @returns The introducer's index, or `undefined` when no sequence is cut off at `end`.
@@ -247,10 +263,7 @@ function unfinishedSequenceStart(
   text: string,
   end: number,
 ): number | undefined {
-  const introducer = Math.max(
-    text.lastIndexOf('\u001b', end - 1),
-    text.lastIndexOf('\u009b', end - 1),
-  )
+  const introducer = lastSequenceIntroducer(text, end)
   if (introducer === -1) return undefined
   return UNFINISHED_SEQUENCE.test(text.slice(introducer, end))
     ? introducer
@@ -258,47 +271,391 @@ function unfinishedSequenceStart(
 }
 
 /**
- * Finds where the text that may still grow into a secret begins; everything before it can be released.
- * The earliest of: the last word, always (so every token, URL and query value is judged whole, whatever its shape), from the introducer of a terminal escape sequence whose blank ends the text before it (an unfinished sequence, or a complete one such as `ESC[2 q` right before the word, so the word is judged after the whole sequence); the unfinished last line while it may become a Cookie or Authorization line; a `Bearer` word and the token after it; an open private-key block. Called by {@link createOutputRedactor} for each write.
- * @param text - Held text plus the new chunk.
- * @returns The index of the earliest possibly incomplete secret, or `text.length` when the text ends in whitespace and nothing else needs holding.
- * @example
- * holdStart('ok ghp_abc') // => 3
- * holdStart('ok plain')   // => 3
- * holdStart('ok plain ')  // => 9
- * holdStart('ok \u001b[2 q') // => 3
+ * Says whether `text.slice(0, end)` ends with a complete terminal escape sequence matching {@link COMPLETE_SEQUENCE}.
+ * Called by {@link isBearerBoundary} so a colored `Bearer` word holds with its following blank and token.
+ * @param text - The text to inspect.
+ * @param end - Exclusive index right after the candidate sequence.
+ * @returns `true` when the text ending at `end` closes a terminal escape sequence.
+ * @example endsWithSequence('auth \u001b[1mBearer ', 9) // => true
  */
-function holdStart(text: string): number {
-  const wordStart = afterLastWhitespace(text)
-  return Math.min(
-    unfinishedSequenceStart(text, wordStart) ?? wordStart,
-    shapedLineHoldStart(text),
-    TRAILING_BEARER.exec(text)?.index ?? text.length,
-    keyBlockHoldStart(text),
+function endsWithSequence(text: string, end: number): boolean {
+  const introducer = lastSequenceIntroducer(text, end)
+  return (
+    introducer !== -1 && COMPLETE_SEQUENCE.test(text.slice(introducer, end))
   )
 }
 
 /**
- * Finds where a released run's carry starts: never between the two halves of a surrogate pair, and never inside a terminal escape sequence, so a token right after the sequence still reads as starting a word.
- * Called by {@link createOutputRedactor} when a run without a secret start outgrows the hold.
- * @param run - The run being released.
- * @returns {@link OUTPUT_REDACTION_CARRY_CHARS} from the end, one earlier when that would split a pair, or the start of a sequence the cut falls in (while the carry stays within {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}).
- * @example
- * carryStart('x'.repeat(20)) // => 4
- * carryStart('x'.repeat(20) + '\u001b[38;2;255;255;255mg') // => 20
+ * Says whether a character is a space or horizontal tab, the separator allowed between `Bearer` and its token.
+ * Called by {@link precedingBearerStart}.
+ * @param character - A single-character string.
+ * @returns `true` for `' '` or `'\t'`.
+ * @example isHorizontalBlank(' ') // => true
  */
-function carryStart(run: string): number {
-  const cut = Math.max(0, run.length - OUTPUT_REDACTION_CARRY_CHARS)
-  const sequenceStart = unfinishedSequenceStart(run, cut)
-  // A sequence the cut falls in is carried whole; a carry that long is bounded by the hold, so the held text cannot grow without end.
-  if (
-    sequenceStart !== undefined &&
-    run.length - sequenceStart <= OUTPUT_REDACTION_HOLD_LIMIT_CHARS
+function isHorizontalBlank(character: string): boolean {
+  return character === ' ' || character === '\t'
+}
+
+/**
+ * Says whether `index` is a valid left boundary for a `Bearer` scheme word, matching {@link secretStartBoundary} for `\\w`: start of text, preceded by a non-word character, or immediately after a complete terminal escape sequence.
+ * Called by {@link precedingBearerStart}.
+ * @param text - The text.
+ * @param index - Start index of the candidate `Bearer` word.
+ * @returns `true` when `Bearer` at `index` starts a word or follows a complete escape sequence.
+ * @example isBearerBoundary('auth \u001b[1mBearer ', 9) // => true
+ */
+function isBearerBoundary(text: string, index: number): boolean {
+  if (index === 0 || !/\w/.test(text.charAt(index - 1))) return true
+  return endsWithSequence(text, index)
+}
+
+/**
+ * Finds the start of a `Bearer[ \t]+` prefix ending right at `wordStart`, reading back only over the blanks and six letters before `wordStart`.
+ * Why: `Bearer <token>` spans whitespace, so holding a word (or trailing blanks) without an immediately preceding `Bearer ` would judge the token alone; scanning backwards keeps the check O(1) on normal text. Called by {@link expandToWholeToken}.
+ * @param text - Held text plus the new chunk.
+ * @param wordStart - Index at a word boundary (start of a word or trailing blanks).
+ * @returns The start index of `Bearer`, or `undefined` when no `Bearer[ \t]+` ends at `wordStart`.
+ * @example precedingBearerStart('auth \u001b[1mBearer ', 16) // => 9
+ */
+function precedingBearerStart(
+  text: string,
+  wordStart: number,
+): number | undefined {
+  let end = wordStart
+  while (end > 0 && isHorizontalBlank(text.charAt(end - 1))) end--
+  if (end === wordStart || end < 6) return undefined
+  const bearerStart = end - 6
+  if (text.slice(bearerStart, end).toLowerCase() !== 'bearer') return undefined
+  return isBearerBoundary(text, bearerStart) ? bearerStart : undefined
+}
+
+/**
+ * Walks a candidate hold cut back over its enclosing non-whitespace word and any immediately preceding `Bearer[ \t]+` prefix.
+ * Why: a hold trigger such as `-----BEGIN` or `Bearer ` can match in the middle of a URL password, provider key or Bearer token (`scheme://user:demo\u001b[-----BEGIN@host done`, `ok Bearer abcde-----BEGIN done`); rewinding to the whole token start ensures the released prefix never leaks half a credential. Called by {@link holdStart}.
+ * @param text - Held text plus the new chunk.
+ * @param cutIndex - Earliest candidate hold index.
+ * @returns The token-safe hold index at or before `cutIndex`.
+ * @example expandToWholeToken('ok Bearer abcde-----BEGIN done', 15) // => 3
+ */
+function expandToWholeToken(text: string, cutIndex: number): number {
+  let start = cutIndex
+  while (start > 0) {
+    const wordStart = wordStartAt(text, start)
+    const bearerStart = precedingBearerStart(text, wordStart)
+    if (bearerStart === undefined) return wordStart
+    start = bearerStart
+  }
+  return 0
+}
+
+/** A text cut in two: the part released now, and the part judged on its own from here (held, carried, or checked at stream end). */
+type HeldCut = { released: string; held: string }
+
+/**
+ * Says whether a UTF-16 code unit is a leading (high) surrogate, so a cut right after it would split one Unicode scalar value.
+ * Called by {@link cutOutsideSequence}.
+ * @param code - UTF-16 code unit from `charCodeAt`.
+ * @returns `true` for `0xD800`–`0xDBFF`.
+ * @example isHighSurrogate('😀'.charCodeAt(0)) // => true
+ */
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff
+}
+
+/**
+ * Gives the code-unit length of an unfinished terminal escape sequence's introducer: `2` for `ESC [` and `1` for U+009B or `ESC`.
+ * Called by {@link cutOutsideSequence} when capping an over-long sequence at {@link OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS}.
+ * @param sequence - An unfinished escape sequence starting with `\u001b` or `\u009b`.
+ * @returns `2` for `ESC [`, `1` otherwise.
+ * @example introducerLength('\u001b[1;2') // => 2
+ */
+function introducerLength(sequence: string): number {
+  return sequence.startsWith('\u001b[') ? 2 : 1
+}
+
+/**
+ * Cuts a text where a piece the redactor judges on its own begins so the piece never starts between the two halves of a surrogate pair or inside a terminal escape sequence.
+ * Why: a piece beginning inside a sequence loses the introducer, making the final letter read as part of a following token word ({@link secretStartBoundary}); capping the carried open sequence at {@link OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS} code units total (introducer included) guarantees the held carry shrinks well below {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}. Called by {@link createOutputRedactor} for hold starts, overflow carries and {@link maskHeldStart}.
+ * @param text - The text to cut.
+ * @param cutIndex - Desired cut position in `text`.
+ * @returns The prefix safe to release and the suffix judged on its own; characters right after the introducer are dropped when the unfinished sequence before the cut exceeds {@link OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS} code units total.
+ * @example
+ * cutOutsideSequence('ok \u001b[2 q', 7) // => { released: 'ok ', held: '\u001b[2 q' }
+ * cutOutsideSequence('x'.repeat(20), 4) // => { released: 'xxxx', held: 'x'.repeat(16) }
+ */
+function cutOutsideSequence(text: string, cutIndex: number): HeldCut {
+  // A high surrogate just before the cut means the cut falls between the two halves of one character.
+  const safeCutIndex =
+    cutIndex > 0 && isHighSurrogate(text.charCodeAt(cutIndex - 1))
+      ? cutIndex - 1
+      : cutIndex
+  const introducer = unfinishedSequenceStart(text, safeCutIndex)
+  if (introducer === undefined)
+    return {
+      released: text.slice(0, safeCutIndex),
+      held: text.slice(safeCutIndex),
+    }
+  const open = text.slice(introducer, safeCutIndex)
+  const prefixLength = introducerLength(open)
+  // Keep at most OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS code units total (introducer included), dropping characters right after the introducer so the tail before the cut stays intact.
+  const kept =
+    open.length <= OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS
+      ? open
+      : open.slice(0, prefixLength) +
+        open.slice(-(OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS - prefixLength))
+  return {
+    released: text.slice(0, introducer),
+    held: kept + text.slice(safeCutIndex),
+  }
+}
+
+/**
+ * Finds where the text that may still grow into a secret begins; everything before it can be released (before {@link cutOutsideSequence} adjusts for any unfinished terminal escape sequence).
+ * The earliest of: the last word, always (so every token, URL and query value is judged whole, whatever its shape); the unfinished last line while it may become a Cookie or Authorization line; an open private-key block; expanded back over any enclosing non-whitespace word and preceding `Bearer[ \t]+` prefix ({@link expandToWholeToken}). Called by {@link createOutputRedactor} for each write.
+ * @param text - Held text plus the new chunk.
+ * @returns The token-safe index of the earliest possibly incomplete secret, or `text.length` when the text ends in whitespace and nothing else needs holding.
+ * @example
+ * holdStart('ok ghp_abc') // => 3
+ * holdStart('ok plain')   // => 3
+ * holdStart('ok plain ')  // => 9
+ * holdStart('ok Bearer abcde-----BEGIN done') // => 3
+ */
+function holdStart(text: string): number {
+  const earliest = Math.min(
+    wordStartAt(text, text.length),
+    shapedLineHoldStart(text),
+    keyBlockHoldStart(text),
   )
-    return sequenceStart
-  const before = run.charCodeAt(cut - 1)
-  // A high surrogate just before the cut means the cut falls inside one character.
-  return before >= 0xd800 && before <= 0xdbff ? cut - 1 : cut
+  return expandToWholeToken(text, earliest)
+}
+
+/** Where a token-drop scan sits inside a terminal escape sequence, or `'none'` outside one. */
+type SequencePhase = 'none' | 'esc' | 'escInter' | 'csiParams' | 'csiInter'
+
+/** One character transition of an open terminal escape sequence while dropping an oversized token. */
+type SequenceStep = 'csiParams' | 'csiInter' | 'escInter' | 'complete' | 'abort'
+
+/** Escape-sequence parser state kept while dropping an oversized token so blank intermediates do not end the drop early and zero dropped bytes are ever retained or re-emitted. */
+type TokenDropSequence = {
+  /** Current position in an escape sequence, or `'none'` outside one. */
+  phase: SequencePhase
+  /** Whether the active unfinished sequence has consumed a blank intermediate (`' '`), so its completion or abort is a clean word boundary where output resumes. */
+  sawBlank: boolean
+}
+
+/**
+ * Says whether a character code is a CSI parameter byte (`0`–`?`, `0x30`–`0x3F`).
+ * Called by {@link stepCsiSequence}.
+ * @param code - UTF-16 code unit.
+ * @returns `true` for parameter bytes.
+ * @example isSequenceParam('1'.charCodeAt(0)) // => true
+ */
+function isSequenceParam(code: number): boolean {
+  return code >= 0x30 && code <= 0x3f
+}
+
+/**
+ * Says whether a character code is a terminal escape intermediate byte (space through `/`, `0x20`–`0x2F`).
+ * Called by {@link tokenDropSequenceFrom}, {@link stepEscSequence} and {@link stepCsiSequence}.
+ * @param code - UTF-16 code unit.
+ * @returns `true` for intermediate bytes.
+ * @example isSequenceIntermediate(' '.charCodeAt(0)) // => true
+ */
+function isSequenceIntermediate(code: number): boolean {
+  return code >= 0x20 && code <= 0x2f
+}
+
+/**
+ * Says whether a character code is a CSI final byte (`@`–`~`, `0x40`–`0x7E`).
+ * Called by {@link stepCsiSequence}.
+ * @param code - UTF-16 code unit.
+ * @returns `true` for CSI final bytes.
+ * @example isCsiFinal('q'.charCodeAt(0)) // => true
+ */
+function isCsiFinal(code: number): boolean {
+  return code >= 0x40 && code <= 0x7e
+}
+
+/**
+ * Says whether a character code is a two-part escape final byte (`0`–`~`, `0x30`–`0x7E`).
+ * Called by {@link stepEscSequence}.
+ * @param code - UTF-16 code unit.
+ * @returns `true` for two-part escape final bytes.
+ * @example isTwoPartFinal('F'.charCodeAt(0)) // => true
+ */
+function isTwoPartFinal(code: number): boolean {
+  return code >= 0x30 && code <= 0x7e
+}
+
+/**
+ * Advances a two-part escape (`ESC` or `ESC` + intermediates) by one character code during token drop.
+ * Called by {@link stepSequence}.
+ * @param phase - Current two-part escape phase.
+ * @param code - Next UTF-16 code unit.
+ * @returns Next open phase, `'complete'` on a final byte, or `'abort'` on any other character.
+ * @example stepEscSequence('esc', '['.charCodeAt(0)) // => 'csiParams'
+ */
+function stepEscSequence(
+  phase: 'esc' | 'escInter',
+  code: number,
+): SequenceStep {
+  if (phase === 'esc' && code === 0x5b) return 'csiParams'
+  if (isSequenceIntermediate(code)) return 'escInter'
+  return isTwoPartFinal(code) ? 'complete' : 'abort'
+}
+
+/**
+ * Advances a CSI sequence (`ESC [` or U+009B, parameters, intermediates) by one character code during token drop.
+ * Called by {@link stepSequence}.
+ * @param phase - Current CSI phase.
+ * @param code - Next UTF-16 code unit.
+ * @returns Next open phase, `'complete'` on a final byte, or `'abort'` on any other character.
+ * @example stepCsiSequence('csiParams', ' '.charCodeAt(0)) // => 'csiInter'
+ */
+function stepCsiSequence(
+  phase: 'csiParams' | 'csiInter',
+  code: number,
+): SequenceStep {
+  if (phase === 'csiParams' && isSequenceParam(code)) return 'csiParams'
+  if (isSequenceIntermediate(code)) return 'csiInter'
+  return isCsiFinal(code) ? 'complete' : 'abort'
+}
+
+/**
+ * Dispatches one character code to {@link stepEscSequence} or {@link stepCsiSequence} according to `phase`.
+ * Called by {@link stepTokenDropChar}.
+ * @param phase - Active non-`'none'` escape-sequence phase.
+ * @param code - Next UTF-16 code unit.
+ * @returns The transition step.
+ * @example stepSequence('csiInter', 'q'.charCodeAt(0)) // => 'complete'
+ */
+function stepSequence(
+  phase: Exclude<SequencePhase, 'none'>,
+  code: number,
+): SequenceStep {
+  return phase === 'esc' || phase === 'escInter'
+    ? stepEscSequence(phase, code)
+    : stepCsiSequence(phase, code)
+}
+
+/**
+ * Reads the unfinished escape-sequence parser state at the end of an overflowing token without retaining any dropped bytes.
+ * Why: if an overflow ends inside `ESC[123456` and the next chunk begins with ` q`, tracking parser state lets the drop consume the sequence through `q` and resume right after `q` without emitting `123456`. Called by {@link createOutputRedactor} in `failClosed`.
+ * @param overflow - The held text that outgrew the hold and is being replaced by {@link REDACTION_MASK}.
+ * @returns Initial {@link TokenDropSequence} for subsequent chunks.
+ * @example tokenDropSequenceFrom('ghp_xxx\u001b[123456') // => { phase: 'csiParams', sawBlank: false }
+ */
+function tokenDropSequenceFrom(overflow: string): TokenDropSequence {
+  const introducer = unfinishedSequenceStart(overflow, overflow.length)
+  if (introducer === undefined) return { phase: 'none', sawBlank: false }
+  const open = overflow.slice(introducer)
+  const sawBlank = open.includes(' ')
+  if (open.startsWith('\u001b[') || open.startsWith('\u009b')) {
+    const phase = isSequenceIntermediate(open.charCodeAt(open.length - 1))
+      ? 'csiInter'
+      : 'csiParams'
+    return { phase, sawBlank }
+  }
+  return { phase: open.length > 1 ? 'escInter' : 'esc', sawBlank }
+}
+
+/**
+ * Handles one character while outside any escape sequence during token drop: opens a new sequence on `ESC` or U+009B, ends the drop on whitespace, or keeps dropping.
+ * Called by {@link stepTokenDropChar} and {@link finishTokenDropSequence}.
+ * @param state - Active parser state, mutated when a new introducer starts.
+ * @param character - Single-character string at `index`.
+ * @param code - UTF-16 code unit of `character`.
+ * @param index - Position of `character` in the current chunk.
+ * @returns `index` when `character` is whitespace ending the dropped token, or `undefined` to keep dropping.
+ * @example stepOutsideSequence({ phase: 'none', sawBlank: false }, ' ', 0x20, 3) // => 3
+ */
+function stepOutsideSequence(
+  state: TokenDropSequence,
+  character: string,
+  code: number,
+  index: number,
+): number | undefined {
+  if (code === 0x1b) {
+    state.phase = 'esc'
+    return undefined
+  }
+  if (code === 0x9b) {
+    state.phase = 'csiParams'
+    return undefined
+  }
+  return /\s/.test(character) ? index : undefined
+}
+
+/**
+ * Completes or aborts an open escape sequence during token drop, resuming only when that sequence consumed a blank intermediate (or when an aborting character outside a blank-bearing sequence is whitespace).
+ * Why: a non-blank color code inside a URL password (`scheme://user:...\u001b[31mSECRET@host`) must keep dropping, while a blank-bearing sequence (`ESC[2 q`) marks a word boundary after its final byte so a following token starts at index 0. Called by {@link stepTokenDropChar}.
+ * @param state - Active parser state, reset to `'none'`.
+ * @param step - `'complete'` or `'abort'`.
+ * @param character - Single-character string at `index`.
+ * @param code - UTF-16 code unit of `character`.
+ * @param index - Position of `character` in the current chunk.
+ * @returns The chunk index where normal output resumes, or `undefined` to keep dropping.
+ * @example finishTokenDropSequence({ phase: 'csiInter', sawBlank: true }, 'complete', 'q', 0x71, 1) // => 2
+ */
+function finishTokenDropSequence(
+  state: TokenDropSequence,
+  step: 'complete' | 'abort',
+  character: string,
+  code: number,
+  index: number,
+): number | undefined {
+  const resume = state.sawBlank
+  state.phase = 'none'
+  state.sawBlank = false
+  // After a blank intermediate, a complete sequence ends at `index + 1`; an aborting character starts fresh at `index`.
+  if (resume) return step === 'complete' ? index + 1 : index
+  return step === 'abort'
+    ? stepOutsideSequence(state, character, code, index)
+    : undefined
+}
+
+/**
+ * Advances token-drop escape-sequence state by one character of a fresh chunk.
+ * Called by {@link dropTokenChunk}.
+ * @param state - Active parser state, mutated in place.
+ * @param character - Single-character string at `index`.
+ * @param index - Position of `character` in the current chunk.
+ * @returns The chunk index where output resumes, or `undefined` while this character is dropped.
+ * @example stepTokenDropChar({ phase: 'csiParams', sawBlank: false }, ' ', 0) // => undefined
+ */
+function stepTokenDropChar(
+  state: TokenDropSequence,
+  character: string,
+  index: number,
+): number | undefined {
+  const code = character.charCodeAt(0)
+  if (state.phase === 'none')
+    return stepOutsideSequence(state, character, code, index)
+  const step = stepSequence(state.phase, code)
+  if (step === 'complete' || step === 'abort')
+    return finishTokenDropSequence(state, step, character, code, index)
+  state.phase = step
+  if (code === 0x20) state.sawBlank = true
+  return undefined
+}
+
+/**
+ * Drops continuing characters of an oversized token across one chunk until the first whitespace outside an escape sequence or the end of a blank-bearing escape sequence.
+ * Why: keeps dropped bytes out of output while preventing a blank intermediate inside `ESC[2 q` from splitting the sequence and leaving a following token glued to `q`. Called by {@link createOutputRedactor} while `dropping === 'token'`.
+ * @param state - Parser state carried across chunks, mutated in place.
+ * @param chunk - Fresh text arriving during token drop.
+ * @returns The slice of `chunk` where output resumes (may be `''` when a blank-bearing sequence ended on the last character of `chunk`), or `undefined` while the whole chunk belongs to the dropped token.
+ * @example dropTokenChunk({ phase: 'csiParams', sawBlank: false }, ' qghp_abc\n') // => 'ghp_abc\n'
+ */
+function dropTokenChunk(
+  state: TokenDropSequence,
+  chunk: string,
+): string | undefined {
+  for (let index = 0; index < chunk.length; index++) {
+    const resumeAt = stepTokenDropChar(state, chunk.charAt(index), index)
+    if (resumeAt !== undefined) return chunk.slice(resumeAt)
+  }
+  return undefined
 }
 
 /** An oversized private-key block being dropped: how many of its characters were dropped, its last characters (kept only to find an END marker split across chunks, never released or counted again), and whether the dropped text ended at a line break. */
@@ -387,16 +744,16 @@ function maskHeldStart(held: string): string {
   const completeUrl =
     URL_CLOSED_BY_PORT.exec(fromStart) ??
     URL_ENDING_IN_HOST_PORT.exec(fromStart)
-  // A URL that a port closes holds no password once no more output can come; only the rest may still be a cut secret.
-  if (completeUrl)
-    return (
-      redactSecretText(held.slice(0, start.index + completeUrl[0].length)) +
-      maskHeldStart(fromStart.slice(completeUrl[0].length))
-    )
+  // A URL that a port closes holds no password once no more output can come; only the rest may still be a cut secret, cut outside any sequence so a sequence inside the host keeps its introducer.
+  if (completeUrl) {
+    const cut = cutOutsideSequence(held, start.index + completeUrl[0].length)
+    return redactSecretText(cut.released) + maskHeldStart(cut.held)
+  }
+  const cut = cutOutsideSequence(held, start.index)
   return (
-    redactSecretText(held.slice(0, start.index)) +
+    redactSecretText(cut.released) +
     REDACTION_MASK +
-    (fromStart.match(CONTROL_SEQUENCE) ?? []).join('')
+    (cut.held.match(CONTROL_SEQUENCE) ?? []).join('')
   )
 }
 
@@ -419,7 +776,7 @@ function opensPrivateKeyBlock(overflow: string): boolean {
 
 /**
  * Makes the stateful redactor of one output channel (stdout or stderr), so a secret split over chunks is still masked before the output is cut, split or saved.
- * Each write releases its text up to and including the last whitespace character; the word after it waits for more text ({@link holdStart}), so every token, URL and query value is judged whole, also when a chunk ends right after its first character. A word shows once a blank, a line break or the stream's end completes it. An unfinished line that may still become a Cookie or Authorization line waits for its break, a `Bearer` word for its token, an unfinished terminal escape sequence for its end (a complete one that holds a blank waits with the word right after it) and a private-key block for its END marker. What waits is bounded by {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}; past that, held text with a secret start, or a line that still looks like a credential, fails closed (released as {@link REDACTION_MASK}, the rest of that token, line or private-key block dropped) and any other run is released with a short carry. Called by {@link captureProcessOutput}, the development server launcher, {@link maskSavedOutputEntries}, {@link createBuildOutputTail} and {@link OwnedRustTestRun} for each channel, before any truncation or event split.
+ * Each write releases its text up to and including the last whitespace character; the word after it waits for more text ({@link holdStart}), so every token, URL and query value is judged whole, also when a chunk ends right after its first character. A word shows once a blank, a line break or the stream's end completes it. An unfinished line that may still become a Cookie or Authorization line waits for its break, a `Bearer` word for its token, an unfinished terminal escape sequence for its end (capped at {@link OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS} code units total, introducer included, when a write or the hold limit cuts it; a complete one that holds a blank waits with the word right after it) and a private-key block for its END marker. What waits is bounded by {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS}; past that, held text with a secret start, or a line that still looks like a credential, fails closed (released as {@link REDACTION_MASK}, the rest of that token, line or private-key block dropped) and any other run is released with a short carry cut outside any escape sequence ({@link cutOutsideSequence}). Called by {@link captureProcessOutput}, the development server launcher, {@link maskSavedOutputEntries}, {@link createBuildOutputTail} and {@link OwnedRustTestRun} for each channel, before any truncation or event split.
  * @returns A fresh {@link OutputRedactor}; one per channel, never shared.
  * @example
  * const redactor = createOutputRedactor()
@@ -435,8 +792,9 @@ export function createOutputRedactor(): OutputRedactor {
     headerArrayDepth: 0,
     listIndex: undefined,
   }
-  // Set after an overflow: the rest of the oversized token (until whitespace), line (until its break) or private-key block is dropped; `held` stays empty meanwhile.
+  // Set after an overflow: the rest of the oversized token (until whitespace outside a sequence, or after a blank-bearing sequence ends), line (until its break) or private-key block is dropped; `held` stays empty meanwhile.
   let dropping: 'token' | 'line' | 'block' | undefined
+  let tokenDrop: TokenDropSequence = { phase: 'none', sawBlank: false }
   const block: DroppedBlock = { droppedChars: 0, tail: '', atLineStart: false }
 
   /**
@@ -498,9 +856,12 @@ export function createOutputRedactor(): OutputRedactor {
     const masked = shapeAndRedact(released) + REDACTION_MASK
     // The dropped text may have held elements of a list, so the position of the next one is no longer known; reset after the release, whose own scan sets the position again.
     carry = { ...carry, listIndex: undefined }
-    // Only a private-key header (or one not yet closed) opens a block; a credential line is dropped to its break, any other run is a token dropped to the next whitespace.
+    // Only a private-key header (or one not yet closed) opens a block; a credential line is dropped to its break, any other run is a token dropped while tracking escape-sequence parser state without retaining dropped bytes.
     if (!opensPrivateKeyBlock(overflow)) {
       dropping = isCredentialLine ? 'line' : 'token'
+      tokenDrop = isCredentialLine
+        ? { phase: 'none', sawBlank: false }
+        : tokenDropSequenceFrom(overflow)
       return masked
     }
     dropping = 'block'
@@ -536,26 +897,28 @@ export function createOutputRedactor(): OutputRedactor {
     )
     if (isCredentialLine || SECRET_START.test(held))
       return failClosed(released, isCredentialLine)
-    // No secret start in the run: release it, keeping a short carry so a start cut by the release is still seen whole.
+    // No secret start in the run: release it, keeping a short carry outside any escape sequence or surrogate pair so a secret start cut by the release is still seen whole.
     const run = held
-    const cut = carryStart(run)
-    held = run.slice(cut)
-    return shapeAndRedact(released + run.slice(0, cut))
+    const carryCut = cutOutsideSequence(
+      run,
+      Math.max(0, run.length - OUTPUT_REDACTION_CARRY_CHARS),
+    )
+    held = carryCut.held
+    return shapeAndRedact(released + carryCut.released)
   }
 
   /**
-   * Releases what can be released of `text`, holding the last word and any other possible secret ({@link holdStart}) and failing closed past the hold limit.
+   * Releases what can be released of `text`, holding the last word and any other possible secret ({@link holdStart}) cut outside any escape sequence ({@link cutOutsideSequence}), and failing closed past the hold limit.
    * @param text - Held text plus new text, outside any drop.
    * @returns The redacted text safe to release now.
    * @example release('ok ghp_abc') // => 'ok ' (the token is held)
    */
   function release(text: string): string {
-    const split = holdStart(text)
-    const released = text.slice(0, split)
-    held = text.slice(split)
+    const split = cutOutsideSequence(text, holdStart(text))
+    held = split.held
     if (held.length > OUTPUT_REDACTION_HOLD_LIMIT_CHARS)
-      return releaseOverflow(text, released)
-    return shapeAndRedact(released)
+      return releaseOverflow(text, split.released)
+    return shapeAndRedact(split.released)
   }
 
   const write = (text: string): string => {
@@ -567,14 +930,13 @@ export function createOutputRedactor(): OutputRedactor {
       return release(rest)
     }
     if (dropping === 'token') {
-      const tokenRest = /^\S*/.exec(text)?.[0] ?? ''
-      const after = text.slice(tokenRest.length)
-      if (!after) return ''
+      const rest = dropTokenChunk(tokenDrop, text)
+      if (rest === undefined) return ''
       dropping = undefined
-      return release(after)
+      return release(rest)
     }
     if (dropping === 'line') {
-      // The line's break is released with the text after it.
+      // The line's break is released with the text after it; `\r` and `\n` end any escape sequence without rewinding into dropped bytes.
       const lineEnd = text.search(/[\r\n]/)
       if (lineEnd === -1) return ''
       dropping = undefined
@@ -587,6 +949,7 @@ export function createOutputRedactor(): OutputRedactor {
     const rest = dropping === undefined ? held : ''
     held = ''
     dropping = undefined
+    tokenDrop = { phase: 'none', sawBlank: false }
     const shaped = maskSecretShapesInOutput(
       rest,
       carry.afterHeaderName,

@@ -3831,6 +3831,9 @@ export const OUTPUT_REDACTION_HOLD_LIMIT_CHARS = 8_192
 /** The characters kept back when an over-long run shows no secret shape is released, so a secret marker cut by the release is still seen whole ({@link createOutputRedactor}). */
 export const OUTPUT_REDACTION_CARRY_CHARS = 16
 
+/** The most code units of an unfinished terminal escape sequence kept across a cut (introducer included, so `ESC[` keeps at most 4,094 trailing code units and U+009B or `ESC` keeps at most 4,095); characters between the introducer and that tail are dropped so the held carry stays well below {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS} ({@link createOutputRedactor}). */
+export const OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS = 4_096
+
 /** The longest single word of an unfinished output line that an output redactor holds back from the line's start, indentation included, while it may be the start of an Authorization scheme or a secret cookie name before its `=`, so the rest of its line is judged with it ({@link createOutputRedactor}); a cookie name is shorter than this. */
 export const OUTPUT_REDACTION_FIRST_WORD_HOLD_CHARS = 64
 
