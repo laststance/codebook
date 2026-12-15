@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict'
-import { symlink } from 'node:fs/promises'
+import { mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
-import type { StudyError } from '../errors'
+import { StudyError } from '../errors'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture } from '../rustTestRuntimeTypes'
+import { verifyRustBinaryIdentity } from '../utils/buildRustTestBinary'
 import { buildRustTestHistoryHeader } from '../utils/buildRustTestHistoryHeader'
 import {
   type CheckedRustStop,
   planRustTestExecution,
 } from '../utils/planRustTestExecution'
+import type { FileIdentity } from '../utils/readFileIdentity'
+import type * as VerifyRustBinaryForLaunchModule from '../utils/verifyRustBinaryForLaunch'
+import { verifyRustBinaryForLaunch } from '../utils/verifyRustBinaryForLaunch'
 import type {
   RustLldbEditorApi,
   RustLldbLaunchInput,
@@ -20,6 +26,8 @@ import type {
 
 import { fakeLldbEditor, type FakeDapScript } from './utils/fakeLldbDap'
 import { createLibraryClock } from './utils/libraryRouteFixture'
+import { loadModule } from './utils/loadModule'
+import { removeTestFolder } from './utils/removeTestFolder'
 import { createRustSpawner } from './utils/rustCommandSpawner'
 import {
   createRustWorkspace,
@@ -469,4 +477,196 @@ test('a field read that times out says a declared value was not read, and a Loca
       },
     ],
   )
+})
+
+/**
+ * Starts the real debugger on a test binary the run checked, as the run launches it, and gives what the launch threw, the fake `lldb-dap` and the failures the run heard.
+ * @param binary - The binary's path and the identity {@link verifyRustBinaryForLaunch} returned for it.
+ */
+async function launchCheckedBinary(binary: {
+  path: string
+  identity: FileIdentity
+}) {
+  const fake = await fakeLldbEditor(LOCALS)
+  const debug = new fake.debuggerModule.VscodeRustLldbDebugger(
+    fake.host,
+    fake.editor as unknown as RustLldbEditorApi,
+    { canonicalizePath: async (path) => path, launchTimeoutMs: 5_000 },
+  )
+  const failed: StudyError[] = []
+  const input: RustLldbLaunchInput = {
+    runId: 'rust-run-1',
+    workspace: '/repo',
+    cwd: '/repo',
+    environment: { PATH: '/usr/bin:/bin' },
+    adapterEnvironment: { PATH: '/usr/bin:/bin' },
+    lldbDapExecutable: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
+    executable: binary.path,
+    executableIdentity: binary.identity,
+    testName: 'analyze::tests::unused_export_is_reported',
+    stops: [STOP_WITHOUT_VALUES],
+    initCommands: [],
+    citedSources: [CITED_SOURCE],
+    onOutput: () => undefined,
+    onDeclaredStop: () => undefined,
+    onLearnerPause: () => undefined,
+    onResumed: () => undefined,
+    onEnded: () => undefined,
+    onFailed: (error) => failed.push(error),
+  }
+  const launchError = await debug
+    .launch(input, new AbortController().signal)
+    .then(
+      () => undefined,
+      (error: unknown) => error as StudyError,
+    )
+  const [dap] = fake.adapters
+  assert.ok(dap, 'no lldb-dap was spawned')
+  return { launchError, dap, failed }
+}
+
+/** The bytes of the stand-in compiled Rust test binary written by the launch-check tests. */
+const CHECKED_BINARY_TEXT = 'checked test binary\n'
+
+/** The SHA-256 of {@link CHECKED_BINARY_TEXT}. */
+const CHECKED_BINARY_SHA256 =
+  '13bc2344e1e9184c248c1687dc00de143cf29c55002cb22d6d577532ffa05a1e'
+
+// protects=the identity the run's own check returns (verifyRustBinaryForLaunch, read around the hash) is the one the launch gate compares: a binary another build writes after that check and before the test is released refuses the run as binary-changed, and the editor's configurationDone never reaches lldb-dap (ship review pass 1, finding on verifyRustBinaryForLaunch.ts line 31: only hand-built identities reached the refusal); fails_when=the gate releases the test although the checked file changed, or the check's identity is not what the gate compares; no_claim=a write after the gate's read and before lldb-dap opens the file
+test('a test binary written after the run checked it refuses the run as binary-changed at the launch gate', async (context) => {
+  // Arrange
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-rust-checked-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  const path = join(folder, 'fallow_core-1a2b3c')
+  await writeFile(path, CHECKED_BINARY_TEXT)
+  const identity = await verifyRustBinaryForLaunch(path, CHECKED_BINARY_SHA256)
+  // Another build writes the binary between the run's check and the launch gate.
+  await writeFile(path, 'another build wrote this binary\n')
+
+  // Act
+  const { launchError, dap, failed } = await launchCheckedBinary({
+    path,
+    identity,
+  })
+
+  // Assert
+  assert.equal(launchError?.code, 'RUST_TEST_FAILED')
+  assert.deepEqual(plain(launchError?.details), { reason: 'binary-changed' })
+  assert.equal(failed[0], launchError)
+  assert.equal(dap.commands().includes('configurationDone'), false)
+})
+
+// protects=verifyRustBinaryForLaunch reads the file identity before hashing and compares it after hashing: a binary another build rewrites while it is hashed is refused as binary-changed instead of returning the rewritten file's identity (ship review pass 1, finding on verifyRustBinaryForLaunch.ts line 31); fails_when=the identity is read after the hash or the post-hash identity comparison is skipped; no_claim=a rewrite that leaves device, inode, size and nanosecond mtime equal
+test('a test binary rewritten while its hash is checked refuses the launch as binary-changed', async (context) => {
+  // Arrange
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-rust-checked-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  const path = join(folder, 'fallow_core-1a2b3c')
+  await writeFile(path, CHECKED_BINARY_TEXT)
+  const verifyModule = await loadModule<typeof VerifyRustBinaryForLaunchModule>(
+    resolve(__dirname, '../utils/verifyRustBinaryForLaunch.js'),
+    {
+      './buildRustTestBinary': {
+        verifyRustBinaryIdentity: async (
+          executable: string,
+          expectedSha256: string,
+        ) => {
+          await verifyRustBinaryIdentity(executable, expectedSha256)
+          // Another build overwrites the binary while the hash step completes.
+          await writeFile(executable, 'another build wrote this binary\n')
+        },
+      },
+    },
+  )
+
+  // Act
+  const refusal = await verifyModule
+    .verifyRustBinaryForLaunch(path, CHECKED_BINARY_SHA256)
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'RUST_TEST_FAILED')
+  assert.equal(
+    refusal.message,
+    'Compiled Rust test binary changed while Codebook checked it; start a new run.',
+  )
+  assert.deepEqual(plain(refusal.details), { reason: 'binary-changed' })
+})
+
+// protects=verifyRustBinaryForLaunch refuses when no file existed at the pre-hash identity read even if one with matching bytes appeared before the hash ran (the !identity guard in verifyRustBinaryForLaunch.ts line 25); fails_when=a missing initial identity is accepted without throwing binary-changed; no_claim=OS directory entry caching
+test('a test binary created only while its hash is checked refuses the launch as binary-changed', async (context) => {
+  // Arrange
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-rust-checked-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  const path = join(folder, 'fallow_core-1a2b3c')
+  const verifyModule = await loadModule<typeof VerifyRustBinaryForLaunchModule>(
+    resolve(__dirname, '../utils/verifyRustBinaryForLaunch.js'),
+    {
+      './buildRustTestBinary': {
+        verifyRustBinaryIdentity: async (
+          executable: string,
+          expectedSha256: string,
+        ) => {
+          // The file did not exist when readFileIdentity ran; it appears just before the hash step.
+          await writeFile(executable, CHECKED_BINARY_TEXT)
+          await verifyRustBinaryIdentity(executable, expectedSha256)
+        },
+      },
+    },
+  )
+
+  // Act
+  const refusal = await verifyModule
+    .verifyRustBinaryForLaunch(path, CHECKED_BINARY_SHA256)
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'RUST_TEST_FAILED')
+  assert.equal(
+    refusal.message,
+    'Compiled Rust test binary changed while Codebook checked it; start a new run.',
+  )
+  assert.deepEqual(plain(refusal.details), { reason: 'binary-changed' })
+})
+
+// protects=verifyRustBinaryForLaunch refuses a missing binary path as binary-changed through its real hash check (ship review pass 1, finding on verifyRustBinaryForLaunch.ts line 31); fails_when=a missing binary passes or throws an unmapped error; no_claim=permission errors on unreadable directories
+test('a missing test binary refuses the launch check as binary-changed', async (context) => {
+  // Arrange
+  const folder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-rust-checked-')),
+  )
+  context.after(() => removeTestFolder(folder))
+  const missingPath = join(folder, 'missing-binary')
+
+  // Act
+  const refusal = await verifyRustBinaryForLaunch(
+    missingPath,
+    CHECKED_BINARY_SHA256,
+  ).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.ok(refusal instanceof StudyError)
+  assert.equal(refusal.code, 'RUST_TEST_FAILED')
+  assert.equal(
+    refusal.message,
+    'Compiled Rust test binary changed before launch; start a new run.',
+  )
+  assert.deepEqual(plain(refusal.details), { reason: 'binary-changed' })
 })
