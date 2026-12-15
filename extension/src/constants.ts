@@ -3840,6 +3840,12 @@ export const OUTPUT_REDACTION_FIRST_WORD_HOLD_CHARS = 64
 /** The characters of a dropped private-key body kept to find an END marker split across chunks ({@link createOutputRedactor}); longer than the longest END marker its bounded label allows (about 106 characters). */
 export const OUTPUT_REDACTION_END_MARKER_TAIL_CHARS = 128
 
+/** The maximum non-sequence suffix kept while dropping an oversized token to detect a multi-word credential opener (`Bearer`, `Basic`, `Authorization:`, `Cookie:`, `-----BEGIN`) right before horizontal whitespace ({@link createOutputRedactor}); never emitted. */
+export const OUTPUT_REDACTION_TOKEN_DROP_TAIL_CHARS = 32
+
+/** Maximum characters of a single pending `-----BEGIN <label>-----` PEM header line buffered during token drop to distinguish a private-key header from a public certificate ({@link createOutputRedactor}); never emitted. */
+export const OUTPUT_REDACTION_BEGIN_HEADER_LIMIT_CHARS = 120
+
 /** How far into a debugger preview value its type name or length prefix is looked for ({@link redactValuePreview}); a longer type name is read as a bare value. */
 export const PREVIEW_VALUE_PREFIX_LIMIT_CHARS = 128
 

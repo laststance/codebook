@@ -298,3 +298,40 @@ test('a slow tree probe that spends the remaining stop budget never grants a sec
   assert.deepEqual(dap.signals, [])
   assert.deepEqual(plain(stop), LLDB_DAP_MAY_STILL_RUN)
 })
+
+// protects=Codex Pass 2 fix check P3: performStop forwards its absolute monotonic endAt deadline through ClaimedLldbLaunch into terminateOwnedTree, so a scheduling delay between computing remaining deadlineMs and entering the adapter never reconstructs a second budget or signals lldb-dap; fails_when=performStop omits endAt or ClaimedLldbLaunch drops deadlineAtMs, causing terminateOwnedTree to compute a fresh deadline after the delay and send SIGTERM; no_claim=OS signal delivery latency once signalTree is called
+test('a delay before entering terminateOwnedTree honours the caller absolute deadline and sends no signal', async () => {
+  // Arrange
+  const harness = await stopBudgetHarness()
+  const originalRegisterLaunch = harness.host.registerLaunch.bind(harness.host)
+  let delayedEntry = false
+  harness.host.registerLaunch = (expected) => {
+    const registration = originalRegisterLaunch(expected)
+    return {
+      ...registration,
+      getClaimed: () => {
+        const claimed = registration.getClaimed()
+        if (!claimed) return undefined
+        return {
+          ...claimed,
+          terminateOwnedTree: async (deadlineMs, deadlineAtMs) => {
+            if (!delayedEntry) {
+              delayedEntry = true
+              spinPast(50)
+            }
+            return claimed.terminateOwnedTree(deadlineMs, deadlineAtMs)
+          },
+        }
+      },
+    }
+  }
+  const dap = await launched(harness)
+
+  // Act
+  const stop = await harness.debug.stop(30)
+
+  // Assert
+  assert.equal(delayedEntry, true)
+  assert.deepEqual(dap.signals, [])
+  assert.deepEqual(plain(stop), LLDB_DAP_MAY_STILL_RUN)
+})

@@ -611,6 +611,217 @@ test('an overflowing Bearer prefix keeps dropping across leading spaces and tabs
   assert.equal(outSaved.includes(bearerValue), false)
 })
 
+// protects=Codex Pass 2 fix check P1 (structural class fix): while dropping an oversized token, a multi-word credential opener (`Bearer`, `Basic`, `Authorization:`, `password:`, `-----BEGIN`) arriving after a completed escape sequence or split across the overflow boundary never resumes mid-credential in live or saved output; fails_when=token drop discards the opener label and exits at the space before the credential value, releasing the value unmasked; no_claim=a plain word followed by whitespace after an oversized token, which still resumes
+test('multi-word credential openers arriving inside or across an oversized token drop stay masked in live and saved output', () => {
+  // Arrange
+  const longToken = `ghp_${'x'.repeat(9_000)}`
+  const bearerCred = 'placeholder123'
+  const basicCred = 'dXNlcjpwYXNzMTIz'
+  const fieldSecret = 'my_demo_val_123'
+  const pemBody = 'QUJDQUJDQUJDQUJD'
+  const pemBegin = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ')
+  const pemEnd = ['-----END', 'PRIVATE KEY-----'].join(' ')
+  const afterEscapeBearerFirst = `${longToken}\u001b[2`
+  const afterEscapeBearerSecond = ` qBearer ${bearerCred} ok\n`
+  const splitOverflowBearer = [
+    `${longToken}\u001b[32mBear`,
+    `er ${bearerCred} ok\n`,
+  ]
+  const splitBlankSeqBearer = [
+    `${longToken}\u001b[2 qBear`,
+    `er ${bearerCred} ok\n`,
+  ]
+  const afterEscapeBasic = [
+    `${longToken}\u001b[2`,
+    ` qBasic ${basicCred}\nnext\n`,
+  ]
+  const afterEscapeAuthHeader = [
+    `${longToken}\u001b[2`,
+    ` qAuthorization: Basic ${basicCred}\nnext\n`,
+  ]
+  const afterEscapeKeyLabel = [
+    `${longToken}\u001b[2`,
+    ` qpassword: ${fieldSecret}\nnext\n`,
+  ]
+  const longKeyLabelFirst = `${longToken}\u001b[2`
+  const longKeyLabelSecond = ` qproduction_database_admin_password: ${fieldSecret}\nnext\n`
+  const aspSessionFirst = `${longToken}\u001b[2`
+  const aspSessionSecond = ` qASPSESSIONID${'a'.repeat(40)}: ${fieldSecret}\nnext\n`
+  const manyEscapeSequences = [
+    `${longToken}${'\u001b[0m'.repeat(10_000)}Bearer`,
+    ` ${bearerCred} ok\n`,
+  ]
+  const afterEscapePemBlock = [
+    `${longToken}\u001b[2`,
+    ` q${pemBegin}\n${pemBody}\n${pemEnd}\nnext\n`,
+  ]
+  const rsaEnd = ['-----END', 'RSA PRIVATE KEY-----'].join(' ')
+  const splitRsaPrivateKey = [
+    `${longToken}\u001b[2`,
+    ' q-----BEGIN ',
+    'RSA PRIVATE ',
+    `KEY-----\n${pemBody}\n${rsaEnd}\nnext\n`,
+  ]
+  const lineDropPemChunks = [
+    `${longToken}\u001b[2`,
+    ' qpassword: -----BEGIN ',
+    'PRIVATE ',
+    `KEY-----\n${pemBody}\n${pemEnd}\nnext\n`,
+  ]
+  const overlappingBeginChunks = [
+    `${longToken}\u001b[2`,
+    ` q-----BEGIN invalid ${pemBegin}\n${pemBody}\n${pemEnd}\nok\n`,
+  ]
+  const publicCertificate = [
+    `${longToken}\u001b[2`,
+    ' q-----BEGIN CERTIFICATE-----\nCERTBODY\n-----END CERTIFICATE-----\ndiagnostic ok\n',
+  ]
+  const savedAfterEscapeBearer: readonly NodeTestHistoryEntry[] = [
+    {
+      sequence: 1,
+      outputSequence: 1,
+      elapsedMs: 1,
+      type: 'output',
+      channel: 'stdout',
+      text: afterEscapeBearerFirst,
+    },
+    {
+      sequence: 2,
+      outputSequence: 2,
+      elapsedMs: 2,
+      type: 'output',
+      channel: 'stdout',
+      text: afterEscapeBearerSecond,
+    },
+  ]
+  const savedLongKeyLabel: readonly NodeTestHistoryEntry[] = [
+    {
+      sequence: 1,
+      outputSequence: 1,
+      elapsedMs: 1,
+      type: 'output',
+      channel: 'stdout',
+      text: longKeyLabelFirst,
+    },
+    {
+      sequence: 2,
+      outputSequence: 2,
+      elapsedMs: 2,
+      type: 'output',
+      channel: 'stdout',
+      text: longKeyLabelSecond,
+    },
+  ]
+  const savedAspSession: readonly NodeTestHistoryEntry[] = [
+    {
+      sequence: 1,
+      outputSequence: 1,
+      elapsedMs: 1,
+      type: 'output',
+      channel: 'stdout',
+      text: aspSessionFirst,
+    },
+    {
+      sequence: 2,
+      outputSequence: 2,
+      elapsedMs: 2,
+      type: 'output',
+      channel: 'stdout',
+      text: aspSessionSecond,
+    },
+  ]
+  const savedLineDropPem: readonly NodeTestHistoryEntry[] =
+    lineDropPemChunks.map((text, position) => ({
+      sequence: position + 1,
+      outputSequence: position + 1,
+      elapsedMs: position + 1,
+      type: 'output',
+      channel: 'stdout',
+      text,
+    }))
+
+  // Act
+  const outEscapeBearer = releaseAll([
+    afterEscapeBearerFirst,
+    afterEscapeBearerSecond,
+  ])
+  const outSplitBearer = releaseAll(splitOverflowBearer)
+  const outSplitBlankSeqBearer = releaseAll(splitBlankSeqBearer)
+  const outEscapeBasic = releaseAll(afterEscapeBasic)
+  const outEscapeAuthHeader = releaseAll(afterEscapeAuthHeader)
+  const outEscapeKeyLabel = releaseAll(afterEscapeKeyLabel)
+  const outLongKeyLabel = releaseAll([longKeyLabelFirst, longKeyLabelSecond])
+  const outAspSession = releaseAll([aspSessionFirst, aspSessionSecond])
+  const outManyEscapeSequences = releaseAll(manyEscapeSequences)
+  const outEscapePemBlock = releaseAll(afterEscapePemBlock)
+  const outSplitRsaKey = releaseAll(splitRsaPrivateKey)
+  const outLineDropPem = releaseAll(lineDropPemChunks)
+  const outOverlappingBegin = releaseAll(overlappingBeginChunks)
+  const outPublicCert = releaseAll(publicCertificate)
+  const outSavedEscapeBearer = maskSavedOutputEntries(savedAfterEscapeBearer)
+    .flatMap((entry) => (entry.type === 'output' ? [entry.text] : []))
+    .join('')
+  const outSavedLongKeyLabel = maskSavedOutputEntries(savedLongKeyLabel)
+    .flatMap((entry) => (entry.type === 'output' ? [entry.text] : []))
+    .join('')
+  const outSavedAspSession = maskSavedOutputEntries(savedAspSession)
+    .flatMap((entry) => (entry.type === 'output' ? [entry.text] : []))
+    .join('')
+  const outSavedLineDropPem = maskSavedOutputEntries(savedLineDropPem)
+    .flatMap((entry) => (entry.type === 'output' ? [entry.text] : []))
+    .join('')
+
+  // Assert
+  assert.equal(outEscapeBearer, '[masked] ok\n')
+  assert.equal(outEscapeBearer.includes(bearerCred), false)
+  assert.equal(outSplitBearer, '[masked] ok\n')
+  assert.equal(outSplitBearer.includes(bearerCred), false)
+  assert.equal(outSplitBlankSeqBearer, '[masked]\u001b[2 qBearer [masked] ok\n')
+  assert.equal(outSplitBlankSeqBearer.includes(bearerCred), false)
+  assert.equal(outEscapeBasic, '[masked]\nnext\n')
+  assert.equal(outEscapeBasic.includes(basicCred), false)
+  assert.equal(outEscapeAuthHeader, '[masked]\nnext\n')
+  assert.equal(outEscapeAuthHeader.includes(basicCred), false)
+  assert.equal(outEscapeKeyLabel, '[masked]\nnext\n')
+  assert.equal(outEscapeKeyLabel.includes(fieldSecret), false)
+  assert.equal(outLongKeyLabel, '[masked]\nnext\n')
+  assert.equal(outLongKeyLabel.includes(fieldSecret), false)
+  assert.equal(outAspSession, '[masked]\nnext\n')
+  assert.equal(outAspSession.includes(fieldSecret), false)
+  assert.equal(outManyEscapeSequences, '[masked] ok\n')
+  assert.equal(outManyEscapeSequences.includes(bearerCred), false)
+  assert.equal(outEscapePemBlock, '[masked]\nnext\n')
+  assert.equal(outEscapePemBlock.includes(pemBody), false)
+  assert.equal(outSplitRsaKey, '[masked]\nnext\n')
+  assert.equal(outSplitRsaKey.includes(pemBody), false)
+  assert.equal(outLineDropPem, '[masked]\nnext\n')
+  assert.equal(outLineDropPem.includes(pemBody), false)
+  assert.equal(outOverlappingBegin, '[masked]\nok\n')
+  assert.equal(outOverlappingBegin.includes(pemBody), false)
+  // Every split inside `-----BEGIN` right at an overflowing credential-line boundary must still promote to block drop.
+  const beginMarker = '-----BEGIN'
+  for (let cut = 1; cut < beginMarker.length; cut++) {
+    const outCredentialSplit = releaseAll([
+      `Cookie: sid=${'x'.repeat(9_000)}${beginMarker.slice(0, cut)}`,
+      `${beginMarker.slice(cut)} PRIVATE KEY-----\n${pemBody}\n${pemEnd}\nnext\n`,
+    ])
+    assert.equal(outCredentialSplit, '[masked]\nnext\n')
+    assert.equal(outCredentialSplit.includes(pemBody), false)
+  }
+  assert.equal(
+    outPublicCert,
+    '[masked]\nCERTBODY\n-----END CERTIFICATE-----\ndiagnostic ok\n',
+  )
+  assert.equal(outSavedEscapeBearer, '[masked] ok\n')
+  assert.equal(outSavedEscapeBearer.includes(bearerCred), false)
+  assert.equal(outSavedLongKeyLabel, '[masked]\nnext\n')
+  assert.equal(outSavedLongKeyLabel.includes(fieldSecret), false)
+  assert.equal(outSavedAspSession, '[masked]\nnext\n')
+  assert.equal(outSavedAspSession.includes(fieldSecret), false)
+  assert.equal(outSavedLineDropPem, '[masked]\nnext\n')
+  assert.equal(outSavedLineDropPem.includes(pemBody), false)
+})
+
 // protects=stream-end handling inside and right after an over-long escape sequence, and stream-end URL authority cut when a URL host holds U+009B (`http://\u009b:1234/x<token>`); fails_when=stream end releases the token after a port-closed URL whose host opened an 8-bit sequence, or fails to mask a token right after an over-long sequence; no_claim=a non-secret plain suffix after an over-long sequence, which stays readable
 test('stream end handles over-long sequences and a port-closed URL whose host opens an 8-bit sequence', () => {
   // Arrange

@@ -1,10 +1,12 @@
 import {
+  OUTPUT_REDACTION_BEGIN_HEADER_LIMIT_CHARS,
   OUTPUT_REDACTION_BLOCK_DROP_LIMIT_CHARS,
   OUTPUT_REDACTION_CARRY_CHARS,
   OUTPUT_REDACTION_END_MARKER_TAIL_CHARS,
   OUTPUT_REDACTION_FIRST_WORD_HOLD_CHARS,
   OUTPUT_REDACTION_HOLD_LIMIT_CHARS,
   OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS,
+  OUTPUT_REDACTION_TOKEN_DROP_TAIL_CHARS,
   REDACTION_MASK,
 } from '../constants'
 
@@ -435,13 +437,35 @@ type SequencePhase = 'none' | 'esc' | 'escInter' | 'csiParams' | 'csiInter'
 /** One character transition of an open terminal escape sequence while dropping an oversized token. */
 type SequenceStep = 'csiParams' | 'csiInter' | 'escInter' | 'complete' | 'abort'
 
-/** Escape-sequence and Bearer-separator parser state kept while dropping an oversized token so blank intermediates inside a sequence and horizontal blanks after an overflowing `Bearer` do not end the drop early, and zero dropped bytes are ever retained or re-emitted. */
+/** Escape-sequence and multi-word credential opener state kept while dropping an oversized token so blank intermediates inside a sequence and multi-word openers (`Bearer`, `Basic`, `Authorization:`, `Cookie:`, `:`/`=` labels, `-----BEGIN`) arriving before horizontal whitespace never resume mid-credential; nothing in `tail` is ever emitted. */
 type TokenDropSequence = {
   /** Current position in an escape sequence, or `'none'` outside one. */
   phase: SequencePhase
-  /** True while an overflowing `Bearer` (or `Bearer[ \t]+`) is still waiting for its token body: horizontal blanks (`' '` / `'\t'`) keep dropping, `\r`/`\n` end the drop, and the first non-whitespace byte clears this flag and drops the token body. */
+  /** True while an overflowing or dropped `Bearer` opener is waiting for its token body across horizontal blanks (`' '` / `'\t'`). */
   awaitingBearerToken: boolean
+  /** Bounded non-sequence classification tail (at most {@link OUTPUT_REDACTION_TOKEN_DROP_TAIL_CHARS} units, with `\u0000` marking completed escape sequences as word boundaries), used solely to detect multi-word credential openers right before horizontal whitespace and never emitted. */
+  tail: string
 }
+
+/** Outcome of stepping or scanning a chunk during token drop: keep dropping, resume normal release at `index`/`rest`, or upgrade to line drop (optionally seeded with `-----BEGIN` so {@link createOutputRedactor}'s line dropper promotes any private-key header to block drop). */
+type TokenDropAction =
+  | { kind: 'stay' }
+  | { kind: 'resume'; index: number }
+  | { kind: 'upgrade-line'; index: number; lineSeed: string }
+
+/** Outcome of {@link dropTokenChunk} for one incoming chunk. */
+type TokenDropChunkOutcome =
+  | { kind: 'stay' }
+  | { kind: 'resume'; rest: string }
+  | { kind: 'upgrade-line'; rest: string; lineSeed: string }
+
+/** Multi-word `Bearer` opener at the end of a dropped token's non-sequence tail. */
+const TOKEN_DROP_BEARER_SUFFIX = /(?:^|[^A-Za-z0-9_])bearer$/i
+/** Multi-word Authorization or Cookie scheme/label without a `:`/`=` delimiter at the end of a dropped token's non-sequence tail. */
+const TOKEN_DROP_LINE_CREDENTIAL_SUFFIX =
+  /(?:^|[^A-Za-z0-9_])(?:basic|digest|negotiate|ntlm|token|(?:proxy-)?authorization|(?:set-)?cookie)$/i
+/** Private-key header opener at the end of a dropped token's non-sequence tail. */
+const TOKEN_DROP_PRIVATE_KEY_SUFFIX = /-----begin$/i
 
 /**
  * Says whether a character code is a CSI parameter byte (`0`–`?`, `0x30`–`0x3F`).
@@ -539,89 +563,204 @@ function stepSequence(
 }
 
 /**
- * Says whether an overflowing held text ended at a valid-boundary `Bearer` word or its following horizontal blanks (`Bearer[ \t]*`), so the next chunk's leading spaces or tabs still separate that `Bearer` from its token.
- * Why: `Bearer <token>` spans horizontal whitespace, so if `failClosed` fired right after `Bearer` or `Bearer `, ending token drop at the next chunk's leading `' '` or `'\t'` would release the token unmasked. Called by {@link tokenDropSequenceFrom}.
- * @param overflow - Held text that outgrew the hold and is being replaced by {@link REDACTION_MASK}.
- * @returns `true` when continuing horizontal blanks belong to the dropped Bearer credential.
- * @example awaitsBearerToken('x'.repeat(8_200) + ':Bearer ') // => true
+ * Appends one unit to a {@link TokenDropSequence}'s bounded classification tail without exceeding {@link OUTPUT_REDACTION_TOKEN_DROP_TAIL_CHARS}.
+ * Collapses consecutive `\u0000` sequence-boundary sentinels so repeated escape sequences cannot evict an immediately preceding credential opener. Called by {@link stepOutsideSequence} and {@link finishTokenDropSequence}.
+ * @param state - Active token-drop parser state, mutated in place.
+ * @param unit - Single non-sequence character or `\u0000` boundary sentinel.
+ * @example appendTokenDropTail({ phase: 'none', awaitingBearerToken: false, tail: '' }, 'B')
  */
-function awaitsBearerToken(overflow: string): boolean {
-  if (precedingBearerStart(overflow, overflow.length) !== undefined) return true
-  if (overflow.length < 6) return false
-  const bearerStart = overflow.length - 6
-  return (
-    overflow.slice(bearerStart).toLowerCase() === 'bearer' &&
-    isBearerBoundary(overflow, bearerStart)
-  )
+function appendTokenDropTail(state: TokenDropSequence, unit: string): void {
+  if (unit === '\u0000' && state.tail.endsWith('\u0000')) return
+  state.tail =
+    state.tail.length >= OUTPUT_REDACTION_TOKEN_DROP_TAIL_CHARS
+      ? state.tail.slice(
+          state.tail.length - OUTPUT_REDACTION_TOKEN_DROP_TAIL_CHARS + 1,
+        ) + unit
+      : state.tail + unit
 }
 
 /**
- * Reads the unfinished escape-sequence and Bearer-separator parser state at the end of an overflowing token without retaining any dropped bytes.
- * Why: if an overflow ends inside `ESC[123456]` or at `Bearer `, tracking parser state lets the drop keep consuming through the sequence and any continuing horizontal blanks before the token body without emitting dropped bytes or releasing a credential suffix. Called by {@link createOutputRedactor} in `failClosed`.
+ * Classifies whether a dropped token's bounded non-sequence tail ends in a multi-word credential opener (`-----BEGIN`, `Bearer`, Authorization/Cookie scheme, or any `:`/`=` key/header delimiter) right before horizontal whitespace.
+ * Why: failing closed to line drop on any `:` or `=` right before horizontal whitespace covers arbitrarily long header/cookie/field names (`production_database_admin_password:`, `ASPSESSIONID…:`) without length limits or name heuristics, while the seven fixed space-separated openers stay exact. Called by {@link stepOverflowChar} and {@link classifyTokenDropWhitespace}.
+ * @param tail - Bounded non-sequence tail with `\u0000` boundary sentinels.
+ * @returns `'block'`, `'bearer'`, `'line'`, or `undefined` when normal output may resume at whitespace.
+ * @example classifyTokenDropOpener('\u0000Bearer') // => 'bearer'
+ */
+function classifyTokenDropOpener(
+  tail: string,
+): 'bearer' | 'line' | 'block' | undefined {
+  const clean = tail.replace(/\u0000+$/, '')
+  if (TOKEN_DROP_PRIVATE_KEY_SUFFIX.test(clean)) return 'block'
+  if (TOKEN_DROP_BEARER_SUFFIX.test(clean)) return 'bearer'
+  if (clean.endsWith(':') || clean.endsWith('=')) return 'line'
+  if (TOKEN_DROP_LINE_CREDENTIAL_SUFFIX.test(clean)) return 'line'
+  return undefined
+}
+
+/** Mutable cursor used during the single linear forward pass of {@link tokenDropSequenceFrom}. */
+type OverflowScanState = {
+  tokenDrop: TokenDropSequence
+  /** True only while trailing horizontal blanks at the end of `overflow` follow a line-scoped opener (`:`/`=` or Authorization/Cookie scheme). */
+  trailingLineOpener: boolean
+}
+
+/**
+ * Advances an open escape sequence inside {@link stepOverflowChar}; returns `true` when `character` was consumed by the sequence and `false` when an aborting character must also be evaluated outside the sequence.
+ * Called by {@link stepOverflowChar}.
+ * @param tokenDrop - Active parser state with `phase !== 'none'`.
+ * @param code - UTF-16 code unit of the current character.
+ * @returns `true` if the character was consumed inside the sequence.
+ * @example advanceOverflowSequence({ phase: 'csiParams', awaitingBearerToken: false, tail: '' }, 0x6d) // => true
+ */
+function advanceOverflowSequence(
+  tokenDrop: TokenDropSequence,
+  code: number,
+): boolean {
+  if (tokenDrop.phase === 'none') return false
+  const step = stepSequence(tokenDrop.phase, code)
+  if (step !== 'complete' && step !== 'abort') {
+    tokenDrop.phase = step
+    return true
+  }
+  tokenDrop.phase = 'none'
+  appendTokenDropTail(tokenDrop, '\u0000')
+  return step === 'complete'
+}
+
+/**
+ * Steps one character of the overflowing held text during the linear forward scan of {@link tokenDropSequenceFrom}, updating escape-sequence phase, bounded classification tail, and trailing horizontal-blank opener flags in O(1) time.
+ * Called by {@link tokenDropSequenceFrom}.
+ * @param scan - Forward-scan cursor mutated in place.
+ * @param character - Single character of `overflow`.
+ * @example stepOverflowChar({ tokenDrop: { phase: 'none', awaitingBearerToken: false, tail: '' }, trailingLineOpener: false }, 'B')
+ */
+function stepOverflowChar(scan: OverflowScanState, character: string): void {
+  const { tokenDrop } = scan
+  const code = character.charCodeAt(0)
+  if (advanceOverflowSequence(tokenDrop, code)) return
+  if (code === 0x1b || code === 0x9b) {
+    scan.trailingLineOpener = false
+    tokenDrop.phase = code === 0x1b ? 'esc' : 'csiParams'
+    return
+  }
+  if (isHorizontalBlank(character)) {
+    if (tokenDrop.awaitingBearerToken || scan.trailingLineOpener) return
+    const opener = classifyTokenDropOpener(tokenDrop.tail)
+    tokenDrop.tail = ''
+    tokenDrop.awaitingBearerToken = opener === 'bearer'
+    scan.trailingLineOpener = opener === 'line'
+    return
+  }
+  scan.trailingLineOpener = false
+  tokenDrop.awaitingBearerToken = false
+  if (/\s/.test(character)) {
+    tokenDrop.tail = ''
+    return
+  }
+  appendTokenDropTail(tokenDrop, character)
+}
+
+/**
+ * Reads the unfinished escape-sequence and multi-word opener state at the end of an overflowing token in one O(n) forward pass without retaining dropped bytes for output.
+ * Why: a single forward pass handles arbitrary runs of consecutive escape sequences in linear time while tracking open sequences, split `Bearer` labels, and trailing `:`/`=` or `Bearer ` openers across the 8 KiB overflow cut. Called by {@link createOutputRedactor} in `failClosed`.
  * @param overflow - The held text that outgrew the hold and is being replaced by {@link REDACTION_MASK}.
- * @returns Initial {@link TokenDropSequence} for subsequent chunks.
- * @example tokenDropSequenceFrom('ghp_xxx\u001b[123456') // => { phase: 'csiParams', awaitingBearerToken: false }
+ * @returns Initial {@link TokenDropSequence} and any immediate drop mode upgrade (`'line'`).
+ * @example tokenDropSequenceFrom('ghp_xxx\u001b[123456') // => { mode: 'token', state: { phase: 'csiParams', awaitingBearerToken: false, tail: 'ghp_xxx' } }
  */
-function tokenDropSequenceFrom(overflow: string): TokenDropSequence {
-  const awaitingBearerToken = awaitsBearerToken(overflow)
-  const introducer = unfinishedSequenceStart(overflow, overflow.length)
-  if (introducer === undefined) return { phase: 'none', awaitingBearerToken }
-  const open = overflow.slice(introducer)
-  if (open.startsWith('\u001b[') || open.startsWith('\u009b')) {
-    const phase = isSequenceIntermediate(open.charCodeAt(open.length - 1))
-      ? 'csiInter'
-      : 'csiParams'
-    return { phase, awaitingBearerToken }
+function tokenDropSequenceFrom(overflow: string): {
+  mode: 'token' | 'line'
+  state: TokenDropSequence
+} {
+  const scan: OverflowScanState = {
+    tokenDrop: { phase: 'none', awaitingBearerToken: false, tail: '' },
+    trailingLineOpener: false,
   }
-  return {
-    phase: open.length > 1 ? 'escInter' : 'esc',
-    awaitingBearerToken,
+  for (let index = 0; index < overflow.length; index++)
+    stepOverflowChar(scan, overflow.charAt(index))
+  if (scan.trailingLineOpener) {
+    return {
+      mode: 'line',
+      state: { phase: 'none', awaitingBearerToken: false, tail: '' },
+    }
   }
+  return { mode: 'token', state: scan.tokenDrop }
 }
 
 /**
- * Handles one character while outside any escape sequence during token drop: opens a new sequence on `ESC` or U+009B, keeps dropping horizontal blanks while awaiting a Bearer token body, ends the drop on whitespace outside a sequence, or keeps dropping.
+ * Decides what whitespace outside an escape sequence does during token drop: a horizontal blank after a multi-word opener stays in token drop (`Bearer`) or upgrades to line drop (`:`/`=`, Authorization/Cookie scheme, or `-----BEGIN` seeded so the line dropper promotes any private-key header to block drop); any other whitespace resumes normal output.
+ * Called by {@link stepOutsideSequence}.
+ * @param state - Active parser state, updated when entering `awaitingBearerToken` and cleared of `tail`.
+ * @param character - Whitespace character at `index`.
+ * @param index - Position of `character` in the current chunk.
+ * @returns The {@link TokenDropAction} for this whitespace boundary.
+ * @example classifyTokenDropWhitespace({ phase: 'none', awaitingBearerToken: false, tail: '\u0000Bearer' }, ' ', 7) // => { kind: 'stay' }
+ */
+function classifyTokenDropWhitespace(
+  state: TokenDropSequence,
+  character: string,
+  index: number,
+): TokenDropAction {
+  const opener = isHorizontalBlank(character)
+    ? classifyTokenDropOpener(state.tail)
+    : undefined
+  state.tail = ''
+  if (opener === 'bearer') {
+    state.awaitingBearerToken = true
+    return { kind: 'stay' }
+  }
+  if (opener === 'line') return { kind: 'upgrade-line', index, lineSeed: '' }
+  if (opener === 'block')
+    return { kind: 'upgrade-line', index, lineSeed: '-----BEGIN' }
+  return { kind: 'resume', index }
+}
+
+/**
+ * Handles one character while outside any escape sequence during token drop: opens a new sequence on `ESC` or U+009B, keeps dropping horizontal blanks while awaiting a Bearer token body, classifies whitespace boundaries against multi-word credential openers, or records the character in the bounded tail.
  * Called by {@link stepTokenDropChar} and {@link finishTokenDropSequence}.
- * @param state - Active parser state, mutated when a new introducer starts or a Bearer token body begins.
+ * @param state - Active parser state, mutated in place.
  * @param character - Single-character string at `index`.
  * @param code - UTF-16 code unit of `character`.
  * @param index - Position of `character` in the current chunk.
- * @returns `index` when `character` is whitespace ending the dropped token, or `undefined` to keep dropping.
- * @example stepOutsideSequence({ phase: 'none', awaitingBearerToken: false }, ' ', 0x20, 3) // => 3
+ * @returns The {@link TokenDropAction} for this character.
+ * @example stepOutsideSequence({ phase: 'none', awaitingBearerToken: false, tail: 'abc' }, ' ', 0x20, 3) // => { kind: 'resume', index: 3 }
  */
 function stepOutsideSequence(
   state: TokenDropSequence,
   character: string,
   code: number,
   index: number,
-): number | undefined {
+): TokenDropAction {
   if (code === 0x1b) {
     state.phase = 'esc'
-    return undefined
+    return { kind: 'stay' }
   }
   if (code === 0x9b) {
     state.phase = 'csiParams'
-    return undefined
+    return { kind: 'stay' }
   }
   if (state.awaitingBearerToken) {
-    // Horizontal spaces/tabs after `Bearer` still belong to the separator; `\r`/`\n` end the drop; the first non-whitespace byte starts dropping the token body.
-    if (isHorizontalBlank(character)) return undefined
+    if (isHorizontalBlank(character)) return { kind: 'stay' }
     state.awaitingBearerToken = false
-    return /\s/.test(character) ? index : undefined
+    if (/\s/.test(character)) return { kind: 'resume', index }
+    appendTokenDropTail(state, character)
+    return { kind: 'stay' }
   }
-  return /\s/.test(character) ? index : undefined
+  if (/\s/.test(character))
+    return classifyTokenDropWhitespace(state, character, index)
+  appendTokenDropTail(state, character)
+  return { kind: 'stay' }
 }
 
 /**
- * Completes or aborts an open escape sequence during token drop without resuming inside the credential: a completed sequence stays in token drop until whitespace arrives outside any sequence, while an aborting byte is re-evaluated outside the sequence.
- * Why: an escape sequence inside an oversized credential (even one containing a blank intermediate such as `ESC[2 q`) does not end the credential, so resuming after its final byte would leak the credential's suffix. Called by {@link stepTokenDropChar}.
+ * Completes or aborts an open escape sequence during token drop, recording a `\u0000` word-boundary sentinel in `state.tail` without resuming mid-credential; an aborting byte is re-evaluated outside the sequence.
+ * Why: an escape sequence inside an oversized credential (even one containing a blank intermediate such as `ESC[2 q`) neither ends the credential nor hides a following `Bearer` / `Authorization:` opener. Called by {@link stepTokenDropChar}.
  * @param state - Active parser state, reset to `'none'`.
  * @param step - `'complete'` or `'abort'`.
  * @param character - Single-character string at `index`.
  * @param code - UTF-16 code unit of `character`.
  * @param index - Position of `character` in the current chunk.
- * @returns The chunk index where normal output resumes (only when an aborting byte is whitespace outside a sequence), or `undefined` to keep dropping.
- * @example finishTokenDropSequence({ phase: 'csiInter', awaitingBearerToken: false }, 'complete', 'q', 0x71, 1) // => undefined
+ * @returns The {@link TokenDropAction} for this step.
+ * @example finishTokenDropSequence({ phase: 'csiInter', awaitingBearerToken: false, tail: '' }, 'complete', 'q', 0x71, 1) // => { kind: 'stay' }
  */
 function finishTokenDropSequence(
   state: TokenDropSequence,
@@ -629,27 +768,28 @@ function finishTokenDropSequence(
   character: string,
   code: number,
   index: number,
-): number | undefined {
+): TokenDropAction {
   state.phase = 'none'
+  appendTokenDropTail(state, '\u0000')
   return step === 'abort'
     ? stepOutsideSequence(state, character, code, index)
-    : undefined
+    : { kind: 'stay' }
 }
 
 /**
- * Advances token-drop escape-sequence state by one character of a fresh chunk.
+ * Advances token-drop escape-sequence and opener state by one character of a fresh chunk.
  * Called by {@link dropTokenChunk}.
  * @param state - Active parser state, mutated in place.
  * @param character - Single-character string at `index`.
  * @param index - Position of `character` in the current chunk.
- * @returns The chunk index where output resumes, or `undefined` while this character is dropped.
- * @example stepTokenDropChar({ phase: 'csiParams', awaitingBearerToken: false }, ' ', 0) // => undefined
+ * @returns The {@link TokenDropAction} for this character.
+ * @example stepTokenDropChar({ phase: 'csiParams', awaitingBearerToken: false, tail: '' }, ' ', 0) // => { kind: 'stay' }
  */
 function stepTokenDropChar(
   state: TokenDropSequence,
   character: string,
   index: number,
-): number | undefined {
+): TokenDropAction {
   const code = character.charCodeAt(0)
   if (state.phase === 'none')
     return stepOutsideSequence(state, character, code, index)
@@ -657,26 +797,33 @@ function stepTokenDropChar(
   if (step === 'complete' || step === 'abort')
     return finishTokenDropSequence(state, step, character, code, index)
   state.phase = step
-  return undefined
+  return { kind: 'stay' }
 }
 
 /**
- * Drops continuing characters of an oversized token across one chunk until the first whitespace outside an escape sequence (and past any continuing horizontal blanks after an overflowing `Bearer`).
- * Why: keeps dropped bytes and credential suffixes out of output while skipping blank intermediates inside `ESC[2 q` and multi-space separators after `Bearer`. Called by {@link createOutputRedactor} while `dropping === 'token'`.
+ * Drops continuing characters of an oversized token across one chunk until safe whitespace outside an escape sequence, staying in drop across multi-word `Bearer` tokens and upgrading to line or block drop when an Authorization, Cookie, secret-key or private-key opener precedes horizontal whitespace.
+ * Why: keeps dropped bytes, credential suffixes and adjacent multi-word credentials out of output while skipping blank intermediates inside `ESC[2 q`. Called by {@link createOutputRedactor} while `dropping === 'token'`.
  * @param state - Parser state carried across chunks, mutated in place.
  * @param chunk - Fresh text arriving during token drop.
- * @returns The slice of `chunk` where output resumes, or `undefined` while the whole chunk belongs to the dropped token.
- * @example dropTokenChunk({ phase: 'csiParams', awaitingBearerToken: false }, ' qSUFFIX next\n') // => ' next\n'
+ * @returns Whether to stay in token drop, resume normal release with `rest`, or upgrade to line/block drop on `rest`.
+ * @example dropTokenChunk({ phase: 'csiParams', awaitingBearerToken: false, tail: '' }, ' qSUFFIX next\n') // => { kind: 'resume', rest: ' next\n' }
  */
 function dropTokenChunk(
   state: TokenDropSequence,
   chunk: string,
-): string | undefined {
+): TokenDropChunkOutcome {
   for (let index = 0; index < chunk.length; index++) {
-    const resumeAt = stepTokenDropChar(state, chunk.charAt(index), index)
-    if (resumeAt !== undefined) return chunk.slice(resumeAt)
+    const action = stepTokenDropChar(state, chunk.charAt(index), index)
+    if (action.kind === 'upgrade-line')
+      return {
+        kind: 'upgrade-line',
+        rest: chunk.slice(action.index),
+        lineSeed: action.lineSeed,
+      }
+    if (action.kind === 'resume')
+      return { kind: 'resume', rest: chunk.slice(action.index) }
   }
-  return undefined
+  return { kind: 'stay' }
 }
 
 /** An oversized private-key block being dropped: how many of its characters were dropped, its last characters (kept only to find an END marker split across chunks, never released or counted again), and whether the dropped text ended at a line break. */
@@ -818,7 +965,10 @@ export function createOutputRedactor(): OutputRedactor {
   let tokenDrop: TokenDropSequence = {
     phase: 'none',
     awaitingBearerToken: false,
+    tail: '',
   }
+  /** Bounded suffix kept while `dropping === 'line'` solely to promote a private-key header split across chunks to block drop; never emitted. */
+  let lineDropTail = ''
   const block: DroppedBlock = { droppedChars: 0, tail: '', atLineStart: false }
 
   /**
@@ -880,12 +1030,23 @@ export function createOutputRedactor(): OutputRedactor {
     const masked = shapeAndRedact(released) + REDACTION_MASK
     // The dropped text may have held elements of a list, so the position of the next one is no longer known; reset after the release, whose own scan sets the position again.
     carry = { ...carry, listIndex: undefined }
-    // Only a private-key header (or one not yet closed) opens a block; a credential line is dropped to its break, any other run is a token dropped while tracking escape-sequence parser state without retaining dropped bytes.
+    // Only a private-key header (or one not yet closed) opens a block; a credential line is dropped to its break, any other run is a token dropped while tracking escape-sequence and multi-word opener state.
     if (!opensPrivateKeyBlock(overflow)) {
-      dropping = isCredentialLine ? 'line' : 'token'
-      tokenDrop = isCredentialLine
-        ? { phase: 'none', awaitingBearerToken: false }
-        : tokenDropSequenceFrom(overflow)
+      if (isCredentialLine) {
+        dropping = 'line'
+        lineDropTail = overflow.slice(
+          -OUTPUT_REDACTION_BEGIN_HEADER_LIMIT_CHARS,
+        )
+        tokenDrop = { phase: 'none', awaitingBearerToken: false, tail: '' }
+        return masked
+      }
+      const initialDrop = tokenDropSequenceFrom(overflow)
+      dropping = initialDrop.mode
+      lineDropTail =
+        dropping === 'line'
+          ? overflow.slice(-OUTPUT_REDACTION_BEGIN_HEADER_LIMIT_CHARS)
+          : ''
+      tokenDrop = initialDrop.state
       return masked
     }
     dropping = 'block'
@@ -945,6 +1106,73 @@ export function createOutputRedactor(): OutputRedactor {
     return shapeAndRedact(split.released)
   }
 
+  /**
+   * Advances `dropping === 'line'` across `text`: promotes a private-key header (also split across chunks) on the dropped line to block drop, otherwise releases from the first `\r` or `\n` on.
+   * Called by `write` and `advanceTokenDrop`.
+   * @param text - Incoming text during line drop.
+   * @returns Redacted output starting at the line break or past the promoted private-key block, or `''` while dropping continues.
+   * @example advanceLineDrop('secret\nnext\n') // => '\nnext\n'
+   */
+  const advanceLineDrop = (text: string): string => {
+    // The line's break is released with the text after it; `\r` and `\n` end any escape sequence without rewinding into dropped bytes.
+    const lineEnd = text.search(/[\r\n]/)
+    const droppedSegment = lineEnd === -1 ? text : text.slice(0, lineEnd)
+    const combined = lineDropTail + droppedSegment
+    const beginMatch = PRIVATE_KEY_BEGIN.exec(combined)
+    if (beginMatch) {
+      lineDropTail = ''
+      const afterHeader =
+        combined.slice(beginMatch.index + beginMatch[0].length) +
+        (lineEnd === -1 ? '' : text.slice(lineEnd))
+      return startBlockDrop(afterHeader)
+    }
+    if (lineEnd === -1) {
+      lineDropTail = combined.slice(-OUTPUT_REDACTION_BEGIN_HEADER_LIMIT_CHARS)
+      return ''
+    }
+    lineDropTail = ''
+    dropping = undefined
+    return release(text.slice(lineEnd))
+  }
+
+  /**
+   * Starts private-key block drop from `chunk` after an opener (`-----BEGIN`) was detected inside a dropped token.
+   * Called by `advanceTokenDrop`.
+   * @param chunk - Remaining slice of the chunk starting at the space after `-----BEGIN`.
+   * @returns Redacted text following the private-key block if it already ended in `chunk`, else `''`.
+   * @example startBlockDrop(' PRIVATE KEY-----\nQUJD\n-----END PRIVATE KEY-----\nok\n') // => '\nok\n'
+   */
+  const startBlockDrop = (chunk: string): string => {
+    dropping = 'block'
+    block.droppedChars = 0
+    block.tail = ''
+    block.atLineStart = false
+    const rest = dropBlockChunk(block, chunk)
+    if (rest === undefined) return ''
+    dropping = undefined
+    return release(rest)
+  }
+
+  /**
+   * Advances `dropping === 'token'` across `text`, handling normal resumption and upgrades to line/block drop when a dropped prefix ended in a multi-word credential opener.
+   * Called by `write`.
+   * @param text - Incoming chunk during token drop.
+   * @returns Redacted resumed output, or `''` while dropping continues.
+   * @example advanceTokenDrop(' qBearer secret ok\n') // => ' ok\n'
+   */
+  const advanceTokenDrop = (text: string): string => {
+    const outcome = dropTokenChunk(tokenDrop, text)
+    if (outcome.kind === 'stay') return ''
+    tokenDrop = { phase: 'none', awaitingBearerToken: false, tail: '' }
+    if (outcome.kind === 'upgrade-line') {
+      dropping = 'line'
+      lineDropTail = outcome.lineSeed
+      return advanceLineDrop(outcome.rest)
+    }
+    dropping = undefined
+    return release(outcome.rest)
+  }
+
   const write = (text: string): string => {
     // Finish dropping what a previous overflow began.
     if (dropping === 'block') {
@@ -953,19 +1181,8 @@ export function createOutputRedactor(): OutputRedactor {
       dropping = undefined
       return release(rest)
     }
-    if (dropping === 'token') {
-      const rest = dropTokenChunk(tokenDrop, text)
-      if (rest === undefined) return ''
-      dropping = undefined
-      return release(rest)
-    }
-    if (dropping === 'line') {
-      // The line's break is released with the text after it; `\r` and `\n` end any escape sequence without rewinding into dropped bytes.
-      const lineEnd = text.search(/[\r\n]/)
-      if (lineEnd === -1) return ''
-      dropping = undefined
-      return release(text.slice(lineEnd))
-    }
+    if (dropping === 'token') return advanceTokenDrop(text)
+    if (dropping === 'line') return advanceLineDrop(text)
     return release(held + text)
   }
 
@@ -973,7 +1190,8 @@ export function createOutputRedactor(): OutputRedactor {
     const rest = dropping === undefined ? held : ''
     held = ''
     dropping = undefined
-    tokenDrop = { phase: 'none', awaitingBearerToken: false }
+    lineDropTail = ''
+    tokenDrop = { phase: 'none', awaitingBearerToken: false, tail: '' }
     const shaped = maskSecretShapesInOutput(
       rest,
       carry.afterHeaderName,
