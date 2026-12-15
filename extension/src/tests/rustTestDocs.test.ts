@@ -673,3 +673,46 @@ test('the help and the README say studyOutcome and recordedStudyOutcome never re
     true,
   )
 })
+
+// Value: protects=the README, help and error recovery all state the post-build Cargo.toml harness recheck, the binary hash check before --list, Rust tuple/sequence secret masking, and the 4,096 code-unit escape-sequence retention cap; fails_when=any of those sentences drifts or disappears from the packaged README, rustTestHelp or ERROR_RECOVERY; no_claim=the runtime behavior itself (rustHarnessRefusal, inspectRustVariables, outputRedactorSequences tests)
+test('the README, help and recovery state the post-build harness recheck, tuple masking and escape-sequence retention cap', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const help = rustTestHelp()
+
+  // Act
+  const whatRuns = rustBullet(readme, 'What runs')
+  const whatYouSee = rustBullet(readme, 'What you see')
+
+  // Assert
+  assert.equal(
+    whatRuns.includes(
+      'Codebook checks that `Cargo.toml` again after the build and after the environment capture, and checks the compiled binary\'s hash before `--list`, so a manifest or binary changed during preparation never runs a custom `main` (a manifest refusal after the build carries `details.sideEffects: "partial"` because the target was built, though nothing of it ran).',
+    ),
+    true,
+  )
+  assert.equal(
+    help.limits.notRun.includes(
+      'Codebook checks that `Cargo.toml` again after the build and after the environment capture, and checks the compiled binary\'s hash before `--list`; a manifest refusal after the build carries `details.sideEffects: "partial"` (the target was built; nothing of it was run).',
+    ),
+    true,
+  )
+  assert.equal(
+    ERROR_RECOVERY.RUST_TEST_SOURCE_REFUSED.includes(
+      'when details.sideEffects is partial the manifest changed after planning so the target was built and nothing of it was run',
+    ),
+    true,
+  )
+  assert.equal(
+    whatYouSee.includes(
+      'A Rust tuple or sequence summary that pairs a quoted secret name with another element (for example `("api_key", value)`) reads `[masked]` whole, and in its opened fields every sibling positional field beside that secret name reads `[masked]`.',
+    ),
+    true,
+  )
+  assert.equal(
+    readme.includes(
+      'When a write or the 8 KiB limit cuts an unfinished terminal escape sequence longer than 4,096 code units, the redactor keeps at most 4,096 code units total, including the introducer, and drops the characters between the introducer and that tail.',
+    ),
+    true,
+  )
+})
