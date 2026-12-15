@@ -3,8 +3,10 @@ import type * as vscode from 'vscode'
 import { StudyError } from '../../errors'
 import type { OutputTerminalEditor } from '../../nodeTestOutputTerminal'
 import { OwnedRustTestRun } from '../../ownedRustTestRun'
+import type { ReplayDebugSnapshot } from '../../replayDebugSchemas'
 import type { PauseIdentity } from '../../runtimeSupport/pauseGate'
 import type { RustTestConfiguration } from '../../rustTestConfigSchemas'
+import type { RustTestHistorySink } from '../../rustTestHistorySink'
 import type { RustTestCapture, RustTestState } from '../../rustTestRuntimeTypes'
 import type { RustToolProbe } from '../../utils/resolveRustToolchain'
 import type {
@@ -69,8 +71,8 @@ export class FakeRustDebugger implements RustTestDebugger {
     return this.stopResults.shift() ?? CONFIRMED_STOP
   }
 
-  /** The test pauses at a declared stop. */
-  hit(stopIndex: number): PauseIdentity {
+  /** The test pauses at a declared stop; the capture carries `replaySnapshot` when given, as the debugger's does while a history records the run. */
+  hit(stopIndex: number, replaySnapshot?: ReplayDebugSnapshot): PauseIdentity {
     const identity = {
       sessionId: 'lldb-session-1',
       threadId: 1,
@@ -90,6 +92,7 @@ export class FakeRustDebugger implements RustTestDebugger {
       ],
       unavailableFacts: [],
       capturedAtMs: 0,
+      ...(replaySnapshot ? { replaySnapshot } : {}),
     }
     this.input?.onDeclaredStop(identity, capture)
     return identity
@@ -117,14 +120,16 @@ export class FakeRustDebugger implements RustTestDebugger {
   }
 }
 
-/** A Mac with every tool (or without lldb-dap) and Developer Mode as given. */
+/** A Mac with every tool (Cargo and rustc in `~/.cargo/bin`, lldb-dap from the Command Line Tools, or without lldb-dap) and Developer Mode as given. */
 function toolchainProbe(
   developerMode: 'enabled' | 'disabled',
   hasLldbDap: boolean,
 ): RustToolProbe {
   const answers: Record<string, string> = {
-    'cargo --version': 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
-    'rustc --version': 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
+    '/Users/learner/.cargo/bin/cargo --version':
+      'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
+    '/Users/learner/.cargo/bin/rustc --version':
+      'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
     '/usr/bin/xcrun --find lldb-dap':
       '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
     '/Library/Developer/CommandLineTools/usr/bin/lldb-dap --version':
@@ -197,6 +202,7 @@ function terminalEditor() {
  * @param options.hasLldbDap - Whether the probe finds lldb-dap.
  * @param options.configuration - Overrides of the declaration (two stops by default: line 18 and line 5).
  * @param options.runClass - The run class to construct: {@link OwnedRustTestRun} by default, or one a test loaded with a held dependency.
+ * @param options.history - The history the run tells what happened; none by default.
  */
 export function rustTestRunHarness(
   workspace: RustWorkspace,
@@ -208,6 +214,7 @@ export function rustTestRunHarness(
     hasLldbDap?: boolean
     configuration?: Partial<RustTestConfiguration>
     runClass?: typeof OwnedRustTestRun
+    history?: RustTestHistorySink
   } = {},
 ) {
   const cargo = createRustSpawner(workspace, options.scripts, {
@@ -269,6 +276,7 @@ export function rustTestRunHarness(
         'command script import "/rust/lib/rustlib/etc/lldb_lookup.py"',
       ],
     }),
+    ...(options.history ? { history: options.history } : {}),
   })
   run.onDidChange(() => {
     const { state } = run.view()

@@ -10,14 +10,16 @@ import {
 } from './describeReplayOutcome'
 import { stripTerminalControls } from './stripTerminalControls'
 
-/** What the words of a structured-history run's Save name: an extension run (pauses, frames, result) or a script run (stops, output, end). */
+/** What the words of a structured-history run's Save name: an extension run (pauses, frames, result), a script run (stops, output, end) or a Rust test run (stops, output, result). */
 export type StructuredSaveWords = {
-  noun: 'extension' | 'script'
+  noun: 'extension' | 'script' | 'Rust test'
   label: ReplayLabel
   /** What the replay keeps, for the recording tooltip. */
   recorded: string
   /** What the question counts beside the stops, as `result recorded` or `no result recorded yet, so the result will not be saved`. */
   outcomeName: 'result' | 'end'
+  /** What Save does once the history is sealed, for the finished item's tooltip: an extension or script run has ended by then, a Rust test run may still hold its output terminal. */
+  finishedTooltip: string
 }
 
 /** The words of an extension run's Save. */
@@ -26,6 +28,8 @@ export const EXTENSION_SAVE_WORDS: StructuredSaveWords = {
   label: 'Extension',
   recorded: 'pauses, executed source, debugger values, frames and result',
   outcomeName: 'result',
+  finishedTooltip:
+    "Save learning replay saves the sealed extension history with the chat's learning material.",
 }
 
 /** What an extension or script run's Save asks or tells the learner. */
@@ -145,7 +149,7 @@ export function describeExtensionStatus(
     case 'finished':
       return {
         text: '$(save) Recording finished · Save learning replay',
-        tooltip: `Save learning replay saves the sealed ${words.noun} history with the chat's learning material.`,
+        tooltip: words.finishedTooltip,
       }
     case 'saving':
       return {

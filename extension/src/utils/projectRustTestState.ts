@@ -1,4 +1,8 @@
-import type { RustTestState, RustTestView } from '../rustTestRuntimeTypes'
+import type {
+  RustTestCapture,
+  RustTestState,
+  RustTestView,
+} from '../rustTestRuntimeTypes'
 
 import { projectPauseControl } from './projectNodePause'
 
@@ -110,6 +114,24 @@ function cleanupFieldsOf(
 }
 
 /**
+ * Gives the unavailable fields of one capture as the run resource shows them: the required inspections not read and, when the debugger did not answer a read of the stop's variables in time, the sentence that says so (a fixed sentence of Codebook, quoted as kept).
+ * Called by {@link projectRustTestState} for the current pause and for each capture.
+ * @param capture - A capture of the run.
+ * @returns `unavailable`, and `unavailableReason` only when the capture has one.
+ * @example unavailableFieldsOf({ unavailableFacts: ['value:typo'], unavailableReason: 'The debugger did not answer …' }) // => { unavailable: ['value:typo'], unavailableReason: 'The debugger did not answer …' }
+ */
+function unavailableFieldsOf(
+  capture: Pick<RustTestCapture, 'unavailableFacts' | 'unavailableReason'>,
+): { unavailable: string[]; unavailableReason?: string } {
+  return {
+    unavailable: capture.unavailableFacts,
+    ...(capture.unavailableReason === undefined
+      ? {}
+      : { unavailableReason: capture.unavailableReason }),
+  }
+}
+
+/**
  * Projects a `rust-test` run into the fields the run resource and `codebook_status` show: the state, the next actions, the server participant with the continuation arguments of a pause at a declared stop, and the `rustTest` block with the Cargo target, the stops, the pause with its values, the verdict and the output tail.
  * Called by {@link StudyService.state} for a run of the `rust-test` profile.
  * @param input - The service's record of the run ({@link RustTestProjectionInput}).
@@ -168,7 +190,7 @@ export function projectRustTestState(input: RustTestProjectionInput) {
               function: input.sanitize(capture.frame.name),
               // A value is quoted as the run kept it: a cause's rewording would turn a line break into a space or collapse repeated spaces.
               facts: capture.facts,
-              unavailable: capture.unavailableFacts,
+              ...unavailableFieldsOf(capture),
               capturedAtMs: capture.capturedAtMs,
             }
           : undefined,
@@ -183,7 +205,7 @@ export function projectRustTestState(input: RustTestProjectionInput) {
         line: reached.source.line,
         function: input.sanitize(reached.frame.name),
         facts: reached.facts,
-        unavailable: reached.unavailableFacts,
+        ...unavailableFieldsOf(reached),
       })),
       verdict: view.verdict,
       // Quoted as the test wrote it: the run already masked its secrets and hid its private roots, and a cause's rewording (a dropped `Error: `, collapsed spaces) would change what the chat quotes.

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { appendFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 
 import type {
   BuildProcess,
@@ -11,9 +11,9 @@ import type {
 import type { RustWorkspace } from './rustWorkspaceFixture'
 import { RUST_TEST_NAME } from './rustWorkspaceFixture'
 
-/** Which Rust command a spawn request is. */
+/** Which Rust command a spawn request is: `recorder` is the `rustc` compile of Codebook's environment recorder. */
 export type RustCommandKind =
-  'metadata' | 'build' | 'capture' | 'list' | 'other'
+  'metadata' | 'build' | 'recorder' | 'capture' | 'list' | 'other'
 
 /** What a scripted fake process can do. */
 export type RustProcessControl = {
@@ -37,6 +37,7 @@ export function rustCommandKind(
 ): RustCommandKind {
   const [first] = request.arguments
   if (first === 'metadata') return 'metadata'
+  if (request.arguments.includes('codebook_rust_recorder')) return 'recorder'
   if (first === '--list') return 'list'
   if (first === 'test')
     return request.arguments.includes('--no-run') ? 'build' : 'capture'
@@ -84,7 +85,7 @@ export type CaptureRecord = {
 
 /**
  * The runner array of the capture's `cargo test` request, from its `--config target.<key>.runner=[…]` argument (Codebook's key is `'cfg(all())'`).
- * @example captureRunner(request) // => ['/bin/sh', '-c', '<script>', 'codebook-capture', '/tmp/codebook-rust-environment-x/record']
+ * @example captureRunner(request) // => ['/tmp/codebook-rust-environment-x/codebook-rust-recorder', '/tmp/codebook-rust-environment-x/record']
  */
 export function captureRunner(request: BuildSpawnRequest): string[] {
   const runnerArgument = request.arguments.find((argument) =>
@@ -104,7 +105,7 @@ export function captureRecordFile(request: BuildSpawnRequest): string {
 }
 
 /**
- * Appends one record as the capture script appends it: `record`, the folder, the argument count, each argument, each `NAME=value`, `end`, every field NUL-terminated.
+ * Appends one record as Codebook's recorder appends it: `record`, the folder, the argument count, each argument, each `NAME=value`, `end`, every field NUL-terminated.
  * @param request - The capture's `cargo test` request; its runner names the record file.
  * @param record - What to record.
  */
@@ -129,7 +130,27 @@ export async function writeCaptureRecord(
 }
 
 /**
- * What Cargo's runner sees for the fixture's test: Codebook's environment for Cargo plus Cargo's own variables, the repository's `[env]` and what `/bin/sh` adds; the package folder; the binary and its arguments.
+ * The program path a `rustc` request writes (its `-o` argument).
+ * @example recorderOutputPath(request) // => '/tmp/codebook-rust-environment-x/codebook-rust-recorder'
+ */
+export function recorderOutputPath(request: BuildSpawnRequest): string {
+  return request.arguments[request.arguments.indexOf('-o') + 1] ?? ''
+}
+
+/**
+ * The environment a recorded program received, without `NODE_V8_COVERAGE`: while this test process collects coverage (the health check's c8 run, CI's coverage shards), Node copies that variable into every child it starts, whatever `env` says, and Cargo would never pass it.
+ * @example withoutNodeCoverage({ A: '1', NODE_V8_COVERAGE: '/tmp/c' }) // => { A: '1' }
+ */
+export function withoutNodeCoverage(
+  environment: Record<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(environment).filter(([name]) => name !== 'NODE_V8_COVERAGE'),
+  )
+}
+
+/**
+ * What Cargo's runner sees for the fixture's test: Codebook's environment for Cargo plus Cargo's own variables and the repository's `[env]`; the package folder; the binary and its arguments.
  * @param workspace - The fixture workspace.
  * @param request - The capture's `cargo test` request.
  * @returns The record the default capture writes.
@@ -148,9 +169,6 @@ export function cargoRunnerRecord(
       CARGO_MANIFEST_DIR: workspace.packageRoots['fallow-types'] ?? '',
       CARGO_PKG_NAME: 'fallow-types',
       RUST_MIN_STACK: '16777216',
-      PWD: workspace.packageRoots['fallow-types'] ?? '',
-      SHLVL: '1',
-      _: '/usr/bin/env',
     },
     folder: workspace.packageRoots['fallow-types'] ?? '',
     arguments: [workspace.binary, ...argumentsAfterDashes(request)],
@@ -158,12 +176,12 @@ export function cargoRunnerRecord(
 }
 
 /**
- * Runs the capture's runner the way Cargo runs it, with the real `/bin/sh`: the runner array from `--config target.'cfg(all())'.runner=…`, then the binary and the test's arguments, in the package folder, with Cargo's environment.
+ * Runs the capture's runner the way Cargo runs it: the runner array from `--config target.'cfg(all())'.runner=…` started directly (no shell, which would lose `DYLD_*` on a Mac with System Integrity Protection on), then the binary and the test's arguments, in the package folder, with Cargo's environment. Under a coverage run the program also receives `NODE_V8_COVERAGE` ({@link withoutNodeCoverage}).
  * @param control - The capture's fake `cargo test` process.
  * @param workspace - The fixture workspace.
  * @param cargoVariables - Variables Cargo and the repository's `[env]` add for the test.
  */
-export function runCaptureRunnerWithShell(
+export function runCaptureRunner(
   control: RustProcessControl,
   workspace: RustWorkspace,
   cargoVariables: Record<string, string>,
@@ -172,13 +190,9 @@ export function runCaptureRunnerWithShell(
   const environment: Record<string, string> = {}
   for (const [name, value] of Object.entries(control.request.environment))
     if (value !== undefined) environment[name] = value
-  // Cargo is no Node process. While this test process collects coverage (the health check's c8 run, CI's coverage shards), Node copies NODE_V8_COVERAGE into every child it starts, whatever `env` says, and the runner would record it; `env -u` starts the runner without it, as Cargo does.
   const result = spawnSync(
-    '/usr/bin/env',
+    program,
     [
-      '-u',
-      'NODE_V8_COVERAGE',
-      program,
       ...runnerArguments,
       workspace.binary,
       ...argumentsAfterDashes(control.request),
@@ -191,7 +205,7 @@ export function runCaptureRunnerWithShell(
   control.exit(result.status)
 }
 
-/** The default answer of each command for the fixture workspace: the metadata, one test artifact of `fallow-types`, the runner's record, the test list. */
+/** The default answer of each command for the fixture workspace: the metadata, one test artifact of `fallow-types`, a recorder program (a script that exits 0), the runner's record, the test list. */
 function defaultScript(
   kind: RustCommandKind,
   workspace: RustWorkspace,
@@ -214,6 +228,15 @@ function defaultScript(
           }),
         )
         control.stdout('{"reason":"build-finished","success":true}\n')
+        control.exit(0)
+      }
+    case 'recorder':
+      return async (control): Promise<void> => {
+        await writeFile(
+          recorderOutputPath(control.request),
+          '#!/bin/sh\nexit 0\n',
+          { mode: 0o755 },
+        )
         control.exit(0)
       }
     case 'capture':

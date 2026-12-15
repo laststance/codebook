@@ -124,8 +124,8 @@ test('the output redactor masks a Cookie pair, a Cookie header and an Authorizat
   assert.equal(releasedSchemeValue, '[masked]\n')
 })
 
-// protects=a partial line of several plain words still reaches the reader at once, so output keeps its order around a debugger stop; fails_when=the first-word hold also holds a line that has a blank, a quote, an equals sign and no Cookie or Authorization word; no_claim=a partial line of one word, which waits for the rest of its line by design
-test('a partial line of several plain words is released at once', () => {
+// protects=a partial line of several plain words reaches the reader up to its last blank at once; only its last word waits; fails_when=the line hold also holds a line that has a blank and no quote, equals sign, semicolon or Cookie or Authorization word; no_claim=the last word, which waits until a blank, a line break or the end completes it (the word rule)
+test('a partial line of several plain words is released up to its last blank', () => {
   // Arrange
   const redactor = createOutputRedactor()
 
@@ -133,7 +133,7 @@ test('a partial line of several plain words is released at once', () => {
   const released = redactor.write('server ready on port 3000')
 
   // Assert
-  assert.equal(released, 'server ready on port 3000')
+  assert.equal(released, 'server ready on port ')
 })
 
 // protects=the documented wait of a partial line that holds an equals sign: it is released with its line break (README, masked by shape); fails_when=the line is released before its break, or lost; no_claim=a release after an idle time, which the redactor does not have

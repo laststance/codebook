@@ -15,6 +15,8 @@ import type {
 } from './nodeTestOutputTerminal'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import type { RustTestConfiguration } from './rustTestConfigSchemas'
+import type { RustTestEnd, RustTestTargetFacts } from './rustTestHistorySchemas'
+import type { RustTestHistorySink } from './rustTestHistorySink'
 import type {
   RustTestCapture,
   RustTestHeldPause,
@@ -33,15 +35,14 @@ import { buildRustEnvironment } from './utils/buildRustEnvironment'
 import {
   buildAndVerifyRustTestBinary,
   type BuiltRustTestBinary,
-  verifyRustBinaryIdentity,
 } from './utils/buildRustTestBinary'
 import { createBuildSpawner } from './utils/createBuildSpawner'
 import { createOutputRedactor } from './utils/createOutputRedactor'
 import {
   createRustOutputTail,
+  type RustOutputEnding,
   type RustOutputTail,
 } from './utils/createRustOutputTail'
-import { createWordBoundaryRedactor } from './utils/createWordBoundaryRedactor'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import {
   parseRustTestOutput,
@@ -51,6 +52,7 @@ import {
   planRustTestExecution,
   type RustTestExecutionPlan,
 } from './utils/planRustTestExecution'
+import type { FileIdentity } from './utils/readFileIdentity'
 import {
   probeRustToolchain,
   resolveWorkspaceRustPrettyPrinter,
@@ -58,8 +60,10 @@ import {
 } from './utils/resolveRustToolchain'
 import { RunChangeListeners } from './utils/RunChangeListeners'
 import { RunningTimeLimit, type RunClock } from './utils/runningTimeLimit'
+import { rustSummaryBoundCommand } from './utils/rustSummaryBoundCommand'
 import type { CauseRoots } from './utils/sanitizeCause'
 import { createRootHider } from './utils/sanitizeCause'
+import { verifyRustBinaryForLaunch } from './utils/verifyRustBinaryForLaunch'
 import type {
   RustDebuggerStop,
   RustLldbLaunchInput,
@@ -113,6 +117,8 @@ export type OwnedRustTestRunDependencies = {
   env?: NodeJS.ProcessEnv
   /** Allows tests to override `resolveWorkspaceRustPrettyPrinter`. */
   resolvePrettyPrinter?: typeof resolveWorkspaceRustPrettyPrinter
+  /** The history recording this run, when one started: the run tells it the target, each judged output line, each declared stop with its replay snapshot and the end, synchronously and never waiting for it; with it the debugger keeps each stop's reads for the snapshot ({@link RustLldbLaunchInput.capturesReplay}). */
+  history?: RustTestHistorySink
 }
 
 /**
@@ -157,12 +163,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
   private readonly stdoutLines: string[] = []
   /**
    * One streaming redactor per channel, so a secret split across the debugger's output events is masked whole before the terminal or the tail sees a character of it.
-   * Each redactor is handed whole words only ({@link createWordBoundaryRedactor}): text up to and including the last whitespace character, the run after it held until more text comes or the channel ends, so a token is never split between two writes, also when an event ends right after its first character.
+   * Each redactor judges whole words ({@link createOutputRedactor}): it releases text up to and including the last whitespace character and holds the word after it until more text comes or the channel ends, so a token is never split between two writes, also when an event ends right after its first character.
    * Each channel holds its own text: a word or a possible secret's start that one channel holds can reach the terminal after a later line of the other channel, and stays unshown while the test is paused.
    */
   private readonly redactors = {
-    stdout: createWordBoundaryRedactor(createOutputRedactor()),
-    stderr: createWordBoundaryRedactor(createOutputRedactor()),
+    stdout: createOutputRedactor(),
+    stderr: createOutputRedactor(),
   }
   /** Hides the window's private folders in what the test wrote and, through the debugger's inspector, in what a stop captured ({@link createRootHider}); the projection quotes both as kept. */
   private readonly hideRoots: (text: string) => string
@@ -183,13 +189,20 @@ export class OwnedRustTestRun implements RustTestRuntime {
     []
   /** The spawner of the run's probes and Cargo commands: the injected or real one, recording each tree it starts in {@link OwnedRustTestRun.cargoTrees}. */
   private readonly cargoSpawner: BuildSpawner
+  /** When the test was handed to the debugger, on {@link OwnedRustTestRunDependencies.runClock}; every time the history reads is measured from it, pauses included. */
+  private launchedAtMs?: number
 
   constructor(private readonly deps: OwnedRustTestRunDependencies) {
     this.id = deps.runId
     this.hideRoots = deps.privateRoots
       ? createRootHider(deps.privateRoots)
       : (text): string => text
-    this.outputTail = createRustOutputTail(this.hideRoots)
+    // The history stores each line as the tail judges it, at the time the line completed.
+    this.outputTail = createRustOutputTail(this.hideRoots, (line, channel) =>
+      this.tellHistory((history) =>
+        history.output(this.elapsedSinceLaunchMs(), channel, line),
+      ),
+    )
     const { configuration } = deps
     this.stops = [
       configuration.source,
@@ -254,11 +267,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
     }
   }
 
-  /** Probes the toolchain through the run's recording spawner, so a probe tree that outlives its timeout is named and signalled again at the stop; refuses Developer Mode off before any Cargo call, and returns the three programs the run starts. */
+  /** Probes the toolchain through the run's recording spawner, so a probe tree that outlives its timeout is named and signalled again at the stop; refuses Developer Mode off before any Cargo call, and returns the three programs the run starts with the versions the probe read of them. */
   private async checkToolchain(): Promise<{
     cargo: string
     rustc: string
     lldbDap: string
+    versions: RustTestTargetFacts['toolchain']
   }> {
     const toolchain = await probeRustToolchain(
       this.deps.workspace,
@@ -277,7 +291,12 @@ export class OwnedRustTestRun implements RustTestRuntime {
     const { cargo, rustc, lldbDap } = toolchain.executables
     if (!toolchain.ready || !cargo || !rustc || !lldbDap)
       throw new StudyError('PREREQUISITE_MISSING', toolchain.missing.join(' '))
-    return { cargo, rustc, lldbDap }
+    const versions = {
+      cargoVersion: toolchain.cargoVersion,
+      rustcVersion: toolchain.rustcVersion,
+      lldbDapVersion: toolchain.lldbDapVersion,
+    }
+    return { cargo, rustc, lldbDap, versions }
   }
 
   /** The stages in order: toolchain, plan, output terminal, build, formatters, binary identity, launch. */
@@ -325,15 +344,32 @@ export class OwnedRustTestRun implements RustTestRuntime {
       { ...this.deps.toolchainDeps, spawner: this.cargoSpawner },
     )
     this.prettyPrintersLoaded = Boolean(pretty)
-    await verifyRustBinaryIdentity(built.executable, built.executableSha256)
+    // The identity the hash covered goes to the launch gate, which lets the test start only while the path still names that file.
+    const executableIdentity = await verifyRustBinaryForLaunch(
+      built.executable,
+      built.executableSha256,
+    )
     this.runAbort.signal.throwIfAborted()
+    this.launchedAtMs = this.deps.runClock.now()
+    this.tellHistory((history) =>
+      history.target(this.elapsedSinceLaunchMs(), {
+        packageName: plan.packageName,
+        target: { kind: plan.target.kind, name: plan.target.name },
+        toolchain: toolchain.versions,
+        prettyPrintersLoaded: this.prettyPrintersLoaded,
+      }),
+    )
     this.runningLimit.start()
+    // The bound wraps a function of the formatters, so it runs right after their commands and only when they load.
+    const initCommands = pretty
+      ? [...pretty.initCommands, rustSummaryBoundCommand()]
+      : []
     await this.deps.debugger.launch(
       this.launchInput(
         plan,
-        built,
+        { ...built, executableIdentity },
         toolchain.lldbDap,
-        pretty?.initCommands ?? [],
+        initCommands,
       ),
       this.runAbort.signal,
     )
@@ -344,7 +380,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
   /** What the debugger starts the test with: Cargo's recorded environment and folder for the test, the allowlist for `lldb-dap`, and the run's callbacks. */
   private launchInput(
     plan: RustTestExecutionPlan,
-    built: BuiltRustTestBinary,
+    built: BuiltRustTestBinary & { executableIdentity: FileIdentity },
     lldbDapExecutable: string,
     initCommands: string[],
   ): RustLldbLaunchInput {
@@ -356,11 +392,13 @@ export class OwnedRustTestRun implements RustTestRuntime {
       adapterEnvironment: buildRustEnvironment(this.deps.env ?? process.env),
       lldbDapExecutable,
       executable: built.executable,
+      executableIdentity: built.executableIdentity,
       testName: plan.testName,
       stops: plan.stops,
       initCommands,
       citedSources: this.deps.citedSources,
       hideRoots: this.hideRoots,
+      capturesReplay: this.deps.history !== undefined,
       onOutput: (text, channel): void => this.recordOutput(text, channel),
       onDeclaredStop: (identity, capture): void =>
         this.handleDeclaredStop(identity, capture),
@@ -451,7 +489,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
     if (!this.isTerminal()) {
       this.pause = undefined
       this.heldPause = undefined
-      this.finishOutput()
+      this.finishOutput('run-interrupted')
       this.transition('stopped')
     }
     this.runAbort.abort(new Error('The Rust test run was stopped.'))
@@ -514,7 +552,7 @@ export class OwnedRustTestRun implements RustTestRuntime {
 
   /**
    * Sends one Cargo process tree `SIGKILL` again and waits for it to be gone, at most until the stop deadline.
-   * Called by {@link OwnedRustTestRun.endRemainingCargoTrees} for each tree not gone yet.
+   * Called by {@link OwnedRustTestRun.endRemainingCargoTrees} for each tree not gone yet. With the deadline passed (the preparation or the debugger used the budget up) nothing is sent: the tree stays named as not confirmed gone, and a later stop signals it within its own deadline.
    * @param tree - A tree a Cargo command of the run started.
    * @param deadlineAtMs - The stop deadline on {@link OwnedRustTestRunDependencies.runClock}.
    */
@@ -522,6 +560,8 @@ export class OwnedRustTestRun implements RustTestRuntime {
     tree: BuildProcess,
     deadlineAtMs: number,
   ): Promise<void> {
+    // A signal after the deadline would act past the stop this call reports.
+    if (this.deps.runClock.now() >= deadlineAtMs) return
     try {
       tree.signalTree('SIGKILL')
     } catch {
@@ -617,25 +657,68 @@ export class OwnedRustTestRun implements RustTestRuntime {
   }
 
   /**
-   * Hands masked output on to the terminal and the tail, in that order.
+   * Hands masked output on to the tail, which tells the history each line it completes, then to the terminal: the history holds a line before the terminal shows it.
    * Called by {@link OwnedRustTestRun.recordOutput} with what a channel's redactor released, and by {@link OwnedRustTestRun.finishOutput} with what it still held.
    * @param masked - Text a channel's redactor released; nothing happens for an empty one.
    * @param channel - The channel it came from.
    */
   private showOutput(masked: string, channel: 'stdout' | 'stderr'): void {
     if (!masked) return
-    this.terminalSlot.writeText(masked)
     this.outputTail.push(masked, channel)
+    this.terminalSlot.writeText(masked)
   }
 
   /**
-   * Releases what each channel's redactor still holds (a last word, a possible secret), masked, to the terminal and the tail, then ends each channel's unfinished tail line.
-   * Called once, as the run turns terminal: by {@link OwnedRustTestRun.handleEnded}, by {@link OwnedRustTestRun.handleFailure} and by the stop of a live run; a terminal run records no more output.
+   * Gives the history's clock: milliseconds since the test was handed to the debugger, pauses included; 0 before that.
+   * Called for every report to {@link OwnedRustTestRunDependencies.history}.
+   * @returns The elapsed time, never negative.
    */
-  private finishOutput(): void {
+  private elapsedSinceLaunchMs(): number {
+    return this.launchedAtMs === undefined
+      ? 0
+      : Math.max(0, this.deps.runClock.now() - this.launchedAtMs)
+  }
+
+  /**
+   * Tells the run's history one thing, synchronously, when a history records the run; a history that throws changes nothing in the run.
+   * Called at the target, each judged output line, each declared stop and the end.
+   * @param report - The report to make.
+   * @example this.tellHistory((history) => history.end(this.elapsedSinceLaunchMs(), end))
+   */
+  private tellHistory(report: (history: RustTestHistorySink) => void): void {
+    const { history } = this.deps
+    if (!history) return
+    try {
+      report(history)
+    } catch {
+      // A failing history is the history's own matter: the run goes on as it would without one.
+    }
+  }
+
+  /**
+   * Gives the declared stops an `end` names: those reached, in the order reached, and those not reached, in declared order.
+   * Called by {@link OwnedRustTestRun.handleEnded} and {@link OwnedRustTestRun.handleFailure} for the history's end.
+   * @returns The two lists.
+   * @example this.endStops() // => { stopsReached: [0], stopsNotReached: [1] }
+   */
+  private endStops(): Pick<RustTestEnd, 'stopsReached' | 'stopsNotReached'> {
+    return {
+      stopsReached: [...this.stopsReached],
+      stopsNotReached: this.stops
+        .map((stop) => stop.index)
+        .filter((index) => !this.stopsReached.includes(index)),
+    }
+  }
+
+  /**
+   * Releases what each channel's redactor still holds (a last word, a possible secret), masked, to the terminal and the tail, then ends each channel's unfinished tail line: shown when the test exited, the tail's unfinished-line marker when the run was stopped or failed first, since the rest of such a line never came.
+   * Called once, as the run turns terminal: by {@link OwnedRustTestRun.handleEnded} (`test-exited`), by {@link OwnedRustTestRun.handleFailure} and by the stop of a live run (`run-interrupted`); a terminal run records no more output.
+   * @param ending - How the test's output ended.
+   */
+  private finishOutput(ending: RustOutputEnding): void {
     for (const channel of ['stdout', 'stderr'] as const)
       this.showOutput(this.redactors[channel].end(), channel)
-    this.outputTail.flush()
+    this.outputTail.flush(ending)
   }
 
   /**
@@ -667,14 +750,24 @@ export class OwnedRustTestRun implements RustTestRuntime {
   ): void {
     if (this.isTerminal()) return
     this.holdRunningLimit()
+    // The snapshot goes to the history alone; the view keeps the capture without it.
+    const { replaySnapshot, ...kept } = capture
+    this.tellHistory((history) =>
+      history.stop(
+        this.elapsedSinceLaunchMs(),
+        identity.generation,
+        kept,
+        replaySnapshot,
+      ),
+    )
     // The capture's values arrive as the chat receives them: the debugger's inspector masked them, hid the folders with this run's hider and escaped them.
-    this.captures.push(capture)
-    this.stopsReached.push(capture.stopIndex)
+    this.captures.push(kept)
+    this.stopsReached.push(kept.stopIndex)
     this.pauseGeneration = identity.generation
     this.heldPause = undefined
     this.pause = {
       ...identity,
-      stopIndex: capture.stopIndex,
+      stopIndex: kept.stopIndex,
       captureIndex: this.captures.length - 1,
     }
     this.transition('paused')
@@ -706,17 +799,25 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.pause = undefined
     this.heldPause = undefined
     // What the redactors still hold (a last line without its break) reaches the terminal and the tail; the verdict reads its own unmasked input.
-    this.finishOutput()
+    this.finishOutput('test-exited')
     if (this.stdoutRemainder.length > 0) {
       this.stdoutLines.push(this.stdoutRemainder)
       this.stdoutRemainder = ''
     }
-    this.verdict = parseRustTestOutput({
+    const verdict = parseRustTestOutput({
       stdoutLines: this.stdoutLines,
       testName: this.deps.configuration.testName,
       exitCode,
       truncated: this.outputTruncated,
     })
+    this.verdict = verdict
+    this.tellHistory((history) =>
+      history.end(this.elapsedSinceLaunchMs(), {
+        kind: 'exited',
+        verdict,
+        ...this.endStops(),
+      }),
+    )
     // The output terminal stays open so the learner reads the result; `stop()` closes it.
     this.transition('ended')
   }
@@ -726,8 +827,20 @@ export class OwnedRustTestRun implements RustTestRuntime {
     this.runningLimit.stop()
     this.pause = undefined
     this.heldPause = undefined
-    this.finishOutput()
+    this.finishOutput('run-interrupted')
     this.runFailure = error
+    // The history keeps the error's code and reason word only, never its message.
+    const reason = error.details?.reason
+    this.tellHistory((history) =>
+      history.end(this.elapsedSinceLaunchMs(), {
+        kind: 'failed',
+        failure: {
+          code: error.code,
+          ...(typeof reason === 'string' ? { reason } : {}),
+        },
+        ...this.endStops(),
+      }),
+    )
     this.transition('failed')
     this.failureRelease = this.releaseAfterFailure()
   }

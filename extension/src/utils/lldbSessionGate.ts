@@ -1,11 +1,13 @@
 import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import { isSameExistingFile } from './isSameExistingFile'
+import { isUnchangedFile } from './isUnchangedFile'
 import {
   NO_RUST_TARGET,
   nextRustTargetEvidence,
   type RustTargetEvidence,
 } from './nextRustTargetEvidence'
+import type { FileIdentity } from './readFileIdentity'
 
 /** A stop Codebook declared, as the gate needs it: its index, the canonical file Codebook placed its breakpoint in, and its line. */
 export type LldbGateStop = {
@@ -56,6 +58,8 @@ export type LldbGateNotice =
   | { kind: 'stop-withdrawn'; stopIndex: number }
   | { kind: 'released' }
   | { kind: 'unbound'; stops: UnboundLldbStop[] }
+  /** The test binary at the launched path is no longer the file Codebook checked (another file, rewritten, or unreadable): the test is not released. */
+  | { kind: 'binary-changed' }
 
 /** What the adapter does with one editor request. */
 type LldbRequestAdmission =
@@ -66,7 +70,7 @@ type LldbRequestAdmission =
 type LldbLaunchVerdict =
   | { kind: 'pending' }
   | { kind: 'ended' }
-  | Extract<LldbGateNotice, { kind: 'released' | 'unbound' }>
+  | Extract<LldbGateNotice, { kind: 'released' | 'unbound' | 'binary-changed' }>
 
 /** The debuggee as the adapter saw it: running (also before the first stop), paused at one generation, or ended (the target exited, the session ends). */
 type DebuggeeState =
@@ -150,6 +154,23 @@ function plainEntryPosition(
 }
 
 /**
+ * Gives a breakpoint's report after a `changed` event: the event's breakpoint as it came, keeping the file the earlier report named when the event names none. `lldb-dap` of LLVM 20.1.4 leaves `source` out of `changed` events on purpose, so a missing file says nothing new about where the breakpoint is: without this, a stop bound in another file would lose that file and pass for its own on its line number.
+ * Called by {@link LldbSessionGate.applyBreakpointChange} for the breakpoint the event names.
+ * @param known - The breakpoint as the latest answer or event reported it.
+ * @param changed - The breakpoint the event reports.
+ * @returns The new report.
+ * @example changedBreakpointOf({ id: 1, verified: true, line: 18, source: { path: '/repo/b/lib.rs' } }, { id: 1, verified: true, line: 18 }) // => { id: 1, verified: true, line: 18, source: { path: '/repo/b/lib.rs' } }
+ */
+function changedBreakpointOf(
+  known: DebugProtocol.Breakpoint,
+  changed: DebugProtocol.Breakpoint,
+): DebugProtocol.Breakpoint {
+  return changed.source === undefined && known.source !== undefined
+    ? { ...changed, source: known.source }
+    : changed
+}
+
+/**
  * The one record of a `codebook-lldb` session's state that every DAP message passes, in order: whether Codebook may resume a pause, which breakpoint ids are Codebook's stops, whether the test may be released, and what the stream told about the test process ({@link LldbSessionGate.targetEvidence}: the stop's evidence of the test's end).
  *
  * Why it exists: those decisions were taken on a copy kept from `lldb-dap`'s events, which lags the debugger (the learner's own Continue is a request, seen only if `lldb-dap` sends `continued`; Codebook's request crosses the editor before it reaches `lldb-dap`). Here they are taken where each message passes, synchronously, before it goes on.
@@ -179,10 +200,15 @@ export class LldbSessionGate {
   /**
    * @param stops - The declared stops.
    * @param isCodebookContinueLive - Whether Codebook still waits for its `continue` of this id; one it gave up (its bound passed, the run ended) is refused.
+   * @param program - The launched test binary's path with the identity recorded where its hash was checked; the test is released only while the path still names that file. None: not compared.
    */
   constructor(
     private readonly stops: readonly LldbGateStop[],
     private readonly isCodebookContinueLive: (requestId: number) => boolean,
+    private readonly program?: {
+      readonly path: string
+      readonly identity: FileIdentity
+    },
   ) {}
 
   /**
@@ -241,6 +267,21 @@ export class LldbSessionGate {
     )
   }
 
+  /**
+   * Says whether the debuggee is still paused at the pause of one generation and Codebook may still resume it: no Debug Console command ran at it and it is no shared stop of several threads.
+   * Called through {@link ClaimedLldbLaunch.mayCodebookResume} by {@link VscodeRustLldbDebugger} right before it records a declared stop, so values read while the learner's command ran at the pause are never published as the stop's.
+   * @param generation - The generation of the pause's `paused` notice.
+   * @returns `true` while that pause is current and still Codebook's to resume.
+   * @example gate.mayCodebookResume(1) // => false once a Debug Console `evaluate` ran at pause 1
+   */
+  mayCodebookResume(generation: number): boolean {
+    return (
+      this.debuggee.kind === 'paused' &&
+      this.debuggee.generation === generation &&
+      this.debuggee.codebookMayResume
+    )
+  }
+
   /** Applies one forwarded request or one message of `lldb-dap` to the evidence of the test process, in stream order ({@link nextRustTargetEvidence}). */
   private followTarget(message: DebugProtocol.ProtocolMessage): void {
     this.target = nextRustTargetEvidence(this.target, message)
@@ -281,11 +322,18 @@ export class LldbSessionGate {
   }
 
   /**
-   * Decides the held `configurationDone`: wait while any `setBreakpoints` is unanswered, refuse it once the session ends, else release only when every declared stop is bound in its own file on its own line by the latest answered request for that file.
+   * Decides the held `configurationDone`: refuse it once the session ends; refuse it as `binary-changed` once the launched path no longer names the binary Codebook checked (read on every call, so a change is reported while answers are still awaited, and once more when everything else would release); wait while any `setBreakpoints` is unanswered; else release only when every declared stop is bound in its own file on its own line by the latest answered request for that file.
+   * Best-effort: it reads the path's identity now, so it cannot see a write between this read and `lldb-dap`'s own open of the file.
    * @returns The verdict.
    */
   launchVerdict(): LldbLaunchVerdict {
     if (this.debuggee.kind === 'ended') return { kind: 'ended' }
+    // Stops bound against another binary are a consequence, not the cause: the binary is judged first.
+    if (
+      this.program &&
+      !isUnchangedFile(this.program.path, this.program.identity)
+    )
+      return { kind: 'binary-changed' }
     if (this.unansweredSetBreakpoints.size > 0) return { kind: 'pending' }
     const unbound = this.stops.flatMap((stop) => this.unboundOf(stop))
     return unbound.length === 0
@@ -549,7 +597,7 @@ export class LldbSessionGate {
     this.stopOfBreakpointId.set(reported.id, stop.index)
   }
 
-  /** Applies `lldb-dap`'s later report of one breakpoint (verified later, moved, removed) to the kept answers, so the launch verdict reads it; a removed one reads unverified. */
+  /** Applies `lldb-dap`'s later report of one breakpoint (verified later, moved, removed) to the kept answers, so the launch verdict reads it; a removed one reads unverified, and one that names no file keeps the file known ({@link changedBreakpointOf}). */
   private applyBreakpointChange(
     body: DebugProtocol.BreakpointEvent['body'] | undefined,
   ): void {
@@ -559,7 +607,9 @@ export class LldbSessionGate {
       body?.reason === 'removed' ? { ...changed, verified: false } : changed
     for (const sent of this.sentByPath.values())
       sent.answer = sent.answer?.map((breakpoint) =>
-        breakpoint.id === changed.id ? replacement : breakpoint,
+        breakpoint.id === changed.id
+          ? changedBreakpointOf(breakpoint, replacement)
+          : breakpoint,
       )
   }
 

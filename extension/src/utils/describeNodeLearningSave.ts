@@ -40,7 +40,7 @@ export type NodeLearningSaveMessage =
       title: string
       cause: string
       /** Which replay failed to open; a server replay is worded with server words, an extension replay with extension words. Defaults to a test replay. */
-      profile?: 'node-test' | 'node-server' | 'node-script' | 'chrome-extension'
+      profile?: OpenFailedProfile
     }
 
 /** The words of one message: the status item's text with its tooltip, or a question's or notification's text with its actions. */
@@ -197,24 +197,28 @@ export function describeNodeLearningSave(
   }
 }
 
+/** The word that names each replay in an open-failure notice. */
+const OPEN_FAILED_REPLAY_WORDS = {
+  'node-test': 'test',
+  'node-server': 'server',
+  'node-script': 'script',
+  'rust-test': 'Rust test',
+  'chrome-extension': 'Extension',
+} as const
+
+/** The profile of a replay an open-failure notice names. */
+type OpenFailedProfile = keyof typeof OPEN_FAILED_REPLAY_WORDS
+
 /**
- * The word that names the replay in an open-failure notice, so an Extension replay is never called a test replay.
+ * The word that names the replay in an open-failure notice, so an Extension or Rust test replay is never called a test replay.
  * Called by {@link describeNodeLearningSave} for the `open-failed` message.
  * @param profile - The failed replay's profile; `undefined` for a test replay.
- * @returns `server`, `Extension` or `test`.
+ * @returns `server`, `script`, `Rust test`, `Extension` or `test`.
  * @example
  * openFailedReplayWord('chrome-extension') // => 'Extension'
  */
 function openFailedReplayWord(
-  profile:
-    | 'node-test'
-    | 'node-server'
-    | 'node-script'
-    | 'chrome-extension'
-    | undefined,
-): 'server' | 'script' | 'Extension' | 'test' {
-  if (profile === 'node-server') return 'server'
-  if (profile === 'node-script') return 'script'
-  if (profile === 'chrome-extension') return 'Extension'
-  return 'test'
+  profile: OpenFailedProfile | undefined,
+): (typeof OPEN_FAILED_REPLAY_WORDS)[OpenFailedProfile] {
+  return OPEN_FAILED_REPLAY_WORDS[profile ?? 'node-test']
 }

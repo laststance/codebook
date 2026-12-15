@@ -13,7 +13,7 @@ import {
 import type { MacDeveloperModeState } from './rustTestRuntimeTypes'
 
 /**
- * Describes the `rust-test` profile for `codebook_status`: its limits, passive toolchain prerequisites (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), and live-only recording status in API 1.52.
+ * Describes the `rust-test` profile for `codebook_status`: its limits, passive toolchain prerequisites (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), and that a run is saved as a Rust test replay.
  *
  * Why it exists: lets an AI chat verify Rust debugging readiness before preparing an immutable article or starting a run, without running workspace Cargo commands during passive status discovery.
  * Called by `StudyService.status`.
@@ -66,9 +66,9 @@ export function describeRustTestProfile(prerequisites: {
         'Workspace Cargo packages, targets, and exact test existence (`--list --format terse`) are verified inside the trusted workspace when `rust-test` starts, never during passive `codebook_status`.',
     },
     recording: {
-      available: false,
+      available: true,
       reason:
-        'API 1.52 runs a Rust test live, with the native debugger and the output terminal, and saves no study or learning replay of it.',
+        'A Rust test run is saved as a Rust test replay by Save learning replay or codebook_explain_node_history (see codebook://help/rust-test, section save): its output, the executed source and the stack and values of each stop, and its result. It has no application video.',
     },
   }
 }

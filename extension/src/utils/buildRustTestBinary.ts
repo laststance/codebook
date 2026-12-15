@@ -30,7 +30,10 @@ import {
 import { cargoTestSelectionArgs } from './cargoTestSelectionArgs'
 import { hashFileSha256 } from './hashFileSha256'
 import { isInsideFolder } from './isInsideFolder'
-import type { RustTestExecutionPlan } from './planRustTestExecution'
+import {
+  assertTargetRunsLibtest,
+  type RustTestExecutionPlan,
+} from './planRustTestExecution'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 
 const cargoArtifactSchema = z.object({
@@ -51,7 +54,7 @@ const cargoArtifactSchema = z.object({
 export type BuiltRustTestBinary = {
   /** Canonical path to the compiled test executable inside Cargo's target directory. */
   executable: string
-  /** SHA-256 of the executable bytes recorded at build completion and rechecked right before launch. */
+  /** SHA-256 of the executable bytes recorded at build completion and rechecked before `--list` and before launch. */
   executableSha256: string
   /** Exact Cargo argv executed for audit transparency. */
   cargoArgs: string[]
@@ -64,6 +67,8 @@ type BuildRustBinaryDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
+  /** The system Cargo builds on; `process.platform` when left out. */
+  platform?: NodeJS.Platform
 }
 
 /** Checks whether a Cargo artifact's target kinds match the planned `'lib' | 'bin' | 'test'` kind. */
@@ -156,10 +161,10 @@ async function verifyCompiledExecutable(
 }
 
 /**
- * Re-verifies that the compiled Rust test executable has not changed on disk between `--list` verification and `codebook-lldb` launch.
+ * Re-verifies that the compiled Rust test executable still holds the bytes the build produced, before anything executes it.
  *
- * Why it exists: another build running concurrently could overwrite or remove the test binary between test listing and debugger launch. The binary is hashed through a stream ({@link hashFileSha256}), so a large binary never sits whole in the extension host's memory.
- * Called by {@link OwnedRustTestRun} immediately before launching `codebook-lldb`.
+ * Why it exists: another build running concurrently, or the environment capture's own Cargo finding the binary stale, could overwrite or remove the test binary after the build. The binary is hashed through a stream ({@link hashFileSha256}), so a large binary never sits whole in the extension host's memory.
+ * Called by {@link buildAndVerifyRustTestBinary} right before the binary's `--list`, and by {@link verifyRustBinaryForLaunch} right before `codebook-lldb` launches it.
  *
  * @param executable - Canonical path returned by {@link buildAndVerifyRustTestBinary}.
  * @param expectedSha256 - SHA-256 recorded after build.
@@ -344,12 +349,12 @@ function buildFailed(
 }
 
 /**
- * Compiles the planned Cargo test target via `cargo test --no-run --message-format=json`, selects the exact matching test executable, re-verifies source hashes, asks Cargo for the test's own environment ({@link captureRustTestEnvironment}), and confirms `testName` via `<exe> --list --format terse`.
+ * Compiles the planned Cargo test target via `cargo test --no-run --message-format=json`, selects the exact matching test executable, re-verifies source hashes and the target's harness ({@link assertTargetRunsLibtest}), asks Cargo for the test's own environment ({@link captureRustTestEnvironment}), re-reads the target's harness and re-verifies the executable's hash, and confirms `testName` via `<exe> --list --format terse`.
  *
  * Why it exists: channel-separated streaming JSON parsing handles arbitrarily chunked Cargo output without memory bloat, distinguishes identically named targets across workspace packages via `package_id` and canonical `src_path`, and prevents launching LLDB against missing tests or stale binaries.
  * Called by {@link OwnedRustTestRun} during preparation.
  *
- * @param toolchain - The verified `cargo` executable path.
+ * @param toolchain - The verified `cargo` and `rustc` executable paths ({@link probeRustToolchain}); `rustc` compiles the environment capture's recorder.
  * @param plan - Sealed {@link RustTestExecutionPlan}.
  * @param signal - Run cancellation signal.
  * @param deps - Injectable spawner/clock/env for tests.
@@ -357,21 +362,26 @@ function buildFailed(
  *
  * @example
  * ```ts
- * const built = await buildAndVerifyRustTestBinary({ cargo: '/usr/bin/cargo' }, plan, signal)
+ * const built = await buildAndVerifyRustTestBinary({ cargo: '/usr/bin/cargo', rustc: '/usr/bin/rustc' }, plan, signal)
  * built.launch.cwd // => '/repo/crates/types'
  * ```
  */
 export async function buildAndVerifyRustTestBinary(
-  toolchain: { cargo: string },
+  toolchain: { cargo: string; rustc: string },
   plan: RustTestExecutionPlan,
   signal: AbortSignal,
   deps: BuildRustBinaryDependencies = {},
 ): Promise<BuiltRustTestBinary> {
+  // One selection for the build and the environment capture, so the capture finds the binary fresh.
+  const selectionArgs = cargoTestSelectionArgs(
+    plan,
+    deps.platform ?? process.platform,
+  )
   const cargoArgs = [
     'test',
     '--no-run',
     '--message-format=json',
-    ...cargoTestSelectionArgs(plan),
+    ...selectionArgs,
   ]
   const candidates: Array<{ srcPath: string; executable: string }> = []
   const end = await runRustCommand({
@@ -443,15 +453,22 @@ export async function buildAndVerifyRustTestBinary(
     plan.targetDirectory,
   )
   await recheckPlannedSourceHashes(plan)
+  // The build's Cargo read the manifest again: refuse a target turned `harness = false` (or an unreadable manifest) before starting the environment capture's recorder compile or second Cargo run.
+  await assertTargetRunsLibtest(plan, 'after-build')
   const launch = await captureRustTestEnvironment(
     {
       cargoExecutable: toolchain.cargo,
+      rustcExecutable: toolchain.rustc,
       plan,
+      selectionArgs,
       executable,
       signal,
     },
     deps,
   )
+  // The capture's Cargo read the manifest again and may have rebuilt the binary. The manifest comes first, so a target turned `harness = false` is refused with that reason; the hash then holds `--list` to the build's bytes, also when the manifest was changed back.
+  await assertTargetRunsLibtest(plan, 'after-build')
+  await verifyRustBinaryIdentity(executable, executableSha256)
   await verifyTestListed(executable, plan, launch, signal, deps)
   return { executable, executableSha256, cargoArgs, launch }
 }

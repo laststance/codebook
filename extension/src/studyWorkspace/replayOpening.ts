@@ -6,6 +6,7 @@ import {
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
   NODE_TEST_PROFILE,
+  RUST_TEST_PROFILE,
   MILLISECONDS_PER_SECOND,
   OPEN_REPLAY_RESULT_WAIT_MS,
   RECORDED_APPLICATION_PANE_TITLE,
@@ -17,6 +18,7 @@ import {
 import { StudyError, UnreportedEditorFocusError } from '../errors'
 import { ExtensionReplayFrameCache } from '../extensionReplayFrameCache'
 import type { HistoryIndexOf, HistoryTypes } from '../historyStorageDescriptor'
+import type { ResolvedNodeHistory } from '../nodeHistoryRepository'
 import type { NodeScriptHistoryTypes } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryTypes } from '../nodeServerHistoryTypes'
 import {
@@ -37,6 +39,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { ViewportAckTimeoutError } from '../runtimeSupport/utils/viewportAckTimeoutError'
 import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { RustTestHistoryTypes } from '../rustTestHistoryTypes'
 import { studyIdSchema } from '../studyModel'
 import {
   adaptExtensionReplay,
@@ -66,6 +69,10 @@ import {
   NODE_SERVER_REPLAY_TEXT,
 } from '../utils/describeNodeServerReplay'
 import {
+  describeRustTestSummaryFailure,
+  RUST_TEST_REPLAY_TEXT,
+} from '../utils/describeRustTestReplay'
+import {
   describeViewportDelivery,
   type ViewportDeliveryLog,
 } from '../utils/describeViewportDelivery'
@@ -74,6 +81,7 @@ import { focusEditorGroupCommand } from '../utils/focusEditorGroupCommand'
 import { parseForeignPreviewObstacle } from '../utils/foreignPreviewObstacle'
 import { NodeHistoryPlaybackController } from '../utils/nodeHistoryPlaybackController'
 import {
+  presentRustTestHistory,
   presentScriptHistory,
   presentServerHistory,
 } from '../utils/presentServerHistory'
@@ -110,6 +118,46 @@ function stopInspectionsOfReplay(
       )?.stop.inspections
     : undefined
 }
+
+/**
+ * The replays an Output › Codebook entry of a failed open names by their own surface, in the order {@link ReplayOpening.replayOpenDiagnosticIdentity} tries them: each with the host catalog that lists its saved replays and the profile of a run this window may have just saved.
+ * A replay none of them claims is logged as a test replay.
+ */
+const REPLAY_OPEN_IDENTITIES = [
+  {
+    surface: 'open:server-replay',
+    profile: NODE_SERVER_PROFILE,
+    catalog: 'nodeServerHistoryCatalog',
+  },
+  {
+    surface: 'open:script-replay',
+    profile: NODE_SCRIPT_PROFILE,
+    catalog: 'nodeScriptHistoryCatalog',
+  },
+  {
+    surface: 'open:rust-test-replay',
+    profile: RUST_TEST_PROFILE,
+    catalog: 'nodeRustTestHistoryCatalog',
+  },
+  {
+    surface: 'open:extension-replay',
+    profile: CHROME_EXTENSION_PROFILE,
+    catalog: 'nodeExtensionHistoryCatalog',
+  },
+] as const satisfies readonly {
+  surface: string
+  profile: string
+  catalog: keyof ReplayOpeningHost
+}[]
+
+/**
+ * The surface and profile of the Output › Codebook entry a failed replay open writes.
+ * Given by {@link ReplayOpening.replayOpenDiagnosticIdentity}.
+ * @example const identity: ReplayOpenDiagnosticIdentity = { surface: 'open:rust-test-replay', profile: 'rust-test' }
+ */
+export type ReplayOpenDiagnosticIdentity =
+  | Pick<(typeof REPLAY_OPEN_IDENTITIES)[number], 'surface' | 'profile'>
+  | { surface: 'open:test-replay'; profile: typeof NODE_TEST_PROFILE }
 
 /** Who asked for the open that a recording load serves, by its study: the Wiki's evidence open (`repository`), an agent's open (`forAgent`) or the learner's own (`study`, not for an agent); {@link ReplayOpening.loadPlayback} keeps it for the loads that restart that open. */
 interface LoadOrigin {
@@ -745,14 +793,18 @@ export class ReplayOpening {
       this.host.nodeScriptHistoryCatalog.some(
         (history) => history.studyId === studyId,
       ) ||
+      this.host.nodeRustTestHistoryCatalog.some(
+        (history) => history.studyId === studyId,
+      ) ||
       this.host.nodeExtensionHistoryCatalog.some(
         (history) => history.studyId === studyId,
       ) ||
-      // A node-server or extension run just saved is a replay before the catalog lists it, never an ordinary recording.
+      // A node-server, script, Rust test or extension run just saved is a replay before the catalog lists it, never an ordinary recording.
       [
         NODE_TEST_PROFILE,
         NODE_SERVER_PROFILE,
         NODE_SCRIPT_PROFILE,
+        RUST_TEST_PROFILE,
         CHROME_EXTENSION_PROFILE,
       ].some((profile) => this.host.recordOfStudy(studyId)?.profile === profile)
     )
@@ -1040,48 +1092,24 @@ export class ReplayOpening {
   /**
    * Names the Output › Codebook entry's surface and profile for a replay that did not open, from the catalogs, as the failure notification's wording does; called by {@link tellTestReplayOpenFailure} and {@link answerFailedTestReplayOpen}.
    * @param studyId - The replay's study id.
-   * @returns `open:server-replay` with profile `node-server` for a server replay (listed, or a node-server run of this window not yet listed); `open:extension-replay` with `chrome-extension` for an Extension replay ({@link isExtensionReplay}); `open:test-replay` with `node-test` otherwise.
+   * @returns The first of {@link REPLAY_OPEN_IDENTITIES} whose catalog lists the replay or whose profile is this window's run of it (`open:server-replay` with `node-server`, then the script, Rust test and Extension replays); `open:test-replay` with `node-test` for a listed test replay and otherwise.
    * @example this.replayOpenDiagnosticIdentity(studyId) // => { surface: 'open:server-replay', profile: 'node-server' }
    */
-  replayOpenDiagnosticIdentity(studyId: string): {
-    surface:
-      | 'open:server-replay'
-      | 'open:script-replay'
-      | 'open:extension-replay'
-      | 'open:test-replay'
-    profile:
-      | typeof NODE_SERVER_PROFILE
-      | typeof NODE_SCRIPT_PROFILE
-      | typeof CHROME_EXTENSION_PROFILE
-      | typeof NODE_TEST_PROFILE
-  } {
+  replayOpenDiagnosticIdentity(studyId: string): ReplayOpenDiagnosticIdentity {
     const isListedTest = this.host.nodeHistoryCatalog.some(
       (history) => history.studyId === studyId,
     )
-    const isServer =
-      !isListedTest &&
-      (this.host.nodeServerHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-        this.host.recordOfStudy(studyId)?.profile === NODE_SERVER_PROFILE)
-    if (isServer)
-      return { surface: 'open:server-replay', profile: NODE_SERVER_PROFILE }
-    // A script replay, listed or just saved by this window, is logged as its own surface, never as a server or test replay.
-    if (
-      !isListedTest &&
-      (this.host.nodeScriptHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      ) ||
-        this.host.recordOfStudy(studyId)?.profile === NODE_SCRIPT_PROFILE)
-    )
-      return { surface: 'open:script-replay', profile: NODE_SCRIPT_PROFILE }
-    // An Extension replay is logged as its own surface, never as a test replay.
-    if (!isListedTest && this.isExtensionReplay(studyId))
-      return {
-        surface: 'open:extension-replay',
-        profile: CHROME_EXTENSION_PROFILE,
-      }
-    return { surface: 'open:test-replay', profile: NODE_TEST_PROFILE }
+    // A listed test replay is one; any other replay, listed or just saved by this window, is logged as its own surface, never as a test replay.
+    const identity = isListedTest
+      ? undefined
+      : REPLAY_OPEN_IDENTITIES.find(
+          ({ profile, catalog }) =>
+            this.host[catalog].some((history) => history.studyId === studyId) ||
+            this.host.recordOfStudy(studyId)?.profile === profile,
+        )
+    return identity
+      ? { surface: identity.surface, profile: identity.profile }
+      : { surface: 'open:test-replay', profile: NODE_TEST_PROFILE }
   }
 
   /** Whether the study is an Extension replay, listed or just saved by this window; worded as one in an open-failure notice. @example this.isExtensionReplay(studyId) // => true */
@@ -1108,6 +1136,7 @@ export class ReplayOpening {
     const titled = [
       ...this.host.nodeServerHistoryCatalog,
       ...this.host.nodeScriptHistoryCatalog,
+      ...this.host.nodeRustTestHistoryCatalog,
       ...this.host.nodeExtensionHistoryCatalog,
     ].find((history) => history.studyId === studyId)
     return titled ? (titled.title ?? titled.question) : studyId
@@ -1136,9 +1165,8 @@ export class ReplayOpening {
     })
     const failure = describeNodeLearningSave({
       kind: 'open-failed',
-      // A server or script replay that cannot open is worded as one, never as a test replay, also before Saved studies lists it.
-      ...(identity.profile === NODE_SERVER_PROFILE ||
-      identity.profile === NODE_SCRIPT_PROFILE
+      // A server, script, Rust test or Extension replay that cannot open is worded as one, never as a test replay, also before Saved studies lists it.
+      ...(identity.profile !== NODE_TEST_PROFILE
         ? { profile: identity.profile }
         : this.isExtensionReplay(studyId)
           ? { profile: CHROME_EXTENSION_PROFILE }
@@ -1339,38 +1367,12 @@ export class ReplayOpening {
     revision: number,
   ): Promise<NodeHistoryOpening | undefined> {
     const resolved = this.host.nodeHistoryRepository?.resolve(studyId)
-    if (resolved?.profile === 'node-server')
-      return this.readServerHistoryOpening(
-        resolved.store,
-        studyId,
-        request,
-        revision,
-        {
-          stillRecording: NODE_SERVER_REPLAY_TEXT.stillRecording,
-          summaryFailure: describeServerSummaryFailure,
-          present: presentServerHistory,
-        },
-      )
-    // A script replay opens through the same path, dressed with the script's words.
-    if (resolved?.profile === 'node-script')
-      return this.readServerHistoryOpening(
-        resolved.store,
-        studyId,
-        request,
-        revision,
-        {
-          stillRecording: NODE_SCRIPT_REPLAY_TEXT.stillRecording,
-          summaryFailure: describeScriptSummaryFailure,
-          present: presentScriptHistory,
-        },
-      )
-    if (resolved?.profile === 'chrome-extension')
-      return this.readExtensionHistoryOpening(
-        resolved.store,
-        studyId,
-        request,
-        revision,
-      )
+    // A server, script, extension or Rust test replay opens through its own profile's path.
+    const ownOpening =
+      resolved === undefined
+        ? undefined
+        : this.readOwnProfileOpening(resolved, studyId, request, revision)
+    if (ownOpening !== undefined) return ownOpening
     const store = this.host.nodeHistoryStore!
     // The replay shows the run's moments only, never a storage-only entry of its journal.
     const history = testReplayHistoryOf(await store.read(studyId))
@@ -1385,7 +1387,73 @@ export class ReplayOpening {
   }
 
   /**
-   * Reads a server history for its replay: the journal, the same sidecars a test replay reads, its summary's learning verdict, then the presentation that dresses it in the shared replay path; a history another window is still recording is refused, as it opens only once sealed or interrupted. Called by {@link readNodeHistoryOpening} for a study id the repository resolves to the server store.
+   * Starts the opening of a resolved history whose profile has an opening path of its own (server, script, Rust test, Chrome extension); called by {@link readNodeHistoryOpening}, which reads a test history itself.
+   * A script replay and a Rust test replay open through the server's path, each dressed with its own words.
+   * @param resolved - The store that holds the study, with its profile.
+   * @param studyId - The history's study id.
+   * @param request - The open's request token.
+   * @param revision - The reader revision the open belongs to.
+   * @returns The opening under way, or `undefined` for a test history.
+   * @example this.readOwnProfileOpening({ profile: 'rust-test', store }, studyId, request, this.revision) // => a promise of { history, serverReplay, savedSequence }
+   */
+  private readOwnProfileOpening(
+    resolved: ResolvedNodeHistory,
+    studyId: string,
+    request: number,
+    revision: number,
+  ): Promise<NodeHistoryOpening | undefined> | undefined {
+    switch (resolved.profile) {
+      case 'node-server':
+        return this.readServerHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+          {
+            stillRecording: NODE_SERVER_REPLAY_TEXT.stillRecording,
+            summaryFailure: describeServerSummaryFailure,
+            present: presentServerHistory,
+          },
+        )
+      case 'node-script':
+        return this.readServerHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+          {
+            stillRecording: NODE_SCRIPT_REPLAY_TEXT.stillRecording,
+            summaryFailure: describeScriptSummaryFailure,
+            present: presentScriptHistory,
+          },
+        )
+      case 'chrome-extension':
+        return this.readExtensionHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+        )
+      case 'rust-test':
+        return this.readServerHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+          {
+            stillRecording: RUST_TEST_REPLAY_TEXT.stillRecording,
+            summaryFailure: describeRustTestSummaryFailure,
+            present: presentRustTestHistory,
+          },
+        )
+      default:
+        // A test history has no opening path of its own here.
+        return undefined
+    }
+  }
+
+  /**
+   * Reads a server, script or Rust test history for its replay: the journal, the same sidecars a test replay reads, its summary's learning verdict, then the presentation that dresses it in the shared replay path; a history another window is still recording is refused, as it opens only once sealed or interrupted. Called by {@link readNodeHistoryOpening} for a study id the repository resolves to the server, script or Rust test store.
    * A saved reader position on a storage-only entry (a source entry or a send mark) restores the nearest earlier learner event.
    * @param store - The server store the repository resolved.
    * @param studyId - The server history's study id.
@@ -1396,7 +1464,8 @@ export class ReplayOpening {
    * @example await this.readServerHistoryOpening(store, studyId, request, this.revision) // => { history, serverReplay, savedSequence }
    */
   private async readServerHistoryOpening<
-    Types extends NodeServerHistoryTypes | NodeScriptHistoryTypes,
+    Types extends
+      NodeServerHistoryTypes | NodeScriptHistoryTypes | RustTestHistoryTypes,
   >(
     store: NodeHistoryStore<Types>,
     studyId: string,

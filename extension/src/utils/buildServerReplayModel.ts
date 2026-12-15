@@ -9,6 +9,11 @@ import type {
   NodeServerStopEntry,
 } from '../nodeServerHistorySchemas'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
+import type {
+  RustTestEndEntry,
+  RustTestHistoryEntry,
+  RustTestHistoryHeader,
+} from '../rustTestHistorySchemas'
 
 import { describeLibraryCorrespondence } from './describeLibraryCorrespondence'
 import { findServerReplayTerminal } from './findServerReplayTerminal'
@@ -19,13 +24,14 @@ import {
   rehydrateNodeServerEntries,
 } from './rehydrateServerStopSnapshot'
 
-/** The entries of a server journal a learner moves through: the sign-in, the request attempt and its withdrawal, output, a stop hit, the response and the request failure. `source` is storage only and a server's `end` ends the timeline, so neither is an event. A script journal has no request or response: its `end` entry is the moment that takes their place, so it is an event there. */
+/** The entries of a server journal a learner moves through: the sign-in, the request attempt and its withdrawal, output, a stop hit, the response and the request failure. `source` is storage only and a server's `end` ends the timeline, so neither is an event. A script or Rust test journal has no request or response: its `end` entry is the moment that takes their place, so it is an event there. */
 export type ServerReplayEvent =
   | Exclude<
       NodeServerHistoryEntry,
       { type: 'source' | 'end' | 'request-sent' | 'output-truncated' }
     >
   | NodeScriptEndEntry
+  | RustTestEndEntry
 
 /** A script journal as the store reads it, which {@link buildServerReplayModel} dresses in the same replay model as a server journal. */
 type ScriptHistoryShape = {
@@ -39,8 +45,19 @@ type ServerHistoryShape = {
   entries: readonly NodeServerHistoryEntry[]
 }
 
-/** The journal a replay model is built from: a server's or a script's, told apart by its header's profile. */
-type RunHistoryShape = ServerHistoryShape | ScriptHistoryShape
+/** A Rust test journal as the store reads it, which {@link buildServerReplayModel} dresses in the same replay model as a script journal. */
+type RustTestHistoryShape = {
+  header: RustTestHistoryHeader
+  entries: readonly RustTestHistoryEntry[]
+}
+
+/** The journal a replay model is built from: a server's, a script's or a Rust test's, told apart by its header's profile. */
+type RunHistoryShape =
+  ServerHistoryShape | ScriptHistoryShape | RustTestHistoryShape
+
+/** One entry of any journal a replay model is built from. */
+type RunHistoryEntry =
+  NodeServerHistoryEntry | NodeScriptHistoryEntry | RustTestHistoryEntry
 
 /** What the store's read adds to either journal: its status and its seal. */
 type ReadHistoryExtras = {
@@ -48,11 +65,40 @@ type ReadHistoryExtras = {
   seal?: unknown
 }
 
-/** Says whether a run history is a script's, whose header has no request. */
+/** Says whether a run history is a server's, the one profile whose story ends at a response and whose `end` only ends the timeline. */
+function isServerHistory(
+  history: RunHistoryShape,
+): history is ServerHistoryShape {
+  return history.header.profile === 'node-server'
+}
+
+/** Says whether a run history is a script's, the one profile that may declare a library. */
 function isScriptHistory(
   history: RunHistoryShape,
 ): history is ScriptHistoryShape {
   return history.header.profile === 'node-script'
+}
+
+/** Says whether a run history is a Rust test's. */
+function isRustTestHistory(
+  history: RunHistoryShape,
+): history is RustTestHistoryShape {
+  return history.header.profile === 'rust-test'
+}
+
+/**
+ * Reads a journal's entries as the replay shows them: a server journal's output masked, its request paths masked and its stops rehydrated; a script or Rust test journal's output masked and its stops rehydrated by the same two steps, as only the server's request paths need the third.
+ * @param history - The verified history.
+ * @returns The entries with masked output and rehydrated stop snapshots.
+ * @example replayEntriesOf(history).find((entry) => entry.type === 'stop')?.debuggerSnapshot.frames[0]?.source?.text // => the stop's executed source
+ */
+function replayEntriesOf(history: RunHistoryShape): readonly RunHistoryEntry[] {
+  if (isServerHistory(history))
+    return rehydrateNodeServerEntries(history.entries)
+  // Each profile's entries pass the mask's own overload, so the two calls below differ only in their types.
+  if (isRustTestHistory(history))
+    return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
+  return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
 }
 
 /** What the model keeps of one request attempt: whether its bytes were handed to the socket, and the code of a refusal before that. */
@@ -77,7 +123,8 @@ type ServerReplayVerdicts = {
  */
 export type ServerReplayModel = {
   studyId: string
-  header: NodeServerHistoryHeader | NodeScriptHistoryHeader
+  header:
+    NodeServerHistoryHeader | NodeScriptHistoryHeader | RustTestHistoryHeader
   status: 'recording' | 'complete' | 'partial' | 'interrupted'
   events: readonly ServerReplayEvent[]
   /** The position of each event in {@link events}, by journal sequence. */
@@ -116,6 +163,10 @@ export function buildServerReplayModel(
   verdicts: ServerReplayVerdicts,
 ): ServerReplayModel & { header: NodeScriptHistoryHeader }
 export function buildServerReplayModel(
+  history: RustTestHistoryShape & ReadHistoryExtras,
+  verdicts: ServerReplayVerdicts,
+): ServerReplayModel & { header: RustTestHistoryHeader }
+export function buildServerReplayModel(
   history: RunHistoryShape & ReadHistoryExtras,
   verdicts: ServerReplayVerdicts,
 ): ServerReplayModel
@@ -123,33 +174,32 @@ export function buildServerReplayModel(
   history: RunHistoryShape & ReadHistoryExtras,
   verdicts: ServerReplayVerdicts,
 ): ServerReplayModel {
-  const isScript = isScriptHistory(history)
-  // A script journal's output is masked and its stops rehydrated by the same two steps a server journal's are; only the server's request paths need the third.
-  const entries: readonly (NodeServerHistoryEntry | NodeScriptHistoryEntry)[] =
-    isScript
-      ? rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
-      : rehydrateNodeServerEntries(history.entries)
-  const events = entries.filter((entry) => isReplayEvent(entry, isScript))
+  const isServer = isServerHistory(history)
+  const entries = replayEntriesOf(history)
+  // A script's and a Rust test's `end` is the moment that closes the replay; a server's only ends its timeline.
+  const events = entries.filter((entry) => isReplayEvent(entry, !isServer))
   // A failed sign-in is the request's terminal entry; a signed-in one is only the first step before the request.
   const terminal = findServerReplayTerminal(events)
   const end = entries.find((entry) => entry.type === 'end')
   return {
     studyId: history.header.studyId,
-    // The header's declared request path is masked again: a history saved before `code` was masked kept the callback code in it, and the Application title reads it. A script header declares no request.
-    header: isScript ? history.header : maskSavedServerHeader(history.header),
+    // The header's declared request path is masked again: a history saved before `code` was masked kept the callback code in it, and the Application title reads it. A script or Rust test header declares no request.
+    header: isServerHistory(history)
+      ? maskSavedServerHeader(history.header)
+      : history.header,
     status: history.status,
     events,
     indexBySequence: new Map(
       events.map((event, position) => [event.sequence, position]),
     ),
-    attempts: isScript ? [] : collectAttempts(entries),
+    attempts: isServer ? collectAttempts(entries) : [],
     ...(terminal ? { terminal } : {}),
     // The timeline ends at `end`; a journal with no `end` ends at its last event.
     endedAtMs: Math.max(end?.elapsedMs ?? 0, events.at(-1)?.elapsedMs ?? 0),
     endedBeforeAnswer: terminal === undefined,
     repeatedStops: repeatedStopIndexes(events),
     verdicts,
-    ...(isScript ? libraryLineOf(history) : {}),
+    ...(isScriptHistory(history) ? libraryLineOf(history) : {}),
   }
 }
 
@@ -164,7 +214,7 @@ function libraryLineOf(history: ScriptHistoryShape): { libraryLine?: string } {
 
 /** Reads each request attempt's send mark and withdrawal code from the journal's entries. */
 function collectAttempts(
-  entries: readonly (NodeServerHistoryEntry | NodeScriptHistoryEntry)[],
+  entries: readonly RunHistoryEntry[],
 ): ServerReplayAttempt[] {
   const attempts = new Map<number, ServerReplayAttempt>()
   for (const entry of entries) {
@@ -200,20 +250,23 @@ function repeatedStopIndexes(
   )
 }
 
-/** Says whether a journal entry is a learner event: a script's `end` is one, a server's is not. */
+/** The journal entries no learner steps to: a stored source text, a send mark, the output-budget mark, what a script's library build made and loaded, and what Cargo resolved for a Rust test. */
+const STORAGE_ONLY_ENTRY_TYPES: ReadonlySet<RunHistoryEntry['type']> = new Set([
+  'source',
+  'request-sent',
+  'output-truncated',
+  'library.prepared',
+  'library.observed',
+  'target',
+])
+
+/** Says whether a journal entry is a learner event: the `end` of a replay it closes is one, a server's is not, and a storage-only entry never is. */
 function isReplayEvent(
-  entry: NodeServerHistoryEntry | NodeScriptHistoryEntry,
-  isScript: boolean,
+  entry: RunHistoryEntry,
+  closedByEnd: boolean,
 ): entry is ServerReplayEvent {
-  if (entry.type === 'end') return isScript
-  // The library entries state what the build made and the script loaded; they are no moment a learner steps to.
-  if (entry.type === 'library.prepared' || entry.type === 'library.observed')
-    return false
-  return (
-    entry.type !== 'source' &&
-    entry.type !== 'request-sent' &&
-    entry.type !== 'output-truncated'
-  )
+  if (entry.type === 'end') return closedByEnd
+  return !STORAGE_ONLY_ENTRY_TYPES.has(entry.type)
 }
 
 /**

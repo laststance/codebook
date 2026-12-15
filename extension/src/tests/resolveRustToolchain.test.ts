@@ -15,13 +15,13 @@ import { removeTestFolder } from './utils/removeTestFolder'
 /** What one fake probe answers. */
 type ProbeAnswer = { ok: boolean; stdout: string; timedOut?: boolean }
 
-/** The answers of a Mac with Cargo, rustc, the Command Line Tools' lldb-dap and Developer Mode on, keyed by `<program> <arguments>`. */
+/** The answers of a Mac with Cargo and rustc in `~/.cargo/bin` (the editor's environment names no PATH), the Command Line Tools' lldb-dap and Developer Mode on, keyed by `<program> <arguments>`. */
 const READY_MAC: Record<string, ProbeAnswer> = {
-  'cargo --version': {
+  '/Users/learner/.cargo/bin/cargo --version': {
     ok: true,
     stdout: 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
   },
-  'rustc --version': {
+  '/Users/learner/.cargo/bin/rustc --version': {
     ok: true,
     stdout: 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
   },
@@ -83,8 +83,8 @@ test('a Mac with Cargo, rustc, lldb-dap and Developer Mode reads ready', async (
     hasCargoManifest: true,
     developerMode: 'enabled',
     executables: {
-      cargo: 'cargo',
-      rustc: 'rustc',
+      cargo: '/Users/learner/.cargo/bin/cargo',
+      rustc: '/Users/learner/.cargo/bin/rustc',
       lldbDap: '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
     },
   })
@@ -107,7 +107,10 @@ test('a missing lldb-dap is named with its install step and keeps no program pat
     'Install Xcode Command Line Tools (`xcode-select --install`) so `lldb-dap` is available.',
   ])
   assert.equal(status.lldbDapVersion, undefined)
-  assert.deepEqual(status.executables, { cargo: 'cargo', rustc: 'rustc' })
+  assert.deepEqual(status.executables, {
+    cargo: '/Users/learner/.cargo/bin/cargo',
+    rustc: '/Users/learner/.cargo/bin/rustc',
+  })
 })
 
 // protects=a tool that ran but did not answer in time (a busy machine) reads "did not answer", never "Install", so the learner is not sent to reinstall a working toolchain; fails_when=a timed-out probe is reported as missing; no_claim=the real 5 s bound
@@ -115,7 +118,11 @@ test('a cargo that did not answer in time reads as not answering, not as missing
   // Arrange
   const answers: Record<string, ProbeAnswer> = {
     ...READY_MAC,
-    'cargo --version': { ok: false, stdout: '', timedOut: true },
+    '/Users/learner/.cargo/bin/cargo --version': {
+      ok: false,
+      stdout: '',
+      timedOut: true,
+    },
   }
 
   // Act

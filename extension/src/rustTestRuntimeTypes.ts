@@ -1,4 +1,5 @@
 import type { StudyError } from './errors'
+import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import type { NodeTestFact } from './utils/inspectNodeTestVariables'
 import type { RustLibtestVerdict } from './utils/parseRustTestOutput'
@@ -16,6 +17,16 @@ export type RustTestState =
   | 'ended'
   | 'stopped'
   | 'failed'
+
+/**
+ * The states in which a Rust test run has ended: the test exited, the run failed or it was stopped. The service seals the run's history at them ({@link StudyService.sealRustTestHistoryAtEnd}), and Save asks no stop question at them because it joins that seal ({@link RustTestLearningSave}), so both read this one list.
+ * @example RUST_TEST_ENDED_STATES.has(run.view().state) // => true once the test exited
+ */
+export const RUST_TEST_ENDED_STATES: ReadonlySet<RustTestState> = new Set([
+  'ended',
+  'failed',
+  'stopped',
+])
 
 /** One declared stop of the run, in declared order, as the run resource lists it. */
 export type RustTestStop = {
@@ -37,7 +48,11 @@ export type RustTestCapture = {
   facts: NodeTestFact[]
   /** The required inspections that could not be read, as `<mode>:<path>`. */
   unavailableFacts: string[]
+  /** Why no value of the stop was recorded (the debugger did not answer a read of its variables in time), as one sentence; then {@link RustTestCapture.facts} is empty and every required inspection is unavailable. Absent when the values were read. */
+  unavailableReason?: string
   capturedAtMs: number
+  /** The stop's stack and its Locals with the verified executed source, built only from what the stop already read ({@link buildRustStopSnapshot}); absent when no history records the run or the source text could not be verified. The run hands it to its history and never keeps it in {@link RustTestView.captures}. */
+  replaySnapshot?: ReplayDebugSnapshot
 }
 
 /** The pause at a declared stop that Codebook can continue: its identity and where its capture is. */
@@ -78,7 +93,7 @@ export type RustTestView = {
   verdict?: RustLibtestVerdict
   /** The run's own failure (a refused source, a failed build, an unbound stop, a debugger failure); never the test's own failing result, which is its {@link RustTestView.verdict}. */
   runFailure?: StudyError
-  /** The last lines the test wrote, as it wrote them except that secrets are masked (also one split across output events), color and other terminal sequences left out, private roots hidden, each line cut to its first 4,096 characters (a line longer than 65,536 characters reads as one marker line), and backslashes, control and bidirectional formatting characters written as Rust escapes them (`\\`, `\t`, `\u{202e}`). */
+  /** The last lines the test wrote, as it wrote them except that secrets are masked (also one split across output events), color and other terminal sequences left out, private roots hidden, no line cut (a line longer than 4,096 characters, or one the run was stopped or failed in, reads as one marker line), and backslashes, control and bidirectional formatting characters written as Rust escapes them (`\\`, `\t`, `\u{202e}`). */
   outputTail: string[]
   outputTruncated: boolean
   /**

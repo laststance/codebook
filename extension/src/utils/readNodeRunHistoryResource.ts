@@ -1,8 +1,13 @@
 import type { z } from 'zod'
 
-import type { NODE_SCRIPT_PROFILE, NODE_SERVER_PROFILE } from '../constants'
+import type {
+  NODE_SCRIPT_PROFILE,
+  NODE_SERVER_PROFILE,
+  RUST_TEST_PROFILE,
+} from '../constants'
 import { StudyError } from '../errors'
 import type { HistorySealBase, HistoryTypes } from '../historyStorageDescriptor'
+import type { NodeScriptHistoryEntry } from '../nodeScriptHistorySchemas'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type {
   nodeRunOutputEntrySchema,
@@ -11,6 +16,8 @@ import type {
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
+import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
+import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 
 import { answerUnreadableHistoryEntry } from './answerUnreadableHistoryEntry'
 import { maskSavedFacts } from './maskSavedFacts'
@@ -56,6 +63,29 @@ export function leanEvidenceEvent(
   }
 }
 
+/**
+ * Reduces one entry of a journal an `end` closes (a script's or a Rust test's) to its lean, citable form: a stop or an output as {@link leanEvidenceEvent} gives it, the end whole; any other entry (a source, an output cut, a script's library entries, a Rust `target`) is storage-only.
+ * Called by {@link readScriptHistoryResource} and {@link readRustTestHistoryResource} as their profile's `lean`.
+ * @param entry - A journal entry whose output was masked again.
+ * @returns The lean event, or `undefined` for a storage-only entry.
+ * @example leanEndClosedRunEvent(endEntry) // => { sequence: 6, type: 'end', elapsedMs: 900, kind: 'exited', verdict, stopsReached: [0], stopsNotReached: [] }
+ */
+export function leanEndClosedRunEvent(
+  entry: NodeScriptHistoryEntry | RustTestHistoryEntry,
+): LeanRunEvent | undefined {
+  switch (entry.type) {
+    case 'stop':
+    case 'output':
+      return leanEvidenceEvent(entry)
+    case 'end': {
+      const { type, sequence, elapsedMs, ...end } = entry
+      return { sequence, type, elapsedMs, ...end }
+    }
+    default:
+      return undefined
+  }
+}
+
 /** What differs between the server's and the script's history resource: how a saved entry is masked, reduced to its lean form and restored, how the header is masked and how the verdicts are stated. */
 export type NodeRunResourceProfile<Types extends HistoryTypes> = {
   /** Masks the output (and, for a server, the request path and redirect) a history saved before the shape rules kept. */
@@ -95,9 +125,12 @@ function readEventsPage<Types extends HistoryTypes>(
   return readJsonPage(`${baseUri}/events/through/${last}`, events, page)
 }
 
-/** The three verdicts and their capped lists as the history resource and the run resource state them, for a server or a script history. */
+/** The three verdicts and their capped lists as the history resource and the run resource state them, for a server, a script or a rust-test history. */
 export function nodeRunVerdicts(
-  profile: typeof NODE_SERVER_PROFILE | typeof NODE_SCRIPT_PROFILE,
+  profile:
+    | typeof NODE_SERVER_PROFILE
+    | typeof NODE_SCRIPT_PROFILE
+    | typeof RUST_TEST_PROFILE,
   summary:
     | Pick<
         NodeServerHistorySummary,
@@ -110,6 +143,7 @@ export function nodeRunVerdicts(
         | 'materialRevision'
       >
     | NodeScriptHistorySummary
+    | RustTestHistorySummary
     | undefined,
   sealed: boolean,
 ) {

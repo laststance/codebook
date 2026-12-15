@@ -86,7 +86,10 @@ import {
   learningSummarySchema,
   type LearningSummary,
 } from './learningSummarySchemas'
-import type { NodeHistoryRepository } from './nodeHistoryRepository'
+import type {
+  NodeHistoryRepository,
+  ResolvedNodeHistory,
+} from './nodeHistoryRepository'
 import {
   nodeScriptConfigSchema,
   type NodeScriptConfiguration,
@@ -160,11 +163,15 @@ import {
   rustTestConfigSchema,
   type RustTestConfiguration,
 } from './rustTestConfigSchemas'
+import type { RustTestHistoryRecorder } from './rustTestHistoryRecorder'
+import type { RustTestEnd } from './rustTestHistorySchemas'
+import type { RustTestSealCause } from './rustTestHistoryWriter'
 import { describeRustTestProfile } from './rustTestProfile'
-import type {
-  RustTestPause,
-  RustTestRuntime,
-  RustTestView,
+import {
+  RUST_TEST_ENDED_STATES,
+  type RustTestPause,
+  type RustTestRuntime,
+  type RustTestView,
 } from './rustTestRuntimeTypes'
 import {
   explainNodeHistorySchema,
@@ -217,6 +224,7 @@ import {
   explanationPlace,
   type ExplanationPlace,
 } from './utils/explanationPlace'
+import { foreignReferenceRefusal } from './utils/foreignReferenceRefusal'
 import type { DeclaredInspectionSpec } from './utils/format28Fields'
 import type { CodebookDiagnostic } from './utils/formatCodebookDiagnostic'
 import {
@@ -304,6 +312,7 @@ import { snapshotSourceHashes } from './utils/snapshotSourceHashes'
 import { startChromeExtensionHistory } from './utils/startChromeExtensionHistory'
 import { startNodeScriptHistory } from './utils/startNodeScriptHistory'
 import { startNodeServerHistory } from './utils/startNodeServerHistory'
+import { startRustTestHistory } from './utils/startRustTestHistory'
 import { StorageLockHeldError } from './utils/storageLockHeldError'
 import { studyErrorNamingCause } from './utils/studyErrorNamingCause'
 import { systemErrorCode } from './utils/systemErrorCode'
@@ -438,7 +447,7 @@ interface NodeScriptRecordState {
   /** Why the run has no history (storage unavailable, a full store, a refused or slow start); the live run goes on. */
   historyUnavailable?: string
 }
-/** What the service keeps of a rust-test run beside the fields every run has; API 1.52 keeps no history of it. */
+/** What the service keeps of a rust-test run beside the fields every run has. */
 interface RustTestRecordState {
   run?: RustTestRuntime
   /** The configuration with its hash and the pinned article node, once the preparation pinned the cited sources. */
@@ -451,6 +460,12 @@ interface RustTestRecordState {
   subscription?: { dispose(): void }
   /** The failures already written to the Output channel (by code), so one failure is written once. */
   loggedFailures: Set<string>
+  /** The service's own terminal cause of the run's end (the whole-run deadline), which is not the run's `runFailure`; the history's seal reads it, and never reads the stale `record.error`. */
+  terminalFailure?: StudyError
+  /** The run's history, from before Cargo plans to its seal; absent when none could start ({@link historyUnavailable}). */
+  history?: RustTestHistoryRecorder
+  /** Why the run has no history (storage unavailable, a full store, a refused or slow start), shown beside the run's state and answered by Save; the live run goes on. */
+  historyUnavailable?: string
 }
 /** What the service keeps of a chrome-extension run beside the fields every run has (Cycle 0061 pt2). */
 interface ChromeExtensionRecordState {
@@ -767,6 +782,89 @@ function isRustTestRecord(record: StudyRecord): record is RustTestStudyRecord {
   return record.profile === RUST_TEST_PROFILE && record.rustTest !== undefined
 }
 
+/** A history whose run is closed by one `end` and whose learning steps cite its stops, its outputs and that end: a node-script or a rust-test history, which share the script's learning material. */
+type EndClosedHistory = Extract<
+  ResolvedNodeHistory,
+  { profile: typeof NODE_SCRIPT_PROFILE | typeof RUST_TEST_PROFILE }
+>
+
+/**
+ * Tells whether a resolved history is one {@link StudyService.saveEndClosedLearning} saves, so {@link StudyService.explainNodeHistory} enters one path for the script and the Rust test profiles instead of a branch per profile.
+ * @param resolved - What {@link NodeHistoryRepository.resolve} gave for the study id, or `undefined` for an id no store holds.
+ * @returns `true` for a node-script or rust-test history.
+ * @example isEndClosedHistory(repository.resolve(studyId)) // => true for a Rust test history
+ */
+function isEndClosedHistory(
+  resolved: ResolvedNodeHistory | undefined,
+): resolved is EndClosedHistory {
+  return (
+    resolved?.profile === NODE_SCRIPT_PROFILE ||
+    resolved?.profile === RUST_TEST_PROFILE
+  )
+}
+
+/**
+ * Parses the learning content of a history closed by one `end` with the script's material schema; a step citing an entry kind such a history cannot hold (a node-test `result`) is refused as `INVALID_REFERENCE`, as a citation of another sequence is.
+ * Called by {@link StudyService.saveEndClosedLearning} inside its known-history check, so an unknown id still answers `NOT_FOUND` first.
+ * @param content - The authored content, not yet parsed.
+ * @param profile - The history's profile, which names it in the refusal.
+ * @returns The parsed content.
+ * @throws `INVALID_REFERENCE` for a foreign reference ({@link foreignReferenceRefusal}); the parse error for any other issue.
+ * @example parseEndClosedContent(content, 'rust-test').steps.length // => 4
+ */
+function parseEndClosedContent(
+  content: unknown,
+  profile: EndClosedHistory['profile'],
+) {
+  const parsed = nodeScriptLearningMaterialContentSchema.safeParse(content)
+  if (parsed.success) return parsed.data
+  throw (
+    foreignReferenceRefusal(
+      parsed.error,
+      profile === RUST_TEST_PROFILE ? 'Rust test' : 'script',
+    ) ?? parsed.error
+  )
+}
+
+/**
+ * Reduces the run's failure the service holds to what a rust-test history's seal may be told: the error's code and its `details.reason` when that is a word; the history keeps them only when they are known ones, and never the message.
+ * Called by {@link StudyService.sealRustTestHistory}.
+ * @param failure - The service's own terminal cause, else the run's own failure; `undefined` for a run that did not fail.
+ * @returns The seal's cause, or `undefined` for a run without a failure.
+ * @example rustTestSealCause(rustTestRunDeadlineError()) // => { failure: { code: 'RUST_TEST_FAILED', reason: 'run-deadline' } }
+ */
+function rustTestSealCause(
+  failure: StudyError | undefined,
+): RustTestSealCause | undefined {
+  if (!failure) return undefined
+  const reason = failure.details?.reason
+  return {
+    failure: {
+      code: failure.code,
+      ...(typeof reason === 'string' ? { reason } : {}),
+    },
+  }
+}
+
+/**
+ * Builds the end the service settles in a rust-test history when it accepts the whole-run deadline before the test exited: `failed` with `RUST_TEST_FAILED` and `run-deadline`, with the declared stops the run reached and those it did not, in declared order.
+ * Called by {@link StudyService.endRustTestAtDeadline}.
+ * @param view - The run's view when the deadline was accepted.
+ * @returns The end for {@link RustTestHistoryRecorder.settleEnd}.
+ * @example rustTestDeadlineEnd(view) // => { kind: 'failed', failure: { code: 'RUST_TEST_FAILED', reason: 'run-deadline' }, stopsReached: [0], stopsNotReached: [1] }
+ */
+function rustTestDeadlineEnd(view: RustTestView): RustTestEnd {
+  const declared = view.stops.map((stop) => stop.index)
+  return {
+    kind: 'failed',
+    failure: { code: 'RUST_TEST_FAILED', reason: 'run-deadline' },
+    stopsReached: declared.filter((index) => view.stopsReached.includes(index)),
+    stopsNotReached: declared.filter(
+      (index) => !view.stopsReached.includes(index),
+    ),
+  }
+}
+
 /**
  * Refuses a rust-test start whose prerequisites are not ready, naming each gap; called by {@link StudyService.startRustTestRun} once the prerequisites answered.
  * @param prerequisites - What {@link StudyEnvironment.rustTestStartPrerequisites} or the rust-test entry of the full report gave.
@@ -785,7 +883,7 @@ function assertRustTestPrerequisitesReady(prerequisites: {
 }
 
 /**
- * Words the end of a rust-test run whose test had not exited when the whole-run deadline passed, as the run's own failure: the run saves no history and has no click, so the shared deadline error ("history only") does not apply to it; called by {@link StudyService.endRustTestAtDeadline}.
+ * Words the end of a rust-test run whose test had not exited when the whole-run deadline passed, as the run's own failure: the run has no click and its history (when one records) ends `failed` with reason `run-deadline`, so the shared deadline error ("history only") does not apply to it; called by {@link StudyService.endRustTestAtDeadline}.
  * The error is set before the release that ends the test and its debugger, and it stays the run's error when that release cannot confirm its cleanup, so it names the stop as under way and sends the chat to the run resource's `cleanupError` and `rustTest.cleanupUnconfirmable` before a new start.
  * @returns `RUST_TEST_FAILED` with `details.reason: 'run-deadline'`, naming the limit in minutes from {@link REPOSITORY_RUN_TIMEOUT_MS}.
  * @example rustTestRunDeadlineError().details // => { reason: 'run-deadline' }
@@ -794,7 +892,7 @@ function rustTestRunDeadlineError(): StudyError {
   const limitMinutes = REPOSITORY_RUN_TIMEOUT_MS / MS_PER_MINUTE
   return new StudyError(
     'RUST_TEST_FAILED',
-    `The Rust test run reached its whole-run limit of ${limitMinutes} minutes before the test exited, so Codebook is ending the test and its debugger. Nothing was saved. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.`,
+    `The Rust test run reached its whole-run limit of ${limitMinutes} minutes before the test exited, so Codebook is ending the test and its debugger. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.`,
     undefined,
     undefined,
     undefined,
@@ -909,7 +1007,7 @@ const SNAPSHOTLESS_PROFILE_REFUSALS: ReadonlyMap<
   ],
   [
     RUST_TEST_PROFILE,
-    'Rust test stops are explained in the chat: read rustTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with rustTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and API 1.52 saves no Rust test explanation (codebook://help/rust-test).',
+    'Rust test stops are explained in the chat: read rustTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with rustTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a Rust test explanation is saved after the run ends through codebook_explain_node_history (codebook://help/rust-test, section save).',
   ],
   [
     NODE_SERVER_PROFILE,
@@ -1092,6 +1190,16 @@ export class StudyService {
     Promise<
       | Awaited<
           ReturnType<NodeHistoryRepository['scriptHistories']['summarize']>
+        >
+      | undefined
+    >
+  >()
+  /** Each Rust test history's summary read in flight, by study id; an entry is removed when its read settles. */
+  private readonly rustTestSummaryReads = new Map<
+    string,
+    Promise<
+      | Awaited<
+          ReturnType<NodeHistoryRepository['rustTestHistories']['summarize']>
         >
       | undefined
     >
@@ -3529,26 +3637,12 @@ export class StudyService {
         )
         return serverMaterial
       }
-      if (resolved?.profile === 'node-script') {
-        const { store: scriptStore } = resolved
-        // A partial script run (stops never reached, stopped, limit, or an exit before the first stop) saves like a complete one: its missing parts are named by the summary's verdicts.
-        const scriptMaterial = await withKnownNodeHistory(
-          scriptStore,
-          identity.studyId,
-          () =>
-            scriptStore.saveLearningMaterial(
-              identity.studyId,
-              identity.expectedRevision,
-              nodeScriptLearningMaterialContentSchema.parse(input.content),
-            ),
+      if (isEndClosedHistory(resolved))
+        return await this.saveEndClosedLearning(
+          resolved,
+          identity,
+          input.content,
         )
-        await this.refreshNodeScriptSummary(identity.studyId)
-        this.presentationController?.nodeHistoryLearningMaterialSaved(
-          identity.studyId,
-          scriptMaterial,
-        )
-        return scriptMaterial
-      }
       const material = await withKnownNodeHistory(store, identity.studyId, () =>
         store.saveLearningMaterial(
           identity.studyId,
@@ -3565,6 +3659,40 @@ export class StudyService {
     } catch (error) {
       throw this.describeMaterialFailure(error, identity)
     }
+  }
+
+  /**
+   * Saves the learning material of a history closed by one `end` (node-script or rust-test): the content is parsed with the script's material schema, whose steps cite a stop (with its source hash), an output (with its channel) or the end, checked against the journal, and saved in that profile's store; then that run's verdicts are read again and an open replay shows the new revision.
+   * A partial run (stops never reached, stopped, failed, a limit, or an exit before the first stop) saves like a complete one: its missing parts are named by the summary's verdicts.
+   * Called by {@link StudyService.explainNodeHistory} for an id {@link isEndClosedHistory} accepts, so that method keeps one path for both profiles.
+   * @param resolved - The resolved script or Rust test history.
+   * @param identity - The history's id and the revision the agent expected.
+   * @param content - The authored content, not yet parsed.
+   * @returns The saved material with its new revision.
+   * @throws `NOT_FOUND` for an id without a history folder; `INVALID_REFERENCE` for a step the journal does not hold; a revision conflict for a stale `expectedRevision`.
+   * @example await this.saveEndClosedLearning(resolved, { studyId, expectedRevision: 0 }, content)
+   */
+  private async saveEndClosedLearning(
+    resolved: EndClosedHistory,
+    identity: { studyId: string; expectedRevision: number },
+    content: unknown,
+  ) {
+    const { store } = resolved
+    const material = await withKnownNodeHistory(store, identity.studyId, () =>
+      store.saveLearningMaterial(
+        identity.studyId,
+        identity.expectedRevision,
+        parseEndClosedContent(content, resolved.profile),
+      ),
+    )
+    await (resolved.profile === RUST_TEST_PROFILE
+      ? this.refreshRustTestSummary(identity.studyId)
+      : this.refreshNodeScriptSummary(identity.studyId))
+    this.presentationController?.nodeHistoryLearningMaterialSaved(
+      identity.studyId,
+      material,
+    )
+    return material
   }
 
   /**
@@ -3784,20 +3912,13 @@ export class StudyService {
     studyId: string,
     joinReadInFlight = false,
   ): Promise<void> {
-    const sealed = this.recordOfStudyId(studyId)?.nodeScript?.history?.sealed
-    const histories = this.nodeHistoryRepository?.scriptHistories
-    if (!sealed || !histories) return
-    // Only the latest read of a history writes its summary, so an older read that finishes last cannot overwrite a newer revision's coverage.
-    const request = (sealed.summaryReads ?? 0) + 1
-    sealed.summaryReads = request
-    const summary = await this.sharedSummaryRead(
-      this.nodeScriptSummaryReads,
+    await this.refreshSealedSummary(
       studyId,
-      () => histories.summarize(studyId),
+      this.recordOfStudyId(studyId)?.nodeScript?.history?.sealed,
+      this.nodeHistoryRepository?.scriptHistories,
+      this.nodeScriptSummaryReads,
       joinReadInFlight,
-      this.nodeServerHistorySealBoundMs,
     )
-    if (summary && sealed.summaryReads === request) sealed.summary = summary
   }
 
   /**
@@ -3809,6 +3930,105 @@ export class StudyService {
   async refreshNodeScriptVerdicts(record: StudyRecord): Promise<void> {
     if (record.profile !== NODE_SCRIPT_PROFILE) return
     await this.refreshNodeScriptSummary(`${this.instanceId}_${record.id}`, true)
+  }
+
+  /**
+   * Says whether a Rust test run has a history whose learning material does not cover it yet: sealed, with a verified summary, and not `complete` in learning coverage, so `save-node-learning` is offered.
+   * The history's own summary decides, not the run's captures: an ignored test, or one that never reached a declared line, keeps its output and its end to explain, and a history that recorded nothing was removed at its seal, so it has no summary.
+   * @param record - The rust-test run.
+   * @returns `true` while the chat can still save material for the history.
+   * @example this.rustTestLearningIncomplete(record) // => true for a sealed history with no material
+   */
+  private rustTestLearningIncomplete(record: StudyRecord): boolean {
+    const history = record.rustTest?.history
+    // Only a sealed history can be saved.
+    if (history?.status !== 'sealed') return false
+    const summary = history.sealed?.summary
+    return (
+      summary?.verification === 'verified' &&
+      summary.learningCoverage !== 'complete'
+    )
+  }
+
+  /**
+   * Gives a rust-test run's next actions: the run's own, and `save-node-learning` while its sealed history's explanation is incomplete ({@link StudyService.rustTestLearningIncomplete}), as a script run's.
+   * Called by {@link StudyService.state}.
+   * @param record - The rust-test run.
+   * @param rust - Its projection ({@link projectRustTestState}).
+   * @returns The actions the run resource lists.
+   * @example this.rustTestNextActions(record, rust) // => ['stop', 'save-node-learning'] once the test exited and its history sealed
+   */
+  private rustTestNextActions(
+    record: StudyRecord,
+    rust: ReturnType<typeof projectRustTestState>,
+  ): string[] {
+    return [
+      ...rust.nextActions,
+      ...(this.rustTestLearningIncomplete(record)
+        ? ['save-node-learning']
+        : []),
+    ]
+  }
+
+  /**
+   * Reads a Rust test history's verdicts again after its material was saved, or when its resource is read, so the run resource and Save read the coverage of the latest material; a run this window does not hold, or one not sealed yet, keeps nothing to refresh.
+   * @param studyId - The history the material explains.
+   * @param joinReadInFlight - `true` for a resource read, which may share the read in flight.
+   * @example await this.refreshRustTestSummary(studyId)
+   */
+  private async refreshRustTestSummary(
+    studyId: string,
+    joinReadInFlight = false,
+  ): Promise<void> {
+    await this.refreshSealedSummary(
+      studyId,
+      this.recordOfStudyId(studyId)?.rustTest?.history?.sealed,
+      this.nodeHistoryRepository?.rustTestHistories,
+      this.rustTestSummaryReads,
+      joinReadInFlight,
+    )
+  }
+
+  /**
+   * Reads the stored history's verdicts again when a rust-test run's resource is read, so the coverage follows the material another window saved; a run without a sealed history keeps nothing to refresh.
+   * Called by {@link readResource} before it states a run.
+   * @param record - The run whose resource is read.
+   * @example await service.refreshRustTestVerdicts(record)
+   */
+  async refreshRustTestVerdicts(record: StudyRecord): Promise<void> {
+    if (record.profile !== RUST_TEST_PROFILE) return
+    await this.refreshRustTestSummary(`${this.instanceId}_${record.id}`, true)
+  }
+
+  /**
+   * Reads a sealed history's summary again into its sealed state, joining or starting the bounded read; only the latest read of a history writes its summary, so an older read that finishes last cannot overwrite a newer revision's coverage. A failed, empty or too slow read keeps the summary the seal read.
+   * The one body of {@link StudyService.refreshNodeScriptSummary} and {@link StudyService.refreshRustTestSummary}.
+   * @param studyId - The history to read.
+   * @param sealed - The run's sealed state; `undefined` for a run this window does not hold or one not sealed yet, which keeps nothing to refresh.
+   * @param histories - The profile's store; `undefined` without a repository.
+   * @param reads - The profile's reads in flight, by study id.
+   * @param joinReadInFlight - `true` for a resource read, which may share the read in flight; a read after a material save starts its own.
+   * @example await this.refreshSealedSummary(studyId, sealed, repository.scriptHistories, this.nodeScriptSummaryReads, true)
+   */
+  private async refreshSealedSummary<Summary>(
+    studyId: string,
+    sealed: { summary: Summary | undefined; summaryReads?: number } | undefined,
+    histories:
+      { summarize(studyId: string): Promise<Summary | undefined> } | undefined,
+    reads: Map<string, Promise<Summary | undefined>>,
+    joinReadInFlight: boolean,
+  ): Promise<void> {
+    if (!sealed || !histories) return
+    const request = (sealed.summaryReads ?? 0) + 1
+    sealed.summaryReads = request
+    const summary = await this.sharedSummaryRead(
+      reads,
+      studyId,
+      () => histories.summarize(studyId),
+      joinReadInFlight,
+      this.nodeServerHistorySealBoundMs,
+    )
+    if (summary && sealed.summaryReads === request) sealed.summary = summary
   }
 
   /**
@@ -4052,7 +4272,7 @@ export class StudyService {
     return revision
   }
 
-  /** Says whether a run is no checkpoint candidate: a Node test run keeps its own journal, a Rust test run keeps none in API 1.52, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
+  /** Says whether a run is no checkpoint candidate: a Node test, server, script, Rust test or extension run keeps its own history journal, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
   private holdsNoStudyHistory(record: StudyRecord): boolean {
     return (
       record.profile === NODE_TEST_PROFILE ||
@@ -4735,7 +4955,7 @@ export class StudyService {
               : []),
           ]
         : rust
-          ? rust.nextActions
+          ? this.rustTestNextActions(record, rust)
           : server
             ? [
                 ...server.nextActions,
@@ -5215,6 +5435,8 @@ export class StudyService {
           recorder: record.nodeServer.history,
           unavailable: record.nodeServer.historyUnavailable,
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
+          // A server run seals inside its stop, once its run ended.
+          released: true,
         }),
       },
       manifestUri: prepared ? this.uri(record.id, 'manifest') : undefined,
@@ -5266,6 +5488,8 @@ export class StudyService {
           recorder: record.nodeScript.history,
           unavailable: record.nodeScript.historyUnavailable,
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
+          // A script run seals inside its stop, once its run ended.
+          released: true,
         }),
       },
       manifestUri: prepared ? this.uri(record.id, 'manifest') : undefined,
@@ -5275,7 +5499,7 @@ export class StudyService {
   }
 
   /**
-   * Gives the fields of the run resource that a rust-test run replaces: its state, its `rustTest` block with the configuration hash, the manifest it freezes and the run's own error.
+   * Gives the fields of the run resource that a rust-test run replaces: its state, its `rustTest` block with the configuration hash and the history's state and verdicts, the manifest it freezes and the run's own error.
    * @param record - The rust-test run.
    * @param rust - Its projection ({@link projectRustTestState}).
    * @returns The fields, which the resource spreads over the generic ones so they enter the material signature.
@@ -5288,7 +5512,7 @@ export class StudyService {
     const prepared = record.rustTest.prepared
     return {
       state: rust.state,
-      // API 1.52 saves no Rust test run as a study: it reads pending-teardown while it lives and not-demonstrated once released or failed.
+      // A Rust test run is never saved as a study (its history is its replay): it reads pending-teardown while it lives and not-demonstrated once released or failed.
       finalOutcome:
         record.stopped || record.error
           ? ('not-demonstrated' as const)
@@ -5298,6 +5522,14 @@ export class StudyService {
       rustTest: rust.rustTest && {
         ...rust.rustTest,
         configurationHash: prepared?.configurationHash,
+        ...projectNodeServerHistory({
+          studyId: `${this.instanceId}_${record.id}`,
+          recorder: record.rustTest.history,
+          unavailable: record.rustTest.historyUnavailable,
+          historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
+          // A Rust test run seals at its verdict and keeps its output terminal until it is released.
+          released: record.stopped,
+        }),
       },
       manifestUri: prepared ? this.uri(record.id, 'manifest') : undefined,
       manifestHash: prepared?.configurationHash,
@@ -5593,21 +5825,26 @@ export class StudyService {
 
   /**
    * Ends a rust-test run when the whole-run deadline passes: a test that exited by itself (its verdict is set) is released without an error, and a run whose test has not exited gets {@link rustTestRunDeadlineError}, which the next maintenance turn releases; called by {@link StudyService.expireAtDeadline}.
-   * A rust-test run saves no history and has no click, so the shared deadline error ("history only") would send the chat to read a history that does not exist.
+   * A rust-test run has no click, so the shared deadline error ("history only") does not word its end. Accepting the deadline settles the history's end at once (`failed`, `RUST_TEST_FAILED`, `run-deadline`), so an exit that arrives during the release cannot become the journal's end; an exit that arrived before has already ended the run, and the deadline does not apply.
    * @param record - The run whose deadline passed.
    * @returns `true` for a rust-test run; `false` for a run of another profile, so the shared deadline error applies.
    * @example this.endRustTestAtDeadline(record) // => true, with record.error.details.reason === 'run-deadline' while the test is paused
    */
   private endRustTestAtDeadline(record: StudyRecord): boolean {
-    if (!record.rustTest) return false
-    if (record.rustTest.run?.view().verdict) {
+    const state = record.rustTest
+    if (!state) return false
+    const view = state.run?.view()
+    if (view?.verdict) {
       void this.stopRecord(record).catch((error) => {
         this.failByRelease(record, error)
       })
       return true
     }
-    // An earlier error of the run stays its cause.
+    // An earlier error of the run stays its cause; the deadline is the service's own terminal cause, which the history's seal reads.
     record.error ??= rustTestRunDeadlineError()
+    state.terminalFailure ??= rustTestRunDeadlineError()
+    // Before the run exists nothing was recorded: the seal derives the same failed end from the terminal cause.
+    if (view) state.history?.settleEnd(rustTestDeadlineEnd(view))
     return true
   }
 
@@ -6483,6 +6720,7 @@ export class StudyService {
       // The history ends with the run: stopped, closed or failed, sealed once however many callers join this stop.
       await this.sealNodeServerHistory(record)
       await this.sealNodeScriptHistory(record)
+      await this.sealRustTestHistory(record)
       // A root listing that was not released is the run's to release: one still running fails this stop, so the run stays unstopped, the next start answers BUSY, and the next stop tries again.
       if (record.unreleasedListings)
         await releaseVitestListings(record.unreleasedListings)
@@ -8967,26 +9205,48 @@ export class StudyService {
     )
     this.environment.assertWorkspace?.()
     assertRustTestPrerequisitesReady(await this.rustTestStartPrerequisites())
-    if (!this.environment.createRustTestRun)
-      throw new StudyError(
-        'PREREQUISITE_MISSING',
-        'The owned Rust test adapter is unavailable.',
-      )
-    if (this.stopping || record.stopping) return
-    // One snapshot of the private roots for this run: the journal and the run's own masking hide the same folders.
-    const runRoots = this.causeRoots
-    const run = await this.environment.createRustTestRun(
-      state.prepared.configuration,
-      this.nodeRunJournal(record, runRoots),
-      state.prepared.descriptor.sources,
-      record.id,
-      runRoots,
-    )
+    const run = await this.createRecordedRustTestRun(record, state.prepared)
+    // A stop arrived before the run was created: nothing of it starts.
+    if (!run) return
     state.run = run
     state.subscription = run.onDidChange(() => this.adoptRustTestEnd(record))
     if (this.stopping || record.stopping) return
     await run.prepare()
     record.prepared = true
+  }
+
+  /**
+   * Begins the history of a rust-test run and creates the run with the history's sink, in that order, so the history holds everything from before Cargo plans; a stop that arrives before or while the history starts creates no run (the stop path seals what began).
+   * Called by {@link StudyService.startRustTestRun} once the prerequisites are ready.
+   * @param record - The rust-test run.
+   * @param prepared - Its pinned configuration and cited sources.
+   * @returns The created run; `undefined` when a stop arrived first.
+   * @throws `PREREQUISITE_MISSING` for an environment without the run factory.
+   * @example const run = await this.createRecordedRustTestRun(record, record.rustTest.prepared)
+   */
+  private async createRecordedRustTestRun(
+    record: RustTestStudyRecord,
+    prepared: NonNullable<RustTestRecordState['prepared']>,
+  ): Promise<RustTestRuntime | undefined> {
+    if (!this.environment.createRustTestRun)
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        'The owned Rust test adapter is unavailable.',
+      )
+    if (this.stopping || record.stopping) return undefined
+    // One snapshot of the private roots for this run: the journal, the history and the run's own masking hide the same folders.
+    const runRoots = this.causeRoots
+    await this.beginRustTestHistory(record, runRoots)
+    // The history may have been started while a stop arrived: the stop path seals it, and Cargo does not run.
+    if (this.stopping || record.stopping) return undefined
+    return this.environment.createRustTestRun(
+      prepared.configuration,
+      this.nodeRunJournal(record, runRoots),
+      prepared.descriptor.sources,
+      record.id,
+      runRoots,
+      record.rustTest.history?.sink,
+    )
   }
 
   /**
@@ -9006,12 +9266,68 @@ export class StudyService {
   }
 
   /**
-   * Gives a rust-test run's own failure (`view.runFailure`) the run's error and releases the run once; the test's own exit (its verdict, a failing test included) is an observed end that keeps the run, so its output terminal stays for the learner until `codebook_stop` or the run's deadline releases it.
+   * Starts the history of a rust-test run, within its bound, right before the run is created (so before Cargo plans and builds); a failure of any kind leaves the live run running and is kept as the cause the run resource shows and Save answers.
+   * @param record - The rust-test run, whose configuration was pinned.
+   * @param runRoots - The run's frozen private roots, shared with the run itself.
+   * @example await this.beginRustTestHistory(record, this.causeRoots)
+   */
+  private async beginRustTestHistory(
+    record: RustTestStudyRecord,
+    runRoots: CauseRoots,
+  ): Promise<void> {
+    const state = record.rustTest
+    if (!state.prepared) return
+    const { configuration, configurationHash, descriptor } = state.prepared
+    const begun = await startRustTestHistory({
+      ...this.nodeHistoryStartOptions(record, runRoots),
+      run: {
+        instanceId: this.instanceId,
+        runId: record.id,
+        createdAtMs: record.createdAt,
+        question: descriptor.nodeTitle,
+        configuration,
+        configurationHash,
+      },
+    })
+    if ('recorder' in begun) state.history = begun.recorder
+    else state.historyUnavailable = begun.unavailable
+  }
+
+  /**
+   * Seals a rust-test run's history through the one seal every ending joins: the test exited (at its verdict, while the output terminal stays open), the run failed, it was stopped (learner, chat, Save, the deadline's release or the window's close). The run told the history its own end when it had one, and the deadline settled its end when it was accepted; otherwise the seal derives `failed` from the service's terminal cause or the run's failure, else `stopped`.
+   * A seal that fails or passes {@link StudyService.nodeServerHistorySealBoundMs} abandons the history with its cause (the run resource reads `history: failed` and `HISTORY_SEAL_FAILED`) and never fails or holds the release; it never rejects.
+   * @param record - The rust-test run.
+   * @example await this.sealRustTestHistory(record)
+   */
+  private async sealRustTestHistory(record: StudyRecord): Promise<void> {
+    const state = record.rustTest
+    await state?.history?.seal(
+      rustTestSealCause(state.terminalFailure ?? state.run?.view().runFailure),
+      this.nodeServerHistorySealBoundMs,
+    )
+  }
+
+  /**
+   * Seals a rust-test run's history as soon as the run's view reads that it ended (the test exited with its verdict, the run failed, or it was stopped, also when the stop's cleanup is not yet confirmed), so the history is durable once its story is whole and the chat can save its explanation while the learner still reads the output terminal.
+   * Called as the first statement of {@link StudyService.adoptRustTestEnd}; the release's own seal joins the same one.
+   * @param record - The rust-test run.
+   * @example this.sealRustTestHistoryAtEnd(record) // seals once the view reads ended
+   */
+  private sealRustTestHistoryAtEnd(record: StudyRecord): void {
+    const ended = RUST_TEST_ENDED_STATES.has(
+      record.rustTest?.run?.view().state ?? 'preparing',
+    )
+    if (ended) void this.sealRustTestHistory(record)
+  }
+
+  /**
+   * Gives a rust-test run's own failure (`view.runFailure`) the run's error and releases the run once; the test's own exit (its verdict, a failing test included) is an observed end that keeps the run, so its output terminal stays for the learner until `codebook_stop` or the run's deadline releases it. A run whose view reads that it ended has its history sealed first ({@link StudyService.sealRustTestHistoryAtEnd}).
    * Called when the run reports a change and at each maintenance turn.
    * @param record - The rust-test run.
    * @example run.onDidChange(() => this.adoptRustTestEnd(record))
    */
   private adoptRustTestEnd(record: StudyRecord): void {
+    this.sealRustTestHistoryAtEnd(record)
     const runFailure = record.rustTest?.run?.view().runFailure
     // A release that failed waits for an explicit retry, so a later change of the run starts no second one.
     if (!runFailure || record.stopped || record.stopping || record.cleanupError)

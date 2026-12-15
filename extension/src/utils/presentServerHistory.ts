@@ -8,6 +8,10 @@ import type {
   NodeServerHistorySummary,
   NodeServerHistoryTypes,
 } from '../nodeServerHistoryTypes'
+import type {
+  RustTestHistorySummary,
+  RustTestHistoryTypes,
+} from '../rustTestHistoryTypes'
 
 import {
   adaptServerReplay,
@@ -16,10 +20,13 @@ import {
 import { buildServerReplayModel } from './buildServerReplayModel'
 import { wordNodeCaptureReason } from './wordNodeCaptureReason'
 
+/** The profile whose words a node run replay's capture reasons are read in. */
+type RunReplayProfile = 'node-server' | 'node-script' | 'rust-test'
+
 /** Words a stored capture reason for a node run replay's surfaces, by the one rule a test replay's reasons follow (controls and line breaks gone, one bounded line). */
 function wordServerCaptureReason(
   reason: string,
-  profile: 'node-server' | 'node-script' = 'node-server',
+  profile: RunReplayProfile = 'node-server',
 ): string {
   return wordNodeCaptureReason(reason, profile) ?? ''
 }
@@ -39,7 +46,7 @@ type CaptureReasonHistory = {
 function serverCaptureReasons(
   history: CaptureReasonHistory,
   summary: Pick<NodeServerHistorySummary, 'captureMissing'> | undefined,
-  profile: 'node-server' | 'node-script' = 'node-server',
+  profile: RunReplayProfile = 'node-server',
 ): string[] {
   if (history.seal)
     return history.seal.reasons.map((reason) =>
@@ -115,6 +122,38 @@ export function presentScriptHistory(
   history: HistoryIndexOf<NodeScriptHistoryTypes>,
   summary: NodeScriptHistorySummary | undefined,
 ): ServerReplayPresentation {
+  return presentEndClosedHistory(history, summary)
+}
+
+/**
+ * Reads a verified Rust test history once into what the Study workspace presents, through the same replay path a script history takes: the replay model with its three verdicts, its test-shaped view and its capture reasons in Rust test words. Its `end` entry, with libtest's verdict, is the moment that closes the replay; its `target` entry is no moment.
+ * Called by the replay opening when it opens a Rust test replay.
+ * @param history - The history the Rust test store read, its source entries intact.
+ * @param summary - The history's summary, for its learning verdict; absent when it could not be read.
+ * @returns The presentation.
+ * @example const replay = presentRustTestHistory(await store.read(studyId), await store.summarize(studyId))
+ */
+export function presentRustTestHistory(
+  history: HistoryIndexOf<RustTestHistoryTypes>,
+  summary: RustTestHistorySummary | undefined,
+): ServerReplayPresentation {
+  return presentEndClosedHistory(history, summary)
+}
+
+/**
+ * Presents a history whose `end` closes its replay (a script's or a Rust test's): the model with its verdicts and every capture reason worded for its profile; such a run has no response, so it has no no-response reason.
+ * Called by {@link presentScriptHistory} and {@link presentRustTestHistory}.
+ * @param history - The verified history.
+ * @param summary - Its summary, for the learning verdict.
+ * @returns The presentation.
+ * @example presentEndClosedHistory(history, summary).captureReasons // => ['Nothing was recorded at declared stop 2.']
+ */
+function presentEndClosedHistory(
+  history:
+    | HistoryIndexOf<NodeScriptHistoryTypes>
+    | HistoryIndexOf<RustTestHistoryTypes>,
+  summary: NodeScriptHistorySummary | RustTestHistorySummary | undefined,
+): ServerReplayPresentation {
   const model = buildServerReplayModel(history, {
     saved: history.seal !== undefined,
     captureComplete: history.seal?.capture === 'complete',
@@ -122,6 +161,6 @@ export function presentScriptHistory(
   })
   return adaptServerReplay(
     model,
-    serverCaptureReasons(history, summary, 'node-script'),
+    serverCaptureReasons(history, summary, history.header.profile),
   )
 }

@@ -8,7 +8,8 @@ import * as vscode from 'vscode'
 import {
   EXTENSION_BUILD_TREE_POLL_MS,
   LLDB_DAP_HEADER_SEPARATOR,
-  LLDB_DAP_MAX_BUFFER_BYTES,
+  LLDB_DAP_MAX_BODY_BYTES,
+  LLDB_DAP_MAX_HEADER_BYTES,
   LLDB_DAP_SIGTERM_MIN_WAIT_MS,
   LLDB_DAP_TREE_POLL_MAX_MS,
   RUST_LLDB_DEBUG_TYPE,
@@ -21,6 +22,7 @@ import {
   type LldbGateStop,
 } from './utils/lldbSessionGate'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
+import type { FileIdentity } from './utils/readFileIdentity'
 import { sendGroupSignal } from './utils/sendGroupSignal'
 import { watchBuildTree } from './utils/watchBuildTree'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
@@ -64,6 +66,8 @@ export type ExpectedLldbLaunch = {
   sessionName: string
   lldbDapExecutable: string
   program: string
+  /** The test binary's identity recorded where its hash was checked ({@link verifyRustBinaryForLaunch}); the editor's `configurationDone` reaches `lldb-dap` only while {@link ExpectedLldbLaunch.program} still names that file ({@link LldbSessionGate.launchVerdict}). Set by every run; a launch without it (unit tests of the adapter alone) is not compared. */
+  programIdentity?: FileIdentity
   args: readonly string[]
   cwd: string
   /** The test process's environment, sent only in the DAP `launch` arguments (Cargo's, as {@link captureRustTestEnvironment} recorded it). */
@@ -81,10 +85,12 @@ export type ExpectedLldbLaunch = {
   isCodebookContinueLive?(requestId: number): boolean
   /** Whether the owner admitted a stop or a failure of the run; a held `configurationDone` is never forwarded then, and a `launch` arriving then is refused. */
   isStopAdmitted(): boolean
+  /** Whether a stop of the run has spent its time budget; the editor's disposal of the adapter ({@link InlineLldbDebugAdapter.dispose}) then sends no signal, since that stop already reported its cleanup. None is spent by default. */
+  isStopBudgetSpent?(): boolean
   onDapEvent(message: DebugProtocol.Event): void
   onDapResponse(message: DebugProtocol.Response): void
   onAdapterExit(code: number | null, signal: NodeJS.Signals | null): void
-  /** Called once when `lldb-dap`'s message stream cannot be read any more (a message over the buffer bound, a header without a length, a body that is not JSON); the adapter reads nothing after it, because a session that lost one message can only hang. */
+  /** Called once when `lldb-dap`'s message stream cannot be read any more (a header or a body over its bound, a header without a length, a body that is not JSON, a breakpoint answer without a list); the adapter reads nothing after it, because a session that lost one message can only hang. */
   onProtocolFailure(reason: string): void
 }
 
@@ -115,11 +121,16 @@ export type ClaimedLldbLaunch = {
   readonly session: vscode.DebugSession
   /** The `lldb-dap` process Codebook spawned for the session; it leads its own process group, so the id also names that group. */
   readonly adapterPid: number | undefined
-  terminateOwnedTree(deadlineMs: number): Promise<boolean>
+  terminateOwnedTree(
+    deadlineMs: number,
+    deadlineAtMs?: number,
+  ): Promise<boolean>
   /** What the session's DAP stream told about the test process so far ({@link LldbSessionGate.targetEvidence}). */
   targetEvidence(): RustTargetEvidence
   /** Whether the test is still paused at the pause of this generation ({@link LldbSessionGate.isCurrentPause}). */
   isCurrentPause(generation: number): boolean
+  /** Whether that pause is still current and Codebook's to resume: no Debug Console command ran at it ({@link LldbSessionGate.mayCodebookResume}). */
+  mayCodebookResume(generation: number): boolean
 }
 
 /** Pending launch registration returned by {@link LldbDebugAdapterHost.registerLaunch}. */
@@ -247,7 +258,41 @@ function parseDapBody(rawBody: string): DebugProtocol.ProtocolMessage | string {
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
     return 'lldb-dap sent a message that is not a JSON object'
-  return parsed as DebugProtocol.ProtocolMessage
+  const message = parsed as DebugProtocol.ProtocolMessage
+  return malformedBreakpointsReason(message) ?? message
+}
+
+/**
+ * Says why a successful answer's breakpoint list cannot be read: the session's gate spreads a `setBreakpoints` answer's `breakpoints` and reads each entry's fields, so a list that is missing, no array, or holds an entry that is no object would throw inside the stdout listener.
+ * Called by {@link parseDapBody} for each message, before the gate sees it; an error answer keeps no breakpoint and is not checked.
+ * @param message - A message `lldb-dap` sent, already known to be an object.
+ * @returns The reason the stream fails, or `undefined` when the message carries no breakpoint list to check or a well-formed one.
+ * @example
+ * malformedBreakpointsReason({ seq: 4, type: 'response', request_seq: 3, command: 'setBreakpoints', success: true, body: { breakpoints: {} } }) // => 'lldb-dap answered a breakpoint request without a list of breakpoints'
+ * malformedBreakpointsReason({ seq: 5, type: 'response', request_seq: 4, command: 'setBreakpoints', success: false }) // => undefined
+ */
+function malformedBreakpointsReason(
+  message: DebugProtocol.ProtocolMessage,
+): string | undefined {
+  if (message.type !== 'response') return undefined
+  const response = message as DebugProtocol.Response
+  if (!response.success) return undefined
+  const breakpoints: unknown = (
+    response.body as { breakpoints?: unknown } | undefined
+  )?.breakpoints
+  // Only a `setBreakpoints` answer must carry the list; another answer may carry one (setFunctionBreakpoints), checked alike.
+  if (breakpoints === undefined && response.command !== 'setBreakpoints')
+    return undefined
+  const isList =
+    Array.isArray(breakpoints) &&
+    breakpoints.every(
+      (entry: unknown) =>
+        typeof entry === 'object' && entry !== null && !Array.isArray(entry),
+    )
+  // A fixed sentence: the command text is lldb-dap's and reaches the run's error.
+  return isList
+    ? undefined
+    : 'lldb-dap answered a breakpoint request without a list of breakpoints'
 }
 
 /**
@@ -368,6 +413,10 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     this.gate = new LldbSessionGate(
       expected.declaredStops ?? [],
       (requestId) => expected.isCodebookContinueLive?.(requestId) ?? false,
+      expected.programIdentity && {
+        path: expected.program,
+        identity: expected.programIdentity,
+      },
     )
     this.proc.onStdout((chunk) => this.consumeStdout(chunk))
     this.proc.onStderr(() => undefined)
@@ -444,7 +493,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   /**
-   * Decides the held `configurationDone`, in the same synchronous step as the message that made it decidable, so no editor message is handled between the decision and the write: it stays held while a `setBreakpoints` is unanswered; it is answered with a DAP error once the owner admitted a stop or failure, the session ends, or a declared stop is not bound (the owner hears `unbound`); else the owner hears `released` and it reaches `lldb-dap`.
+   * Decides the held `configurationDone`, in the same synchronous step as the message that made it decidable, so no editor message is handled between the decision and the write: it stays held while a `setBreakpoints` is unanswered; it is answered with a DAP error once the owner admitted a stop or failure, the session ends, the launched binary is no longer the one Codebook checked (the owner hears `binary-changed`), or a declared stop is not bound (the owner hears `unbound`); else the owner hears `released` and it reaches `lldb-dap`.
    * Called after each request the gate admitted and after each message of `lldb-dap`; the owner's launch deadline ends a launch that never settles.
    * @example this.settleHeldConfigurationDone() // writes configurationDone once every declared stop is bound
    */
@@ -529,12 +578,58 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     return this.gate.isCurrentPause(generation)
   }
 
-  /** Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe. */
-  async terminateOwnedTree(deadlineMs: number): Promise<boolean> {
+  /**
+   * Says whether the pause of one generation is still current and Codebook's to resume, as the session's gate keeps it ({@link LldbSessionGate.mayCodebookResume}).
+   * Called through {@link ClaimedLldbLaunch.mayCodebookResume} by {@link VscodeRustLldbDebugger} before it records a declared stop.
+   * @param generation - The generation of the pause's `paused` notice.
+   * @returns `true` while that pause is current and no Debug Console command ran at it.
+   * @example adapter.mayCodebookResume(1) // => false once a Debug Console command ran at pause 1
+   */
+  mayCodebookResume(generation: number): boolean {
+    return this.gate.mayCodebookResume(generation)
+  }
+
+  /**
+   * Polls until the spawned `lldb-dap` process group is gone or the monotonic clock reaches `until`.
+   * Called by {@link InlineLldbDebugAdapter.terminateOwnedTree} after each signal.
+   * @param until - Monotonic `performance.now()` deadline for this signal's wait window.
+   * @returns Whether the group is confirmed gone.
+   * @example await this.waitForTreeExit(performance.now() + 200) // => true once the process group exits
+   */
+  private async waitForTreeExit(until: number): Promise<boolean> {
+    const pollMs = Math.min(
+      EXTENSION_BUILD_TREE_POLL_MS,
+      LLDB_DAP_TREE_POLL_MAX_MS,
+    )
+    while (performance.now() < until) {
+      if (this.proc.isTreeGone()) return true
+      await new Promise((resolve) => setTimeout(resolve, pollMs))
+    }
+    return this.proc.isTreeGone()
+  }
+
+  /**
+   * Terminates the spawned `lldb-dap` process group within `deadlineMs` (or before the caller's absolute monotonic `deadlineAtMs` when passed) (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe.
+   * The monotonic deadline is anchored before probing `isTreeGone()` and read again right before each signal: once it passed, nothing more is sent and the answer is unconfirmed unless the group is gone; a later stop signals again with its own budget.
+   * @param deadlineMs - The budget left; `0` sends nothing.
+   * @param deadlineAtMs - Optional absolute `performance.now()` deadline owned by the caller so no scheduling pause or tree probe shifts the budget forward.
+   * @returns Whether the group is known to be gone.
+   * @example await adapter.terminateOwnedTree(0) // => false while lldb-dap lives, and no signal was sent
+   */
+  async terminateOwnedTree(
+    deadlineMs: number,
+    deadlineAtMs?: number,
+  ): Promise<boolean> {
+    const endAt = deadlineAtMs ?? performance.now() + Math.max(0, deadlineMs)
     if (this.proc.isTreeGone()) return true
-    const endAt = Date.now() + Math.max(0, deadlineMs)
+    const sigtermWaitMs = Math.max(
+      LLDB_DAP_SIGTERM_MIN_WAIT_MS,
+      Math.floor(deadlineMs / 2),
+    )
     const signals: Array<'SIGTERM' | 'SIGKILL'> = ['SIGTERM', 'SIGKILL']
     for (const sig of signals) {
+      // A signal after the budget is spent would act past the stop the caller reports.
+      if (performance.now() >= endAt) return this.proc.isTreeGone()
       try {
         this.proc.signalTree(sig)
       } catch {
@@ -542,57 +637,55 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       }
       const stepUntil =
         sig === 'SIGTERM'
-          ? Math.min(
-              endAt,
-              Date.now() +
-                Math.max(
-                  LLDB_DAP_SIGTERM_MIN_WAIT_MS,
-                  Math.floor(deadlineMs / 2),
-                ),
-            )
+          ? Math.min(endAt, performance.now() + sigtermWaitMs)
           : endAt
-      while (Date.now() < stepUntil) {
-        if (this.proc.isTreeGone()) return true
-        await new Promise((resolve) =>
-          setTimeout(
-            resolve,
-            Math.min(EXTENSION_BUILD_TREE_POLL_MS, LLDB_DAP_TREE_POLL_MAX_MS),
-          ),
-        )
-      }
-      if (this.proc.isTreeGone()) return true
+      if (await this.waitForTreeExit(stepUntil)) return true
     }
     return this.proc.isTreeGone()
   }
 
   /**
-   * Ends the adapter: it reads and sends nothing more, and `lldb-dap`'s own process group gets SIGTERM unless it is gone.
-   * The editor calls it when the session ends; {@link LldbDebugAdapterHost.dispose} calls it again at deactivation, and the signal goes out on every call while the group lives, since an `lldb-dap` can outlive the first SIGTERM.
-   * @example adapter.dispose() // SIGTERM to the group of a live lldb-dap
+   * Ends the adapter for the editor: it reads and sends nothing more, and `lldb-dap`'s own process group gets SIGTERM unless it is gone or a stop of the run spent its budget ({@link ExpectedLldbLaunch.isStopBudgetSpent}).
+   * The editor calls it when the session ends, also right after the `disconnect` a stop sends with no budget left; that stop already reported `lldb-dap` as possibly running, so a later stop (with its own budget) or deactivation ({@link InlineLldbDebugAdapter.endAtDeactivation}) ends the group instead.
+   * @example adapter.dispose() // SIGTERM to the group of a live lldb-dap no spent stop reported
    */
   dispose(): void {
-    if (!this.disposed) {
-      this.disposed = true
-      this.emitter.dispose()
-    }
-    if (!this.proc.isTreeGone()) {
-      try {
-        this.proc.signalTree('SIGTERM')
-      } catch {
-        // Ignore disposal signal error; explicit `terminateOwnedTree` reports unconfirmed cleanup.
-      }
+    this.closeToEditor()
+    // A signal after a stop's budget would act past the cleanup that stop reported.
+    if (this.expected.isStopBudgetSpent?.()) return
+    this.signalLiveGroup()
+  }
+
+  /**
+   * Ends the adapter at deactivation: as {@link InlineLldbDebugAdapter.dispose}, but `lldb-dap`'s group gets SIGTERM while it lives whatever a stop's budget, since nothing of Codebook is left afterwards to end it. The signal is not waited for.
+   * Called by {@link LldbDebugAdapterHost.dispose} for every adapter whose `lldb-dap` has not exited, also one the editor disposed already, since an `lldb-dap` can outlive the first SIGTERM.
+   * @example adapter.endAtDeactivation() // SIGTERM to the group of a live lldb-dap
+   */
+  endAtDeactivation(): void {
+    this.closeToEditor()
+    this.signalLiveGroup()
+  }
+
+  /** Stops passing messages to the editor, once. */
+  private closeToEditor(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.emitter.dispose()
+  }
+
+  /** Sends SIGTERM to `lldb-dap`'s own process group unless the process record saw it gone; nothing waits for it. */
+  private signalLiveGroup(): void {
+    if (this.proc.isTreeGone()) return
+    try {
+      this.proc.signalTree('SIGTERM')
+    } catch {
+      // A failed signal is reported by the stop's own terminateOwnedTree, which reads the group again.
     }
   }
 
-  /** Frames `lldb-dap`'s stdout into DAP messages; chunks may split or join messages anywhere. */
+  /** Frames `lldb-dap`'s stdout into DAP messages; chunks may split or join messages anywhere. The buffer holds at most one header ({@link LLDB_DAP_MAX_HEADER_BYTES}), one body ({@link LLDB_DAP_MAX_BODY_BYTES}) and the rest of the chunk that completed it, since each complete message is taken off before the next one is judged. */
   private consumeStdout(chunk: Buffer): void {
     if (this.streamFailed) return
-    if (this.buffer.length + chunk.length > LLDB_DAP_MAX_BUFFER_BYTES) {
-      this.failStream(
-        `lldb-dap sent a message longer than the ${LLDB_DAP_MAX_BUFFER_BYTES} bytes Codebook reads`,
-      )
-      return
-    }
     this.buffer = Buffer.concat([this.buffer, chunk])
     // Every complete message is dispatched; a partial one waits for its next chunk.
     for (
@@ -604,13 +697,12 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   /**
-   * Takes the next complete message body off the buffer.
-   * @returns The body, or `undefined` while no message is complete or after the stream failed (a header without a readable `Content-Length`).
+   * Takes the next complete message body off the buffer: the header is bounded by {@link LLDB_DAP_MAX_HEADER_BYTES}, the body by its declared `Content-Length` up to {@link LLDB_DAP_MAX_BODY_BYTES}.
+   * @returns The body, or `undefined` while no message is complete or after the stream failed (a header over its bound or without a readable `Content-Length`, a body over its bound).
    */
   private takeFrame(): string | undefined {
-    if (this.streamFailed) return undefined
-    const separator = this.buffer.indexOf(LLDB_DAP_HEADER_SEPARATOR)
-    if (separator === -1) return undefined
+    const separator = this.headerEnd()
+    if (separator === undefined) return undefined
     const header = this.buffer.subarray(0, separator).toString('utf8')
     const length = Number(/Content-Length:\s*(\d+)/i.exec(header)?.[1])
     if (!Number.isSafeInteger(length)) {
@@ -619,9 +711,9 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       )
       return undefined
     }
-    if (length > LLDB_DAP_MAX_BUFFER_BYTES) {
+    if (length > LLDB_DAP_MAX_BODY_BYTES) {
       this.failStream(
-        `lldb-dap sent a message longer than the ${LLDB_DAP_MAX_BUFFER_BYTES} bytes Codebook reads`,
+        `lldb-dap sent a message longer than the ${LLDB_DAP_MAX_BODY_BYTES} bytes Codebook reads`,
       )
       return undefined
     }
@@ -632,6 +724,28 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       .toString('utf8')
     this.buffer = this.buffer.subarray(frameEnd)
     return body
+  }
+
+  /**
+   * Finds where the buffered message's header ends, within the header's own bound.
+   * Called by {@link InlineLldbDebugAdapter.takeFrame} for each message.
+   * @returns The offset of the blank line that ends the header, or `undefined` while it has not arrived, or after the stream failed (also when the header runs past {@link LLDB_DAP_MAX_HEADER_BYTES}, which fails it now).
+   */
+  private headerEnd(): number | undefined {
+    if (this.streamFailed) return undefined
+    const separator = this.buffer.indexOf(LLDB_DAP_HEADER_SEPARATOR)
+    // Without its blank line yet, the buffer's end may hold the first bytes of it.
+    const headerLength =
+      separator === -1
+        ? this.buffer.length - (LLDB_DAP_HEADER_SEPARATOR.length - 1)
+        : separator
+    if (headerLength > LLDB_DAP_MAX_HEADER_BYTES) {
+      this.failStream(
+        `lldb-dap sent a message header longer than the ${LLDB_DAP_MAX_HEADER_BYTES} bytes Codebook reads`,
+      )
+      return undefined
+    }
+    return separator === -1 ? undefined : separator
   }
 
   /** Stops reading the stream for good and tells the owner, once. */
@@ -771,13 +885,13 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     return new Error(wasRevoked ? STOPPED_BEFORE_START : NOT_FROM_LAUNCH_JSON)
   }
 
-  /** Deactivation: refuses later launches, forgets pending tokens, and ends every adapter whose `lldb-dap` still runs, also one the editor disposed already (SIGTERM to its own group; `dispose` cannot wait). */
+  /** Deactivation: refuses later launches, forgets pending tokens, and sends SIGTERM to every adapter whose `lldb-dap` still runs, also one the editor disposed already or a stop left after its budget ({@link InlineLldbDebugAdapter.endAtDeactivation}; `dispose` cannot wait, so the end is not confirmed). */
   dispose(): void {
     this.closed = true
     this.pending.clear()
     this.revoked.clear()
     this.disposable.dispose()
-    for (const adapter of this.activeAdapters) adapter.dispose()
+    for (const adapter of this.activeAdapters) adapter.endAtDeactivation()
     this.activeAdapters.clear()
   }
 
@@ -812,10 +926,11 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
       sessionId: session.id,
       session,
       adapterPid: proc.pid,
-      terminateOwnedTree: (deadlineMs) =>
-        adapter.terminateOwnedTree(deadlineMs),
+      terminateOwnedTree: (deadlineMs, deadlineAtMs) =>
+        adapter.terminateOwnedTree(deadlineMs, deadlineAtMs),
       targetEvidence: () => adapter.targetEvidence(),
       isCurrentPause: (generation) => adapter.isCurrentPause(generation),
+      mayCodebookResume: (generation) => adapter.mayCodebookResume(generation),
     })
     return new this.editor.DebugAdapterInlineImplementation(adapter)
   }

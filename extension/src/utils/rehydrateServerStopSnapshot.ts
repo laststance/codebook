@@ -8,6 +8,7 @@ import {
   replayDebugSnapshotSchema,
   type ReplayDebugSnapshot,
 } from '../replayDebugSchemas'
+import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
 
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
@@ -52,13 +53,14 @@ function rehydrateServerStopSnapshot(
 }
 
 /**
- * Restores every stop's snapshot of a journal whose output was masked already, and masks the stops' facts again ({@link maskSavedFacts}); `source` entries are kept as storage-only entries. The one place the read path restores snapshots, for a server and a script journal alike.
+ * Restores every stop's snapshot of a journal whose output was masked already, and masks the stops' facts again ({@link maskSavedFacts}); `source` entries are kept as storage-only entries. The one place the read path restores snapshots, for a server, a script and a rust-test journal alike.
  * @param masked - The journal's entries after their output (and a server's request paths and locations) were masked.
  * @returns The same entries, each stop carrying its full, masked snapshot and its masked facts.
  * @example rehydrateMaskedEntries(maskSavedOutputEntries(entries)).filter((entry) => entry.type === 'stop')
  */
 export function rehydrateMaskedEntries<
-  Entry extends NodeServerHistoryEntry | NodeScriptHistoryEntry,
+  Entry extends
+    NodeServerHistoryEntry | NodeScriptHistoryEntry | RustTestHistoryEntry,
 >(masked: readonly Entry[]): Entry[] {
   const sources = new Map<string, NodeServerSourceEntry>()
   return masked.map((entry) => {

@@ -139,6 +139,7 @@ const STOP_FILE = '/repo/crates/types/src/levenshtein.rs'
 const REPORT_STOP: CheckedRustStop = {
   index: 0,
   declaredPath: 'crates/types/src/levenshtein.rs',
+  citedPath: 'crates/types/src/levenshtein.rs',
   realPath: STOP_FILE,
   hash: 'a'.repeat(64),
   line: 18,
@@ -146,7 +147,7 @@ const REPORT_STOP: CheckedRustStop = {
   inspections: [{ path: 'report', mode: 'value', required: true }],
 }
 
-// protects=a token an output event cuts right after its first character (`using g` + `hp_…`) reaches rustTest.outputTail masked, since the run hands its redactors whole words and the tail masks each whole line once more; fails_when=neither sees the token whole, so the joined line shows it; no_claim=the output terminal (rustTestOutputMasking3.test.ts)
+// protects=a token an output event cuts right after its first character (`using g` + `hp_…`) reaches rustTest.outputTail masked, since the shared redactor judges whole words and the tail masks each whole line once more; fails_when=neither sees the token whole, so the joined line shows it; no_claim=the output terminal (rustTestOutputMasking3.test.ts)
 test('a token cut right after its first character reaches the output tail masked', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)

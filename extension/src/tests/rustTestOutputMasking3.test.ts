@@ -25,8 +25,11 @@ const LEARNER_SECRET = ['pw', 'pw'].join('\\')
 /** The window's private roots of the tail tests: `/Users/learner` as home. */
 const HOME_ROOTS = { storage: [], home: '/Users/learner' }
 
-/** 1,361 words of `ab ` (4,083 characters), so a path written after them starts 13 characters before the tail's 4,096-character cut. */
+/** 1,361 words of `ab ` (4,083 characters), so a path written after them starts 13 characters before the tail's 4,096-character line bound. */
 const FILLER_BEFORE_CUT = 'ab '.repeat(1361)
+
+/** What the tail shows for a line longer than its 4,096-character bound. */
+const OVERSIZED_LINE = '[line not shown: longer than 4,096 characters]'
 
 /**
  * Everything the run wrote to its output terminal, in one text.
@@ -37,8 +40,8 @@ function terminalText(harness: ReturnType<typeof rustTestRunHarness>): string {
   return harness.terminals[0]?.written.join('') ?? ''
 }
 
-// protects=a private folder that starts before the tail's 4,096-character cut and ends after it is hidden on the whole line, so rustTest.outputTail shows none of its path; fails_when=the line is cut before its folders are hidden, so `/Users/learne` stays as a fragment no root pattern matches; no_claim=a line longer than the 65,536-character raw bound (it reads as a marker line)
-test('a private folder across the tail line cut shows none of its path', () => {
+// protects=a private folder that starts before the tail's 4,096-character line bound and ends after it shows none of its path, since such a line reads as the marker line and no line is cut; fails_when=the line is cut at the bound, so `/Users/learne` stays as a fragment no root pattern matches; no_claim=a line within the bound (its folders are hidden on its whole text)
+test('a private folder across the tail line bound shows none of its path', () => {
   // Arrange
   const tail = createRustOutputTail(createRootHider(HOME_ROOTS))
 
@@ -46,11 +49,11 @@ test('a private folder across the tail line cut shows none of its path', () => {
   tail.push(`${FILLER_BEFORE_CUT}/Users/learner/notes.txt\n`, 'stdout')
 
   // Assert
-  assert.deepEqual(tail.lines(), [`${FILLER_BEFORE_CUT}~/notes.txt`])
+  assert.deepEqual(tail.lines(), [OVERSIZED_LINE])
 })
 
-// protects=an unfinished line is never cut while it waits for its end, so a private folder whose path arrives in two writes past the 4,096-character cut is still hidden whole; fails_when=the unfinished line is cut at the display limit, so the kept line ends in `/Users/learne`; no_claim=how lldb-dap sizes its output events
-test('a private folder written across two output events past the cut shows none of its path', () => {
+// protects=an unfinished line is never cut while it waits for its end: a private folder whose path arrives in two writes past the 4,096-character bound shows none of its path, the line reading as the marker line once it outgrows the bound; fails_when=the unfinished line is cut at the bound, so the kept line ends in `/Users/learne`; no_claim=how lldb-dap sizes its output events
+test('a private folder written across two output events past the line bound shows none of its path', () => {
   // Arrange
   const tail = createRustOutputTail(createRootHider(HOME_ROOTS))
 
@@ -60,11 +63,11 @@ test('a private folder written across two output events past the cut shows none 
   tail.push('\n', 'stdout')
 
   // Assert
-  assert.deepEqual(tail.lines(), [`${FILLER_BEFORE_CUT}~/notes.txt`])
+  assert.deepEqual(tail.lines(), [OVERSIZED_LINE])
 })
 
-// protects=a token that starts before the 4,096-character cut of a line arriving in two writes is masked on the whole line, so rustTest.outputTail shows no part of it; fails_when=the unfinished line is cut before the rest of the token arrives, so its first 18 characters read as no token and reach the chat; no_claim=token shapes redactSecretText does not know
-test('a token across the tail line cut in a line written in two events reads masked', () => {
+// protects=a token that starts before the 4,096-character bound of a line arriving in two writes shows no part of itself in rustTest.outputTail, since the line reads as the marker line; fails_when=the unfinished line is cut before the rest of the token arrives, so its first 18 characters read as no token and reach the chat; no_claim=token shapes redactSecretText does not know
+test('a token across the tail line bound in a line written in two events shows no part of itself', () => {
   // Arrange
   const tail = createRustOutputTail()
 
@@ -73,11 +76,11 @@ test('a token across the tail line cut in a line written in two events reads mas
   tail.push(' accepted\n', 'stdout')
 
   // Assert
-  assert.deepEqual(tail.lines(), [`${'-'.repeat(4077)} [masked] accepted`])
+  assert.deepEqual(tail.lines(), [OVERSIZED_LINE])
 })
 
-// protects=an unfinished line that outgrows the 65,536-character raw bound reads as one marker line naming its length class, and the rest of that line is dropped up to its line break, so no part of it reaches the chat and the tail's memory stays bounded; fails_when=the line is kept cut to its first characters, or the text after the bound joins the next line; no_claim=the 65,536 value
-test('a line that outgrows the raw bound while it waits reads as one marker line', () => {
+// protects=an unfinished line that outgrows the 4,096-character line bound reads as one marker line naming its length class, and the rest of that line is dropped up to its line break, so no part of it reaches the chat and the tail's memory stays bounded; fails_when=the line is kept cut to its first characters, or the text after the bound joins the next line; no_claim=the 4,096 value
+test('a line that outgrows the line bound while it waits reads as one marker line', () => {
   // Arrange
   const tail = createRustOutputTail()
 
@@ -86,14 +89,11 @@ test('a line that outgrows the raw bound while it waits reads as one marker line
   tail.push('still the same line\nnext line\n', 'stdout')
 
   // Assert
-  assert.deepEqual(tail.lines(), [
-    '[line not shown: longer than 65,536 characters]',
-    'next line',
-  ])
+  assert.deepEqual(tail.lines(), [OVERSIZED_LINE, 'next line'])
 })
 
-// protects=a line over the raw bound that arrives whole in one event reads as the same marker line as one that arrives in pieces, marked as stderr, so what the chat reads does not depend on how the debugger cut the output; fails_when=a whole oversized line is kept cut to its first characters; no_claim=the 65,536 value
-test('a whole stderr line over the raw bound reads as the marker line', () => {
+// protects=a line over the line bound that arrives whole in one event reads as the same marker line as one that arrives in pieces, marked as stderr, so what the chat reads does not depend on how the debugger cut the output; fails_when=a whole oversized line is kept cut to its first characters; no_claim=the 4,096 value
+test('a whole stderr line over the line bound reads as the marker line', () => {
   // Arrange
   const tail = createRustOutputTail()
 
@@ -101,9 +101,7 @@ test('a whole stderr line over the raw bound reads as the marker line', () => {
   tail.push(`${'z'.repeat(70_000)}\n`, 'stderr')
 
   // Assert
-  assert.deepEqual(tail.lines(), [
-    '[stderr] [line not shown: longer than 65,536 characters]',
-  ])
+  assert.deepEqual(tail.lines(), [`[stderr] ${OVERSIZED_LINE}`])
 })
 
 // protects=a token a test prints right after a color sequence reaches rustTest.outputTail masked, and the tail leaves the color sequences out; fails_when=the line is masked with its sequences in place, so the `m` that ends `ESC[32m` stands right before the token and the token rule takes it for part of a word; no_claim=the output terminal, which shows the test's colors and masks with the shared redactor
@@ -182,7 +180,7 @@ test('a learner secret holding a backslash is masked in a captured value the cha
   assert.equal(served[0]?.display, '"[masked]"')
 })
 
-// protects=a token whose first character came in an earlier output event than the rest reaches the output terminal masked, since the run hands its redactor whole words only; fails_when=each event goes to the shared redactor as it came, which releases the lone `g` and then cannot recognize `hp_…`; no_claim=token shapes the shared redactor does not know
+// protects=a token whose first character came in an earlier output event than the rest reaches the output terminal masked, since the shared redactor judges whole words; fails_when=the redactor releases the lone `g` and then cannot recognize `hp_…`; no_claim=token shapes the shared redactor does not know
 test('a token whose first character came in an earlier write reads masked in the output terminal', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -214,7 +212,7 @@ test('a line that ends in a blank shows in the output terminal at once', async (
   )
 })
 
-// protects=a word without a blank after it waits until a blank or line break ends it, then shows whole in the output terminal; fails_when=the run hands the redactor a write that ends inside a word, which is what lets a token's first character through; no_claim=how long a test leaves a word unfinished
+// protects=a word without a blank after it waits until a blank or line break ends it, then shows whole in the output terminal; fails_when=the redactor releases a write that ends inside a word, which is what lets a token's first character through; no_claim=how long a test leaves a word unfinished
 test('a word shows in the output terminal once a blank ends it', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -247,8 +245,8 @@ test('a word left without a blank after it shows when the test exits', async (co
   assert.deepEqual(harness.run.view().outputTail, ['all done'])
 })
 
-// protects=a run without blanks that outgrows the 8 KiB hold reads `[masked]` in the output terminal and the tail and its remaining characters are dropped up to the next blank, so a token cut right after its first character at the end of such a run never shows; fails_when=the oversized run goes to the shared redactor as it is, which releases a run with no secret start and then cannot recognize `hp_…`; no_claim=the 8 KiB value
-test('a run without blanks longer than the hold reads masked in the terminal and the tail', async (context) => {
+// protects=a token cut right after its first character at the end of a run without blanks that outgrows the 8 KiB hold never shows in the output terminal: the redactor releases such a run without a secret start but carries its last characters, so the token is judged whole with the next event; the tail shows the marker of a line over its bound; fails_when=the over-long run is released whole, so the lone `g` is gone before `hp_…` arrives; no_claim=the 8 KiB value
+test('a token cut after its first character at the end of a run longer than the hold reads masked in the terminal', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
@@ -259,8 +257,11 @@ test('a run without blanks longer than the hold reads masked in the terminal and
   harness.debug.output(`${GITHUB_TOKEN.slice(1)}\n`)
 
   // Assert
-  assert.equal(terminalText(harness), '[masked]\r\n')
-  assert.deepEqual(harness.run.view().outputTail, ['[masked]'])
+  assert.equal(
+    terminalText(harness),
+    `${'-'.repeat(OUTPUT_REDACTION_HOLD_LIMIT_CHARS)}[masked]\r\n`,
+  )
+  assert.deepEqual(harness.run.view().outputTail, [OVERSIZED_LINE])
 })
 
 // protects=a token that only a color sequence separates from the word before it (`key` + `ESC[32m` + the token) reaches rustTest.outputTail masked: a color change is a boundary for the token rule although the tail shows the text without it; fails_when=only the whole line is masked, as written (the sequence's `m` stands right before the token) and without its sequences (the `y` does), so neither pass sees where the token starts; no_claim=a token joined to a word with no sequence between them, which the shared token rule reads as one word, and the output terminal, whose shared redactor keeps its own token rule
@@ -277,8 +278,8 @@ test('a line with a token that only a color sequence separates from the word bef
   assert.deepEqual(harness.run.view().outputTail, ['[masked]'])
 })
 
-// protects=a run without blanks longer than the 8 KiB hold reads `[masked]` also when it arrives whole with its line break in one output event, so the terminal and the tail show the same for the same text however the debugger split it; fails_when=the limit is applied only to a run that waited for more text, so a whole one goes to the shared redactor as it is and shows; no_claim=a run of exactly the hold's length, which shows
-test('a run without blanks longer than the hold that arrives whole with its line break reads masked', async (context) => {
+// protects=a run without blanks and without any secret start longer than the 8 KiB hold that arrives whole with its line break shows in the output terminal as every output terminal shows it (the shared redactor's rule), while the tail reads the marker of a line over its bound; fails_when=the Rust run keeps a redactor rule of its own for long runs, or the tail keeps a part of the line; no_claim=a long run with a secret start, which reads masked (the redactor's own tests)
+test('a run without blanks and without a secret longer than the hold shows in the terminal, and the tail reads the marker', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
@@ -288,12 +289,15 @@ test('a run without blanks longer than the hold that arrives whole with its line
   harness.debug.output(`${'-'.repeat(OUTPUT_REDACTION_HOLD_LIMIT_CHARS + 1)}\n`)
 
   // Assert
-  assert.equal(terminalText(harness), '[masked]\r\n')
-  assert.deepEqual(harness.run.view().outputTail, ['[masked]'])
+  assert.equal(
+    terminalText(harness),
+    `${'-'.repeat(OUTPUT_REDACTION_HOLD_LIMIT_CHARS + 1)}\r\n`,
+  )
+  assert.deepEqual(harness.run.view().outputTail, [OVERSIZED_LINE])
 })
 
-// protects=a waiting run that outgrows the 8 KiB hold in the very output event that also brings the blank ending it reads `[masked]`, and the word after the blank shows; fails_when=the waiting run is joined to the event's text and handed on unchecked because the event holds a blank; no_claim=the text after the blank, which is ordinary output
-test('a waiting run that outgrows the hold in the event that ends it reads masked', async (context) => {
+// protects=a waiting run that outgrows the 8 KiB hold in the very output event that also brings the blank ending it is judged whole with that event: without a secret start it shows with the word after the blank, and the tail reads the marker of a line over its bound; fails_when=the waiting run is lost, or released apart from the rest of its word; no_claim=a waiting run with a secret start (the redactor's own tests)
+test('a waiting run that outgrows the hold in the event that ends it shows whole with the word after it', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
@@ -304,8 +308,11 @@ test('a waiting run that outgrows the hold in the event that ends it reads maske
   harness.debug.output('- done\n')
 
   // Assert
-  assert.equal(terminalText(harness), '[masked] done\r\n')
-  assert.deepEqual(harness.run.view().outputTail, ['[masked] done'])
+  assert.equal(
+    terminalText(harness),
+    `${'-'.repeat(OUTPUT_REDACTION_HOLD_LIMIT_CHARS + 1)} done\r\n`,
+  )
+  assert.deepEqual(harness.run.view().outputTail, [OVERSIZED_LINE])
 })
 
 // protects=a token whose color changes halfway (a color code, the token's first part, another color code, its rest) shows no part of itself in the output tail; fails_when=each stretch between two color codes is masked before the joined line is read, so the first part reads `[masked]` and the rest, which is no token alone, stays in the line; no_claim=the other words of such a line, which the tail gives up together with it

@@ -9,8 +9,10 @@ import {
   MILLISECONDS_PER_SECOND,
   RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS,
   RUST_LLDB_DISARM_ACK_TIMEOUT_MS,
+  RUST_LLDB_INSPECTION_TIMEOUT_MS,
   RUST_LLDB_SESSION_NAME_PREFIX,
   RUST_LLDB_STACK_TRACE_LEVELS,
+  RUST_REPLAY_DEBUG_MAX_FRAMES,
   RUST_TEST_LAUNCH_TIMEOUT_MS,
 } from './constants'
 import { StudyError } from './errors'
@@ -19,12 +21,18 @@ import type {
   LldbDebugAdapterHost,
   RegisteredLldbLaunch,
 } from './lldbDebugAdapter'
+import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import type { RustTestCapture } from './rustTestRuntimeTypes'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
+import {
+  buildRustStopSnapshot,
+  type RustLocalsNotListed,
+  type RustStopReads,
+} from './utils/buildRustStopSnapshot'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { inspectRustVariables } from './utils/inspectRustVariables'
 import {
@@ -35,6 +43,7 @@ import {
 } from './utils/lldbSessionGate'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
 import type { CheckedRustStop } from './utils/planRustTestExecution'
+import type { FileIdentity } from './utils/readFileIdentity'
 import { redactSecretText } from './utils/redactSecretText'
 import { rustTestHarnessArguments } from './utils/rustTestHarnessArguments'
 import { sanitizeCause } from './utils/sanitizeCause'
@@ -52,12 +61,16 @@ export type RustLldbLaunchInput = {
   adapterEnvironment: Readonly<Record<string, string>>
   lldbDapExecutable: string
   executable: string
+  /** The identity of {@link RustLldbLaunchInput.executable} recorded where its hash was checked ({@link verifyRustBinaryForLaunch}); the test is released only while the path still names that file. Every run sets it; without it nothing is compared. */
+  executableIdentity?: FileIdentity
   testName: string
   stops: readonly CheckedRustStop[]
   initCommands: readonly string[]
   citedSources: ConfiguredDescriptor['sources']
   /** The run's hider of the window's private folders, handed to {@link inspectRustVariables} so a captured value loses them before its control characters are escaped; without it a value keeps them. */
   hideRoots?: (text: string) => string
+  /** Whether a history records the run: then each declared stop's one `stackTrace` asks for {@link RUST_REPLAY_DEBUG_MAX_FRAMES} levels, its facts read lists the Locals scope also when the stop declares no value, and the capture carries a replay snapshot built from those answers ({@link buildRustStopSnapshot}); no request is added for the replay. Absent or `false`: every request is the live run's alone. */
+  capturesReplay?: boolean
   onOutput(text: string, channel: 'stdout' | 'stderr'): void
   /** The test paused at a declared stop and its values were read. */
   onDeclaredStop(identity: PauseIdentity, capture: RustTestCapture): void
@@ -94,7 +107,7 @@ export interface RustTestDebugger {
   /** Starts the session and resolves once the test was released to run with every declared stop bound. A rejected launch leaves what it started to {@link RustTestDebugger.stop}. */
   launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void>
   continuePause(input: PauseIdentity): Promise<void>
-  /** Ends the session and `lldb-dap`'s process group within the deadline, then judges the test's end by what the session's DAP stream told ({@link ClaimedLldbLaunch.targetEvidence}); it reads no process Codebook did not spawn. Callers that arrive while a stop runs share it; after a stop that left `lldb-dap`'s group alive (`remainingProcesses`), or a failed stop, the next call tries again. */
+  /** Ends the session and `lldb-dap`'s process group within the deadline, then judges the test's end by what the session's DAP stream told ({@link ClaimedLldbLaunch.targetEvidence}); it reads no process Codebook did not spawn. Callers that arrive while a stop runs share it; after a stop that left `lldb-dap`'s group alive (`remainingProcesses`), or a failed stop, the next call tries again. No signal reaches the group after a stop's budget except from a later stop within its own budget, or from deactivation. */
   stop(deadlineMs: number): Promise<RustDebuggerStop>
 }
 
@@ -116,6 +129,8 @@ export type RustLldbDebuggerDependencies = {
   launchTimeoutMs?: number
   /** How long `lldb-dap` may take to acknowledge a `continue` ({@link RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS}). */
   continueAckTimeoutMs?: number
+  /** How long each read of a reached stop (`stackTrace`, `scopes`, `variables`) may take ({@link RUST_LLDB_INSPECTION_TIMEOUT_MS}). */
+  inspectionTimeoutMs?: number
 }
 
 /** Resolves a filesystem path to its canonical realpath without falling back to unverified input. */
@@ -209,23 +224,174 @@ function stalePauseError(): StudyError {
   )
 }
 
+/** What a declared stop's reads gave: the facts, the required inspections not read, when the debugger did not answer a read in time why none of the stop's values were recorded, and, while a history records the run, the answers kept for its replay snapshot. */
+type RustFrameFacts = Awaited<ReturnType<typeof inspectRustVariables>> &
+  Pick<RustTestCapture, 'unavailableReason'> & {
+    kept?: Pick<RustStopReads, 'locals' | 'opened'>
+  }
+
+/** A pause's top frame matched to a declared stop, with the stack the same `stackTrace` answered. */
+type AttributedRustFrame = {
+  top: DebugProtocol.StackFrame
+  stack: Pick<RustStopReads, 'frames' | 'moreFrames'>
+}
+
+/** Which read of a declared stop's values ran out of time: the frame's `scopes` or its Locals list (`timeout`), or a declared value's read after the Locals list answered (`value-timeout`). */
+type RustReadTimeout = Extract<RustLocalsNotListed, 'timeout' | 'value-timeout'>
+
+/**
+ * Finds the frame's Locals scope by its name, as `lldb-dap` names it (`Locals`).
+ * Called by {@link keptLocalsReads} and {@link timedOutReadOf}.
+ * @param scopes - The frame's scopes as the debugger answered them.
+ * @returns The Locals scope, or `undefined` when the debugger listed none.
+ * @example findLocalsScope([{ name: 'Locals', variablesReference: 1, expensive: false }])?.variablesReference // => 1
+ */
+function findLocalsScope(
+  scopes: readonly DebugProtocol.Scope[],
+): DebugProtocol.Scope | undefined {
+  return scopes.find((scope) => scope.name.trim().toLowerCase() === 'locals')
+}
+
+/**
+ * Says which read of a declared stop ran out of time, from what the reads answered before it: a Locals list that answered means the walk was reading a declared value, else the Locals were not listed.
+ * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts} for a {@link WaitTimeoutError} of its `scopes` read or of the declared paths' walk.
+ * @param scopes - The frame's scopes; empty when the `scopes` read itself timed out.
+ * @param answers - Every `variables` answer of the walk, by reference.
+ * @returns `value-timeout` once the Locals list answered, else `timeout`.
+ * @example timedOutReadOf([{ name: 'Locals', variablesReference: 1, expensive: false }], new Map([[1, locals]])) // => 'value-timeout'
+ */
+function timedOutReadOf(
+  scopes: readonly DebugProtocol.Scope[],
+  answers: ReadonlyMap<number, DebugProtocol.Variable[]>,
+): RustReadTimeout {
+  const locals = findLocalsScope(scopes)
+  return locals !== undefined && answers.has(locals.variablesReference)
+    ? 'value-timeout'
+    : 'timeout'
+}
+
+/**
+ * Lists the Locals scope for the replay alone, where the declared paths' walk did not list it (a stop that declares no value): whatever the list fails with stays in the snapshot as a fixed reason word, so this request never changes the live result.
+ * Called by {@link keptLocalsReads}.
+ * @param reference - The Locals scope's reference.
+ * @param requestVariables - Lists one reference, under the reads' own bound and signal.
+ * @returns The list, or `timeout` when it did not answer in time and `refused` for any other failure (an error answer, the pause's end).
+ * @example await replayLocalsOf(1, request) // => { listed: [...] }
+ */
+function replayLocalsOf(
+  reference: number,
+  requestVariables: (reference: number) => Promise<DebugProtocol.Variable[]>,
+): Promise<RustStopReads['locals']> {
+  return requestVariables(reference).then(
+    (listed): RustStopReads['locals'] => ({ listed }),
+    (error: unknown): RustStopReads['locals'] => ({
+      notListed: error instanceof WaitTimeoutError ? 'timeout' : 'refused',
+    }),
+  )
+}
+
+/**
+ * Keeps the stack a declared stop's one `stackTrace` answered, for its replay snapshot: at most {@link RUST_REPLAY_DEBUG_MAX_FRAMES} frames, and whether the debugger reported more below them.
+ * Called by {@link VscodeRustLldbDebugger.readMatchingTopFrame}.
+ * @param body - The `stackTrace` answer.
+ * @param levels - The levels the request asked for.
+ * @returns The frames and whether more lie below; a full page without `totalFrames` counts as more.
+ * @example keptStackOf({ stackFrames: [top, caller], totalFrames: 2 }, 16) // => { frames: [top, caller], moreFrames: false }
+ */
+function keptStackOf(
+  body: DebugProtocol.StackTraceResponse['body'] | undefined,
+  levels: number,
+): AttributedRustFrame['stack'] {
+  const listed = body?.stackFrames ?? []
+  const frames = listed.slice(0, RUST_REPLAY_DEBUG_MAX_FRAMES)
+  // `lldb-dap` counts the frames below a page in `totalFrames`; without it a full page may have more below.
+  const total =
+    body?.totalFrames ??
+    (listed.length < levels ? listed.length : Number.POSITIVE_INFINITY)
+  return { frames, moreFrames: total > frames.length }
+}
+
+/**
+ * Keeps what a declared stop's facts read answered, for its replay snapshot: the Locals scope's list (asked for here only when the declared paths' walk did not list it, as at a stop that declares no value, through {@link replayLocalsOf}) and the children the walk opened.
+ * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts} while a history records the run, after the walk; nothing is asked twice.
+ * @param scopes - The frame's scopes as the debugger answered them.
+ * @param answers - Every `variables` answer of the walk, by reference.
+ * @param requestVariables - Lists one reference, under the reads' own bound and signal.
+ * @returns The Locals list, or why it is not listed (`no-locals-scope`, or the replay-only list's `timeout` or `refused`), and the opened children (a scope's own list is not among them). It never rejects: the replay-only list cannot change the live result.
+ * @example await keptLocalsReads([{ name: 'Locals', variablesReference: 1, expensive: false }], answers, request) // => { locals: { listed: [...] }, opened: Map {} }
+ */
+async function keptLocalsReads(
+  scopes: readonly DebugProtocol.Scope[],
+  answers: ReadonlyMap<number, DebugProtocol.Variable[]>,
+  requestVariables: (reference: number) => Promise<DebugProtocol.Variable[]>,
+): Promise<Pick<RustStopReads, 'locals' | 'opened'>> {
+  const scopeReferences = new Set(
+    scopes.map((scope) => scope.variablesReference),
+  )
+  const opened = new Map(
+    [...answers].filter(([reference]) => !scopeReferences.has(reference)),
+  )
+  const localsScope = findLocalsScope(scopes)
+  if (!localsScope) return { locals: { notListed: 'no-locals-scope' }, opened }
+  const reference = localsScope.variablesReference
+  // The walk lists the Locals scope first at a stop with declared values; its answer is kept then, never asked for again.
+  const walked = answers.get(reference)
+  if (walked !== undefined) return { locals: { listed: walked }, opened }
+  if (reference <= 0) return { locals: { listed: [] }, opened }
+  return { locals: await replayLocalsOf(reference, requestVariables), opened }
+}
+
+/**
+ * Gives the facts of a declared stop whose `scopes` or `variables` read the debugger did not answer in time: no value at all (a fact read before the timeout is dropped too, so the capture never mixes values with a reason that none were read), every required inspection unavailable, the reason the chat reads, and the snapshot's Locals as not listed for that reason.
+ * Called by {@link VscodeRustLldbDebugger.readRustFrameFacts} for a {@link WaitTimeoutError} of a read its declared values need; the run goes on at the stop.
+ * @param inspections - The stop's declared inspections.
+ * @param timeoutMs - The bound each read had.
+ * @param timedOut - Which read ran out of time ({@link timedOutReadOf}): the Locals list, or a declared value's read after it.
+ * @returns The facts with their reason.
+ * @example
+ * valuesNotReadInTime([{ path: 'typo', mode: 'value', required: true }], 20_000, 'timeout').unavailableReason // => 'The debugger did not answer a read of this stop's variables within 20 s, …'
+ * valuesNotReadInTime([{ path: 'typo', mode: 'value', required: true }], 20_000, 'value-timeout').unavailableReason // => 'The debugger listed this stop's locals but did not answer the read of a declared value within 20 s, …'
+ */
+function valuesNotReadInTime(
+  inspections: CheckedRustStop['inspections'],
+  timeoutMs: number,
+  timedOut: RustReadTimeout,
+): RustFrameFacts {
+  const seconds = timeoutMs / MILLISECONDS_PER_SECOND
+  const unanswered =
+    timedOut === 'timeout'
+      ? `did not answer a read of this stop's variables within ${seconds} s`
+      : `listed this stop's locals but did not answer the read of a declared value within ${seconds} s`
+  return {
+    facts: [],
+    unavailable: inspections
+      .filter((inspection) => inspection.required)
+      .map((inspection) => `${inspection.mode}:${inspection.path}`),
+    unavailableReason: `The debugger ${unanswered}, so Codebook recorded none of its values; the editor's Variables view may still show them once the debugger answers.`,
+    kept: { locals: { notListed: timedOut }, opened: new Map() },
+  }
+}
+
 /**
  * Builds the capture of a declared stop from its verified top frame and the facts read there; a column the adapter did not give reads 1.
- * Called by {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop} once the pause is still current.
+ * Called by {@link VscodeRustLldbDebugger.publishInspectedStop} once the pause is still current.
  * @param stop - The declared stop the pause reached.
  * @param top - The top stack frame, already matched to the stop's file and line.
- * @param inspected - The facts read and the required inspections that could not be read.
+ * @param inspected - The facts read, the required inspections that could not be read, and why no value was read, if the debugger did not answer in time.
+ * @param replaySnapshot - The stop's replay snapshot, while a history records the run and one could be built.
  * @returns The capture, its frame name redacted and its time now.
- * @example declaredStopCapture(stop, { id: 1, name: 'closest_match', line: 12, column: 0 }, { facts: [], unavailable: [] }).source.column // => 1
+ * @example declaredStopCapture(stop, { id: 1, name: 'closest_match', line: 12, column: 0 }, { facts: [], unavailable: [] }, undefined).source.column // => 1
  */
 function declaredStopCapture(
   stop: CheckedRustStop,
   top: DebugProtocol.StackFrame,
-  inspected: Awaited<ReturnType<typeof inspectRustVariables>>,
+  inspected: RustFrameFacts,
+  replaySnapshot: ReplayDebugSnapshot | undefined,
 ): RustTestCapture {
   const column = top.column > 0 ? top.column : 1
   const sourceInfo = {
-    path: stop.declaredPath,
+    // The cited spelling, which the history's header and source entries use too; the real path only attributed the frame.
+    path: stop.citedPath,
     hash: stop.hash,
     line: top.line,
     column,
@@ -241,7 +407,11 @@ function declaredStopCapture(
     frame: frameInfo,
     facts: inspected.facts,
     unavailableFacts: inspected.unavailable,
+    ...(inspected.unavailableReason === undefined
+      ? {}
+      : { unavailableReason: inspected.unavailableReason }),
     capturedAtMs: Date.now(),
+    ...(replaySnapshot ? { replaySnapshot } : {}),
   }
 }
 
@@ -263,6 +433,23 @@ function rustInspectionFailure(error: unknown): StudyError {
         error,
         { reason: 'pause-failed' },
       )
+}
+
+/**
+ * The failure of a launch whose test binary is no longer the file Codebook checked when the adapter would let the test start: another build wrote it, or it cannot be read. Codebook withheld `configurationDone`, so it did not let the test start; whether `lldb-dap` already created the process is not known, and the stop's evidence keeps it in doubt.
+ * Called by {@link VscodeRustLldbDebugger.followGateNotice} for the gate's `binary-changed` notice.
+ * @returns `RUST_TEST_FAILED` with `reason: 'binary-changed'`.
+ * @example binaryChangedError().details // => { reason: 'binary-changed' }
+ */
+function binaryChangedError(): StudyError {
+  return new StudyError(
+    'RUST_TEST_FAILED',
+    'Codebook could not confirm that the test binary is still the one it checked (another build may have written it while the run started), so it did not let the test start. Start the run again.',
+    undefined,
+    undefined,
+    undefined,
+    { reason: 'binary-changed' },
+  )
 }
 
 /**
@@ -435,11 +622,14 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private released = false
   /** The stop under way, or the one whose result no later stop can change; callers share it. */
   private stopping?: Promise<RustDebuggerStop>
+  /** The earliest end of a stop's budget on the monotonic clock (`performance.now()`). Once it passed, the editor's disposal of the adapter sends no signal for the rest of the session ({@link ExpectedLldbLaunch.isStopBudgetSpent}): that disposal follows a stop's `disconnect` and names no stop, so a later stop's budget never frees it; each stop signals within its own budget. */
+  private earliestStopDeadline = Number.POSITIVE_INFINITY
   private readonly canonicalizePath: (
     target: string,
   ) => Promise<string | undefined>
   private readonly launchTimeoutMs: number
   private readonly continueAckTimeoutMs: number
+  private readonly inspectionTimeoutMs: number
 
   constructor(
     private readonly adapterHost: LldbDebugAdapterHost,
@@ -451,6 +641,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       dependencies.launchTimeoutMs ?? RUST_TEST_LAUNCH_TIMEOUT_MS
     this.continueAckTimeoutMs =
       dependencies.continueAckTimeoutMs ?? RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS
+    this.inspectionTimeoutMs =
+      dependencies.inspectionTimeoutMs ?? RUST_LLDB_INSPECTION_TIMEOUT_MS
   }
 
   async launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void> {
@@ -463,6 +655,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       sessionName,
       lldbDapExecutable: input.lldbDapExecutable,
       program: input.executable,
+      ...(input.executableIdentity
+        ? { programIdentity: input.executableIdentity }
+        : {}),
       args: rustTestHarnessArguments(input.testName),
       cwd: input.cwd,
       env: { ...input.environment },
@@ -473,6 +668,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       isCodebookContinueLive: (requestId) =>
         !this.terminal && this.continueSettlements.has(requestId),
       isStopAdmitted: () => this.terminal,
+      isStopBudgetSpent: () => performance.now() >= this.earliestStopDeadline,
       onDapEvent: (event) => this.handleDapEvent(event),
       onDapResponse: (response) => this.handleDapResponse(response),
       onAdapterExit: () => this.finishIfUnfinished(),
@@ -701,7 +897,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   async stop(deadlineMs: number): Promise<RustDebuggerStop> {
     // One cleanup at a time: a caller that arrives while it runs shares its absolute deadline, never a fresh one.
     const attempt = (this.stopping ??= this.performStop(
-      Date.now() + Math.max(0, deadlineMs),
+      performance.now() + Math.max(0, deadlineMs),
     ))
     try {
       const result = await attempt
@@ -718,10 +914,13 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   /**
    * The one cleanup of the session, shared by a failed launch, a cancellation and an explicit stop: the editor's session is asked to end gracefully (also before the test was released), then `lldb-dap`'s own process group gets SIGTERM and SIGKILL, then the test's end is judged by what the session's DAP stream told ({@link ClaimedLldbLaunch.targetEvidence}). No process Codebook did not spawn is ever signalled or read.
    * A stop that left `lldb-dap`'s group alive is unfinished and the next call signals it again; once the group is gone the DAP stream is over, so a test whose exit it did not confirm is reported in `unconfirmableProcesses` and never makes the stop unfinished.
-   * @param endAt - The absolute deadline (`Date.now()` time); with no budget left nothing is waited for and the result reads unconfirmed unless `lldb-dap`'s group is already known to be gone.
+   * The deadline is the one clock of the stop: the graceful wait, the budget `lldb-dap`'s group is signalled within, and the hold on the editor's disposal ({@link VscodeRustLldbDebugger.earliestStopDeadline}) all read it, so no signal goes out after it however the wall clock moves.
+   * @param endAt - The absolute deadline (`performance.now()` time); with no budget left nothing is waited for or signalled, and the result reads unconfirmed unless `lldb-dap`'s group is already known to be gone.
    * @returns Whether cleanup is confirmed, whether `lldb-dap` may still run, and the test binary when its end is not confirmed.
    */
   private async performStop(endAt: number): Promise<RustDebuggerStop> {
+    // Before the `disconnect` goes out: the editor disposes the adapter after it, possibly once the budget is spent.
+    this.earliestStopDeadline = Math.min(this.earliestStopDeadline, endAt)
     this.registration?.revoke()
     this.markTerminal()
     // A launch that failed after the editor claimed its session never set `claimed`; the registration still holds the claim.
@@ -732,7 +931,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     }
     await this.endSessionGracefully(claimed, endAt)
     const isAdapterGone = await claimed.terminateOwnedTree(
-      Math.max(0, endAt - Date.now()),
+      Math.max(0, endAt - performance.now()),
+      endAt,
     )
     this.disposeListeners()
     return debuggerStopOf(
@@ -751,7 +951,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     const ending = stopRunDebugSessions([claimed.session], (session) =>
       this.editor.debug.stopDebugging(session),
     ).catch(() => undefined)
-    const gracefulMs = Math.floor(Math.max(0, endAt - Date.now()) / 2)
+    const gracefulMs = Math.floor(Math.max(0, endAt - performance.now()) / 2)
     // With no budget left the request goes out and nothing is waited for.
     if (gracefulMs === 0) return
     let gracefulTimer: ReturnType<typeof setTimeout> | undefined
@@ -818,8 +1018,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     const described = stops
       .map(({ stop, boundLine }) =>
         boundLine === undefined
-          ? `stop ${stop.index} (${stop.declaredPath}:${stop.line}) did not bind`
-          : `stop ${stop.index} (${stop.declaredPath}:${stop.line}) bound on line ${boundLine} instead`,
+          ? `stop ${stop.index} (${stop.citedPath}:${stop.line}) did not bind`
+          : `stop ${stop.index} (${stop.citedPath}:${stop.line}) bound on line ${boundLine} instead`,
       )
       .join('; ')
     this.failTerminally(
@@ -834,7 +1034,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
           sideEffects: 'none',
           stops: stops.map(({ stop, boundLine }) => ({
             index: stop.index,
-            path: stop.declaredPath,
+            path: stop.citedPath,
             line: stop.line,
             ...(boundLine === undefined ? {} : { boundLine }),
           })),
@@ -939,6 +1139,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         return
       case 'unbound':
         this.refuseUnboundStops(notice.stops)
+        return
+      case 'binary-changed':
+        this.failTerminally(binaryChangedError())
     }
   }
 
@@ -1019,7 +1222,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       .catch(() => undefined)
   }
 
-  /** Queues the hand-over of a pause at which a Debug Console command ran, behind the pause's own handling, so a declared stop captured meanwhile is handed over too. */
+  /** Queues the hand-over of a pause at which a Debug Console command ran, behind the pause's own handling: a declared stop published before the command is handed over here, and one whose values were still read publishes itself as the learner's pause ({@link VscodeRustLldbDebugger.publishInspectedStop}). */
   private queueTakenPause(generation: number): void {
     this.pauseQueue = this.pauseQueue
       .then(() => this.giveUpPause(generation))
@@ -1180,7 +1383,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       : { kind: 'stale', binding: matched }
   }
 
-  /** Inspects the top stack frame and allowlisted Rust locals for an owned stop and publishes the pause and capture, only while the pause is still the current one; a request that failed while the pause was no longer current fails nothing. */
+  /** Inspects the top stack frame and allowlisted Rust locals for an owned stop and publishes the pause and capture ({@link VscodeRustLldbDebugger.publishInspectedStop}); a request that failed while the pause was no longer current fails nothing. */
   private async inspectAndPublishDeclaredStop(
     context: RustPauseHandling & {
       binding: OwnedRustStopBinding
@@ -1189,13 +1392,13 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   ): Promise<void> {
     const { claimed, input, binding, identity, signal } = context
     try {
-      const top = await this.readMatchingTopFrame(
+      const attributed = await this.readMatchingTopFrame(
         claimed,
         binding,
         identity.threadId,
         signal,
       )
-      if (!top) {
+      if (!attributed) {
         this.publishLearnerPause(
           context,
           'Paused frame did not match the declared Rust stop source and line.',
@@ -1209,21 +1412,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       )
       const inspected = await this.readRustFrameFacts(
         claimed,
-        top.id,
+        attributed.top.id,
         binding.stop.inspections,
         signal,
       )
-      if (!this.isHandledPauseCurrent(context)) return
-      binding.consumed = true
-      // A declared stop is Codebook's own: the reader gives it the keyboard as it does for the other owned runs.
-      codebookStopLedger.recordStop(claimed.sessionId, true)
-      const capture = declaredStopCapture(binding.stop, top, inspected)
-      this.activePause = {
-        identity,
-        stopIndex: binding.stop.index,
-        arrived: context.arrived,
-      }
-      input.onDeclaredStop(identity, capture)
+      this.publishInspectedStop(context, attributed, inspected)
     } catch (error) {
       // Decided after the request: a debugger that refused to read a pause the test already left (a resume, a newer stop) shows no failure of the run.
       if (signal.aborted || !this.isHandledPauseCurrent(context)) return
@@ -1231,23 +1424,99 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     }
   }
 
-  /** Reads the top DAP stack frame and verifies its canonical path and line match `binding`. */
+  /**
+   * Publishes a declared stop once its values were read, only while its pause is still the current one: a pause that is over publishes nothing; a pause a Debug Console command ran at while the values were read is no evidence of the stop and becomes the learner's (the adapter's gate says whether Codebook may still resume it); a cited source the editor now holds with other text refuses the stop; else the stop is recorded as reached with its capture, which carries its replay snapshot while a history records the run.
+   * Called by {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop} after the reads, also when the reads ran out of time.
+   * @throws `SOURCE_CHANGED` when a cited source was edited in the editor while the values were read; the caller fails the run with it.
+   * @param context - The pause as its handler follows it, with the stop's binding.
+   * @param attributed - The verified top frame and the stack its `stackTrace` answered.
+   * @param inspected - What the reads gave.
+   * @example this.publishInspectedStop(context, { top, stack }, { facts: [], unavailable: [] }) // the run reads paused at the stop
+   */
+  private publishInspectedStop(
+    context: RustPauseHandling & { binding: OwnedRustStopBinding },
+    attributed: AttributedRustFrame,
+    inspected: RustFrameFacts,
+  ): void {
+    if (!this.isHandledPauseCurrent(context)) return
+    const { claimed, input, binding, identity, arrived } = context
+    // The command may have moved the test while the values were read: they are not the stop's, and the stop stays unreached.
+    if (!claimed.mayCodebookResume(arrived.generation)) {
+      this.publishLearnerPause(context, DEBUG_CONSOLE_TAKES_PAUSE)
+      return
+    }
+    // A cited source edited while the values were read refuses the stop (SOURCE_CHANGED), as one edited before the reads does.
+    assertConfiguredSourceDocuments(
+      input.workspace,
+      input.citedSources,
+      this.editor.workspace.textDocuments,
+    )
+    const replaySnapshot = this.replaySnapshotOf(
+      binding.stop,
+      attributed.stack,
+      inspected,
+    )
+    binding.consumed = true
+    // A declared stop is Codebook's own: the reader gives it the keyboard as it does for the other owned runs.
+    codebookStopLedger.recordStop(claimed.sessionId, true)
+    const capture = declaredStopCapture(
+      binding.stop,
+      attributed.top,
+      inspected,
+      replaySnapshot,
+    )
+    this.activePause = { identity, stopIndex: binding.stop.index, arrived }
+    input.onDeclaredStop(identity, capture)
+  }
+
+  /**
+   * Builds a declared stop's replay snapshot from what its reads already answered, sending nothing ({@link buildRustStopSnapshot}); only while a history records the run.
+   * Called by {@link VscodeRustLldbDebugger.publishInspectedStop} once the pause is still current, right before the stop is recorded as reached.
+   * @param stop - The declared stop.
+   * @param stack - The stack the attribution's `stackTrace` answered.
+   * @param inspected - What the facts read gave, with the answers it kept.
+   * @returns The snapshot; `undefined` without a history, or when the stop's cited text does not verify.
+   * @example this.replaySnapshotOf(stop, { frames: [top], moreFrames: false }, inspected)?.frames.length // => 1
+   */
+  private replaySnapshotOf(
+    stop: CheckedRustStop,
+    stack: AttributedRustFrame['stack'],
+    inspected: RustFrameFacts,
+  ): ReplayDebugSnapshot | undefined {
+    const input = this.launchInput
+    if (!input?.capturesReplay || !inspected.kept) return undefined
+    return buildRustStopSnapshot({
+      reads: { ...stack, ...inspected.kept },
+      stop,
+      citedSources: input.citedSources,
+      workspaceRoot: input.workspace,
+      hideRoots: input.hideRoots ?? ((text) => text),
+      unavailableFacts: inspected.unavailable,
+    })
+  }
+
+  /** Reads the top DAP stack frame and verifies its canonical path and line match `binding`; while a history records the run the same request asks for the replay's frames, and the stack it answered is kept. */
   private async readMatchingTopFrame(
     claimed: ClaimedLldbLaunch,
     binding: OwnedRustStopBinding,
     threadId: number,
     signal: AbortSignal,
-  ): Promise<DebugProtocol.StackFrame | undefined> {
+  ): Promise<AttributedRustFrame | undefined> {
+    const levels = this.launchInput?.capturesReplay
+      ? RUST_REPLAY_DEBUG_MAX_FRAMES
+      : RUST_LLDB_STACK_TRACE_LEVELS
+    // A stack the debugger does not give in time attributes nothing: the run fails (pause-failed).
     const stack = (await awaitResponse(
       Promise.resolve(
         claimed.session.customRequest('stackTrace', {
           threadId,
           startFrame: 0,
-          levels: RUST_LLDB_STACK_TRACE_LEVELS,
+          levels,
         }),
       ),
       'Rust debugger stackTrace',
       signal,
+      this.inspectionTimeoutMs,
     )) as DebugProtocol.StackTraceResponse['body']
     const top = stack?.stackFrames?.[0]
     if (!top?.source?.path) return undefined
@@ -1258,37 +1527,80 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       top.line !== binding.stop.line
     )
       return undefined
-    return top
+    return { top, stack: keptStackOf(stack, levels) }
   }
 
-  /** Reads scopes and declared variable paths for one paused Rust frame. */
+  /**
+   * Reads the scopes and the declared variable paths of one paused Rust frame, each read bounded by {@link RUST_LLDB_INSPECTION_TIMEOUT_MS}. While a history records the run it keeps every answer for the stop's replay snapshot and lists the Locals scope once if the walk did not ({@link keptLocalsReads}); nothing is asked twice, and without a history every request is the live run's alone.
+   * Called by {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop} once the frame matched the stop.
+   * @param claimed - The owned debug session.
+   * @param frameId - The verified top frame.
+   * @param inspections - The stop's declared inspections.
+   * @param signal - Ends the reads when the pause ends.
+   * @returns The facts, with the kept answers while a history records the run (a replay-only Locals list that failed is kept as not listed and changes no fact); when the debugger did not answer the `scopes` read or a `variables` read of the walk in time, none, every required inspection unavailable and the reason, and the Locals scope as not listed for which read it was ({@link valuesNotReadInTime}).
+   * @throws What the `scopes` read or the walk failed with otherwise: the debugger's refusal, or the cancellation of a pause that ended.
+   * @example await this.readRustFrameFacts(claimed, 1, [{ path: 'typo', mode: 'value', required: true }], signal) // => { facts: [{ path: 'typo', … }], unavailable: [] }
+   */
   private async readRustFrameFacts(
     claimed: ClaimedLldbLaunch,
     frameId: number,
     inspections: CheckedRustStop['inspections'],
     signal: AbortSignal,
-  ) {
-    const scopesBody = (await awaitResponse(
-      Promise.resolve(claimed.session.customRequest('scopes', { frameId })),
-      'Rust debugger scopes',
-      signal,
-    )) as DebugProtocol.ScopesResponse['body']
-    return inspectRustVariables(
-      async (variablesReference) => {
-        const response = (await awaitResponse(
-          Promise.resolve(
-            claimed.session.customRequest('variables', { variablesReference }),
-          ),
-          'Rust debugger variables',
-          signal,
-        )) as DebugProtocol.VariablesResponse['body']
-        return Array.isArray(response?.variables) ? response.variables : []
-      },
-      scopesBody?.scopes ?? [],
-      inspections,
-      signal,
-      this.launchInput?.hideRoots,
-    )
+  ): Promise<RustFrameFacts> {
+    const read = (command: string, args: unknown, description: string) =>
+      awaitResponse(
+        Promise.resolve(claimed.session.customRequest(command, args)),
+        description,
+        signal,
+        this.inspectionTimeoutMs,
+      )
+    const answers = new Map<number, DebugProtocol.Variable[]>()
+    const requestVariables = async (
+      variablesReference: number,
+    ): Promise<DebugProtocol.Variable[]> => {
+      const response = (await read(
+        'variables',
+        { variablesReference },
+        'Rust debugger variables',
+      )) as DebugProtocol.VariablesResponse['body']
+      const variables = Array.isArray(response?.variables)
+        ? response.variables
+        : []
+      answers.set(variablesReference, variables)
+      return variables
+    }
+    let scopes: readonly DebugProtocol.Scope[] = []
+    let inspected: Awaited<ReturnType<typeof inspectRustVariables>>
+    try {
+      const scopesBody = (await read(
+        'scopes',
+        { frameId },
+        'Rust debugger scopes',
+      )) as DebugProtocol.ScopesResponse['body']
+      scopes = scopesBody?.scopes ?? []
+      // Awaited here, so a `variables` read that times out inside the walk is caught below too.
+      inspected = await inspectRustVariables(
+        requestVariables,
+        scopes,
+        inspections,
+        signal,
+        this.launchInput?.hideRoots,
+      )
+    } catch (error) {
+      // Only the bound passing keeps the run: the stop is published with its values unavailable.
+      if (!(error instanceof WaitTimeoutError)) throw error
+      return valuesNotReadInTime(
+        inspections,
+        this.inspectionTimeoutMs,
+        timedOutReadOf(scopes, answers),
+      )
+    }
+    if (!this.launchInput?.capturesReplay) return inspected
+    // Outside the catch: the replay-only Locals list keeps its own failure as a reason word and never reaches the live facts.
+    return {
+      ...inspected,
+      kept: await keptLocalsReads(scopes, answers, requestVariables),
+    }
   }
 
   /** The session ended (`terminated`, the adapter's exit, the editor's end of the session): the test's end when the target reported `exited` first, the launch's failure before the test was released, else a failure (`debugger-exited`). */

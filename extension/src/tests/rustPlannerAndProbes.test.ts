@@ -185,15 +185,17 @@ test('a declared target the package does not have is refused with the package ta
 
 /** What each toolchain probe of a ready Mac prints, keyed by `<program> <arguments>`; `rustc --print sysroot` names a folder without formatters. */
 const PROBE_ANSWERS: Record<string, string> = {
-  'cargo --version': 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)\n',
-  'rustc --version': 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)\n',
+  '/Users/learner/.cargo/bin/cargo --version':
+    'cargo 1.100.0 (8f1c2a3b4 2026-11-14)\n',
+  '/Users/learner/.cargo/bin/rustc --version':
+    'rustc 1.100.0 (3c1a2b9d4 2026-11-20)\n',
   '/usr/bin/xcrun --find lldb-dap':
     '/Library/Developer/CommandLineTools/usr/bin/lldb-dap\n',
   '/Library/Developer/CommandLineTools/usr/bin/lldb-dap --version':
     'lldb-dap version 21.0.0\n',
   '/usr/sbin/DevToolsSecurity -status':
     'Developer mode is currently enabled.\n',
-  'rustc --print sysroot': '/codebook-test-sysroot\n',
+  '/Users/learner/.cargo/bin/rustc --print sysroot': '/codebook-test-sysroot\n',
 }
 
 /**
@@ -326,7 +328,7 @@ test('a toolchain probe that outlives its timeout is named at the stop and signa
   assert.ok(first instanceof StudyError)
   assert.equal(first.details?.reason, 'cleanup-unconfirmed')
   assert.deepEqual(first.details?.remainingProcesses, [
-    'DevToolsSecurity (process group 4104) may still be running',
+    'DevToolsSecurity (process group 4102) may still be running',
   ])
   assert.deepEqual(probing.cargo.signals, [
     { kind: 'other', signal: 'SIGTERM' },
@@ -340,7 +342,11 @@ test('a toolchain probe that outlives its timeout is named at the stop and signa
 test('a rustc sysroot probe that outlives its timeout is named at the stop', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
-  const probing = probingRun(workspace, 'rustc --print sysroot', true)
+  const probing = probingRun(
+    workspace,
+    '/Users/learner/.cargo/bin/rustc --print sysroot',
+    true,
+  )
   const preparing = probing.run.prepare()
   await waitUntil(
     () => probing.held.length === 1,
@@ -366,7 +372,7 @@ test('a rustc sysroot probe that outlives its timeout is named at the stop', asy
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.details?.reason, 'cleanup-unconfirmed')
   assert.deepEqual(failure.details?.remainingProcesses, [
-    'rustc (process group 4110) may still be running',
+    'rustc (process group 4111) may still be running',
   ])
   assert.equal(probing.run.view().cleanupConfirmed, false)
   probing.held[0]?.exit(null)
@@ -486,8 +492,10 @@ function probeWithLldbDapAnswer(
   lldbDapAnswer: string,
 ): Promise<RustToolchainStatus> {
   const answers: Record<string, string> = {
-    'cargo --version': 'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
-    'rustc --version': 'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
+    '/Users/learner/.cargo/bin/cargo --version':
+      'cargo 1.100.0 (8f1c2a3b4 2026-11-14)',
+    '/Users/learner/.cargo/bin/rustc --version':
+      'rustc 1.100.0 (3c1a2b9d4 2026-11-20)',
     '/usr/bin/xcrun --find lldb-dap':
       '/Library/Developer/CommandLineTools/usr/bin/lldb-dap',
     '/Library/Developer/CommandLineTools/usr/bin/lldb-dap --version':

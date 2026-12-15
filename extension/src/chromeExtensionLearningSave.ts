@@ -19,6 +19,11 @@ import {
   type ProfileLearningSaveItem,
   type ProfileSaveService,
 } from './profileLearningSave'
+import type { RustTestHistoryRecorder } from './rustTestHistoryRecorder'
+import type {
+  RustTestHistorySummary,
+  RustTestHistoryTypes,
+} from './rustTestHistoryTypes'
 import type { StudyRecord } from './service'
 import {
   describeExtensionLearningSave,
@@ -31,13 +36,16 @@ import {
 import { sleepUntilAborted } from './utils/sleepUntilAborted'
 import { waitWithin } from './utils/waitWithin'
 
-/** What the Save reads of a run whose history is a structured journal (an extension run's or a script run's). */
+/** What the Save reads of a run whose history is a structured journal (an extension run's, a script run's or a Rust test run's). */
 type StructuredRunSaveState = {
-  history?: ChromeExtensionHistoryRecorder | NodeScriptHistoryRecorder
+  history?:
+    | ChromeExtensionHistoryRecorder
+    | NodeScriptHistoryRecorder
+    | RustTestHistoryRecorder
   historyUnavailable?: string
 }
 
-/** What differs between the Save of an extension run and of a script run: the profile, the record's state, the words and the counts of the stops and the outcome. */
+/** What differs between the Save of an extension run, a script run and a Rust test run: the profile, the record's state, the words and the counts of the stops and the outcome. */
 export type StructuredSaveKind = {
   profile: string
   noticeStudy: string
@@ -46,7 +54,7 @@ export type StructuredSaveKind = {
   stateOf(record: StudyRecord): StructuredRunSaveState | undefined
   /** The distinct declared stops reached and the declared ones, from the run's view. */
   stopCounts(record: StudyRecord): { reached: number; declared: number }
-  /** Whether the run recorded its result (an extension's observation) or end (a script's). */
+  /** Whether the run recorded its result (an extension's observation, a Rust test's verdict) or end (a script's). */
   outcomeRecorded(record: StudyRecord): boolean
 }
 
@@ -75,6 +83,7 @@ export type ChromeExtensionLearningSaveHost =
     store: () =>
       | Pick<NodeHistoryStore<ExtensionHistoryTypes>, 'summarize'>
       | Pick<NodeHistoryStore<NodeScriptHistoryTypes>, 'summarize'>
+      | Pick<NodeHistoryStore<RustTestHistoryTypes>, 'summarize'>
       | undefined
     /** How long Save waits for that summary read; {@link NODE_SERVER_HISTORY_SEAL_BOUND_MS} unless a test names its own. */
     summaryReadBoundMs?: number
@@ -205,9 +214,17 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
   private async verifiedSummary(
     studyId: string,
     sealTimeSummary:
-      ExtensionHistorySummary | NodeScriptHistorySummary | undefined,
+      | ExtensionHistorySummary
+      | NodeScriptHistorySummary
+      | RustTestHistorySummary
+      | undefined,
   ): Promise<
-    | { summary: ExtensionHistorySummary | NodeScriptHistorySummary }
+    | {
+        summary:
+          | ExtensionHistorySummary
+          | NodeScriptHistorySummary
+          | RustTestHistorySummary
+      }
     | { cause: string }
     | { nothing: true }
   > {

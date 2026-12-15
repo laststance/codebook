@@ -2,15 +2,22 @@ import type { NodeScriptHistoryRecorder } from '../nodeScriptHistoryRecorder'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryRecorder } from '../nodeServerHistoryRecorder'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
+import type { RustTestHistoryRecorder } from '../rustTestHistoryRecorder'
 
-/** What {@link projectNodeServerHistory} reads of a server or script run's history. */
+/** What {@link projectNodeServerHistory} reads of a server, script or Rust test run's history. */
 type NodeServerHistoryProjectionInput = {
   studyId: string
-  recorder: NodeServerHistoryRecorder | NodeScriptHistoryRecorder | undefined
+  recorder:
+    | NodeServerHistoryRecorder
+    | NodeScriptHistoryRecorder
+    | RustTestHistoryRecorder
+    | undefined
   /** Why no history started, when none did. */
   unavailable: string | undefined
   /** The history resource of this run, `codebook://node-history/<studyId>`. */
   historyUri: string
+  /** Whether the run is released. A rust-test run seals its history at the test's verdict and keeps its output terminal until it is stopped, and a stop whose cleanup is unconfirmed leaves it unreleased; server and script runs seal inside their stop, after their run ended, so they pass `true`. */
+  released: boolean
 }
 
 /** The problem a server run's history has, never a failure of the live run: a stable code, what is kept and what to do. */
@@ -37,11 +44,42 @@ type NodeServerHistoryProjection = {
 }
 
 /**
+ * Words the `HISTORY_SEAL_FAILED` issue of a history that could not be sealed after what is true of its run: a released run is stopped and is not stopped again; a run not released yet (a rust-test run sealed at its verdict, or one whose stop's cleanup is unconfirmed) still holds its output terminal, so the chat stops it as its `nextActions` say.
+ * Called by {@link projectNodeServerHistory} for a failed recorder.
+ * @param failure - The recorder's sanitized cause, when it has one.
+ * @param released - Whether the run is released.
+ * @returns The issue.
+ * @example sealFailedIssue('Learning replay could not be saved: timed out after 10 s.', false).next // => 'Do not claim saved learning; tell the learner the learning replay could not be saved, then stop the run as nextActions says (codebook_stop).'
+ */
+function sealFailedIssue(
+  failure: string | undefined,
+  released: boolean,
+): NodeServerHistoryIssue {
+  const message = failure ?? 'The history could not be sealed.'
+  // A server or script run seals inside its stop; only a rust-test run reads a failed seal before its release.
+  if (released)
+    return {
+      code: 'HISTORY_SEAL_FAILED',
+      message,
+      preserved:
+        'The run is stopped; what was recorded stays on disk and opens read-only from Saved studies when it can be read.',
+      next: 'Do not claim saved learning and do not stop again; tell the learner the save failed.',
+    }
+  return {
+    code: 'HISTORY_SEAL_FAILED',
+    message,
+    preserved:
+      'The learning replay could not be saved; what was recorded stays on disk. The run is not released yet and still holds its output terminal.',
+    next: 'Do not claim saved learning; tell the learner the learning replay could not be saved, then stop the run as nextActions says (codebook_stop).',
+  }
+}
+
+/**
  * Projects a server run's history for the run resource: its state, where its journal is read, the verdicts of the sealed history and the issue a history that is unavailable, failing or unsealable reports.
- * Called by {@link StudyService.state} for a node-server run. The verdicts (`learningCoverage`, `learningMissing`, `captureMissing`) exist only once the history was sealed and read: a live run supports no claim of saved learning.
- * @param input - The run's recorder or the cause it has none, and the history's URI.
+ * Called by {@link StudyService.state} for a node-server, node-script or rust-test run. The verdicts (`learningCoverage`, `learningMissing`, `captureMissing`) exist only once the history was sealed and read: a live run supports no claim of saved learning.
+ * @param input - The run's recorder or the cause it has none, the history's URI, and whether the run is released (which words a failed seal's issue).
  * @returns The `nodeServer` fields of the history.
- * @example projectNodeServerHistory({ studyId, recorder: undefined, unavailable: 'storage is full.', historyUri }).history // => 'unavailable'
+ * @example projectNodeServerHistory({ studyId, recorder: undefined, unavailable: 'storage is full.', historyUri, released: true }).history // => 'unavailable'
  */
 export function projectNodeServerHistory(
   input: NodeServerHistoryProjectionInput,
@@ -64,13 +102,7 @@ export function projectNodeServerHistory(
   const appendFailure = recorder.appendFailure
   const historyIssue: NodeServerHistoryIssue | undefined =
     recorder.status === 'failed'
-      ? {
-          code: 'HISTORY_SEAL_FAILED',
-          message: recorder.failure ?? 'The history could not be sealed.',
-          preserved:
-            'The run is stopped; what was recorded stays on disk and opens read-only from Saved studies when it can be read.',
-          next: 'Do not claim saved learning and do not stop again; tell the learner the save failed.',
-        }
+      ? sealFailedIssue(recorder.failure, input.released)
       : appendFailure
         ? {
             code: 'HISTORY_APPEND_FAILED',

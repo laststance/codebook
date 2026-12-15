@@ -14,6 +14,8 @@ const SCRIPT_SAVE_KIND: StructuredSaveKind = {
     label: 'Script',
     recorded: 'output, executed source, debugger stops and end',
     outcomeName: 'end',
+    finishedTooltip:
+      "Save learning replay saves the sealed script history with the chat's learning material.",
   },
   stateOf: (record) => record.nodeScript,
   stopCounts(record) {

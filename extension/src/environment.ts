@@ -48,6 +48,7 @@ import type {
 } from './runtimeSupport/savedSessionTypes'
 import { assertSupportedChromeVersion } from './runtimeSupport/utils/assertSupportedChromeVersion'
 import { managedProfileRoot } from './runtimeSupport/utils/managedProfileRoot'
+import type { RustTestHistorySink } from './rustTestHistorySink'
 import type { RustToolchainStatus } from './rustTestRuntimeTypes'
 import { startSavedSessionServer } from './savedSessionServer'
 import { createStateChangingRequestAsker } from './utils/askToSendStateChangingRequest'
@@ -1003,6 +1004,8 @@ export async function createEnvironment(
       citedSources,
       runId,
       privateRoots,
+      // The history the service started for the run, if any; the run tells it what happened and with it the debugger keeps each stop's reads for its replay.
+      history?: RustTestHistorySink,
     ) {
       if (requireWorkspace() !== workspace)
         throw new StudyError(
@@ -1024,7 +1027,9 @@ export async function createEnvironment(
         debugger: new VscodeRustLldbDebugger(lldbAdapterHost),
         editor: vscode,
         prepareOutputTerminalPlace: presentation?.prepareOutputTerminalPlace,
-        ...(privateRoots ? { privateRoots } : {}),
+        // Both are optional for the run: it reads an absent one and an undefined one alike.
+        privateRoots,
+        history,
         runClock: {
           now: () => performance.now(),
           set: REAL_DEADLINE_TIMERS.set,

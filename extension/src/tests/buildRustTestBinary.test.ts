@@ -26,13 +26,15 @@ import type { RustTestExecutionPlan } from '../utils/planRustTestExecution'
 
 import { createLibraryClock } from './utils/libraryRouteFixture'
 import { loadModule } from './utils/loadModule'
+import { compileWithRealRustc, findRealRustc } from './utils/realRustc'
 import { removeTestFolder } from './utils/removeTestFolder'
 import {
   artifactLine,
   captureRecordFile,
   cargoRunnerRecord,
   createRustSpawner,
-  runCaptureRunnerWithShell,
+  runCaptureRunner,
+  withoutNodeCoverage,
   writeCaptureRecord,
   type RustCommandScripts,
 } from './utils/rustCommandSpawner'
@@ -51,7 +53,7 @@ const EDITOR_ENVIRONMENT = {
 }
 
 /**
- * Builds the plan with a fake Cargo and returns the build or what it threw, with the fake.
+ * Builds the plan with a fake Cargo on Linux and returns the build or what it threw, with the fake.
  * @param options.signal - The run's signal; a fresh one by default.
  */
 async function buildWith(
@@ -69,13 +71,14 @@ async function buildWith(
   let failure: unknown
   try {
     built = await buildAndVerifyRustTestBinary(
-      { cargo: 'cargo' },
+      { cargo: 'cargo', rustc: 'rustc' },
       plan,
       options.signal ?? new AbortController().signal,
       {
         spawner: cargo.spawner,
         clock: options.clock ?? createLibraryClock(),
         env: EDITOR_ENVIRONMENT,
+        platform: 'linux',
       },
     )
   } catch (error) {
@@ -103,7 +106,7 @@ async function exists(path: string): Promise<boolean> {
   )
 }
 
-// protects=the build is `cargo test --no-run --message-format=json` for the package and its target, with one `profile.test.package.<name>.debug=true` override per package that owns a stop, run in the workspace with the allowlisted environment; fails_when=an override, the target flag or the allowlist is lost; no_claim=that Cargo applies the override (E1 measured it)
+// protects=the build is `cargo test --no-run --message-format=json` for the package and its target, with one `profile.test.package.<name>.debug=true` and one `strip="none"` override per package that owns a stop, run in the workspace with the allowlisted environment; fails_when=an override, the target flag or the allowlist is lost; no_claim=that Cargo applies the override (E1 measured it)
 test('the build compiles the planned target with debug information for each package that owns a stop', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
@@ -127,7 +130,11 @@ test('the build compiles the planned target with debug information for each pack
     '--config',
     'profile.test.package.fallow-types.debug=true',
     '--config',
+    'profile.test.package.fallow-types.strip="none"',
+    '--config',
     'profile.test.package.fallow-core.debug=true',
+    '--config',
+    'profile.test.package.fallow-core.strip="none"',
   ])
   assert.equal(build?.cwd, workspace.root)
   assert.deepEqual(build?.environment, {
@@ -260,6 +267,8 @@ test('a binary or integration test target is selected by its own Cargo flag and 
     'fallow',
     '--config',
     'profile.test.package.fallow-core.debug=true',
+    '--config',
+    'profile.test.package.fallow-core.strip="none"',
   ])
   assert.deepEqual(
     binBuild.cargo.requestsOf('capture')[0]?.arguments.slice(1, 5),
@@ -583,10 +592,17 @@ test('a test the binary does not list fails as not found with close candidates',
   })
 })
 
-// protects=the test launches with the environment and folder `cargo test` gives it, read from Cargo through a real `/bin/sh` runner: Cargo's variables and the repository's [env] arrive (a value with a newline intact), the capture variable and the shell's own do not, the editor secret never does, and the test listing already runs with them (A1); fails_when=the capture script, its NUL parsing or the filtering breaks, or the list runs with another environment; no_claim=real Cargo (a fake runs the runner as Cargo does)
+/** The installed compiler the tests that build Codebook's real recorder use, or `undefined` where none is installed (they skip). */
+const REAL_RUSTC = findRealRustc()
+
+// protects=the test launches with the environment and folder `cargo test` gives it, read from Cargo through Codebook's real recorder compiled by the real `rustc`: Cargo's variables and the repository's [env] arrive (a value with a newline intact, and `SHLVL` as the repository sets it, which a shell runner overwrote), the record file's path does not, the editor secret never does, and the test listing already runs with them (A1); fails_when=the recorder, its NUL parsing or the record reading breaks, or the list runs with another environment; no_claim=real Cargo (a fake starts the runner as Cargo does)
 test(
   'the launch environment is what Cargo gives the test, read through its runner',
-  { skip: process.platform === 'win32' },
+  {
+    skip: REAL_RUSTC
+      ? false
+      : 'no rustc is installed on this machine to build the recorder',
+  },
   async (context) => {
     // Arrange
     const workspace = await createRustWorkspace(context)
@@ -596,6 +612,7 @@ test(
       CARGO_PKG_NAME: 'fallow-types',
       RUST_MIN_STACK: '16777216',
       FALLOW_NOTE: 'first line\nsecond line',
+      SHLVL: '7',
     }
 
     // Act
@@ -603,26 +620,34 @@ test(
       workspace,
       rustPlan(workspace),
       {
+        recorder: compileWithRealRustc(REAL_RUSTC ?? ''),
         capture: (control) =>
-          runCaptureRunnerWithShell(control, workspace, cargoVariables),
+          runCaptureRunner(control, workspace, cargoVariables),
       },
     )
 
     // Assert
     assert.ok(built, String(failure))
-    assert.deepEqual(built.launch, {
-      environment: {
-        PATH: '/usr/bin:/bin',
-        HOME: '/Users/learner',
-        CARGO_MANIFEST_DIR: packageRoot,
-        CARGO_PKG_NAME: 'fallow-types',
-        RUST_MIN_STACK: '16777216',
-        FALLOW_NOTE: 'first line\nsecond line',
+    assert.deepEqual(
+      {
+        ...built.launch,
+        environment: withoutNodeCoverage(built.launch.environment),
       },
-      cwd: packageRoot,
-    })
+      {
+        environment: {
+          PATH: '/usr/bin:/bin',
+          HOME: '/Users/learner',
+          CARGO_MANIFEST_DIR: packageRoot,
+          CARGO_PKG_NAME: 'fallow-types',
+          RUST_MIN_STACK: '16777216',
+          FALLOW_NOTE: 'first line\nsecond line',
+          SHLVL: '7',
+        },
+        cwd: packageRoot,
+      },
+    )
     const [capture] = cargo.requestsOf('capture')
-    assert.deepEqual(capture?.arguments.slice(0, 7), [
+    assert.deepEqual(capture?.arguments.slice(0, 9), [
       'test',
       '--package',
       'fallow-types',
@@ -630,16 +655,18 @@ test(
       '--config',
       'profile.test.package.fallow-types.debug=true',
       '--config',
+      'profile.test.package.fallow-types.strip="none"',
+      '--config',
     ])
     assert.match(
-      capture?.arguments[7] ?? '',
-      /^target\.'cfg\(all\(\)\)'\.runner=\["\/bin\/sh","-c",".*","codebook-capture","[^"]*\/record"\]$/,
+      capture?.arguments[9] ?? '',
+      /^target\.'cfg\(all\(\)\)'\.runner=\["[^"]*\/codebook-rust-recorder","[^"]*\/record"\]$/,
     )
     assert.deepEqual(capture?.environment, {
       PATH: '/usr/bin:/bin',
       HOME: '/Users/learner',
     })
-    assert.deepEqual(capture?.arguments.slice(8), [
+    assert.deepEqual(capture?.arguments.slice(10), [
       '--',
       '--exact',
       RUST_TEST_NAME,
@@ -1003,7 +1030,7 @@ test('the test binary is hashed through a stream at the build and before launch'
 
   // Act
   const built = await builder.buildAndVerifyRustTestBinary(
-    { cargo: 'cargo' },
+    { cargo: 'cargo', rustc: 'rustc' },
     rustPlan(workspace),
     new AbortController().signal,
     {

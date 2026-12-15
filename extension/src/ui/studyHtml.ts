@@ -18,6 +18,7 @@ import type {
 } from '../presentationSchemas'
 import type { RetainedStudy } from '../retainedStudySchemas'
 import { installWebviewFocus } from '../runtimeSupport/utils/installWebviewFocus'
+import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 import type { LiveStudy, projectStudy } from '../studyModel'
 import type { StudyCatalogEntry } from '../studySchemas'
 import type { StepUnderstandingView } from '../studyWorkspace/stepUnderstandingSessions'
@@ -135,11 +136,14 @@ export interface StudyViewMessage {
   nodeServerHistoryCatalog?: NodeServerHistorySummary[]
   /** The saved script replays, beside {@link nodeHistoryCatalog}. */
   nodeScriptHistoryCatalog?: NodeScriptHistorySummary[]
+  /** The saved Rust test replays, beside {@link nodeHistoryCatalog}. */
+  nodeRustTestHistoryCatalog?: RustTestHistorySummary[]
   /** The saved Extension replays, beside {@link nodeHistoryCatalog}. */
   nodeExtensionHistoryCatalog?: ExtensionHistorySummary[]
   nodeHistory?: NodeTestHistoryIndex
-  /** `node-server`, `node-script` or `chrome-extension` while a server, a script or an Extension replay is shown, which switches the pane's fixed words to that catalog; absent for a test replay. */
-  nodeReplayProfile?: 'node-server' | 'node-script' | 'chrome-extension'
+  /** `node-server`, `node-script`, `rust-test` or `chrome-extension` while a server, a script, a Rust test or an Extension replay is shown, which switches the pane's fixed words to that catalog; absent for a test replay. */
+  nodeReplayProfile?:
+    'node-server' | 'node-script' | 'rust-test' | 'chrome-extension'
   /** The words of each event of the page `nodeHistory` holds, for a server or a script replay: its heading and body, by journal sequence. */
   nodeServerEvents?: { sequence: number; heading: string; body: string }[]
   /** The same for an Extension replay. */
@@ -2087,12 +2091,12 @@ function studyClient(
       ? options.studyRemovalRefusalsWithoutTrash
       : options.studyRemovalRefusals
   /**
-   * Gives the sentence that refuses removing a saved Node replay, by its profile: a server or a script replay has its own refusal in this window's words, an Extension replay has none here, and any other is a test replay; read by {@link chosenStudyRefusal}.
+   * Gives the sentence that refuses removing a saved Node replay, by its profile: a server, a script or a Rust test replay has its own refusal in this window's words, an Extension replay has none here, and any other is a test replay; read by {@link chosenStudyRefusal}.
    * @param message - The current Study message (whether this window has a Trash).
    * @param chosen - The chosen saved entry, a Node replay.
    * @param sentences - This window's removal refusals ({@link removalRefusals}).
    * @returns
-   * - A server or a script replay: its refusal for a window with or without a Trash
+   * - A server, a script or a Rust test replay: its refusal for a window with or without a Trash
    * - An Extension replay: `undefined`, so the later refusals decide
    * - Any other Node replay: the test replay's refusal
    * @example nodeReplayRefusal(message, { profile: 'node-script', … }, sentences) // => options.scriptHistoryRefusal.withTrash
@@ -2108,7 +2112,9 @@ function studyClient(
         ? options.serverHistoryRefusal
         : chosen.profile === 'node-script'
           ? options.scriptHistoryRefusal
-          : undefined
+          : chosen.profile === 'rust-test'
+            ? options.rustTestHistoryRefusal
+            : undefined
     if (!replayRefusal) return sentences.nodeHistory
     return message.removalWithoutTrash
       ? replayRefusal.withoutTrash
@@ -3264,16 +3270,25 @@ function studyClient(
   ): StudyViewMessage['nodeReplayProfile'] => {
     if (message.nodeReplayProfile) return message.nodeReplayProfile
     // The first catalog that lists a replay decides the family, in this order; none decides test replay words.
-    const listedFamily = (
-      [
-        [message.nodeHistoryCatalog, undefined],
-        [message.nodeServerHistoryCatalog, 'node-server'],
-        [message.nodeScriptHistoryCatalog, 'node-script'],
-        [message.nodeExtensionHistoryCatalog, 'chrome-extension'],
-      ] as const
-    ).find(([catalog]) => Boolean(catalog?.length))
+    const listedFamily = savedReplayCatalogs(message).find(([catalog]) =>
+      Boolean(catalog?.length),
+    )
     return listedFamily?.[1]
   }
+  /**
+   * Lists the saved replay catalogs of a Study message with the family each names, in the order the page decides by: test replays first, then server, script, Rust test and Extension replays; read by {@link replayProfileOf} and {@link idleReplayLine}.
+   * @param message - The current Study message.
+   * @returns One `[catalog, family]` pair per catalog; `undefined` family for test replays.
+   * @example savedReplayCatalogs(message)[3]?.[1] // => 'rust-test'
+   */
+  const savedReplayCatalogs = (message: StudyViewMessage) =>
+    [
+      [message.nodeHistoryCatalog, undefined],
+      [message.nodeServerHistoryCatalog, 'node-server'],
+      [message.nodeScriptHistoryCatalog, 'node-script'],
+      [message.nodeRustTestHistoryCatalog, 'rust-test'],
+      [message.nodeExtensionHistoryCatalog, 'chrome-extension'],
+    ] as const
   /**
    * Gives the fixed words of one replay family; called by {@link useReplayWords}.
    * @param profile - The family, `undefined` for test replays.
@@ -3285,6 +3300,7 @@ function studyClient(
   ): Readonly<Record<keyof typeof options.testReplay, string>> => {
     if (profile === 'chrome-extension') return options.extensionReplay
     if (profile === 'node-script') return options.scriptReplay
+    if (profile === 'rust-test') return options.rustTestReplay
     return profile === 'node-server' ? options.serverReplay : options.testReplay
   }
   /**
@@ -3345,10 +3361,16 @@ function studyClient(
       (entry) => entry.studyId === studyId,
     )
     if (serverSummary) return serverSummary.title ?? serverSummary.question
-    const scriptSummary = message.nodeScriptHistoryCatalog?.find(
-      (entry) => entry.studyId === studyId,
-    )
-    if (scriptSummary) return scriptSummary.title ?? scriptSummary.question
+    // A script or Rust test replay is headed by its saved title, else its question.
+    const runSummary = [
+      message.nodeScriptHistoryCatalog,
+      message.nodeRustTestHistoryCatalog,
+    ]
+      .flatMap<NodeScriptHistorySummary | RustTestHistorySummary>(
+        (catalog) => catalog ?? [],
+      )
+      .find((entry) => entry.studyId === studyId)
+    if (runSummary) return runSummary.title ?? runSummary.question
     // An Extension replay's header names its question, extension, surface and capture state.
     const extensionSummary = message.nodeExtensionHistoryCatalog?.find(
       (entry) => entry.studyId === studyId,
@@ -3396,16 +3418,13 @@ function studyClient(
     suppressed: boolean,
   ): boolean => !suppressed && !message.nodeHistoryPosition?.pending
   /**
-   * Gives the line the section shows with no replay selected: choose one when any test, server or Extension replay is saved, else that none is; called by {@link renderTestReplayMoment}.
+   * Gives the line the section shows with no replay selected: choose one when any test, server, script, Rust test or Extension replay is saved ({@link savedReplayCatalogs}), else that none is; called by {@link renderTestReplayMoment}.
    * @param message - The current Study message.
    * @returns The family's choose-a-replay or no-replay line.
    * @example idleReplayLine({ nodeHistoryCatalog: [] }) === replayWords.noReplay // => true
    */
   const idleReplayLine = (message: StudyViewMessage): string =>
-    message.nodeHistoryCatalog?.length ||
-    message.nodeServerHistoryCatalog?.length ||
-    message.nodeScriptHistoryCatalog?.length ||
-    message.nodeExtensionHistoryCatalog?.length
+    savedReplayCatalogs(message).some(([catalog]) => Boolean(catalog?.length))
       ? replayWords.chooseReplay
       : replayWords.noReplay
   /**
@@ -3723,6 +3742,8 @@ function studyClient(
       playheadInput.title = options.serverReplayTimelineTitle
     else if (profile === 'node-script')
       playheadInput.title = options.scriptReplayTimelineTitle
+    else if (profile === 'rust-test')
+      playheadInput.title = options.rustTestReplayTimelineTitle
     else if (profile === 'chrome-extension')
       playheadInput.title = options.extensionReplayTimelineTitle
     else playheadInput.title = options.testReplayTimelineTitle

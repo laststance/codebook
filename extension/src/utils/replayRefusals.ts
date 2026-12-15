@@ -1,8 +1,9 @@
-/** Which replay a refusal sentence names: a test replay, a server replay or an Extension replay. */
-export type ReplayKind = 'test' | 'server' | 'script' | 'extension'
+/** Which replay a refusal sentence names: a test, server, script, Rust test or Extension replay. */
+export type ReplayKind =
+  'test' | 'server' | 'script' | 'rust-test' | 'extension'
 
 /**
- * Every refusal sentence the Study workspace and the history playback controller give for a Node replay, in both forms: the test replay's and the server replay's. Both forms are written out so no sentence is made by swapping words in another.
+ * Every refusal sentence the Study workspace and the history playback controller give for a Node replay, in every replay's form. Every form is written out so no sentence is made by swapping words in another.
  * Read through {@link replayRefusal}.
  */
 export const REPLAY_REFUSALS = {
@@ -10,18 +11,21 @@ export const REPLAY_REFUSALS = {
     test: 'The selected test replay changed during playback.',
     server: 'The selected server replay changed during playback.',
     script: 'The selected script replay changed during playback.',
+    'rust-test': 'The selected Rust test replay changed during playback.',
     extension: 'The selected Extension replay changed during playback.',
   },
   selectBeforePaging: {
     test: 'Select the matching test replay before paging.',
     server: 'Select the matching server replay before paging.',
     script: 'Select the matching script replay before paging.',
+    'rust-test': 'Select the matching Rust test replay before paging.',
     extension: 'Select the matching Extension replay before paging.',
   },
   closeBrowserBeforeNavigating: {
     test: 'Close browser replay before navigating a test replay.',
     server: 'Close browser replay before navigating a server replay.',
     script: 'Close browser replay before navigating a script replay.',
+    'rust-test': 'Close browser replay before navigating a Rust test replay.',
     extension: 'Close browser replay before navigating an Extension replay.',
   },
   selectSavedBeforeNavigating: {
@@ -30,6 +34,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching saved server replay before navigating its timeline.',
     script:
       'Select the matching saved script replay before navigating its timeline.',
+    'rust-test':
+      'Select the matching saved Rust test replay before navigating its timeline.',
     extension:
       'Select the matching saved Extension replay before navigating its timeline.',
   },
@@ -39,6 +45,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching server replay before saving an understanding choice.',
     script:
       'Select the matching script replay before saving an understanding choice.',
+    'rust-test':
+      'Select the matching Rust test replay before saving an understanding choice.',
     extension:
       'Select the matching Extension replay before saving an understanding choice.',
   },
@@ -48,6 +56,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching server replay before saving its learning material.',
     script:
       'Select the matching script replay before saving its learning material.',
+    'rust-test':
+      'Select the matching Rust test replay before saving its learning material.',
     extension:
       'Select the matching Extension replay before saving its learning material.',
   },
@@ -55,12 +65,15 @@ export const REPLAY_REFUSALS = {
     test: 'The requested page of this test replay is unavailable.',
     server: 'The requested page of this server replay is unavailable.',
     script: 'The requested page of this script replay is unavailable.',
+    'rust-test': 'The requested page of this Rust test replay is unavailable.',
     extension: 'The requested page of this Extension replay is unavailable.',
   },
   closeBrowserBeforeInspecting: {
     test: 'Close browser replay before inspecting a stop of a test replay.',
     server: 'Close browser replay before inspecting a stop of a server replay.',
     script: 'Close browser replay before inspecting a stop of a script replay.',
+    'rust-test':
+      'Close browser replay before inspecting a stop of a Rust test replay.',
     extension:
       'Close browser replay before inspecting a stop of an Extension replay.',
   },
@@ -70,6 +83,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching saved server replay before inspecting its debugger state.',
     script:
       'Select the matching saved script replay before inspecting its debugger state.',
+    'rust-test':
+      'Select the matching saved Rust test replay before inspecting its debugger state.',
     extension:
       'Select the matching saved Extension replay before inspecting its debugger state.',
   },
@@ -77,6 +92,8 @@ export const REPLAY_REFUSALS = {
     test: 'The requested event of this test replay is not a debugger stop.',
     server: 'The requested event of this server replay is not a debugger stop.',
     script: 'The requested event of this script replay is not a debugger stop.',
+    'rust-test':
+      'The requested event of this Rust test replay is not a debugger stop.',
     extension:
       'The requested event of this Extension replay is not a debugger stop.',
   },
@@ -84,6 +101,7 @@ export const REPLAY_REFUSALS = {
     test: 'Close browser replay before controlling a test replay.',
     server: 'Close browser replay before controlling a server replay.',
     script: 'Close browser replay before controlling a script replay.',
+    'rust-test': 'Close browser replay before controlling a Rust test replay.',
     extension: 'Close browser replay before controlling an Extension replay.',
   },
   selectSavedBeforeControlling: {
@@ -92,6 +110,8 @@ export const REPLAY_REFUSALS = {
       'Select the matching saved server replay before controlling its timeline.',
     script:
       'Select the matching saved script replay before controlling its timeline.',
+    'rust-test':
+      'Select the matching saved Rust test replay before controlling its timeline.',
     extension:
       'Select the matching saved Extension replay before controlling its timeline.',
   },
@@ -99,18 +119,22 @@ export const REPLAY_REFUSALS = {
     test: 'Only a seek in a test replay accepts a position.',
     server: 'Only a seek in a server replay accepts a position.',
     script: 'Only a seek in a script replay accepts a position.',
+    'rust-test': 'Only a seek in a Rust test replay accepts a position.',
     extension: 'Only a seek in an Extension replay accepts a position.',
   },
   seekNeedsTime: {
     test: 'A seek in a test replay needs a recorded time.',
     server: 'A seek in a server replay needs a recorded time.',
     script: 'A seek in a script replay needs a recorded time.',
+    'rust-test': 'A seek in a Rust test replay needs a recorded time.',
     extension: 'A seek in an Extension replay needs a recorded time.',
   },
   seekOutsideRange: {
     test: 'Seek lies outside the verified range of this test replay.',
     server: 'Seek lies outside the verified range of this server replay.',
     script: 'Seek lies outside the verified range of this script replay.',
+    'rust-test':
+      'Seek lies outside the verified range of this Rust test replay.',
     extension: 'Seek lies outside the verified range of this Extension replay.',
   },
 } as const
@@ -130,8 +154,17 @@ export function replayRefusal(key: ReplayRefusalKey, kind: ReplayKind): string {
   return REPLAY_REFUSALS[key][kind]
 }
 
+/** What a sentence calls each replay. */
+const REPLAY_NAMES: Record<ReplayKind, string> = {
+  test: 'test replay',
+  server: 'server replay',
+  script: 'script replay',
+  'rust-test': 'Rust test replay',
+  extension: 'Extension replay',
+}
+
 /**
- * Words the refusal of a step that has no target in the shown replay, in both replays' words.
+ * Words the refusal of a step that has no target in the shown replay, in that replay's words.
  * @param kind - The replay that is shown.
  * @param direction - `previous` or `next`.
  * @param unit - `event` or `stop`; `event` when the message names none.
@@ -143,13 +176,5 @@ export function replayNoStep(
   direction: string,
   unit: string | undefined,
 ): string {
-  const replay =
-    kind === 'server'
-      ? 'server replay'
-      : kind === 'script'
-        ? 'script replay'
-        : kind === 'extension'
-          ? 'Extension replay'
-          : 'test replay'
-  return `There is no ${direction} ${unit ?? 'event'} in this ${replay}.`
+  return `There is no ${direction} ${unit ?? 'event'} in this ${REPLAY_NAMES[kind]}.`
 }

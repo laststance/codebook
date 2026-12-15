@@ -242,8 +242,8 @@ test('a last line the redactor still holds when the test exits reaches the tail 
   assert.equal(terminalText(harness).endsWith(PASSED_SUMMARY), true)
 })
 
-// protects=output the redactor still holds when the run fails (here at its running-time limit) reaches the output tail and the terminal, masked, before the run reads failed; fails_when=a failure leaves the redactors' held text behind, so the last thing the test wrote never shows; no_claim=the release of the terminal after the failure
-test('output the redactor still holds when the run fails reaches the tail and the terminal', async (context) => {
+// protects=output the redactor still holds when the run fails (here at its running-time limit) reaches the terminal, masked, before the run reads failed, while the tail names the unfinished line without its text, since the line's rest never came and a part of it could be a part of a secret; fails_when=a failure leaves the redactors' held text behind, so the last thing the test wrote never shows in the terminal, or the tail shows the unfinished line's text; no_claim=the release of the terminal after the failure
+test('output the redactor still holds when the run fails reaches the terminal, and the tail shows the unfinished line as a marker', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
@@ -256,12 +256,14 @@ test('output the redactor still holds when the run fails reaches the tail and th
   // Assert
   const view = harness.run.view()
   assert.equal(view.state, 'failed')
-  assert.deepEqual(view.outputTail, ['step=3 reached'])
+  assert.deepEqual(view.outputTail, [
+    '[line not shown: unfinished when the run ended]',
+  ])
   assert.equal(terminalText(harness).includes('step=3 reached'), true)
 })
 
-// protects=output the redactor still holds when the chat stops a live run reaches the output tail and the terminal before the terminal closes; fails_when=a stop leaves the redactors' held text behind; no_claim=a stop of a run that had already ended (its output was finished then)
-test('output the redactor still holds when the run is stopped reaches the tail and the terminal', async (context) => {
+// protects=output the redactor still holds when the chat stops a live run reaches the terminal before it closes, while the tail names the unfinished line without its text; fails_when=a stop leaves the redactors' held text behind, or the tail shows the text of a line whose rest never came; no_claim=a stop of a run that had already ended (its output was finished then)
+test('output the redactor still holds when the run is stopped reaches the terminal, and the tail shows the unfinished line as a marker', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)
   const harness = rustTestRunHarness(workspace)
@@ -274,7 +276,9 @@ test('output the redactor still holds when the run is stopped reaches the tail a
   // Assert
   const view = harness.run.view()
   assert.equal(view.state, 'stopped')
-  assert.deepEqual(view.outputTail, ['last words; still running'])
+  assert.deepEqual(view.outputTail, [
+    '[line not shown: unfinished when the run ended]',
+  ])
   assert.equal(
     terminalText(harness).includes('last words; still running'),
     true,
@@ -305,7 +309,7 @@ test('an output event of more lines than a call takes as arguments keeps the run
   assert.equal(view.verdict?.outcome, 'passed')
 })
 
-// protects=the output tail hides the run's private folders and keeps everything else of a line as the test wrote it: a leading `Error: `, indentation and repeated spaces stay; fails_when=the tail keeps the workspace path, or a cause's rewording reaches it; no_claim=a root cut by the 4,096-character line bound
+// protects=the output tail hides the run's private folders and keeps everything else of a line as the test wrote it: a leading `Error: `, indentation and repeated spaces stay; fails_when=the tail keeps the workspace path, or a cause's rewording reaches it; no_claim=a line longer than the 4,096-character bound (it reads as a marker line)
 test('the output tail hides private folders and keeps each line as the test wrote it', async (context) => {
   // Arrange
   const workspace = await createRustWorkspace(context)

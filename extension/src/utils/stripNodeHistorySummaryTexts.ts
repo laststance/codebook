@@ -1,6 +1,7 @@
 import type { NodeHistorySummary } from '../nodeHistorySummary'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
+import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 
 import { stripTerminalControls } from './stripTerminalControls'
 
@@ -16,7 +17,10 @@ function stripReasons<Reason extends { text: string }>(
 
 /** The words every node run summary records beside its question: the saved title and the reason. */
 function stripRunSummaryTexts(
-  summary: NodeServerHistorySummary | NodeScriptHistorySummary,
+  summary:
+    | NodeServerHistorySummary
+    | NodeScriptHistorySummary
+    | RustTestHistorySummary,
 ) {
   return {
     question: stripTerminalControls(summary.question),
@@ -74,6 +78,14 @@ export function stripNodeHistorySummaryTexts(
       ...summary,
       ...stripRunSummaryTexts(summary),
       entry: stripTerminalControls(summary.entry),
+    }
+  // A Rust test history's recorded words are its question, saved title, test file, test name and capture reasons.
+  if ('profile' in summary && summary.profile === 'rust-test')
+    return {
+      ...summary,
+      ...stripRunSummaryTexts(summary),
+      testFile: stripTerminalControls(summary.testFile),
+      testName: stripTerminalControls(summary.testName),
     }
   if (!('testFile' in summary)) return summary
   return {

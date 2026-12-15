@@ -52,8 +52,21 @@ export type FakeDapScript = {
   variables?: Record<number, DebugProtocol.Variable[]>
 }
 
+/** A request {@link FakeLldbDap.holdFirst} holds: every request after it waits behind it, as `lldb-dap` serves one request at a time. */
+export type HeldDapRequest = {
+  /** Whether the held request reached the fake and waits. */
+  isHeld(): boolean
+  /** The commands of the requests that wait behind it, in order. */
+  queued(): string[]
+  /** Answers the held request (as the fake does, or with the debugger's error), then every request behind it in order; later requests are answered at once. */
+  release(outcome?: 'answer' | 'error'): void
+  /** Answers the held request alone: the first request waiting behind it becomes the held one and later requests keep waiting behind it, as `lldb-dap` writes each answer on its own; with nothing waiting the hold ends. */
+  releaseOne(): void
+}
+
 /**
  * A fake `lldb-dap` process behind the inline adapter: it reads the framed requests the adapter writes, answers them as `lldb-dap` does, and records each request and signal.
+ * It serves one request at a time, as the measured `lldb-dap` does: each request is answered before the next is read, and a request {@link FakeLldbDap.holdFirst} holds keeps every later one (a `continue` too) unanswered until the test releases it.
  */
 export class FakeLldbDap implements SpawnedLldbProcess {
   readonly pid: number
@@ -63,6 +76,19 @@ export class FakeLldbDap implements SpawnedLldbProcess {
   failNextTreeLook = false
   /** The frame the next `stackTrace` answers. */
   frame?: FakeFrame
+  /** The frames below {@link FakeLldbDap.frame} the next `stackTrace` answers, as many as its `levels` allow. */
+  callers: FakeFrame[] = []
+  /** The `totalFrames` the next `stackTrace` answers; absent by default, as a fake that names no count. */
+  totalFrames?: number
+  /** The variables the next answers give in place of the script's, by reference. */
+  variables?: Record<number, DebugProtocol.Variable[]>
+  /** The request held by {@link FakeLldbDap.holdFirst} and the ones waiting behind it. */
+  private hold?: {
+    readonly picks: (request: DebugProtocol.Request) => boolean
+    held?: DebugProtocol.Request
+    readonly waiting: DebugProtocol.Request[]
+    released: boolean
+  }
   private exited = false
   private sequence = 1000
   private readonly breakpointIds = new Map<string, number>()
@@ -87,7 +113,51 @@ export class FakeLldbDap implements SpawnedLldbProcess {
     const body = text.slice(text.indexOf('\r\n\r\n') + 4)
     const request = JSON.parse(body) as DebugProtocol.Request
     this.requests.push(request)
+    const hold = this.hold
+    // While a request is held, every later one waits behind it in order: nothing is answered out of turn.
+    if (hold && !hold.released && (hold.held || hold.picks(request))) {
+      if (hold.held) hold.waiting.push(request)
+      else hold.held = request
+      return
+    }
     this.answer(request)
+  }
+
+  /**
+   * Holds the first request the predicate picks from now on, unanswered, with every request after it waiting behind it, as a slow `lldb-dap` does.
+   * @param picks - Which request is the slow one.
+   * @returns The handle the test releases it with.
+   */
+  holdFirst(
+    picks: (request: DebugProtocol.Request) => boolean,
+  ): HeldDapRequest {
+    const hold = {
+      picks,
+      held: undefined as DebugProtocol.Request | undefined,
+      waiting: [] as DebugProtocol.Request[],
+      released: false,
+    }
+    this.hold = hold
+    return {
+      isHeld: () => hold.held !== undefined && !hold.released,
+      queued: () => hold.waiting.map((request) => request.command),
+      release: (outcome = 'answer'): void => {
+        const held = hold.held
+        if (!held) throw new Error('no request was held')
+        hold.released = true
+        if (outcome === 'answer') this.answer(held)
+        else this.respond(held, undefined, false)
+        for (const request of hold.waiting.splice(0)) this.answer(request)
+      },
+      releaseOne: (): void => {
+        const held = hold.held
+        if (!held) throw new Error('no request was held')
+        hold.held = hold.waiting.shift()
+        // Nothing left behind it: the hold ends and later requests are answered at once.
+        if (!hold.held) hold.released = true
+        this.answer(held)
+      },
+    }
   }
 
   onStdout(listener: (chunk: Buffer) => void): void {
@@ -223,19 +293,7 @@ export class FakeLldbDap implements SpawnedLldbProcess {
         }
         return
       case 'stackTrace':
-        this.respond(request, {
-          stackFrames: this.frame
-            ? [
-                {
-                  id: 1,
-                  name: this.frame.name,
-                  line: this.frame.line,
-                  column: this.frame.column,
-                  source: { path: this.frame.path },
-                },
-              ]
-            : [],
-        })
+        this.answerStackTrace(request)
         return
       case 'scopes':
         this.respond(request, { scopes: this.script.scopes ?? [] })
@@ -244,13 +302,34 @@ export class FakeLldbDap implements SpawnedLldbProcess {
         const reference = (request.arguments as { variablesReference: number })
           .variablesReference
         this.respond(request, {
-          variables: this.script.variables?.[reference] ?? [],
+          variables:
+            (this.variables ?? this.script.variables)?.[reference] ?? [],
         })
         return
       }
       default:
         this.respond(request)
     }
+  }
+
+  /** Answers `stackTrace` with the paused frame and its callers, as many as the request's `levels` allow, numbered from 1. */
+  private answerStackTrace(request: DebugProtocol.Request): void {
+    const levels =
+      (request.arguments as { levels?: number } | undefined)?.levels ??
+      Number.POSITIVE_INFINITY
+    const frames = this.frame ? [this.frame, ...this.callers] : []
+    this.respond(request, {
+      stackFrames: frames.slice(0, levels).map((frame, index) => ({
+        id: index + 1,
+        name: frame.name,
+        line: frame.line,
+        column: frame.column,
+        source: { path: frame.path },
+      })),
+      ...(this.totalFrames === undefined
+        ? {}
+        : { totalFrames: this.totalFrames }),
+    })
   }
 
   private answerSetBreakpoints(request: DebugProtocol.Request): void {

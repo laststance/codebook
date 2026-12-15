@@ -73,6 +73,7 @@ import type {
   SignInRequiredReason,
 } from './runtimeSupport/savedSessionTypes'
 import type { SecretFrameWithholdReason } from './runtimeSupport/secretFrameGate'
+import type { RustTestHistorySink } from './rustTestHistorySink'
 import type {
   RustTestRuntime,
   RustToolchainStatus,
@@ -924,6 +925,7 @@ export interface StudyEnvironment {
    * @param citedSources - The article's text of every source the selected node cites.
    * @param runId - The service's run id, named in the debug session.
    * @param privateRoots - The service's private roots, hidden in the test's output and the debugger's text.
+   * @param history - Where the run reports what it records for a saved Rust test replay (the target, output lines, stops with their snapshots and its end); absent when no history started, and then the run sends no request for a replay.
    */
   createRustTestRun?(
     configuration: OwnedRustTestRunDependencies['configuration'],
@@ -931,6 +933,7 @@ export interface StudyEnvironment {
     citedSources: OwnedRustTestRunDependencies['citedSources'],
     runId: OwnedRustTestRunDependencies['runId'],
     privateRoots?: OwnedRustTestRunDependencies['privateRoots'],
+    history?: RustTestHistorySink,
   ): Promise<RustTestRuntime>
   /**
    * Creates the chrome-extension run of a parsed declaration ({@link ChromeExtensionRuntime}); its {@link ChromeExtensionRuntime.prepare} resolves the extension, launches the owned Chrome and attaches. Environments without it read chrome-extension as not ready.

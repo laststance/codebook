@@ -25,8 +25,8 @@ const RUST_TOOLCHAIN_VARIABLES = [
   'TMP',
 ] as const
 
-/** Safe characters allowed in a sysroot file path quoted into an LLDB command; quotes, backslashes on POSIX, semicolons and control characters are refused. */
-const SAFE_POSIX_LLDB_PATH = /^[A-Za-z0-9_./ @+-]+$/
+/** Safe characters allowed in a sysroot file path quoted into an LLDB command: letters, marks and digits of any script (a rustup home under `~/開発`) and `_./ @+-`; quotes, backslashes on POSIX, backticks, semicolons, control characters and format characters such as text-direction marks are refused. */
+const SAFE_POSIX_LLDB_PATH = /^[\p{L}\p{M}\p{N}_./ @+-]+$/u
 const SAFE_WIN32_LLDB_PATH = /^[A-Za-z0-9_.:\\/ @+-]+$/
 
 /** The LLDB commands that load one of the toolchain's formatter files: the Python module, and the command file older toolchains ship beside it. */

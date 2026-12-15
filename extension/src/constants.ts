@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.53 is additive: a `rust-test` run is saved as a Rust test replay. Codebook records its history in `rust-tests.v1/` (what Cargo resolved and built, the test's output lines, each stop's executed source, its stack and the stopped function's values as the debugger listed them, and libtest's verdict or how the run ended), seals it when the test exits, the run fails or is stopped, or the whole-run deadline passes (then `failed` with `run-deadline`, whatever arrives later), and lists it in the Learning Library. `codebook_explain_node_history` accepts a Rust test history's material (steps citing a stop with its `sourceHash`, an output with its `channel`, or the end); the run resource's `rustTest` block gains `history`, `historyUri`, `historyIssue` and, once sealed, `learningCoverage`, `learningMissing`, `captureMissing` and `materialRevision`; `nextActions` offers `save-node-learning`; `codebook://node-history/<id>` serves the history; and `codebook://help/rust-test` has a `save` section. A step of a script or Rust test explanation that cites an entry kind such a history does not hold (a node-test `result`) is refused with `INVALID_REFERENCE` instead of `RUNTIME_FAILED`. It also changes these `rust-test` answers: a test target that sets `harness = false` in its package's `Cargo.toml` is refused with `RUST_TEST_SOURCE_REFUSED` and `details.reason` `harness-false` before anything of it is built or run (1.52 built it, ran its `main` once to list its tests and answered `RUST_TEST_NOT_FOUND`), and a `Cargo.toml` that cannot be read, is larger than 1 MiB or does not parse is refused the same way with `manifest-unreadable`; a stop whose variables the debugger does not list within 20 s is published with its values unavailable and `rustTest.pause.unavailableReason` (1.52 failed the run with `RUST_TEST_FAILED` and `pause-failed`), while a stack the debugger does not give within 20 s still fails it that way; `RUST_TEST_BUILD_FAILED` with `environment-capture-failed` names `details.step` `recorder-compile` when Codebook's environment recorder did not compile and `private-folder` when its folder in Cargo's target directory could not be created; and `RUST_TEST_FAILED` with `binary-changed` also comes when the test binary changed while Codebook hashed it, or after the debugger started and before the test was let start.
  * 1.52 is additive: the `rust-test` profile (`adapter: "cargo-test"`, `codebook://help/rust-test`) runs one declared Rust crate test (`cargo test --no-run --message-format=json`, exact `--list --format terse` check, and Codebook's built-in owner-gated `codebook-lldb` adapter wrapping `lldb-dap` with `rustc` sysroot pretty-printers when present). Stops pause natively in Run and Debug with left-column `Codebook · Test output` beside the `.rs` source on the right (bottom panel closed), inspect declared local/argument paths with redaction, disarm reached stops before continuing so macro expansions do not double-stop, and report coherent `libtest` verdicts (`passed`, `failed`, `ignored`, `unverified`). `rust-test` is live-only in API 1.52 (durable `rust-tests.v1/` replay saving follows in Part 2 of Cycle 0176). Refusals add `RUST_TEST_SOURCE_REFUSED`, `RUST_TEST_BUILD_FAILED`, `RUST_TEST_NOT_FOUND`, and `RUST_TEST_FAILED`.
  * 1.51 is additive: a learner secret typed later in a run, or in another run of the same window, no longer breaks later checkpoints of the run when it collides with an earlier saved explanation, cited fact, learning summary or failed-image reason (Cycle 0172, Issue #432). A study that holds a redacted citation (`{ inspectionIndex, redacted: true }`), an indexed observation key (`inspection:<index>`), a redacted `type:` fact, a withheld HTTP method (`[masked]`), a hash-withheld capture (`hashRedacted: true`) or a redacted terminal reference (`captureHashRedacted: true`) is saved as format 28 ({@link REDACTED_CITATION_STUDY_VERSION}), which Codebook older than API 1.51 lists as saved by a newer Codebook; `codebook_explain` also accepts `inspection:<index>` references and hash-free terminal references (`captureHashRedacted: true`).
  * 1.50 is additive: a server stop of a browser run with operations (`repository-browser`, configuration version 3) whose page had drawn nothing of the requested page when its image timed out (the server paused after the page's document committed and before the browser drew anything of it, for example after it sent the headers or the head, so the browser made no frame; Cycle 0170, Task 11) has its image `absent` with {@link SERVER_STOP_PAGE_NOT_DRAWN_TEXT}, owes no image and leaves the run's outcome as its other evidence decides, instead of `failed` and partial; its observation carries `pageDrawn: false`, and a study that holds one is saved as format 27 ({@link PAGE_NOT_DRAWN_STUDY_VERSION}), which a Codebook older than API 1.50 lists as saved by a newer Codebook. A server stop image that times out on a page that had drawn, or whose paint entries could not be read in an isolated world of the main frame's document when the server paused (in the entry load, the document the entry's own navigation named, also when the browser reported its commit only after the pause; a stop before the requested page's document committed, or a document committed since), stays `failed` and the run partial, as before.
@@ -57,10 +58,13 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.52'
+export const API_VERSION = '1.53'
 
 /** The API that first serves the `rust-test` profile (`adapter: "cargo-test"`, Cycle 0176 Part 1). */
 export const RUST_TEST_API = '1.52'
+
+/** The API that first saves a `rust-test` run as a Rust test replay and accepts its explanation through `codebook_explain_node_history`. */
+export const RUST_TEST_HISTORY_API = '1.53'
 
 /** The first extension version that offers the `rust-test` profile, for `codebook_status`. */
 export const RUST_TEST_MINIMUM_EXTENSION_VERSION = '0.2.172'
@@ -452,7 +456,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.172'
+export const EXTENSION_VERSION = '0.2.173'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -876,6 +880,12 @@ export const STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL = {
   withTrash: 'Script replays cannot be deleted here yet.',
   withoutTrash:
     'Codebook cannot list the files of a script replay for removal by hand yet.',
+} as const
+/** What Saved studies answers a removal request for a Rust test replay with, in the same two window kinds, as a script replay's refusal does. */
+export const STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL = {
+  withTrash: 'Rust test replays cannot be deleted here yet.',
+  withoutTrash:
+    'Codebook cannot list the files of a Rust test replay for removal by hand yet.',
 } as const
 /** What Saved studies answers a request for a study's files with in a window without a Trash; the "Remove by hand" disclosure shows it above the files the answer lists, and the reader deletes nothing itself. */
 export const STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE =
@@ -2105,6 +2115,10 @@ export const RUST_TEST_BUILD_TIMEOUT_MS = 180_000
 export const RUST_TEST_LIST_TIMEOUT_MS = 10_000
 /** Maximum time allowed for the `cargo test` run whose runner records the test's environment instead of running it (0.26 s warm on `fallow-rs/fallow`); the binary is already fresh, so nothing compiles. */
 export const RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS = 30_000
+/** Maximum time allowed for the probed `rustc` to compile Codebook's environment recorder (a few dozen lines, std only) before the capture's `cargo test` starts it as the test runner. */
+export const RUST_TEST_RECORDER_COMPILE_TIMEOUT_MS = 30_000
+/** Largest record file the environment capture reads; one record is bounded by the system's limit on a program's arguments and environment (1 MiB on macOS, 2 MiB on a default Linux), so a larger file is no record of Codebook's recorder. */
+export const RUST_TEST_ENVIRONMENT_RECORD_MAX_BYTES = 4 * 1024 * 1024
 /** Maximum time allowed for `codebook-lldb` to start and answer its initial launch handshake. */
 export const RUST_TEST_LAUNCH_TIMEOUT_MS = 15_000
 /** Maximum active running time a `rust-test` run may spend outside pauses before ending as timed out. */
@@ -2121,6 +2135,8 @@ export const RUST_TOOLCHAIN_VERSION_LINE_MAX_CHARS = 200
 export const RUST_TEST_NAME_LIMIT_CHARS = 240
 /** Cap for `cargo metadata --no-deps --format-version 1` stdout (single JSON line), per line and in all. */
 export const RUST_TEST_METADATA_MAX_BYTES = 16 * 1024 * 1024
+/** The largest package `Cargo.toml` a `rust-test` plan reads to learn whether the selected target sets `harness = false`; a larger manifest refuses the run before any of it is parsed. */
+export const RUST_TEST_MANIFEST_MAX_BYTES = 1024 * 1024
 /** How many workspace package names a `rust-test` refusal for an unknown declared package lists, so a large workspace keeps the refusal short. */
 export const RUST_TEST_MAX_AVAILABLE_PACKAGES = 20
 /** Maximum bytes of one Cargo JSON message line of `cargo test --no-run --message-format=json`. */
@@ -2135,14 +2151,16 @@ export const RUST_TEST_LIST_MAX_LINE_BYTES = 16_384
 export const RUST_TEST_LIST_MAX_STDOUT_BYTES = 4 * 1024 * 1024
 /** Maximum candidate test names suggested in `RUST_TEST_NOT_FOUND`. */
 export const RUST_TEST_MAX_SUGGESTED_TESTS = 8
-/** Maximum bytes of one line the environment capture's `cargo test` may print; Codebook's runner prints nothing, so stdout stays small. */
+/** Maximum bytes of one line the environment capture's commands (the recorder's `rustc` compile and `cargo test`) may print; neither the compiler nor Codebook's recorder writes stdout, so it stays small. */
 export const RUST_TEST_ENVIRONMENT_CAPTURE_MAX_LINE_BYTES = 65_536
-/** Maximum bytes the environment capture's `cargo test` may print in all; Codebook's runner prints nothing, so stdout stays small. */
+/** Maximum bytes the environment capture's commands (the recorder's `rustc` compile and `cargo test`) may print in all; neither the compiler nor Codebook's recorder writes stdout, so it stays small. */
 export const RUST_TEST_ENVIRONMENT_CAPTURE_MAX_STDOUT_BYTES = 1024 * 1024
 /** Maximum lifetime of an unclaimed `codebookRustOwner` launch token before automatic expiry. */
 export const RUST_LLDB_LAUNCH_TOKEN_TTL_MS = 30_000
-/** Maximum DAP message buffer size (16 MiB) from `lldb-dap` to prevent unbounded growth. */
-export const LLDB_DAP_MAX_BUFFER_BYTES = 16 * 1024 * 1024
+/** The longest DAP message body (its declared `Content-Length`, 16 MiB) Codebook reads from `lldb-dap`; a longer one fails the session's message stream. */
+export const LLDB_DAP_MAX_BODY_BYTES = 16 * 1024 * 1024
+/** The longest DAP message header Codebook reads from `lldb-dap` before its blank line (a header is `Content-Length: <n>`); a longer one fails the session's message stream. */
+export const LLDB_DAP_MAX_HEADER_BYTES = 1_024
 /** The blank line that ends a DAP message header from `lldb-dap`; the message body starts right after it. */
 export const LLDB_DAP_HEADER_SEPARATOR = '\r\n\r\n'
 /** The shortest wait after `SIGTERM` to `lldb-dap`'s process group before `SIGKILL`, so the group gets time to exit on its own when half the stop budget is shorter. */
@@ -2151,15 +2169,19 @@ export const LLDB_DAP_SIGTERM_MIN_WAIT_MS = 50
 export const LLDB_DAP_TREE_POLL_MAX_MS = 50
 /** Timeout waiting for `lldb-dap` to acknowledge the updated `setBreakpoints` after disarming a reached stop. */
 export const RUST_LLDB_DISARM_ACK_TIMEOUT_MS = 3_000
-/** How many stack frames the `stackTrace` request of a reached `rust-test` stop asks `lldb-dap` for; only the top one is compared with the stop. */
+/** How many stack frames the `stackTrace` request of a reached `rust-test` stop asks `lldb-dap` for while no history records the run; only the top one is compared with the stop. While a history records the run, the same request asks for {@link RUST_REPLAY_DEBUG_MAX_FRAMES}, the replay's frames. */
 export const RUST_LLDB_STACK_TRACE_LEVELS = 5
+/** How long each `stackTrace`, `scopes` or `variables` read of a reached `rust-test` stop waits for `lldb-dap`; a `stackTrace` past it fails the run (`pause-failed`), a `scopes` or `variables` read past it leaves the stop's values unavailable and the run goes on. */
+export const RUST_LLDB_INSPECTION_TIMEOUT_MS = 20_000
+/** How many levels deep the toolchain's Rust formatters nest one struct's summary once Codebook bounds them ({@link rustSummaryBoundCommand}); below it a field reads `…`. Measured at a stop whose local owned a parsed program: no answer in 5 minutes without a bound, 3.9 s for the whole Locals list with this one. */
+export const RUST_SUMMARY_NESTING_LIMIT = 3
 /** Maximum captured stdout/stderr bytes buffered in memory for the libtest verdict of a `rust-test` run; the output tail rolls on past it. */
 export const RUST_TEST_VERDICT_OUTPUT_MAX_BYTES = 256 * 1024
 /** How long a failed `rust-test` run waits for its output terminal to close before it reports the failure's cleanup. */
 export const RUST_TEST_FAILED_RUN_TERMINAL_CLOSE_MS = 2_000
 /** How many of the last output lines of a Rust test the run resource shows. */
 export const RUST_OUTPUT_TAIL_LINES = 80
-/** How many characters of one output line the Rust output tail keeps (its start); bounds the tail's memory when a test prints a long line. */
+/** The longest output line, in characters as the channel's redactor released it, that the Rust output tail shows; a longer line, whole or while it waits for its end, reads as one marker line and is never shown in part ({@link createRustOutputTail}). Bounds the tail's memory when a test prints a long line. */
 export const RUST_OUTPUT_TAIL_LINE_CHARS = 4_096
 /** How long one `codebook_status` waits for the passive Rust toolchain probe before it names the check as still running; the probe itself ends at its own deadlines ({@link RUST_TOOLCHAIN_PROBE_TIMEOUT_MS} per program) and its answer serves the next call, so a hanging rustup proxy never holds the status call longer than this, as the node-test and Bun readiness waits do ({@link NODE_TEST_READINESS_TIMEOUT_MS}, {@link BUN_TEST_STATUS_WAIT_MS}). A `rust-test` start waits for the probe's own answer. */
 export const RUST_TOOLCHAIN_STATUS_WAIT_MS = 2_000
@@ -2167,8 +2189,59 @@ export const RUST_TOOLCHAIN_STATUS_WAIT_MS = 2_000
 /** How long Codebook waits for `lldb-dap` to acknowledge the `continue` that resumes a `rust-test` pause; past it the test's state is unknown and the run fails (`pause-failed`) instead of leaving `codebook_continue` waiting. */
 export const RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS = 10_000
 
-/** The most characters of one output line the Rust output tail holds whole, sixteen times what it shows of a line ({@link RUST_OUTPUT_TAIL_LINE_CHARS}): a line is masked and its private folders hidden on its whole text before it is cut for display, and a line that outgrows this bound is never shown in part but reads as one marker line ({@link createRustOutputTail}). Bounds the memory an unfinished line takes while it waits for its end. */
-export const RUST_OUTPUT_TAIL_RAW_LINE_CHARS = 65_536
+/** The folder of rust-test histories beside `node-scripts.v1`, so older Codebooks never read it. */
+export const RUST_TEST_HISTORY_DIRECTORY = 'rust-tests.v1'
+/** The `formatVersion` of a rust-test history header; a header above it fails, so an older reader of a newer history neither lists nor deletes it. */
+export const RUST_TEST_HISTORY_FORMAT_VERSION = 1
+/** The `version` of a rust-test history's seal, separate from the header format so a header change never rejects existing seals. */
+export const RUST_TEST_HISTORY_SEAL_VERSION = 1
+/** How a rust-test run ended, as the `end` entry of its history records it: the test exited by itself (with libtest's verdict), `codebook_stop`, Save or a window close stopped it, or the run itself failed (a debugger failure or the whole-run deadline). */
+export const RUST_TEST_END_KINDS = ['exited', 'stopped', 'failed'] as const
+/** The most characters of a verdict's reason sentence an `end` entry keeps. */
+export const RUST_TEST_END_TEXT_LIMIT_CHARS = 1_024
+/** The most characters of one tool version (`1.100.0`, `1.101.0-nightly`) a `target` entry keeps. */
+export const RUST_TEST_TOOL_VERSION_LIMIT_CHARS = 64
+/** The error codes of a rust-test run's own failure an `end` entry may name; any other code is left out, so no free text reaches the history. */
+export const RUST_TEST_END_FAILURE_CODES = [
+  'RUST_TEST_SOURCE_REFUSED',
+  'RUST_TEST_BUILD_FAILED',
+  'RUST_TEST_NOT_FOUND',
+  'RUST_TEST_FAILED',
+] as const
+/** Every `details.reason` word the rust-test run modules throw, as the recovery texts of the four `RUST_TEST_*` codes list them; an `end` entry keeps a failure's reason only when it is one of these. */
+export const RUST_TEST_FAILURE_REASONS = [
+  'stop-file',
+  'metadata-failed',
+  'package-not-found',
+  'outside-package',
+  'target-not-found',
+  'target-ambiguous',
+  'harness-false',
+  'manifest-unreadable',
+  'binary-outside-target',
+  'build-error',
+  'timeout',
+  'cancelled',
+  'artifact-missing',
+  'artifact-ambiguous',
+  'source-changed',
+  'environment-capture-failed',
+  'workspace-runner',
+  'cleanup-unconfirmed',
+  'launch-timeout',
+  'launch-failed',
+  'binary-changed',
+  'breakpoint-unbound',
+  'pause-failed',
+  'run-timeout',
+  'run-deadline',
+  'debugger-exited',
+  'developer-mode-disabled',
+] as const
+/** The most stack frames a rust-test stop's replay snapshot keeps, the levels the attribution's one `stackTrace` asks for while a history records the run; a starting value the native check sets. */
+export const RUST_REPLAY_DEBUG_MAX_FRAMES = 16
+/** The most locals of the stopped frame a rust-test replay snapshot lists; a Locals scope with more reads as not listed, never cut in the middle. A starting value the native check sets. */
+export const RUST_REPLAY_DEBUG_MAX_VARIABLES = 256
 
 /** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
 export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
@@ -3694,6 +3767,9 @@ export const COLLAPSED_CLASS_NAMES: ReadonlySet<string> = new Set([
 /** The longest text the credential-shape scanners read in one piece ({@link redactValuePreview}, {@link maskShapedLiterals}): four times {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS}, so every text the capture saves fits whole, and equal to Node's default limit for all request headers together, so no Cookie or Authorization header is longer. The debugger capture saves a longer raw value as its class name and never scans it; a quoted element longer than this is not read, so it is masked whole. */
 export const SECRET_SHAPE_SCAN_LIMIT_CHARS = 4 * REPLAY_DEBUG_TEXT_LIMIT_CHARS
 
+/** The longest quoted text the Rust pair rules read as a possible secret name ({@link isQuotedSecretName}): no name is longer, and reading a text by its words costs time that grows with the square of a long capital run, so a summary of many long strings would slow every stop. */
+export const SECRET_NAME_SCAN_LIMIT_CHARS = 256
+
 /** The longest class name the capture and the saved-snapshot mask read from the start of a value preview when the debugger reported no type (`Socket {…}`, `Array(4) […]`): a longer identifier-like run is the value's own text, not a class, and the variable is saved as `Object`. */
 export const PREVIEW_CLASS_NAME_MAX_CHARS = 64
 
@@ -3749,20 +3825,26 @@ export const SECRET_FRAME_OBSERVER_INTERVALS_MAX = 100
 /** The `sourceURL` the run marks the secret frame gate's own page expressions with, so the script journal leaves them out. */
 export const SECRET_FRAME_SOURCE_URL = 'codebook-secret-frame-gate'
 
-/** The most characters of an incomplete trailing token, private-key block or line an output redactor holds back; past it the held part is released masked when it holds a secret start or a line that still looks like a credential, and with a short carry otherwise ({@link createOutputRedactor}). 8 KiB. */
+/** The most characters of an incomplete trailing word, private-key block or line an output redactor holds back; past it the held part is released masked when it holds a secret start or a line that still looks like a credential, and with a short carry otherwise ({@link createOutputRedactor}). 8 KiB. */
 export const OUTPUT_REDACTION_HOLD_LIMIT_CHARS = 8_192
 
 /** The characters kept back when an over-long run shows no secret shape is released, so a secret marker cut by the release is still seen whole ({@link createOutputRedactor}). */
 export const OUTPUT_REDACTION_CARRY_CHARS = 16
 
-/** The fewest characters of a secret start (`gh`, `Bea`) that a trailing run must already show before an output redactor holds it for the next write; one letter is far more often a word, and holding it moves a prompt behind later output or a debugger stop ({@link createOutputRedactor}). A Cookie or Authorization label is held from its first letter, since only four letters begin one. */
-export const OUTPUT_REDACTION_PREFIX_HOLD_MIN_CHARS = 2
+/** The most code units of an unfinished terminal escape sequence kept across a cut (introducer included, so `ESC[` keeps at most 4,094 trailing code units and U+009B or `ESC` keeps at most 4,095); characters between the introducer and that tail are dropped so the held carry stays well below {@link OUTPUT_REDACTION_HOLD_LIMIT_CHARS} ({@link createOutputRedactor}). */
+export const OUTPUT_REDACTION_SEQUENCE_KEEP_CHARS = 4_096
 
-/** The longest single word of an unfinished output line that an output redactor holds back while it may be the start of an Authorization scheme or a secret cookie name before its `=`, and keeps as context once it is released, so the rest of its line is judged with it ({@link createOutputRedactor}); a cookie name is shorter than this. */
+/** The longest single word of an unfinished output line that an output redactor holds back from the line's start, indentation included, while it may be the start of an Authorization scheme or a secret cookie name before its `=`, so the rest of its line is judged with it ({@link createOutputRedactor}); a cookie name is shorter than this. */
 export const OUTPUT_REDACTION_FIRST_WORD_HOLD_CHARS = 64
 
 /** The characters of a dropped private-key body kept to find an END marker split across chunks ({@link createOutputRedactor}); longer than the longest END marker its bounded label allows (about 106 characters). */
 export const OUTPUT_REDACTION_END_MARKER_TAIL_CHARS = 128
+
+/** The maximum non-sequence suffix kept while dropping an oversized token to detect a multi-word credential opener (`Bearer`, `Basic`, `Authorization:`, `Cookie:`, `-----BEGIN`) right before horizontal whitespace ({@link createOutputRedactor}); never emitted. */
+export const OUTPUT_REDACTION_TOKEN_DROP_TAIL_CHARS = 32
+
+/** Maximum characters of a single pending `-----BEGIN <label>-----` PEM header line buffered during token drop to distinguish a private-key header from a public certificate ({@link createOutputRedactor}); never emitted. */
+export const OUTPUT_REDACTION_BEGIN_HEADER_LIMIT_CHARS = 120
 
 /** How far into a debugger preview value its type name or length prefix is looked for ({@link redactValuePreview}); a longer type name is read as a bare value. */
 export const PREVIEW_VALUE_PREFIX_LIMIT_CHARS = 128
@@ -3799,6 +3881,22 @@ export const NODE_SCRIPT_HISTORY_REASON_CODES = {
   sizeLimit: 'SCRIPT_HISTORY_SIZE_LIMIT',
   captureBudgetExhausted: 'SCRIPT_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
   outputTruncated: 'SCRIPT_HISTORY_OUTPUT_TRUNCATED',
+} as const
+/** The stable codes of the reasons a rust-test history is partial; every code in its `captureMissing` is one of these. `captureBudgetExhausted` is required by the shared code type and cannot occur: a Rust run pauses once per declared stop. */
+export const RUST_TEST_HISTORY_REASON_CODES = {
+  endMissing: 'RUST_TEST_HISTORY_END_MISSING',
+  runStopped: 'RUST_TEST_HISTORY_RUN_STOPPED',
+  runFailed: 'RUST_TEST_HISTORY_RUN_FAILED',
+  verdictUnverified: 'RUST_TEST_HISTORY_VERDICT_UNVERIFIED',
+  targetMissing: 'RUST_TEST_HISTORY_TARGET_MISSING',
+  stopNotReached: 'RUST_TEST_HISTORY_STOP_NOT_REACHED',
+  snapshotMissing: 'RUST_TEST_HISTORY_SNAPSHOT_MISSING',
+  sourceUnavailable: 'RUST_TEST_HISTORY_SOURCE_UNAVAILABLE',
+  valueUnavailable: 'RUST_TEST_HISTORY_VALUE_UNAVAILABLE',
+  appendFailed: 'RUST_TEST_HISTORY_APPEND_FAILED',
+  sizeLimit: 'RUST_TEST_HISTORY_SIZE_LIMIT',
+  captureBudgetExhausted: 'RUST_TEST_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
+  outputTruncated: 'RUST_TEST_HISTORY_OUTPUT_TRUNCATED',
 } as const
 /** The profile of a run of the opened repository's unpacked Manifest V3 extension in a browser Codebook owns. */
 export const CHROME_EXTENSION_PROFILE = 'chrome-extension'

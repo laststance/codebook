@@ -13,9 +13,9 @@ import {
 
 /** The sentence codebook_explain and codebook_reveal refuse a Rust test stop with. */
 const RUST_STOP_EXPLAINED_IN_CHAT =
-  'Rust test stops are explained in the chat: read rustTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with rustTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and API 1.52 saves no Rust test explanation (codebook://help/rust-test).'
+  'Rust test stops are explained in the chat: read rustTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with rustTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a Rust test explanation is saved after the run ends through codebook_explain_node_history (codebook://help/rust-test, section save).'
 
-// protects=a Rust test stop is explained in the chat, so codebook_explain and codebook_reveal refuse it with EVIDENCE_UNAVAILABLE and the sentence that sends the chat to rustTest.pause; fails_when=the rust-test entry of SNAPSHOTLESS_PROFILE_REFUSALS is lost and both tools answer INVALID_REFERENCE "Snapshot is absent, uncommitted, or belongs to another run."; no_claim=the native debugger showing the stop
+// protects=a Rust test stop is explained in the chat, so codebook_explain and codebook_reveal refuse it with EVIDENCE_UNAVAILABLE and the sentence that sends the chat to rustTest.pause and to codebook_explain_node_history for the saved explanation; fails_when=the rust-test entry of SNAPSHOTLESS_PROFILE_REFUSALS is lost and both tools answer INVALID_REFERENCE "Snapshot is absent, uncommitted, or belongs to another run."; no_claim=the native debugger showing the stop
 test('codebook_explain and codebook_reveal refuse a paused Rust test stop and send the chat to rustTest.pause', async (context) => {
   // Arrange
   const harness = await createRustTestHarness()
@@ -172,7 +172,7 @@ test('a Rust test whose cleanup is unconfirmed at the run deadline is not report
   assert.deepEqual(state.error.details, { reason: 'run-deadline' })
   assert.equal(
     state.error.message,
-    'The Rust test run reached its whole-run limit of 10 minutes before the test exited, so Codebook is ending the test and its debugger. Nothing was saved. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.',
+    'The Rust test run reached its whole-run limit of 10 minutes before the test exited, so Codebook is ending the test and its debugger. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.',
   )
   assert.equal(state.cleanupError.code, 'RUST_TEST_FAILED')
   assert.equal(state.cleanupError.details.reason, 'cleanup-unconfirmed')
