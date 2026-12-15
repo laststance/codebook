@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.174.0] - 2026-12-15 (development candidate)
+
+Cycle 0177 ([Issue #446](https://github.com/laststance/codebook/issues/446)), a bug-fix cycle following Cycle 0176. **A Rust crate test stop no longer records another stack frame's locals when you select a caller frame while Codebook reads the stop's locals; dependencies and Fallow baselines are updated (study format 28 unchanged, MCP API 1.53 unchanged).**
+
+### Fixed
+
+- **Selecting another stack frame while Codebook reads a Rust test stop's locals never records the other frame's values.** Because `lldb-dap` reuses one shared `Locals` scope slot across `scopes` requests, clicking a caller frame between Codebook's `scopes` and top-level `variables` reads previously let the other frame's locals enter live facts and the Rust test replay snapshot. Codebook's debug adapter gate now tracks forwarded `scopes` frame ids per pause generation and verifies frame ownership before forwarding Codebook's top-level scope reads (without blocking your own frame selection and without false positives on concurrent editor `scopes` requests for the stopped frame or child reads after `Locals` was queued). When another frame was selected first, Codebook omits unverified facts and replay locals cleanly—leaving the live run paused with `unavailableReason` and marking the replay partial with `Another stack frame was selected while reading the locals of this function, so none were recorded.` while preserving the stopped frame's source and stack.
+
+### Changed
+
+- **Dependencies and Fallow tooling updated.** Updated `devtools-protocol`, `eslint` (`10.17.0`), and `fallow` (`3.58.0`), retook the Fallow measured and static health baselines (`201 -> 199` entries, `36 -> 35` targets), and added the non-gating `fallow decision-surface` report step to the Fallow CI workflow.
+
 ## [0.2.173.0] - 2026-12-15 (development candidate)
 
 Cycle 0176 ([Issue #443](https://github.com/laststance/codebook/issues/443)), a feature cycle, part 2 of 2. **A Rust crate test run can now be kept as a learning replay: Codebook records the run, the chat saves its explanation with `codebook_explain_node_history`, Save learning replay keeps it, and the Learning Library opens it as a Rust test replay with the test's recorded output, the executed `.rs` source and the recorded stack and values, without building or running the test again (study format 28 unchanged, MCP API 1.53).**
