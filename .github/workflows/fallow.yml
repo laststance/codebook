@@ -193,8 +193,6 @@ jobs:
 
           - name: Report fallow decision surface
             run: |
-              {
-                echo '## Fallow decision surface (advisory)'
-                pnpm --dir extension exec fallow decision-surface --base "$FALLOW_AUDIT_BASE" --format markdown ||
-                  echo "::warning::fallow decision-surface ended with $?"
-              } >> "$GITHUB_STEP_SUMMARY"
+              echo '## Fallow decision surface (advisory)' >> "$GITHUB_STEP_SUMMARY"
+              pnpm --dir extension exec fallow decision-surface --base "$FALLOW_AUDIT_BASE" --format markdown >> "$GITHUB_STEP_SUMMARY" ||
+                echo "::warning::fallow decision-surface ended with $?"
