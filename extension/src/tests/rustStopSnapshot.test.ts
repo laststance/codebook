@@ -525,6 +525,47 @@ test('a long value, a masked value and fields past the depth bound are recorded 
   assert.equal(replayDebugSnapshotSchema.safeParse(snapshot).success, true)
 })
 
+// protects=a declared path that opened more children than the snapshot records (REPLAY_DEBUG_MAX_VARIABLES 2,000 with the locals already listed) records that value with no fields and the fixed sentence, keeps the other locals, and the snapshot still passes the replay schema, so the stop keeps its snapshot (ship pass 1, finding 30); fails_when=the children are recorded past the bound (the schema then refuses the snapshot and the stop is stored without one) or the sentence differs; no_claim=how many children the real lldb-dap answers
+test('a value whose opened children pass the variable bound records none of them and the snapshot passes the schema', () => {
+  // Arrange
+  const listed: DebugProtocol.Variable[] = [
+    { name: 'typo', value: '"lenght"', type: '&str', variablesReference: 0 },
+    {
+      name: 'words',
+      value: 'size=2000',
+      type: 'alloc::vec::Vec<&str>',
+      variablesReference: 7,
+    },
+  ]
+  const words = Array.from({ length: 2_000 }, (_unused, index) => ({
+    name: `[${index}]`,
+    value: `"word_${index}"`,
+    type: '&str',
+    variablesReference: 0,
+  }))
+
+  // Act
+  const snapshot = buildRustStopSnapshot(
+    snapshotInput({
+      reads: { locals: { listed }, opened: new Map([[7, words]]) },
+    }),
+  )
+
+  // Assert
+  assert.deepEqual(snapshot?.variables, [
+    { name: 'typo', value: '"lenght"', type: '&str', children: [] },
+    {
+      name: 'words',
+      value: 'size=2000',
+      type: 'alloc::vec::Vec<&str>',
+      children: [],
+      unavailable:
+        'This value had more fields than Codebook records, so none were recorded.',
+    },
+  ])
+  assert.equal(replayDebugSnapshotSchema.safeParse(snapshot).success, true)
+})
+
 // protects=a snapshot says when the debugger reported frames below the recorded ones and names each required value the stop could not read, in fixed sentences (design 10.1, design 3 step 5); fails_when=a deeper stack reads as whole, or an unread required value is not named; no_claim=how the replay draws limitations (slice D)
 test('a deeper stack and an unread required value are named as limitations', () => {
   // Arrange
