@@ -259,8 +259,8 @@ async function runDirectoriesIn(temporary) {
   )
 }
 
-// Value: protects=the measured gate's budget: `pnpm health`, the gate's health check and the CI health shards score against the baseline retaken on revision 2de8bbe0 (Fallow 3.56.0 and Node 24.23.0, Cycle 0173; fixed Cycle 0172 findings in recordingStore.ts, utils/captureStudy.ts, and studyWorkspace.ts dropped) at cyclomatic 20, cognitive 15 and CRAP 30; fails_when=the reference names another revision or a baseline file whose bytes differ from the retake, or the limits are loosened, so a later baseline would absorb findings the retake did not have; seam=the real reference and the real measured baseline, hashed with CRLF read as LF; no_claim=that the retake itself was measured correctly (its suite and coverage hashes are recorded in the reference and the cycle Issue)
-test('the measured gate keeps the budget retaken on revision 2de8bbe0 at the 20/15/30 limits', async () => {
+// Value: protects=the measured gate's budget: `pnpm health`, the gate's health check and the CI health shards score against the baseline retaken on revision 039065ef0 (Fallow 3.58.0 and Node 24.23.0, Cycle 0177; fixed Cycle 0175 findings in render-wiki-diagrams.mjs, render-wiki.mjs, and src/extension.ts dropped) at cyclomatic 20, cognitive 15 and CRAP 30; fails_when=the reference names another revision or a baseline file whose bytes differ from the retake, or the limits are loosened, so a later baseline would absorb findings the retake did not have; seam=the real reference and the real measured baseline, hashed with CRLF read as LF; no_claim=that the retake itself was measured correctly (its suite and coverage hashes are recorded in the reference and the cycle Issue)
+test('the measured gate keeps the budget retaken on revision 039065ef0 at the 20/15/30 limits', async () => {
   // Arrange
   const reference = JSON.parse(
     await readFile(join(extension, 'fallow-health-reference.json'), 'utf8'),
@@ -281,17 +281,17 @@ test('the measured gate keeps the budget retaken on revision 2de8bbe0 at the 20/
   // Assert: a baseline taken again from later source, or looser limits, fail here.
   assert.deepEqual(pinned, {
     mode: 'measured-istanbul',
-    sourceRevision: '2de8bbe0324f53dd1f1ff3c610865f9761ca8548',
+    sourceRevision: '039065ef0e1f6c88dc92499ca99d1310ca48b702',
     baseline: {
       file: 'fallow-health-measured-baseline.json',
       sha256:
-        '68af426ab09de0755b985ebad7342e6d845e93032e4f3ed6c8b3c60f4c71d396',
+        '4908885ef80d338db87af2d53de07912369275db51c2e3a47677267c38cc9f63',
     },
     limits: { maxCyclomatic: 20, maxCognitive: 15, maxCrap: 30 },
   })
   assert.equal(
     sha256(baseline.replaceAll('\r\n', '\n')),
-    '68af426ab09de0755b985ebad7342e6d845e93032e4f3ed6c8b3c60f4c71d396',
+    '4908885ef80d338db87af2d53de07912369275db51c2e3a47677267c38cc9f63',
   )
 })
 
