@@ -695,9 +695,11 @@ export async function answerDeepWikiQuestionWithPrompt(
     candidates,
   )
   if (importedTargets.length) {
-    const namedInQuestion = selected.filter((source) =>
-      trimmedQuestion.toLowerCase().includes(source.path.toLowerCase()),
-    )
+    const namedInQuestion = candidates
+      .filter((source) =>
+        trimmedQuestion.toLowerCase().includes(source.path.toLowerCase()),
+      )
+      .slice(0, WIKI_SOURCE_MATCH_LIMIT)
     const remaining = selected.filter(
       (source) =>
         !namedInQuestion.includes(source) && !importedTargets.includes(source),

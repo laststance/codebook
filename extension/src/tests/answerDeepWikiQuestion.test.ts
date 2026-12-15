@@ -2219,8 +2219,8 @@ test('Wiki question naming a Rust file keeps the named file with 6+ imports and 
 
   // Assert
   assert.ok(
-    libPrompt.includes('crates/core/src/lib.rs'),
-    'named file with 6+ imports stays in the answer prompt',
+    libPrompt.includes('pub fn run_all() {}'),
+    'named file body stays in Source excerpts with 6+ imports',
   )
   assert.equal(
     libPrompt.includes('crates/core/src/fake_continued.rs'),

@@ -184,7 +184,7 @@ const cleanRustSegments = (fragment: string): string[] =>
   fragment
     .replace(new RegExp(`\\s+as\\s+${RUST_IDENT}$`), '')
     .split('::')
-    .map((part) => part.replace(/^r#/, '').trim())
+    .map((part) => part.trim().replace(/^r#/, ''))
     .filter((part) => Boolean(part) && part !== '*' && part !== 'self')
 
 /** Splits a Rust `use` group on top-level commas without splitting nested `{ … }` groups. Called by {@link expandLocalRustUseTree}. */

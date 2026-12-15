@@ -1795,7 +1795,7 @@ test('Cargo workspace inheritance, path-only matching, build-dependencies scopin
       '[workspace]',
       'members = ["crates/core", "crates/type", "crates/cli"]',
       '[workspace.dependencies]',
-      'engine = { package = "fallow-core", path = "crates/core" } # package = "other"',
+      'engine = { package = "fallow-core", path = "crates/core/" } # package = "other"',
       'type = { path = "crates/type" } # path = "wrong"',
     ].join('\n'),
     'crates/core/Cargo.toml': '[package]\nname = "fallow-core"\n',
@@ -1812,10 +1812,11 @@ test('Cargo workspace inheritance, path-only matching, build-dependencies scopin
     'crates/cli/src/main.rs': [
       '#[cfg(test)]',
       'const unsafe fn probe() -> usize { 1 }',
+      'mod checks { #![cfg(test)] use engine::inline_only; fn c() { inline_only(); } }',
       'use r#type::scan;',
       'fn main() { scan(); for _ in 0..engine::limit() {} }',
     ].join('\n'),
-    'crates/cli/src/inner_test.rs':
+    'crates/cli/src/test_support.rs':
       '#![cfg(test)]\nuse engine::never_required;\npub fn t() { never_required(); }\n',
   }
   const workspaceInheritedRefused = await inProject(async (root) =>
@@ -1834,7 +1835,7 @@ test('Cargo workspace inheritance, path-only matching, build-dependencies scopin
         {
           path: 'cli.html',
           text: 'The CLI runs startup checks.',
-          cites: ['crates/cli/src/main.rs', 'crates/cli/src/inner_test.rs'],
+          cites: ['crates/cli/src/main.rs', 'crates/cli/src/test_support.rs'],
         },
       ]),
       root,
@@ -1856,7 +1857,7 @@ test('Cargo workspace inheritance, path-only matching, build-dependencies scopin
         {
           path: 'cli.html',
           text: 'The CLI invokes scan from type and bounds loops using limit from engine.',
-          cites: ['crates/cli/src/main.rs', 'crates/cli/src/inner_test.rs'],
+          cites: ['crates/cli/src/main.rs', 'crates/cli/src/test_support.rs'],
         },
       ]),
       root,

@@ -614,10 +614,12 @@ const RUST_SPECIAL_CHARS = new Set(['/', '"', "'", 'r', 'b', 'c']);
 const RUST_RAW_PREFIX = /^[bc]?r(#*)"/;
 /** A Rust character literal (`'a'`, `'"'`, `'{'`, `'\''`, `'\x7f'`, `'\u{1F600}'`), distinct from lifetimes (`'a`, `'static`). */
 const RUST_CHAR_LITERAL = /^'(?:\\(?:u\{[0-9a-fA-F_]{1,6}\}|x[0-9a-fA-F]{2}|.)|[^'\\\r\n])'/u;
-/** A file-level inner `#![cfg(test)]` attribute in comment-stripped Rust code, marking the entire file test-only. */
-const RUST_INNER_CFG_TEST = /#\s*!\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
-/** A `#[cfg(test)]` attribute in comment-stripped Rust code, marking a test-only module, import or helper item. */
-const RUST_CFG_TEST = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/g;
+/** Matches a TOML line up to (not including) the first `#` comment outside single- or double-quoted strings. */
+const TOML_BEFORE_COMMENT = /^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^#"'])*(?:"(?:\\.|[^"\\])*$|'[^']*$)?/;
+/** A file-level inner `#![cfg(test)]` attribute at the start of comment-stripped Rust code (after optional BOM, shebang and earlier `#![…]` attributes), marking the entire file test-only. */
+const RUST_INNER_CFG_TEST = /^(?:\uFEFF)?(?:#![^[\r\n][^\r\n]*\r?\n)?(?:\s*#!\s*\[[^[\]]*\])*\s*#!\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
+/** A `#[cfg(test)]` attribute or an inline `mod <name> { #![cfg(test)] … }` opening in comment-stripped Rust code, marking a test-only module, import or helper item. */
+const RUST_CFG_TEST = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]|\bmod\s+[A-Za-z_]\w*\s*(?=\{\s*#!\s*\[\s*cfg\s*\(\s*test\s*\)\s*\])/g;
 /** A Rust `use …;` statement in comment-stripped, test-free Rust code. */
 const RUST_USE_STATEMENT = /\buse\s+([^;]+);/g;
 /** A Rust `extern crate <ident>` item in comment-stripped, test-free Rust code. */
@@ -629,16 +631,7 @@ const RUST_SEMICOLON_ITEM = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const(?!\s+(?:un
 /** Extracts the first or second quoted capture group from a TOML string regex match. Called by {@link cargoDepFromLine} and {@link cargoSubtableDepOf}. */
 const cargoQuotedOf = match => (match ? (match[1] ?? match[2]) : undefined);
 /** Removes any TOML `#` comment outside single- or double-quoted strings on one line. Called by {@link cargoDepFromLine} and {@link cargoSubtableDepOf}. */
-function stripTomlComment(line) {
-  let quote = '';
-  for (let index = 0; index < line.length; index++) {
-    const ch = line[index];
-    if (quote === '"' && ch === '\\') { index++; continue; }
-    if (!quote && ch === '#') return line.slice(0, index);
-    if (ch === '"' || ch === "'") quote = quote === ch ? '' : (quote || ch);
-  }
-  return line;
-}
+const stripTomlComment = line => TOML_BEFORE_COMMENT.exec(line)?.[0] ?? '';
 /** Splits a `Cargo.toml` file's lines by TOML `[section]` header, stripping any leading UTF-8 BOM. Called by {@link cargoManifestOf}. @example cargoSectionsOf('[package]\nname = "a"\n').get('package') // => ['name = "a"'] */
 function cargoSectionsOf(text) {
   const sections = new Map();
@@ -717,9 +710,9 @@ function cargoManifestOf(text) {
 /** Normalizes a Cargo `path = "…"` dependency relative to `baseFolder` (`""` for root, `"crates/cli/"` for member) into the crate folder prefix (`""` or `"crates/core/"`). Called by {@link resolveCargoDepFolder}. */
 function resolveCargoPathFolder(baseFolder, rawPath) {
   if (!rawPath) return undefined;
-  const joined = posix.normalize(posix.join(baseFolder || '.', rawPath));
+  const joined = posix.normalize(posix.join(baseFolder || '.', rawPath)).replace(/\/+$/, '');
   if (joined === '..' || joined.startsWith('../') || joined.startsWith('/')) return undefined;
-  return joined === '.' ? '' : `${joined}/`;
+  return joined === '.' || joined === '' ? '' : `${joined}/`;
 }
 /** Whether an indexed path is a non-test `Cargo.toml` manifest (at repository root or in a workspace member folder). Called by {@link cargoWorkspacePackagesOf}. */
 const isCargoManifestPath = path => (path === 'Cargo.toml' || path.endsWith('/Cargo.toml')) && !TEST_OR_FIXTURE_PATH.test(path);
