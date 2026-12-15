@@ -50,6 +50,10 @@ function opensBlock(line: string): boolean {
   return text.endsWith('{') && !OBJECT_ARGUMENT_OPENING.test(text)
 }
 
+/** Strips `"…"` string literals and `//…` line comments on one Rust attribute line so brackets inside doc strings (`doc = "Use ] as delimiter"`) never affect attribute depth. Called by {@link rustAttributeEndLine} and {@link rustAttributeStartLine}. */
+const attributeBracketsOnLine = (line: string): string =>
+  line.replace(/"(?:\\.|[^"\\])*"|\/\/.*$/g, '')
+
 /**
  * Finds the line ending a single- or multi-line Rust outer attribute starting at `start`, returning `start` for single-line `#[…]` or the closing `]` line when balanced within the unit limit.
  * Called by {@link skipDecoratorsDown}.
@@ -58,7 +62,7 @@ function rustAttributeEndLine(lines: readonly string[], start: number): number {
   let depth = 0
   const limit = Math.min(lines.length, start + WIKI_CONTEXT_UNIT_LINE_LIMIT)
   for (let index = start; index < limit; index++) {
-    for (const ch of lines[index]!) {
+    for (const ch of attributeBracketsOnLine(lines[index]!)) {
       if (ch === '[') depth++
       else if (ch === ']' && --depth === 0) return index
     }
@@ -78,8 +82,9 @@ function rustAttributeStartLine(
   const floor = Math.max(0, end - WIKI_CONTEXT_UNIT_LINE_LIMIT + 1)
   for (let index = end; index >= floor; index--) {
     const line = lines[index]!
-    for (let cursor = line.length - 1; cursor >= 0; cursor--) {
-      const ch = line[cursor]
+    const cleaned = attributeBracketsOnLine(line)
+    for (let cursor = cleaned.length - 1; cursor >= 0; cursor--) {
+      const ch = cleaned[cursor]
       if (ch === ']') depth++
       else if (ch === '[' && --depth === 0)
         return line.trim().startsWith('#[') ? index : undefined

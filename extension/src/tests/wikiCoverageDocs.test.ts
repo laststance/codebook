@@ -644,7 +644,7 @@ test('the bundled skill and the README document Cargo workspace import verificat
   )
   assert.ok(
     readme.includes(
-      "The same workspace rule applies to a Cargo workspace of two or more crates, each with its own `[package]` `Cargo.toml` among the included sources: for each other workspace crate a crate's `.rs` code uses (via `use`, `extern crate` or a qualified crate path, ignoring `tests/`, `benches/`, `*_test.rs`, `*_tests.rs`, `tests.rs` and `#[cfg(test)]` items), one of its pages names that crate (by package name, Rust crate identifier, folder or dependency alias) and an imported item (for whole-crate `extern crate` or glob `use`, naming the crate is enough), and Cargo `target/` build outputs are excluded from source discovery and Wiki freshness checks while source folders such as `src/target/` stay included.",
+      "The same workspace rule applies to a Cargo workspace of two or more crates, each with its own `[package]` `Cargo.toml` among the included sources: for each other workspace crate a crate's `.rs` code uses (via `use`, `extern crate` or a qualified crate path, ignoring `tests/`, `benches/`, `*_test.rs`, `*_tests.rs`, `tests.rs` and `#[cfg(test)]` items), one of its pages names that crate (by package name, Rust crate identifier, folder or dependency alias) and an imported item (for whole-crate `extern crate` or glob `use`, naming the crate is enough), and Cargo `target/` build outputs are excluded from source discovery and added-file Wiki freshness checks while source folders such as `src/target/` stay included.",
     ),
   )
 })

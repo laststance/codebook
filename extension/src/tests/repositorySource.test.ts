@@ -893,8 +893,10 @@ test('source discovery excludes Cargo target build outputs while keeping source 
     'crates/compiler/src/target/debug/mod.rs',
     'target/linux.rs',
     'target/debug/deps/generated.rs',
+    'target/production/deps/generated.rs',
     'target/aarch64-apple-darwin/release/bindings.rs',
     'crates/cli/target/release/bindings.rs',
+    'src/native/target/debug/deps/generated.rs',
   ])
     await track(path, 'pub fn generated() -> u32 { 1 }\n')
 
@@ -909,8 +911,8 @@ test('source discovery excludes Cargo target build outputs while keeping source 
     'target/linux.rs',
   ])
   assert.equal(page.eligibleCount, 4)
-  assert.equal(page.trackedCount, 7)
+  assert.equal(page.trackedCount, 9)
   assert.deepEqual(page.excluded, {
-    'generated-or-dependency': 3,
+    'generated-or-dependency': 5,
   })
 })

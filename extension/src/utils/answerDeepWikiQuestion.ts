@@ -694,14 +694,30 @@ export async function answerDeepWikiQuestionWithPrompt(
     trimmedQuestion,
     candidates,
   )
-  if (importedTargets.length)
+  if (importedTargets.length) {
+    const namedInQuestion = selected.filter((source) =>
+      trimmedQuestion.toLowerCase().includes(source.path.toLowerCase()),
+    )
+    const remaining = selected.filter(
+      (source) =>
+        !namedInQuestion.includes(source) && !importedTargets.includes(source),
+    )
+    const keptImports = importedTargets
+      .filter((source) => !namedInQuestion.includes(source))
+      .slice(0, Math.max(0, WIKI_SOURCE_MATCH_LIMIT - namedInQuestion.length))
+    // Keep directly named sources first, fill with their local imports (preserving matched selectedLines), then remaining ranked matches.
     selected = [
-      ...selected
-        .filter((source) => !importedTargets.includes(source))
-        .slice(0, WIKI_SOURCE_MATCH_LIMIT - importedTargets.length),
-      // Keep each imported target's selectedLines (full file when <= WIKI_CONTEXT_LINE_LIMIT, matched excerpts or head otherwise).
-      ...importedTargets,
-    ]
+      ...namedInQuestion,
+      ...remaining.slice(
+        0,
+        Math.max(
+          0,
+          WIKI_SOURCE_MATCH_LIMIT - namedInQuestion.length - keptImports.length,
+        ),
+      ),
+      ...keptImports,
+    ].slice(0, WIKI_SOURCE_MATCH_LIMIT)
+  }
   const excerpts = selected.map((source, index) => ({
     id: `S${index + 1}`,
     path: source.path,

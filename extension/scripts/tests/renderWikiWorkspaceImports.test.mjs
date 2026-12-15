@@ -1743,7 +1743,7 @@ test('Cargo crate resolution honors renamed dependencies, ignores non-dependency
           CARGO_CORE_PAGE,
           {
             path: 'cli.html',
-            text: 'The CLI calls match via the engine alias to fallow-core.',
+            text: 'The CLI calls match via the engine crate.',
             cites: ['crates/cli/src/main.rs'],
           },
         ],
@@ -1783,6 +1783,139 @@ test('Cargo crate resolution honors renamed dependencies, ignores non-dependency
         'crates/cli imports fallow-core (match), but none of its pages (cli.html) names fallow-core, fallow_core, crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it.',
       renamedByAlias: 'rendered',
       localModIgnored: 'rendered',
+    },
+  )
+})
+
+// Value: protects=Cargo `[workspace.dependencies]` inheritance, local `path`-only matching (so registry `log = "0.4"` never collides with a same-named workspace crate), `[build-dependencies]` scoped strictly to `build.rs`, TOML `#` comment stripping, `#![cfg(test)]` file skipping, `#[cfg(test)] const unsafe fn` block stripping, leading `r#` in `use` paths and range-adjacent `0..engine::limit()` paths; fails_when=workspace deps are missed, registry deps match workspace crates by name alone, build-deps leak into `src/main.rs`, or comments/cfg(test)/range syntax misparse; why_new=Cycle 0178 final-range review; seam=none (the real renderer); no_claim=workspace `default-members` filtering
+test('Cargo workspace inheritance, path-only matching, build-dependencies scoping, TOML comments and Rust cfg(test)/range syntax behave accurately', async () => {
+  // 1. Virtual root `[workspace.dependencies]` inherited via `engine.workspace = true` + range-adjacent `0..engine::limit()` + TOML comments + `#![cfg(test)]` + `const unsafe fn` + leading `r#` use path.
+  const workspaceDepFiles = {
+    'Cargo.toml': [
+      '[workspace]',
+      'members = ["crates/core", "crates/type", "crates/cli"]',
+      '[workspace.dependencies]',
+      'engine = { package = "fallow-core", path = "crates/core" } # package = "other"',
+      'type = { path = "crates/type" } # path = "wrong"',
+    ].join('\n'),
+    'crates/core/Cargo.toml': '[package]\nname = "fallow-core"\n',
+    'crates/core/src/lib.rs': 'pub fn limit() -> usize { 4 }\n',
+    'crates/type/Cargo.toml': '[package]\nname = "type"\n',
+    'crates/type/src/lib.rs': 'pub fn scan() {}\n',
+    'crates/cli/Cargo.toml': [
+      '[package]',
+      'name = "fallow-cli"',
+      '[dependencies]',
+      'engine.workspace = true # package = "bogus"',
+      'type = { workspace = true }',
+    ].join('\n'),
+    'crates/cli/src/main.rs': [
+      '#[cfg(test)]',
+      'const unsafe fn probe() -> usize { 1 }',
+      'use r#type::scan;',
+      'fn main() { scan(); for _ in 0..engine::limit() {} }',
+    ].join('\n'),
+    'crates/cli/src/inner_test.rs':
+      '#![cfg(test)]\nuse engine::never_required;\npub fn t() { never_required(); }\n',
+  }
+  const workspaceInheritedRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(root, workspaceDepFiles, [
+        {
+          path: 'index.html',
+          text: 'Core sets limits.',
+          cites: ['crates/core/src/lib.rs'],
+        },
+        {
+          path: 'type.html',
+          text: 'Type crate scans inputs.',
+          cites: ['crates/type/src/lib.rs'],
+        },
+        {
+          path: 'cli.html',
+          text: 'The CLI runs startup checks.',
+          cites: ['crates/cli/src/main.rs', 'crates/cli/src/inner_test.rs'],
+        },
+      ]),
+      root,
+    ),
+  )
+  const workspaceInheritedExplained = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(root, workspaceDepFiles, [
+        {
+          path: 'index.html',
+          text: 'Core sets limits.',
+          cites: ['crates/core/src/lib.rs'],
+        },
+        {
+          path: 'type.html',
+          text: 'Type crate scans inputs.',
+          cites: ['crates/type/src/lib.rs'],
+        },
+        {
+          path: 'cli.html',
+          text: 'The CLI invokes scan from type and bounds loops using limit from engine.',
+          cites: ['crates/cli/src/main.rs', 'crates/cli/src/inner_test.rs'],
+        },
+      ]),
+      root,
+    ),
+  )
+
+  // 2. Registry dependency `log = "0.4"` (no local path) never collides with workspace crate `log`; `[build-dependencies]` applies only to `build.rs`, not `src/main.rs`.
+  const registryAndBuildDepFiles = {
+    'crates/log/Cargo.toml': '[package]\nname = "log"\n',
+    'crates/log/src/lib.rs': 'pub fn info() {}\n',
+    'crates/tools/Cargo.toml': '[package]\nname = "tools"\n',
+    'crates/tools/src/lib.rs': 'pub fn gen_code() {}\n',
+    'crates/cli/Cargo.toml': [
+      '[package]',
+      'name = "fallow-cli"',
+      '[dependencies]',
+      'log = "0.4" # path = "../log"',
+      '[build-dependencies]',
+      'tools = { path = "../tools" }',
+    ].join('\n'),
+    'crates/cli/src/main.rs':
+      'mod tools { pub fn local_only() {} }\nuse log::info;\nfn main() { info(); tools::local_only(); }\n',
+    'crates/cli/build.rs': 'use tools::gen_code;\nfn main() { gen_code(); }\n',
+  }
+  const buildScriptOnlyRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(root, registryAndBuildDepFiles, [
+        {
+          path: 'index.html',
+          text: 'Internal log helper.',
+          cites: ['crates/log/src/lib.rs'],
+        },
+        {
+          path: 'tools.html',
+          text: 'Build helper generates code.',
+          cites: ['crates/tools/src/lib.rs'],
+        },
+        {
+          path: 'cli.html',
+          text: 'The CLI logs startup messages.',
+          cites: ['crates/cli/src/main.rs', 'crates/cli/build.rs'],
+        },
+      ]),
+      root,
+    ),
+  )
+
+  assert.deepEqual(
+    {
+      workspaceInheritedRefused,
+      workspaceInheritedExplained,
+      buildScriptOnlyRefused,
+    },
+    {
+      workspaceInheritedRefused:
+        'crates/cli imports fallow-core (limit), but none of its pages (cli.html) names fallow-core, fallow_core, crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it. crates/cli imports type (scan), but none of its pages (cli.html) names type or crates/type together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from type and for what, naming that function or schema and citing a file that imports it.',
+      workspaceInheritedExplained: 'rendered',
+      buildScriptOnlyRefused:
+        'crates/cli imports tools (gen_code), but none of its pages (cli.html) names tools or crates/tools together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from tools and for what, naming that function or schema and citing a file that imports it.',
     },
   )
 })

@@ -2013,13 +2013,14 @@ test('Rust doc comments above attributes bring the Rust unit, match/loop stay co
   assert.equal(loopHead, undefined)
 })
 
-// Value: protects=multi-line Rust outer attributes (`#[cfg_attr(\n  feature = "serde",\n  derive(Serialize)\n)]`) between a doc comment and a declaration, plus JS/TS `loop() {` methods not being misclassified as Rust `loop {` control flow; fails_when=skipDecorators only skips single-line `#[` lines or `loop\b` matches JS/TS `loop() {`; why_new=Cycle 0178 review round; seam=none; no_claim=unbalanced attributes past the 40-line unit cap
+// Value: protects=multi-line Rust outer attributes (including strings containing `]` like `doc = "Use ] as delimiter"`) between a doc comment and a declaration, plus JS/TS `loop() {` methods not being misclassified as Rust `loop {` control flow; fails_when=skipDecorators only skips single-line `#[` lines, counts `]` inside attribute strings, or `loop\b` matches JS/TS `loop() {`; why_new=Cycle 0178 review round + final-range fix; seam=none; no_claim=unbalanced attributes past the 40-line unit cap
 test('multi-line Rust attributes keep doc comments attached to their declaration and JS loop() methods still form a code unit', () => {
-  // Arrange
+  // Arrange: 90 filler lines also match `serializes`, `report` and `workspacereport` so the 8-line unit only stays whole when `codeUnitOfLine` skips the multi-line attribute (including the `]` inside `doc = "..."`).
   const rustWithMultiLineAttr = [
     '/// Serializes the workspace report.',
     '#[cfg_attr(',
     '    feature = "serde",',
+    '    doc = "Use ] as delimiter",',
     '    derive(Serialize)',
     ')]',
     'pub struct WorkspaceReport {',
@@ -2027,7 +2028,8 @@ test('multi-line Rust attributes keep doc comments attached to their declaration
     '}',
     ...Array.from(
       { length: 90 },
-      (_, index) => `pub const SERIALIZE_PAD_${index}: usize = ${index};`,
+      (_, index) =>
+        `pub const SERIALIZES_REPORT_WORKSPACEREPORT_${index}: usize = ${index};`,
     ),
   ]
   const jsWithLoopMethod = [
@@ -2054,7 +2056,7 @@ test('multi-line Rust attributes keep doc comments attached to their declaration
   const selectedJs = selectWikiSourceLines(jsWithLoopMethod, ['scheduler'])
 
   // Assert
-  for (const line of [0, 1, 2, 3, 4, 5, 6, 7]) {
+  for (const line of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
     assert.ok(selectedRust.includes(line), `rust doc line ${line + 1}`)
     assert.ok(selectedRustFromDecl.includes(line), `rust decl line ${line + 1}`)
   }

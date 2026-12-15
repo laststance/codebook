@@ -1,8 +1,8 @@
 import { posix } from 'node:path'
 
-/** Next Rust comment, raw string (`r"…"`, `r#"…"#`, `br#"…"#`, `cr#"…"#`), double-quoted string or character literal (distinct from lifetimes `'a`). */
+/** Next Rust comment, raw string (`r"…"`, `r#"…"#`, `br#"…"#`, `cr#"…"#`), double-quoted string (including `\` + newline line continuations) or character literal (distinct from lifetimes `'a`). */
 const RUST_LITERAL_OR_COMMENT =
-  /\/\/[^\n]*|\/\*|(?<![\w$])[bc]?r(#{0,255})"|"(?:\\.|[^"\\])*"?|'(?:\\(?:u\{[0-9a-fA-F_]{1,6}\}|x[0-9a-fA-F]{2}|.)|[^'\\\r\n])'/gu
+  /\/\/[^\n]*|\/\*|(?<![\w$])[bc]?r(#{0,255})"|"(?:\\[\s\S]|[^"\\])*"?|'(?:\\(?:u\{[0-9a-fA-F_]{1,6}\}|x[0-9a-fA-F]{2}|.)|[^'\\\r\n])'/gu
 /** Depth delta and cursor width for two-character Rust block-comment delimiters. */
 const BLOCK_COMMENT_STEPS: Readonly<
   Record<string, readonly [delta: number, width: number]>
@@ -17,13 +17,17 @@ const RUST_MOD_ITEM = new RegExp(
   `\\bmod\\s+(?:r#)?([A-Za-z_]\\w*)\\s*([;{])`,
   'g',
 )
-/** Local Rust `use` statement rooted at `crate::`, `self::` or `super::` (supporting globs `*`, braced groups, `r#` segments and `as` aliases). */
-const RUST_LOCAL_USE = new RegExp(
-  `\\buse\\s+((?:crate|self|super)(?:::${RUST_IDENT})*(?:::(?:\\*|\\{[^;{}]{1,500}\\}))?)\\s*(?:as\\s+${RUST_IDENT})?\\s*;`,
-  'g',
-)
+/** Local Rust `use` statement rooted at `crate::`, `self::` or `super::` (arbitrary nesting depth, globs `*`, `r#` segments, aliases). */
+const RUST_LOCAL_USE = /\buse\s+((?:crate|self|super)\b[^;]+);/g
 /** Module files whose own folder already holds their child modules. */
-const RUST_DIRECTORY_MODULE_FILES = new Set(['mod.rs', 'lib.rs', 'main.rs'])
+const RUST_DIRECTORY_MODULE_FILES = new Set([
+  'mod.rs',
+  'lib.rs',
+  'main.rs',
+  'build.rs',
+])
+/** Cargo directories whose direct `.rs` children are crate roots (`tests/api.rs`, `examples/demo.rs`, `benches/perf.rs`, `src/bin/tool.rs`). */
+const RUST_CRATE_ROOT_PARENT_DIRS = new Set(['tests', 'examples', 'benches'])
 
 /**
  * Advances past a nested Rust `/* … *\/` block comment in one linear forward pass.
@@ -61,7 +65,7 @@ function nextCodeCursorAfterMatch(
 }
 
 /**
- * Replaces Rust comments (including nested block comments), strings, raw strings and char literals with spaces in linear time.
+ * Replaces Rust comments (including nested block comments), strings (including line-continuation strings), raw strings and char literals with spaces in linear time.
  * Called by {@link rustModuleImportCandidates}.
  *
  * @param text - Raw Rust source text.
@@ -84,20 +88,27 @@ function stripRustCommentsAndLiterals(text: string): string {
 }
 
 /**
+ * Tells whether `sourcePath` is a Cargo crate root or directory-module file whose child `mod foo;` files live directly beside it (`lib.rs`, `main.rs`, `mod.rs`, `build.rs`, `tests/*.rs`, `examples/*.rs`, `benches/*.rs`, `src/bin/*.rs`).
+ * Called by {@link childModuleBaseOf} and {@link superBaseForScope}.
+ */
+function isDirectoryModuleFile(sourcePath: string): boolean {
+  const fileName = posix.basename(sourcePath)
+  if (RUST_DIRECTORY_MODULE_FILES.has(fileName)) return true
+  const parentDir = posix.dirname(sourcePath)
+  const parentName = posix.basename(parentDir)
+  return (
+    RUST_CRATE_ROOT_PARENT_DIRS.has(parentName) ||
+    parentDir === 'src/bin' ||
+    parentDir.endsWith('/src/bin')
+  )
+}
+
+/**
  * Resolves the repository-relative folder holding child modules of a Rust source file.
  * Called by {@link childModuleBaseForScope}.
- *
- * @param sourcePath - Repository-relative POSIX path to a `.rs` file.
- * @returns The directory path where top-level `mod child;` resolves.
- *
- * @example
- * childModuleBaseOf('crates/graph/src/resolve/mod.rs') // => 'crates/graph/src/resolve'
- * childModuleBaseOf('crates/graph/src/resolve.rs') // => 'crates/graph/src/resolve'
  */
 function childModuleBaseOf(sourcePath: string): string {
-  const fileName = posix.basename(sourcePath)
-  if (RUST_DIRECTORY_MODULE_FILES.has(fileName))
-    return posix.dirname(sourcePath)
+  if (isDirectoryModuleFile(sourcePath)) return posix.dirname(sourcePath)
   return sourcePath.slice(0, -'.rs'.length)
 }
 
@@ -114,14 +125,17 @@ function childModuleBaseForScope(
 }
 
 /**
- * Resolves the repository-relative `src` root for `use crate::…` imports inside a Rust file.
+ * Resolves the repository-relative crate root folder for `use crate::…` imports inside a Rust file (for `src/bin/tool.rs` its own bin directory, otherwise the crate's `src` folder).
  * Called by {@link resolveLocalRustUsePath}.
  */
 function crateSrcBaseOf(sourcePath: string): string {
+  const parentDir = posix.dirname(sourcePath)
+  if (parentDir === 'src/bin' || parentDir.endsWith('/src/bin'))
+    return parentDir
   const nestedSrc = sourcePath.lastIndexOf('/src/')
   if (nestedSrc >= 0) return sourcePath.slice(0, nestedSrc + '/src'.length)
   if (sourcePath.startsWith('src/')) return 'src'
-  return posix.dirname(sourcePath)
+  return parentDir
 }
 
 /**
@@ -138,7 +152,7 @@ function superBaseForScope(
     return childModuleBaseForScope(sourcePath, remaining)
   }
   const fileSteps = superCount - inlineModules.length
-  let directory = RUST_DIRECTORY_MODULE_FILES.has(posix.basename(sourcePath))
+  let directory = isDirectoryModuleFile(sourcePath)
     ? posix.dirname(sourcePath)
     : sourcePath
   for (let step = 0; step < fileSteps; step++) {
@@ -165,55 +179,61 @@ function candidateFilesUnder(
   return candidates
 }
 
-/** Cleans one `::`-delimited Rust path fragment, stripping `r#` raw-identifier prefixes and empty parts. Called by {@link expandLocalRustUse} and {@link expandBracedUseEntry}. */
+/** Cleans one `::`-delimited Rust path fragment, stripping `as alias`, `r#` raw-identifier prefixes, `self`/`*` terminals and empty parts. Called by {@link expandLocalRustUseTree}. */
 const cleanRustSegments = (fragment: string): string[] =>
   fragment
+    .replace(new RegExp(`\\s+as\\s+${RUST_IDENT}$`), '')
     .split('::')
     .map((part) => part.replace(/^r#/, '').trim())
-    .filter(Boolean)
+    .filter((part) => Boolean(part) && part !== '*' && part !== 'self')
 
-/**
- * Expands one item inside a braced local Rust `use` (`self`, `*`, `foo as bar`, `a::b::*`) relative to `prefix`.
- * Called by {@link expandLocalRustUse}.
- */
-function expandBracedUseEntry(
-  prefix: readonly string[],
-  rawEntry: string,
-): string[] {
-  const entry = rawEntry
-    .replace(new RegExp(`\\s+as\\s+${RUST_IDENT}$`), '')
-    .trim()
-  if (!entry || entry === 'self' || entry === '*') return [...prefix]
-  const tail = cleanRustSegments(entry).filter(
-    (part) => part !== '*' && part !== 'self',
-  )
-  return [...prefix, ...tail]
+/** Splits a Rust `use` group on top-level commas without splitting nested `{ … }` groups. Called by {@link expandLocalRustUseTree}. */
+function splitUseGroupTopLevel(body: string): string[] {
+  const commaOffsets: number[] = []
+  let depth = 0
+  for (const token of body.matchAll(/[{}]|,/g)) {
+    if (token[0] === '{') depth += 1
+    else if (token[0] === '}') depth -= 1
+    else if (depth === 0) commaOffsets.push(token.index)
+  }
+  const boundaries = [-1, ...commaOffsets, body.length]
+  return boundaries
+    .slice(0, -1)
+    .map((from, i) => body.slice(from + 1, boundaries[i + 1]).trim())
+    .filter(Boolean)
 }
 
 /**
- * Expands a local Rust `use` expression (plain, glob `*`, or single-level `{ … }`) into flat segment arrays, retaining parent prefixes for `self` and `*`.
+ * Recursively expands one Rust `use` tree entry (arbitrary brace nesting, `self`, `*` globs, `r#` segments, `as` aliases) relative to `prefix`.
+ * Called by {@link expandLocalRustUseTree}.
+ */
+function expandUseEntry(prefix: readonly string[], entry: string): string[][] {
+  const open = entry.indexOf('{')
+  if (open < 0 || !entry.endsWith('}'))
+    return [[...prefix, ...cleanRustSegments(entry)]]
+  const head = cleanRustSegments(entry.slice(0, open).replace(/::\s*$/, ''))
+  return expandLocalRustUseTree([...prefix, ...head], entry.slice(open + 1, -1))
+}
+
+/**
+ * Recursively expands a local Rust `use` tree (`crate::a::{self, b::{c, d::*}}`) into flat segment arrays, preserving parent prefixes for `self` and `*`.
  * Called by {@link rustModuleImportCandidates}.
  *
- * @param expression - Captured path expression after `use`.
+ * @param prefix - Accumulated path segments from enclosing groups.
+ * @param body - The Rust `use` body to expand.
  * @returns Segment arrays for each imported path.
  *
  * @example
- * expandLocalRustUse('crate::config::{self}') // => [['crate', 'config']]
- * expandLocalRustUse('crate::prelude::*') // => [['crate', 'prelude']]
+ * expandLocalRustUseTree([], 'crate::a::{self, b::{c, d::*}}')
+ * // => [['crate', 'a'], ['crate', 'a', 'b', 'c'], ['crate', 'a', 'b', 'd']]
  */
-function expandLocalRustUse(expression: string): string[][] {
-  const open = expression.indexOf('{')
-  if (open < 0)
-    return [cleanRustSegments(expression).filter((part) => part !== '*')]
-  const prefix = cleanRustSegments(
-    expression.slice(0, open).replace(/::\s*$/, ''),
+function expandLocalRustUseTree(
+  prefix: readonly string[],
+  body: string,
+): string[][] {
+  return splitUseGroupTopLevel(body).flatMap((entry) =>
+    expandUseEntry(prefix, entry),
   )
-  return expression
-    .slice(open + 1, expression.lastIndexOf('}'))
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map((entry) => expandBracedUseEntry(prefix, entry))
 }
 
 /**
@@ -282,7 +302,7 @@ const inlineModulesAt = (
 /**
  * Lists candidate repository-relative `.rs` module files referenced by `mod`, `use crate::`, `use self::` and `use super::` items in a named Rust file.
  *
- * Why it exists: `importTargetsForNamedSources` pulls local imports of a directly named file into the Wiki Q&A answer prompt; this scanner ignores comments/literals, tracks enclosing inline `mod` scopes, accepts `r#` raw identifiers, and preserves parent prefixes for `self` and `*` globs.
+ * Why it exists: `importTargetsForNamedSources` pulls local imports of a directly named file into the Wiki Q&A answer prompt; this scanner ignores comments/literals (including line-continuation strings), tracks enclosing inline `mod` scopes and Cargo crate roots, accepts `r#` raw identifiers, recursively expands nested `use` trees, and preserves parent prefixes for `self` and `*` globs.
  * Called by `rustImportTargetsOf` in `answerDeepWikiQuestion.ts` when a directly named source ends with `.rs`.
  *
  * @param sourcePath - Repository-relative POSIX path to the named `.rs` file.
@@ -314,7 +334,7 @@ export function rustModuleImportCandidates(
     )
   const useGroups = [...code.matchAll(RUST_LOCAL_USE)].flatMap((match) => {
     const scope = inlineModulesAt(inlineRanges, match.index)
-    return expandLocalRustUse(match[1]!).map((segments) =>
+    return expandLocalRustUseTree([], match[1]!).map((segments) =>
       resolveLocalRustUsePath(sourcePath, scope, segments),
     )
   })
