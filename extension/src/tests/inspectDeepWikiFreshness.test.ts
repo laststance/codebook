@@ -1201,10 +1201,15 @@ test('Wiki freshness ignores generated Rust files under Cargo target directories
     [],
   )
 
-  // Act: add a real Rust source file under crates/core/src.
+  // Act: add a real Rust source file under crates/core/src AND under src/target/.
   await writeFile(
     join(root, 'crates', 'core', 'src', 'extra.rs'),
     'pub fn extra() {}\n',
+  )
+  await mkdir(join(root, 'src', 'target'), { recursive: true })
+  await writeFile(
+    join(root, 'src', 'target', 'linux.rs'),
+    'pub fn target_os() {}\n',
   )
   const withAddedRustSource = await inspectDeepWikiFreshness(
     root,
@@ -1225,7 +1230,7 @@ test('Wiki freshness ignores generated Rust files under Cargo target directories
       withTargetStatus: 'current',
       withTargetAdded: [],
       withAddedStatus: 'changed',
-      withAddedPaths: ['crates/core/src/extra.rs'],
+      withAddedPaths: ['crates/core/src/extra.rs', 'src/target/linux.rs'],
     },
   )
 })

@@ -2055,3 +2055,90 @@ test('Wiki question routing keeps ::-qualified Rust terms and prefers implementa
     await removeTestFolder(directory)
   }
 })
+
+// Value: protects=long imported Rust modules (`mod parser;` where `parse_tokens` sits past line 80) plus Rust comments/raw strings, inline `mod outer { mod inner; }`, `use crate::prelude::*;`, `use crate::config::{self};` and `use crate::r#type::Item;` in named-source Q&A; fails_when=importTargetsForNamedSources overwrites selectedLines with `[0..79]`, reads commented `mod fake;`, ignores inline module nesting, or drops glob/`self`/`r#` imports; why_new=Cycle 0178 review round; seam=a stub request function stands in for the editor model; no_claim=external crate dependencies outside indexed sources
+test('Wiki question naming a Rust file preserves matched lines past line 80 in imported modules and handles comments, inline mod, globs, self and r# identifiers', async () => {
+  // Arrange
+  const directory = await mkdtemp(
+    join(tmpdir(), 'codebook-wiki-rust-mod-edge-'),
+  )
+  const root = await realpath(directory)
+  const longParser = [
+    ...Array.from(
+      { length: 95 },
+      (_, index) => `pub const PARSER_PAD_${index}: usize = ${index};`,
+    ),
+    'pub fn parse_tokens(input: &str) -> usize {',
+    '    input.len()',
+    '}',
+  ].join('\n')
+  const files: Record<string, string> = {
+    'crates/core/src/lib.rs': [
+      '/* mod fake; */',
+      'const DOC: &str = r#"mod fake;"#;',
+      'pub mod parser;',
+      'use crate::prelude::*;',
+      'use crate::config::{self};',
+      'use crate::r#type::Item;',
+      'mod outer {',
+      '    pub mod inner;',
+      '}',
+      'pub fn entry(s: &str) -> usize { parser::parse_tokens(s) }',
+    ].join('\n'),
+    'crates/core/src/fake.rs': 'pub fn fake() {}\n',
+    'crates/core/src/parser.rs': longParser,
+    'crates/core/src/prelude.rs': 'pub fn prelude_init() {}\n',
+    'crates/core/src/config.rs': 'pub struct Config;\n',
+    'crates/core/src/type.rs': 'pub struct Item;\n',
+    'crates/core/src/outer/inner.rs': 'pub fn inner_step() {}\n',
+    'crates/core/src/inner.rs': 'pub fn wrong_root_inner() {}\n',
+  }
+  await Promise.all(
+    Object.entries(files).map(async ([relativePath, content]) => {
+      const fullPath = join(root, relativePath)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, content)
+    }),
+  )
+  const sources = Object.entries(files).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+  let answerPrompt = ''
+  try {
+    // Act
+    await boundary.answerDeepWikiQuestionWithPrompt(
+      async (prompt) => {
+        answerPrompt = prompt
+        return JSON.stringify({
+          answer:
+            'crates/core/src/lib.rs calls parse_tokens in crates/core/src/parser.rs.',
+          citations: [{ id: 'S1', line: 10 }],
+        })
+      },
+      root,
+      sources,
+      'How does crates/core/src/lib.rs run parse_tokens?',
+      'vscode',
+    )
+
+    // Assert: matched line 96 (`parse_tokens`) in long parser.rs survives, real targets resolve, fake/wrong_root_inner stay out.
+    assert.ok(answerPrompt.includes('96: pub fn parse_tokens('))
+    assert.ok(answerPrompt.includes('crates/core/src/prelude.rs'))
+    assert.ok(answerPrompt.includes('crates/core/src/config.rs'))
+    assert.ok(answerPrompt.includes('crates/core/src/type.rs'))
+    assert.ok(answerPrompt.includes('crates/core/src/outer/inner.rs'))
+    assert.equal(answerPrompt.includes('crates/core/src/fake.rs'), false)
+    assert.equal(answerPrompt.includes('crates/core/src/inner.rs'), false)
+  } finally {
+    await removeTestFolder(directory)
+  }
+})

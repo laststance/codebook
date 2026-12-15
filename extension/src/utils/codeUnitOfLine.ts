@@ -6,9 +6,9 @@ import {
 /** A line that begins a JS/TS `function`, `class`, `interface`, `enum`, `namespace`, `module` or `type` declaration, or a Rust `fn`, `struct`, `enum`, `trait`, `impl`, `mod`, `macro_rules!`, `pub type`, `pub const` or typed `static` declaration. */
 const DECLARATION_START =
   /^(?:(?:export|default|declare|abstract|async|const)\s+)*(?:function|class|interface|enum|namespace|module|type)\b|^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|const|async|unsafe|extern(?:\s+"[^"]*")?)\s+)*(?:fn|struct|trait|impl|mod)\b|^pub(?:\s*\([^)]*\))?\s+(?:enum|type|const)\b|^(?:pub(?:\s*\([^)]*\))?\s+)?static\s+(?:mut\s+)?[A-Za-z_]\w*\s*:|^macro_rules!\s/
-/** A line that begins a control-flow statement (including Rust `loop` and `match <expr>`), also after the `}` of the branch before it; such a line on its own brings no unit. */
+/** A line that begins a control-flow statement (including Rust `loop {` and `match <expr>`), also after the `}` of the branch before it; such a line on its own brings no unit. `loop\s*\{` preserves JS/TS `loop()` method declarations. */
 const CONTROL_FLOW_START =
-  /^(?:\}\s*)?(?:if|else|for|while|switch|try|catch|finally|do|loop)\b|^(?:\}\s*)?match\s+/
+  /^(?:\}\s*)?(?:if|else|for|while|switch|try|catch|finally|do)\b|^(?:\}\s*)?loop\s*\{|^(?:\}\s*)?match\s+/
 /** A signature line at its declaration's indentation still continues it when it starts with one of these tokens, as `>(`, `): Store {`, `}: Props) {`, Rust `->`, `where` or a standalone `{` after a `where` clause do. */
 const SIGNATURE_CONTINUATION_START = /^[)>\]}.?:|&=]|^->|^where\b|^\{$/
 /** A `{` right after `(`, `[` or `,` opens a destructured parameter or an object argument (`>({`, `run(options, {`), not a block. */
@@ -51,18 +51,75 @@ function opensBlock(line: string): boolean {
 }
 
 /**
- * Tells whether a line is a decorator or Rust outer attribute, such as `@Injectable()` or `#[inline]` above a declaration.
- * @param line - One source line; `undefined` past either end of the source.
- * @returns `true` when the line's text starts with `@` or `#[`.
- * @example
- * isDecorator('  @Input()') // => true
- * isDecorator('  #[inline]') // => true
+ * Finds the line ending a single- or multi-line Rust outer attribute starting at `start`, returning `start` for single-line `#[…]` or the closing `]` line when balanced within the unit limit.
+ * Called by {@link skipDecoratorsDown}.
  */
-function isDecorator(line: string | undefined): boolean {
-  const trimmed = line?.trim()
-  return Boolean(
-    trimmed && (trimmed.startsWith('@') || trimmed.startsWith('#[')),
-  )
+function rustAttributeEndLine(lines: readonly string[], start: number): number {
+  let depth = 0
+  const limit = Math.min(lines.length, start + WIKI_CONTEXT_UNIT_LINE_LIMIT)
+  for (let index = start; index < limit; index++) {
+    for (const ch of lines[index]!) {
+      if (ch === '[') depth++
+      else if (ch === ']' && --depth === 0) return index
+    }
+  }
+  return start
+}
+
+/**
+ * Finds the opening `#[` line of a multi-line Rust outer attribute ending on `end`, or `undefined` when `end` does not close a `#[…]` attribute within the unit limit.
+ * Called by {@link skipDecoratorsUp}.
+ */
+function rustAttributeStartLine(
+  lines: readonly string[],
+  end: number,
+): number | undefined {
+  let depth = 0
+  const floor = Math.max(0, end - WIKI_CONTEXT_UNIT_LINE_LIMIT + 1)
+  for (let index = end; index >= floor; index--) {
+    const line = lines[index]!
+    for (let cursor = line.length - 1; cursor >= 0; cursor--) {
+      const ch = line[cursor]
+      if (ch === ']') depth++
+      else if (ch === '[' && --depth === 0)
+        return line.trim().startsWith('#[') ? index : undefined
+    }
+  }
+  return undefined
+}
+
+/**
+ * Advances downward past any JS/TS `@decorator` lines and single- or multi-line Rust `#[…]` attributes standing between a comment and its declaration.
+ * Called by {@link declarationLineOf}.
+ */
+function skipDecoratorsDown(lines: readonly string[], start: number): number {
+  let cursor = start
+  while (cursor < lines.length) {
+    const trimmed = lines[cursor]!.trim()
+    if (trimmed.startsWith('@')) cursor++
+    else if (trimmed.startsWith('#['))
+      cursor = rustAttributeEndLine(lines, cursor) + 1
+    else break
+  }
+  return cursor
+}
+
+/**
+ * Steps upward past any JS/TS `@decorator` lines and single- or multi-line Rust `#[…]` attributes standing above a declaration.
+ * Called by {@link commentAbove}.
+ */
+function skipDecoratorsUp(lines: readonly string[], start: number): number {
+  let cursor = start
+  while (cursor >= 0) {
+    const trimmed = lines[cursor]!.trim()
+    if (trimmed.startsWith('@') || trimmed.startsWith('#[')) cursor--
+    else if (trimmed.endsWith(']')) {
+      const open = rustAttributeStartLine(lines, cursor)
+      if (open === undefined) break
+      cursor = open - 1
+    } else break
+  }
+  return cursor
 }
 
 /**
@@ -154,9 +211,8 @@ function commentAbove(
   lines: readonly string[],
   declarationLine: number,
 ): LineRange | undefined {
-  let above = declarationLine - 1
-  // Decorators stand between a class and its comment.
-  while (isDecorator(lines[above])) above--
+  // Decorators and Rust outer attributes stand between a declaration and its comment.
+  const above = skipDecoratorsUp(lines, declarationLine - 1)
   if (above < 0) return undefined
   const text = lines[above]!.trim()
   // Only a comment that closes right above the declaration documents it.
@@ -311,9 +367,8 @@ function declarationLineOf(
       ? anchor
       : undefined
   }
-  let next = comment.last + 1
-  // Decorators stand between a comment and the class it documents.
-  while (isDecorator(lines[next])) next++
+  // Decorators and Rust outer attributes stand between a comment and the declaration it documents.
+  const next = skipDecoratorsDown(lines, comment.last + 1)
   // The comment documents the code that follows it directly.
   return next < lines.length &&
     lines[next]!.trim() &&

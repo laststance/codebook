@@ -7,7 +7,6 @@ import type * as vscode from 'vscode'
 import {
   WIKI_ANSWER_LIMIT_CHARS,
   WIKI_CITATION_LIMIT,
-  WIKI_CONTEXT_LINE_LIMIT,
   WIKI_PAGE_ROUTE_FIRST_SOURCES,
   WIKI_PROMPT_CITATION_TARGET,
   WIKI_QUESTION_LIMIT_CHARS,
@@ -700,13 +699,8 @@ export async function answerDeepWikiQuestionWithPrompt(
       ...selected
         .filter((source) => !importedTargets.includes(source))
         .slice(0, WIKI_SOURCE_MATCH_LIMIT - importedTargets.length),
-      // A short imported module needs its imports and initialization beside the matched export.
-      ...importedTargets.map((source) => ({
-        ...source,
-        selectedLines: source.lines
-          .map((_, index) => index)
-          .slice(0, WIKI_CONTEXT_LINE_LIMIT),
-      })),
+      // Keep each imported target's selectedLines (full file when <= WIKI_CONTEXT_LINE_LIMIT, matched excerpts or head otherwise).
+      ...importedTargets,
     ]
   const excerpts = selected.map((source, index) => ({
     id: `S${index + 1}`,

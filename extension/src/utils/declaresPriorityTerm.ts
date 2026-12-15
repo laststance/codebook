@@ -28,7 +28,7 @@ function declaresName(line: string, name: string): boolean {
   )
   if (keywordDeclaration.test(text)) return true
   const rustDeclaration = new RegExp(
-    `^${RUST_DECLARATION_PREFIX}(?:(?:fn|struct|enum|trait|type|mod|const|static)\\s+|macro_rules!\\s+)(?:r#)?${escaped}(?![\\w$])`,
+    `^${RUST_DECLARATION_PREFIX}(?:(?:fn|struct|enum|trait|type|mod|const)\\s+|static\\s+(?:mut\\s+)?|macro_rules!\\s+)(?:r#)?${escaped}(?![\\w$])`,
     'i',
   )
   if (rustDeclaration.test(text)) return true

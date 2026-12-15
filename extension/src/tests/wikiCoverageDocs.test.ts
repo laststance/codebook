@@ -639,12 +639,12 @@ test('the bundled skill and the README document Cargo workspace import verificat
   // Assert
   assert.ok(
     skill.includes(
-      "The same rule applies to a Cargo workspace whose included sources hold two or more crates (each with its own `Cargo.toml` declaring `[package] name`, excluding Cargo's `target/` build directory): a crate's pages must name each other workspace crate its `.rs` code uses (`use`, `extern crate` or a qualified crate path, outside `tests/`, `benches/` and `#[cfg(test)]` code) by its package name, Rust crate identifier or folder together with an imported item.",
+      "The same rule applies to a Cargo workspace whose included sources hold two or more crates (each with its own `Cargo.toml` declaring `[package] name`, excluding Cargo's `target/` build outputs): a crate's pages must name each other workspace crate its `.rs` code uses (`use`, `extern crate` or a qualified crate path, outside `tests/`, `benches/` and `#[cfg(test)]` code) by its package name, Rust crate identifier, folder or dependency alias together with an imported item (for whole-crate `extern crate` or glob `use`, naming the crate is enough).",
     ),
   )
   assert.ok(
     readme.includes(
-      "The same workspace rule applies to a Cargo workspace of two or more crates, each with its own `[package]` `Cargo.toml` among the included sources: for each other workspace crate a crate's `.rs` code uses (via `use`, `extern crate` or a qualified crate path, ignoring `tests/`, `benches/`, `*_test.rs`, `*_tests.rs`, `tests.rs` and `#[cfg(test)]` items), one of its pages names that crate (by package name, Rust crate identifier or folder) and an imported item, and Cargo's `target/` directory is excluded from source discovery and Wiki freshness checks.",
+      "The same workspace rule applies to a Cargo workspace of two or more crates, each with its own `[package]` `Cargo.toml` among the included sources: for each other workspace crate a crate's `.rs` code uses (via `use`, `extern crate` or a qualified crate path, ignoring `tests/`, `benches/`, `*_test.rs`, `*_tests.rs`, `tests.rs` and `#[cfg(test)]` items), one of its pages names that crate (by package name, Rust crate identifier, folder or dependency alias) and an imported item (for whole-crate `extern crate` or glob `use`, naming the crate is enough), and Cargo `target/` build outputs are excluded from source discovery and Wiki freshness checks while source folders such as `src/target/` stay included.",
     ),
   )
 })
