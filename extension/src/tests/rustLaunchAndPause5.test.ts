@@ -121,12 +121,14 @@ function plain<Value>(value: Value): Value {
  * A fake editor whose requests reach the real adapter host and the real debugger; the learner's own requests reach the adapter directly.
  * @param options.stops - The declared stops.
  * @param options.capturesReplay - Whether a history records the run.
+ * @param options.script - Optional overrides merged onto the fake `lldb-dap` script.
  */
 async function launchHarness(options: {
   stops: CheckedRustStop[]
   capturesReplay?: boolean
+  script?: Partial<FakeDapScript>
 }) {
-  const fake = await fakeLldbEditor({ ...LOCALS })
+  const fake = await fakeLldbEditor({ ...LOCALS, ...options.script })
   const adapterOf: { send?: (message: DebugProtocol.Request) => void } = {}
   const Inline = fake.editor.DebugAdapterInlineImplementation
   // `adapterOf.send` reaches the adapter the host creates directly, as the learner's own request does.
@@ -184,7 +186,13 @@ async function launchHarness(options: {
     assert.ok(adapterOf.send, 'no adapter was created')
     adapterOf.send(request)
   }
-  return { debug, dap, heard, sendFromLearner }
+  return {
+    debug,
+    dap,
+    heard,
+    sendFromLearner,
+    editorEvents: fake.editorEvents,
+  }
 }
 
 /** Pauses the test at a declared stop's line with the test function below it, naming the stop's breakpoint. */
@@ -527,5 +535,449 @@ test('a stack deeper than the recorded frames keeps 16 and says the stack below 
   assert.deepEqual(plain(snapshot?.limitations), [
     'Values were recorded for the stopped function only.',
     'The stack below these frames was not recorded.',
+  ])
+})
+
+/** Locals that belong to caller frame 2, returned when `lldb-dap` overwrites its shared `VARREF_LOCALS` slot on `scopes({ frameId: 2 })`. */
+const CALLER_FRAME_LOCALS: DebugProtocol.Variable[] = [
+  {
+    name: 'export_name',
+    value: '"FROM_CALLER_FRAME"',
+    type: '&str',
+    variablesReference: 0,
+  },
+  {
+    name: 'caller_only',
+    value: '{secret:"caller-only"}',
+    type: 'fallow_core::CallerState',
+    variablesReference: 8,
+  },
+]
+
+/** Child fields of caller frame 2's `caller_only` struct. */
+const CALLER_CHILD_FIELDS: DebugProtocol.Variable[] = [
+  {
+    name: 'secret',
+    value: '"caller-only"',
+    type: '&str',
+    variablesReference: 0,
+  },
+]
+
+/** Mirrors LLVM 21.1.0 `lldb-dap/Handler/ScopesRequestHandler.cpp` & `Variables.cpp`: every `scopes(frameId)` overwrites shared `VARREF_LOCALS` (`1`) while preserving already-allocated child variable handles (`7`) in `m_referencedvariables`. */
+function sharedLocalsSlotScript(): Pick<FakeDapScript, 'onScopes'> {
+  return {
+    onScopes: (dap, request): void => {
+      const frameId = (request.arguments as { frameId?: number } | undefined)
+        ?.frameId
+      const current = dap.variables ?? { ...LOCALS.variables }
+      if (frameId === 2)
+        dap.variables = {
+          ...current,
+          1: CALLER_FRAME_LOCALS,
+          8: CALLER_CHILD_FIELDS,
+        }
+      else if (frameId === 1)
+        dap.variables = { ...current, 1: LOCALS.variables![1]! }
+    },
+  }
+}
+
+/** The live capture reason when another stack frame was selected while Codebook read a stop's locals. */
+const LOCALS_FRAME_CHANGED_REASON =
+  "Another stack frame was selected while reading this stop's locals, so Codebook recorded none of its values."
+
+/** The replay Locals scope sentence when another stack frame was selected while reading the stopped function's locals. */
+const LOCALS_FRAME_CHANGED_SCOPE =
+  'Another stack frame was selected while reading the locals of this function, so none were recorded.'
+
+// Value: protects=an intervening learner `scopes(otherFrame)` between Codebook's `scopes(stopFrame)` and `variables(VARREF_LOCALS)` never leaks caller-frame locals into live facts or the Rust replay snapshot, and never blocks the learner's own frame selection (Cycle 0176 PR #445 Major defect, Cycle 0177 Task 1); fails_when=Codebook forwards `variables(1)` after `scopes(2)` overwrote `lldb-dap`'s shared Locals slot and records caller values under the stopped frame; seam=real LldbDebugAdapterHost + LldbSessionGate + VscodeRustLldbDebugger against FakeLldbDap mirroring LLVM 21.1.0 ScopesRequestHandler; no_claim=that other debuggers besides lldb-dap share a mutable VARREF_LOCALS slot
+test('an intervening learner scopes request for another frame omits unverified facts and replay locals while answering the learner unobstructed', async () => {
+  // Arrange
+  const harness = await launchHarness({
+    stops: [STOP_WITH_FIELD],
+    capturesReplay: true,
+    script: sharedLocalsSlotScript(),
+  })
+  const held = harness.dap.holdFirst((request) => request.command === 'scopes')
+  const start = harness.dap.requests.length
+
+  // Act
+  pauseAt(harness.dap, STOP_WITH_FIELD)
+  await waitUntil(() => held.isHeld(), 'Codebook scopes(1) is held', 2_000)
+  harness.sendFromLearner({
+    seq: 901,
+    type: 'request',
+    command: 'scopes',
+    arguments: { frameId: 2 },
+  })
+  // Answering Codebook's scopes(1) lets Codebook attempt variables(1) after learner's scopes(2) already passed the gate.
+  held.releaseOne()
+  await settleAnswers()
+  held.release()
+  await declaredOrFailed(harness.heard)
+
+  // Assert
+  assert.deepEqual(harness.heard.failed, [])
+  assert.deepEqual(harness.heard.learner, [])
+  const learnerAnswer = harness.editorEvents.find(
+    (message): message is DebugProtocol.Response =>
+      message.type === 'response' &&
+      (message as DebugProtocol.Response).request_seq === 901,
+  )
+  assert.equal(learnerAnswer?.success, true)
+  const sent = requestsSince(harness.dap, start)
+  assert.equal(
+    sent.some((request) => request.command === 'variables'),
+    false,
+  )
+  const capture = harness.heard.declared[0]?.capture
+  assert.deepEqual(plain(capture?.facts), [])
+  assert.deepEqual(plain(capture?.unavailableFacts), [
+    'value:export_name',
+    'value:module.path',
+  ])
+  assert.equal(capture?.unavailableReason, LOCALS_FRAME_CHANGED_REASON)
+  const snapshot = plain(capture?.replaySnapshot)
+  assert.equal(snapshot?.frames.length, 2)
+  assert.equal(snapshot?.frames[0]?.source?.hash, SOURCE_HASH)
+  assert.deepEqual(snapshot?.frames[0]?.scopes, [
+    {
+      name: 'Locals',
+      variables: [],
+      unavailable: LOCALS_FRAME_CHANGED_SCOPE,
+    },
+  ])
+  assert.deepEqual(snapshot?.variables, [])
+  assert.deepEqual(snapshot?.limitations, [
+    'Values were recorded for the stopped function only.',
+    'Required fact value:export_name could not be read at this stop.',
+    'Required fact value:module.path could not be read at this stop.',
+  ])
+})
+
+// Value: protects=at a stop declaring no live inspections (`replayLocalsOf` path), an intervening learner `scopes(otherFrame)` omits unverified caller locals from the replay snapshot without adding a live unavailableReason or failing the run (Cycle 0177 Task 1); fails_when=replayLocalsOf reads overwritten `VARREF_LOCALS` from caller frame 2 or labels the scope `refused` instead of `frame-changed`; seam=real adapter + gate + debugger; no_claim=how the UI displays the sentence
+test('at a stop without declared values, an intervening learner scopes request omits replay locals with frame-changed and leaves live capture clean', async () => {
+  // Arrange
+  const harness = await launchHarness({
+    stops: [STOP_WITHOUT_VALUES],
+    capturesReplay: true,
+    script: sharedLocalsSlotScript(),
+  })
+  const held = harness.dap.holdFirst((request) => request.command === 'scopes')
+
+  // Act
+  pauseAt(harness.dap, STOP_WITHOUT_VALUES)
+  await waitUntil(() => held.isHeld(), 'Codebook scopes(1) is held', 2_000)
+  harness.sendFromLearner({
+    seq: 902,
+    type: 'request',
+    command: 'scopes',
+    arguments: { frameId: 2 },
+  })
+  held.releaseOne()
+  await settleAnswers()
+  held.release()
+  await declaredOrFailed(harness.heard)
+
+  // Assert
+  assert.deepEqual(harness.heard.failed, [])
+  const capture = harness.heard.declared[0]?.capture
+  assert.deepEqual(plain(capture?.facts), [])
+  assert.deepEqual(plain(capture?.unavailableFacts), [])
+  assert.equal(capture?.unavailableReason, undefined)
+  const snapshot = plain(capture?.replaySnapshot)
+  assert.equal(snapshot?.frames.length, 2)
+  assert.equal(snapshot?.frames[0]?.source?.hash, SOURCE_HASH)
+  assert.deepEqual(snapshot?.frames[0]?.scopes, [
+    {
+      name: 'Locals',
+      variables: [],
+      unavailable: LOCALS_FRAME_CHANGED_SCOPE,
+    },
+  ])
+  assert.deepEqual(snapshot?.variables, [])
+})
+
+// Value: protects=a B->A round-trip (learner selects frame 2 before Codebook's `variables(1)` reaches the gate, then selects frame 1 back before publish) never retroactively accepts the rejected scope read (Cycle 0177 Task 1); fails_when=frame ownership is checked only at publish time instead of synchronously when `variables` passes the gate; seam=real adapter + gate + debugger; no_claim=timing of real UI clicks
+test('switching back to the stopped frame after an intervening frame change never retroactively accepts the scope read', async () => {
+  // Arrange
+  const harness = await launchHarness({
+    stops: [STOP_WITH_FIELD],
+    capturesReplay: true,
+    script: sharedLocalsSlotScript(),
+  })
+  const held = harness.dap.holdFirst((request) => request.command === 'scopes')
+
+  // Act
+  pauseAt(harness.dap, STOP_WITH_FIELD)
+  await waitUntil(() => held.isHeld(), 'Codebook scopes(1) is held', 2_000)
+  harness.sendFromLearner({
+    seq: 903,
+    type: 'request',
+    command: 'scopes',
+    arguments: { frameId: 2 },
+  })
+  held.releaseOne()
+  await settleAnswers()
+  // Learner clicks back to frame 1 right after Codebook's variables(1) was attempted while frame 2 was active.
+  harness.sendFromLearner({
+    seq: 904,
+    type: 'request',
+    command: 'scopes',
+    arguments: { frameId: 1 },
+  })
+  held.release()
+  await declaredOrFailed(harness.heard)
+
+  // Assert
+  assert.deepEqual(harness.heard.failed, [])
+  const capture = harness.heard.declared[0]?.capture
+  assert.deepEqual(plain(capture?.facts), [])
+  assert.equal(capture?.unavailableReason, LOCALS_FRAME_CHANGED_REASON)
+  assert.deepEqual(plain(capture?.replaySnapshot?.variables), [])
+  assert.deepEqual(plain(capture?.replaySnapshot?.frames[0]?.scopes), [
+    {
+      name: 'Locals',
+      variables: [],
+      unavailable: LOCALS_FRAME_CHANGED_SCOPE,
+    },
+  ])
+})
+
+// Value: protects=concurrent editor UI `scopes(stopFrame)` for the SAME stopped frame never false-positives the frame guard (Cycle 0177 Task 1: VS Code itself requests `scopes(1)` as soon as `stopped` arrives); fails_when=a second `scopes` for the same frameId invalidates Codebook's read; seam=real adapter + gate + debugger; no_claim=other UI requests
+test('a concurrent editor scopes request for the same stopped frame records verified facts and replay locals normally', async () => {
+  // Arrange
+  const harness = await launchHarness({
+    stops: [STOP_WITH_FIELD],
+    capturesReplay: true,
+    script: sharedLocalsSlotScript(),
+  })
+  const held = harness.dap.holdFirst((request) => request.command === 'scopes')
+
+  // Act
+  pauseAt(harness.dap, STOP_WITH_FIELD)
+  await waitUntil(() => held.isHeld(), 'Codebook scopes(1) is held', 2_000)
+  harness.sendFromLearner({
+    seq: 905,
+    type: 'request',
+    command: 'scopes',
+    arguments: { frameId: 1 },
+  })
+  held.releaseOne()
+  await settleAnswers()
+  held.release()
+  await declaredOrFailed(harness.heard)
+
+  // Assert
+  assert.deepEqual(harness.heard.failed, [])
+  const capture = harness.heard.declared[0]?.capture
+  assert.deepEqual(plain(capture?.facts), [
+    {
+      path: 'export_name',
+      mode: 'value',
+      display: '"usedOnlyHere"',
+      type: '&str',
+    },
+    {
+      path: 'module.path',
+      mode: 'value',
+      display: '"src/lib.rs"',
+      type: '&str',
+    },
+  ])
+  assert.equal(capture?.unavailableReason, undefined)
+  assert.equal(
+    capture?.replaySnapshot?.frames[0]?.scopes[0]?.unavailable,
+    undefined,
+  )
+  assert.deepEqual(plain(capture?.replaySnapshot?.variables), [
+    {
+      name: 'export_name',
+      value: '"usedOnlyHere"',
+      type: '&str',
+      children: [],
+    },
+    {
+      name: 'module',
+      value: '{path:"src/lib.rs"}',
+      type: 'fallow_core::Module',
+      children: [2],
+    },
+    { name: 'path', value: '"src/lib.rs"', type: '&str', children: [] },
+  ])
+})
+
+// Value: protects=a learner `scopes(otherFrame)` arriving AFTER Codebook's `variables(1)` already entered `lldb-dap`'s FIFO queue still keeps the verified frame 1 locals and immutable child variable handles (`m_referencedvariables`) intact (Cycle 0177 Task 1); fails_when=selecting frame 2 during child expansion discards already-verified frame 1 locals or blocks child ref 7; seam=real adapter + gate + debugger; no_claim=debuggers that clear child handles on `scopes`
+test('a learner scopes request arriving after variables(1) entered lldb-dap keeps the verified locals and child fields', async () => {
+  // Arrange
+  const harness = await launchHarness({
+    stops: [STOP_WITH_FIELD],
+    capturesReplay: true,
+    script: sharedLocalsSlotScript(),
+  })
+  const held = harness.dap.holdFirst(
+    (request) => request.command === 'variables',
+  )
+
+  // Act
+  pauseAt(harness.dap, STOP_WITH_FIELD)
+  await waitUntil(() => held.isHeld(), 'Codebook variables(1) is held', 2_000)
+  // variables(1) is already ahead of learner's scopes(2) in lldb-dap's FIFO queue.
+  harness.sendFromLearner({
+    seq: 906,
+    type: 'request',
+    command: 'scopes',
+    arguments: { frameId: 2 },
+  })
+  held.releaseOne()
+  await settleAnswers()
+  held.release()
+  await declaredOrFailed(harness.heard)
+
+  // Assert
+  assert.deepEqual(harness.heard.failed, [])
+  const capture = harness.heard.declared[0]?.capture
+  assert.deepEqual(plain(capture?.facts), [
+    {
+      path: 'export_name',
+      mode: 'value',
+      display: '"usedOnlyHere"',
+      type: '&str',
+    },
+    {
+      path: 'module.path',
+      mode: 'value',
+      display: '"src/lib.rs"',
+      type: '&str',
+    },
+  ])
+  assert.equal(capture?.unavailableReason, undefined)
+  assert.deepEqual(plain(capture?.replaySnapshot?.variables), [
+    {
+      name: 'export_name',
+      value: '"usedOnlyHere"',
+      type: '&str',
+      children: [],
+    },
+    {
+      name: 'module',
+      value: '{path:"src/lib.rs"}',
+      type: 'fallow_core::Module',
+      children: [2],
+    },
+    { name: 'path', value: '"src/lib.rs"', type: '&str', children: [] },
+  ])
+})
+
+// Value: protects=even when no replay history records the run (`capturesReplay: false`), an intervening learner `scopes(otherFrame)` omits unverified live facts instead of reporting caller values as the stopped function's (Cycle 0177 Task 1); fails_when=the frame guard only activates for replay captures; seam=real adapter + gate + debugger; no_claim=how chat words unavailableReason
+test('when no history records the run, an intervening learner scopes request still omits unverified live facts', async () => {
+  // Arrange
+  const harness = await launchHarness({
+    stops: [STOP_WITH_FIELD],
+    capturesReplay: false,
+    script: sharedLocalsSlotScript(),
+  })
+  const held = harness.dap.holdFirst((request) => request.command === 'scopes')
+
+  // Act
+  pauseAt(harness.dap, STOP_WITH_FIELD)
+  await waitUntil(() => held.isHeld(), 'Codebook scopes(1) is held', 2_000)
+  harness.sendFromLearner({
+    seq: 907,
+    type: 'request',
+    command: 'scopes',
+    arguments: { frameId: 2 },
+  })
+  held.releaseOne()
+  await settleAnswers()
+  held.release()
+  await declaredOrFailed(harness.heard)
+
+  // Assert
+  assert.deepEqual(harness.heard.failed, [])
+  const capture = harness.heard.declared[0]?.capture
+  assert.deepEqual(plain(capture?.facts), [])
+  assert.deepEqual(plain(capture?.unavailableFacts), [
+    'value:export_name',
+    'value:module.path',
+  ])
+  assert.equal(capture?.unavailableReason, LOCALS_FRAME_CHANGED_REASON)
+  assert.equal(capture?.replaySnapshot, undefined)
+})
+
+// Value: protects=when a frame exposes multiple allowlisted scopes (`Arguments` + `Locals`) and the learner selects another frame between the first and second top-level scope reads, every earlier fact and opened child is dropped together so mixed-frame state is never recorded (Cycle 0177 Task 1); fails_when=only the second scope fails while the first scope's fact survives alongside `frame-changed`; seam=real adapter + gate + debugger; no_claim=whether lldb-dap itself emits a separate Arguments scope
+test('a frame change between two top-level scope reads drops all facts and marks replay locals frame-changed', async () => {
+  // Arrange
+  const multiScopeScript: Partial<FakeDapScript> = {
+    scopes: [
+      { name: 'Arguments', variablesReference: 10, expensive: false },
+      { name: 'Locals', variablesReference: 1, expensive: false },
+    ],
+    variables: {
+      10: [
+        {
+          name: 'module',
+          value: '{path:"src/lib.rs"}',
+          type: 'fallow_core::Module',
+          variablesReference: 7,
+        },
+      ],
+      1: LOCALS.variables![1]!,
+      7: LOCALS.variables![7]!,
+    },
+    onScopes: (dap, request) => {
+      const frameId = (request.arguments as { frameId?: number } | undefined)
+        ?.frameId
+      const current = dap.variables ?? { ...multiScopeScript.variables }
+      if (frameId === 2)
+        dap.variables = {
+          ...current,
+          1: CALLER_FRAME_LOCALS,
+          10: CALLER_FRAME_LOCALS,
+        }
+    },
+  }
+  const harness = await launchHarness({
+    stops: [STOP_WITH_FIELD],
+    capturesReplay: true,
+    script: multiScopeScript,
+  })
+  // Hold the first `variables` read (`Arguments`, ref 10) while the learner switches to frame 2 before `Locals` (ref 1) is read.
+  const held = harness.dap.holdFirst(
+    (request) =>
+      request.command === 'variables' &&
+      (request.arguments as { variablesReference?: number } | undefined)
+        ?.variablesReference === 10,
+  )
+
+  // Act
+  pauseAt(harness.dap, STOP_WITH_FIELD)
+  await waitUntil(() => held.isHeld(), 'Arguments variables(10) is held', 2_000)
+  harness.sendFromLearner({
+    seq: 908,
+    type: 'request',
+    command: 'scopes',
+    arguments: { frameId: 2 },
+  })
+  held.release()
+  await declaredOrFailed(harness.heard)
+
+  // Assert
+  assert.deepEqual(harness.heard.failed, [])
+  const capture = harness.heard.declared[0]?.capture
+  assert.deepEqual(plain(capture?.facts), [])
+  assert.deepEqual(plain(capture?.unavailableFacts), [
+    'value:export_name',
+    'value:module.path',
+  ])
+  assert.equal(capture?.unavailableReason, LOCALS_FRAME_CHANGED_REASON)
+  assert.deepEqual(plain(capture?.replaySnapshot?.variables), [])
+  assert.deepEqual(plain(capture?.replaySnapshot?.frames[0]?.scopes), [
+    {
+      name: 'Locals',
+      variables: [],
+      unavailable: LOCALS_FRAME_CHANGED_SCOPE,
+    },
   ])
 })

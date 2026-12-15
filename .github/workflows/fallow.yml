@@ -128,7 +128,7 @@ jobs:
   analyses:
     # The other free local Fallow analyses, side by side in one job (parallel steps) instead of a job each: the plan
     # runs 20 jobs at once. audit gates the change against its base with the committed baselines; flags, security,
-    # similar-code and suppressions are candidate or discovery output for the job summary and never fail the job.
+    # similar-code, suppressions and decision-surface are candidate or discovery output for the job summary and never fail the job.
     name: Fallow analyses
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -190,3 +190,9 @@ jobs:
                 pnpm --dir extension exec fallow suppressions --summary || echo "fallow suppressions ended with $?"
                 echo '```'
               } >> "$GITHUB_STEP_SUMMARY"
+
+          - name: Report fallow decision surface
+            run: |
+              echo '## Fallow decision surface (advisory)' >> "$GITHUB_STEP_SUMMARY"
+              pnpm --dir extension exec fallow decision-surface --base "$FALLOW_AUDIT_BASE" --format markdown >> "$GITHUB_STEP_SUMMARY" ||
+                echo "::warning::fallow decision-surface ended with $?"

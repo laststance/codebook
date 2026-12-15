@@ -24,11 +24,11 @@ import { recordedPath } from './recordedPath'
 import { redactSecretText } from './redactSecretText'
 
 /**
- * Why the Locals scope of a stopped frame holds no value: its list (or the frame's `scopes`) was not answered in time, or was answered with an error; the debugger reported no Locals scope; or the list answered but a read of a declared value did not answer in time, so the stop's reads recorded no value at all.
+ * Why the Locals scope of a stopped frame holds no value: its list (or the frame's `scopes`) was not answered in time, or was answered with an error; the debugger reported no Locals scope; the list answered but a read of a declared value did not answer in time, so the stop's reads recorded no value at all; or another stack frame was selected before Codebook's top-level scope read reached `lldb-dap`, so none of the other frame's locals were recorded.
  * Set by {@link VscodeRustLldbDebugger} in {@link RustStopReads.locals}; each word has one fixed sentence here.
  */
 export type RustLocalsNotListed =
-  'timeout' | 'refused' | 'no-locals-scope' | 'value-timeout'
+  'timeout' | 'refused' | 'no-locals-scope' | 'value-timeout' | 'frame-changed'
 
 /**
  * What a declared stop of a rust-test run already read, kept for its replay snapshot: the attribution's one `stackTrace` and the facts read's `scopes` and `variables` answers. Nothing in it was requested for the replay alone.
@@ -81,6 +81,8 @@ const LOCALS_NOT_LISTED: Readonly<
   'no-locals-scope': 'The debugger listed no locals scope for this function.',
   'value-timeout':
     'A declared value of this function was not read in time, so none of its locals were recorded.',
+  'frame-changed':
+    'Another stack frame was selected while reading the locals of this function, so none were recorded.',
   'too-many': `This function had more than ${RUST_REPLAY_DEBUG_MAX_VARIABLES.toLocaleString('en-US')} locals, so none were recorded.`,
 }
 

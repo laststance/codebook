@@ -131,6 +131,8 @@ export type ClaimedLldbLaunch = {
   isCurrentPause(generation: number): boolean
   /** Whether that pause is still current and Codebook's to resume: no Debug Console command ran at it ({@link LldbSessionGate.mayCodebookResume}). */
   mayCodebookResume(generation: number): boolean
+  /** Whether a tagged Codebook scope `variables` read at `generation` was refused because another frame's `scopes` ran first ({@link LldbSessionGate.wasScopeReadFrameChanged}). */
+  wasScopeReadFrameChanged(generation: number, readId: number): boolean
 }
 
 /** Pending launch registration returned by {@link LldbDebugAdapterHost.registerLaunch}. */
@@ -590,6 +592,18 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   /**
+   * Says whether one of Codebook's top-level scope `variables` reads at `generation` was refused because another stack frame's `scopes` ran first ({@link LldbSessionGate.wasScopeReadFrameChanged}).
+   * Called through {@link ClaimedLldbLaunch.wasScopeReadFrameChanged} by {@link VscodeRustLldbDebugger}.
+   * @param generation - The generation of the pause's `paused` notice.
+   * @param readId - The read id Codebook sent with the scope read.
+   * @returns `true` while that pause is current and `readId` was refused for a frame change.
+   * @example adapter.wasScopeReadFrameChanged(1, 1) // => true after learner selected another frame before Codebook read Locals
+   */
+  wasScopeReadFrameChanged(generation: number, readId: number): boolean {
+    return this.gate.wasScopeReadFrameChanged(generation, readId)
+  }
+
+  /**
    * Polls until the spawned `lldb-dap` process group is gone or the monotonic clock reaches `until`.
    * Called by {@link InlineLldbDebugAdapter.terminateOwnedTree} after each signal.
    * @param until - Monotonic `performance.now()` deadline for this signal's wait window.
@@ -931,6 +945,8 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
       targetEvidence: () => adapter.targetEvidence(),
       isCurrentPause: (generation) => adapter.isCurrentPause(generation),
       mayCodebookResume: (generation) => adapter.mayCodebookResume(generation),
+      wasScopeReadFrameChanged: (generation, readId) =>
+        adapter.wasScopeReadFrameChanged(generation, readId),
     })
     return new this.editor.DebugAdapterInlineImplementation(adapter)
   }

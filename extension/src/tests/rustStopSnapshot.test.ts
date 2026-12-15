@@ -447,6 +447,32 @@ test('a refused Locals list and a timed-out value read record no value and their
   ])
 })
 
+// Value: protects=a stop whose top-level scope read was skipped because another stack frame was selected records the Locals scope with no variables and its fixed sentence while keeping source and stack intact (Cycle 0177 Task 1); fails_when=frame-changed leaks opened children, emits another reason's sentence, or fails the replay schema; seam=buildRustStopSnapshot + replayDebugSnapshotSchema; no_claim=when VscodeRustLldbDebugger emits frame-changed (rustLaunchAndPause5)
+test('a frame-changed Locals read records no variables, omits opened children, and uses its fixed reason', () => {
+  // Arrange
+  const input = snapshotInput({
+    reads: {
+      frames: [TOP, TEST_CALLER],
+      locals: { notListed: 'frame-changed' },
+      opened: OPENED,
+    },
+  })
+
+  // Act
+  const snapshot = buildRustStopSnapshot(input)
+
+  // Assert
+  assert.equal(replayDebugSnapshotSchema.safeParse(snapshot).success, true)
+  assert.equal(snapshot?.frames.length, 2)
+  assert.deepEqual(localsScopeOf(snapshot), {
+    name: 'Locals',
+    variables: [],
+    unavailable:
+      'Another stack frame was selected while reading the locals of this function, so none were recorded.',
+  })
+  assert.deepEqual(snapshot?.variables, [])
+})
+
 // protects=a frame with more locals than the snapshot keeps reads its Locals as not listed instead of a list cut in the middle (design 10.1, RUST_REPLAY_DEBUG_MAX_VARIABLES 256); fails_when=the first 256 locals are kept as if they were all; no_claim=the bound's final value (the native check sets it)
 test('a frame with more locals than the bound records none of them', () => {
   // Arrange

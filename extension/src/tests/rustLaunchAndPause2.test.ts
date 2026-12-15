@@ -12,6 +12,7 @@ import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustTestCapture } from '../rustTestRuntimeTypes'
 import {
+  CODEBOOK_SCOPE_FRAME_ARGUMENT,
   LldbSessionGate,
   type LldbGateNotice,
   type LldbGateStop,
@@ -935,4 +936,81 @@ test('a breakpoint reported under another spelling of the stop file binds the st
   } finally {
     await removeTestFolder(folder)
   }
+})
+
+// Value: protects=LldbSessionGate strips CODEBOOK_SCOPE_FRAME_ARGUMENT when forwarding matching top-level scope reads, refuses with wasScopeReadFrameChanged=true after another frame's `scopes` or a missing/non-integer `frameId`, and refuses with wasScopeReadFrameChanged=false once the pause ended or moved to a new generation (Cycle 0177 Task 1); fails_when=the internal argument leaks to lldb-dap, a non-integer frameId keeps the previous frame active, or a frame-change marker leaks across pause generations; seam=direct LldbSessionGate state machine; no_claim=how lldb-dap itself handles scopes
+test('LldbSessionGate guards tagged scope reads by active scopes frameId and resets across pause generations', () => {
+  // Arrange
+  const gate = gatePausedAtStopZero()
+  const taggedRead = (
+    seq: number,
+    generation: number,
+    frameId: number,
+    readId: number,
+  ) =>
+    editorRequest(seq, 'variables', {
+      variablesReference: 1,
+      [CODEBOOK_SCOPE_FRAME_ARGUMENT]: { generation, frameId, readId },
+    })
+
+  // Act & Assert 1: before any `scopes` at generation 1, a tagged read is refused as frame-changed.
+  const beforeScopes = gate.admitRequest(taggedRead(10, 1, 1, 1)).admission
+  assert.equal(beforeScopes.kind, 'refuse')
+  assert.equal(gate.wasScopeReadFrameChanged(1, 1), true)
+
+  // Act & Assert 2: matching `scopes(1)` lets tagged read through with internal argument stripped.
+  const scopesOne = gate.admitRequest(
+    editorRequest(11, 'scopes', { frameId: 1 }),
+  ).admission
+  assert.equal(scopesOne.kind, 'forward')
+  const matching = gate.admitRequest(taggedRead(12, 1, 1, 2)).admission
+  assert.deepEqual(matching, {
+    kind: 'forward',
+    request: {
+      seq: 12,
+      type: 'request',
+      command: 'variables',
+      arguments: { variablesReference: 1 },
+    },
+  })
+  assert.equal(gate.wasScopeReadFrameChanged(1, 2), false)
+
+  // Act & Assert 3: intervening `scopes(2)` refuses tagged read for frame 1 and records readId 3.
+  gate.admitRequest(editorRequest(13, 'scopes', { frameId: 2 }))
+  const afterOtherFrame = gate.admitRequest(taggedRead(14, 1, 1, 3)).admission
+  assert.equal(afterOtherFrame.kind, 'refuse')
+  assert.equal(gate.wasScopeReadFrameChanged(1, 3), true)
+
+  // Act & Assert 4: malformed `scopes` (missing/non-integer frameId) clears active frame fail-closed.
+  gate.admitRequest(editorRequest(15, 'scopes', { frameId: 1 }))
+  gate.admitRequest(editorRequest(16, 'scopes', { frameId: 1.5 }))
+  const afterMalformedScopes = gate.admitRequest(
+    taggedRead(17, 1, 1, 4),
+  ).admission
+  assert.equal(afterMalformedScopes.kind, 'refuse')
+  assert.equal(gate.wasScopeReadFrameChanged(1, 4), true)
+
+  // Act & Assert 5: after the pause ends (`continued`), stale tagged read is refused with wasScopeReadFrameChanged=false.
+  gate.observe(
+    dapEvent('continued', { threadId: 1, allThreadsContinued: true }),
+  )
+  const afterResume = gate.admitRequest(taggedRead(18, 1, 1, 5)).admission
+  assert.equal(afterResume.kind, 'refuse')
+  assert.equal(gate.wasScopeReadFrameChanged(1, 5), false)
+  assert.equal(gate.wasScopeReadFrameChanged(1, 3), false)
+
+  // Act & Assert 6: a new pause (generation 2) starts with a clean activeScopesFrameId and empty frameChangedScopeReads.
+  gate.observe(
+    dapEvent('stopped', {
+      reason: 'breakpoint',
+      threadId: 1,
+      hitBreakpointIds: [1],
+    }),
+  )
+  const genTwoBeforeScopes = gate.admitRequest(
+    taggedRead(19, 2, 1, 6),
+  ).admission
+  assert.equal(genTwoBeforeScopes.kind, 'refuse')
+  assert.equal(gate.wasScopeReadFrameChanged(2, 6), true)
+  assert.equal(gate.wasScopeReadFrameChanged(1, 3), false)
 })

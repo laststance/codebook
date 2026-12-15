@@ -2011,8 +2011,8 @@ test('the Fallow workflow measures health in three shards and merges them into o
   )
 })
 
-// Value: protects=the owner's rule that every free local Fallow analysis runs in CI: audit gates the change against its base with the committed baselines, and flags, security, similar-code and suppressions run beside it in one job's parallel steps and only report; fails_when=an analysis leaves the workflow, audit stops gating (a fallback after it, or a pipe to tee without the pipefail of an explicit bash shell) or loses its base or baselines, a reporting analysis can fail the job, or the analyses move into jobs of their own; why_new=Cycle 0073 dependency step (owner rule of 2026-11-02); seam=the text of .github/workflows/fallow.yml; no_claim=that GitHub runs the parallel group, that the similar-code model downloads on the runner, or what each analysis finds (CI shows those)
-test('the Fallow workflow runs audit as a gate and flags, security, similar-code and suppressions as reports, in parallel steps of one job', async () => {
+// Value: protects=the owner's rule that every free local Fallow analysis runs in CI: audit gates the change against its base with the committed baselines, and flags, security, similar-code, suppressions and decision-surface run beside it in one job's parallel steps and only report; fails_when=an analysis leaves the workflow, audit stops gating (a fallback after it, or a pipe to tee without the pipefail of an explicit bash shell) or loses its base or baselines, a reporting analysis can fail the job, or the analyses move into jobs of their own; why_new=Cycle 0073 dependency step (owner rule of 2026-11-02); Cycle 0177 added fallow decision-surface from Fallow 3.58.0; seam=the text of .github/workflows/fallow.yml; no_claim=that GitHub runs the parallel group, that the similar-code model downloads on the runner, or what each analysis finds (CI shows those)
+test('the Fallow workflow runs audit as a gate and flags, security, similar-code, suppressions and decision-surface as reports, in parallel steps of one job', async () => {
   // Arrange
   const workflow = await repositoryText('.github/workflows/fallow.yml')
   const analysesJob = workflow.slice(workflow.indexOf('\n  analyses:\n'))
@@ -2046,6 +2046,7 @@ test('the Fallow workflow runs audit as a gate and flags, security, similar-code
     'Report fallow security candidates',
     'Report fallow similar code',
     'Report fallow suppressions',
+    'Report fallow decision surface',
   ])
   assert.match(
     steps['Run fallow audit'],
@@ -2067,6 +2068,10 @@ test('the Fallow workflow runs audit as a gate and flags, security, similar-code
   assert.match(
     steps['Report fallow suppressions'],
     /fallow suppressions[^\n]*\|\|/,
+  )
+  assert.match(
+    steps['Report fallow decision surface'],
+    /fallow decision-surface --base "\$FALLOW_AUDIT_BASE"[^\n]*\|\|/,
   )
 })
 
