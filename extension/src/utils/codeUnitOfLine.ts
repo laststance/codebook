@@ -3,19 +3,19 @@ import {
   WIKI_CONTEXT_UNIT_LINE_LIMIT,
 } from '../constants'
 
-/** A line that begins a `function`, `class`, `interface`, `enum`, `namespace`, `module` or `type` declaration, after any `export`, `default`, `declare`, `abstract`, `async` or `const`. */
+/** A line that begins a JS/TS `function`, `class`, `interface`, `enum`, `namespace`, `module` or `type` declaration, or a Rust `fn`, `struct`, `enum`, `trait`, `impl`, `mod`, `macro_rules!`, `pub type`, `pub const` or typed `static` declaration. */
 const DECLARATION_START =
-  /^(?:(?:export|default|declare|abstract|async|const)\s+)*(?:function|class|interface|enum|namespace|module|type)\b/
-/** A line that begins a control-flow statement, also after the `}` of the branch before it; such a line on its own brings no unit. */
+  /^(?:(?:export|default|declare|abstract|async|const)\s+)*(?:function|class|interface|enum|namespace|module|type)\b|^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|const|async|unsafe|extern(?:\s+"[^"]*")?)\s+)*(?:fn|struct|trait|impl|mod)\b|^pub(?:\s*\([^)]*\))?\s+(?:enum|type|const)\b|^(?:pub(?:\s*\([^)]*\))?\s+)?static\s+(?:mut\s+)?[A-Za-z_]\w*\s*:|^macro_rules!\s/
+/** A line that begins a control-flow statement (including Rust `loop` and `match <expr>`), also after the `}` of the branch before it; such a line on its own brings no unit. */
 const CONTROL_FLOW_START =
-  /^(?:\}\s*)?(?:if|else|for|while|switch|try|catch|finally|do)\b/
-/** A signature line at its declaration's indentation still continues it when it starts with one of these characters, as `>(`, `): Store {` or `}: Props) {` do. */
-const SIGNATURE_CONTINUATION_START = /^[)>\]}.?:|&=]/
+  /^(?:\}\s*)?(?:if|else|for|while|switch|try|catch|finally|do|loop)\b|^(?:\}\s*)?match\s+/
+/** A signature line at its declaration's indentation still continues it when it starts with one of these tokens, as `>(`, `): Store {`, `}: Props) {`, Rust `->`, `where` or a standalone `{` after a `where` clause do. */
+const SIGNATURE_CONTINUATION_START = /^[)>\]}.?:|&=]|^->|^where\b|^\{$/
 /** A `{` right after `(`, `[` or `,` opens a destructured parameter or an object argument (`>({`, `run(options, {`), not a block. */
 const OBJECT_ARGUMENT_OPENING = /[([,]\s*\{$/
-/** The name a function or method signature declares, after any modifiers: `createStore` in `export function createStore<`, `read` in `public read(id: string): Item`. */
+/** The name a function or method signature declares, after any modifiers: `createStore` in `export function createStore<`, `read` in `public read(id: string): Item`, `analyze` in `pub fn analyze(`. */
 const DECLARED_NAME =
-  /^(?:(?:export|default|declare|async|public|private|protected|static|abstract|override)\s+)*(?:function\s*\*?\s*)?([A-Za-z_$][\w$]*)\s*[<(]/
+  /^(?:(?:export|default|declare|async|public|private|protected|static|abstract|override)\s+)*(?:function\s*\*?\s*)?([A-Za-z_$][\w$]*)\s*[<(]|^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|const|async|unsafe|extern(?:\s+"[^"]*")?)\s+)*fn\s+(?:r#)?([A-Za-z_]\w*)\s*[<(]/
 
 /** What a declaration scan reports when the block is still open at {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines: the declaration is too long for a whole unit, as opposed to a block that was left by a dedent or a signature that never ends. Cycle 0123 (F3). */
 const DECLARATION_TOO_LONG = 'too-long'
@@ -51,14 +51,18 @@ function opensBlock(line: string): boolean {
 }
 
 /**
- * Tells whether a line is a decorator, such as `@Injectable()` above a class.
+ * Tells whether a line is a decorator or Rust outer attribute, such as `@Injectable()` or `#[inline]` above a declaration.
  * @param line - One source line; `undefined` past either end of the source.
- * @returns `true` when the line's text starts with `@`.
+ * @returns `true` when the line's text starts with `@` or `#[`.
  * @example
  * isDecorator('  @Input()') // => true
+ * isDecorator('  #[inline]') // => true
  */
 function isDecorator(line: string | undefined): boolean {
-  return line?.trim().startsWith('@') ?? false
+  const trimmed = line?.trim()
+  return Boolean(
+    trimmed && (trimmed.startsWith('@') || trimmed.startsWith('#[')),
+  )
 }
 
 /**
@@ -198,8 +202,10 @@ function declaresSameName(
 ): boolean {
   if (next === undefined || indentationOf(next) !== indentationOf(declaration))
     return false
-  const name = DECLARED_NAME.exec(declaration.trim())?.[1]
-  return name !== undefined && DECLARED_NAME.exec(next.trim())?.[1] === name
+  const firstMatch = DECLARED_NAME.exec(declaration.trim())
+  const name = firstMatch?.[1] ?? firstMatch?.[2]
+  const nextMatch = DECLARED_NAME.exec(next.trim())
+  return name !== undefined && (nextMatch?.[1] ?? nextMatch?.[2]) === name
 }
 
 /**

@@ -22,6 +22,8 @@ import {
 import { declaredNamesLineOf } from './declaredNamesLineOf'
 import { replaceExcerptIdsWithPaths } from './replaceExcerptIdsWithPaths'
 import { resolveDeepWikiSource } from './resolveDeepWikiSource'
+import { routeTermLeafName } from './routeIdentifierMember'
+import { rustModuleImportCandidates } from './rustModuleImportCandidates'
 import { selectWikiSourceLines } from './selectWikiSourceLines'
 import { sourceExclusion } from './sourceExclusion'
 import type { WikiEditorScheme } from './wikiEditorSchemeOf'
@@ -121,6 +123,79 @@ function parseStructuredModelObject(response: string): unknown {
   return objects[0]
 }
 
+/**
+ * Resolves JS/TS relative and `@/` import specifiers of one named source against indexed candidates.
+ * Called by {@link importTargetsForNamedSources}.
+ *
+ * @param source - Directly named non-Rust source candidate.
+ * @param indexed - Hash-verified Wiki candidates keyed by repository path.
+ * @returns Matched target candidates in source order.
+ *
+ * @example
+ * jsImportTargetsOf(source, indexed) // => [dbCandidate]
+ */
+function jsImportTargetsOf(
+  source: SourceCandidate,
+  indexed: ReadonlyMap<string, SourceCandidate>,
+): SourceCandidate[] {
+  const targets: SourceCandidate[] = []
+  const imports = source.lines.join('\n').matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)
+  for (const imported of imports) {
+    const specifier = imported[1]
+    if (
+      !specifier?.startsWith('@/') &&
+      !specifier?.startsWith('./') &&
+      !specifier?.startsWith('../')
+    )
+      continue
+    const modulePath = specifier.startsWith('@/')
+      ? specifier.slice(2)
+      : posix.normalize(posix.join(posix.dirname(source.path), specifier))
+    const target = [
+      '.ts',
+      '.tsx',
+      '.js',
+      '.jsx',
+      '/index.ts',
+      '/index.tsx',
+      '/index.js',
+      '/index.jsx',
+    ]
+      .map((suffix) => indexed.get(`${modulePath}${suffix}`))
+      .find((candidate) => candidate !== undefined)
+    if (target && !targets.includes(target)) targets.push(target)
+  }
+  return targets
+}
+
+/**
+ * Resolves Rust `mod`, `use crate::`, `use self::` and `use super::` targets of one named `.rs` source against indexed candidates.
+ * Called by {@link importTargetsForNamedSources}.
+ *
+ * @param source - Directly named `.rs` source candidate.
+ * @param indexed - Hash-verified Wiki candidates keyed by repository path.
+ * @returns Matched target candidates in source order.
+ *
+ * @example
+ * rustImportTargetsOf(source, indexed) // => [semverRangeCandidate]
+ */
+function rustImportTargetsOf(
+  source: SourceCandidate,
+  indexed: ReadonlyMap<string, SourceCandidate>,
+): SourceCandidate[] {
+  const targets: SourceCandidate[] = []
+  for (const group of rustModuleImportCandidates(
+    source.path,
+    source.lines.join('\n'),
+  )) {
+    const target = group
+      .map((candidatePath) => indexed.get(candidatePath))
+      .find((candidate) => candidate !== undefined)
+    if (target && !targets.includes(target)) targets.push(target)
+  }
+  return targets
+}
+
 /** Keeps a directly named source's indexed local imports available when ranking alone would hide its implementation. @param question - Learner question. @param candidates - Hash-verified Wiki sources. @example importTargetsForNamedSources('How does app/lib/data.ts use db?', candidates) // => [dbIndexCandidate] */
 function importTargetsForNamedSources(
   question: string,
@@ -132,33 +207,11 @@ function importTargetsForNamedSources(
   const targets: SourceCandidate[] = []
   for (const source of candidates) {
     if (!question.includes(source.path)) continue
-    const imports = source.lines
-      .join('\n')
-      .matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)
-    for (const imported of imports) {
-      const specifier = imported[1]
-      if (
-        !specifier?.startsWith('@/') &&
-        !specifier?.startsWith('./') &&
-        !specifier?.startsWith('../')
-      )
-        continue
-      const modulePath = specifier.startsWith('@/')
-        ? specifier.slice(2)
-        : posix.normalize(posix.join(posix.dirname(source.path), specifier))
-      const target = [
-        '.ts',
-        '.tsx',
-        '.js',
-        '.jsx',
-        '/index.ts',
-        '/index.tsx',
-        '/index.js',
-        '/index.jsx',
-      ]
-        .map((suffix) => indexed.get(`${modulePath}${suffix}`))
-        .find((candidate) => candidate !== undefined)
-      if (target && !targets.includes(target)) targets.push(target)
+    const found = source.path.toLowerCase().endsWith('.rs')
+      ? rustImportTargetsOf(source, indexed)
+      : jsImportTargetsOf(source, indexed)
+    for (const target of found) {
+      if (!targets.includes(target)) targets.push(target)
     }
   }
   return targets.slice(0, WIKI_SOURCE_MATCH_LIMIT)
@@ -189,9 +242,9 @@ function routeCandidateList(ranked: SourceCandidate[]): OfferedList {
   return { text: `[${entries.join(',')}]`, paths }
 }
 
-/** A path that supports a package's code rather than implementing it: examples, documentation, tests, mocks, fixtures, scripts and integrations. {@link pageRouteList} offers a page's other sources first, so a cut keeps the implementation. */
+/** A path that supports a package's code rather than implementing it: examples, documentation, tests, benchmarks, mocks, fixtures, scripts and integrations. {@link pageRouteList} offers a page's other sources first, so a cut keeps the implementation. */
 const SUPPORTING_PATH =
-  /(?:^|\/)(?:examples?|docs?|tests?|__tests__|__mocks__|fixtures?|e2e|scripts|integrations)\/|\.(?:test|spec|bench)\.[cm]?[jt]sx?$/i
+  /(?:^|\/)(?:examples?|docs?|tests?|bench(?:es)?|__tests__|__mocks__|fixtures?|e2e|scripts|integrations)\/|\.(?:test|spec|bench)\.[cm]?[jt]sx?$|(?:^|\/)(?:tests|benches)\.rs$|_(?:tests?|bench(?:es)?)\.rs$/i
 
 /**
  * A page's sources that are verified question candidates, best match to the question (its candidate score) first; among equal scores implementation sources come before supporting ones, and the page's own order stays. So a cut keeps the best match, even a documentation source, and otherwise the implementation.
@@ -437,11 +490,11 @@ function routePromptOf(
 }
 
 /**
- * The code identifiers a route reply names for choosing excerpt lines: up to {@link WIKI_ROUTE_TERM_LIMIT} identifier-shaped strings (letters, digits, `_`, `$` and dots, starting with a letter, `_` or `$`, {@link WIKI_ROUTE_TERM_MIN_CHARS} to {@link WIKI_ROUTE_TERM_MAX_CHARS} characters), lowercased as the question's own terms are, each once. A dotted name also gives its last part, as a call site spells it (`this.fetchQuery` for `QueryClient.fetchQuery`). Anything else is ignored.
+ * The code identifiers a route reply names for choosing excerpt lines: up to {@link WIKI_ROUTE_TERM_LIMIT} identifier-shaped strings (letters, digits, `_`, `$`, `.` and Rust `::`, starting with a letter, `_` or `$`, {@link WIKI_ROUTE_TERM_MIN_CHARS} to {@link WIKI_ROUTE_TERM_MAX_CHARS} characters), lowercased as the question's own terms are, each once. A dotted or `::`-qualified name also gives its last part, as a call site or declaration spells it (`this.fetchQuery` for `QueryClient.fetchQuery`, `fn build` for `ModuleGraph::build`). Anything else is ignored.
  * Called by {@link routedSources}.
  * @param route - The parsed route reply.
- * @returns The identifiers, in reply order, each dotted one followed by its last part.
- * @example routeTermsOf({ paths: [], terms: ['QueryClient.fetchQuery', 'x', '<b>', 7] }) // => ['queryclient.fetchquery', 'fetchquery']
+ * @returns The identifiers, in reply order, each qualified one followed by its last part.
+ * @example routeTermsOf({ paths: [], terms: ['QueryClient.fetchQuery', 'ModuleGraph::build', 'x', '<b>', 7] }) // => ['queryclient.fetchquery', 'fetchquery', 'modulegraph::build', 'build']
  */
 function routeTermsOf(route: object): string[] {
   if (!('terms' in route) || !Array.isArray(route.terms)) return []
@@ -451,15 +504,15 @@ function routeTermsOf(route: object): string[] {
         typeof term === 'string' &&
         term.length >= WIKI_ROUTE_TERM_MIN_CHARS &&
         term.length <= WIKI_ROUTE_TERM_MAX_CHARS &&
-        /^[A-Za-z_$][\w$.]*$/.test(term),
+        /^[A-Za-z_$][\w$.]*(?:::[A-Za-z_$][\w$.]*)*$/.test(term),
     )
     .slice(0, WIKI_ROUTE_TERM_LIMIT)
     .map((term) => term.toLowerCase())
   return [
     ...new Set(
       identifiers.flatMap((term) => {
-        const member = term.slice(term.lastIndexOf('.') + 1)
-        // A dotted name is searched by its last part too, which is how the code calls it.
+        const member = routeTermLeafName(term)
+        // A dotted or `::`-qualified name is searched by its last part too, which is how the code declares or calls it.
         return member !== term && member.length >= WIKI_ROUTE_TERM_MIN_CHARS
           ? [term, member]
           : [term]

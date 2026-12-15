@@ -882,3 +882,26 @@ test('source discovery refuses a repository whose tracked listing outgrows the G
     "Repository's tracked file listing is larger than 33554432 bytes; no partial source catalog was returned.",
   )
 })
+
+// Value: protects=Cargo workspace source discovery: generated build scripts under `target/` (at workspace root or inside a crate) never pollute the eligible source catalog or leak into Wiki citations; fails_when=`target` is omitted from REPOSITORY_EXCLUDED_DIRECTORIES so Cargo build output `.rs` files appear as eligible repository sources; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (real Git); no_claim=whether a repository's `.gitignore` excludes `target/`
+test('source discovery excludes Cargo target directories at the repository root and inside workspace crates', async (context) => {
+  // Arrange
+  const { sources, track } = await sourceHarness(context)
+  for (const path of [
+    'crates/core/src/lib.rs',
+    'target/debug/deps/generated.rs',
+    'crates/cli/target/release/bindings.rs',
+  ])
+    await track(path, 'pub fn generated() -> u32 { 1 }\n')
+
+  // Act
+  const page = await sources.list()
+
+  // Assert
+  assert.deepEqual(page.files, ['crates/core/src/lib.rs'])
+  assert.equal(page.eligibleCount, 1)
+  assert.equal(page.trackedCount, 3)
+  assert.deepEqual(page.excluded, {
+    'generated-or-dependency': 2,
+  })
+})

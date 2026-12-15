@@ -13,6 +13,7 @@ import {
 import { codeUnitOfLine, longDeclarationHeadOfLine } from './codeUnitOfLine'
 import { declaresPriorityTerm } from './declaresPriorityTerm'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
+import { isQualifiedRouteMember } from './routeIdentifierMember'
 
 /** What one long source's excerpt build shares between its admission steps. */
 interface ExcerptBuild {
@@ -117,10 +118,9 @@ function scoreLine(
   const matched = priorityTerms.filter((term) =>
     matchesRouteIdentifier(lower, term),
   )
-  // A member that is the last part of a matched dotted identifier is the same match.
+  // A member that is the last part of a matched dotted or Rust `::`-qualified identifier is the same match.
   const distinct = matched.filter(
-    (term) =>
-      !matched.some((other) => other !== term && other.endsWith(`.${term}`)),
+    (term) => !matched.some((other) => isQualifiedRouteMember(other, term)),
   )
   const declarationBonus = declaresPriorityTerm(line, priorityTerms)
     ? (priorityTerms.length + 1) * priorityWeight

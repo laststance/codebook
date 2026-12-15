@@ -1,8 +1,15 @@
-import { DECLARATION_MODIFIERS } from './declarationHead'
+import {
+  DECLARATION_MODIFIERS,
+  RUST_DECLARATION_PREFIX,
+} from './declarationHead'
 
 /** A `function` or `class` declaration: the name follows the keyword, after whitespace or a generator `*` (`function run`, `function* run`, `function*run`, `class Store`; `class extends X` has none). `functionName(a) {` is no declaration of this kind: it is a method head. */
 const FUNCTION_OR_CLASS_DECLARATION = new RegExp(
   `^${DECLARATION_MODIFIERS}(?:function(?:\\s*\\*\\s*|\\s+)|class\\s+(?!extends\\b))([\\w$]+)`,
+)
+/** A Rust function, struct, enum, trait, module, declarative macro or public type alias declaration (`pub async fn analyze`, `pub(crate) struct ModuleGraph`, `macro_rules! define_rule`, `pub type FileId = u32`). Strips any leading `r#` raw-identifier prefix. */
+const RUST_ITEM_DECLARATION = new RegExp(
+  `^(?:${RUST_DECLARATION_PREFIX}(?:(?:fn|struct|trait|mod)\\s+|macro_rules!\\s+)|(?:pub(?:\\s*\\([^)]*\\))?\\s+)?enum\\s+|pub(?:\\s*\\([^)]*\\))?\\s+type\\s+)(?:r#)?([A-Za-z_]\\w*)`,
 )
 /** A parameter list of a function value: parentheses with one level of nested parentheses (`(cb: (v: string) => void)`). */
 const PARAMETER_LIST = '\\((?:[^()]|\\([^()]*\\))*\\)'
@@ -40,6 +47,7 @@ const NON_METHOD_NAMES = new Set([
 function declaredNameOfLine(text: string): string | undefined {
   const keywordName =
     FUNCTION_OR_CLASS_DECLARATION.exec(text)?.[1] ??
+    RUST_ITEM_DECLARATION.exec(text)?.[1] ??
     FUNCTION_VALUE_DECLARATION.exec(text)?.[1]
   if (keywordName) return keywordName
   return methodNameOf(text)

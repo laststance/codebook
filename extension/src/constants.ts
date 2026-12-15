@@ -2061,6 +2061,7 @@ export const REPOSITORY_EXCLUDED_DIRECTORIES = [
   'coverage',
   'artifacts',
   'vendor',
+  'target',
 ] as const
 export const BOOK_SCHEMA_VERSION = 1
 export const BOOK_SCHEMA_VERSION_V2 = 2
