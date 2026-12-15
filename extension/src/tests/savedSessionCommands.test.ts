@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import type { SavedSessionRemoval } from '../runtimeSupport/savedSessionSetupTypes'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type * as SavedSessionCommands from '../savedSessionCommands'
 
 import { defer } from './utils/defer'
@@ -205,9 +206,12 @@ test('SIGN_IN_REQUIRED shows one notice with the reason text, and its button sta
   context.after(() => installed.dispose())
   // Act
   installed.showSignInRequired('redirected-to-sign-in')
-  // The setup reads the sign-in routes from disk before it starts, so the start is awaited, not guessed.
-  for (let turn = 0; turn < 500 && !calls.includes('startServer'); turn += 1)
-    await settle()
+  // The setup reads the sign-in routes from disk before it starts, so wait on its observable state instead of spinning setImmediate turns.
+  await waitUntil(
+    () => calls.includes('startServer'),
+    'the sign-in notice button started the setup server',
+    5_000,
+  )
   // Assert
   // Exactly one notice names the expired session; the setup it started raises its own, different notices.
   assert.equal(
@@ -686,7 +690,11 @@ test('a setup started from the sign-in notice that cannot start tells the learne
 
   // Act
   installed.showSignInRequired('no-saved-session')
-  await settle()
+  await waitUntil(
+    () => notices.length >= 2,
+    'the failed sign-in notice setup showed its error notice',
+    5_000,
+  )
 
   // Assert
   assert.deepEqual(notices, [
