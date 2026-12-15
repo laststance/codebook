@@ -108,6 +108,37 @@ test('the bundled skill ends a Rust test run with its saved explanation on API 1
   )
 })
 
+// Value: protects=the bundled skill sends a Rust test chat to the README Masked values list instead of only seven words, so a chat knows names like api_key also read [masked] (isSecretName); fails_when=the Rust test paragraph lists only the old seven words or drops the Masked values pointer; no_claim=which names isSecretName masks (secret name tests)
+test('the bundled skill points a Rust test run to the Masked values list for names masked by name', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
+  const sevenWords =
+    '`token`, `tokens`, `secret`, `password`, `cookie`, `session` or `credential`'
+
+  // Assert
+  assert.match(
+    skill,
+    /\*\*Rust test runs \(API 1\.52\)\.\*\*[^\n]*the \*\*Masked values\*\* section of Codebook's README lists those names, for example a name ending in `token`, `tokens`, `password` or `session`, or `api_key`/,
+  )
+  assert.equal(skill.includes(sevenWords), false)
+})
+
+// Value: protects=a Rust test chat does not doubt that its replay was saved when studyOutcome and recordedStudyOutcome read pending while open or not-demonstrated after codebook_stop (service.ts rustTestMaterial writes no study file); fails_when=the Saving a Rust test run paragraph drops that clarification or stops naming rustTest.history, rustTest.learningCoverage and rustTest.captureMissing; no_claim=how the service projects those fields (rustTestServiceHistory tests)
+test('the bundled skill tells a Rust test chat that studyOutcome and recordedStudyOutcome never read demonstrated', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile(
+    'references/test-extension-script-runs.md',
+  )
+
+  // Assert
+  assert.match(
+    skill,
+    /\*\*Saving a Rust test run\.\*\*[^\n]*A Rust test run writes no study file, so `studyOutcome` and `recordedStudyOutcome` never read `demonstrated` for it \(they read `pending` while the run is open and `not-demonstrated` once it is stopped or failed\): read whether its replay is kept from `rustTest\.history` \(`sealed`\) with `rustTest\.learningCoverage` and `rustTest\.captureMissing`, not from those two fields\./,
+  )
+})
+
 // Value: protects=a test on Bun's test runner declared as adapter bun-test, only with API 1.47 or later and Bun ready, and a test on neither runner told as not run instead of answered from source; fails_when=the skill names no runner and the chat declares vitest-node for a bun:test file (refused) or answers a Bun test from source as if it were observed; why_new=Cycle 0156 Task 4 (Issue #392); seam=none; no_claim=which runner a given chat model declares (the native checks show that)
 test("the bundled skill declares bun-test for a test on Bun's test runner only with API 1.47 or later and Bun ready", async () => {
   // Arrange / Act

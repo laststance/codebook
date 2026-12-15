@@ -32,11 +32,11 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'since MCP API 1.53 Codebook records it, so the chat saves its explanation and you keep it as a Rust test replay',
     '- **What is recorded.** From before Cargo builds until the run ends, Codebook records the run in your learning storage',
     'every local of the stopped function as the debugger listed it, with the fields the declared values opened',
-    'A function with more than 256 locals records none of them, a value longer than 4,096 characters reads `[value not shown: longer than 4,096 characters]`',
+    'A function with more than 256 locals records none of them and leaves the replay partial with `This function had more than 256 locals, so none were recorded.`, a value longer than 4,096 characters reads `[value not shown: longer than 4,096 characters]`',
     "as a stop whose locals were listed but whose declared value's read did not answer in time does with `A declared value of this function was not read in time, so none of its locals were recorded.`",
     'of which only its error code and reason word are kept, never its message',
     'The history is sealed as soon as the test exits (the output terminal stays open), when the run fails or is stopped, and at the whole-run limit, where it ends as failed with `run-deadline` even when the test exits a moment later',
-    'the run goes on unrecorded and `rustTest.history` reads `unavailable` with the cause',
+    'When storage is unavailable or full as the run starts, the run goes on unrecorded and `rustTest.history` reads `unavailable` with the cause',
     "reads `failed` (`HISTORY_SEAL_FAILED`) and never holds the run's stop or a new start",
     '`Recording finished · Save learning replay`',
     'Save on a test that exited asks nothing; it keeps the replay and closes the output terminal',
@@ -45,7 +45,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     '`nextActions` offers `save-node-learning` while the explanation does not yet cover every reached stop and the end',
     'The Learning Library lists the run as a Rust test replay',
     'a failing test is complete too, because its failure is what was observed',
-    'values were recorded for the stopped function only, so a caller frame shows none (`Values were recorded for the stopped function only.`); a value the chat did not declare shows its summary as the debugger wrote it during the run (nested at most three levels when Codebook could limit the formatters, see **Where it pauses**) and cannot be opened further (`Not opened during the run.`)',
+    'values were recorded for the stopped function only, so a caller frame shows none (`Values were recorded for the stopped function only.`); a value the chat did not declare shows its summary as the debugger wrote it during the run (nested at most three levels when the formatters load and their `lldb_providers.aggregate_field_summary` is a generator function, see **Where it pauses**) and cannot be opened further (`Not opened during the run.`)',
     '- **Rust test replay**: the learning replay of a Rust crate test run',
     'Codebook contributes its own debug type, `codebook-lldb`, which works the same in VS Code, Cursor, Devin Desktop and Antigravity',
     'On macOS, Developer Mode must be on (`DevToolsSecurity -status`)',
@@ -74,8 +74,8 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     'a name that is a word of JavaScript (`export`, `import`, `class`) is an ordinary Rust name here',
     'the run goes on without the terminal: its events name the cause',
     'a stop whose variables the debugger does not list within 20 seconds is no failure: it reads as reached with its values unavailable',
-    "Codebook limits how deeply the toolchain's formatters nest a struct's summary to three levels, when those formatters load and include the function it limits (`lldb_providers.aggregate_field_summary`)",
-    "When the formatters do not load, or the toolchain's formatters have no such function, a summary reads as the debugger writes it, with no limit.",
+    "Codebook limits how deeply the toolchain's formatters nest a struct's summary to three levels, when the formatters load and their `lldb_providers.aggregate_field_summary` is a generator function",
+    'Otherwise (the formatters do not load, they have no such function, or it is no generator function), a summary reads as the debugger writes it, with no limit.',
     'A line holds one stop: two declared stops on one line of a file',
     'names the system error code (for example `EACCES`) and no path',
     'If you continue or step from a pause before Codebook has read it, Codebook reports nothing of that pause',
@@ -158,7 +158,7 @@ test('the rust-test help states the stop rules and the saved replay without nami
   )
 })
 
-// Value: protects=the rules a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and that a `harness = false` target is refused and not retried; and the learner reads that the macOS library path reaches the test through a recorder the repository's `rustc` builds, and the chat what a recorder compile failure asks; and that the three-level summary limit holds only when the toolchain's formatters load and include the function Codebook limits; fails_when=one of those sentences leaves the help, the skill reference, the recovery text or the README; no_claim=that a chat follows them (the native checks show that)
+// Value: protects=the rules a real chat run showed are stated where the chat and the learner read them: explain a stop before continuing, cite each stop's code in the article, a name bound twice reads unavailable, and that a `harness = false` target is refused and not retried; and the learner reads that the macOS library path reaches the test through a recorder the repository's `rustc` builds, and the chat what a recorder compile failure asks; and that the three-level summary limit holds only when the toolchain's formatters load and their `aggregate_field_summary` is a generator function; fails_when=one of those sentences leaves the help, the skill reference, the recovery text or the README; no_claim=that a chat follows them (the native checks show that)
 test('the help, the skill reference and the README state the stop rules, how the macOS library path is recorded and the harness = false refusal', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -192,19 +192,19 @@ test('the help, the skill reference and the README state the stop rules, how the
       where: 'help',
       text: help.stops.join('\n'),
       phrase:
-        "When the toolchain's formatters load and include the function Codebook limits (`lldb_providers.aggregate_field_summary`), Codebook limits how deeply they nest a struct's summary",
+        "Codebook limits how deeply the toolchain's formatters nest a struct's summary when the formatters load and their `lldb_providers.aggregate_field_summary` is a generator function",
     },
     {
       where: 'help',
       text: help.stops.join('\n'),
       phrase:
-        'otherwise a summary reads as the debugger writes it, with no limit',
+        'otherwise (the formatters do not load, they have no such function, or it is no generator function) a summary reads as the debugger writes it, with no limit',
     },
     {
       where: 'help',
       text: help.stops.join('\n'),
       phrase:
-        'a name whose last word is `token`, `tokens`, `secret`, `password`, `cookie`, `session` or `credential` reads `[masked]` whatever it holds',
+        "by the names the **Masked values** section of Codebook's README lists for every run (for example a name whose last word is `token`, `tokens`, `password` or `session`, or `api_key`): it reads `[masked]` whatever it holds",
     },
     {
       where: 'help',
@@ -349,5 +349,327 @@ test('the rust-test recovery texts name exactly reason words the run modules pro
   assert.deepEqual(
     [...RUST_TEST_END_FAILURE_CODES],
     Object.keys(ERROR_RECOVERY).filter((code) => code.startsWith('RUST_TEST_')),
+  )
+})
+
+/**
+ * Reads one bullet of the README's "Run a Rust crate test" section by its bold title, so a pin checks the sentence where a learner reads it and not a same-named bullet of another profile (the script section has a **Where it pauses** and a **How it ends** too).
+ * @param readme - The packaged README's text.
+ * @param title - The bullet's bold title without its closing period.
+ * @returns The bullet's line; an empty string when the section has no such bullet.
+ * @example rustBullet(readme, 'How it ends').startsWith('- **How it ends.**') // => true
+ */
+function rustBullet(readme: string, title: string): string {
+  const section = readme.slice(readme.indexOf('## Run a Rust crate test'))
+  const sectionEnd = section.indexOf('\n## ', 1)
+  const lines = (
+    sectionEnd === -1 ? section : section.slice(0, sectionEnd)
+  ).split('\n')
+  return (
+    lines.find(
+      (line) =>
+        line.startsWith(`- **${title}.**`) ||
+        line.startsWith(`- **${title}** `),
+    ) ?? ''
+  )
+}
+
+// Value: protects=the three-level summary limit is stated with the one condition the bound checks (the formatters load and their aggregate_field_summary is a generator function, RUST_SUMMARY_BOUND_SOURCE), in the same words wherever a learner or a chat reads it; fails_when=one place still names only the function's presence, drops the generator condition, or words it differently from the others; no_claim=that the bound leaves a non-generator function alone (rustSummaryBound.test.ts)
+test('the README and the help state the three-level summary limit with the same condition the bound checks', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const helpStops = rustTestHelp().stops.join('\n')
+  const condition =
+    'when the formatters load and their `lldb_providers.aggregate_field_summary` is a generator function'
+  const otherwise =
+    '(the formatters do not load, they have no such function, or it is no generator function)'
+
+  // Act
+  const places = {
+    whereItPauses: rustBullet(readme, 'Where it pauses'),
+    readingAReplay: rustBullet(readme, 'Reading a Rust test replay'),
+    helpStops,
+  }
+  const withoutCondition = Object.entries(places)
+    .filter(([, text]) => !text.includes(condition))
+    .map(([where]) => where)
+
+  // Assert
+  assert.deepEqual(withoutCondition, [])
+  assert.equal(places.whereItPauses.includes(otherwise), true)
+  assert.equal(places.helpStops.includes(otherwise), true)
+  assert.doesNotMatch(
+    readme,
+    /include the function it limits|when Codebook could limit the formatters/,
+  )
+  assert.doesNotMatch(helpStops, /include the function Codebook limits/)
+})
+
+// Value: protects=the learner and the chat read that the history keeps each output line judged as the chat's output tail judges it, but without the tail's escaping (createRustOutputTail hands onJudgedLine the line before formatRustTextForChat); fails_when=a sentence says again that the history keeps the line as the chat receives it, or drops what is the same or what differs; no_claim=what the writer stores (ownedRustTestRunHistory tests)
+test('the README and the help say a recorded output line is judged as for the chat but kept without the chat escaping', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const help = rustTestHelp()
+
+  // Act
+  const missing = [
+    {
+      where: 'README What is recorded',
+      text: rustBullet(readme, 'What is recorded'),
+      phrase:
+        "each output line the test wrote, judged as for the chat (secrets masked, your private folders hidden, color and other terminal sequences left out, and the same `[masked]` and `[line not shown: …]` lines) but without the chat's escaping, so a backslash, a control character or a text-direction mark is kept as the test wrote it",
+    },
+    {
+      where: 'help save.recorded',
+      text: help.save.recorded[1] ?? '',
+      phrase:
+        "judged as the chat's output tail judges it (secrets masked, private folders hidden, color and other terminal sequences left out, the same `[masked]` and `[line not shown: …]` lines) but without the tail's escaping and its `[stderr] ` mark: a backslash, a control character or a text-direction mark is kept as the test wrote it, and each line keeps its channel.",
+    },
+  ]
+    .filter(({ text, phrase }) => !text.includes(phrase))
+    .map(({ where }) => where)
+
+  // Assert
+  assert.deepEqual(missing, [])
+  assert.equal(
+    readme.includes('as the chat receives it (secrets masked'),
+    false,
+  )
+  assert.equal(
+    JSON.stringify(help).includes("as the chat's output tail reads it"),
+    false,
+  )
+})
+
+// Value: protects=the learner, the chat and the schema's reader know that the target entry's cargo and rustc versions are the default toolchain's, from the probe codebook_status reports, which runs in a temporary folder outside the repository (probeRustToolchain), also where rust-toolchain.toml pins another toolchain; fails_when=a sentence says again that they are the versions of the tools the run started; no_claim=which versions the probe reads (resolveRustToolchain tests)
+test('the README, the help and the history schema say the recorded cargo and rustc versions are the default toolchain', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const schema = await readPackaged('src', 'rustTestHistorySchemas.ts')
+  const help = rustTestHelp()
+
+  // Act
+  const missing = [
+    {
+      where: 'README What is recorded',
+      text: rustBullet(readme, 'What is recorded'),
+      phrase:
+        "what Cargo resolved (the package and the target) and the versions of `cargo`, `rustc` and `lldb-dap` as `codebook_status` lists them (for `cargo` and `rustc` your default toolchain's, also when the repository pins another one for its own builds)",
+    },
+    {
+      where: 'help save.recorded',
+      text: help.save.recorded[0] ?? '',
+      phrase:
+        "the versions of `cargo`, `rustc` and `lldb-dap` as `codebook_status` lists them (for `cargo` and `rustc` the default toolchain's, also when the repository pins another one).",
+    },
+    {
+      where: 'schema target entry',
+      text: schema,
+      phrase:
+        "The versions are those read by the toolchain probe that `codebook_status` reports ({@link probeRustToolchain}), which runs outside the repository: `cargoVersion` and `rustcVersion` name the default toolchain's, also where the repository pins another toolchain for its builds.",
+    },
+  ]
+    .filter(({ text, phrase }) => !text.includes(phrase))
+    .map(({ where }) => where)
+
+  // Assert
+  assert.deepEqual(missing, [])
+  assert.equal(
+    readme.includes('the versions of the tools the run started'),
+    false,
+  )
+  assert.equal(
+    JSON.stringify(help).includes('the versions of the tools the run started'),
+    false,
+  )
+})
+
+// Value: protects=the learner reads that a stop in a function with more than 256 locals records none of them and leaves the replay partial, in What is recorded and in the list of what makes a replay partial (buildRustStopSnapshot's too-many sentence, which the evaluator counts as a missing snapshot); fails_when=the README names the 256 limit without its sentence or its partial replay, or the partial list leaves it out; no_claim=that the snapshot says so (rustStopSnapshot tests)
+test('the README says a stop in a function with more than 256 locals leaves the Rust test replay partial', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+
+  // Act
+  const recorded = rustBullet(readme, 'What is recorded')
+  const save = rustBullet(readme, 'Save it as a Rust test replay')
+
+  // Assert
+  assert.equal(
+    recorded.includes(
+      'A function with more than 256 locals records none of them and leaves the replay partial with `This function had more than 256 locals, so none were recorded.`',
+    ),
+    true,
+  )
+  assert.equal(
+    save.includes(
+      'a stop whose values the debugger did not list in time or whose function had more than 256 locals, a value it could not read',
+    ),
+    true,
+  )
+})
+
+// Value: protects=the learner reads that storage unavailable or full when the run starts reads unavailable, while a write that fails or the size limit later in the run seals the history partial with its reason and shows partial states in the status bar (projectNodeServerHistory, describeExtensionStatus); fails_when=the README says again that a full store always reads unavailable, drops the partial seal and its two codes, or drops the partial status-bar labels; no_claim=that the writer seals so (rustTestHistory and rustTestLearningSave tests)
+test('the README tells storage unavailable at the start from a write that fails during the run', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+
+  // Act
+  const recorded = rustBullet(readme, 'What is recorded')
+  const statusBar = rustBullet(readme, 'The status bar')
+
+  // Assert
+  assert.equal(
+    recorded.includes(
+      'When storage is unavailable or full as the run starts, the run goes on unrecorded and `rustTest.history` reads `unavailable` with the cause; when a write fails or the history reaches its size limit later in the run (a disk that fills, for example), the run goes on and the history, which keeps what it recorded until then, is sealed partial with that reason (`RUST_TEST_HISTORY_APPEND_FAILED` or `RUST_TEST_HISTORY_SIZE_LIMIT`)',
+    ),
+    true,
+  )
+  assert.equal(
+    recorded.includes('When storage is unavailable or full, the run'),
+    false,
+  )
+  assert.equal(
+    statusBar.includes(
+      'or `Learning replay will be partial` when a write fails during the run',
+    ),
+    true,
+  )
+  assert.equal(
+    statusBar.includes(
+      '`Learning saved · Open replay` or `Learning partially saved · Open replay` after the save',
+    ),
+    true,
+  )
+})
+
+// Value: protects=the learner reads which runs leave no history by the writer's own rule (RUST_TEST_RULE_PROFILE.holdsNothingToReplay: no stop and no observed result, which only the test's output or its exit gives), so a run refused after Cargo resolved its target is not expected in the Learning Library; fails_when=the README says again that only a run that failed before anything was recorded leaves nothing; no_claim=that the seal removes such a folder (rustTestServiceHistory tests)
+test('the README states which Rust test runs leave no history, by the rule the history writer applies', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+
+  // Act
+  const recorded = rustBullet(readme, 'What is recorded')
+
+  // Assert
+  assert.equal(
+    recorded.includes(
+      'A run that recorded no stop, no output line of the test and no exit of the test leaves nothing, whatever ended it: a build error, `breakpoint-unbound`, `binary-changed` or a launch that failed, for example.',
+    ),
+    true,
+  )
+  assert.equal(
+    recorded.includes('A run that failed before anything was recorded'),
+    false,
+  )
+})
+
+// Value: protects=the learner and the chat are pointed to the whole list of names whose values read [masked] (isSecretName, which the README's Masked values section states), not told seven words that leave out `api_key`, `pwd` or `jwt`; fails_when=the Rust section or the help names the seven words again as if they were the list; no_claim=which names isSecretName masks (secret name tests)
+test('the README and the help point to the Masked values list for the names a Rust run masks', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const maskedByName = rustTestHelp().stops[8] ?? ''
+  const sevenWords =
+    '`token`, `tokens`, `secret`, `password`, `cookie`, `session` or `credential`'
+
+  // Act
+  const whatYouSee = rustBullet(readme, 'What you see')
+
+  // Assert
+  assert.equal(
+    whatYouSee.includes(
+      'A value is masked by its name as well: one with a name that the **Masked by name** list of [Masked values](#masked-values) covers reads `[masked]` to the chat whatever it holds',
+    ),
+    true,
+  )
+  assert.equal(
+    maskedByName.includes(
+      "A value is masked by its name too, by the names the **Masked values** section of Codebook's README lists for every run",
+    ),
+    true,
+  )
+  assert.equal(whatYouSee.includes(sevenWords), false)
+  assert.equal(maskedByName.includes(sevenWords), false)
+})
+
+// Value: protects=the chat tells the learner that continuing a stop whose values were not listed in time can still fail the run, because a continue the debugger does not acknowledge within RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS fails it with pause-failed (VscodeRustLldbDebugger.sendContinue); fails_when=the help or RUST_TEST_FAILED recovery says again to continue as usual; no_claim=that the debugger queues the continue (native check, Issue 443 Task 4b)
+test('the help and recovery say a continue after a stop whose values were not listed in time can still fail the run', () => {
+  // Arrange / Act
+  const requireValue = rustTestHelp().stops[6] ?? ''
+  const recovery = ERROR_RECOVERY.RUST_TEST_FAILED
+
+  // Assert
+  assert.equal(
+    requireValue.includes(
+      'explain the line without values, then continue. The debugger may still be answering the variables read when the continue arrives: a continue it does not acknowledge within 10 seconds still fails the run (`RUST_TEST_FAILED` with `details.reason: "pause-failed"`).',
+    ),
+    true,
+  )
+  assert.equal(requireValue.includes('continue as usual'), false)
+  assert.equal(
+    recovery.includes(
+      'explain what the paused line does without values, then continue (the debugger may still be answering the variables read when the continue arrives: a continue it does not acknowledge within 10 seconds still fails the run with pause-failed).',
+    ),
+    true,
+  )
+  assert.equal(recovery.includes('continue as usual'), false)
+})
+
+// Value: protects=a client author reading the current API's note learns the rust-test answers the version changed, not only its additions: harness-false and manifest-unreadable under RUST_TEST_SOURCE_REFUSED, a variables timeout published with unavailableReason where it failed the run, the environment recorder's details.step words and binary-changed's new occasions (the diff of errors.ts in the range); fails_when=the note again lists only the replay additions; no_claim=that the code answers so (rustHarnessRefusal, rustLaunchAndPause and rustEnvironmentRecorder tests)
+test('the current API note names the rust-test answers the version changed', async () => {
+  // Arrange
+  const constants = await readPackaged('src', 'constants.ts')
+
+  // Act
+  const missing = [
+    "It also changes these `rust-test` answers: a test target that sets `harness = false` in its package's `Cargo.toml` is refused with `RUST_TEST_SOURCE_REFUSED` and `details.reason` `harness-false` before anything of it is built or run",
+    'is refused the same way with `manifest-unreadable`',
+    'a stop whose variables the debugger does not list within 20 s is published with its values unavailable and `rustTest.pause.unavailableReason`',
+    'while a stack the debugger does not give within 20 s still fails it that way',
+    "`RUST_TEST_BUILD_FAILED` with `environment-capture-failed` names `details.step` `recorder-compile` when Codebook's environment recorder did not compile and `private-folder` when its folder in Cargo's target directory could not be created",
+    '`RUST_TEST_FAILED` with `binary-changed` also comes when the test binary changed while Codebook hashed it, or after the debugger started and before the test was let start.',
+  ].filter((phrase) => !constants.includes(phrase))
+
+  // Assert
+  assert.deepEqual(missing, [])
+})
+
+// Value: protects=the owner decision of Issue 443 that the verdict's limit is stated: libtest's header, the test's status line, the summary and the exit code must agree (parseRustTestOutput), so a test that prints those lines itself and exits 0 can read passed; fails_when=the How it ends bullet loses that sentence; no_claim=how the parser judges such output (parseRustTestOutput tests)
+test('the README states that a test printing libtest lines itself and exiting with code 0 can still read passed', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+
+  // Act
+  const howItEnds = rustBullet(readme, 'How it ends')
+
+  // Assert
+  assert.equal(
+    howItEnds.includes(
+      "The verdict needs libtest's header, the test's status line, the summary and the exit code to agree; a test body that prints those lines itself and ends its own process with code 0 can still read `passed`.",
+    ),
+    true,
+  )
+})
+
+// Value: protects=the chat and client authors do not doubt a saved Rust test replay when studyOutcome and recordedStudyOutcome read pending while open or not-demonstrated after codebook_stop (service.ts rustTestMaterial writes no study file); fails_when=the help save route or the README drops that note or stops naming rustTest.history, rustTest.learningCoverage and rustTest.captureMissing as the replay status fields; no_claim=the service's projection values (rustTestServiceHistory tests)
+test('the help and the README say studyOutcome and recordedStudyOutcome never read demonstrated for a Rust test run', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const route = rustTestHelp().save.route
+
+  // Act
+  const saveBullet = rustBullet(readme, 'Save it as a Rust test replay')
+
+  // Assert
+  assert.equal(
+    route.includes(
+      "A Rust test run writes no study file, so the run resource's studyOutcome and recordedStudyOutcome never read demonstrated for it (pending while the run is open, not-demonstrated once it is stopped or failed): read whether its replay is kept from rustTest.history (sealed) with rustTest.learningCoverage and rustTest.captureMissing, not from those two fields.",
+    ),
+    true,
+  )
+  assert.equal(
+    saveBullet.includes(
+      "A Rust test run writes no study file, so the run resource's `studyOutcome` and `recordedStudyOutcome` never read `demonstrated` (`pending` while the run is open, `not-demonstrated` once it is stopped or failed): whether the replay is kept is read from `rustTest.history` (`sealed`), `rustTest.learningCoverage` and `rustTest.captureMissing`.",
+    ),
+    true,
   )
 })

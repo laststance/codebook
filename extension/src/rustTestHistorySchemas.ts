@@ -99,7 +99,7 @@ export const rustTestHistoryHeaderSchema = z
   )
 
 /**
- * The `target` entry: what Cargo resolved and the run used, written once before the test is launched and before any source, stop or output. Names match {@link CARGO_NAME_PATTERN}; each tool version is its version number only, and a version {@link rustTestToolVersionSchema} refuses (another shape, or longer than its bound) is left out.
+ * The `target` entry: what Cargo resolved and the run used, written once before the test is launched and before any source, stop or output. Names match {@link CARGO_NAME_PATTERN}; each tool version is its version number only, and a version {@link rustTestToolVersionSchema} refuses (another shape, or longer than its bound) is left out. The versions are those read by the toolchain probe that `codebook_status` reports ({@link probeRustToolchain}), which runs outside the repository: `cargoVersion` and `rustcVersion` name the default toolchain's, also where the repository pins another toolchain for its builds.
  */
 const rustTestTargetEntrySchema = z.strictObject({
   type: z.literal('target'),
