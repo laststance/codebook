@@ -711,7 +711,7 @@ test('the README, help and recovery state the post-build harness recheck, tuple 
   )
   assert.equal(
     readme.includes(
-      'When a write or the 8 KiB limit cuts an unfinished terminal escape sequence longer than 4,096 code units, the redactor keeps at most 4,096 code units total, including the introducer, and drops the characters between the introducer and that tail.',
+      'When a write or the 8 KiB limit cuts an unfinished terminal escape sequence longer than 4,096 code units, the redactor keeps at most 4,096 code units before the cut (up to 4,112 across the 8 KiB overflow carry), including the introducer, and drops the characters between the introducer and that tail.',
     ),
     true,
   )

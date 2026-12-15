@@ -932,6 +932,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     await this.endSessionGracefully(claimed, endAt)
     const isAdapterGone = await claimed.terminateOwnedTree(
       Math.max(0, endAt - performance.now()),
+      endAt,
     )
     this.disposeListeners()
     return debuggerStopOf(

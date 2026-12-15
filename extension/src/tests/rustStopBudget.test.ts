@@ -274,3 +274,27 @@ test('deactivation ends lldb-dap after a stop whose budget is spent', async () =
   assert.deepEqual(signalsAfterEditorDisposal, [])
   assert.deepEqual(dap.signals, ['SIGTERM'])
 })
+
+// protects=Codex Pass 2 #2: terminateOwnedTree anchors its monotonic deadline before probing isTreeGone() and honours the caller's absolute performance.now() deadline, so a slow tree probe that consumes the remaining budget never grants a second deadline or signals lldb-dap; fails_when=terminateOwnedTree computes endAt after isTreeGone() or reconstructs a fresh duration after the probe; no_claim=OS signal delivery latency once signalTree is called
+test('a slow tree probe that spends the remaining stop budget never grants a second deadline or signals lldb-dap', async () => {
+  // Arrange
+  const harness = await stopBudgetHarness()
+  const dap = await launched(harness)
+  let slowed = false
+  const originalIsTreeGone = dap.isTreeGone.bind(dap)
+  dap.isTreeGone = () => {
+    if (!slowed) {
+      slowed = true
+      spinPast(50)
+    }
+    return originalIsTreeGone()
+  }
+
+  // Act
+  const stop = await harness.debug.stop(30)
+
+  // Assert
+  assert.equal(slowed, true)
+  assert.deepEqual(dap.signals, [])
+  assert.deepEqual(plain(stop), LLDB_DAP_MAY_STILL_RUN)
+})

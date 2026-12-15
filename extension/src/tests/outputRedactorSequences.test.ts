@@ -461,11 +461,19 @@ test('a hold trigger inside a URL password or token never releases the credentia
   assert.equal(servedOne.join('').startsWith('[masked]'), true)
 })
 
-// protects=Codex P1 #2: while dropping an oversized token, escape-sequence parser state skips blank intermediates without retaining or re-emitting dropped bytes, so dropped digits (`123456`) never reach raw output and any token right after the sequence's final byte reads masked; fails_when=the drop retains and re-emits `ESC[123456`, or ends the drop at the blank intermediate so the following token is glued to `q`; no_claim=a complete escape sequence inside a dropped region, which is dropped with the token
-test('resuming a dropped token across an escape sequence with a blank intermediate emits no dropped bytes and masks a following token', () => {
+// protects=Codex P1 #2 and Codex Pass 2 #1: while dropping an oversized token, escape-sequence parser state skips blank intermediates without retaining or re-emitting dropped bytes and keeps dropping until whitespace outside any sequence, so dropped digits (`123456`), ordinary credential suffixes (`SUFFIX`) and glued tokens after `q` never reach raw output while the next whitespace-delimited word survives; fails_when=the drop retains `ESC[123456]`, ends the drop at a blank intermediate, or resumes right after `q` and leaks a credential suffix; no_claim=a complete escape sequence inside a dropped region, which is dropped with the token
+test('resuming a dropped token across an escape sequence with a blank intermediate emits no dropped bytes or credential suffix and keeps the next word', () => {
   // Arrange
   const longToken = `ghp_${'x'.repeat(9_000)}`
   const splitBeforeBlank = [`${longToken}\u001b[123456`, ` q${GITHUB_TOKEN}\n`]
+  const splitBeforeBlankSuffix = [
+    `${longToken}\u001b[123456`,
+    ' qCREDENTIAL_SUFFIX next_word\n',
+  ]
+  const splitBeforeBlankSpaceThenToken = [
+    `${longToken}\u001b[123456`,
+    ` q ${GITHUB_TOKEN}\n`,
+  ]
   const splitBeforeBlankNewline = [`${longToken}\u001b[123456`, ' q\n']
   const splitCsi8 = [`${longToken}\u009b123456`, ` q${GITHUB_TOKEN}\n`]
   const splitTwoPart = [`${longToken}\u001b`, ` F${GITHUB_TOKEN}\n`]
@@ -494,6 +502,10 @@ test('resuming a dropped token across an escape sequence with a blank intermedia
 
   // Act
   const outSplitBeforeBlank = releaseAll(splitBeforeBlank)
+  const outSplitBeforeBlankSuffix = releaseAll(splitBeforeBlankSuffix)
+  const outSplitBeforeBlankSpaceThenToken = releaseAll(
+    splitBeforeBlankSpaceThenToken,
+  )
   const outSplitBeforeBlankNewline = releaseAll(splitBeforeBlankNewline)
   const outSplitCsi8 = releaseAll(splitCsi8)
   const outSplitTwoPart = releaseAll(splitTwoPart)
@@ -503,24 +515,100 @@ test('resuming a dropped token across an escape sequence with a blank intermedia
   const outUrlColorReset = releaseAll(urlPasswordColorReset)
   const outCredentialLine = releaseAll(droppedCredentialLineWithEscape)
 
-  // Assert — checked against raw output (no escape stripping) so dropped digits cannot hide inside a sequence.
-  assert.equal(outSplitBeforeBlank, '[masked][masked]\n')
+  // Assert — checked against raw output (no escape stripping) so dropped digits and credential suffixes cannot hide inside a sequence.
+  assert.equal(outSplitBeforeBlank, '[masked]\n')
   assert.equal(outSplitBeforeBlank.includes('123456'), false)
   assert.equal(outSplitBeforeBlank.includes(GITHUB_TOKEN), false)
+  assert.equal(outSplitBeforeBlankSuffix, '[masked] next_word\n')
+  assert.equal(outSplitBeforeBlankSuffix.includes('123456'), false)
+  assert.equal(outSplitBeforeBlankSuffix.includes('CREDENTIAL_SUFFIX'), false)
+  assert.equal(outSplitBeforeBlankSpaceThenToken, '[masked] [masked]\n')
+  assert.equal(outSplitBeforeBlankSpaceThenToken.includes('123456'), false)
   assert.equal(outSplitBeforeBlankNewline, '[masked]\n')
   assert.equal(outSplitBeforeBlankNewline.includes('123456'), false)
-  assert.equal(outSplitCsi8, '[masked][masked]\n')
+  assert.equal(outSplitCsi8, '[masked]\n')
   assert.equal(outSplitCsi8.includes('123456'), false)
-  assert.equal(outSplitTwoPart, '[masked][masked]\n')
-  assert.equal(outSequenceWhole, '[masked][masked]\n')
-  assert.equal(outThreeChunks, '[masked][masked]\n')
+  assert.equal(outSplitTwoPart, '[masked]\n')
+  assert.equal(outSequenceWhole, '[masked]\n')
+  assert.equal(outThreeChunks, '[masked]\n')
   assert.equal(outThreeChunks.includes('123456'), false)
-  assert.equal(outEndsAtFinal, '[masked][masked]\n')
+  assert.equal(outEndsAtFinal, '[masked]\n')
   assert.equal(outEndsAtFinal.includes('123456'), false)
   assert.equal(outUrlColorReset, '[masked]\n')
   assert.equal(outUrlColorReset.includes('SECRET'), false)
   assert.equal(outCredentialLine, '[masked]\nnext\n')
   assert.equal(outCredentialLine.includes('123456'), false)
+})
+
+// protects=Native Pass 2 #1: when an overflowing `Bearer` or `Bearer ` enters token drop, leading horizontal blanks (`' '` or `'\t'`) in the next chunk(s) stay inside the drop so the Bearer token is masked while a line break right after `Bearer ` still resumes on the next line; fails_when=token drop exits at the first leading `' '` or `'\t'` and releases the Bearer token unmasked in live or saved output; no_claim=a Bearer token within the 8 KiB hold, covered by the sweep above
+test('an overflowing Bearer prefix keeps dropping across leading spaces and tabs until the token ends, in live and saved output', () => {
+  // Arrange
+  const bearerValue = 'supersecret123456'
+  const overlongEscapeBearerFirstChunk = `x \u001b[${'1'.repeat(9_000)}mBEARER `
+  const overlongEscapeBearerSecondChunk = ` ${bearerValue} ok\n`
+  const overlongEscapeBearer = [
+    overlongEscapeBearerFirstChunk,
+    overlongEscapeBearerSecondChunk,
+  ]
+  const colonBearerDoubleSpace = [
+    `${'x'.repeat(8_190)}:Bearer `,
+    ` ${bearerValue}\n`,
+  ]
+  const repeatedBearer = ['Bearer '.repeat(1_200), `\t${bearerValue}\n`]
+  const threeChunkBearer = [
+    `${'x'.repeat(8_190)}:Bearer `,
+    ' \t ',
+    `${bearerValue} after\n`,
+  ]
+  const bearerAtOverflowEnd = [
+    `ok ${GITHUB_TOKEN}${'x'.repeat(9_000)}\u001b[32mBearer`,
+    ` ${bearerValue} done\n`,
+  ]
+  const bearerThenNewline = [`${'x'.repeat(8_190)}:Bearer `, '\nnext_line\n']
+  const savedEntries: readonly NodeTestHistoryEntry[] = [
+    {
+      sequence: 1,
+      outputSequence: 1,
+      elapsedMs: 1,
+      type: 'output',
+      channel: 'stdout',
+      text: overlongEscapeBearerFirstChunk,
+    },
+    {
+      sequence: 2,
+      outputSequence: 2,
+      elapsedMs: 2,
+      type: 'output',
+      channel: 'stdout',
+      text: overlongEscapeBearerSecondChunk,
+    },
+  ]
+
+  // Act
+  const outOverlongEscape = releaseAll(overlongEscapeBearer)
+  const outColonDoubleSpace = releaseAll(colonBearerDoubleSpace)
+  const outRepeatedBearer = releaseAll(repeatedBearer)
+  const outThreeChunk = releaseAll(threeChunkBearer)
+  const outBearerAtEnd = releaseAll(bearerAtOverflowEnd)
+  const outBearerNewline = releaseAll(bearerThenNewline)
+  const outSaved = maskSavedOutputEntries(savedEntries)
+    .flatMap((entry) => (entry.type === 'output' ? [entry.text] : []))
+    .join('')
+
+  // Assert
+  assert.equal(outOverlongEscape, 'x [masked] ok\n')
+  assert.equal(outOverlongEscape.includes(bearerValue), false)
+  assert.equal(outColonDoubleSpace, '[masked]\n')
+  assert.equal(outColonDoubleSpace.includes(bearerValue), false)
+  assert.equal(outRepeatedBearer, '[masked]\n')
+  assert.equal(outRepeatedBearer.includes(bearerValue), false)
+  assert.equal(outThreeChunk, '[masked] after\n')
+  assert.equal(outThreeChunk.includes(bearerValue), false)
+  assert.equal(outBearerAtEnd, 'ok [masked] done\n')
+  assert.equal(outBearerAtEnd.includes(bearerValue), false)
+  assert.equal(outBearerNewline, '[masked]\nnext_line\n')
+  assert.equal(outSaved, 'x [masked] ok\n')
+  assert.equal(outSaved.includes(bearerValue), false)
 })
 
 // protects=stream-end handling inside and right after an over-long escape sequence, and stream-end URL authority cut when a URL host holds U+009B (`http://\u009b:1234/x<token>`); fails_when=stream end releases the token after a port-closed URL whose host opened an 8-bit sequence, or fails to mask a token right after an over-long sequence; no_claim=a non-secret plain suffix after an over-long sequence, which stays readable

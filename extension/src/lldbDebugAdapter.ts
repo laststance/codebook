@@ -121,7 +121,10 @@ export type ClaimedLldbLaunch = {
   readonly session: vscode.DebugSession
   /** The `lldb-dap` process Codebook spawned for the session; it leads its own process group, so the id also names that group. */
   readonly adapterPid: number | undefined
-  terminateOwnedTree(deadlineMs: number): Promise<boolean>
+  terminateOwnedTree(
+    deadlineMs: number,
+    deadlineAtMs?: number,
+  ): Promise<boolean>
   /** What the session's DAP stream told about the test process so far ({@link LldbSessionGate.targetEvidence}). */
   targetEvidence(): RustTargetEvidence
   /** Whether the test is still paused at the pause of this generation ({@link LldbSessionGate.isCurrentPause}). */
@@ -587,15 +590,42 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   /**
-   * Terminates the spawned `lldb-dap` process group within `deadlineMs` (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe.
-   * The deadline is read on the monotonic clock right before each signal: once it passed, nothing more is sent and the answer is unconfirmed unless the group is gone; a later stop signals again with its own budget.
+   * Polls until the spawned `lldb-dap` process group is gone or the monotonic clock reaches `until`.
+   * Called by {@link InlineLldbDebugAdapter.terminateOwnedTree} after each signal.
+   * @param until - Monotonic `performance.now()` deadline for this signal's wait window.
+   * @returns Whether the group is confirmed gone.
+   * @example await this.waitForTreeExit(performance.now() + 200) // => true once the process group exits
+   */
+  private async waitForTreeExit(until: number): Promise<boolean> {
+    const pollMs = Math.min(
+      EXTENSION_BUILD_TREE_POLL_MS,
+      LLDB_DAP_TREE_POLL_MAX_MS,
+    )
+    while (performance.now() < until) {
+      if (this.proc.isTreeGone()) return true
+      await new Promise((resolve) => setTimeout(resolve, pollMs))
+    }
+    return this.proc.isTreeGone()
+  }
+
+  /**
+   * Terminates the spawned `lldb-dap` process group within `deadlineMs` (or before the caller's absolute monotonic `deadlineAtMs` when passed) (`SIGTERM`, then `SIGKILL`) and reports whether tree exit was confirmed; a group the process record ({@link spawnLldbDapProcess}) saw gone gets no signal and no probe.
+   * The monotonic deadline is anchored before probing `isTreeGone()` and read again right before each signal: once it passed, nothing more is sent and the answer is unconfirmed unless the group is gone; a later stop signals again with its own budget.
    * @param deadlineMs - The budget left; `0` sends nothing.
+   * @param deadlineAtMs - Optional absolute `performance.now()` deadline owned by the caller so no scheduling pause or tree probe shifts the budget forward.
    * @returns Whether the group is known to be gone.
    * @example await adapter.terminateOwnedTree(0) // => false while lldb-dap lives, and no signal was sent
    */
-  async terminateOwnedTree(deadlineMs: number): Promise<boolean> {
+  async terminateOwnedTree(
+    deadlineMs: number,
+    deadlineAtMs?: number,
+  ): Promise<boolean> {
+    const endAt = deadlineAtMs ?? performance.now() + Math.max(0, deadlineMs)
     if (this.proc.isTreeGone()) return true
-    const endAt = performance.now() + Math.max(0, deadlineMs)
+    const sigtermWaitMs = Math.max(
+      LLDB_DAP_SIGTERM_MIN_WAIT_MS,
+      Math.floor(deadlineMs / 2),
+    )
     const signals: Array<'SIGTERM' | 'SIGKILL'> = ['SIGTERM', 'SIGKILL']
     for (const sig of signals) {
       // A signal after the budget is spent would act past the stop the caller reports.
@@ -607,25 +637,9 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       }
       const stepUntil =
         sig === 'SIGTERM'
-          ? Math.min(
-              endAt,
-              performance.now() +
-                Math.max(
-                  LLDB_DAP_SIGTERM_MIN_WAIT_MS,
-                  Math.floor(deadlineMs / 2),
-                ),
-            )
+          ? Math.min(endAt, performance.now() + sigtermWaitMs)
           : endAt
-      while (performance.now() < stepUntil) {
-        if (this.proc.isTreeGone()) return true
-        await new Promise((resolve) =>
-          setTimeout(
-            resolve,
-            Math.min(EXTENSION_BUILD_TREE_POLL_MS, LLDB_DAP_TREE_POLL_MAX_MS),
-          ),
-        )
-      }
-      if (this.proc.isTreeGone()) return true
+      if (await this.waitForTreeExit(stepUntil)) return true
     }
     return this.proc.isTreeGone()
   }
@@ -912,8 +926,8 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
       sessionId: session.id,
       session,
       adapterPid: proc.pid,
-      terminateOwnedTree: (deadlineMs) =>
-        adapter.terminateOwnedTree(deadlineMs),
+      terminateOwnedTree: (deadlineMs, deadlineAtMs) =>
+        adapter.terminateOwnedTree(deadlineMs, deadlineAtMs),
       targetEvidence: () => adapter.targetEvidence(),
       isCurrentPause: (generation) => adapter.isCurrentPause(generation),
       mayCodebookResume: (generation) => adapter.mayCodebookResume(generation),
