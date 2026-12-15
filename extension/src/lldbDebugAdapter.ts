@@ -85,6 +85,8 @@ export type ExpectedLldbLaunch = {
   isCodebookContinueLive?(requestId: number): boolean
   /** Whether the owner admitted a stop or a failure of the run; a held `configurationDone` is never forwarded then, and a `launch` arriving then is refused. */
   isStopAdmitted(): boolean
+  /** Whether a stop of the run has spent its time budget; the editor's disposal of the adapter ({@link InlineLldbDebugAdapter.dispose}) then sends no signal, since that stop already reported its cleanup. None is spent by default. */
+  isStopBudgetSpent?(): boolean
   onDapEvent(message: DebugProtocol.Event): void
   onDapResponse(message: DebugProtocol.Response): void
   onAdapterExit(code: number | null, signal: NodeJS.Signals | null): void
@@ -629,21 +631,41 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
   }
 
   /**
-   * Ends the adapter: it reads and sends nothing more, and `lldb-dap`'s own process group gets SIGTERM unless it is gone.
-   * The editor calls it when the session ends; {@link LldbDebugAdapterHost.dispose} calls it again at deactivation, and the signal goes out on every call while the group lives, since an `lldb-dap` can outlive the first SIGTERM.
-   * @example adapter.dispose() // SIGTERM to the group of a live lldb-dap
+   * Ends the adapter for the editor: it reads and sends nothing more, and `lldb-dap`'s own process group gets SIGTERM unless it is gone or a stop of the run spent its budget ({@link ExpectedLldbLaunch.isStopBudgetSpent}).
+   * The editor calls it when the session ends, also right after the `disconnect` a stop sends with no budget left; that stop already reported `lldb-dap` as possibly running, so a later stop (with its own budget) or deactivation ({@link InlineLldbDebugAdapter.endAtDeactivation}) ends the group instead.
+   * @example adapter.dispose() // SIGTERM to the group of a live lldb-dap no spent stop reported
    */
   dispose(): void {
-    if (!this.disposed) {
-      this.disposed = true
-      this.emitter.dispose()
-    }
-    if (!this.proc.isTreeGone()) {
-      try {
-        this.proc.signalTree('SIGTERM')
-      } catch {
-        // Ignore disposal signal error; explicit `terminateOwnedTree` reports unconfirmed cleanup.
-      }
+    this.closeToEditor()
+    // A signal after a stop's budget would act past the cleanup that stop reported.
+    if (this.expected.isStopBudgetSpent?.()) return
+    this.signalLiveGroup()
+  }
+
+  /**
+   * Ends the adapter at deactivation: as {@link InlineLldbDebugAdapter.dispose}, but `lldb-dap`'s group gets SIGTERM while it lives whatever a stop's budget, since nothing of Codebook is left afterwards to end it. The signal is not waited for.
+   * Called by {@link LldbDebugAdapterHost.dispose} for every adapter whose `lldb-dap` has not exited, also one the editor disposed already, since an `lldb-dap` can outlive the first SIGTERM.
+   * @example adapter.endAtDeactivation() // SIGTERM to the group of a live lldb-dap
+   */
+  endAtDeactivation(): void {
+    this.closeToEditor()
+    this.signalLiveGroup()
+  }
+
+  /** Stops passing messages to the editor, once. */
+  private closeToEditor(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.emitter.dispose()
+  }
+
+  /** Sends SIGTERM to `lldb-dap`'s own process group unless the process record saw it gone; nothing waits for it. */
+  private signalLiveGroup(): void {
+    if (this.proc.isTreeGone()) return
+    try {
+      this.proc.signalTree('SIGTERM')
+    } catch {
+      // A failed signal is reported by the stop's own terminateOwnedTree, which reads the group again.
     }
   }
 
@@ -849,13 +871,13 @@ export class LldbDebugAdapterHost implements vscode.Disposable {
     return new Error(wasRevoked ? STOPPED_BEFORE_START : NOT_FROM_LAUNCH_JSON)
   }
 
-  /** Deactivation: refuses later launches, forgets pending tokens, and ends every adapter whose `lldb-dap` still runs, also one the editor disposed already (SIGTERM to its own group; `dispose` cannot wait). */
+  /** Deactivation: refuses later launches, forgets pending tokens, and sends SIGTERM to every adapter whose `lldb-dap` still runs, also one the editor disposed already or a stop left after its budget ({@link InlineLldbDebugAdapter.endAtDeactivation}; `dispose` cannot wait, so the end is not confirmed). */
   dispose(): void {
     this.closed = true
     this.pending.clear()
     this.revoked.clear()
     this.disposable.dispose()
-    for (const adapter of this.activeAdapters) adapter.dispose()
+    for (const adapter of this.activeAdapters) adapter.endAtDeactivation()
     this.activeAdapters.clear()
   }
 

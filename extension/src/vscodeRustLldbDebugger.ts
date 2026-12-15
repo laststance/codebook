@@ -107,7 +107,7 @@ export interface RustTestDebugger {
   /** Starts the session and resolves once the test was released to run with every declared stop bound. A rejected launch leaves what it started to {@link RustTestDebugger.stop}. */
   launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void>
   continuePause(input: PauseIdentity): Promise<void>
-  /** Ends the session and `lldb-dap`'s process group within the deadline, then judges the test's end by what the session's DAP stream told ({@link ClaimedLldbLaunch.targetEvidence}); it reads no process Codebook did not spawn. Callers that arrive while a stop runs share it; after a stop that left `lldb-dap`'s group alive (`remainingProcesses`), or a failed stop, the next call tries again. */
+  /** Ends the session and `lldb-dap`'s process group within the deadline, then judges the test's end by what the session's DAP stream told ({@link ClaimedLldbLaunch.targetEvidence}); it reads no process Codebook did not spawn. Callers that arrive while a stop runs share it; after a stop that left `lldb-dap`'s group alive (`remainingProcesses`), or a failed stop, the next call tries again. No signal reaches the group after a stop's budget except from a later stop within its own budget, or from deactivation. */
   stop(deadlineMs: number): Promise<RustDebuggerStop>
 }
 
@@ -622,6 +622,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   private released = false
   /** The stop under way, or the one whose result no later stop can change; callers share it. */
   private stopping?: Promise<RustDebuggerStop>
+  /** The earliest end of a stop's budget on the monotonic clock (`performance.now()`). Once it passed, the editor's disposal of the adapter sends no signal for the rest of the session ({@link ExpectedLldbLaunch.isStopBudgetSpent}): that disposal follows a stop's `disconnect` and names no stop, so a later stop's budget never frees it; each stop signals within its own budget. */
+  private earliestStopDeadline = Number.POSITIVE_INFINITY
   private readonly canonicalizePath: (
     target: string,
   ) => Promise<string | undefined>
@@ -666,6 +668,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       isCodebookContinueLive: (requestId) =>
         !this.terminal && this.continueSettlements.has(requestId),
       isStopAdmitted: () => this.terminal,
+      isStopBudgetSpent: () => performance.now() >= this.earliestStopDeadline,
       onDapEvent: (event) => this.handleDapEvent(event),
       onDapResponse: (response) => this.handleDapResponse(response),
       onAdapterExit: () => this.finishIfUnfinished(),
@@ -894,7 +897,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   async stop(deadlineMs: number): Promise<RustDebuggerStop> {
     // One cleanup at a time: a caller that arrives while it runs shares its absolute deadline, never a fresh one.
     const attempt = (this.stopping ??= this.performStop(
-      Date.now() + Math.max(0, deadlineMs),
+      performance.now() + Math.max(0, deadlineMs),
     ))
     try {
       const result = await attempt
@@ -911,10 +914,13 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   /**
    * The one cleanup of the session, shared by a failed launch, a cancellation and an explicit stop: the editor's session is asked to end gracefully (also before the test was released), then `lldb-dap`'s own process group gets SIGTERM and SIGKILL, then the test's end is judged by what the session's DAP stream told ({@link ClaimedLldbLaunch.targetEvidence}). No process Codebook did not spawn is ever signalled or read.
    * A stop that left `lldb-dap`'s group alive is unfinished and the next call signals it again; once the group is gone the DAP stream is over, so a test whose exit it did not confirm is reported in `unconfirmableProcesses` and never makes the stop unfinished.
-   * @param endAt - The absolute deadline (`Date.now()` time); with no budget left nothing is waited for and the result reads unconfirmed unless `lldb-dap`'s group is already known to be gone.
+   * The deadline is the one clock of the stop: the graceful wait, the budget `lldb-dap`'s group is signalled within, and the hold on the editor's disposal ({@link VscodeRustLldbDebugger.earliestStopDeadline}) all read it, so no signal goes out after it however the wall clock moves.
+   * @param endAt - The absolute deadline (`performance.now()` time); with no budget left nothing is waited for or signalled, and the result reads unconfirmed unless `lldb-dap`'s group is already known to be gone.
    * @returns Whether cleanup is confirmed, whether `lldb-dap` may still run, and the test binary when its end is not confirmed.
    */
   private async performStop(endAt: number): Promise<RustDebuggerStop> {
+    // Before the `disconnect` goes out: the editor disposes the adapter after it, possibly once the budget is spent.
+    this.earliestStopDeadline = Math.min(this.earliestStopDeadline, endAt)
     this.registration?.revoke()
     this.markTerminal()
     // A launch that failed after the editor claimed its session never set `claimed`; the registration still holds the claim.
@@ -925,7 +931,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     }
     await this.endSessionGracefully(claimed, endAt)
     const isAdapterGone = await claimed.terminateOwnedTree(
-      Math.max(0, endAt - Date.now()),
+      Math.max(0, endAt - performance.now()),
     )
     this.disposeListeners()
     return debuggerStopOf(
@@ -944,7 +950,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     const ending = stopRunDebugSessions([claimed.session], (session) =>
       this.editor.debug.stopDebugging(session),
     ).catch(() => undefined)
-    const gracefulMs = Math.floor(Math.max(0, endAt - Date.now()) / 2)
+    const gracefulMs = Math.floor(Math.max(0, endAt - performance.now()) / 2)
     // With no budget left the request goes out and nothing is waited for.
     if (gracefulMs === 0) return
     let gracefulTimer: ReturnType<typeof setTimeout> | undefined
