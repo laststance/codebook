@@ -1141,3 +1141,96 @@ test('the Wiki freshness check runs no clean filter, textconv driver or external
     },
   )
 })
+
+// Value: protects=a Rust workspace's Wiki freshness after `cargo test` or `cargo build`: generated `.rs` files under Cargo's `target/` directory never trigger false Wiki staleness, while an added source file under `crates/` still marks the Wiki changed; fails_when=`target` is not excluded by `isWikiSourceCandidate`, so `target/debug/build/*/out/*.rs` shows up in `addedPaths`; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (real Git); no_claim=repositories that rename Cargo's target dir via `CARGO_TARGET_DIR`
+test('Wiki freshness ignores generated Rust files under Cargo target directories while detecting real added Rust source', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-rust-target-'))
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const libSource = 'pub fn analyze() -> usize { 1 }\n'
+  await mkdir(join(root, 'crates', 'core', 'src'), { recursive: true })
+  await writeFile(join(root, 'crates', 'core', 'src', 'lib.rs'), libSource)
+  await runGit('git', ['init', '-q'], { cwd: root })
+  await runGit('git', ['add', 'crates/core/src/lib.rs'], { cwd: root })
+  await runGit(
+    'git',
+    [
+      '-c',
+      'user.name=Codebook',
+      '-c',
+      'user.email=codebook@example.invalid',
+      'commit',
+      '-qm',
+      'baseline',
+    ],
+    { cwd: root },
+  )
+  const { stdout: revisionOutput } = await runGit(
+    'git',
+    ['rev-parse', 'HEAD'],
+    { cwd: root },
+  )
+  const revision = revisionOutput.trim()
+  const included = [
+    {
+      path: 'crates/core/src/lib.rs',
+      sha256: createHash('sha256').update(libSource).digest('hex'),
+    },
+  ]
+
+  // Act: populate root and crate-local Cargo target directories without touching real source.
+  await mkdir(join(root, 'target', 'debug', 'deps'), {
+    recursive: true,
+  })
+  await writeFile(
+    join(root, 'target', 'debug', 'deps', 'generated.rs'),
+    'pub const GENERATED: &str = "ok";\n',
+  )
+  await mkdir(join(root, 'crates', 'cli', 'target', 'release'), {
+    recursive: true,
+  })
+  await writeFile(
+    join(root, 'crates', 'cli', 'target', 'release', 'bindings.rs'),
+    'pub fn binding() {}\n',
+  )
+  const withTargetArtifacts = await inspectDeepWikiFreshness(
+    root,
+    included,
+    revision,
+    [],
+  )
+
+  // Act: add a real Rust source file under crates/core/src AND under src/target/.
+  await writeFile(
+    join(root, 'crates', 'core', 'src', 'extra.rs'),
+    'pub fn extra() {}\n',
+  )
+  await mkdir(join(root, 'src', 'target'), { recursive: true })
+  await writeFile(
+    join(root, 'src', 'target', 'linux.rs'),
+    'pub fn target_os() {}\n',
+  )
+  const withAddedRustSource = await inspectDeepWikiFreshness(
+    root,
+    included,
+    revision,
+    [],
+  )
+
+  // Assert
+  assert.deepEqual(
+    {
+      withTargetStatus: withTargetArtifacts.status,
+      withTargetAdded: withTargetArtifacts.addedPaths,
+      withAddedStatus: withAddedRustSource.status,
+      withAddedPaths: withAddedRustSource.addedPaths,
+    },
+    {
+      withTargetStatus: 'current',
+      withTargetAdded: [],
+      withAddedStatus: 'changed',
+      withAddedPaths: ['crates/core/src/extra.rs', 'src/target/linux.rs'],
+    },
+  )
+})

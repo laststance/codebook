@@ -6,6 +6,7 @@ import {
 
 import { enclosingLongDeclarationOf, type LineRange } from './codeUnitOfLine'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
+import { isQualifiedRouteMember } from './routeIdentifierMember'
 
 /** A function too long for a whole unit, the route-identifier anchors inside it, and the lines it brings into a Wiki question's excerpt. */
 export interface LongFunctionWindow {
@@ -138,9 +139,7 @@ function distinctRouteIdentifierCount(
     ),
   )
   const dottedIdentifiersOf = (term: string): string[] =>
-    priorityTerms.filter(
-      (other) => other !== term && other.endsWith(`.${term}`),
-    )
+    priorityTerms.filter((other) => isQualifiedRouteMember(other, term))
   const ownIdentifiers = new Set(
     matchedTerms.filter((term) => !dottedIdentifiersOf(term).length),
   )

@@ -1,17 +1,20 @@
 import {
   DECLARATION_MODIFIERS,
+  RUST_DECLARATION_PREFIX,
   isCallbackLine,
   methodHeadPattern,
 } from './declarationHead'
 import { escapeRegExp } from './escapeRegExp'
+import { routeTermLeafName } from './routeIdentifierMember'
 
 /**
- * Tells whether a source line declares a name: a `function`, `function*`, `class`, `const`, `let` or `var` declaration, or an object or class method that opens its body on the line.
+ * Tells whether a source line declares a name: a JS/TS `function`, `function*`, `class`, `const`, `let` or `var` declaration, a JS/TS method head, or a Rust `fn`, `struct`, `enum`, `trait`, `type`, `mod`, `const`, `static` or `macro_rules!` declaration.
  * @param line - One source line.
  * @param name - The declared name to look for, compared without regard to case.
- * @returns `true` for `export default async function pasteItem() {`, `class PasteItem {`, `const pasteItem = async () => {` and `  pasteItem(source) {`; `false` for a call such as `pasteItem(source)` or `await pasteItem(source)`, a callback opener such as `pasteItem(() => {` or `pasteItem(function () {`, and a line that only contains the name.
+ * @returns `true` for `export default async function pasteItem() {`, `pub(crate) async fn matches_range(` and `  pasteItem(source) {`; `false` for calls, callbacks and lines that only reference the name.
  * @example
  * declaresName('async function pasteItem() {', 'pasteItem') // => true
+ * declaresName('pub fn matches_range(spec: &str) -> bool {', 'matches_range') // => true
  * declaresName('  await pasteItem()', 'pasteItem') // => false
  */
 function declaresName(line: string, name: string): boolean {
@@ -24,6 +27,11 @@ function declaresName(line: string, name: string): boolean {
     'i',
   )
   if (keywordDeclaration.test(text)) return true
+  const rustDeclaration = new RegExp(
+    `^${RUST_DECLARATION_PREFIX}(?:(?:fn|struct|enum|trait|type|mod|const)\\s+|static\\s+(?:mut\\s+)?|macro_rules!\\s+)(?:r#)?${escaped}(?![\\w$])`,
+    'i',
+  )
+  if (rustDeclaration.test(text)) return true
   // A method opens its body on its own line; a callback after the name (`=>`, or a `function` expression as in `pasteItem(function () {`) makes the line a call.
   return methodHeadPattern(escaped, 'i').test(text) && !isCallbackLine(text)
 }
@@ -33,10 +41,11 @@ function declaresName(line: string, name: string): boolean {
  * Why: Cycle 0123 (F3, Issue #316) — the declaration of `pasteItem` ranked below call sites of other route identifiers, so single lines of those filled the excerpt before the function's head.
  * Called by {@link selectWikiSourceLines} to score each line of a long file, and by its anchor pass to find the anchors that declare a route identifier.
  * @param line - One source line.
- * @param priorityTerms - The identifiers the route reply named, lowercased; a dotted identifier is matched by its last part.
+ * @param priorityTerms - The identifiers the route reply named, lowercased; a dotted or Rust `::`-qualified identifier is matched by its last part.
  * @returns `true` when the line declares the name of any identifier.
  * @example
  * declaresPriorityTerm('export async function pasteItem() {', ['clipboard', 'pasteitem']) // => true
+ * declaresPriorityTerm('pub fn matches_range() {', ['semver_range::matches_range']) // => true
  * declaresPriorityTerm('await pasteItem()', ['pasteitem']) // => false
  */
 export function declaresPriorityTerm(
@@ -44,6 +53,6 @@ export function declaresPriorityTerm(
   priorityTerms: readonly string[],
 ): boolean {
   return priorityTerms.some((term) =>
-    declaresName(line, term.slice(term.lastIndexOf('.') + 1)),
+    declaresName(line, routeTermLeafName(term)),
   )
 }

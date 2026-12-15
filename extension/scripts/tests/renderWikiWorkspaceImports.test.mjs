@@ -71,7 +71,7 @@ async function inProject(body) {
     await mkdtemp(join(tmpdir(), 'codebook-render-workspace-')),
   )
   try {
-    await body(root)
+    return await body(root)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -1125,4 +1125,798 @@ test('an app page whose only link to the importing file names a line past its en
       'apps/app imports @acme/shared (localDay), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
     )
   })
+})
+
+/** A Cargo workspace of a core crate and a CLI crate whose Rust code uses `find_unused` from `fallow-core`. */
+const CARGO_WORKSPACE = {
+  'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\n',
+  'crates/core/Cargo.toml': '[package]\nname = "fallow-core"\n',
+  'crates/core/src/lib.rs':
+    'pub mod analyze {\n    pub fn find_unused() -> usize { 0 }\n}\npub const MAX_DEPTH: usize = 8;\n',
+  'crates/cli/Cargo.toml':
+    '[package]\nname = "fallow-cli"\n[dependencies]\nfallow-core = { path = "../core" }\n',
+  'crates/cli/src/main.rs':
+    'use fallow_core::analyze::find_unused;\nfn main() {\n    let _ = find_unused();\n}\n',
+}
+
+/** The overview page of {@link CARGO_WORKSPACE}, about `crates/core`. */
+const CARGO_CORE_PAGE = {
+  path: 'index.html',
+  text: 'The core crate analyzes modules to find unused exports.',
+  cites: ['crates/core/src/lib.rs'],
+}
+
+// Value: protects=a learner reading a Rust Cargo workspace Wiki's crate pages: a CLI crate page that never says what it uses from another workspace crate must be refused, naming the Cargo package, Rust crate identifier, folder and imported item; fails_when=render-wiki.mjs discovers only package.json workspaces and skips Cargo.toml/.rs cross-crate imports; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (the real renderer); no_claim=that the agent writes deep prose once it names the import
+test('a Cargo workspace Wiki whose crate page never says what it uses from another workspace crate is refused, and publishes once named by package name, crate identifier or folder', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const refusedManifest = await manifestOf(root, CARGO_WORKSPACE, [
+      CARGO_CORE_PAGE,
+      {
+        path: 'cli.html',
+        text: 'The command line tool prints a report to stdout.',
+        cites: ['crates/cli/src/main.rs'],
+      },
+    ])
+    const byPackageName = await manifestOf(root, CARGO_WORKSPACE, [
+      CARGO_CORE_PAGE,
+      {
+        path: 'cli.html',
+        text: 'The CLI calls find_unused from fallow-core to report unused exports.',
+        cites: ['crates/cli/src/main.rs'],
+      },
+    ])
+    const byCrateIdent = await manifestOf(root, CARGO_WORKSPACE, [
+      CARGO_CORE_PAGE,
+      {
+        path: 'cli.html',
+        text: 'The CLI calls fallow_core::analyze::find_unused to compute unused exports.',
+        cites: ['crates/cli/src/main.rs'],
+      },
+    ])
+    const byFolder = await manifestOf(root, CARGO_WORKSPACE, [
+      CARGO_CORE_PAGE,
+      {
+        path: 'cli.html',
+        text: 'The CLI runs find_unused from crates/core to produce its report.',
+        cites: ['crates/cli/src/main.rs'],
+      },
+    ])
+
+    // Act
+    const outcomes = {
+      refused: await outcomeOf(refusedManifest, root),
+      byPackageName: await outcomeOf(byPackageName, root),
+      byCrateIdent: await outcomeOf(byCrateIdent, root),
+      byFolder: await outcomeOf(byFolder, root),
+    }
+
+    // Assert
+    assert.deepEqual(outcomes, {
+      refused:
+        'crates/cli imports fallow-core (find_unused), but none of its pages (cli.html) names fallow-core, fallow_core or crates/core together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it.',
+      byPackageName: 'rendered',
+      byCrateIdent: 'rendered',
+      byFolder: 'rendered',
+    })
+  })
+})
+
+// Value: protects=Cargo crates whose `[lib] name` differs from `[package] name` (or uses single quotes / comments in Cargo.toml): Rust code imports the `[lib]` identifier, so the renderer must resolve it back to the crate; fails_when=Cargo.toml parsing reads only `[package] name` or breaks on trailing comments; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (the real renderer); no_claim=renamed `[dependencies]` table aliases
+test('a Cargo crate whose [lib] name overrides [package] name resolves imports by the library identifier', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await manifestOf(
+      root,
+      {
+        ...CARGO_WORKSPACE,
+        'crates/core/Cargo.toml':
+          '[package]\nname = "fallow-core" # package name\n[lib]\nname = \'fallow_engine\' # custom lib name\n',
+        'crates/cli/src/main.rs':
+          'use fallow_engine::scan_workspace;\nfn main() { scan_workspace(); }\n',
+      },
+      [
+        CARGO_CORE_PAGE,
+        {
+          path: 'cli.html',
+          text: 'The CLI prints results.',
+          cites: ['crates/cli/src/main.rs'],
+        },
+      ],
+    )
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+
+    // Assert
+    assert.equal(
+      outcome,
+      'crates/cli imports fallow-core (scan_workspace), but none of its pages (cli.html) names fallow-core, fallow_engine or crates/core together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it.',
+    )
+  })
+})
+
+// Value: protects=Cargo crates with a `[lib]` table without its own `name` followed by a `[[bin]]` table with a different `name`: `[[bin]]` must close the `[lib]` section so the binary's name never overwrites the library's import identifier; fails_when=CARGO_SECTION fails to match `[[bin]]` array-of-tables headers; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (the real renderer); no_claim=arbitrary TOML table nesting
+test('a [[bin]] table after [lib] in Cargo.toml does not override the crate library import identifier', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await manifestOf(
+      root,
+      {
+        ...CARGO_WORKSPACE,
+        'crates/core/Cargo.toml':
+          '[package]\nname = "fallow-core"\n[lib]\npath = "src/lib.rs"\n[[bin]]\nname = "fallow-bin"\npath = "src/main.rs"\n',
+        'crates/cli/src/main.rs':
+          'use fallow_core::analyze::find_unused;\nfn main() { let _ = find_unused(); }\n',
+      },
+      [
+        CARGO_CORE_PAGE,
+        {
+          path: 'cli.html',
+          text: 'The CLI prints results.',
+          cites: ['crates/cli/src/main.rs'],
+        },
+      ],
+    )
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+
+    // Assert
+    assert.equal(
+      outcome,
+      'crates/cli imports fallow-core (find_unused), but none of its pages (cli.html) names fallow-core, fallow_core or crates/core together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it.',
+    )
+  })
+})
+
+// Value: protects=all real Rust cross-crate import syntaxes: nested `use` trees with `as` aliases, glob `*` and `extern crate` (whole-module), direct qualified paths (`fallow_core::WorkspaceConfig::load()`), and uppercase constants skipped; fails_when=nested braces, aliases, globs or direct qualified crate paths go unread or ALL_CAPS constants cause false refusals; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (the real renderer); no_claim=macro-generated imports
+test('Cargo workspace import verification handles nested use groups, aliases, globs, extern crate, direct qualified paths, and skips ALL_CAPS constants', async () => {
+  // Arrange / Act: nested use tree + alias (exported name `unused_files`, not local alias `files`) + direct qualified path (`WorkspaceConfig`).
+  const nestedAndQualified = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/src/main.rs': [
+            'use ::fallow_core::analyze::{unused_files as files, MAX_DEPTH};',
+            'fn main() {',
+            '    let _ = files();',
+            '    let _ = fallow_core::WorkspaceConfig::load();',
+            '}',
+          ].join('\n'),
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI calls files and reads MAX_DEPTH from fallow-core.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+  // Arrange / Act: glob `use` alone refuses when crate is unnamed, publishes when crate is named.
+  const globRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/src/main.rs':
+            'use fallow_core::prelude::*;\nfn main() {}\n',
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI delegates analysis.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+  const globSatisfied = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/src/main.rs':
+            'use fallow_core::prelude::*;\nfn main() {}\n',
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI delegates analysis to fallow-core.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+  // Arrange / Act: `extern crate` alone refuses when crate is unnamed, publishes when crate is named.
+  const externRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/src/main.rs': 'extern crate fallow_core;\nfn main() {}\n',
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI links the library.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+  const externSatisfied = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/src/main.rs': 'extern crate fallow_core;\nfn main() {}\n',
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI links fallow-core directly.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+  // Arrange / Act: importing only an ALL_CAPS constant owes no sentence.
+  const constantOnly = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/src/main.rs':
+            'use fallow_core::MAX_DEPTH;\nfn main() { let _ = MAX_DEPTH; }\n',
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI prints a depth summary.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+
+  // Assert
+  const wholeCrateRefusal =
+    'crates/cli imports fallow-core, but none of its pages (cli.html) names fallow-core, fallow_core or crates/core together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it.'
+  assert.deepEqual(
+    {
+      nestedAndQualified,
+      globRefused,
+      globSatisfied,
+      externRefused,
+      externSatisfied,
+      constantOnly,
+    },
+    {
+      nestedAndQualified:
+        'crates/cli imports fallow-core (unused_files, WorkspaceConfig), but none of its pages (cli.html) names fallow-core, fallow_core or crates/core together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it.',
+      globRefused: wholeCrateRefusal,
+      globSatisfied: 'rendered',
+      externRefused: wholeCrateRefusal,
+      externSatisfied: 'rendered',
+      constantOnly: 'rendered',
+    },
+  )
+})
+
+// Value: protects=Rust comments, nested block comments, raw strings, char literals, lifetimes, `#[cfg(test)]` blocks, and Rust test/bench files: none of them produce false cross-crate import refusals, while a real import after lifetimes and char literals is still enforced; fails_when=lifetimes like `'a` are misread as string literals, nested `/* /* */ */` comments terminate early, raw strings `r#"..."#` leak fake `use` lines, or `#[cfg(test)]` dev-dependency imports trigger refusals; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (the real renderer); no_claim=arbitrary proc-macro syntax
+test('Rust comments, nested block comments, raw strings, #[cfg(test)] items, and Rust test or bench files owe no sentence, while lifetimes and char literals do not hide real imports', async () => {
+  // Arrange / Act: only comments, strings, #[cfg(test)] and test/bench files reference fallow_core.
+  const ignoredOnly = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/src/main.rs': [
+            '// use fallow_core::from_line_comment;',
+            '/* outer /* use fallow_core::from_nested_comment; */ still comment use fallow_core::still_in_outer; */',
+            'const DOC: &str = r#"use fallow_core::from_raw_string;"#;',
+            'const QUOTE: &str = "use fallow_core::from_string;";',
+            '#[cfg(test)]',
+            'mod tests {',
+            '    use fallow_core::from_cfg_test_mod;',
+            '    fn t() { let _ = from_cfg_test_mod(); }',
+            '}',
+            '#[cfg(test)]',
+            'use fallow_core::from_cfg_test_use;',
+            '#[cfg(test)]',
+            'const TEST_COUNT: usize = { 0 } + fallow_core::from_cfg_test_const();',
+            'fn main() {}',
+          ].join('\n'),
+          'crates/cli/tests/integration.rs':
+            'use fallow_core::from_integration_test;\nfn t() { let _ = from_integration_test(); }\n',
+          'crates/cli/benches/perf.rs':
+            'use fallow_core::from_bench;\nfn b() { let _ = from_bench(); }\n',
+          'crates/cli/src/tests.rs':
+            'use fallow_core::from_tests_rs;\nfn t() { let _ = from_tests_rs(); }\n',
+          'crates/cli/src/cli_tests.rs':
+            'use fallow_core::from_suffix_tests;\nfn t() { let _ = from_suffix_tests(); }\n',
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI runs standalone without calling core in production code.',
+            cites: [
+              'crates/cli/src/main.rs',
+              'crates/cli/tests/integration.rs',
+              'crates/cli/benches/perf.rs',
+              'crates/cli/src/tests.rs',
+              'crates/cli/src/cli_tests.rs',
+            ],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+  // Arrange / Act: lifetimes (`'a`, `'static`) and char literals (`'"'`, `'{'`) precede a real import.
+  const afterLifetimesAndChars = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/src/main.rs': [
+            "fn pick<'a>(a: &'a str, b: &'static str) -> &'a str {",
+            `    let quote = '"';`,
+            "    let brace = '{';",
+            "    let escaped = '\\'';",
+            '    if quote == brace || escaped == quote { a } else { b }',
+            '}',
+            'fn main() { let _ = fallow_core::analyze::find_unused(); }',
+          ].join('\n'),
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI formats strings.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+
+  // Assert
+  assert.deepEqual(
+    { ignoredOnly, afterLifetimesAndChars },
+    {
+      ignoredOnly: 'rendered',
+      afterLifetimesAndChars:
+        'crates/cli imports fallow-core (find_unused), but none of its pages (cli.html) names fallow-core, fallow_core or crates/core together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it.',
+    },
+  )
+})
+
+// Value: protects=hybrid npm + Cargo folders (NAPI crates like oxc's `napi/*` that contain both package.json and Cargo.toml): JS/TS imports and Rust crate imports are checked independently without folder-ownership collision; fails_when=a shared package array lets package.json shadow Cargo.toml (or vice versa) in `ownerOf`/`isMostlyAbout`; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (the real renderer); no_claim=binding code generation between Rust and JS
+test('a hybrid NAPI folder holding both package.json and Cargo.toml checks npm and Cargo workspace imports independently', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const hybridFiles = {
+      'packages/shared/package.json': '{ "name": "@oxc/shared" }\n',
+      'packages/shared/src/index.ts':
+        'export function parseJs() { return 1 }\n',
+      'crates/core/Cargo.toml': '[package]\nname = "oxc-core"\n',
+      'crates/core/src/lib.rs': 'pub fn parse_rs() -> u32 { 1 }\n',
+      'napi/parser/package.json': '{ "name": "@oxc/parser" }\n',
+      'napi/parser/Cargo.toml':
+        '[package]\nname = "oxc-parser-napi"\n[dependencies]\noxc-core = { path = "../../crates/core" }\n',
+      'napi/parser/index.ts':
+        "import { parseJs } from '@oxc/shared'\nexport const run = () => parseJs()\n",
+      'napi/parser/src/lib.rs':
+        'use oxc_core::parse_rs;\npub fn bind() -> u32 { parse_rs() }\n',
+    }
+    const basePages = [
+      {
+        path: 'index.html',
+        text: 'Shared JS utilities and core Rust parser.',
+        cites: ['packages/shared/src/index.ts', 'crates/core/src/lib.rs'],
+      },
+    ]
+    const missingBoth = await manifestOf(root, hybridFiles, [
+      ...basePages,
+      {
+        path: 'napi.html',
+        text: 'The NAPI binding exposes a parser.',
+        cites: ['napi/parser/index.ts', 'napi/parser/src/lib.rs'],
+      },
+    ])
+    const explainsBoth = await manifestOf(root, hybridFiles, [
+      ...basePages,
+      {
+        path: 'napi.html',
+        text: 'The NAPI wrapper imports parseJs from @oxc/shared in JavaScript and calls parse_rs from oxc-core in Rust.',
+        cites: ['napi/parser/index.ts', 'napi/parser/src/lib.rs'],
+      },
+    ])
+
+    // Act
+    const outcomes = {
+      missingBoth: await outcomeOf(missingBoth, root),
+      explainsBoth: await outcomeOf(explainsBoth, root),
+    }
+
+    // Assert
+    assert.deepEqual(outcomes, {
+      missingBoth:
+        'napi/parser imports @oxc/shared (parseJs), but none of its pages (napi.html) names @oxc/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what napi/parser uses from @oxc/shared and for what, naming that function or schema and citing a file that imports it. napi/parser imports oxc-core (parse_rs), but none of its pages (napi.html) names oxc-core, oxc_core or crates/core together with a function or schema that a file the page cites imports from it: on one of those pages, say what napi/parser uses from oxc-core and for what, naming that function or schema and citing a file that imports it.',
+      explainsBoth: 'rendered',
+    })
+  })
+})
+
+// Value: protects=publishing Rust files with adversarial runs of spaces, hashes or nested comments in linear time; fails_when=a Rust scanner or pattern backtracks quadratically; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (the real renderer); no_claim=arbitrary pathological files outside these shapes
+test('a Rust file with long runs of spaces, hashes and comments is scanned in well under a second', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await manifestOf(
+      root,
+      {
+        ...CARGO_WORKSPACE,
+        'crates/cli/src/padded.rs': [
+          `use${' '.repeat(6000)}fallow_core::analyze::find_unused;`,
+          `const S: &str = r${'#'.repeat(4000)}not_a_raw_string;`,
+          `${'/* '.repeat(10000)}${' */'.repeat(10000)}`,
+          'pub fn ok() {}',
+        ].join('\n'),
+      },
+      [
+        CARGO_CORE_PAGE,
+        {
+          path: 'cli.html',
+          text: 'The CLI calls find_unused from fallow-core.',
+          cites: ['crates/cli/src/main.rs', 'crates/cli/src/padded.rs'],
+        },
+      ],
+    )
+    const started = performance.now()
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+
+    // Assert
+    assert.equal(outcome, 'rendered')
+    // gstack-timing-ok: linear scan finishes in a few ms; 2,000 ms leaves wide margin under load while catching quadratic stalls.
+    assert.ok(performance.now() - started < 2000)
+  })
+})
+
+// Value: protects=Cargo workspaces whose root `Cargo.toml` declares both `[workspace]` and `[package]` alongside one child crate: the root crate is discovered and verified without treating an empty folder string as matching every article; fails_when=only `*/Cargo.toml` manifests are discovered (leaving 1 crate and skipping checks) or root folder `""` matches every page; why_new=Cycle 0178 review round (Codex P1 + CodeRabbit); seam=none (the real renderer); no_claim=virtual workspaces without `[package]`
+test('a Cargo workspace with a root [package] Cargo.toml and one child crate enforces cross-crate imports cleanly', async () => {
+  const rootFiles = {
+    'Cargo.toml':
+      '[workspace]\nmembers = ["crates/core"]\n[package]\nname = "my-app"\n[dependencies]\nshared-core = { path = "crates/core" }\n',
+    'src/main.rs': 'use shared_core::run_core;\nfn main() { run_core(); }\n',
+    'crates/core/Cargo.toml': '[package]\nname = "shared-core"\n',
+    'crates/core/src/lib.rs': 'pub fn run_core() {}\n',
+  }
+  const rootRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(root, rootFiles, [
+        {
+          path: 'index.html',
+          text: 'The shared library runs core work.',
+          cites: ['crates/core/src/lib.rs'],
+        },
+        {
+          path: 'app.html',
+          text: 'The root binary starts up.',
+          cites: ['src/main.rs'],
+        },
+      ]),
+      root,
+    ),
+  )
+  const rootExplained = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(root, rootFiles, [
+        {
+          path: 'index.html',
+          text: 'The shared library runs core work.',
+          cites: ['crates/core/src/lib.rs'],
+        },
+        {
+          path: 'app.html',
+          text: 'The root binary calls run_core from shared-core on startup.',
+          cites: ['src/main.rs'],
+        },
+      ]),
+      root,
+    ),
+  )
+  // Also verify child crate importing root crate (target.folder === "") does not falsely match empty string.
+  const childImportingRootRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          'Cargo.toml':
+            '[workspace]\nmembers = ["crates/ext"]\n[package]\nname = "root-lib"\n',
+          'src/lib.rs': 'pub fn root_entry() {}\n',
+          'crates/ext/Cargo.toml':
+            '[package]\nname = "ext-crate"\n[dependencies]\nroot-lib = { path = "../.." }\n',
+          'crates/ext/src/lib.rs':
+            'use root_lib::root_entry;\npub fn ext() { root_entry(); }\n',
+        },
+        [
+          {
+            path: 'index.html',
+            text: 'The root library provides helpers.',
+            cites: ['src/lib.rs'],
+          },
+          {
+            path: 'ext.html',
+            text: 'The extension crate calls root_entry.',
+            cites: ['crates/ext/src/lib.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+
+  assert.deepEqual(
+    { rootRefused, rootExplained, childImportingRootRefused },
+    {
+      rootRefused:
+        'my-app imports shared-core (run_core), but none of its pages (app.html) names shared-core, shared_core or crates/core together with a function or schema that a file the page cites imports from it: on one of those pages, say what my-app uses from shared-core and for what, naming that function or schema and citing a file that imports it.',
+      rootExplained: 'rendered',
+      childImportingRootRefused:
+        'crates/ext imports root-lib (root_entry), but none of its pages (ext.html) names root-lib or root_lib together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/ext uses from root-lib and for what, naming that function or schema and citing a file that imports it.',
+    },
+  )
+})
+
+// Value: protects=owner-scoped Cargo dependency resolution: renamed dependencies (`engine = { package = "fallow-core" }`), unrelated local `mod` names, `[dev-dependencies]`, raw identifiers (`r#match`) and comment-spaced `::` qualified paths; fails_when=a global workspace map misses renamed deps, misclassifies local modules as unrelated workspace crates, or splits `r#match` / comment-spaced `::`; why_new=Cycle 0178 review round (Codex P2 + CodeRabbit Major/Minor); seam=none (the real renderer); no_claim=workspace dependency inheritance outside the crate's own `[dependencies]`
+test('Cargo crate resolution honors renamed dependencies, ignores non-dependency local modules and dev-dependencies, and reads raw identifiers and comment-spaced :: paths', async () => {
+  // 1. Renamed dependency (`engine = { package = "fallow-core" }`) with raw identifier & comment-spaced `::`.
+  const renamedRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/Cargo.toml':
+            '[package]\nname = "fallow-cli"\n[dependencies]\nengine = { package = "fallow-core", path = "../core" }\n',
+          'crates/cli/src/main.rs':
+            'fn main() { let _ = engine /* comment */ ::r#match(); }\n',
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI runs checks.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+  const renamedByAlias = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/Cargo.toml':
+            '[package]\nname = "fallow-cli"\n[dependencies.engine]\npackage = "fallow-core"\npath = "../core"\n',
+          'crates/cli/src/main.rs':
+            'fn main() { let _ = engine /* comment */ ::r#match(); }\n',
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI calls match via the engine crate.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+  // 2. Crate without `fallow-core` in `[dependencies]` (only `[dev-dependencies]` and a local `mod fallow_core`).
+  const localModIgnored = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...CARGO_WORKSPACE,
+          'crates/cli/Cargo.toml':
+            '[package]\nname = "fallow-cli"\n[dev-dependencies]\nfallow-core = { path = "../core" }\n',
+          'crates/cli/src/main.rs':
+            'mod fallow_core { pub fn scan() {} }\nuse fallow_core::scan;\nfn main() { scan(); fallow_core::scan(); }\n',
+        },
+        [
+          CARGO_CORE_PAGE,
+          {
+            path: 'cli.html',
+            text: 'The CLI scans locally without depending on any other crate.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+
+  assert.deepEqual(
+    { renamedRefused, renamedByAlias, localModIgnored },
+    {
+      renamedRefused:
+        'crates/cli imports fallow-core (match), but none of its pages (cli.html) names fallow-core, fallow_core, crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it.',
+      renamedByAlias: 'rendered',
+      localModIgnored: 'rendered',
+    },
+  )
+})
+
+// Value: protects=Cargo `[workspace.dependencies]` inheritance, local `path`-only matching (so registry `log = "0.4"` never collides with a same-named workspace crate), `[build-dependencies]` scoped strictly to `build.rs`, TOML `#` comment stripping, `#![cfg(test)]` file skipping, `#[cfg(test)] const unsafe fn` block stripping, leading `r#` in `use` paths and range-adjacent `0..engine::limit()` paths; fails_when=workspace deps are missed, registry deps match workspace crates by name alone, build-deps leak into `src/main.rs`, or comments/cfg(test)/range syntax misparse; why_new=Cycle 0178 final-range review; seam=none (the real renderer); no_claim=workspace `default-members` filtering
+test('Cargo workspace inheritance, path-only matching, build-dependencies scoping, TOML comments and Rust cfg(test)/range syntax behave accurately', async () => {
+  // 1. Virtual root `[workspace.dependencies]` inherited via `engine.workspace = true` + range-adjacent `0..engine::limit()` + TOML comments + `#![cfg(test)]` + `const unsafe fn` + leading `r#` use path.
+  const workspaceDepFiles = {
+    'Cargo.toml': [
+      '[workspace]',
+      'members = ["crates/core", "crates/type", "crates/cli"]',
+      '[workspace.dependencies]',
+      'engine = { package = "fallow-core", path = "crates/core/" } # package = "other"',
+      'type = { path = "crates/type" } # path = "wrong"',
+    ].join('\n'),
+    'crates/core/Cargo.toml': '[package]\nname = "fallow-core"\n',
+    'crates/core/src/lib.rs': 'pub fn limit() -> usize { 4 }\n',
+    'crates/type/Cargo.toml': '[package]\nname = "type"\n',
+    'crates/type/src/lib.rs': 'pub fn scan() {}\n',
+    'crates/cli/Cargo.toml': [
+      '[package]',
+      'name = "fallow-cli"',
+      '[dependencies]',
+      'engine.workspace = true # package = "bogus"',
+      'type = { workspace = true }',
+    ].join('\n'),
+    'crates/cli/src/main.rs': [
+      '#[cfg(test)]',
+      'const unsafe fn probe() -> usize { 1 }',
+      'mod checks { #![cfg(test)] use engine::inline_only; fn c() { inline_only(); } }',
+      'use r#type::scan;',
+      'fn main() { scan(); for _ in 0..engine::limit() {} }',
+    ].join('\n'),
+    'crates/cli/src/test_support.rs':
+      '#![cfg(test)]\nuse engine::never_required;\npub fn t() { never_required(); }\n',
+  }
+  const workspaceInheritedRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(root, workspaceDepFiles, [
+        {
+          path: 'index.html',
+          text: 'Core sets limits.',
+          cites: ['crates/core/src/lib.rs'],
+        },
+        {
+          path: 'type.html',
+          text: 'Type crate scans inputs.',
+          cites: ['crates/type/src/lib.rs'],
+        },
+        {
+          path: 'cli.html',
+          text: 'The CLI runs startup checks.',
+          cites: ['crates/cli/src/main.rs', 'crates/cli/src/test_support.rs'],
+        },
+      ]),
+      root,
+    ),
+  )
+  const workspaceInheritedExplained = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(root, workspaceDepFiles, [
+        {
+          path: 'index.html',
+          text: 'Core sets limits.',
+          cites: ['crates/core/src/lib.rs'],
+        },
+        {
+          path: 'type.html',
+          text: 'Type crate scans inputs.',
+          cites: ['crates/type/src/lib.rs'],
+        },
+        {
+          path: 'cli.html',
+          text: 'The CLI invokes scan from type and bounds loops using limit from engine.',
+          cites: ['crates/cli/src/main.rs', 'crates/cli/src/test_support.rs'],
+        },
+      ]),
+      root,
+    ),
+  )
+
+  // 2. Registry dependency `log = "0.4"` (no local path) never collides with workspace crate `log`; `[build-dependencies]` applies only to `build.rs`, not `src/main.rs`.
+  const registryAndBuildDepFiles = {
+    'crates/log/Cargo.toml': '[package]\nname = "log"\n',
+    'crates/log/src/lib.rs': 'pub fn info() {}\n',
+    'crates/tools/Cargo.toml': '[package]\nname = "tools"\n',
+    'crates/tools/src/lib.rs': 'pub fn gen_code() {}\n',
+    'crates/cli/Cargo.toml': [
+      '[package]',
+      'name = "fallow-cli"',
+      '[dependencies]',
+      'log = "0.4" # path = "../log"',
+      '[build-dependencies]',
+      'tools = { path = "../tools" }',
+    ].join('\n'),
+    'crates/cli/src/main.rs':
+      'mod tools { pub fn local_only() {} }\nuse log::info;\nfn main() { info(); tools::local_only(); }\n',
+    'crates/cli/build.rs': 'use tools::gen_code;\nfn main() { gen_code(); }\n',
+  }
+  const buildScriptOnlyRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(root, registryAndBuildDepFiles, [
+        {
+          path: 'index.html',
+          text: 'Internal log helper.',
+          cites: ['crates/log/src/lib.rs'],
+        },
+        {
+          path: 'tools.html',
+          text: 'Build helper generates code.',
+          cites: ['crates/tools/src/lib.rs'],
+        },
+        {
+          path: 'cli.html',
+          text: 'The CLI logs startup messages.',
+          cites: ['crates/cli/src/main.rs', 'crates/cli/build.rs'],
+        },
+      ]),
+      root,
+    ),
+  )
+
+  assert.deepEqual(
+    {
+      workspaceInheritedRefused,
+      workspaceInheritedExplained,
+      buildScriptOnlyRefused,
+    },
+    {
+      workspaceInheritedRefused:
+        'crates/cli imports fallow-core (limit), but none of its pages (cli.html) names fallow-core, fallow_core, crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it. crates/cli imports type (scan), but none of its pages (cli.html) names type or crates/type together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from type and for what, naming that function or schema and citing a file that imports it.',
+      workspaceInheritedExplained: 'rendered',
+      buildScriptOnlyRefused:
+        'crates/cli imports tools (gen_code), but none of its pages (cli.html) names tools or crates/tools together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from tools and for what, naming that function or schema and citing a file that imports it.',
+    },
+  )
 })

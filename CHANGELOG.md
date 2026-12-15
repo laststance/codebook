@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.175.0] - 2026-12-15 (development candidate)
+
+Cycle 0178 ([Issue #448](https://github.com/laststance/codebook/issues/448)), a feature cycle. **Codebook's LLM Wiki now supports Rust repositories and Cargo workspaces end to end: Cargo `target/` build artifacts stay out of source discovery and Wiki freshness checks, `render-wiki.mjs` verifies cross-crate Rust imports across Cargo workspace members independently from npm workspaces, and browser Q&A indexes Rust declarations, attributes, `::`-qualified symbols and local `mod`/`use` imports (study format 28 unchanged, MCP API 1.53 unchanged).**
+
+### Added
+
+- **Cargo `target/` build artifacts stay out of source discovery and Wiki freshness checks.** Codebook excludes Cargo build outputs under `target/` (`debug`, `release`, `doc`, `package`, `tmp`, `flycheck*`, `CACHEDIR.TAG`, custom profile artifact directories, cross-compilation target-triple directories, and nested crate `<crate>/target/...` directories) from repository source discovery and added-file Wiki freshness checks, while keeping genuine source directories under `src/target/` included.
+- **Cargo workspace cross-crate import verification in the Wiki publisher.** `render-wiki.mjs` discovers Cargo workspace crates from root and nested `Cargo.toml` manifests (supporting `[package] name`, `[lib] name` overrides, `[workspace.dependencies]` inheritance, renamed local `path` dependencies, `[build-dependencies]` scoped to `build.rs`, and TOML comments), verifies cross-crate Rust `use`, `extern crate` and qualified crate paths independently from npm `package.json` workspaces (preventing collisions in hybrid NAPI folders), and skips Rust comments, nested block comments, raw strings, char literals, `#[cfg(test)]` items, `#![cfg(test)]` files/inline modules, and Rust test or bench paths.
+- **Rust-aware repository Q&A indexing in the browser Wiki reader.** Browser Q&A recognizes Rust declarations (`fn`, `struct`, `enum`, `trait`, `impl`, `mod`, `macro_rules!`, `pub type`, `pub const`, `static`/`static mut`), single- and multi-line `#[...]` outer attributes, `where`/`->`/bare-`{` signatures, `match`/`loop` control flow, `::`-qualified route terms (for example `ModuleGraph::build`), Rust `benches/` and `tests.rs` supporting paths, and local Rust `mod`/`self::`/`super::`/`crate::` module imports (retaining directly named sources alongside their imported targets).
+- **Cargo workspace guidance in the bundled Wiki skill and README.** `extension/skills/codebook/references/deepwiki.md` and `extension/README.md` document Cargo workspace crate chapters, cross-crate import verification and `target/` exclusion.
+
+### Not in this version
+
+- Rust binary runs (`cargo run` / `rust-bin`), Devin Desktop and Antigravity browser Q&A / Wiki update handoff, and Windows native Wiki verification.
+
 ## [0.2.174.0] - 2026-12-15 (development candidate)
 
 Cycle 0177 ([Issue #446](https://github.com/laststance/codebook/issues/446)), a bug-fix cycle following Cycle 0176. **A Rust crate test stop no longer records another stack frame's locals when you select a caller frame while Codebook reads the stop's locals; dependencies and Fallow baselines are updated (study format 28 unchanged, MCP API 1.53 unchanged).**

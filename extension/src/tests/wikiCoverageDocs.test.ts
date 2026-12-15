@@ -629,3 +629,35 @@ test('the skill and the README say a browser extension Wiki gives each runtime c
     ),
   )
 })
+
+// Value: protects=the bundled DeepWiki reference and the learner's README explaining Cargo workspace crate import verification and Cargo `target/` exclusion before the renderer refuses a Rust workspace Wiki; fails_when=references/deepwiki.md or README.md loses the Cargo workspace sentence or `target/` exclusion note; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (packaged docs); no_claim=that an editor AI follows the sentence
+test('the bundled skill and the README document Cargo workspace import verification and Cargo target directory exclusion', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      "The same rule applies to a Cargo workspace whose included sources hold two or more crates (each with its own `Cargo.toml` declaring `[package] name`, excluding Cargo's `target/` build outputs): a crate's pages must name each other workspace crate its `.rs` code uses (`use`, `extern crate` or a qualified crate path, outside `tests/`, `benches/` and `#[cfg(test)]` code) by its package name, Rust crate identifier, folder or dependency alias together with an imported item (for whole-crate `extern crate` or glob `use`, naming the crate is enough).",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "The same workspace rule applies to a Cargo workspace of two or more crates, each with its own `[package]` `Cargo.toml` among the included sources: for each other workspace crate a crate's `.rs` code uses (via `use`, `extern crate` or a qualified crate path, ignoring `tests/`, `benches/`, `*_test.rs`, `*_tests.rs`, `tests.rs` and `#[cfg(test)]` items), one of its pages names that crate (by package name, Rust crate identifier, folder or dependency alias) and an imported item (for whole-crate `extern crate` or glob `use`, naming the crate is enough), and Cargo `target/` build outputs are excluded from source discovery and added-file Wiki freshness checks while source folders such as `src/target/` stay included.",
+    ),
+  )
+})
+
+// Value: protects=the learner's README describing browser Q&A's Rust indexing behavior named in CHANGELOG 0.2.175.0 (declarations, outer attributes, signatures, control flow, `::`-qualified identifiers, supporting paths, and local module imports); fails_when=extension/README.md loses the Rust browser Q&A sentence; why_new=Cycle 0178 (PR #449 CodeRabbit path-instructions check on CHANGELOG.md:11); seam=none (packaged README text); no_claim=runtime Q&A accuracy (covered by declaredNamesOf/selectWikiSourceLines/answerDeepWikiQuestion tests)
+test('the README documents Rust-aware browser Q&A declarations, attributes, route identifiers and local module imports', async () => {
+  // Arrange / Act
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    readme.includes(
+      'In Rust sources, browser Q&A recognizes Rust declarations (`fn`, `struct`, `enum`, `trait`, `impl`, `mod`, `macro_rules!`, `pub type`, `pub const`, `static` and `static mut`), single- and multi-line `#[…]` outer attributes, `where`/`->`/bare-`{` signatures, `match` and `loop` control flow, `::`-qualified route identifiers, `benches/` and `tests.rs` supporting paths, and local `mod`, `self::`, `super::` and `crate::` module imports while keeping directly named sources alongside their imported targets.',
+    ),
+  )
+})

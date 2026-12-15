@@ -284,6 +284,84 @@ const DECLARATION_ROWS: { line: string; names: string[]; behavior: string }[] =
       names: [],
       behavior: 'a commented-out declaration declares no name',
     },
+    {
+      line: 'pub fn analyze(config: &Config) -> Report {',
+      names: ['analyze'],
+      behavior: 'a public Rust function declaration names the function',
+    },
+    {
+      line: 'pub(crate) async fn resolve_imports<T>(input: T) -> Result<()> {',
+      names: ['resolve_imports'],
+      behavior:
+        'a crate-visible async generic Rust function declaration names the function',
+    },
+    {
+      line: 'pub(in crate::graph) unsafe extern "C" fn raw_scan() {',
+      names: ['raw_scan'],
+      behavior:
+        'a path-visible unsafe extern Rust function declaration names the function',
+    },
+    {
+      line: 'const fn max_depth() -> usize {',
+      names: ['max_depth'],
+      behavior: 'a Rust const fn declaration names the function',
+    },
+    {
+      line: 'fn helper(',
+      names: ['helper'],
+      behavior:
+        'a Rust function whose parameters start on the next line still names the function',
+    },
+    {
+      line: 'pub struct ModuleGraph<T> {',
+      names: ['ModuleGraph'],
+      behavior: 'a Rust struct declaration names the struct',
+    },
+    {
+      line: 'pub(crate) enum ResolutionError {',
+      names: ['ResolutionError'],
+      behavior: 'a Rust enum declaration names the enum',
+    },
+    {
+      line: 'pub trait Resolver {',
+      names: ['Resolver'],
+      behavior: 'a Rust trait declaration names the trait',
+    },
+    {
+      line: 'pub mod semver_range;',
+      names: ['semver_range'],
+      behavior: 'a Rust module declaration names the module',
+    },
+    {
+      line: 'macro_rules! define_rule {',
+      names: ['define_rule'],
+      behavior: 'a Rust macro_rules! declaration names the macro',
+    },
+    {
+      line: 'pub type FileId = u32;',
+      names: ['FileId'],
+      behavior: 'a public Rust type alias names the type',
+    },
+    {
+      line: 'pub fn r#match(text: &str) -> bool {',
+      names: ['match'],
+      behavior: 'a Rust raw-identifier function declaration strips r#',
+    },
+    {
+      line: 'match kind {',
+      names: [],
+      behavior: 'a Rust match expression declares no name',
+    },
+    {
+      line: 'loop {',
+      names: [],
+      behavior: 'a Rust loop expression declares no name',
+    },
+    {
+      line: '/// pub fn documented_only() {',
+      names: [],
+      behavior: 'a Rust doc comment quoting a declaration declares no name',
+    },
   ]
 
 for (const row of DECLARATION_ROWS) {

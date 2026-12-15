@@ -1880,3 +1880,355 @@ test('a route request on a Wiki too large for its page list still lists every pa
     await removeTestFolder(directory)
   }
 })
+
+// Value: protects=Rust Wiki Q&A when a question directly names a `.rs` file: its local Rust module dependencies (`mod`, `use super::`, `use crate::`) are pulled into the answer prompt just like JS/TS relative imports; fails_when=importTargetsForNamedSources parses only JS/TS `from '...'` imports; why_new=Cycle 0178 (Rust LLM Wiki); seam=a stub request function stands in for the editor model; no_claim=external crate dependencies outside indexed sources
+test('Wiki question naming a Rust source file includes its indexed mod, super:: and crate:: module targets', async (context) => {
+  // Arrange: six distractor files match the question word `validate` so only `importTargetsForNamedSources` brings in `semver_range.rs`, `config.rs` and `graph.rs`.
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-rust-imports-'))
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const files: Record<string, string> = {
+    'crates/graph/src/resolve/mod.rs': [
+      'pub mod semver_range;',
+      'use crate::config::WorkspaceConfig;',
+      'use super::graph::ModuleGraph;',
+      'pub fn run_all(cfg: &WorkspaceConfig, g: &ModuleGraph) {',
+      '    let _ = semver_range::check("^1.0", "1.2.0");',
+      '}',
+    ].join('\n'),
+    'crates/graph/src/resolve/semver_range.rs':
+      'pub fn check(_spec: &str, _ver: &str) -> bool { true }\n',
+    'crates/graph/src/config.rs': 'pub struct WorkspaceConfig;\n',
+    'crates/graph/src/graph.rs': 'pub struct ModuleGraph;\n',
+    'crates/graph/src/resolve/validate_a.rs':
+      'pub fn validate_a() { /* validate inputs */ }\n',
+    'crates/graph/src/resolve/validate_b.rs':
+      'pub fn validate_b() { /* validate inputs */ }\n',
+    'crates/graph/src/resolve/validate_c.rs':
+      'pub fn validate_c() { /* validate inputs */ }\n',
+    'crates/graph/src/resolve/validate_d.rs':
+      'pub fn validate_d() { /* validate inputs */ }\n',
+    'crates/graph/src/resolve/validate_e.rs':
+      'pub fn validate_e() { /* validate inputs */ }\n',
+    'crates/graph/src/resolve/validate_f.rs':
+      'pub fn validate_f() { /* validate inputs */ }\n',
+  }
+  await Promise.all(
+    Object.entries(files).map(async ([relativePath, content]) => {
+      const fullPath = join(root, relativePath)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, content)
+    }),
+  )
+  const sources = Object.entries(files).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+  let answerPrompt = ''
+
+  // Act
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (prompt) => {
+      answerPrompt = prompt
+      return JSON.stringify({
+        answer:
+          'crates/graph/src/resolve/mod.rs delegates checks to crates/graph/src/resolve/semver_range.rs.',
+        citations: [{ id: 'S1', line: 5 }],
+      })
+    },
+    root,
+    sources,
+    'How does crates/graph/src/resolve/mod.rs validate inputs?',
+    'vscode',
+  )
+
+  // Assert
+  assert.ok(answerPrompt.includes('crates/graph/src/resolve/semver_range.rs'))
+  assert.ok(answerPrompt.includes('crates/graph/src/config.rs'))
+  assert.ok(answerPrompt.includes('crates/graph/src/graph.rs'))
+})
+
+// Value: protects=Rust Wiki Q&A routing when the model returns a `::`-qualified Rust identifier (`ModuleGraph::build`) and when a page lists Rust implementation files beside `benches/` and `tests.rs` files; fails_when=routeTermsOf drops terms holding `::` or SUPPORTING_PATH does not deprioritize Rust `benches/` and `tests.rs`; why_new=Cycle 0178 (Rust LLM Wiki); seam=a stub request function stands in for the editor model; no_claim=which terms a real LLM picks
+test('Wiki question routing keeps ::-qualified Rust terms and prefers implementation .rs files over benches and tests.rs', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-rust-route-'))
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const longGraph = [
+    ...Array.from(
+      { length: 90 },
+      (_, index) => `pub const FILLER_${index}: usize = ${index};`,
+    ),
+    'impl ModuleGraph {',
+    '    pub fn build(files: &[String]) -> Self {',
+    '        Self { count: files.len() }',
+    '    }',
+    '}',
+  ].join('\n')
+  const files: Record<string, string> = {
+    'crates/core/benches/perf.rs': 'pub fn bench_graph() {}\n',
+    'crates/core/src/tests.rs': 'pub fn test_graph() {}\n',
+    'crates/core/src/graph.rs': longGraph,
+    'crates/core/src/a.rs': 'pub fn a() {}\n',
+    'crates/core/src/b.rs': 'pub fn b() {}\n',
+    'crates/core/src/c.rs': 'pub fn c() {}\n',
+    'crates/core/src/d.rs': 'pub fn d() {}\n',
+  }
+  await Promise.all(
+    Object.entries(files).map(async ([relativePath, content]) => {
+      const fullPath = join(root, relativePath)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, content)
+    }),
+  )
+  const sources = Object.entries(files).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+  const pageGuide = [
+    {
+      title: 'Core graph',
+      summary: 'Builds the module graph.',
+      sources: [
+        'crates/core/benches/perf.rs',
+        'crates/core/src/tests.rs',
+        'crates/core/src/graph.rs',
+      ],
+    },
+  ]
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+  const prompts: string[] = []
+
+  // Act
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (prompt) => {
+      prompts.push(prompt)
+      return JSON.stringify(
+        prompts.length === 1
+          ? {
+              paths: ['crates/core/src/graph.rs'],
+              terms: ['ModuleGraph::build'],
+            }
+          : {
+              answer: 'ModuleGraph::build constructs the graph.',
+              citations: [{ id: 'S1', line: 92 }],
+            },
+      )
+    },
+    root,
+    sources,
+    'モジュールグラフはどこで構築されますか？',
+    'cursor',
+    pageGuide,
+  )
+
+  // Assert: route request orders implementation graph.rs ahead of benches/perf.rs and tests.rs; answer prompt receives lines around `pub fn build` (line 92) past line 80.
+  const routePrompt = prompts[0]!
+  const pageJson = routePrompt.slice(
+    routePrompt.indexOf('\nPages: ') + 8,
+    routePrompt.indexOf('\nDeclared in long sources: '),
+  )
+  const listedPages: { sources: string[] }[] = JSON.parse(pageJson)
+  assert.deepEqual(listedPages[0]?.sources, [
+    'crates/core/src/graph.rs',
+    'crates/core/benches/perf.rs',
+    'crates/core/src/tests.rs',
+  ])
+  assert.ok(prompts[1]!.includes('92:     pub fn build('))
+})
+
+// Value: protects=long imported Rust modules (`mod parser;` where `parse_tokens` sits past line 80) plus Rust comments/raw strings, inline `mod outer { mod inner; }`, `use crate::prelude::*;`, `use crate::config::{self};` and `use crate::r#type::Item;` in named-source Q&A; fails_when=importTargetsForNamedSources overwrites selectedLines with `[0..79]`, reads commented `mod fake;`, ignores inline module nesting, or drops glob/`self`/`r#` imports; why_new=Cycle 0178 review round; seam=a stub request function stands in for the editor model; no_claim=external crate dependencies outside indexed sources
+test('Wiki question naming a Rust file preserves matched lines past line 80 in imported modules and handles comments, inline mod, globs, self and r# identifiers', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(
+    join(tmpdir(), 'codebook-wiki-rust-mod-edge-'),
+  )
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const longParser = [
+    ...Array.from(
+      { length: 95 },
+      (_, index) => `pub const PARSER_PAD_${index}: usize = ${index};`,
+    ),
+    'pub fn parse_tokens(input: &str) -> usize {',
+    '    input.len()',
+    '}',
+  ].join('\n')
+  const files: Record<string, string> = {
+    'crates/core/src/lib.rs': [
+      '/* mod fake; */',
+      'const DOC: &str = r#"mod fake;"#;',
+      'pub mod parser;',
+      'use crate::prelude::*;',
+      'use crate::config::{self};',
+      'use crate::r#type::Item;',
+      'mod outer {',
+      '    pub mod inner;',
+      '}',
+      'pub fn entry(s: &str) -> usize { parser::parse_tokens(s) }',
+    ].join('\n'),
+    'crates/core/src/fake.rs': 'pub fn fake() {}\n',
+    'crates/core/src/parser.rs': longParser,
+    'crates/core/src/prelude.rs': 'pub fn prelude_init() {}\n',
+    'crates/core/src/config.rs': 'pub struct Config;\n',
+    'crates/core/src/type.rs': 'pub struct Item;\n',
+    'crates/core/src/outer/inner.rs': 'pub fn inner_step() {}\n',
+    'crates/core/src/inner.rs': 'pub fn wrong_root_inner() {}\n',
+  }
+  await Promise.all(
+    Object.entries(files).map(async ([relativePath, content]) => {
+      const fullPath = join(root, relativePath)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, content)
+    }),
+  )
+  const sources = Object.entries(files).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+  let answerPrompt = ''
+
+  // Act
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (prompt) => {
+      answerPrompt = prompt
+      return JSON.stringify({
+        answer:
+          'crates/core/src/lib.rs calls parse_tokens in crates/core/src/parser.rs.',
+        citations: [{ id: 'S1', line: 10 }],
+      })
+    },
+    root,
+    sources,
+    'How does crates/core/src/lib.rs run parse_tokens?',
+    'vscode',
+  )
+
+  // Assert: matched line 96 (`parse_tokens`) in long parser.rs survives, real targets resolve, fake/wrong_root_inner stay out.
+  assert.ok(answerPrompt.includes('96: pub fn parse_tokens('))
+  assert.ok(answerPrompt.includes('crates/core/src/prelude.rs'))
+  assert.ok(answerPrompt.includes('crates/core/src/config.rs'))
+  assert.ok(answerPrompt.includes('crates/core/src/type.rs'))
+  assert.ok(answerPrompt.includes('crates/core/src/outer/inner.rs'))
+  assert.equal(answerPrompt.includes('crates/core/src/fake.rs'), false)
+  assert.equal(answerPrompt.includes('crates/core/src/inner.rs'), false)
+})
+
+// Value: protects=named Rust entry files with >=6 `mod` targets (the named file itself is never evicted by its own imports), multi-line string continuations, nested `use crate::a::{self, b::{c, d::*}};`, integration tests (`tests/api.rs` -> `tests/common.rs`) and `src/bin/tool.rs` (`crate::helper::run` -> `src/bin/helper.rs`); fails_when=importedTargets evict namedInQuestion, line-continued strings leak into later `mod` lines, nested use groups drop inner branches, or tests/src-bin roots resolve relative to the wrong folder; why_new=Cycle 0178 final-range review; seam=a stub request function stands in for the editor model; no_claim=custom Cargo.toml `[[bin]]` paths outside standard Cargo layouts
+test('Wiki question naming a Rust file keeps the named file with 6+ imports and resolves nested use trees, string continuations, tests/ and src/bin/ roots', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(
+    join(tmpdir(), 'codebook-wiki-rust-mod-nested-'),
+  )
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const files: Record<string, string> = {
+    'crates/core/src/lib.rs': [
+      'const BANNER: &str = "hello \\',
+      '  mod fake_continued;";',
+      'pub mod m1;',
+      'pub mod m2;',
+      'pub mod m3;',
+      'pub mod m4;',
+      'pub mod m5;',
+      'pub mod m6;',
+      'pub fn run_all() {}',
+    ].join('\n'),
+    'crates/core/src/fake_continued.rs': 'pub fn fake_continued() {}\n',
+    'crates/core/src/m1.rs': 'pub fn f1() {}\n',
+    'crates/core/src/m2.rs': 'pub fn f2() {}\n',
+    'crates/core/src/m3.rs': 'pub fn f3() {}\n',
+    'crates/core/src/m4.rs': 'pub fn f4() {}\n',
+    'crates/core/src/m5.rs': 'pub fn f5() {}\n',
+    'crates/core/src/m6.rs': 'pub fn f6() {}\n',
+    'crates/core/src/bin/tool.rs': [
+      'use crate::a::{self, b::{c::C, d::*}};',
+      'fn main() {}',
+    ].join('\n'),
+    'crates/core/src/bin/a/mod.rs': 'pub mod b;\n',
+    'crates/core/src/bin/a/b/c.rs': 'pub struct C;\n',
+    'crates/core/src/bin/a/b/d.rs': 'pub fn d() {}\n',
+    'crates/core/tests/api.rs': 'mod common;\nfn test_api() {}\n',
+    'crates/core/tests/common.rs': 'pub fn setup() {}\n',
+  }
+  await Promise.all(
+    Object.entries(files).map(async ([relativePath, content]) => {
+      const fullPath = join(root, relativePath)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, content)
+    }),
+  )
+  const sources = Object.entries(files).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+  const prompts: string[] = []
+  const ask = async (question: string): Promise<string> => {
+    prompts.length = 0
+    await boundary.answerDeepWikiQuestionWithPrompt(
+      async (prompt) => {
+        prompts.push(prompt)
+        return JSON.stringify({
+          answer: 'Explained from the cited Rust files.',
+          citations: [{ id: 'S1', line: 1 }],
+        })
+      },
+      root,
+      sources,
+      question,
+      'vscode',
+    )
+    return prompts[prompts.length - 1] ?? ''
+  }
+
+  // Act
+  const libPrompt = await ask('Explain crates/core/src/lib.rs')
+  const binPrompt = await ask('Explain crates/core/src/bin/tool.rs')
+  const testPrompt = await ask('Explain crates/core/tests/api.rs')
+
+  // Assert
+  assert.ok(
+    libPrompt.includes('pub fn run_all() {}'),
+    'named file body stays in Source excerpts with 6+ imports',
+  )
+  assert.equal(
+    libPrompt.includes('crates/core/src/fake_continued.rs'),
+    false,
+    'line-continued string literal does not yield a fake mod',
+  )
+  assert.ok(binPrompt.includes('crates/core/src/bin/a/mod.rs'))
+  assert.ok(binPrompt.includes('crates/core/src/bin/a/b/c.rs'))
+  assert.ok(binPrompt.includes('crates/core/src/bin/a/b/d.rs'))
+  assert.ok(testPrompt.includes('crates/core/tests/common.rs'))
+})

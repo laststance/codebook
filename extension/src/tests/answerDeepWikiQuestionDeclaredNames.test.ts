@@ -463,3 +463,39 @@ test('the largest route request with a page guide and an Other matching files li
       98_304 - Buffer.byteLength(matchingLine, 'utf8'),
   )
 })
+
+// Value: protects=a Rust Wiki route request offering long `.rs` sources: Rust functions, structs, enums, traits and macros appear in `Declared in long sources:` so the model can route to them; fails_when=declaredNamesOf recognizes only JS/TS declarations and drops every Rust symbol; why_new=Cycle 0178 (Rust LLM Wiki); seam=a stub request function stands in for the editor model; no_claim=which symbol a real model chooses
+test('a route request lists Rust functions, structs, traits and macros declared in a long .rs source', async () => {
+  // Arrange
+  const files = {
+    ...SEVEN_SHORT,
+    'crates/core/src/graph.rs': [
+      'pub struct ModuleGraph {',
+      'pub trait Resolver {',
+      'pub(crate) async fn analyze_workspace(root: &str) -> usize {',
+      'macro_rules! define_rule {',
+      ...Array.from({ length: 90 }, (_, index) => `// padding ${index}`),
+    ].join('\n'),
+  }
+  const pageGuide = [
+    {
+      title: 'Core graph',
+      summary: 'Analyzes workspace modules.',
+      sources: ['crates/core/src/graph.rs', 'alpha.ts'],
+    },
+  ]
+
+  // Act
+  const prompt = await routeRequestOf(
+    files,
+    pageGuide,
+    'ワークスペース解析はどこで行われますか？',
+  )
+
+  // Assert
+  assert.ok(
+    prompt.endsWith(
+      '\nDeclared in long sources: {"crates/core/src/graph.rs":["ModuleGraph","Resolver","analyze_workspace","define_rule"]}',
+    ),
+  )
+})

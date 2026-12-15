@@ -12,6 +12,108 @@ const excludedDirectories: ReadonlySet<string> = new Set(
 const sourceExtensions: ReadonlySet<string> = new Set(
   REPOSITORY_SOURCE_EXTENSIONS,
 )
+/** Top-level subdirectories Cargo creates directly inside a workspace or crate `target/` directory. */
+const CARGO_TARGET_SUBDIRECTORIES: ReadonlySet<string> = new Set([
+  'debug',
+  'release',
+  'doc',
+  'package',
+  'tmp',
+  'criterion',
+  'nextest',
+  'llvm-cov',
+  'tarpaulin',
+  'miri',
+  'wheels',
+  'rls',
+  'rust-analyzer',
+])
+/** Rust cross-compilation target triple directory directly under `target/` (for example `aarch64-apple-darwin` or `x86_64-unknown-linux-gnu`). */
+const CARGO_TARGET_TRIPLE = /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_-]+$/
+
+/** Internal artifact directories Cargo writes inside every profile directory (`target/<profile>/deps/...`, `target/<triple>/<profile>/incremental/...`). */
+const CARGO_PROFILE_ARTIFACT_SUBDIRS: ReadonlySet<string> = new Set([
+  'deps',
+  'incremental',
+  'examples',
+  'fingerprint',
+  'native',
+])
+
+/**
+ * Tells whether `profile` is a Cargo profile/tool output directory — either a built-in name (`debug`, `release`, `doc`, ...) or a custom profile containing a Cargo artifact folder (`deps`, `incremental`, ...).
+ * Called by {@link isCargoTargetEntry}.
+ */
+function isCargoProfileDir(
+  profile: string | undefined,
+  child: string | undefined,
+): boolean {
+  if (!profile) return false
+  return (
+    CARGO_TARGET_SUBDIRECTORIES.has(profile) ||
+    (child !== undefined && CARGO_PROFILE_ARTIFACT_SUBDIRS.has(child))
+  )
+}
+
+/**
+ * Tells whether the segments immediately after `target/` match Cargo build output: a built-in Cargo profile/tool dir, `flycheck*`, `CACHEDIR.TAG`, `<custom-profile>/<artifact-dir>` or `<triple>/<profile>`.
+ * Called by {@link isCargoTargetOutputPath}.
+ *
+ * @param entry - Lowercased segment directly inside `target/`.
+ * @param nested - Lowercased segment directly inside `entry`, if any.
+ * @param third - Lowercased segment directly inside `nested`, if any.
+ * @returns `true` when the segment layout matches Cargo build artifacts.
+ *
+ * @example
+ * isCargoTargetEntry('debug', 'deps', undefined) // => true
+ * isCargoTargetEntry('production', 'deps', undefined) // => true
+ * isCargoTargetEntry('aarch64-apple-darwin', 'release', undefined) // => true
+ * isCargoTargetEntry('linux.rs', undefined, undefined) // => false
+ */
+function isCargoTargetEntry(
+  entry: string | undefined,
+  nested: string | undefined,
+  third: string | undefined,
+): boolean {
+  if (!entry) return false
+  if (
+    entry === 'cachedir.tag' ||
+    entry.startsWith('flycheck') ||
+    isCargoProfileDir(entry, nested)
+  )
+    return true
+  return CARGO_TARGET_TRIPLE.test(entry) && isCargoProfileDir(nested, third)
+}
+
+/**
+ * Tells whether a repository path lies inside a Cargo `target/` build output directory without excluding source folders named `target` directly inside `src/` (such as `src/target/linux.rs` or `crates/compiler/src/target/debug/mod.rs`).
+ * Note: crates nested under a top-level `src/` folder (such as `src/native/Cargo.toml`) still have `src/native/target/debug/...` excluded because `target` is not immediately inside `src/`.
+ * Called by {@link sourceExclusion}.
+ *
+ * @param parts - Path segments split on `/`.
+ * @returns `true` for Cargo build outputs like `target/debug/deps/gen.rs`, `target/production/deps/gen.rs`, `src/native/target/debug/deps/gen.rs`, or `crates/cli/target/release/bindings.rs`; `false` for `src/target/linux.rs`.
+ *
+ * @example
+ * isCargoTargetOutputPath(['target', 'debug', 'deps', 'generated.rs']) // => true
+ * isCargoTargetOutputPath(['src', 'native', 'target', 'debug', 'deps', 'gen.rs']) // => true
+ * isCargoTargetOutputPath(['src', 'target', 'linux.rs']) // => false
+ */
+function isCargoTargetOutputPath(parts: readonly string[]): boolean {
+  const lowered = parts.map((part) => part.toLowerCase())
+  for (let index = 0; index < lowered.length - 1; index++) {
+    // A `target` directory directly inside `src/` (for example `src/target/linux.rs` or `src/target/debug/mod.rs`) is source code, not Cargo output.
+    if (lowered[index] !== 'target' || lowered[index - 1] === 'src') continue
+    if (
+      isCargoTargetEntry(
+        lowered[index + 1],
+        lowered[index + 2],
+        lowered[index + 3],
+      )
+    )
+      return true
+  }
+  return false
+}
 
 /** Classifies tracked names before repository source reads; discovery exposes exclusion counts without exposing excluded filenames. @example sourceExclusion('.env') // 'hidden-path' */
 export function sourceExclusion(path: string): string | undefined {
@@ -22,7 +124,8 @@ export function sourceExclusion(path: string): string | undefined {
   if (
     parts
       .slice(0, -1)
-      .some((part) => excludedDirectories.has(part.toLowerCase()))
+      .some((part) => excludedDirectories.has(part.toLowerCase())) ||
+    isCargoTargetOutputPath(parts)
   )
     return 'generated-or-dependency'
   if (

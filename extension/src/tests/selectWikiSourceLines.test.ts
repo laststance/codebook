@@ -1952,3 +1952,170 @@ test('a route identifier beside a character outside the Basic Multilingual Plane
     cases.map(([, expected]) => expected),
   )
 })
+
+// Value: protects=Rust doc comments above `#[...]` outer attributes and multi-line `where`-clause Rust functions in Wiki Q&A excerpts: a matching `///` doc comment brings the Rust function through its attributes, `match`/`loop` control flow never pulls a fake unit, and an anchor inside a long Rust function with a `where` clause walks back up to the `pub fn` signature line; fails_when=codeUnitOfLine recognizes only `@` decorators and JS/TS declarations/control-flow keywords; why_new=Cycle 0178 (Rust LLM Wiki); seam=none; no_claim=unformatted Rust files
+test('Rust doc comments above attributes bring the Rust unit, match/loop stay control flow, and a where-clause signature resolves to its fn line', () => {
+  // Arrange: 90 lines match `semver` so only `codeUnitOfLine` walking past `#[inline]` / `#[must_use]` brings `check_spec`'s body into the excerpt.
+  const lines = [
+    '/// Checks whether a version satisfies a semver specification.',
+    '#[inline]',
+    '#[must_use]',
+    'pub fn check_spec(spec: &str, version: &str) -> bool {',
+    '    match spec {',
+    '        "*" => true,',
+    '        _ => spec == version,',
+    '    }',
+    '}',
+    'pub fn long_scan<T>(',
+    '    input: T,',
+    ') -> usize',
+    'where',
+    '    T: Clone,',
+    '{',
+    '    let mut count = 0;',
+    ...Array.from(
+      { length: 42 },
+      (_, index) => `    count += step_${index}(&input);`,
+    ),
+    '    count',
+    '}',
+    ...Array.from(
+      { length: 90 },
+      (_, index) => `pub const SEMVER_PAD_${index}: usize = ${index};`,
+    ),
+  ]
+
+  // Act
+  const selected = selectWikiSourceLines(lines, ['semver', 'specification'])
+  const enclosing = enclosingLongDeclarationOf(lines, 25)
+  const matchHead = longDeclarationHeadOfLine(
+    [
+      '    match kind {',
+      ...Array.from({ length: 42 }, (_, index) => `        ${index} => {},`),
+      '    }',
+    ],
+    0,
+  )
+  const loopHead = longDeclarationHeadOfLine(
+    [
+      '    loop {',
+      ...Array.from({ length: 42 }, (_, index) => `        step(${index});`),
+      '    }',
+    ],
+    0,
+  )
+
+  // Assert
+  for (const unitLine of [0, 1, 2, 3, 4, 5, 6, 7, 8])
+    assert.ok(selected.includes(unitLine), `line ${unitLine + 1} is selected`)
+  assert.deepEqual(enclosing, { first: 9, last: 59 })
+  assert.equal(matchHead, undefined)
+  assert.equal(loopHead, undefined)
+})
+
+// Value: protects=multi-line Rust outer attributes (including strings containing `]` like `doc = "Use ] as delimiter"`) between a doc comment and a declaration, plus JS/TS `loop() {` methods not being misclassified as Rust `loop {` control flow; fails_when=skipDecorators only skips single-line `#[` lines, counts `]` inside attribute strings, or `loop\b` matches JS/TS `loop() {`; why_new=Cycle 0178 review round + final-range fix; seam=none; no_claim=unbalanced attributes past the 40-line unit cap
+test('multi-line Rust attributes keep doc comments attached to their declaration and JS loop() methods still form a code unit', () => {
+  // Arrange: 90 filler lines also match `serializes`, `report` and `workspacereport` so the 8-line unit only stays whole when `codeUnitOfLine` skips the multi-line attribute (including the `]` inside `doc = "..."`).
+  const rustWithMultiLineAttr = [
+    '/// Serializes the workspace report.',
+    '#[cfg_attr(',
+    '    feature = "serde",',
+    '    doc = "Use ] as delimiter",',
+    '    derive(Serialize)',
+    ')]',
+    'pub struct WorkspaceReport {',
+    '    pub unused: usize,',
+    '}',
+    ...Array.from(
+      { length: 90 },
+      (_, index) =>
+        `pub const SERIALIZES_REPORT_WORKSPACEREPORT_${index}: usize = ${index};`,
+    ),
+  ]
+  const jsWithLoopMethod = [
+    'class Scheduler {',
+    '  /** Runs one scheduler tick. */',
+    '  loop() {',
+    '    this.tick()',
+    '  }',
+    '}',
+    ...Array.from(
+      { length: 90 },
+      (_, index) => `export const schedulerPad${index} = ${index}`,
+    ),
+  ]
+
+  // Act
+  const selectedRust = selectWikiSourceLines(rustWithMultiLineAttr, [
+    'serializes',
+    'report',
+  ])
+  const selectedRustFromDecl = selectWikiSourceLines(rustWithMultiLineAttr, [
+    'workspacereport',
+  ])
+  const selectedJs = selectWikiSourceLines(jsWithLoopMethod, ['scheduler'])
+
+  // Assert
+  for (const line of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
+    assert.ok(selectedRust.includes(line), `rust doc line ${line + 1}`)
+    assert.ok(selectedRustFromDecl.includes(line), `rust decl line ${line + 1}`)
+  }
+  for (const line of [1, 2, 3, 4])
+    assert.ok(selectedJs.includes(line), `js loop() line ${line + 1}`)
+})
+
+// Value: protects=Rust declaration priority (including `static mut`) and `::`-qualified route identifiers (`ModuleGraph::build`) in excerpt scoring and long-function window ranking; fails_when=declaresPriorityTerm ignores Rust keywords/static mut or splits only on `.`, or anchorClusters ignores `::` parent identifiers; why_new=Cycle 0178 (Rust LLM Wiki + review round); seam=none; no_claim=macro-generated declarations
+test('declaresPriorityTerm and longFunctionWindowsOf recognize Rust declarations and ::-qualified route identifiers', () => {
+  // Arrange
+  const rustLines = [
+    'pub(crate) async fn matches_range(range: &str) -> bool {',
+    'pub struct ModuleGraph {',
+    'pub trait Resolver {',
+    'macro_rules! define_rule {',
+    'static mut CACHE: u32 = 0;',
+    '    let ok = matches_range(spec);',
+  ]
+  const otherFn = [
+    'pub fn run_other() {',
+    '    other_mod::build(first);',
+    '    other_mod::build(second);',
+    ...Array.from({ length: 45 }, (_, index) => `    step(${index});`),
+    '}',
+  ]
+  const graphFn = [
+    'pub fn run_graph() {',
+    '    modulegraph::build(first);',
+    '    modulegraph::build(second);',
+    ...Array.from({ length: 45 }, (_, index) => `    step(${index});`),
+    '}',
+  ]
+
+  // Act
+  const declared = rustLines.map((line) =>
+    declaresPriorityTerm(line, [
+      'semver_range::matches_range',
+      'modulegraph',
+      'resolver',
+      'define_rule',
+      'cache',
+    ]),
+  )
+  const windows = longFunctionWindowsOf(
+    [...otherFn, ...graphFn],
+    [1, 2, 50, 51],
+    ['modulegraph::build', 'build'],
+  )
+
+  // Assert
+  assert.deepEqual(declared, [true, true, true, true, true, false])
+  assert.deepEqual(
+    windows.map((window) => [
+      window.declarationLine,
+      window.distinctIdentifiers,
+    ]),
+    [
+      [49, 1],
+      [0, 0.5],
+    ],
+  )
+})

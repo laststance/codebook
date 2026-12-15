@@ -578,10 +578,400 @@ function moduleStatementsOf(text) {
 }
 /** The workspace package a statement of one file imports from: the package its specifier names ({@link packageOfSpecifier}), or for a relative specifier (`../../packages/shared/src/day`) the package that holds the path it resolves to ({@link ownerOf}). Called by {@link workspaceImportsOf}. @example importedPackageOf('../../packages/shared/src/day', 'apps/app/src/today.ts', packages) // => { name: '@acme/shared', folder: 'packages/shared/' } */
 const importedPackageOf = (specifier, path, packages) => (specifier.startsWith('.') ? ownerOf(`${posix.join(posix.dirname(path), specifier)}/`, packages) : packageOfSpecifier(specifier, packages));
-/** A test, a mock or a fixture: a file below a `__tests__`, `__mocks__`, `__fixtures__`, `__testfixtures__`, `fixture(s)`, `test(s)` or `e2e` folder, or named `*.test.*`, `*.spec.*`, `*.test-d.*` or `*.bench.*`. Its imports say how a package is tested, not what its code uses, so {@link workspaceImportsOf} skips it. */
-const TEST_OR_FIXTURE_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|__testfixtures__|fixtures?|tests?|e2e)\/|\.(?:test|spec|test-d|bench)\.[cm]?[jt]sx?$/;
+/** A test, a mock, a benchmark or a fixture: a file below a `__tests__`, `__mocks__`, `__fixtures__`, `__testfixtures__`, `fixture(s)`, `test(s)`, `bench(es)` or `e2e` folder, a JS/TS `*.test.*` / `*.spec.*` / `*.test-d.*` / `*.bench.*` file, or a Rust `tests.rs` / `benches.rs` / `*_test.rs` / `*_tests.rs` / `*_bench.rs` / `*_benches.rs` file. Its imports say how a package is tested or benchmarked, not what its code uses, so {@link workspaceImportsOf} and {@link cargoWorkspaceImportsOf} skip it. */
+const TEST_OR_FIXTURE_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|__testfixtures__|fixtures?|tests?|bench(?:es)?|e2e)\/|\.(?:test|spec|test-d|bench)\.[cm]?[jt]sx?$|(?:^|\/)(?:tests|benches)\.rs$|_(?:tests?|bench(?:es)?)\.rs$/;
 /** A Vue or Svelte single-file component, whose code runs only from its `<script>` elements: its template and styles are markup, so import text there (a code sample in the template) is no import. */
 const COMPONENT_FILE = /\.(?:vue|svelte)$/i;
+/** A Rust source file, scanned against Cargo workspace crates rather than npm packages. */
+const RUST_FILE = /\.rs$/i;
+/** A TOML table or array-of-tables header (`[package]`, `[lib]`, `[[bin]]`, `[dependencies]`) in a `Cargo.toml` file. */
+const CARGO_SECTION = /^\s*\[(\[[^\]]+\]|[^\]]+)\]\s*(?:#.*)?$/;
+/** A `name = "..."` or `name = '...'` entry in a `Cargo.toml` section, ignoring any trailing `#` comment. */
+const CARGO_NAME = /^\s*name\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')\s*(?:#.*)?$/;
+/** A non-dev regular Cargo dependency table (`[dependencies]`, `[target.<cfg>.dependencies]`). */
+const CARGO_DEP_SECTION = /^(?:target\..+\.)?dependencies$/;
+/** A Cargo build-script dependency table (`[build-dependencies]`, `[target.<cfg>.build-dependencies]`). */
+const CARGO_BUILD_DEP_SECTION = /^(?:target\..+\.)?build-dependencies$/;
+/** A per-dependency regular Cargo subtable (`[dependencies.<alias>]`, `[target.<cfg>.dependencies.<alias>]`). */
+const CARGO_DEP_SUBTABLE = /^(?:target\..+\.)?dependencies\.([A-Za-z_][\w-]*)$/;
+/** A per-dependency build-script Cargo subtable (`[build-dependencies.<alias>]`, `[target.<cfg>.build-dependencies.<alias>]`). */
+const CARGO_BUILD_DEP_SUBTABLE = /^(?:target\..+\.)?build-dependencies\.([A-Za-z_][\w-]*)$/;
+/** A `[workspace.dependencies.<alias>]` subtable in a workspace root `Cargo.toml`. */
+const CARGO_WORKSPACE_DEP_SUBTABLE = /^workspace\.dependencies\.([A-Za-z_][\w-]*)$/;
+/** A single entry inside a `[dependencies]` or `[workspace.dependencies]` table (`fallow-core = { workspace = true }`, `engine.package = "fallow-core"`). */
+const CARGO_DEP_ENTRY = /^\s*([A-Za-z_][\w-]*)(?:\.([A-Za-z_][\w-]*))?\s*=\s*(.+)$/;
+/** An inline `package = "..."` or `package = '...'` rename inside a comment-stripped Cargo dependency specification. */
+const CARGO_INLINE_PACKAGE = /\bpackage\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')/;
+/** An inline `path = "..."` or `path = '...'` local path inside a comment-stripped Cargo dependency specification. */
+const CARGO_INLINE_PATH = /\bpath\s*=\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)')/;
+/** An inline `workspace = true` inheritance flag inside a comment-stripped Cargo dependency specification. */
+const CARGO_INLINE_WORKSPACE = /\bworkspace\s*=\s*true\b/;
+/** A standalone quoted TOML string value (`"fallow-core"` or `'fallow-core'`). */
+const CARGO_QUOTED_VALUE = /^(?:"([^"\r\n]+)"|'([^'\r\n]+)')\s*$/;
+/** Characters that can open a Rust comment, string, raw string or char literal. */
+const RUST_SPECIAL_CHARS = new Set(['/', '"', "'", 'r', 'b', 'c']);
+/** The opening of a Rust raw string (`r"`, `r#"`, `br#"`, `cr#"`), capped at 255 `#` delimiters (Rust's own compiler maximum). */
+const RUST_RAW_PREFIX = /^[bc]?r(#*)"/;
+/** A Rust character literal (`'a'`, `'"'`, `'{'`, `'\''`, `'\x7f'`, `'\u{1F600}'`), distinct from lifetimes (`'a`, `'static`). */
+const RUST_CHAR_LITERAL = /^'(?:\\(?:u\{[0-9a-fA-F_]{1,6}\}|x[0-9a-fA-F]{2}|.)|[^'\\\r\n])'/u;
+/** Matches a TOML line up to (not including) the first `#` comment outside single- or double-quoted strings. */
+const TOML_BEFORE_COMMENT = /^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^#"'])*(?:"(?:\\.|[^"\\])*$|'[^']*$)?/;
+/** A file-level inner `#![cfg(test)]` attribute at the start of comment-stripped Rust code (after optional BOM, shebang and earlier `#![…]` attributes), marking the entire file test-only. */
+const RUST_INNER_CFG_TEST = /^(?:\uFEFF)?(?:#![^[\r\n][^\r\n]*\r?\n)?(?:\s*#!\s*\[[^[\]]*\])*\s*#!\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
+/** A `#[cfg(test)]` attribute or an inline `mod <name> { #![cfg(test)] … }` opening in comment-stripped Rust code, marking a test-only module, import or helper item. */
+const RUST_CFG_TEST = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]|\bmod\s+[A-Za-z_]\w*\s*(?=\{\s*#!\s*\[\s*cfg\s*\(\s*test\s*\)\s*\])/g;
+/** A Rust `use …;` statement in comment-stripped, test-free Rust code. */
+const RUST_USE_STATEMENT = /\buse\s+([^;]+);/g;
+/** A Rust `extern crate <ident>` item in comment-stripped, test-free Rust code. */
+const RUST_EXTERN_CRATE = /\bextern\s+crate\s+([A-Za-z_]\w*)\b/g;
+/** A direct qualified Rust crate path (`fallow_core::analyze::find_unused`, `::fallow_core::r#match`, `0..engine::limit()`, or paths with comment-replaced whitespace around `::`) outside `use` statements. */
+const RUST_QUALIFIED_PATH = /(?:^|[^\w$:.]|\.\.)(?:::\s*)?((?:r#)?[A-Za-z_]\w*)((?:\s*::\s*(?:r#)?[A-Za-z_]\w*)+)/g;
+/** Opening of a semicolon-terminated Rust item after attributes (`const` other than `const [unsafe] [extern "..."] fn`, `static`, `type`, `use`), whose initializer may hold `{ … }` blocks before its closing `;`. */
+const RUST_SEMICOLON_ITEM = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const(?!\s+(?:unsafe\s+)?(?:extern(?:\s+"[^"]*")?\s+)?fn\b)|static|type|use)\b/;
+/** Extracts the first or second quoted capture group from a TOML string regex match. Called by {@link cargoDepFromLine} and {@link cargoSubtableDepOf}. */
+const cargoQuotedOf = match => (match ? (match[1] ?? match[2]) : undefined);
+/** Removes any TOML `#` comment outside single- or double-quoted strings on one line. Called by {@link cargoDepFromLine} and {@link cargoSubtableDepOf}. */
+const stripTomlComment = line => TOML_BEFORE_COMMENT.exec(line)?.[0] ?? '';
+/** Splits a `Cargo.toml` file's lines by TOML `[section]` header, stripping any leading UTF-8 BOM. Called by {@link cargoManifestOf}. @example cargoSectionsOf('[package]\nname = "a"\n').get('package') // => ['name = "a"'] */
+function cargoSectionsOf(text) {
+  const sections = new Map();
+  let section = '';
+  for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const header = CARGO_SECTION.exec(line);
+    if (header) { section = header[1].trim(); continue; }
+    const lines = sections.get(section) ?? [];
+    lines.push(line);
+    sections.set(section, lines);
+  }
+  return sections;
+}
+/** Reads the first `name = "…"` or `name = '…'` value in a TOML section's lines, or undefined when absent. Called by {@link cargoManifestOf}. @example cargoNameIn(['name = "fallow-core"']) // => 'fallow-core' */
+function cargoNameIn(lines = []) {
+  return cargoQuotedOf(lines.map(line => CARGO_NAME.exec(line)).find(Boolean));
+}
+/** Reads one dotted-key or inline-table dependency field (`package`, `path`, `workspace`) from a comment-stripped Cargo dependency line. Called by {@link cargoDepFromLine}. */
+function cargoDepFieldsOf(subkey, rest) {
+  if (subkey === 'package') return { renamedTo: cargoQuotedOf(CARGO_QUOTED_VALUE.exec(rest)), localPath: undefined, workspace: false };
+  if (subkey === 'path') return { renamedTo: undefined, localPath: cargoQuotedOf(CARGO_QUOTED_VALUE.exec(rest)), workspace: false };
+  if (subkey === 'workspace') return { renamedTo: undefined, localPath: undefined, workspace: /^true\s*$/.test(rest) };
+  return { renamedTo: cargoQuotedOf(CARGO_INLINE_PACKAGE.exec(rest)), localPath: cargoQuotedOf(CARGO_INLINE_PATH.exec(rest)), workspace: CARGO_INLINE_WORKSPACE.test(rest) };
+}
+/** Parses one dependency line from a comment-stripped Cargo table (`[dependencies]`, `[build-dependencies]`, `[workspace.dependencies]`). Called by {@link collectCargoDepSection}. */
+function cargoDepFromLine(rawLine) {
+  const match = CARGO_DEP_ENTRY.exec(stripTomlComment(rawLine));
+  if (!match) return undefined;
+  const [, key, subkey, rest] = match;
+  const { renamedTo, localPath, workspace } = cargoDepFieldsOf(subkey, rest.trim());
+  return { key, packageName: renamedTo ?? key, renamed: Boolean(renamedTo), localPath, workspace };
+}
+/** Merges a parsed dependency record into `deps`, combining dotted-key lines (`engine.path`, `engine.package`, `engine.workspace`) cleanly. Called by {@link collectCargoDepSection} and {@link collectCargoDepSubtable}. */
+function addCargoDep(deps, dep) {
+  if (!dep) return;
+  const prev = deps.get(dep.key);
+  if (!prev) { deps.set(dep.key, dep); return; }
+  const renamed = prev.renamed || dep.renamed;
+  deps.set(dep.key, { key: dep.key, packageName: dep.renamed ? dep.packageName : prev.packageName, renamed, localPath: dep.localPath ?? prev.localPath, workspace: prev.workspace || dep.workspace });
+}
+/** Parses a `[dependencies.<key>]` or `[workspace.dependencies.<key>]` subtable, ignoring `#` comments. Called by {@link collectCargoDepSubtable}. */
+function cargoSubtableDepOf(key, lines) {
+  const clean = lines.map(stripTomlComment);
+  const renamedTo = cargoQuotedOf(clean.map(line => CARGO_INLINE_PACKAGE.exec(line)).find(Boolean));
+  const localPath = cargoQuotedOf(clean.map(line => CARGO_INLINE_PATH.exec(line)).find(Boolean));
+  const workspace = clean.some(line => CARGO_INLINE_WORKSPACE.test(line));
+  return { key, packageName: renamedTo ?? key, renamed: Boolean(renamedTo), localPath, workspace };
+}
+/** Collects all Cargo dependency entries matching `sectionPattern` and `subtablePattern` into a `Map` keyed by dependency key. Called by {@link cargoManifestOf}. */
+function cargoDepsMatching(sections, sectionPattern, subtablePattern) {
+  const deps = new Map();
+  for (const [section, lines] of sections) {
+    if (sectionPattern.test(section)) lines.forEach(line => addCargoDep(deps, cargoDepFromLine(line)));
+    const sub = subtablePattern.exec(section);
+    if (sub) addCargoDep(deps, cargoSubtableDepOf(sub[1], lines));
+  }
+  return deps;
+}
+/** Parses a `Cargo.toml` manifest into its optional crate record (for `[package]`) and optional `[workspace.dependencies]` table. Called by {@link cargoWorkspacePackagesOf}. */
+function cargoManifestOf(text) {
+  const sections = cargoSectionsOf(text);
+  const workspaceDeps = cargoDepsMatching(sections, /^workspace\.dependencies$/, CARGO_WORKSPACE_DEP_SUBTABLE);
+  const name = cargoNameIn(sections.get('package'));
+  if (!name) return { crate: undefined, workspaceDeps };
+  const libName = cargoNameIn(sections.get('lib')) ?? name;
+  return {
+    crate: {
+      name,
+      importName: libName.replace(/-/g, '_'),
+      dependencies: [...cargoDepsMatching(sections, CARGO_DEP_SECTION, CARGO_DEP_SUBTABLE).values()],
+      buildDependencies: [...cargoDepsMatching(sections, CARGO_BUILD_DEP_SECTION, CARGO_BUILD_DEP_SUBTABLE).values()],
+    },
+    workspaceDeps,
+  };
+}
+/** Normalizes a Cargo `path = "…"` dependency relative to `baseFolder` (`""` for root, `"crates/cli/"` for member) into the crate folder prefix (`""` or `"crates/core/"`). Called by {@link resolveCargoDepFolder}. */
+function resolveCargoPathFolder(baseFolder, rawPath) {
+  if (!rawPath) return undefined;
+  const joined = posix.normalize(posix.join(baseFolder || '.', rawPath)).replace(/\/+$/, '');
+  if (joined === '..' || joined.startsWith('../') || joined.startsWith('/')) return undefined;
+  return joined === '.' || joined === '' ? '' : `${joined}/`;
+}
+/** Whether an indexed path is a non-test `Cargo.toml` manifest (at repository root or in a workspace member folder). Called by {@link cargoWorkspacePackagesOf}. */
+const isCargoManifestPath = path => (path === 'Cargo.toml' || path.endsWith('/Cargo.toml')) && !TEST_OR_FIXTURE_PATH.test(path);
+/** Discovers Cargo workspace crates and `[workspace.dependencies]` definitions from included `Cargo.toml` files (both a root manifest — virtual or package — and nested `<crate>/Cargo.toml` manifests). Called by {@link workspaceShortfallsOf}. @param textOf - Reads an included source's text by path. */
+async function cargoWorkspaceOf(indexedSources, textOf) {
+  const manifestPaths = [...indexedSources.keys()].filter(isCargoManifestPath);
+  const packages = [], workspaceDeps = new Map();
+  for (const path of manifestPaths) {
+    const folder = path === 'Cargo.toml' ? '' : path.slice(0, -'Cargo.toml'.length);
+    const parsed = cargoManifestOf(await textOf(path));
+    for (const [key, dep] of parsed.workspaceDeps) workspaceDeps.set(key, { ...dep, baseFolder: folder });
+    if (parsed.crate) packages.push({ ...parsed.crate, folder });
+  }
+  return { packages, workspaceDeps };
+}
+/** Advances past a Rust `//` line comment to its line break or the end of text. Called by {@link RUST_TOKEN_SKIPPERS}. */
+const skipRustLineComment = (text, index) => {
+  const end = text.indexOf('\n', index + 2);
+  return end < 0 ? text.length : end;
+};
+/** Inspects the two characters at `cursor` inside a nested Rust block comment (`/*` opens, `*\/` closes, anything else advances by 1). Called by {@link skipRustBlockComment}. */
+function rustBlockCommentDeltaAt(text, cursor) {
+  if (text.startsWith('/*', cursor)) return { delta: 1, step: 2 };
+  if (text.startsWith('*/', cursor)) return { delta: -1, step: 2 };
+  return { delta: 0, step: 1 };
+}
+/** Advances past a nested Rust `/* … *\/` block comment in a single linear forward pass. Called by {@link RUST_TOKEN_SKIPPERS}. */
+function skipRustBlockComment(text, index) {
+  let depth = 1, cursor = index + 2;
+  while (depth > 0 && cursor < text.length) {
+    const { delta, step } = rustBlockCommentDeltaAt(text, cursor);
+    depth += delta;
+    cursor += step;
+  }
+  return cursor;
+}
+/** Advances past a double-quoted Rust string literal, honoring backslash escapes. Called by {@link RUST_TOKEN_SKIPPERS}. */
+function skipRustQuotedString(text, index) {
+  for (let cursor = index + 1; cursor < text.length; cursor++) {
+    if (text[cursor] === '\\') cursor++;
+    else if (text[cursor] === '"') return cursor + 1;
+  }
+  return text.length;
+}
+/** Advances past a Rust character literal (`'a'`, `'"'`, `'{'`, `'\''`) without disturbing lifetimes (`'a`, `'static`). Called by {@link RUST_TOKEN_SKIPPERS}. */
+function matchRustCharLiteral(text, index) {
+  const match = RUST_CHAR_LITERAL.exec(text.slice(index, index + 16));
+  return match ? index + match[0].length : -1;
+}
+/** Advances past the closing `"` + matching `#`s of a Rust raw string literal. Called by {@link matchRustRawString}. */
+function closeRustRawString(text, start, hashes) {
+  const closer = `"${hashes}`;
+  const end = text.indexOf(closer, start);
+  return end < 0 ? text.length : end + closer.length;
+}
+/** Advances past a Rust raw string (`r"…"`, `r#"…"#`, `br#"…"#`, `cr#"…"#`) when not preceded by an identifier character, ignoring raw identifiers such as `r#type`. Called by {@link RUST_TOKEN_SKIPPERS}. */
+function matchRustRawString(text, index) {
+  if (/[\w$]/.test(text.charAt(index - 1))) return -1;
+  const match = RUST_RAW_PREFIX.exec(text.slice(index, index + 260));
+  return match ? closeRustRawString(text, index + match[0].length, match[1]) : -1;
+}
+/** Ordered token skippers for {@link rustSkipEndAt}: comments, strings, char literals and raw strings. */
+const RUST_TOKEN_SKIPPERS = [
+  (text, index) => (text.startsWith('//', index) ? skipRustLineComment(text, index) : -1),
+  (text, index) => (text.startsWith('/*', index) ? skipRustBlockComment(text, index) : -1),
+  (text, index) => (text[index] === '"' ? skipRustQuotedString(text, index) : -1),
+  (text, index) => (text[index] === "'" ? matchRustCharLiteral(text, index) : -1),
+  matchRustRawString,
+];
+/** Returns the end offset of a Rust comment, string or char literal at `index`, or `-1` when `index` holds ordinary code. Called by {@link stripRustCommentsAndStrings}. */
+function rustSkipEndAt(text, index) {
+  if (!RUST_SPECIAL_CHARS.has(text[index])) return -1;
+  for (const skipper of RUST_TOKEN_SKIPPERS) {
+    const end = skipper(text, index);
+    if (end >= 0) return end;
+  }
+  return -1;
+}
+/** Replaces Rust comments (including nested block comments), strings, raw strings and char literals with spaces in linear time while preserving lifetimes and ordinary code. Called by {@link rustImportsOf}. @example stripRustCommentsAndStrings('/* /* a *\/ *\/ use x::y;') // => '  use x::y;' */
+function stripRustCommentsAndStrings(text) {
+  const parts = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const skipped = rustSkipEndAt(text, cursor);
+    if (skipped >= 0) { parts.push(' '); cursor = skipped; }
+    else { parts.push(text[cursor]); cursor++; }
+  }
+  return parts.join('');
+}
+/** Advances from an opening delimiter (`{` or `[`) in comment-stripped Rust code to the index after its matching closer. Called by {@link rustItemStopAt}. */
+function skipBalanced(code, start, openChar, closeChar) {
+  const deltas = { [openChar]: 1, [closeChar]: -1 };
+  let depth = 0, cursor = start;
+  while (cursor < code.length) {
+    depth += deltas[code[cursor++]] ?? 0;
+    if (depth === 0) return cursor;
+  }
+  return code.length;
+}
+/** Skips any consecutive outer `#[…]` attributes starting at `start` in comment-stripped Rust code. Called by {@link skipRustItemEnd}. */
+function skipLeadingRustAttributes(code, start) {
+  let cursor = start;
+  while (cursor < code.length) {
+    const next = /^\s*#\s*\[/.exec(code.slice(cursor, cursor + 32));
+    if (!next) return cursor;
+    cursor = skipBalanced(code, cursor + next[0].length - 1, '[', ']');
+  }
+  return cursor;
+}
+/** Advances one step through a semicolon-terminated Rust item (`const`, `static`, `type`, `use`): skips balanced `{ … }` and `[ … ]` inside initializers until top-level `;`. Called by {@link skipRustItemEnd}. */
+function rustSemicolonItemStepAt(code, cursor) {
+  const ch = code[cursor];
+  if (ch === ';') return { done: true, next: cursor + 1 };
+  if (ch === '{') return { done: false, next: skipBalanced(code, cursor, '{', '}') };
+  return { done: false, next: ch === '[' ? skipBalanced(code, cursor, '[', ']') : cursor + 1 };
+}
+/** Advances one step through a block-or-semicolon Rust item (`mod`, `fn`, `struct`, `enum`, `trait`, `impl`): stops at top-level `;` or balanced `{ … }`, skipping balanced `[ … ]`. Called by {@link skipRustItemEnd}. */
+function rustBlockItemStepAt(code, cursor) {
+  const ch = code[cursor];
+  if (ch === ';') return { done: true, next: cursor + 1 };
+  if (ch === '{') return { done: true, next: skipBalanced(code, cursor, '{', '}') };
+  return { done: false, next: ch === '[' ? skipBalanced(code, cursor, '[', ']') : cursor + 1 };
+}
+/** Finds the end of the Rust item annotated with `#[cfg(test)]`, keeping `const`/`static` initializers containing `{ … }` skipped through their closing `;`. Called by {@link stripRustCfgTestItems}. */
+function skipRustItemEnd(code, start) {
+  let cursor = skipLeadingRustAttributes(code, start);
+  const stepAt = RUST_SEMICOLON_ITEM.test(code.slice(cursor, cursor + 64)) ? rustSemicolonItemStepAt : rustBlockItemStepAt;
+  while (cursor < code.length) {
+    const step = stepAt(code, cursor);
+    if (step.done) return step.next;
+    cursor = step.next;
+  }
+  return code.length;
+}
+/** Removes `#![cfg(test)]` test-only files and `#[cfg(test)]` items (unit-test modules, imports and helpers) from comment-stripped Rust code so dev-dependency imports owe no workspace explanation. Called by {@link rustImportsOf}. */
+function stripRustCfgTestItems(code) {
+  if (RUST_INNER_CFG_TEST.test(code)) return '';
+  const parts = [];
+  let cursor = 0;
+  for (const match of code.matchAll(RUST_CFG_TEST)) {
+    if (match.index < cursor) continue;
+    parts.push(code.slice(cursor, match.index), ' ');
+    cursor = skipRustItemEnd(code, match.index + match[0].length);
+  }
+  return [...parts, code.slice(cursor)].join('');
+}
+/** Splits a Rust `use` brace group on top-level commas without splitting nested `{ … }` groups. Called by {@link flattenRustUseTree}. @example splitTopLevelCommas('a, b::{c, d}') // => ['a', 'b::{c, d}'] */
+function splitTopLevelCommas(body) {
+  const deltas = { '{': 1, '}': -1 };
+  const items = [];
+  let depth = 0, start = 0;
+  for (let index = 0; index < body.length; index++) {
+    const ch = body[index];
+    depth += deltas[ch] ?? 0;
+    if (ch === ',' && depth === 0) { items.push(body.slice(start, index)); start = index + 1; }
+  }
+  return [...items, body.slice(start)].map(item => item.trim()).filter(Boolean);
+}
+/** Splits a Rust path fragment (`::fallow_core::analyze`) into non-empty identifier segments, stripping any trailing `as alias`. Called by {@link flattenRustUseEntry}. */
+const splitRustPath = text => text.replace(/\s+as\s+[A-Za-z_]\w*$/, '').trim().split('::').map(part => part.trim()).filter(Boolean);
+/** Expands one top-level entry of a Rust `use` tree into segment arrays, recursing into `{ … }` groups. Called by {@link flattenRustUseTree}. */
+function flattenRustUseEntry(prefix, entry) {
+  const open = entry.indexOf('{');
+  if (open < 0 || !entry.endsWith('}')) return [[...prefix, ...splitRustPath(entry)]];
+  const head = splitRustPath(entry.slice(0, open).replace(/::\s*$/, ''));
+  return flattenRustUseTree([...prefix, ...head], entry.slice(open + 1, -1));
+}
+/** Flattens a Rust `use` tree (`fallow_core::analyze::{find_unused, unused_files as files}`) into leaf segment paths. Called by {@link rustUseImportsOf}. */
+function flattenRustUseTree(prefix, body) {
+  return splitTopLevelCommas(body).flatMap(entry => flattenRustUseEntry(prefix, entry));
+}
+/** Tells whether a flattened Rust `use` path imports a whole crate or module (`use x;`, `use x::self;`, `use x::prelude::*;`). Called by {@link rustUseImportOf}. */
+const isWholeRustUse = rest => rest.length === 0 || rest.at(-1) === '*' || (rest.length === 1 && rest[0] === 'self');
+/** Converts one flattened Rust `use` path into a workspace import record, or undefined when it targets no dependency crate or imports only an uppercase constant. Called by {@link rustUseImportsOf}. */
+function rustUseImportOf(segments, path, owner, cratesByIdent) {
+  const bound = cratesByIdent.get(segments[0]?.replace(/^r#/, ''));
+  if (!bound) return undefined;
+  const { target, alias } = bound;
+  const rest = segments.slice(1);
+  if (isWholeRustUse(rest)) return { path, owner, target, alias };
+  const leaf = (rest.at(-1) === 'self' ? rest.at(-2) : rest.at(-1))?.replace(/^r#/, '') ?? '';
+  return isUsableImportName(leaf) ? { path, owner, target, alias, name: leaf } : undefined;
+}
+/** Extracts workspace crate imports from Rust `use …;` statements. Called by {@link rustImportsOf}. */
+function rustUseImportsOf(code, path, owner, cratesByIdent) {
+  const imports = [];
+  for (const match of code.matchAll(RUST_USE_STATEMENT)) {
+    for (const segments of flattenRustUseTree([], match[1])) {
+      const entry = rustUseImportOf(segments, path, owner, cratesByIdent);
+      if (entry) imports.push(entry);
+    }
+  }
+  return imports;
+}
+/** Picks the representative imported item name from a direct qualified Rust path's tail segments (`WorkspaceConfig::load` -> `WorkspaceConfig`, `analyze::find_unused` -> `find_unused`). Called by {@link rustQualifiedImportOf}. */
+function rustQualifiedNameOf(rest) {
+  const cleaned = rest.map(part => part.replace(/^r#/, ''));
+  return cleaned.find(part => /^[A-Z]/.test(part) && isUsableImportName(part)) ?? cleaned.at(-1) ?? '';
+}
+/** Converts one direct qualified Rust path match into a workspace import record, or undefined when it names no dependency crate or only a constant. Called by {@link rustDirectImportsOf}. */
+function rustQualifiedImportOf(match, path, owner, cratesByIdent) {
+  const bound = cratesByIdent.get(match[1].replace(/^r#/, ''));
+  if (!bound) return undefined;
+  const rest = match[2].split('::').map(part => part.trim()).filter(Boolean);
+  const name = rustQualifiedNameOf(rest);
+  return isUsableImportName(name) ? { path, owner, target: bound.target, alias: bound.alias, name } : undefined;
+}
+/** Extracts workspace crate imports from Rust `extern crate` items and direct qualified crate paths outside `use` statements. Called by {@link rustImportsOf}. */
+function rustDirectImportsOf(code, path, owner, cratesByIdent) {
+  const withoutUse = code.replace(RUST_USE_STATEMENT, ' ');
+  const externs = [...withoutUse.matchAll(RUST_EXTERN_CRATE)].map(match => cratesByIdent.get(match[1])).filter(Boolean).map(({ target, alias }) => ({ path, owner, target, alias }));
+  const qualified = [...withoutUse.matchAll(RUST_QUALIFIED_PATH)].map(match => rustQualifiedImportOf(match, path, owner, cratesByIdent)).filter(Boolean);
+  return [...externs, ...qualified];
+}
+/** Extracts every cross-crate workspace import in one Rust source file (`use`, `extern crate` and direct qualified paths, excluding comments, strings and `#[cfg(test)]` items). Called by {@link cargoWorkspaceImportsOf}. */
+function rustImportsOf(text, path, owner, cratesByIdent) {
+  const code = stripRustCfgTestItems(stripRustCommentsAndStrings(text));
+  return [...rustUseImportsOf(code, path, owner, cratesByIdent), ...rustDirectImportsOf(code, path, owner, cratesByIdent)];
+}
+/** Resolves the normalized local crate folder referenced by `dep`, either directly via `dep.localPath` or inherited via `workspace = true` from `[workspace.dependencies]`. Called by {@link resolveCargoWorkspaceDep}. */
+function cargoDepFolderOf(dep, ownerFolder, workspaceDeps) {
+  if (dep.localPath) return resolveCargoPathFolder(ownerFolder, dep.localPath);
+  const inherited = dep.workspace ? workspaceDeps.get(dep.key) : undefined;
+  return inherited ? resolveCargoPathFolder(inherited.baseFolder, inherited.localPath) : undefined;
+}
+/** Resolves one Cargo dependency entry (inheriting from `[workspace.dependencies]` when `workspace = true`) to its target workspace crate folder and effective rename, or undefined for registry dependencies without a local `path`. Called by {@link ownerCratesByIdent}. */
+function resolveCargoWorkspaceDep(dep, ownerFolder, workspaceDeps, cratesByFolder) {
+  const folder = cargoDepFolderOf(dep, ownerFolder, workspaceDeps);
+  const target = folder === undefined ? undefined : cratesByFolder.get(folder);
+  if (!target) return undefined;
+  const renamed = dep.renamed || Boolean(dep.workspace && workspaceDeps.get(dep.key)?.renamed);
+  const ident = renamed ? dep.key.replace(/-/g, '_') : target.importName;
+  return { ident, target, alias: renamed ? ident : undefined };
+}
+/** Maps the Rust crate identifiers actually in scope for one dependency table (`[dependencies]` or `[build-dependencies]`) of `owner`, resolving only local workspace `path` dependencies (direct or inherited via `workspace = true`) so same-named registry crates never collide with workspace members. Called by {@link cargoWorkspaceImportsOf}. */
+function ownerCratesByIdent(owner, depList, workspaceDeps, cratesByFolder) {
+  const byIdent = new Map();
+  for (const dep of depList) {
+    const resolved = resolveCargoWorkspaceDep(dep, owner.folder, workspaceDeps, cratesByFolder);
+    if (resolved && resolved.target !== owner) byIdent.set(resolved.ident, { target: resolved.target, alias: resolved.alias });
+  }
+  return byIdent;
+}
+/** Whether `path` is the build script `<owner.folder>build.rs`, which compiles with `[build-dependencies]` rather than `[dependencies]`. Called by {@link cargoWorkspaceImportsOf}. */
+const isCrateBuildScript = (path, owner) => path === `${owner.folder}build.rs`;
+/** Every cross-crate value a Cargo workspace crate's `.rs` files import from workspace crates listed in the matching Cargo dependency scope (`build.rs` uses `[build-dependencies]`, all other `.rs` files use `[dependencies]`). Called by {@link workspaceShortfallsOf}. */
+async function cargoWorkspaceImportsOf(crates, workspaceDeps, codeFiles, textOf) {
+  const cratesByFolder = new Map(crates.map(crate => [crate.folder, crate]));
+  const depMaps = new Map(crates.map(crate => [crate, { normal: ownerCratesByIdent(crate, crate.dependencies, workspaceDeps, cratesByFolder), build: ownerCratesByIdent(crate, crate.buildDependencies, workspaceDeps, cratesByFolder) }]));
+  const rustFiles = codeFiles.filter(file => RUST_FILE.test(file) && !TEST_OR_FIXTURE_PATH.test(file));
+  const imports = [];
+  for (const path of rustFiles) {
+    const owner = ownerOf(path, crates);
+    const scope = owner ? depMaps.get(owner) : undefined;
+    const byIdent = scope ? (isCrateBuildScript(path, owner) ? scope.build : scope.normal) : undefined;
+    if (byIdent?.size) imports.push(...rustImportsOf(await textOf(path), path, owner, byIdent));
+  }
+  return imports;
+}
 /** The text of a code file that runs, as {@link moduleStatementsOf} reads it: for a component ({@link COMPONENT_FILE}) the text of its `<script>` elements one after another, each up to its `</script>` or, without one, to the end of the file; for any other file the whole text. The scan only moves forward, so it stays linear however many tags a file holds. Called by {@link workspaceImportsOf}. @example scriptTextOf('Today.vue', '<template><code>import { a } from "x"</code></template><script setup>import { b } from "y"</script>') // => 'import { b } from "y"' */
 function scriptTextOf(path, text) {
   if (!COMPONENT_FILE.test(path)) return text;
@@ -598,7 +988,7 @@ function scriptTextOf(path, text) {
 /** Every value a workspace package's code imports from another workspace package, by name or by a relative path into its folder ({@link importedPackageOf}), read from each statement ({@link moduleStatementsOf}) of an explained code file: one `{ path, owner, target, name }` per imported name, and one with no `name` for a default or `* as` import of the whole module ({@link importedNamesOf}). A type-only statement imports nothing that runs, a package's own name points back into it, and tests and fixtures ({@link TEST_OR_FIXTURE_PATH}) are no part of what the package's code uses, so none of them counts. Called by {@link workspaceShortfallsOf}. @param codeFiles - The explained code files: included code files no coverage exception covers. @example await workspaceImportsOf(packages, ['apps/app/src/day.ts'], textOf) // => [{ path: 'apps/app/src/day.ts', owner: app, target: shared, name: 'localDay' }] */
 async function workspaceImportsOf(packages, codeFiles, textOf) {
   const imports = [];
-  for (const path of codeFiles.filter(file => !TEST_OR_FIXTURE_PATH.test(file))) {
+  for (const path of codeFiles.filter(file => !RUST_FILE.test(file) && !TEST_OR_FIXTURE_PATH.test(file))) {
     const owner = ownerOf(path, packages);
     if (!owner) continue;
     for (const statement of moduleStatementsOf(scriptTextOf(path, await textOf(path)))) {
@@ -616,27 +1006,53 @@ const escapedPattern = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const mentions = (text, name) => new RegExp(`(?<![\\w$@./-])${escapedPattern(name)}(?![\\w$-])`).test(text);
 /** Whether an article's text names an imported identifier as a word of its own: no word character or `$` on either side, so a call written through its module (`shared.localDay()`) names `localDay` too. Called by {@link explainsImport}. @example mentionsName('It calls shared.localDay() first.', 'localDay') // => true */
 const mentionsName = (text, name) => new RegExp(`(?<![\\w$])${escapedPattern(name)}(?![\\w$])`).test(text);
-/** Whether a page is mostly about one workspace package: more than half of its `sources` entries lie in files that package owns ({@link ownerOf}). Called by {@link workspaceShortfallsOf}. @example isMostlyAbout({ sources: [{ path: 'apps/app/a.ts' }] }, app, packages) // => true */
+/** Whether a page is mostly about one workspace package: more than half of its `sources` entries lie in files that package owns ({@link ownerOf}). Called by {@link shortfallsForPackages}. @example isMostlyAbout({ sources: [{ path: 'apps/app/a.ts' }] }, app, packages) // => true */
 const isMostlyAbout = (page, owner, packages) => page.sources.filter(reference => ownerOf(reference.path, packages) === owner).length * 2 > page.sources.length;
 /** A page's article split at its block ends ({@link BLOCK_END}) into the paragraphs, list items and table cells a reader sees, without code blocks: an import line pasted into a `<pre>` says nothing about what the code uses it for. Called by {@link explainsImport}. @example articleBlocksOf('<p>One. Two.</p><pre>import x</pre><li>Three</li>') // => ['One. Two.', 'Three'] */
 const articleBlocksOf = contentHtml => articleTextOf(contentHtml.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<pre\b[\s\S]*?<\/pre\s*>/gi, ' ').replace(/<br\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, ' ').replace(BLOCK_END, ` ${BLOCK_END_MARK} `)).split(BLOCK_END_MARK).map(block => block.trim()).filter(Boolean);
-/** Whether a block of text names a workspace package, by its name or its folder. Called by {@link explainsImport}. @example namesPackage('It reads packages/shared.', shared) // => true */
-const namesPackage = (text, target) => mentions(text, target.name) || mentions(text, target.folder.slice(0, -1));
-/** Whether a page says what its package uses from another one: one paragraph, list item or table cell of its article ({@link articleBlocksOf}) names the target package (by name or folder) and a function or schema that a file the page cites imports from it, so the two names stand in one statement rather than in unrelated sentences; for a default or `* as` import of the whole module, naming the package is enough, since the local name is the importer's own. Called by {@link workspaceShortfallsOf}. @param used - The owner's imports from the target ({@link workspaceImportsOf}). @param citedPaths - The paths the page cites. @example explainsImport(page, shared, used, new Set(['apps/app/src/day.ts'])) // => true */
+/** Distinct non-empty names accepted for a target package or crate: package name, Rust import identifier, non-root folder and any Cargo dependency alias used by the importing crate. Called by {@link namesPackage} and {@link workspaceShortfallOf}. */
+const targetLabelsListOf = (target, used) => [...new Set([target.name, target.importName, target.folder ? target.folder.slice(0, -1) : '', ...used.map(entry => entry.alias)].filter(Boolean))];
+/** Whether a block of text names a workspace package or crate, by its package name, Rust import identifier, non-root folder or Cargo dependency alias. Called by {@link explainsImport}. @example namesPackage('It reads packages/shared.', shared, []) // => true */
+const namesPackage = (text, target, used) => targetLabelsListOf(target, used).some(label => mentions(text, label));
+/** Whether a page says what its package uses from another one: one paragraph, list item or table cell of its article ({@link articleBlocksOf}) names the target package (by name, crate identifier, non-root folder or dependency alias) and a function or schema that a file the page cites imports from it, so the two names stand in one statement rather than in unrelated sentences; for a default, `* as`, glob or `extern crate` import of the whole module, naming the package is enough. Called by {@link ownerShortfallsOf}. @param used - The owner's imports from the target. @param citedPaths - The paths the page cites. @example explainsImport(page, shared, used, new Set(['apps/app/src/day.ts'])) // => true */
 function explainsImport(page, target, used, citedPaths) {
   const cited = used.filter(entry => citedPaths.has(entry.path));
-  return articleBlocksOf(page.contentHtml).some(block => namesPackage(block, target) && cited.some(entry => entry.name === undefined || mentionsName(block, entry.name)));
+  return articleBlocksOf(page.contentHtml).some(block => namesPackage(block, target, cited) && cited.some(entry => entry.name === undefined || mentionsName(block, entry.name)));
 }
-/** The refusal sentence for one package whose pages never say what it uses from another workspace package, naming up to {@link WORKSPACE_MAX_NAMED} imported names and pages (no names when it imports only the whole module). Called by {@link workspaceShortfallsOf}. @example workspaceShortfallOf(app, shared, used, [appPage]) // => 'apps/app imports @acme/shared (localDay), but …' */
+/** Joins accepted target names for {@link workspaceShortfallOf} (`a`, `a or b`, `a, b or c`). */
+function formatTargetLabels(labels) {
+  if (labels.length <= 1) return labels[0] ?? '';
+  return `${labels.slice(0, -1).join(', ')} or ${labels.at(-1)}`;
+}
+/** The refusal sentence for one package whose pages never say what it uses from another workspace package, naming up to {@link WORKSPACE_MAX_NAMED} imported names and pages (no names when it imports only the whole module). Called by {@link ownerShortfallsOf}. @example workspaceShortfallOf(app, shared, used, [appPage]) // => 'apps/app imports @acme/shared (localDay), but …' */
 function workspaceShortfallOf(owner, target, used, ownPages) {
-  const ownerFolder = owner.folder.slice(0, -1), targetFolder = target.folder.slice(0, -1);
+  const ownerLabel = owner.folder ? owner.folder.slice(0, -1) : owner.name;
   const names = [...new Set(used.map(entry => entry.name).filter(Boolean))].slice(0, WORKSPACE_MAX_NAMED).join(', ');
   const pages = ownPages.slice(0, WORKSPACE_MAX_NAMED).map(page => page.path).join(', ');
-  return `${ownerFolder} imports ${target.name}${names ? ` (${names})` : ''}, but none of its pages (${pages}) names ${target.name} or ${targetFolder} together with a function or schema that a file the page cites imports from it: on one of those pages, say what ${ownerFolder} uses from ${target.name} and for what, naming that function or schema and citing a file that imports it.`;
+  return `${ownerLabel} imports ${target.name}${names ? ` (${names})` : ''}, but none of its pages (${pages}) names ${formatTargetLabels(targetLabelsListOf(target, used))} together with a function or schema that a file the page cites imports from it: on one of those pages, say what ${ownerLabel} uses from ${target.name} and for what, naming that function or schema and citing a file that imports it.`;
+}
+/** Checks every target imported by one package or crate that has pages mostly about it. Called by {@link shortfallsForPackages}. */
+function ownerShortfallsOf(owner, ownPages, packages, imports, citedPathsOf) {
+  const shortfalls = [];
+  for (const target of packages) {
+    const used = imports.filter(entry => entry.owner === owner && entry.target === target);
+    if (!used.length) continue;
+    if (!ownPages.some(page => explainsImport(page, target, used, citedPathsOf(page)))) shortfalls.push(workspaceShortfallOf(owner, target, used, ownPages));
+  }
+  return shortfalls;
+}
+/** Checks all packages of one workspace ecosystem (npm or Cargo) against the Wiki's pages. Called by {@link workspaceShortfallsOf}. */
+function shortfallsForPackages(manifest, packages, imports, citedPathsOf) {
+  const shortfalls = [];
+  for (const owner of packages) {
+    const ownPages = manifest.pages.filter(page => isMostlyAbout(page, owner, packages));
+    if (ownPages.length) shortfalls.push(...ownerShortfallsOf(owner, ownPages, packages, imports, citedPathsOf));
+  }
+  return shortfalls;
 }
 /**
- * Measures how a Wiki of a workspace explains the packages' use of each other: for each workspace package ({@link workspacePackagesOf}) with a page mostly about it ({@link isMostlyAbout}) and each other package its code imports values from ({@link workspaceImportsOf}), one of those pages must name the imported package and a function or schema it uses from it ({@link explainsImport}).
- * Why: Cycle 0118 found a Wiki of P08 (an Expo app and a Hono API that both import a shared package) whose app and API pages never said that their code imports the shared package or what they take from it, so a learner could not see the parts' connection from either app's pages.
+ * Measures how a Wiki of an npm or Cargo workspace explains the packages' or crates' use of each other: for each workspace package ({@link workspacePackagesOf}) or Cargo crate ({@link cargoWorkspacePackagesOf}) with a page mostly about it ({@link isMostlyAbout}) and each other package or crate its code imports values from ({@link workspaceImportsOf}, {@link cargoWorkspaceImportsOf}), one of those pages must name the imported package and a function or schema it uses from it ({@link explainsImport}).
+ * Why: Cycle 0118 found a Wiki of P08 whose app and API pages never said what they take from the shared package, and Cycle 0178 extended the same guarantee to Cargo workspaces (P19–P22) independently so hybrid NAPI folders keep npm and Cargo ownership separate.
  * Called by {@link requireWikiDepthAndWorkspace} beside {@link wikiDepthShortfallsOf}, so both refusals come together and before anything is written. A package without a page of its own owes no sentence here; one package alone is no workspace.
  * @param textOf - Reads an included source's text by path.
  * @param citedPathsOf - Answers the paths a page cites.
@@ -644,20 +1060,12 @@ function workspaceShortfallOf(owner, target, used, ownPages) {
  * @example await workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf) // => []
  */
 async function workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf) {
-  const packages = await workspacePackagesOf(indexedSources, textOf);
-  if (packages.length < 2) return [];
-  const imports = await workspaceImportsOf(packages, explainedCodeFilesOf(manifest, indexedSources), textOf);
-  const shortfalls = [];
-  for (const owner of packages) {
-    const ownPages = manifest.pages.filter(page => isMostlyAbout(page, owner, packages));
-    for (const target of packages) {
-      const used = imports.filter(entry => entry.owner === owner && entry.target === target);
-      // A package without a page of its own, or that takes nothing from this one, owes no sentence about it.
-      if (!ownPages.length || !used.length) continue;
-      if (!ownPages.some(page => explainsImport(page, target, used, citedPathsOf(page)))) shortfalls.push(workspaceShortfallOf(owner, target, used, ownPages));
-    }
-  }
-  return shortfalls;
+  const codeFiles = explainedCodeFilesOf(manifest, indexedSources);
+  const npmPackages = await workspacePackagesOf(indexedSources, textOf);
+  const { packages: cargoPackages, workspaceDeps } = await cargoWorkspaceOf(indexedSources, textOf);
+  const npmShortfalls = npmPackages.length < 2 ? [] : shortfallsForPackages(manifest, npmPackages, await workspaceImportsOf(npmPackages, codeFiles, textOf), citedPathsOf);
+  const cargoShortfalls = cargoPackages.length < 2 ? [] : shortfallsForPackages(manifest, cargoPackages, await cargoWorkspaceImportsOf(cargoPackages, workspaceDeps, codeFiles, textOf), citedPathsOf);
+  return [...npmShortfalls, ...cargoShortfalls];
 }
 /** The most other runtime contexts' main files a refusal of {@link extensionShortfallsOf} names; the rest are counted. */
 const EXTENSION_MAX_NAMED = 4;

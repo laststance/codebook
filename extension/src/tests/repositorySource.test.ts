@@ -882,3 +882,37 @@ test('source discovery refuses a repository whose tracked listing outgrows the G
     "Repository's tracked file listing is larger than 33554432 bytes; no partial source catalog was returned.",
   )
 })
+
+// Value: protects=Cargo workspace source discovery: generated Cargo artifacts under `target/debug/`, `target/<triple>/release/` or `<crate>/target/release/` are excluded while genuine source folders named `target` (`src/target/linux.rs`, `target/linux.rs`) stay included; fails_when=Cargo target outputs pollute the eligible catalog or a broad directory-name exclusion drops `src/target/linux.rs`; why_new=Cycle 0178 (Rust LLM Wiki + review round); seam=none (real Git); no_claim=whether a repository's `.gitignore` excludes `target/`
+test('source discovery excludes Cargo target build outputs while keeping source files under src/target', async (context) => {
+  // Arrange
+  const { sources, track } = await sourceHarness(context)
+  for (const path of [
+    'crates/core/src/lib.rs',
+    'src/target/linux.rs',
+    'crates/compiler/src/target/debug/mod.rs',
+    'target/linux.rs',
+    'target/debug/deps/generated.rs',
+    'target/production/deps/generated.rs',
+    'target/aarch64-apple-darwin/release/bindings.rs',
+    'crates/cli/target/release/bindings.rs',
+    'src/native/target/debug/deps/generated.rs',
+  ])
+    await track(path, 'pub fn generated() -> u32 { 1 }\n')
+
+  // Act
+  const page = await sources.list()
+
+  // Assert
+  assert.deepEqual(page.files, [
+    'crates/compiler/src/target/debug/mod.rs',
+    'crates/core/src/lib.rs',
+    'src/target/linux.rs',
+    'target/linux.rs',
+  ])
+  assert.equal(page.eligibleCount, 4)
+  assert.equal(page.trackedCount, 9)
+  assert.deepEqual(page.excluded, {
+    'generated-or-dependency': 5,
+  })
+})

@@ -1,6 +1,9 @@
 /** Words that may stand before a declared name: `export default async function run`, `public static run() {`. Cycle 0123 (Issue #316); shared with {@link declaredNamesOf} in Cycle 0125 (Issue #320). */
 export const DECLARATION_MODIFIERS =
   '(?:(?:export|default|declare|async|public|private|protected|static|abstract|override|readonly)\\s+)*'
+/** Rust visibility and item qualifiers that may precede a Rust declaration (`pub`, `pub(crate)`, `pub(in crate::graph)`, `default`, `const`, `async`, `unsafe`, `extern "C"`). Shared by {@link declaredNamesOf} and {@link declaresPriorityTerm}. */
+export const RUST_DECLARATION_PREFIX =
+  '(?:pub(?:\\s*\\([^)]*\\))?\\s+)?(?:(?:default|const|async|unsafe|extern(?:\\s+"[^"]*")?)\\s+)*'
 /** A `function` expression passed as an argument, right after `(` or `,` (`pasteItem(function () {`, `run(options, async function () {`): such a line is a call, not a method. A `function` inside a string (`kind = 'function'`) is not one. Cycle 0124 (Issue #318, PR #317's hosted review and the review round). */
 const FUNCTION_EXPRESSION_ARGUMENT = /[(,]\s*(?:async\s+)?function\b/
 
