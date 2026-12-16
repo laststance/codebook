@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -173,8 +174,13 @@ test('browser Update LLM Wiki link in Antigravity confirms with Agent-panel copy
     constants: FAST,
     editorEnv: EDITORS.antigravity,
     outputSetting: externalOutput,
+    realFreshnessCheck: true,
   })
   context.after(() => project.close())
+  // Arrange a real source file on disk so the initial Wiki is stale and the refreshed publish matches current sources
+  const updatedSourceText = 'export const value = 2\n'
+  await mkdir(join(project.projectRoot, 'src'), { recursive: true })
+  await writeFile(join(project.projectRoot, 'src/a.ts'), updatedSourceText)
   await publishGeneratedWiki(externalOutput, project.projectRoot)
   await project.runCommand('codebook.openDeepWiki')
   const sequenceBefore = project.statusSequence()
@@ -193,24 +199,25 @@ test('browser Update LLM Wiki link in Antigravity confirms with Agent-panel copy
   const runningStatus = project.status()
   const sequenceWhileRunning = project.statusSequence()
 
-  // Publish refreshed Wiki (different content changes publication manifest hash)
+  // Publish a refreshed Wiki with a distinct revision and current source hash so publication identity advances and update succeeds cleanly
   await publishGeneratedWiki(
     externalOutput,
     project.projectRoot,
     project.projectRoot,
+    '2936e41913729663cc99081e3224db89bb2d8e56',
+    [
+      {
+        path: 'src/a.ts',
+        sha256: createHash('sha256').update(updatedSourceText).digest('hex'),
+      },
+    ],
   )
-  // Rewrite index/manifest with updated revision so publication identity advances
   await waitUntil(
-    () => project.status().state === 'running',
-    'running state confirmed',
+    () => project.status().state === 'succeeded',
+    'update succeeded after refreshed publish',
     6_000,
   )
-  await project.runCommand(CANCEL_COMMAND)
-  await waitUntil(
-    () => project.status().state === 'cancelled',
-    'watch stopped cleanly',
-    6_000,
-  )
+  const sequenceAfterSuccess = project.statusSequence()
 
   // Assert
   assert.deepEqual(project.errors, [
@@ -223,10 +230,9 @@ test('browser Update LLM Wiki link in Antigravity confirms with Agent-panel copy
     project.confirmationDetails[0] ?? '',
     /Antigravity’s Agent panel/,
   )
-  assert.match(
-    project.confirmationDetails[0] ?? '',
-    new RegExp(
-      `Output folder: ${externalOutput.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.`,
+  assert.ok(
+    (project.confirmationDetails[0] ?? '').includes(
+      `Output folder: ${externalOutput}.`,
     ),
   )
   assert.doesNotMatch(project.confirmationDetails[0] ?? '', /approve each step/)
@@ -236,6 +242,8 @@ test('browser Update LLM Wiki link in Antigravity confirms with Agent-panel copy
     assert.equal(runningStatus.isOutputOutsideProject, undefined)
   }
   assert.ok(sequenceWhileRunning > sequenceBefore)
+  assert.ok(sequenceAfterSuccess > sequenceWhileRunning)
+  assert.equal(await exists(`${externalOutput}.update-run.json`), false)
 })
 
 // Value: protects=truthful degradation when an Antigravity build omits any required Jetski command: Generate, Command Palette Update, and browser /update link all refuse cleanly before modal confirmation, leave no marker, and name the missing command and manual prompt; fails_when=confirmation opens or marker is claimed despite missing Jetski commands; why_new=Cycle 0181; seam=extension.ts; no_claim=future Antigravity builds
@@ -411,15 +419,9 @@ test('Antigravity Browser Q&A prefills a fresh Agent-panel conversation without 
     'Update hand-over holding Agent panel',
     6_000,
   )
-  await assert.rejects(
-    () => project.askReaderQuestion('Concurrent question'),
-    new RegExp(
-      WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        '\\$&',
-      ),
-    ),
-  )
+  await assert.rejects(() => project.askReaderQuestion('Concurrent question'), {
+    message: WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE,
+  })
   shouldHold = false
   holdNewConversation?.()
   await updatePromise
@@ -463,12 +465,9 @@ test('cancelling an Antigravity hand-over keeps the panel guard busy until the i
   // Assert: Stop returned promptly, yet Browser Q&A is still refused while addContext remains unsettled
   await assert.rejects(
     () => project.askReaderQuestion('Question while addContext pending'),
-    new RegExp(
-      WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE.replace(
-        /[.*+?^${}()|[\]\\]/g,
-        '\\$&',
-      ),
-    ),
+    {
+      message: WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE,
+    },
   )
 
   // Act: once the pending command settles, Browser Q&A succeeds cleanly
@@ -823,11 +822,13 @@ test('browser Update LLM Wiki refuses cleanly when the configured Wiki output fo
   projectRef = project
   context.after(() => project.close())
   await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+  await project.runCommand('codebook.openDeepWiki')
+  const sequenceBefore = project.statusSequence()
 
   // Act
   await project.clickUpdate()
 
-  // Assert
+  // Assert: refusal is recorded against the confirmed output folder so the browser tab serving it receives the failure
   assert.equal(project.chatRequests.length, 0)
   assert.equal(project.errors.length, 1)
   assert.ok(
@@ -835,4 +836,15 @@ test('browser Update LLM Wiki refuses cleanly when the configured Wiki output fo
       'The Wiki output folder changed while you confirmed the update.',
     ),
   )
+  const readerStatus = project.status()
+  assert.equal(readerStatus.state, 'failed')
+  if (readerStatus.state === 'failed') {
+    assert.equal(readerStatus.outputDirectory, project.outputDirectory)
+    assert.ok(
+      readerStatus.reason.includes(
+        'The Wiki output folder changed while you confirmed the update.',
+      ),
+    )
+  }
+  assert.ok(project.statusSequence() > sequenceBefore)
 })

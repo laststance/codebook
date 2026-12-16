@@ -4978,9 +4978,16 @@ export function activate(
       confirmedOutputDirectory !== undefined &&
       place.wikiOutput.outputDirectory !== confirmedOutputDirectory
     ) {
+      // Record the refusal against the confirmed output folder so the browser tab serving that Wiki receives the failure instead of idle.
       refuseWikiStart(
         place.host,
-        place.wikiOutput,
+        {
+          outputDirectory: confirmedOutputDirectory,
+          outputLabel: wikiOutputLabel(
+            place.projectRoot,
+            confirmedOutputDirectory,
+          ),
+        },
         'The Wiki output folder changed while you confirmed the update. Press Update LLM Wiki again to confirm the new destination.',
       )
       return undefined
