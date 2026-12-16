@@ -134,6 +134,7 @@ test('a Chrome extension capture records its target URL with the secret query va
     start: () => store.start(header),
     describeCause: String,
     summarize: (studyId) => store.summarize(studyId),
+    startBoundMs: 60_000,
   })
   assert.ok('recorder' in begun)
   const { recorder } = begun

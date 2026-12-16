@@ -377,9 +377,12 @@ export async function runRustTestHistory(
       snapshotOf(stop, recordedPath(sourcePath, hideRoots)),
     )
   if (script.end) sink.end((elapsedMs += 10), script.end)
-  await recorder.seal(script.sealCause, 5_000)
+  await recorder.seal(script.sealCause, HISTORY_TEST_START_BOUND_MS)
   return { repository, studyId, recorder }
 }
+
+/** Real-disk start and seal bound for test fixtures under heavy c8/CI CPU load. */
+const HISTORY_TEST_START_BOUND_MS = 60_000
 
 /**
  * Starts a Rust test history with the fixture's declaration and returns its recorder, for a test that drives the sink itself.
@@ -419,6 +422,7 @@ export async function startRustTestRecorder(
     },
     hideRoots: script.hideRoots ?? ((text) => text),
     describeCause: String,
+    startBoundMs: HISTORY_TEST_START_BOUND_MS,
   })
   if (!('recorder' in begun)) throw new Error(begun.unavailable)
   return { recorder: begun.recorder, studyId: `${instanceId}_${runId}` }

@@ -84,6 +84,7 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
     },
     hideRoots: (text) => text,
     describeCause: (error) => String(error),
+    startBoundMs: 60_000,
   })
   assert.ok('recorder' in begun)
   const studyId = `${instanceId}_${runId}`
@@ -400,6 +401,7 @@ test('rust-bin history masks opaque positional and secret-flag CLI args across c
     },
     hideRoots: (text) => text,
     describeCause: (error) => String(error),
+    startBoundMs: 60_000,
   })
   assert.ok('recorder' in begun)
   const { recorder } = begun

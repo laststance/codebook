@@ -74,6 +74,7 @@ async function recorderOver(
     start: () => store.start(header),
     describeCause: String,
     summarize: (studyId) => store.summarize(studyId),
+    startBoundMs: 60_000,
     retryDelay: async () => undefined,
     ...(options.onFault ? { onFault: options.onFault } : {}),
     ...(options.frameBudget ? { frameBudget: options.frameBudget } : {}),

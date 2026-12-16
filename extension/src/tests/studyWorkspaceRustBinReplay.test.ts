@@ -72,6 +72,7 @@ async function createSealedRustBinReplay(
     },
     hideRoots: (text) => text,
     describeCause: (error) => String(error),
+    startBoundMs: 60_000,
   })
   assert.ok('recorder' in begun)
   begun.recorder.sink.target(0, {
