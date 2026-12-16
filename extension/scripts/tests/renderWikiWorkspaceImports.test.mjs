@@ -2356,7 +2356,33 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
         root,
       ),
     ),
-    // Cross-file `use super::helpers::engine;` and `use self::super::helpers::engine;` climb out-of-line module parent links to the declaring scope.
+    // `#[path = "\x66oo.rs"]` decodes cooked Rust string escapes (while raw `r"..."` stays literal).
+    pathAttrCookedEscapeShadows: await inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(
+          root,
+          {
+            ...engineWorkspace(
+              '#[path = "\\x66oo.rs"]\nmod helpers;\nuse crate::helpers::engine;\nfn main() { engine::scan(); }\n',
+            ),
+            'crates/cli/src/foo.rs': 'pub mod engine { pub fn scan() {} }\n',
+          },
+          [
+            {
+              path: 'index.html',
+              text: 'The engine crate scans projects.',
+              cites: ['crates/engine/src/lib.rs'],
+            },
+            {
+              path: 'cli.html',
+              text: 'The CLI delegates to local foo.',
+              cites: ['crates/cli/src/main.rs', 'crates/cli/src/foo.rs'],
+            },
+          ],
+        ),
+        root,
+      ),
+    ),
     crossFileSuperShadows: await inProject(async (root) =>
       outcomeOf(
         await manifestOf(
@@ -2467,6 +2493,13 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     cfgAllEnabledModShadows: await check(
       '#[cfg(all())] mod engine { pub fn scan() {} }\nfn main() { engine::scan(); }\n',
     ),
+    // Disabled `#[cfg(any())]` on a match arm or struct field stops at that arm/field and never masks the live arm's `engine::scan()`.
+    cfgAnyMatchArmKeepsLiveArm: await check(
+      'fn main() { let x = 1; match x { #[cfg(any())] 0 => 0, _ => engine::scan(), } }\n',
+    ),
+    cfgAnyMatchBlockArmKeepsLiveArm: await check(
+      'fn main() { let x = 1; match x { #[cfg(any())] 0 => { let _ = 1; } _ => engine::scan(), } }\n',
+    ),
     // Unexpanded `macro_rules!` tokens (`[]`, `()`, `{}`) never register as local declarations, while real `mod engine` still does.
     macroRulesBracketsDoesNotShadow: await check(
       'macro_rules! unused [ () => (mod engine { pub fn scan() {} }); ];\nfn main() { engine::scan(); }\n',
@@ -2516,6 +2549,7 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     externCrateAliasShadowsUnrelatedDep: 'rendered',
     pathAttrModShadows: 'rendered',
     pathAttrInSubmoduleShadows: 'rendered',
+    pathAttrCookedEscapeShadows: 'rendered',
     crossFileSuperShadows: 'rendered',
     crossFileSelfSuperShadows: 'rendered',
     chainedModuleAliasShadows: 'rendered',
@@ -2526,6 +2560,8 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     cfgAnyDisabledModDoesNotShadow: expectedRefusal,
     cfgFalseDisabledModDoesNotShadow: expectedRefusal,
     cfgAllEnabledModShadows: 'rendered',
+    cfgAnyMatchArmKeepsLiveArm: expectedRefusal,
+    cfgAnyMatchBlockArmKeepsLiveArm: expectedRefusal,
     macroRulesBracketsDoesNotShadow: expectedRefusal,
     macroRulesBracketsUseDoesNotShadow: expectedRefusal,
   })

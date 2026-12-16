@@ -195,15 +195,32 @@ function rustImportTargetsOf(
   return targets
 }
 
-/** Checks whether `lowerPath` appears in `lowerQuestion` at non-path character boundaries so shorter paths (such as `src/lib.rs`) never match inside longer paths (`crates/a/src/lib.rs`). Called by {@link namedSourcesInQuestion}. @example hasNamedPathMatch('explain crates/a/src/lib.rs', 'src/lib.rs') // => false */
+/** Whether the character before `from` allows `lowerPath` to be a standalone path match (non-path boundary or token-leading `./`). Called by {@link hasNamedPathMatch}. */
+function isNamedPathStart(lowerQuestion: string, from: number): boolean {
+  const before = lowerQuestion[from - 1]
+  if (before === undefined || !/[\w/.-]/.test(before)) return true
+  if (before !== '/' || lowerQuestion[from - 2] !== '.') return false
+  const beforeDot = lowerQuestion[from - 3]
+  return beforeDot === undefined || !/[\w/.-]/.test(beforeDot)
+}
+
+/** Whether the character after `end` ends a standalone path match (allowing sentence-ending periods while rejecting continued path segments or extended filenames such as `.snap`). Called by {@link hasNamedPathMatch}. */
+function isNamedPathEnd(lowerQuestion: string, end: number): boolean {
+  const after = lowerQuestion[end]
+  if (after === undefined) return true
+  if (/[\w/-]/.test(after)) return false
+  return after !== '.' || !/\w/.test(lowerQuestion[end + 1] ?? '')
+}
+
+/** Checks whether `lowerPath` appears in `lowerQuestion` at standalone path boundaries (accepting token-leading `./` and sentence-ending `.`, while rejecting suffix matches inside `crates/a/src/lib.rs` or extended filenames like `src/lib.rs.snap`). Called by {@link namedSourcesInQuestion}. @example hasNamedPathMatch('explain ./src/lib.rs.', 'src/lib.rs') // => true */
 function hasNamedPathMatch(lowerQuestion: string, lowerPath: string): boolean {
   let from = lowerQuestion.indexOf(lowerPath)
   while (from >= 0) {
-    const before = lowerQuestion[from - 1]
-    const after = lowerQuestion[from + lowerPath.length]
-    const validBefore = before === undefined || !/[\w/.-]/.test(before)
-    const validAfter = after === undefined || !/[\w/-]/.test(after)
-    if (validBefore && validAfter) return true
+    if (
+      isNamedPathStart(lowerQuestion, from) &&
+      isNamedPathEnd(lowerQuestion, from + lowerPath.length)
+    )
+      return true
     from = lowerQuestion.indexOf(lowerPath, from + 1)
   }
   return false

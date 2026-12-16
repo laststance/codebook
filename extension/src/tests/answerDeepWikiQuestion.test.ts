@@ -2261,7 +2261,10 @@ test('Wiki question naming a Rust file matches case-insensitively on path bounda
     'crates/core/src/aaa_04.rs': 'pub fn pad_4() {}\n',
     'crates/core/src/aaa_05.rs': 'pub fn pad_5() {}\n',
     'crates/core/src/aaa_06.rs': 'pub fn pad_6() {}\n',
-    'src/lib.rs': 'pub fn root_unrelated() {}\n',
+    'src/lib.rs':
+      'mod zzz_root_dep;\npub fn root_unrelated() { zzz_root_dep::root_dep_only(); }\n',
+    'src/zzz_root_dep.rs': 'pub fn root_dep_only() {}\n',
+    'src/lib.rs.snap': 'pub fn root_snapshot() {}\n',
     'crates/core/src/lib.rs': [
       'use {crate::zzz_lexer::tokenize, std::fmt};',
       'macro_rules! ignore_tokens { ($($t:tt)*) => {}; }',
@@ -2291,22 +2294,28 @@ test('Wiki question naming a Rust file matches case-insensitively on path bounda
       },
     },
   )
-  let prompt = ''
+  const ask = async (question: string): Promise<string> => {
+    let lastPrompt = ''
+    await boundary.answerDeepWikiQuestionWithPrompt(
+      async (received) => {
+        lastPrompt = received
+        return JSON.stringify({
+          answer: 'Explained from the cited Rust files.',
+          citations: [{ id: 'S1', line: 1 }],
+        })
+      },
+      root,
+      sources,
+      question,
+      'vscode',
+    )
+    return lastPrompt
+  }
 
   // Act
-  await boundary.answerDeepWikiQuestionWithPrompt(
-    async (received) => {
-      prompt = received
-      return JSON.stringify({
-        answer: 'Explained from the cited Rust files.',
-        citations: [{ id: 'S1', line: 1 }],
-      })
-    },
-    root,
-    sources,
-    'Explain CRATES/CORE/SRC/LIB.RS',
-    'vscode',
-  )
+  const prompt = await ask('Explain CRATES/CORE/SRC/LIB.RS.')
+  const dotSlashPrompt = await ask('Explain ./crates/core/src/lib.rs')
+  const snapPrompt = await ask('Explain src/lib.rs.snap')
 
   // Assert
   assert.ok(
@@ -2327,6 +2336,15 @@ test('Wiki question naming a Rust file matches case-insensitively on path bounda
     prompt.includes('root_unrelated'),
     false,
     'shorter indexed path src/lib.rs does not match inside crates/core/src/lib.rs',
+  )
+  assert.ok(
+    dotSlashPrompt.includes('crates/core/src/zzz_lexer.rs'),
+    'explicit workspace-relative ./ prefix still matches direct path and resolves its imports',
+  )
+  assert.equal(
+    snapPrompt.includes('src/zzz_root_dep.rs'),
+    false,
+    'longer extension path src/lib.rs.snap does not spuriously match src/lib.rs or pull its local imports',
   )
 })
 
