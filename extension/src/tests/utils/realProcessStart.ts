@@ -1,3 +1,4 @@
+import { readBootIdentity } from '../../utils/readBootIdentity'
 import {
   readProcessStart,
   type ProcessStartInputs,
@@ -33,6 +34,13 @@ export async function realProcessStart(
     ...inputs,
     queryTimeoutMs: REAL_START_QUERY_TIMEOUT_MS,
   })
+  // Warm the cached macOS boot-session sysctl read alongside this process's own start so the first storage lock under a short start bound never pays cold sysctl spawn latency.
+  if (
+    pid === process.pid &&
+    inputs.run === undefined &&
+    inputs.platform === undefined
+  )
+    await readBootIdentity()
   if (start !== undefined) return start
   const platform = inputs.platform ?? process.platform
   const query =
