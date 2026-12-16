@@ -356,9 +356,10 @@ test('seeking into an unrecorded interval that resolves to the already-selected 
     )
     assert.equal(lastView(harness)?.nodeHistoryPlayback?.positionMs, 20)
     const publishedBeforeSeek = harness.postedMessages().length
+    const panelMessagesBeforeSeek = harness.playbackPanelMessages.length
 
     // Act: seek from the transport panel into the unrecorded gap between stop 1 (20 ms) and stop 2 (30 ms), which resolves back to stop 1
-    harness.receivePlaybackPanel({
+    await harness.receivePlaybackPanelHandled({
       type: 'node-history-playback',
       revision: lastView(harness)!.revision,
       studyId,
@@ -366,8 +367,10 @@ test('seeking into an unrecorded interval that resolves to the already-selected 
       positionMs: 25,
     })
     await waitUntil(
-      () => harness.postedMessages().length > publishedBeforeSeek,
-      'seek resolving to the already-selected stop republishes so the slider snaps back',
+      () =>
+        harness.postedMessages().length > publishedBeforeSeek &&
+        harness.playbackPanelMessages.length > panelMessagesBeforeSeek,
+      'seek resolving to the already-selected stop republishes to both the summary and transport panel so the slider snaps back',
       2_000,
     )
 
@@ -377,6 +380,9 @@ test('seeking into an unrecorded interval that resolves to the already-selected 
     assert.equal(latest?.nodeHistoryPlayback?.positionMs, 20)
     assert.equal(latest?.errors.length, 0)
     assert.equal(latest?.nodeHistoryRefusal, undefined)
+    const latestPanel = harness.playbackPanelMessages.at(-1)
+    assert.equal(latestPanel?.nodeHistoryPosition?.sequence, stops[0]!.sequence)
+    assert.equal(latestPanel?.nodeHistoryPlayback?.positionMs, 20)
   } finally {
     await harness.close()
   }

@@ -198,6 +198,28 @@ function classifyValueArg(
   return maskableTokenWithAttachedShortValue(arg)
 }
 
+/** Masks one CLI argument when forced masking (`maskNext`) or post-`--` mode (`afterEndOfOptions`) is active. */
+function classifyForcedMaskedArg(
+  arg: string,
+  maskNext: boolean,
+  enteredEndOfOptions: boolean,
+  workspace: string | undefined,
+): { values: string[]; nextState: ArgMaskState } {
+  const nextState: ArgMaskState = {
+    maskNext: false,
+    afterEndOfOptions: enteredEndOfOptions,
+  }
+  if (RUST_BIN_LONG_FLAG_ASSIGNMENT.test(arg))
+    return { values: inlineFlagMaskValues(arg, true, workspace), nextState }
+  const keepUnmasked =
+    !maskNext && isExistingWorkspaceRelativePath(arg, workspace)
+  return {
+    values:
+      arg && !keepUnmasked ? maskableTokenWithAttachedShortValue(arg) : [],
+    nextState,
+  }
+}
+
 /** Over-approximates sensitive tokens for one CLI argument: any `--` (even after a secret flag) permanently ends flag exemptions, and inline `--flag=val` or attached `-kval` masks both the full token and the parsed value. */
 function classifyArgForMasking(
   arg: string,
@@ -205,20 +227,13 @@ function classifyArgForMasking(
   state: ArgMaskState,
   workspace: string | undefined,
 ): { values: string[]; nextState: ArgMaskState } {
-  const enteredEndOfOptions = state.afterEndOfOptions || arg === '--'
   if (state.maskNext || state.afterEndOfOptions) {
-    if (RUST_BIN_LONG_FLAG_ASSIGNMENT.test(arg))
-      return {
-        values: inlineFlagMaskValues(arg, true, workspace),
-        nextState: { maskNext: false, afterEndOfOptions: enteredEndOfOptions },
-      }
-    const keepUnmasked =
-      !state.maskNext && isExistingWorkspaceRelativePath(arg, workspace)
-    return {
-      values:
-        arg && !keepUnmasked ? maskableTokenWithAttachedShortValue(arg) : [],
-      nextState: { maskNext: false, afterEndOfOptions: enteredEndOfOptions },
-    }
+    return classifyForcedMaskedArg(
+      arg,
+      state.maskNext,
+      state.afterEndOfOptions || arg === '--',
+      workspace,
+    )
   }
   if (arg === '--')
     return {
