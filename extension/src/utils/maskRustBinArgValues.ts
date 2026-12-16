@@ -113,7 +113,7 @@ export function isRustBinSecretFlagName(flagName: string): boolean {
   return isSecretName(flagName)
 }
 
-/** Checks whether `value` resolves to an existing relative file or directory inside `workspace` (already part of repository paths, not a private argument). */
+/** Checks whether `value` resolves to an existing workspace-relative file or directory inside `workspace` (matching the existing-workspace-path exemption; untracked paths in the workspace still qualify synchronously). */
 function isExistingWorkspaceRelativePath(
   value: string,
   workspace: string | undefined,
@@ -184,7 +184,7 @@ function maskableTokenWithAttachedShortValue(arg: string): string[] {
   return parsed ? [arg, parsed] : [arg]
 }
 
-/** Classifies a non-flag positional or flag-value argument fail-closed with no length cutoff: exempts only explicit context keywords, checked-out workspace paths, or a known CLI subcommand at index 0. */
+/** Classifies a non-flag positional or flag-value argument fail-closed with no length cutoff: exempts only explicit context keywords, existing workspace-relative paths, or a known CLI subcommand at index 0. */
 function classifyValueArg(
   arg: string,
   index: number,
@@ -240,6 +240,16 @@ function classifyArgForMasking(
       values: [],
       nextState: { maskNext: false, afterEndOfOptions: true },
     }
+  // A token immediately following a public value flag (e.g. `--format --sample-id`) is consumed as that flag's value rather than exempted by bare-flag shape.
+  if (state.pendingFlag) {
+    const values = RUST_BIN_LONG_FLAG_ASSIGNMENT.test(arg)
+      ? inlineFlagMaskValues(arg, true, workspace)
+      : classifyValueArg(arg, index, state.pendingFlag, workspace)
+    return {
+      values,
+      nextState: { maskNext: false, afterEndOfOptions: false },
+    }
+  }
   if (RUST_BIN_LONG_FLAG_ASSIGNMENT.test(arg))
     return {
       values: inlineFlagMaskValues(arg, false, workspace),
@@ -278,8 +288,11 @@ function extractSensitiveRustBinArgValues(
   return values
 }
 
+/** Bare root replacement tokens produced by `createRootHider` that must never themselves be added to the sensitive-value mask set. */
+const ROOT_PLACEHOLDERS = new Set(['<workspace>', '~', '<storage>'])
+
 /**
- * Creates a text sanitizer that hides private roots and masks every extracted sensitive/opaque `rust-bin` CLI argument value (including JSON-, URL-, and HTML-escaped forms via {@link maskLearnerSecretText}).
+ * Creates a text sanitizer that hides private roots and masks every extracted sensitive/opaque `rust-bin` CLI argument value — including both raw and root-hidden forms, plus JSON-, URL-, and HTML-escaped forms via {@link maskLearnerSecretText}.
  *
  * @param hideRoots - Existing private-root sanitizer for the run.
  * @param args - Confirmed `rust-bin` CLI arguments.
@@ -296,6 +309,13 @@ export function createRustBinArgSanitizer(
 ): (text: string) => string {
   const sensitiveValues = extractSensitiveRustBinArgValues(args, workspace)
   if (sensitiveValues.size === 0) return hideRoots
+  const expanded = new Set(sensitiveValues)
+  for (const value of sensitiveValues) {
+    const hidden = hideRoots(value)
+    // Add root-hidden variants (e.g. `/repo/secret` -> `<workspace>/secret`) without ever masking bare root placeholders themselves.
+    if (hidden && hidden !== value && !ROOT_PLACEHOLDERS.has(hidden))
+      expanded.add(hidden)
+  }
   return (text: string): string =>
-    maskLearnerSecretText(hideRoots(text), sensitiveValues)
+    maskLearnerSecretText(hideRoots(text), expanded)
 }

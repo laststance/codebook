@@ -1179,4 +1179,279 @@ test('OwnedRustBinRun masks opaque CLI argument values across chunked stdout and
   assert.equal(tailText.includes('demo-flag-val'), false)
   assert.equal(allRecorded.includes('command list format json [masked]'), true)
   assert.equal(allRecorded.includes('stderr:err [masked]\n'), true)
+  // Verify launch input also passes sanitizeEditorOutput masking CLI args, root-hidden paths, and secret patterns for Debug Console.
+  assert.ok(launched.sanitizeEditorOutput)
+  const fakePat = `${'ghp'}_${'a'.repeat(36)}`
+  assert.equal(
+    launched.sanitizeEditorOutput(
+      `cust-opaque-482910 demo-flag-val Bearer ${fakePat}`,
+    ),
+    '[masked] [masked] Bearer [masked]',
+  )
+})
+
+test('InlineLldbDebugAdapter sanitizes Debug Console output events fail-closed while preserving raw onDapEvent stream', async (context) => {
+  // Arrange
+  const outer = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-adapter-mask-')),
+  )
+  context.after(() => removeTestFolder(outer))
+  const env = await fakeLldbEditor()
+  context.after(() => env.host.dispose())
+  const rawEvents: string[] = []
+  let shouldThrow = false
+  const reg = env.host.registerLaunch({
+    runProfile: 'rust-bin',
+    workspace: outer,
+    sessionName: 'codebook rust bin r-mask',
+    lldbDapExecutable: '/usr/bin/lldb-dap',
+    program: join(outer, 'fallow'),
+    args: ['--token', 'secret-arg-99'],
+    cwd: outer,
+    env: { PATH: '/usr/bin' },
+    adapterEnv: { PATH: '/usr/bin' },
+    initCommands: [],
+    isStopAdmitted: () => false,
+    sanitizeEditorOutput: (text) => {
+      if (shouldThrow) throw new Error('sanitizer exploded')
+      return text.replaceAll('secret-arg-99', '[masked]')
+    },
+    onDapEvent: (event) => {
+      if (event.event === 'output')
+        rawEvents.push(String((event.body as { output?: string }).output ?? ''))
+    },
+    onDapResponse: () => {},
+    onAdapterExit: () => {},
+    onProtocolFailure: () => {},
+  })
+  const factory = env.factory()
+  assert.ok(factory)
+  const descriptor = factory.createDebugAdapterDescriptor(
+    {
+      id: 'session-mask-1',
+      type: 'codebook-lldb',
+      name: reg.configuration.name,
+      configuration: reg.configuration,
+      workspaceFolder: { uri: { fsPath: outer } },
+    } as unknown as vscode.DebugSession,
+    undefined,
+  ) as { implementation: vscode.DebugAdapter }
+  const editorOutputs: Array<{ category?: string; output?: string }> = []
+  descriptor.implementation.onDidSendMessage((msg: unknown) => {
+    const evt = msg as {
+      type?: string
+      event?: string
+      body?: { category?: string; output?: string }
+    }
+    if (evt.type === 'event' && evt.event === 'output')
+      editorOutputs.push(evt.body ?? {})
+  })
+
+  // Act — emit normal output, important output, and output while sanitizer throws
+  const dap = env.adapters[0]!
+  dap.event('output', { category: 'stdout', output: 'val=secret-arg-99\n' })
+  dap.event('output', {
+    category: 'important',
+    output: 'warn secret-arg-99\n',
+  })
+  shouldThrow = true
+  dap.event('output', { category: 'stdout', output: 'never-leak-secret\n' })
+
+  // Assert — editor received masked stdout and console-downgraded output, dropped throwing event, while onDapEvent kept raw stream
+  assert.deepEqual(
+    editorOutputs.map((entry) => ({
+      category: entry.category,
+      output: entry.output,
+    })),
+    [
+      { category: 'stdout', output: 'val=[masked]\n' },
+      { category: 'console', output: 'warn [masked]\n' },
+    ],
+  )
+  assert.deepEqual(rawEvents, [
+    'val=secret-arg-99\n',
+    'warn secret-arg-99\n',
+    'never-leak-secret\n',
+  ])
+})
+
+test('VscodeRustLldbDebugger fails in-doubt exits as debugger-exited and reports sideEffects partial on rust-bin breakpoint-unbound', async (context) => {
+  // Arrange — Part 1: Debug Console command marks target evidence in doubt before exited(0)
+  const outer = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-bin-indoubt-')),
+  )
+  context.after(() => removeTestFolder(outer))
+  const sourcePath = join(outer, 'main.rs')
+  const binaryPath = join(outer, 'app')
+  const sourceText = 'fn main() {\n    println!("hi");\n}\n'
+  await writeFile(sourcePath, sourceText)
+  await writeFile(binaryPath, 'elf')
+  const env = await fakeLldbEditor()
+  context.after(() => env.host.dispose())
+  const dbg = new env.debuggerModule.VscodeRustLldbDebugger(
+    env.host,
+    env.editor as unknown as RustLldbEditorApi,
+    { canonicalizePath: async (path) => path, launchTimeoutMs: 5_000 },
+  )
+  const ended: Array<number | null> = []
+  const failed: StudyError[] = []
+  await dbg.launch(
+    {
+      runProfile: 'rust-bin',
+      runId: 'run-in-doubt',
+      workspace: outer,
+      cwd: outer,
+      environment: { PATH: '/usr/bin' },
+      adapterEnvironment: { PATH: '/usr/bin' },
+      lldbDapExecutable: '/usr/bin/lldb-dap',
+      executable: binaryPath,
+      args: ['list'],
+      stops: [
+        {
+          index: 0,
+          declaredPath: 'main.rs',
+          citedPath: 'main.rs',
+          realPath: sourcePath,
+          hash: sha256(sourceText),
+          line: 2,
+          column: 1,
+          inspections: [],
+        },
+      ],
+      initCommands: [],
+      citedSources: [],
+      onOutput: () => {},
+      onDeclaredStop: () => {},
+      onLearnerPause: () => {},
+      onResumed: () => {},
+      onEnded: (code) => ended.push(code),
+      onFailed: (err) => failed.push(err),
+    },
+    new AbortController().signal,
+  )
+
+  // Act — send a REPL evaluate request (marking target evidence uncertain), then exited(0) + terminated
+  const adapter = env.activeAdapter()
+  assert.ok(adapter)
+  adapter.handleMessage({
+    seq: 99,
+    type: 'request',
+    command: 'evaluate',
+    arguments: { expression: 'process kill', context: 'repl' },
+  })
+  const dap = env.adapters[0]!
+  dap.event('exited', { exitCode: 0 })
+  dap.event('terminated')
+  await waitUntil(() => failed.length === 1, 'in-doubt exit failed')
+
+  // Assert — in-doubt exit fails as debugger-exited instead of succeeding via onEnded(0)
+  assert.deepEqual(ended, [])
+  assert.equal(failed[0]?.code, 'RUST_BIN_FAILED')
+  assert.equal(failed[0]?.details?.reason, 'debugger-exited')
+
+  // Arrange / Act — Part 2: rust-bin breakpoint-unbound reports sideEffects: 'partial' (cargo build already ran)
+  const env2 = await fakeLldbEditor({ boundLine: () => undefined })
+  context.after(() => env2.host.dispose())
+  const dbg2 = new env2.debuggerModule.VscodeRustLldbDebugger(
+    env2.host,
+    env2.editor as unknown as RustLldbEditorApi,
+    { canonicalizePath: async (path) => path, launchTimeoutMs: 5_000 },
+  )
+  await assert.rejects(
+    () =>
+      dbg2.launch(
+        {
+          runProfile: 'rust-bin',
+          runId: 'run-unbound-partial',
+          workspace: outer,
+          cwd: outer,
+          environment: { PATH: '/usr/bin' },
+          adapterEnvironment: { PATH: '/usr/bin' },
+          lldbDapExecutable: '/usr/bin/lldb-dap',
+          executable: binaryPath,
+          args: ['list'],
+          stops: [
+            {
+              index: 0,
+              declaredPath: 'main.rs',
+              citedPath: 'main.rs',
+              realPath: sourcePath,
+              hash: sha256(sourceText),
+              line: 2,
+              column: 1,
+              inspections: [],
+            },
+          ],
+          initCommands: [],
+          citedSources: [],
+          onOutput: () => {},
+          onDeclaredStop: () => {},
+          onLearnerPause: () => {},
+          onResumed: () => {},
+          onEnded: () => {},
+          onFailed: () => {},
+        },
+        new AbortController().signal,
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_FAILED' &&
+      error.details?.reason === 'breakpoint-unbound' &&
+      error.details?.sideEffects === 'partial',
+  )
+})
+
+test('OwnedRustBinRun fails stop with cleanup-unconfirmed when capture folder cleanup fails, and a second stop retries and succeeds', async (context) => {
+  // Arrange
+  const fixture = await createRunFixture(context)
+  const fakeDbg = createFakeDebugger()
+  let failOnce = true
+  let cleanupAttempts = 0
+  const { spawner } = createFakeSpawner(fixture)
+  const run = new OwnedRustBinRun({
+    runId: 'run-retry-capture-folder',
+    workspace: fixture.workspace,
+    configuration: fixture.config,
+    citedSources: [],
+    debugger: fakeDbg.debugger,
+    confirmRun: async () => true,
+    spawner,
+    buildClock: createLibraryClock(),
+    runClock: createManualRunClock(),
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: fixture.outer,
+    platform: 'darwin',
+    toolchainDeps: createToolchainStub(fixture.workspace),
+    resolvePrettyPrinter: async () => undefined,
+  })
+  await run.prepare()
+  // Inject a capture-folder retry callback that fails on first Stop and succeeds on second Stop.
+  ;(
+    run as unknown as {
+      captureFolderCleanups: Array<() => Promise<boolean>>
+    }
+  ).captureFolderCleanups.push(async () => {
+    cleanupAttempts += 1
+    if (failOnce) {
+      failOnce = false
+      return false
+    }
+    return true
+  })
+
+  // Act / Assert — first Stop throws cleanup-unconfirmed; second Stop retries cleanup and resolves cleanly
+  await assert.rejects(
+    () => run.stop(),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_FAILED' &&
+      error.details?.reason === 'cleanup-unconfirmed',
+  )
+  assert.equal(cleanupAttempts, 1)
+  assert.equal(run.view().cleanupConfirmed, false)
+
+  await run.stop()
+  assert.equal(cleanupAttempts, 2)
+  assert.equal(run.view().cleanupConfirmed, true)
+  assert.equal(run.view().cleanupUnconfirmable, undefined)
 })

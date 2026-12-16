@@ -33,6 +33,7 @@ import {
   planRustBinExecution,
   type RustBinExecutionPlan,
 } from './utils/planRustBinExecution'
+import { redactSecretText } from './utils/redactSecretText'
 import type {
   resolveWorkspaceRustPrettyPrinter,
   ResolveRustToolchainDependencies,
@@ -101,6 +102,13 @@ function describeExitedUnconfirmedTree(entry: TrackedCargoTree): string {
 /**
  * One live `rust-bin` run: Cargo metadata and config safety checks, learner confirmation modal, lazy `rust-bins.v1/` history start, `cargo build --bin`, environment capture, verified `cwd` + binary identity, `codebook-lldb` launch with 3-level summary bound, left-column `Binary` output terminal, natural DAP exit, and PGID-safe bounded teardown.
  * Created by `StudyEnvironment.createRustBinRun` and owned by `StudyService`.
+ *
+ * @example
+ * ```ts
+ * const run = new OwnedRustBinRun(deps)
+ * await run.prepare()
+ * await run.stop()
+ * ```
  */
 export class OwnedRustBinRun
   extends OwnedRustRunBase<RustBinState, RustBinHistorySink>
@@ -369,6 +377,7 @@ export class OwnedRustBinRun
         args: plan.args,
         stops: plan.stops,
         initCommands,
+        sanitizeEditorOutput: (text) => redactSecretText(this.hideRoots(text)),
       }),
       this.runAbort.signal,
     )
@@ -430,6 +439,11 @@ export class OwnedRustBinRun
         ? []
         : ['failure cleanup did not end within the stop deadline']),
       ...input.debuggerStop.remainingProcesses,
+      ...(input.remainingCaptureFolders > 0
+        ? [
+            'the private environment capture folder inside Cargo target_directory could not be removed',
+          ]
+        : []),
     ]
     const unconfirmable = [
       ...(input.debuggerStop.unconfirmableProcesses ?? []),

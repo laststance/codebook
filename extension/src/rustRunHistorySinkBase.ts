@@ -20,7 +20,15 @@ export abstract class RustRunHistorySinkBase<
 > extends NodeRunHistorySinkBase<TWriter> {
   protected ended = false
 
-  /** Records one reached declared stop with its verified source and debugger snapshot, dropping late hits after `end`. */
+  /**
+   * Records one reached declared stop with its verified source and debugger snapshot, dropping late hits after `end`.
+   *
+   * @param elapsedMs - Milliseconds since debugger launch on the run clock.
+   * @param generation - Monotonic pause generation reported by the debugger.
+   * @param capture - Verified source location, frame, and inspected facts for the stop.
+   * @param snapshot - Captured debugger snapshot, or `undefined` when unavailable.
+   * @example sink.stop(120, 1, capture, snapshot)
+   */
   stop(
     elapsedMs: number,
     generation: number,
@@ -35,7 +43,10 @@ export abstract class RustRunHistorySinkBase<
         { declaredStopIndex: capture.stopIndex },
         generation,
         {
-          path: recordedPath(capture.source.path, this.input.sanitize),
+          path: recordedPath(
+            capture.source.path,
+            this.input.hidePathRoots ?? this.input.sanitize,
+          ),
           line: capture.source.line,
           sourceHash: capture.source.hash,
           column: capture.source.column,
@@ -48,7 +59,13 @@ export abstract class RustRunHistorySinkBase<
     })
   }
 
-  /** Records the single closing `end` entry once and drops any duplicate late end reports. */
+  /**
+   * Records the single closing `end` entry once and drops any duplicate late end reports.
+   *
+   * @param elapsedMs - Milliseconds since debugger launch on the run clock.
+   * @param end - Profile-specific terminal outcome (`exited`, `failed`, or `stopped`).
+   * @example sink.end(450, { kind: 'exited', exitCode: 0, stopsReached: [0], stopsNotReached: [] })
+   */
   end(elapsedMs: number, end: TEnd): void {
     this.guard(() => {
       // A second end (a late exit after the deadline settled the end) is dropped, never a fault.

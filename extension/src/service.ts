@@ -3354,6 +3354,74 @@ export class StudyService {
     return sealFailure ? { state, sealFailure } : { state }
   }
 
+  /** Returns failed-seal details for a `node-test` run, or `undefined` when its history did not fail. */
+  private nodeTestSealFailure(
+    record: StudyRecord,
+  ): { failure: string; reached: number; declared: number } | undefined {
+    if (
+      record.nodeHistoryStatus !== 'failed' ||
+      record.nodeHistoryFailure === undefined
+    )
+      return undefined
+    return {
+      failure: record.nodeHistoryFailure,
+      reached: record.nodeStops?.length ?? 0,
+      declared:
+        1 + (record.nodePrepared?.configuration.additionalStops?.length ?? 0),
+    }
+  }
+
+  /** Returns failed-seal details for a `rust-bin` run, or `undefined` when no history started, it sealed cleanly, or the study was removed. */
+  private rustBinSealFailure(
+    record: StudyRecord,
+  ): { failure: string; reached: number; declared: number } | undefined {
+    const history = record.rustBin?.history
+    if (
+      history?.status !== 'failed' ||
+      isStudyRemovalExclusion(record.historyExcluded)
+    )
+      return undefined
+    return {
+      failure: history.failure ?? 'The history could not be sealed.',
+      reached: record.rustBin?.run?.view().stopsReached.length ?? 0,
+      declared:
+        1 +
+        (record.rustBin?.prepared?.configuration.additionalStops?.length ?? 0),
+    }
+  }
+
+  /** Returns failed-seal details for a browser recording, or `undefined` when the study was removed or sealed cleanly. */
+  private browserRecordingSealFailure(
+    record: StudyRecord,
+  ): { failure: string; reached: number; declared: number } | undefined {
+    if (
+      isStudyRemovalExclusion(record.historyExcluded) ||
+      record.recordingSealFailure === undefined
+    )
+      return undefined
+    const reached = record.runtime?.view().snapshots.length ?? 0
+    return {
+      failure: record.recordingSealFailure,
+      reached,
+      declared: record.definition
+        ? configuredStops(record.definition.configuration).length
+        : reached,
+    }
+  }
+
+  /**
+   * Resolves the failed-seal cause and stop counts for one stopped run when its existing history failed to seal; read by {@link StudyService.sealFailure}.
+   */
+  private sealFailureDetails(
+    record: StudyRecord,
+  ): { failure: string; reached: number; declared: number } | undefined {
+    if (record.profile === NODE_TEST_PROFILE)
+      return this.nodeTestSealFailure(record)
+    if (record.profile === RUST_BIN_PROFILE)
+      return this.rustBinSealFailure(record)
+    return this.browserRecordingSealFailure(record)
+  }
+
   /**
    * Makes the `HISTORY_SEAL_FAILED` error of a stopped run whose existing history could not be sealed; read by {@link StudyService.stopForTool}.
    * Never for a run without a history, a browser recording that failed before input, or a study the learner removed.
@@ -3366,32 +3434,15 @@ export class StudyService {
     record: StudyRecord,
     finalOutcome: string,
   ): StudyError | undefined {
-    const failure =
-      record.profile === NODE_TEST_PROFILE
-        ? record.nodeHistoryStatus === 'failed'
-          ? record.nodeHistoryFailure
-          : undefined
-        : isStudyRemovalExclusion(record.historyExcluded)
-          ? undefined
-          : record.recordingSealFailure
-    if (failure === undefined) return undefined
-    const reached =
-      record.profile === NODE_TEST_PROFILE
-        ? (record.nodeStops?.length ?? 0)
-        : (record.runtime?.view().snapshots.length ?? 0)
-    const declared =
-      record.profile === NODE_TEST_PROFILE
-        ? 1 + (record.nodePrepared?.configuration.additionalStops?.length ?? 0)
-        : record.definition
-          ? configuredStops(record.definition.configuration).length
-          : reached
+    const details = this.sealFailureDetails(record)
+    if (!details) return undefined
     const outcome = record.nodeResult
       ? describeNodeTestResult(record.nodeResult)
       : finalOutcome
     return new StudyError(
       'HISTORY_SEAL_FAILED',
-      `codebook_stop released run ${record.id} (${outcome}, ${reached} of ${declared} stops reached) but could not seal its history.`,
-      cutCauseForDisplay(failure),
+      `codebook_stop released run ${record.id} (${outcome}, ${details.reached} of ${details.declared} stops reached) but could not seal its history.`,
+      cutCauseForDisplay(details.failure),
     )
   }
 

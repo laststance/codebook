@@ -1081,6 +1081,12 @@ export async function createEnvironment(
           import('./ownedRustBinRun.js'),
           import('./vscodeRustLldbDebugger.js'),
         ])
+      // Re-check workspace identity after dynamic import so a workspace switch mid-import never starts a build in the old workspace.
+      if (requireWorkspace() !== workspace)
+        throw new StudyError(
+          'STALE_INSTANCE',
+          'Workspace identity changed before the Rust binary run.',
+        )
       return new OwnedRustBinRun({
         runId,
         workspace,

@@ -397,3 +397,50 @@ test('assertSafeRustBinCargoConfig refuses a POSIX FIFO config path without bloc
       error.details?.reason === 'cargo-config-unreadable',
   )
 })
+
+test('assertSafeRustBinCargoConfig treats Cargo host-tuple scalar and array entries as the host target', async (context) => {
+  // Arrange
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'codebook-ht-')))
+  context.after(() => removeTestFolder(root))
+  const workspace = join(root, 'repo')
+  const cargoHome = join(root, 'cargo-home')
+  await mkdir(join(workspace, '.cargo'), { recursive: true })
+  await mkdir(cargoHome, { recursive: true })
+
+  // Act / Assert — scalar "host-tuple" accepted
+  await writeFile(
+    join(workspace, '.cargo', 'config.toml'),
+    '[build]\ntarget = "host-tuple"\n',
+  )
+  await assertSafeRustBinCargoConfig(workspace, 'aarch64-apple-darwin', {
+    env: { CARGO_HOME: cargoHome },
+    homeDirectory: root,
+  })
+
+  // Act / Assert — array ["host-tuple", hostTriple] accepted
+  await writeFile(
+    join(workspace, '.cargo', 'config.toml'),
+    '[build]\ntarget = ["host-tuple", "aarch64-apple-darwin"]\n',
+  )
+  await assertSafeRustBinCargoConfig(workspace, 'aarch64-apple-darwin', {
+    env: { CARGO_HOME: cargoHome },
+    homeDirectory: root,
+  })
+
+  // Act / Assert — array ["host-tuple", foreign] still refused as cross-target
+  await writeFile(
+    join(workspace, '.cargo', 'config.toml'),
+    '[build]\ntarget = ["host-tuple", "wasm32-unknown-unknown"]\n',
+  )
+  await assert.rejects(
+    () =>
+      assertSafeRustBinCargoConfig(workspace, 'aarch64-apple-darwin', {
+        env: { CARGO_HOME: cargoHome },
+        homeDirectory: root,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'cross-target',
+  )
+})

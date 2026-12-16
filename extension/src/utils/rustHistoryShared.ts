@@ -336,6 +336,8 @@ export function buildRustHistoryBeginOptions<
     workspace: string
     run: TRun
     hideRoots: (text: string) => string
+    /** Optional path-only private-root hider (without CLI-argument masking) so verified repository-relative `.rs` paths keep bounded, identical identities across header, stops, and snapshots. */
+    hidePathRoots?: (text: string) => string
     roots?: CauseRoots
     describeCause: (error: unknown) => string
     startBoundMs?: number
@@ -347,6 +349,7 @@ export function buildRustHistoryBeginOptions<
       workspaceKey: string
       repositoryRevision: Awaited<ReturnType<typeof readRepositoryRevision>>
       hideRoots: (text: string) => string
+      hidePathRoots?: (text: string) => string
     },
   ) => THeader,
 ) {
@@ -358,11 +361,15 @@ export function buildRustHistoryBeginOptions<
           workspaceKey: store.workspaceKey,
           repositoryRevision: await readRepositoryRevision(input.workspace),
           hideRoots: input.hideRoots,
+          ...(input.hidePathRoots
+            ? { hidePathRoots: input.hidePathRoots }
+            : {}),
         }),
       ),
     describeCause: input.describeCause,
     sink: {
       sanitize: input.hideRoots,
+      ...(input.hidePathRoots ? { hidePathRoots: input.hidePathRoots } : {}),
       roots: input.roots,
       onFault: input.onFault,
       onAppendFailed: input.onAppendFailed,

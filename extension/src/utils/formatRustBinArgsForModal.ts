@@ -24,27 +24,56 @@ function formatInlineFlagAssignment(
 
 /**
  * Formats one CLI argument for the confirmation modal, masking inline secret-flag values, secret patterns, and private root paths, and quoting each argument as a JSON literal so boundaries stay visible.
+ * Once `--` (end-of-options) is seen, subsequent tokens are treated as positional values and never arm `maskNext` for a secret-looking flag name, while ordinary secret-pattern redaction and private-root hiding still apply.
  *
  * @param arg - Raw CLI argument.
  * @param maskValue - Whether the previous standalone flag requires masking this entire argument.
+ * @param afterEndOfOptions - Whether a bare `--` separator already ended option parsing.
  * @param hideRoots - Private root hider for the run.
- * @returns Redacted argument display token plus whether the next argument should be masked.
+ * @returns Redacted argument display token plus next parser flags.
  */
 function formatOneModalArg(
   arg: string,
   maskValue: boolean,
+  afterEndOfOptions: boolean,
   hideRoots: (text: string) => string,
-): { display: string; maskNext: boolean } {
-  if (maskValue) return { display: '[masked]', maskNext: false }
+): { display: string; maskNext: boolean; afterEndOfOptions: boolean } {
+  if (maskValue)
+    return {
+      display: '[masked]',
+      maskNext: false,
+      afterEndOfOptions: afterEndOfOptions || arg === '--',
+    }
+  if (afterEndOfOptions)
+    return {
+      display: JSON.stringify(redactSecretText(hideRoots(arg))),
+      maskNext: false,
+      afterEndOfOptions: true,
+    }
+  if (arg === '--')
+    return {
+      display: JSON.stringify(arg),
+      maskNext: false,
+      afterEndOfOptions: true,
+    }
   const inlineDisplay = formatInlineFlagAssignment(arg, hideRoots)
   if (inlineDisplay !== undefined)
-    return { display: inlineDisplay, maskNext: false }
+    return {
+      display: inlineDisplay,
+      maskNext: false,
+      afterEndOfOptions: false,
+    }
   const standalone = RUST_BIN_STANDALONE_LONG_FLAG.exec(arg)
   if (standalone?.[1] && isRustBinSecretFlagName(standalone[1]))
-    return { display: JSON.stringify(arg), maskNext: true }
+    return {
+      display: JSON.stringify(arg),
+      maskNext: true,
+      afterEndOfOptions: false,
+    }
   return {
     display: JSON.stringify(redactSecretText(hideRoots(arg))),
     maskNext: false,
+    afterEndOfOptions: false,
   }
 }
 
@@ -73,10 +102,17 @@ export function formatRustBinArgsForModal(
   if (args.length === 0) return ''
   const tokens: string[] = []
   let maskNext = false
+  let afterEndOfOptions = false
   for (const arg of args) {
-    const formatted = formatOneModalArg(arg, maskNext, hideRoots)
+    const formatted = formatOneModalArg(
+      arg,
+      maskNext,
+      afterEndOfOptions,
+      hideRoots,
+    )
     tokens.push(formatted.display)
     maskNext = formatted.maskNext
+    afterEndOfOptions = formatted.afterEndOfOptions
   }
   const joined = `[${tokens.join(', ')}]`
   if (joined.length > RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS)

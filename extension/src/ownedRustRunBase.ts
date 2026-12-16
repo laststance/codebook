@@ -380,6 +380,7 @@ export abstract class OwnedRustRunBase<
     testName?: string
     stops: readonly CheckedRustStop[]
     initCommands: readonly string[]
+    sanitizeEditorOutput?: (text: string) => string
   }): RustLldbLaunchInput {
     return {
       ...(input.runProfile ? { runProfile: input.runProfile } : {}),
@@ -400,6 +401,10 @@ export abstract class OwnedRustRunBase<
       initCommands: [...input.initCommands],
       citedSources: this.baseDeps.citedSources,
       hideRoots: this.hideRoots,
+      hidePathRoots: this.privateRootHider,
+      ...(input.sanitizeEditorOutput
+        ? { sanitizeEditorOutput: input.sanitizeEditorOutput }
+        : {}),
       capturesReplay: this.currentHistory() !== undefined,
       onOutput: (text, channel): void => this.handleRawOutput(text, channel),
       onDeclaredStop: (identity, capture): void =>

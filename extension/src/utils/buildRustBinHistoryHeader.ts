@@ -21,6 +21,8 @@ export type RustBinHistoryHeaderInput = {
   configurationHash: string
   repositoryRevision: RustBinHistoryHeader['repositoryRevision']
   hideRoots: (text: string) => string
+  /** Optional path-only private-root hider (without CLI-argument masking) for verified repository-relative `.rs` stop paths. */
+  hidePathRoots?: (text: string) => string
 }
 
 /**
@@ -36,7 +38,8 @@ export function buildRustBinHistoryHeader(
   input: RustBinHistoryHeaderInput,
 ): RustBinHistoryHeaderDraft {
   const { configuration, hideRoots } = input
-  const path = (value: string): string => recordedPath(value, hideRoots)
+  const pathHider = input.hidePathRoots ?? hideRoots
+  const path = (value: string): string => recordedPath(value, pathHider)
   const stops = [configuration.source, ...(configuration.additionalStops ?? [])]
   return {
     profile: 'rust-bin',

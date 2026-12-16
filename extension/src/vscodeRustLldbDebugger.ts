@@ -92,6 +92,10 @@ export type RustLldbLaunchInput = {
   citedSources: ConfiguredDescriptor['sources']
   /** The run's hider of the window's private folders, handed to {@link inspectRustVariables} so a captured value loses them before its control characters are escaped; without it a value keeps them. */
   hideRoots?: (text: string) => string
+  /** Private-root hider alone (without CLI-argument masking) for verified repository-relative `.rs` source paths in snapshots so short arguments cannot corrupt or inflate recorded source paths. */
+  hidePathRoots?: (text: string) => string
+  /** Optional sanitizer applied to DAP `output` events forwarded to the editor's Debug Console (`rust-bin` masks sensitive CLI argument values and secrets here). */
+  sanitizeEditorOutput?: (text: string) => string
   /** Whether a history records the run: then each declared stop's one `stackTrace` asks for {@link RUST_REPLAY_DEBUG_MAX_FRAMES} levels, its facts read lists the Locals scope also when the stop declares no value, and the capture carries a replay snapshot built from those answers ({@link buildRustStopSnapshot}); no request is added for the replay. Absent or `false`: every request is the live run's alone. */
   capturesReplay?: boolean
   onOutput(text: string, channel: 'stdout' | 'stderr'): void
@@ -800,6 +804,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       isStopBudgetSpent: () => performance.now() >= this.earliestStopDeadline,
       onDapEvent: (event) => this.handleDapEvent(event),
       onDapResponse: (response) => this.handleDapResponse(response),
+      ...(input.sanitizeEditorOutput
+        ? { sanitizeEditorOutput: input.sanitizeEditorOutput }
+        : {}),
       onAdapterExit: () => this.finishIfUnfinished(),
       onProtocolFailure: (reason) =>
         this.failTerminally(
@@ -1185,7 +1192,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         undefined,
         {
           reason: 'breakpoint-unbound',
-          sideEffects: 'none',
+          sideEffects: profile === 'rust-bin' ? 'partial' : 'none',
           stops: stops.map(({ stop, boundLine }) => ({
             index: stop.index,
             path: stop.citedPath,
@@ -1656,6 +1663,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       citedSources: input.citedSources,
       workspaceRoot: input.workspace,
       hideRoots: input.hideRoots ?? ((text) => text),
+      ...(input.hidePathRoots ? { hidePathRoots: input.hidePathRoots } : {}),
       unavailableFacts: inspected.unavailable,
     })
   }
@@ -1791,11 +1799,15 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       )
       return
     }
-    // Only the target's own `exited` with a nonnegative integer exit code before the session's end is the target's end; missing codes, LLDB's `-1` connection-loss sentinel, and `terminated` without `exited` fail as `debugger-exited`.
+    // Only an uncompromised `exited` event with a nonnegative integer exit code before the session's end is the target's end; in-doubt sessions (e.g. Debug Console commands or launch failure), missing codes, LLDB's `-1` connection-loss sentinel, and `terminated` without `exited` fail as `debugger-exited`.
     const target = (
       this.claimed ?? this.registration?.getClaimed()
     )?.targetEvidence()
-    if (target?.target !== 'exited' || target.exitCode === undefined) {
+    if (
+      target?.target !== 'exited' ||
+      target.exitCode === undefined ||
+      target.isInDoubt
+    ) {
       this.failTerminally(
         new StudyError(
           failureCode,

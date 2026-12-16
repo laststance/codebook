@@ -16,6 +16,7 @@ import { EvidenceIntegrityError, StudyError } from '../errors'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import { buildRustEnvironment } from './buildRustEnvironment'
+import { readUpToLimit } from './readUpToLimit'
 import { runRustCommand } from './runRustCommand'
 import { systemErrorCode } from './systemErrorCode'
 
@@ -208,16 +209,29 @@ function mergeBuildTarget(
   return { kind: 'invalid', label: 'mismatched build.target types' }
 }
 
+/** Normalizes Cargo's special `"host-tuple"` shorthand to `hostTriple`. */
+function normalizeBuildTargetEntry(value: string, hostTriple: string): string {
+  return value === 'host-tuple' ? hostTriple : value
+}
+
 /** Returns an unsupported target label when the merged effective `build.target` does not resolve solely to `hostTriple`. */
 function unsupportedEffectiveBuildTarget(
   effective: ParsedBuildTarget | undefined,
   hostTriple: string,
 ): string | undefined {
   if (!effective) return undefined
-  if (effective.kind === 'string')
-    return effective.value === hostTriple ? undefined : effective.value
+  if (effective.kind === 'string') {
+    const resolved = normalizeBuildTargetEntry(effective.value, hostTriple)
+    return resolved === hostTriple ? undefined : effective.value
+  }
   if (effective.kind === 'invalid') return effective.label
-  const unique = [...new Set(effective.values)]
+  const unique = [
+    ...new Set(
+      effective.values.map((entry) =>
+        normalizeBuildTargetEntry(entry, hostTriple),
+      ),
+    ),
+  ]
   if (unique.length === 1 && unique[0] === hostTriple) return undefined
   return unique.join(', ') || 'multiple targets'
 }
@@ -255,13 +269,13 @@ async function readOptionalBoundedUtf8(
       throw new EvidenceIntegrityError(
         `Cargo configuration exceeds ${limit} bytes.`,
       )
-    const bytes = Buffer.alloc(Math.min(stats.size, limit) + 1)
-    const result = await handle.read(bytes, 0, bytes.length, 0)
-    if (result.bytesRead > limit || result.bytesRead !== stats.size)
+    // Read in a loop via `readUpToLimit` so legitimate POSIX short reads do not fail as concurrent changes while growth past `limit` still fails closed.
+    const bytes = await readUpToLimit(handle, stats.size, limit)
+    if (bytes === undefined)
       throw new EvidenceIntegrityError(
-        'Cargo configuration changed while reading.',
+        `Cargo configuration exceeds ${limit} bytes.`,
       )
-    return bytes.subarray(0, result.bytesRead).toString('utf8')
+    return bytes.toString('utf8')
   } finally {
     await handle.close()
   }

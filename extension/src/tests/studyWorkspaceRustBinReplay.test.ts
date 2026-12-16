@@ -372,7 +372,7 @@ test('seeking into an unrecorded interval that resolves to the already-selected 
         harness.postedMessages().length > publishedBeforeSeek &&
         harness.playbackPanelMessages.length > panelMessagesBeforeSeek,
       'seek resolving to the already-selected stop republishes to both the summary and transport panel so the slider snaps back',
-      2_000,
+      READER_RESULT_BOUND_MS,
     )
 
     // Assert

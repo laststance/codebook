@@ -50,7 +50,7 @@ export async function startRustBinHistory(
   return RustBinHistoryRecorder.begin(
     buildRustHistoryBeginOptions(
       repository.rustBinHistories,
-      { ...input, hideRoots: sanitize },
+      { ...input, hideRoots: sanitize, hidePathRoots: input.hideRoots },
       buildRustBinHistoryHeader,
     ),
   )

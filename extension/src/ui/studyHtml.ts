@@ -3391,14 +3391,17 @@ function studyClient(
       (entry) => entry.studyId === studyId,
     )
     if (serverSummary) return serverSummary.title ?? serverSummary.question
-    // A script or Rust test replay is headed by its saved title, else its question.
+    // A script, Rust test or Rust binary replay is headed by its saved title, else its question.
     const runSummary = [
       message.nodeScriptHistoryCatalog,
       message.nodeRustTestHistoryCatalog,
+      message.nodeRustBinHistoryCatalog,
     ]
-      .flatMap<NodeScriptHistorySummary | RustTestHistorySummary>(
-        (catalog) => catalog ?? [],
-      )
+      .flatMap<
+        | NodeScriptHistorySummary
+        | RustTestHistorySummary
+        | RustBinHistorySummary
+      >((catalog) => catalog ?? [])
       .find((entry) => entry.studyId === studyId)
     if (runSummary) return runSummary.title ?? runSummary.question
     // An Extension replay's header names its question, extension, surface and capture state.

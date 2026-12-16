@@ -2,8 +2,10 @@ import {
   lstat,
   mkdtemp,
   open,
+  readdir,
   realpath,
-  rm,
+  rmdir,
+  unlink,
   type FileHandle,
 } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
@@ -293,13 +295,16 @@ type CaptureFolderRemoveResult =
   | { status: 'ownership-lost'; issue: string }
   | { status: 'failed'; issue: string }
 
-/** Verifies `folder` still holds the exact `{ dev, ino }` real directory created by `mkdtemp` before removing it, refusing to delete a replaced or symlinked path. */
-async function removePrivateCaptureFolder(
-  folder: string,
+/** Maximum directory nesting deleted inside Codebook's private capture folder (covers flat files plus a leftover `rustc` temp subdir in `TMPDIR`). */
+const MAX_CAPTURE_CLEANUP_DEPTH = 4
+
+/** Re-verifies `dirPath` via `lstat` (never following symlinks) against `expectedIdentity`. */
+async function verifyCaptureDirIdentity(
+  dirPath: string,
   expectedIdentity: DirectoryIdentity,
-): Promise<CaptureFolderRemoveResult> {
+): Promise<'ok' | 'removed' | CaptureFolderRemoveResult> {
   try {
-    const stats = await lstat(folder, { bigint: true })
+    const stats = await lstat(dirPath, { bigint: true })
     if (
       !stats.isDirectory() ||
       stats.dev !== expectedIdentity.dev ||
@@ -310,24 +315,165 @@ async function removePrivateCaptureFolder(
         issue:
           'Codebook could not verify ownership of its private environment capture folder, so it did not remove it.',
       }
+    return 'ok'
   } catch (error) {
     const code = systemErrorCode(error)
-    if (code === 'ENOENT') return { status: 'removed' }
+    if (code === 'ENOENT') return 'removed'
     return {
       status: 'failed',
       issue: `Codebook could not verify its private environment capture folder (${code || 'unknown error'}).`,
     }
   }
+}
+
+/** Re-verifies the parent capture directory identity right before unlinking one non-directory child file. */
+async function unlinkOwnedCaptureFile(
+  parentPath: string,
+  parentIdentity: DirectoryIdentity,
+  entryPath: string,
+): Promise<CaptureFolderRemoveResult | undefined> {
+  const parentCheck = await verifyCaptureDirIdentity(parentPath, parentIdentity)
+  if (parentCheck === 'removed') return { status: 'removed' }
+  if (parentCheck !== 'ok') return parentCheck
   try {
-    await rm(folder, { recursive: true, force: true })
-    return { status: 'removed' }
+    await unlink(entryPath)
+    return undefined
   } catch (error) {
     const code = systemErrorCode(error)
+    if (code === 'ENOENT') return undefined
     return {
       status: 'failed',
       issue: `Codebook could not remove its private environment capture folder (${code || 'unknown error'}).`,
     }
   }
+}
+
+/** Removes one nested directory inside the capture folder while refusing depth overflow or cross-device mounts. */
+async function removeOwnedNestedCaptureDir(
+  entryPath: string,
+  entryIdentity: DirectoryIdentity,
+  parentDev: bigint,
+  remainingDepth: number,
+): Promise<CaptureFolderRemoveResult | undefined> {
+  if (remainingDepth <= 0 || entryIdentity.dev !== parentDev)
+    return {
+      status: 'ownership-lost',
+      issue:
+        'Codebook could not verify ownership of a nested directory inside its private environment capture folder, so it did not remove it.',
+    }
+  const subOutcome = await removeOwnedCaptureSubtree(
+    entryPath,
+    entryIdentity,
+    remainingDepth - 1,
+  )
+  return subOutcome.status === 'removed' ? undefined : subOutcome
+}
+
+/** Removes one entry inside a verified private capture directory without following symlinks or crossing devices. */
+async function removeOwnedCaptureEntry(
+  parentPath: string,
+  parentIdentity: DirectoryIdentity,
+  entryName: string,
+  remainingDepth: number,
+): Promise<CaptureFolderRemoveResult | undefined> {
+  const entryPath = join(parentPath, entryName)
+  let entryStats: Awaited<ReturnType<typeof lstat>>
+  try {
+    entryStats = await lstat(entryPath, { bigint: true })
+  } catch (error) {
+    const code = systemErrorCode(error)
+    if (code === 'ENOENT') return undefined
+    return {
+      status: 'failed',
+      issue: `Codebook could not inspect its private environment capture folder (${code || 'unknown error'}).`,
+    }
+  }
+  if (entryStats.isSymbolicLink())
+    return {
+      status: 'ownership-lost',
+      issue:
+        'Codebook found an unexpected symbolic link inside its private environment capture folder, so it did not remove it.',
+    }
+  if (entryStats.isDirectory())
+    return removeOwnedNestedCaptureDir(
+      entryPath,
+      { dev: entryStats.dev, ino: entryStats.ino },
+      parentIdentity.dev,
+      remainingDepth,
+    )
+  return unlinkOwnedCaptureFile(parentPath, parentIdentity, entryPath)
+}
+
+/** Reads entries of one capture directory, mapping `ENOENT` to `{ status: 'removed' }`. */
+async function listOwnedCaptureEntries(
+  dirPath: string,
+): Promise<{ entries: string[] } | CaptureFolderRemoveResult> {
+  try {
+    return { entries: await readdir(dirPath) }
+  } catch (error) {
+    const code = systemErrorCode(error)
+    if (code === 'ENOENT') return { status: 'removed' }
+    return {
+      status: 'failed',
+      issue: `Codebook could not read its private environment capture folder (${code || 'unknown error'}).`,
+    }
+  }
+}
+
+/** Verifies identity one last time and removes the now-empty capture directory via non-recursive `rmdir`. */
+async function rmdirOwnedCaptureDir(
+  dirPath: string,
+  expectedIdentity: DirectoryIdentity,
+): Promise<CaptureFolderRemoveResult> {
+  const finalCheck = await verifyCaptureDirIdentity(dirPath, expectedIdentity)
+  if (finalCheck === 'removed') return { status: 'removed' }
+  if (finalCheck !== 'ok') return finalCheck
+  try {
+    await rmdir(dirPath)
+    return { status: 'removed' }
+  } catch (error) {
+    const code = systemErrorCode(error)
+    if (code === 'ENOENT') return { status: 'removed' }
+    return {
+      status: 'failed',
+      issue: `Codebook could not remove its private environment capture folder (${code || 'unknown error'}).`,
+    }
+  }
+}
+
+/** Recursively empties and removes one verified capture directory using `lstat`, `unlink`, and `rmdir` only (never `rm({ recursive: true })`). */
+async function removeOwnedCaptureSubtree(
+  dirPath: string,
+  expectedIdentity: DirectoryIdentity,
+  remainingDepth: number,
+): Promise<CaptureFolderRemoveResult> {
+  const initialCheck = await verifyCaptureDirIdentity(dirPath, expectedIdentity)
+  if (initialCheck === 'removed') return { status: 'removed' }
+  if (initialCheck !== 'ok') return initialCheck
+  const listed = await listOwnedCaptureEntries(dirPath)
+  if ('status' in listed) return listed
+  for (const name of listed.entries) {
+    const entryProblem = await removeOwnedCaptureEntry(
+      dirPath,
+      expectedIdentity,
+      name,
+      remainingDepth,
+    )
+    if (entryProblem) return entryProblem
+  }
+  return rmdirOwnedCaptureDir(dirPath, expectedIdentity)
+}
+
+/** Verifies `folder` still holds the exact `{ dev, ino }` real directory created by `mkdtemp` before removing it without recursive `rm` or symlink traversal. */
+function removePrivateCaptureFolder(
+  folder: string,
+  expectedIdentity: DirectoryIdentity,
+): Promise<CaptureFolderRemoveResult> {
+  return removeOwnedCaptureSubtree(
+    folder,
+    expectedIdentity,
+    MAX_CAPTURE_CLEANUP_DEPTH,
+  )
 }
 
 /** Creates the private capture folder inside Cargo's target directory and records its `{ dev, ino }` identity immediately via `lstat`. */
@@ -509,7 +655,10 @@ export async function captureRustBinEnvironment(
     return false
   }
   const retryCleanup = async (): Promise<boolean> => {
-    if (folderState.removed) return true
+    if (folderState.removed) {
+      await closeRecordHandle()
+      return true
+    }
     if (folderState.ownershipLost) return false
     if (folderState.inFlight) return folderState.inFlight
     const attempt = runSerializedCleanup().finally(() => {
@@ -522,6 +671,23 @@ export async function captureRustBinEnvironment(
   try {
     const recordPath = join(folder, 'record')
     const recordHandle = await open(recordPath, 'wx+', 0o600)
+    // If stop cleanup already started or removed the folder while `open()` awaited, close the late handle immediately so no FD leaks.
+    if (folderState.removed || folderState.inFlight) {
+      await recordHandle.close().catch(() => undefined)
+      throw new StudyError(
+        'RUST_BIN_BUILD_FAILED',
+        'The Rust binary run was stopped during environment capture. The binary did not run.',
+        undefined,
+        undefined,
+        undefined,
+        {
+          reason: 'environment-capture-failed',
+          stage: 'environment-capture',
+          step: 'private-folder',
+          sideEffects: 'none',
+        },
+      )
+    }
     folderState.handle = recordHandle
     const canonicalFolder = await realpath(folder).catch(() => folder)
     const paths: RustCapturePrivatePaths = {
@@ -552,6 +718,7 @@ export async function captureRustBinEnvironment(
       retryCleanup,
     }
   } catch (error) {
+    await closeRecordHandle()
     if (!folderState.removed) await retryCleanup()
     throw error
   }

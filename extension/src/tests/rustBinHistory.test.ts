@@ -23,6 +23,7 @@ import {
   acceptRustBinEntry,
   newNodeServerJournalProgress,
 } from '../utils/nodeServerJournalRules'
+import { publicRustBinConfigurationHash } from '../utils/prepareRustBinStudy'
 import { startRustBinHistory } from '../utils/startRustBinHistory'
 
 import { openServerRepository } from './utils/nodeServerHistoryFixture'
@@ -68,7 +69,7 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
   const instanceId = randomUUID()
   const runId = randomUUID()
   const config = sampleConfiguration()
-  const configurationHash = sha256(JSON.stringify(config))
+  const configurationHash = publicRustBinConfigurationHash(config)
 
   // Act
   const begun = await startRustBinHistory({
@@ -187,6 +188,8 @@ test('rust-bin history header omits raw positional CLI arguments on disk and per
   const summary = await repository.rustBinHistories.summarize(studyId)
 
   // Assert
+  const parsedHeader = JSON.parse(headerDisk) as { configurationHash?: string }
+  assert.equal(parsedHeader.configurationHash, configurationHash)
   assert.equal(headerDisk.includes('secret-token-value-99'), false)
   assert.equal(headerDisk.includes('raw-positional-arg'), false)
   assert.equal(headerDisk.includes('"args"'), false)
@@ -485,6 +488,12 @@ test('rust-bin history masks opaque positional and secret-flag CLI args across c
   assert.equal(eventsRaw.includes('list json [masked]'), true)
   assert.equal(eventsRaw.includes('warn [masked]'), true)
   assert.equal(eventsRaw.includes('[masked]'), true)
+  const reloadedStop = reopened.entries.find((entry) => entry.type === 'stop')
+  assert.ok(reloadedStop && reloadedStop.type === 'stop')
+  const customerLocal = reloadedStop.debuggerSnapshot.variables.find(
+    (variable) => variable.name === 'customer_id',
+  )
+  assert.equal(customerLocal?.value, '"[masked]"')
 })
 
 test('rust-bin journal rules reject out-of-range, overlapping, duplicate, or hit-contradicting end stop lists while allowing repeated hits and uncaptured runtime hits', () => {
@@ -602,4 +611,114 @@ test('rust-bin journal rules reject out-of-range, overlapping, duplicate, or hit
     header,
   )
   assert.equal(p4.hasEnd, true)
+})
+
+test('publicRustBinConfigurationHash is independent of raw CLI args and 1-char CLI args never expand or desync verified .rs source paths', async (context) => {
+  // Arrange — Part 1: two configs differing only in raw args (same argCount) produce the exact same public configurationHash
+  const configA = sampleConfiguration({ args: ['--token', 'alpha-secret'] })
+  const configB = sampleConfiguration({ args: ['--token', 'beta-secret'] })
+  const configDifferentCount = sampleConfiguration({ args: ['list'] })
+
+  // Act
+  const hashA = publicRustBinConfigurationHash(configA)
+  const hashB = publicRustBinConfigurationHash(configB)
+  const hashDiffCount = publicRustBinConfigurationHash(configDifferentCount)
+  const rawHashA = sha256(JSON.stringify(configA))
+
+  // Assert
+  assert.equal(hashA, hashB)
+  assert.notEqual(hashA, hashDiffCount)
+  assert.notEqual(hashA, rawHashA)
+
+  // Arrange — Part 2: 1-char opaque arg `'x'` with 77-char `.rs` path (`src/xxx...xxx.rs`)
+  const { repository, learningDirectory } = await openServerRepository(context)
+  const longPath = `src/${'x'.repeat(70)}.rs`
+  const longConfig = sampleConfiguration({
+    args: ['x'],
+    source: { path: longPath, hash: SOURCE_HASH, line: 3, column: 5 },
+    additionalStops: [],
+  })
+  const instanceId = randomUUID()
+  const runId = randomUUID()
+  const studyId = `${instanceId}_${runId}`
+
+  // Act — start, record stop/output, seal, and read back
+  const begun = await startRustBinHistory({
+    repository,
+    workspace: learningDirectory,
+    run: {
+      instanceId,
+      runId,
+      createdAtMs: Date.UTC(2026, 11, 16),
+      question: 'Trace x path',
+      configuration: longConfig,
+      configurationHash: publicRustBinConfigurationHash(longConfig),
+    },
+    hideRoots: (text) => text,
+    describeCause: (error) => String(error),
+    startBoundMs: 60_000,
+  })
+  assert.ok('recorder' in begun)
+  begun.recorder.sink.target(1, {
+    packageName: 'fallow-cli',
+    binName: 'fallow',
+    cwd: 'crates/cli',
+    toolchain: { cargoVersion: 'cargo 1.100.0' },
+    prettyPrintersLoaded: true,
+  })
+  begun.recorder.sink.output(5, 'stdout', 'val=x\n')
+  begun.recorder.sink.stop(
+    10,
+    1,
+    {
+      stopIndex: 0,
+      source: { path: longPath, hash: SOURCE_HASH, line: 3, column: 5 },
+      frame: { name: 'main', line: 3, column: 5 },
+      facts: [{ path: 'v', mode: 'value', display: '"x"', type: '&str' }],
+      unavailableFacts: [],
+      capturedAtMs: 10,
+    },
+    {
+      version: 1,
+      frames: [
+        {
+          name: 'main',
+          line: 3,
+          column: 5,
+          source: {
+            name: longPath,
+            text: RUST_BIN_FIXTURE_SOURCE,
+            hash: SOURCE_HASH,
+            line: 3,
+          },
+          scopes: [{ name: 'Locals', variables: [0] }],
+        },
+      ],
+      variables: [{ name: 'v', value: '"x"', type: '&str', children: [] }],
+      limitations: [],
+    },
+  )
+  begun.recorder.sink.end(20, {
+    kind: 'exited',
+    exitCode: 0,
+    stopsReached: [0],
+    stopsNotReached: [],
+  })
+  await begun.recorder.seal(undefined, 10_000)
+
+  // Assert — header, stop, source, and top-frame snapshot all keep exact 77-char path while output/locals mask `'x'`
+  const loaded = await repository.rustBinHistories.read(studyId)
+  assert.equal(loaded.header.declaredStops[0]?.path, longPath)
+  assert.equal(loaded.header.sourceHashes[0]?.path, longPath)
+  const stop = loaded.entries.find((entry) => entry.type === 'stop')
+  const source = loaded.entries.find((entry) => entry.type === 'source')
+  const out = loaded.entries.find((entry) => entry.type === 'output')
+  assert.ok(stop && stop.type === 'stop')
+  assert.ok(source && source.type === 'source')
+  assert.ok(out && out.type === 'output')
+  assert.equal(stop.source.path, longPath)
+  assert.equal(source.path, longPath)
+  assert.equal(stop.debuggerSnapshot.frames[0]?.source?.name, longPath)
+  assert.equal(out.text, 'val=[masked]\n')
+  assert.equal(stop.debuggerSnapshot.variables[0]?.value, '"[masked]"')
 })

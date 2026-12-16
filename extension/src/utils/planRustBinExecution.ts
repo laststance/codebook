@@ -9,8 +9,10 @@ import {
   RUST_TEST_METADATA_TIMEOUT_MS,
 } from '../constants'
 import { StudyError } from '../errors'
-import type { RustBinConfiguration } from '../rustBinConfigSchemas'
-import { CARGO_NAME_PATTERN } from '../rustTestConfigSchemas'
+import {
+  CARGO_BIN_NAME_PATTERN,
+  type RustBinConfiguration,
+} from '../rustBinConfigSchemas'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import {
@@ -253,7 +255,7 @@ async function resolveBinTarget(
   target: z.infer<typeof cargoBinTargetSchema>,
   workspaceRoot: string,
 ): Promise<ResolvedBinTarget | undefined> {
-  if (!target.kind.includes('bin') || !CARGO_NAME_PATTERN.test(target.name))
+  if (!target.kind.includes('bin') || !CARGO_BIN_NAME_PATTERN.test(target.name))
     return undefined
   const srcRealPath = await realpath(target.src_path).catch(() => undefined)
   if (!srcRealPath || !isInsideFolder(workspaceRoot, srcRealPath))

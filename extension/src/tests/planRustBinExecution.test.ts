@@ -752,3 +752,73 @@ test('planRustBinExecution accepts non-optional dependency features in required-
       error.details?.sideEffects === 'none',
   )
 })
+
+test('planRustBinExecution accepts leading-underscore binary names (_cli) and rejects omitting bin when _cli and admin both exist', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  await writeFile(
+    join(fixture.root, 'crates/cli/src/bin/_cli.rs'),
+    'fn main() {}\n',
+  )
+  const metadataJson = JSON.stringify({
+    packages: [
+      {
+        name: 'fallow-cli',
+        id: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
+        manifest_path: join(fixture.root, 'crates/cli/Cargo.toml'),
+        features: {},
+        dependencies: [],
+        targets: [
+          {
+            name: '_cli',
+            kind: ['bin'],
+            src_path: join(fixture.root, 'crates/cli/src/bin/_cli.rs'),
+          },
+          {
+            name: 'admin',
+            kind: ['bin'],
+            src_path: join(fixture.root, 'crates/cli/src/main.rs'),
+          },
+        ],
+      },
+    ],
+    workspace_members: ['path+file:///ws/crates/cli#fallow-cli@0.1.0'],
+    target_directory: join(fixture.root, 'target'),
+    workspace_root: fixture.root,
+  })
+  const deps = {
+    spawner: createPlannerSpawner(metadataJson).spawner,
+    clock: createLibraryClock(),
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: dirname(fixture.root),
+  }
+
+  // Act / Assert — omitting `bin` fails ambiguous (both `_cli` and `admin` are valid candidates)
+  await assert.rejects(
+    () =>
+      planRustBinExecution(
+        fixture.root,
+        { cargo: 'cargo', rustc: 'rustc' },
+        makeConfig(fixture, { bin: undefined }),
+        new AbortController().signal,
+        deps,
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'bin-ambiguous',
+  )
+
+  // Act / Assert — explicitly selecting `bin: '_cli'` succeeds
+  const plan = await planRustBinExecution(
+    fixture.root,
+    { cargo: 'cargo', rustc: 'rustc' },
+    makeConfig(fixture, { bin: '_cli' }),
+    new AbortController().signal,
+    {
+      ...deps,
+      spawner: createPlannerSpawner(metadataJson).spawner,
+    },
+  )
+  assert.equal(plan.bin.name, '_cli')
+})

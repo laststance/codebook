@@ -4,9 +4,11 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  readFile,
   realpath,
   rename,
   stat,
+  symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -14,7 +16,6 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
 import {
-  RUST_BIN_BUILD_TIMEOUT_MS,
   RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
   RUST_TEST_RECORDER_COMPILE_TIMEOUT_MS,
 } from '../constants'
@@ -339,7 +340,20 @@ test('buildAndVerifyRustBinBinary enforces the 300 s cold multi-crate build time
     },
   )
   await buildStarted
-  clock.advance(RUST_BIN_BUILD_TIMEOUT_MS + 1)
+  // Verify the 300-second build budget using hard-coded boundaries independent of implementation constants: 299,999 ms stays pending, +1 ms times out.
+  let settled = false
+  void pending.then(
+    () => {
+      settled = true
+    },
+    () => {
+      settled = true
+    },
+  )
+  clock.advance(299_999)
+  await Promise.resolve()
+  assert.equal(settled, false)
+  clock.advance(1)
 
   // Assert
   await assert.rejects(
@@ -355,8 +369,10 @@ test('buildAndVerifyRustBinBinary classifies zero-record capture as workspace-ru
   // Arrange
   const harness = await createBinBuildHarness(context)
   let registeredCleanup: (() => Promise<boolean>) | undefined
+  let captureFolder: string | undefined
   const { spawner } = createBinBuildSpawner(harness, {
     capture: (control) => {
+      captureFolder = dirname(captureRecordFile(control.request))
       // Cargo exited 0 without invoking Codebook's recorder (workspace runner took precedence).
       control.exit(0)
     },
@@ -386,6 +402,9 @@ test('buildAndVerifyRustBinBinary classifies zero-record capture as workspace-ru
       error.details?.reason === 'workspace-runner' &&
       error.details?.sideEffects === 'unknown',
   )
+  // Verify automatic cleanup removed the capture folder BEFORE calling the registered retry callback.
+  assert.ok(captureFolder)
+  await assert.rejects(() => stat(captureFolder!), { code: 'ENOENT' })
   assert.ok(registeredCleanup)
   assert.equal(await registeredCleanup(), true)
 })
@@ -755,4 +774,90 @@ test('buildAndVerifyRustBinBinary reports recorder compile failures, capture exi
       error.details?.sideEffects === 'unknown' &&
       error.message.includes('cannot read'),
   )
+})
+
+test('buildAndVerifyRustBinBinary redacts multi-line PEM private keys in Cargo compiler errors and refuses symlinks planted inside its capture folder', async (context) => {
+  // Arrange — Part 1: multi-line dummy PEM private key in Cargo compiler-message diagnostic
+  const harness = await createBinBuildHarness(context)
+  const dummyPemBody = 'MIIEFAKEKEYBODYLINE0123456789ABCDEF'
+  const pemRendered = [
+    'error: macro expanded secret',
+    ['-----BEGIN', 'PRIVATE KEY-----'].join(' '),
+    dummyPemBody,
+    ['-----END', 'PRIVATE KEY-----'].join(' '),
+  ].join('\n')
+  const { spawner: pemSpawner } = createBinBuildSpawner(harness, {
+    build: (control) => {
+      control.stdout(
+        JSON.stringify({
+          reason: 'compiler-message',
+          message: { level: 'error', rendered: pemRendered },
+        }) + '\n',
+      )
+      control.exit(101)
+    },
+  })
+
+  // Act / Assert — neither the thrown message nor compilerErrors leaks any PEM body line
+  await assert.rejects(
+    () =>
+      buildAndVerifyRustBinBinary(
+        { cargo: 'cargo', rustc: 'rustc' },
+        harness.plan,
+        new AbortController().signal,
+        {
+          spawner: pemSpawner,
+          clock: createLibraryClock(),
+          env: { PATH: '/usr/bin', CARGO_HOME: harness.cargoHome },
+          platform: 'darwin',
+          homeDirectory: harness.outer,
+        },
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      !error.message.includes(dummyPemBody) &&
+      !JSON.stringify(error.details ?? {}).includes(dummyPemBody),
+  )
+
+  // Arrange — Part 2: symlink planted inside private capture folder refuses deletion without touching symlink target
+  if (process.platform === 'win32') return
+  const harness2 = await createBinBuildHarness(context)
+  const externalDir = join(harness2.outer, 'external-victim')
+  await mkdir(externalDir, { recursive: true })
+  const victimFile = join(externalDir, 'keep.txt')
+  await writeFile(victimFile, 'must-survive')
+  let captureDir: string | undefined
+  const { spawner: linkSpawner } = createBinBuildSpawner(harness2, {
+    capture: async (control) => {
+      captureDir = dirname(captureRecordFile(control.request))
+      await writeCaptureRecord(control.request, {
+        folder: harness2.workspace,
+        arguments: ['target/debug/fallow'],
+        environment: { PATH: '/usr/bin' },
+      })
+      await symlink(externalDir, join(captureDir, 'sneaky-link'))
+      control.exit(0)
+    },
+  })
+
+  // Act
+  const built = await buildAndVerifyRustBinBinary(
+    { cargo: 'cargo', rustc: 'rustc' },
+    harness2.plan,
+    new AbortController().signal,
+    {
+      spawner: linkSpawner,
+      clock: createLibraryClock(),
+      env: { PATH: '/usr/bin', CARGO_HOME: harness2.cargoHome },
+      platform: 'darwin',
+      homeDirectory: harness2.outer,
+    },
+  )
+
+  // Assert — cleanup refuses ownership-lost on symlink and external victim stays untouched
+  assert.match(built.captured.cleanupIssue ?? '', /symbolic link/i)
+  assert.equal(await built.captured.retryCleanup(), false)
+  assert.equal(await readFile(victimFile, 'utf8'), 'must-survive')
+  if (captureDir) await removeTestFolder(captureDir)
 })

@@ -17,6 +17,17 @@ import {
 } from './rustTestConfigSchemas'
 import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
 
+/** Cargo `[[bin]]` target name: alphanumeric or `_` start (e.g. `_cli`), ASCII identifier plus `-` / `_`, never leading `-`. */
+export const CARGO_BIN_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$/
+
+/** Strictly validates one Cargo `[[bin]]` target name, allowing leading `_` while forbidding leading `-`. */
+const cargoBinNameSchema = z
+  .string()
+  .regex(
+    CARGO_BIN_NAME_PATTERN,
+    'Use a Cargo binary target name of letters, digits, "_" or "-", never starting with "-".',
+  )
+
 /** Matches ASCII control characters (including NUL, CR, LF, ESC) disallowed in CLI arguments. */
 const DISALLOWED_ARG_CONTROL_CHARS = /[\x00-\x1f\x7f]/
 
@@ -106,7 +117,7 @@ export const rustBinConfigSchema = z
       .describe(
         'Optional Cargo workspace package name (`--package <name>`). Inferred uniquely when omitted if the workspace or named binary identifies one member package.',
       ),
-    bin: cargoNameSchema
+    bin: cargoBinNameSchema
       .optional()
       .describe(
         'Optional Cargo `[[bin]]` target name (`--bin <name>`). Inferred uniquely when omitted if the selected package or workspace has exactly one binary target.',

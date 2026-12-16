@@ -27,7 +27,7 @@ function rustBinSaveHelp() {
       "The end: natural nonnegative exit code from DAP `exited` (`0` or non-zero; a missing code, LLDB's `-1` connection-loss sentinel, or session termination without `exited` fails the run as `debugger-exited`), or that the run was stopped or failed (allowlisted error code and reason word only).",
     ],
     complete:
-      'A replay is complete when Cargo target metadata was recorded, every declared stop was reached with its verified source and locals snapshot, and the binary exited naturally (both exit 0 and non-zero exit codes count as complete observed results).',
+      'A replay is complete when Cargo target metadata was recorded, every declared stop was reached with its verified source and locals snapshot, the binary exited naturally (both exit 0 and non-zero exit codes count as complete observed results), and rustBin.captureMissing is empty.',
     partial: [
       'The run was stopped before the binary exited (RUST_BIN_HISTORY_RUN_STOPPED).',
       'The run failed or reached its whole-run deadline before the binary exited (RUST_BIN_HISTORY_RUN_FAILED).',
@@ -116,7 +116,7 @@ export function rustBinHelp() {
       '`cargo` and `rustc` on PATH or in `~/.cargo/bin`.',
       '`lldb-dap` (macOS: Xcode Command Line Tools; Linux: LLVM `lldb-dap`). No external debugger extension is required.',
       'On macOS, Developer Mode enabled (`DevToolsSecurity -status`).',
-      'A trusted workspace with a root `Cargo.toml` declaring at least one `[[bin]]` target.',
+      'A trusted workspace with a root `Cargo.toml` whose root package or workspace members provide at least one binary target (via `src/main.rs`, `src/bin/`, or `[[bin]]`).',
       'No custom `[target.<triple>].runner` and no non-host `build.target` in the Cargo config hierarchy (refused before building or running).',
     ],
     confirmation: [
@@ -133,7 +133,7 @@ export function rustBinHelp() {
     ],
     walkthrough: [
       '1. Read the relevant `.rs` files with `codebook_source` and publish a source-only article citing every stop line.',
-      `2. Call \`codebook_start\` with \`profile: "rust-bin"\`, \`adapter: "cargo-bin"\`, \`book\`, optional \`package\` and \`bin\` (required when ambiguous across workspace/package binaries), optional \`args\` (up to ${RUST_BIN_MAX_ARGS} strings, no control chars, passed verbatim with no shell), optional \`cwd\` (\`"."\` or a relative folder inside the workspace), \`source\`, \`inspections\`, and optional \`additionalStops\`.`,
+      `2. Call \`codebook_start\` with \`instanceId\`, \`key\`, \`profile: "rust-bin"\`, and \`configuration: { version: 1, adapter: "cargo-bin", book, source, inspections, ... }\` — plus optional \`package\` and \`bin\` (required when ambiguous across workspace/package binaries), optional \`args\` (up to ${RUST_BIN_MAX_ARGS} strings, no control chars, passed verbatim with no shell), optional \`cwd\` (\`"."\` or a relative folder inside the workspace), and optional \`additionalStops\`.`,
       '3. Poll the run resource: when `state` is `confirming`, tell the learner to confirm the modal in the editor; when `state` is `building`, wait ~20 s between reads because cold multi-crate Cargo builds can take several minutes. Read the run events (`eventsUri`) when the run first reads `rustBin.pause`, `rustBin.outcome` or its `error`: an event of type `node-server.output-surface-unavailable` means the **Codebook · Binary output** terminal could not be placed in the left editor column and names why.',
       '4. At each `paused` stop, read `rustBin.pause` (`stopIndex`, `path`, `line`, `function`, `facts`, `unavailable`) and explain the live execution in chat before calling `codebook_continue` with `rustBin.continueArguments` (`answer: "next"`).',
       '5. If `state` reads `learner-paused`, ask the learner to continue in the native debugger and read the run again.',

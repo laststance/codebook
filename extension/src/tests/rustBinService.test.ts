@@ -488,3 +488,68 @@ test('rust-bin history resources mask learner secrets BEFORE pagination with mas
     'EVIDENCE_UNAVAILABLE',
   )
 })
+
+test('codebook_stop answers HISTORY_SEAL_FAILED when rust-bin history fails to seal and succeeds when sealed or never started', async (context) => {
+  // Arrange — confirmed run whose history seal fails
+  const harness = await createRustBinHarness()
+  context.after(() => harness.close())
+  const { run } = await recordRustBinHistories(harness, context)
+  const { service, record } = await startFakeRustBinRun(harness, { run })
+  service.nodeServerHistorySealBoundMs = 30
+  run.pauseAt(0)
+  const writer = record.rustBin?.history?.writer
+  assert.ok(writer)
+  writer.seal = () => new Promise<never>(() => undefined)
+
+  // Act — stop via stopForTool while the seal stalls past its bound
+  const failedStop = await service.stopForTool({
+    instanceId: service.instanceId,
+    runId: record.id,
+  })
+
+  // Assert — stop released the run and reported HISTORY_SEAL_FAILED with stops reached and cause
+  assert.equal(record.stopped, true)
+  assert.equal(failedStop.sealFailure?.code, 'HISTORY_SEAL_FAILED')
+  assert.match(
+    failedStop.sealFailure?.message ?? '',
+    /1 of 2 stops reached.*could not seal its history/,
+  )
+  assert.match(
+    failedStop.sealFailure?.causeDetail ?? '',
+    /timed out after 0\.03 s/,
+  )
+
+  // Arrange / Act — cleanly sealed run returns no sealFailure
+  const { run: okRun } = await recordRustBinHistories(harness, context)
+  const second = await startFakeRustBinRun(harness, {
+    key: 'sealed-ok',
+    run: okRun,
+  })
+  okRun.pauseAt(0)
+  okRun.exit(0)
+  const okStop = await service.stopForTool({
+    instanceId: service.instanceId,
+    runId: second.record.id,
+  })
+  assert.equal(okStop.sealFailure, undefined)
+
+  // Arrange / Act — run whose history never started (declined confirmation) returns no sealFailure
+  const { run: declinedRun } = await recordRustBinHistories(harness, context)
+  declinedRun.holdsConfirm = true
+  const third = await startFakeRustBinRun(harness, {
+    key: 'd',
+    run: declinedRun,
+    awaits: false,
+  })
+  await waitUntil(
+    () => declinedRun.view().state === 'confirming',
+    'declined run reached confirming',
+  )
+  declinedRun.confirmGate.resolve(false)
+  await third.record.preparation
+  const declinedStop = await service.stopForTool({
+    instanceId: service.instanceId,
+    runId: third.record.id,
+  })
+  assert.equal(declinedStop.sealFailure, undefined)
+})

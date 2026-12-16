@@ -22,6 +22,7 @@ import {
   nodeRunSourceEntrySchema,
   nodeRunStopEntrySchema,
 } from './nodeServerHistorySchemas'
+import { CARGO_BIN_NAME_PATTERN } from './rustBinConfigSchemas'
 import { CARGO_NAME_PATTERN } from './rustTestConfigSchemas'
 import { repositoryHashSchema } from './sourceSchemas'
 import {
@@ -30,8 +31,11 @@ import {
   rustToolVersionSchema,
 } from './utils/rustHistoryShared'
 
-/** A Cargo package or `[[bin]]` target name accepted by the planner. */
+/** A Cargo package name accepted by the planner. */
 const cargoName = z.string().regex(CARGO_NAME_PATTERN)
+
+/** A Cargo `[[bin]]` target name accepted by the planner (allows leading `_`, forbids leading `-`). */
+const cargoBinName = z.string().regex(CARGO_BIN_NAME_PATTERN)
 
 /**
  * Persisted header of a `rust-bin` history (`rust-bins.v1/<studyId>/header.json`).
@@ -51,7 +55,7 @@ export const rustBinHistoryHeaderSchema = z
     question: z.string().min(1).max(MAX_EXPLANATION_CHARS),
     adapter: z.literal('cargo-bin'),
     declaredPackage: cargoName.optional(),
-    declaredBin: cargoName.optional(),
+    declaredBin: cargoBinName.optional(),
     cwd: nodePackageFolderSchema,
     argCount: z.number().int().min(0).max(RUST_BIN_MAX_ARGS),
     ...rustHistoryCommonHeaderFields(CONFIGURED_OBSERVATION_LIMIT),
@@ -68,7 +72,7 @@ const rustBinTargetEntrySchema = z.strictObject({
   type: z.literal('target'),
   ...nodeRunEntryBase,
   packageName: cargoName,
-  binName: cargoName,
+  binName: cargoBinName,
   cwd: nodePackageFolderSchema,
   toolchain: z.strictObject({
     cargoVersion: rustToolVersionSchema.optional(),

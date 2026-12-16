@@ -1153,6 +1153,7 @@ export class ReplayOpening {
       ...this.host.nodeServerHistoryCatalog,
       ...this.host.nodeScriptHistoryCatalog,
       ...this.host.nodeRustTestHistoryCatalog,
+      ...this.host.nodeRustBinHistoryCatalog,
       ...this.host.nodeExtensionHistoryCatalog,
     ].find((history) => history.studyId === studyId)
     return titled ? (titled.title ?? titled.question) : studyId

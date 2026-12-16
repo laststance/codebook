@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import {
-  RUST_BIN_ARG_MAX_CHARS,
-  RUST_BIN_ARGS_MAX_BYTES,
-  RUST_BIN_MAX_ARGS,
-  RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS,
-} from '../constants'
+import { RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS } from '../constants'
 import { StudyError } from '../errors'
 import { rustBinConfigSchema } from '../rustBinConfigSchemas'
 import { cargoBinSelectionArgs } from '../utils/cargoBinSelectionArgs'
@@ -75,31 +70,41 @@ test('rustBinConfigSchema rejects NUL and ASCII control characters in CLI argume
   assert.equal(rustBinConfigSchema.safeParse(withTab).success, false)
 })
 
-test('rustBinConfigSchema enforces arg count, per-arg length, and total UTF-8 byte bounds', () => {
-  // Arrange
+test('rustBinConfigSchema enforces arg count, per-arg length, total UTF-8 byte bounds, and leading-underscore binary names', () => {
+  // Arrange — hard-coded spec boundaries (max 32 args, max 1,024 chars/arg, max 8,192 total UTF-8 bytes)
   const tooMany = validConfig({
-    args: Array.from({ length: RUST_BIN_MAX_ARGS + 1 }, (_, i) => `a${i}`),
+    args: Array.from({ length: 33 }, (_, i) => `a${i}`),
   })
   const tooLongArg = validConfig({
-    args: ['x'.repeat(RUST_BIN_ARG_MAX_CHARS + 1)],
+    args: ['x'.repeat(1_025)],
   })
-  const tooManyBytes = validConfig({
-    args: Array.from({ length: 10 }, () => 'x'.repeat(900)),
+  const tooManyMultibyteUtf8 = validConfig({
+    // 3 * 1,024 Japanese chars = 9,216 UTF-8 bytes (> 8,192) while staying under 1,024 chars per arg.
+    args: Array.from({ length: 3 }, () => 'あ'.repeat(1_024)),
   })
   const atByteLimit = validConfig({
-    args: Array.from({ length: 8 }, () => 'x'.repeat(1024)),
+    args: Array.from({ length: 8 }, () => 'x'.repeat(1_024)),
   })
+  const leadingUnderscoreBin = validConfig({ bin: '_cli' })
+  const leadingHyphenBin = validConfig({ bin: '-cli' })
 
   // Act / Assert
   assert.equal(rustBinConfigSchema.safeParse(tooMany).success, false)
   assert.equal(rustBinConfigSchema.safeParse(tooLongArg).success, false)
   assert.equal(
-    Buffer.byteLength(tooManyBytes.args.join(''), 'utf8') >
-      RUST_BIN_ARGS_MAX_BYTES,
+    Buffer.byteLength(tooManyMultibyteUtf8.args.join(''), 'utf8'),
+    9_216,
+  )
+  assert.equal(
+    rustBinConfigSchema.safeParse(tooManyMultibyteUtf8).success,
+    false,
+  )
+  assert.equal(rustBinConfigSchema.safeParse(atByteLimit).success, true)
+  assert.equal(
+    rustBinConfigSchema.safeParse(leadingUnderscoreBin).success,
     true,
   )
-  assert.equal(rustBinConfigSchema.safeParse(tooManyBytes).success, false)
-  assert.equal(rustBinConfigSchema.safeParse(atByteLimit).success, true)
+  assert.equal(rustBinConfigSchema.safeParse(leadingHyphenBin).success, false)
 })
 
 test('rustBinConfigSchema rejects absolute, backslash, or parent-traversing cwd paths', () => {
@@ -292,5 +297,48 @@ test('createRustBinArgSanitizer masks positional identifiers fail-closed (includ
   assert.equal(
     secretFlagBeforeDashDash('fmt=json flag=--format sep=--'),
     'fmt=[masked] flag=[masked] sep=[masked]',
+  )
+})
+
+test('formatRustBinArgsForModal stops arming secret-flag next-arg masking after -- and createRustBinArgSanitizer masks root-hidden secret values and pending-flag bare-flag shapes', () => {
+  // Arrange
+  const hideRoots = (text: string) =>
+    text
+      .replaceAll('/Users/dev/repo', '<workspace>')
+      .replaceAll('/Users/dev', '~')
+
+  // Act — modal preview after `--` shows positional args verbatim (no fake `[masked]` hiding `--delete-all`)
+  const modalAfterDashDash = formatRustBinArgsForModal(
+    ['--', '--token', '--delete-all', '/Users/dev/repo/file.txt'],
+    hideRoots,
+  )
+  // Act — sanitizer masks root-hidden `/Users/dev/repo/secret` as `<workspace>/secret` without masking bare `<workspace>`
+  const sanitizeRootHidden = createRustBinArgSanitizer(hideRoots, [
+    '--token',
+    '/Users/dev/repo/secret-path',
+    '--api-key',
+    '/Users/dev/repo',
+  ])
+  // Act — token immediately after `--format` (`--sample-id`) is masked despite bare-flag shape
+  const sanitizePendingFlag = createRustBinArgSanitizer(hideRoots, [
+    'list',
+    '--format',
+    '--sample-id',
+  ])
+
+  // Assert
+  assert.equal(
+    modalAfterDashDash,
+    ', 4 arguments ["--", "--token", "--delete-all", "<workspace>/file.txt"]',
+  )
+  assert.equal(
+    sanitizeRootHidden(
+      'leaked=/Users/dev/repo/secret-path safe=/Users/dev/repo/src/main.rs',
+    ),
+    'leaked=[masked] safe=<workspace>/src/main.rs',
+  )
+  assert.equal(
+    sanitizePendingFlag('cmd=list out=--sample-id'),
+    'cmd=list out=[masked]',
   )
 })

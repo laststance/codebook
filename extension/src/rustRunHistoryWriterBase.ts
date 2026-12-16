@@ -38,7 +38,13 @@ export abstract class RustRunHistoryWriterBase<
     )
   }
 
-  /** Queues one validated entry with monotonic sequence assignment. */
+  /**
+   * Queues one validated entry with monotonic sequence assignment.
+   *
+   * @param input - Journal entry payload without `sequence` (assigned atomically in append order).
+   * @returns Resolves once the entry is durably written or recorded as a write failure.
+   * @example await writer.appendEntry({ type: 'target', elapsedMs: 12, ... })
+   */
   appendEntry(input: TEntryInput): Promise<void> {
     return this.appendCounted(input, () => this.append(input))
   }
@@ -49,7 +55,13 @@ export abstract class RustRunHistoryWriterBase<
     return this.appendEntry(input as unknown as TEntryInput)
   }
 
-  /** Queues the single `end` entry and closes the writer to new appends. */
+  /**
+   * Queues the single `end` entry and closes the writer to new appends.
+   *
+   * @param end - Profile-specific terminal entry payload without `type` or `sequence`.
+   * @returns Resolves once the `end` entry settles on disk.
+   * @example await writer.appendEnd({ elapsedMs: 420, kind: 'exited', exitCode: 0, stopsReached: [0], stopsNotReached: [] })
+   */
   appendEnd(end: TEndInput): Promise<void> {
     return this.queueEnd(() =>
       this.append({
@@ -60,7 +72,13 @@ export abstract class RustRunHistoryWriterBase<
     )
   }
 
-  /** Ends and seals the history once, deriving a `failed` or `stopped` end when the run reported no own end. */
+  /**
+   * Ends and seals the history once, deriving a `failed` or `stopped` end when the run reported no own end.
+   *
+   * @param cause - Optional profile-specific seal cause when sealing without a run-reported `end`.
+   * @returns The sealed journal hash, or `undefined` when an empty history folder was removed.
+   * @example const sealHash = await writer.seal()
+   */
   seal(cause?: TCause): Promise<string | undefined> {
     return this.sealOnce(() => this.appendEnd(this.derivedEnd(cause)))
   }

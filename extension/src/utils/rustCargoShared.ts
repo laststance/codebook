@@ -82,20 +82,18 @@ function parseCargoJsonLine(line: string): unknown {
   }
 }
 
-/** Extracts bounded, secret-redacted error lines from a Cargo `compiler-message` JSON entry. */
+/** Extracts bounded, secret-redacted error lines from a Cargo `compiler-message` JSON entry, redacting multi-line secrets (such as PEM blocks) before splitting by newline. */
 function extractCompilerErrorLines(parsedJson: unknown): string[] {
   const message = cargoCompilerMessageSchema.safeParse(parsedJson)
   if (!message.success) return []
   const { level, rendered } = message.data.message
   if (!level.startsWith('error') || !rendered) return []
-  return rendered
+  return redactSecretText(rendered)
     .split(/\r?\n/)
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0)
     .slice(0, COMPILER_ERROR_LINES_PER_DIAGNOSTIC)
-    .map((entry) =>
-      cutTextToLength(redactSecretText(entry), COMPILER_ERROR_LINE_MAX_CHARS),
-    )
+    .map((entry) => cutTextToLength(entry, COMPILER_ERROR_LINE_MAX_CHARS))
 }
 
 /**
