@@ -2133,6 +2133,91 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     uppercaseConstAliasDoesNotShadow: await check(
       'const VALUE: i32 = 1;\nfn main() { use VALUE as engine; let _ = engine; engine::scan(); }\n',
     ),
+    // Absolute external type `use ::std::string::String as engine;` and acronym-prefixed `use std::ffi::CStr as engine;` shadow extern crate `engine`.
+    absoluteExternalTypeAliasShadows: await check(
+      'use ::std::string::String as engine;\nfn main() { let _ = engine::new(); }\n',
+    ),
+    acronymTypeAliasShadows: await check(
+      'use std::ffi::CStr as engine;\nfn main() { let _ = engine::from_bytes_with_nul(b"\\0"); }\n',
+    ),
+    // Single-hop `use crate::helpers as engine;` resolves `helpers` in the crate root.
+    singleHopCrateAliasShadows: await check(
+      'mod helpers { pub fn scan() {} }\nmod sub { use crate::helpers as engine; pub fn run() { engine::scan(); } }\nfn main() { sub::run(); }\n',
+    ),
+    // Binary-only submodule resolves `crate::` from `src/main.rs` (where `helpers::engine` is a fn), NOT `src/lib.rs` (where `helpers::engine` is a mod).
+    binarySubmoduleUsesMainCrateRoot: await inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(
+          root,
+          {
+            'crates/engine/Cargo.toml': '[package]\nname = "engine"\n',
+            'crates/engine/src/lib.rs': 'pub fn scan() {}\n',
+            'crates/cli/Cargo.toml':
+              '[package]\nname = "cli"\n[dependencies]\nengine = { path = "../engine" }\n',
+            'crates/cli/src/lib.rs':
+              'pub mod helpers { pub mod engine { pub fn scan() {} } }\n',
+            'crates/cli/src/main.rs':
+              'mod helpers { pub fn engine() {} }\nmod bin_sub;\nfn main() { bin_sub::run(); }\n',
+            'crates/cli/src/bin_sub.rs':
+              'use crate::helpers::engine;\npub fn run() { engine(); engine::scan(); }\n',
+          },
+          [
+            {
+              path: 'index.html',
+              text: 'The engine crate scans projects.',
+              cites: ['crates/engine/src/lib.rs'],
+            },
+            {
+              path: 'cli.html',
+              text: 'The CLI delegates to bin_sub.',
+              cites: [
+                'crates/cli/src/lib.rs',
+                'crates/cli/src/main.rs',
+                'crates/cli/src/bin_sub.rs',
+              ],
+            },
+          ],
+        ),
+        root,
+      ),
+    ),
+    // Cross-file re-export `pub use self::implementation as engine;` is resolved regardless of file ordering (`aaa_consumer.rs` listed before `zzz_helpers.rs`).
+    crossFileReexportOrderIndependent: await inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(
+          root,
+          {
+            'crates/engine/Cargo.toml': '[package]\nname = "engine"\n',
+            'crates/engine/src/lib.rs': 'pub fn scan() {}\n',
+            'crates/cli/Cargo.toml':
+              '[package]\nname = "cli"\n[dependencies]\nengine = { path = "../engine" }\n',
+            'crates/cli/src/aaa_consumer.rs':
+              'use crate::zzz_helpers::engine;\npub fn run() { engine::scan(); }\n',
+            'crates/cli/src/main.rs':
+              'mod aaa_consumer;\nmod zzz_helpers;\nfn main() { aaa_consumer::run(); }\n',
+            'crates/cli/src/zzz_helpers.rs':
+              'pub mod implementation { pub fn scan() {} }\npub use self::implementation as engine;\n',
+          },
+          [
+            {
+              path: 'index.html',
+              text: 'The engine crate scans projects.',
+              cites: ['crates/engine/src/lib.rs'],
+            },
+            {
+              path: 'cli.html',
+              text: 'The CLI delegates to zzz_helpers.',
+              cites: [
+                'crates/cli/src/aaa_consumer.rs',
+                'crates/cli/src/main.rs',
+                'crates/cli/src/zzz_helpers.rs',
+              ],
+            },
+          ],
+        ),
+        root,
+      ),
+    ),
     // Aliasing another extern crate `use backend as engine;` shadows unrelated dependency `engine` (only `backend` owes explanation).
     externCrateAliasShadowsUnrelatedDep: await inProject(async (root) =>
       outcomeOf(
@@ -2195,6 +2280,11 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     submoduleCrateUseResolvesFromCrateRoot: expectedRefusal,
     absoluteUseSkipsLocalModLookup: expectedRefusal,
     uppercaseConstAliasDoesNotShadow: expectedRefusal,
+    absoluteExternalTypeAliasShadows: 'rendered',
+    acronymTypeAliasShadows: 'rendered',
+    singleHopCrateAliasShadows: 'rendered',
+    binarySubmoduleUsesMainCrateRoot: expectedRefusal,
+    crossFileReexportOrderIndependent: 'rendered',
     externCrateAliasShadowsUnrelatedDep: 'rendered',
   })
 })
