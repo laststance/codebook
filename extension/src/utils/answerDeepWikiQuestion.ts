@@ -195,14 +195,28 @@ function rustImportTargetsOf(
   return targets
 }
 
-/** Lists indexed candidates directly named in `question` (case-insensitively), shared across routing bypass, local import discovery and excerpt retention. Called by {@link answerDeepWikiQuestionWithPrompt}. @example namedSourcesInQuestion('Explain SRC/LIB.RS', candidates) // => [srcLibCandidate] */
+/** Checks whether `lowerPath` appears in `lowerQuestion` at non-path character boundaries so shorter paths (such as `src/lib.rs`) never match inside longer paths (`crates/a/src/lib.rs`). Called by {@link namedSourcesInQuestion}. @example hasNamedPathMatch('explain crates/a/src/lib.rs', 'src/lib.rs') // => false */
+function hasNamedPathMatch(lowerQuestion: string, lowerPath: string): boolean {
+  let from = lowerQuestion.indexOf(lowerPath)
+  while (from >= 0) {
+    const before = lowerQuestion[from - 1]
+    const after = lowerQuestion[from + lowerPath.length]
+    const validBefore = before === undefined || !/[\w/.-]/.test(before)
+    const validAfter = after === undefined || !/[\w/-]/.test(after)
+    if (validBefore && validAfter) return true
+    from = lowerQuestion.indexOf(lowerPath, from + 1)
+  }
+  return false
+}
+
+/** Lists indexed candidates directly named in `question` (case-insensitively on path boundaries), shared across routing bypass, local import discovery and excerpt retention. Called by {@link answerDeepWikiQuestionWithPrompt}. @example namedSourcesInQuestion('Explain SRC/LIB.RS', candidates) // => [srcLibCandidate] */
 function namedSourcesInQuestion(
   question: string,
   candidates: readonly SourceCandidate[],
 ): SourceCandidate[] {
   const lowerQuestion = question.toLowerCase()
   return candidates.filter((source) =>
-    lowerQuestion.includes(source.path.toLowerCase()),
+    hasNamedPathMatch(lowerQuestion, source.path.toLowerCase()),
   )
 }
 

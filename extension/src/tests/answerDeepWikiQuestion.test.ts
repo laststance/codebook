@@ -2246,8 +2246,8 @@ test('Wiki question naming a Rust file keeps the named file with 6+ imports and 
   assert.ok(testPrompt.includes('crates/core/tests/common.rs'))
 })
 
-// Value: protects=case-insensitive direct path lookup for Rust Q&A imports, top-level grouped `use {crate::..., std::fmt};`, multi-file `src/bin/<name>/main.rs` crate roots, and raw-identifier `r#use`/`r#mod` guards; fails_when=asking about `CRATES/CORE/SRC/LIB.RS` skips routing yet misses local imports, top-level `{crate::...}` is ignored, `src/bin/tool/main.rs` resolves `crate::` to `src/` instead of `src/bin/tool/`, or `r#use` pulls a false target; why_new=Cycle 0179 audit of Cycle 0178; seam=a stub request function stands in for the editor model; no_claim=external crates outside indexed sources
-test('Wiki question naming a Rust file handles case-insensitive paths, top-level grouped use, multi-file src/bin crate roots and r#use/r#mod', async (context) => {
+// Value: protects=case-insensitive direct path lookup with path boundaries (`crates/core/src/lib.rs` does not spuriously match `src/lib.rs`), top-level grouped `use {crate::..., std::fmt};`, and raw-identifier `r#use`/`r#mod` guards; fails_when=asking about `CRATES/CORE/SRC/LIB.RS` misses grouped imports, `src/lib.rs` matches inside `crates/core/src/lib.rs`, or `r#use`/`r#mod` pull false targets; why_new=Cycle 0179 audit + PR #451 CodeRabbit; seam=a stub request function stands in for the editor model; no_claim=external crates outside indexed sources
+test('Wiki question naming a Rust file matches case-insensitively on path boundaries, follows top-level grouped use and ignores r#use/r#mod', async (context) => {
   // Arrange
   const directory = await mkdtemp(
     join(tmpdir(), 'codebook-wiki-rust-mod-grouped-'),
@@ -2261,12 +2261,84 @@ test('Wiki question naming a Rust file handles case-insensitive paths, top-level
     'crates/core/src/aaa_04.rs': 'pub fn pad_4() {}\n',
     'crates/core/src/aaa_05.rs': 'pub fn pad_5() {}\n',
     'crates/core/src/aaa_06.rs': 'pub fn pad_6() {}\n',
+    'src/lib.rs': 'pub fn root_unrelated() {}\n',
     'crates/core/src/lib.rs': [
       'use {crate::zzz_lexer::tokenize, std::fmt};',
-      'pub fn run() { let r#use = crate::zzz_false::nope(); let r#mod = 1; let _ = (r#use, r#mod, tokenize()); }',
+      'macro_rules! ignore_tokens { ($($t:tt)*) => {}; }',
+      'ignore_tokens!(r#mod zzz_mod_false;);',
+      'pub fn run() { let r#use = crate::zzz_false::nope(); let _ = (r#use, tokenize()); }',
     ].join('\n'),
     'crates/core/src/zzz_lexer.rs': 'pub fn tokenize() {}\n',
     'crates/core/src/zzz_false.rs': 'pub fn nope() {}\n',
+    'crates/core/src/zzz_mod_false.rs': 'pub fn mod_nope() {}\n',
+  }
+  await Promise.all(
+    Object.entries(files).map(async ([relativePath, content]) => {
+      const fullPath = join(root, relativePath)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, content)
+    }),
+  )
+  const sources = Object.entries(files).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+  let prompt = ''
+
+  // Act
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      prompt = received
+      return JSON.stringify({
+        answer: 'Explained from the cited Rust files.',
+        citations: [{ id: 'S1', line: 1 }],
+      })
+    },
+    root,
+    sources,
+    'Explain CRATES/CORE/SRC/LIB.RS',
+    'vscode',
+  )
+
+  // Assert
+  assert.ok(
+    prompt.includes('crates/core/src/zzz_lexer.rs'),
+    'case-insensitive direct path lookup resolves top-level grouped use {crate::...}',
+  )
+  assert.equal(
+    prompt.includes('crates/core/src/zzz_false.rs'),
+    false,
+    'r#use is not treated as a Rust use statement',
+  )
+  assert.equal(
+    prompt.includes('crates/core/src/zzz_mod_false.rs'),
+    false,
+    'r#mod is not treated as a Rust mod declaration',
+  )
+  assert.equal(
+    prompt.includes('root_unrelated'),
+    false,
+    'shorter indexed path src/lib.rs does not match inside crates/core/src/lib.rs',
+  )
+})
+
+// Value: protects=multi-file `src/bin/<name>/main.rs` binaries resolving `crate::` local imports inside `src/bin/<name>/` rather than parent `src/`; fails_when=`crateSrcBaseOf` walks up to `src/` instead of keeping `src/bin/tool/`; why_new=Cycle 0179 audit + PR #451 CodeRabbit test split; seam=a stub request function stands in for the editor model; no_claim=external crates outside indexed sources
+test('Wiki question naming a multi-file Rust src/bin/<name>/main.rs resolves crate:: imports inside its own binary folder', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(
+    join(tmpdir(), 'codebook-wiki-rust-bin-root-'),
+  )
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const files: Record<string, string> = {
     'crates/core/src/bin/tool/aaa_01.rs': 'pub fn bpad_1() {}\n',
     'crates/core/src/bin/tool/aaa_02.rs': 'pub fn bpad_2() {}\n',
     'crates/core/src/bin/tool/aaa_03.rs': 'pub fn bpad_3() {}\n',
@@ -2297,46 +2369,30 @@ test('Wiki question naming a Rust file handles case-insensitive paths, top-level
       },
     },
   )
-  const ask = async (question: string): Promise<string> => {
-    let lastPrompt = ''
-    await boundary.answerDeepWikiQuestionWithPrompt(
-      async (prompt) => {
-        lastPrompt = prompt
-        return JSON.stringify({
-          answer: 'Explained from the cited Rust files.',
-          citations: [{ id: 'S1', line: 1 }],
-        })
-      },
-      root,
-      sources,
-      question,
-      'vscode',
-    )
-    return lastPrompt
-  }
+  let prompt = ''
 
-  // Act: uppercase direct path hits case-insensitive matching + top-level grouped `use {crate::...}`; multi-file `src/bin/tool/main.rs` resolves `crate::` under `src/bin/tool/`.
-  const upperLibPrompt = await ask('Explain CRATES/CORE/SRC/LIB.RS')
-  const multiFileBinPrompt = await ask(
+  // Act
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      prompt = received
+      return JSON.stringify({
+        answer: 'Explained from the cited Rust binary files.',
+        citations: [{ id: 'S1', line: 1 }],
+      })
+    },
+    root,
+    sources,
     'Explain crates/core/src/bin/tool/main.rs',
+    'vscode',
   )
 
   // Assert
   assert.ok(
-    upperLibPrompt.includes('crates/core/src/zzz_lexer.rs'),
-    'case-insensitive direct path lookup resolves top-level grouped use {crate::...}',
-  )
-  assert.equal(
-    upperLibPrompt.includes('crates/core/src/zzz_false.rs'),
-    false,
-    'r#use is not treated as a Rust use statement',
-  )
-  assert.ok(
-    multiFileBinPrompt.includes('crates/core/src/bin/tool/zzz_cli_helper.rs'),
+    prompt.includes('crates/core/src/bin/tool/zzz_cli_helper.rs'),
     'multi-file src/bin/<name>/main.rs resolves crate:: to its bin directory',
   )
   assert.equal(
-    multiFileBinPrompt.includes('crates/core/src/zzz_cli_helper.rs'),
+    prompt.includes('crates/core/src/zzz_cli_helper.rs'),
     false,
     'multi-file src/bin/<name>/main.rs does not resolve crate:: to parent src/',
   )
