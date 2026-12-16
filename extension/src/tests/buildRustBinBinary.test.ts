@@ -457,7 +457,7 @@ test('buildAndVerifyRustBinBinary surfaces masked compiler-message diagnostics f
           message: {
             level: 'error',
             rendered:
-              'error[E0425]: cannot find value `missing_opts` (Bearer demo-token-1234567890)\n --> crates/cli/src/main.rs:2:5\n',
+              'error[E0425]: cannot find value `missing_opts` (Bearer demo-bearer-token-value)\n --> crates/cli/src/main.rs:2:5\n',
           },
         })}\n`,
       )
@@ -491,7 +491,7 @@ test('buildAndVerifyRustBinBinary surfaces masked compiler-message diagnostics f
         'error[E0425]: cannot find value `missing_opts`',
       ) &&
       error.message.includes('--> crates/cli/src/main.rs:2:5') &&
-      !error.message.includes('demo-token-1234567890'),
+      !error.message.includes('demo-bearer-token-value'),
   )
 })
 
