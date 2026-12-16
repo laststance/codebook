@@ -12,13 +12,14 @@ const BLOCK_COMMENT_STEPS: Readonly<
 }
 /** One Rust identifier segment, allowing an optional `r#` raw-identifier prefix. */
 const RUST_IDENT = '(?:r#)?[A-Za-z_]\\w*'
-/** External or inline Rust module header (`mod semver_range;`, `pub(crate) mod parser {`). */
+/** External or inline Rust module header (`mod semver_range;`, `pub(crate) mod parser {`), ignoring raw identifier `r#mod`. */
 const RUST_MOD_ITEM = new RegExp(
-  `\\bmod\\s+(?:r#)?([A-Za-z_]\\w*)\\s*([;{])`,
+  `(?<!r#)\\bmod\\s+(?:r#)?([A-Za-z_]\\w*)\\s*([;{])`,
   'g',
 )
-/** Local Rust `use` statement rooted at `crate::`, `self::` or `super::` (arbitrary nesting depth, globs `*`, `r#` segments, aliases). */
-const RUST_LOCAL_USE = /\buse\s+((?:crate|self|super)\b[^;]+);/g
+/** Local Rust `use` statement rooted at `crate::`, `self::`, `super::` or a top-level brace group (`use {crate::parser::parse, std::fmt};`), ignoring raw identifier `r#use`. */
+const RUST_LOCAL_USE =
+  /(?<!r#)\buse\s+((?:(?:::\s*)?\{|(?:crate|self|super)\b)[^;]+);/g
 /** Module files whose own folder already holds their child modules. */
 const RUST_DIRECTORY_MODULE_FILES = new Set([
   'mod.rs',
@@ -90,6 +91,10 @@ function stripRustCommentsAndLiterals(text: string): string {
 /**
  * Tells whether `sourcePath` is a Cargo crate root or directory-module file whose child `mod foo;` files live directly beside it (`lib.rs`, `main.rs`, `mod.rs`, `build.rs`, `tests/*.rs`, `examples/*.rs`, `benches/*.rs`, `src/bin/*.rs`).
  * Called by {@link childModuleBaseOf} and {@link superBaseForScope}.
+ *
+ * @example
+ * isDirectoryModuleFile('crates/core/src/mod.rs') // => true
+ * isDirectoryModuleFile('crates/core/src/parser.rs') // => false
  */
 function isDirectoryModuleFile(sourcePath: string): boolean {
   const fileName = posix.basename(sourcePath)
@@ -106,6 +111,10 @@ function isDirectoryModuleFile(sourcePath: string): boolean {
 /**
  * Resolves the repository-relative folder holding child modules of a Rust source file.
  * Called by {@link childModuleBaseForScope}.
+ *
+ * @example
+ * childModuleBaseOf('crates/core/src/lib.rs') // => 'crates/core/src'
+ * childModuleBaseOf('crates/core/src/parser.rs') // => 'crates/core/src/parser'
  */
 function childModuleBaseOf(sourcePath: string): string {
   if (isDirectoryModuleFile(sourcePath)) return posix.dirname(sourcePath)
@@ -115,6 +124,9 @@ function childModuleBaseOf(sourcePath: string): string {
 /**
  * Resolves the folder holding child modules for a declaration nested inside zero or more inline `mod <name> { … }` blocks.
  * Called by {@link rustModuleImportCandidates}, {@link superBaseForScope} and {@link resolveLocalRustUsePath}.
+ *
+ * @example
+ * childModuleBaseForScope('crates/core/src/lib.rs', ['outer']) // => 'crates/core/src/outer'
  */
 function childModuleBaseForScope(
   sourcePath: string,
@@ -125,10 +137,17 @@ function childModuleBaseForScope(
 }
 
 /**
- * Resolves the repository-relative crate root folder for `use crate::…` imports inside a Rust file (for `src/bin/tool.rs` its own bin directory, otherwise the crate's `src` folder).
+ * Resolves the repository-relative crate root folder for `use crate::…` imports inside a Rust file (for `src/bin/<name>/...` that binary's folder, for `src/bin/<name>.rs` its `src/bin` directory, otherwise the crate's `src` folder).
  * Called by {@link resolveLocalRustUsePath}.
+ *
+ * @example
+ * crateSrcBaseOf('crates/cli/src/bin/tool/main.rs') // => 'crates/cli/src/bin/tool'
+ * crateSrcBaseOf('crates/cli/src/bin/tool.rs') // => 'crates/cli/src/bin'
+ * crateSrcBaseOf('crates/cli/src/resolve/mod.rs') // => 'crates/cli/src'
  */
 function crateSrcBaseOf(sourcePath: string): string {
+  const binFolder = /^(.*\/)?src\/bin\/([^/]+)\//.exec(sourcePath)
+  if (binFolder) return `${binFolder[1] ?? ''}src/bin/${binFolder[2]}`
   const parentDir = posix.dirname(sourcePath)
   if (parentDir === 'src/bin' || parentDir.endsWith('/src/bin'))
     return parentDir
@@ -237,8 +256,12 @@ function expandLocalRustUseTree(
 }
 
 /**
- * Maps one flattened local Rust `use` path to candidate `.rs` paths using the enclosing inline module stack.
+ * Maps one flattened local Rust `use` path to candidate `.rs` paths using the enclosing inline module stack, ignoring non-local branches (such as `std::fmt` inside `use {crate::parser::parse, std::fmt};`).
  * Called by {@link rustModuleImportCandidates}.
+ *
+ * @example
+ * resolveLocalRustUsePath('src/lib.rs', [], ['crate', 'parser', 'parse'])
+ * // => ['src/parser/parse.rs', 'src/parser/parse/mod.rs', 'src/parser.rs', 'src/parser/mod.rs']
  */
 function resolveLocalRustUsePath(
   sourcePath: string,
@@ -253,6 +276,7 @@ function resolveLocalRustUsePath(
       childModuleBaseForScope(sourcePath, inlineModules),
       segments.slice(1),
     )
+  if (root !== 'super') return []
   let superCount = 0
   while (segments[superCount] === 'super') superCount++
   const base = superBaseForScope(sourcePath, inlineModules, superCount)

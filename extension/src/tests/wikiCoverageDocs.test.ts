@@ -660,4 +660,19 @@ test('the README documents Rust-aware browser Q&A declarations, attributes, rout
       'In Rust sources, browser Q&A recognizes Rust declarations (`fn`, `struct`, `enum`, `trait`, `impl`, `mod`, `macro_rules!`, `pub type`, `pub const`, `static` and `static mut`), single- and multi-line `#[…]` outer attributes, `where`/`->`/bare-`{` signatures, `match` and `loop` control flow, `::`-qualified route identifiers, `benches/` and `tests.rs` supporting paths, and local `mod`, `self::`, `super::` and `crate::` module imports while keeping directly named sources alongside their imported targets.',
     ),
   )
+  assert.ok(
+    readme.includes(
+      'Relative Rust paths shadowed in scope by a same-named local `mod`, `struct`, `enum`, `trait`, `union`, non-associated `type` (including in compact `pub(crate)trait` headers), aliased `extern crate`, or non-extern type/module `use` binding resolved through declared `mod` chains from each Cargo target root (following `#[path]` attributes, cross-file `super::` and `self::super::` parents, and chained module aliases) are treated as local, whereas leading `::` paths always resolve to the external crate and value-namespace bindings (`let`, `fn`, uppercase local functions, constants and enum variants), unconditionally disabled `#[cfg(…)]` declarations (`cfg(any())`, `cfg(false)`, `cfg(not(all()))`, `cfg(not(true))`) and unexpanded `macro_rules!` tokens never suppress external crate calls.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      "Independent Cargo workspaces resolve their own `[workspace.dependencies]` (honoring explicit `[package] workspace` paths without falling back to unrelated ancestors), npm packages named `bench` or `benches` remain verified while `bench/` and `benches/` folders inside npm packages stay excluded, the Rust scanner ignores raw identifier `r#use` and Rust 2024 `use <'a>` bounds, strips `as r#ident` aliases, and skips const-generic `{ … }` expressions and long stripped-comment whitespace inside disabled `#[cfg(…)]` items, and Cargo `target/` exclusion also covers `cargo-timings` and two-part official Rust target triples such as `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasi`, `wasm32v1-none` and `avr-none`.",
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'Direct file matching is case-insensitive on path boundaries (so a shorter path such as `src/lib.rs` does not match inside `crates/a/src/lib.rs`), top-level grouped `use {crate::…}` imports are scanned while raw identifiers `r#use` and `r#mod` are ignored, and multi-file `src/bin/<name>/main.rs` binaries resolve `crate::` imports inside their own binary folder.',
+    ),
+  )
 })

@@ -19,6 +19,7 @@ const CARGO_TARGET_SUBDIRECTORIES: ReadonlySet<string> = new Set([
   'doc',
   'package',
   'tmp',
+  'cargo-timings',
   'criterion',
   'nextest',
   'llvm-cov',
@@ -28,8 +29,9 @@ const CARGO_TARGET_SUBDIRECTORIES: ReadonlySet<string> = new Set([
   'rls',
   'rust-analyzer',
 ])
-/** Rust cross-compilation target triple directory directly under `target/` (for example `aarch64-apple-darwin` or `x86_64-unknown-linux-gnu`). */
-const CARGO_TARGET_TRIPLE = /^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_-]+$/
+/** Rust cross-compilation target triple directory directly under `target/` (three-part triples such as `aarch64-apple-darwin` and two-part official targets such as `wasm32-wasip1`, `wasm32-wasip2`, `wasm32-wasi`, `wasm32v1-none` or `avr-none`). */
+const CARGO_TARGET_TRIPLE =
+  /^(?:[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_-]+|(?:wasm32|wasm32v1|wasm64|avr|msp430|xtensa|bpfel|bpfeb|riscv32[a-z0-9]*|riscv64[a-z0-9]*)-[a-z0-9_]+)$/
 
 /** Internal artifact directories Cargo writes inside every profile directory (`target/<profile>/deps/...`, `target/<triple>/<profile>/incremental/...`). */
 const CARGO_PROFILE_ARTIFACT_SUBDIRS: ReadonlySet<string> = new Set([

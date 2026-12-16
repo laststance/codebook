@@ -890,11 +890,17 @@ test('source discovery excludes Cargo target build outputs while keeping source 
   for (const path of [
     'crates/core/src/lib.rs',
     'src/target/linux.rs',
+    'src/target/cargo-timings/mod.rs',
+    'src/target/wasm32-wasip1/release/mod.rs',
     'crates/compiler/src/target/debug/mod.rs',
     'target/linux.rs',
     'target/debug/deps/generated.rs',
     'target/production/deps/generated.rs',
+    'target/cargo-timings/cargo-timing.html',
     'target/aarch64-apple-darwin/release/bindings.rs',
+    'target/wasm32-wasip1/release/bindings.rs',
+    'target/wasm32-wasip2/doc/index.js',
+    'target/avr-none/release/firmware.rs',
     'crates/cli/target/release/bindings.rs',
     'src/native/target/debug/deps/generated.rs',
   ])
@@ -907,12 +913,14 @@ test('source discovery excludes Cargo target build outputs while keeping source 
   assert.deepEqual(page.files, [
     'crates/compiler/src/target/debug/mod.rs',
     'crates/core/src/lib.rs',
+    'src/target/cargo-timings/mod.rs',
     'src/target/linux.rs',
+    'src/target/wasm32-wasip1/release/mod.rs',
     'target/linux.rs',
   ])
-  assert.equal(page.eligibleCount, 4)
-  assert.equal(page.trackedCount, 9)
+  assert.equal(page.eligibleCount, 6)
+  assert.equal(page.trackedCount, 15)
   assert.deepEqual(page.excluded, {
-    'generated-or-dependency': 5,
+    'generated-or-dependency': 9,
   })
 })

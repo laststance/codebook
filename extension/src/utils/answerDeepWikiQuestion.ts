@@ -195,17 +195,58 @@ function rustImportTargetsOf(
   return targets
 }
 
-/** Keeps a directly named source's indexed local imports available when ranking alone would hide its implementation. @param question - Learner question. @param candidates - Hash-verified Wiki sources. @example importTargetsForNamedSources('How does app/lib/data.ts use db?', candidates) // => [dbIndexCandidate] */
-function importTargetsForNamedSources(
+/** Whether the character before `from` allows `lowerPath` to be a standalone path match (non-path boundary or token-leading `./`). Called by {@link hasNamedPathMatch}. */
+function isNamedPathStart(lowerQuestion: string, from: number): boolean {
+  const before = lowerQuestion[from - 1]
+  if (before === undefined || !/[\w/.-]/.test(before)) return true
+  if (before !== '/' || lowerQuestion[from - 2] !== '.') return false
+  const beforeDot = lowerQuestion[from - 3]
+  return beforeDot === undefined || !/[\w/.-]/.test(beforeDot)
+}
+
+/** Whether the character after `end` ends a standalone path match (allowing sentence-ending periods while rejecting continued path segments or extended filenames such as `.snap`). Called by {@link hasNamedPathMatch}. */
+function isNamedPathEnd(lowerQuestion: string, end: number): boolean {
+  const after = lowerQuestion[end]
+  if (after === undefined) return true
+  if (/[\w/-]/.test(after)) return false
+  return after !== '.' || !/\w/.test(lowerQuestion[end + 1] ?? '')
+}
+
+/** Checks whether `lowerPath` appears in `lowerQuestion` at standalone path boundaries (accepting token-leading `./` and sentence-ending `.`, while rejecting suffix matches inside `crates/a/src/lib.rs` or extended filenames like `src/lib.rs.snap`). Called by {@link namedSourcesInQuestion}. @example hasNamedPathMatch('explain ./src/lib.rs.', 'src/lib.rs') // => true */
+function hasNamedPathMatch(lowerQuestion: string, lowerPath: string): boolean {
+  let from = lowerQuestion.indexOf(lowerPath)
+  while (from >= 0) {
+    if (
+      isNamedPathStart(lowerQuestion, from) &&
+      isNamedPathEnd(lowerQuestion, from + lowerPath.length)
+    )
+      return true
+    from = lowerQuestion.indexOf(lowerPath, from + 1)
+  }
+  return false
+}
+
+/** Lists indexed candidates directly named in `question` (case-insensitively on path boundaries), shared across routing bypass, local import discovery and excerpt retention. Called by {@link answerDeepWikiQuestionWithPrompt}. @example namedSourcesInQuestion('Explain SRC/LIB.RS', candidates) // => [srcLibCandidate] */
+function namedSourcesInQuestion(
   question: string,
+  candidates: readonly SourceCandidate[],
+): SourceCandidate[] {
+  const lowerQuestion = question.toLowerCase()
+  return candidates.filter((source) =>
+    hasNamedPathMatch(lowerQuestion, source.path.toLowerCase()),
+  )
+}
+
+/** Keeps directly named sources' indexed local imports available when ranking alone would hide their implementation. @param namedSources - Candidates directly named in the learner question ({@link namedSourcesInQuestion}). @param candidates - Hash-verified Wiki sources. @example importTargetsForNamedSources([dataCandidate], candidates) // => [dbIndexCandidate] */
+function importTargetsForNamedSources(
+  namedSources: readonly SourceCandidate[],
   candidates: SourceCandidate[],
 ): SourceCandidate[] {
   const indexed = new Map(
     candidates.map((candidate) => [candidate.path, candidate]),
   )
   const targets: SourceCandidate[] = []
-  for (const source of candidates) {
-    if (!question.includes(source.path)) continue
+  for (const source of namedSources) {
     const found = source.path.toLowerCase().endsWith('.rs')
       ? rustImportTargetsOf(source, indexed)
       : jsImportTargetsOf(source, indexed)
@@ -677,11 +718,9 @@ export async function answerDeepWikiQuestionWithPrompt(
         second.score - first.score || first.path.localeCompare(second.path),
     )
     .slice(0, WIKI_SOURCE_MATCH_LIMIT)
-  const namesIndexedSource = candidates.some((source) =>
-    trimmedQuestion.toLowerCase().includes(source.path.toLowerCase()),
-  )
+  const namedSources = namedSourcesInQuestion(trimmedQuestion, candidates)
   // Natural questions can match incidental prose, so let the editor choose implementation paths from the Wiki's pages or the verified index.
-  if (candidates.length > WIKI_SOURCE_MATCH_LIMIT && !namesIndexedSource)
+  if (candidates.length > WIKI_SOURCE_MATCH_LIMIT && !namedSources.length)
     selected =
       (await routedSources(
         requestText,
@@ -690,16 +729,9 @@ export async function answerDeepWikiQuestionWithPrompt(
         terms,
         pageGuide,
       )) ?? selected
-  const importedTargets = importTargetsForNamedSources(
-    trimmedQuestion,
-    candidates,
-  )
+  const importedTargets = importTargetsForNamedSources(namedSources, candidates)
   if (importedTargets.length) {
-    const namedInQuestion = candidates
-      .filter((source) =>
-        trimmedQuestion.toLowerCase().includes(source.path.toLowerCase()),
-      )
-      .slice(0, WIKI_SOURCE_MATCH_LIMIT)
+    const namedInQuestion = namedSources.slice(0, WIKI_SOURCE_MATCH_LIMIT)
     const remaining = selected.filter(
       (source) =>
         !namedInQuestion.includes(source) && !importedTargets.includes(source),
