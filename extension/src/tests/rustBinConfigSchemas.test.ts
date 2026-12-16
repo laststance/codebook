@@ -256,9 +256,10 @@ test('createRustBinArgSanitizer masks positional identifiers fail-closed (includ
     'list',
     '--tenant=Q7',
     '-kZ9',
+    '-p=W8',
     '--',
     '--client-4829',
-    '--token=private-id',
+    '--token=val-a',
     '--format',
     'json',
     'X9',
@@ -282,9 +283,9 @@ test('createRustBinArgSanitizer masks positional identifiers fail-closed (includ
   assert.equal(unknownFormatValue('target=acme'), 'target=[masked]')
   assert.equal(
     shortAndAfterDashDash(
-      't=Q7 s=-kZ9 id=--client-4829 raw=--token=private-id val=private-id f=--format v=json p=X9 sep=--',
+      't=Q7 rawS=-kZ9 parsedS=Z9 rawEq=-p=W8 parsedEq=W8 id=--client-4829 raw=--token=val-a val=val-a f=--format v=json p=X9 sep=--',
     ),
-    't=[masked] s=[masked] id=[masked] raw=[masked] val=[masked] f=[masked] v=[masked] p=[masked] sep=--',
+    't=[masked] rawS=[masked] parsedS=[masked] rawEq=[masked] parsedEq=[masked] id=[masked] raw=[masked] val=[masked] f=[masked] v=[masked] p=[masked] sep=--',
   )
   assert.equal(
     secretFlagBeforeDashDash('fmt=json flag=--format sep=--'),

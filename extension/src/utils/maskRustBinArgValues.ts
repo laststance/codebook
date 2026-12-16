@@ -15,6 +15,9 @@ export const RUST_BIN_STANDALONE_LONG_FLAG = /^--([A-Za-z0-9][A-Za-z0-9_-]*)$/
 /** Matches a bare CLI flag carrying no attached value: single-letter short flag (`-v`, `-q`) or long flag (`--format`, `--no-color`). Multi-char single-dash tokens like `-ksecret` fail closed as values. */
 const BARE_CLI_FLAG = /^(?:-[A-Za-z]|--[A-Za-z0-9][A-Za-z0-9_-]*)$/
 
+/** Matches a short option with an attached value (`-kZ9`, `-k=Z9`, `-k:Z9`) so both the raw token and the parsed value are masked. */
+const SHORT_OPTION_WITH_ATTACHED_VALUE = /^-[A-Za-z][=:]?(.+)$/
+
 /** Explicit public CLI subcommands exempt only in the leading command position (`args[0]`). */
 const PUBLIC_CLI_SUBCOMMANDS = new Set([
   'list',
@@ -172,6 +175,12 @@ function classifyBareFlag(arg: string): ArgMaskState {
   }
 }
 
+/** Returns `[arg]` plus the parsed attached value when `arg` has the shape `-kVALUE`, `-k=VALUE`, or `-k:VALUE`. */
+function maskableTokenWithAttachedShortValue(arg: string): string[] {
+  const attached = SHORT_OPTION_WITH_ATTACHED_VALUE.exec(arg)?.[1]
+  return attached ? [arg, attached] : [arg]
+}
+
 /** Classifies a non-flag positional or flag-value argument fail-closed with no length cutoff: exempts only explicit context keywords, checked-out workspace paths, or a known CLI subcommand at index 0. */
 function classifyValueArg(
   arg: string,
@@ -183,10 +192,10 @@ function classifyValueArg(
   if (pendingFlag && isKnownPublicFlagValue(pendingFlag, arg)) return []
   if (isExistingWorkspaceRelativePath(arg, workspace)) return []
   if (index === 0 && PUBLIC_CLI_SUBCOMMANDS.has(arg)) return []
-  return [arg]
+  return maskableTokenWithAttachedShortValue(arg)
 }
 
-/** Over-approximates sensitive tokens for one CLI argument: any `--` (even after a secret flag) permanently ends flag exemptions, and inline `--flag=val` after `--` or a secret flag masks both the full token and the value. */
+/** Over-approximates sensitive tokens for one CLI argument: any `--` (even after a secret flag) permanently ends flag exemptions, and inline `--flag=val` or attached `-kval` masks both the full token and the parsed value. */
 function classifyArgForMasking(
   arg: string,
   index: number,
@@ -203,7 +212,8 @@ function classifyArgForMasking(
     const keepUnmasked =
       !state.maskNext && isExistingWorkspaceRelativePath(arg, workspace)
     return {
-      values: arg && !keepUnmasked ? [arg] : [],
+      values:
+        arg && !keepUnmasked ? maskableTokenWithAttachedShortValue(arg) : [],
       nextState: { maskNext: false, afterEndOfOptions: enteredEndOfOptions },
     }
   }
