@@ -189,7 +189,7 @@ export async function openWikiUpdateWindow(options: {
   chatAnswerClock?: {
     sleep: (delayMs: number, signal: AbortSignal) => Promise<void>
   }
-  editorCommand?: (name: string) => unknown
+  editorCommand?: (name: string, argument?: unknown) => unknown
   missingEditorCommands?: string[]
   commandListFails?: 'reject' | 'throw'
   signWatchFails?: string
@@ -220,6 +220,14 @@ export async function openWikiUpdateWindow(options: {
   cursorSkill?: {
     verify?: () => Promise<unknown>
     deploy?: () => Promise<unknown>
+    remove?: () => Promise<unknown>
+  }
+  /** Stands in for Antigravity's managed skill readiness and removal (`./antigravitySetup`); resolves without touching the learner's home unless the test says otherwise. */
+  antigravitySkill?: {
+    ensure?: (input: {
+      remoteName?: string
+      isAborted: () => boolean
+    }) => Promise<void>
     remove?: () => Promise<unknown>
   }
   answerConfirmation?: (
@@ -303,6 +311,10 @@ export async function openWikiUpdateWindow(options: {
   clickUpdate(root?: string): Promise<void>
   runUpdateCommand(): Promise<void>
   status(): WikiUpdateStatus
+  /** Returns the monotonic status sequence exposed to the DeepWiki reader (`wikiUpdateRun.sequence()`). */
+  statusSequence(): number
+  /** Invokes the DeepWiki reader's question callback with a grounded repository question and optional abort signal. */
+  askReaderQuestion(question: string, signal?: AbortSignal): Promise<unknown>
   /** Changes `codebook.wikiOutputDirectory` from now on, as the learner does in the settings; the next update resolves its Wiki folder from it. */
   setOutputSetting(value: string): void
   setFreshness(freshness: WikiFreshness): void
@@ -315,6 +327,14 @@ export async function openWikiUpdateWindow(options: {
   let outputSetting = options.outputSetting ?? '.codebook/wiki'
   let handleUri: UriHandler | undefined
   let readUpdateStatus: (() => WikiUpdateStatus) | undefined
+  let readUpdateStatusSequence: (() => number) | undefined
+  let answerReaderQuestion:
+    | ((
+        question: string,
+        sources: Array<{ path: string; sha256: string }>,
+        signal: AbortSignal,
+      ) => Promise<unknown>)
+    | undefined
   // The Wiki is stale until a test says otherwise; a current one ends the click as "already current".
   let freshness: WikiFreshness = {
     status: 'changed',
@@ -569,14 +589,25 @@ export async function openWikiUpdateWindow(options: {
               return Promise.reject(
                 new Error('The command list is unavailable'),
               )
+            const isAntigravity =
+              options.editorEnv?.uriScheme === 'antigravity-ide'
+            const defaultCommands = isAntigravity
+              ? [
+                  'workbench.trust.manage',
+                  'antigravity.startNewConversation',
+                  'antigravity.addContext',
+                  'antigravity.triggerSend',
+                  'antigravity.panel.focus',
+                ]
+              : [
+                  'workbench.trust.manage',
+                  'workbench.action.chat.open',
+                  'workbench.action.chat.newChat',
+                  'workbench.action.chat.cancel',
+                  'workbench.action.chat.removeAllPendingRequests',
+                ]
             return Promise.resolve(
-              [
-                'workbench.trust.manage',
-                'workbench.action.chat.open',
-                'workbench.action.chat.newChat',
-                'workbench.action.chat.cancel',
-                'workbench.action.chat.removeAllPendingRequests',
-              ].filter(
+              defaultCommands.filter(
                 (command) => !options.missingEditorCommands?.includes(command),
               ),
             )
@@ -616,8 +647,14 @@ export async function openWikiUpdateWindow(options: {
               )
             if (options.missingEditorCommands?.includes(name))
               throw new Error(`command '${name}' not found`)
+            if (
+              name === 'antigravity.addContext' &&
+              typeof argument === 'string'
+            )
+              chatRequests.push({ name, query: argument })
             // Every other command of the editor does what the test says, and nothing when it says nothing.
-            if (query === undefined) return options.editorCommand?.(name)
+            if (query === undefined)
+              return options.editorCommand?.(name, argument)
             await passHold('chat-open')
             chatRequests.push({ name, query })
             // The chat's reply, as `blockOnResponse` returns it; a chat nobody describes works on the request and waits for a confirmation.
@@ -824,6 +861,25 @@ export async function openWikiUpdateWindow(options: {
           return { status: 'removed' }
         },
       },
+      // Antigravity skill readiness and removal stay hermetic in tests and never touch the developer's home directory.
+      './antigravitySetup': {
+        ensureAntigravityWikiSkill: async (input: {
+          remoteName?: string
+          isAborted: () => boolean
+        }) => {
+          skillCalls.push('ensure-antigravity')
+          await options.antigravitySkill?.ensure?.(input)
+        },
+        refreshAntigravity: async () => 'none',
+        removeAntigravitySetup: async () => {
+          skillCalls.push('remove-antigravity')
+          await options.antigravitySkill?.remove?.()
+          return { entry: 'not-installed', skill: 'removed' }
+        },
+        antigravityRemovalMessage: () =>
+          'Codebook removed its skill from Antigravity.',
+        setUpAntigravity: async () => ({ state: 'ready' }),
+      },
       // Each Cursor skill step is counted when it begins to wait under its stop and bound; the step's body has by then run up to its first wait (for an earlier step, when one has not settled).
       './utils/runUnderAbortSignal': {
         ...runUnderAbortSignalModule,
@@ -959,11 +1015,18 @@ export async function openWikiUpdateWindow(options: {
         startDeepWikiReader: async (
           _output: string,
           _root: string,
-          _answer: unknown,
+          answer: (
+            question: string,
+            sources: Array<{ path: string; sha256: string }>,
+            signal: AbortSignal,
+          ) => Promise<unknown>,
           _scheme: string,
           statusProvider: () => WikiUpdateStatus,
+          sequenceProvider?: () => number,
         ) => {
+          answerReaderQuestion = answer
           readUpdateStatus = statusProvider
+          readUpdateStatusSequence = sequenceProvider
           return {
             url: 'http://127.0.0.1:9/index.html',
             acceptForwardedOrigin(): void {},
@@ -1166,6 +1229,19 @@ export async function openWikiUpdateWindow(options: {
       if (!readUpdateStatus)
         throw new Error('The browser reader was not opened in this window.')
       return readUpdateStatus()
+    },
+    statusSequence(): number {
+      if (!readUpdateStatusSequence)
+        throw new Error('The browser reader was not opened in this window.')
+      return readUpdateStatusSequence()
+    },
+    async askReaderQuestion(
+      question: string,
+      signal: AbortSignal = new AbortController().signal,
+    ): Promise<unknown> {
+      if (!answerReaderQuestion)
+        throw new Error('The browser reader was not opened in this window.')
+      return answerReaderQuestion(question, [], signal)
     },
     setOutputSetting(value: string): void {
       outputSetting = value

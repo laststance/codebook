@@ -28,6 +28,11 @@ const wikiUpdateMarkerSchema = z.object({
   /** Random id of the editor window's activation; two windows of one test process share a pid, never this. */
   windowId: z.string().min(1),
   host: z.enum(['vscode', 'cursor']),
+  /** Specific watched editor host when distinct from the backward-compatible `host` lifecycle value (Antigravity writes `host: 'vscode'` beside `editorHost: 'antigravity'` so previous VS Code/Cursor versions still honor its live marker and reservation instead of discarding it as malformed). Absent in markers written by earlier versions and for VS Code/Cursor; unknown future values read as absent. */
+  editorHost: z
+    .enum(['vscode', 'cursor', 'antigravity'])
+    .optional()
+    .catch(undefined),
   /** When the run started (epoch milliseconds). */
   startedAtMs: z.number(),
   /** What the run does (Cycle 0055): a generation's marker counts as long as a generation runs, and its reservation as long after its watch's end. Absent in a marker of an update and of an earlier version, and a value this version does not know reads as absent: both are an update's, with the update's bounds. An earlier version's parser drops the field, so it reads a generation's marker as an update's. */

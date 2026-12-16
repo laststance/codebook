@@ -1,0 +1,270 @@
+import {
+  ANTIGRAVITY_ADD_CONTEXT_COMMAND,
+  ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
+  ANTIGRAVITY_TRIGGER_SEND_COMMAND,
+  WIKI_GENERATE_CHAT_REQUEST,
+} from '../constants'
+
+import { cutChatCause } from './cutChatCause'
+import { secondsText } from './secondsText'
+import { sleepUntilAborted } from './sleepUntilAborted'
+import { thrownMessage } from './thrownMessage'
+import { waitWithin, type BoundedWait } from './waitWithin'
+import { WIKI_RUN_KIND_WORDS } from './wikiRunKindWords'
+import type { WikiRunKind } from './wikiUpdateRun'
+
+/** The three Jetski commands required to open a clean Agent panel conversation, insert a Wiki prompt, and submit it without touching an existing conversation or user draft. */
+const REQUIRED_ANTIGRAVITY_WIKI_COMMANDS = [
+  ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
+  ANTIGRAVITY_ADD_CONTEXT_COMMAND,
+  ANTIGRAVITY_TRIGGER_SEND_COMMAND,
+] as const
+
+/** The manual prompt a learner can type in Antigravity's Agent panel when automated hand-over commands are absent. */
+const MANUAL_ANTIGRAVITY_REQUESTS: Record<WikiRunKind, string> = {
+  generate: WIKI_GENERATE_CHAT_REQUEST,
+  update: '/codebook Update LLM Wiki for this project',
+}
+
+/** How handing a Wiki generate or update request to Antigravity's Agent panel ended. */
+type AntigravityWikiHandOver =
+  | { outcome: 'working' }
+  | {
+      outcome: 'cancelled'
+      /** True only when `antigravity.triggerSend` had already been invoked before the abort arrived, so the out-of-process Agent panel may still work and publish. */
+      wasSendInvoked: boolean
+    }
+  | {
+      outcome: 'failed'
+      reason: string
+      /** True when `antigravity.triggerSend` was already invoked (threw or timed out), so the Agent panel may still hold or run the request and publish. */
+      mayBeReplacedLater?: true
+    }
+
+/** One bounded command execution outcome inside {@link handWikiRequestToAntigravity}. */
+type BoundedCommandOutcome =
+  | { state: 'ok' }
+  | { state: 'aborted' }
+  | { state: 'timed-out' }
+  | { state: 'threw'; error: unknown }
+
+/**
+ * Checks whether the running Antigravity IDE build exposes the three Agent-panel commands needed for an isolated Wiki hand-over.
+ *
+ * Why: requiring `antigravity.startNewConversation` alongside `addContext` and `triggerSend` guarantees Codebook never appends a Wiki request onto an open conversation or user draft. Calling this before modal confirmation avoids asking the learner to confirm a run whose editor build lacks those commands.
+ * Trigger: called before confirmation and again at the start of {@link handWikiRequestToAntigravity}.
+ *
+ * @param editorCommands - Command IDs returned by `vscode.commands.getCommands(true)`.
+ * @param runKind - Whether the run generates or updates the LLM Wiki.
+ * @returns An actionable learner-facing refusal naming the missing command(s) and manual Agent-panel prompt, or `undefined` when all three commands exist.
+ *
+ * @example
+ * ```ts
+ * antigravityWikiUnavailableReason(['antigravity.startNewConversation', 'antigravity.addContext', 'antigravity.triggerSend'], 'generate')
+ * // => undefined
+ * antigravityWikiUnavailableReason(['antigravity.panel.focus'], 'update')
+ * // => "This version of Antigravity does not expose the Agent panel commands Codebook needs (antigravity.startNewConversation, antigravity.addContext, antigravity.triggerSend). Open the Agent panel and ask it: /codebook Update LLM Wiki for this project"
+ * ```
+ */
+export function antigravityWikiUnavailableReason(
+  editorCommands: readonly string[],
+  runKind: WikiRunKind,
+): string | undefined {
+  const missing = REQUIRED_ANTIGRAVITY_WIKI_COMMANDS.filter(
+    (command) => !editorCommands.includes(command),
+  )
+  if (missing.length === 0) return undefined
+  return `This version of Antigravity does not expose the Agent panel commands Codebook needs (${missing.join(', ')}). Open the Agent panel and ask it: ${MANUAL_ANTIGRAVITY_REQUESTS[runKind]}`
+}
+
+/**
+ * Words where a Wiki generate or update request goes in Antigravity before the learner confirms.
+ *
+ * Why: keeps Antigravity confirmation copy truthful about the Agent panel instead of naming Copilot Chat or VS Code's Chat view.
+ * Trigger: called by confirmation builders in `extension.ts` for Generate LLM Wiki and browser `/update` links.
+ *
+ * @param runKind - Whether the confirmation is for a generation or an update.
+ * @returns One sentence describing the fresh Agent-panel conversation hand-over.
+ *
+ * @example
+ * ```ts
+ * describeAntigravityWikiHandOver('generate')
+ * // => 'Antigravity’s Agent panel receives the generate request for this project in a new conversation; your open conversation stays in conversation history.'
+ * ```
+ */
+export function describeAntigravityWikiHandOver(runKind: WikiRunKind): string {
+  const requestName =
+    runKind === 'generate' ? 'the generate request' : 'the update request'
+  return `Antigravity’s Agent panel receives ${requestName} for this project in a new conversation; your open conversation stays in conversation history.`
+}
+
+/**
+ * Runs one Antigravity command under a bounded wait and abort signal without letting late rejections escape unhandled.
+ *
+ * @param command - Editor command ID to invoke.
+ * @param args - Positional arguments passed to `runCommand`.
+ * @param runCommand - Editor command invoker.
+ * @param wait - Timeout and abort controls.
+ * @returns Whether the command succeeded, aborted, timed out, or threw.
+ */
+async function runBoundedAntigravityCommand(
+  command: string,
+  args: unknown[],
+  runCommand: (command: string, ...argument: unknown[]) => PromiseLike<unknown>,
+  wait: BoundedWait,
+): Promise<BoundedCommandOutcome> {
+  if (wait.signal.aborted) return { state: 'aborted' }
+  const settled = Promise.resolve()
+    .then(() => runCommand(command, ...args))
+    .then(
+      () => ({ state: 'ok' as const }),
+      (error: unknown) => ({ state: 'threw' as const, error }),
+    )
+  const outcome = await waitWithin(settled, wait)
+  if (outcome !== undefined) return outcome
+  return wait.signal.aborted ? { state: 'aborted' } : { state: 'timed-out' }
+}
+
+/**
+ * Words a failure that occurred before `antigravity.triggerSend` was ever invoked, so nothing was sent to the Agent panel.
+ */
+function failureBeforeSend(
+  stepLabel: string,
+  outcome: Extract<BoundedCommandOutcome, { state: 'timed-out' | 'threw' }>,
+  timeoutMs: number,
+  runKind: WikiRunKind,
+): AntigravityWikiHandOver {
+  const { button } = WIKI_RUN_KIND_WORDS[runKind]
+  if (outcome.state === 'timed-out')
+    return {
+      outcome: 'failed',
+      reason: `Antigravity’s Agent panel did not ${stepLabel} within ${secondsText(timeoutMs)}, so no request was sent. Check the Agent panel, then press ${button} LLM Wiki again.`,
+    }
+  return {
+    outcome: 'failed',
+    reason: `Antigravity’s Agent panel could not ${stepLabel} (${cutChatCause(thrownMessage(outcome.error))}), so no request was sent. Check the Agent panel, then press ${button} LLM Wiki again.`,
+  }
+}
+
+/**
+ * Words a failure after `antigravity.triggerSend` was already invoked, when the Agent panel may still hold or run the request.
+ */
+function failureAtSend(
+  outcome: Extract<BoundedCommandOutcome, { state: 'timed-out' | 'threw' }>,
+  timeoutMs: number,
+  runKind: WikiRunKind,
+): AntigravityWikiHandOver {
+  const { noun, button } = WIKI_RUN_KIND_WORDS[runKind]
+  const override = runKind === 'generate' ? 'Generate anyway' : 'Update anyway'
+  if (outcome.state === 'timed-out')
+    return {
+      outcome: 'failed',
+      reason: `Antigravity’s Agent panel did not confirm sending the ${noun} request within ${secondsText(timeoutMs)}. Check the Agent panel: if it is working, let it finish; if not, send it there or press ${button} LLM Wiki with ${override} if Codebook still waits for it.`,
+      mayBeReplacedLater: true,
+    }
+  return {
+    outcome: 'failed',
+    reason: `Antigravity’s Agent panel placed the ${noun} request in a new conversation, but Codebook could not submit it automatically (${cutChatCause(thrownMessage(outcome.error))}). Send it in the Agent panel, or stop it there and press ${button} LLM Wiki with ${override} if Codebook still waits for it.`,
+    mayBeReplacedLater: true,
+  }
+}
+
+/**
+ * Hands a Wiki generate or update request to Antigravity's Agent panel in a brand-new conversation (`antigravity.startNewConversation` -> `antigravity.addContext` -> `antigravity.triggerSend`).
+ *
+ * Why: Antigravity IDE 2.10.0 has no `workbench.action.chat.open`, its `triggerSend` returns immediately without waiting for the agent reply, and its tools do not emit VS Code text-document or terminal-shell events. This helper enforces the exact Stop/Reload boundary at `triggerSend`: any failure or abort before `triggerSend` leaves nothing sent (`mayBeReplacedLater` absent, `wasSendInvoked: false`), whereas any abort, throw, or timeout once `triggerSend` is invoked marks delivery uncertain so the caller keeps the bounded reservation.
+ * Trigger: called by `launchWikiRun` in `extension.ts` when `run.host === 'antigravity'`, inside the window-local Agent-panel guard.
+ *
+ * @param options.query - The `/codebook` generate or update prompt to submit.
+ * @param options.runKind - Whether the run generates or updates the LLM Wiki.
+ * @param options.getCommands - Lists the editor's registered commands (`vscode.commands.getCommands(true)`).
+ * @param options.runCommand - Executes an editor command (`vscode.commands.executeCommand`).
+ * @param options.signal - Aborts the hand-over on learner Stop or window close.
+ * @param options.commandTimeoutMs - Per-command bound in milliseconds (`WIKI_CHAT_SESSION_START_TIMEOUT_MS`).
+ * @param options.sleep - Abortable delay function; tests pass a manual clock.
+ * @returns `{ outcome: 'working' }` once `triggerSend` returned, `{ outcome: 'cancelled', wasSendInvoked }` on abort, or `{ outcome: 'failed', reason, mayBeReplacedLater? }`.
+ *
+ * @example
+ * ```ts
+ * const result = await handWikiRequestToAntigravity({ query, runKind: 'update', getCommands, runCommand, signal, commandTimeoutMs: 5_000 })
+ * // => { outcome: 'working' }
+ * ```
+ */
+export async function handWikiRequestToAntigravity(options: {
+  query: string
+  runKind: WikiRunKind
+  getCommands: () => PromiseLike<readonly string[]>
+  runCommand: (command: string, ...argument: unknown[]) => PromiseLike<unknown>
+  signal: AbortSignal
+  commandTimeoutMs: number
+  sleep?: (delayMs: number, signal: AbortSignal) => Promise<void>
+}): Promise<AntigravityWikiHandOver> {
+  const { query, runKind, runCommand, signal, commandTimeoutMs } = options
+  const wait: BoundedWait = {
+    timeoutMs: commandTimeoutMs,
+    signal,
+    sleep: options.sleep ?? sleepUntilAborted,
+  }
+  if (signal.aborted) return { outcome: 'cancelled', wasSendInvoked: false }
+  let commands: readonly string[]
+  try {
+    commands = await options.getCommands()
+  } catch (error) {
+    return failureBeforeSend(
+      'list editor commands',
+      { state: 'threw', error },
+      commandTimeoutMs,
+      runKind,
+    )
+  }
+  if (signal.aborted) return { outcome: 'cancelled', wasSendInvoked: false }
+  const unavailable = antigravityWikiUnavailableReason(commands, runKind)
+  if (unavailable !== undefined)
+    return { outcome: 'failed', reason: unavailable }
+
+  const started = await runBoundedAntigravityCommand(
+    ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
+    [],
+    runCommand,
+    wait,
+  )
+  if (started.state === 'aborted')
+    return { outcome: 'cancelled', wasSendInvoked: false }
+  if (started.state !== 'ok')
+    return failureBeforeSend(
+      'start a new conversation',
+      started,
+      commandTimeoutMs,
+      runKind,
+    )
+
+  const added = await runBoundedAntigravityCommand(
+    ANTIGRAVITY_ADD_CONTEXT_COMMAND,
+    [query],
+    runCommand,
+    wait,
+  )
+  if (added.state === 'aborted')
+    return { outcome: 'cancelled', wasSendInvoked: false }
+  if (added.state !== 'ok')
+    return failureBeforeSend(
+      'insert the request',
+      added,
+      commandTimeoutMs,
+      runKind,
+    )
+
+  // Explicit Stop/Reload boundary: aborting after addContext but before triggerSend never submits the prompt.
+  if (signal.aborted) return { outcome: 'cancelled', wasSendInvoked: false }
+
+  const sent = await runBoundedAntigravityCommand(
+    ANTIGRAVITY_TRIGGER_SEND_COMMAND,
+    [],
+    runCommand,
+    wait,
+  )
+  if (sent.state === 'ok') return { outcome: 'working' }
+  if (sent.state === 'aborted')
+    return { outcome: 'cancelled', wasSendInvoked: true }
+  return failureAtSend(sent, commandTimeoutMs, runKind)
+}

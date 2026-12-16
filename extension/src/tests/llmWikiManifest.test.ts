@@ -65,8 +65,8 @@ test('the LLM Wiki view’s welcome content shows only in the none state, per ho
         when: 'codebook.llmWiki.state == none && codebook.host == antigravity',
         lines: [
           "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.",
-          "In Antigravity the Agent panel's agent writes the LLM Wiki. Open the Agent panel and ask it: /codebook Generate the LLM Wiki for this project",
-          'Codebook does not hand the request to the Agent panel yet, so this view has no Generate button.',
+          '[Generate LLM Wiki](command:codebook.generateDeepWiki)',
+          "It runs in a new conversation in Antigravity's Agent panel and uses your Antigravity plan. Keep the Agent panel open in case it asks for confirmation.",
           'The Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)',
         ],
       },
@@ -74,8 +74,8 @@ test('the LLM Wiki view’s welcome content shows only in the none state, per ho
   )
 })
 
-// Value: protects=a learner in Antigravity is never told to use Copilot Chat or given a button that hands the request to a chat Antigravity does not have; fails_when=the Antigravity row names Copilot, links Generate or Update LLM Wiki, or stops naming the Agent panel and the request to ask it; no_claim=that the Agent panel then writes the Wiki (a later cycle builds the hand-over; the skill's own guidance does that today); seam=the packaged manifest
-test('the Antigravity welcome row of the LLM Wiki view names the Agent panel and the request to ask, with no Copilot and no command link that hands the request to a chat', async () => {
+// Value: protects=a learner in Antigravity gets a Generate LLM Wiki button that hands off to Antigravity's Agent panel and is never told to use Copilot Chat; fails_when=the Antigravity welcome row names Copilot, omits the Generate LLM Wiki button, or omits Antigravity's Agent panel; no_claim=that the Agent panel then writes the Wiki (native QA covers live generation); seam=the packaged manifest
+test('the Antigravity welcome row of the LLM Wiki view offers Generate LLM Wiki and names the Agent panel, with no Copilot wording', async () => {
   // Arrange
   const manifest = await readManifest()
 
@@ -89,15 +89,11 @@ test('the Antigravity welcome row of the LLM Wiki view names the Agent panel and
   // Assert
   assert.equal(row?.view, 'codebook.llmWiki')
   assert.doesNotMatch(row?.contents ?? '', /copilot/i)
-  assert.doesNotMatch(
-    row?.contents ?? '',
-    /command:codebook\.(generateDeepWiki|updateDeepWiki)/,
-  )
-  assert.match(row?.contents ?? '', /Agent panel/)
   assert.match(
     row?.contents ?? '',
-    /\/codebook Generate the LLM Wiki for this project/,
+    /^\[Generate LLM Wiki\]\(command:codebook\.generateDeepWiki\)$/m,
   )
+  assert.match(row?.contents ?? '', /Agent panel/)
 })
 
 // Value: protects=task 5b and AC-ENTRY, two Activity Bar entries with one icon; fails_when=the Learning summary container uses the same icon file as the codebook container, or its file is missing; no_claim=how the icon looks (N55 step 1); seam=the packaged manifest

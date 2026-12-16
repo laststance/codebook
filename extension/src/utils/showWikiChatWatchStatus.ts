@@ -49,14 +49,15 @@ type WikiChatWatchStatusBar = {
 export function showWikiChatWatchStatus(
   window: WikiChatWatchStatusBar,
   alignment: vscode.StatusBarAlignment,
+  tooltip: string = WIKI_CHAT_WATCH_TOOLTIP,
 ): WikiChatWatchEntry {
   const entry = window.createStatusBarItem(WIKI_CHAT_WATCH_STATUS_ID, alignment)
   entry.name = WIKI_CHAT_WATCH_STATUS_NAME
   entry.text = WIKI_CHAT_WATCH_STATUS_TEXT
-  entry.tooltip = WIKI_CHAT_WATCH_TOOLTIP
+  entry.tooltip = tooltip
   // A screen reader reads the sentence instead of the icon's name, and announces the entry as the button it is.
   entry.accessibilityInformation = {
-    label: WIKI_CHAT_WATCH_TOOLTIP,
+    label: tooltip,
     role: 'button',
   }
   entry.command = WIKI_CHAT_WATCH_CANCEL_COMMAND

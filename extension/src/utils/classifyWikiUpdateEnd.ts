@@ -371,7 +371,9 @@ function unexplainedEnd(
   facts: WikiUpdateEndFacts,
   site: WikiUpdateSite,
 ): WikiUpdateEnd {
-  const agent = facts.host === 'cursor' ? 'Cursor Agent' : 'The editor agent'
+  let agent = 'The editor agent'
+  if (facts.host === 'cursor') agent = 'Cursor Agent'
+  else if (facts.host === 'antigravity') agent = 'Antigravity’s Agent panel'
   if (site === 'replaced')
     return {
       state: 'failed',
@@ -379,13 +381,17 @@ function unexplainedEnd(
       isCodebookSentence: true,
       site,
     }
-  // An agent can end its turn without publishing and without an error. VS Code's chat shows its reply in the Chat view; the Cursor CLI's reply is shown nowhere.
+  // An agent can end its turn without publishing and without an error. VS Code's chat shows its reply in the Chat view; Antigravity shows its reply in the Agent panel; the Cursor CLI's reply is shown nowhere.
+  let reason =
+    'The editor chat finished its reply without publishing a new Wiki. Read its reply in the Chat view, then press Update LLM Wiki again.'
+  if (facts.host === 'cursor')
+    reason = `${agent} finished without publishing a new Wiki. Run "/codebook Update LLM Wiki" in Cursor chat to see its own message.`
+  else if (facts.host === 'antigravity')
+    reason =
+      'Antigravity’s Agent panel finished without publishing a new Wiki. Read its reply in the Agent panel, then press Update LLM Wiki again.'
   return {
     state: 'failed',
-    reason:
-      facts.host === 'cursor'
-        ? `${agent} finished without publishing a new Wiki. Run "/codebook Update LLM Wiki" in Cursor chat to see its own message.`
-        : 'The editor chat finished its reply without publishing a new Wiki. Read its reply in the Chat view, then press Update LLM Wiki again.',
+    reason,
     isCodebookSentence: true,
     site,
   }
@@ -483,12 +489,14 @@ function unpublishedGenerationEnd(
       isCodebookSentence: true,
       site,
     }
+  let reason = `The editor chat finished its reply without publishing an LLM Wiki in ${folder}. Read its reply in the Chat view, then press Generate LLM Wiki again.`
+  if (facts.host === 'cursor')
+    reason = `Cursor Agent finished without publishing an LLM Wiki in ${folder}. Press Generate LLM Wiki to try again, or ask the editor chat "${WIKI_GENERATE_CHAT_REQUEST}" to see what it says.`
+  else if (facts.host === 'antigravity')
+    reason = `Antigravity’s Agent panel finished without publishing an LLM Wiki in ${folder}. Read its reply in the Agent panel, then press Generate LLM Wiki again.`
   return {
     state: 'failed',
-    reason:
-      facts.host === 'cursor'
-        ? `Cursor Agent finished without publishing an LLM Wiki in ${folder}. Press Generate LLM Wiki to try again, or ask the editor chat "${WIKI_GENERATE_CHAT_REQUEST}" to see what it says.`
-        : `The editor chat finished its reply without publishing an LLM Wiki in ${folder}. Read its reply in the Chat view, then press Generate LLM Wiki again.`,
+    reason,
     isCodebookSentence: true,
     site,
   }

@@ -1,7 +1,7 @@
 import { WIKI_UPDATE_UNNAMED_BLOCK_REASON } from '../constants'
 
 /** Editor host that runs a Wiki update. */
-export type WikiUpdateHost = 'vscode' | 'cursor'
+export type WikiUpdateHost = 'vscode' | 'cursor' | 'antigravity'
 
 /** What a run does: `generate` writes the first LLM Wiki of a folder that has none, `update` refreshes an existing one. Both share one lifecycle (start checks, marker, watch or agent, end); only the request, the bound and the words differ (Cycle 0055, O3). */
 export type WikiRunKind = 'generate' | 'update'
@@ -246,6 +246,8 @@ function refusalReason(
  */
 export class WikiUpdateRun {
   #status: WikiUpdateStatus = { state: 'idle' }
+  /** Monotonic counter incremented on every recorded state transition so the browser reader can distinguish a fast post-click update or refusal from a pre-existing status served before the first poll resolved. */
+  #sequence = 0
   readonly #now: () => Date
   readonly #changeListeners = new Set<() => void>()
 
@@ -270,6 +272,7 @@ export class WikiUpdateRun {
   /** Replaces the state and tells the listeners; every change of the state goes through it. @param next - The new state. @example this.#record({ state: 'idle' }) */
   #record(next: WikiUpdateStatus): void {
     this.#status = next
+    this.#sequence += 1
     for (const listener of [...this.#changeListeners]) {
       // A broken listener must not hide the change from the others or fail the run's caller.
       try {
@@ -283,6 +286,11 @@ export class WikiUpdateRun {
   /** @returns A copy of the current state, safe to serialize. @example run.status().state // => 'idle' */
   status(): WikiUpdateStatus {
     return structuredClone(this.#status)
+  }
+
+  /** @returns Monotonic revision incremented on every recorded transition (`0` before the first transition). @example run.sequence() // => 0 */
+  sequence(): number {
+    return this.#sequence
   }
 
   /** @returns Whether a run is active. @example run.isRunning() // => false */

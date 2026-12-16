@@ -604,3 +604,47 @@ export function antigravityRemovalMessage(removal: AntigravityRemoval): string {
     return 'Codebook had set up nothing in Antigravity.'
   return sentences.join(' ')
 }
+
+/**
+ * Ensures Codebook's bundled skill is installed and current for Antigravity LLM Wiki runs without requiring or touching runtime/debug MCP setup or an external Node.js executable.
+ *
+ * Why: LLM Wiki generation and updates stay independent of live/replay MCP setup while sharing Antigravity's per-window step order and cross-window storage lock so a Wiki skill step never races with Set Up AI Chat, window-load refresh, or Remove Antigravity Setup. Remote windows skip writing to the remote host's home directory because Antigravity's Agent panel reads skills on the local machine.
+ * Trigger: called by `prepareManagedWikiSkill` in `extension.ts` before launching an Antigravity Wiki generate or update run.
+ *
+ * @param input.extensionPath - Installed extension directory holding the bundled skill.
+ * @param input.storageRoot - Codebook's private global storage directory holding the skill receipt and setup lock.
+ * @param input.remoteName - `vscode.env.remoteName`; when set, skips remote skill placement cleanly.
+ * @param input.isAborted - Checked after verify fails and before deploying so an aborted step never writes the skill.
+ * @param input.homeRoot - Optional home root override for tests.
+ * @throws Ownership conflicts or unreadable receipt errors from {@link deployAntigravitySkill}, or {@link ANTIGRAVITY_SETUP_BUSY_SENTENCE} while another window holds the Antigravity setup lock.
+ * @example await ensureAntigravityWikiSkill({ extensionPath, storageRoot, remoteName: undefined, isAborted: () => false })
+ */
+export function ensureAntigravityWikiSkill(input: {
+  extensionPath: string
+  storageRoot: string
+  remoteName?: string
+  isAborted: () => boolean
+  homeRoot?: string
+}): Promise<void> {
+  // In a remote window the extension runs on the remote host while Antigravity's Agent panel reads skills from the local machine's home directory.
+  if (input.remoteName) return Promise.resolve()
+  const homeRoot = input.homeRoot ?? homedir()
+  return inStepOrder(() =>
+    antigravitySetupLock(input.storageRoot, async () => {
+      try {
+        await verifyManagedAntigravitySkill(
+          input.extensionPath,
+          input.storageRoot,
+          homeRoot,
+        )
+      } catch (verifyError) {
+        if (input.isAborted()) throw verifyError
+        await deployAntigravitySkill(
+          input.extensionPath,
+          input.storageRoot,
+          homeRoot,
+        )
+      }
+    }),
+  )
+}

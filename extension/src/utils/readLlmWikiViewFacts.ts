@@ -15,6 +15,7 @@ import type {
   LlmWikiViewFacts,
 } from './readLlmWikiViewState'
 import { wikiGenerateNotice } from './wikiGenerateNotice'
+import { wikiMarkerHostOf } from './wikiMarkerHostOf'
 import { wikiOutputLabel } from './wikiOutputLabel'
 import { wikiRunBoundMs } from './wikiRunBoundMs'
 import { wikiUpdateNotice } from './wikiUpdateNotice'
@@ -169,8 +170,10 @@ async function readMarkerFacts(
         : { isOwnMarkerLive: true }
     return { elsewhere: { kind: held.runKind, startedAtMs: held.startedAtMs } }
   }
+  const markerHost = wikiMarkerHostOf(held)
   // A start refuses for this reservation only until its own deadline, the same one the start check uses; a live owner process does not extend it.
-  const retryAtMs = held.watchEndedAtMs + wikiRunBoundMs(held.runKind, 'vscode')
+  const retryAtMs =
+    held.watchEndedAtMs + wikiRunBoundMs(held.runKind, markerHost)
   if (dependencies.now() >= retryAtMs) return {}
   const hasWaitEnded = await dependencies
     .hasPublishEndedWait(outputDirectory, {
@@ -182,7 +185,7 @@ async function readMarkerFacts(
   return {
     reservation: {
       kind: held.runKind,
-      host: held.host,
+      host: markerHost,
       startedAtMs: held.startedAtMs,
       retryAtMs,
     },

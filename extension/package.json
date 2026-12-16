@@ -420,7 +420,7 @@
       {
         "view": "codebook.llmWiki",
         "when": "codebook.llmWiki.state == none && codebook.host == antigravity",
-        "contents": "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.\nIn Antigravity the Agent panel's agent writes the LLM Wiki. Open the Agent panel and ask it: /codebook Generate the LLM Wiki for this project\nCodebook does not hand the request to the Agent panel yet, so this view has no Generate button.\nThe Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)"
+        "contents": "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.\n[Generate LLM Wiki](command:codebook.generateDeepWiki)\nIt runs in a new conversation in Antigravity's Agent panel and uses your Antigravity plan. Keep the Agent panel open in case it asks for confirmation.\nThe Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)"
       },
       {
         "view": "codebook.learningOutline",

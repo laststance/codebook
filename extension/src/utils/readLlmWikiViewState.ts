@@ -1,4 +1,6 @@
 import {
+  LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE,
+  LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE,
   LLM_WIKI_RESERVATION_MESSAGE,
   LLM_WIKI_ROW_ACTIONS,
   LLM_WIKI_WATCHING_MESSAGE,
@@ -298,7 +300,8 @@ function runWord(kind: WikiRunKind | undefined): string {
 
 /** Names an editor host as the learner knows it. @example hostName('vscode') // => 'VS Code' */
 function hostName(host: WikiUpdateHost): string {
-  return host === 'cursor' ? 'Cursor' : 'VS Code'
+  if (host === 'cursor') return 'Cursor'
+  return host === 'antigravity' ? 'Antigravity' : 'VS Code'
 }
 
 /** Counts the whole minutes of a duration with one rule for every number of a row, so `N min of M` rounds both numbers alike. @example wholeMinutes(750_000) // => 12 */
@@ -360,11 +363,39 @@ function wikiRow(
   }
 }
 
+/** Words the description and tooltip of row 2 for one host; called by {@link runRow}. */
+function runRowCopy(
+  host: WikiUpdateHost,
+  isAwaitingChat: boolean,
+  progress: string,
+): { description: string; tooltip: string } {
+  if (host === 'cursor')
+    return {
+      description: `cursor-agent${progress}`,
+      tooltip: 'Cursor Agent is writing the Wiki. Cancel stops it.',
+    }
+  if (host === 'antigravity')
+    return {
+      description: isAwaitingChat
+        ? 'Waiting for Agent panel'
+        : `In Agent panel${progress}`,
+      tooltip:
+        'Codebook is watching Antigravity’s Agent panel for the new Wiki. Stop watching ends Codebook’s watch, not the Agent panel.',
+    }
+  return {
+    description: isAwaitingChat
+      ? 'Waiting for the chat to start'
+      : `In chat${progress}`,
+    tooltip:
+      'Codebook is watching the chat for the new Wiki. Stop watching ends Codebook’s watch, not the chat.',
+  }
+}
+
 /**
  * Builds row 2, this window's run, with the actions that fit its host.
  * @param facts - The ready facts that hold a run.
  * @param run - This window's run.
- * @returns The run row: Stop watching, Open Chat and Show Output in VS Code; Cancel and Show Output in Cursor.
+ * @returns The run row: Stop watching, Open Chat and Show Output in VS Code and Antigravity; Cancel and Show Output in Cursor.
  * @example runRow(facts, run).label // => 'Generating…'
  */
 function runRow(
@@ -376,17 +407,16 @@ function runRow(
   const progress = Number.isFinite(run.startedAtMs)
     ? ` · ${wholeMinutes(facts.nowMs - run.startedAtMs)} min of ${wholeMinutes(run.timeoutMs)}`
     : ''
-  let description: string
-  if (isCursor) description = `cursor-agent${progress}`
-  else if (run.isAwaitingChat) description = 'Waiting for the chat to start'
-  else description = `In chat${progress}`
+  const { description, tooltip } = runRowCopy(
+    facts.host,
+    run.isAwaitingChat,
+    progress,
+  )
   return {
     id: 'run',
     label: `${runWord(run.kind)}…`,
     description,
-    tooltip: isCursor
-      ? 'Cursor Agent is writing the Wiki. Cancel stops it.'
-      : 'Codebook is watching the chat for the new Wiki. Stop watching ends Codebook’s watch, not the chat.',
+    tooltip,
     icon: 'sync~spin',
     actions: isCursor
       ? ['cancel-run', 'show-output']
@@ -445,11 +475,14 @@ function reservationRow(
   const startedAt = Number.isFinite(reservation.startedAtMs)
     ? ` at ${wording.formatTime(reservation.startedAtMs)}`
     : ''
+  const isAntigravity = reservation.host === 'antigravity'
   return {
     id: 'reservation',
-    label: 'Waiting for chat',
+    label: isAntigravity ? 'Waiting for Agent panel' : 'Waiting for chat',
     description: `retry after ${retryTime} (about ${minutesLeft} min)`,
-    tooltip: `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. Open Chat opens the chat view; find the session in the chat history to stop it. Codebook allows a new start after ${retryTime} even if the chat stopped earlier.`,
+    tooltip: isAntigravity
+      ? `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. Open Chat opens the Agent panel; find the conversation in its history to stop it. Codebook allows a new start after ${retryTime} even if the agent stopped earlier.`
+      : `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. Open Chat opens the chat view; find the session in the chat history to stop it. Codebook allows a new start after ${retryTime} even if the chat stopped earlier.`,
     icon: 'clock',
     actions: ['open-chat'],
   }
@@ -596,10 +629,21 @@ function outputRow(
 function watchMessageOf(
   facts: Extract<LlmWikiViewFacts, { kind: 'ready' }>,
 ): Pick<LlmWikiViewModel, 'message'> {
-  if (facts.host !== 'vscode') return {}
+  if (facts.host === 'cursor') return {}
+  const isAntigravity = facts.host === 'antigravity'
   // A run is a watch Codebook still keeps; a reservation alone is what a stopped watch left.
-  if (facts.run) return { message: LLM_WIKI_WATCHING_MESSAGE }
-  if (facts.reservation) return { message: LLM_WIKI_RESERVATION_MESSAGE }
+  if (facts.run)
+    return {
+      message: isAntigravity
+        ? LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE
+        : LLM_WIKI_WATCHING_MESSAGE,
+    }
+  if (facts.reservation)
+    return {
+      message: isAntigravity
+        ? LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE
+        : LLM_WIKI_RESERVATION_MESSAGE,
+    }
   return {}
 }
 
