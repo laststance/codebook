@@ -8,7 +8,7 @@ import type {
 import { projectPauseControl } from './projectNodePause'
 
 /** Shared fields of a Rust run view projected identically for `rust-test` and `rust-bin`. */
-export type RustProjectionCommonView<TState extends string> = {
+type RustProjectionCommonView<TState extends string> = {
   state: TState
   prettyPrintersLoaded: boolean
   stops: RustTestStop[]
@@ -25,7 +25,7 @@ export type RustProjectionCommonView<TState extends string> = {
 }
 
 /** Shared input to {@link projectRustCommonState}. */
-export type RustProjectionCommonInput<TState extends string> = {
+type RustProjectionCommonInput<TState extends string> = {
   instanceId: string
   runId: string
   view: RustProjectionCommonView<TState> | undefined
@@ -140,7 +140,7 @@ export function projectRustCommonState<TState extends string>(
  * @returns `{ stopsNotReached }` after natural exit, or `{}` before.
  * @example rustStopsNotReached([{ index: 0, path: 'a.rs', line: 1 }], [], true) // => { stopsNotReached: [0] }
  */
-export function rustStopsNotReached(
+function rustStopsNotReached(
   stops: readonly RustTestStop[],
   stopsReached: readonly number[],
   hasNaturalEnd: boolean,
@@ -163,7 +163,7 @@ export function rustStopsNotReached(
  * @returns Optional `cleanupConfirmed` and sanitized `cleanupUnconfirmable`.
  * @example projectRustCleanupFields({ cleanupConfirmed: true }, (s) => s) // => { cleanupConfirmed: true }
  */
-export function projectRustCleanupFields(
+function projectRustCleanupFields(
   view: {
     cleanupConfirmed?: boolean
     cleanupUnconfirmable?: readonly string[]
@@ -192,7 +192,7 @@ export function projectRustCleanupFields(
  * @returns `{ unavailable, unavailableReason? }`.
  * @example projectRustUnavailableFields({ unavailableFacts: ['value:x'] }) // => { unavailable: ['value:x'] }
  */
-export function projectRustUnavailableFields(
+function projectRustUnavailableFields(
   capture: Pick<RustTestCapture, 'unavailableFacts' | 'unavailableReason'>,
 ): { unavailable: string[]; unavailableReason?: string } {
   return {
@@ -213,7 +213,7 @@ export function projectRustUnavailableFields(
  * @returns Projected `pause` and `captures` objects.
  * @example projectRustPauseAndCaptures(undefined, [], (s) => s) // => { pause: undefined, captures: [] }
  */
-export function projectRustPauseAndCaptures(
+function projectRustPauseAndCaptures(
   pause: RustTestPause | undefined,
   captures: readonly RustTestCapture[],
   sanitize: (text: string) => string,

@@ -26,7 +26,7 @@ export type CheckedRustBinCwd = {
  * @returns The directory's `{ dev, ino }` identity, or `undefined` if missing, unreadable, or not a directory.
  * @example readDirectoryIdentity('/repo') // => { dev: 16777232n, ino: 123456n }
  */
-export function readDirectoryIdentity(
+function readDirectoryIdentity(
   directoryPath: string,
 ): DirectoryIdentity | undefined {
   try {

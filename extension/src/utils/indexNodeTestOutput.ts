@@ -1,6 +1,7 @@
 import type { NodeScriptEndEntry } from '../nodeScriptHistorySchemas'
 import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 import type { NodeTestHistoryIndex } from '../nodeTestHistorySchemas'
+import type { RustBinEndEntry } from '../rustBinHistorySchemas'
 import type { RustTestEndEntry } from '../rustTestHistorySchemas'
 
 import { countCodePoints } from './countCodePoints'
@@ -9,12 +10,13 @@ import { isSurrogatePairAt } from './isSurrogatePairAt'
 import { nodeTestOutputLineCost } from './nodeTestOutputLineCost'
 import { stripTerminalControlsAcross } from './stripTerminalControls'
 
-/** The journal entries whose output the index reads: a test's, a server's, or a script's or Rust test's own `end` (which those replays keep among their events and which carries no output). */
+/** The journal entries whose output the index reads: a test's, a server's, or a script's, Rust test's or Rust binary's own `end` (which those replays keep among their events and which carries no output). */
 type OutputReadableEntry =
   | NodeTestHistoryIndex['entries'][number]
   | NodeServerHistoryEntry
   | NodeScriptEndEntry
   | RustTestEndEntry
+  | RustBinEndEntry
 
 /** One line of a test's recorded output, as the Application pane shows it: the channel that wrote it and its text without a line end. */
 export type NodeTestOutputLine = {

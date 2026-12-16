@@ -21,6 +21,13 @@ import { pinCitedBookNode, type CitedStopDeclaration } from './pinCitedBookNode'
  * @example
  * const { descriptor } = await prepareNodeServerStudy(configuration, books, { signal, deadlineAt })
  */
+const PREPARATION_SUBJECT_NOUN = {
+  'Node server': 'server',
+  'Node script': 'script',
+  'Rust test': 'Rust test',
+  'Rust binary': 'Rust binary',
+} as const
+
 export async function prepareNodeServerStudy<
   Configuration extends CitedStopDeclaration,
 >(
@@ -30,14 +37,15 @@ export async function prepareNodeServerStudy<
     NonNullable<Parameters<RepositorySourceService['prepare']>[1]>
   >,
   now = Date.now,
-  subject: 'Node server' | 'Node script' | 'Rust test' = 'Node server',
+  subject:
+    'Node server' | 'Node script' | 'Rust test' | 'Rust binary' = 'Node server',
   refusalProfile: CitedStopRefusalProfile = NODE_TEST_PROFILE,
 ) {
   const assertActive = (): void => {
     if (control.signal.aborted || now() >= control.deadlineAt)
       throw new StudyError(
         'RUNTIME_FAILED',
-        `${subject} preparation expired or was cancelled before the ${subject === 'Node server' ? 'server' : subject === 'Node script' ? 'script' : 'Rust test'} started.`,
+        `${subject} preparation expired or was cancelled before the ${PREPARATION_SUBJECT_NOUN[subject]} started.`,
       )
   }
   assertActive()

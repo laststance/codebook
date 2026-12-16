@@ -46,6 +46,7 @@ import {
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
   NODE_TEST_PROFILE,
+  RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
   MILLISECONDS_PER_SECOND,
   NATIVE_RUN_AND_DEBUG_VIEW_COMMAND,
@@ -94,6 +95,7 @@ import {
   STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
   STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS,
   STUDY_REMOVAL_EXTENSION_HISTORY_TRASH_REFUSED,
+  STUDY_REMOVAL_RUST_BIN_HISTORY_REFUSAL,
   STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL,
   STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL,
   STUDY_REMOVAL_SERVER_HISTORY_REFUSAL,
@@ -233,6 +235,11 @@ import { sha256 } from './runtimeSupport/utils/sha256'
 import { WaitTimeoutError } from './runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import type {
+  RustBinHistorySummary,
+  RustBinHistoryTypes,
+} from './rustBinHistoryTypes'
+import { RustBinLearningSave } from './rustBinLearningSave'
+import type {
   RustTestHistorySummary,
   RustTestHistoryTypes,
 } from './rustTestHistoryTypes'
@@ -336,6 +343,8 @@ import {
 import { describeNodeTestReplay } from './utils/describeNodeTestReplay'
 import { describeOperationStatus } from './utils/describeOperationStatus'
 import { describePaneIdentity } from './utils/describePaneIdentity'
+import { describeRustBinReplayRow } from './utils/describeRustBinReplay'
+import { describeRustBinViewStatus } from './utils/describeRustBinViewStatus'
 import { describeRustTestReplayRow } from './utils/describeRustTestReplay'
 import { describeRustTestViewStatus } from './utils/describeRustTestViewStatus'
 import { describeStudy } from './utils/describeStudy'
@@ -979,6 +988,13 @@ export class StudyWorkspace {
     ...this.saveHostEditorParts(),
   })
 
+  /** Saves a Rust binary run's learning replay from the status item; wired alongside `rustTestLearningSave`. */
+  private readonly rustBinLearningSave = new RustBinLearningSave({
+    service: () => this.service,
+    store: () => this.nodeHistoryRepository?.rustBinHistories,
+    ...this.saveHostEditorParts(),
+  })
+
   /**
    * The runs whose profile owns its Save, by profile: the class that saves the run and the status item it draws. The one table {@link nodeRunSave}, {@link drawProfileSaveItem} and {@link refreshPresentation} read, so a profile's Save is added in one place.
    * A browser run is absent: the workspace saves it and draws its item itself.
@@ -1014,6 +1030,13 @@ export class StudyWorkspace {
         },
       ],
       [
+        RUST_BIN_PROFILE,
+        {
+          owner: this.rustBinLearningSave,
+          item: (record) => this.rustBinSaveItem(record),
+        },
+      ],
+      [
         CHROME_EXTENSION_PROFILE,
         {
           owner: this.chromeExtensionLearningSave,
@@ -1035,6 +1058,8 @@ export class StudyWorkspace {
   private nodeScriptHistoryCatalog: NodeScriptHistorySummary[] = []
   /** The saved Rust test replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
   private nodeRustTestHistoryCatalog: RustTestHistorySummary[] = []
+  /** The saved Rust binary replays Saved studies lists, texts free of controls, listed with {@link nodeHistoryCatalog} ({@link listNodeHistoryCatalog}). */
+  private nodeRustBinHistoryCatalog: RustBinHistorySummary[] = []
   private selectedNodeHistory?: NodeTestHistoryIndex
   private selectedNodeHistoryLearningDecision?: NodeTestHistoryLearningDecision
   private selectedNodeHistoryLearningMaterial?: NodeLearningMaterialOfHistory
@@ -11477,6 +11502,16 @@ export class StudyWorkspace {
     )
   }
 
+  /** Gives the status item of a Rust binary run beside its learning replay state. */
+  private rustBinSaveItem(record: StudyRecord) {
+    const view = record.rustBin?.run?.view()
+    if (!view) return undefined
+    return this.rustBinLearningSave.item(
+      record,
+      describeRustBinViewStatus(view),
+    )
+  }
+
   /**
    * Draws the status item of a run whose profile owns its Save (server, test, script, Rust test, extension; {@link profileSaves}); called by {@link publishLearningSave} before the browser run's own item.
    * @param record - The current run, if any.
@@ -12619,6 +12654,7 @@ export class StudyWorkspace {
     | NodeHistoryStore<ExtensionHistoryTypes>
     | NodeHistoryStore<NodeScriptHistoryTypes>
     | NodeHistoryStore<RustTestHistoryTypes>
+    | NodeHistoryStore<RustBinHistoryTypes>
     | undefined {
     // An unresolved id answers that no history has it; it is not read from the test store.
     if (!this.nodeHistoryRepository) return this.nodeHistoryStore
@@ -12902,7 +12938,15 @@ export class StudyWorkspace {
     repository: NodeHistoryRepository,
   ): Promise<void> {
     await repository.listByProfile().then(
-      ({ tests, servers, extensions, scripts, rustTests, unavailable }) => {
+      ({
+        tests,
+        servers,
+        extensions,
+        scripts,
+        rustTests,
+        rustBins,
+        unavailable,
+      }) => {
         const failed = new Set(unavailable.map(({ profile }) => profile))
         if (!failed.has('chrome-extension'))
           this.nodeExtensionHistoryCatalog = extensions.map((summary) => ({
@@ -12929,6 +12973,10 @@ export class StudyWorkspace {
           )
         if (!failed.has('rust-test'))
           this.nodeRustTestHistoryCatalog = rustTests.map((summary) =>
+            stripNodeHistorySummaryTexts(summary),
+          )
+        if (!failed.has('rust-bin'))
+          this.nodeRustBinHistoryCatalog = rustBins.map((summary) =>
             stripNodeHistorySummaryTexts(summary),
           )
         for (const { error } of unavailable) this.report('archive', error)
@@ -13084,6 +13132,7 @@ export class StudyWorkspace {
         ...this.nodeExtensionHistoryCatalog,
         ...this.nodeScriptHistoryCatalog,
         ...this.nodeRustTestHistoryCatalog,
+        ...this.nodeRustBinHistoryCatalog,
       ].map((history) => ({
         id: history.studyId,
         savedAt: history.createdAt,
@@ -13135,6 +13184,7 @@ export class StudyWorkspace {
       nodeServerHistoryCatalog: this.nodeServerHistoryCatalog,
       nodeScriptHistoryCatalog: this.nodeScriptHistoryCatalog,
       nodeRustTestHistoryCatalog: this.nodeRustTestHistoryCatalog,
+      nodeRustBinHistoryCatalog: this.nodeRustBinHistoryCatalog,
       nodeExtensionHistoryCatalog: this.nodeExtensionHistoryCatalog,
       nodeHistory: selectedNodeHistory && {
         ...this.shownNodeHistory(selectedNodeHistory),
@@ -28400,6 +28450,7 @@ export class StudyWorkspace {
         this.nodeRustTestHistoryCatalog,
         STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL,
       ],
+      [this.nodeRustBinHistoryCatalog, STUDY_REMOVAL_RUST_BIN_HISTORY_REFUSAL],
     ]
     return replays.map(([catalog, refusal]) => [
       catalog.some((history) => history.studyId === studyId),
@@ -31176,6 +31227,8 @@ function describeHistoryReplayRow(history: NodeHistorySummary): string {
       return describeScriptReplayRow(history)
     case 'rust-test':
       return describeRustTestReplayRow(history)
+    case 'rust-bin':
+      return describeRustBinReplayRow(history)
     case 'chrome-extension':
       return describeExtensionReplayRow(history)
     case 'node-test':

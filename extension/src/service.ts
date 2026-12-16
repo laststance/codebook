@@ -72,6 +72,7 @@ import {
   NODE_SERVER_HISTORY_START_BOUND_MS,
   NODE_SERVER_SIGN_IN_SECRET_MIN_CHARS,
   NODE_SCRIPT_LIBRARY_PACKAGE_LIMIT_CHARS,
+  RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
 } from './constants'
 import {
@@ -159,6 +160,19 @@ import type {
   SavedSessionStorePort,
 } from './runtimeSupport/savedSessionTypes'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import {
+  rustBinConfigSchema,
+  type RustBinConfiguration,
+} from './rustBinConfigSchemas'
+import type { RustBinHistoryRecorder } from './rustBinHistoryRecorder'
+import type { RustBinSealCause } from './rustBinHistoryWriter'
+import { describeRustBinProfile } from './rustBinProfile'
+import {
+  RUST_BIN_ENDED_STATES,
+  type RustBinEnd,
+  type RustBinRuntime,
+  type RustBinView,
+} from './rustBinRuntimeTypes'
 import {
   rustTestConfigSchema,
   type RustTestConfiguration,
@@ -255,6 +269,7 @@ import { maskLearnerSecretText } from './utils/maskLearnerSecretText'
 import { namesLineNumber } from './utils/namesLineNumber'
 import { nextNodeScriptState } from './utils/nextNodeScriptState'
 import { nextNodeServerState } from './utils/nextNodeServerState'
+import { nextRustBinState } from './utils/nextRustBinState'
 import { nextRustTestState } from './utils/nextRustTestState'
 import { nodeTestResultKind } from './utils/nodeTestResultKind'
 import { numberSourceLines } from './utils/numberSourceLines'
@@ -266,6 +281,7 @@ import { prepareNodeScriptStudy } from './utils/prepareNodeScriptStudy'
 import { prepareNodeServerStudy } from './utils/prepareNodeServerStudy'
 import { prepareNodeTestStudy } from './utils/prepareNodeTestStudy'
 import { prepareRepositoryStudy } from './utils/prepareRepositoryStudy'
+import { prepareRustBinStudy } from './utils/prepareRustBinStudy'
 import { prepareRustTestStudy } from './utils/prepareRustTestStudy'
 import { projectChromeExtensionHistory } from './utils/projectChromeExtensionHistory'
 import { projectChromeExtensionState } from './utils/projectChromeExtensionState'
@@ -279,6 +295,7 @@ import {
 } from './utils/projectNodeTestOutcome'
 import { projectPageLoadStatus } from './utils/projectPageLoadStatus'
 import { projectLiveExplanationForOutput } from './utils/projectResourceSecrets'
+import { projectRustBinState } from './utils/projectRustBinState'
 import { projectRustTestState } from './utils/projectRustTestState'
 import { readerNotFollowingRunRefusal } from './utils/readerNotFollowingRunRefusal'
 import { readLibraryPackageName } from './utils/readLibraryPackageName'
@@ -312,6 +329,7 @@ import { snapshotSourceHashes } from './utils/snapshotSourceHashes'
 import { startChromeExtensionHistory } from './utils/startChromeExtensionHistory'
 import { startNodeScriptHistory } from './utils/startNodeScriptHistory'
 import { startNodeServerHistory } from './utils/startNodeServerHistory'
+import { startRustBinHistory } from './utils/startRustBinHistory'
 import { startRustTestHistory } from './utils/startRustTestHistory'
 import { StorageLockHeldError } from './utils/storageLockHeldError'
 import { studyErrorNamingCause } from './utils/studyErrorNamingCause'
@@ -427,6 +445,21 @@ interface NodeServerRecordState {
   /** Why the run has no history (storage unavailable, a full store, a refused or slow start), shown beside the run's state and answered by Save; the live run goes on. */
   historyUnavailable?: string
 }
+/** What the service keeps of a `rust-bin` run beside the fields every run has. */
+interface RustBinRecordState {
+  run?: RustBinRuntime
+  prepared?: {
+    configuration: RustBinConfiguration
+    configurationHash: string
+    descriptor: ConfiguredDescriptor
+  }
+  subscription?: { dispose(): void }
+  loggedFailures: Set<string>
+  terminalFailure?: StudyError
+  /** History recorder created lazily only after learner confirmation. */
+  history?: RustBinHistoryRecorder
+  historyUnavailable?: string
+}
 /** What the service keeps of a node-script run beside the fields every run has. */
 interface NodeScriptRecordState {
   run?: NodeScriptRuntime
@@ -506,6 +539,11 @@ type RustTestStudyRecord = StudyRecord & {
   profile: typeof RUST_TEST_PROFILE
   rustTest: RustTestRecordState
 }
+/** A `rust-bin` run's record narrowed with its run state. */
+type RustBinStudyRecord = StudyRecord & {
+  profile: typeof RUST_BIN_PROFILE
+  rustBin: RustBinRecordState
+}
 /** A node-server run's record with its server state, as the narrowing {@link isNodeServerRecord} gives. */
 type NodeServerStudyRecord = StudyRecord & {
   profile: typeof NODE_SERVER_PROFILE
@@ -524,6 +562,7 @@ export type StudyRecord = StudyRecordState &
     nodeServer?: NodeServerRecordState
     nodeScript?: NodeScriptRecordState
     rustTest?: RustTestRecordState
+    rustBin?: RustBinRecordState
     chromeExtension?: ChromeExtensionRecordState
   }
 /**
@@ -678,6 +717,7 @@ const SUPPORTED_PROFILES: readonly string[] = [
   NODE_SCRIPT_PROFILE,
   CHROME_EXTENSION_PROFILE,
   RUST_TEST_PROFILE,
+  RUST_BIN_PROFILE,
 ]
 
 /** The profiles whose declaration the tool boundary takes as any object, each with the schema {@link StudyService.start} parses it with, so a refusal lists every violation and names the profile's help (D4). */
@@ -685,6 +725,7 @@ const SERVICE_PARSED_DECLARATIONS = {
   [NODE_SERVER_PROFILE]: nodeServerConfigSchema,
   [NODE_SCRIPT_PROFILE]: nodeScriptConfigSchema,
   [RUST_TEST_PROFILE]: rustTestConfigSchema,
+  [RUST_BIN_PROFILE]: rustBinConfigSchema,
 }
 
 /**
@@ -782,24 +823,45 @@ function isRustTestRecord(record: StudyRecord): record is RustTestStudyRecord {
   return record.profile === RUST_TEST_PROFILE && record.rustTest !== undefined
 }
 
-/** A history whose run is closed by one `end` and whose learning steps cite its stops, its outputs and that end: a node-script or a rust-test history, which share the script's learning material. */
+/** Gives the fields a new run's record starts with because it is a `rust-bin` run. */
+function rustBinRecordFields(profile: string) {
+  return profile === RUST_BIN_PROFILE
+    ? {
+        nodeEvents: [],
+        rustBin: { loggedFailures: new Set<string>() },
+      }
+    : {}
+}
+
+/** Narrows a run's record to a `rust-bin` run. */
+function isRustBinRecord(record: StudyRecord): record is RustBinStudyRecord {
+  return record.profile === RUST_BIN_PROFILE && record.rustBin !== undefined
+}
+
+/** A history whose run is closed by one `end` and whose learning steps cite its stops, its outputs and that end: a node-script, rust-test or rust-bin history. */
 type EndClosedHistory = Extract<
   ResolvedNodeHistory,
-  { profile: typeof NODE_SCRIPT_PROFILE | typeof RUST_TEST_PROFILE }
+  {
+    profile:
+      | typeof NODE_SCRIPT_PROFILE
+      | typeof RUST_TEST_PROFILE
+      | typeof RUST_BIN_PROFILE
+  }
 >
 
 /**
- * Tells whether a resolved history is one {@link StudyService.saveEndClosedLearning} saves, so {@link StudyService.explainNodeHistory} enters one path for the script and the Rust test profiles instead of a branch per profile.
+ * Tells whether a resolved history is one {@link StudyService.saveEndClosedLearning} saves, so {@link StudyService.explainNodeHistory} enters one path for script, Rust test and Rust binary profiles.
  * @param resolved - What {@link NodeHistoryRepository.resolve} gave for the study id, or `undefined` for an id no store holds.
- * @returns `true` for a node-script or rust-test history.
- * @example isEndClosedHistory(repository.resolve(studyId)) // => true for a Rust test history
+ * @returns `true` for a node-script, rust-test or rust-bin history.
+ * @example isEndClosedHistory(repository.resolve(studyId)) // => true for a Rust binary history
  */
 function isEndClosedHistory(
   resolved: ResolvedNodeHistory | undefined,
 ): resolved is EndClosedHistory {
   return (
     resolved?.profile === NODE_SCRIPT_PROFILE ||
-    resolved?.profile === RUST_TEST_PROFILE
+    resolved?.profile === RUST_TEST_PROFILE ||
+    resolved?.profile === RUST_BIN_PROFILE
   )
 }
 
@@ -818,12 +880,13 @@ function parseEndClosedContent(
 ) {
   const parsed = nodeScriptLearningMaterialContentSchema.safeParse(content)
   if (parsed.success) return parsed.data
-  throw (
-    foreignReferenceRefusal(
-      parsed.error,
-      profile === RUST_TEST_PROFILE ? 'Rust test' : 'script',
-    ) ?? parsed.error
-  )
+  const subject =
+    profile === RUST_BIN_PROFILE
+      ? 'Rust binary'
+      : profile === RUST_TEST_PROFILE
+        ? 'Rust test'
+        : 'script'
+  throw foreignReferenceRefusal(parsed.error, subject) ?? parsed.error
 }
 
 /**
@@ -846,18 +909,15 @@ function rustTestSealCause(
   }
 }
 
-/**
- * Builds the end the service settles in a rust-test history when it accepts the whole-run deadline before the test exited: `failed` with `RUST_TEST_FAILED` and `run-deadline`, with the declared stops the run reached and those it did not, in declared order.
- * Called by {@link StudyService.endRustTestAtDeadline}.
- * @param view - The run's view when the deadline was accepted.
- * @returns The end for {@link RustTestHistoryRecorder.settleEnd}.
- * @example rustTestDeadlineEnd(view) // => { kind: 'failed', failure: { code: 'RUST_TEST_FAILED', reason: 'run-deadline' }, stopsReached: [0], stopsNotReached: [1] }
- */
-function rustTestDeadlineEnd(view: RustTestView): RustTestEnd {
+/** Shared helper building a Rust deadline `failed` end entry for `rust-test` or `rust-bin`. */
+function rustDeadlineEnd(
+  view: Pick<RustTestView, 'stops' | 'stopsReached'>,
+  code: 'RUST_TEST_FAILED' | 'RUST_BIN_FAILED',
+): RustTestEnd & RustBinEnd {
   const declared = view.stops.map((stop) => stop.index)
   return {
     kind: 'failed',
-    failure: { code: 'RUST_TEST_FAILED', reason: 'run-deadline' },
+    failure: { code, reason: 'run-deadline' },
     stopsReached: declared.filter((index) => view.stopsReached.includes(index)),
     stopsNotReached: declared.filter(
       (index) => !view.stopsReached.includes(index),
@@ -865,12 +925,14 @@ function rustTestDeadlineEnd(view: RustTestView): RustTestEnd {
   }
 }
 
-/**
- * Refuses a rust-test start whose prerequisites are not ready, naming each gap; called by {@link StudyService.startRustTestRun} once the prerequisites answered.
- * @param prerequisites - What {@link StudyEnvironment.rustTestStartPrerequisites} or the rust-test entry of the full report gave.
- * @throws `PREREQUISITE_MISSING` with the gaps joined by spaces: the toolchain's gaps are whole sentences.
- * @example assertRustTestPrerequisitesReady({ ready: false, missing: ['lldb-dap was not found.'] }) // throws 'lldb-dap was not found.'
- */
+function rustTestDeadlineEnd(view: RustTestView): RustTestEnd {
+  return rustDeadlineEnd(view, 'RUST_TEST_FAILED')
+}
+
+function rustBinDeadlineEnd(view: RustBinView): RustBinEnd {
+  return rustDeadlineEnd(view, 'RUST_BIN_FAILED')
+}
+
 function assertRustTestPrerequisitesReady(prerequisites: {
   ready: boolean
   missing: string[]
@@ -882,17 +944,17 @@ function assertRustTestPrerequisitesReady(prerequisites: {
     )
 }
 
-/**
- * Words the end of a rust-test run whose test had not exited when the whole-run deadline passed, as the run's own failure: the run has no click and its history (when one records) ends `failed` with reason `run-deadline`, so the shared deadline error ("history only") does not apply to it; called by {@link StudyService.endRustTestAtDeadline}.
- * The error is set before the release that ends the test and its debugger, and it stays the run's error when that release cannot confirm its cleanup, so it names the stop as under way and sends the chat to the run resource's `cleanupError` and `rustTest.cleanupUnconfirmable` before a new start.
- * @returns `RUST_TEST_FAILED` with `details.reason: 'run-deadline'`, naming the limit in minutes from {@link REPOSITORY_RUN_TIMEOUT_MS}.
- * @example rustTestRunDeadlineError().details // => { reason: 'run-deadline' }
- */
-function rustTestRunDeadlineError(): StudyError {
+/** Shared builder for the whole-run deadline error of `rust-test` and `rust-bin`. */
+function buildRustRunDeadlineError(
+  code: 'RUST_TEST_FAILED' | 'RUST_BIN_FAILED',
+  label: 'Rust test' | 'Rust binary',
+  targetNoun: 'test' | 'binary',
+  blockName: 'rustTest' | 'rustBin',
+): StudyError {
   const limitMinutes = REPOSITORY_RUN_TIMEOUT_MS / MS_PER_MINUTE
   return new StudyError(
-    'RUST_TEST_FAILED',
-    `The Rust test run reached its whole-run limit of ${limitMinutes} minutes before the test exited, so Codebook is ending the test and its debugger. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and rustTest.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.`,
+    code,
+    `The ${label} run reached its whole-run limit of ${limitMinutes} minutes before the ${targetNoun} exited, so Codebook is ending the ${targetNoun} and its debugger. Read the run resource: when cleanupError names something that may still be running, end it and stop the run again; otherwise the run is released and one new run can start, and ${blockName}.cleanupUnconfirmable, when present, names a process Codebook could not check, for the learner to look for.`,
     undefined,
     undefined,
     undefined,
@@ -900,16 +962,29 @@ function rustTestRunDeadlineError(): StudyError {
   )
 }
 
-/**
- * Refuses continuation arguments that name another pause than the rust-test run's current one; called by {@link StudyService.continueRustTest} after the refusals that need no pause.
- * @param input - The continuation arguments the agent sent.
- * @param pause - The run's current pause.
- * @throws `STALE_PAUSE` unless the participant is `server` and session, thread and generation equal the pause's.
- * @example assertCurrentRustTestPause({ ...args, generation: 1 }, pauseOfGeneration2) // throws STALE_PAUSE
- */
+function rustTestRunDeadlineError(): StudyError {
+  return buildRustRunDeadlineError(
+    'RUST_TEST_FAILED',
+    'Rust test',
+    'test',
+    'rustTest',
+  )
+}
+
+function rustBinRunDeadlineError(): StudyError {
+  return buildRustRunDeadlineError(
+    'RUST_BIN_FAILED',
+    'Rust binary',
+    'binary',
+    'rustBin',
+  )
+}
+
 function assertCurrentRustTestPause(
   input: ContinueInput,
   pause: RustTestPause,
+  subject: 'Rust test' | 'Rust binary' = 'Rust test',
+  blockName: 'rustTest' | 'rustBin' = 'rustTest',
 ): void {
   if (
     input.participant !== 'server' ||
@@ -919,7 +994,7 @@ function assertCurrentRustTestPause(
   )
     throw new StudyError(
       'STALE_PAUSE',
-      'This is not the current pause of the Rust test. Copy rustTest.continueArguments from the run resource.',
+      `This is not the current pause of the ${subject}. Copy ${blockName}.continueArguments from the run resource.`,
     )
 }
 
@@ -946,6 +1021,7 @@ function ownedRunStatesOf(record: StudyRecord): OwnedRunState[] {
     record.nodeServer,
     record.nodeScript,
     record.rustTest,
+    record.rustBin,
     record.chromeExtension,
   ].filter((state) => state !== undefined)
 }
@@ -1008,6 +1084,10 @@ const SNAPSHOTLESS_PROFILE_REFUSALS: ReadonlyMap<
   [
     RUST_TEST_PROFILE,
     'Rust test stops are explained in the chat: read rustTest.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with rustTest.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a Rust test explanation is saved after the run ends through codebook_explain_node_history (codebook://help/rust-test, section save).',
+  ],
+  [
+    RUST_BIN_PROFILE,
+    'Rust binary stops are explained in the chat: read rustBin.pause in the run resource (path, line, source hash and the captured facts) and the native debugger, then continue with rustBin.continueArguments. codebook_explain and codebook_reveal take only a repository-browser snapshot, and a Rust binary explanation is saved after the run ends through codebook_explain_node_history (codebook://help/rust-bin, section save).',
   ],
   [
     NODE_SERVER_PROFILE,
@@ -1200,6 +1280,16 @@ export class StudyService {
     Promise<
       | Awaited<
           ReturnType<NodeHistoryRepository['rustTestHistories']['summarize']>
+        >
+      | undefined
+    >
+  >()
+  /** Each Rust binary history's summary read in flight, by study id. */
+  private readonly rustBinSummaryReads = new Map<
+    string,
+    Promise<
+      | Awaited<
+          ReturnType<NodeHistoryRepository['rustBinHistories']['summarize']>
         >
       | undefined
     >
@@ -1832,6 +1922,7 @@ export class StudyService {
         // Listed last so the older profiles keep their positions.
         this.nodeScriptProfileEntry(profilePrerequisites, commonPrerequisites),
         this.rustTestProfileEntry(profilePrerequisites, commonPrerequisites),
+        this.rustBinProfileEntry(profilePrerequisites, commonPrerequisites),
       ],
       capabilities: [
         'start',
@@ -2006,6 +2097,29 @@ export class StudyService {
     ]
     return describeRustTestProfile({
       ...profilePrerequisites?.[RUST_TEST_PROFILE]?.rustToolchain,
+      ready: reported.ready && missing.length === 0,
+      missing,
+    })
+  }
+
+  /** Describes the `rust-bin` profile for `codebook_status` using the passive Rust toolchain check and run factory readiness. */
+  private rustBinProfileEntry(
+    profilePrerequisites: Awaited<
+      ReturnType<StudyEnvironment['prerequisites']>
+    >['profiles'],
+    commonPrerequisites: { ready: boolean; missing: string[] },
+  ) {
+    const profilePrereq =
+      profilePrerequisites?.[RUST_BIN_PROFILE] ??
+      profilePrerequisites?.[RUST_TEST_PROFILE]
+    const reported = profilePrereq ?? commonPrerequisites
+    const missing = [...reported.missing]
+    if (!this.environment.createRustBinRun)
+      missing.push('The owned Rust binary adapter is unavailable.')
+    if (!this.repository)
+      missing.push('Repository source/book storage is unavailable.')
+    return describeRustBinProfile({
+      ...profilePrereq?.rustToolchain,
       ready: reported.ready && missing.length === 0,
       missing,
     })
@@ -2515,6 +2629,7 @@ export class StudyService {
       ...nodeServerRecordFields(intent.profile),
       ...nodeScriptRecordFields(intent.profile),
       ...rustTestRecordFields(intent.profile),
+      ...rustBinRecordFields(intent.profile),
       ...chromeExtensionRecordFields(intent.profile),
       // A reader refresh can arrive before the admission answers; until then the run is not a checkpoint candidate.
       ...(intent.profile === REPOSITORY_BROWSER_PROFILE && this.recordings
@@ -2573,12 +2688,17 @@ export class StudyService {
    * @example this.refuseWhileScriptConfirmationIsOpen() // throws while the dialog is open
    */
   private refuseWhileScriptConfirmationIsOpen(): void {
-    const asking = [...this.records.values()].find(
+    const askingScript = [...this.records.values()].find(
       (record) =>
         !record.stopped &&
         record.nodeScript?.run?.view().confirmation === 'awaiting-learner',
     )
-    if (asking) throw this.busyWhileAsking(asking, 'script-run')
+    if (askingScript) throw this.busyWhileAsking(askingScript, 'script-run')
+    const askingRustBin = [...this.records.values()].find(
+      (record) =>
+        !record.stopped && record.rustBin?.run?.view().state === 'confirming',
+    )
+    if (askingRustBin) throw this.busyWhileAsking(askingRustBin, 'rust-bin-run')
   }
 
   /**
@@ -2623,6 +2743,7 @@ export class StudyService {
           (record.profile === NODE_SERVER_PROFILE ||
             record.profile === NODE_SCRIPT_PROFILE ||
             record.profile === RUST_TEST_PROFILE ||
+            record.profile === RUST_BIN_PROFILE ||
             record.profile === CHROME_EXTENSION_PROFILE) &&
           record.stopped,
       )
@@ -2854,6 +2975,8 @@ export class StudyService {
         startedAtMs,
         signal,
       )
+    if (isRustBinRecord(record))
+      return this.continueRustBinToNextState(record, input, startedAtMs, signal)
     if (isChromeExtensionRecord(record))
       return this.continueChromeExtensionToNextState(
         record,
@@ -2987,6 +3110,7 @@ export class StudyService {
     if (isNodeScriptRecord(record))
       return this.continueNodeScript(record, input)
     if (isRustTestRecord(record)) return this.continueRustTest(record, input)
+    if (isRustBinRecord(record)) return this.continueRustBin(record, input)
     if (isChromeExtensionRecord(record))
       return this.continueChromeExtension(record, input)
     return undefined
@@ -3687,7 +3811,9 @@ export class StudyService {
     )
     await (resolved.profile === RUST_TEST_PROFILE
       ? this.refreshRustTestSummary(identity.studyId)
-      : this.refreshNodeScriptSummary(identity.studyId))
+      : resolved.profile === RUST_BIN_PROFILE
+        ? this.refreshRustBinSummary(identity.studyId)
+        : this.refreshNodeScriptSummary(identity.studyId))
     this.presentationController?.nodeHistoryLearningMaterialSaved(
       identity.studyId,
       material,
@@ -4000,6 +4126,48 @@ export class StudyService {
     await this.refreshRustTestSummary(`${this.instanceId}_${record.id}`, true)
   }
 
+  /** Whether a `rust-bin` run has a sealed verified history whose learning explanation is not yet complete. */
+  private rustBinLearningIncomplete(record: StudyRecord): boolean {
+    const history = record.rustBin?.history
+    if (history?.status !== 'sealed') return false
+    const summary = history.sealed?.summary
+    return (
+      summary?.verification === 'verified' &&
+      summary.learningCoverage !== 'complete'
+    )
+  }
+
+  /** Next actions for a `rust-bin` run resource, adding `save-node-learning` while its sealed history needs explanation. */
+  private rustBinNextActions(
+    record: StudyRecord,
+    rustBin: ReturnType<typeof projectRustBinState>,
+  ): string[] {
+    return [
+      ...rustBin.nextActions,
+      ...(this.rustBinLearningIncomplete(record) ? ['save-node-learning'] : []),
+    ]
+  }
+
+  /** Refreshes a sealed `rust-bin` history summary after material save or run resource read. */
+  private async refreshRustBinSummary(
+    studyId: string,
+    joinReadInFlight = false,
+  ): Promise<void> {
+    await this.refreshSealedSummary(
+      studyId,
+      this.recordOfStudyId(studyId)?.rustBin?.history?.sealed,
+      this.nodeHistoryRepository?.rustBinHistories,
+      this.rustBinSummaryReads,
+      joinReadInFlight,
+    )
+  }
+
+  /** Refreshes stored `rust-bin` verdicts before `readResource` serves a run resource. */
+  async refreshRustBinVerdicts(record: StudyRecord): Promise<void> {
+    if (record.profile !== RUST_BIN_PROFILE) return
+    await this.refreshRustBinSummary(`${this.instanceId}_${record.id}`, true)
+  }
+
   /**
    * Reads a sealed history's summary again into its sealed state, joining or starting the bounded read; only the latest read of a history writes its summary, so an older read that finishes last cannot overwrite a newer revision's coverage. A failed, empty or too slow read keeps the summary the seal read.
    * The one body of {@link StudyService.refreshNodeScriptSummary} and {@link StudyService.refreshRustTestSummary}.
@@ -4279,6 +4447,7 @@ export class StudyService {
       record.profile === NODE_SERVER_PROFILE ||
       record.profile === NODE_SCRIPT_PROFILE ||
       record.profile === RUST_TEST_PROFILE ||
+      record.profile === RUST_BIN_PROFILE ||
       record.profile === CHROME_EXTENSION_PROFILE ||
       historyExclusionState(record.historyExcluded) !== 'kept'
     )
@@ -4793,6 +4962,14 @@ export class StudyService {
           hasError: Boolean(record.error),
         })
       : undefined
+    const rustBin = isRustBinRecord(record)
+      ? projectRustBinState({
+          ...viewRun,
+          view: record.rustBin.run?.view(),
+          itemId: record.rustBin.prepared?.descriptor.itemId,
+          hasError: Boolean(record.error),
+        })
+      : undefined
     // An extension run's state, actions, pauses and observation come from its run (SR17).
     const extension = isChromeExtensionRecord(record)
       ? projectChromeExtensionState({
@@ -4956,17 +5133,19 @@ export class StudyService {
           ]
         : rust
           ? this.rustTestNextActions(record, rust)
-          : server
-            ? [
-                ...server.nextActions,
-                // A server history whose learning material does not yet cover it asks for codebook_explain_node_history, as a test run's does.
-                ...(this.nodeServerLearningIncomplete(record)
-                  ? ['save-node-learning']
-                  : []),
-              ]
-            : record.cleanupError && !record.stopped
-              ? ['stop']
-              : availableActions
+          : rustBin
+            ? this.rustBinNextActions(record, rustBin)
+            : server
+              ? [
+                  ...server.nextActions,
+                  // A server history whose learning material does not yet cover it asks for codebook_explain_node_history, as a test run's does.
+                  ...(this.nodeServerLearningIncomplete(record)
+                    ? ['save-node-learning']
+                    : []),
+                ]
+              : record.cleanupError && !record.stopped
+                ? ['stop']
+                : availableActions
     // The words of a version 3 run's progress, for the chat as for the status item (DES-5).
     const operationStatus = describeOperationStatus(
       runtime?.operations,
@@ -5242,6 +5421,9 @@ export class StudyService {
         : {}),
       ...(rust && isRustTestRecord(record)
         ? this.rustTestMaterial(record, rust)
+        : {}),
+      ...(rustBin && isRustBinRecord(record)
+        ? this.rustBinMaterial(record, rustBin)
         : {}),
       ...(extension && isChromeExtensionRecord(record)
         ? this.chromeExtensionMaterial(record, extension)
@@ -5537,6 +5719,37 @@ export class StudyService {
     }
   }
 
+  /** Projects the run resource fields replaced by a `rust-bin` run (`state`, `rustBin` block, history verdicts, manifest URI, error). */
+  private rustBinMaterial(
+    record: RustBinStudyRecord,
+    rustBin: ReturnType<typeof projectRustBinState>,
+  ) {
+    const prepared = record.rustBin.prepared
+    return {
+      state: rustBin.state,
+      finalOutcome:
+        record.stopped || record.error
+          ? ('not-demonstrated' as const)
+          : ('pending-teardown' as const),
+      runtimeState: rustBin.state,
+      runtimeRunId: record.rustBin.run?.id,
+      rustBin: rustBin.rustBin && {
+        ...rustBin.rustBin,
+        configurationHash: prepared?.configurationHash,
+        ...projectNodeServerHistory({
+          studyId: `${this.instanceId}_${record.id}`,
+          recorder: record.rustBin.history,
+          unavailable: record.rustBin.historyUnavailable,
+          historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
+          released: record.stopped,
+        }),
+      },
+      manifestUri: prepared ? this.uri(record.id, 'manifest') : undefined,
+      manifestHash: prepared?.configurationHash,
+      error: record.error?.describe(),
+    }
+  }
+
   /**
    * The declaration and hash a chrome-extension run's manifest resource serves: click input texts shown as `[pending]` until typed, masked when secret, with the hash over the canonical redacted form.
    * Called by {@link chromeExtensionMaterial} and the manifest resource.
@@ -5716,6 +5929,7 @@ export class StudyService {
       this.adoptNodeServerFailure(record)
       this.adoptNodeScriptEnd(record)
       this.adoptRustTestEnd(record)
+      this.adoptRustBinEnd(record)
       this.adoptChromeExtensionEnd(record)
       const evidenceFailure = record.runtime?.evidence.failure
       if (evidenceFailure) {
@@ -5792,6 +6006,7 @@ export class StudyService {
     if (this.endNodeServerAtDeadline(record)) return
     // A Rust test run ends at the deadline by its own rule: a test that exited is released without an error, one still on its way gets the run's own deadline error.
     if (this.endRustTestAtDeadline(record)) return
+    if (this.endRustBinAtDeadline(record)) return
     // A script run bounds itself by the same deadline and ends as a `run-deadline` limit, not as an error.
     if (record.nodeScript?.run) return
     record.error ??= new StudyError(
@@ -5845,6 +6060,23 @@ export class StudyService {
     state.terminalFailure ??= rustTestRunDeadlineError()
     // Before the run exists nothing was recorded: the seal derives the same failed end from the terminal cause.
     if (view) state.history?.settleEnd(rustTestDeadlineEnd(view))
+    return true
+  }
+
+  /** Ends a `rust-bin` run when the whole-run deadline passes: exited binaries release cleanly; in-flight runs fail with `run-deadline`. */
+  private endRustBinAtDeadline(record: StudyRecord): boolean {
+    const state = record.rustBin
+    if (!state) return false
+    const view = state.run?.view()
+    if (view?.outcome) {
+      void this.stopRecord(record).catch((error) => {
+        this.failByRelease(record, error)
+      })
+      return true
+    }
+    record.error ??= rustBinRunDeadlineError()
+    state.terminalFailure ??= rustBinRunDeadlineError()
+    if (view) state.history?.settleEnd(rustBinDeadlineEnd(view))
     return true
   }
 
@@ -6436,6 +6668,7 @@ export class StudyService {
       return this.prepareNodeScript(record)
     if (record.profile === RUST_TEST_PROFILE)
       return this.prepareRustTest(record)
+    if (record.profile === RUST_BIN_PROFILE) return this.prepareRustBin(record)
     return this.prepareChromeExtension(record)
   }
 
@@ -6721,6 +6954,7 @@ export class StudyService {
       await this.sealNodeServerHistory(record)
       await this.sealNodeScriptHistory(record)
       await this.sealRustTestHistory(record)
+      await this.sealRustBinHistory(record)
       // A root listing that was not released is the run's to release: one still running fails this stop, so the run stays unstopped, the next start answers BUSY, and the next stop tries again.
       if (record.unreleasedListings)
         await releaseVitestListings(record.unreleasedListings)
@@ -7060,6 +7294,11 @@ export class StudyService {
         'INVALID_CONFIGURATION',
         'A rust-test run has no actions: the test starts by itself once Codebook compiled it, and nothing was sent. Read the run, continue its pauses and stop it.',
       )
+    if (isRustBinRecord(record))
+      throw new StudyError(
+        'INVALID_CONFIGURATION',
+        'A rust-bin run has no actions: the binary starts by itself once the learner confirms it and Codebook compiles it. Read the run, continue its pauses and stop it.',
+      )
     return input.action === REPOSITORY_OPERATION_ACTION
       ? this.sendOperation(record, input)
       : this.action(input)
@@ -7208,14 +7447,16 @@ export class StudyService {
    */
   private busyWhileAsking(
     record: StudyRecord,
-    question: 'secret' | 'saved-session-operations' | 'script-run',
+    question:
+      'secret' | 'saved-session-operations' | 'script-run' | 'rust-bin-run',
   ): StudyError {
-    const subject =
-      question === 'secret'
-        ? 'a secret'
-        : question === 'script-run'
-          ? 'to confirm running a script'
-          : 'to confirm the operations of this run'
+    const subjects = {
+      secret: 'a secret',
+      'script-run': 'to confirm running a script',
+      'rust-bin-run': 'to confirm running a Rust binary',
+      'saved-session-operations': 'to confirm the operations of this run',
+    } as const
+    const subject = subjects[question]
     return new StudyError(
       'BUSY',
       `The learner is being asked ${subject}. Do not retry this request; wait, then read the run.`,
@@ -8121,8 +8362,12 @@ export class StudyService {
     record: StudyRecord,
     failure: { code: string; message: string },
   ): void {
-    const logged = (record.nodeServer ?? record.nodeScript ?? record.rustTest)
-      ?.loggedFailures
+    const logged = (
+      record.nodeServer ??
+      record.nodeScript ??
+      record.rustTest ??
+      record.rustBin
+    )?.loggedFailures
     const identity = `${failure.code}\u0000${failure.message}`
     if (!logged || logged.has(identity)) return
     logged.add(identity)
@@ -9265,32 +9510,81 @@ export class StudyService {
           )
   }
 
+  /** Starts either a `rust-test` or `rust-bin` history within its bound and stores either its recorder or unavailability cause. */
+  private async beginRustRunHistory<TConfig, TRecorder>(
+    record: StudyRecord,
+    runRoots: CauseRoots,
+    state: {
+      prepared?: {
+        configuration: TConfig
+        configurationHash: string
+        descriptor: ConfiguredDescriptor
+      }
+      history?: TRecorder
+      historyUnavailable?: string
+    },
+    startHistory: (
+      input: ReturnType<StudyService['nodeHistoryStartOptions']> & {
+        run: {
+          instanceId: string
+          runId: string
+          createdAtMs: number
+          question: string
+          configuration: TConfig
+          configurationHash: string
+        }
+      },
+    ) => Promise<{ recorder: TRecorder } | { unavailable: string }>,
+  ): Promise<void> {
+    if (!state.prepared) return
+    const begun = await startHistory({
+      ...this.nodeHistoryStartOptions(record, runRoots),
+      run: {
+        instanceId: this.instanceId,
+        runId: record.id,
+        createdAtMs: record.createdAt,
+        question: state.prepared.descriptor.nodeTitle,
+        configuration: state.prepared.configuration,
+        configurationHash: state.prepared.configurationHash,
+      },
+    })
+    if ('recorder' in begun) state.history = begun.recorder
+    else state.historyUnavailable = begun.unavailable
+  }
+
+  /** Adopts a Rust run's own `runFailure` onto `record.error` and triggers one clean release. */
+  private adoptRustRunFailure(
+    record: StudyRecord,
+    runFailure: StudyError | undefined,
+  ): void {
+    // A release that failed waits for an explicit retry, so a later change of the run starts no second one.
+    if (!runFailure || record.stopped || record.stopping || record.cleanupError)
+      return
+    if (!record.error) {
+      record.error = this.sanitizedError(runFailure)
+      this.logNodeServerFailure(record, record.error)
+    }
+    void this.stopRecord(record).catch((error) => {
+      this.failByRelease(record, error)
+    })
+  }
+
   /**
    * Starts the history of a rust-test run, within its bound, right before the run is created (so before Cargo plans and builds); a failure of any kind leaves the live run running and is kept as the cause the run resource shows and Save answers.
    * @param record - The rust-test run, whose configuration was pinned.
    * @param runRoots - The run's frozen private roots, shared with the run itself.
    * @example await this.beginRustTestHistory(record, this.causeRoots)
    */
-  private async beginRustTestHistory(
+  private beginRustTestHistory(
     record: RustTestStudyRecord,
     runRoots: CauseRoots,
   ): Promise<void> {
-    const state = record.rustTest
-    if (!state.prepared) return
-    const { configuration, configurationHash, descriptor } = state.prepared
-    const begun = await startRustTestHistory({
-      ...this.nodeHistoryStartOptions(record, runRoots),
-      run: {
-        instanceId: this.instanceId,
-        runId: record.id,
-        createdAtMs: record.createdAt,
-        question: descriptor.nodeTitle,
-        configuration,
-        configurationHash,
-      },
-    })
-    if ('recorder' in begun) state.history = begun.recorder
-    else state.historyUnavailable = begun.unavailable
+    return this.beginRustRunHistory(
+      record,
+      runRoots,
+      record.rustTest,
+      startRustTestHistory,
+    )
   }
 
   /**
@@ -9328,17 +9622,7 @@ export class StudyService {
    */
   private adoptRustTestEnd(record: StudyRecord): void {
     this.sealRustTestHistoryAtEnd(record)
-    const runFailure = record.rustTest?.run?.view().runFailure
-    // A release that failed waits for an explicit retry, so a later change of the run starts no second one.
-    if (!runFailure || record.stopped || record.stopping || record.cleanupError)
-      return
-    if (!record.error) {
-      record.error = this.sanitizedError(runFailure)
-      this.logNodeServerFailure(record, record.error)
-    }
-    void this.stopRecord(record).catch((error) => {
-      this.failByRelease(record, error)
-    })
+    this.adoptRustRunFailure(record, record.rustTest?.run?.view().runFailure)
   }
 
   /**
@@ -9464,6 +9748,207 @@ export class StudyService {
     this.adoptRustTestEnd(record)
     const view = record.rustTest.run?.view()
     return nextRustTestState(view, generationBefore, {
+      failed: Boolean(record.error || view?.runFailure),
+      ended: Boolean(
+        record.stopping ||
+        record.stopped ||
+        record.cleanupError ||
+        this.stopping,
+      ),
+    })
+  }
+
+  // ---------------------------------------------------------------- rust-bin
+
+  /** Prepares a `rust-bin` run asynchronously: workspace trust, cited `.rs` stop pinning, passive Rust toolchain check, confirmation modal, lazy post-confirmation history start, `cargo build --bin`, and `codebook-lldb` launch. */
+  private async prepareRustBin(record: StudyRecord): Promise<void> {
+    if (!isRustBinRecord(record)) return
+    await this.prepareNodeRecord(record, () => this.startRustBinRun(record))
+  }
+
+  private async startRustBinRun(record: RustBinStudyRecord): Promise<void> {
+    this.assertReaderFollowsRun(record)
+    this.environment.assertWorkspace?.()
+    if (!this.repository)
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        'Repository source/book storage is unavailable in this editor.',
+      )
+    const state = record.rustBin
+    state.prepared = await prepareRustBinStudy(
+      record.configuration,
+      this.repository,
+      this.preparationControl(record),
+      this.now,
+    )
+    this.environment.assertWorkspace?.()
+    assertRustTestPrerequisitesReady(await this.rustBinStartPrerequisites())
+    const run = await this.createRecordedRustBinRun(record, state.prepared)
+    if (!run) return
+    state.run = run
+    state.subscription = run.onDidChange(() => this.adoptRustBinEnd(record))
+    if (this.stopping || record.stopping) return
+    await run.prepare()
+    record.prepared = true
+  }
+
+  /** Creates a `rust-bin` run with a lazy `onConfirmed` hook so `rust-bins.v1/` is created on disk only after explicit learner consent. */
+  private async createRecordedRustBinRun(
+    record: RustBinStudyRecord,
+    prepared: NonNullable<RustBinRecordState['prepared']>,
+  ): Promise<RustBinRuntime | undefined> {
+    if (!this.environment.createRustBinRun)
+      throw new StudyError(
+        'PREREQUISITE_MISSING',
+        'The owned Rust binary adapter is unavailable.',
+      )
+    if (this.stopping || record.stopping) return undefined
+    const runRoots = this.causeRoots
+    return this.environment.createRustBinRun(
+      prepared.configuration,
+      this.nodeRunJournal(record, runRoots),
+      prepared.descriptor.sources,
+      record.id,
+      runRoots,
+      async () => {
+        if (this.stopping || record.stopping) return undefined
+        await this.beginRustBinHistory(record, runRoots)
+        if (this.stopping || record.stopping) return undefined
+        return record.rustBin.history?.sink
+      },
+    )
+  }
+
+  private rustBinStartPrerequisites() {
+    if (this.environment.rustBinStartPrerequisites)
+      return this.environment.rustBinStartPrerequisites()
+    if (this.environment.rustTestStartPrerequisites)
+      return this.environment.rustTestStartPrerequisites()
+    return this.environment
+      .prerequisites()
+      .then(
+        (reported) =>
+          reported.profiles?.[RUST_BIN_PROFILE] ??
+          reported.profiles?.[RUST_TEST_PROFILE] ??
+          reported,
+      )
+  }
+
+  private beginRustBinHistory(
+    record: RustBinStudyRecord,
+    runRoots: CauseRoots,
+  ): Promise<void> {
+    return this.beginRustRunHistory(
+      record,
+      runRoots,
+      record.rustBin,
+      startRustBinHistory,
+    )
+  }
+
+  private async sealRustBinHistory(record: StudyRecord): Promise<void> {
+    const state = record.rustBin
+    const cause: RustBinSealCause | undefined = rustTestSealCause(
+      state?.terminalFailure ?? state?.run?.view().runFailure,
+    )
+    await state?.history?.seal(cause, this.nodeServerHistorySealBoundMs)
+  }
+
+  private sealRustBinHistoryAtEnd(record: StudyRecord): void {
+    const ended = RUST_BIN_ENDED_STATES.has(
+      record.rustBin?.run?.view().state ?? 'preparing',
+    )
+    if (ended) void this.sealRustBinHistory(record)
+  }
+
+  private adoptRustBinEnd(record: StudyRecord): void {
+    this.sealRustBinHistoryAtEnd(record)
+    this.adoptRustRunFailure(record, record.rustBin?.run?.view().runFailure)
+  }
+
+  private async continueRustBin(
+    record: RustBinStudyRecord,
+    input: ContinueInput,
+  ) {
+    const { run, pause } = this.currentRustBinPause(record)
+    assertCurrentRustTestPause(input, pause, 'Rust binary', 'rustBin')
+    await run.continue({
+      sessionId: input.sessionId,
+      threadId: input.threadId,
+      generation: input.generation,
+    })
+    return { accepted: true, runUri: this.uri(record.id) }
+  }
+
+  private currentRustBinPause(record: RustBinStudyRecord): {
+    run: RustBinRuntime
+    pause: RustTestPause
+  } {
+    const run = record.rustBin.run
+    const view = run?.view()
+    if (view?.heldPause)
+      throw new StudyError(
+        'LEARNER_PAUSED',
+        'The Rust binary is paused by the learner in the native debugger, which Codebook never resumes. Ask the learner to continue it there, then read the run.',
+      )
+    if (this.hasRustBinRunEnded(record, view))
+      throw new StudyError(
+        'STALE_PAUSE',
+        'The Rust binary run is ending or has ended, so this pause is historical and cannot be resumed.',
+      )
+    if (!run)
+      throw new StudyError(
+        'NO_PAUSE',
+        'The Rust binary run is not started yet, so nothing is paused. Read the run resource until it is running.',
+      )
+    const pause = view?.pause
+    if (!pause)
+      throw new StudyError(
+        'NO_PAUSE',
+        'The Rust binary is not paused at a declared stop. Read the run resource; continue only a pause it shows.',
+      )
+    return { run, pause }
+  }
+
+  private hasRustBinRunEnded(
+    record: RustBinStudyRecord,
+    view: RustBinView | undefined,
+  ): boolean {
+    return Boolean(
+      record.stopping ||
+      record.stopped ||
+      record.error ||
+      record.cleanupError ||
+      view?.outcome ||
+      this.now() >= record.deadlineAt,
+    )
+  }
+
+  private async continueRustBinToNextState(
+    record: RustBinStudyRecord,
+    input: ContinueInput,
+    startedAtMs: number,
+    signal?: AbortSignal,
+  ) {
+    const generationBefore = record.rustBin.run?.view().pauseGeneration ?? 0
+    const receipt = await this.continue(input)
+    if (input.answer !== 'next') return receipt
+    const next = await this.waitForContinuation(
+      () => this.nextRustBinStep(record, generationBefore),
+      startedAtMs,
+      signal,
+    )
+    return { ...receipt, ...(next && { next }), state: this.state(record) }
+  }
+
+  private nextRustBinStep(
+    record: RustBinStudyRecord,
+    generationBefore: number,
+  ) {
+    this.expireAtDeadline(record)
+    this.adoptRustBinEnd(record)
+    const view = record.rustBin.run?.view()
+    return nextRustBinState(view, generationBefore, {
       failed: Boolean(record.error || view?.runFailure),
       ended: Boolean(
         record.stopping ||

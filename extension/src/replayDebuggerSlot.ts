@@ -42,10 +42,10 @@ function maskedFactsOfStop(
   return masked
 }
 
-/** The words a server, script or Rust test stop adds to its debugger thread, as {@link NodeRecordedSourceMessage} names them. */
+/** The words a server, script, Rust test or Rust binary stop adds to its debugger thread, as {@link NodeRecordedSourceMessage} names them. */
 type ServerStopThread = Pick<
   Extract<NodeRecordedSourceMessage, { kind: 'thread' }>,
-  'server' | 'script' | 'rustTest'
+  'server' | 'script' | 'rustTest' | 'rustBin'
 >
 
 /**

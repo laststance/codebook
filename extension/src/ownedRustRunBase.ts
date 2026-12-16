@@ -51,7 +51,7 @@ import type {
 } from './vscodeRustLldbDebugger'
 
 /** Common sink surface shared by `RustTestHistorySink` and `RustBinHistorySink`. */
-export type BaseRustHistorySink = {
+type BaseRustHistorySink = {
   output(elapsedMs: number, channel: 'stdout' | 'stderr', text: string): void
   stop(
     elapsedMs: number,
@@ -71,7 +71,7 @@ export type BaseRustHistorySink = {
 }
 
 /** Shared constructor inputs passed by both `OwnedRustTestRun` and `OwnedRustBinRun`. */
-export type SharedRustRunInput = {
+type SharedRustRunInput = {
   runId: string
   workspace: string
   configuration: {
@@ -93,7 +93,7 @@ export type SharedRustRunInput = {
 }
 
 /** Profile-specific parameters supplied to {@link OwnedRustRunBase}. */
-export type RustRunProfileConfig = {
+type RustRunProfileConfig = {
   runTimeoutMs: number
   subjectNoun: 'test' | 'binary'
   failureCode: 'RUST_TEST_FAILED' | 'RUST_BIN_FAILED'

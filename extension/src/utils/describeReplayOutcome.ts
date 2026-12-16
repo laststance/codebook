@@ -2,7 +2,8 @@ import { NODE_LEARNING_SAVE_ACTION } from './describeNodeLearningSave'
 import { stripTerminalControls } from './stripTerminalControls'
 
 /** The kind of replay a Save notice calls the saved study. */
-export type ReplayLabel = 'Server' | 'Extension' | 'Script' | 'Rust test'
+export type ReplayLabel =
+  'Server' | 'Extension' | 'Script' | 'Rust test' | 'Rust binary'
 
 /** The three notices that end a Save whose history was sealed and read. */
 export type ProfileSaveOutcome =

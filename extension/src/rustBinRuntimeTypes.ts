@@ -30,12 +30,6 @@ export const RUST_BIN_ENDED_STATES: ReadonlySet<RustBinState> = new Set([
   'stopped',
 ])
 
-/** Resolved Cargo binary target reported once planning succeeds. */
-export type RustBinTarget = {
-  packageName: string
-  binName: string
-}
-
 /** Observed natural exit of a `rust-bin` process strictly from DAP `exited` (`exitCode: number | null`). */
 export type RustBinOutcome = {
   exitCode: number | null

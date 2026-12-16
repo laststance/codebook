@@ -21,7 +21,7 @@ import { repositoryPosixPath } from './repositoryPosixPath'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 
 /** Cargo `--message-format=json` `compiler-artifact` line shape shared by `rust-test` and `rust-bin` builders. */
-export const cargoCompilerArtifactSchema = z.object({
+const cargoCompilerArtifactSchema = z.object({
   reason: z.literal('compiler-artifact'),
   package_id: z.string(),
   target: z.object({
@@ -36,10 +36,10 @@ export const cargoCompilerArtifactSchema = z.object({
 })
 
 /** Validated Cargo `compiler-artifact` JSON entry. */
-export type CargoCompilerArtifact = z.infer<typeof cargoCompilerArtifactSchema>
+type CargoCompilerArtifact = z.infer<typeof cargoCompilerArtifactSchema>
 
 /** Declared stop input before workspace verification. */
-export type DeclaredRustStop = {
+type DeclaredRustStop = {
   path: string
   hash: string
   line: number
@@ -48,7 +48,7 @@ export type DeclaredRustStop = {
 }
 
 /** Injectable dependencies for {@link runCargoMetadataCommand} and {@link runCargoArtifactBuild}. */
-export type CargoCommandDependencies = {
+type CargoCommandDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
@@ -64,7 +64,7 @@ export type CargoCommandDependencies = {
  * @returns The validated artifact entry, or `undefined` when the line is not a `compiler-artifact` JSON message.
  * @example parseCargoCompilerArtifactLine('{"reason":"compiler-artifact",...}') // => CargoCompilerArtifact
  */
-export function parseCargoCompilerArtifactLine(
+function parseCargoCompilerArtifactLine(
   line: string,
 ): CargoCompilerArtifact | undefined {
   if (!line.startsWith('{')) return undefined

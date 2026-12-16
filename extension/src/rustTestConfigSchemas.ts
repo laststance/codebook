@@ -29,7 +29,7 @@ export const cargoNameSchema = z
     'Use a Cargo package or target name of letters, digits, "_" or "-", never starting with "-".',
   )
 
-export const rustSourcePathSchema = repositoryPathSchema
+const rustSourcePathSchema = repositoryPathSchema
   .refine(
     (path) => path.endsWith('.rs'),
     'Select a Rust source file ending with ".rs".',

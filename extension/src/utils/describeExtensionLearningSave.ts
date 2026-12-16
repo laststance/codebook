@@ -12,12 +12,12 @@ import { stripTerminalControls } from './stripTerminalControls'
 
 /** What the words of a structured-history run's Save name: an extension run (pauses, frames, result), a script run (stops, output, end) or a Rust test run (stops, output, result). */
 export type StructuredSaveWords = {
-  noun: 'extension' | 'script' | 'Rust test'
+  noun: 'extension' | 'script' | 'Rust test' | 'Rust binary'
   label: ReplayLabel
   /** What the replay keeps, for the recording tooltip. */
   recorded: string
   /** What the question counts beside the stops, as `result recorded` or `no result recorded yet, so the result will not be saved`. */
-  outcomeName: 'result' | 'end'
+  outcomeName: 'result' | 'end' | 'exit result'
   /** What Save does once the history is sealed, for the finished item's tooltip: an extension or script run has ended by then, a Rust test run may still hold its output terminal. */
   finishedTooltip: string
 }

@@ -274,7 +274,8 @@ function describeSignInBody(
  */
 export function describeServerPosition(
   event: ServerReplayEvent,
-  model: Pick<ServerReplayModel, 'repeatedStops'>,
+  model: Pick<ServerReplayModel, 'repeatedStops'> &
+    Partial<Pick<ServerReplayModel, 'header'>>,
 ): string {
   const time = `${formatEventSeconds(event.elapsedMs)} s`
   switch (event.type) {
@@ -293,7 +294,7 @@ export function describeServerPosition(
     case 'request-failed':
       return `Request failed: ${event.code} · ${time}`
     case 'end':
-      return `${describeRunEndHeadline(event)} · ${time}`
+      return `${describeRunEndHeadline(event, model.header?.profile)} · ${time}`
   }
 }
 
@@ -353,6 +354,7 @@ const NO_ANSWER_WORDS: Record<ServerReplayModel['header']['profile'], string> =
     'node-server': 'No response recorded',
     'node-script': 'No end recorded',
     'rust-test': 'No result recorded',
+    'rust-bin': 'No exit recorded',
   }
 
 /**
@@ -368,8 +370,8 @@ export function describeServerAnswer(
 ): string {
   if (terminal?.type === 'response')
     return `${NODE_SERVER_REPLAY_TEXT.eventResult} ${terminal.status}`
-  // A script or Rust test replay answers with how its run ended.
-  if (terminal?.type === 'end') return describeRunEndHeadline(terminal)
+  // A script, Rust test or Rust binary replay answers with how its run ended.
+  if (terminal?.type === 'end') return describeRunEndHeadline(terminal, profile)
   if (terminal?.type === 'sign-in')
     return `Sign-in failed: ${terminal.code ?? 'unknown'}`
   if (terminal) return `Request failed: ${terminal.code}`
@@ -386,7 +388,8 @@ export function describeServerAnswer(
  */
 export function describeServerEventRow(
   event: ServerReplayEvent,
-  model: Pick<ServerReplayModel, 'repeatedStops'>,
+  model: Pick<ServerReplayModel, 'repeatedStops'> &
+    Partial<Pick<ServerReplayModel, 'header'>>,
 ): ServerReplayEventRow {
   const time = `${formatEventSeconds(event.elapsedMs)} s`
   switch (event.type) {
@@ -434,8 +437,8 @@ export function describeServerEventRow(
       }
     case 'end':
       return {
-        heading: `${describeRunEndHeadline(event)} · ${time}`,
-        body: describeRunEndRegion(event).note ?? '',
+        heading: `${describeRunEndHeadline(event, model.header?.profile)} · ${time}`,
+        body: describeRunEndRegion(event, model.header?.profile).note ?? '',
       }
   }
 }

@@ -2,15 +2,17 @@ import type { NodeScriptHistoryRecorder } from '../nodeScriptHistoryRecorder'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryRecorder } from '../nodeServerHistoryRecorder'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
+import type { RustBinHistoryRecorder } from '../rustBinHistoryRecorder'
 import type { RustTestHistoryRecorder } from '../rustTestHistoryRecorder'
 
-/** What {@link projectNodeServerHistory} reads of a server, script or Rust test run's history. */
+/** What {@link projectNodeServerHistory} reads of a server, script, Rust test or Rust binary run's history. */
 type NodeServerHistoryProjectionInput = {
   studyId: string
   recorder:
     | NodeServerHistoryRecorder
     | NodeScriptHistoryRecorder
     | RustTestHistoryRecorder
+    | RustBinHistoryRecorder
     | undefined
   /** Why no history started, when none did. */
   unavailable: string | undefined

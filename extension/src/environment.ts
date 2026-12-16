@@ -68,6 +68,7 @@ import { createLearnerSecretAsker } from './utils/createLearnerSecretAsker'
 import { createMemoryOrphanStore } from './utils/createMemoryOrphanStore'
 import { createNodeScriptRunAsker } from './utils/createNodeScriptRunAsker'
 import { createNodeServerRunUtilities } from './utils/createNodeServerRunUtilities'
+import { createRustBinRunAsker } from './utils/createRustBinRunAsker'
 import { createRustToolchainStatusCheck } from './utils/createRustToolchainStatusCheck'
 import { createSavedSessionOperationsAsker } from './utils/createSavedSessionOperationsAsker'
 import { createViteLibraryRunAsker } from './utils/createViteLibraryRunAsker'
@@ -496,6 +497,21 @@ export async function createEnvironment(
         `Codebook did not run the script: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
       ),
   )
+  // One asker for the window's life: a rust-bin run asks before Cargo compiles or executes the binary.
+  const confirmRustBinRun = createRustBinRunAsker(
+    (message, detail, ...items) =>
+      vscode.window.showWarningMessage(
+        message,
+        { modal: true, detail },
+        ...items,
+      ),
+    (shortRunId) =>
+      void showPlainNotice(
+        vscode.window,
+        'information',
+        `Codebook did not build or run the Rust binary: run ${shortRunId} already ended before the question was answered. Ask the chat to start a new run if you still want it.`,
+      ),
+  )
   // One asker for the window's life: a Vite library run asks before it builds anything.
   const confirmViteLibraryRun = createViteLibraryRunAsker(
     (message, detail, ...items) =>
@@ -726,6 +742,10 @@ export async function createEnvironment(
             workspaceIdentityGaps(workspace),
             rustToolchain,
           ),
+          'rust-bin': rustTestReadinessOf(
+            workspaceIdentityGaps(workspace),
+            rustToolchain,
+          ),
           'chrome-extension': (() => {
             // The editor's gaps (a disabled js-debug, a workspace mismatch) count; the Node executable does not.
             const gaps = chromeExtensionGaps(
@@ -828,6 +848,13 @@ export async function createEnvironment(
       return { ready: missing.length === 0, missing }
     },
     async rustTestStartPrerequisites() {
+      const { ready, missing } = rustTestReadinessOf(
+        workspaceIdentityGaps(workspace),
+        await checkRustToolchain(),
+      )
+      return { ready, missing }
+    },
+    async rustBinStartPrerequisites() {
       const { ready, missing } = rustTestReadinessOf(
         workspaceIdentityGaps(workspace),
         await checkRustToolchain(),
@@ -1030,6 +1057,42 @@ export async function createEnvironment(
         // Both are optional for the run: it reads an absent one and an undefined one alike.
         privateRoots,
         history,
+        runClock: {
+          now: () => performance.now(),
+          set: REAL_DEADLINE_TIMERS.set,
+        },
+      })
+    },
+    async createRustBinRun(
+      configuration,
+      record,
+      citedSources,
+      runId,
+      privateRoots,
+      onConfirmed,
+    ) {
+      if (requireWorkspace() !== workspace)
+        throw new StudyError(
+          'STALE_INSTANCE',
+          'Workspace identity changed before the Rust binary run.',
+        )
+      const [{ OwnedRustBinRun }, { VscodeRustLldbDebugger }] =
+        await Promise.all([
+          import('./ownedRustBinRun.js'),
+          import('./vscodeRustLldbDebugger.js'),
+        ])
+      return new OwnedRustBinRun({
+        runId,
+        workspace,
+        configuration,
+        citedSources,
+        record,
+        confirmRun: confirmRustBinRun,
+        onConfirmed,
+        debugger: new VscodeRustLldbDebugger(lldbAdapterHost),
+        editor: vscode,
+        prepareOutputTerminalPlace: presentation?.prepareOutputTerminalPlace,
+        privateRoots,
         runClock: {
           now: () => performance.now(),
           set: REAL_DEADLINE_TIMERS.set,

@@ -94,7 +94,7 @@ export type RustBinExecutionPlan = {
 }
 
 /** Injectable dependencies for {@link planRustBinExecution}. */
-export type PlanRustBinDependencies = {
+type PlanRustBinDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv

@@ -8,7 +8,7 @@ import {
   buildRustTestHistoryHeader,
   type RustTestHistoryHeaderInput,
 } from './buildRustTestHistoryHeader'
-import { readRepositoryRevision } from './readRepositoryRevision'
+import { buildRustHistoryBeginOptions } from './rustHistoryShared'
 import type { CauseRoots } from './sanitizeCause'
 
 /** What {@link startRustTestHistory} needs of the run and the service; the option names beside `run` are {@link startNodeScriptHistory}'s, so one helper of the service fills both. */
@@ -51,24 +51,11 @@ export async function startRustTestHistory(
   const { repository } = input
   if (!repository)
     return { unavailable: 'learning storage is unavailable in this editor.' }
-  return RustTestHistoryRecorder.begin({
-    start: async () =>
-      repository.rustTestHistories.start(
-        buildRustTestHistoryHeader({
-          ...input.run,
-          workspaceKey: repository.rustTestHistories.workspaceKey,
-          repositoryRevision: await readRepositoryRevision(input.workspace),
-          hideRoots: input.hideRoots,
-        }),
-      ),
-    describeCause: input.describeCause,
-    sink: {
-      sanitize: input.hideRoots,
-      roots: input.roots,
-      onFault: input.onFault,
-      onAppendFailed: input.onAppendFailed,
-    },
-    summarize: (studyId) => repository.rustTestHistories.summarize(studyId),
-    startBoundMs: input.startBoundMs,
-  })
+  return RustTestHistoryRecorder.begin(
+    buildRustHistoryBeginOptions(
+      repository.rustTestHistories,
+      input,
+      buildRustTestHistoryHeader,
+    ),
+  )
 }

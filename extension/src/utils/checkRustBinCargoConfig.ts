@@ -25,7 +25,7 @@ const { parse }: typeof SmolToml = require('smol-toml')
 const HOST_TRIPLE_PATTERN = /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_.]+){1,4}$/
 
 /** Dependencies injectable into {@link probeRustHostTriple} and {@link inspectRustBinCargoConfig}. */
-export type CargoConfigCheckDependencies = {
+type CargoConfigCheckDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv

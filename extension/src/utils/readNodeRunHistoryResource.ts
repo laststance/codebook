@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import type {
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
+  RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
 } from '../constants'
 import { StudyError } from '../errors'
@@ -16,6 +17,8 @@ import type {
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
+import type { RustBinHistoryEntry } from '../rustBinHistorySchemas'
+import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
 import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 
@@ -71,7 +74,7 @@ export function leanEvidenceEvent(
  * @example leanEndClosedRunEvent(endEntry) // => { sequence: 6, type: 'end', elapsedMs: 900, kind: 'exited', verdict, stopsReached: [0], stopsNotReached: [] }
  */
 export function leanEndClosedRunEvent(
-  entry: NodeScriptHistoryEntry | RustTestHistoryEntry,
+  entry: NodeScriptHistoryEntry | RustTestHistoryEntry | RustBinHistoryEntry,
 ): LeanRunEvent | undefined {
   switch (entry.type) {
     case 'stop':
@@ -130,7 +133,8 @@ export function nodeRunVerdicts(
   profile:
     | typeof NODE_SERVER_PROFILE
     | typeof NODE_SCRIPT_PROFILE
-    | typeof RUST_TEST_PROFILE,
+    | typeof RUST_TEST_PROFILE
+    | typeof RUST_BIN_PROFILE,
   summary:
     | Pick<
         NodeServerHistorySummary,
@@ -144,6 +148,7 @@ export function nodeRunVerdicts(
       >
     | NodeScriptHistorySummary
     | RustTestHistorySummary
+    | RustBinHistorySummary
     | undefined,
   sealed: boolean,
 ) {

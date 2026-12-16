@@ -31,7 +31,7 @@ import {
 } from './rustCargoShared'
 
 /** Compiled and verified Rust binary ready for `codebook-lldb` launch. */
-export type BuiltRustBinBinary = {
+type BuiltRustBinBinary = {
   /** Canonical path to the compiled binary inside Cargo's host debug target directory. */
   executable: string
   /** SHA-256 recorded after build and rechecked after environment capture and before launch. */
@@ -43,7 +43,7 @@ export type BuiltRustBinBinary = {
 }
 
 /** Injectable dependencies for {@link buildAndVerifyRustBinBinary}. */
-export type BuildRustBinDependencies = {
+type BuildRustBinDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv

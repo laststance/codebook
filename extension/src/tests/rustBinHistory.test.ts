@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { RUST_BIN_HISTORY_DIRECTORY } from '../constants'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import type { RustBinConfiguration } from '../rustBinConfigSchemas'
+import { rustBinHistoryHeaderSchema } from '../rustBinHistorySchemas'
+import { buildRustBinHistoryHeader } from '../utils/buildRustBinHistoryHeader'
+import {
+  describeRunEndHeadline,
+  describeRunEndRegion,
+} from '../utils/describeRunEnd'
+import {
+  describeRustBinEndHeadline,
+  describeRustBinEndRegion,
+} from '../utils/describeRustBinEnd'
+import { describeRustBinReplayRow } from '../utils/describeRustBinReplay'
+import { evaluateRustBinCapture } from '../utils/evaluateRustBinCapture'
+import { startRustBinHistory } from '../utils/startRustBinHistory'
+
+import { openServerRepository } from './utils/nodeServerHistoryFixture'
+import { RUST_BIN_FIXTURE_SOURCE } from './utils/rustBinHarness'
+
+const SOURCE_HASH = sha256(RUST_BIN_FIXTURE_SOURCE)
+
+function sampleConfiguration(
+  overrides: Partial<RustBinConfiguration> = {},
+): RustBinConfiguration {
+  return {
+    version: 1,
+    adapter: 'cargo-bin',
+    book: {
+      bookId: 'cli',
+      revision: 1,
+      nodeId: 'run-cli',
+      anchorIndex: 0,
+    },
+    package: 'fallow-cli',
+    bin: 'fallow',
+    args: ['list', '--token', 'secret-token-value-99', 'raw-positional-arg'],
+    cwd: 'crates/cli',
+    source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 3, column: 5 },
+    inspections: [{ path: 'count', mode: 'value', required: true }],
+    additionalStops: [
+      {
+        path: 'src/main.rs',
+        hash: SOURCE_HASH,
+        line: 8,
+        column: 5,
+        anchorIndex: 0,
+        inspections: [{ path: 'total', mode: 'value', required: true }],
+      },
+    ],
+    ...overrides,
+  }
+}
+
+test('rust-bin history header omits raw positional CLI arguments on disk and persists argCount and configurationHash', async (context) => {
+  // Arrange
+  const { repository, learningDirectory } = await openServerRepository(context)
+  const instanceId = randomUUID()
+  const runId = randomUUID()
+  const config = sampleConfiguration()
+  const configurationHash = sha256(JSON.stringify(config))
+
+  // Act
+  const begun = await startRustBinHistory({
+    repository,
+    workspace: learningDirectory,
+    run: {
+      instanceId,
+      runId,
+      createdAtMs: Date.UTC(2026, 11, 16, 2, 0, 0),
+      question: 'Explain fallow list CLI path',
+      configuration: config,
+      configurationHash,
+    },
+    hideRoots: (text) => text,
+    describeCause: (error) => String(error),
+  })
+  assert.ok('recorder' in begun)
+  const studyId = `${instanceId}_${runId}`
+  begun.recorder.sink.target(0, {
+    packageName: 'fallow-cli',
+    binName: 'fallow',
+    cwd: 'crates/cli',
+    toolchain: {
+      cargoVersion: 'cargo 1.100.0 (abc 2026-11-05)',
+      rustcVersion: 'rustc 1.100.0 (def 2026-11-09)',
+      lldbDapVersion: 'LLVM version 21.0.0',
+    },
+    prettyPrintersLoaded: true,
+  })
+  begun.recorder.sink.output(5, 'stdout', '{"files":[]}\n')
+  begun.recorder.sink.stop(
+    10,
+    1,
+    {
+      stopIndex: 0,
+      source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 3, column: 5 },
+      frame: { name: 'fallow_cli::list::run_list', line: 3, column: 5 },
+      facts: [{ path: 'count', mode: 'value', display: '21', type: 'usize' }],
+      unavailableFacts: [],
+      capturedAtMs: 10,
+    },
+    {
+      version: 1,
+      frames: [
+        {
+          name: 'fallow_cli::list::run_list',
+          line: 3,
+          column: 5,
+          source: {
+            name: 'src/main.rs',
+            text: RUST_BIN_FIXTURE_SOURCE,
+            hash: SOURCE_HASH,
+            line: 3,
+          },
+          scopes: [{ name: 'Locals', variables: [0] }],
+        },
+      ],
+      variables: [{ name: 'count', value: '21', type: 'usize', children: [] }],
+      limitations: [],
+    },
+  )
+  begun.recorder.sink.stop(
+    15,
+    2,
+    {
+      stopIndex: 1,
+      source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 8, column: 5 },
+      frame: { name: 'fallow::main', line: 8, column: 5 },
+      facts: [{ path: 'total', mode: 'value', display: '42', type: 'usize' }],
+      unavailableFacts: [],
+      capturedAtMs: 15,
+    },
+    {
+      version: 1,
+      frames: [
+        {
+          name: 'fallow::main',
+          line: 8,
+          column: 5,
+          source: {
+            name: 'src/main.rs',
+            text: RUST_BIN_FIXTURE_SOURCE,
+            hash: SOURCE_HASH,
+            line: 8,
+          },
+          scopes: [{ name: 'Locals', variables: [0] }],
+        },
+      ],
+      variables: [{ name: 'total', value: '42', type: 'usize', children: [] }],
+      limitations: [],
+    },
+  )
+  // Non-zero exit code 2 is an observed result of the binary and seals complete.
+  begun.recorder.sink.end(20, {
+    kind: 'exited',
+    exitCode: 2,
+    stopsReached: [0, 1],
+    stopsNotReached: [],
+  })
+  await begun.recorder.seal(undefined, 10_000)
+
+  const headerDisk = await readFile(
+    join(learningDirectory, RUST_BIN_HISTORY_DIRECTORY, studyId, 'header.json'),
+    'utf8',
+  )
+  const journalDisk = await readFile(
+    join(
+      learningDirectory,
+      RUST_BIN_HISTORY_DIRECTORY,
+      studyId,
+      'events.jsonl',
+    ),
+    'utf8',
+  )
+  const summary = await repository.rustBinHistories.summarize(studyId)
+
+  // Assert
+  assert.equal(headerDisk.includes('secret-token-value-99'), false)
+  assert.equal(headerDisk.includes('raw-positional-arg'), false)
+  assert.equal(headerDisk.includes('"args"'), false)
+  assert.equal(journalDisk.includes('secret-token-value-99'), false)
+  assert.equal(journalDisk.includes('raw-positional-arg'), false)
+  assert.equal(summary?.profile, 'rust-bin')
+  assert.equal(summary?.status, 'complete')
+  assert.equal(summary?.captureComplete, true)
+  assert.equal(summary?.argCount, 4)
+  assert.equal(summary?.cwd, 'crates/cli')
+  assert.equal(summary?.packageName, 'fallow-cli')
+  assert.equal(summary?.binName, 'fallow')
+  assert.equal(summary?.endKind, 'exited')
+  assert.equal(summary?.exitCode, 2)
+  assert.equal(summary?.reachedStopCount, 2)
+  assert.equal(summary?.declaredStopCount, 2)
+  assert.deepEqual(summary?.captureMissing, [])
+})
+
+test('rustBinHistoryHeaderSchema rejects extra args property and invalid cwd traversal', () => {
+  // Arrange
+  const instanceId = randomUUID()
+  const runId = randomUUID()
+  const draft = buildRustBinHistoryHeader({
+    workspaceKey: 'a'.repeat(64),
+    instanceId,
+    runId,
+    createdAtMs: Date.UTC(2026, 11, 16),
+    configuration: sampleConfiguration(),
+    configurationHash: 'b'.repeat(64),
+    repositoryRevision: { revision: 'unknown', dirty: false },
+    hideRoots: (text) => text,
+  })
+
+  // Act / Assert
+  assert.equal(
+    rustBinHistoryHeaderSchema.safeParse({
+      ...draft,
+      formatVersion: 1,
+      args: ['should-be-rejected'],
+    }).success,
+    false,
+  )
+  assert.equal(
+    rustBinHistoryHeaderSchema.safeParse({
+      ...draft,
+      formatVersion: 1,
+      cwd: '../outside',
+    }).success,
+    false,
+  )
+  assert.equal(
+    rustBinHistoryHeaderSchema.safeParse({
+      ...draft,
+      formatVersion: 1,
+    }).success,
+    true,
+  )
+})
+
+test('evaluateRustBinCapture reports structured partial reasons for stopped, failed, and unreached stops', () => {
+  // Arrange
+  const header = {
+    declaredStops: [
+      { path: 'src/main.rs', line: 3 },
+      { path: 'src/main.rs', line: 8 },
+    ],
+  }
+
+  // Act
+  const stoppedReasons = evaluateRustBinCapture(header, [
+    {
+      type: 'end',
+      sequence: 1,
+      elapsedMs: 10,
+      kind: 'stopped',
+      stopsReached: [],
+      stopsNotReached: [0, 1],
+    },
+  ])
+  const failedReasons = evaluateRustBinCapture(header, [
+    {
+      type: 'end',
+      sequence: 1,
+      elapsedMs: 10,
+      kind: 'failed',
+      failure: { code: 'RUST_BIN_FAILED', reason: 'run-deadline' },
+      stopsReached: [],
+      stopsNotReached: [0, 1],
+    },
+  ])
+
+  // Assert
+  assert.deepEqual(
+    stoppedReasons.map((reason) => reason.code),
+    [
+      'RUST_BIN_HISTORY_RUN_STOPPED',
+      'RUST_BIN_HISTORY_STOP_NOT_REACHED',
+      'RUST_BIN_HISTORY_STOP_NOT_REACHED',
+    ],
+  )
+  assert.deepEqual(
+    failedReasons.map((reason) => reason.code),
+    [
+      'RUST_BIN_HISTORY_RUN_FAILED',
+      'RUST_BIN_HISTORY_STOP_NOT_REACHED',
+      'RUST_BIN_HISTORY_STOP_NOT_REACHED',
+    ],
+  )
+})
+
+test('describeRunEnd and describeRustBinReplayRow use Rust binary wording distinct from Rust test wording', () => {
+  // Arrange
+  const stoppedEnd = {
+    type: 'end' as const,
+    sequence: 3,
+    elapsedMs: 25,
+    kind: 'stopped' as const,
+    stopsReached: [0],
+    stopsNotReached: [1],
+  }
+  const exitedEnd = {
+    type: 'end' as const,
+    sequence: 4,
+    elapsedMs: 40,
+    kind: 'exited' as const,
+    exitCode: 2,
+    stopsReached: [0, 1],
+    stopsNotReached: [],
+  }
+
+  // Act / Assert
+  assert.equal(
+    describeRustBinEndHeadline(stoppedEnd),
+    'Stopped by Codebook before the binary exited',
+  )
+  assert.equal(
+    describeRunEndHeadline(stoppedEnd, 'rust-bin'),
+    'Stopped by Codebook before the binary exited',
+  )
+  assert.equal(
+    describeRunEndHeadline(stoppedEnd, 'rust-test'),
+    'Stopped by Codebook before the test ended',
+  )
+  assert.deepEqual(describeRustBinEndRegion(stoppedEnd), {
+    state: 'Stopped by Codebook before the binary exited',
+    note: 'Stops not reached: 2.',
+  })
+  assert.equal(
+    describeRunEndHeadline(exitedEnd, 'rust-bin'),
+    'Exited with code 2',
+  )
+  assert.deepEqual(describeRunEndRegion(exitedEnd, 'rust-bin'), {
+    state: 'Exited with code 2',
+  })
+  assert.equal(
+    describeRustBinReplayRow({
+      studyId: 'a_b',
+      createdAt: '2026-12-16T02:00:00.000Z',
+      profile: 'rust-bin',
+      status: 'complete',
+      verification: 'verified',
+      question: 'Explain fallow list',
+      title: 'Fallow list command',
+      packageName: 'fallow-cli',
+      binName: 'fallow',
+      cwd: '.',
+      argCount: 2,
+      endKind: 'exited',
+      exitCode: 0,
+      declaredStopCount: 2,
+      reachedStopCount: 2,
+      stopCount: 2,
+      captureComplete: true,
+      captureMissing: [],
+      captureMissingCount: 0,
+      learningCoverage: 'complete',
+      learningMissing: [],
+      learningMissingCount: 0,
+      materialRevision: 1,
+    }),
+    'Fallow list command · Rust binary replay · fallow → exit code 0 · 2 of 2 stops · Saved',
+  )
+})
