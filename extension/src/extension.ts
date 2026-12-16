@@ -4314,11 +4314,20 @@ export function activate(
   const startWikiUpdateAnyway = (
     leftovers: WikiLeftover[],
     refusedAttempt?: Promise<void>,
+    confirmedProjectRoot?: string,
+    confirmedOutputDirectory?: string,
   ): void => {
     // The refused attempt may still be unwinding when the button is pressed; the override is a start of its own, after it.
     Promise.resolve(attemptToAwaitBeforeOverride(refusedAttempt))
       .catch(() => undefined)
-      .then(() => updateDeepWiki(leftovers, true))
+      .then(() =>
+        updateDeepWiki(
+          leftovers,
+          true,
+          confirmedProjectRoot,
+          confirmedOutputDirectory,
+        ),
+      )
       .catch((error: unknown) => {
         void showNotice(
           'error',
@@ -4575,6 +4584,8 @@ export function activate(
     wikiOutput: WikiUpdateOutput,
     host: WikiUpdateHost,
     acknowledgedLeftovers: readonly WikiLeftover[],
+    confirmedProjectRoot?: string,
+    confirmedOutputDirectory?: string,
   ): Promise<WikiUpdateStart | undefined | 'published-meanwhile'> => {
     const { outputDirectory } = wikiOutput
     const wikiToUpdate = await inspectWikiToUpdate(
@@ -4589,7 +4600,13 @@ export function activate(
       outputDirectory,
       acknowledgedLeftovers,
       'update',
-      startWikiUpdateAnyway,
+      (leftovers, refusedAttempt) =>
+        startWikiUpdateAnyway(
+          leftovers,
+          refusedAttempt,
+          confirmedProjectRoot,
+          confirmedOutputDirectory,
+        ),
     )
     // Another window's run, which nothing overrides, or an earlier chat's leftover, which "Update anyway" passes.
     if (inTheWay)
@@ -4644,6 +4661,8 @@ export function activate(
     wikiOutput: WikiUpdateOutput,
     host: WikiUpdateHost,
     acknowledgedLeftovers: readonly WikiLeftover[],
+    confirmedProjectRoot?: string,
+    confirmedOutputDirectory?: string,
   ): Promise<WikiUpdateStart | undefined> => {
     for (const isLastAttempt of [false, true]) {
       const look = await lookAtWikiStart(
@@ -4651,6 +4670,8 @@ export function activate(
         wikiOutput,
         host,
         acknowledgedLeftovers,
+        confirmedProjectRoot,
+        confirmedOutputDirectory,
       )
       // A start that may go ahead, or one that was refused or found nothing to update, ends the checks; only a publish that landed meanwhile asks for another look.
       if (look !== 'published-meanwhile') return look
@@ -5027,6 +5048,8 @@ export function activate(
             wikiOutput,
             host,
             acknowledgedLeftovers,
+            confirmedProjectRoot,
+            confirmedOutputDirectory,
           )
         } catch (error) {
           // The page waits for this start; a check that threw must reach it as a failed start with the reason, not as silence, and the Output record names it as every refused start's does.
