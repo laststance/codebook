@@ -20,20 +20,20 @@ import {
 import type { RustTestExecutionPlan } from './planRustTestExecution'
 import { readUpToLimit } from './readUpToLimit'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
+import {
+  cargoNeverStartedRustRecorder,
+  classifyRustRunnerArgv,
+  lastRustCaptureErrorLine,
+  parseRustRunnerRecords,
+  type RustCapturePrivatePaths,
+  type RustRunnerRecord,
+  shortenRustCapturePaths,
+} from './rustRunnerRecordShared'
 import { rustTestHarnessArguments } from './rustTestHarnessArguments'
 import { systemErrorCode } from './systemErrorCode'
 
-/** What a quoted Cargo or rustc line says in place of the capture's private folder. */
-const PRIVATE_FOLDER_WORDS = '<private folder>'
-
 /** The name start of the capture's private folder in Cargo's target directory: a hidden name no folder of Cargo's own layout uses. */
 const CAPTURE_FOLDER_PREFIX = '.codebook-rust-environment-'
-
-/** Decodes one record field; a field whose bytes are not UTF-8 throws instead of turning into replacement characters, and a leading byte order mark stays part of the value. */
-const UTF8_FIELD_DECODER = new TextDecoder('utf-8', {
-  fatal: true,
-  ignoreBOM: true,
-})
 
 /**
  * The Cargo configuration key of Codebook's runner: a `cfg` that holds for every target, so no project runner is ever silently replaced (measured with Cargo 1.100).
@@ -75,48 +75,6 @@ type CaptureInput = {
   /** Canonical path of the test binary the build selected. */
   executable: string
   signal: AbortSignal
-}
-
-/** One invocation of the runner as its record says it: the working folder, the argument vector after the recorder's own, and the environment. */
-type RunnerRecord = {
-  cwd: string
-  argv: string[]
-  environment: Record<string, string>
-}
-
-/** The private paths a quoted Cargo or rustc line may name: the repository's folder, and the capture's private folder as created and as its canonical path (they differ where Cargo's target directory is reached through a link, such as `/var/…` and `/private/var/…` on macOS). */
-type PrivatePaths = {
-  workspace: string
-  folders: readonly string[]
-}
-
-/**
- * A Cargo or rustc line as a sentence may show it: the capture's private folder reads `<private folder>` and the repository's own path `.`, so the sentence names no private absolute path the run does not already show.
- * @example shortenPrivatePaths('error: failed in /repo/.cargo/config.toml', { workspace: '/repo', folders: [] }) // => 'error: failed in ./.cargo/config.toml'
- * @example shortenPrivatePaths('error: /private/var/t/.codebook-rust-environment-x/a.o', { workspace: '/repo', folders: ['/var/t/.codebook-rust-environment-x', '/private/var/t/.codebook-rust-environment-x'] }) // => 'error: <private folder>/a.o'
- */
-function shortenPrivatePaths(line: string, paths: PrivatePaths): string {
-  let shortened = line.trim()
-  // The longer spelling of the private folder first, so it is replaced whole: the canonical `/private/var/…` holds the created `/var/…`.
-  const folders = [...paths.folders].sort(
-    (left, right) => right.length - left.length,
-  )
-  // The private folder before the repository's path: it lies inside Cargo's target directory, usually inside the repository, so it is the longer path.
-  for (const folder of folders)
-    shortened = shortened.replaceAll(folder, PRIVATE_FOLDER_WORDS)
-  return shortened.replaceAll(paths.workspace, '.')
-}
-
-/**
- * Cargo's last stderr line, shortened ({@link shortenPrivatePaths}).
- * @example lastCargoLine({ stderrTail: ['error: failed in /repo/.cargo/config.toml'], … }, paths) // => 'error: failed in ./.cargo/config.toml'
- */
-function lastCargoLine(
-  end: RustCommandEnd,
-  paths: PrivatePaths,
-): string | undefined {
-  const line = end.stderrTail.at(-1)
-  return line === undefined ? undefined : shortenPrivatePaths(line, paths)
 }
 
 /**
@@ -205,26 +163,6 @@ function workspaceRunnerRanTest(cargoLine: string | undefined): StudyError {
 }
 
 /**
- * Says whether Cargo reports that it could not start Codebook's recorder at all: its `could not execute process `<recorder> …` (never executed)` line, which it writes when the system refuses to start the runner (a folder mounted `noexec`, a program that is gone).
- * Cargo runs the capture's one test binary and stops at its first failure, so nothing of the test ran then. A line about another program, such as a workspace runner Cargo put in front of Codebook's, proves nothing about the test and reads `false`.
- * Called by {@link assertCaptureExited}.
- * @param end - How the capture's `cargo test` ended.
- * @param recorder - The recorder's path as Codebook named it to Cargo.
- * @returns `true` only for that line about the recorder.
- * @example cargoCouldNotStartRecorder({ stderrTail: ['could not execute process `/repo/target/.codebook-rust-environment-x/codebook-rust-recorder /repo/target/.codebook-rust-environment-x/record /repo/target/debug/deps/t` (never executed)'], … }, '/repo/target/.codebook-rust-environment-x/codebook-rust-recorder') // => true
- */
-function cargoCouldNotStartRecorder(
-  end: RustCommandEnd,
-  recorder: string,
-): boolean {
-  const command = `could not execute process \`${recorder} `
-  return end.stderrTail.some(
-    (line) =>
-      line.includes(command) && line.trimEnd().endsWith('(never executed)'),
-  )
-}
-
-/**
  * The first sentence of a capture whose `cargo test` failed: Cargo could not start Codebook's recorder, or could not report the environment for another reason, with how the command ended.
  * Called by {@link assertCaptureExited}.
  * @example failedCaptureSentence(end, true) // => "`cargo test` could not start Codebook's environment recorder in place of the test, so it could not report the environment Cargo gives the test (exit code 101)."
@@ -250,7 +188,7 @@ function failedCaptureSentence(
  */
 function assertCaptureExited(
   end: RustCommandEnd,
-  records: RunnerRecord[] | undefined,
+  records: RustRunnerRecord[] | undefined,
   recorder: string,
   cargoLine: string | undefined,
 ): void {
@@ -259,7 +197,7 @@ function assertCaptureExited(
     end.stderrTail.some((line) => line.includes(conflict)),
   )
   if (conflicts) throw workspaceRunnerRefusal(cargoLine)
-  const recorderNeverStarted = cargoCouldNotStartRecorder(end, recorder)
+  const recorderNeverStarted = cargoNeverStartedRustRecorder(end, recorder)
   throw captureFailure(
     {
       reason: 'environment-capture-failed',
@@ -356,12 +294,12 @@ function rustcErrorLine(end: RustCommandEnd): string | undefined {
  */
 function recorderCompileRefusal(
   compile: FailedRecorderCompile,
-  paths: PrivatePaths,
+  paths: RustCapturePrivatePaths,
 ): StudyError {
   const end = 'end' in compile ? compile.end : undefined
   const line = end && rustcErrorLine(end)
   const rustcSays = line
-    ? ` rustc's first error line: ${shortenPrivatePaths(line, paths)}.`
+    ? ` rustc's first error line: ${shortenRustCapturePaths(line, paths)}.`
     : ''
   return new StudyError(
     'RUST_TEST_BUILD_FAILED',
@@ -393,7 +331,7 @@ function recorderCompileRefusal(
 async function compileRecorder(
   input: CaptureInput,
   folder: string,
-  paths: PrivatePaths,
+  paths: RustCapturePrivatePaths,
   deps: CaptureRustEnvironmentDependencies,
 ): Promise<string> {
   const compile = await compileRustEnvironmentRecorder(
@@ -428,158 +366,6 @@ function captureStepOutcome(end: RustCommandEnd): string {
 }
 
 /**
- * Decodes one record field, or gives `undefined` for bytes that are not UTF-8: such a field cannot travel in the debugger's JSON launch request, and replacement characters would hand the test another value.
- * @example decodeUtf8Field(Buffer.from([0xff])) // => undefined
- */
-function decodeUtf8Field(bytes: Uint8Array): string | undefined {
-  try {
-    return UTF8_FIELD_DECODER.decode(bytes)
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * Splits a record file into its NUL-terminated fields, each decoded ({@link decodeUtf8Field}: `undefined` for a field that is not UTF-8).
- * Called by {@link parseRunnerRecords} once it checked that the file ends with a NUL.
- * @example splitNulFields(Buffer.from('a\0b c\0')) // => ['a', 'b c']
- */
-function splitNulFields(bytes: Buffer): Array<string | undefined> {
-  const fields: Array<string | undefined> = []
-  let start = 0
-  // Every field ends with a NUL, the last one included.
-  for (let end = bytes.indexOf(0); end !== -1; end = bytes.indexOf(0, start)) {
-    fields.push(decodeUtf8Field(bytes.subarray(start, end)))
-    start = end + 1
-  }
-  return fields
-}
-
-/**
- * Reads a record's argument count: ASCII digits only, as the recorder writes it.
- * @example decimalCount('2') // => 2
- * @example decimalCount(' 2') // => undefined
- */
-function decimalCount(field: string | undefined): number | undefined {
-  if (field === undefined || !/^\d+$/.test(field)) return undefined
-  const count = Number(field)
-  return Number.isSafeInteger(count) ? count : undefined
-}
-
-/**
- * Reads a record's arguments: exactly `count` fields, each UTF-8.
- * Called by {@link readRunnerRecord}.
- * @returns The arguments, or `undefined` when fewer fields remain or one is not UTF-8.
- * @example readRunnerArguments(['record', '/repo', '1', '/bin/t', 'end'], 3, 1) // => ['/bin/t']
- */
-function readRunnerArguments(
-  fields: ReadonlyArray<string | undefined>,
-  from: number,
-  count: number,
-): string[] | undefined {
-  const argv = fields.slice(from, from + count)
-  if (argv.length !== count) return undefined
-  if (!argv.every((field): field is string => field !== undefined))
-    return undefined
-  return argv
-}
-
-/**
- * Reads one runner record from its fields, starting at its `record` marker.
- * @param fields - Every field of the record file, `undefined` where a field is not UTF-8.
- * @param start - Where the record's `record` marker is.
- * @returns The record and where the next one starts, or `undefined` when the fields are no complete record (a missing marker, a count that is not digits, too few arguments, or a working folder or argument that is not UTF-8).
- * @example readRunnerRecord(['record', '/repo', '1', '/bin/t', 'A=1', 'SHLVL=1', 'end'], 0) // => { record: { cwd: '/repo', argv: ['/bin/t'], environment: { A: '1', SHLVL: '1' } }, next: 7 }
- */
-function readRunnerRecord(
-  fields: ReadonlyArray<string | undefined>,
-  start: number,
-): { record: RunnerRecord; next: number } | undefined {
-  const cwd = fields[start + 1]
-  const count = decimalCount(fields[start + 2])
-  if (fields[start] !== 'record' || cwd === undefined || count === undefined)
-    return undefined
-  const argv = readRunnerArguments(fields, start + 3, count)
-  if (!argv) return undefined
-  const { environment, stopIndex } = readRunnerEnvironment(
-    fields,
-    start + 3 + count,
-  )
-  if (fields[stopIndex] !== 'end') return undefined
-  return { record: { cwd, argv, environment }, next: stopIndex + 1 }
-}
-
-/**
- * Reads the environment entries of one runner record: every variable the recorder received, as Cargo gave it.
- * Called by {@link readRunnerRecord} once the record's arguments are read.
- * @param fields - Every field of the record file, `undefined` where a field is not UTF-8.
- * @param from - Where the record's first environment entry is.
- * @returns The environment and the index the reading stopped at: the record's `end` marker, or the fields' length when the marker is missing. An entry that is not UTF-8 is left out (the debugger's JSON launch request cannot carry it), and so is one with no `=` after its first character, which names no variable.
- * @example readRunnerEnvironment(['record', '/repo', '0', 'A=1', 'SHLVL=1', 'end'], 3) // => { environment: { A: '1', SHLVL: '1' }, stopIndex: 5 }
- */
-function readRunnerEnvironment(
-  fields: ReadonlyArray<string | undefined>,
-  from: number,
-): { environment: Record<string, string>; stopIndex: number } {
-  const entries: Array<[string, string]> = []
-  let cursor = from
-  // Every environment entry holds a `=`; the `end` marker holds none.
-  for (; cursor < fields.length && fields[cursor] !== 'end'; cursor++) {
-    const entry = fields[cursor] ?? ''
-    const separator = entry.indexOf('=')
-    if (separator > 0)
-      entries.push([entry.slice(0, separator), entry.slice(separator + 1)])
-  }
-  // `Object.fromEntries` keeps a variable named `__proto__` as a variable, where an assignment would set the object's prototype.
-  return { environment: Object.fromEntries(entries), stopIndex: cursor }
-}
-
-/**
- * Reads every record the recorder appended to the record file.
- * @returns The records in order, or `undefined` when the file holds something that is no complete record (its last byte is no NUL, or a record is incomplete).
- * @example parseRunnerRecords(Buffer.from('record\0/repo\0' + '1\0/bin/t\0A=1\0end\0')) // => [{ cwd: '/repo', argv: ['/bin/t'], environment: { A: '1' } }]
- */
-function parseRunnerRecords(bytes: Buffer): RunnerRecord[] | undefined {
-  // The recorder ends every field with a NUL, so a file that does not end with one was cut or written by something else.
-  if (bytes.length > 0 && bytes.at(-1) !== 0) return undefined
-  const fields = splitNulFields(bytes)
-  const records: RunnerRecord[] = []
-  // Records follow each other with nothing between them.
-  for (let start = 0; start < fields.length;) {
-    const read = readRunnerRecord(fields, start)
-    if (!read) return undefined
-    records.push(read.record)
-    start = read.next
-  }
-  return records
-}
-
-/**
- * Says whether the argument vector the runner received is exactly the selected binary with Codebook's arguments, a wrapped form of it, or something else.
- * @param argv - The runner's arguments after the record file.
- * @param executable - The canonical binary the build selected.
- * @param expectedArgs - The test arguments Codebook passed after `--`.
- * @returns `exact`, `wrapped` (more arguments before the binary, as a project runner composed with Codebook's adds), or `other`.
- * @example await classifyRunnerArgv(['/repo/target/debug/deps/t', '--exact', 'a'], '/repo/target/debug/deps/t', ['--exact', 'a']) // => 'exact'
- */
-async function classifyRunnerArgv(
-  argv: readonly string[],
-  executable: string,
-  expectedArgs: readonly string[],
-): Promise<'exact' | 'wrapped' | 'other'> {
-  const programIndex = argv.length - expectedArgs.length - 1
-  const endsWithExpected = expectedArgs.every(
-    (argument, index) => argv[programIndex + 1 + index] === argument,
-  )
-  const program = argv[programIndex]
-  if (programIndex < 0 || !endsWithExpected || program === undefined)
-    return 'other'
-  const canonicalProgram = await realpath(program).catch(() => undefined)
-  if (canonicalProgram !== executable) return 'other'
-  return programIndex === 0 ? 'exact' : 'wrapped'
-}
-
-/**
  * Gives the one record of a capture run whose runner Cargo invoked exactly once.
  * Called by {@link acceptOneRecord} before it checks the record's program and arguments.
  * @param records - The parsed records, or `undefined` for a record file that is no complete record.
@@ -589,9 +375,9 @@ async function classifyRunnerArgv(
  * @example onlyRunnerRecord([{ cwd: '/repo', argv: ['/bin/t'], environment: {} }], undefined) // => { cwd: '/repo', argv: ['/bin/t'], environment: {} }
  */
 function onlyRunnerRecord(
-  records: RunnerRecord[] | undefined,
+  records: RustRunnerRecord[] | undefined,
   cargoLine: string | undefined,
-): RunnerRecord {
+): RustRunnerRecord {
   // Cargo exited cleanly without starting Codebook's runner: the workspace's own runner started the test instead.
   if (records?.length === 0) throw workspaceRunnerRanTest(cargoLine)
   const [record] = records ?? []
@@ -609,7 +395,7 @@ function onlyRunnerRecord(
  * @example runnerCountRefusal(undefined, undefined).details // => { reason: 'artifact-ambiguous', stage: 'environment-capture', records: null }
  */
 function runnerCountRefusal(
-  records: RunnerRecord[] | undefined,
+  records: RustRunnerRecord[] | undefined,
   cargoLine: string | undefined,
 ): StudyError {
   return captureFailure(
@@ -633,12 +419,12 @@ function runnerCountRefusal(
  * @example await acceptOneRecord(records, input, undefined) // => { cwd: '/repo/crates/types', argv: [...], environment: {...} }
  */
 async function acceptOneRecord(
-  records: RunnerRecord[] | undefined,
+  records: RustRunnerRecord[] | undefined,
   input: CaptureInput,
   cargoLine: string | undefined,
-): Promise<RunnerRecord> {
+): Promise<RustRunnerRecord> {
   const record = onlyRunnerRecord(records, cargoLine)
-  const fit = await classifyRunnerArgv(
+  const fit = await classifyRustRunnerArgv(
     record.argv,
     input.executable,
     rustTestHarnessArguments(input.plan.testName),
@@ -668,12 +454,12 @@ type CaptureFiles = {
  * Reads the record file through the handle Codebook opened when it created the file, so the bytes are those of that file whatever its path names by then, and never more than {@link RUST_TEST_ENVIRONMENT_RECORD_MAX_BYTES}.
  * Called by {@link recordCargoRun} after Cargo ended.
  * @param record - The handle of the record file.
- * @returns The parsed records ({@link parseRunnerRecords}), or `undefined` for a file over the bound or no complete record.
+ * @returns The parsed records ({@link parseRustRunnerRecords}), or `undefined` for a file over the bound or no complete record.
  * @example await readRunnerRecordFile(handle) // => [{ cwd: '/repo/crates/types', argv: [...], environment: {...} }]
  */
 async function readRunnerRecordFile(
   record: FileHandle,
-): Promise<RunnerRecord[] | undefined> {
+): Promise<RustRunnerRecord[] | undefined> {
   const { size } = await record.stat()
   if (size > RUST_TEST_ENVIRONMENT_RECORD_MAX_BYTES) return undefined
   const bytes = await readUpToLimit(
@@ -681,7 +467,7 @@ async function readRunnerRecordFile(
     size,
     RUST_TEST_ENVIRONMENT_RECORD_MAX_BYTES,
   )
-  return bytes && parseRunnerRecords(bytes)
+  return bytes && parseRustRunnerRecords(bytes)
 }
 
 /**
@@ -697,9 +483,9 @@ async function readRunnerRecordFile(
 async function recordCargoRun(
   input: CaptureInput,
   files: CaptureFiles,
-  paths: PrivatePaths,
+  paths: RustCapturePrivatePaths,
   deps: CaptureRustEnvironmentDependencies,
-): Promise<RunnerRecord> {
+): Promise<RustRunnerRecord> {
   // The record file is the recorder's own argument, never an environment variable a repository's `[env]` could redirect.
   const runner = JSON.stringify([files.recorder, files.recordPath])
   const end = await runRustCommand({
@@ -724,7 +510,7 @@ async function recordCargoRun(
   })
   if (end.ending === 'cancelled') throw captureCancelled(end)
   const records = await readRunnerRecordFile(files.record)
-  const cargoLine = lastCargoLine(end, paths)
+  const cargoLine = lastRustCaptureErrorLine(end, paths)
   assertCaptureExited(end, records, files.recorder, cargoLine)
   return acceptOneRecord(records, input, cargoLine)
 }

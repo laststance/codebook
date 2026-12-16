@@ -1,0 +1,453 @@
+import assert from 'node:assert/strict'
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+
+import { StudyError } from '../errors'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import type { RustBinConfiguration } from '../rustBinConfigSchemas'
+import type {
+  BuildProcess,
+  BuildProcessExit,
+  BuildSpawner,
+  BuildSpawnRequest,
+} from '../utils/buildProcessTypes'
+import { planRustBinExecution } from '../utils/planRustBinExecution'
+import {
+  assertRustBinCwdUnchanged,
+  verifyRustBinCwd,
+} from '../utils/verifyRustBinCwd'
+
+import { createLibraryClock } from './utils/libraryRouteFixture'
+import { removeTestFolder } from './utils/removeTestFolder'
+
+type BinFixture = {
+  root: string
+  cargoHome: string
+  file: (rel: string) => string
+  hash: (rel: string) => string
+  metadataJson: () => string
+}
+
+async function createBinFixture(context: {
+  after(cb: () => Promise<void>): void
+}): Promise<BinFixture> {
+  const outer = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-rust-bin-plan-')),
+  )
+  context.after(() => removeTestFolder(outer))
+  const root = join(outer, 'repo')
+  const cargoHome = join(outer, 'cargo-home')
+  await mkdir(cargoHome, { recursive: true })
+  const files: Record<string, string> = {
+    'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\n',
+    'crates/cli/Cargo.toml': '[package]\nname = "fallow-cli"\n',
+    'crates/cli/src/main.rs':
+      'fn main() {\n    let x = 1;\n    println!("{x}");\n}\n',
+    'crates/cli/src/list.rs': 'pub fn run_list() -> u8 {\n    42\n}\n',
+    'crates/cli/src/bin/schema.rs': 'fn main() {}\n',
+    'crates/cli/src/bin/default_feat.rs': 'fn main() {}\n',
+    'crates/lsp/Cargo.toml': '[package]\nname = "fallow-lsp"\n',
+    'crates/lsp/src/main.rs': 'fn main() {}\n',
+    'crates/core/Cargo.toml': '[package]\nname = "fallow-core"\n',
+    'crates/core/src/lib.rs': 'pub fn walk() -> u8 {\n    7\n}\n',
+    'scripts/outside.rs': 'pub fn outside() {}\n',
+  }
+  for (const [rel, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, rel)), { recursive: true })
+    await writeFile(join(root, rel), content)
+  }
+  const targetDirectory = join(root, 'target')
+  await mkdir(targetDirectory, { recursive: true })
+  const packages = [
+    {
+      id: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
+      name: 'fallow-cli',
+      manifest_path: join(root, 'crates/cli/Cargo.toml'),
+      features: {
+        default: ['bundle'],
+        bundle: ['trans-feat'],
+        'trans-feat': [],
+        'schema-emit': [],
+      },
+      targets: [
+        {
+          name: 'fallow',
+          kind: ['bin'],
+          src_path: join(root, 'crates/cli/src/main.rs'),
+          'required-features': [],
+        },
+        {
+          name: 'fallow-schema-emit',
+          kind: ['bin'],
+          src_path: join(root, 'crates/cli/src/bin/schema.rs'),
+          'required-features': ['schema-emit'],
+        },
+        {
+          name: 'fallow-default-feat',
+          kind: ['bin'],
+          src_path: join(root, 'crates/cli/src/bin/default_feat.rs'),
+          'required-features': ['trans-feat'],
+        },
+      ],
+    },
+    {
+      id: 'path+file:///ws/crates/lsp#fallow-lsp@0.1.0',
+      name: 'fallow-lsp',
+      manifest_path: join(root, 'crates/lsp/Cargo.toml'),
+      features: {},
+      targets: [
+        {
+          name: 'fallow-lsp',
+          kind: ['bin'],
+          src_path: join(root, 'crates/lsp/src/main.rs'),
+          'required-features': [],
+        },
+      ],
+    },
+    {
+      id: 'path+file:///ws/crates/core#fallow-core@0.1.0',
+      name: 'fallow-core',
+      manifest_path: join(root, 'crates/core/Cargo.toml'),
+      features: {},
+      targets: [
+        {
+          name: 'fallow_core',
+          kind: ['lib'],
+          src_path: join(root, 'crates/core/src/lib.rs'),
+        },
+      ],
+    },
+  ]
+  return {
+    root,
+    cargoHome,
+    file: (rel) => join(root, rel),
+    hash: (rel) => sha256(files[rel] ?? ''),
+    metadataJson: () =>
+      JSON.stringify({
+        packages,
+        workspace_members: packages.map((p) => p.id),
+        target_directory: targetDirectory,
+        workspace_root: root,
+      }),
+  }
+}
+
+function createPlannerSpawner(
+  metadataJson: string,
+  hostTriple = 'aarch64-apple-darwin',
+): { spawner: BuildSpawner; requests: BuildSpawnRequest[] } {
+  const requests: BuildSpawnRequest[] = []
+  const spawner: BuildSpawner = (request) => {
+    requests.push(request)
+    let resolveExit!: (exit: BuildProcessExit) => void
+    let resolveGone!: () => void
+    const exited = new Promise<BuildProcessExit>((resolve) => {
+      resolveExit = resolve
+    })
+    const treeGone = new Promise<void>((resolve) => {
+      resolveGone = resolve
+    })
+    let done = false
+    const finish = (code: number | null): void => {
+      if (done) return
+      done = true
+      resolveExit({ code, signal: null })
+      resolveGone()
+    }
+    const child: BuildProcess = {
+      pid: 5150,
+      exited,
+      treeGone,
+      signalTree: () => finish(null),
+      isTreeGone: () => done,
+    }
+    queueMicrotask(() => {
+      if (request.arguments[0] === '-vV') {
+        request.onOutput(`host: ${hostTriple}\n`, 'stdout')
+        finish(0)
+        return
+      }
+      if (request.arguments[0] === 'metadata') {
+        request.onOutput(`${metadataJson}\n`, 'stdout')
+        finish(0)
+        return
+      }
+      finish(1)
+    })
+    return child
+  }
+  return { spawner, requests }
+}
+
+function makeConfig(
+  fixture: BinFixture,
+  overrides: Partial<RustBinConfiguration> = {},
+): RustBinConfiguration {
+  return {
+    version: 1,
+    adapter: 'cargo-bin',
+    book: { bookId: 'book-1', revision: 1, nodeId: 'node-1', anchorIndex: 0 },
+    package: 'fallow-cli',
+    bin: 'fallow',
+    args: ['list', '--format', 'json'],
+    cwd: '.',
+    source: {
+      path: 'crates/cli/src/list.rs',
+      hash: fixture.hash('crates/cli/src/list.rs'),
+      line: 2,
+      column: 1,
+    },
+    inspections: [{ path: 'x', mode: 'value', required: true }],
+    ...overrides,
+  }
+}
+
+test('planRustBinExecution resolves explicit package/bin, collects cross-crate debuginfo packages, and defaults cwd to workspace root', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  const { spawner, requests } = createPlannerSpawner(fixture.metadataJson())
+  const config = makeConfig(fixture, {
+    cwd: 'crates/cli',
+    additionalStops: [
+      {
+        path: 'crates/core/src/lib.rs',
+        hash: fixture.hash('crates/core/src/lib.rs'),
+        line: 2,
+        column: 1,
+        anchorIndex: 1,
+        inspections: [],
+      },
+    ],
+  })
+
+  // Act
+  const plan = await planRustBinExecution(
+    fixture.root,
+    { cargo: 'cargo', rustc: 'rustc' },
+    config,
+    new AbortController().signal,
+    {
+      spawner,
+      clock: createLibraryClock(),
+      env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+      homeDirectory: dirname(fixture.root),
+    },
+  )
+
+  // Assert
+  assert.equal(plan.hostTriple, 'aarch64-apple-darwin')
+  assert.equal(plan.packageName, 'fallow-cli')
+  assert.equal(plan.bin.name, 'fallow')
+  assert.equal(plan.bin.srcRealPath, fixture.file('crates/cli/src/main.rs'))
+  assert.equal(plan.cwd.declaredPath, 'crates/cli')
+  assert.equal(plan.cwd.realPath, fixture.file('crates/cli'))
+  assert.deepEqual(plan.debugInfoPackages, ['fallow-cli', 'fallow-core'])
+  assert.deepEqual(plan.args, ['list', '--format', 'json'])
+  assert.equal(
+    requests.every((r) => r.cwd === fixture.root),
+    true,
+  )
+})
+
+test('planRustBinExecution accepts transitive default required-features and refuses unsatisfied required-features with sideEffects none', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  const { spawner } = createPlannerSpawner(fixture.metadataJson())
+  const deps = {
+    spawner,
+    clock: createLibraryClock(),
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: dirname(fixture.root),
+  }
+
+  // Act — transitive default feature succeeds
+  const allowed = await planRustBinExecution(
+    fixture.root,
+    { cargo: 'cargo', rustc: 'rustc' },
+    makeConfig(fixture, { bin: 'fallow-default-feat' }),
+    new AbortController().signal,
+    deps,
+  )
+  assert.equal(allowed.bin.name, 'fallow-default-feat')
+
+  // Act / Assert — non-default feature refused
+  await assert.rejects(
+    () =>
+      planRustBinExecution(
+        fixture.root,
+        { cargo: 'cargo', rustc: 'rustc' },
+        makeConfig(fixture, { bin: 'fallow-schema-emit' }),
+        new AbortController().signal,
+        deps,
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'required-features' &&
+      error.details?.sideEffects === 'none' &&
+      Array.isArray(error.details?.missingFeatures) &&
+      error.details.missingFeatures.includes('schema-emit'),
+  )
+})
+
+test('planRustBinExecution refuses ambiguous bin selection with candidates and resolves unique bin without package', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  const { spawner } = createPlannerSpawner(fixture.metadataJson())
+  const deps = {
+    spawner,
+    clock: createLibraryClock(),
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: dirname(fixture.root),
+  }
+
+  // Act / Assert — package with 3 bins requires explicit bin
+  await assert.rejects(
+    () =>
+      planRustBinExecution(
+        fixture.root,
+        { cargo: 'cargo', rustc: 'rustc' },
+        makeConfig(fixture, { bin: undefined }),
+        new AbortController().signal,
+        deps,
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'bin-ambiguous' &&
+      Array.isArray(error.details?.candidates),
+  )
+
+  // Act — unique bin name across workspace infers package cleanly
+  const inferred = await planRustBinExecution(
+    fixture.root,
+    { cargo: 'cargo', rustc: 'rustc' },
+    makeConfig(fixture, { package: undefined, bin: 'fallow-lsp' }),
+    new AbortController().signal,
+    deps,
+  )
+  assert.equal(inferred.packageName, 'fallow-lsp')
+  assert.equal(inferred.bin.name, 'fallow-lsp')
+})
+
+test('planRustBinExecution refuses stops outside any Cargo workspace member and duplicate stops on the same line', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  const { spawner } = createPlannerSpawner(fixture.metadataJson())
+  const deps = {
+    spawner,
+    clock: createLibraryClock(),
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: dirname(fixture.root),
+  }
+
+  // Act / Assert — stop outside workspace members
+  await assert.rejects(
+    () =>
+      planRustBinExecution(
+        fixture.root,
+        { cargo: 'cargo', rustc: 'rustc' },
+        makeConfig(fixture, {
+          source: {
+            path: 'scripts/outside.rs',
+            hash: fixture.hash('scripts/outside.rs'),
+            line: 1,
+            column: 1,
+          },
+        }),
+        new AbortController().signal,
+        deps,
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'outside-package',
+  )
+
+  // Act / Assert — duplicate stop on same file and line
+  await assert.rejects(
+    () =>
+      planRustBinExecution(
+        fixture.root,
+        { cargo: 'cargo', rustc: 'rustc' },
+        makeConfig(fixture, {
+          additionalStops: [
+            {
+              path: 'crates/cli/src/list.rs',
+              hash: fixture.hash('crates/cli/src/list.rs'),
+              line: 2,
+              column: 4,
+              anchorIndex: 1,
+              inspections: [],
+            },
+          ],
+        }),
+        new AbortController().signal,
+        deps,
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'stop-file' &&
+      error.details?.line === 2,
+  )
+})
+
+test('verifyRustBinCwd refuses symlink escapes and non-directories, and assertRustBinCwdUnchanged tolerates mtime updates while catching dir replacement', async (context) => {
+  // Arrange
+  const outer = await realpath(await mkdtemp(join(tmpdir(), 'codebook-cwd-')))
+  context.after(() => removeTestFolder(outer))
+  const workspace = join(outer, 'workspace')
+  const outside = join(outer, 'outside')
+  await mkdir(join(workspace, 'sub'), { recursive: true })
+  await mkdir(outside, { recursive: true })
+  await writeFile(join(workspace, 'plain.txt'), 'not a dir')
+  await symlink(outside, join(workspace, 'escape-link'))
+
+  // Assert — symlink escaping workspace refused
+  await assert.rejects(
+    () => verifyRustBinCwd(workspace, 'escape-link'),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'cwd-invalid',
+  )
+
+  // Assert — regular file refused
+  await assert.rejects(
+    () => verifyRustBinCwd(workspace, 'plain.txt'),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'cwd-invalid',
+  )
+
+  // Act — valid subdir survives file creation inside it (mtime changes, dev/ino unchanged)
+  const verified = await verifyRustBinCwd(workspace, 'sub')
+  await writeFile(join(workspace, 'sub', 'build-output.txt'), 'hello')
+  await assertRustBinCwdUnchanged(workspace, verified)
+
+  // Act / Assert — replacing directory with a fresh inode triggers cwd-changed
+  const movedAside = join(outer, 'sub-old')
+  await rename(join(workspace, 'sub'), movedAside)
+  await mkdir(join(workspace, 'sub'))
+  await assert.rejects(
+    () => assertRustBinCwdUnchanged(workspace, verified),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_FAILED' &&
+      error.details?.reason === 'cwd-changed',
+  )
+  await rm(movedAside, { recursive: true, force: true })
+})

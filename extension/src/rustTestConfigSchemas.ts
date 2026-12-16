@@ -22,14 +22,14 @@ export const CARGO_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 /** Exact Rust test path accepted by `libtest --exact`: non-empty, no whitespace, no control chars, no leading `-`. */
 const RUST_TEST_NAME_PATTERN = /^[^-\s\x00-\x1f\x7f][^\s\x00-\x1f\x7f]*$/
 
-const cargoNameSchema = z
+export const cargoNameSchema = z
   .string()
   .regex(
     CARGO_NAME_PATTERN,
     'Use a Cargo package or target name of letters, digits, "_" or "-", never starting with "-".',
   )
 
-const rustSourcePathSchema = repositoryPathSchema
+export const rustSourcePathSchema = repositoryPathSchema
   .refine(
     (path) => path.endsWith('.rs'),
     'Select a Rust source file ending with ".rs".',
@@ -39,7 +39,7 @@ const rustSourcePathSchema = repositoryPathSchema
     'A Rust source file path cannot begin with "-".',
   )
 
-const rustStopSchema = repositorySourceStopSchema.extend({
+export const rustStopSchema = repositorySourceStopSchema.extend({
   path: rustSourcePathSchema,
 })
 
@@ -67,7 +67,7 @@ const rustInspectionPathSchema = z
   )
 
 /** The inspections of one Rust stop, with {@link RUST_INSPECTIONS_DESCRIPTION}: the shape and bounds of every profile's inspections, and Rust's own path rule ({@link rustInspectionPathSchema}); both `inspections` fields of the declaration (the first stop's and each additional stop's) are this schema, and {@link addStopInspectionIssues} adds the rule that a stop needs a required value. */
-const rustStopInspectionsSchema = z
+export const rustStopInspectionsSchema = z
   .array(
     z.strictObject({
       path: rustInspectionPathSchema,
@@ -79,7 +79,7 @@ const rustStopInspectionsSchema = z
   .max(REPOSITORY_INSPECTION_LIMIT)
   .describe(RUST_INSPECTIONS_DESCRIPTION)
 
-const rustAdditionalStopSchema = nodeTestStopSchema.extend({
+export const rustAdditionalStopSchema = nodeTestStopSchema.extend({
   path: rustSourcePathSchema,
   inspections: rustStopInspectionsSchema,
 })

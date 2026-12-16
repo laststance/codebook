@@ -7,7 +7,6 @@ import {
   MILLISECONDS_PER_SECOND,
   RUST_TEST_MANIFEST_MAX_BYTES,
   RUST_TEST_MAX_AVAILABLE_PACKAGES,
-  RUST_TEST_METADATA_MAX_BYTES,
   RUST_TEST_METADATA_TIMEOUT_MS,
 } from '../constants'
 import { StudyError } from '../errors'
@@ -19,7 +18,6 @@ import {
 } from '../rustTestConfigSchemas'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
-import { buildRustEnvironment } from './buildRustEnvironment'
 import { isInsideFolder } from './isInsideFolder'
 import {
   type CargoManifestFailure,
@@ -27,7 +25,13 @@ import {
 } from './readCargoTargetHarness'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
-import { runRustCommand, type RustCommandEnd } from './runRustCommand'
+import type { RustCommandEnd } from './runRustCommand'
+import {
+  collectCargoWorkspaceMembers,
+  resolveCanonicalWorkspaceManifest,
+  resolveRustDeclaredStops,
+  runCargoMetadataCommand,
+} from './rustCargoShared'
 
 /** Lines rustup writes while it installs a toolchain a repository pins (`info: syncing channel updates…`, `info: downloading component…`). */
 const RUSTUP_INSTALL_LINE =
@@ -274,22 +278,12 @@ async function readCargoMetadata(
   signal: AbortSignal,
   deps: PlanRustTestDependencies,
 ): Promise<z.infer<typeof cargoMetadataSchema>> {
-  const stdoutLines: string[] = []
-  const end = await runRustCommand({
-    executable: cargoExecutable,
-    arguments: ['metadata', '--no-deps', '--format-version', '1'],
-    cwd: workspaceRoot,
-    environment: buildRustEnvironment(deps.env ?? process.env),
-    timeoutMs: RUST_TEST_METADATA_TIMEOUT_MS,
+  const { end, stdoutLines } = await runCargoMetadataCommand(
+    workspaceRoot,
+    cargoExecutable,
     signal,
-    maxLineBytes: RUST_TEST_METADATA_MAX_BYTES,
-    maxStdoutBytes: RUST_TEST_METADATA_MAX_BYTES,
-    onStdoutLine(line) {
-      if (line.trim()) stdoutLines.push(line)
-    },
-    spawner: deps.spawner,
-    clock: deps.clock,
-  })
+    deps,
+  )
   assertMetadataExited(end)
   let rawJson: unknown
   try {
@@ -318,10 +312,12 @@ async function resolveMember(
   pkg: z.infer<typeof cargoPackageSchema>,
   workspaceRoot: string,
 ): Promise<ResolvedPackage | undefined> {
-  if (!CARGO_NAME_PATTERN.test(pkg.name)) return undefined
-  const manifestReal = await realpath(pkg.manifest_path).catch(() => undefined)
-  if (!manifestReal || !isInsideFolder(workspaceRoot, manifestReal))
-    return undefined
+  const manifestReal = await resolveCanonicalWorkspaceManifest(
+    pkg.name,
+    pkg.manifest_path,
+    workspaceRoot,
+  )
+  if (!manifestReal) return undefined
   const targets: ResolvedPackage['targets'] = []
   // Examples, benches and build scripts are no test targets; a target outside the workspace is never compiled for a stop.
   for (const target of pkg.targets) {
@@ -353,19 +349,7 @@ async function readWorkspacePackages(
     signal,
     deps,
   )
-  const memberSet = new Set(metadata.workspace_members)
-  const targetDirectory = await realpath(metadata.target_directory).catch(
-    () => metadata.target_directory,
-  )
-  const packages: ResolvedPackage[] = []
-  // Only workspace members are planned; `--no-deps` lists nothing else, and a member that cannot be resolved is left out.
-  for (const pkg of metadata.packages) {
-    const member = memberSet.has(pkg.id)
-      ? await resolveMember(pkg, workspaceRoot)
-      : undefined
-    if (member) packages.push(member)
-  }
-  return { packages, targetDirectory }
+  return collectCargoWorkspaceMembers(metadata, workspaceRoot, resolveMember)
 }
 
 /**
@@ -641,26 +625,13 @@ export async function planRustTestExecution(
     { ...configuration.source, inspections: configuration.inspections },
     ...(configuration.additionalStops ?? []),
   ]
-  const stops: CheckedRustStop[] = []
-  for (const [index, stop] of declaredStops.entries()) {
-    signal.throwIfAborted()
-    const checked = await checkRustSourceFile(
-      workspaceRoot,
-      stop.path,
-      stop.hash,
-      `Stop ${index} source`,
-    )
-    stops.push({
-      index,
-      declaredPath: repositoryPosixPath(workspaceRoot, checked.realPath),
-      citedPath: stop.path,
-      realPath: checked.realPath,
-      hash: checked.hash,
-      line: stop.line,
-      column: stop.column,
-      inspections: stop.inspections,
-    })
-  }
+  const stops = await resolveRustDeclaredStops(
+    workspaceRoot,
+    declaredStops,
+    signal,
+    (root, path, hash, index) =>
+      checkRustSourceFile(root, path, hash, `Stop ${index} source`),
+  )
   assertOneStopPerLine(stops)
   const { packages, targetDirectory } = await readWorkspacePackages(
     workspaceRoot,
