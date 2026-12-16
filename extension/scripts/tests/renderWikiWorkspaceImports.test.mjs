@@ -2356,7 +2356,7 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
         root,
       ),
     ),
-    // `#[path = "\x66oo.rs"]` decodes cooked Rust string escapes (while raw `r"..."` stays literal).
+    // `#[path = "\x66oo.rs"]` and `#[path = "\u{0_0_0_0_6_6}oo.rs"]` decode cooked Rust string escapes (counting hex digits, not underscores).
     pathAttrCookedEscapeShadows: await inProject(async (root) =>
       outcomeOf(
         await manifestOf(
@@ -2364,6 +2364,32 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
           {
             ...engineWorkspace(
               '#[path = "\\x66oo.rs"]\nmod helpers;\nuse crate::helpers::engine;\nfn main() { engine::scan(); }\n',
+            ),
+            'crates/cli/src/foo.rs': 'pub mod engine { pub fn scan() {} }\n',
+          },
+          [
+            {
+              path: 'index.html',
+              text: 'The engine crate scans projects.',
+              cites: ['crates/engine/src/lib.rs'],
+            },
+            {
+              path: 'cli.html',
+              text: 'The CLI delegates to local foo.',
+              cites: ['crates/cli/src/main.rs', 'crates/cli/src/foo.rs'],
+            },
+          ],
+        ),
+        root,
+      ),
+    ),
+    pathAttrUnicodeUnderscoreShadows: await inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(
+          root,
+          {
+            ...engineWorkspace(
+              '#[path = "\\u{0_0_0_0_6_6}oo.rs"]\nmod helpers;\nuse crate::helpers::engine;\nfn main() { engine::scan(); }\n',
             ),
             'crates/cli/src/foo.rs': 'pub mod engine { pub fn scan() {} }\n',
           },
@@ -2500,6 +2526,16 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     cfgAnyMatchBlockArmKeepsLiveArm: await check(
       'fn main() { let x = 1; match x { #[cfg(any())] 0 => { let _ = 1; } _ => engine::scan(), } }\n',
     ),
+    // Disabled `#[cfg(any())]` on a block statement (`if ... {}`, `if ... {} else {}`) stops at its closing `}` without swallowing the live statement after it, and skips commas inside generic `<u8, engine::Type>` arguments.
+    cfgAnyIfStmtKeepsLiveCall: await check(
+      'fn main() { #[cfg(any())] if true {} engine::scan(); }\n',
+    ),
+    cfgAnyIfElseStmtKeepsLiveCall: await check(
+      'fn main() { #[cfg(any())] if true { let _ = 1; } else { let _ = 2; } engine::scan(); }\n',
+    ),
+    cfgAnyTurbofishCommaStaysMasked: await check(
+      'fn helper<A, B>() {}\nfn main() { #[cfg(any())] let _ = helper::<u8, engine::Type>(); }\n',
+    ),
     // Unexpanded `macro_rules!` tokens (`[]`, `()`, `{}`) never register as local declarations, while real `mod engine` still does.
     macroRulesBracketsDoesNotShadow: await check(
       'macro_rules! unused [ () => (mod engine { pub fn scan() {} }); ];\nfn main() { engine::scan(); }\n',
@@ -2550,6 +2586,7 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     pathAttrModShadows: 'rendered',
     pathAttrInSubmoduleShadows: 'rendered',
     pathAttrCookedEscapeShadows: 'rendered',
+    pathAttrUnicodeUnderscoreShadows: 'rendered',
     crossFileSuperShadows: 'rendered',
     crossFileSelfSuperShadows: 'rendered',
     chainedModuleAliasShadows: 'rendered',
@@ -2562,6 +2599,9 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     cfgAllEnabledModShadows: 'rendered',
     cfgAnyMatchArmKeepsLiveArm: expectedRefusal,
     cfgAnyMatchBlockArmKeepsLiveArm: expectedRefusal,
+    cfgAnyIfStmtKeepsLiveCall: expectedRefusal,
+    cfgAnyIfElseStmtKeepsLiveCall: expectedRefusal,
+    cfgAnyTurbofishCommaStaysMasked: 'rendered',
     macroRulesBracketsDoesNotShadow: expectedRefusal,
     macroRulesBracketsUseDoesNotShadow: expectedRefusal,
   })

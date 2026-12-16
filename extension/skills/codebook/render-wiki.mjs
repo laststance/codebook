@@ -648,14 +648,16 @@ const RUST_HEADER_OPENERS = { ')': '(', ']': '[' };
 const RUST_TRAIT_OR_IMPL_HEADER = /^(?:#\s*)*(?:(?:pub|unsafe|default|auto)\s+)*(?:trait|impl)\b/;
 /** Opening of a top-level Rust item keyword (after optional visibility and modifiers) whose `where` clauses may hold top-level commas before `{` or `;`. */
 const RUST_ITEM_START = /\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|auto|const|async|unsafe|extern(?:\s+"[^"]*")?)\s+)*(?:(?:mod|fn|struct|enum|trait|union|impl|type|const|static|use|extern)\b|macro_rules\s*!)/y;
+/** Opening of a Rust block statement/expression (`if`, `while`, `for`, `loop`, `match`, `unsafe`, `async`, with optional `'label:`) that terminates at its closing `}` without requiring `;`. */
+const RUST_BLOCK_EXPR_START = /\s*(?:'[A-Za-z_]\w*\s*:\s*)?(?:if|while|for|loop|match|unsafe|async)\b/y;
 /** Closing delimiters that terminate an enclosing Rust construct when reached unmatched inside a `#[cfg(…)]`-annotated entry. */
 const RUST_CLOSING_DELIMS = new Set(['}', ')', ']']);
 /** Top-level separators that terminate a `#[cfg(…)]`-annotated non-item construct (match arm, struct field, enum variant or statement). */
 const RUST_NON_ITEM_STOPS = new Set([',', ';']);
 /** Single-character Rust string escape expansions for cooked `#[path = "…"]` literals. */
 const RUST_SIMPLE_ESCAPES = { n: '\n', r: '\r', t: '\t', '0': '\0', '\\': '\\', '"': '"', "'": "'" };
-/** Cooked Rust string escape sequences (line continuation, `\xNN`, `\u{…}`, or single-char escape). */
-const RUST_STRING_ESCAPE = /\\(?:\r?\n[ \t]*|x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]{1,6})\}|(.))/g;
+/** Cooked Rust string escape sequences (line continuation, `\xNN`, `\u{…}` allowing arbitrary underscore separators, or single-char escape). */
+const RUST_STRING_ESCAPE = /\\(?:\r?\n[ \t]*|x([0-9a-fA-F]{2})|u\{([0-9a-fA-F][0-9a-fA-F_]*)\}|(.))/g;
 /** Opening of a semicolon-terminated Rust item after attributes (`const` other than `const [unsafe] [extern "..."] fn`, `static`, `type`, `use`), sticky-anchored so arbitrary stripped-comment whitespace stays O(1) without slicing. */
 const RUST_SEMICOLON_ITEM = /\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const(?!\s+(?:unsafe\s+)?(?:extern(?:\s+"[^"]*")?\s+)?fn\b)|static|type|use)\b/y;
 /** Extracts the first or second quoted capture group from a TOML string regex match. Called by {@link cargoDepFromLine} and {@link cargoSubtableDepOf}. */
@@ -866,15 +868,18 @@ function skipLeadingRustAttributes(code, start) {
   }
   return cursor;
 }
-/** Advances past a balanced Rust `<…>` generic/const-generic list in an item signature (skipping nested `{ … }`, `( … )`, `[ … ]` and `->`), falling back to `start + 1` if unclosed before `;` or end of file. Called by {@link rustBlockItemStepAt}. */
+/** Whether `code` at `cursor` aborts an unclosed `<…>` scan (statement terminator, unmatched closer, or match-arm `=>`). Called by {@link skipRustAngleList}. */
+const rustAngleAbortAt = (code, cursor) =>
+  code[cursor] === ';' || RUST_CLOSING_DELIMS.has(code[cursor]) || code.startsWith('=>', cursor);
+/** Advances past a balanced Rust `<…>` generic/const-generic list in an item signature or expression (skipping nested `{ … }`, `( … )`, `[ … ]` and `->`), falling back to `start + 1` if unclosed before `;`, `=>`, an unmatched closing delimiter, or end of file. Called by {@link rustBlockItemStepAt} and {@link rustNonItemStepAt}. */
 function skipRustAngleList(code, start) {
   let depth = 0, cursor = start;
   while (cursor < code.length) {
     const ch = code[cursor];
     const closer = RUST_BALANCED_CLOSERS[ch];
     if (closer) { cursor = skipBalanced(code, cursor, ch, closer); continue; }
-    if (ch === '-' && code[cursor + 1] === '>') { cursor += 2; continue; }
-    if (ch === ';') return start + 1;
+    if (code.startsWith('->', cursor)) { cursor += 2; continue; }
+    if (rustAngleAbortAt(code, cursor)) return start + 1;
     if (ch === '<') depth++;
     else if (ch === '>' && --depth === 0) return cursor + 1;
     cursor++;
@@ -897,12 +902,13 @@ function rustBlockItemStepAt(code, cursor) {
   const closer = RUST_BALANCED_CLOSERS[ch];
   return { done: false, next: closer ? skipBalanced(code, cursor, ch, closer) : cursor + 1 };
 }
-/** Advances one step through a `#[cfg(…)]`-annotated non-item construct (match arm, struct field, enum variant or expression), stopping at `,`/`;`, an unmatched enclosing `}`/`)`/`]`, or a match-arm `=> { … }` block. Called by {@link skipRustNonItemEnd}. */
+/** Advances one step through a `#[cfg(…)]`-annotated non-item construct (match arm, struct field, enum variant or expression), skipping balanced `<…>` generic arguments and stopping at `,`/`;`, an unmatched enclosing `}`/`)`/`]`, or a match-arm `=> { … }` block. Called by {@link skipRustNonItemEnd}. */
 function rustNonItemStepAt(code, cursor, sawArrow) {
   const ch = code[cursor];
   if (RUST_NON_ITEM_STOPS.has(ch)) return { done: true, next: cursor + 1, sawArrow };
   if (RUST_CLOSING_DELIMS.has(ch)) return { done: true, next: cursor, sawArrow };
   if (code.startsWith('=>', cursor)) return { done: false, next: cursor + 2, sawArrow: true };
+  if (ch === '<') return { done: false, next: skipRustAngleList(code, cursor), sawArrow };
   const closer = RUST_BALANCED_CLOSERS[ch];
   if (!closer) return { done: false, next: cursor + 1, sawArrow };
   const next = skipBalanced(code, cursor, ch, closer);
@@ -919,12 +925,28 @@ function skipRustNonItemEnd(code, start) {
   }
   return code.length;
 }
-/** Finds the end of a Rust item or construct annotated with a disabled `#[cfg(…)]`, keeping `const`/`static` initializers skipped through `;` and bounding match arms / fields to their own arm or entry. Called by {@link stripRustCfgTestItems}. */
+/** Finds the end of a `#[cfg(…)]`-annotated block statement/expression (`if … {} [else …]`, `while`, `for`, `loop`, `match`, `unsafe {}`, `async {}`) ending at its final `}` without requiring `;`. Called by {@link skipRustItemEnd}. */
+function skipRustBlockExprEnd(code, start) {
+  let cursor = start;
+  while (cursor < code.length) {
+    const step = rustBlockItemStepAt(code, cursor);
+    cursor = step.next;
+    if (!step.done) continue;
+    const after = skipRustWhitespace(code, cursor);
+    if (!/^else\b/.test(code.slice(after, after + 8))) return cursor;
+    cursor = after + 4;
+  }
+  return code.length;
+}
+/** Finds the end of a Rust item or construct annotated with a disabled `#[cfg(…)]`, keeping `const`/`static` initializers skipped through `;`, block statements (`if`/`while`/`for`/`loop`/`match`/`unsafe`/`async`) bounded at `}`, and match arms / fields bounded to their own entry. Called by {@link stripRustCfgTestItems}. */
 function skipRustItemEnd(code, start) {
   let cursor = skipLeadingRustAttributes(code, start);
   if (code[cursor] === '{') return skipBalanced(code, cursor, '{', '}');
   RUST_ITEM_START.lastIndex = cursor;
-  if (!RUST_ITEM_START.test(code)) return skipRustNonItemEnd(code, cursor);
+  if (!RUST_ITEM_START.test(code)) {
+    RUST_BLOCK_EXPR_START.lastIndex = cursor;
+    return RUST_BLOCK_EXPR_START.test(code) ? skipRustBlockExprEnd(code, cursor) : skipRustNonItemEnd(code, cursor);
+  }
   RUST_SEMICOLON_ITEM.lastIndex = cursor;
   const stepAt = RUST_SEMICOLON_ITEM.test(code) ? rustSemicolonItemStepAt : rustBlockItemStepAt;
   while (cursor < code.length) {
@@ -1106,9 +1128,11 @@ function skipRawRustTrivia(rawText, start, limit) {
   }
   return cursor;
 }
-/** Decodes a Rust `\u{…}` Unicode escape safely, returning an empty string on out-of-range scalar values. Called by {@link decodeRustStringEscapes}. */
+/** Decodes a Rust `\u{…}` Unicode escape safely (enforcing Rust's 1–6 hex-digit limit after stripping `_` separators), returning an empty string on out-of-range values. Called by {@link decodeRustStringEscapes}. */
 function decodeRustUnicodeEscape(uni) {
-  const cp = parseInt(uni.replace(/_/g, ''), 16);
+  const digits = uni.replace(/_/g, '');
+  if (!digits.length || digits.length > 6) return '';
+  const cp = parseInt(digits, 16);
   return Number.isFinite(cp) && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
 }
 /** Decodes cooked Rust string literal escape sequences (`\xNN`, `\u{…}`, line continuations, and single-char escapes) for `#[path = "…"]` attributes. Called by {@link rustStringLiteralAt}. */
