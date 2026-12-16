@@ -149,3 +149,21 @@ export async function assertRustBinCwdUnchanged(
       { reason: 'cwd-changed', path: expected.declaredPath },
     )
 }
+
+/**
+ * Creates the `RUST_BIN_FAILED` (`reason: 'cwd-changed'`) error emitted when `cwdIdentity` drifts right before DAP `launch` is forwarded.
+ * Called by {@link VscodeRustLldbDebugger} when the LLDB adapter refuses launch on `cwd-changed`.
+ *
+ * @returns `StudyError` with code `'RUST_BIN_FAILED'` and `{ reason: 'cwd-changed', sideEffects: 'none' }`.
+ * @example rustBinCwdChangedError().details?.reason // => 'cwd-changed'
+ */
+export function rustBinCwdChangedError(): StudyError {
+  return new StudyError(
+    'RUST_BIN_FAILED',
+    'Working folder changed after it was approved; nothing was started. Start a new run.',
+    undefined,
+    undefined,
+    undefined,
+    { reason: 'cwd-changed', sideEffects: 'none' },
+  )
+}

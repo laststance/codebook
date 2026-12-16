@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import {
+  API_VERSION,
+  RUST_BIN_API,
+  RUST_BIN_BUILD_TIMEOUT_MS,
+  RUST_BIN_END_FAILURE_CODES,
+  RUST_BIN_FAILURE_REASONS,
+} from '../constants'
+import { ERROR_RECOVERY } from '../errors'
+import { rustBinHelp } from '../rustBinHelp'
+
+/** Reads a file shipped inside the extension package (`dist/tests` -> package root). */
+function readPackaged(...segments: string[]): Promise<string> {
+  return readFile(join(__dirname, '..', '..', ...segments), 'utf8')
+}
+
+/** Extracts `details.reason` words listed in `(details.reason: a, b, or c)` of an error recovery string. */
+function reasonWordsOf(recovery: string): string[] {
+  const clause = /\(details\.reason: ([^)]+)\)/.exec(recovery)?.[1] ?? ''
+  return clause
+    .split(/,\s*(?:or\s+)?/)
+    .map((word) => word.trim())
+    .filter((word) => word.length > 0)
+}
+
+/** Compiled modules that emit `rust-bin` `details.reason` literals. */
+const RUST_BIN_RUN_MODULES = [
+  'lldbDebugAdapter.js',
+  'vscodeRustLldbDebugger.js',
+  'ownedRustBinRun.js',
+  'ownedRustRunBase.js',
+  'utils/planRustBinExecution.js',
+  'utils/checkRustBinCargoConfig.js',
+  'utils/buildRustBinBinary.js',
+  'utils/captureRustBinEnvironment.js',
+  'utils/verifyRustBinCwd.js',
+  'utils/resolveRustToolchain.js',
+  'utils/runRustCommand.js',
+  'utils/rustRunShared.js',
+]
+
+test('the README documents Run a Rust binary, Rust binary replay, API 1.54, and every RUST_BIN error code', async () => {
+  // Arrange
+  const readme = await readPackaged('README.md')
+  const codes = Object.keys(ERROR_RECOVERY).filter((code) =>
+    code.startsWith('RUST_BIN_'),
+  )
+
+  // Act
+  const missingPhrases = [
+    '## Run a Rust binary',
+    'with **MCP API 1.54** (`codebook_status` reports the installed build). API 1.54 is additive:',
+    '- **Rust binary replay**: the learning replay of a Rust binary run',
+    'The `rust-bin` profile (Codebook 0.2.177.0, MCP API 1.54)',
+    'RUST_BIN_NOT_CONFIRMED',
+    '300-second build limit',
+    'Codebook · Binary output',
+    'Raw positional CLI arguments stay in memory',
+    'A Rust binary replay cannot be deleted from Saved studies yet.',
+  ].filter((phrase) => !readme.includes(phrase))
+  const missingCodes = codes.filter((code) => !readme.includes(`| \`${code}\``))
+
+  // Assert
+  assert.equal(API_VERSION, '1.54')
+  assert.equal(RUST_BIN_API, '1.54')
+  assert.deepEqual(codes, [
+    'RUST_BIN_SOURCE_REFUSED',
+    'RUST_BIN_NOT_CONFIRMED',
+    'RUST_BIN_BUILD_FAILED',
+    'RUST_BIN_FAILED',
+  ])
+  assert.deepEqual(missingPhrases, [])
+  assert.deepEqual(missingCodes, [])
+})
+
+test('rustBinHelp covers confirmation, build budget, save route, and error anchors without leaking internal work names', () => {
+  // Arrange / Act
+  const help = rustBinHelp()
+  const text = JSON.stringify(help)
+
+  // Assert
+  assert.equal(help.profile, 'rust-bin')
+  assert.equal(help.adapter, 'cargo-bin')
+  assert.equal(help.sinceApi, '1.54')
+  assert.equal(help.limits.buildTimeoutMs, RUST_BIN_BUILD_TIMEOUT_MS)
+  assert.equal(help.limits.buildTimeoutMs, 300_000)
+  assert.equal(help.limits.runTimeoutMs, 600_000)
+  assert.equal(help.anchors.RUST_BIN_FAILED, ERROR_RECOVERY.RUST_BIN_FAILED)
+  assert.equal(
+    help.anchors.RUST_BIN_NOT_CONFIRMED,
+    ERROR_RECOVERY.RUST_BIN_NOT_CONFIRMED,
+  )
+  assert.match(
+    help.walkthrough[2] ?? '',
+    /node-server\.output-surface-unavailable/,
+  )
+  assert.ok(
+    help.save.route.some((step) =>
+      step.includes(
+        'studyOutcome and recordedStudyOutcome never read demonstrated',
+      ),
+    ),
+  )
+  assert.doesNotMatch(text, /Cycle \d|Part 2|rust-bins\.v1/)
+})
+
+test('rust-bin recovery texts name the exact reason words produced by the rust-bin modules and journal allowlists', async () => {
+  // Arrange
+  const moduleTexts = await Promise.all(
+    RUST_BIN_RUN_MODULES.map((file) =>
+      readFile(join(__dirname, '..', file), 'utf8'),
+    ),
+  )
+  const serviceText = await readFile(
+    join(__dirname, '..', 'service.js'),
+    'utf8',
+  )
+  const producedText = [...moduleTexts, serviceText].join('\n')
+  const recoveries = [
+    ERROR_RECOVERY.RUST_BIN_SOURCE_REFUSED,
+    ERROR_RECOVERY.RUST_BIN_NOT_CONFIRMED,
+    ERROR_RECOVERY.RUST_BIN_BUILD_FAILED,
+    ERROR_RECOVERY.RUST_BIN_FAILED,
+  ]
+  const namedWords = new Set(recoveries.flatMap(reasonWordsOf))
+
+  // Act
+  const namedButNeverProduced = [...namedWords].filter(
+    (word) => !producedText.includes(`'${word}'`),
+  )
+  const missingFromAllowlist = [...namedWords].filter(
+    (word) => !(RUST_BIN_FAILURE_REASONS as readonly string[]).includes(word),
+  )
+
+  // Assert
+  assert.ok(namedWords.size >= 29)
+  assert.deepEqual(namedButNeverProduced, [])
+  assert.deepEqual(missingFromAllowlist, [])
+  assert.deepEqual(
+    [...RUST_BIN_END_FAILURE_CODES],
+    Object.keys(ERROR_RECOVERY).filter((code) => code.startsWith('RUST_BIN_')),
+  )
+})
+
+test('the bundled skill routes Rust binaries to rust-bin, documents confirmation and saving, and stays within byte caps', async () => {
+  // Arrange / Act
+  const skillBytes = await readFile(
+    join(__dirname, '..', '..', 'skills', 'codebook', 'SKILL.md'),
+  )
+  const refBytes = await readFile(
+    join(
+      __dirname,
+      '..',
+      '..',
+      'skills',
+      'codebook',
+      'references',
+      'test-extension-script-runs.md',
+    ),
+  )
+  const skill = skillBytes.toString('utf8')
+  const ref = refBytes.toString('utf8')
+
+  // Assert
+  assert.ok(
+    skillBytes.byteLength <= 16_384,
+    `SKILL.md byte size ${skillBytes.byteLength} exceeds 16,384 cap`,
+  )
+  assert.ok(
+    refBytes.byteLength <= 46_080,
+    `test-extension-script-runs.md byte size ${refBytes.byteLength} exceeds 46,080 cap`,
+  )
+  assert.ok(skill.includes('`rust-bin`'))
+  assert.ok(ref.includes('**Rust binary runs (API 1.54).**'))
+  assert.ok(ref.includes('**Saving a Rust binary run.**'))
+  assert.ok(ref.includes('`codebook://help/rust-bin`'))
+  assert.ok(ref.includes('RUST_BIN_NOT_CONFIRMED'))
+  assert.ok(ref.includes('codebook_explain_node_history'))
+  assert.ok(ref.includes('Codebook · Binary output'))
+})

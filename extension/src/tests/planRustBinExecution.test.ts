@@ -4,7 +4,6 @@ import {
   mkdtemp,
   realpath,
   rename,
-  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises'
@@ -449,5 +448,5 @@ test('verifyRustBinCwd refuses symlink escapes and non-directories, and assertRu
       error.code === 'RUST_BIN_FAILED' &&
       error.details?.reason === 'cwd-changed',
   )
-  await rm(movedAside, { recursive: true, force: true })
+  await removeTestFolder(movedAside)
 })

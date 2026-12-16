@@ -50,7 +50,10 @@ import { redactSecretText } from './utils/redactSecretText'
 import { rustTestHarnessArguments } from './utils/rustTestHarnessArguments'
 import { sanitizeCause } from './utils/sanitizeCause'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
-import type { DirectoryIdentity } from './utils/verifyRustBinCwd'
+import {
+  rustBinCwdChangedError,
+  type DirectoryIdentity,
+} from './utils/verifyRustBinCwd'
 
 /** Which Rust profile owns one `codebook-lldb` session. */
 export type RustLldbRunProfile = 'rust-test' | 'rust-bin'
@@ -564,18 +567,6 @@ function binaryChangedError(profile?: RustLldbRunProfile): StudyError {
     undefined,
     undefined,
     { reason: 'binary-changed' },
-  )
-}
-
-/** Failure emitted when `cwdIdentity` drifted before DAP `launch` was forwarded (`sideEffects: 'none'`). */
-function cwdChangedError(profile?: RustLldbRunProfile): StudyError {
-  return new StudyError(
-    failureCodeFor(profile),
-    'Working folder changed after it was approved; nothing was started. Start a new run.',
-    undefined,
-    undefined,
-    undefined,
-    { reason: 'cwd-changed', sideEffects: 'none' },
   )
 }
 
@@ -1307,7 +1298,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         this.failTerminally(binaryChangedError(this.launchInput?.runProfile))
         return
       case 'cwd-changed':
-        this.failTerminally(cwdChangedError(this.launchInput?.runProfile))
+        this.failTerminally(rustBinCwdChangedError())
     }
   }
 

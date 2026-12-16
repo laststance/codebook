@@ -60,7 +60,7 @@
             "properties": {
               "codebookRustOwner": {
                 "type": "string",
-                "description": "Owned by Codebook's rust-test run. Start Rust debugging through Codebook rather than launch.json."
+                "description": "Owned by Codebook's rust-test and rust-bin runs. Start Rust debugging through Codebook rather than launch.json."
               }
             }
           }

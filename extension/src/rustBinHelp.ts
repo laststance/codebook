@@ -18,7 +18,7 @@ import { rustBinConfigSchema } from './rustBinConfigSchemas'
 function rustBinSaveHelp() {
   return {
     summary:
-      'A confirmed rust-bin run is saved as a Rust binary replay: Codebook starts recording in rust-bins.v1/ only after the learner confirms the native dialog, seals the history when the binary exits (0 or non-zero), fails or is stopped, the chat saves its explanation through codebook_explain_node_history, and the learner keeps it with Save learning replay. Opening the replay never rebuilds or reruns the binary.',
+      'A confirmed rust-bin run is saved as a Rust binary replay: Codebook starts recording in learning storage only after the learner confirms the native dialog, seals the history when the binary exits (0 or non-zero), fails or is stopped, the chat saves its explanation through codebook_explain_node_history, and the learner keeps it with Save learning replay. Opening the replay never rebuilds or reruns the binary.',
     requires: `codebook_status reports API ${RUST_BIN_API} or later.`,
     recorded: [
       'What Cargo resolved: the workspace package, binary target name, working directory (`cwd`), argument count (`argCount`, never raw positional CLI argument values), and the default toolchain versions of `cargo`, `rustc` and `lldb-dap` as `codebook_status` reports them.',
@@ -45,6 +45,7 @@ function rustBinSaveHelp() {
       'Read rustBin.history: unavailable or failed saves nothing (a declined or timed-out confirmation creates no history on disk).',
       'Read events at rustBin.historyUri, then call codebook_explain_node_history with expectedRevision 0 (or the current revision) citing every explained stop (with sourceHash), the end, and any relied-on output (with channel).',
       'Claim a saved replay only when rustBin.learningCoverage is complete and rustBin.captureMissing is empty; otherwise name each missing part honestly. Never mark the learner understanding checkbox.',
+      "A Rust binary run writes no study file, so the run resource's studyOutcome and recordedStudyOutcome never read demonstrated for it (pending while the run is open, not-demonstrated once it is stopped or failed): read whether its replay is kept from rustBin.history (sealed) with rustBin.learningCoverage and rustBin.captureMissing, not from those two fields.",
       'Tell the learner that Save learning replay in the status bar keeps the replay and that the Learning Library opens it.',
     ],
     example: {
@@ -72,7 +73,7 @@ export function rustBinHelp() {
     adapter: 'cargo-bin',
     configurationSchema: z.toJSONSchema(rustBinConfigSchema, { io: 'input' }),
     summary:
-      "Resolves one Cargo workspace binary (`[[bin]]`), asks the learner to confirm the resolved package, binary name, working directory and redacted arguments before compiling or running (`confirming` state; cancel or timeout refuses with `RUST_BIN_NOT_CONFIRMED` and zero side effects), builds the binary with `cargo build --package <pkg> --bin <name> --message-format=json` and full unstripped debug info for stop packages, captures Cargo's runtime environment, and launches the binary directly under Codebook's built-in `codebook-lldb` debugger (`lldb-dap`). Pauses at declared `.rs` lines with live Rust values in native Variables and Call Stack, streams redacted output to the left-column **Codebook · Binary output** terminal with the bottom panel closed, records into `rust-bins.v1/` after confirmation, and opens offline synchronized Rust binary replays in `codebook-replay`.",
+      "Resolves one Cargo workspace binary (`[[bin]]`), asks the learner to confirm the resolved package, binary name, working directory and redacted arguments before compiling or running (`confirming` state; cancel or timeout refuses with `RUST_BIN_NOT_CONFIRMED` and zero side effects), builds the binary with `cargo build --package <pkg> --bin <name> --message-format=json` and full unstripped debug info for stop packages, captures Cargo's runtime environment, and launches the binary directly under Codebook's built-in `codebook-lldb` debugger (`lldb-dap`). Pauses at declared `.rs` lines with live Rust values in native Variables and Call Stack, streams redacted output to the left-column **Codebook · Binary output** terminal with the bottom panel closed, records the run in learning storage after confirmation, and opens offline synchronized Rust binary replays in `codebook-replay`.",
     prerequisites: [
       '`cargo` and `rustc` on PATH or in `~/.cargo/bin`.',
       '`lldb-dap` (macOS: Xcode Command Line Tools; Linux: LLVM `lldb-dap`). No external debugger extension is required.',
@@ -95,7 +96,7 @@ export function rustBinHelp() {
     walkthrough: [
       '1. Read the relevant `.rs` files with `codebook_source` and publish a source-only article citing every stop line.',
       `2. Call \`codebook_start\` with \`profile: "rust-bin"\`, \`adapter: "cargo-bin"\`, \`book\`, optional \`package\` and \`bin\` (required when ambiguous across workspace/package binaries), optional \`args\` (up to ${RUST_BIN_MAX_ARGS} strings, no control chars, passed verbatim with no shell), optional \`cwd\` (\`"."\` or a relative folder inside the workspace), \`source\`, \`inspections\`, and optional \`additionalStops\`.`,
-      '3. Poll the run resource: when `state` is `confirming`, tell the learner to confirm the modal in the editor; when `state` is `building`, wait ~20 s between reads because cold multi-crate Cargo builds can take several minutes.',
+      '3. Poll the run resource: when `state` is `confirming`, tell the learner to confirm the modal in the editor; when `state` is `building`, wait ~20 s between reads because cold multi-crate Cargo builds can take several minutes. Read the run events (`eventsUri`) when the run first reads `rustBin.pause`, `rustBin.outcome` or its `error`: an event of type `node-server.output-surface-unavailable` means the **Codebook · Binary output** terminal could not be placed in the left editor column and names why.',
       '4. At each `paused` stop, read `rustBin.pause` (`stopIndex`, `path`, `line`, `function`, `facts`, `unavailable`) and explain the live execution in chat before calling `codebook_continue` with `rustBin.continueArguments` (`answer: "next"`).',
       '5. If `state` reads `learner-paused`, ask the learner to continue in the native debugger and read the run again.',
       '6. When `state` reads `ended`, read `rustBin.outcome.exitCode` (0 or non-zero) and `rustBin.outputTail`. A non-zero CLI exit code is an observed result of the binary, not a Codebook error.',
@@ -112,14 +113,14 @@ export function rustBinHelp() {
         revision: '<revision>',
         anchorIndex: 0,
       },
-      package: 'fallow-cli',
-      bin: 'fallow',
+      package: 'my-cli',
+      bin: 'my-cli',
       args: ['list', '--format', 'json'],
       cwd: '.',
       source: {
-        path: 'crates/cli/src/list.rs',
+        path: 'crates/cli/src/main.rs',
         hash: '<64-hex-sha256>',
-        line: 46,
+        line: 42,
         column: 1,
       },
       inspections: [{ path: 'opts', mode: 'value', required: true }],

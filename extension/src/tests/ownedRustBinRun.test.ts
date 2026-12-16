@@ -5,7 +5,6 @@ import {
   mkdtemp,
   realpath,
   rename,
-  rm,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -543,7 +542,7 @@ test('OwnedRustBinRun detects cwd directory replacement during confirmation befo
       const moved = join(fixture.outer, 'moved-workdir')
       await rename(join(fixture.workspace, 'workdir'), moved)
       await mkdir(join(fixture.workspace, 'workdir'))
-      await rm(moved, { recursive: true, force: true })
+      await removeTestFolder(moved)
       return true
     },
     spawner,
@@ -624,7 +623,7 @@ test('InlineLldbDebugAdapter refuses DAP launch when cwdIdentity drifted before 
   const aside = join(outer, 'sub-old')
   await rename(cwdPath, aside)
   await mkdir(cwdPath)
-  await rm(aside, { recursive: true, force: true })
+  await removeTestFolder(aside)
   adapter.handleMessage({
     seq: 2,
     type: 'request',

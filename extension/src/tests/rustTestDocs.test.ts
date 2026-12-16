@@ -282,12 +282,14 @@ test('the help, the skill reference and the README state the stop rules, how the
 const RUST_RUN_MODULES = [
   'lldbDebugAdapter.js',
   'vscodeRustLldbDebugger.js',
+  'ownedRustRunBase.js',
   'ownedRustTestRun.js',
   'utils/planRustTestExecution.js',
   'utils/buildRustTestBinary.js',
   'utils/captureRustTestEnvironment.js',
   'utils/resolveRustToolchain.js',
   'utils/runRustCommand.js',
+  'utils/rustRunShared.js',
 ]
 
 /**
