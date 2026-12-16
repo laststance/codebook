@@ -578,8 +578,10 @@ function moduleStatementsOf(text) {
 }
 /** The workspace package a statement of one file imports from: the package its specifier names ({@link packageOfSpecifier}), or for a relative specifier (`../../packages/shared/src/day`) the package that holds the path it resolves to ({@link ownerOf}). Called by {@link workspaceImportsOf}. @example importedPackageOf('../../packages/shared/src/day', 'apps/app/src/today.ts', packages) // => { name: '@acme/shared', folder: 'packages/shared/' } */
 const importedPackageOf = (specifier, path, packages) => (specifier.startsWith('.') ? ownerOf(`${posix.join(posix.dirname(path), specifier)}/`, packages) : packageOfSpecifier(specifier, packages));
-/** A test, a mock, a benchmark or a fixture: a file below a `__tests__`, `__mocks__`, `__fixtures__`, `__testfixtures__`, `fixture(s)`, `test(s)`, `bench(es)` or `e2e` folder, a JS/TS `*.test.*` / `*.spec.*` / `*.test-d.*` / `*.bench.*` file, or a Rust `tests.rs` / `benches.rs` / `*_test.rs` / `*_tests.rs` / `*_bench.rs` / `*_benches.rs` file. Its imports say how a package is tested or benchmarked, not what its code uses, so {@link workspaceImportsOf} and {@link cargoWorkspaceImportsOf} skip it. */
-const TEST_OR_FIXTURE_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|__testfixtures__|fixtures?|tests?|bench(?:es)?|e2e)\/|\.(?:test|spec|test-d|bench)\.[cm]?[jt]sx?$|(?:^|\/)(?:tests|benches)\.rs$|_(?:tests?|bench(?:es)?)\.rs$/;
+/** A test, a mock, a benchmark or a fixture for npm packages: a file below a `__tests__`, `__mocks__`, `__fixtures__`, `__testfixtures__`, `fixture(s)`, `test(s)` or `e2e` folder, or a JS/TS `*.test.*` / `*.spec.*` / `*.test-d.*` / `*.bench.*` file. Its imports say how a package is tested, not what its code uses, so {@link workspaceImportsOf} skips it while npm packages named `bench` stay verified. */
+const TEST_OR_FIXTURE_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|__testfixtures__|fixtures?|tests?|e2e)\/|\.(?:test|spec|test-d|bench)\.[cm]?[jt]sx?$/;
+/** A Rust test, benchmark or fixture path: adds Rust `bench/`/`benches/` folders and `tests.rs` / `benches.rs` / `*_test(s).rs` / `*_bench(es).rs` files on top of test/fixture folders so Cargo test and benchmark code owes no cross-crate explanation. */
+const RUST_TEST_OR_BENCH_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|__testfixtures__|fixtures?|tests?|bench(?:es)?|e2e)\/|(?:^|\/)(?:tests|benches)\.rs$|_(?:tests?|bench(?:es)?)\.rs$/;
 /** A Vue or Svelte single-file component, whose code runs only from its `<script>` elements: its template and styles are markup, so import text there (a code sample in the template) is no import. */
 const COMPONENT_FILE = /\.(?:vue|svelte)$/i;
 /** A Rust source file, scanned against Cargo workspace crates rather than npm packages. */
@@ -620,12 +622,18 @@ const TOML_BEFORE_COMMENT = /^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^#"'])*(?:"(?:\\.|[^
 const RUST_INNER_CFG_TEST = /^(?:\uFEFF)?(?:#![^[\r\n][^\r\n]*\r?\n)?(?:\s*#!\s*\[[^[\]]*\])*\s*#!\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/;
 /** A `#[cfg(test)]` attribute or an inline `mod <name> { #![cfg(test)] … }` opening in comment-stripped Rust code, marking a test-only module, import or helper item. */
 const RUST_CFG_TEST = /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]|\bmod\s+[A-Za-z_]\w*\s*(?=\{\s*#!\s*\[\s*cfg\s*\(\s*test\s*\)\s*\])/g;
-/** A Rust `use …;` statement in comment-stripped, test-free Rust code. */
-const RUST_USE_STATEMENT = /\buse\s+([^;]+);/g;
-/** A Rust `extern crate <ident>` item in comment-stripped, test-free Rust code. */
-const RUST_EXTERN_CRATE = /\bextern\s+crate\s+([A-Za-z_]\w*)\b/g;
-/** A direct qualified Rust crate path (`fallow_core::analyze::find_unused`, `::fallow_core::r#match`, `0..engine::limit()`, or paths with comment-replaced whitespace around `::`) outside `use` statements. */
-const RUST_QUALIFIED_PATH = /(?:^|[^\w$:.]|\.\.)(?:::\s*)?((?:r#)?[A-Za-z_]\w*)((?:\s*::\s*(?:r#)?[A-Za-z_]\w*)+)/g;
+/** A Rust `use …;` statement in comment-stripped, test-free Rust code (ignoring raw identifier `r#use` and Rust 2024 `use <'a>` bounds). */
+const RUST_USE_STATEMENT = /(?<!r#)\buse\s+([^;<][^;]*);/g;
+/** A Rust `extern crate <ident> [as <alias>]` item in comment-stripped, test-free Rust code. */
+const RUST_EXTERN_CRATE = /(?<!r#)\bextern\s+crate\s+(?:r#)?([A-Za-z_]\w*)(?:\s+as\s+(?:r#)?([A-Za-z_]\w*))?/g;
+/** A direct qualified Rust crate path (`fallow_core::analyze::find_unused`, `::fallow_core::r#match`, `0..engine::limit()`, or paths with comment-replaced whitespace around `::`) outside `use` statements, capturing any leading `::` in group 1 so absolute extern paths stay distinct from locally shadowable relative paths. */
+const RUST_QUALIFIED_PATH = /(?:^|[^\w$:.]|\.\.)(::\s*)?((?:r#)?[A-Za-z_]\w*)((?:\s*::\s*(?:r#)?[A-Za-z_]\w*)+)/g;
+/** A local Rust type or module declaration (`mod`, `struct`, `enum`, `trait`, `union`, `type`) that shadows an extern prelude crate of the same name in Rust 2018+ within its scope. */
+const RUST_LOCAL_TYPE_DECL = /(?<![.:\w]|r#)\b(?:mod|struct|enum|trait|union|type)\s+(?:r#)?([A-Za-z_]\w*)/g;
+/** Trailing `as <alias>` (including `as r#ident` and `as _`) on a Rust `use` path fragment. */
+const RUST_USE_ALIAS = /\s+as\s+((?:r#)?[A-Za-z_]\w*)$/;
+/** Matching closing delimiters for balanced Rust delimiter skipping inside item signatures and generics. */
+const RUST_BALANCED_CLOSERS = { '{': '}', '(': ')', '[': ']' };
 /** Opening of a semicolon-terminated Rust item after attributes (`const` other than `const [unsafe] [extern "..."] fn`, `static`, `type`, `use`), whose initializer may hold `{ … }` blocks before its closing `;`. */
 const RUST_SEMICOLON_ITEM = /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const(?!\s+(?:unsafe\s+)?(?:extern(?:\s+"[^"]*")?\s+)?fn\b)|static|type|use)\b/;
 /** Extracts the first or second quoted capture group from a TOML string regex match. Called by {@link cargoDepFromLine} and {@link cargoSubtableDepOf}. */
@@ -690,12 +698,13 @@ function cargoDepsMatching(sections, sectionPattern, subtablePattern) {
   }
   return deps;
 }
-/** Parses a `Cargo.toml` manifest into its optional crate record (for `[package]`) and optional `[workspace.dependencies]` table. Called by {@link cargoWorkspacePackagesOf}. */
+/** Parses a `Cargo.toml` manifest into its optional crate record (for `[package]`), optional `[workspace.dependencies]` table and whether it declares a Cargo workspace root. Called by {@link cargoWorkspaceOf}. */
 function cargoManifestOf(text) {
   const sections = cargoSectionsOf(text);
   const workspaceDeps = cargoDepsMatching(sections, /^workspace\.dependencies$/, CARGO_WORKSPACE_DEP_SUBTABLE);
+  const hasWorkspace = sections.has('workspace') || workspaceDeps.size > 0;
   const name = cargoNameIn(sections.get('package'));
-  if (!name) return { crate: undefined, workspaceDeps };
+  if (!name) return { crate: undefined, workspaceDeps, hasWorkspace };
   const libName = cargoNameIn(sections.get('lib')) ?? name;
   return {
     crate: {
@@ -705,28 +714,33 @@ function cargoManifestOf(text) {
       buildDependencies: [...cargoDepsMatching(sections, CARGO_BUILD_DEP_SECTION, CARGO_BUILD_DEP_SUBTABLE).values()],
     },
     workspaceDeps,
+    hasWorkspace,
   };
 }
-/** Normalizes a Cargo `path = "…"` dependency relative to `baseFolder` (`""` for root, `"crates/cli/"` for member) into the crate folder prefix (`""` or `"crates/core/"`). Called by {@link resolveCargoDepFolder}. */
+/** Normalizes a Cargo `path = "…"` dependency relative to `baseFolder` (`""` for root, `"crates/cli/"` for member) into the crate folder prefix (`""` or `"crates/core/"`). Called by {@link cargoDepFolderOf}. */
 function resolveCargoPathFolder(baseFolder, rawPath) {
   if (!rawPath) return undefined;
   const joined = posix.normalize(posix.join(baseFolder || '.', rawPath)).replace(/\/+$/, '');
   if (joined === '..' || joined.startsWith('../') || joined.startsWith('/')) return undefined;
   return joined === '.' || joined === '' ? '' : `${joined}/`;
 }
-/** Whether an indexed path is a non-test `Cargo.toml` manifest (at repository root or in a workspace member folder). Called by {@link cargoWorkspacePackagesOf}. */
-const isCargoManifestPath = path => (path === 'Cargo.toml' || path.endsWith('/Cargo.toml')) && !TEST_OR_FIXTURE_PATH.test(path);
-/** Discovers Cargo workspace crates and `[workspace.dependencies]` definitions from included `Cargo.toml` files (both a root manifest — virtual or package — and nested `<crate>/Cargo.toml` manifests). Called by {@link workspaceShortfallsOf}. @param textOf - Reads an included source's text by path. */
+/** Whether an indexed path is a non-test `Cargo.toml` manifest (at repository root or in a workspace member folder). Called by {@link cargoWorkspaceOf}. */
+const isCargoManifestPath = path => (path === 'Cargo.toml' || path.endsWith('/Cargo.toml')) && !RUST_TEST_OR_BENCH_PATH.test(path);
+/** Discovers Cargo workspace crates and per-workspace `[workspace.dependencies]` scopes from included `Cargo.toml` files (both root and nested manifests), sorted deepest workspace root first so independent Cargo workspaces in one repository never overwrite each other. Called by {@link workspaceShortfallsOf}. @param textOf - Reads an included source's text by path. */
 async function cargoWorkspaceOf(indexedSources, textOf) {
   const manifestPaths = [...indexedSources.keys()].filter(isCargoManifestPath);
-  const packages = [], workspaceDeps = new Map();
+  const packages = [], workspaceScopes = [];
   for (const path of manifestPaths) {
     const folder = path === 'Cargo.toml' ? '' : path.slice(0, -'Cargo.toml'.length);
     const parsed = cargoManifestOf(await textOf(path));
-    for (const [key, dep] of parsed.workspaceDeps) workspaceDeps.set(key, { ...dep, baseFolder: folder });
+    if (parsed.hasWorkspace) {
+      const deps = new Map([...parsed.workspaceDeps].map(([key, dep]) => [key, { ...dep, baseFolder: folder }]));
+      workspaceScopes.push({ folder, deps });
+    }
     if (parsed.crate) packages.push({ ...parsed.crate, folder });
   }
-  return { packages, workspaceDeps };
+  workspaceScopes.sort((first, second) => second.folder.length - first.folder.length);
+  return { packages, workspaceScopes };
 }
 /** Advances past a Rust `//` line comment to its line break or the end of text. Called by {@link RUST_TOKEN_SKIPPERS}. */
 const skipRustLineComment = (text, index) => {
@@ -812,15 +826,36 @@ function skipBalanced(code, start, openChar, closeChar) {
   }
   return code.length;
 }
-/** Skips any consecutive outer `#[…]` attributes starting at `start` in comment-stripped Rust code. Called by {@link skipRustItemEnd}. */
-function skipLeadingRustAttributes(code, start) {
+/** Advances past any whitespace starting at `start` in comment-stripped Rust code. Called by {@link skipLeadingRustAttributes}. */
+function skipRustWhitespace(code, start) {
   let cursor = start;
-  while (cursor < code.length) {
-    const next = /^\s*#\s*\[/.exec(code.slice(cursor, cursor + 32));
-    if (!next) return cursor;
-    cursor = skipBalanced(code, cursor + next[0].length - 1, '[', ']');
+  while (cursor < code.length && /\s/.test(code[cursor])) cursor++;
+  return cursor;
+}
+/** Skips any consecutive outer `#[…]` attributes starting at `start` in comment-stripped Rust code regardless of stripped-comment whitespace width. Called by {@link skipRustItemEnd}. */
+function skipLeadingRustAttributes(code, start) {
+  let cursor = skipRustWhitespace(code, start);
+  while (cursor < code.length && code[cursor] === '#') {
+    const bracket = skipRustWhitespace(code, cursor + 1);
+    if (code[bracket] !== '[') return cursor;
+    cursor = skipRustWhitespace(code, skipBalanced(code, bracket, '[', ']'));
   }
   return cursor;
+}
+/** Advances past a balanced Rust `<…>` generic/const-generic list in an item signature (skipping nested `{ … }`, `( … )`, `[ … ]` and `->`), falling back to `start + 1` if unclosed before `;` or end of file. Called by {@link rustBlockItemStepAt}. */
+function skipRustAngleList(code, start) {
+  let depth = 0, cursor = start;
+  while (cursor < code.length) {
+    const ch = code[cursor];
+    const closer = RUST_BALANCED_CLOSERS[ch];
+    if (closer) { cursor = skipBalanced(code, cursor, ch, closer); continue; }
+    if (ch === '-' && code[cursor + 1] === '>') { cursor += 2; continue; }
+    if (ch === ';') return start + 1;
+    if (ch === '<') depth++;
+    else if (ch === '>' && --depth === 0) return cursor + 1;
+    cursor++;
+  }
+  return start + 1;
 }
 /** Advances one step through a semicolon-terminated Rust item (`const`, `static`, `type`, `use`): skips balanced `{ … }` and `[ … ]` inside initializers until top-level `;`. Called by {@link skipRustItemEnd}. */
 function rustSemicolonItemStepAt(code, cursor) {
@@ -829,12 +864,14 @@ function rustSemicolonItemStepAt(code, cursor) {
   if (ch === '{') return { done: false, next: skipBalanced(code, cursor, '{', '}') };
   return { done: false, next: ch === '[' ? skipBalanced(code, cursor, '[', ']') : cursor + 1 };
 }
-/** Advances one step through a block-or-semicolon Rust item (`mod`, `fn`, `struct`, `enum`, `trait`, `impl`): stops at top-level `;` or balanced `{ … }`, skipping balanced `[ … ]`. Called by {@link skipRustItemEnd}. */
+/** Advances one step through a block-or-semicolon Rust item (`mod`, `fn`, `struct`, `enum`, `trait`, `impl`): stops at top-level `;` or balanced `{ … }`, skipping balanced `( … )`, `[ … ]` and `< … >` in signatures so const-generic `{ … }` blocks never end the item early. Called by {@link skipRustItemEnd}. */
 function rustBlockItemStepAt(code, cursor) {
   const ch = code[cursor];
   if (ch === ';') return { done: true, next: cursor + 1 };
   if (ch === '{') return { done: true, next: skipBalanced(code, cursor, '{', '}') };
-  return { done: false, next: ch === '[' ? skipBalanced(code, cursor, '[', ']') : cursor + 1 };
+  if (ch === '<') return { done: false, next: skipRustAngleList(code, cursor) };
+  const closer = RUST_BALANCED_CLOSERS[ch];
+  return { done: false, next: closer ? skipBalanced(code, cursor, ch, closer) : cursor + 1 };
 }
 /** Finds the end of the Rust item annotated with `#[cfg(test)]`, keeping `const`/`static` initializers containing `{ … }` skipped through their closing `;`. Called by {@link stripRustCfgTestItems}. */
 function skipRustItemEnd(code, start) {
@@ -871,38 +908,138 @@ function splitTopLevelCommas(body) {
   }
   return [...items, body.slice(start)].map(item => item.trim()).filter(Boolean);
 }
-/** Splits a Rust path fragment (`::fallow_core::analyze`) into non-empty identifier segments, stripping any trailing `as alias`. Called by {@link flattenRustUseEntry}. */
-const splitRustPath = text => text.replace(/\s+as\s+[A-Za-z_]\w*$/, '').trim().split('::').map(part => part.trim()).filter(Boolean);
-/** Expands one top-level entry of a Rust `use` tree into segment arrays, recursing into `{ … }` groups. Called by {@link flattenRustUseTree}. */
-function flattenRustUseEntry(prefix, entry) {
-  const open = entry.indexOf('{');
-  if (open < 0 || !entry.endsWith('}')) return [[...prefix, ...splitRustPath(entry)]];
-  const head = splitRustPath(entry.slice(0, open).replace(/::\s*$/, ''));
-  return flattenRustUseTree([...prefix, ...head], entry.slice(open + 1, -1));
+/** Splits a Rust path fragment (`::fallow_core::analyze`) into non-empty identifier segments, stripping any trailing `as alias` or `as r#ident`. Called by {@link flattenRustUseEntry}. */
+const splitRustPath = text => text.replace(RUST_USE_ALIAS, '').trim().split('::').map(part => part.trim()).filter(Boolean);
+/** Expands one top-level entry of a Rust `use` tree into `{ absolute, segments, alias }` records, preserving leading `::` and recursing into `{ … }` groups. Called by {@link flattenRustUseTree}. */
+function flattenRustUseEntry(prefix, absolute, entry) {
+  const trimmed = entry.trim();
+  const isAbsolute = absolute || (prefix.length === 0 && trimmed.startsWith('::'));
+  const body = prefix.length === 0 ? trimmed.replace(/^::\s*/, '') : trimmed;
+  const open = body.indexOf('{');
+  if (open < 0 || !body.endsWith('}')) {
+    const aliasMatch = RUST_USE_ALIAS.exec(body);
+    return [{ absolute: isAbsolute, segments: [...prefix, ...splitRustPath(body)], alias: aliasMatch ? aliasMatch[1].replace(/^r#/, '') : undefined }];
+  }
+  const head = splitRustPath(body.slice(0, open).replace(/::\s*$/, ''));
+  return flattenRustUseTree([...prefix, ...head], isAbsolute, body.slice(open + 1, -1));
 }
-/** Flattens a Rust `use` tree (`fallow_core::analyze::{find_unused, unused_files as files}`) into leaf segment paths. Called by {@link rustUseImportsOf}. */
-function flattenRustUseTree(prefix, body) {
-  return splitTopLevelCommas(body).flatMap(entry => flattenRustUseEntry(prefix, entry));
+/** Flattens a Rust `use` tree (`::fallow_core::analyze::{find_unused, unused_files as files}`) into leaf records preserving leading `::` and aliases. Called by {@link rustUseImportsOf} and {@link addLocalUseBindings}. */
+function flattenRustUseTree(prefix, absolute, body) {
+  return splitTopLevelCommas(body).flatMap(entry => flattenRustUseEntry(prefix, absolute, entry));
+}
+/** Walks backward from `start` while characters match `predicate`. Called by {@link isInlineModBrace}. */
+function walkBackWhile(code, start, predicate) {
+  let cursor = start;
+  while (cursor >= 0 && predicate(code[cursor])) cursor--;
+  return cursor;
+}
+/** Tells whether the `{` at `openIndex` opens an inline Rust `mod <ident> { … }` module scope (which does not inherit enclosing module items in Rust 2018+). Called by {@link buildRustScopeTree}. */
+function isInlineModBrace(code, openIndex) {
+  const identEnd = walkBackWhile(code, openIndex - 1, ch => /\s/.test(ch));
+  if (identEnd < 0 || !/\w/.test(code[identEnd])) return false;
+  let identStart = walkBackWhile(code, identEnd, ch => /\w/.test(ch));
+  if (identStart >= 1 && code.slice(identStart - 1, identStart + 1) === 'r#') identStart -= 2;
+  const kwEnd = walkBackWhile(code, identStart, ch => /\s/.test(ch));
+  const kwStart = kwEnd - 2;
+  return kwStart >= 0 && code.slice(kwStart, kwEnd + 1) === 'mod' && (kwStart === 0 || !/[\w$#]/.test(code[kwStart - 1]));
+}
+/** Builds the nested `{ … }` module/block scope tree for Rust code whose `use …;` statements have been space-masked at matching offsets. Called by {@link rustScopeTreeOf}. */
+function buildRustScopeTree(codeWithoutUse) {
+  const root = { kind: 'module', start: 0, end: codeWithoutUse.length, parent: null, children: [], localNames: new Set() };
+  let current = root;
+  for (let index = 0; index < codeWithoutUse.length; index++) {
+    const ch = codeWithoutUse[index];
+    if (ch === '{') {
+      const child = { kind: isInlineModBrace(codeWithoutUse, index) ? 'module' : 'block', start: index, end: codeWithoutUse.length, parent: current, children: [], localNames: new Set() };
+      current.children.push(child);
+      current = child;
+    } else if (ch === '}' && current.parent) {
+      current.end = index;
+      current = current.parent;
+    }
+  }
+  return root;
+}
+/** Binary-searches sorted child scopes for the one strictly containing `offset`. Called by {@link scopeContainingOffset}. */
+function childScopeContaining(children, offset) {
+  let low = 0, high = children.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const scope = children[mid];
+    if (offset <= scope.start) high = mid - 1;
+    else if (offset >= scope.end) low = mid + 1;
+    else return scope;
+  }
+  return undefined;
+}
+/** Finds the innermost Rust scope node containing character offset `offset`. Called by {@link populateRustLocalScopes}, {@link rustUseImportsOf} and {@link rustDirectImportsOf}. */
+function scopeContainingOffset(root, offset) {
+  let scope = root;
+  while (scope.children.length) {
+    const next = childScopeContaining(scope.children, offset);
+    if (!next) return scope;
+    scope = next;
+  }
+  return scope;
+}
+/** Returns the local identifier a flattened Rust `use` entry binds in its scope, or undefined for globs and `_`. Called by {@link addLocalUseBindings}. */
+function rustUseBoundNameOf(entry) {
+  if (entry.alias) return entry.alias === '_' ? undefined : entry.alias;
+  const last = entry.segments.at(-1);
+  if (!last || last === '*') return undefined;
+  return (last === 'self' ? entry.segments.at(-2) : last)?.replace(/^r#/, '');
+}
+/** Records non-extern-crate `use` bindings (`use crate::…::engine`, `use local as engine`) in their enclosing scope so relative `engine::…` paths recognize local shadowing without letting `use engine;` shadow itself. Called by {@link rustScopeTreeOf}. */
+function addLocalUseBindings(root, code, cratesByIdent) {
+  for (const match of code.matchAll(RUST_USE_STATEMENT)) {
+    const scope = scopeContainingOffset(root, match.index);
+    for (const entry of flattenRustUseTree([], false, match[1])) {
+      const bound = rustUseBoundNameOf(entry);
+      const first = entry.segments[0]?.replace(/^r#/, '');
+      if (bound && (first !== bound || !cratesByIdent.has(bound))) scope.localNames.add(bound);
+    }
+  }
+}
+/** Builds and populates the Rust 2018+ module/block scope tree with local type/module declarations (`mod`, `struct`, `enum`, `trait`, `union`, `type`), aliased `extern crate` bindings and non-extern `use` bindings. Called by {@link rustImportsOf}. */
+function rustScopeTreeOf(code, codeWithoutUse, cratesByIdent) {
+  const root = buildRustScopeTree(codeWithoutUse);
+  for (const match of codeWithoutUse.matchAll(RUST_LOCAL_TYPE_DECL)) scopeContainingOffset(root, match.index).localNames.add(match[1]);
+  for (const match of codeWithoutUse.matchAll(RUST_EXTERN_CRATE)) {
+    if (match[2] && match[2] !== '_' && match[2] !== match[1]) scopeContainingOffset(root, match.index).localNames.add(match[2]);
+  }
+  addLocalUseBindings(root, code, cratesByIdent);
+  return root;
+}
+/** Tells whether `ident` is shadowed by a local type/module declaration visible from `scope` in Rust 2018+ (walking enclosing blocks up to and including the nearest enclosing module scope, never past a module boundary). Called by {@link rustUseImportOf} and {@link rustQualifiedImportOf}. */
+function isLocallyShadowed(scope, ident) {
+  for (let cursor = scope; cursor; cursor = cursor.parent) {
+    if (cursor.localNames.has(ident)) return true;
+    if (cursor.kind === 'module') return false;
+  }
+  return false;
 }
 /** Tells whether a flattened Rust `use` path imports a whole crate or module (`use x;`, `use x::self;`, `use x::prelude::*;`). Called by {@link rustUseImportOf}. */
 const isWholeRustUse = rest => rest.length === 0 || rest.at(-1) === '*' || (rest.length === 1 && rest[0] === 'self');
-/** Converts one flattened Rust `use` path into a workspace import record, or undefined when it targets no dependency crate or imports only an uppercase constant. Called by {@link rustUseImportsOf}. */
-function rustUseImportOf(segments, path, owner, cratesByIdent) {
-  const bound = cratesByIdent.get(segments[0]?.replace(/^r#/, ''));
+/** Converts one flattened Rust `use` entry into a workspace import record, or undefined when locally shadowed in Rust 2018+, not a dependency crate, or importing only an uppercase constant. Called by {@link rustUseImportsOf}. */
+function rustUseImportOf(entry, scope, path, owner, cratesByIdent) {
+  const first = entry.segments[0]?.replace(/^r#/, '');
+  if (!first || (!entry.absolute && isLocallyShadowed(scope, first))) return undefined;
+  const bound = cratesByIdent.get(first);
   if (!bound) return undefined;
   const { target, alias } = bound;
-  const rest = segments.slice(1);
+  const rest = entry.segments.slice(1);
   if (isWholeRustUse(rest)) return { path, owner, target, alias };
   const leaf = (rest.at(-1) === 'self' ? rest.at(-2) : rest.at(-1))?.replace(/^r#/, '') ?? '';
   return isUsableImportName(leaf) ? { path, owner, target, alias, name: leaf } : undefined;
 }
-/** Extracts workspace crate imports from Rust `use …;` statements. Called by {@link rustImportsOf}. */
-function rustUseImportsOf(code, path, owner, cratesByIdent) {
+/** Extracts workspace crate imports from Rust `use …;` statements, respecting Rust 2018+ local shadowing on relative paths and always honoring leading `::`. Called by {@link rustImportsOf}. */
+function rustUseImportsOf(code, scopeRoot, path, owner, cratesByIdent) {
   const imports = [];
   for (const match of code.matchAll(RUST_USE_STATEMENT)) {
-    for (const segments of flattenRustUseTree([], match[1])) {
-      const entry = rustUseImportOf(segments, path, owner, cratesByIdent);
-      if (entry) imports.push(entry);
+    const scope = scopeContainingOffset(scopeRoot, match.index);
+    for (const entry of flattenRustUseTree([], false, match[1])) {
+      const record = rustUseImportOf(entry, scope, path, owner, cratesByIdent);
+      if (record) imports.push(record);
     }
   }
   return imports;
@@ -912,27 +1049,33 @@ function rustQualifiedNameOf(rest) {
   const cleaned = rest.map(part => part.replace(/^r#/, ''));
   return cleaned.find(part => /^[A-Z]/.test(part) && isUsableImportName(part)) ?? cleaned.at(-1) ?? '';
 }
-/** Converts one direct qualified Rust path match into a workspace import record, or undefined when it names no dependency crate or only a constant. Called by {@link rustDirectImportsOf}. */
-function rustQualifiedImportOf(match, path, owner, cratesByIdent) {
-  const bound = cratesByIdent.get(match[1].replace(/^r#/, ''));
+/** Converts one direct qualified Rust path match into a workspace import record, or undefined when relative and shadowed by an in-scope local declaration, not a dependency crate, or only a constant. Called by {@link rustDirectImportsOf}. */
+function rustQualifiedImportOf(match, scope, path, owner, cratesByIdent) {
+  const ident = match[2].replace(/^r#/, '');
+  if (!match[1] && isLocallyShadowed(scope, ident)) return undefined;
+  const bound = cratesByIdent.get(ident);
   if (!bound) return undefined;
-  const rest = match[2].split('::').map(part => part.trim()).filter(Boolean);
+  const rest = match[3].split('::').map(part => part.trim()).filter(Boolean);
   const name = rustQualifiedNameOf(rest);
   return isUsableImportName(name) ? { path, owner, target: bound.target, alias: bound.alias, name } : undefined;
 }
 /** Extracts workspace crate imports from Rust `extern crate` items and direct qualified crate paths outside `use` statements. Called by {@link rustImportsOf}. */
-function rustDirectImportsOf(code, path, owner, cratesByIdent) {
-  const withoutUse = code.replace(RUST_USE_STATEMENT, ' ');
-  const externs = [...withoutUse.matchAll(RUST_EXTERN_CRATE)].map(match => cratesByIdent.get(match[1])).filter(Boolean).map(({ target, alias }) => ({ path, owner, target, alias }));
-  const qualified = [...withoutUse.matchAll(RUST_QUALIFIED_PATH)].map(match => rustQualifiedImportOf(match, path, owner, cratesByIdent)).filter(Boolean);
+function rustDirectImportsOf(codeWithoutUse, scopeRoot, path, owner, cratesByIdent) {
+  const externs = [...codeWithoutUse.matchAll(RUST_EXTERN_CRATE)].map(match => cratesByIdent.get(match[1])).filter(Boolean).map(({ target, alias }) => ({ path, owner, target, alias }));
+  const qualified = [...codeWithoutUse.matchAll(RUST_QUALIFIED_PATH)].map(match => rustQualifiedImportOf(match, scopeContainingOffset(scopeRoot, match.index + match[0].length - 1), path, owner, cratesByIdent)).filter(Boolean);
   return [...externs, ...qualified];
 }
-/** Extracts every cross-crate workspace import in one Rust source file (`use`, `extern crate` and direct qualified paths, excluding comments, strings and `#[cfg(test)]` items). Called by {@link cargoWorkspaceImportsOf}. */
+/** Extracts every cross-crate workspace import in one Rust source file (`use`, `extern crate` and direct qualified paths, excluding comments, strings, `#[cfg(test)]` items and locally shadowed relative paths). Called by {@link cargoWorkspaceImportsOf}. */
 function rustImportsOf(text, path, owner, cratesByIdent) {
   const code = stripRustCfgTestItems(stripRustCommentsAndStrings(text));
-  return [...rustUseImportsOf(code, path, owner, cratesByIdent), ...rustDirectImportsOf(code, path, owner, cratesByIdent)];
+  // Mask `use …;` statements with equal-length spaces so scope offsets match `code` exactly without parsing `use` brace groups as code blocks.
+  const codeWithoutUse = code.replace(RUST_USE_STATEMENT, match => ' '.repeat(match.length));
+  const scopeRoot = rustScopeTreeOf(code, codeWithoutUse, cratesByIdent);
+  return [...rustUseImportsOf(code, scopeRoot, path, owner, cratesByIdent), ...rustDirectImportsOf(codeWithoutUse, scopeRoot, path, owner, cratesByIdent)];
 }
-/** Resolves the normalized local crate folder referenced by `dep`, either directly via `dep.localPath` or inherited via `workspace = true` from `[workspace.dependencies]`. Called by {@link resolveCargoWorkspaceDep}. */
+/** Picks the `[workspace.dependencies]` table of the nearest ancestor Cargo workspace root owning `ownerFolder`, or an empty map when none exists. Called by {@link cargoWorkspaceImportsOf}. */
+const workspaceDepsForOwner = (ownerFolder, workspaceScopes) => workspaceScopes.find(scope => ownerFolder.startsWith(scope.folder))?.deps ?? new Map();
+/** Resolves the normalized local crate folder referenced by `dep`, either directly via `dep.localPath` or inherited via `workspace = true` from the owning workspace's `[workspace.dependencies]`. Called by {@link resolveCargoWorkspaceDep}. */
 function cargoDepFolderOf(dep, ownerFolder, workspaceDeps) {
   if (dep.localPath) return resolveCargoPathFolder(ownerFolder, dep.localPath);
   const inherited = dep.workspace ? workspaceDeps.get(dep.key) : undefined;
@@ -959,10 +1102,13 @@ function ownerCratesByIdent(owner, depList, workspaceDeps, cratesByFolder) {
 /** Whether `path` is the build script `<owner.folder>build.rs`, which compiles with `[build-dependencies]` rather than `[dependencies]`. Called by {@link cargoWorkspaceImportsOf}. */
 const isCrateBuildScript = (path, owner) => path === `${owner.folder}build.rs`;
 /** Every cross-crate value a Cargo workspace crate's `.rs` files import from workspace crates listed in the matching Cargo dependency scope (`build.rs` uses `[build-dependencies]`, all other `.rs` files use `[dependencies]`). Called by {@link workspaceShortfallsOf}. */
-async function cargoWorkspaceImportsOf(crates, workspaceDeps, codeFiles, textOf) {
+async function cargoWorkspaceImportsOf(crates, workspaceScopes, codeFiles, textOf) {
   const cratesByFolder = new Map(crates.map(crate => [crate.folder, crate]));
-  const depMaps = new Map(crates.map(crate => [crate, { normal: ownerCratesByIdent(crate, crate.dependencies, workspaceDeps, cratesByFolder), build: ownerCratesByIdent(crate, crate.buildDependencies, workspaceDeps, cratesByFolder) }]));
-  const rustFiles = codeFiles.filter(file => RUST_FILE.test(file) && !TEST_OR_FIXTURE_PATH.test(file));
+  const depMaps = new Map(crates.map(crate => {
+    const workspaceDeps = workspaceDepsForOwner(crate.folder, workspaceScopes);
+    return [crate, { normal: ownerCratesByIdent(crate, crate.dependencies, workspaceDeps, cratesByFolder), build: ownerCratesByIdent(crate, crate.buildDependencies, workspaceDeps, cratesByFolder) }];
+  }));
+  const rustFiles = codeFiles.filter(file => RUST_FILE.test(file) && !RUST_TEST_OR_BENCH_PATH.test(file));
   const imports = [];
   for (const path of rustFiles) {
     const owner = ownerOf(path, crates);
@@ -1062,9 +1208,9 @@ function shortfallsForPackages(manifest, packages, imports, citedPathsOf) {
 async function workspaceShortfallsOf(manifest, indexedSources, textOf, citedPathsOf) {
   const codeFiles = explainedCodeFilesOf(manifest, indexedSources);
   const npmPackages = await workspacePackagesOf(indexedSources, textOf);
-  const { packages: cargoPackages, workspaceDeps } = await cargoWorkspaceOf(indexedSources, textOf);
+  const { packages: cargoPackages, workspaceScopes } = await cargoWorkspaceOf(indexedSources, textOf);
   const npmShortfalls = npmPackages.length < 2 ? [] : shortfallsForPackages(manifest, npmPackages, await workspaceImportsOf(npmPackages, codeFiles, textOf), citedPathsOf);
-  const cargoShortfalls = cargoPackages.length < 2 ? [] : shortfallsForPackages(manifest, cargoPackages, await cargoWorkspaceImportsOf(cargoPackages, workspaceDeps, codeFiles, textOf), citedPathsOf);
+  const cargoShortfalls = cargoPackages.length < 2 ? [] : shortfallsForPackages(manifest, cargoPackages, await cargoWorkspaceImportsOf(cargoPackages, workspaceScopes, codeFiles, textOf), citedPathsOf);
   return [...npmShortfalls, ...cargoShortfalls];
 }
 /** The most other runtime contexts' main files a refusal of {@link extensionShortfallsOf} names; the rest are counted. */

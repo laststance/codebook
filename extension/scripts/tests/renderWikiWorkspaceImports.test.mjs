@@ -1580,37 +1580,48 @@ test('a hybrid NAPI folder holding both package.json and Cargo.toml checks npm a
   })
 })
 
-// Value: protects=publishing Rust files with adversarial runs of spaces, hashes or nested comments in linear time; fails_when=a Rust scanner or pattern backtracks quadratically; why_new=Cycle 0178 (Rust LLM Wiki); seam=none (the real renderer); no_claim=arbitrary pathological files outside these shapes
+// Value: protects=publishing Rust files with adversarial runs of spaces, hashes or nested comments in linear time while verifying padded imports are actually detected; fails_when=a Rust scanner or pattern backtracks quadratically or silently ignores the padded file; why_new=Cycle 0178 (Rust LLM Wiki), strengthened in Cycle 0179; seam=none (the real renderer); no_claim=arbitrary pathological files outside these shapes
 test('a Rust file with long runs of spaces, hashes and comments is scanned in well under a second', async () => {
   await inProject(async (root) => {
-    // Arrange
-    const manifest = await manifestOf(
-      root,
+    // Arrange: main.rs imports nothing while padded.rs imports a unique symbol `padded_scan`, so ignoring padded.rs fails the refusal assertion.
+    const paddedFiles = {
+      ...CARGO_WORKSPACE,
+      'crates/cli/src/main.rs': 'fn main() {}\n',
+      'crates/cli/src/padded.rs': [
+        `use${' '.repeat(6000)}fallow_core::analyze::padded_scan;`,
+        `const S: &str = r${'#'.repeat(4000)}not_a_raw_string;`,
+        `${'/* '.repeat(10000)}${' */'.repeat(10000)}`,
+        'pub fn ok() { let _ = padded_scan(); }',
+      ].join('\n'),
+    }
+    const missingPadded = await manifestOf(root, paddedFiles, [
+      CARGO_CORE_PAGE,
       {
-        ...CARGO_WORKSPACE,
-        'crates/cli/src/padded.rs': [
-          `use${' '.repeat(6000)}fallow_core::analyze::find_unused;`,
-          `const S: &str = r${'#'.repeat(4000)}not_a_raw_string;`,
-          `${'/* '.repeat(10000)}${' */'.repeat(10000)}`,
-          'pub fn ok() {}',
-        ].join('\n'),
+        path: 'cli.html',
+        text: 'The CLI runs startup checks without naming core functions.',
+        cites: ['crates/cli/src/main.rs', 'crates/cli/src/padded.rs'],
       },
-      [
-        CARGO_CORE_PAGE,
-        {
-          path: 'cli.html',
-          text: 'The CLI calls find_unused from fallow-core.',
-          cites: ['crates/cli/src/main.rs', 'crates/cli/src/padded.rs'],
-        },
-      ],
-    )
+    ])
+    const explainedPadded = await manifestOf(root, paddedFiles, [
+      CARGO_CORE_PAGE,
+      {
+        path: 'cli.html',
+        text: 'The CLI calls padded_scan from fallow-core.',
+        cites: ['crates/cli/src/main.rs', 'crates/cli/src/padded.rs'],
+      },
+    ])
     const started = performance.now()
 
     // Act
-    const outcome = await outcomeOf(manifest, root)
+    const refusedOutcome = await outcomeOf(missingPadded, root)
+    const renderedOutcome = await outcomeOf(explainedPadded, root)
 
     // Assert
-    assert.equal(outcome, 'rendered')
+    assert.equal(
+      refusedOutcome,
+      'crates/cli imports fallow-core (padded_scan), but none of its pages (cli.html) names fallow-core, fallow_core or crates/core together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from fallow-core and for what, naming that function or schema and citing a file that imports it.',
+    )
+    assert.equal(renderedOutcome, 'rendered')
     // gstack-timing-ok: linear scan finishes in a few ms; 2,000 ms leaves wide margin under load while catching quadratic stalls.
     assert.ok(performance.now() - started < 2000)
   })
@@ -1917,6 +1928,246 @@ test('Cargo workspace inheritance, path-only matching, build-dependencies scopin
       workspaceInheritedExplained: 'rendered',
       buildScriptOnlyRefused:
         'crates/cli imports tools (gen_code), but none of its pages (cli.html) names tools or crates/tools together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from tools and for what, naming that function or schema and citing a file that imports it.',
+    },
+  )
+})
+
+// Value: protects=Rust 2018+ extern-prelude shadowing in Cargo workspace import verification: local `mod`/`struct`/`type`/non-extern `use` declarations in scope shadow relative `engine::scan()` and `use engine::scan;` while leading `::engine::scan()` / `use ::engine::scan;` always resolve externally and child/sibling `mod` scopes or value-namespace bindings (`let`/`fn`) never shadow extern crates; fails_when=leading `::` is discarded, local shadowing is ignored (falsely blocking publication), or file-wide checks leak across module/block boundaries; why_new=Cycle 0179 (carried Cycle 0178 PR #449 CodeRabbit Major PRRT_kwDOUfzkCc7EsHBm); seam=none (the real renderer); no_claim=macro-generated module items
+test('Cargo workspace import verification respects Rust 2018+ local shadowing vs leading :: paths and module/block scope boundaries', async () => {
+  const engineWorkspace = (mainRs) => ({
+    'crates/engine/Cargo.toml': '[package]\nname = "engine"\n',
+    'crates/engine/src/lib.rs': 'pub fn scan() {}\n',
+    'crates/cli/Cargo.toml':
+      '[package]\nname = "cli"\n[dependencies]\nengine = { path = "../engine" }\n',
+    'crates/cli/src/main.rs': mainRs,
+  })
+  const check = (mainRs) =>
+    inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(root, engineWorkspace(mainRs), [
+          {
+            path: 'index.html',
+            text: 'The engine crate scans projects.',
+            cites: ['crates/engine/src/lib.rs'],
+          },
+          {
+            path: 'cli.html',
+            text: 'The CLI runs local scanning commands.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ]),
+        root,
+      ),
+    )
+
+  // Act: 3 required cases from PR #449 Major + scope-boundary and namespace cases verified against rustc 2021.
+  const outcomes = {
+    // 1. In-scope `mod engine` + relative `engine::scan()` only -> local, no explanation required.
+    localModRelative: await check(
+      'mod engine { pub fn scan() {} }\nfn main() { engine::scan(); }\n',
+    ),
+    // 2. Same crate with `mod engine` calling `::engine::scan()` -> external crate required.
+    localModAbsolute: await check(
+      'mod engine { pub fn scan() {} }\nfn main() { ::engine::scan(); }\n',
+    ),
+    // 3. Crate without local `mod engine` calling `engine::scan()` -> external crate required.
+    unshadowedRelative: await check('fn main() { engine::scan(); }\n'),
+    // Sibling inline `mod a { mod engine {} }` does not shadow file-level `engine::scan()`.
+    siblingModDoesNotShadow: await check(
+      'mod a { mod engine { pub fn scan() {} } }\nfn main() { engine::scan(); }\n',
+    ),
+    // Child inline `mod child {}` does not inherit parent's `mod engine` in Rust 2018+.
+    childModDoesNotInherit: await check(
+      'mod engine { pub fn scan() {} }\nmod child { pub fn f() { engine::scan(); } }\nfn main() { child::f(); }\n',
+    ),
+    // Inside `mod engine { ... }` itself, `engine::scan()` refers to external crate `engine`.
+    insideModOwnBodyExternal: await check(
+      'mod engine { pub fn scan() {} pub fn call_ext() { engine::scan(); } }\nfn main() { engine::call_ext(); }\n',
+    ),
+    // Block-local `mod engine` shadows within that block and nested blocks, not outside.
+    blockLocalModShadows: await check(
+      'fn main() { mod engine { pub fn scan() {} } { engine::scan(); } }\n',
+    ),
+    innerBlockModDoesNotLeak: await check(
+      'fn main() { { mod engine { pub fn scan() {} } } engine::scan(); }\n',
+    ),
+    // `pub(crate) mod r#engine`, `struct`, `type`, and non-extern `use` bindings shadow relative paths.
+    rawModAndTypeShadow: await check(
+      'pub(crate) mod r#engine { pub fn scan() {} }\nfn main() { engine::scan(); }\n',
+    ),
+    structShadows: await check(
+      'struct engine; impl engine { fn scan() {} }\nfn main() { engine::scan(); }\n',
+    ),
+    useAliasShadows: await check(
+      'mod local { pub fn scan() {} }\nuse local as engine;\nfn main() { engine::scan(); }\n',
+    ),
+    // `use engine::scan;` is shadowed by in-scope `mod engine`, while `use ::engine::scan;` and `use ::{engine::scan};` remain external.
+    localModShadowsRelativeUse: await check(
+      'mod engine { pub fn scan() {} }\nuse engine::scan;\nfn main() { scan(); }\n',
+    ),
+    absoluteUseBypassesLocalMod: await check(
+      'mod engine { pub fn scan() {} }\nuse ::engine::scan;\nfn main() { scan(); }\n',
+    ),
+    absoluteGroupUseBypassesLocalMod: await check(
+      'mod engine { pub fn scan() {} }\nuse ::{engine::scan};\nfn main() { scan(); }\n',
+    ),
+    // Value-namespace `let engine` / `fn engine()` never shadow type/module extern prelude.
+    valueBindingDoesNotShadow: await check(
+      'fn engine() {}\nfn main() { let engine = 1; let _ = engine; engine(); engine::scan(); }\n',
+    ),
+  }
+
+  // Assert
+  const expectedRefusal =
+    'crates/cli imports engine (scan), but none of its pages (cli.html) names engine or crates/engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from engine and for what, naming that function or schema and citing a file that imports it.'
+  assert.deepEqual(outcomes, {
+    localModRelative: 'rendered',
+    localModAbsolute: expectedRefusal,
+    unshadowedRelative: expectedRefusal,
+    siblingModDoesNotShadow: expectedRefusal,
+    childModDoesNotInherit: expectedRefusal,
+    insideModOwnBodyExternal: expectedRefusal,
+    blockLocalModShadows: 'rendered',
+    innerBlockModDoesNotLeak: expectedRefusal,
+    rawModAndTypeShadow: 'rendered',
+    structShadows: 'rendered',
+    useAliasShadows: 'rendered',
+    localModShadowsRelativeUse: 'rendered',
+    absoluteUseBypassesLocalMod: expectedRefusal,
+    absoluteGroupUseBypassesLocalMod: expectedRefusal,
+    valueBindingDoesNotShadow: expectedRefusal,
+  })
+})
+
+// Value: protects=npm workspace packages named `bench` or `benches` (regression from sharing Rust benchmark path exclusion) and Rust scanner edge cases (`r#use`, `as r#ident`, const-generic `{ ... }` in `#[cfg(test)] fn`, long comment whitespace before `#[cfg(test)]` items, and independent multi-workspace `[workspace.dependencies]`); fails_when=npm `packages/bench` is skipped, `r#use` swallows external calls, `as r#match` drops the symbol, const-generic `{ 1 + 1 }` ends `#[cfg(test)]` stripping early, or two Cargo workspaces overwrite each other's `[workspace.dependencies]`; why_new=Cycle 0179 audit of Cycle 0178; seam=none (the real renderer); no_claim=non-standard Cargo workspace layouts
+test('npm bench packages stay verified while Rust r#use, raw aliases, const-generic cfg(test) items and separate Cargo workspaces scan accurately', async () => {
+  // 1. npm package named `packages/bench` still owes cross-package explanation.
+  const npmBenchRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          'packages/shared/package.json': '{ "name": "@acme/shared" }\n',
+          'packages/shared/src/index.ts':
+            'export function parse() { return 1 }\n',
+          'packages/bench/package.json': '{ "name": "@acme/bench" }\n',
+          'packages/bench/src/index.ts':
+            "import { parse } from '@acme/shared'\nexport const run = () => parse()\n",
+        },
+        [
+          {
+            path: 'index.html',
+            text: 'Shared parser helpers.',
+            cites: ['packages/shared/src/index.ts'],
+          },
+          {
+            path: 'bench.html',
+            text: 'The bench package runs workloads.',
+            cites: ['packages/bench/src/index.ts'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+
+  // 2. `let r#use = engine::scan();` and `use engine::check as r#match;` are both enforced; const-generic `#[cfg(test)] fn` and long-comment-padded `#[cfg(test)] const` stay stripped.
+  const rustScannerEdgeRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          'crates/engine/Cargo.toml': '[package]\nname = "engine"\n',
+          'crates/engine/src/lib.rs':
+            'pub fn scan() {}\npub fn check() {}\npub fn test_only() {}\n',
+          'crates/cli/Cargo.toml':
+            '[package]\nname = "cli"\n[dependencies]\nengine = { path = "../engine" }\n',
+          'crates/cli/src/main.rs': [
+            '#[cfg(test)]',
+            'fn check_buf(_: Buffer<{ 1 + 1 }>) -> Out<{ 2 < 3 }> { engine::test_only(); }',
+            '#[cfg(test)]',
+            `/* ${'x'.repeat(120)} */`,
+            '#[allow(dead_code)]',
+            `/* ${'y'.repeat(120)} */`,
+            'const TEST_VAL: usize = { 0 } + engine::test_only();',
+            'use engine::check as r#match;',
+            'fn main() { let r#use = engine::scan(); let _ = (r#use, r#match()); }',
+          ].join('\n'),
+        },
+        [
+          {
+            path: 'index.html',
+            text: 'The engine crate provides helpers.',
+            cites: ['crates/engine/src/lib.rs'],
+          },
+          {
+            path: 'cli.html',
+            text: 'The CLI runs startup work.',
+            cites: ['crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+
+  // 3. Two independent Cargo workspaces (`ws-a/` and `ws-b/`) defining the same `[workspace.dependencies]` key `engine` do not overwrite each other.
+  const multiWorkspaceRefused = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          'ws-a/Cargo.toml':
+            '[workspace]\nmembers = ["crates/core", "crates/cli"]\n[workspace.dependencies]\nengine = { package = "alpha-core", path = "crates/core" }\n',
+          'ws-a/crates/core/Cargo.toml': '[package]\nname = "alpha-core"\n',
+          'ws-a/crates/core/src/lib.rs': 'pub fn alpha_scan() {}\n',
+          'ws-a/crates/cli/Cargo.toml':
+            '[package]\nname = "alpha-cli"\n[dependencies]\nengine.workspace = true\n',
+          'ws-a/crates/cli/src/main.rs':
+            'fn main() { engine::alpha_scan(); }\n',
+          'ws-b/Cargo.toml':
+            '[workspace]\nmembers = ["crates/core", "crates/cli"]\n[workspace.dependencies]\nengine = { package = "beta-core", path = "crates/core" }\n',
+          'ws-b/crates/core/Cargo.toml': '[package]\nname = "beta-core"\n',
+          'ws-b/crates/core/src/lib.rs': 'pub fn beta_scan() {}\n',
+          'ws-b/crates/cli/Cargo.toml':
+            '[package]\nname = "beta-cli"\n[dependencies]\nengine.workspace = true\n',
+          'ws-b/crates/cli/src/main.rs': 'fn main() { engine::beta_scan(); }\n',
+        },
+        [
+          {
+            path: 'index.html',
+            text: 'Core crates.',
+            cites: [
+              'ws-a/crates/core/src/lib.rs',
+              'ws-b/crates/core/src/lib.rs',
+            ],
+          },
+          {
+            path: 'cli-a.html',
+            text: 'Alpha CLI runs tasks.',
+            cites: ['ws-a/crates/cli/src/main.rs'],
+          },
+          {
+            path: 'cli-b.html',
+            text: 'Beta CLI runs tasks.',
+            cites: ['ws-b/crates/cli/src/main.rs'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+
+  // Assert
+  assert.deepEqual(
+    { npmBenchRefused, rustScannerEdgeRefused, multiWorkspaceRefused },
+    {
+      npmBenchRefused:
+        'packages/bench imports @acme/shared (parse), but none of its pages (bench.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what packages/bench uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
+      rustScannerEdgeRefused:
+        'crates/cli imports engine (check, scan), but none of its pages (cli.html) names engine or crates/engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from engine and for what, naming that function or schema and citing a file that imports it.',
+      multiWorkspaceRefused:
+        'ws-a/crates/cli imports alpha-core (alpha_scan), but none of its pages (cli-a.html) names alpha-core, alpha_core, ws-a/crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what ws-a/crates/cli uses from alpha-core and for what, naming that function or schema and citing a file that imports it. ws-b/crates/cli imports beta-core (beta_scan), but none of its pages (cli-b.html) names beta-core, beta_core, ws-b/crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what ws-b/crates/cli uses from beta-core and for what, naming that function or schema and citing a file that imports it.',
     },
   )
 })

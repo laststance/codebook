@@ -660,4 +660,14 @@ test('the README documents Rust-aware browser Q&A declarations, attributes, rout
       'In Rust sources, browser Q&A recognizes Rust declarations (`fn`, `struct`, `enum`, `trait`, `impl`, `mod`, `macro_rules!`, `pub type`, `pub const`, `static` and `static mut`), single- and multi-line `#[…]` outer attributes, `where`/`->`/bare-`{` signatures, `match` and `loop` control flow, `::`-qualified route identifiers, `benches/` and `tests.rs` supporting paths, and local `mod`, `self::`, `super::` and `crate::` module imports while keeping directly named sources alongside their imported targets.',
     ),
   )
+  assert.ok(
+    readme.includes(
+      'Relative Rust paths shadowed by a same-named local declaration (`mod`, `struct`, `enum`, `trait`, `union`, `type` or non-extern `use`) in scope are treated as local while leading `::` paths always resolve to the external crate, independent Cargo workspaces resolve their own `[workspace.dependencies]`, npm packages named `bench` or `benches` remain verified, and Cargo `target/` exclusion also covers `cargo-timings` and two-part official Rust target triples such as `wasm32-wasip1`.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'Direct file matching is case-insensitive, top-level grouped `use {crate::…}` imports are scanned, and multi-file `src/bin/<name>/main.rs` binaries resolve `crate::` imports inside their own binary folder.',
+    ),
+  )
 })
