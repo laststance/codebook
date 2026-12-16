@@ -1573,10 +1573,16 @@ function studyClient(
     if (current?.replayFamily === 'test')
       describeTestReplayPlayhead(Number(playheadInput.value), '')
   })
-  // A scrub that ends without a change event (focus lost, pointer cancelled) releases the playhead as well.
+  // A scrub that ends without a change event (focus lost, pointer cancelled) releases the playhead and restores the confirmed readout if scrubbing had moved it.
   for (const scrubEnd of ['blur', 'pointercancel'])
     element('playhead').addEventListener(scrubEnd, () => {
+      if (!scrubbing) return
       scrubbing = false
+      if (current?.replayFamily === 'test')
+        renderTestReplayPlayhead(
+          current.nodeHistoryPlayback,
+          current.nodeHistoryEventCount ?? 0,
+        )
     })
   element('playhead').addEventListener('change', (event) => {
     scrubbing = false
@@ -1590,6 +1596,11 @@ function studyClient(
         playbackState.endMs > playbackState.startMs
       )
         nodeHistoryPlayback('seek', Number(event.target.value))
+      else
+        renderTestReplayPlayhead(
+          playbackState,
+          current.nodeHistoryEventCount ?? 0,
+        )
       return
     }
     playback('seek', Number(event.target.value))

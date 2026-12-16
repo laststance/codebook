@@ -28115,9 +28115,20 @@ export class StudyWorkspace {
         if (message.positionMs === undefined)
           throw new Error(this.replayRefusal('seekNeedsTime'))
         await this.nodeHistoryPlaybackController.seek(message.positionMs)
+        this.republishAfterNodeHistorySeek()
       }
     }
     if (message.type === 'history') await this.openChosenStudy(message)
+  }
+
+  /**
+   * Forces one publish after a Node history slider seek settles so a drag into an unrecorded interval after the already-selected event snaps the webview slider and time readout back to the confirmed moment instead of being suppressed by {@link lastPublished}.
+   * @example this.republishAfterNodeHistorySeek()
+   */
+  private republishAfterNodeHistorySeek(): void {
+    if (this.closing) return
+    this.lastPublished = undefined
+    this.publish()
   }
 
   /**

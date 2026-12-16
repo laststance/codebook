@@ -325,3 +325,59 @@ test('opening and navigating a Rust binary replay calls no run factory, opens no
     await harness.close()
   }
 })
+
+test('seeking into an unrecorded interval that resolves to the already-selected Rust binary stop still republishes the confirmed playhead position', async () => {
+  // Arrange
+  const harness = await workspaceHarness()
+  try {
+    const repository = repositoryOf(harness)
+    const { studyId, stops } = await createSealedRustBinReplay(
+      repository,
+      harness.directory,
+      0,
+    )
+    await harness.reader.action('retry')
+    await openServerReplay(harness, studyId)
+    await waitUntil(
+      () =>
+        lastView(harness)?.nodeHistoryPosition?.sequence ===
+          stops[0]!.sequence &&
+        !lastView(harness)?.nodeHistoryPosition?.pending &&
+        !lastView(harness)?.nodeHistoryPlayback?.loading &&
+        !lastView(harness)?.loading,
+      'the Rust binary replay settles on stop 1',
+      READER_RESULT_BOUND_MS,
+    )
+    // Wait for any trailing post-open publish to flush so lastPublished matches stop 1.
+    await harness.reader.action('retry')
+    assert.equal(
+      lastView(harness)?.nodeHistoryPosition?.sequence,
+      stops[0]!.sequence,
+    )
+    assert.equal(lastView(harness)?.nodeHistoryPlayback?.positionMs, 20)
+    const publishedBeforeSeek = harness.postedMessages().length
+
+    // Act: seek from the transport panel into the unrecorded gap between stop 1 (20 ms) and stop 2 (30 ms), which resolves back to stop 1
+    harness.receivePlaybackPanel({
+      type: 'node-history-playback',
+      revision: lastView(harness)!.revision,
+      studyId,
+      action: 'seek',
+      positionMs: 25,
+    })
+    await waitUntil(
+      () => harness.postedMessages().length > publishedBeforeSeek,
+      'seek resolving to the already-selected stop republishes so the slider snaps back',
+      2_000,
+    )
+
+    // Assert
+    const latest = harness.postedMessages().at(-1)
+    assert.equal(latest?.nodeHistoryPosition?.sequence, stops[0]!.sequence)
+    assert.equal(latest?.nodeHistoryPlayback?.positionMs, 20)
+    assert.equal(latest?.errors.length, 0)
+    assert.equal(latest?.nodeHistoryRefusal, undefined)
+  } finally {
+    await harness.close()
+  }
+})
