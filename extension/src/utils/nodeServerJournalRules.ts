@@ -11,6 +11,10 @@ import type {
   NodeServerHistoryHeader,
 } from '../nodeServerHistorySchemas'
 import type {
+  RustBinHistoryEntry,
+  RustBinHistoryHeader,
+} from '../rustBinHistorySchemas'
+import type {
   RustTestHistoryEntry,
   RustTestHistoryHeader,
 } from '../rustTestHistorySchemas'
@@ -157,7 +161,6 @@ export function acceptRustTestEntry(
   header: Pick<RustTestHistoryHeader, 'declaredStops'>,
 ): void {
   acceptOrderedEntry(progress, entry, RUST_TEST_SUBJECT, () => {
-    // The table is keyed by type, so each entry meets exactly its own rule; the lookup is the one place the union is narrowed.
     const rule = RUST_TEST_ENTRY_RULES[entry.type] as (
       progress: NodeServerJournalProgress,
       entry: RustTestHistoryEntry,
@@ -167,9 +170,35 @@ export function acceptRustTestEntry(
   })
 }
 
+/**
+ * Applies the `rust-bin` journal's ordering rules to the next entry: consecutive sequences, monotonic time, `target` once before any source/stop/output, stops at declared stops after their `source` and within the stop limit, and `end` last.
+ * Called by `RustBinHistoryWriter`, incremental scan, and full read.
+ *
+ * @param progress - Verified prefix progress; updated only when the entry is accepted.
+ * @param entry - Next parsed `rust-bin` journal entry.
+ * @param header - History header bounding `declaredStopIndex`.
+ * @throws When the entry breaks an ordering rule.
+ * @example acceptRustBinEntry(progress, targetEntry, header) // progress.hasRustTarget => true
+ */
+export function acceptRustBinEntry(
+  progress: NodeServerJournalProgress,
+  entry: RustBinHistoryEntry,
+  header: Pick<RustBinHistoryHeader, 'declaredStops'>,
+): void {
+  acceptOrderedEntry(progress, entry, RUST_BIN_SUBJECT, () => {
+    const rule = RUST_BIN_ENTRY_RULES[entry.type] as (
+      progress: NodeServerJournalProgress,
+      entry: RustBinHistoryEntry,
+      header: RuleHeader,
+    ) => void
+    rule(progress, entry, header)
+  })
+}
+
 const SERVER_SUBJECT = 'Node server history'
 const SCRIPT_SUBJECT = 'Node script history'
 const RUST_TEST_SUBJECT = 'Rust test history'
+const RUST_BIN_SUBJECT = 'Rust binary history'
 
 /** The checks every profile shares before an entry's own rule: nothing after `end`, consecutive sequences, time that never goes back; then the entry's rule, then the progress moves on. */
 function acceptOrderedEntry(
@@ -391,6 +420,77 @@ const SCRIPT_ENTRY_RULES: {
   },
 }
 
+/** Verifies a Rust `end` entry's `stopsReached` and `stopsNotReached` lists stay within declared stops, do not duplicate or overlap, and do not claim a stop unreached after a recorded `stop` hit. */
+function assertConsistentRustEndStops(
+  progress: NodeServerJournalProgress,
+  entry: {
+    stopsReached: readonly number[]
+    stopsNotReached: readonly number[]
+  },
+  header: RuleHeader,
+  subject: string,
+): void {
+  const stopCount = header.declaredStops.length
+  const reached = new Set<number>()
+  for (const index of entry.stopsReached) {
+    if (index >= stopCount)
+      throw new Error(`${subject} end names an undeclared reached stop.`)
+    if (reached.has(index))
+      throw new Error(`${subject} end lists a reached stop twice.`)
+    reached.add(index)
+  }
+  const notReached = new Set<number>()
+  for (const index of entry.stopsNotReached) {
+    if (index >= stopCount)
+      throw new Error(`${subject} end names an undeclared unreached stop.`)
+    if (notReached.has(index))
+      throw new Error(`${subject} end lists an unreached stop twice.`)
+    if (reached.has(index))
+      throw new Error(
+        `${subject} end marks the same stop as both reached and not reached.`,
+      )
+    if ((progress.hitsByStop.get(index) ?? 0) > 0)
+      throw new Error(
+        `${subject} end marks a stop with recorded hits as not reached.`,
+      )
+    notReached.add(index)
+  }
+}
+
+/** Shared target + end rules for Rust run journals (`rust-test` and `rust-bin`). */
+function rustEndClosedEntryRules(subject: string, runNoun: 'test' | 'binary') {
+  return {
+    ...endClosedEvidenceRules(subject),
+    target: (progress: NodeServerJournalProgress): void => {
+      if (progress.hasRustTarget)
+        throw new Error(`${subject} records its target twice.`)
+      if (
+        progress.sources.size > 0 ||
+        progress.stopCount > 0 ||
+        progress.hasObservedResult
+      )
+        throw new Error(
+          `${subject} records its target after the ${runNoun} began.`,
+        )
+      progress.hasRustTarget = true
+    },
+    end: (
+      progress: NodeServerJournalProgress,
+      entry: {
+        kind: 'exited' | 'stopped' | 'failed'
+        stopsReached: readonly number[]
+        stopsNotReached: readonly number[]
+      },
+      header: RuleHeader,
+    ): void => {
+      assertConsistentRustEndStops(progress, entry, header, subject)
+      progress.hasEnd = true
+      // Only the process's own natural exit counts as an observed result.
+      if (entry.kind === 'exited') progress.hasObservedResult = true
+    },
+  }
+}
+
 /** The rules for the rust-test journal: the shared output, source and stop rules, one `target` before anything the test did, and an `end` that closes the journal. */
 const RUST_TEST_ENTRY_RULES: {
   [Type in RustTestHistoryEntry['type']]: (
@@ -398,28 +498,16 @@ const RUST_TEST_ENTRY_RULES: {
     entry: Extract<RustTestHistoryEntry, { type: Type }>,
     header: RuleHeader,
   ) => void
-} = {
-  ...endClosedEvidenceRules(RUST_TEST_SUBJECT),
-  target: (progress) => {
-    if (progress.hasRustTarget)
-      throw new Error('Rust test history records its target twice.')
-    // Cargo resolves the target before the test is launched, so nothing the test did precedes it.
-    if (
-      progress.sources.size > 0 ||
-      progress.stopCount > 0 ||
-      progress.hasObservedResult
-    )
-      throw new Error(
-        'Rust test history records its target after the test began.',
-      )
-    progress.hasRustTarget = true
-  },
-  end: (progress, entry) => {
-    progress.hasEnd = true
-    // Only the test's own exit is an observed result: a `stopped` end is derived, and a `failed` end is the run's failure, not the test's.
-    if (entry.kind === 'exited') progress.hasObservedResult = true
-  },
-}
+} = rustEndClosedEntryRules(RUST_TEST_SUBJECT, 'test')
+
+/** The rules for the `rust-bin` journal: shared output, source and stop rules, one `target` before anything the binary did, and one closing `end`. */
+const RUST_BIN_ENTRY_RULES: {
+  [Type in RustBinHistoryEntry['type']]: (
+    progress: NodeServerJournalProgress,
+    entry: Extract<RustBinHistoryEntry, { type: Type }>,
+    header: RuleHeader,
+  ) => void
+} = rustEndClosedEntryRules(RUST_BIN_SUBJECT, 'binary')
 
 /** Checks one `stop` entry against the declared stops, the stop limit, the hit count and its `source` entry, and counts it. */
 function acceptCountedStop(

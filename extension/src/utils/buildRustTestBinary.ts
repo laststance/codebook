@@ -5,8 +5,6 @@ import {
   realpath,
 } from 'node:fs/promises'
 
-import { z } from 'zod'
-
 import {
   MILLISECONDS_PER_SECOND,
   RUST_TEST_BUILD_FAILURE_STDERR_LINES,
@@ -22,33 +20,21 @@ import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
-import { buildRustEnvironment } from './buildRustEnvironment'
 import {
   captureRustTestEnvironment,
   type RustTestLaunchEnvironment,
 } from './captureRustTestEnvironment'
 import { cargoTestSelectionArgs } from './cargoTestSelectionArgs'
 import { hashFileSha256 } from './hashFileSha256'
-import { isInsideFolder } from './isInsideFolder'
 import {
   assertTargetRunsLibtest,
   type RustTestExecutionPlan,
 } from './planRustTestExecution'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
-
-const cargoArtifactSchema = z.object({
-  reason: z.literal('compiler-artifact'),
-  package_id: z.string(),
-  target: z.object({
-    kind: z.array(z.string()),
-    name: z.string(),
-    src_path: z.string(),
-  }),
-  profile: z.object({
-    test: z.boolean(),
-  }),
-  executable: z.string().nullable().optional(),
-})
+import {
+  canonicalizeTargetExecutable,
+  runCargoArtifactBuild,
+} from './rustCargoShared'
 
 /** Compiled and verified Rust test executable ready for `codebook-lldb` launch. */
 export type BuiltRustTestBinary = {
@@ -126,13 +112,11 @@ async function verifyCompiledExecutable(
   rawExecutable: string,
   targetDirectory: string,
 ): Promise<{ executable: string; executableSha256: string }> {
-  const canonicalTarget = await realpath(targetDirectory).catch(() => undefined)
-  const canonicalExe = await realpath(rawExecutable).catch(() => undefined)
-  if (
-    !canonicalTarget ||
-    !canonicalExe ||
-    !isInsideFolder(canonicalTarget, canonicalExe)
+  const contained = await canonicalizeTargetExecutable(
+    rawExecutable,
+    targetDirectory,
   )
+  if (!contained)
     throw new StudyError(
       'RUST_TEST_SOURCE_REFUSED',
       'Compiled Rust test executable resolved outside Cargo target_directory.',
@@ -141,6 +125,7 @@ async function verifyCompiledExecutable(
       undefined,
       { reason: 'binary-outside-target' },
     )
+  const { canonicalExe } = contained
   const mode =
     process.platform === 'win32' ? fsConstants.R_OK : fsConstants.X_OK
   await access(canonicalExe, mode).catch(() => {
@@ -383,45 +368,21 @@ export async function buildAndVerifyRustTestBinary(
     '--message-format=json',
     ...selectionArgs,
   ]
-  const candidates: Array<{ srcPath: string; executable: string }> = []
-  const end = await runRustCommand({
-    executable: toolchain.cargo,
-    arguments: cargoArgs,
-    cwd: plan.workspace,
-    environment: buildRustEnvironment(deps.env ?? process.env),
-    timeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
-    signal,
-    maxLineBytes: RUST_TEST_CARGO_JSON_MAX_LINE_BYTES,
-    maxStdoutBytes: RUST_TEST_CARGO_JSON_MAX_STDOUT_BYTES,
-    onStdoutLine(line) {
-      if (!line.startsWith('{')) return
-      let parsedJson: unknown
-      try {
-        parsedJson = JSON.parse(line)
-      } catch {
-        return
-      }
-      const artifact = cargoArtifactSchema.safeParse(parsedJson)
-      if (
-        !artifact.success ||
-        !artifact.data.profile.test ||
-        !artifact.data.executable
-      )
-        return
-      if (artifact.data.package_id !== plan.packageId) return
-      if (artifact.data.target.name !== plan.target.name) return
-      if (
-        !artifactMatchesTargetKind(artifact.data.target.kind, plan.target.kind)
-      )
-        return
-      candidates.push({
-        srcPath: artifact.data.target.src_path,
-        executable: artifact.data.executable,
-      })
+  const { end, candidates } = await runCargoArtifactBuild(
+    {
+      cargoExecutable: toolchain.cargo,
+      cargoArgs,
+      workspace: plan.workspace,
+      timeoutMs: RUST_TEST_BUILD_TIMEOUT_MS,
+      signal,
+      accept: (artifact) =>
+        artifact.profile.test &&
+        artifact.package_id === plan.packageId &&
+        artifact.target.name === plan.target.name &&
+        artifactMatchesTargetKind(artifact.target.kind, plan.target.kind),
     },
-    spawner: deps.spawner,
-    clock: deps.clock,
-  })
+    deps,
+  )
   const failure = buildFailureOf(end, plan)
   if (failure) throw failure
   const matched: string[] = []

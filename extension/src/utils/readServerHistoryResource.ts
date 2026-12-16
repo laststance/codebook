@@ -3,6 +3,7 @@ import type { NodeServerHistoryEntry } from '../nodeServerHistorySchemas'
 import type { NodeServerHistoryTypes } from '../nodeServerHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
+import type { StudyService } from '../service'
 
 import { maskSavedServerEntries } from './maskSavedServerEntries'
 import { maskSavedServerHeader } from './maskSavedServerHeader'
@@ -98,6 +99,7 @@ export function readServerHistoryResource(
   store: NodeHistoryStore<NodeServerHistoryTypes>,
   studyId: string,
   suffix: string | undefined,
+  service?: StudyService,
 ): Promise<ResourceContent> {
   return readNodeRunHistoryResource(
     store,
@@ -105,5 +107,6 @@ export function readServerHistoryResource(
     suffix,
     SERVER_RESOURCE_PROFILE,
     (summary, sealed) => nodeRunVerdicts(NODE_SERVER_PROFILE, summary, sealed),
+    service,
   )
 }

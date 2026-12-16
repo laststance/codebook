@@ -6,6 +6,7 @@ import {
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
   NODE_TEST_PROFILE,
+  RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
   MILLISECONDS_PER_SECOND,
   OPEN_REPLAY_RESULT_WAIT_MS,
@@ -39,6 +40,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { ViewportAckTimeoutError } from '../runtimeSupport/utils/viewportAckTimeoutError'
 import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { RustBinHistoryTypes } from '../rustBinHistoryTypes'
 import type { RustTestHistoryTypes } from '../rustTestHistoryTypes'
 import { studyIdSchema } from '../studyModel'
 import {
@@ -69,6 +71,10 @@ import {
   NODE_SERVER_REPLAY_TEXT,
 } from '../utils/describeNodeServerReplay'
 import {
+  describeRustBinSummaryFailure,
+  RUST_BIN_REPLAY_TEXT,
+} from '../utils/describeRustBinReplay'
+import {
   describeRustTestSummaryFailure,
   RUST_TEST_REPLAY_TEXT,
 } from '../utils/describeRustTestReplay'
@@ -81,6 +87,7 @@ import { focusEditorGroupCommand } from '../utils/focusEditorGroupCommand'
 import { parseForeignPreviewObstacle } from '../utils/foreignPreviewObstacle'
 import { NodeHistoryPlaybackController } from '../utils/nodeHistoryPlaybackController'
 import {
+  presentRustBinHistory,
   presentRustTestHistory,
   presentScriptHistory,
   presentServerHistory,
@@ -138,6 +145,11 @@ const REPLAY_OPEN_IDENTITIES = [
     surface: 'open:rust-test-replay',
     profile: RUST_TEST_PROFILE,
     catalog: 'nodeRustTestHistoryCatalog',
+  },
+  {
+    surface: 'open:rust-bin-replay',
+    profile: RUST_BIN_PROFILE,
+    catalog: 'nodeRustBinHistoryCatalog',
   },
   {
     surface: 'open:extension-replay',
@@ -796,15 +808,19 @@ export class ReplayOpening {
       this.host.nodeRustTestHistoryCatalog.some(
         (history) => history.studyId === studyId,
       ) ||
+      this.host.nodeRustBinHistoryCatalog.some(
+        (history) => history.studyId === studyId,
+      ) ||
       this.host.nodeExtensionHistoryCatalog.some(
         (history) => history.studyId === studyId,
       ) ||
-      // A node-server, script, Rust test or extension run just saved is a replay before the catalog lists it, never an ordinary recording.
+      // A node-server, script, Rust test, Rust binary or extension run just saved is a replay before the catalog lists it, never an ordinary recording.
       [
         NODE_TEST_PROFILE,
         NODE_SERVER_PROFILE,
         NODE_SCRIPT_PROFILE,
         RUST_TEST_PROFILE,
+        RUST_BIN_PROFILE,
         CHROME_EXTENSION_PROFILE,
       ].some((profile) => this.host.recordOfStudy(studyId)?.profile === profile)
     )
@@ -1137,6 +1153,7 @@ export class ReplayOpening {
       ...this.host.nodeServerHistoryCatalog,
       ...this.host.nodeScriptHistoryCatalog,
       ...this.host.nodeRustTestHistoryCatalog,
+      ...this.host.nodeRustBinHistoryCatalog,
       ...this.host.nodeExtensionHistoryCatalog,
     ].find((history) => history.studyId === studyId)
     return titled ? (titled.title ?? titled.question) : studyId
@@ -1446,6 +1463,18 @@ export class ReplayOpening {
             present: presentRustTestHistory,
           },
         )
+      case 'rust-bin':
+        return this.readServerHistoryOpening(
+          resolved.store,
+          studyId,
+          request,
+          revision,
+          {
+            stillRecording: RUST_BIN_REPLAY_TEXT.stillRecording,
+            summaryFailure: describeRustBinSummaryFailure,
+            present: presentRustBinHistory,
+          },
+        )
       default:
         // A test history has no opening path of its own here.
         return undefined
@@ -1453,7 +1482,7 @@ export class ReplayOpening {
   }
 
   /**
-   * Reads a server, script or Rust test history for its replay: the journal, the same sidecars a test replay reads, its summary's learning verdict, then the presentation that dresses it in the shared replay path; a history another window is still recording is refused, as it opens only once sealed or interrupted. Called by {@link readNodeHistoryOpening} for a study id the repository resolves to the server, script or Rust test store.
+   * Reads a server, script, Rust test or Rust binary history for its replay: the journal, the same sidecars a test replay reads, its summary's learning verdict, then the presentation that dresses it in the shared replay path; a history another window is still recording is refused, as it opens only once sealed or interrupted. Called by {@link readNodeHistoryOpening} for a study id the repository resolves to the server, script, Rust test or Rust binary store.
    * A saved reader position on a storage-only entry (a source entry or a send mark) restores the nearest earlier learner event.
    * @param store - The server store the repository resolved.
    * @param studyId - The server history's study id.
@@ -1465,7 +1494,10 @@ export class ReplayOpening {
    */
   private async readServerHistoryOpening<
     Types extends
-      NodeServerHistoryTypes | NodeScriptHistoryTypes | RustTestHistoryTypes,
+      | NodeServerHistoryTypes
+      | NodeScriptHistoryTypes
+      | RustTestHistoryTypes
+      | RustBinHistoryTypes,
   >(
     store: NodeHistoryStore<Types>,
     studyId: string,

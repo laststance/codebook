@@ -39,6 +39,7 @@ import {
   REPOSITORY_ADAPTER_PAUSE_JOURNAL_LIMIT,
   REPOSITORY_ADAPTER_PAUSE_LIMIT_MS,
   REPOSITORY_ANNOUNCED_PAUSE_RESUME_LIMIT_MS,
+  RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
   REPOSITORY_BROWSER_PROFILE,
 } from './constants'
@@ -60,6 +61,7 @@ import { reactScriptsHelp } from './reactScriptsHelp'
 import { liveRepositoryConfigSchema } from './repositoryConfigSchemas'
 import { CAPTURE_TIMEOUT_MS } from './runtimeSupport/constants'
 import { sha256 } from './runtimeSupport/utils/sha256'
+import { rustBinHelp } from './rustBinHelp'
 import { rustTestHelp } from './rustTestHelp'
 import { savedSessionHelp } from './savedSessionHelp'
 import { serverRenderHelp } from './serverRenderHelp'
@@ -87,6 +89,7 @@ import { readExtensionHistoryResource } from './utils/readExtensionHistoryResour
 import { readMaskedJsonPage } from './utils/readMaskedJsonPage'
 import { readRecordingResource } from './utils/readRecordingResource'
 import { readRepositoryResource } from './utils/readRepositoryResource'
+import { readRustBinHistoryResource } from './utils/readRustBinHistoryResource'
 import { readRustTestHistoryResource } from './utils/readRustTestHistoryResource'
 import { readScriptHistoryResource } from './utils/readScriptHistoryResource'
 import { readServerHistoryResource } from './utils/readServerHistoryResource'
@@ -155,6 +158,7 @@ const PROFILE_HELP_RESOURCES: ReadonlyMap<string, () => unknown> = new Map<
   ['codebook://help/node-server', nodeServerHelp],
   ['codebook://help/node-script', nodeScriptHelp],
   ['codebook://help/rust-test', rustTestHelp],
+  ['codebook://help/rust-bin', rustBinHelp],
   ['codebook://help/chrome-extension', chromeExtensionHelp],
 ])
 
@@ -174,6 +178,8 @@ const IMAGELESS_PROFILE_REFUSALS: Record<
     'Script runs have no application images: read the run resource for the stops, the end and the output.',
   [RUST_TEST_PROFILE]:
     'Rust test runs have no application images: read the run resource for the stops, the verdict and the output.',
+  [RUST_BIN_PROFILE]:
+    'Rust binary runs have no application images: read the run resource for the stops, the exit outcome and the output.',
   [NODE_TEST_PROFILE]:
     'Node test images are unavailable until video capture is implemented for this profile.',
 }
@@ -244,19 +250,37 @@ function projectEventForResource<
  * @example readOwnProfileHistoryResource({ profile: 'rust-test', store }, studyId, 'events') // => a promise of the history's lean events page
  */
 function readOwnProfileHistoryResource(
+  service: StudyService,
   resolved: ResolvedNodeHistory,
   studyId: string,
   suffix: string | undefined,
 ): Promise<ResourceContent> | undefined {
   switch (resolved.profile) {
     case 'node-server':
-      return readServerHistoryResource(resolved.store, studyId, suffix)
+      return readServerHistoryResource(resolved.store, studyId, suffix, service)
     case 'chrome-extension':
-      return readExtensionHistoryResource(resolved.store, studyId, suffix)
+      return readExtensionHistoryResource(
+        resolved.store,
+        studyId,
+        suffix,
+        service,
+      )
     case 'node-script':
-      return readScriptHistoryResource(resolved.store, studyId, suffix)
+      return readScriptHistoryResource(resolved.store, studyId, suffix, service)
     case 'rust-test':
-      return readRustTestHistoryResource(resolved.store, studyId, suffix)
+      return readRustTestHistoryResource(
+        resolved.store,
+        studyId,
+        suffix,
+        service,
+      )
+    case 'rust-bin':
+      return readRustBinHistoryResource(
+        resolved.store,
+        studyId,
+        suffix,
+        service,
+      )
     default:
       // A test history has no resource module of its own here.
       return undefined
@@ -316,7 +340,12 @@ export async function readResource(
     const ownProfileResource =
       resolved === undefined
         ? undefined
-        : readOwnProfileHistoryResource(resolved, studyId, nodeHistoryMatch[2])
+        : readOwnProfileHistoryResource(
+            service,
+            resolved,
+            studyId,
+            nodeHistoryMatch[2],
+          )
     if (ownProfileResource !== undefined) return ownProfileResource
     // A test history has no pinned `through` prefix: that route answers as any unknown resource.
     if (/^events\/through\//.test(nodeHistoryMatch[2] ?? ''))
@@ -570,6 +599,7 @@ export async function readResource(
     await service.refreshNodeServerVerdicts(record)
     await service.refreshNodeScriptVerdicts(record)
     await service.refreshRustTestVerdicts(record)
+    await service.refreshRustBinVerdicts(record)
     await service.refreshExtensionVerdicts(record)
     return json(service.state(record))
   }
@@ -639,6 +669,24 @@ export async function readResource(
           ? `pages/${manifestPage[1]}/${manifestPage[2]}`
           : undefined,
       )
+    if (record.profile === RUST_BIN_PROFILE && record.rustBin?.prepared) {
+      // Omit raw positional CLI arguments from the manifest resource (keep argCount and one-way configurationHash).
+      const { args: rawArgs, ...safeConfig } =
+        record.rustBin.prepared.configuration
+      return readMaskedJsonPage(
+        service,
+        service.uri(record.id, 'manifest'),
+        {
+          profile: RUST_BIN_PROFILE,
+          configurationHash: record.rustBin.prepared.configurationHash,
+          configuration: { ...safeConfig, argCount: rawArgs.length },
+          descriptor: record.rustBin.prepared.descriptor,
+        },
+        manifestPage
+          ? `pages/${manifestPage[1]}/${manifestPage[2]}`
+          : undefined,
+      )
+    }
     if (
       record.profile === CHROME_EXTENSION_PROFILE &&
       record.chromeExtension?.prepared
@@ -681,6 +729,7 @@ export async function readResource(
         record.profile === NODE_SERVER_PROFILE ||
         record.profile === NODE_SCRIPT_PROFILE ||
         record.profile === RUST_TEST_PROFILE ||
+        record.profile === RUST_BIN_PROFILE ||
         record.profile === CHROME_EXTENSION_PROFILE
           ? (record.nodeEvents ?? [])
           : (record.runtime?.view().events ?? [])

@@ -599,6 +599,8 @@ export async function fakeLldbEditor(script: FakeDapScript = {}) {
     breakpoints: () => [...breakpoints],
     /** The factory VS Code would call for a session. */
     factory: () => factory,
+    /** The inline debug adapter of the active session, when one is running. */
+    activeAdapter: () => activeSession?.adapter,
     /** Moves the host's token clock. */
     advanceTokenClock: (milliseconds: number): void => {
       nowMs += milliseconds

@@ -1,6 +1,7 @@
 import type { NodeHistorySummary } from '../nodeHistorySummary'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
+import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 
 import { stripTerminalControls } from './stripTerminalControls'
@@ -20,7 +21,8 @@ function stripRunSummaryTexts(
   summary:
     | NodeServerHistorySummary
     | NodeScriptHistorySummary
-    | RustTestHistorySummary,
+    | RustTestHistorySummary
+    | RustBinHistorySummary,
 ) {
   return {
     question: stripTerminalControls(summary.question),
@@ -68,6 +70,9 @@ export function stripNodeHistorySummaryTexts(
   summary: NodeScriptHistorySummary,
 ): NodeScriptHistorySummary
 export function stripNodeHistorySummaryTexts(
+  summary: RustBinHistorySummary,
+): RustBinHistorySummary
+export function stripNodeHistorySummaryTexts(
   summary: NodeHistorySummary | { testFile: string; testTitles?: string[] },
 ): unknown {
   if ('profile' in summary && summary.profile === 'node-server')
@@ -86,6 +91,19 @@ export function stripNodeHistorySummaryTexts(
       ...stripRunSummaryTexts(summary),
       testFile: stripTerminalControls(summary.testFile),
       testName: stripTerminalControls(summary.testName),
+    }
+  // A Rust binary history's recorded words are its question, saved title, optional package/bin names, cwd and capture reasons.
+  if ('profile' in summary && summary.profile === 'rust-bin')
+    return {
+      ...summary,
+      ...stripRunSummaryTexts(summary),
+      ...(summary.packageName
+        ? { packageName: stripTerminalControls(summary.packageName) }
+        : {}),
+      ...(summary.binName
+        ? { binName: stripTerminalControls(summary.binName) }
+        : {}),
+      cwd: stripTerminalControls(summary.cwd),
     }
   if (!('testFile' in summary)) return summary
   return {

@@ -19,6 +19,7 @@ import {
   MAX_EXPLANATION_CHARS,
   MAX_VALUE_PATHS,
   REFERENCE_LENGTH_LIMIT,
+  RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
 } from './constants'
 import { learningSummarySchema } from './learningSummarySchemas'
@@ -31,6 +32,7 @@ import {
   inspectionPathSchema,
   liveRepositoryConfigSchema,
 } from './repositoryConfigSchemas'
+import { rustBinConfigSchema } from './rustBinConfigSchemas'
 import { rustTestConfigSchema } from './rustTestConfigSchemas'
 
 const instanceShape = { instanceId: z.uuid() }
@@ -41,11 +43,11 @@ const checkedStartConfigurationSchema = z.union([
   liveRepositoryConfigSchema,
   nodeTestConfigSchema,
 ])
-/** The node-server, node-script, rust-test and chrome-extension member of the start's configuration: any object. The SDK validates the input before the handler runs, so a strict member would answer the SDK's "Input validation error" and never reach `INVALID_CONFIGURATION`, which lists every violation and names the profile's help (D4); {@link StudyService.start} parses it with {@link nodeServerConfigSchema}, {@link nodeScriptConfigSchema}, {@link rustTestConfigSchema} or {@link chromeExtensionConfigSchema}. */
+/** The node-server, node-script, rust-test, rust-bin and chrome-extension member of the start's configuration: any object. The SDK validates the input before the handler runs, so a strict member would answer the SDK's "Input validation error" and never reach `INVALID_CONFIGURATION`, which lists every violation and names the profile's help (D4); {@link StudyService.start} parses it with its profile schema. */
 const nodeServerStartConfigurationSchema = z
   .record(z.string(), z.unknown())
   .describe(
-    'For profile node-server: the declaration described by codebook://help/node-server; for profile node-script: the declaration described by codebook://help/node-script; for profile rust-test: the declaration described by codebook://help/rust-test; for profile chrome-extension: the declaration described by codebook://help/chrome-extension, with acknowledgedPermissions inside it when the manifest declares permissions that reach outside the test profile. A wrong one is answered with INVALID_CONFIGURATION listing every violation.',
+    'For profile node-server: the declaration described by codebook://help/node-server; for profile node-script: the declaration described by codebook://help/node-script; for profile rust-test: the declaration described by codebook://help/rust-test; for profile rust-bin: the declaration described by codebook://help/rust-bin; for profile chrome-extension: the declaration described by codebook://help/chrome-extension, with acknowledgedPermissions inside it when the manifest declares permissions that reach outside the test profile. A wrong one is answered with INVALID_CONFIGURATION listing every violation.',
   )
 // MCP requires an object root; the service resolves its closed domain variant before reserving any effects.
 export const startSchema = z
@@ -67,6 +69,7 @@ export const startSchema = z
       input.profile === NODE_SERVER_PROFILE ||
       input.profile === NODE_SCRIPT_PROFILE ||
       input.profile === RUST_TEST_PROFILE ||
+      input.profile === RUST_BIN_PROFILE ||
       input.profile === CHROME_EXTENSION_PROFILE ||
       input.configuration === undefined
     )
@@ -111,6 +114,12 @@ export const startIntentSchema = z.discriminatedUnion('profile', [
     profile: z.literal(RUST_TEST_PROFILE),
     key,
     configuration: rustTestConfigSchema,
+  }),
+  z.strictObject({
+    ...instanceShape,
+    profile: z.literal(RUST_BIN_PROFILE),
+    key,
+    configuration: rustBinConfigSchema,
   }),
   z.strictObject({
     ...instanceShape,

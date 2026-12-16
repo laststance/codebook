@@ -18,6 +18,7 @@ import type {
 } from '../presentationSchemas'
 import type { RetainedStudy } from '../retainedStudySchemas'
 import { installWebviewFocus } from '../runtimeSupport/utils/installWebviewFocus'
+import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
 import type { LiveStudy, projectStudy } from '../studyModel'
 import type { StudyCatalogEntry } from '../studySchemas'
@@ -138,12 +139,18 @@ export interface StudyViewMessage {
   nodeScriptHistoryCatalog?: NodeScriptHistorySummary[]
   /** The saved Rust test replays, beside {@link nodeHistoryCatalog}. */
   nodeRustTestHistoryCatalog?: RustTestHistorySummary[]
+  /** The saved Rust binary replays, beside {@link nodeHistoryCatalog}. */
+  nodeRustBinHistoryCatalog?: RustBinHistorySummary[]
   /** The saved Extension replays, beside {@link nodeHistoryCatalog}. */
   nodeExtensionHistoryCatalog?: ExtensionHistorySummary[]
   nodeHistory?: NodeTestHistoryIndex
-  /** `node-server`, `node-script`, `rust-test` or `chrome-extension` while a server, a script, a Rust test or an Extension replay is shown, which switches the pane's fixed words to that catalog; absent for a test replay. */
+  /** `node-server`, `node-script`, `rust-test`, `rust-bin` or `chrome-extension` while a server, script, Rust test, Rust binary or Extension replay is shown; absent for a test replay. */
   nodeReplayProfile?:
-    'node-server' | 'node-script' | 'rust-test' | 'chrome-extension'
+    | 'node-server'
+    | 'node-script'
+    | 'rust-test'
+    | 'rust-bin'
+    | 'chrome-extension'
   /** The words of each event of the page `nodeHistory` holds, for a server or a script replay: its heading and body, by journal sequence. */
   nodeServerEvents?: { sequence: number; heading: string; body: string }[]
   /** The same for an Extension replay. */
@@ -1566,10 +1573,16 @@ function studyClient(
     if (current?.replayFamily === 'test')
       describeTestReplayPlayhead(Number(playheadInput.value), '')
   })
-  // A scrub that ends without a change event (focus lost, pointer cancelled) releases the playhead as well.
+  // A scrub that ends without a change event (focus lost, pointer cancelled) releases the playhead and restores the confirmed readout if scrubbing had moved it.
   for (const scrubEnd of ['blur', 'pointercancel'])
     element('playhead').addEventListener(scrubEnd, () => {
+      if (!scrubbing) return
       scrubbing = false
+      if (current?.replayFamily === 'test')
+        renderTestReplayPlayhead(
+          current.nodeHistoryPlayback,
+          current.nodeHistoryEventCount ?? 0,
+        )
     })
   element('playhead').addEventListener('change', (event) => {
     scrubbing = false
@@ -1583,6 +1596,11 @@ function studyClient(
         playbackState.endMs > playbackState.startMs
       )
         nodeHistoryPlayback('seek', Number(event.target.value))
+      else
+        renderTestReplayPlayhead(
+          playbackState,
+          current.nodeHistoryEventCount ?? 0,
+        )
       return
     }
     playback('seek', Number(event.target.value))
@@ -2107,14 +2125,18 @@ function studyClient(
     sentences: ReturnType<typeof removalRefusals>,
   ): string | undefined => {
     if (chosen.profile === 'chrome-extension') return undefined
-    const replayRefusal =
-      chosen.profile === 'node-server'
-        ? options.serverHistoryRefusal
-        : chosen.profile === 'node-script'
-          ? options.scriptHistoryRefusal
-          : chosen.profile === 'rust-test'
-            ? options.rustTestHistoryRefusal
-            : undefined
+    const byProfile: Partial<
+      Record<
+        NonNullable<SavedStudyEntry['profile']>,
+        { readonly withTrash: string; readonly withoutTrash: string }
+      >
+    > = {
+      'node-server': options.serverHistoryRefusal,
+      'node-script': options.scriptHistoryRefusal,
+      'rust-test': options.rustTestHistoryRefusal,
+      'rust-bin': options.rustBinHistoryRefusal,
+    }
+    const replayRefusal = chosen.profile ? byProfile[chosen.profile] : undefined
     if (!replayRefusal) return sentences.nodeHistory
     return message.removalWithoutTrash
       ? replayRefusal.withoutTrash
@@ -3287,6 +3309,7 @@ function studyClient(
       [message.nodeServerHistoryCatalog, 'node-server'],
       [message.nodeScriptHistoryCatalog, 'node-script'],
       [message.nodeRustTestHistoryCatalog, 'rust-test'],
+      [message.nodeRustBinHistoryCatalog, 'rust-bin'],
       [message.nodeExtensionHistoryCatalog, 'chrome-extension'],
     ] as const
   /**
@@ -3298,10 +3321,17 @@ function studyClient(
   const replayWordsOfProfile = (
     profile: StudyViewMessage['nodeReplayProfile'],
   ): Readonly<Record<keyof typeof options.testReplay, string>> => {
-    if (profile === 'chrome-extension') return options.extensionReplay
-    if (profile === 'node-script') return options.scriptReplay
-    if (profile === 'rust-test') return options.rustTestReplay
-    return profile === 'node-server' ? options.serverReplay : options.testReplay
+    const byProfile: Record<
+      NonNullable<StudyViewMessage['nodeReplayProfile']>,
+      Readonly<Record<keyof typeof options.testReplay, string>>
+    > = {
+      'chrome-extension': options.extensionReplay,
+      'node-script': options.scriptReplay,
+      'rust-test': options.rustTestReplay,
+      'rust-bin': options.rustBinReplay,
+      'node-server': options.serverReplay,
+    }
+    return profile ? byProfile[profile] : options.testReplay
   }
   /**
    * Chooses the replay's fixed words for a Study message and writes the ones the page's markup holds: the section's heading, the sequence's group name, the no-summary line, the step details and Show recorded output labels, and the understanding label; a server replay reads every one in the server catalog and never as a test. Called first for each Study message.
@@ -3361,14 +3391,17 @@ function studyClient(
       (entry) => entry.studyId === studyId,
     )
     if (serverSummary) return serverSummary.title ?? serverSummary.question
-    // A script or Rust test replay is headed by its saved title, else its question.
+    // A script, Rust test or Rust binary replay is headed by its saved title, else its question.
     const runSummary = [
       message.nodeScriptHistoryCatalog,
       message.nodeRustTestHistoryCatalog,
+      message.nodeRustBinHistoryCatalog,
     ]
-      .flatMap<NodeScriptHistorySummary | RustTestHistorySummary>(
-        (catalog) => catalog ?? [],
-      )
+      .flatMap<
+        | NodeScriptHistorySummary
+        | RustTestHistorySummary
+        | RustBinHistorySummary
+      >((catalog) => catalog ?? [])
       .find((entry) => entry.studyId === studyId)
     if (runSummary) return runSummary.title ?? runSummary.question
     // An Extension replay's header names its question, extension, surface and capture state.
@@ -3738,15 +3771,19 @@ function studyClient(
   ): void => {
     if (profile) playheadInput.dataset.replayProfile = profile
     else delete playheadInput.dataset.replayProfile
-    if (profile === 'node-server')
-      playheadInput.title = options.serverReplayTimelineTitle
-    else if (profile === 'node-script')
-      playheadInput.title = options.scriptReplayTimelineTitle
-    else if (profile === 'rust-test')
-      playheadInput.title = options.rustTestReplayTimelineTitle
-    else if (profile === 'chrome-extension')
-      playheadInput.title = options.extensionReplayTimelineTitle
-    else playheadInput.title = options.testReplayTimelineTitle
+    const titles: Record<
+      NonNullable<StudyViewMessage['nodeReplayProfile']>,
+      string
+    > = {
+      'node-server': options.serverReplayTimelineTitle,
+      'node-script': options.scriptReplayTimelineTitle,
+      'rust-test': options.rustTestReplayTimelineTitle,
+      'rust-bin': options.rustBinReplayTimelineTitle,
+      'chrome-extension': options.extensionReplayTimelineTitle,
+    }
+    playheadInput.title = profile
+      ? titles[profile]
+      : options.testReplayTimelineTitle
   }
   /**
    * Places the shared slider at a test replay's selected time, unless the learner drags it, and names its keys for this family (DS-C, D035); called by {@link renderTestReplaySharedTransport}.

@@ -19,7 +19,7 @@ import { resolveServerStopFrame } from './utils/resolveServerStopFrame'
 import type { CauseRoots } from './utils/sanitizeCause'
 
 /** What a history sink needs of a node run's writer, whatever its profile: output, stops, the capture budget and the failure mark. */
-interface NodeRunHistoryWriterPort {
+export interface NodeRunHistoryWriterPort {
   /** Whether output is dropped for good (cut, failed or closed). */
   readonly outputCut: boolean
   appendOutput(event: {
@@ -37,6 +37,8 @@ export type NodeRunHistorySinkInput<Writer extends NodeRunHistoryWriterPort> = {
   writer: Writer
   /** Hides the private roots of a text (the service's storage, the workspace, the home directory); applied to every recorded text before it is masked. */
   sanitize: (text: string) => string
+  /** Optional private-root hider without CLI-argument masking for verified repository-relative source paths (`stop.path`, `frame.source.name`); defaults to `sanitize`. */
+  hidePathRoots?: (text: string) => string
   /** The private roots behind `sanitize`, frozen for this run (the one snapshot the run's output stage and response sanitizer hide with too): a debugger text the capture cut inside a root is hidden by them, since `sanitize` cannot match a fragment. Every private root the service knows lies under the home root or is a workspace or storage root known at the start; a folder added mid-run is hidden from the next run on. */
   roots?: CauseRoots
   /** Runs `callback` once after `ms` and returns what cancels it; a test replaces the timer. */
@@ -68,6 +70,7 @@ type PendingOutput = {
 function maskSnapshot(
   snapshot: ReplayDebugSnapshot,
   hide: (text: string) => string,
+  hidePath: (text: string) => string = hide,
 ): ReplayDebugSnapshot {
   return {
     ...snapshot,
@@ -76,7 +79,7 @@ function maskSnapshot(
       name: hide(frame.name),
       // An absent optional text stays absent.
       ...(frame.source
-        ? { source: { ...frame.source, name: hide(frame.source.name) } }
+        ? { source: { ...frame.source, name: hidePath(frame.source.name) } }
         : {}),
       ...(frame.sourceUnavailable === undefined
         ? {}
@@ -253,13 +256,21 @@ export abstract class NodeRunHistorySinkBase<
       })),
       // The saved-history rule runs here too, so a snapshot that did not come through the capture is stored masked.
       snapshot: maskSavedDebugSnapshot(
-        maskSnapshot(read.snapshot, (text) =>
-          // A text the capture cut inside a private root loses that fragment first: the hider only matches whole roots.
-          this.hide(
-            this.input.roots
-              ? hideTrailingRootPrefix(text, this.input.roots)
-              : text,
-          ),
+        maskSnapshot(
+          read.snapshot,
+          (text) =>
+            // A text the capture cut inside a private root loses that fragment first: the hider only matches whole roots.
+            this.hide(
+              this.input.roots
+                ? hideTrailingRootPrefix(text, this.input.roots)
+                : text,
+            ),
+          (text) =>
+            this.hidePath(
+              this.input.roots
+                ? hideTrailingRootPrefix(text, this.input.roots)
+                : text,
+            ),
         ),
       ),
     })
@@ -268,6 +279,13 @@ export abstract class NodeRunHistorySinkBase<
   /** Hides private roots, then masks secrets, in one text. */
   protected hide(text: string): string {
     return redactSecretText(this.input.sanitize(text))
+  }
+
+  /** Hides private roots (without CLI-argument masking), then masks secrets, in one verified source path. */
+  protected hidePath(text: string): string {
+    return redactSecretText(
+      (this.input.hidePathRoots ?? this.input.sanitize)(text),
+    )
   }
 
   /** Advances the one clock and returns the time an entry carries. */
@@ -292,7 +310,8 @@ export abstract class NodeRunHistorySinkBase<
     this.cancelFlush?.()
     this.cancelFlush = undefined
     if (!pending) return
-    const text = redactSecretText(pending.text)
+    // Re-apply sanitize across the whole coalesced chunk run so a root or sensitive CLI argument split across chunks is caught whole before persisting.
+    const text = redactSecretText(this.input.sanitize(pending.text))
     for (
       let start = 0;
       start < text.length;

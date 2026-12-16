@@ -50,7 +50,7 @@ function endRegion(
 ): NonNullable<NodeServerApplicationView['response']> {
   const { terminal } = model
   if (terminal?.type === 'end' && selected.sequence >= terminal.sequence)
-    return describeRunEndRegion(terminal)
+    return describeRunEndRegion(terminal, model.header.profile)
   const reachedLast = selected.sequence === model.events.at(-1)?.sequence
   return { state: terminal || !reachedLast ? words.notYet : words.notRecorded }
 }
@@ -168,6 +168,10 @@ function describeDeclaredRun(header: ServerReplayModel['header']): string {
       return stripTerminalControls(header.entry)
     case 'rust-test':
       return stripTerminalControls(header.testName)
+    case 'rust-bin':
+      return stripTerminalControls(
+        header.declaredBin ?? header.declaredPackage ?? header.cwd,
+      )
     case 'node-server':
       return `${header.declaredRequest.method} ${stripTerminalControls(header.declaredRequest.path)}`
   }

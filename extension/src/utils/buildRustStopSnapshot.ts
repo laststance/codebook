@@ -60,6 +60,8 @@ export type RustStopSnapshotInput = {
   workspaceRoot: string
   /** Hides the window's private folders in every text, as the facts' displays are hidden. */
   hideRoots: (text: string) => string
+  /** Optional path-only private-root hider (without CLI-argument masking) for the verified top-frame `.rs` source path; defaults to `hideRoots`. */
+  hidePathRoots?: (text: string) => string
   /** The required inspections the facts read could not read, as `<mode>:<path>`. */
   unavailableFacts: readonly string[]
 }
@@ -396,7 +398,10 @@ function snapshotOf(
       text,
       hash: input.stop.hash,
       line: top.line,
-      name: recordedPath(input.stop.citedPath, hideRoots),
+      name: recordedPath(
+        input.stop.citedPath,
+        input.hidePathRoots ?? hideRoots,
+      ),
     },
     scopes: [locals],
   }

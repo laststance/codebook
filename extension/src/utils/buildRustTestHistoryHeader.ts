@@ -1,4 +1,4 @@
-import { MAX_EXPLANATION_CHARS, RUST_TEST_NAME_LIMIT_CHARS } from '../constants'
+import { RUST_TEST_NAME_LIMIT_CHARS } from '../constants'
 import type { RustTestConfiguration } from '../rustTestConfigSchemas'
 import type {
   RustTestHistoryHeader,
@@ -8,6 +8,10 @@ import type {
 import { cutTextToLength } from './cutTextToLength'
 import { recordedPath } from './recordedPath'
 import { redactSecretText } from './redactSecretText'
+import {
+  dedupeRecordedSources,
+  recordedRustQuestion,
+} from './rustHistoryShared'
 
 /** What {@link buildRustTestHistoryHeader} reads of the run; {@link startRustTestHistory} fills the workspace key, the revision and the root hider. @example buildRustTestHistoryHeader({ workspaceKey, instanceId, runId, createdAtMs, configuration, configurationHash, repositoryRevision, hideRoots }) */
 export type RustTestHistoryHeaderInput = {
@@ -25,24 +29,6 @@ export type RustTestHistoryHeaderInput = {
   repositoryRevision: RustTestHistoryHeader['repositoryRevision']
   /** Hides the private roots of a text, frozen for the run; every path and the question go through it. */
   hideRoots: (text: string) => string
-}
-
-/**
- * Records the run's question: private roots hidden, secrets masked, cut to the header's bound; a generic one when the run gave none.
- * @param question - The question the run answers, if any.
- * @param hideRoots - Hides the private roots of a text.
- * @returns The question the header keeps.
- * @example recordedQuestion(undefined, (text) => text) // => 'Rust crate test run'
- */
-function recordedQuestion(
-  question: string | undefined,
-  hideRoots: (text: string) => string,
-): string {
-  const kept = cutTextToLength(
-    redactSecretText(hideRoots(question ?? '')),
-    MAX_EXPLANATION_CHARS,
-  )
-  return kept || 'Rust crate test run'
 }
 
 /**
@@ -89,7 +75,11 @@ export function buildRustTestHistoryHeader(
     instanceId: input.instanceId,
     runId: input.runId,
     createdAt: new Date(input.createdAtMs).toISOString(),
-    question: recordedQuestion(input.question, hideRoots),
+    question: recordedRustQuestion(
+      input.question,
+      'Rust crate test run',
+      hideRoots,
+    ),
     adapter: 'cargo-test',
     ...declaredSelection(configuration),
     testFile: path(configuration.testFile),
@@ -106,11 +96,6 @@ export function buildRustTestHistoryHeader(
     })),
     repositoryRevision: input.repositoryRevision,
     // One entry per `(path, hash)`: the test file is often a stop's file too.
-    sourceHashes: sources.filter(
-      (source, index) =>
-        sources.findIndex(
-          (other) => other.path === source.path && other.hash === source.hash,
-        ) === index,
-    ),
+    sourceHashes: dedupeRecordedSources(sources),
   }
 }

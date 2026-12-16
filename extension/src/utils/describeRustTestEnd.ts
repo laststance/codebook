@@ -3,6 +3,10 @@ import type {
   RustTestEndVerdict,
 } from '../rustTestHistorySchemas'
 
+import {
+  describeRustEndFailureHeadline,
+  rustStopsNotReachedNote,
+} from './rustHistoryShared'
 import { stripTerminalControls } from './stripTerminalControls'
 
 /** The fields of a rust-test `end` entry its words read. */
@@ -35,8 +39,7 @@ export function describeRustTestEndHeadline(
   end: Pick<RustTestEndWords, 'kind' | 'verdict' | 'failure'>,
 ): string {
   // A failed run names the reason word it stored, else its code; the history keeps no free message.
-  if (end.kind === 'failed')
-    return `Run failed: ${end.failure?.reason ?? end.failure?.code ?? 'cause not recorded'}`
+  if (end.kind === 'failed') return describeRustEndFailureHeadline(end.failure)
   if (end.kind === 'stopped' || !end.verdict)
     return 'Stopped by Codebook before the test ended'
   return `${RUST_TEST_OUTCOME_WORDS[end.verdict.outcome]} · exit code ${end.verdict.exitCode ?? 'unknown'}`
@@ -75,13 +78,10 @@ export function describeRustTestEndRegion(end: RustTestEndWords): {
   state: string
   note?: string
 } {
+  const stopsNote = rustStopsNotReachedNote(end.stopsNotReached)
   const notes = [
     ...verdictNotes(end.verdict),
-    ...(end.stopsNotReached.length
-      ? [
-          `Stops not reached: ${end.stopsNotReached.map((index) => index + 1).join(', ')}.`,
-        ]
-      : []),
+    ...(stopsNote ? [stopsNote] : []),
   ]
   return {
     state: describeRustTestEndHeadline(end),

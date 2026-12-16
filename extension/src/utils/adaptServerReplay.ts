@@ -144,7 +144,7 @@ function sanitizeEndEvent(
   event: Extract<ServerReplayEvent, { type: 'end' }>,
 ): ServerReplayEvent {
   if ('stopsNotReached' in event)
-    return event.verdict?.reason
+    return 'verdict' in event && event.verdict?.reason
       ? {
           ...event,
           verdict: {

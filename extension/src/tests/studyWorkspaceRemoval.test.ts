@@ -10107,7 +10107,7 @@ async function recordRunWithFailedCapture(context: TestContext) {
       () =>
         harness.service.state(second.record).historyOutcome.status === 'saved',
       'the save of the second run',
-      2_000,
+      READER_RESULT_BOUND_MS,
     )
     // The save reports 'saved' before it writes the recording's context and leaves the queue; a Stop before that read one queued write (Cycle 0052 task 47).
     await waitUntil(

@@ -70,6 +70,8 @@ export type LldbGateNotice =
   | { kind: 'unbound'; stops: UnboundLldbStop[] }
   /** The test binary at the launched path is no longer the file Codebook checked (another file, rewritten, or unreadable): the test is not released. */
   | { kind: 'binary-changed' }
+  /** The approved working directory changed before DAP `launch` was forwarded: the binary was not started. */
+  | { kind: 'cwd-changed' }
 
 /** What the adapter does with one editor request. */
 type LldbRequestAdmission =

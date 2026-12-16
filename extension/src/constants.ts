@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.54 is additive: the `rust-bin` profile (`adapter: "cargo-bin"`, `codebook://help/rust-bin`) compiles one Cargo workspace binary (`cargo build --package <pkg> --bin <name> --message-format=json`, 300 s build budget, full unstripped debug information for stop packages), asks the learner for explicit editor confirmation naming package, binary, working directory and redacted arguments before compiling or launching (`confirming` state; `RUST_BIN_NOT_CONFIRMED` with `sideEffects: "none"` on cancel/timeout), checks Cargo config hierarchy for unsupported workspace runners and non-host `build.target`, re-verifies working directory and binary filesystem identities, and runs the binary with bounded `args` and inside-workspace `cwd` under Codebook's built-in `codebook-lldb` debugger beside a left-column **Codebook · Binary output** terminal (bottom panel closed). After learner confirmation, Codebook records the run in `rust-bins.v1/` (omitting raw positional arguments from disk while keeping `argCount` and one-way `configurationHash`), seals it on binary exit (0 or non-zero exit code as an observed end), stop, failure or run deadline, saves explanations through `codebook_explain_node_history`, offers **Save learning replay** (2A) and Learning Library listing, and opens offline synchronized Rust binary replays in `codebook-replay`. Refusals add `RUST_BIN_SOURCE_REFUSED`, `RUST_BIN_NOT_CONFIRMED`, `RUST_BIN_BUILD_FAILED`, and `RUST_BIN_FAILED`.
  * 1.53 is additive: a `rust-test` run is saved as a Rust test replay. Codebook records its history in `rust-tests.v1/` (what Cargo resolved and built, the test's output lines, each stop's executed source, its stack and the stopped function's values as the debugger listed them, and libtest's verdict or how the run ended), seals it when the test exits, the run fails or is stopped, or the whole-run deadline passes (then `failed` with `run-deadline`, whatever arrives later), and lists it in the Learning Library. `codebook_explain_node_history` accepts a Rust test history's material (steps citing a stop with its `sourceHash`, an output with its `channel`, or the end); the run resource's `rustTest` block gains `history`, `historyUri`, `historyIssue` and, once sealed, `learningCoverage`, `learningMissing`, `captureMissing` and `materialRevision`; `nextActions` offers `save-node-learning`; `codebook://node-history/<id>` serves the history; and `codebook://help/rust-test` has a `save` section. A step of a script or Rust test explanation that cites an entry kind such a history does not hold (a node-test `result`) is refused with `INVALID_REFERENCE` instead of `RUNTIME_FAILED`. It also changes these `rust-test` answers: a test target that sets `harness = false` in its package's `Cargo.toml` is refused with `RUST_TEST_SOURCE_REFUSED` and `details.reason` `harness-false` before anything of it is built or run (1.52 built it, ran its `main` once to list its tests and answered `RUST_TEST_NOT_FOUND`), and a `Cargo.toml` that cannot be read, is larger than 1 MiB or does not parse is refused the same way with `manifest-unreadable`; a stop whose variables the debugger does not list within 20 s is published with its values unavailable and `rustTest.pause.unavailableReason` (1.52 failed the run with `RUST_TEST_FAILED` and `pause-failed`), while a stack the debugger does not give within 20 s still fails it that way; `RUST_TEST_BUILD_FAILED` with `environment-capture-failed` names `details.step` `recorder-compile` when Codebook's environment recorder did not compile and `private-folder` when its folder in Cargo's target directory could not be created; and `RUST_TEST_FAILED` with `binary-changed` also comes when the test binary changed while Codebook hashed it, or after the debugger started and before the test was let start.
  * 1.52 is additive: the `rust-test` profile (`adapter: "cargo-test"`, `codebook://help/rust-test`) runs one declared Rust crate test (`cargo test --no-run --message-format=json`, exact `--list --format terse` check, and Codebook's built-in owner-gated `codebook-lldb` adapter wrapping `lldb-dap` with `rustc` sysroot pretty-printers when present). Stops pause natively in Run and Debug with left-column `Codebook · Test output` beside the `.rs` source on the right (bottom panel closed), inspect declared local/argument paths with redaction, disarm reached stops before continuing so macro expansions do not double-stop, and report coherent `libtest` verdicts (`passed`, `failed`, `ignored`, `unverified`). `rust-test` is live-only in API 1.52 (durable `rust-tests.v1/` replay saving follows in Part 2 of Cycle 0176). Refusals add `RUST_TEST_SOURCE_REFUSED`, `RUST_TEST_BUILD_FAILED`, `RUST_TEST_NOT_FOUND`, and `RUST_TEST_FAILED`.
  * 1.51 is additive: a learner secret typed later in a run, or in another run of the same window, no longer breaks later checkpoints of the run when it collides with an earlier saved explanation, cited fact, learning summary or failed-image reason (Cycle 0172, Issue #432). A study that holds a redacted citation (`{ inspectionIndex, redacted: true }`), an indexed observation key (`inspection:<index>`), a redacted `type:` fact, a withheld HTTP method (`[masked]`), a hash-withheld capture (`hashRedacted: true`) or a redacted terminal reference (`captureHashRedacted: true`) is saved as format 28 ({@link REDACTED_CITATION_STUDY_VERSION}), which Codebook older than API 1.51 lists as saved by a newer Codebook; `codebook_explain` also accepts `inspection:<index>` references and hash-free terminal references (`captureHashRedacted: true`).
@@ -58,7 +59,13 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.53'
+export const API_VERSION = '1.54'
+
+/** The API that first serves the `rust-bin` profile (`adapter: "cargo-bin"`, Cycle 0180). */
+export const RUST_BIN_API = '1.54'
+
+/** The first extension version that offers the `rust-bin` profile, for `codebook_status`. */
+export const RUST_BIN_MINIMUM_EXTENSION_VERSION = '0.2.177'
 
 /** The API that first serves the `rust-test` profile (`adapter: "cargo-test"`, Cycle 0176 Part 1). */
 export const RUST_TEST_API = '1.52'
@@ -456,7 +463,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.176'
+export const EXTENSION_VERSION = '0.2.177'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -886,6 +893,12 @@ export const STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL = {
   withTrash: 'Rust test replays cannot be deleted here yet.',
   withoutTrash:
     'Codebook cannot list the files of a Rust test replay for removal by hand yet.',
+} as const
+/** What Saved studies answers a removal request for a Rust binary replay with, in the same two window kinds, as a Rust test replay's refusal does. */
+export const STUDY_REMOVAL_RUST_BIN_HISTORY_REFUSAL = {
+  withTrash: 'Rust binary replays cannot be deleted here yet.',
+  withoutTrash:
+    'Codebook cannot list the files of a Rust binary replay for removal by hand yet.',
 } as const
 /** What Saved studies answers a request for a study's files with in a window without a Trash; the "Remove by hand" disclosure shows it above the files the answer lists, and the reader deletes nothing itself. */
 export const STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE =
@@ -2103,10 +2116,30 @@ export const NODE_SERVER_PROFILE = 'node-server'
 export const NODE_SCRIPT_PROFILE = 'node-script'
 /** The profile of one run of a repository-owned Rust crate test under Codebook's built-in `codebook-lldb` adapter (API 1.52, Cycle 0176). */
 export const RUST_TEST_PROFILE = 'rust-test'
+/** The profile of one run of a repository-owned Rust Cargo binary under Codebook's built-in `codebook-lldb` adapter (API 1.54, Cycle 0180). */
+export const RUST_BIN_PROFILE = 'rust-bin'
 /** Debug type contributed by Codebook for owner-gated `lldb-dap` sessions. */
 export const RUST_LLDB_DEBUG_TYPE = 'codebook-lldb'
 /** Prefix of the debug session name of a `rust-test` run (`codebook rust test <runId>`). */
 export const RUST_LLDB_SESSION_NAME_PREFIX = 'codebook rust test '
+/** Prefix of the debug session name of a `rust-bin` run (`codebook rust bin <runId>`). */
+export const RUST_BIN_LLDB_SESSION_NAME_PREFIX = 'codebook rust bin '
+/** Maximum time allowed for `cargo build --package <pkg> --bin <name> --message-format=json` to compile a Rust binary (accommodates cold multi-crate workspace builds). */
+export const RUST_BIN_BUILD_TIMEOUT_MS = 300_000
+/** Maximum active running time a `rust-bin` run may spend outside pauses before ending as timed out. */
+export const RUST_BIN_RUN_TIMEOUT_MS = 60_000
+/** Maximum number of CLI arguments a `rust-bin` declaration may pass. */
+export const RUST_BIN_MAX_ARGS = 32
+/** Maximum character length of a single CLI argument in a `rust-bin` declaration. */
+export const RUST_BIN_ARG_MAX_CHARS = 1_024
+/** Maximum total UTF-8 byte length across all CLI arguments in a `rust-bin` declaration. */
+export const RUST_BIN_ARGS_MAX_BYTES = 8_192
+/** Maximum character length of the full redacted argument preview shown inside a `rust-bin` confirmation modal; longer previews are refused before confirmation so no trailing option is ever hidden. */
+export const RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS = 1_024
+/** Maximum size in bytes of a `.cargo/config.toml` or `.cargo/config` file inspected before a `rust-bin` build. */
+export const RUST_BIN_CARGO_CONFIG_MAX_BYTES = 1024 * 1024
+/** Maximum length of a `rustc -vV` host target triple. */
+export const RUST_HOST_TRIPLE_MAX_CHARS = 128
 /** Maximum time allowed for `cargo metadata --no-deps --format-version 1` during a `rust-test` start. */
 export const RUST_TEST_METADATA_TIMEOUT_MS = 15_000
 /** Maximum time allowed for `cargo test --no-run --message-format=json` to compile the targeted test binary. */
@@ -2242,6 +2275,55 @@ export const RUST_TEST_FAILURE_REASONS = [
 export const RUST_REPLAY_DEBUG_MAX_FRAMES = 16
 /** The most locals of the stopped frame a rust-test replay snapshot lists; a Locals scope with more reads as not listed, never cut in the middle. A starting value the native check sets. */
 export const RUST_REPLAY_DEBUG_MAX_VARIABLES = 256
+/** The folder of rust-bin histories beside `rust-tests.v1`, so older Codebooks never read it. */
+export const RUST_BIN_HISTORY_DIRECTORY = 'rust-bins.v1'
+/** The `formatVersion` of a rust-bin history header; a header above it fails, so an older reader neither lists nor deletes it. */
+export const RUST_BIN_HISTORY_FORMAT_VERSION = 1
+/** The `version` of a rust-bin history's seal. */
+export const RUST_BIN_HISTORY_SEAL_VERSION = 1
+/** How a rust-bin run ended, as the `end` entry of its history records it: the binary exited by itself (with exit code), `codebook_stop`/Save/window close stopped it, or the run failed. */
+export const RUST_BIN_END_KINDS = ['exited', 'stopped', 'failed'] as const
+/** The error codes of a rust-bin run's own failure an `end` entry may name; any other code is left out, so no free text reaches the history. */
+export const RUST_BIN_END_FAILURE_CODES = [
+  'RUST_BIN_SOURCE_REFUSED',
+  'RUST_BIN_NOT_CONFIRMED',
+  'RUST_BIN_BUILD_FAILED',
+  'RUST_BIN_FAILED',
+] as const
+/** Every `details.reason` word the rust-bin run modules throw; an `end` entry keeps a failure's reason only when it is one of these. */
+export const RUST_BIN_FAILURE_REASONS = [
+  'cwd-invalid',
+  'stop-file',
+  'metadata-failed',
+  'package-not-found',
+  'bin-not-found',
+  'bin-ambiguous',
+  'required-features',
+  'outside-package',
+  'cross-target',
+  'cargo-config-unreadable',
+  'args-preview-too-long',
+  'binary-outside-target',
+  'build-error',
+  'timeout',
+  'cancelled',
+  'artifact-missing',
+  'artifact-ambiguous',
+  'source-changed',
+  'environment-capture-failed',
+  'workspace-runner',
+  'cleanup-unconfirmed',
+  'launch-timeout',
+  'launch-failed',
+  'binary-changed',
+  'cwd-changed',
+  'breakpoint-unbound',
+  'pause-failed',
+  'run-timeout',
+  'run-deadline',
+  'debugger-exited',
+  'developer-mode-disabled',
+] as const
 
 /** The most running time a node-script run may use outside pauses; pauses do not count (the shared run deadline and pause hold still apply). */
 export const NODE_SCRIPT_RUN_TIMEOUT_MS = 60_000
@@ -3897,6 +3979,21 @@ export const RUST_TEST_HISTORY_REASON_CODES = {
   sizeLimit: 'RUST_TEST_HISTORY_SIZE_LIMIT',
   captureBudgetExhausted: 'RUST_TEST_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
   outputTruncated: 'RUST_TEST_HISTORY_OUTPUT_TRUNCATED',
+} as const
+/** The stable codes of the reasons a rust-bin history is partial; every code in its `captureMissing` is one of these. */
+export const RUST_BIN_HISTORY_REASON_CODES = {
+  endMissing: 'RUST_BIN_HISTORY_END_MISSING',
+  runStopped: 'RUST_BIN_HISTORY_RUN_STOPPED',
+  runFailed: 'RUST_BIN_HISTORY_RUN_FAILED',
+  targetMissing: 'RUST_BIN_HISTORY_TARGET_MISSING',
+  stopNotReached: 'RUST_BIN_HISTORY_STOP_NOT_REACHED',
+  snapshotMissing: 'RUST_BIN_HISTORY_SNAPSHOT_MISSING',
+  sourceUnavailable: 'RUST_BIN_HISTORY_SOURCE_UNAVAILABLE',
+  valueUnavailable: 'RUST_BIN_HISTORY_VALUE_UNAVAILABLE',
+  appendFailed: 'RUST_BIN_HISTORY_APPEND_FAILED',
+  sizeLimit: 'RUST_BIN_HISTORY_SIZE_LIMIT',
+  captureBudgetExhausted: 'RUST_BIN_HISTORY_CAPTURE_BUDGET_EXHAUSTED',
+  outputTruncated: 'RUST_BIN_HISTORY_OUTPUT_TRUNCATED',
 } as const
 /** The profile of a run of the opened repository's unpacked Manifest V3 extension in a browser Codebook owns. */
 export const CHROME_EXTENSION_PROFILE = 'chrome-extension'

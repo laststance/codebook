@@ -28,7 +28,8 @@ function fieldPath(path: readonly PropertyKey[]): string {
  */
 export function describeNodeServerConfigurationIssues(
   issues: readonly z.core.$ZodIssue[],
-  profile: 'node-server' | 'node-script' | 'rust-test' = 'node-server',
+  profile:
+    'node-server' | 'node-script' | 'rust-test' | 'rust-bin' = 'node-server',
 ): string {
   const sentences = issues.map((issue) => {
     const field = fieldPath(issue.path)

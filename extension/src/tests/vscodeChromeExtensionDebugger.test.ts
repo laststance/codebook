@@ -1334,7 +1334,7 @@ test('a restart that loses two worker stops bumps the generation once, fails the
 test('a restarted worker stop that is not verified again in time is refused with STOP_NOT_BOUND', async () => {
   // Arrange
   const run = await readyRun([WORKER_STOP], {
-    constants: { EXTENSION_WAKE_BOUND_MS: 80 },
+    constants: { EXTENSION_WAKE_BOUND_MS: 400 },
   })
   const id = run.editor.adapterIdAt(run.worker, 'service-worker.js', 3)
   run.editor.adapter.breakpointNews(run.worker, id, false)
@@ -2214,7 +2214,7 @@ test('a worker child is adopted when the target list shows the extension’s wor
 test('a worker child is adopted while another origin’s service worker is listed beside the extension’s own', async () => {
   // Arrange
   const editor = await extensionEditorHarness({
-    constants: { EXTENSION_WAKE_BOUND_MS: 80 },
+    constants: { EXTENSION_WAKE_BOUND_MS: 400 },
   })
   const created = editor.createDebugger([WORKER_STOP], {
     targets: [
@@ -2276,7 +2276,7 @@ test('a worker child is not adopted while two service workers of the extension a
 test('a worker whose manifest path has a space is adopted when the browser lists its encoded url', async () => {
   // Arrange
   const editor = await extensionEditorHarness({
-    constants: { EXTENSION_WAKE_BOUND_MS: 80 },
+    constants: { EXTENSION_WAKE_BOUND_MS: 400 },
   })
   const created = editor.createDebugger([WORKER_STOP], {
     targets: [

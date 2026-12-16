@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import type {
   NODE_SCRIPT_PROFILE,
   NODE_SERVER_PROFILE,
+  RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
 } from '../constants'
 import { StudyError } from '../errors'
@@ -16,14 +17,39 @@ import type {
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
+import type { RustBinHistoryEntry } from '../rustBinHistorySchemas'
+import type { RustBinHistorySummary } from '../rustBinHistoryTypes'
 import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
 import type { RustTestHistorySummary } from '../rustTestHistoryTypes'
+import type { StudyService } from '../service'
 
 import { answerUnreadableHistoryEntry } from './answerUnreadableHistoryEntry'
 import { maskSavedFacts } from './maskSavedFacts'
 import { readHistoryResourceTail } from './readHistoryResourceTail'
 import { readJsonPage } from './readJsonPage'
+import type { HistoryJsonPager } from './readLearningMaterialResource'
+import { readMaskedJsonPage } from './readMaskedJsonPage'
 import { withKnownNodeHistory } from './withKnownNodeHistory'
+
+/** Creates a pager bound to `service`'s learner-secret snapshot captured before store I/O, or falls back to unmasked {@link readJsonPage} when called directly without a service. */
+export function createHistoryJsonPager(
+  service: StudyService | undefined,
+): HistoryJsonPager {
+  if (!service) return readJsonPage
+  const secretSnapshot =
+    typeof (service as Partial<StudyService>).snapshotLearnerSecrets ===
+    'function'
+      ? service.snapshotLearnerSecrets()
+      : undefined
+  return (baseUri, value, page) =>
+    readMaskedJsonPage(
+      service,
+      baseUri,
+      value,
+      page,
+      secretSnapshot ? { secretSnapshot } : undefined,
+    )
+}
 
 /** The entries of a node run's history an agent may cite, in the lean form the events list returns: never the executed source text or a whole snapshot. */
 export type LeanRunEvent = Record<string, unknown> & {
@@ -71,7 +97,7 @@ export function leanEvidenceEvent(
  * @example leanEndClosedRunEvent(endEntry) // => { sequence: 6, type: 'end', elapsedMs: 900, kind: 'exited', verdict, stopsReached: [0], stopsNotReached: [] }
  */
 export function leanEndClosedRunEvent(
-  entry: NodeScriptHistoryEntry | RustTestHistoryEntry,
+  entry: NodeScriptHistoryEntry | RustTestHistoryEntry | RustBinHistoryEntry,
 ): LeanRunEvent | undefined {
   switch (entry.type) {
     case 'stop':
@@ -114,6 +140,7 @@ function readEventsPage<Types extends HistoryTypes>(
   through: number | undefined,
   page: string | undefined,
   profile: NodeRunResourceProfile<Types>,
+  pageJson: HistoryJsonPager,
 ): ResourceContent {
   // A pin past the journal's end (or beyond the safe integers) is the journal's own end: the pin never names what does not exist.
   const end = entries.at(-1)?.sequence ?? 0
@@ -122,7 +149,7 @@ function readEventsPage<Types extends HistoryTypes>(
   const events = profile
     .mask(entries.filter((entry) => entry.sequence <= last))
     .flatMap((entry) => profile.lean(entry) ?? [])
-  return readJsonPage(`${baseUri}/events/through/${last}`, events, page)
+  return pageJson(`${baseUri}/events/through/${last}`, events, page)
 }
 
 /** The three verdicts and their capped lists as the history resource and the run resource state them, for a server, a script or a rust-test history. */
@@ -130,7 +157,8 @@ export function nodeRunVerdicts(
   profile:
     | typeof NODE_SERVER_PROFILE
     | typeof NODE_SCRIPT_PROFILE
-    | typeof RUST_TEST_PROFILE,
+    | typeof RUST_TEST_PROFILE
+    | typeof RUST_BIN_PROFILE,
   summary:
     | Pick<
         NodeServerHistorySummary,
@@ -144,6 +172,7 @@ export function nodeRunVerdicts(
       >
     | NodeScriptHistorySummary
     | RustTestHistorySummary
+    | RustBinHistorySummary
     | undefined,
   sealed: boolean,
 ) {
@@ -181,6 +210,7 @@ function readEntryDetail<Types extends HistoryTypes>(
   sequence: number,
   page: string | undefined,
   profile: NodeRunResourceProfile<Types>,
+  pageJson: HistoryJsonPager,
 ): ResourceContent {
   let entry: Types['Entry'] | undefined
   try {
@@ -197,7 +227,7 @@ function readEntryDetail<Types extends HistoryTypes>(
       'NOT_FOUND',
       `The history ${studyId} has no entry with sequence ${sequence}. Read ${baseUri}/events for the sequences it holds.`,
     )
-  return readJsonPage(`${baseUri}/events/${sequence}`, entry, page)
+  return pageJson(`${baseUri}/events/${sequence}`, entry, page)
 }
 
 /**
@@ -226,7 +256,10 @@ export async function readNodeRunHistoryResource<
     summary: Types['Summary'] | undefined,
     sealed: boolean,
   ) => Record<string, unknown>,
+  service?: StudyService,
 ): Promise<ResourceContent> {
+  // Capture the learner-secret snapshot before disk I/O so `maskedEpoch` covers the entire build and pagination cannot split a secret across pages.
+  const pageJson = createHistoryJsonPager(service)
   const baseUri = `codebook://node-history/${studyId}`
   const history = await withKnownNodeHistory(store, studyId, () =>
     store.read(studyId),
@@ -242,6 +275,7 @@ export async function readNodeRunHistoryResource<
       events[1] === undefined ? undefined : Number(events[1]),
       events[2]?.slice(1),
       profile,
+      pageJson,
     )
   const detail = /^events\/(\d+)(\/pages\/[a-f0-9]{64}\/\d+)?$/.exec(
     suffix ?? '',
@@ -254,6 +288,7 @@ export async function readNodeRunHistoryResource<
       Number(detail[1]),
       detail[2]?.slice(1),
       profile,
+      pageJson,
     )
   }
   return readHistoryResourceTail({
@@ -262,5 +297,6 @@ export async function readNodeRunHistoryResource<
     history: { ...history, header: profile.maskHeader(history.header) },
     suffix,
     verdicts: (summary) => verdicts(summary, history.seal !== undefined),
+    pageJson,
   })
 }

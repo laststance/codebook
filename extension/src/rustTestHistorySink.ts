@@ -1,11 +1,8 @@
 import { RUST_TEST_END_TEXT_LIMIT_CHARS } from './constants'
-import {
-  NodeRunHistorySinkBase,
-  type NodeRunHistorySinkInput,
-} from './nodeRunHistorySink'
+import type { NodeRunHistorySinkInput } from './nodeRunHistorySink'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import { RustRunHistorySinkBase } from './rustRunHistorySinkBase'
 import {
-  rustTestToolVersionSchema,
   type RustTestEnd,
   type RustTestEndInput,
   type RustTestEndVerdict,
@@ -14,8 +11,8 @@ import {
 import type { RustTestHistoryWriter } from './rustTestHistoryWriter'
 import type { RustTestCapture } from './rustTestRuntimeTypes'
 import { cutTextToLength } from './utils/cutTextToLength'
-import { recordedPath } from './utils/recordedPath'
 import { recordRustTestFailure } from './utils/recordRustTestFailure'
+import { recordedRustToolchain as recordedToolchain } from './utils/rustHistoryShared'
 
 /**
  * What a live rust-test run tells its history, in the run's own words and on the run's own clock (milliseconds since the launch; 0 before it). The run calls it synchronously at the moment each thing happens and never waits for it; a sink that fails marks its history failed and never reaches the run.
@@ -46,32 +43,6 @@ export interface RustTestHistorySink {
 export type RustTestHistorySinkInput =
   NodeRunHistorySinkInput<RustTestHistoryWriter>
 
-/** The snapshot a stop without one is stored with: no frame, so the stop reads as not presentable and its source as not captured. */
-const MISSING_SNAPSHOT: ReplayDebugSnapshot = {
-  version: 1,
-  frames: [],
-  variables: [],
-  limitations: ['The debugger state at this stop was not recorded.'],
-}
-
-/**
- * Keeps a tool's version number only (`1.100.0`, `1.101.0-nightly`) from the version line a probe printed, and only in a form the `target` entry stores, so a version can never fail the journal's first entry.
- * @param line - The tool's version line, or `undefined` when the probe gave none.
- * @returns The first stand-alone `major.minor.patch` (with its pre-release) of the line; `undefined` for a line of another shape or a version {@link rustTestToolVersionSchema} refuses (a pre-release longer than its bound).
- * @example
- * versionNumberOf('cargo 1.100.0 (abc 2026-01-01)') // => '1.100.0'
- * versionNumberOf('lldb-2100.0.17.203') // => undefined
- * versionNumberOf(`rustc 1.101.0-${'a'.repeat(60)}`) // => undefined
- */
-function versionNumberOf(line: string | undefined): string | undefined {
-  const version = line?.match(
-    /(?<![\w.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?![\w.])/,
-  )?.[1]
-  return rustTestToolVersionSchema.safeParse(version).success
-    ? version
-    : undefined
-}
-
 /**
  * Keeps a libtest count the `end` entry can store as the count libtest printed. The parser reads any run of digits, so a test that prints a libtest line of its own can report a number beyond the safe integers; that was never a real count, and it is stored as unknown instead of making the whole `end` fail.
  * @param count - A count the parser read from libtest's output, or `null` when it read none.
@@ -87,25 +58,6 @@ function recordedCount(count: number | null): number | null {
 }
 
 /**
- * Keeps the three tool versions of a `target` report as version numbers, leaving out each one of another shape.
- * @param toolchain - The versions as the run reported them.
- * @returns The versions the `target` entry keeps.
- * @example recordedToolchain({ cargoVersion: 'cargo 1.100.0 (…)' }) // => { cargoVersion: '1.100.0' }
- */
-function recordedToolchain(
-  toolchain: RustTestTargetFacts['toolchain'],
-): RustTestTargetFacts['toolchain'] {
-  const versions = {
-    cargoVersion: versionNumberOf(toolchain.cargoVersion),
-    rustcVersion: versionNumberOf(toolchain.rustcVersion),
-    lldbDapVersion: versionNumberOf(toolchain.lldbDapVersion),
-  }
-  return Object.fromEntries(
-    Object.entries(versions).filter(([, version]) => version !== undefined),
-  )
-}
-
-/**
  * Turns what a rust-test run reports into the entries of its history: what Cargo resolved, coalesced and redacted output lines, hash-checked captures and the one `end`, all on one monotonic clock, in the order the journal's rules accept.
  * Every structural entry (`target`, `stop`, `end`) first queues the output waiting to be coalesced, so a line the test printed before it stays before it. Every text is hidden of private roots and masked before it is queued; a stop's path is its {@link recordedPath}, and its declared stop index is the capture's own. A fault of the sink, or an entry the rules would refuse, marks the writer failed and goes no further: the live run is never touched, and the seal reads partial with the cause.
  * Created by {@link RustTestHistoryRecorder.begin} for each Rust run whose history started.
@@ -114,11 +66,13 @@ function recordedToolchain(
  * sink.output(40, 'stdout', 'running 1 test\n')
  */
 export class RustTestHistorySinkImpl
-  extends NodeRunHistorySinkBase<RustTestHistoryWriter>
+  extends RustRunHistorySinkBase<
+    RustTestHistoryWriter,
+    RustTestEnd,
+    RustTestEndInput
+  >
   implements RustTestHistorySink
 {
-  private ended = false
-
   target(elapsedMs: number, facts: RustTestTargetFacts): void {
     this.guard(() => {
       // A report after the end is late: dropped, never a fault.
@@ -133,51 +87,16 @@ export class RustTestHistorySinkImpl
     })
   }
 
-  stop(
-    elapsedMs: number,
-    generation: number,
-    capture: RustTestCapture,
-    snapshot: ReplayDebugSnapshot | undefined,
-  ): void {
-    this.guard(() => {
-      // A capture that finishes after the end was recorded is a late hit, not a fault: it is not written and the history stays whole.
-      if (this.ended) return
-      return this.captureStop(
-        this.structural(elapsedMs),
-        { declaredStopIndex: capture.stopIndex },
-        generation,
-        {
-          path: recordedPath(capture.source.path, this.input.sanitize),
-          line: capture.source.line,
-          sourceHash: capture.source.hash,
-          column: capture.source.column,
-          frameName: capture.frame.name,
-          facts: capture.facts,
-          unavailable: capture.unavailableFacts,
-          snapshot: snapshot ?? MISSING_SNAPSHOT,
-        },
-      )
-    })
-  }
-
-  end(elapsedMs: number, end: RustTestEnd): void {
-    this.guard(() => {
-      // A second end (a late exit after the deadline settled the end) is dropped, never a fault.
-      if (this.ended) return
-      this.ended = true
-      return this.input.writer.appendEnd(
-        this.recordedEnd(this.structural(elapsedMs), end),
-      )
-    })
-  }
-
   /**
    * Shapes the run's end for the journal: the verdict's reason hidden of private roots, masked and cut; the failure reduced to known words ({@link recordRustTestFailure}).
    * @param at - The entry's time, from {@link structural}.
    * @param end - The end as the run reported it.
    * @returns The end the writer appends.
    */
-  private recordedEnd(at: number, end: RustTestEnd): RustTestEndInput {
+  protected override recordedEnd(
+    at: number,
+    end: RustTestEnd,
+  ): RustTestEndInput {
     const stops = {
       elapsedMs: at,
       stopsReached: end.stopsReached,

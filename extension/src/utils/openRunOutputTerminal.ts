@@ -350,7 +350,7 @@ export async function openBestEffortOutputTerminal(
  * const surface = await openNodeProcessOutputTerminal({ kind: 'Server', runId: this.id, editor, preparePlace, signal, privateRoots, record })
  */
 export function openNodeProcessOutputTerminal(input: {
-  readonly kind: 'Script' | 'Server' | 'Test'
+  readonly kind: 'Binary' | 'Script' | 'Server' | 'Test'
   readonly runId: string
   readonly editor?: OutputTerminalEditor
   readonly preparePlace?: (

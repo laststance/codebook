@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.176",
+  "version": "0.2.177",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -60,7 +60,7 @@
             "properties": {
               "codebookRustOwner": {
                 "type": "string",
-                "description": "Owned by Codebook's rust-test run. Start Rust debugging through Codebook rather than launch.json."
+                "description": "Owned by Codebook's rust-test and rust-bin runs. Start Rust debugging through Codebook rather than launch.json."
               }
             }
           }

@@ -10,6 +10,11 @@ import type {
 } from '../nodeServerHistorySchemas'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type {
+  RustBinEndEntry,
+  RustBinHistoryEntry,
+  RustBinHistoryHeader,
+} from '../rustBinHistorySchemas'
+import type {
   RustTestEndEntry,
   RustTestHistoryEntry,
   RustTestHistoryHeader,
@@ -32,6 +37,7 @@ export type ServerReplayEvent =
     >
   | NodeScriptEndEntry
   | RustTestEndEntry
+  | RustBinEndEntry
 
 /** A script journal as the store reads it, which {@link buildServerReplayModel} dresses in the same replay model as a server journal. */
 type ScriptHistoryShape = {
@@ -51,13 +57,25 @@ type RustTestHistoryShape = {
   entries: readonly RustTestHistoryEntry[]
 }
 
-/** The journal a replay model is built from: a server's, a script's or a Rust test's, told apart by its header's profile. */
+/** A Rust binary journal as the store reads it, dressed in the same replay model as a script/Rust test journal. */
+type RustBinHistoryShape = {
+  header: RustBinHistoryHeader
+  entries: readonly RustBinHistoryEntry[]
+}
+
+/** The journal a replay model is built from: a server's, a script's, a Rust test's or a Rust binary's, told apart by its header's profile. */
 type RunHistoryShape =
-  ServerHistoryShape | ScriptHistoryShape | RustTestHistoryShape
+  | ServerHistoryShape
+  | ScriptHistoryShape
+  | RustTestHistoryShape
+  | RustBinHistoryShape
 
 /** One entry of any journal a replay model is built from. */
 type RunHistoryEntry =
-  NodeServerHistoryEntry | NodeScriptHistoryEntry | RustTestHistoryEntry
+  | NodeServerHistoryEntry
+  | NodeScriptHistoryEntry
+  | RustTestHistoryEntry
+  | RustBinHistoryEntry
 
 /** What the store's read adds to either journal: its status and its seal. */
 type ReadHistoryExtras = {
@@ -86,8 +104,15 @@ function isRustTestHistory(
   return history.header.profile === 'rust-test'
 }
 
+/** Says whether a run history is a Rust binary's. */
+function isRustBinHistory(
+  history: RunHistoryShape,
+): history is RustBinHistoryShape {
+  return history.header.profile === 'rust-bin'
+}
+
 /**
- * Reads a journal's entries as the replay shows them: a server journal's output masked, its request paths masked and its stops rehydrated; a script or Rust test journal's output masked and its stops rehydrated by the same two steps, as only the server's request paths need the third.
+ * Reads a journal's entries as the replay shows them: a server journal's output masked, its request paths masked and its stops rehydrated; a script, Rust test or Rust binary journal's output masked and its stops rehydrated by the same two steps, as only the server's request paths need the third.
  * @param history - The verified history.
  * @returns The entries with masked output and rehydrated stop snapshots.
  * @example replayEntriesOf(history).find((entry) => entry.type === 'stop')?.debuggerSnapshot.frames[0]?.source?.text // => the stop's executed source
@@ -95,8 +120,9 @@ function isRustTestHistory(
 function replayEntriesOf(history: RunHistoryShape): readonly RunHistoryEntry[] {
   if (isServerHistory(history))
     return rehydrateNodeServerEntries(history.entries)
-  // Each profile's entries pass the mask's own overload, so the two calls below differ only in their types.
   if (isRustTestHistory(history))
+    return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
+  if (isRustBinHistory(history))
     return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
   return rehydrateMaskedEntries(maskSavedOutputEntries(history.entries))
 }
@@ -124,7 +150,10 @@ type ServerReplayVerdicts = {
 export type ServerReplayModel = {
   studyId: string
   header:
-    NodeServerHistoryHeader | NodeScriptHistoryHeader | RustTestHistoryHeader
+    | NodeServerHistoryHeader
+    | NodeScriptHistoryHeader
+    | RustTestHistoryHeader
+    | RustBinHistoryHeader
   status: 'recording' | 'complete' | 'partial' | 'interrupted'
   events: readonly ServerReplayEvent[]
   /** The position of each event in {@link events}, by journal sequence. */
@@ -166,6 +195,10 @@ export function buildServerReplayModel(
   history: RustTestHistoryShape & ReadHistoryExtras,
   verdicts: ServerReplayVerdicts,
 ): ServerReplayModel & { header: RustTestHistoryHeader }
+export function buildServerReplayModel(
+  history: RustBinHistoryShape & ReadHistoryExtras,
+  verdicts: ServerReplayVerdicts,
+): ServerReplayModel & { header: RustBinHistoryHeader }
 export function buildServerReplayModel(
   history: RunHistoryShape & ReadHistoryExtras,
   verdicts: ServerReplayVerdicts,

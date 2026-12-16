@@ -4,7 +4,6 @@ import {
   CONFIGURED_OBSERVATION_LIMIT,
   MAX_EXPLANATION_CHARS,
   NODE_SERVER_HISTORY_MAX_ENTRIES,
-  NODE_SERVER_HISTORY_MAX_STOPS,
   RUST_TEST_END_FAILURE_CODES,
   RUST_TEST_END_KINDS,
   RUST_TEST_END_TEXT_LIMIT_CHARS,
@@ -12,7 +11,6 @@ import {
   RUST_TEST_HISTORY_FORMAT_VERSION,
   RUST_TEST_HISTORY_SEAL_VERSION,
   RUST_TEST_PROFILE,
-  RUST_TEST_TOOL_VERSION_LIMIT_CHARS,
 } from './constants'
 import { buildStructuredHistorySealSchema } from './historySealSchemas'
 import { studyIdSchema } from './legacyStudySchemas'
@@ -20,7 +18,6 @@ import {
   nodeRunEntryBase,
   nodeRunOutputEntrySchema,
   nodeRunOutputTruncatedEntrySchema,
-  nodeRunRepositoryRevisionSchema,
   nodeRunSourceEntrySchema,
   nodeRunStopEntrySchema,
 } from './nodeServerHistorySchemas'
@@ -29,25 +26,18 @@ import {
   rustTestConfigSchema,
 } from './rustTestConfigSchemas'
 import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
+import {
+  declaredRustStopIndexListSchema as declaredStopIndexList,
+  rustHistoryCommonHeaderFields,
+  rustToolVersionSchema,
+} from './utils/rustHistoryShared'
 
 /** A Cargo package or target name, as the plan accepts it. */
 const cargoName = z.string().regex(CARGO_NAME_PATTERN)
 /** The Cargo target kinds a rust-test run builds. */
 const cargoTargetKind = z.enum(['lib', 'bin', 'test'])
 /** A tool's version number only: `major.minor.patch` with an optional pre-release (`1.101.0-nightly`), never the rest of the tool's version line. The sink keeps a version only when this schema accepts it. */
-export const rustTestToolVersionSchema = z
-  .string()
-  .max(RUST_TEST_TOOL_VERSION_LIMIT_CHARS)
-  .regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/)
-const declaredStopIndexList = z
-  .array(
-    z
-      .number()
-      .int()
-      .nonnegative()
-      .max(NODE_SERVER_HISTORY_MAX_STOPS - 1),
-  )
-  .max(NODE_SERVER_HISTORY_MAX_STOPS)
+const rustTestToolVersionSchema = rustToolVersionSchema
 
 /**
  * The header of a rust-test history: the run's identity, its question (private roots hidden, secrets masked, cut), the declared test (`testFile`, `testHash`, `testName`, the optional declared package and target), the configuration's hash, the declared stops, the repository revision and the hashes of the declared sources.
@@ -72,26 +62,7 @@ export const rustTestHistoryHeaderSchema = z
     testFile: repositoryPathSchema,
     testHash: repositoryHashSchema,
     testName: rustTestConfigSchema.shape.testName,
-    /** The SHA-256 of the original declaration: identity only, never reversible. */
-    configurationHash: repositoryHashSchema,
-    declaredStops: z
-      .array(
-        z.strictObject({
-          path: repositoryPathSchema,
-          line: z.number().int().positive(),
-        }),
-      )
-      .min(1)
-      .max(CONFIGURED_OBSERVATION_LIMIT),
-    repositoryRevision: nodeRunRepositoryRevisionSchema,
-    sourceHashes: z
-      .array(
-        z.strictObject({
-          path: repositoryPathSchema,
-          hash: repositoryHashSchema,
-        }),
-      )
-      .max(CONFIGURED_OBSERVATION_LIMIT + 1),
+    ...rustHistoryCommonHeaderFields(CONFIGURED_OBSERVATION_LIMIT + 1),
   })
   .refine(
     (value) => value.studyId === `${value.instanceId}_${value.runId}`,

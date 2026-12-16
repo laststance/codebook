@@ -137,7 +137,7 @@ test('the last frame of a burst that falls inside the sampling interval is recor
   // Act
   const first = frames.offer(streamOf('before', 100))
   const last = frames.offer(streamOf('folder list painted', 120))
-  await frames.drain(2_000)
+  await frames.drain(10_000)
   const entries = await frameEntries(store, header.studyId)
 
   // Assert

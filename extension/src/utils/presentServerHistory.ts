@@ -9,6 +9,10 @@ import type {
   NodeServerHistoryTypes,
 } from '../nodeServerHistoryTypes'
 import type {
+  RustBinHistorySummary,
+  RustBinHistoryTypes,
+} from '../rustBinHistoryTypes'
+import type {
   RustTestHistorySummary,
   RustTestHistoryTypes,
 } from '../rustTestHistoryTypes'
@@ -21,7 +25,7 @@ import { buildServerReplayModel } from './buildServerReplayModel'
 import { wordNodeCaptureReason } from './wordNodeCaptureReason'
 
 /** The profile whose words a node run replay's capture reasons are read in. */
-type RunReplayProfile = 'node-server' | 'node-script' | 'rust-test'
+type RunReplayProfile = 'node-server' | 'node-script' | 'rust-test' | 'rust-bin'
 
 /** Words a stored capture reason for a node run replay's surfaces, by the one rule a test replay's reasons follow (controls and line breaks gone, one bounded line). */
 function wordServerCaptureReason(
@@ -141,8 +145,24 @@ export function presentRustTestHistory(
 }
 
 /**
- * Presents a history whose `end` closes its replay (a script's or a Rust test's): the model with its verdicts and every capture reason worded for its profile; such a run has no response, so it has no no-response reason.
- * Called by {@link presentScriptHistory} and {@link presentRustTestHistory}.
+ * Reads a verified Rust binary history once into the replay presentation used by `StudyWorkspace`.
+ * Called by `ReplayOpening` when opening a `rust-bin` replay.
+ *
+ * @param history - Verified `rust-bin` history read from `NodeHistoryStore`.
+ * @param summary - Summary for learning coverage verdict, or `undefined`.
+ * @returns Adapted replay presentation.
+ * @example const replay = presentRustBinHistory(history, summary)
+ */
+export function presentRustBinHistory(
+  history: HistoryIndexOf<RustBinHistoryTypes>,
+  summary: RustBinHistorySummary | undefined,
+): ServerReplayPresentation {
+  return presentEndClosedHistory(history, summary)
+}
+
+/**
+ * Presents a history whose `end` closes its replay (a script's, a Rust test's or a Rust binary's): the model with its verdicts and every capture reason worded for its profile; such a run has no response, so it has no no-response reason.
+ * Called by {@link presentScriptHistory}, {@link presentRustTestHistory} and {@link presentRustBinHistory}.
  * @param history - The verified history.
  * @param summary - Its summary, for the learning verdict.
  * @returns The presentation.
@@ -151,8 +171,13 @@ export function presentRustTestHistory(
 function presentEndClosedHistory(
   history:
     | HistoryIndexOf<NodeScriptHistoryTypes>
-    | HistoryIndexOf<RustTestHistoryTypes>,
-  summary: NodeScriptHistorySummary | RustTestHistorySummary | undefined,
+    | HistoryIndexOf<RustTestHistoryTypes>
+    | HistoryIndexOf<RustBinHistoryTypes>,
+  summary:
+    | NodeScriptHistorySummary
+    | RustTestHistorySummary
+    | RustBinHistorySummary
+    | undefined,
 ): ServerReplayPresentation {
   const model = buildServerReplayModel(history, {
     saved: history.seal !== undefined,

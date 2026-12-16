@@ -55,6 +55,7 @@ import {
 } from './utils/hostTraceReplay'
 import { loadModule } from './utils/loadModule'
 import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
+import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 
 /** How long the fake host's Variables view defers the refresh that loads a stop it missed while hidden, counted from the moment it is shown again; VS Code 1.140 waits 400 ms. */
 const NATIVE_VARIABLES_REFRESH_MS = 400
@@ -9926,7 +9927,7 @@ export async function openRetainedStudy(
       harness.reader.inspect().view!.model.selection.studyId === study.id &&
       !harness.reader.inspect().view!.loading,
     'retained repository source',
-    1_000,
+    READER_RESULT_BOUND_MS,
   )
 }
 

@@ -37,6 +37,7 @@ import type {
   OperationKind,
   PressRefusalReason,
   REVERSE_PROXY_STATES,
+  RUST_BIN_PROFILE,
   RUST_TEST_PROFILE,
 } from './constants'
 import type { DevelopmentServerAdapterName } from './developmentServerAdapter'
@@ -58,6 +59,7 @@ import type {
   SavedSessionOperationsQuestion,
 } from './operationsConfirmationTypes'
 import type { NodeTestSourceStop } from './ownedNodeTestRun'
+import type { OwnedRustBinRunDependencies } from './ownedRustBinRun'
 import type { OwnedRustTestRunDependencies } from './ownedRustTestRun'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
@@ -73,6 +75,7 @@ import type {
   SignInRequiredReason,
 } from './runtimeSupport/savedSessionTypes'
 import type { SecretFrameWithholdReason } from './runtimeSupport/secretFrameGate'
+import type { RustBinHistorySink, RustBinRuntime } from './rustBinRuntimeTypes'
 import type { RustTestHistorySink } from './rustTestHistorySink'
 import type {
   RustTestRuntime,
@@ -799,6 +802,7 @@ export interface StudyEnvironment {
         | typeof NODE_SERVER_PROFILE
         | typeof NODE_SCRIPT_PROFILE
         | typeof RUST_TEST_PROFILE
+        | typeof RUST_BIN_PROFILE
         | typeof CHROME_EXTENSION_PROFILE,
         {
           ready: boolean
@@ -844,6 +848,11 @@ export interface StudyEnvironment {
   }>
   /** The prerequisites a rust-test start waits on: the window's workspace and the passive Rust toolchain probe (`cargo`, `rustc`, `lldb-dap`, macOS Developer Mode, root `Cargo.toml`), never another profile's checks and never a Cargo command of the workspace. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}. */
   rustTestStartPrerequisites?(): Promise<{
+    ready: boolean
+    missing: string[]
+  }>
+  /** The prerequisites a `rust-bin` start waits on: same passive Rust toolchain & workspace check as `rust-test`. */
+  rustBinStartPrerequisites?(): Promise<{
     ready: boolean
     missing: string[]
   }>
@@ -935,6 +944,17 @@ export interface StudyEnvironment {
     privateRoots?: OwnedRustTestRunDependencies['privateRoots'],
     history?: RustTestHistorySink,
   ): Promise<RustTestRuntime>
+  /**
+   * Creates one live `rust-bin` run (`OwnedRustBinRun`): asks the learner to confirm the resolved binary target/cwd/redacted args, invokes `onConfirmed` lazily to create the `rust-bins.v1/` history only after consent, builds with Cargo, verifies binary/cwd identity, and launches `codebook-lldb`.
+   */
+  createRustBinRun?(
+    configuration: OwnedRustBinRunDependencies['configuration'],
+    record: NonNullable<OwnedRustBinRunDependencies['record']>,
+    citedSources: OwnedRustBinRunDependencies['citedSources'],
+    runId: OwnedRustBinRunDependencies['runId'],
+    privateRoots?: OwnedRustBinRunDependencies['privateRoots'],
+    onConfirmed?: () => Promise<RustBinHistorySink | undefined>,
+  ): Promise<RustBinRuntime>
   /**
    * Creates the chrome-extension run of a parsed declaration ({@link ChromeExtensionRuntime}); its {@link ChromeExtensionRuntime.prepare} resolves the extension, launches the owned Chrome and attaches. Environments without it read chrome-extension as not ready.
    */

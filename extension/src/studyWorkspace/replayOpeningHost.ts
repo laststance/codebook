@@ -42,6 +42,7 @@ export interface ReplayOpeningHost {
   readonly nodeServerHistoryCatalog: StudyWorkspace['nodeServerHistoryCatalog']
   readonly nodeScriptHistoryCatalog: StudyWorkspace['nodeScriptHistoryCatalog']
   readonly nodeRustTestHistoryCatalog: StudyWorkspace['nodeRustTestHistoryCatalog']
+  readonly nodeRustBinHistoryCatalog: StudyWorkspace['nodeRustBinHistoryCatalog']
   readonly nodeExtensionHistoryCatalog: StudyWorkspace['nodeExtensionHistoryCatalog']
   readonly recordOfStudy: StudyWorkspace['recordOfStudy']
   readonly supersedeNodeHistoryEntries: StudyWorkspace['supersedeNodeHistoryEntries']
@@ -265,6 +266,9 @@ export function createReplayOpeningHost(
     },
     get nodeRustTestHistoryCatalog() {
       return workspace['nodeRustTestHistoryCatalog']
+    },
+    get nodeRustBinHistoryCatalog() {
+      return workspace['nodeRustBinHistoryCatalog']
     },
     get nodeExtensionHistoryCatalog() {
       return workspace['nodeExtensionHistoryCatalog']

@@ -5372,6 +5372,7 @@ test('a Close that completes while an Open waits for the retired Study tab leave
   // Arrange
   const harness = await workspaceHarness()
   try {
+    readerSeams(harness).stopOwnTimer()
     harness.useNativeLayout({ orientation: 0, groups: [{ size: 980 }] })
     await harness.reader.open()
     harness.closeDisposedPanelTabsLater()
@@ -5396,13 +5397,16 @@ test('a Close that completes while an Open waits for the retired Study tab leave
 
     // Act: the Close completes while the Open waits, then the editor closes the tab.
     // The Close drains the editor for the native bound; the faked clock passes it.
+    // Keep the faked clock active until `opening` also settles: if `opening`'s `waitUntil`
+    // schedules a poll timer while the clock is faked, resetting the clock early orphans it.
     const closing = harness.reader.close()
     enableFakeClock(context)
     await advanceClockUntilSettled(context, closing, 10_000)
     await closing
-    resetFakeClock(context)
     harness.closePendingDisposedPanelTabs()
+    await advanceClockUntilSettled(context, opening, 10_000)
     await opening
+    resetFakeClock(context)
 
     // Assert
     assert.deepEqual(

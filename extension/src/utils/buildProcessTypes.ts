@@ -28,6 +28,8 @@ export type BuildProcess = {
   treeGone: Promise<void>
   /** Whether no member of the tree is left; once `true` it stays `true` and the tree's group id is never probed again. */
   isTreeGone(): boolean
+  /** Whether the OS leader process itself has already exited (synchronous, before output pipes finish draining into `exited`). */
+  hasLeaderExited?(): boolean
   /** The leader's process id, which is the tree's process group on macOS and Linux; absent when the start gave none. A refusal names it so the learner can end what is left. */
   readonly pid?: number
 }

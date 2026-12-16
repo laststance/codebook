@@ -2,6 +2,7 @@ import { RUST_TEST_PROFILE } from '../constants'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
 import type { RustTestHistoryTypes } from '../rustTestHistoryTypes'
+import type { StudyService } from '../service'
 
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import {
@@ -38,6 +39,7 @@ export function readRustTestHistoryResource(
   store: NodeHistoryStore<RustTestHistoryTypes>,
   studyId: string,
   suffix: string | undefined,
+  service?: StudyService,
 ): Promise<ResourceContent> {
   return readNodeRunHistoryResource(
     store,
@@ -45,5 +47,6 @@ export function readRustTestHistoryResource(
     suffix,
     RUST_TEST_RESOURCE_PROFILE,
     (summary, sealed) => nodeRunVerdicts(RUST_TEST_PROFILE, summary, sealed),
+    service,
   )
 }

@@ -7,7 +7,6 @@ import {
 import type { HistoryStorageDescriptor } from './historyStorageDescriptor'
 import {
   buildNodeRunLearningCodec,
-  citableRunEvidenceEvent,
   citedSequencesOf,
   summarizeRunEvidence,
   verifyRunSeal,
@@ -34,27 +33,10 @@ import {
   acceptRustTestEntry,
   newNodeServerJournalProgress,
 } from './utils/nodeServerJournalRules'
-import type { CitableEvent } from './utils/recordingJournalScan'
-
-/**
- * Reduces a rust-test entry to what a learning step may cite: a stop (by its source hash), an output (by its channel) or the end; `target`, `source` and `output-truncated` are never citable.
- * @param entry - A journal entry.
- * @returns The citable form, or `undefined` for an entry no step may cite.
- * @example citableRustTestEvent(endEntry) // => { type: 'end' }
- */
-function citableRustTestEvent(
-  entry: RustTestHistoryEntry,
-): CitableEvent | undefined {
-  switch (entry.type) {
-    case 'stop':
-    case 'output':
-      return citableRunEvidenceEvent(entry)
-    case 'end':
-      return { type: 'end' }
-    default:
-      return undefined
-  }
-}
+import {
+  citableRustRunEvent as citableRustTestEvent,
+  findRustTargetAndEnd,
+} from './utils/rustHistoryShared'
 
 /**
  * Starts a rust-test history's summary from its header, with nothing counted yet; the store fills in what the verified journal says, and an unavailable history keeps these values.
@@ -96,8 +78,7 @@ function emptyRustTestSummary(
 function rustTestEntryFields(
   entries: readonly RustTestHistoryEntry[],
 ): Partial<RustTestHistorySummary> {
-  const target = entries.find((entry) => entry.type === 'target')
-  const end = entries.find((entry) => entry.type === 'end')
+  const { target, end } = findRustTargetAndEnd(entries)
   return {
     ...(target
       ? { packageName: target.packageName, target: target.target }

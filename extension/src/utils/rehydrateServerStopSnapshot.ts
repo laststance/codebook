@@ -8,6 +8,7 @@ import {
   replayDebugSnapshotSchema,
   type ReplayDebugSnapshot,
 } from '../replayDebugSchemas'
+import type { RustBinHistoryEntry } from '../rustBinHistorySchemas'
 import type { RustTestHistoryEntry } from '../rustTestHistorySchemas'
 
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
@@ -60,7 +61,10 @@ function rehydrateServerStopSnapshot(
  */
 export function rehydrateMaskedEntries<
   Entry extends
-    NodeServerHistoryEntry | NodeScriptHistoryEntry | RustTestHistoryEntry,
+    | NodeServerHistoryEntry
+    | NodeScriptHistoryEntry
+    | RustTestHistoryEntry
+    | RustBinHistoryEntry,
 >(masked: readonly Entry[]): Entry[] {
   const sources = new Map<string, NodeServerSourceEntry>()
   return masked.map((entry) => {

@@ -642,7 +642,8 @@ test('the main server pause is captured when a nested background worker shares i
     {
       duplicateServerSession: true,
       serverWorkerThread: true,
-      runtimeConstants: { ACTIVE_TIMEOUT_MS: 100 },
+      // 2 s keeps a regression fast while leaving headroom under c8 coverage load (100 ms raced with action dispatch in gate 15-health).
+      runtimeConstants: { ACTIVE_TIMEOUT_MS: 2_000 },
     },
   )
 

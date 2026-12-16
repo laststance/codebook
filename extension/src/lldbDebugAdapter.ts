@@ -16,6 +16,7 @@ import {
   RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
 } from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
+import { isUnchangedFile } from './utils/isUnchangedFile'
 import {
   LldbSessionGate,
   type LldbGateNotice,
@@ -24,6 +25,10 @@ import {
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
 import type { FileIdentity } from './utils/readFileIdentity'
 import { sendGroupSignal } from './utils/sendGroupSignal'
+import {
+  isUnchangedDirectory,
+  type DirectoryIdentity,
+} from './utils/verifyRustBinCwd'
 import { watchBuildTree } from './utils/watchBuildTree'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
 
@@ -62,6 +67,8 @@ const LAUNCH_AFTER_END =
 
 /** Immutable launch specification bound to one single-use `codebookRustOwner` token. */
 export type ExpectedLldbLaunch = {
+  /** Which Rust run profile registered this launch (`'rust-test'` by default). */
+  runProfile?: 'rust-test' | 'rust-bin'
   workspace: string
   sessionName: string
   lldbDapExecutable: string
@@ -70,6 +77,8 @@ export type ExpectedLldbLaunch = {
   programIdentity?: FileIdentity
   args: readonly string[]
   cwd: string
+  /** Directory `{ dev, ino }` identity recorded when `cwd` was approved; re-verified synchronously right before forwarding sealed DAP `launch` so a swapped folder prevents launching. */
+  cwdIdentity?: DirectoryIdentity
   /** The test process's environment, sent only in the DAP `launch` arguments (Cargo's, as {@link captureRustTestEnvironment} recorded it). */
   env: Readonly<Record<string, string>>
   /** `lldb-dap`'s own environment: the trusted allowlist of {@link buildRustEnvironment}; a repository's `[env]` value never reaches the debugger process. */
@@ -85,6 +94,8 @@ export type ExpectedLldbLaunch = {
   isCodebookContinueLive?(requestId: number): boolean
   /** Whether the owner admitted a stop or a failure of the run; a held `configurationDone` is never forwarded then, and a `launch` arriving then is refused. */
   isStopAdmitted(): boolean
+  /** Optional sanitizer applied to DAP `output` text forwarded to the editor's Debug Console (`rust-bin` masks private roots, secrets, and sensitive CLI argument values here). Throwing fails closed by dropping the editor event. */
+  sanitizeEditorOutput?: (text: string) => string
   /** Whether a stop of the run has spent its time budget; the editor's disposal of the adapter ({@link InlineLldbDebugAdapter.dispose}) then sends no signal, since that stop already reported its cleanup. None is spent by default. */
   isStopBudgetSpent?(): boolean
   onDapEvent(message: DebugProtocol.Event): void
@@ -297,19 +308,35 @@ function malformedBreakpointsReason(
     : 'lldb-dap answered a breakpoint request without a list of breakpoints'
 }
 
+/** Applies optional `sanitizeEditorOutput` to an `output` event's text, returning `undefined` (fail closed) if the sanitizer throws. */
+function sanitizedEditorOutputText(
+  text: string,
+  sanitizeEditorOutput?: (text: string) => string,
+): string | undefined {
+  if (!sanitizeEditorOutput || typeof text !== 'string') return text
+  try {
+    return sanitizeEditorOutput(text)
+  } catch {
+    // Fail closed: omit the Debug Console event rather than leaking unsanitized output.
+    return undefined
+  }
+}
+
 /**
- * Gives the message the editor receives for one message `lldb-dap` sent: an `output` event of category `important` goes on with category `console`, its text unchanged; every other message goes on as it came.
- * Why it exists: the editor shows an `important` output as a notification, and `lldb-dap` sends one at every Rust run (`warning: This version of LLDB has no plugin for the language "rust"…`) although Codebook's formatters read the values; in the Debug Console it raises nothing. The rule is the category, never the text.
+ * Gives the message the editor receives for one message `lldb-dap` sent: an `output` event of category `important` goes on with category `console`, and when `sanitizeEditorOutput` is configured, its `output` text is sanitized fail-closed (dropping the event if the sanitizer throws); every other message goes on as it came.
+ * Why it exists: the editor shows an `important` output as a notification (`warning: This version of LLDB has no plugin for the language "rust"…`), and `rust-bin` masks sensitive CLI argument values and secrets before they reach the editor's Debug Console.
  * Called by {@link InlineLldbDebugAdapter} for each message before the editor gets it; the owner still receives the message as `lldb-dap` sent it.
  * @param message - The message `lldb-dap` sent.
- * @returns The message for the editor.
+ * @param sanitizeEditorOutput - Optional sanitizer for Debug Console `output` text.
+ * @returns The message for the editor, or `undefined` when sanitization throws (fail closed).
  * @example
  * editorMessageOf({ seq: 4, type: 'event', event: 'output', body: { category: 'important', output: 'warning: …' } })
  * // => { seq: 4, type: 'event', event: 'output', body: { category: 'console', output: 'warning: …' } }
  */
 function editorMessageOf(
   message: DebugProtocol.ProtocolMessage,
-): DebugProtocol.ProtocolMessage {
+  sanitizeEditorOutput?: (text: string) => string,
+): DebugProtocol.ProtocolMessage | undefined {
   if (
     message.type !== 'event' ||
     (message as DebugProtocol.Event).event !== 'output'
@@ -317,12 +344,24 @@ function editorMessageOf(
     return message
   const output = message as DebugProtocol.OutputEvent
   const body: DebugProtocol.OutputEvent['body'] | undefined = output.body
-  if (body?.category !== 'important') return message
-  const consoleOutput: DebugProtocol.OutputEvent = {
+  if (!body) return message
+  const nextCategory = body.category === 'important' ? 'console' : body.category
+  const nextOutput = sanitizedEditorOutputText(
+    body.output,
+    sanitizeEditorOutput,
+  )
+  if (nextOutput === undefined) return undefined
+  if (nextCategory === body.category && nextOutput === body.output)
+    return message
+  const nextEvent: DebugProtocol.OutputEvent = {
     ...output,
-    body: { ...body, category: 'console' },
+    body: {
+      ...body,
+      ...(nextCategory !== undefined ? { category: nextCategory } : {}),
+      output: nextOutput,
+    },
   }
-  return consoleOutput
+  return nextEvent
 }
 
 /** Canonicalizes a path best-effort via `realpathSync` for workspace ownership checks. */
@@ -470,8 +509,30 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     this.settleHeldConfigurationDone()
   }
 
-  /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held. */
+  /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held, and re-verifies both `programIdentity` and `cwdIdentity` synchronously before forwarding. */
   private forwardSealedLaunch(request: DebugProtocol.Request): void {
+    if (
+      this.expected.programIdentity &&
+      !isUnchangedFile(this.expected.program, this.expected.programIdentity)
+    ) {
+      this.expected.onGateNotice?.({ kind: 'binary-changed' })
+      this.answerWithError(
+        request,
+        'Compiled binary changed after it was checked; Codebook did not start it.',
+      )
+      return
+    }
+    if (
+      this.expected.cwdIdentity &&
+      !isUnchangedDirectory(this.expected.cwd, this.expected.cwdIdentity)
+    ) {
+      this.expected.onGateNotice?.({ kind: 'cwd-changed' })
+      this.answerWithError(
+        request,
+        'Working folder changed after it was approved; Codebook did not start the binary.',
+      )
+      return
+    }
     const sealed: DebugProtocol.Request = {
       seq: request.seq,
       type: 'request',
@@ -784,7 +845,13 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
       this.expected.onDapResponse(parsed as DebugProtocol.Response)
     this.deliverNotices(notices)
     this.settleHeldConfigurationDone()
-    if (!this.disposed) this.emitter.fire(editorMessageOf(parsed))
+    if (!this.disposed) {
+      const editorMessage = editorMessageOf(
+        parsed,
+        this.expected.sanitizeEditorOutput,
+      )
+      if (editorMessage) this.emitter.fire(editorMessage)
+    }
   }
 }
 

@@ -3513,6 +3513,7 @@ for (const situation of [
     const chat =
       situation.host === 'Cursor' ? harness.addSeparateEditorPart() : undefined
     try {
+      readerSeams(harness).stopOwnTimer()
       harness.leaveEmptyGroup(1)
       harness.leaveEmptyGroup(2)
       harness.focusMutableDraft('auth.ts', 2)
@@ -3534,7 +3535,6 @@ for (const situation of [
         harness.editor.window.activeTextEditor?.document.uri.path
           .split('/')
           .at(-1)
-      readerSeams(harness).stopOwnTimer()
       const receipt = harness.service.start({
         instanceId: harness.service.instanceId,
         profile: 'repository-browser',
@@ -3590,6 +3590,7 @@ test("the reentry's focus of the captured source below the Application, in place
   harness.useNativeLayout({ orientation: 0, groups: [{}, {}] })
   const chat = harness.addSeparateEditorPart()
   try {
+    readerSeams(harness).stopOwnTimer()
     harness.leaveEmptyGroup(1)
     harness.leaveEmptyGroup(2)
     harness.focusMutableDraft('auth.ts', 2)
@@ -3605,7 +3606,6 @@ test("the reentry's focus of the captured source below the Application, in place
       mode: 'study-workspace',
       action: 'select',
     })
-    readerSeams(harness).stopOwnTimer()
     const receipt = harness.service.start({
       instanceId: harness.service.instanceId,
       profile: 'repository-browser',

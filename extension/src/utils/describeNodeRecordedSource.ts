@@ -21,6 +21,9 @@ export const NODE_RECORDED_SOURCE_TEXT = {
   /** The placeholder of a Rust test replay's slot: the same, naming the Rust test journal; line comments are comments in a `.rs` file too. */
   rustTestPlaceholder:
     '// Recorded source · Not recorded at this moment\n// The Rust test journal holds no source state for this moment.\n',
+  /** The placeholder of a Rust binary replay's slot: the same, naming the Rust binary journal; line comments are comments in a `.rs` file too. */
+  rustBinPlaceholder:
+    '// Recorded source · Not recorded at this moment\n// The Rust binary journal holds no source state for this moment.\n',
   /** The placeholder of an Extension replay's slot: the same, naming the extension journal. */
   extensionPlaceholder:
     '// Recorded source · Not recorded at this moment\n// The extension journal holds no source state for this moment.\n',
@@ -49,6 +52,8 @@ export type NodeRecordedSourceMessage =
       script?: { hit: number; repeated: boolean }
       /** For a Rust test replay: the same, and the thread then names a Rust test stop and its hit. */
       rustTest?: { hit: number; repeated: boolean }
+      /** For a Rust binary replay: the same, and the thread then names a Rust binary stop and its hit. */
+      rustBin?: { hit: number; repeated: boolean }
     }
   | {
       /** The Study row of a slot that cannot open. */
@@ -77,13 +82,15 @@ export type NodeRecordedSourceMessage =
 function describeRecordedThread(
   message: Extract<NodeRecordedSourceMessage, { kind: 'thread' }>,
 ): string {
-  const [subject, hits]: [string, typeof message.server] = message.rustTest
-    ? ['Rust test', message.rustTest]
-    : message.script
-      ? ['script', message.script]
-      : message.server
-        ? ['server', message.server]
-        : ['test', undefined]
+  const [subject, hits]: [string, typeof message.server] = message.rustBin
+    ? ['Rust binary', message.rustBin]
+    : message.rustTest
+      ? ['Rust test', message.rustTest]
+      : message.script
+        ? ['script', message.script]
+        : message.server
+          ? ['server', message.server]
+          : ['test', undefined]
   return `Recorded ${subject} stop ${message.stop}${hits?.repeated ? ` · hit ${hits.hit}` : ''} · ${stripTerminalControls(message.path)}:${message.line}`
 }
 

@@ -42,12 +42,13 @@ export function createBuildSpawner(request: BuildSpawnRequest): BuildProcess {
     EXTENSION_BUILD_OUTPUT_FLUSH_MS,
   )
   const processGroup = child.pid
+  // Only the leader's own exit counts for a started leader: an `error` of a live child (a failed `child.kill` on Windows) is none.
+  const hasLeaderExitedNow = (): boolean =>
+    processGroup === undefined
+      ? hasLeaderExited()
+      : child.exitCode !== null || child.signalCode !== null
   const { treeGone, isTreeGone, signalTree } = watchBuildTree({
-    // Only the leader's own exit counts for a started leader: an `error` of a live child (a failed `child.kill` on Windows) is none.
-    hasLeaderExited: () =>
-      processGroup === undefined
-        ? hasLeaderExited()
-        : child.exitCode !== null || child.signalCode !== null,
+    hasLeaderExited: hasLeaderExitedNow,
     // Windows has no process group to probe; the leader's exit is the best signal there.
     probe: () =>
       process.platform === 'win32' || processGroup === undefined
@@ -80,6 +81,7 @@ export function createBuildSpawner(request: BuildSpawnRequest): BuildProcess {
     exited,
     treeGone,
     isTreeGone,
+    hasLeaderExited: hasLeaderExitedNow,
     pid: processGroup,
     signalTree,
   }

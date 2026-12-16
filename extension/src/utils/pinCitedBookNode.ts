@@ -42,7 +42,8 @@ export async function pinCitedBookNode(
   control: Required<
     NonNullable<Parameters<RepositorySourceService['prepare']>[1]>
   >,
-  subject: 'Node test' | 'Node server' | 'Node script' | 'Rust test',
+  subject:
+    'Node test' | 'Node server' | 'Node script' | 'Rust test' | 'Rust binary',
   assertActive: () => void,
   refusalProfile: CitedStopRefusalProfile = NODE_TEST_PROFILE,
 ) {

@@ -4,11 +4,13 @@ import { CHROME_EXTENSION_PROFILE } from '../constants'
 import { StudyError } from '../errors'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
+import type { StudyService } from '../service'
 
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
 import { maskSavedFacts } from './maskSavedFacts'
 import { readHistoryResourceTail } from './readHistoryResourceTail'
-import { readJsonPage } from './readJsonPage'
+import type { HistoryJsonPager } from './readLearningMaterialResource'
+import { createHistoryJsonPager } from './readNodeRunHistoryResource'
 import { withKnownNodeHistory } from './withKnownNodeHistory'
 
 /**
@@ -87,6 +89,7 @@ function readEntryDetail(
   entries: readonly ExtensionHistoryEntry[],
   sequence: number,
   page: string | undefined,
+  pageJson: HistoryJsonPager,
 ): ResourceContent {
   const entry = entries.find((value) => value.sequence === sequence)
   if (!entry)
@@ -94,7 +97,7 @@ function readEntryDetail(
       'NOT_FOUND',
       `The history has no entry with sequence ${sequence}. Read ${baseUri}/events for the sequences it holds.`,
     )
-  return readJsonPage(
+  return pageJson(
     `${baseUri}/events/${sequence}`,
     maskExtensionEntryDetail(entry),
     page,
@@ -111,11 +114,40 @@ function readEntryDetail(
  * @throws `NOT_FOUND` for an id without a history folder or an entry the history does not hold.
  * @example await readExtensionHistoryResource(store, studyId, 'events/4')
  */
+/** Projects the Chrome extension history overview verdicts in one early-return branch so cyclomatic complexity stays minimal. */
+function extensionHistoryVerdicts(
+  summary: ExtensionHistoryTypes['Summary'] | undefined,
+  baseUri: string,
+) {
+  const learningMaterialUri = `${baseUri}/learning-material`
+  if (!summary)
+    return {
+      profile: CHROME_EXTENSION_PROFILE,
+      captureComplete: false,
+      captureMissing: [] as string[],
+      learningCoverage: 'none' as const,
+      learningMissing: [] as string[],
+      materialRevision: 0,
+      learningMaterialUri,
+    }
+  return {
+    profile: CHROME_EXTENSION_PROFILE,
+    captureComplete: summary.captureComplete,
+    captureMissing: summary.captureMissing.map((reason) => reason.code),
+    learningCoverage: summary.learningCoverage,
+    learningMissing: summary.learningMissing,
+    materialRevision: summary.materialRevision,
+    learningMaterialUri,
+  }
+}
+
 export async function readExtensionHistoryResource(
   store: NodeHistoryStore<ExtensionHistoryTypes>,
   studyId: string,
   suffix: string | undefined,
+  service?: StudyService,
 ): Promise<ResourceContent> {
+  const pageJson = createHistoryJsonPager(service)
   const baseUri = `codebook://node-history/${studyId}`
   const history = await withKnownNodeHistory(store, studyId, () =>
     store.read(studyId),
@@ -124,7 +156,7 @@ export async function readExtensionHistoryResource(
     suffix ?? '',
   )
   if (route && route[1] === undefined)
-    return readJsonPage(
+    return pageJson(
       `${baseUri}/events`,
       history.entries.map(leanExtensionEvent),
       route[2]?.slice(1),
@@ -135,22 +167,14 @@ export async function readExtensionHistoryResource(
       history.entries,
       Number(route[1]),
       route[2]?.slice(1),
+      pageJson,
     )
   return readHistoryResourceTail({
     store,
     studyId,
     history,
     suffix,
-    verdicts: (summary) => ({
-      profile: CHROME_EXTENSION_PROFILE,
-      captureComplete: summary?.captureComplete ?? false,
-      captureMissing: (summary?.captureMissing ?? []).map(
-        (reason) => reason.code,
-      ),
-      learningCoverage: summary?.learningCoverage ?? 'none',
-      learningMissing: summary?.learningMissing ?? [],
-      materialRevision: summary?.materialRevision ?? 0,
-      learningMaterialUri: `${baseUri}/learning-material`,
-    }),
+    verdicts: (summary) => extensionHistoryVerdicts(summary, baseUri),
+    pageJson,
   })
 }
