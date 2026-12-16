@@ -1,34 +1,22 @@
 import { RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS } from '../constants'
+import { StudyError } from '../errors'
 
-import { cutTextToLength } from './cutTextToLength'
-import { isSecretName } from './isSecretName'
+import {
+  isRustBinSecretFlagName,
+  RUST_BIN_LONG_FLAG_ASSIGNMENT,
+  RUST_BIN_STANDALONE_LONG_FLAG,
+} from './maskRustBinArgValues'
 import { redactSecretText } from './redactSecretText'
-
-/** Matches a long CLI flag with an inline value (`--api-key=secret` or `--token:secret`). */
-const LONG_FLAG_ASSIGNMENT = /^(--[A-Za-z0-9][A-Za-z0-9_-]*)([=:])(.*)$/
-
-/** Matches a standalone long CLI flag (`--api-key`, `--password`). */
-const STANDALONE_LONG_FLAG = /^--([A-Za-z0-9][A-Za-z0-9_-]*)$/
-
-/**
- * Checks whether a long flag name (without leading `--`) names a secret field via {@link isSecretName}.
- *
- * @param flagName - Flag name with leading `--` removed.
- * @returns `true` when values associated with this flag must be masked.
- */
-function isSecretFlagName(flagName: string): boolean {
-  return isSecretName(flagName)
-}
 
 /** Formats an inline `--flag=value` or `--flag:value` token, masking the value when the flag names a secret. */
 function formatInlineFlagAssignment(
   arg: string,
   hideRoots: (text: string) => string,
 ): string | undefined {
-  const assignment = LONG_FLAG_ASSIGNMENT.exec(arg)
+  const assignment = RUST_BIN_LONG_FLAG_ASSIGNMENT.exec(arg)
   if (!assignment) return undefined
   const [, flag = '', separator = '', rawValue = ''] = assignment
-  const safeValue = isSecretFlagName(flag.slice(2))
+  const safeValue = isRustBinSecretFlagName(flag.slice(2))
     ? '[masked]'
     : redactSecretText(hideRoots(rawValue))
   return JSON.stringify(`${flag}${separator}${safeValue}`)
@@ -51,8 +39,8 @@ function formatOneModalArg(
   const inlineDisplay = formatInlineFlagAssignment(arg, hideRoots)
   if (inlineDisplay !== undefined)
     return { display: inlineDisplay, maskNext: false }
-  const standalone = STANDALONE_LONG_FLAG.exec(arg)
-  if (standalone?.[1] && isSecretFlagName(standalone[1]))
+  const standalone = RUST_BIN_STANDALONE_LONG_FLAG.exec(arg)
+  if (standalone?.[1] && isRustBinSecretFlagName(standalone[1]))
     return { display: JSON.stringify(arg), maskNext: true }
   return {
     display: JSON.stringify(redactSecretText(hideRoots(arg))),
@@ -61,21 +49,22 @@ function formatOneModalArg(
 }
 
 /**
- * Formats a `rust-bin` run's CLI arguments into a bounded, boundary-preserving, secret-redacted preview clause for the learner confirmation modal.
+ * Formats EVERY declared CLI argument of a `rust-bin` run into a complete, boundary-preserving, secret-redacted preview clause for the learner confirmation modal, refusing declarations whose redacted preview cannot be displayed in full.
  *
- * Why it exists: the learner needs to see what arguments will be passed before clicking `Run once`, while secret flag values, credential patterns, and private folder paths must stay redacted and argument boundaries stay unambiguous.
- * Called by {@link createRustBinRunAsker}.
+ * Why it exists: the learner must inspect every argument they authorize before clicking `Run once`; silently truncating an argument list would let an early long argument hide a trailing option that changes what the binary does.
+ * Called by {@link planRustBinExecution} and {@link OwnedRustBinRun}.
  *
  * @param args - Declared CLI arguments.
  * @param hideRoots - Private root hider for the run.
  * @returns
  * - Empty string when `args` is empty
- * - A `, arguments [...]` clause bounded to {@link RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS}
+ * - A `, N argument(s) [...]` clause showing every redacted argument in full
+ * @throws `RUST_BIN_SOURCE_REFUSED` (`reason: 'args-preview-too-long'`, `sideEffects: 'none'`) when the redacted preview exceeds {@link RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS}
  * @example
  * formatRustBinArgsForModal(['list', '--format', 'json'], (t) => t)
- * // => ', arguments ["list", "--format", "json"]'
+ * // => ', 3 arguments ["list", "--format", "json"]'
  * formatRustBinArgsForModal(['--token', 'abc'], (t) => t)
- * // => ', arguments ["--token", [masked]]'
+ * // => ', 2 arguments ["--token", [masked]]'
  */
 export function formatRustBinArgsForModal(
   args: readonly string[],
@@ -90,6 +79,18 @@ export function formatRustBinArgsForModal(
     maskNext = formatted.maskNext
   }
   const joined = `[${tokens.join(', ')}]`
-  const preview = cutTextToLength(joined, RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS)
-  return `, ${args.length} argument${args.length === 1 ? '' : 's'} ${preview}`
+  if (joined.length > RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS)
+    throw new StudyError(
+      'RUST_BIN_SOURCE_REFUSED',
+      `The redacted CLI arguments preview (${joined.length} characters) exceeds the ${RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS}-character confirmation dialog limit; shorten the arguments so the learner can inspect every argument in full before confirming. Nothing was built or run.`,
+      undefined,
+      undefined,
+      undefined,
+      {
+        reason: 'args-preview-too-long',
+        sideEffects: 'none',
+        maxChars: RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS,
+      },
+    )
+  return `, ${args.length} argument${args.length === 1 ? '' : 's'} ${joined}`
 }

@@ -19,6 +19,10 @@ import {
 } from '../utils/describeRustBinEnd'
 import { describeRustBinReplayRow } from '../utils/describeRustBinReplay'
 import { evaluateRustBinCapture } from '../utils/evaluateRustBinCapture'
+import {
+  acceptRustBinEntry,
+  newNodeServerJournalProgress,
+} from '../utils/nodeServerJournalRules'
 import { startRustBinHistory } from '../utils/startRustBinHistory'
 
 import { openServerRepository } from './utils/nodeServerHistoryFixture'
@@ -365,4 +369,235 @@ test('describeRunEnd and describeRustBinReplayRow use Rust binary wording distin
     }),
     'Fallow list command · Rust binary replay · fallow → exit code 0 · 2 of 2 stops · Saved',
   )
+})
+
+test('rust-bin history masks opaque positional and secret-flag CLI args across chunked stdout/stderr and captured locals on disk and after reload', async (context) => {
+  // Arrange
+  const { repository, learningDirectory } = await openServerRepository(context)
+  const instanceId = randomUUID()
+  const runId = randomUUID()
+  const studyId = `${instanceId}_${runId}`
+  const configuration = sampleConfiguration({
+    args: [
+      'list',
+      '--format',
+      'json',
+      '--token',
+      'demo-tok-val',
+      'cust-opaque-99182',
+    ],
+  })
+  const begun = await startRustBinHistory({
+    repository,
+    workspace: learningDirectory,
+    run: {
+      instanceId,
+      runId,
+      createdAtMs: 1_700_000_000_000,
+      question: 'Inspect lookup for cust-opaque-99182',
+      configuration,
+      configurationHash: sha256('cfg-mask-opaque'),
+    },
+    hideRoots: (text) => text,
+    describeCause: (error) => String(error),
+  })
+  assert.ok('recorder' in begun)
+  const { recorder } = begun
+
+  // Act — send opaque arg split across two coalesced chunks on stdout and stderr, plus inside stop facts and locals snapshot
+  recorder.sink.target(5, {
+    packageName: 'fallow-cli',
+    binName: 'fallow',
+    cwd: 'crates/cli',
+    toolchain: { cargoVersion: 'cargo 1.100.0' },
+    prettyPrintersLoaded: true,
+  })
+  recorder.sink.output(10, 'stdout', 'list json cust-opaque-')
+  recorder.sink.output(12, 'stdout', '99182 tok=demo-tok-val\n')
+  recorder.sink.output(14, 'stderr', 'warn cust-')
+  recorder.sink.output(15, 'stderr', 'opaque-99182\n')
+  recorder.sink.stop(
+    20,
+    1,
+    {
+      stopIndex: 0,
+      source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 3, column: 5 },
+      frame: { name: 'lookup_customer', line: 3, column: 5 },
+      facts: [
+        {
+          path: 'customer_id',
+          mode: 'value',
+          display: '"cust-opaque-99182"',
+          type: 'String',
+        },
+      ],
+      unavailableFacts: [],
+      capturedAtMs: 20,
+    },
+    {
+      version: 1,
+      frames: [
+        {
+          name: 'lookup_customer',
+          line: 3,
+          column: 5,
+          source: {
+            name: 'src/main.rs',
+            text: RUST_BIN_FIXTURE_SOURCE,
+            hash: SOURCE_HASH,
+            line: 3,
+          },
+          scopes: [{ name: 'Locals', variables: [0] }],
+        },
+      ],
+      variables: [
+        {
+          name: 'customer_id',
+          value: '"cust-opaque-99182"',
+          type: 'String',
+          children: [],
+        },
+      ],
+      limitations: [],
+    },
+  )
+  recorder.sink.end(30, {
+    kind: 'exited',
+    exitCode: 0,
+    stopsReached: [0],
+    stopsNotReached: [1],
+  })
+  await recorder.seal(undefined, 5_000)
+
+  // Assert — inspect durable files on disk and reopened history
+  const folder = join(learningDirectory, RUST_BIN_HISTORY_DIRECTORY, studyId)
+  const headerRaw = await readFile(join(folder, 'header.json'), 'utf8')
+  const eventsRaw = await readFile(join(folder, 'events.jsonl'), 'utf8')
+  const reopened = await repository.rustBinHistories.read(studyId)
+  const serializedReopened = JSON.stringify(reopened)
+  assert.equal(headerRaw.includes('cust-opaque-99182'), false)
+  assert.equal(eventsRaw.includes('cust-opaque-99182'), false)
+  assert.equal(eventsRaw.includes('demo-tok-val'), false)
+  assert.equal(serializedReopened.includes('cust-opaque-99182'), false)
+  assert.equal(serializedReopened.includes('demo-tok-val'), false)
+  assert.equal(eventsRaw.includes('list json [masked]'), true)
+  assert.equal(eventsRaw.includes('warn [masked]'), true)
+  assert.equal(eventsRaw.includes('[masked]'), true)
+})
+
+test('rust-bin journal rules reject out-of-range, overlapping, duplicate, or hit-contradicting end stop lists while allowing repeated hits and uncaptured runtime hits', () => {
+  const header = {
+    declaredStops: [
+      { path: 'src/main.rs', line: 3 },
+      { path: 'src/main.rs', line: 8 },
+    ],
+  }
+  const sourceEntry = {
+    type: 'source' as const,
+    sequence: 1,
+    elapsedMs: 1,
+    path: 'src/main.rs',
+    hash: SOURCE_HASH,
+    text: RUST_BIN_FIXTURE_SOURCE,
+  }
+  const stopEntry = (sequence: number, hit: number) => ({
+    type: 'stop' as const,
+    sequence,
+    elapsedMs: 5 + sequence,
+    declaredStopIndex: 0,
+    hit,
+    generation: sequence,
+    source: { path: 'src/main.rs', hash: SOURCE_HASH, line: 3, column: 5 },
+    frame: { name: 'main' },
+    facts: {},
+    unavailable: [],
+    debuggerSnapshot: {
+      version: 1 as const,
+      frames: [],
+      variables: [],
+      limitations: [],
+    },
+  })
+
+  // Out-of-declaration stop index rejected
+  const p1 = newNodeServerJournalProgress()
+  assert.throws(
+    () =>
+      acceptRustBinEntry(
+        p1,
+        {
+          type: 'end',
+          sequence: 1,
+          elapsedMs: 10,
+          kind: 'exited',
+          exitCode: 0,
+          stopsReached: [2],
+          stopsNotReached: [],
+        },
+        header,
+      ),
+    /undeclared reached stop/,
+  )
+
+  // Overlap between stopsReached and stopsNotReached rejected
+  const p2 = newNodeServerJournalProgress()
+  assert.throws(
+    () =>
+      acceptRustBinEntry(
+        p2,
+        {
+          type: 'end',
+          sequence: 1,
+          elapsedMs: 10,
+          kind: 'exited',
+          exitCode: 0,
+          stopsReached: [0],
+          stopsNotReached: [0, 1],
+        },
+        header,
+      ),
+    /both reached and not reached/,
+  )
+
+  // Claiming stop 0 not reached after recording a stop 0 hit rejected
+  const p3 = newNodeServerJournalProgress()
+  acceptRustBinEntry(p3, sourceEntry, header)
+  acceptRustBinEntry(p3, stopEntry(2, 1), header)
+  assert.throws(
+    () =>
+      acceptRustBinEntry(
+        p3,
+        {
+          type: 'end',
+          sequence: 3,
+          elapsedMs: 10,
+          kind: 'exited',
+          exitCode: 0,
+          stopsReached: [],
+          stopsNotReached: [0, 1],
+        },
+        header,
+      ),
+    /recorded hits as not reached/,
+  )
+
+  // Repeated hits on stop 0 AND a runtime-reached stop 1 lacking durable capture are both accepted
+  const p4 = newNodeServerJournalProgress()
+  acceptRustBinEntry(p4, sourceEntry, header)
+  acceptRustBinEntry(p4, stopEntry(2, 1), header)
+  acceptRustBinEntry(p4, stopEntry(3, 2), header)
+  acceptRustBinEntry(
+    p4,
+    {
+      type: 'end',
+      sequence: 4,
+      elapsedMs: 20,
+      kind: 'exited',
+      exitCode: 0,
+      stopsReached: [0, 1],
+      stopsNotReached: [],
+    },
+    header,
+  )
+  assert.equal(p4.hasEnd, true)
 })

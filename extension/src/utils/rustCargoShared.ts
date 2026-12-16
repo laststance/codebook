@@ -3,6 +3,7 @@ import { realpath } from 'node:fs/promises'
 import { z } from 'zod'
 
 import {
+  RUST_TEST_BUILD_FAILURE_STDERR_LINES,
   RUST_TEST_CARGO_JSON_MAX_LINE_BYTES,
   RUST_TEST_CARGO_JSON_MAX_STDOUT_BYTES,
   RUST_TEST_METADATA_MAX_BYTES,
@@ -15,8 +16,10 @@ import {
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import { buildRustEnvironment } from './buildRustEnvironment'
+import { cutTextToLength } from './cutTextToLength'
 import { isInsideFolder } from './isInsideFolder'
 import type { CheckedRustStop } from './planRustTestExecution'
+import { redactSecretText } from './redactSecretText'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { runRustCommand, type RustCommandEnd } from './runRustCommand'
 
@@ -54,39 +57,56 @@ type CargoCommandDependencies = {
   env?: NodeJS.ProcessEnv
 }
 
-/**
- * Parses one stdout line from `cargo ... --message-format=json` into a validated `compiler-artifact` entry, or `undefined` for non-artifact lines.
- *
- * Why it exists: both `rust-test` and `rust-bin` builders stream Cargo's JSON lines and select artifacts by `package_id`, `target`, and `profile.test`.
- * Called by {@link runCargoArtifactBuild}.
- *
- * @param line - One raw stdout line emitted by Cargo.
- * @returns The validated artifact entry, or `undefined` when the line is not a `compiler-artifact` JSON message.
- * @example parseCargoCompilerArtifactLine('{"reason":"compiler-artifact",...}') // => CargoCompilerArtifact
- */
-function parseCargoCompilerArtifactLine(
-  line: string,
-): CargoCompilerArtifact | undefined {
+/** Maximum characters retained per rendered Cargo compiler diagnostic line. */
+const COMPILER_ERROR_LINE_MAX_CHARS = 240
+
+/** Maximum lines kept from each rendered `compiler-message` diagnostic (headline + source span line). */
+const COMPILER_ERROR_LINES_PER_DIAGNOSTIC = 2
+
+/** Cargo `--message-format=json` `compiler-message` line shape used to surface real rustc error diagnostics on build failure. */
+const cargoCompilerMessageSchema = z.object({
+  reason: z.literal('compiler-message'),
+  message: z.object({
+    level: z.string(),
+    rendered: z.string().nullable().optional(),
+  }),
+})
+
+/** Parses one JSON stdout line emitted by `cargo ... --message-format=json` once, or `undefined` for non-JSON lines. */
+function parseCargoJsonLine(line: string): unknown {
   if (!line.startsWith('{')) return undefined
-  let parsedJson: unknown
   try {
-    parsedJson = JSON.parse(line)
+    return JSON.parse(line)
   } catch {
     return undefined
   }
-  const artifact = cargoCompilerArtifactSchema.safeParse(parsedJson)
-  return artifact.success ? artifact.data : undefined
+}
+
+/** Extracts bounded, secret-redacted error lines from a Cargo `compiler-message` JSON entry. */
+function extractCompilerErrorLines(parsedJson: unknown): string[] {
+  const message = cargoCompilerMessageSchema.safeParse(parsedJson)
+  if (!message.success) return []
+  const { level, rendered } = message.data.message
+  if (!level.startsWith('error') || !rendered) return []
+  return rendered
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+    .slice(0, COMPILER_ERROR_LINES_PER_DIAGNOSTIC)
+    .map((entry) =>
+      cutTextToLength(redactSecretText(entry), COMPILER_ERROR_LINE_MAX_CHARS),
+    )
 }
 
 /**
- * Runs a Cargo JSON build (`cargo test --no-run` or `cargo build`) in `workspace` and collects every matching compiled executable artifact.
+ * Runs a Cargo JSON build (`cargo test --no-run` or `cargo build`) in `workspace`, collects every matching compiled executable artifact, and retains a bounded masked tail of rendered rustc compiler error lines.
  *
- * Why it exists: keeps bounded JSON streaming, allowlisted Rust environment, and artifact collection identical across `rust-test` and `rust-bin`.
+ * Why it exists: keeps bounded JSON streaming, allowlisted Rust environment, compiler diagnostic retention, and artifact collection identical across `rust-test` and `rust-bin`.
  * Called by {@link buildAndVerifyRustTestBinary} and {@link buildAndVerifyRustBinBinary}.
  *
  * @param input - Cargo executable, arguments, workspace root, timeout, cancellation signal, and artifact filter predicate.
  * @param deps - Injectable spawner, clock, and environment.
- * @returns Cargo command completion state and matched `{ srcPath, executable }` candidates.
+ * @returns Cargo command completion state, matched `{ srcPath, executable }` candidates, and bounded masked compiler error lines.
  * @example await runCargoArtifactBuild({ cargoExecutable, cargoArgs, workspace, timeoutMs, signal, accept }, deps)
  */
 export async function runCargoArtifactBuild(
@@ -102,8 +122,10 @@ export async function runCargoArtifactBuild(
 ): Promise<{
   end: RustCommandEnd
   candidates: Array<{ srcPath: string; executable: string }>
+  compilerErrors: string[]
 }> {
   const candidates: Array<{ srcPath: string; executable: string }> = []
+  const compilerErrors: string[] = []
   const end = await runRustCommand({
     executable: input.cargoExecutable,
     arguments: [...input.cargoArgs],
@@ -114,17 +136,27 @@ export async function runCargoArtifactBuild(
     maxLineBytes: RUST_TEST_CARGO_JSON_MAX_LINE_BYTES,
     maxStdoutBytes: RUST_TEST_CARGO_JSON_MAX_STDOUT_BYTES,
     onStdoutLine(line) {
-      const artifact = parseCargoCompilerArtifactLine(line)
-      if (!artifact || !artifact.executable || !input.accept(artifact)) return
-      candidates.push({
-        srcPath: artifact.target.src_path,
-        executable: artifact.executable,
-      })
+      const parsedJson = parseCargoJsonLine(line)
+      if (parsedJson === undefined) return
+      const artifact = cargoCompilerArtifactSchema.safeParse(parsedJson)
+      if (artifact.success) {
+        if (artifact.data.executable && input.accept(artifact.data))
+          candidates.push({
+            srcPath: artifact.data.target.src_path,
+            executable: artifact.data.executable,
+          })
+        return
+      }
+      for (const errorLine of extractCompilerErrorLines(parsedJson)) {
+        compilerErrors.push(errorLine)
+        if (compilerErrors.length > RUST_TEST_BUILD_FAILURE_STDERR_LINES)
+          compilerErrors.shift()
+      }
     },
     spawner: deps.spawner,
     clock: deps.clock,
   })
-  return { end, candidates }
+  return { end, candidates, compilerErrors }
 }
 
 /**

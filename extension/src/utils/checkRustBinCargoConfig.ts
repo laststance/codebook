@@ -1,3 +1,4 @@
+import { constants as fsConstants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -24,6 +25,9 @@ const { parse }: typeof SmolToml = require('smol-toml')
 /** Strict host target triple pattern from `rustc -vV` (e.g. `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`). */
 const HOST_TRIPLE_PATTERN = /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_.]+){1,4}$/
 
+/** Stage at which Cargo configuration is verified so refusal copy and `sideEffects` reflect whether Cargo already compiled. */
+type CargoConfigCheckStage = 'pre-build' | 'post-build'
+
 /** Dependencies injectable into {@link probeRustHostTriple} and {@link inspectRustBinCargoConfig}. */
 type CargoConfigCheckDependencies = {
   spawner?: BuildSpawner
@@ -31,6 +35,8 @@ type CargoConfigCheckDependencies = {
   env?: NodeJS.ProcessEnv
   /** Overrides `os.homedir()` for Cargo home lookup in tests. */
   homeDirectory?: string
+  /** Set `'post-build'` after `cargo build` has already run so refusals report `sideEffects: 'partial'`. */
+  stage?: CargoConfigCheckStage
 }
 
 /**
@@ -108,32 +114,28 @@ export async function probeRustHostTriple(
 }
 
 /**
- * Lists every Cargo configuration file path Cargo itself checks when invoked in `workspace`: `<dir>/.cargo/config.toml` and `<dir>/.cargo/config` walking up to the filesystem root, plus `$CARGO_HOME/config.toml` and `$CARGO_HOME/config`.
+ * Lists every Cargo configuration directory Cargo checks when invoked in `workspace`: `<dir>/.cargo` walking up to the filesystem root, then `$CARGO_HOME` (deduplicated in Cargo precedence order, highest first).
  *
  * @param workspace - Canonical repository root.
  * @param env - Process environment (for `CARGO_HOME`).
  * @param homeDirectory - User home directory fallback when `CARGO_HOME` is unset.
- * @returns Ordered, deduplicated config file paths from highest to lowest Cargo precedence.
+ * @returns Ordered, deduplicated `.cargo` directory paths from highest to lowest Cargo precedence.
  */
-function cargoConfigCandidatePaths(
+function cargoConfigDirectories(
   workspace: string,
   env: NodeJS.ProcessEnv,
   homeDirectory: string,
 ): string[] {
-  const candidates: string[] = []
+  const dirs: string[] = []
   const seen = new Set<string>()
-  const addPair = (cargoDir: string): void => {
-    for (const fileName of ['config.toml', 'config']) {
-      const fullPath = join(cargoDir, fileName)
-      if (!seen.has(fullPath)) {
-        seen.add(fullPath)
-        candidates.push(fullPath)
-      }
-    }
+  const addDir = (cargoDir: string): void => {
+    if (seen.has(cargoDir)) return
+    seen.add(cargoDir)
+    dirs.push(cargoDir)
   }
   let current = workspace
   for (;;) {
-    addPair(join(current, '.cargo'))
+    addDir(join(current, '.cargo'))
     const parent = dirname(current)
     if (parent === current) break
     current = parent
@@ -141,8 +143,8 @@ function cargoConfigCandidatePaths(
   const cargoHome = env.CARGO_HOME
     ? resolve(workspace, env.CARGO_HOME)
     : join(homeDirectory, '.cargo')
-  addPair(cargoHome)
-  return candidates
+  addDir(cargoHome)
+  return dirs
 }
 
 /** Checks whether a parsed Cargo config object declares any `target.*.runner` entry. */
@@ -164,46 +166,83 @@ function findConfiguredRunnerKey(
   return undefined
 }
 
-/** Checks an array `build.target` value against `hostTriple`. */
-function findUnsupportedBuildTargetArray(
-  rawTarget: readonly unknown[],
-  hostTriple: string,
-): string | undefined {
-  const targets = rawTarget.filter(
-    (entry): entry is string => typeof entry === 'string',
-  )
-  if (targets.length === 1 && targets[0] === hostTriple) return undefined
-  return targets.join(', ') || 'multiple targets'
-}
+/** Parsed `build.target` declaration from one Cargo config file before hierarchy merging. */
+type ParsedBuildTarget =
+  | { kind: 'string'; value: string }
+  | { kind: 'array'; values: string[] }
+  | { kind: 'invalid'; label: string }
 
-/** Extracts a configured non-host `build.target` description from a parsed Cargo config, or `undefined` when absent or matching `hostTriple`. */
-function findUnsupportedBuildTarget(
+/** Extracts the raw `build.target` declaration from one parsed Cargo config, or `undefined` when absent. */
+function extractBuildTarget(
   parsed: Record<string, unknown>,
-  hostTriple: string,
-): string | undefined {
+): ParsedBuildTarget | undefined {
   const buildSection = parsed.build
   if (typeof buildSection !== 'object' || buildSection === null)
     return undefined
   const rawTarget = (buildSection as Record<string, unknown>).target
   if (rawTarget === undefined) return undefined
-  if (typeof rawTarget === 'string')
-    return rawTarget === hostTriple ? undefined : rawTarget
-  if (Array.isArray(rawTarget))
-    return findUnsupportedBuildTargetArray(rawTarget, hostTriple)
-  return 'unrecognized build.target'
+  if (typeof rawTarget === 'string') return { kind: 'string', value: rawTarget }
+  if (Array.isArray(rawTarget)) {
+    const strings = rawTarget.filter(
+      (entry): entry is string => typeof entry === 'string',
+    )
+    return strings.length === rawTarget.length
+      ? { kind: 'array', values: strings }
+      : { kind: 'invalid', label: 'unrecognized build.target' }
+  }
+  return { kind: 'invalid', label: 'unrecognized build.target' }
 }
 
-/** Reads an optional file within `limit` bytes, returning `undefined` when it does not exist. */
+/** Merges a lower-precedence `build.target` entry into the effective nearer value following Cargo's hierarchy rules (nearest scalar wins; arrays concatenate; mismatched scalar/array fails closed). */
+function mergeBuildTarget(
+  higher: ParsedBuildTarget | undefined,
+  lower: ParsedBuildTarget | undefined,
+): ParsedBuildTarget | undefined {
+  if (!lower) return higher
+  if (!higher) return lower
+  if (higher.kind === 'invalid' || lower.kind === 'invalid')
+    return { kind: 'invalid', label: 'unrecognized build.target' }
+  if (higher.kind === 'string' && lower.kind === 'string') return higher
+  if (higher.kind === 'array' && lower.kind === 'array')
+    return { kind: 'array', values: [...higher.values, ...lower.values] }
+  return { kind: 'invalid', label: 'mismatched build.target types' }
+}
+
+/** Returns an unsupported target label when the merged effective `build.target` does not resolve solely to `hostTriple`. */
+function unsupportedEffectiveBuildTarget(
+  effective: ParsedBuildTarget | undefined,
+  hostTriple: string,
+): string | undefined {
+  if (!effective) return undefined
+  if (effective.kind === 'string')
+    return effective.value === hostTriple ? undefined : effective.value
+  if (effective.kind === 'invalid') return effective.label
+  const unique = [...new Set(effective.values)]
+  if (unique.length === 1 && unique[0] === hostTriple) return undefined
+  return unique.join(', ') || 'multiple targets'
+}
+
+/** Open flags that prevent blocking on a POSIX FIFO before `fstat()` can reject non-regular files. */
+const NONBLOCK_READ_FLAGS =
+  typeof fsConstants.O_NONBLOCK === 'number' && fsConstants.O_NONBLOCK !== 0
+    ? fsConstants.O_RDONLY | fsConstants.O_NONBLOCK
+    : 'r'
+
+/** Reads an optional regular file within `limit` bytes without blocking on FIFOs, returning `undefined` when it does not exist. */
 async function readOptionalBoundedUtf8(
   filePath: string,
   limit: number,
 ): Promise<string | undefined> {
   let handle: Awaited<ReturnType<typeof open>>
   try {
-    handle = await open(filePath, 'r')
+    handle = await open(filePath, NONBLOCK_READ_FLAGS)
   } catch (error) {
     const code = systemErrorCode(error)
     if (code === 'ENOENT' || code === 'ENOTDIR') return undefined
+    if (code === 'ENXIO')
+      throw new EvidenceIntegrityError(
+        'Cargo configuration is not a regular file.',
+      )
     throw error
   }
   try {
@@ -228,10 +267,26 @@ async function readOptionalBoundedUtf8(
   }
 }
 
+/** Formats the stage-accurate side-effect sentence and metadata for Cargo config refusals. */
+function configRefusalStageMeta(stage: CargoConfigCheckStage): {
+  sentence: string
+  sideEffects: 'none' | 'partial'
+} {
+  return stage === 'post-build'
+    ? {
+        sentence:
+          'Cargo already compiled the binary (build scripts may have run), so debugger launch was refused and the binary did not run.',
+        sideEffects: 'partial',
+      }
+    : { sentence: 'Nothing was built or run.', sideEffects: 'none' }
+}
+
 /** Parses one existing Cargo config file safely, refusing oversized, unreadable, malformed, or `include`-delegating config files fail-closed. */
 async function parseExistingCargoConfig(
   filePath: string,
+  stage: CargoConfigCheckStage,
 ): Promise<Record<string, unknown> | undefined> {
+  const { sentence, sideEffects } = configRefusalStageMeta(stage)
   let text: string | undefined
   try {
     text = await readOptionalBoundedUtf8(
@@ -245,11 +300,11 @@ async function parseExistingCargoConfig(
         : `could not be read (${systemErrorCode(error) || 'unknown error'})`
     throw new StudyError(
       'RUST_BIN_SOURCE_REFUSED',
-      `A Cargo configuration file could not be verified safely (${detail}). Nothing was built or run.`,
+      `A Cargo configuration file could not be verified safely (${detail}). ${sentence}`,
       undefined,
       undefined,
       undefined,
-      { reason: 'cargo-config-unreadable', sideEffects: 'none' },
+      { reason: 'cargo-config-unreadable', sideEffects },
     )
   }
   if (text === undefined) return undefined
@@ -259,38 +314,51 @@ async function parseExistingCargoConfig(
   } catch {
     throw new StudyError(
       'RUST_BIN_SOURCE_REFUSED',
-      'A Cargo configuration file does not parse as valid TOML, so Codebook could not verify its runner and build.target settings safely. Nothing was built or run.',
+      `A Cargo configuration file does not parse as valid TOML, so Codebook could not verify its runner and build.target settings safely. ${sentence}`,
       undefined,
       undefined,
       undefined,
-      { reason: 'cargo-config-unreadable', sideEffects: 'none' },
+      { reason: 'cargo-config-unreadable', sideEffects },
     )
   }
   if (parsed.include !== undefined)
     throw new StudyError(
       'RUST_BIN_SOURCE_REFUSED',
-      'A Cargo configuration file uses `include`, which Codebook cannot verify safely for runner and build.target settings in this version. Nothing was built or run.',
+      `A Cargo configuration file uses \`include\`, which Codebook cannot verify safely for runner and build.target settings in this version. ${sentence}`,
       undefined,
       undefined,
       undefined,
-      { reason: 'cargo-config-unreadable', sideEffects: 'none' },
+      { reason: 'cargo-config-unreadable', sideEffects },
     )
   return parsed
 }
 
+/** Reads the single active Cargo config file in one `.cargo` directory following Cargo's own precedence (extensionless `config` wins over `config.toml` when both exist). */
+async function parseActiveDirectoryCargoConfig(
+  cargoDir: string,
+  stage: CargoConfigCheckStage,
+): Promise<Record<string, unknown> | undefined> {
+  const legacyConfig = await parseExistingCargoConfig(
+    join(cargoDir, 'config'),
+    stage,
+  )
+  if (legacyConfig !== undefined) return legacyConfig
+  return parseExistingCargoConfig(join(cargoDir, 'config.toml'), stage)
+}
+
 /**
- * Inspects every Cargo configuration file Cargo discovers from `workspace` (walking up ancestors and `$CARGO_HOME`) BEFORE building or running `cargo run`.
+ * Inspects Cargo's effective configuration hierarchy from `workspace` (walking up ancestors and `$CARGO_HOME`, applying per-directory `config` over `config.toml` precedence and Cargo's `build.target` hierarchy merge) BEFORE building or running `cargo run`.
  *
- * Why it exists: prevents two critical hazards before any side effect occurs: (1) a workspace or user `[target.<triple>].runner` taking precedence during `cargo run` environment capture and executing the binary outside `codebook-lldb`; (2) a non-host `[build].target` compiling a cross-target binary that local `lldb-dap` cannot execute.
- * Called by {@link planRustBinExecution} (before confirmation) and again by {@link buildAndVerifyRustBinBinary} (before building/capturing).
+ * Why it exists: prevents two critical hazards: (1) a workspace or user `[target.<triple>].runner` taking precedence during `cargo run` environment capture and executing the binary outside `codebook-lldb`; (2) an effective non-host `[build].target` compiling a cross-target binary that local `lldb-dap` cannot execute.
+ * Called by {@link planRustBinExecution} (`pre-build`), {@link buildAndVerifyRustBinBinary} (`pre-build` and `post-build`), and {@link captureRustBinEnvironment} (`post-build` right before `cargo run`).
  *
  * @param workspace - Canonical repository root.
  * @param hostTriple - Verified host target triple from {@link probeRustHostTriple}.
- * @param deps - Optional environment/home overrides for tests.
+ * @param deps - Optional environment/home overrides and check stage (`'pre-build'` or `'post-build'`).
  * @throws
- * - `RUST_BIN_BUILD_FAILED` (`reason: 'workspace-runner'`, `sideEffects: 'none'`) when any Cargo config defines `target.*.runner`
- * - `RUST_BIN_SOURCE_REFUSED` (`reason: 'cross-target'`, `sideEffects: 'none'`) when any Cargo config defines a non-host `build.target`
- * - `RUST_BIN_SOURCE_REFUSED` (`reason: 'cargo-config-unreadable'`, `sideEffects: 'none'`) when a Cargo config exists but cannot be read or parsed
+ * - `RUST_BIN_BUILD_FAILED` (`reason: 'workspace-runner'`) when any active Cargo config defines `target.*.runner`
+ * - `RUST_BIN_SOURCE_REFUSED` (`reason: 'cross-target'`) when the merged effective `build.target` is non-host
+ * - `RUST_BIN_SOURCE_REFUSED` (`reason: 'cargo-config-unreadable'`) when an active Cargo config exists but cannot be read or parsed
  * @example
  * await assertSafeRustBinCargoConfig('/repo', 'aarch64-apple-darwin')
  */
@@ -301,38 +369,47 @@ export async function assertSafeRustBinCargoConfig(
 ): Promise<void> {
   const env = deps.env ?? process.env
   const home = deps.homeDirectory ?? homedir()
-  const candidates = cargoConfigCandidatePaths(workspace, env, home)
-  for (const filePath of candidates) {
-    const parsed = await parseExistingCargoConfig(filePath)
+  const stage = deps.stage ?? 'pre-build'
+  const { sentence, sideEffects } = configRefusalStageMeta(stage)
+  let effectiveTarget: ParsedBuildTarget | undefined
+  for (const cargoDir of cargoConfigDirectories(workspace, env, home)) {
+    const parsed = await parseActiveDirectoryCargoConfig(cargoDir, stage)
     if (!parsed) continue
     const runnerKey = findConfiguredRunnerKey(parsed)
     if (runnerKey !== undefined)
       throw new StudyError(
         'RUST_BIN_BUILD_FAILED',
-        `Cargo configuration sets a custom target runner (\`target.${runnerKey}.runner\`), which this version of Codebook does not run. Nothing was built or run.`,
+        `Cargo configuration sets a custom target runner (\`target.${runnerKey}.runner\`), which this version of Codebook does not run. ${sentence}`,
         undefined,
         undefined,
         undefined,
         {
           reason: 'workspace-runner',
           stage: 'cargo-config',
-          sideEffects: 'none',
+          sideEffects,
         },
       )
-    const crossTarget = findUnsupportedBuildTarget(parsed, hostTriple)
-    if (crossTarget !== undefined)
-      throw new StudyError(
-        'RUST_BIN_SOURCE_REFUSED',
-        `Cargo configuration sets \`build.target\` to "${crossTarget}" (host is "${hostTriple}"), which local LLDB cannot execute in this version. Nothing was built or run.`,
-        undefined,
-        undefined,
-        undefined,
-        {
-          reason: 'cross-target',
-          target: crossTarget,
-          host: hostTriple,
-          sideEffects: 'none',
-        },
-      )
+    effectiveTarget = mergeBuildTarget(
+      effectiveTarget,
+      extractBuildTarget(parsed),
+    )
   }
+  const crossTarget = unsupportedEffectiveBuildTarget(
+    effectiveTarget,
+    hostTriple,
+  )
+  if (crossTarget !== undefined)
+    throw new StudyError(
+      'RUST_BIN_SOURCE_REFUSED',
+      `Cargo configuration sets \`build.target\` to "${crossTarget}" (host is "${hostTriple}"), which local LLDB cannot execute in this version. ${sentence}`,
+      undefined,
+      undefined,
+      undefined,
+      {
+        reason: 'cross-target',
+        target: crossTarget,
+        host: hostTriple,
+        sideEffects,
+      },
+    )
 }

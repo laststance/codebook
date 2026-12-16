@@ -28,7 +28,7 @@ import type {
 } from './utils/buildProcessTypes'
 import { buildAndVerifyRustBinBinary } from './utils/buildRustBinBinary'
 import { createBuildSpawner } from './utils/createBuildSpawner'
-import { formatRustBinArgsForModal } from './utils/formatRustBinArgsForModal'
+import { createRustBinArgSanitizer } from './utils/maskRustBinArgValues'
 import {
   planRustBinExecution,
   type RustBinExecutionPlan,
@@ -51,11 +51,12 @@ import type {
   RustTestDebugger,
 } from './vscodeRustLldbDebugger'
 
-/** Tracked Cargo/probe process tree with explicit leader-exit tracking so PGID reuse never receives a late `SIGKILL`. */
+/** Tracked Cargo/probe process tree with synchronous leader-exit observation so PGID reuse never receives a late `SIGKILL`. */
 type TrackedCargoTree = {
   readonly program: string
   readonly tree: BuildProcess
   leaderExited: boolean
+  readonly isLeaderExited: () => boolean
 }
 
 /** Dependencies injectable into {@link OwnedRustBinRun} for full offline unit testing. */
@@ -122,6 +123,12 @@ export class OwnedRustBinRun
         runTimeoutMs: RUST_BIN_RUN_TIMEOUT_MS,
         subjectNoun: 'binary',
         failureCode: 'RUST_BIN_FAILED',
+        sanitizeText: (hideRoots) =>
+          createRustBinArgSanitizer(
+            hideRoots,
+            deps.configuration.args,
+            deps.workspace,
+          ),
       },
       'preparing',
     )
@@ -130,16 +137,28 @@ export class OwnedRustBinRun
       // Refuse any late spawn once stop has been admitted so preparation cannot acquire new OS processes.
       this.assertMayAcquireResources()
       const tree = spawn(request)
+      const isLeaderExited = (): boolean =>
+        entry.leaderExited || tree.hasLeaderExited?.() === true
+      const guardedTree: BuildProcess = {
+        ...tree,
+        hasLeaderExited: isLeaderExited,
+        signalTree(signal) {
+          // Enforce no process-group signal after synchronous OS leader exit, even while stdout/stderr pipes are still draining into `tree.exited`.
+          if (isLeaderExited()) return
+          tree.signalTree(signal)
+        },
+      }
       const entry: TrackedCargoTree = {
         program: basename(request.executable),
-        tree,
+        tree: guardedTree,
         leaderExited: false,
+        isLeaderExited,
       }
       this.cargoTrees.push(entry)
       void tree.exited.then(() => {
         entry.leaderExited = true
       })
-      return tree
+      return guardedTree
     }
   }
 
@@ -204,7 +223,7 @@ export class OwnedRustBinRun
       toolchain,
       this.deps.configuration,
       this.runAbort.signal,
-      cargoDependencies,
+      { ...cargoDependencies, hideRoots: this.privateRootHider },
     )
     this.assertMayAcquireResources()
     this.packageName = plan.packageName
@@ -221,7 +240,7 @@ export class OwnedRustBinRun
       packageName: plan.packageName,
       binName: plan.bin.name,
       cwd: plan.cwd.declaredPath,
-      argsPreview: formatRustBinArgsForModal(plan.args, this.hideRoots),
+      argsPreview: plan.argsPreview,
     }
     const outcome = await this.awaitConfirmationAnswer(question)
     this.confirmAbort.abort()
@@ -322,6 +341,7 @@ export class OwnedRustBinRun
     const executableIdentity = await verifyRustBinaryForLaunch(
       built.executable,
       built.executableSha256,
+      'rust-bin',
     )
     await assertRustBinCwdUnchanged(plan.workspace, plan.cwd)
     this.assertMayAcquireResources()
@@ -440,15 +460,17 @@ export class OwnedRustBinRun
     unconfirmableExitedTrees: TrackedCargoTree[]
   }> {
     const notGone = this.cargoTrees.filter((entry) => !entry.tree.isTreeGone())
-    const liveLeaders = notGone.filter((entry) => !entry.leaderExited)
+    const liveLeaders = notGone.filter((entry) => !entry.isLeaderExited())
     await Promise.all(
       liveLeaders.map((entry) => this.signalLiveTreeAgain(entry, deadlineAtMs)),
     )
     const stillNotGone = notGone.filter((entry) => !entry.tree.isTreeGone())
     return {
-      remainingLiveTrees: stillNotGone.filter((entry) => !entry.leaderExited),
-      unconfirmableExitedTrees: stillNotGone.filter(
-        (entry) => entry.leaderExited,
+      remainingLiveTrees: stillNotGone.filter(
+        (entry) => !entry.isLeaderExited(),
+      ),
+      unconfirmableExitedTrees: stillNotGone.filter((entry) =>
+        entry.isLeaderExited(),
       ),
     }
   }
@@ -457,7 +479,7 @@ export class OwnedRustBinRun
     entry: TrackedCargoTree,
     deadlineAtMs: number,
   ): Promise<void> {
-    if (entry.leaderExited || entry.tree.isTreeGone()) return
+    if (entry.isLeaderExited() || entry.tree.isTreeGone()) return
     await this.signalTreeBeforeDeadline(entry.tree, deadlineAtMs)
   }
 
@@ -472,7 +494,18 @@ export class OwnedRustBinRun
 
   protected handleRawOutput(text: string, channel: 'stdout' | 'stderr'): void {
     if (this.isTerminal() || !text) return
-    this.showOutput(this.redactors[channel].write(text), channel)
+    const redacted = this.redactors[channel].write(text)
+    if (redacted) this.showOutput(this.hideRoots(redacted), channel)
+  }
+
+  protected override finishOutput(
+    ending: 'test-exited' | 'run-interrupted',
+  ): void {
+    for (const channel of ['stdout', 'stderr'] as const) {
+      const remaining = this.redactors[channel].end()
+      if (remaining) this.showOutput(this.hideRoots(remaining), channel)
+    }
+    this.outputTail.flush(ending)
   }
 
   protected handleEnded(exitCode: number | null): void {

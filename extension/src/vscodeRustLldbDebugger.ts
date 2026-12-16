@@ -1791,11 +1791,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       )
       return
     }
-    // Only the target's own `exited` with an exit code before the session's end is the target's end; otherwise the debugger died under it.
+    // Only the target's own `exited` with a nonnegative integer exit code before the session's end is the target's end; missing codes, LLDB's `-1` connection-loss sentinel, and `terminated` without `exited` fail as `debugger-exited`.
     const target = (
       this.claimed ?? this.registration?.getClaimed()
     )?.targetEvidence()
-    if (target?.target !== 'exited') {
+    if (target?.target !== 'exited' || target.exitCode === undefined) {
       this.failTerminally(
         new StudyError(
           failureCode,
@@ -1810,7 +1810,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     }
     this.markTerminal()
     this.disposeListeners()
-    this.launchInput?.onEnded(target.exitCode ?? null)
+    this.launchInput?.onEnded(target.exitCode)
   }
 
   /** Ends the run as failed: the launch, if still waiting, rejects with the same error the run reports. */

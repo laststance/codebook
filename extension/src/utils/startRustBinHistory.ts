@@ -8,6 +8,7 @@ import {
   buildRustBinHistoryHeader,
   type RustBinHistoryHeaderInput,
 } from './buildRustBinHistoryHeader'
+import { createRustBinArgSanitizer } from './maskRustBinArgValues'
 import { buildRustHistoryBeginOptions } from './rustHistoryShared'
 import type { CauseRoots } from './sanitizeCause'
 
@@ -41,10 +42,15 @@ export async function startRustBinHistory(
   const { repository } = input
   if (!repository)
     return { unavailable: 'learning storage is unavailable in this editor.' }
+  const sanitize = createRustBinArgSanitizer(
+    input.hideRoots,
+    input.run.configuration.args,
+    input.workspace,
+  )
   return RustBinHistoryRecorder.begin(
     buildRustHistoryBeginOptions(
       repository.rustBinHistories,
-      input,
+      { ...input, hideRoots: sanitize },
       buildRustBinHistoryHeader,
     ),
   )

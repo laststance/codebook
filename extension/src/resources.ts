@@ -250,21 +250,37 @@ function projectEventForResource<
  * @example readOwnProfileHistoryResource({ profile: 'rust-test', store }, studyId, 'events') // => a promise of the history's lean events page
  */
 function readOwnProfileHistoryResource(
+  service: StudyService,
   resolved: ResolvedNodeHistory,
   studyId: string,
   suffix: string | undefined,
 ): Promise<ResourceContent> | undefined {
   switch (resolved.profile) {
     case 'node-server':
-      return readServerHistoryResource(resolved.store, studyId, suffix)
+      return readServerHistoryResource(resolved.store, studyId, suffix, service)
     case 'chrome-extension':
-      return readExtensionHistoryResource(resolved.store, studyId, suffix)
+      return readExtensionHistoryResource(
+        resolved.store,
+        studyId,
+        suffix,
+        service,
+      )
     case 'node-script':
-      return readScriptHistoryResource(resolved.store, studyId, suffix)
+      return readScriptHistoryResource(resolved.store, studyId, suffix, service)
     case 'rust-test':
-      return readRustTestHistoryResource(resolved.store, studyId, suffix)
+      return readRustTestHistoryResource(
+        resolved.store,
+        studyId,
+        suffix,
+        service,
+      )
     case 'rust-bin':
-      return readRustBinHistoryResource(resolved.store, studyId, suffix)
+      return readRustBinHistoryResource(
+        resolved.store,
+        studyId,
+        suffix,
+        service,
+      )
     default:
       // A test history has no resource module of its own here.
       return undefined
@@ -324,7 +340,12 @@ export async function readResource(
     const ownProfileResource =
       resolved === undefined
         ? undefined
-        : readOwnProfileHistoryResource(resolved, studyId, nodeHistoryMatch[2])
+        : readOwnProfileHistoryResource(
+            service,
+            resolved,
+            studyId,
+            nodeHistoryMatch[2],
+          )
     if (ownProfileResource !== undefined) return ownProfileResource
     // A test history has no pinned `through` prefix: that route answers as any unknown resource.
     if (/^events\/through\//.test(nodeHistoryMatch[2] ?? ''))

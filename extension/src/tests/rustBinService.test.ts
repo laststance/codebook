@@ -350,3 +350,141 @@ test('codebook_action refuses on a rust-bin run and whole-run deadline settles R
     ['RUST_BIN_HISTORY_RUN_FAILED', 'RUST_BIN_HISTORY_STOP_NOT_REACHED'],
   )
 })
+
+test('rust-bin history resources mask learner secrets BEFORE pagination with maskedEpoch on both MCP resources/read and codebook_read_resource', async (context) => {
+  // Arrange — register a learner secret and build a multi-page rust-bin stop detail + learning-material whose serialized JSON puts that secret directly across the 24 KiB page boundary
+  const { harness, client } = await connectedRustBinHarness(context)
+  const { repository, run } = await recordRustBinHistories(harness, context)
+  const { service, record } = await startFakeRustBinRun(harness, { run })
+  const learnerSecret = 'boundary-secret-phrase-01928374'
+  await service.registerLearnerSecrets([learnerSecret])
+  // Place filler padding and repeated occurrences around the ~24 KiB page cut so the secret straddles page 0 -> page 1 if sliced unmasked.
+  const paddedChunk = `${'p'.repeat(1_000)}-${learnerSecret}-`
+  const longOutput = paddedChunk.repeat(30)
+  run.print(`${longOutput}\n`)
+  run.pauseAt(0, `val:${longOutput}`)
+  run.exit(0)
+  await historySealed(record)
+
+  const studyId = `${service.instanceId}_${record.id}`
+  const { entries } = await repository.rustBinHistories.read(studyId)
+  const stopEntry = entries.find((entry) => entry.type === 'stop')
+  const endEntry = entries.find((entry) => entry.type === 'end')
+  assert.ok(stopEntry)
+  assert.ok(endEntry)
+  await service.explainNodeHistory({
+    studyId,
+    expectedRevision: 0,
+    content: {
+      question: `Question about ${learnerSecret}`,
+      title: 'Boundary secret check',
+      summary: `${'s'.repeat(4_000)} ${learnerSecret}`,
+      participants: [{ id: 'cli', label: 'CLI' }],
+      steps: [
+        ...Array.from({ length: 5 }, (_, index) => ({
+          id: `step-${index + 1}`,
+          from: 'cli',
+          to: 'cli',
+          label: `Stop ${index + 1}`,
+          explanation: `${'e'.repeat(1_000)}-${learnerSecret}-`.repeat(5),
+          evidence: 'observed' as const,
+          reference: {
+            type: 'stop' as const,
+            sequence: stopEntry.sequence,
+            sourceHash: SOURCE_HASH,
+          },
+        })),
+        {
+          id: 'step-end',
+          from: 'cli',
+          to: 'cli',
+          label: 'End',
+          explanation: 'Exited cleanly.',
+          evidence: 'observed',
+          reference: { type: 'end', sequence: endEntry.sequence },
+        },
+      ],
+    },
+  })
+
+  const uris = [
+    `codebook://node-history/${studyId}/events/${stopEntry.sequence}`,
+    `codebook://node-history/${studyId}/learning-material`,
+  ]
+
+  // Act 0 — native MCP resources/read on catalog masks learner secret in question/title
+  const catalogRead = await client.readResource({
+    uri: 'codebook://node-history',
+  })
+  const catalogText = z
+    .object({ text: z.string() })
+    .parse(catalogRead.contents[0]).text
+  assert.equal(catalogText.includes(learnerSecret), false)
+
+  for (const startUri of uris) {
+    // Act 1 — direct readResource checks masked + maskedEpoch on every page
+    let cursor: string | undefined = startUri
+    let directPages = 0
+    let directCombined = ''
+    let secondPageUri: string | undefined
+    while (cursor) {
+      const res = await readResource(service, cursor)
+      assert.ok('text' in res)
+      assert.equal(res.masked, true)
+      assert.equal(res.maskedEpoch, service.secretEpoch())
+      const parsed = JSON.parse(res.text) as {
+        content: string
+        nextUri?: string
+      }
+      if (directPages === 0) secondPageUri = parsed.nextUri
+      directCombined += parsed.content
+      directPages += 1
+      cursor = parsed.nextUri
+    }
+    assert.ok(directPages >= 2, `${startUri} should span multiple pages`)
+    assert.ok(secondPageUri)
+    assert.equal(directCombined.includes(learnerSecret), false)
+
+    // Act 2 — codebook_read_resource tool across all pages through protocol.ts
+    let toolUri: string | undefined = startUri
+    let toolPages = 0
+    let toolCombined = ''
+    while (toolUri) {
+      const res = toolResultSchema.parse(
+        await client.callTool({
+          name: 'codebook_read_resource',
+          arguments: { uri: toolUri },
+        }),
+      )
+      assert.equal(res.structuredContent.ok, true)
+      const parsed = res.structuredContent.data as {
+        content: string
+        nextUri?: string
+      }
+      toolCombined += parsed.content
+      toolPages += 1
+      toolUri = parsed.nextUri
+    }
+    assert.equal(toolPages, directPages)
+    assert.equal(toolCombined.includes(learnerSecret), false)
+  }
+
+  // Act 3 — registering a new learner secret invalidates a previously issued continuation nextUri
+  const firstPage = await readResource(service, uris[0]!)
+  assert.ok('text' in firstPage)
+  const staleNextUri = (JSON.parse(firstPage.text) as { nextUri?: string })
+    .nextUri
+  assert.ok(staleNextUri)
+  await service.registerLearnerSecrets(['later-secret-02'])
+  const staleResult = toolResultSchema.parse(
+    await client.callTool({
+      name: 'codebook_read_resource',
+      arguments: { uri: staleNextUri },
+    }),
+  )
+  assert.equal(staleResult.isError, true)
+  assert.equal(
+    staleResult.structuredContent.error?.code,
+    'EVIDENCE_UNAVAILABLE',
+  )
+})

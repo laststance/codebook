@@ -35,10 +35,13 @@ import { createRustBinRunAsker } from '../utils/createRustBinRunAsker'
 import { describeRustBinViewStatus } from '../utils/describeRustBinViewStatus'
 import { nextRustBinState } from '../utils/nextRustBinState'
 import { projectRustBinState } from '../utils/projectRustBinState'
+import { readFileIdentity } from '../utils/readFileIdentity'
 import type { RunClock } from '../utils/runningTimeLimit'
+import { verifyRustBinaryForLaunch } from '../utils/verifyRustBinaryForLaunch'
 import { verifyRustBinCwd } from '../utils/verifyRustBinCwd'
 import type {
   RustDebuggerStop,
+  RustLldbEditorApi,
   RustLldbLaunchInput,
   RustTestDebugger,
 } from '../vscodeRustLldbDebugger'
@@ -846,4 +849,334 @@ test('createRustBinRunAsker formats modal title and detail naming package, bin, 
   assert.equal(shown[0]?.detail.includes('fallow-cli'), true)
   assert.equal(shown[0]?.detail.includes('crates/cli'), true)
   assert.equal(shown[0]?.detail.includes('["list", "--json"]'), true)
+})
+
+test('OwnedRustBinRun withholds SIGKILL when hasLeaderExited is true even before exited resolves during pipe drain', async (context) => {
+  // Arrange — leader already exited at OS level (`hasLeaderExited() === true`), while `exited` stays pending (simulating pipe drain) and `isTreeGone()` is false
+  const fixture = await createRunFixture(context)
+  const runClock = createManualRunClock()
+  const fakeDbg = createFakeDebugger()
+  const deliveredSignals: string[] = []
+  let leaderExitedSync = false
+  const drainingTree: BuildProcess = {
+    pid: 9003,
+    exited: new Promise(() => {}),
+    treeGone: new Promise(() => {}),
+    hasLeaderExited: () => leaderExitedSync,
+    signalTree: (sig) => {
+      deliveredSignals.push(sig)
+    },
+    isTreeGone: () => false,
+  }
+  let resolveMetadataSpawned!: () => void
+  const metadataSpawned = new Promise<void>((resolve) => {
+    resolveMetadataSpawned = resolve
+  })
+  const baseSpawner = createFakeSpawner(fixture, {
+    onSpawn: (req) => {
+      if (req.arguments[0] === 'metadata') {
+        resolveMetadataSpawned()
+        leaderExitedSync = true
+        return drainingTree
+      }
+      return undefined
+    },
+  })
+  const run = new OwnedRustBinRun({
+    runId: 'run-sync-leader-exit',
+    workspace: fixture.workspace,
+    configuration: fixture.config,
+    citedSources: [],
+    debugger: fakeDbg.debugger,
+    confirmRun: () => new Promise<boolean>(() => {}),
+    spawner: baseSpawner.spawner,
+    buildClock: createLibraryClock(),
+    runClock,
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: fixture.outer,
+    platform: 'darwin',
+    toolchainDeps: createToolchainStub(fixture.workspace),
+    resolvePrettyPrinter: async () => undefined,
+  })
+
+  // Act
+  const prepPromise = run.prepare().catch(() => undefined)
+  await metadataSpawned
+  const stopErrorPromise = run.stop().then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  runClock.advance(Math.floor(NODE_SERVER_STOP_DEADLINE_MS / 2) + 1)
+  await waitUntil(
+    () => fakeDbg.stopCalls.length === 1,
+    'debugger stop reached after preparation cap',
+  )
+  runClock.advance(NODE_SERVER_STOP_DEADLINE_MS)
+  await stopErrorPromise
+
+  // Assert — ZERO signals sent to PGID 9003 while pipes drain, and cleanupUnconfirmable names 9003
+  assert.deepEqual(deliveredSignals, [])
+  assert.equal(run.view().cleanupConfirmed, false)
+  assert.equal(
+    run.view().cleanupUnconfirmable?.some((s) => s.includes('9003')),
+    true,
+  )
+  void prepPromise
+})
+
+test('InlineLldbDebugAdapter refuses DAP launch when programIdentity drifted before forwarding to lldb-dap', async (context) => {
+  // Arrange
+  const outer = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-adapter-bin-')),
+  )
+  context.after(() => removeTestFolder(outer))
+  const binaryPath = join(outer, 'fallow')
+  await writeFile(binaryPath, 'compiled-v1')
+  const identity = readFileIdentity(binaryPath)
+  assert.ok(identity)
+  const env = await fakeLldbEditor()
+  context.after(() => env.host.dispose())
+  const notices: Array<{ kind: string }> = []
+  const reg = env.host.registerLaunch({
+    runProfile: 'rust-bin',
+    workspace: outer,
+    sessionName: 'codebook rust bin r-bin-id',
+    lldbDapExecutable: '/usr/bin/lldb-dap',
+    program: binaryPath,
+    programIdentity: identity,
+    args: ['list'],
+    cwd: outer,
+    env: { PATH: '/usr/bin' },
+    adapterEnv: { PATH: '/usr/bin' },
+    initCommands: [],
+    isStopAdmitted: () => false,
+    onGateNotice: (notice) => notices.push({ kind: notice.kind }),
+    onDapEvent: () => {},
+    onDapResponse: () => {},
+    onAdapterExit: () => {},
+    onProtocolFailure: () => {},
+  })
+  const factory = env.factory()
+  assert.ok(factory)
+  const descriptor = factory.createDebugAdapterDescriptor(
+    {
+      id: 'session-bin-1',
+      type: 'codebook-lldb',
+      name: reg.configuration.name,
+      configuration: reg.configuration,
+      workspaceFolder: { uri: { fsPath: outer } },
+    } as unknown as vscode.DebugSession,
+    undefined,
+  ) as { implementation: vscode.DebugAdapter }
+  const adapter = descriptor.implementation
+  const responses: Array<{ success?: boolean }> = []
+  adapter.onDidSendMessage((msg: unknown) => {
+    responses.push(msg as { success?: boolean })
+  })
+
+  // Act — overwrite binary before DAP `launch` reaches the adapter
+  await writeFile(binaryPath, 'rebuilt-concurrently-v2-longer')
+  adapter.handleMessage({
+    seq: 2,
+    type: 'request',
+    command: 'launch',
+    arguments: {},
+  })
+
+  // Assert — lldb-dap receives ZERO launch requests, binary-changed notice fires, target stays not-launched
+  assert.equal(env.adapters[0]?.requests.length, 0)
+  assert.equal(
+    notices.some((n) => n.kind === 'binary-changed'),
+    true,
+  )
+  assert.equal(responses[0]?.success, false)
+  assert.equal(reg.getClaimed()?.targetEvidence().target, 'not-launched')
+})
+
+test('verifyRustBinaryForLaunch throws RUST_BIN_FAILED for rust-bin and RUST_TEST_FAILED for rust-test on binary-changed', async (context) => {
+  // Arrange
+  const outer = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-bin-profile-')),
+  )
+  context.after(() => removeTestFolder(outer))
+  const binaryPath = join(outer, 'fallow')
+  await writeFile(binaryPath, 'fresh-binary')
+
+  // Act / Assert — rust-bin profile throws RUST_BIN_FAILED
+  await assert.rejects(
+    () => verifyRustBinaryForLaunch(binaryPath, '0'.repeat(64), 'rust-bin'),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_FAILED' &&
+      error.details?.reason === 'binary-changed',
+  )
+
+  // Act / Assert — rust-test profile keeps throwing RUST_TEST_FAILED
+  await assert.rejects(
+    () => verifyRustBinaryForLaunch(binaryPath, '0'.repeat(64), 'rust-test'),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_TEST_FAILED' &&
+      error.details?.reason === 'binary-changed',
+  )
+})
+
+test('VscodeRustLldbDebugger fails rust-bin as debugger-exited on missing exitCode, -1 sentinel, or terminated without exited', async (context) => {
+  const cases: Array<{
+    name: string
+    emit: (dap: { event: (name: string, body?: unknown) => void }) => void
+  }> = [
+    {
+      name: 'missing exitCode',
+      emit: (dap): void => {
+        dap.event('exited', {})
+        dap.event('terminated')
+      },
+    },
+    {
+      name: '-1 connection-loss sentinel',
+      emit: (dap): void => {
+        dap.event('exited', { exitCode: -1 })
+        dap.event('terminated')
+      },
+    },
+    {
+      name: 'terminated without exited',
+      emit: (dap): void => {
+        dap.event('terminated')
+      },
+    },
+  ]
+
+  for (const scenario of cases) {
+    // Arrange
+    const outer = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bin-exit-')),
+    )
+    context.after(() => removeTestFolder(outer))
+    const sourcePath = join(outer, 'main.rs')
+    const binaryPath = join(outer, 'app')
+    await writeFile(sourcePath, 'fn main() {\n    println!("hi");\n}\n')
+    await writeFile(binaryPath, 'elf')
+    const env = await fakeLldbEditor()
+    context.after(() => env.host.dispose())
+    const dbg = new env.debuggerModule.VscodeRustLldbDebugger(
+      env.host,
+      env.editor as unknown as RustLldbEditorApi,
+      { canonicalizePath: async (path) => path, launchTimeoutMs: 5_000 },
+    )
+    const ended: Array<number | null> = []
+    const failed: StudyError[] = []
+    await dbg.launch(
+      {
+        runProfile: 'rust-bin',
+        runId: `run-${scenario.name}`,
+        workspace: outer,
+        cwd: outer,
+        environment: { PATH: '/usr/bin' },
+        adapterEnvironment: { PATH: '/usr/bin' },
+        lldbDapExecutable: '/usr/bin/lldb-dap',
+        executable: binaryPath,
+        args: ['list'],
+        stops: [
+          {
+            index: 0,
+            declaredPath: 'main.rs',
+            citedPath: 'main.rs',
+            realPath: sourcePath,
+            hash: sha256('fn main() {\n    println!("hi");\n}\n'),
+            line: 2,
+            column: 1,
+            inspections: [],
+          },
+        ],
+        initCommands: [],
+        citedSources: [],
+        onOutput: () => {},
+        onDeclaredStop: () => {},
+        onLearnerPause: () => {},
+        onResumed: () => {},
+        onEnded: (code) => ended.push(code),
+        onFailed: (err) => failed.push(err),
+      },
+      new AbortController().signal,
+    )
+
+    // Act
+    const dap = env.adapters[0]!
+    scenario.emit(dap)
+    await waitUntil(() => failed.length === 1, `failed on ${scenario.name}`)
+
+    // Assert
+    assert.deepEqual(ended, [], `${scenario.name} must not call onEnded`)
+    assert.equal(failed[0]?.code, 'RUST_BIN_FAILED')
+    assert.equal(failed[0]?.details?.reason, 'debugger-exited')
+  }
+})
+
+test('OwnedRustBinRun masks opaque CLI argument values across chunked stdout and stderr while keeping ordinary subcommands readable', async (context) => {
+  // Arrange
+  const fixture = await createRunFixture(context)
+  const config: RustBinConfiguration = {
+    ...fixture.config,
+    args: [
+      'list',
+      '--format',
+      'json',
+      '--token',
+      'demo-flag-val',
+      'cust-opaque-482910',
+    ],
+  }
+  const fakeDbg = createFakeDebugger()
+  const { spawner } = createFakeSpawner(fixture)
+  const recordedOutput: Array<{ channel: 'stdout' | 'stderr'; text: string }> =
+    []
+  const historySink: RustBinHistorySink = {
+    target: () => {},
+    output: (_at, channel, text) => recordedOutput.push({ channel, text }),
+    stop: () => {},
+    end: () => {},
+    flush: () => {},
+  }
+  const run = new OwnedRustBinRun({
+    runId: 'run-mask-args',
+    workspace: fixture.workspace,
+    configuration: config,
+    citedSources: [],
+    debugger: fakeDbg.debugger,
+    confirmRun: async () => true,
+    onConfirmed: () => historySink,
+    spawner,
+    buildClock: createLibraryClock(),
+    runClock: createManualRunClock(),
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: fixture.outer,
+    platform: 'darwin',
+    toolchainDeps: createToolchainStub(fixture.workspace),
+    resolvePrettyPrinter: async () => undefined,
+  })
+
+  // Act — echo opaque arg split across chunks on BOTH stdout and stderr
+  await run.prepare()
+  const launched = fakeDbg.getInput()
+  assert.ok(launched)
+  launched.onOutput('command list format json cust-opaque-', 'stdout')
+  launched.onOutput('482910 tok=demo-flag-val\n', 'stdout')
+  launched.onOutput('err cust-', 'stderr')
+  launched.onOutput('opaque-482910\n', 'stderr')
+  launched.onEnded(0)
+
+  // Assert — opaque arg and secret-flag value masked in both live tail and history sink; ordinary `list` and `json` preserved
+  const allRecorded = recordedOutput
+    .map((e) => `${e.channel}:${e.text}`)
+    .join('')
+  const tailText = run.view().outputTail.join('\n')
+  assert.equal(allRecorded.includes('cust-opaque-482910'), false)
+  assert.equal(allRecorded.includes('demo-flag-val'), false)
+  assert.equal(tailText.includes('cust-opaque-482910'), false)
+  assert.equal(tailText.includes('demo-flag-val'), false)
+  assert.equal(allRecorded.includes('command list format json [masked]'), true)
+  assert.equal(allRecorded.includes('stderr:err [masked]\n'), true)
 })

@@ -12,6 +12,7 @@ import {
 } from '../constants'
 import { ERROR_RECOVERY } from '../errors'
 import { rustBinHelp } from '../rustBinHelp'
+import { explainNodeHistorySchema } from '../schemas'
 
 /** Reads a file shipped inside the extension package (`dist/tests` -> package root). */
 function readPackaged(...segments: string[]): Promise<string> {
@@ -37,6 +38,7 @@ const RUST_BIN_RUN_MODULES = [
   'utils/checkRustBinCargoConfig.js',
   'utils/buildRustBinBinary.js',
   'utils/captureRustBinEnvironment.js',
+  'utils/formatRustBinArgsForModal.js',
   'utils/verifyRustBinCwd.js',
   'utils/resolveRustToolchain.js',
   'utils/runRustCommand.js',
@@ -106,6 +108,30 @@ test('rustBinHelp covers confirmation, build budget, save route, and error ancho
     ),
   )
   assert.doesNotMatch(text, /Cycle \d|Part 2|rust-bins\.v1/)
+
+  // Validate that save.example.arguments parses cleanly against explainNodeHistorySchema once placeholders are substituted.
+  const exampleArgs = {
+    ...help.save.example.arguments,
+    studyId:
+      '11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222',
+    content: {
+      ...help.save.example.arguments.content,
+      steps: help.save.example.arguments.content.steps.map((step) =>
+        step.reference.type === 'stop'
+          ? {
+              ...step,
+              reference: { ...step.reference, sourceHash: 'a'.repeat(64) },
+            }
+          : step,
+      ),
+    },
+  }
+  const parsedExample = explainNodeHistorySchema.safeParse(exampleArgs)
+  assert.equal(
+    parsedExample.success,
+    true,
+    parsedExample.success ? '' : parsedExample.error.message,
+  )
 })
 
 test('rust-bin recovery texts name the exact reason words produced by the rust-bin modules and journal allowlists', async () => {

@@ -1,4 +1,11 @@
-import { mkdtemp, open, realpath, rm, type FileHandle } from 'node:fs/promises'
+import {
+  lstat,
+  mkdtemp,
+  open,
+  realpath,
+  rm,
+  type FileHandle,
+} from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 
 import {
@@ -13,6 +20,7 @@ import { StudyError } from '../errors'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import { buildRustEnvironment } from './buildRustEnvironment'
+import { assertSafeRustBinCargoConfig } from './checkRustBinCargoConfig'
 import {
   compileRustEnvironmentRecorder,
   type RecorderCompile,
@@ -30,8 +38,12 @@ import {
   shortenRustCapturePaths,
 } from './rustRunnerRecordShared'
 import { systemErrorCode } from './systemErrorCode'
+import type { DirectoryIdentity } from './verifyRustBinCwd'
 
 const CAPTURE_FOLDER_PREFIX = '.codebook-rust-bin-environment-'
+
+/** Fallback `cfg(all())` runner config key paired with `target.<hostTriple>.runner` so any racing target change still invokes Codebook's recorder rather than the binary directly. */
+const CATCH_ALL_RUNNER_KEY = 'target."cfg(all())".runner'
 
 const RUNNER_CONFLICTS = [
   "several matching instances of `target.'cfg(..)'.runner`",
@@ -52,6 +64,7 @@ type CaptureRustBinEnvironmentDependencies = {
   spawner?: BuildSpawner
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
+  homeDirectory?: string
 }
 
 type CaptureBinInput = {
@@ -274,25 +287,58 @@ async function acceptOneBinRecord(
   return record
 }
 
-/** Removes the verified run-owned private folder, returning `undefined` on success or a sanitized system error code on failure. */
+/** Outcome of attempting to remove the run's verified private capture folder. */
+type CaptureFolderRemoveResult =
+  | { status: 'removed' }
+  | { status: 'ownership-lost'; issue: string }
+  | { status: 'failed'; issue: string }
+
+/** Verifies `folder` still holds the exact `{ dev, ino }` real directory created by `mkdtemp` before removing it, refusing to delete a replaced or symlinked path. */
 async function removePrivateCaptureFolder(
   folder: string,
-): Promise<string | undefined> {
+  expectedIdentity: DirectoryIdentity,
+): Promise<CaptureFolderRemoveResult> {
   try {
-    await rm(folder, { recursive: true, force: true })
-    return undefined
+    const stats = await lstat(folder, { bigint: true })
+    if (
+      !stats.isDirectory() ||
+      stats.dev !== expectedIdentity.dev ||
+      stats.ino !== expectedIdentity.ino
+    )
+      return {
+        status: 'ownership-lost',
+        issue:
+          'Codebook could not verify ownership of its private environment capture folder, so it did not remove it.',
+      }
   } catch (error) {
     const code = systemErrorCode(error)
-    return `Codebook could not remove its private environment capture folder (${code || 'unknown error'}).`
+    if (code === 'ENOENT') return { status: 'removed' }
+    return {
+      status: 'failed',
+      issue: `Codebook could not verify its private environment capture folder (${code || 'unknown error'}).`,
+    }
+  }
+  try {
+    await rm(folder, { recursive: true, force: true })
+    return { status: 'removed' }
+  } catch (error) {
+    const code = systemErrorCode(error)
+    return {
+      status: 'failed',
+      issue: `Codebook could not remove its private environment capture folder (${code || 'unknown error'}).`,
+    }
   }
 }
 
-/** Creates the private capture folder inside Cargo's target directory or throws a structured `sideEffects: 'none'` refusal. */
+/** Creates the private capture folder inside Cargo's target directory and records its `{ dev, ino }` identity immediately via `lstat`. */
 async function createBinCaptureFolder(
   targetDirectory: string,
-): Promise<string> {
+): Promise<{ folder: string; identity: DirectoryIdentity }> {
   try {
-    return await mkdtemp(join(targetDirectory, CAPTURE_FOLDER_PREFIX))
+    const folder = await mkdtemp(join(targetDirectory, CAPTURE_FOLDER_PREFIX))
+    const stats = await lstat(folder, { bigint: true })
+    if (!stats.isDirectory()) throw new Error('not a directory')
+    return { folder, identity: { dev: stats.dev, ino: stats.ino } }
   } catch (error) {
     const code = systemErrorCode(error)
     throw new StudyError(
@@ -366,7 +412,7 @@ async function recordCargoBinRun(
   deps: CaptureRustBinEnvironmentDependencies,
 ): Promise<RustRunnerRecord> {
   const runner = JSON.stringify([files.recorder, files.recordPath])
-  // Address the verified host triple specifically so Cargo selects Codebook's recorder with highest specificity; keep user CLI args out of `cargo run` argv and the temp record file.
+  // Configure both exact `target.<hostTriple>.runner` (host specificity, zero recompile on `target/debug/`) and `target."cfg(all())".runner` (catches any racing target change so the binary never runs outside Codebook's recorder); keep user CLI args out of `cargo run` argv and the temp record file.
   const runnerKey = `target.${input.plan.hostTriple}.runner`
   const end = await runRustCommand({
     executable: input.cargoExecutable,
@@ -375,6 +421,8 @@ async function recordCargoBinRun(
       ...input.selectionArgs,
       '--config',
       `${runnerKey}=${runner}`,
+      '--config',
+      `${CATCH_ALL_RUNNER_KEY}=${runner}`,
       '--',
     ],
     cwd: input.plan.workspace,
@@ -427,22 +475,48 @@ export async function captureRustBinEnvironment(
   input: CaptureBinInput,
   deps: CaptureRustBinEnvironmentDependencies = {},
 ): Promise<RustBinCapturedEnvironment> {
-  const folder = await createBinCaptureFolder(input.plan.targetDirectory)
-  const folderState: { handle: FileHandle | undefined; removed: boolean } = {
+  const { folder, identity } = await createBinCaptureFolder(
+    input.plan.targetDirectory,
+  )
+  const folderState: {
+    handle: FileHandle | undefined
+    removed: boolean
+    ownershipLost: boolean
+    lastIssue: string | undefined
+    inFlight: Promise<boolean> | undefined
+  } = {
     handle: undefined,
     removed: false,
+    ownershipLost: false,
+    lastIssue: undefined,
+    inFlight: undefined,
   }
   const closeRecordHandle = async (): Promise<void> => {
     const openHandle = folderState.handle
     folderState.handle = undefined
     if (openHandle) await openHandle.close().catch(() => undefined)
   }
+  const runSerializedCleanup = async (): Promise<boolean> => {
+    await closeRecordHandle()
+    const outcome = await removePrivateCaptureFolder(folder, identity)
+    if (outcome.status === 'removed') {
+      folderState.removed = true
+      folderState.lastIssue = undefined
+      return true
+    }
+    folderState.lastIssue = outcome.issue
+    if (outcome.status === 'ownership-lost') folderState.ownershipLost = true
+    return false
+  }
   const retryCleanup = async (): Promise<boolean> => {
     if (folderState.removed) return true
-    await closeRecordHandle()
-    const issue = await removePrivateCaptureFolder(folder)
-    if (!issue) folderState.removed = true
-    return folderState.removed
+    if (folderState.ownershipLost) return false
+    if (folderState.inFlight) return folderState.inFlight
+    const attempt = runSerializedCleanup().finally(() => {
+      if (folderState.inFlight === attempt) folderState.inFlight = undefined
+    })
+    folderState.inFlight = attempt
+    return attempt
   }
   input.onCaptureFolderCreated?.(retryCleanup)
   try {
@@ -455,18 +529,26 @@ export async function captureRustBinEnvironment(
       folders: [folder, canonicalFolder],
     }
     const recorder = await compileBinRecorder(input, folder, paths, deps)
+    // Re-check Cargo config immediately after recorder compilation so a config edit during `rustc` cannot select another runner or target.
+    await assertSafeRustBinCargoConfig(
+      input.plan.workspace,
+      input.plan.hostTriple,
+      {
+        env: deps.env,
+        homeDirectory: deps.homeDirectory,
+        stage: 'post-build',
+      },
+    )
     const accepted = await recordCargoBinRun(
       input,
       { recorder, recordPath, recordHandle },
       paths,
       deps,
     )
-    await closeRecordHandle()
-    const cleanupIssue = await removePrivateCaptureFolder(folder)
-    if (!cleanupIssue) folderState.removed = true
+    await retryCleanup()
     return {
       environment: accepted.environment,
-      ...(cleanupIssue ? { cleanupIssue } : {}),
+      ...(folderState.lastIssue ? { cleanupIssue: folderState.lastIssue } : {}),
       retryCleanup,
     }
   } catch (error) {

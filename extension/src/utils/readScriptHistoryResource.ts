@@ -2,6 +2,7 @@ import { NODE_SCRIPT_PROFILE } from '../constants'
 import type { NodeScriptHistoryTypes } from '../nodeScriptHistoryTypes'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
+import type { StudyService } from '../service'
 
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import {
@@ -37,6 +38,7 @@ export function readScriptHistoryResource(
   store: NodeHistoryStore<NodeScriptHistoryTypes>,
   studyId: string,
   suffix: string | undefined,
+  service?: StudyService,
 ): Promise<ResourceContent> {
   return readNodeRunHistoryResource(
     store,
@@ -44,5 +46,6 @@ export function readScriptHistoryResource(
     suffix,
     SCRIPT_RESOURCE_PROFILE,
     (summary, sealed) => nodeRunVerdicts(NODE_SCRIPT_PROFILE, summary, sealed),
+    service,
   )
 }

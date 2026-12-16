@@ -7,9 +7,11 @@ import {
   RUST_BIN_MAX_ARGS,
   RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS,
 } from '../constants'
+import { StudyError } from '../errors'
 import { rustBinConfigSchema } from '../rustBinConfigSchemas'
 import { cargoBinSelectionArgs } from '../utils/cargoBinSelectionArgs'
 import { formatRustBinArgsForModal } from '../utils/formatRustBinArgsForModal'
+import { createRustBinArgSanitizer } from '../utils/maskRustBinArgValues'
 
 const VALID_HASH = 'a'.repeat(64)
 
@@ -148,20 +150,36 @@ test('formatRustBinArgsForModal masks inline and next-arg secret values, hides p
   )
 })
 
-test('formatRustBinArgsForModal omits empty args cleanly and truncates oversized previews to the modal bound', () => {
+test('formatRustBinArgsForModal renders every argument in full within the modal bound and refuses oversized lists instead of hiding trailing flags', () => {
   // Arrange
   const identity = (text: string) => text
   const manyArgs = Array.from({ length: 20 }, (_, i) => `argument-number-${i}`)
+  const longSecretWithTrailingFlag = ['--token', 's'.repeat(900), '--dry-run']
+  const oversizedArgs = ['a'.repeat(600), 'b'.repeat(600), '--delete-all']
 
   // Act
   const empty = formatRustBinArgsForModal([], identity)
-  const long = formatRustBinArgsForModal(manyArgs, identity)
+  const full = formatRustBinArgsForModal(manyArgs, identity)
+  const maskedSecret = formatRustBinArgsForModal(
+    longSecretWithTrailingFlag,
+    identity,
+  )
 
-  // Assert
+  // Assert — every argument shown in full, never silently truncated
   assert.equal(empty, '')
-  assert.equal(long.startsWith(', 20 arguments ['), true)
-  const preview = long.slice(', 20 arguments '.length)
+  assert.equal(full.startsWith(', 20 arguments ['), true)
+  assert.equal(full.includes('"argument-number-19"'), true)
+  const preview = full.slice(', 20 arguments '.length)
   assert.equal(preview.length <= RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS, true)
+  assert.equal(maskedSecret, ', 3 arguments ["--token", [masked], "--dry-run"]')
+  assert.throws(
+    () => formatRustBinArgsForModal(oversizedArgs, identity),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'args-preview-too-long' &&
+      error.details?.sideEffects === 'none',
+  )
 })
 
 test('cargoBinSelectionArgs adds package, bin, and per-package profile.dev debuginfo overrides including macOS split-debuginfo', () => {
@@ -198,5 +216,39 @@ test('cargoBinSelectionArgs adds package, bin, and per-package profile.dev debug
   assert.equal(
     linuxArgs.some((arg) => arg.includes('split-debuginfo')),
     false,
+  )
+})
+
+test('createRustBinArgSanitizer masks inline secret flags, opaque inline/positional values, and standalone secret values while keeping plain keywords and flags readable', () => {
+  // Arrange
+  const hideRoots = (text: string) =>
+    text.replaceAll('/Users/dev/repo', '<workspace>')
+  const args = [
+    'list',
+    '--format=json',
+    '--api-key=inline-val-1',
+    '--token:colon-val-2',
+    '--token=',
+    '--tenant=cust-482910',
+    '--password',
+    'pw-next-val',
+    'acct-998811',
+  ]
+
+  // Act
+  const sanitize = createRustBinArgSanitizer(hideRoots, args)
+  const plainOnly = createRustBinArgSanitizer(hideRoots, [
+    'list',
+    '--format=json',
+    '--no-color',
+  ])
+
+  // Assert
+  assert.equal(plainOnly, hideRoots)
+  assert.equal(
+    sanitize(
+      'root=/Users/dev/repo cmd=list fmt=json k=inline-val-1 t=colon-val-2 u=cust-482910 p=pw-next-val a=acct-998811',
+    ),
+    'root=<workspace> cmd=list fmt=json k=[masked] t=[masked] u=[masked] p=[masked] a=[masked]',
   )
 })

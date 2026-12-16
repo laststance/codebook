@@ -4,6 +4,13 @@ import type { ResourceContent } from '../resources'
 import { readJsonPage } from './readJsonPage'
 import { withKnownNodeHistory } from './withKnownNodeHistory'
 
+/** Pages one JSON resource value (masked via `readMaskedJsonPage` when served through `StudyService`, or `readJsonPage` in direct store tests). */
+export type HistoryJsonPager = (
+  baseUri: string,
+  value: unknown,
+  page?: string,
+) => ResourceContent
+
 /**
  * Tells whether a history resource suffix names the learning material, with or without a page cursor.
  * @param suffix - What follows the history id in the URI.
@@ -23,6 +30,7 @@ export function isLearningMaterialSuffix(suffix: string | undefined): boolean {
  * @param store - The profile's store.
  * @param studyId - The history's study id.
  * @param suffix - The `learning-material` suffix, with its optional page cursor.
+ * @param pageJson - Pager used to mask and slice the JSON payload (defaults to {@link readJsonPage}).
  * @returns The material's first or requested page.
  * @throws `NOT_FOUND` for an id without a history folder.
  * @example await readLearningMaterialResource(store, studyId, 'learning-material')
@@ -33,11 +41,12 @@ export async function readLearningMaterialResource(
   },
   studyId: string,
   suffix: string,
+  pageJson: HistoryJsonPager = readJsonPage,
 ): Promise<ResourceContent> {
   const material = await withKnownNodeHistory(store, studyId, () =>
     store.readLearningMaterial(studyId),
   )
-  return readJsonPage(
+  return pageJson(
     `codebook://node-history/${studyId}/learning-material`,
     material ?? {
       studyId,

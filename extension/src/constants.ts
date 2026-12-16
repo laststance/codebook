@@ -2134,8 +2134,8 @@ export const RUST_BIN_MAX_ARGS = 32
 export const RUST_BIN_ARG_MAX_CHARS = 1_024
 /** Maximum total UTF-8 byte length across all CLI arguments in a `rust-bin` declaration. */
 export const RUST_BIN_ARGS_MAX_BYTES = 8_192
-/** Maximum character length of the redacted argument preview shown inside a `rust-bin` confirmation modal. */
-export const RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS = 320
+/** Maximum character length of the full redacted argument preview shown inside a `rust-bin` confirmation modal; longer previews are refused before confirmation so no trailing option is ever hidden. */
+export const RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS = 1_024
 /** Maximum size in bytes of a `.cargo/config.toml` or `.cargo/config` file inspected before a `rust-bin` build. */
 export const RUST_BIN_CARGO_CONFIG_MAX_BYTES = 1024 * 1024
 /** Maximum length of a `rustc -vV` host target triple. */
@@ -2302,6 +2302,7 @@ export const RUST_BIN_FAILURE_REASONS = [
   'outside-package',
   'cross-target',
   'cargo-config-unreadable',
+  'args-preview-too-long',
   'binary-outside-target',
   'build-error',
   'timeout',

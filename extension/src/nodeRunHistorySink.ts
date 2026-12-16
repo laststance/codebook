@@ -292,7 +292,8 @@ export abstract class NodeRunHistorySinkBase<
     this.cancelFlush?.()
     this.cancelFlush = undefined
     if (!pending) return
-    const text = redactSecretText(pending.text)
+    // Re-apply sanitize across the whole coalesced chunk run so a root or sensitive CLI argument split across chunks is caught whole before persisting.
+    const text = redactSecretText(this.input.sanitize(pending.text))
     for (
       let start = 0;
       start < text.length;

@@ -18,6 +18,7 @@ import {
   assertSafeRustBinCargoConfig,
   probeRustHostTriple,
 } from './checkRustBinCargoConfig'
+import { formatRustBinArgsForModal } from './formatRustBinArgsForModal'
 import { isInsideFolder } from './isInsideFolder'
 import type { CheckedRustStop } from './planRustTestExecution'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
@@ -88,6 +89,8 @@ export type RustBinExecutionPlan = {
   }
   cwd: CheckedRustBinCwd
   args: readonly string[]
+  /** Full redacted modal preview clause verified within `RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS` before confirmation. */
+  argsPreview: string
   stops: CheckedRustStop[]
   /** Workspace packages owning the binary or any declared stop, compiled with full unstripped dev debuginfo. */
   debugInfoPackages: string[]
@@ -99,6 +102,7 @@ type PlanRustBinDependencies = {
   clock?: BuildClock
   env?: NodeJS.ProcessEnv
   homeDirectory?: string
+  hideRoots?: (text: string) => string
 }
 
 /** Builds a structured `RUST_BIN_SOURCE_REFUSED` error with `sideEffects: 'none'`. */
@@ -295,12 +299,13 @@ async function readWorkspaceBinPackages(
   return collectCargoWorkspaceMembers(metadata, workspaceRoot, resolveBinMember)
 }
 
-/** Computes the set of feature names enabled transitively by `[features] default` in one package. */
+/** Computes the set of feature names enabled transitively by `[features] default` in one package (including `'default'` itself when declared). */
 function defaultEnabledFeatures(
   features: Readonly<Record<string, readonly string[]>>,
 ): Set<string> {
   const enabled = new Set<string>()
-  const queue: string[] = [...(features.default ?? [])]
+  if (!Object.prototype.hasOwnProperty.call(features, 'default')) return enabled
+  const queue: string[] = ['default']
   while (queue.length > 0) {
     const entry = queue.pop()
     if (!entry || enabled.has(entry)) continue
@@ -470,6 +475,11 @@ export async function planRustBinExecution(
 ): Promise<RustBinExecutionPlan> {
   signal.throwIfAborted()
   const workspaceRoot = await realpath(workspace)
+  // Verify the confirmation modal can render every redacted argument in full before probing Cargo or showing the dialog.
+  const argsPreview = formatRustBinArgsForModal(
+    configuration.args,
+    deps.hideRoots ?? ((text: string) => text),
+  )
   const cwd = await verifyRustBinCwd(workspaceRoot, configuration.cwd)
   const declaredStops = [
     { ...configuration.source, inspections: configuration.inspections },
@@ -529,6 +539,7 @@ export async function planRustBinExecution(
     },
     cwd,
     args: [...configuration.args],
+    argsPreview,
     stops,
     debugInfoPackages: [...debugInfoPackages],
   }

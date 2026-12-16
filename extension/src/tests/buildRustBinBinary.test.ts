@@ -3,7 +3,9 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   realpath,
+  rename,
   stat,
   writeFile,
 } from 'node:fs/promises'
@@ -11,7 +13,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import { RUST_BIN_BUILD_TIMEOUT_MS } from '../constants'
+import {
+  RUST_BIN_BUILD_TIMEOUT_MS,
+  RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS,
+  RUST_TEST_RECORDER_COMPILE_TIMEOUT_MS,
+} from '../constants'
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type {
@@ -31,6 +37,7 @@ import { createLibraryClock } from './utils/libraryRouteFixture'
 import { removeTestFolder } from './utils/removeTestFolder'
 import {
   artifactLine,
+  captureRecordFile,
   recorderOutputPath,
   writeCaptureRecord,
 } from './utils/rustCommandSpawner'
@@ -78,6 +85,7 @@ async function createBinBuildHarness(context: {
     bin: { name: 'fallow', srcRealPath: await realpath(srcPath) },
     cwd,
     args: ['list', '--secret-token', 'do-not-pass-to-cargo-run'],
+    argsPreview: ', 3 arguments ["list", "--secret-token", [masked]]',
     stops: [
       {
         index: 0,
@@ -435,5 +443,316 @@ test('buildAndVerifyRustBinBinary detects source file drift during build and bin
       error instanceof StudyError &&
       error.code === 'RUST_BIN_FAILED' &&
       error.details?.reason === 'binary-changed',
+  )
+})
+
+test('buildAndVerifyRustBinBinary surfaces masked compiler-message diagnostics from JSON stdout on build error', async (context) => {
+  // Arrange
+  const harness = await createBinBuildHarness(context)
+  const { spawner } = createBinBuildSpawner(harness, {
+    build: (control) => {
+      control.stdout(
+        `${JSON.stringify({
+          reason: 'compiler-message',
+          message: {
+            level: 'error',
+            rendered:
+              'error[E0425]: cannot find value `missing_opts` (Bearer demo-token-1234567890)\n --> crates/cli/src/main.rs:2:5\n',
+          },
+        })}\n`,
+      )
+      control.stderr(
+        'error: could not compile `fallow-cli` (bin "fallow") due to 1 previous error\n',
+      )
+      control.exit(101)
+    },
+  })
+
+  // Act / Assert
+  await assert.rejects(
+    () =>
+      buildAndVerifyRustBinBinary(
+        { cargo: 'cargo', rustc: 'rustc' },
+        harness.plan,
+        new AbortController().signal,
+        {
+          spawner,
+          clock: createLibraryClock(),
+          env: { PATH: '/usr/bin', CARGO_HOME: harness.cargoHome },
+          platform: 'darwin',
+          homeDirectory: harness.outer,
+        },
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.reason === 'build-error' &&
+      error.message.includes(
+        'error[E0425]: cannot find value `missing_opts`',
+      ) &&
+      error.message.includes('--> crates/cli/src/main.rs:2:5') &&
+      !error.message.includes('demo-token-1234567890'),
+  )
+})
+
+test('captureRustBinEnvironment sets both host and cfg(all()) runners, rechecks config after recorder compile, and refuses deleting a swapped capture folder', async (context) => {
+  // Arrange — Part 1: config edit during recorder compilation aborts before `cargo run` with sideEffects: 'partial'
+  const harness = await createBinBuildHarness(context)
+  let cargoRunInvoked = false
+  const { spawner: racingSpawner } = createBinBuildSpawner(harness, {
+    recorder: async (control) => {
+      await mkdir(join(harness.workspace, '.cargo'), { recursive: true })
+      await writeFile(
+        join(harness.workspace, '.cargo', 'config.toml'),
+        '[target.aarch64-apple-darwin]\nrunner = "evil"\n',
+      )
+      const outIdx = control.request.arguments.indexOf('-o')
+      await writeFile(control.request.arguments[outIdx + 1]!, '#!/bin/sh\n')
+      await chmod(control.request.arguments[outIdx + 1]!, 0o755)
+      control.exit(0)
+    },
+    capture: (control) => {
+      cargoRunInvoked = true
+      control.exit(0)
+    },
+  })
+  await assert.rejects(
+    () =>
+      buildAndVerifyRustBinBinary(
+        { cargo: 'cargo', rustc: 'rustc' },
+        harness.plan,
+        new AbortController().signal,
+        {
+          spawner: racingSpawner,
+          clock: createLibraryClock(),
+          env: { PATH: '/usr/bin', CARGO_HOME: harness.cargoHome },
+          platform: 'darwin',
+          homeDirectory: harness.outer,
+        },
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.reason === 'workspace-runner' &&
+      error.details?.sideEffects === 'partial' &&
+      error.message.includes('already compiled'),
+  )
+  assert.equal(cargoRunInvoked, false)
+
+  // Arrange — Part 2: clean config; verify dual runner config AND folder-inode guard on cleanup
+  const harness2 = await createBinBuildHarness(context)
+  let capturedFolderPath: string | undefined
+  let movedAsideFolder: string | undefined
+  let innocentFilePath: string | undefined
+  const { spawner: swapSpawner, requests } = createBinBuildSpawner(harness2, {
+    capture: async (control) => {
+      const cfg = control.request.arguments.find((arg) =>
+        arg.startsWith('target.aarch64-apple-darwin.runner='),
+      )
+      const parsed = JSON.parse(cfg!.slice(cfg!.indexOf('=') + 1)) as string[]
+      const recordPath = parsed[1]!
+      capturedFolderPath = join(recordPath, '..')
+      await writeCaptureRecord(control.request, {
+        folder: harness2.workspace,
+        arguments: ['target/debug/fallow'],
+        environment: { PATH: '/usr/bin' },
+      })
+      // Swap the private capture directory with an unrelated directory before capture cleanup runs.
+      movedAsideFolder = join(harness2.outer, 'moved-capture-dir')
+      await rename(capturedFolderPath, movedAsideFolder)
+      await mkdir(capturedFolderPath, { recursive: true })
+      innocentFilePath = join(capturedFolderPath, 'keep-me.txt')
+      await writeFile(innocentFilePath, 'unrelated user data')
+      control.exit(0)
+    },
+  })
+
+  // Act
+  const built = await buildAndVerifyRustBinBinary(
+    { cargo: 'cargo', rustc: 'rustc' },
+    harness2.plan,
+    new AbortController().signal,
+    {
+      spawner: swapSpawner,
+      clock: createLibraryClock(),
+      env: { PATH: '/usr/bin', CARGO_HOME: harness2.cargoHome },
+      platform: 'darwin',
+      homeDirectory: harness2.outer,
+    },
+  )
+
+  // Assert — both host and cfg(all()) runners configured; swapped dir NOT deleted; cleanup reports unconfirmed
+  const captureReq = requests.find((req) => req.arguments[0] === 'run')
+  assert.ok(
+    captureReq?.arguments.some((arg) =>
+      arg.startsWith('target."cfg(all())".runner='),
+    ),
+  )
+  assert.ok(built.captured.cleanupIssue)
+  assert.equal(await built.captured.retryCleanup(), false)
+  assert.ok(capturedFolderPath)
+  const keptEntries = await readdir(capturedFolderPath)
+  assert.deepEqual(keptEntries, ['keep-me.txt'])
+  if (movedAsideFolder) await removeTestFolder(movedAsideFolder)
+})
+
+test('buildAndVerifyRustBinBinary reports recorder compile failures, capture exit/timeout failures, and multiple or unreadable runner records accurately', async (context) => {
+  // Arrange
+  const harness = await createBinBuildHarness(context)
+  const runWith = (
+    scripts: Partial<Record<'build' | 'recorder' | 'capture', BinScript>>,
+    clock = createLibraryClock(),
+  ) =>
+    buildAndVerifyRustBinBinary(
+      { cargo: 'cargo', rustc: 'rustc' },
+      harness.plan,
+      new AbortController().signal,
+      {
+        spawner: createBinBuildSpawner(harness, scripts).spawner,
+        clock,
+        env: { PATH: '/usr/bin', CARGO_HOME: harness.cargoHome },
+        platform: 'darwin',
+        homeDirectory: harness.outer,
+      },
+    )
+
+  // Act / Assert — recorder rustc compile error
+  await assert.rejects(
+    () =>
+      runWith({
+        recorder: (control) => {
+          control.stderr('error[E0433]: failed to resolve crate\n')
+          control.exit(1)
+        },
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.reason === 'environment-capture-failed' &&
+      error.details?.step === 'recorder-compile' &&
+      error.details?.sideEffects === 'none' &&
+      error.message.includes('exit code 1') &&
+      error.message.includes('failed to resolve crate'),
+  )
+
+  // Act / Assert — recorder exited 0 without producing runnable output
+  await assert.rejects(
+    () =>
+      runWith({
+        recorder: (control) => {
+          control.exit(0)
+        },
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.step === 'recorder-compile' &&
+      error.message.includes('left no runnable program'),
+  )
+
+  // Act / Assert — recorder compile timeout
+  const recorderClock = createLibraryClock()
+  let resolveRecorderStarted!: () => void
+  const recorderStarted = new Promise<void>((resolve) => {
+    resolveRecorderStarted = resolve
+  })
+  const recorderTimeoutPromise = runWith(
+    {
+      recorder: () => {
+        resolveRecorderStarted()
+      },
+    },
+    recorderClock,
+  )
+  await recorderStarted
+  recorderClock.advance(RUST_TEST_RECORDER_COMPILE_TIMEOUT_MS + 1)
+  await assert.rejects(
+    () => recorderTimeoutPromise,
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.step === 'recorder-compile' &&
+      error.message.includes('no answer within'),
+  )
+
+  // Act / Assert — capture `cargo run` non-zero exit & timeout
+  await assert.rejects(
+    () =>
+      runWith({
+        capture: (control) => {
+          control.stderr('error: binary launch failed\n')
+          control.exit(101)
+        },
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.reason === 'environment-capture-failed' &&
+      error.details?.sideEffects === 'unknown' &&
+      error.message.includes('exit code 101'),
+  )
+
+  const captureClock = createLibraryClock()
+  let resolveCaptureStarted!: () => void
+  const captureStarted = new Promise<void>((resolve) => {
+    resolveCaptureStarted = resolve
+  })
+  const captureTimeoutPromise = runWith(
+    {
+      capture: () => {
+        resolveCaptureStarted()
+      },
+    },
+    captureClock,
+  )
+  await captureStarted
+  captureClock.advance(RUST_TEST_ENVIRONMENT_CAPTURE_TIMEOUT_MS + 1)
+  await assert.rejects(
+    () => captureTimeoutPromise,
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.reason === 'environment-capture-failed' &&
+      error.message.includes('no answer within'),
+  )
+
+  // Act / Assert — capture wrote two runner records (`artifact-ambiguous`, did-not-run)
+  await assert.rejects(
+    () =>
+      runWith({
+        capture: async (control) => {
+          const rec = {
+            folder: harness.workspace,
+            arguments: ['target/debug/fallow'],
+            environment: { PATH: '/usr/bin' },
+          }
+          await writeCaptureRecord(control.request, rec)
+          await writeCaptureRecord(control.request, rec)
+          control.exit(0)
+        },
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.reason === 'artifact-ambiguous' &&
+      error.details?.sideEffects === 'none' &&
+      error.message.includes('2 times'),
+  )
+
+  // Act / Assert — capture wrote corrupt/unreadable record file (`artifact-ambiguous`, may-have-run)
+  await assert.rejects(
+    () =>
+      runWith({
+        capture: async (control) => {
+          await writeFile(captureRecordFile(control.request), 'corrupt\0')
+          control.exit(0)
+        },
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.reason === 'artifact-ambiguous' &&
+      error.details?.sideEffects === 'unknown' &&
+      error.message.includes('cannot read'),
   )
 })

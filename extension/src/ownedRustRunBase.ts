@@ -97,6 +97,10 @@ type RustRunProfileConfig = {
   runTimeoutMs: number
   subjectNoun: 'test' | 'binary'
   failureCode: 'RUST_TEST_FAILED' | 'RUST_BIN_FAILED'
+  /** Optional profile-specific sanitizer layered on top of private-root hiding for recorded output and captured debugger values (for example `rust-bin` CLI argument masking). */
+  sanitizeText?: (
+    hideRoots: (text: string) => string,
+  ) => (text: string) => string
 }
 
 /**
@@ -114,6 +118,9 @@ export abstract class OwnedRustRunBase<
   protected readonly terminalSlot = new ProcessOutputTerminalSlot()
   protected readonly runAbort = new AbortController()
   protected readonly runningLimit: RunningTimeLimit
+  /** Private-root hider alone (used for learner confirmation previews where non-secret positional args must stay visible). */
+  protected readonly privateRootHider: (text: string) => string
+  /** Combined text sanitizer (private roots + optional profile sanitizer) applied to output tails, history output, and live debugger captures. */
   protected readonly hideRoots: (text: string) => string
   protected readonly outputTail: RustOutputTail
   protected readonly stops: RustTestStop[]
@@ -150,9 +157,12 @@ export abstract class OwnedRustRunBase<
       baseDeps.configuration.source,
       ...(baseDeps.configuration.additionalStops ?? []),
     ].map((stop, index) => ({ index, path: stop.path, line: stop.line }))
-    this.hideRoots = baseDeps.privateRoots
+    this.privateRootHider = baseDeps.privateRoots
       ? createRootHider(baseDeps.privateRoots)
       : (text): string => text
+    this.hideRoots = profile.sanitizeText
+      ? profile.sanitizeText(this.privateRootHider)
+      : this.privateRootHider
     this.outputTail = createRustOutputTail(this.hideRoots, (line, channel) =>
       this.tellHistory((history) =>
         history.output(this.elapsedSinceLaunchMs(), channel, line),

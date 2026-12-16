@@ -16,6 +16,7 @@ import {
   RUST_LLDB_LAUNCH_TOKEN_TTL_MS,
 } from './constants'
 import { isProcessGroupGone } from './utils/isProcessGroupGone'
+import { isUnchangedFile } from './utils/isUnchangedFile'
 import {
   LldbSessionGate,
   type LldbGateNotice,
@@ -478,8 +479,19 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     this.settleHeldConfigurationDone()
   }
 
-  /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held, and re-verifies `cwdIdentity` synchronously before forwarding. */
+  /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held, and re-verifies both `programIdentity` and `cwdIdentity` synchronously before forwarding. */
   private forwardSealedLaunch(request: DebugProtocol.Request): void {
+    if (
+      this.expected.programIdentity &&
+      !isUnchangedFile(this.expected.program, this.expected.programIdentity)
+    ) {
+      this.expected.onGateNotice?.({ kind: 'binary-changed' })
+      this.answerWithError(
+        request,
+        'Compiled binary changed after it was checked; Codebook did not start it.',
+      )
+      return
+    }
     if (
       this.expected.cwdIdentity &&
       !isUnchangedDirectory(this.expected.cwd, this.expected.cwdIdentity)

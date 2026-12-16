@@ -2,6 +2,7 @@ import { RUST_BIN_PROFILE } from '../constants'
 import type { NodeHistoryStore } from '../nodeTestHistoryStore'
 import type { ResourceContent } from '../resources'
 import type { RustBinHistoryTypes } from '../rustBinHistoryTypes'
+import type { StudyService } from '../service'
 
 import { maskSavedOutputEntries } from './maskSavedOutputEntries'
 import {
@@ -34,6 +35,7 @@ export function readRustBinHistoryResource(
   store: NodeHistoryStore<RustBinHistoryTypes>,
   studyId: string,
   suffix: string | undefined,
+  service?: StudyService,
 ): Promise<ResourceContent> {
   return readNodeRunHistoryResource(
     store,
@@ -41,5 +43,6 @@ export function readRustBinHistoryResource(
     suffix,
     RUST_BIN_RESOURCE_PROFILE,
     (summary, sealed) => nodeRunVerdicts(RUST_BIN_PROFILE, summary, sealed),
+    service,
   )
 }

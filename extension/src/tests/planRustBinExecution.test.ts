@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
+import { RUST_TEST_METADATA_TIMEOUT_MS } from '../constants'
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
@@ -449,4 +450,210 @@ test('verifyRustBinCwd refuses symlink escapes and non-directories, and assertRu
       error.details?.reason === 'cwd-changed',
   )
   await removeTestFolder(movedAside)
+})
+
+test('planRustBinExecution accepts required-features ["default"] when default = [] and refuses oversized modal args preview before probing Cargo', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  const metadataJson = JSON.stringify({
+    packages: [
+      {
+        id: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
+        name: 'fallow-cli',
+        manifest_path: join(fixture.root, 'crates/cli/Cargo.toml'),
+        features: { default: [] },
+        targets: [
+          {
+            name: 'fallow',
+            kind: ['bin'],
+            src_path: join(fixture.root, 'crates/cli/src/main.rs'),
+            'required-features': ['default'],
+          },
+        ],
+      },
+    ],
+    workspace_members: ['path+file:///ws/crates/cli#fallow-cli@0.1.0'],
+    target_directory: join(fixture.root, 'target'),
+    workspace_root: fixture.root,
+  })
+  const { spawner } = createPlannerSpawner(metadataJson)
+  const deps = {
+    spawner,
+    clock: createLibraryClock(),
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: dirname(fixture.root),
+  }
+
+  // Act — empty `default = []` satisfies `required-features = ["default"]`
+  const plan = await planRustBinExecution(
+    fixture.root,
+    { cargo: 'cargo', rustc: 'rustc' },
+    makeConfig(fixture, { args: ['list', '--format', 'json'] }),
+    new AbortController().signal,
+    deps,
+  )
+
+  // Assert
+  assert.equal(plan.bin.name, 'fallow')
+  assert.equal(plan.argsPreview, ', 3 arguments ["list", "--format", "json"]')
+
+  // Act / Assert — oversized args preview is refused before confirmation so no trailing flag can be hidden
+  let spawnedForOversized = false
+  await assert.rejects(
+    () =>
+      planRustBinExecution(
+        fixture.root,
+        { cargo: 'cargo', rustc: 'rustc' },
+        makeConfig(fixture, {
+          args: ['x'.repeat(600), 'y'.repeat(600), '--delete-all'],
+        }),
+        new AbortController().signal,
+        {
+          ...deps,
+          spawner: (req) => {
+            spawnedForOversized = true
+            return spawner(req)
+          },
+        },
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'args-preview-too-long' &&
+      error.details?.sideEffects === 'none',
+  )
+  assert.equal(spawnedForOversized, false)
+})
+
+test('planRustBinExecution reports cargo metadata cancellation, timeout with rustup output, and non-zero exit failures cleanly', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  const baseDeps = {
+    clock: createLibraryClock(),
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: dirname(fixture.root),
+  }
+  const makeMetadataSpawner = (
+    onMetadata: (control: {
+      stderr: (line: string) => void
+      exit: (code: number | null) => void
+    }) => void,
+  ): BuildSpawner => {
+    const base = createPlannerSpawner(fixture.metadataJson())
+    return (request) => {
+      if (request.arguments[0] !== 'metadata') return base.spawner(request)
+      let resolveExit!: (exit: BuildProcessExit) => void
+      let resolveGone!: () => void
+      const exited = new Promise<BuildProcessExit>((resolve) => {
+        resolveExit = resolve
+      })
+      const treeGone = new Promise<void>((resolve) => {
+        resolveGone = resolve
+      })
+      let done = false
+      const finish = (code: number | null): void => {
+        if (done) return
+        done = true
+        resolveExit({ code, signal: null })
+        resolveGone()
+      }
+      queueMicrotask(() =>
+        onMetadata({
+          stderr: (line) => request.onOutput(line, 'stderr'),
+          exit: finish,
+        }),
+      )
+      return {
+        pid: 5155,
+        exited,
+        treeGone,
+        signalTree: (): void => finish(null),
+        isTreeGone: () => done,
+      }
+    }
+  }
+
+  // Act / Assert — cancellation during metadata
+  const cancelController = new AbortController()
+  let resolveCancelMetaStarted!: () => void
+  const cancelMetaStarted = new Promise<void>((resolve) => {
+    resolveCancelMetaStarted = resolve
+  })
+  const cancelPromise = planRustBinExecution(
+    fixture.root,
+    { cargo: 'cargo', rustc: 'rustc' },
+    makeConfig(fixture),
+    cancelController.signal,
+    {
+      ...baseDeps,
+      spawner: makeMetadataSpawner(() => {
+        resolveCancelMetaStarted()
+      }),
+    },
+  )
+  await cancelMetaStarted
+  cancelController.abort()
+  await assert.rejects(
+    () => cancelPromise,
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.reason === 'cancelled' &&
+      error.details?.cleanupConfirmed === true,
+  )
+
+  // Act / Assert — timeout during metadata with rustup toolchain install stderr
+  const timeoutClock = createLibraryClock()
+  let resolveTimeoutMetaStarted!: () => void
+  const timeoutMetaStarted = new Promise<void>((resolve) => {
+    resolveTimeoutMetaStarted = resolve
+  })
+  const timeoutPromise = planRustBinExecution(
+    fixture.root,
+    { cargo: 'cargo', rustc: 'rustc' },
+    makeConfig(fixture),
+    new AbortController().signal,
+    {
+      ...baseDeps,
+      clock: timeoutClock,
+      spawner: makeMetadataSpawner((control) => {
+        control.stderr('info: syncing channel updates for 1.100.0\n')
+        resolveTimeoutMetaStarted()
+      }),
+    },
+  )
+  await timeoutMetaStarted
+  timeoutClock.advance(RUST_TEST_METADATA_TIMEOUT_MS + 1)
+  await assert.rejects(
+    () => timeoutPromise,
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_BUILD_FAILED' &&
+      error.details?.reason === 'timeout' &&
+      error.details?.stage === 'metadata' &&
+      Array.isArray(error.details?.rustupOutput),
+  )
+
+  // Act / Assert — non-zero metadata exit reports metadata-failed with stderr detail
+  await assert.rejects(
+    () =>
+      planRustBinExecution(
+        fixture.root,
+        { cargo: 'cargo', rustc: 'rustc' },
+        makeConfig(fixture),
+        new AbortController().signal,
+        {
+          ...baseDeps,
+          spawner: makeMetadataSpawner((control) => {
+            control.stderr('error: failed to parse manifest at Cargo.toml\n')
+            control.exit(101)
+          }),
+        },
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'metadata-failed' &&
+      error.message.includes('failed to parse manifest'),
+  )
 })

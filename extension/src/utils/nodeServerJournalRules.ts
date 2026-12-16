@@ -420,6 +420,43 @@ const SCRIPT_ENTRY_RULES: {
   },
 }
 
+/** Verifies a Rust `end` entry's `stopsReached` and `stopsNotReached` lists stay within declared stops, do not duplicate or overlap, and do not claim a stop unreached after a recorded `stop` hit. */
+function assertConsistentRustEndStops(
+  progress: NodeServerJournalProgress,
+  entry: {
+    stopsReached: readonly number[]
+    stopsNotReached: readonly number[]
+  },
+  header: RuleHeader,
+  subject: string,
+): void {
+  const stopCount = header.declaredStops.length
+  const reached = new Set<number>()
+  for (const index of entry.stopsReached) {
+    if (index >= stopCount)
+      throw new Error(`${subject} end names an undeclared reached stop.`)
+    if (reached.has(index))
+      throw new Error(`${subject} end lists a reached stop twice.`)
+    reached.add(index)
+  }
+  const notReached = new Set<number>()
+  for (const index of entry.stopsNotReached) {
+    if (index >= stopCount)
+      throw new Error(`${subject} end names an undeclared unreached stop.`)
+    if (notReached.has(index))
+      throw new Error(`${subject} end lists an unreached stop twice.`)
+    if (reached.has(index))
+      throw new Error(
+        `${subject} end marks the same stop as both reached and not reached.`,
+      )
+    if ((progress.hitsByStop.get(index) ?? 0) > 0)
+      throw new Error(
+        `${subject} end marks a stop with recorded hits as not reached.`,
+      )
+    notReached.add(index)
+  }
+}
+
 /** Shared target + end rules for Rust run journals (`rust-test` and `rust-bin`). */
 function rustEndClosedEntryRules(subject: string, runNoun: 'test' | 'binary') {
   return {
@@ -439,8 +476,14 @@ function rustEndClosedEntryRules(subject: string, runNoun: 'test' | 'binary') {
     },
     end: (
       progress: NodeServerJournalProgress,
-      entry: { kind: 'exited' | 'stopped' | 'failed' },
+      entry: {
+        kind: 'exited' | 'stopped' | 'failed'
+        stopsReached: readonly number[]
+        stopsNotReached: readonly number[]
+      },
+      header: RuleHeader,
     ): void => {
+      assertConsistentRustEndStops(progress, entry, header, subject)
       progress.hasEnd = true
       // Only the process's own natural exit counts as an observed result.
       if (entry.kind === 'exited') progress.hasObservedResult = true

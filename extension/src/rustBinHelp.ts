@@ -24,7 +24,7 @@ function rustBinSaveHelp() {
       'What Cargo resolved: the workspace package, binary target name, working directory (`cwd`), argument count (`argCount`, never raw positional CLI argument values), and the default toolchain versions of `cargo`, `rustc` and `lldb-dap` as `codebook_status` reports them.',
       'Each output line the binary wrote, with secrets masked, private folders hidden as `<workspace>` or `~`, terminal escape sequences stripped, and each line keeping its stdout/stderr channel.',
       'At each declared stop: the verified executed `.rs` source, up to 16 stack frames, and every local of the stopped function with declared fields opened (summaries nested at most three levels when toolchain formatters support it). Caller frames carry their function name and location with no values.',
-      'The end: natural exit code from DAP `exited` (`0`, non-zero, or `null` when unreported), or that the run was stopped or failed (allowlisted error code and reason word only).',
+      "The end: natural nonnegative exit code from DAP `exited` (`0` or non-zero; a missing code, LLDB's `-1` connection-loss sentinel, or session termination without `exited` fails the run as `debugger-exited`), or that the run was stopped or failed (allowlisted error code and reason word only).",
     ],
     complete:
       'A replay is complete when Cargo target metadata was recorded, every declared stop was reached with its verified source and locals snapshot, and the binary exited naturally (both exit 0 and non-zero exit codes count as complete observed results).',
@@ -53,6 +53,44 @@ function rustBinSaveHelp() {
       arguments: {
         studyId: '<the id at the end of rustBin.historyUri>',
         expectedRevision: 0,
+        content: {
+          question: 'How does my-cli parse arguments and format its output?',
+          title: 'Tracing my-cli argument handling',
+          summary:
+            'The binary validates its CLI options at the declared stop, formats the result, and exits cleanly.',
+          participants: [
+            { id: 'cli', label: 'CLI entry' },
+            { id: 'runner', label: 'Command handler' },
+          ],
+          steps: [
+            {
+              id: 'step-1',
+              from: 'cli',
+              to: 'runner',
+              label: 'Enter command handler with parsed options',
+              explanation:
+                'Execution paused at the declared stop with the inspected local values in scope.',
+              evidence: 'observed',
+              reference: {
+                type: 'stop',
+                sequence: 2,
+                sourceHash: '<64-hex-sha256 from stop event>',
+              },
+            },
+            {
+              id: 'step-2',
+              from: 'runner',
+              to: 'cli',
+              label: 'Exit with observed status code',
+              explanation: 'The binary finished writing output and exited.',
+              evidence: 'observed',
+              reference: {
+                type: 'end',
+                sequence: 3,
+              },
+            },
+          ],
+        },
       },
     },
   }

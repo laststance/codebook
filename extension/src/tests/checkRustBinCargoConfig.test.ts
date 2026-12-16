@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -302,6 +303,88 @@ test('assertSafeRustBinCargoConfig fails closed on invalid TOML, oversized confi
     join(workspace, '.cargo', 'config.toml'),
     `# ${'a'.repeat(RUST_BIN_CARGO_CONFIG_MAX_BYTES + 16)}\n`,
   )
+  await assert.rejects(
+    () =>
+      assertSafeRustBinCargoConfig(workspace, 'aarch64-apple-darwin', {
+        env: { CARGO_HOME: cargoHome },
+        homeDirectory: root,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'cargo-config-unreadable',
+  )
+})
+
+test('assertSafeRustBinCargoConfig honors per-dir config over config.toml and nearest-dir scalar build.target override', async (context) => {
+  // Arrange — ancestor sets foreign build.target, workspace has BOTH extensionless `config` (host triple) and `config.toml` (foreign triple, ignored by Cargo)
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'codebook-cfg-')))
+  context.after(() => removeTestFolder(root))
+  const parent = join(root, 'parent')
+  const workspace = join(parent, 'repo')
+  const cargoHome = join(root, 'cargo-home')
+  await mkdir(join(parent, '.cargo'), { recursive: true })
+  await mkdir(join(workspace, '.cargo'), { recursive: true })
+  await mkdir(cargoHome, { recursive: true })
+  await writeFile(
+    join(parent, '.cargo', 'config.toml'),
+    '[build]\ntarget = "wasm32-unknown-unknown"\n',
+  )
+  await writeFile(
+    join(workspace, '.cargo', 'config'),
+    '[build]\ntarget = "aarch64-apple-darwin"\n',
+  )
+  await writeFile(
+    join(workspace, '.cargo', 'config.toml'),
+    '[build]\ntarget = "wasm32-unknown-unknown"\n',
+  )
+
+  // Act / Assert — workspace `config` wins over sibling `config.toml` and overrides ancestor scalar target
+  await assertSafeRustBinCargoConfig(workspace, 'aarch64-apple-darwin', {
+    env: { CARGO_HOME: cargoHome },
+    homeDirectory: root,
+  })
+
+  // Arrange — Cargo merges array targets across levels, so an ancestor foreign array target still triggers refusal
+  await writeFile(
+    join(parent, '.cargo', 'config.toml'),
+    '[build]\ntarget = ["wasm32-unknown-unknown"]\n',
+  )
+  await writeFile(
+    join(workspace, '.cargo', 'config'),
+    '[build]\ntarget = ["aarch64-apple-darwin"]\n',
+  )
+
+  // Act / Assert
+  await assert.rejects(
+    () =>
+      assertSafeRustBinCargoConfig(workspace, 'aarch64-apple-darwin', {
+        env: { CARGO_HOME: cargoHome },
+        homeDirectory: root,
+        stage: 'post-build',
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'cross-target' &&
+      error.details?.sideEffects === 'partial' &&
+      error.message.includes('already compiled'),
+  )
+})
+
+test('assertSafeRustBinCargoConfig refuses a POSIX FIFO config path without blocking', async (context) => {
+  if (process.platform === 'win32') return
+  // Arrange
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'codebook-fifo-')))
+  context.after(() => removeTestFolder(root))
+  const workspace = join(root, 'repo')
+  const cargoHome = join(root, 'cargo-home')
+  await mkdir(join(workspace, '.cargo'), { recursive: true })
+  await mkdir(cargoHome, { recursive: true })
+  const fifoPath = join(workspace, '.cargo', 'config.toml')
+  execFileSync('mkfifo', [fifoPath])
+
+  // Act / Assert — nonblocking open rejects immediately instead of hanging
   await assert.rejects(
     () =>
       assertSafeRustBinCargoConfig(workspace, 'aarch64-apple-darwin', {
