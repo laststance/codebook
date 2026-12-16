@@ -11,22 +11,24 @@ const ANTIGRAVITY_QA_HANDOFF_MESSAGE =
   'Antigravity exposes no model to the Wiki reader. Your question is ready in Antigravity’s Agent panel. Send it there for a source-cited answer.'
 
 /**
- * Runs one Antigravity prefill command under a timeout and abort signal, throwing an actionable learner message on timeout or abort.
+ * Runs one Antigravity prefill step synchronously after checking `wait.signal` under a timeout and abort signal, throwing an actionable learner message on timeout or abort without letting late rejections escape unhandled.
  */
-async function runPrefillStep(
-  command: string,
-  args: unknown[],
-  runCommand: (command: string, ...argument: unknown[]) => PromiseLike<unknown>,
+async function runBoundedStep<Value>(
+  start: () => PromiseLike<Value>,
   wait: BoundedWait,
   stepLabel: string,
-): Promise<void> {
+): Promise<Value> {
   wait.signal.throwIfAborted()
-  const settled = Promise.resolve()
-    .then(() => runCommand(command, ...args))
-    .then(
-      () => ({ ok: true as const }),
-      (error: unknown) => ({ ok: false as const, error }),
-    )
+  let pending: PromiseLike<Value>
+  try {
+    pending = start()
+  } catch (error) {
+    throw error
+  }
+  const settled = Promise.resolve(pending).then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  )
   const outcome = await waitWithin(settled, wait)
   if (outcome === undefined) {
     wait.signal.throwIfAborted()
@@ -35,6 +37,7 @@ async function runPrefillStep(
     )
   }
   if (!outcome.ok) throw outcome.error
+  return outcome.value
 }
 
 /**
@@ -76,7 +79,11 @@ export async function prefillAntigravityWikiQuestion(options: {
     sleep: options.sleep ?? sleepUntilAborted,
   }
   await verifyStillValid()
-  const commands = await options.getCommands()
+  const commands = await runBoundedStep(
+    () => options.getCommands(),
+    wait,
+    'list editor commands',
+  )
   await verifyStillValid()
   if (
     !commands.includes(ANTIGRAVITY_NEW_CONVERSATION_COMMAND) ||
@@ -86,19 +93,15 @@ export async function prefillAntigravityWikiQuestion(options: {
       'Antigravity exposes no model to the Wiki reader, and this version of Antigravity does not expose the Agent panel commands to prefill it. Open the Agent panel and ask your question there with /codebook.',
     )
 
-  await runPrefillStep(
-    ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
-    [],
-    runCommand,
+  await runBoundedStep(
+    () => runCommand(ANTIGRAVITY_NEW_CONVERSATION_COMMAND),
     wait,
     'start a new conversation',
   )
   // Revalidate after opening the conversation so a closed browser tab or switched workspace never inserts text into the panel.
   await verifyStillValid()
-  await runPrefillStep(
-    ANTIGRAVITY_ADD_CONTEXT_COMMAND,
-    [query],
-    runCommand,
+  await runBoundedStep(
+    () => runCommand(ANTIGRAVITY_ADD_CONTEXT_COMMAND, query),
     wait,
     'prefill the question',
   )

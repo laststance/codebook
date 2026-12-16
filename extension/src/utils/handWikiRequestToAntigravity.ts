@@ -43,10 +43,10 @@ type AntigravityWikiHandOver =
 
 /** One bounded command execution outcome inside {@link handWikiRequestToAntigravity}. */
 type BoundedCommandOutcome =
-  | { state: 'ok' }
-  | { state: 'aborted' }
-  | { state: 'timed-out' }
-  | { state: 'threw'; error: unknown }
+  | { state: 'ok'; wasInvoked: true }
+  | { state: 'aborted'; wasInvoked: boolean }
+  | { state: 'timed-out'; wasInvoked: true }
+  | { state: 'threw'; error: unknown; wasInvoked: boolean }
 
 /**
  * Checks whether the running Antigravity IDE build exposes the three Agent-panel commands needed for an isolated Wiki hand-over.
@@ -99,13 +99,15 @@ export function describeAntigravityWikiHandOver(runKind: WikiRunKind): string {
 }
 
 /**
- * Runs one Antigravity command under a bounded wait and abort signal without letting late rejections escape unhandled.
+ * Runs one Antigravity command synchronously after checking `wait.signal.aborted` under a bounded wait without letting late rejections escape unhandled.
+ *
+ * Why: invoking `runCommand` synchronously right after checking `signal.aborted` closes the microtask gap where an abort queued before dispatch could still execute `triggerSend`, and derives `wasInvoked` directly from whether `runCommand` actually ran.
  *
  * @param command - Editor command ID to invoke.
  * @param args - Positional arguments passed to `runCommand`.
  * @param runCommand - Editor command invoker.
  * @param wait - Timeout and abort controls.
- * @returns Whether the command succeeded, aborted, timed out, or threw.
+ * @returns Whether the command succeeded, aborted, timed out, or threw, and whether `runCommand` was invoked.
  */
 async function runBoundedAntigravityCommand(
   command: string,
@@ -113,13 +115,51 @@ async function runBoundedAntigravityCommand(
   runCommand: (command: string, ...argument: unknown[]) => PromiseLike<unknown>,
   wait: BoundedWait,
 ): Promise<BoundedCommandOutcome> {
+  if (wait.signal.aborted) return { state: 'aborted', wasInvoked: false }
+  let pending: PromiseLike<unknown>
+  try {
+    pending = runCommand(command, ...args)
+  } catch (error) {
+    return { state: 'threw', error, wasInvoked: true }
+  }
+  const settled = Promise.resolve(pending).then(
+    () => ({ state: 'ok' as const, wasInvoked: true as const }),
+    (error: unknown) => ({
+      state: 'threw' as const,
+      error,
+      wasInvoked: true as const,
+    }),
+  )
+  const outcome = await waitWithin(settled, wait)
+  if (outcome !== undefined) return outcome
+  return wait.signal.aborted
+    ? { state: 'aborted', wasInvoked: true }
+    : { state: 'timed-out', wasInvoked: true }
+}
+
+/**
+ * Lists registered editor commands under the same bounded wait and abort signal so a stalled command lookup never hangs Stop or shutdown.
+ */
+async function listAntigravityCommandsBounded(
+  getCommands: () => PromiseLike<readonly string[]>,
+  wait: BoundedWait,
+): Promise<
+  | { state: 'ok'; commands: readonly string[] }
+  | { state: 'aborted' }
+  | { state: 'timed-out' }
+  | { state: 'threw'; error: unknown }
+> {
   if (wait.signal.aborted) return { state: 'aborted' }
-  const settled = Promise.resolve()
-    .then(() => runCommand(command, ...args))
-    .then(
-      () => ({ state: 'ok' as const }),
-      (error: unknown) => ({ state: 'threw' as const, error }),
-    )
+  let pending: PromiseLike<readonly string[]>
+  try {
+    pending = getCommands()
+  } catch (error) {
+    return { state: 'threw', error }
+  }
+  const settled = Promise.resolve(pending).then(
+    (commands) => ({ state: 'ok' as const, commands }),
+    (error: unknown) => ({ state: 'threw' as const, error }),
+  )
   const outcome = await waitWithin(settled, wait)
   if (outcome !== undefined) return outcome
   return wait.signal.aborted ? { state: 'aborted' } : { state: 'timed-out' }
@@ -164,7 +204,7 @@ function failureAtSend(
     }
   return {
     outcome: 'failed',
-    reason: `Antigravity’s Agent panel placed the ${noun} request in a new conversation, but Codebook could not submit it automatically (${cutChatCause(thrownMessage(outcome.error))}). Send it in the Agent panel, or stop it there and press ${button} LLM Wiki with ${override} if Codebook still waits for it.`,
+    reason: `Antigravity’s Agent panel placed the ${noun} request in a new conversation, but submitting it reported an error (${cutChatCause(thrownMessage(outcome.error))}). Check the Agent panel: if it is already working, let it finish; if not, send it there, or stop it there and press ${button} LLM Wiki with ${override} if Codebook still waits for it.`,
     mayBeReplacedLater: true,
   }
 }
@@ -205,20 +245,17 @@ export async function handWikiRequestToAntigravity(options: {
     signal,
     sleep: options.sleep ?? sleepUntilAborted,
   }
-  if (signal.aborted) return { outcome: 'cancelled', wasSendInvoked: false }
-  let commands: readonly string[]
-  try {
-    commands = await options.getCommands()
-  } catch (error) {
+  const listed = await listAntigravityCommandsBounded(options.getCommands, wait)
+  if (listed.state === 'aborted')
+    return { outcome: 'cancelled', wasSendInvoked: false }
+  if (listed.state !== 'ok')
     return failureBeforeSend(
       'list editor commands',
-      { state: 'threw', error },
+      { ...listed, wasInvoked: true },
       commandTimeoutMs,
       runKind,
     )
-  }
-  if (signal.aborted) return { outcome: 'cancelled', wasSendInvoked: false }
-  const unavailable = antigravityWikiUnavailableReason(commands, runKind)
+  const unavailable = antigravityWikiUnavailableReason(listed.commands, runKind)
   if (unavailable !== undefined)
     return { outcome: 'failed', reason: unavailable }
 
@@ -255,8 +292,6 @@ export async function handWikiRequestToAntigravity(options: {
     )
 
   // Explicit Stop/Reload boundary: aborting after addContext but before triggerSend never submits the prompt.
-  if (signal.aborted) return { outcome: 'cancelled', wasSendInvoked: false }
-
   const sent = await runBoundedAntigravityCommand(
     ANTIGRAVITY_TRIGGER_SEND_COMMAND,
     [],
@@ -265,6 +300,6 @@ export async function handWikiRequestToAntigravity(options: {
   )
   if (sent.state === 'ok') return { outcome: 'working' }
   if (sent.state === 'aborted')
-    return { outcome: 'cancelled', wasSendInvoked: true }
+    return { outcome: 'cancelled', wasSendInvoked: sent.wasInvoked }
   return failureAtSend(sent, commandTimeoutMs, runKind)
 }

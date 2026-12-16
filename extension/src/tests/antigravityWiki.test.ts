@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { ensureAntigravityWikiSkill } from '../antigravitySetup'
 import {
   ANTIGRAVITY_ADD_CONTEXT_COMMAND,
   ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
@@ -425,6 +426,113 @@ test('Antigravity Browser Q&A prefills a fresh Agent-panel conversation without 
   assert.equal(
     project.executedCommands.includes('workbench.action.chat.open'),
     false,
+  )
+})
+
+// Value: protects=Antigravity panel guard stays held after Stop until an already-issued Jetski executeCommand settles so a later Browser Q&A request cannot interleave with the still-pending command; fails_when=clearing isAntigravityPanelHandOffBusy on abort lets Browser Q&A run while addContext is still pending; why_new=Cycle 0181 OCR Reviewer 1 finding; seam=extension.ts panel guard; no_claim=Jetski internals
+test('cancelling an Antigravity hand-over keeps the panel guard busy until the in-flight Jetski command settles', async (context) => {
+  // Arrange
+  let releasePendingCommand: (() => void) | undefined
+  let shouldBlockAddContext = true
+  const project = await openEditorProject(context, 'antigravity', {
+    editorCommand: async (name) => {
+      if (name === ANTIGRAVITY_ADD_CONTEXT_COMMAND && shouldBlockAddContext)
+        await new Promise<void>((resolve) => {
+          releasePendingCommand = resolve
+        })
+    },
+  })
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+  await project.runCommand('codebook.openDeepWiki')
+
+  // Act: start Update so addContext is pending, then cancel while addContext is still unsettled
+  const updatePromise = project.runCommand(UPDATE_COMMAND)
+  await waitUntil(
+    () => releasePendingCommand !== undefined,
+    'addContext pending',
+    6_000,
+  )
+  await project.runCommand(CANCEL_COMMAND)
+  await updatePromise
+
+  // Assert: Stop returned promptly, yet Browser Q&A is still refused while addContext remains unsettled
+  await assert.rejects(
+    () => project.askReaderQuestion('Question while addContext pending'),
+    new RegExp(
+      WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE.replace(
+        /[.*+?^${}()|[\]\\]/g,
+        '\\$&',
+      ),
+    ),
+  )
+
+  // Act: once the pending command settles, Browser Q&A succeeds cleanly
+  shouldBlockAddContext = false
+  releasePendingCommand?.()
+  await new Promise((resolve) => setImmediate(resolve))
+  const answer = await project.askReaderQuestion('Question after settle')
+  assert.deepEqual(answer, {
+    handoff:
+      'Antigravity exposes no model to the Wiki reader. Your question is ready in Antigravity’s Agent panel. Send it there for a source-cited answer.',
+  })
+})
+
+// Value: protects=cross-host reservation truthfulness in the LLM Wiki view: when VS Code opens a project whose stopped-watch reservation belongs to Antigravity, the banner and row identify Antigravity's Agent panel and omit the same-editor Open Chat action; fails_when=VS Code shows a VS Code chat banner or offers Open Chat for an Antigravity reservation; why_new=Cycle 0181 OCR Reviewer 4 finding; seam=two extension windows (Antigravity -> VS Code) sharing one Wiki directory; no_claim=real editor UI
+test('a VS Code window opening a project reserved by Antigravity displays the Antigravity reservation banner and omits Open Chat', async (context) => {
+  // Arrange: Antigravity starts an update and closes, leaving its disk reservation
+  const agProject = await openEditorProject(context, 'antigravity')
+  await publishGeneratedWiki(agProject.outputDirectory, agProject.projectRoot)
+  await agProject.runCommand(UPDATE_COMMAND)
+  await waitUntil(
+    () =>
+      agProject.executedCommands.includes(ANTIGRAVITY_TRIGGER_SEND_COMMAND) &&
+      agProject.visibleStatusBarTexts().length > 0,
+    'Antigravity watch started',
+    6_000,
+  )
+  await agProject.closeWindow()
+
+  // Act: open VS Code window on the same project
+  const vscodeWindow = await openWikiUpdateWindow({
+    projectRoot: agProject.projectRoot,
+    constants: FAST,
+    editorEnv: EDITORS.vscode,
+    openReader: false,
+  })
+  context.after(() => vscodeWindow.close())
+  await waitUntil(
+    () =>
+      vscodeWindow.llmWiki
+        .rows()
+        .some((row) => row.label === 'Waiting for Agent panel'),
+    'Waiting for Agent panel row in VS Code',
+    6_000,
+  )
+  const reservationRow = vscodeWindow.llmWiki
+    .rows()
+    .find((row) => row.label === 'Waiting for Agent panel')
+
+  // Assert
+  assert.equal(
+    vscodeWindow.llmWiki.message(),
+    LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE,
+  )
+  assert.equal(reservationRow?.contextValue, '')
+  assert.match(reservationRow?.tooltip ?? '', /Open Antigravity’s Agent panel/)
+})
+
+// Value: protects=remote Antigravity windows never pretend local skill setup succeeded; fails_when=ensureAntigravityWikiSkill resolves silently when remoteName is set; why_new=Cycle 0181 OCR Reviewer 1 finding; seam=ensureAntigravityWikiSkill; no_claim=SSH/WSL remote filesystem
+test('ensureAntigravityWikiSkill refuses remote Antigravity windows instead of pretending the local skill was verified', async () => {
+  // Act & Assert
+  await assert.rejects(
+    () =>
+      ensureAntigravityWikiSkill({
+        extensionPath: '/nonexistent-ext',
+        storageRoot: '/nonexistent-storage',
+        remoteName: 'ssh-remote',
+        isAborted: () => false,
+      }),
+    /supports local windows only/,
   )
 })
 

@@ -216,7 +216,7 @@ test('failures before triggerSend omit mayBeReplacedLater, while triggerSend thr
   assert.deepEqual(sendThrew, {
     outcome: 'failed',
     reason:
-      'Antigravity’s Agent panel placed the update request in a new conversation, but Codebook could not submit it automatically (submit rejected). Send it in the Agent panel, or stop it there and press Update LLM Wiki with Update anyway if Codebook still waits for it.',
+      'Antigravity’s Agent panel placed the update request in a new conversation, but submitting it reported an error (submit rejected). Check the Agent panel: if it is already working, let it finish; if not, send it there, or stop it there and press Update LLM Wiki with Update anyway if Codebook still waits for it.',
     mayBeReplacedLater: true,
   })
   assert.deepEqual(sendTimedOut, {
@@ -224,5 +224,43 @@ test('failures before triggerSend omit mayBeReplacedLater, while triggerSend thr
     reason:
       'Antigravity’s Agent panel did not confirm sending the generation request within 5 seconds. Check the Agent panel: if it is working, let it finish; if not, send it there or press Generate LLM Wiki with Generate anyway if Codebook still waits for it.',
     mayBeReplacedLater: true,
+  })
+})
+
+// Value: protects=stalled getCommands() honors commandTimeoutMs and abort signal without hanging Stop or claiming a send; fails_when=getCommands() waits forever past commandTimeoutMs or abort; why_new=Cycle 0181 OCR Reviewer 2 finding; seam=handWikiRequestToAntigravity; no_claim=VS Code command registry
+test('stalled getCommands respects abort and timeout without claiming a send', async () => {
+  // Arrange & Act: abort while getCommands is pending
+  const controller = new AbortController()
+  const abortedPromise = handWikiRequestToAntigravity({
+    query: '/codebook Update LLM Wiki for this project',
+    runKind: 'update',
+    getCommands: () => new Promise(() => {}),
+    runCommand: async () => {},
+    signal: controller.signal,
+    commandTimeoutMs: 5_000,
+  })
+  controller.abort()
+  const aborted = await abortedPromise
+
+  // Arrange & Act: timeout while getCommands is pending
+  const clock = createManualClock()
+  const timedOutPromise = handWikiRequestToAntigravity({
+    query: '/codebook Update LLM Wiki for this project',
+    runKind: 'update',
+    getCommands: () => new Promise(() => {}),
+    runCommand: async () => {},
+    signal: new AbortController().signal,
+    commandTimeoutMs: 5_000,
+    sleep: sleepOnClock(clock),
+  })
+  clock.advance(5_000)
+  const timedOut = await timedOutPromise
+
+  // Assert
+  assert.deepEqual(aborted, { outcome: 'cancelled', wasSendInvoked: false })
+  assert.deepEqual(timedOut, {
+    outcome: 'failed',
+    reason:
+      'Antigravity’s Agent panel did not list editor commands within 5 seconds, so no request was sent. Check the Agent panel, then press Update LLM Wiki again.',
   })
 })

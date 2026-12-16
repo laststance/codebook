@@ -608,15 +608,15 @@ export function antigravityRemovalMessage(removal: AntigravityRemoval): string {
 /**
  * Ensures Codebook's bundled skill is installed and current for Antigravity LLM Wiki runs without requiring or touching runtime/debug MCP setup or an external Node.js executable.
  *
- * Why: LLM Wiki generation and updates stay independent of live/replay MCP setup while sharing Antigravity's per-window step order and cross-window storage lock so a Wiki skill step never races with Set Up AI Chat, window-load refresh, or Remove Antigravity Setup. Remote windows skip writing to the remote host's home directory because Antigravity's Agent panel reads skills on the local machine.
+ * Why: LLM Wiki generation and updates stay independent of live/replay MCP setup while sharing Antigravity's per-window step order and cross-window storage lock so a Wiki skill step never races with Set Up AI Chat, window-load refresh, or Remove Antigravity Setup. Remote windows refuse cleanly rather than pretending the local Agent panel's skill was verified or placed.
  * Trigger: called by `prepareManagedWikiSkill` in `extension.ts` before launching an Antigravity Wiki generate or update run.
  *
  * @param input.extensionPath - Installed extension directory holding the bundled skill.
  * @param input.storageRoot - Codebook's private global storage directory holding the skill receipt and setup lock.
- * @param input.remoteName - `vscode.env.remoteName`; when set, skips remote skill placement cleanly.
+ * @param input.remoteName - `vscode.env.remoteName`; when set, refuses with an actionable local-window sentence.
  * @param input.isAborted - Checked after verify fails and before deploying so an aborted step never writes the skill.
  * @param input.homeRoot - Optional home root override for tests.
- * @throws Ownership conflicts or unreadable receipt errors from {@link deployAntigravitySkill}, or {@link ANTIGRAVITY_SETUP_BUSY_SENTENCE} while another window holds the Antigravity setup lock.
+ * @throws Local-window refusal in remote windows, ownership conflicts or unreadable receipt errors from {@link deployAntigravitySkill}, or {@link ANTIGRAVITY_SETUP_BUSY_SENTENCE} while another window holds the Antigravity setup lock.
  * @example await ensureAntigravityWikiSkill({ extensionPath, storageRoot, remoteName: undefined, isAborted: () => false })
  */
 export function ensureAntigravityWikiSkill(input: {
@@ -626,8 +626,13 @@ export function ensureAntigravityWikiSkill(input: {
   isAborted: () => boolean
   homeRoot?: string
 }): Promise<void> {
-  // In a remote window the extension runs on the remote host while Antigravity's Agent panel reads skills from the local machine's home directory.
-  if (input.remoteName) return Promise.resolve()
+  // In a remote window the extension runs on the remote host while Antigravity's Agent panel reads skills from the local machine's home directory, so Codebook cannot verify or place that skill here.
+  if (input.remoteName)
+    return Promise.reject(
+      new Error(
+        "Codebook's Antigravity LLM Wiki skill setup supports local windows only: in a remote window (SSH, WSL or a container) Codebook cannot verify or place Antigravity's local skill in ~/.gemini/config/skills/codebook/SKILL.md. Open a local Antigravity window to ready the skill, or ask the Agent panel manually.",
+      ),
+    )
   const homeRoot = input.homeRoot ?? homedir()
   return inStepOrder(() =>
     antigravitySetupLock(input.storageRoot, async () => {

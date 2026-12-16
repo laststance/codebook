@@ -647,14 +647,16 @@ export async function openWikiUpdateWindow(options: {
               )
             if (options.missingEditorCommands?.includes(name))
               throw new Error(`command '${name}' not found`)
-            if (
-              name === 'antigravity.addContext' &&
-              typeof argument === 'string'
-            )
-              chatRequests.push({ name, query: argument })
             // Every other command of the editor does what the test says, and nothing when it says nothing.
-            if (query === undefined)
-              return options.editorCommand?.(name, argument)
+            if (query === undefined) {
+              const result = await options.editorCommand?.(name, argument)
+              if (
+                name === 'antigravity.addContext' &&
+                typeof argument === 'string'
+              )
+                chatRequests.push({ name, query: argument })
+              return result
+            }
             await passHold('chat-open')
             chatRequests.push({ name, query })
             // The chat's reply, as `blockOnResponse` returns it; a chat nobody describes works on the request and waits for a confirmation.

@@ -579,7 +579,7 @@ export function describeWikiUpdate(
    * @param site - What became of the site, as {@link siteAtOverwriteStop} words it.
    * @param named - The paths as the sentence names them.
    * @param many - Whether more than one file is in the way.
-   * @param isChatStillThere - Whether the agent was not stopped with the run (VS Code's chat, which Codebook only stopped watching): the next step then names that chat and its two ways on, to answer it so that it publishes, or to stop it and press, which Codebook answers with the wait for it. The step is kept short: with twelve long paths the sentence must still fit the rail's bound of 45vh at 960 x 600.
+   * @param watchedAgent - Names the watched chat or Agent panel when the agent was not stopped with the run (`The VS Code chat` or `Antigravity’s Agent panel`), or `undefined` for Cursor: the next step then names that surface and its two ways on, to answer it so that it publishes, or to stop it and press, which Codebook answers with the wait for it. The step is kept short: with twelve long paths the sentence must still fit the rail's bound of 45vh at 960 x 600.
    * @returns The rest of the sentence after "Update stopped", with the next step.
    * @example describeOverwriteStop('21:10', 'Nothing was replaced.', 'notes.md', false, false) // => ' at 21:10: it would overwrite your own file in the Wiki folder (notes.md). Nothing was replaced. Move or rename the file, then press Update LLM Wiki again.'
    */

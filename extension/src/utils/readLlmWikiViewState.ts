@@ -459,6 +459,20 @@ function elsewhereRow(
  * @returns The row, with the retry time in its description and the run's start in its tooltip.
  * @example reservationRow(facts, reservation, wording).label // => 'Waiting for chat'
  */
+/** Words the tooltip guidance telling the learner how to stop a reserved chat or Agent panel run, omitting Open Chat when another editor owns the reservation. */
+function reservationOpenStep(
+  isAntigravity: boolean,
+  isSameHost: boolean,
+): string {
+  if (isAntigravity)
+    return isSameHost
+      ? 'Open Chat opens the Agent panel; find the conversation in its history to stop it.'
+      : 'Open Antigravity’s Agent panel and find the conversation in its history to stop it.'
+  return isSameHost
+    ? 'Open Chat opens the chat view; find the session in the chat history to stop it.'
+    : 'Open VS Code’s Chat view and find the session in its chat history to stop it.'
+}
+
 function reservationRow(
   facts: Extract<LlmWikiViewFacts, { kind: 'ready' }>,
   reservation: NonNullable<
@@ -476,15 +490,16 @@ function reservationRow(
     ? ` at ${wording.formatTime(reservation.startedAtMs)}`
     : ''
   const isAntigravity = reservation.host === 'antigravity'
+  const isSameHost = reservation.host === facts.host
+  const openStep = reservationOpenStep(isAntigravity, isSameHost)
+  const actor = isAntigravity ? 'agent' : 'chat'
   return {
     id: 'reservation',
     label: isAntigravity ? 'Waiting for Agent panel' : 'Waiting for chat',
     description: `retry after ${retryTime} (about ${minutesLeft} min)`,
-    tooltip: isAntigravity
-      ? `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. Open Chat opens the Agent panel; find the conversation in its history to stop it. Codebook allows a new start after ${retryTime} even if the agent stopped earlier.`
-      : `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. Open Chat opens the chat view; find the session in the chat history to stop it. Codebook allows a new start after ${retryTime} even if the chat stopped earlier.`,
+    tooltip: `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. ${openStep} Codebook allows a new start after ${retryTime} even if the ${actor} stopped earlier.`,
     icon: 'clock',
-    actions: ['open-chat'],
+    actions: isSameHost ? ['open-chat'] : [],
   }
 }
 
@@ -630,19 +645,20 @@ function watchMessageOf(
   facts: Extract<LlmWikiViewFacts, { kind: 'ready' }>,
 ): Pick<LlmWikiViewModel, 'message'> {
   if (facts.host === 'cursor') return {}
-  const isAntigravity = facts.host === 'antigravity'
-  // A run is a watch Codebook still keeps; a reservation alone is what a stopped watch left.
+  // A run is a watch Codebook still keeps; a reservation alone is what a stopped watch left (whose owner host may differ from the current editor).
   if (facts.run)
     return {
-      message: isAntigravity
-        ? LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE
-        : LLM_WIKI_WATCHING_MESSAGE,
+      message:
+        facts.host === 'antigravity'
+          ? LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE
+          : LLM_WIKI_WATCHING_MESSAGE,
     }
   if (facts.reservation)
     return {
-      message: isAntigravity
-        ? LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE
-        : LLM_WIKI_RESERVATION_MESSAGE,
+      message:
+        facts.reservation.host === 'antigravity'
+          ? LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE
+          : LLM_WIKI_RESERVATION_MESSAGE,
     }
   return {}
 }

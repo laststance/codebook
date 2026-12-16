@@ -481,19 +481,54 @@ export function activate(
   let antigravityRemovalsConfirmed = 0
   /** How many saves of an Antigravity setup of this window have landed in the editor's storage, counted in the save's own turn of {@link inSavedSetupQueue}; the clear at window load compares it across its look at the skill's receipt, so it keeps a saved setup only when a setup of this window saved it since ({@link clearRemovedAntigravitySetupAtLoad}). */
   let antigravitySetupsSaved = 0
-  /** True while Codebook: Remove Antigravity Setup runs in this window so a concurrent Wiki skill step never rewrites the skill being removed. */
-  let antigravityRemoving = false
+  /** Count of confirmed Codebook: Remove Antigravity Setup runs currently in flight in this window so overlapping removals never clear the guard early while a Wiki skill step is pending. */
+  let antigravityRemovalsInFlight = 0
   /** Synchronous window-local guard shared across Antigravity Wiki Generate/Update hand-over and Browser Q&A prefill so concurrent requests never interleave `startNewConversation`, `addContext`, and `triggerSend`. */
   let isAntigravityPanelHandOffBusy = false
-  /** Runs one Antigravity Agent-panel command sequence exclusively in this window, rejecting concurrent callers immediately before any await. */
+  /** Count of issued Antigravity Agent-panel `executeCommand` promises that have not yet settled (e.g. after Stop or timeout returned early), keeping the panel guard held until the editor finishes the in-flight command. */
+  let antigravityPanelCommandsInFlight = 0
+  /** Wraps `vscode.commands.executeCommand` so the panel guard remains held until every issued Jetski command actually settles, even when Stop or timeout returns early to the caller. */
+  const runTrackedAntigravityPanelCommand = (
+    command: string,
+    ...argument: unknown[]
+  ): PromiseLike<unknown> => {
+    antigravityPanelCommandsInFlight += 1
+    let settled: Promise<unknown>
+    try {
+      settled = Promise.resolve(
+        vscode.commands.executeCommand(command, ...argument),
+      )
+    } catch (error) {
+      antigravityPanelCommandsInFlight -= 1
+      throw error
+    }
+    void settled.then(
+      () => {
+        antigravityPanelCommandsInFlight -= 1
+      },
+      () => {
+        antigravityPanelCommandsInFlight -= 1
+      },
+    )
+    return settled
+  }
+  /** True while an Antigravity Agent-panel hand-over step or any previously issued Jetski command is still unsettled in this window. */
+  const isAntigravityPanelBusy = (): boolean =>
+    isAntigravityPanelHandOffBusy || antigravityPanelCommandsInFlight > 0
+  /** Runs one Antigravity Agent-panel command sequence exclusively in this window, rejecting concurrent callers immediately before any await and keeping the panel guarded until every issued command settles. */
   const runExclusiveAntigravityPanelStep = async <Result>(
-    step: () => Promise<Result>,
+    step: (
+      runCommand: (
+        command: string,
+        ...argument: unknown[]
+      ) => PromiseLike<unknown>,
+    ) => Promise<Result>,
   ): Promise<Result> => {
-    if (isAntigravityPanelHandOffBusy)
+    if (isAntigravityPanelBusy())
       throw new Error(WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE)
     isAntigravityPanelHandOffBusy = true
     try {
-      return await step()
+      return await step(runTrackedAntigravityPanelCommand)
     } finally {
       isAntigravityPanelHandOffBusy = false
     }
@@ -3329,7 +3364,7 @@ export function activate(
       confirmAction,
     )
     if (choice !== confirmAction) return
-    antigravityRemoving = true
+    antigravityRemovalsInFlight += 1
     try {
       // An Antigravity Wiki skill step of this window that is still running would rewrite the skill after removal: abort and await it within grace, leaving everything untouched if it does not settle.
       if (wikiSkillStepStop) stopWikiSkillStep(wikiSkillStepStop)
@@ -3360,7 +3395,7 @@ export function activate(
       if (removal.status === 'rejected') throw new Error(answer)
       void showNotice('information', answer)
     } finally {
-      antigravityRemoving = false
+      antigravityRemovalsInFlight -= 1
     }
   }
   /**
@@ -4631,7 +4666,7 @@ export function activate(
     run: WikiRun,
     query: string,
   ): Promise<boolean> => {
-    if (isAntigravityPanelHandOffBusy) {
+    if (isAntigravityPanelBusy()) {
       await finishWikiUpdate(run, {
         failure: WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE,
         isFailureCodebookSentence: true,
@@ -4639,13 +4674,12 @@ export function activate(
       })
       return false
     }
-    const handOver = await runExclusiveAntigravityPanelStep(() =>
+    const handOver = await runExclusiveAntigravityPanelStep((runCommand) =>
       handWikiRequestToAntigravity({
         query,
         runKind: run.kind,
         getCommands: () => vscode.commands.getCommands(true),
-        runCommand: (command, ...argument) =>
-          vscode.commands.executeCommand(command, ...argument),
+        runCommand,
         signal: run.controller.signal,
         commandTimeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
       }),
@@ -5132,7 +5166,9 @@ export function activate(
       stop.signal.throwIfAborted()
       // A step that begins while skill removal is under way would write back the skill it takes away; the removal waits only for the step it found running.
       const isRemoving =
-        skillHost === 'antigravity' ? antigravityRemoving : cursorRemoving
+        skillHost === 'antigravity'
+          ? antigravityRemovalsInFlight > 0
+          : cursorRemoving
       if (isRemoving)
         throw new Error(
           describeWikiSkillStepEnd(
@@ -5404,22 +5440,20 @@ export function activate(
       throw new Error('The Wiki update link belongs to another checkout.')
     await updateDeepWiki([], false, projectRoot)
   }
-  /** Handles `/update` browser links: verifies checkout ownership first, skips the confirmation modal only when this Antigravity build lacks its Agent-panel hand-over commands, and otherwise asks for confirmation. */
+  /** Handles `/update` browser links: verifies checkout ownership first, records the truthful refusal directly when this Antigravity build lacks its Agent-panel hand-over commands (never invoking the unconfirmed update starter), and otherwise asks for modal confirmation. */
   const handleWikiUpdateUri = async (
     citedRoot: string,
     projectRoot: string,
   ): Promise<void> => {
     if (citedRoot !== projectRoot)
       throw new Error('The Wiki update link belongs to another checkout.')
-    // If this Antigravity build lacks the Agent-panel hand-over commands, record the truthful refusal directly without a misleading confirmation modal.
-    if (
-      isAntigravityHost &&
-      antigravityWikiUnavailableReason(
-        await vscode.commands.getCommands(true),
-        'update',
-      ) !== undefined
-    ) {
-      await updateDeepWiki([], false, projectRoot)
+    // If this Antigravity build lacks the Agent-panel hand-over commands, record the refusal directly from this lookup instead of invoking updateDeepWiki unconfirmed (closing any TOCTOU window if commands finish registering between lookups).
+    const unavailable = await checkAntigravityWikiUnavailable('update')
+    if (unavailable !== undefined) {
+      await runWikiAttempt('update', async () => {
+        const { wikiOutput, host } = await wikiRunPlaceFor(projectRoot)
+        refuseWikiStart(host, wikiOutput, unavailable)
+      })
       return
     }
     await confirmAndRunWikiUpdateUri(projectRoot)
@@ -5696,12 +5730,11 @@ export function activate(
             }
             if (isAntigravityHost) {
               const query = `/codebook Answer this repository question using the opened project's source and the Wiki at ${JSON.stringify(join(outputDirectory, WIKI_MANIFEST_FILE))}. Cite the supporting file and line for each claim. Do not edit files, start the application or use a debugger. Question: ${JSON.stringify(question)}`
-              return runExclusiveAntigravityPanelStep(() =>
+              return runExclusiveAntigravityPanelStep((runCommand) =>
                 prefillAntigravityWikiQuestion({
                   query,
                   getCommands: () => vscode.commands.getCommands(true),
-                  runCommand: (command, ...argument) =>
-                    vscode.commands.executeCommand(command, ...argument),
+                  runCommand,
                   verifyStillValid: async () => {
                     signal.throwIfAborted()
                     if ((await realpath(requireWorkspace())) !== projectRoot)
