@@ -1047,9 +1047,9 @@ function rustUseBoundNameOf(entry) {
 }
 /** Rust files whose direct child `mod foo;` files live in the same folder rather than in a `<stem>/` subfolder. */
 const RUST_DIR_MOD_FILES = new Set(['lib.rs', 'main.rs', 'mod.rs', 'build.rs']);
-/** Returns the repository-relative folder holding out-of-line `mod foo;` files declared at the top level of `filePath`. Called by {@link moduleBaseDirOf} and {@link descendRustModule}. */
-function rustFileChildDir(filePath) {
-  return RUST_DIR_MOD_FILES.has(posix.basename(filePath)) ? posix.dirname(filePath) : filePath.slice(0, -'.rs'.length);
+/** Returns the repository-relative folder holding out-of-line `mod foo;` files declared at the top level of `filePath` (the containing folder for directory module files and Cargo target roots such as `src/bin/tool.rs`, otherwise `<stem>`). Called by {@link moduleBaseDirOf}, {@link walkTargetModules}, {@link usePathOriginsOf} and {@link descendRustModule}. */
+function rustFileChildDir(filePath, owner) {
+  return RUST_DIR_MOD_FILES.has(posix.basename(filePath)) || (owner && isCargoTargetRoot(filePath, owner)) ? posix.dirname(filePath) : filePath.slice(0, -'.rs'.length);
 }
 /** Returns the nearest enclosing `'module'` scope for `scope` (including `scope` itself). Called by {@link usePathOriginOf}. */
 function enclosingModuleOf(scope) {
@@ -1057,13 +1057,13 @@ function enclosingModuleOf(scope) {
   while (cursor && cursor.kind !== 'module') cursor = cursor.parent;
   return cursor;
 }
-/** Computes the child-module folder for an enclosing module scope inside `filePath` (walking any inline `mod <name>` ancestors from the file root). Called by {@link usePathOriginOf}. */
-function moduleBaseDirOf(moduleScope, filePath) {
+/** Computes the child-module folder for an enclosing module scope inside `filePath` (walking any inline `mod <name>` ancestors from the file root). Called by {@link usePathOriginsOf}. */
+function moduleBaseDirOf(moduleScope, filePath, owner) {
   const inlineNames = [];
   for (let cursor = moduleScope; cursor?.parent; cursor = cursor.parent) {
     if (cursor.modName) inlineNames.push(cursor.modName);
   }
-  const base = rustFileChildDir(filePath);
+  const base = rustFileChildDir(filePath, owner);
   return inlineNames.length ? posix.join(base, ...inlineNames.reverse()) : base;
 }
 /** Tells whether `filePath` is a standard Cargo target root inside `owner` (`build.rs`, `src/lib.rs`, `src/main.rs`, `src/bin/<name>.rs`, or `src/bin/<name>/main.rs`). Called by {@link collectTargetRoots} and {@link crateRootsOf}. */
@@ -1097,7 +1097,7 @@ function walkTargetModules(scope, baseDir, rootPath, parsedFiles, rootsByFile, v
 function collectTargetRoots(entries, parsedFiles) {
   const rootsByFile = new Map();
   for (const { path, owner, parsed } of entries) {
-    if (isCargoTargetRoot(path, owner)) walkTargetModules(parsed.scopeRoot, rustFileChildDir(path), path, parsedFiles, rootsByFile, new Set([path]));
+    if (isCargoTargetRoot(path, owner)) walkTargetModules(parsed.scopeRoot, rustFileChildDir(path, owner), path, parsedFiles, rootsByFile, new Set([path]));
   }
   return rootsByFile;
 }
@@ -1107,10 +1107,10 @@ function crateRootsOf(filePath, owner, targetRootsByFile) {
   return [...(targetRootsByFile.get(filePath) ?? [])];
 }
 /** Steps upward through enclosing inline module scopes for leading `super::` segments in a relative Rust `use` path. Called by {@link usePathOriginsOf}. */
-function superUseOriginOf(clean, modScope, filePath) {
+function superUseOriginOf(clean, modScope, filePath, owner) {
   let cursor = modScope, index = 0;
   while (clean[index] === 'super' && cursor?.parent) { cursor = enclosingModuleOf(cursor.parent); index++; }
-  return clean[index] === 'super' ? [] : [{ scope: cursor, baseDir: moduleBaseDirOf(cursor, filePath), rest: clean.slice(index) }];
+  return clean[index] === 'super' ? [] : [{ scope: cursor, baseDir: moduleBaseDirOf(cursor, filePath, owner), rest: clean.slice(index) }];
 }
 /** Resolves the starting `{ scope, baseDir, rest }` origin(s) for a relative Rust `use` path (`crate::…`, `self::…`, `super::…` or local). Called by {@link resolvesToDeclaredType}. */
 function usePathOriginsOf(segments, scope, context) {
@@ -1119,11 +1119,11 @@ function usePathOriginsOf(segments, scope, context) {
     return crateRootsOf(context.path, context.owner, context.targetRootsByFile)
       .map(rootPath => ({ rootPath, entry: context.parsedFiles.get(rootPath) }))
       .filter(({ entry }) => Boolean(entry))
-      .map(({ rootPath, entry }) => ({ scope: entry.scopeRoot, baseDir: rustFileChildDir(rootPath), rest: clean.slice(1) }));
+      .map(({ rootPath, entry }) => ({ scope: entry.scopeRoot, baseDir: rustFileChildDir(rootPath, context.owner), rest: clean.slice(1) }));
   }
   const modScope = enclosingModuleOf(scope);
-  if (clean[0] === 'super') return superUseOriginOf(clean, modScope, context.path);
-  return [{ scope: modScope, baseDir: moduleBaseDirOf(modScope, context.path), rest: clean[0] === 'self' ? clean.slice(1) : clean }];
+  if (clean[0] === 'super') return superUseOriginOf(clean, modScope, context.path, context.owner);
+  return [{ scope: modScope, baseDir: moduleBaseDirOf(modScope, context.path, context.owner), rest: clean[0] === 'self' ? clean.slice(1) : clean }];
 }
 /** Descends one declared Rust `mod <segment>` hop (inline `mod <segment> { … }` first, else a declared out-of-line `mod <segment>;` backed by `<baseDir>/<segment>.rs` or `<baseDir>/<segment>/mod.rs`). Called by {@link resolvesFromOrigin}. */
 function descendRustModule(current, segment, parsedFiles) {
@@ -1148,15 +1148,19 @@ function resolvesToDeclaredType(entry, scope, context) {
   const origins = usePathOriginsOf(entry.segments, scope, context);
   return origins.length > 0 && origins.every(origin => resolvesFromOrigin(origin, context.parsedFiles));
 }
-/** Whether an identifier has mixed-case type capitalization (starts uppercase and contains a lowercase letter, matching `String`, `CStr` and `HTTPServer` while rejecting `VALUE` and `MAX_DEPTH` constants). Called by {@link isKnownTypeNamespaceUse}. */
-const isMixedCaseTypeName = name => /^[A-Z]/.test(name) && /[a-z]/.test(name);
-/** Tells whether a flattened Rust `use` entry imports into the type/module namespace (module-only `::{self}`, single-segment local type/module or extern crate alias, multi-segment mixed-case type including absolute external types and acronyms such as `CStr`, or a declared Rust module chain ending in a type/module declaration) rather than a value-namespace function or constant import. Called by {@link addLocalUseBindings}. */
+/** Whether a multi-segment Rust `use` path ends in a mixed-case type name under a module (`std::string::String`, `std::ffi::CStr`) rather than an ALL_CAPS constant or an enum variant (`ErrorKind::NotFound`, whose parent segment is itself uppercase). Called by {@link isKnownTypeNamespaceUse}. */
+function isMixedCaseTypePath(segments) {
+  const last = segments.at(-1)?.replace(/^r#/, '') ?? '';
+  const parent = segments.at(-2)?.replace(/^r#/, '') ?? '';
+  return /^[A-Z]/.test(last) && /[a-z]/.test(last) && !/^[A-Z]/.test(parent);
+}
+/** Tells whether a flattened Rust `use` entry imports into the type/module namespace (module-only `::{self}`, single-segment local type/module or extern crate alias, multi-segment mixed-case type under a lowercase module, or a declared Rust module chain ending in a type/module declaration) rather than a value-namespace function, constant or enum variant import. Called by {@link addLocalUseBindings}. */
 function isKnownTypeNamespaceUse(entry, scope, context) {
   const last = entry.segments.at(-1)?.replace(/^r#/, '');
   if (!last || last === '*') return false;
   if (last === 'self') return true;
   if (entry.segments.length === 1) return entry.absolute ? context.cratesByIdent.has(last) : (isLocallyShadowed(scope, last) || context.cratesByIdent.has(last));
-  if (isMixedCaseTypeName(last)) return true;
+  if (isMixedCaseTypePath(entry.segments)) return true;
   if (entry.absolute) return false;
   return resolvesToDeclaredType(entry, scope, context);
 }
@@ -1176,14 +1180,14 @@ function addLocalUseBindings(root, code, context) {
   }
   return changed;
 }
-/** Propagates local type/module `use` and `pub use` re-export bindings across all parsed Rust files until fixpoint (bounded to 4 passes) before any external import extraction, keeping cross-file resolution independent of file order. Called by {@link cargoWorkspaceImportsOf}. */
+/** Propagates local type/module `use` and `pub use` re-export bindings across all parsed Rust files until no new binding is added (guaranteed to terminate because scope sets grow monotonically over finite names), keeping cross-file resolution independent of file order and chain depth. Called by {@link cargoWorkspaceImportsOf}. */
 function populateLocalUseBindings(entries, parsedFiles, targetRootsByFile) {
-  for (let pass = 0; pass < 4; pass++) {
-    let changed = false;
+  let changed = true;
+  while (changed) {
+    changed = false;
     for (const { path, owner, byIdent, parsed } of entries) {
       if (addLocalUseBindings(parsed.scopeRoot, parsed.code, { path, owner, cratesByIdent: byIdent, parsedFiles, targetRootsByFile })) changed = true;
     }
-    if (!changed) break;
   }
 }
 /** Strips comments/strings/`#[cfg(test)]` items from one Rust source file and builds its base scope tree with lexical type/module declarations (`mod`, `struct`, `enum`, `trait`, `union`, non-associated `type`) and aliased `extern crate` bindings. Called by {@link cargoWorkspaceImportsOf}. */

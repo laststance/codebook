@@ -2133,12 +2133,49 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     uppercaseConstAliasDoesNotShadow: await check(
       'const VALUE: i32 = 1;\nfn main() { use VALUE as engine; let _ = engine; engine::scan(); }\n',
     ),
-    // Absolute external type `use ::std::string::String as engine;` and acronym-prefixed `use std::ffi::CStr as engine;` shadow extern crate `engine`.
+    // Absolute external type `use ::std::string::String as engine;` and acronym-prefixed `use std::ffi::CStr as engine;` shadow extern crate `engine`, while enum variant `use ::std::io::ErrorKind::NotFound as engine;` stays value-namespace only.
     absoluteExternalTypeAliasShadows: await check(
       'use ::std::string::String as engine;\nfn main() { let _ = engine::new(); }\n',
     ),
     acronymTypeAliasShadows: await check(
       'use std::ffi::CStr as engine;\nfn main() { let _ = engine::from_bytes_with_nul(b"\\0"); }\n',
+    ),
+    enumVariantAliasDoesNotShadow: await check(
+      'use ::std::io::ErrorKind::NotFound as engine;\nfn main() { let _ = engine; engine::scan(); }\n',
+    ),
+    // Binary target `src/bin/tool.rs` resolves top-level `mod helpers;` relative to `src/bin/`.
+    singleFileBinTargetRootModShadows: await inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(
+          root,
+          {
+            'crates/engine/Cargo.toml': '[package]\nname = "engine"\n',
+            'crates/engine/src/lib.rs': 'pub fn scan() {}\n',
+            'crates/cli/Cargo.toml':
+              '[package]\nname = "cli"\n[dependencies]\nengine = { path = "../engine" }\n',
+            'crates/cli/src/bin/tool.rs':
+              'mod helpers;\nuse crate::helpers::engine;\nfn main() { engine::scan(); }\n',
+            'crates/cli/src/bin/helpers.rs':
+              'pub mod engine { pub fn scan() {} }\n',
+          },
+          [
+            {
+              path: 'index.html',
+              text: 'The engine crate scans projects.',
+              cites: ['crates/engine/src/lib.rs'],
+            },
+            {
+              path: 'cli.html',
+              text: 'The CLI binary delegates to local helpers.',
+              cites: [
+                'crates/cli/src/bin/tool.rs',
+                'crates/cli/src/bin/helpers.rs',
+              ],
+            },
+          ],
+        ),
+        root,
+      ),
     ),
     // Single-hop `use crate::helpers as engine;` resolves `helpers` in the crate root.
     singleHopCrateAliasShadows: await check(
@@ -2282,6 +2319,8 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     uppercaseConstAliasDoesNotShadow: expectedRefusal,
     absoluteExternalTypeAliasShadows: 'rendered',
     acronymTypeAliasShadows: 'rendered',
+    enumVariantAliasDoesNotShadow: expectedRefusal,
+    singleFileBinTargetRootModShadows: 'rendered',
     singleHopCrateAliasShadows: 'rendered',
     binarySubmoduleUsesMainCrateRoot: expectedRefusal,
     crossFileReexportOrderIndependent: 'rendered',
