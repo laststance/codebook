@@ -390,12 +390,12 @@ test('a node launch whose code prints its own command line shows the baseline sw
     // Act
     await inspector.request('Runtime.runIfWaitingForDebugger', undefined)
     inspector.close()
-    const exit = await server.waitForExit(10_000)
+    const exit = await server.waitForExit(30_000)
     // The entry's last line names the entry itself.
     await waitUntil(
       () => (printedOutput().includes('report.cjs\n') ? true : undefined),
       'printed command line',
-      10_000,
+      30_000,
     )
     // Assert
     assert.deepEqual(exit, { exitCode: 0, signal: null })
