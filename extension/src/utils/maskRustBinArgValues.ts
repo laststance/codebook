@@ -12,8 +12,8 @@ export const RUST_BIN_LONG_FLAG_ASSIGNMENT =
 /** Matches a standalone long CLI flag (`--api-key`, `--password`). */
 export const RUST_BIN_STANDALONE_LONG_FLAG = /^--([A-Za-z0-9][A-Za-z0-9_-]*)$/
 
-/** Matches a bare CLI flag (`-v`, `--format`, `--no-color`) carrying no inline value. */
-const BARE_CLI_FLAG = /^--?[A-Za-z0-9][A-Za-z0-9_-]*$/
+/** Matches a bare CLI flag carrying no attached value: single-letter short flag (`-v`, `-q`) or long flag (`--format`, `--no-color`). Multi-char single-dash tokens like `-ksecret` fail closed as values. */
+const BARE_CLI_FLAG = /^(?:-[A-Za-z]|--[A-Za-z0-9][A-Za-z0-9_-]*)$/
 
 /** Explicit public CLI subcommands exempt only in the leading command position (`args[0]`). */
 const PUBLIC_CLI_SUBCOMMANDS = new Set([
@@ -131,23 +131,25 @@ function isKnownPublicFlagValue(flagName: string, value: string): boolean {
   )
 }
 
-/** Fails closed: masks every non-empty inline `--flag=value` / `--flag:value` value unless it is an existing workspace path or a known public keyword for a formatting flag. */
-function inlineFlagMaskValue(
+/** Extracts every maskable value from an inline `--flag=value` / `--flag:value` token. When `mustMaskWhole` is true (after `--` or after a secret flag), masks BOTH the full token and its non-empty value so downstream parsers cannot unbox the value unmasked. */
+function inlineFlagMaskValues(
   arg: string,
+  mustMaskWhole: boolean,
   workspace: string | undefined,
-): string | undefined {
+): string[] {
   const inline = RUST_BIN_LONG_FLAG_ASSIGNMENT.exec(arg)
-  if (!inline) return undefined
+  if (!inline) return []
   const flagName = (inline[1] ?? '').slice(2)
   const rawValue = inline[3] ?? ''
-  if (!rawValue) return undefined
-  if (isRustBinSecretFlagName(flagName)) return rawValue
-  if (isKnownPublicFlagValue(flagName, rawValue)) return undefined
-  if (isExistingWorkspaceRelativePath(rawValue, workspace)) return undefined
-  return rawValue
+  if (mustMaskWhole) return rawValue ? [arg, rawValue] : [arg]
+  if (!rawValue) return []
+  if (isRustBinSecretFlagName(flagName)) return [rawValue]
+  if (isKnownPublicFlagValue(flagName, rawValue)) return []
+  if (isExistingWorkspaceRelativePath(rawValue, workspace)) return []
+  return [rawValue]
 }
 
-/** Parser state across CLI arguments so `--` ends option parsing and secret/public flag context never leaks across tokens. */
+/** Parser state across CLI arguments: `afterEndOfOptions` is monotonic (any `--` anywhere ends flag exemptions for all following tokens). */
 type ArgMaskState = {
   maskNext: boolean
   afterEndOfOptions: boolean
@@ -176,55 +178,57 @@ function classifyValueArg(
   index: number,
   pendingFlag: string | undefined,
   workspace: string | undefined,
-): string | undefined {
-  if (!arg) return undefined
-  if (pendingFlag && isKnownPublicFlagValue(pendingFlag, arg)) return undefined
-  if (isExistingWorkspaceRelativePath(arg, workspace)) return undefined
-  if (index === 0 && PUBLIC_CLI_SUBCOMMANDS.has(arg)) return undefined
-  return arg
+): string[] {
+  if (!arg) return []
+  if (pendingFlag && isKnownPublicFlagValue(pendingFlag, arg)) return []
+  if (isExistingWorkspaceRelativePath(arg, workspace)) return []
+  if (index === 0 && PUBLIC_CLI_SUBCOMMANDS.has(arg)) return []
+  return [arg]
 }
 
-/** Classifies one CLI argument into an optional sensitive value to mask and parser state for the following argument. */
+/** Over-approximates sensitive tokens for one CLI argument: any `--` (even after a secret flag) permanently ends flag exemptions, and inline `--flag=val` after `--` or a secret flag masks both the full token and the value. */
 function classifyArgForMasking(
   arg: string,
   index: number,
   state: ArgMaskState,
   workspace: string | undefined,
-): { value?: string; nextState: ArgMaskState } {
-  if (state.maskNext)
+): { values: string[]; nextState: ArgMaskState } {
+  const enteredEndOfOptions = state.afterEndOfOptions || arg === '--'
+  if (state.maskNext || state.afterEndOfOptions) {
+    if (RUST_BIN_LONG_FLAG_ASSIGNMENT.test(arg))
+      return {
+        values: inlineFlagMaskValues(arg, true, workspace),
+        nextState: { maskNext: false, afterEndOfOptions: enteredEndOfOptions },
+      }
+    const keepUnmasked =
+      !state.maskNext && isExistingWorkspaceRelativePath(arg, workspace)
     return {
-      value: arg || undefined,
-      nextState: {
-        maskNext: false,
-        afterEndOfOptions: state.afterEndOfOptions,
-      },
+      values: arg && !keepUnmasked ? [arg] : [],
+      nextState: { maskNext: false, afterEndOfOptions: enteredEndOfOptions },
     }
-  if (state.afterEndOfOptions)
+  }
+  if (arg === '--')
     return {
-      value:
-        arg && !isExistingWorkspaceRelativePath(arg, workspace)
-          ? arg
-          : undefined,
+      values: [],
       nextState: { maskNext: false, afterEndOfOptions: true },
     }
-  if (arg === '--')
-    return { nextState: { maskNext: false, afterEndOfOptions: true } }
   if (RUST_BIN_LONG_FLAG_ASSIGNMENT.test(arg))
     return {
-      value: inlineFlagMaskValue(arg, workspace),
+      values: inlineFlagMaskValues(arg, false, workspace),
       nextState: { maskNext: false, afterEndOfOptions: false },
     }
-  if (BARE_CLI_FLAG.test(arg)) return { nextState: classifyBareFlag(arg) }
+  if (BARE_CLI_FLAG.test(arg))
+    return { values: [], nextState: classifyBareFlag(arg) }
   return {
-    value: classifyValueArg(arg, index, state.pendingFlag, workspace),
+    values: classifyValueArg(arg, index, state.pendingFlag, workspace),
     nextState: { maskNext: false, afterEndOfOptions: false },
   }
 }
 
 /**
- * Extracts sensitive and positional CLI argument values fail-closed from a `rust-bin` `args` array so they are masked in recorded stdout/stderr, live output tails, and captured debugger locals (`events.jsonl`).
+ * Extracts sensitive and positional CLI argument values fail-closed (over-approximating across flag/separator ambiguities) from a `rust-bin` `args` array so they are masked in recorded stdout/stderr, live output tails, and captured debugger locals (`events.jsonl`).
  *
- * Why it exists: `rust-bin` omits raw positional CLI arguments from `header.json` and `manifest`, so any non-empty positional identifier (of any length, including values after `--`) or secret-flag value echoed to stdout/stderr or held in a local is masked by default while bare flags before `--`, explicit formatting keywords paired with display flags before `--`, leading known CLI subcommands (`list`), and checked-out workspace paths stay readable.
+ * Why it exists: `rust-bin` omits raw positional CLI arguments from `header.json` and `manifest`, so any non-empty positional identifier (of any length, including attached short-flag values, tokens after `--`, and unboxed values inside `--flag=val` after `--` or a secret flag) or secret-flag value echoed to stdout/stderr or held in a local is masked by default while bare flags before `--`, explicit formatting keywords paired with display flags before `--`, leading known CLI subcommands (`list`), and checked-out workspace paths stay readable.
  * Called by {@link OwnedRustBinRun} and `StudyService.beginRustBinHistory`.
  *
  * @param args - Confirmed `rust-bin` CLI arguments.
@@ -240,7 +244,7 @@ function extractSensitiveRustBinArgValues(
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? ''
     const step = classifyArgForMasking(arg, index, state, workspace)
-    if (step.value !== undefined) values.add(step.value)
+    for (const value of step.values) values.add(value)
     state = step.nextState
   }
   return values

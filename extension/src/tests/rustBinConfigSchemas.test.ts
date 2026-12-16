@@ -255,11 +255,19 @@ test('createRustBinArgSanitizer masks positional identifiers fail-closed (includ
   const shortAndAfterDashDash = createRustBinArgSanitizer(hideRoots, [
     'list',
     '--tenant=Q7',
+    '-kZ9',
     '--',
     '--client-4829',
+    '--token=private-id',
     '--format',
     'json',
     'X9',
+  ])
+  const secretFlagBeforeDashDash = createRustBinArgSanitizer(hideRoots, [
+    '--token',
+    '--',
+    '--format',
+    'json',
   ])
 
   // Assert
@@ -274,8 +282,12 @@ test('createRustBinArgSanitizer masks positional identifiers fail-closed (includ
   assert.equal(unknownFormatValue('target=acme'), 'target=[masked]')
   assert.equal(
     shortAndAfterDashDash(
-      't=Q7 id=--client-4829 f=--format v=json p=X9 sep=--',
+      't=Q7 s=-kZ9 id=--client-4829 raw=--token=private-id val=private-id f=--format v=json p=X9 sep=--',
     ),
-    't=[masked] id=[masked] f=[masked] v=[masked] p=[masked] sep=--',
+    't=[masked] s=[masked] id=[masked] raw=[masked] val=[masked] f=[masked] v=[masked] p=[masked] sep=--',
+  )
+  assert.equal(
+    secretFlagBeforeDashDash('fmt=json flag=--format sep=--'),
+    'fmt=[masked] flag=[masked] sep=[masked]',
   )
 })
