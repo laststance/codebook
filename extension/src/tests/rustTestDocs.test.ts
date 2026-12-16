@@ -29,6 +29,7 @@ test('the README describes what a Rust crate test run needs, compiles, pauses at
     '## Run a Rust crate test',
     // pregate-literal: API_VERSION=1.52 names API 1.52, the API that introduced the rust-test profile, which stays 1.52 after the current API moved on
     "The `rust-test` profile (Codebook 0.2.172.0, MCP API 1.52) compiles one test of the opened Cargo workspace and runs it under Codebook's own debugger",
+    // pregate-literal: API_VERSION=1.53 names API 1.53, the API that added Rust test replays, which stays 1.53 after the current API moved on
     'since MCP API 1.53 Codebook records it, so the chat saves its explanation and you keep it as a Rust test replay',
     '- **What is recorded.** From before Cargo builds until the run ends, Codebook records the run in your learning storage',
     'every local of the stopped function as the debugger listed it, with the fields the declared values opened',
@@ -137,6 +138,7 @@ test('the rust-test help states the stop rules and the saved replay without nami
   assert.equal(help.limits.runTimeoutMs, 600_000)
   assert.equal(
     help.limits.recording,
+    // pregate-literal: API_VERSION=1.53 names API 1.53, the API that added Rust test replays, which stays 1.53 after the current API moved on
     'Saved as a Rust test replay since API 1.53 (see save), with no application video; values are recorded for the stopped function only.',
   )
   assert.doesNotMatch(text, /Nothing is saved|live only: this version/)

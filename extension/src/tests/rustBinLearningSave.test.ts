@@ -37,7 +37,7 @@ async function saveOverRustBinRun(
   const receipt = harness.service.start({
     instanceId: harness.service.instanceId,
     profile: RUST_BIN_PROFILE,
-    key: 'save-bin',
+    key: 'a',
     configuration: harness.configuration,
   })
   const record = harness.service.record(receipt)

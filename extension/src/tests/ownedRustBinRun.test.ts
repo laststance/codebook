@@ -17,6 +17,7 @@ import { NODE_SERVER_STOP_DEADLINE_MS } from '../constants'
 import { StudyError } from '../errors'
 import { OwnedRustBinRun } from '../ownedRustBinRun'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
 import type {
   RustBinEnd,
@@ -506,7 +507,10 @@ test('OwnedRustBinRun throws RUST_BIN_NOT_CONFIRMED on decline or timeout withou
 
   // Act — advance clock past confirmation timeout, then send a late true answer
   const pending = timeoutRun.prepare()
-  await new Promise((r) => setTimeout(r, 20))
+  await waitUntil(
+    () => timeoutRun.view().state === 'confirming',
+    'confirming state reached',
+  )
   assert.equal(timeoutRun.view().state, 'confirming')
   timeoutClock.advance(501)
   await assert.rejects(
@@ -518,7 +522,7 @@ test('OwnedRustBinRun throws RUST_BIN_NOT_CONFIRMED on decline or timeout withou
       error.details?.sideEffects === 'none',
   )
   resolveModal(true)
-  await new Promise((r) => setTimeout(r, 10))
+  await new Promise<void>((resolve) => setImmediate(resolve))
 
   // Assert — late answer started nothing
   assert.equal(confirmedCalls, 0)
@@ -659,9 +663,14 @@ test('OwnedRustBinRun stop caps hung preparation at half budget and withholds SI
     },
     isTreeGone: () => false,
   }
+  let resolveMetadataSpawned!: () => void
+  const metadataSpawned = new Promise<void>((resolve) => {
+    resolveMetadataSpawned = resolve
+  })
   const baseSpawner = createFakeSpawner(fixture, {
     onSpawn: (req) => {
       if (req.arguments[0] === 'metadata') {
+        resolveMetadataSpawned()
         // Simulate metadata leader exiting 0 while an unconfirmed child lingers in the PGID.
         queueMicrotask(() => {
           req.onOutput(`${fixture.metadataJson}\n`, 'stdout')
@@ -691,14 +700,18 @@ test('OwnedRustBinRun stop caps hung preparation at half budget and withholds SI
 
   // Act — start prepare (stalls waiting for exited treeGone), stop and advance past half-budget prep cap first
   const prepPromise = run.prepare().catch(() => undefined)
-  await new Promise((r) => setTimeout(r, 30))
+  await metadataSpawned
+  await new Promise<void>((resolve) => setImmediate(resolve))
   const stopErrorPromise = run.stop().then(
     () => undefined,
     (error: unknown) => error,
   )
-  await new Promise((r) => setTimeout(r, 10))
+  await new Promise<void>((resolve) => setImmediate(resolve))
   runClock.advance(Math.floor(NODE_SERVER_STOP_DEADLINE_MS / 2) + 1)
-  await new Promise((r) => setTimeout(r, 10))
+  await waitUntil(
+    () => fakeDbg.stopCalls.length === 1,
+    'debugger stop reached after preparation cap',
+  )
   runClock.advance(NODE_SERVER_STOP_DEADLINE_MS)
   const stopError = await stopErrorPromise
 
@@ -740,9 +753,16 @@ test('OwnedRustBinRun stop sends SIGKILL to live-leader Cargo trees and reports 
     },
     isTreeGone: () => false,
   }
+  let resolveMetadataSpawned!: () => void
+  const metadataSpawned = new Promise<void>((resolve) => {
+    resolveMetadataSpawned = resolve
+  })
   const baseSpawner = createFakeSpawner(fixture, {
     onSpawn: (req) => {
-      if (req.arguments[0] === 'metadata') return liveLeaderTree
+      if (req.arguments[0] === 'metadata') {
+        resolveMetadataSpawned()
+        return liveLeaderTree
+      }
       return undefined
     },
   })
@@ -765,14 +785,17 @@ test('OwnedRustBinRun stop sends SIGKILL to live-leader Cargo trees and reports 
 
   // Act — start prepare (stalls in metadata with live leader), advance past half-budget prep cap so live tree gets SIGKILL, then finish stop deadline
   const prepPromise = run.prepare().catch(() => undefined)
-  await new Promise((r) => setTimeout(r, 20))
+  await metadataSpawned
   const stopErrorPromise = run.stop().then(
     () => undefined,
     (error: unknown) => error,
   )
-  await new Promise((r) => setTimeout(r, 10))
+  await new Promise<void>((resolve) => setImmediate(resolve))
   runClock.advance(Math.floor(NODE_SERVER_STOP_DEADLINE_MS / 2) + 1)
-  await new Promise((r) => setTimeout(r, 10))
+  await waitUntil(
+    () => liveTreeSignals.includes('SIGKILL'),
+    'live-leader Cargo tree received SIGKILL',
+  )
   runClock.advance(NODE_SERVER_STOP_DEADLINE_MS)
   const stopError = await stopErrorPromise
 

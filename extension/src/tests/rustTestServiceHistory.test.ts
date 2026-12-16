@@ -900,6 +900,7 @@ test('the rust-test help ends with the saved explanation and its save section st
   assert.equal(
     help.save.requires,
     // pregate-literal: API_VERSION=1.52 names API 1.52, the last API that saves nothing of a Rust test, which stays 1.52 after the current API moved on
+    // pregate-literal: API_VERSION=1.53 names API 1.53, the API that added Rust test replays, which stays 1.53 after the current API moved on
     'codebook_status reports API 1.53 or later (compare the number after the dot as a whole number); on API 1.52 a Rust test is explained live only and nothing of it is saved.',
   )
   assert.match(
@@ -969,6 +970,7 @@ test('the server instructions and the explain tools route a Rust test explanatio
   assert.ok(
     instructions.includes(
       // pregate-literal: API_VERSION=1.52 names API 1.52, the last API that saves nothing of a Rust test, which stays 1.52 after the current API moved on
+      // pregate-literal: API_VERSION=1.53 names API 1.53, the API that added Rust test replays, which stays 1.53 after the current API moved on
       'since API 1.53 the run is saved as a Rust test replay: after the run ends, read codebook://help/rust-test (section save), save its explanation through codebook_explain_node_history and claim it saved only when rustTest.learningCoverage is complete and rustTest.captureMissing is empty (API 1.52 saves nothing of it)',
     ),
   )

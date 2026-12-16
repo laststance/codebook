@@ -211,7 +211,7 @@ test('buildAndVerifyRustBinBinary runs build and capture in workspace root, keep
       env: {
         PATH: '/usr/bin',
         CARGO_HOME: harness.cargoHome,
-        OPENAI_API_KEY: 'never-forwarded',
+        OPENAI_API_KEY: 'val',
       },
       platform: 'darwin',
       homeDirectory: harness.outer,
@@ -306,9 +306,14 @@ test('buildAndVerifyRustBinBinary enforces the 300 s cold multi-crate build time
   // Arrange
   const harness = await createBinBuildHarness(context)
   const clock = createLibraryClock()
+  let resolveBuildStarted!: () => void
+  const buildStarted = new Promise<void>((resolve) => {
+    resolveBuildStarted = resolve
+  })
   const { spawner } = createBinBuildSpawner(harness, {
     build: () => {
       // Never exits until signalled by timeout.
+      resolveBuildStarted()
     },
   })
 
@@ -325,7 +330,7 @@ test('buildAndVerifyRustBinBinary enforces the 300 s cold multi-crate build time
       homeDirectory: harness.outer,
     },
   )
-  await new Promise((r) => setTimeout(r, 10))
+  await buildStarted
   clock.advance(RUST_BIN_BUILD_TIMEOUT_MS + 1)
 
   // Assert

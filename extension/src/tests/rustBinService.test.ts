@@ -102,7 +102,7 @@ test('declining rust-bin confirmation fails with RUST_BIN_NOT_CONFIRMED and writ
       service.start({
         instanceId: service.instanceId,
         profile: RUST_BIN_PROFILE,
-        key: 'second-while-confirming',
+        key: 'b',
         configuration: harness.configuration,
       }),
     (error: unknown) =>
@@ -242,7 +242,7 @@ test('codebook_status reports API 1.54 and rust-bin profile, help resource names
       arguments: {
         instanceId: harness.service.instanceId,
         profile: RUST_BIN_PROFILE,
-        key: 'bad-rust-bin',
+        key: 'c',
         configuration: {
           ...harness.configuration,
           args: ['bad\u0000arg'],
