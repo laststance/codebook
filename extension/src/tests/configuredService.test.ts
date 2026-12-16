@@ -1346,11 +1346,12 @@ test('a completed run whose release failed after its saved study was removed by 
   await record.preparation
   const runtime = runtimes[0]!
   runtime.action('click', 'repository-click')
-  observeResult(runtime)
   await runtime.evidence.flush()
   // not cleanup: the evidence folder is removed by hand so later writes of the code under test fail
   await rm(runtime.evidence.directory, { recursive: true, force: true })
   runtime.evidence.record('late.event')
+  // Mark completed only after the folder is gone so StudyService's background maintenance timer cannot cleanly release the run before the failing write is queued.
+  observeResult(runtime)
   service.maintain()
   await waitUntil(
     () => Boolean(record.cleanupError) && !record.stopping,
