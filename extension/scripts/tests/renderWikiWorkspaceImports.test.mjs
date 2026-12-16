@@ -2015,6 +2015,21 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     valueBindingDoesNotShadow: await check(
       'fn engine() {}\nfn main() { let engine = 1; let _ = engine; engine(); engine::scan(); }\n',
     ),
+    // Value-namespace `use crate::helpers::engine;` (importing a function) does not shadow extern crate `engine`.
+    valueUseImportDoesNotShadow: await check(
+      'mod helpers { pub fn engine() {} }\nuse crate::helpers::engine;\nfn main() { engine(); engine::scan(); }\n',
+    ),
+    // Module-only `use crate::helpers::engine::{self};` does shadow extern crate `engine`.
+    moduleSelfUseShadows: await check(
+      'mod helpers { pub mod engine { pub fn scan() {} } }\nuse crate::helpers::engine::{self};\nfn main() { engine::scan(); }\n',
+    ),
+    // Associated `type engine` inside `trait` and `impl` does not shadow extern crate `engine` in methods.
+    traitAssocTypeDoesNotShadow: await check(
+      'trait Driver { type engine; fn run() { engine::scan(); } }\nfn main() {}\n',
+    ),
+    implAssocTypeDoesNotShadow: await check(
+      'trait Driver { type engine; fn run(); }\nstruct S;\nimpl Driver for S { type engine = (); fn run() { engine::scan(); } }\nfn main() { S::run(); }\n',
+    ),
   }
 
   // Assert
@@ -2036,12 +2051,16 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     absoluteUseBypassesLocalMod: expectedRefusal,
     absoluteGroupUseBypassesLocalMod: expectedRefusal,
     valueBindingDoesNotShadow: expectedRefusal,
+    valueUseImportDoesNotShadow: expectedRefusal,
+    moduleSelfUseShadows: 'rendered',
+    traitAssocTypeDoesNotShadow: expectedRefusal,
+    implAssocTypeDoesNotShadow: expectedRefusal,
   })
 })
 
-// Value: protects=npm workspace packages named `bench` or `benches` (regression from sharing Rust benchmark path exclusion) and Rust scanner edge cases (`r#use`, `as r#ident`, const-generic `{ ... }` in `#[cfg(test)] fn`, long comment whitespace before `#[cfg(test)]` items, and independent multi-workspace `[workspace.dependencies]`); fails_when=npm `packages/bench` is skipped, `r#use` swallows external calls, `as r#match` drops the symbol, const-generic `{ 1 + 1 }` ends `#[cfg(test)]` stripping early, or two Cargo workspaces overwrite each other's `[workspace.dependencies]`; why_new=Cycle 0179 audit of Cycle 0178; seam=none (the real renderer); no_claim=non-standard Cargo workspace layouts
+// Value: protects=npm workspace packages named `bench` or `benches` (regression from sharing Rust benchmark path exclusion) while still excluding `bench/`/`benches/` folders inside npm packages, plus Rust scanner edge cases (`r#use`, `as r#ident`, const-generic `{ ... }` in `#[cfg(test)] fn`, long comment whitespace before `#[cfg(test)]` items, independent multi-workspace `[workspace.dependencies]`, and explicit `[package] workspace = "../ws"` membership); fails_when=npm `packages/bench` is skipped, npm `packages/app/bench/run.ts` triggers false refusal, `r#use` swallows external calls, `as r#match` drops the symbol, const-generic `{ 1 + 1 }` ends `#[cfg(test)]` stripping early, or Cargo workspace inheritance breaks; why_new=Cycle 0179 audit + Codex review; seam=none (the real renderer); no_claim=non-standard Cargo workspace layouts
 test('npm bench packages stay verified while Rust r#use, raw aliases, const-generic cfg(test) items and separate Cargo workspaces scan accurately', async () => {
-  // 1. npm package named `packages/bench` still owes cross-package explanation.
+  // 1. npm package named `packages/bench` still owes cross-package explanation, while `packages/app/bench/run.ts` inside an npm package stays excluded.
   const npmBenchRefused = await inProject(async (root) =>
     outcomeOf(
       await manifestOf(
@@ -2064,6 +2083,35 @@ test('npm bench packages stay verified while Rust r#use, raw aliases, const-gene
             path: 'bench.html',
             text: 'The bench package runs workloads.',
             cites: ['packages/bench/src/index.ts'],
+          },
+        ],
+      ),
+      root,
+    ),
+  )
+  const npmInnerBenchIgnored = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          'packages/shared/package.json': '{ "name": "@acme/shared" }\n',
+          'packages/shared/src/index.ts':
+            'export function parse() { return 1 }\n',
+          'packages/app/package.json': '{ "name": "@acme/app" }\n',
+          'packages/app/src/index.ts': 'export const run = () => 1\n',
+          'packages/app/bench/run.ts':
+            "import { parse } from '@acme/shared'\nexport const benchRun = () => parse()\n",
+        },
+        [
+          {
+            path: 'index.html',
+            text: 'Shared parser helpers.',
+            cites: ['packages/shared/src/index.ts'],
+          },
+          {
+            path: 'app.html',
+            text: 'The app runs standalone in production.',
+            cites: ['packages/app/src/index.ts', 'packages/app/bench/run.ts'],
           },
         ],
       ),
@@ -2111,20 +2159,23 @@ test('npm bench packages stay verified while Rust r#use, raw aliases, const-gene
     ),
   )
 
-  // 3. Two independent Cargo workspaces (`ws-a/` and `ws-b/`) defining the same `[workspace.dependencies]` key `engine` do not overwrite each other.
+  // 3. Two independent Cargo workspaces (`ws-a/` and `ws-b/`) defining the same `[workspace.dependencies]` key `engine` do not overwrite each other, and a sibling crate with `[package] workspace = "../ws-a"` resolves its workspace dependencies.
   const multiWorkspaceRefused = await inProject(async (root) =>
     outcomeOf(
       await manifestOf(
         root,
         {
           'ws-a/Cargo.toml':
-            '[workspace]\nmembers = ["crates/core", "crates/cli"]\n[workspace.dependencies]\nengine = { package = "alpha-core", path = "crates/core" }\n',
+            '[workspace]\nmembers = ["crates/core", "crates/cli", "../side-cli"]\n[workspace.dependencies]\nengine = { package = "alpha-core", path = "crates/core" }\n',
           'ws-a/crates/core/Cargo.toml': '[package]\nname = "alpha-core"\n',
           'ws-a/crates/core/src/lib.rs': 'pub fn alpha_scan() {}\n',
           'ws-a/crates/cli/Cargo.toml':
             '[package]\nname = "alpha-cli"\n[dependencies]\nengine.workspace = true\n',
           'ws-a/crates/cli/src/main.rs':
             'fn main() { engine::alpha_scan(); }\n',
+          'side-cli/Cargo.toml':
+            '[package]\nname = "side-cli"\nworkspace = "../ws-a"\n[dependencies]\nengine.workspace = true\n',
+          'side-cli/src/main.rs': 'fn main() { engine::alpha_scan(); }\n',
           'ws-b/Cargo.toml':
             '[workspace]\nmembers = ["crates/core", "crates/cli"]\n[workspace.dependencies]\nengine = { package = "beta-core", path = "crates/core" }\n',
           'ws-b/crates/core/Cargo.toml': '[package]\nname = "beta-core"\n',
@@ -2148,6 +2199,11 @@ test('npm bench packages stay verified while Rust r#use, raw aliases, const-gene
             cites: ['ws-a/crates/cli/src/main.rs'],
           },
           {
+            path: 'side.html',
+            text: 'Side CLI runs tasks.',
+            cites: ['side-cli/src/main.rs'],
+          },
+          {
             path: 'cli-b.html',
             text: 'Beta CLI runs tasks.',
             cites: ['ws-b/crates/cli/src/main.rs'],
@@ -2160,14 +2216,20 @@ test('npm bench packages stay verified while Rust r#use, raw aliases, const-gene
 
   // Assert
   assert.deepEqual(
-    { npmBenchRefused, rustScannerEdgeRefused, multiWorkspaceRefused },
+    {
+      npmBenchRefused,
+      npmInnerBenchIgnored,
+      rustScannerEdgeRefused,
+      multiWorkspaceRefused,
+    },
     {
       npmBenchRefused:
         'packages/bench imports @acme/shared (parse), but none of its pages (bench.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what packages/bench uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
+      npmInnerBenchIgnored: 'rendered',
       rustScannerEdgeRefused:
         'crates/cli imports engine (check, scan), but none of its pages (cli.html) names engine or crates/engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what crates/cli uses from engine and for what, naming that function or schema and citing a file that imports it.',
       multiWorkspaceRefused:
-        'ws-a/crates/cli imports alpha-core (alpha_scan), but none of its pages (cli-a.html) names alpha-core, alpha_core, ws-a/crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what ws-a/crates/cli uses from alpha-core and for what, naming that function or schema and citing a file that imports it. ws-b/crates/cli imports beta-core (beta_scan), but none of its pages (cli-b.html) names beta-core, beta_core, ws-b/crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what ws-b/crates/cli uses from beta-core and for what, naming that function or schema and citing a file that imports it.',
+        'ws-a/crates/cli imports alpha-core (alpha_scan), but none of its pages (cli-a.html) names alpha-core, alpha_core, ws-a/crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what ws-a/crates/cli uses from alpha-core and for what, naming that function or schema and citing a file that imports it. side-cli imports alpha-core (alpha_scan), but none of its pages (side.html) names alpha-core, alpha_core, ws-a/crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what side-cli uses from alpha-core and for what, naming that function or schema and citing a file that imports it. ws-b/crates/cli imports beta-core (beta_scan), but none of its pages (cli-b.html) names beta-core, beta_core, ws-b/crates/core or engine together with a function or schema that a file the page cites imports from it: on one of those pages, say what ws-b/crates/cli uses from beta-core and for what, naming that function or schema and citing a file that imports it.',
     },
   )
 })
