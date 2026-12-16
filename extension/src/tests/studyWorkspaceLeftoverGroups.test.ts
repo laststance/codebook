@@ -19,6 +19,7 @@ import {
   enableFakeClock,
   resetFakeClock,
 } from './utils/fakeClock'
+import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 
 type Harness = Awaited<ReturnType<typeof workspaceHarness>>
 
@@ -76,7 +77,7 @@ async function openRetainedStudyStoppedAtLineThree(
       harness.reader.inspect().view!.model.selection.studyId === study.id &&
       !harness.reader.inspect().view!.loading,
     'retained repository source stopped on line 3',
-    1_000,
+    READER_RESULT_BOUND_MS,
   )
   return harness.reader.inspect().view!.model.source.line - 1
 }
