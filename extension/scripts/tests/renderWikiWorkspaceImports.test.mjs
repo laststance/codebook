@@ -2019,9 +2019,12 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     valueUseImportDoesNotShadow: await check(
       'mod helpers { pub fn engine() {} }\nuse crate::helpers::engine;\nfn main() { engine(); engine::scan(); }\n',
     ),
-    // Module-only `use crate::helpers::engine::{self};` does shadow extern crate `engine`.
+    // Module-only `use crate::helpers::engine::{self};` and inline-module `use crate::helpers::engine;` both shadow extern crate `engine`.
     moduleSelfUseShadows: await check(
       'mod helpers { pub mod engine { pub fn scan() {} } }\nuse crate::helpers::engine::{self};\nfn main() { engine::scan(); }\n',
+    ),
+    inlineModulePlainUseShadows: await check(
+      'mod helpers { pub mod engine { pub fn scan() {} } }\nuse crate::helpers::engine;\nfn main() { engine::scan(); }\n',
     ),
     // Associated `type engine` inside `trait` and `impl` does not shadow extern crate `engine` in methods.
     traitAssocTypeDoesNotShadow: await check(
@@ -2029,6 +2032,69 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     ),
     implAssocTypeDoesNotShadow: await check(
       'trait Driver { type engine; fn run(); }\nstruct S;\nimpl Driver for S { type engine = (); fn run() { engine::scan(); } }\nfn main() { S::run(); }\n',
+    ),
+    // Cross-file local module `crates/cli/src/helpers/engine.rs` imported via plain `use crate::helpers::engine;` shadows extern crate `engine`.
+    crossFileModulePlainUseShadows: await inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(
+          root,
+          {
+            ...engineWorkspace(
+              'mod helpers;\nuse crate::helpers::engine;\nfn main() { engine::scan(); }\n',
+            ),
+            'crates/cli/src/helpers/mod.rs': 'pub mod engine;\n',
+            'crates/cli/src/helpers/engine.rs': 'pub fn scan() {}\n',
+          },
+          [
+            {
+              path: 'index.html',
+              text: 'The engine crate scans projects.',
+              cites: ['crates/engine/src/lib.rs'],
+            },
+            {
+              path: 'cli.html',
+              text: 'The CLI delegates to local helpers.',
+              cites: [
+                'crates/cli/src/main.rs',
+                'crates/cli/src/helpers/mod.rs',
+                'crates/cli/src/helpers/engine.rs',
+              ],
+            },
+          ],
+        ),
+        root,
+      ),
+    ),
+    // Aliasing another extern crate `use backend as engine;` shadows unrelated dependency `engine` (only `backend` owes explanation).
+    externCrateAliasShadowsUnrelatedDep: await inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(
+          root,
+          {
+            'crates/backend/Cargo.toml': '[package]\nname = "backend"\n',
+            'crates/backend/src/lib.rs': 'pub fn scan() {}\n',
+            'crates/engine/Cargo.toml': '[package]\nname = "engine"\n',
+            'crates/engine/src/lib.rs': 'pub fn scan() {}\n',
+            'crates/cli/Cargo.toml':
+              '[package]\nname = "cli"\n[dependencies]\nbackend = { path = "../backend" }\nengine = { path = "../engine" }\n',
+            'crates/cli/src/main.rs':
+              'use backend as engine;\nfn main() { engine::scan(); }\n',
+          },
+          [
+            {
+              path: 'index.html',
+              text: 'Backend and engine crates.',
+              cites: ['crates/backend/src/lib.rs', 'crates/engine/src/lib.rs'],
+            },
+            {
+              path: 'cli.html',
+              text: 'The CLI links backend directly.',
+              cites: ['crates/cli/src/main.rs'],
+            },
+          ],
+        ),
+        root,
+      ),
     ),
   }
 
@@ -2053,8 +2119,11 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     valueBindingDoesNotShadow: expectedRefusal,
     valueUseImportDoesNotShadow: expectedRefusal,
     moduleSelfUseShadows: 'rendered',
+    inlineModulePlainUseShadows: 'rendered',
     traitAssocTypeDoesNotShadow: expectedRefusal,
     implAssocTypeDoesNotShadow: expectedRefusal,
+    crossFileModulePlainUseShadows: 'rendered',
+    externCrateAliasShadowsUnrelatedDep: 'rendered',
   })
 })
 
@@ -2183,6 +2252,11 @@ test('npm bench packages stay verified while Rust r#use, raw aliases, const-gene
           'ws-b/crates/cli/Cargo.toml':
             '[package]\nname = "beta-cli"\n[dependencies]\nengine.workspace = true\n',
           'ws-b/crates/cli/src/main.rs': 'fn main() { engine::beta_scan(); }\n',
+          // Explicit `[package] workspace` pointing to an unindexed root must NOT fall back to ancestor `ws-b/Cargo.toml`.
+          'ws-b/external-member/Cargo.toml':
+            '[package]\nname = "ext-member"\nworkspace = "../../other-ws"\n[dependencies]\nengine.workspace = true\n',
+          'ws-b/external-member/src/main.rs':
+            'fn main() { engine::beta_scan(); }\n',
         },
         [
           {
@@ -2207,6 +2281,11 @@ test('npm bench packages stay verified while Rust r#use, raw aliases, const-gene
             path: 'cli-b.html',
             text: 'Beta CLI runs tasks.',
             cites: ['ws-b/crates/cli/src/main.rs'],
+          },
+          {
+            path: 'ext.html',
+            text: 'External member runs its own workspace tasks.',
+            cites: ['ws-b/external-member/src/main.rs'],
           },
         ],
       ),
