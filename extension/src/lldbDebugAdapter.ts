@@ -24,6 +24,10 @@ import {
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
 import type { FileIdentity } from './utils/readFileIdentity'
 import { sendGroupSignal } from './utils/sendGroupSignal'
+import {
+  isUnchangedDirectory,
+  type DirectoryIdentity,
+} from './utils/verifyRustBinCwd'
 import { watchBuildTree } from './utils/watchBuildTree'
 import { windowsSystemProgramPath } from './utils/windowsSystemProgramPath'
 
@@ -62,6 +66,8 @@ const LAUNCH_AFTER_END =
 
 /** Immutable launch specification bound to one single-use `codebookRustOwner` token. */
 export type ExpectedLldbLaunch = {
+  /** Which Rust run profile registered this launch (`'rust-test'` by default). */
+  runProfile?: 'rust-test' | 'rust-bin'
   workspace: string
   sessionName: string
   lldbDapExecutable: string
@@ -70,6 +76,8 @@ export type ExpectedLldbLaunch = {
   programIdentity?: FileIdentity
   args: readonly string[]
   cwd: string
+  /** Directory `{ dev, ino }` identity recorded when `cwd` was approved; re-verified synchronously right before forwarding sealed DAP `launch` so a swapped folder prevents launching. */
+  cwdIdentity?: DirectoryIdentity
   /** The test process's environment, sent only in the DAP `launch` arguments (Cargo's, as {@link captureRustTestEnvironment} recorded it). */
   env: Readonly<Record<string, string>>
   /** `lldb-dap`'s own environment: the trusted allowlist of {@link buildRustEnvironment}; a repository's `[env]` value never reaches the debugger process. */
@@ -470,8 +478,19 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     this.settleHeldConfigurationDone()
   }
 
-  /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held. */
+  /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held, and re-verifies `cwdIdentity` synchronously before forwarding. */
   private forwardSealedLaunch(request: DebugProtocol.Request): void {
+    if (
+      this.expected.cwdIdentity &&
+      !isUnchangedDirectory(this.expected.cwd, this.expected.cwdIdentity)
+    ) {
+      this.expected.onGateNotice?.({ kind: 'cwd-changed' })
+      this.answerWithError(
+        request,
+        'Working folder changed after it was approved; Codebook did not start the binary.',
+      )
+      return
+    }
     const sealed: DebugProtocol.Request = {
       seq: request.seq,
       type: 'request',

@@ -7,6 +7,7 @@ import * as vscode from 'vscode'
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   MILLISECONDS_PER_SECOND,
+  RUST_BIN_LLDB_SESSION_NAME_PREFIX,
   RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS,
   RUST_LLDB_DISARM_ACK_TIMEOUT_MS,
   RUST_LLDB_INSPECTION_TIMEOUT_MS,
@@ -49,22 +50,40 @@ import { redactSecretText } from './utils/redactSecretText'
 import { rustTestHarnessArguments } from './utils/rustTestHarnessArguments'
 import { sanitizeCause } from './utils/sanitizeCause'
 import { stopRunDebugSessions } from './utils/stopRunDebugSessions'
+import type { DirectoryIdentity } from './utils/verifyRustBinCwd'
 
-/** Input starting one owned `codebook-lldb` session for a compiled Rust test binary. */
+/** Which Rust profile owns one `codebook-lldb` session. */
+export type RustLldbRunProfile = 'rust-test' | 'rust-bin'
+
+/** Failure error code for one Rust LLDB profile. */
+type RustLldbFailureCode = 'RUST_TEST_FAILED' | 'RUST_BIN_FAILED'
+
+/** Maps `runProfile` to its failure error code (`RUST_TEST_FAILED` by default). */
+function failureCodeFor(profile?: RustLldbRunProfile): RustLldbFailureCode {
+  return profile === 'rust-bin' ? 'RUST_BIN_FAILED' : 'RUST_TEST_FAILED'
+}
+
+/** Input starting one owned `codebook-lldb` session for a compiled Rust test or binary executable. */
 export type RustLldbLaunchInput = {
+  /** Which Rust run profile owns this launch (`'rust-test'` by default). */
+  runProfile?: RustLldbRunProfile
   runId: string
   workspace: string
-  /** The folder the test starts in: Cargo's, as {@link captureRustTestEnvironment} recorded it. */
+  /** The folder the target starts in: Cargo's (`rust-test`) or verified runtime `cwd` (`rust-bin`). */
   cwd: string
-  /** The test process's complete environment: Cargo's, as {@link captureRustTestEnvironment} recorded it; sent only in the DAP `launch`. */
+  /** Optional directory `{ dev, ino }` identity checked synchronously by the adapter right before forwarding DAP `launch`. */
+  cwdIdentity?: DirectoryIdentity
+  /** The process's complete environment: Cargo's recorded environment; sent only in the DAP `launch`. */
   environment: Readonly<Record<string, string>>
   /** `lldb-dap`'s own environment: the trusted allowlist of {@link buildRustEnvironment}. */
   adapterEnvironment: Readonly<Record<string, string>>
   lldbDapExecutable: string
   executable: string
-  /** The identity of {@link RustLldbLaunchInput.executable} recorded where its hash was checked ({@link verifyRustBinaryForLaunch}); the test is released only while the path still names that file. Every run sets it; without it nothing is compared. */
+  /** The identity of {@link RustLldbLaunchInput.executable} recorded where its hash was checked ({@link verifyRustBinaryForLaunch}); the target is released only while the path still names that file. Every run sets it; without it nothing is compared. */
   executableIdentity?: FileIdentity
-  testName: string
+  /** Explicit process arguments (`rust-bin`), or derived from `testName` via {@link rustTestHarnessArguments} (`rust-test`). */
+  args?: readonly string[]
+  testName?: string
   stops: readonly CheckedRustStop[]
   initCommands: readonly string[]
   citedSources: ConfiguredDescriptor['sources']
@@ -513,11 +532,14 @@ function declaredStopCapture(
  * @returns The error the run fails with.
  * @example rustInspectionFailure(new Error('scopes refused')).message // => 'Failed to inspect Rust stop: scopes refused'
  */
-function rustInspectionFailure(error: unknown): StudyError {
+function rustInspectionFailure(
+  error: unknown,
+  code: RustLldbFailureCode = 'RUST_TEST_FAILED',
+): StudyError {
   return error instanceof StudyError
     ? error
     : new StudyError(
-        'RUST_TEST_FAILED',
+        code,
         `Failed to inspect Rust stop: ${error instanceof Error ? error.message : String(error)}`,
         undefined,
         undefined,
@@ -527,19 +549,33 @@ function rustInspectionFailure(error: unknown): StudyError {
 }
 
 /**
- * The failure of a launch whose test binary is no longer the file Codebook checked when the adapter would let the test start: another build wrote it, or it cannot be read. Codebook withheld `configurationDone`, so it did not let the test start; whether `lldb-dap` already created the process is not known, and the stop's evidence keeps it in doubt.
+ * The failure of a launch whose binary is no longer the file Codebook checked when the adapter would let it start: another build wrote it, or it cannot be read. Codebook withheld `configurationDone`, so it did not let it start; whether `lldb-dap` already created the process is not known, and the stop's evidence keeps it in doubt.
  * Called by {@link VscodeRustLldbDebugger.followGateNotice} for the gate's `binary-changed` notice.
- * @returns `RUST_TEST_FAILED` with `reason: 'binary-changed'`.
+ * @returns `RUST_TEST_FAILED` or `RUST_BIN_FAILED` with `reason: 'binary-changed'`.
  * @example binaryChangedError().details // => { reason: 'binary-changed' }
  */
-function binaryChangedError(): StudyError {
+function binaryChangedError(profile?: RustLldbRunProfile): StudyError {
+  const noun = profile === 'rust-bin' ? 'binary' : 'test binary'
+  const subject = profile === 'rust-bin' ? 'binary' : 'test'
   return new StudyError(
-    'RUST_TEST_FAILED',
-    'Codebook could not confirm that the test binary is still the one it checked (another build may have written it while the run started), so it did not let the test start. Start the run again.',
+    failureCodeFor(profile),
+    `Codebook could not confirm that the ${noun} is still the one it checked (another build may have written it while the run started), so it did not let the ${subject} start. Start the run again.`,
     undefined,
     undefined,
     undefined,
     { reason: 'binary-changed' },
+  )
+}
+
+/** Failure emitted when `cwdIdentity` drifted before DAP `launch` was forwarded (`sideEffects: 'none'`). */
+function cwdChangedError(profile?: RustLldbRunProfile): StudyError {
+  return new StudyError(
+    failureCodeFor(profile),
+    'Working folder changed after it was approved; nothing was started. Start a new run.',
+    undefined,
+    undefined,
+    undefined,
+    { reason: 'cwd-changed', sideEffects: 'none' },
   )
 }
 
@@ -569,13 +605,15 @@ function continueFailure(
   error: unknown,
   refusal: string,
   ackTimeoutMs: number,
+  profile?: RustLldbRunProfile,
 ): StudyError {
+  const subject = profile === 'rust-bin' ? 'binary' : 'test'
   const message =
     error instanceof WaitTimeoutError
-      ? `The debugger did not confirm within ${ackTimeoutMs / MILLISECONDS_PER_SECOND} s that it resumed the test, so whether the test is running is unknown. Codebook is ending what is left of the run; start the run again.`
+      ? `The debugger did not confirm within ${ackTimeoutMs / MILLISECONDS_PER_SECOND} s that it resumed the ${subject}, so whether the ${subject} is running is unknown. Codebook is ending what is left of the run; start the run again.`
       : refusal
   return new StudyError(
-    'RUST_TEST_FAILED',
+    failureCodeFor(profile),
     message,
     undefined,
     undefined,
@@ -590,6 +628,7 @@ function raceWithTimeout<T>(
   timeoutMs: number,
   signal: AbortSignal,
   timeoutMessage: string,
+  code: RustLldbFailureCode = 'RUST_TEST_FAILED',
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) {
@@ -603,16 +642,9 @@ function raceWithTimeout<T>(
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', onAbort)
       reject(
-        new StudyError(
-          'RUST_TEST_FAILED',
-          timeoutMessage,
-          undefined,
-          undefined,
-          undefined,
-          {
-            reason: 'launch-timeout',
-          },
-        ),
+        new StudyError(code, timeoutMessage, undefined, undefined, undefined, {
+          reason: 'launch-timeout',
+        }),
       )
     }, timeoutMs)
     signal.addEventListener('abort', onAbort, { once: true })
@@ -648,7 +680,8 @@ function debuggerStopOf(
   adapterPid: number | undefined,
   isAdapterGone: boolean,
   target: RustTargetEvidence,
-  testBinary: string,
+  targetBinary: string,
+  profile?: RustLldbRunProfile,
 ): RustDebuggerStop {
   if (!isAdapterGone)
     return {
@@ -657,14 +690,16 @@ function debuggerStopOf(
         `lldb-dap (process group ${adapterPid ?? 'unknown'}) may still be running`,
       ],
     }
-  // No test was launched, or its exit was reported, and nothing in the stream puts that in doubt.
-  const hasTestEnded = target.target !== 'launched' && !target.isInDoubt
-  if (hasTestEnded) return { cleanupConfirmed: true, remainingProcesses: [] }
+  // No target was launched, or its exit was reported, and nothing in the stream puts that in doubt.
+  const hasTargetEnded = target.target !== 'launched' && !target.isInDoubt
+  if (hasTargetEnded) return { cleanupConfirmed: true, remainingProcesses: [] }
+  const binaryNoun = profile === 'rust-bin' ? 'binary' : 'test binary'
+  const subjectNoun = profile === 'rust-bin' ? 'binary' : 'test'
   return {
     cleanupConfirmed: false,
     remainingProcesses: [],
     unconfirmableProcesses: [
-      `the test binary ${basename(testBinary)} may still be running: the debugger did not confirm the test's exit; look for ${testBinary}`,
+      `the ${binaryNoun} ${basename(targetBinary)} may still be running: the debugger did not confirm the ${subjectNoun}'s exit; look for ${targetBinary}`,
     ],
   }
 }
@@ -737,21 +772,32 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       dependencies.inspectionTimeoutMs ?? RUST_LLDB_INSPECTION_TIMEOUT_MS
   }
 
-  async launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void> {
-    signal.throwIfAborted()
-    this.launchInput = input
-    const sessionName = `${RUST_LLDB_SESSION_NAME_PREFIX}${input.runId}`
-    this.placeOwnedBreakpoints(input.stops)
-    const registration = this.adapterHost.registerLaunch({
+  /** Registers a sealed `codebook-lldb` launch for either `rust-test` or `rust-bin`. */
+  private registerSealedLaunch(
+    input: RustLldbLaunchInput,
+    profile: RustLldbRunProfile,
+    failureCode: 'RUST_TEST_FAILED' | 'RUST_BIN_FAILED',
+    subject: 'test' | 'binary',
+  ): RegisteredLldbLaunch {
+    const sessionPrefix =
+      profile === 'rust-bin'
+        ? RUST_BIN_LLDB_SESSION_NAME_PREFIX
+        : RUST_LLDB_SESSION_NAME_PREFIX
+    const launchArgs =
+      input.args ??
+      (input.testName ? rustTestHarnessArguments(input.testName) : [])
+    return this.adapterHost.registerLaunch({
+      runProfile: profile,
       workspace: input.workspace,
-      sessionName,
+      sessionName: `${sessionPrefix}${input.runId}`,
       lldbDapExecutable: input.lldbDapExecutable,
       program: input.executable,
       ...(input.executableIdentity
         ? { programIdentity: input.executableIdentity }
         : {}),
-      args: rustTestHarnessArguments(input.testName),
+      args: launchArgs,
       cwd: input.cwd,
+      ...(input.cwdIdentity ? { cwdIdentity: input.cwdIdentity } : {}),
       env: { ...input.environment },
       adapterEnv: { ...input.adapterEnvironment },
       initCommands: [...input.initCommands],
@@ -767,8 +813,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       onProtocolFailure: (reason) =>
         this.failTerminally(
           new StudyError(
-            'RUST_TEST_FAILED',
-            `The debugger's message stream broke (${reason}), so Codebook can no longer follow the test. Start the run again.`,
+            failureCode,
+            `The debugger's message stream broke (${reason}), so Codebook can no longer follow the ${subject}. Start the run again.`,
             undefined,
             undefined,
             undefined,
@@ -776,6 +822,21 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
           ),
         ),
     })
+  }
+
+  async launch(input: RustLldbLaunchInput, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    this.launchInput = input
+    const profile = input.runProfile ?? 'rust-test'
+    const failureCode = failureCodeFor(profile)
+    const subject = profile === 'rust-bin' ? 'binary' : 'test'
+    this.placeOwnedBreakpoints(input.stops)
+    const registration = this.registerSealedLaunch(
+      input,
+      profile,
+      failureCode,
+      subject,
+    )
     this.registration = registration
     this.terminateListener = this.editor.debug.onDidTerminateDebugSession(
       (session) => {
@@ -789,7 +850,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     )
     const release = this.openRelease()
     const notStarted = new StudyError(
-      'RUST_TEST_FAILED',
+      failureCode,
       'codebook-lldb did not start an owned debug session.',
       undefined,
       undefined,
@@ -797,7 +858,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       { reason: 'launch-failed' },
     )
     try {
-      // The launch is over once the test was released to run. A refused stop rejects the release, also while the editor still waits for the session to start.
+      // The launch is over once the target was released to run. A refused stop rejects the release, also while the editor still waits for the session to start.
       await raceWithTimeout(
         Promise.race([
           Promise.resolve(
@@ -817,18 +878,19 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         ]),
         this.launchTimeoutMs,
         signal,
-        `codebook-lldb did not start the test within ${this.launchTimeoutMs / MILLISECONDS_PER_SECOND} s (on macOS, check Developer Mode authorization).`,
+        `codebook-lldb did not start the ${subject} within ${this.launchTimeoutMs / MILLISECONDS_PER_SECOND} s (on macOS, check Developer Mode authorization).`,
+        failureCode,
       )
       const claimed = registration.getClaimed()
       if (!claimed) throw notStarted
       this.claimed = claimed
     } catch (error) {
       registration.revoke()
-      // The session, the adapter and the test process are ended by `stop()`, which the owner calls after a failed launch.
+      // The session, the adapter and the process are ended by `stop()`, which the owner calls after a failed launch.
       this.markTerminal()
       if (error instanceof StudyError) throw error
       throw new StudyError(
-        'RUST_TEST_FAILED',
+        failureCode,
         `codebook-lldb failed to start: ${error instanceof Error ? error.message : String(error)}`,
         undefined,
         undefined,
@@ -950,7 +1012,12 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
 
   /** Fails the run because Codebook's `continue` did not resume the test (refused, or unsettled within its bound), and throws that failure. */
   private failContinue(error: unknown, refusal: string): never {
-    const failure = continueFailure(error, refusal, this.continueAckTimeoutMs)
+    const failure = continueFailure(
+      error,
+      refusal,
+      this.continueAckTimeoutMs,
+      this.launchInput?.runProfile,
+    )
     this.failTerminally(failure)
     throw failure
   }
@@ -1032,6 +1099,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       isAdapterGone,
       claimed.targetEvidence(),
       this.launchInput?.executable ?? 'the test binary',
+      this.launchInput?.runProfile,
     )
   }
 
@@ -1114,10 +1182,13 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
           : `stop ${stop.index} (${stop.citedPath}:${stop.line}) bound on line ${boundLine} instead`,
       )
       .join('; ')
+    const profile = this.launchInput?.runProfile
+    const subject = profile === 'rust-bin' ? 'binary' : 'test'
+    const binaryNoun = profile === 'rust-bin' ? 'binary' : 'test binary'
     this.failTerminally(
       new StudyError(
-        'RUST_TEST_FAILED',
-        `A declared stop did not bind before the test started: ${described}. Either the compiled test binary holds no code on that line, or the stop's breakpoint was removed. The test did not run. Declare each stop on a line that holds a statement the test executes.`,
+        failureCodeFor(profile),
+        `A declared stop did not bind before the ${subject} started: ${described}. Either the compiled ${binaryNoun} holds no code on that line, or the stop's breakpoint was removed. The ${subject} did not run. Declare each stop on a line that holds a statement the ${subject} executes.`,
         undefined,
         undefined,
         undefined,
@@ -1233,26 +1304,31 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         this.refuseUnboundStops(notice.stops)
         return
       case 'binary-changed':
-        this.failTerminally(binaryChangedError())
+        this.failTerminally(binaryChangedError(this.launchInput?.runProfile))
+        return
+      case 'cwd-changed':
+        this.failTerminally(cwdChangedError(this.launchInput?.runProfile))
     }
   }
 
   /**
-   * Fails the run with the debugger's reason when `lldb-dap` refused the `launch`. The refusal does not show that no test process exists (LLDB can fail a launch after it created the process), so the stop's evidence keeps the test in doubt ({@link ClaimedLldbLaunch.targetEvidence}).
+   * Fails the run with the debugger's reason when `lldb-dap` refused the `launch`. The refusal does not show that no process exists (LLDB can fail a launch after it created the process), so the stop's evidence keeps the target in doubt ({@link ClaimedLldbLaunch.targetEvidence}).
    * Called by {@link VscodeRustLldbDebugger.handleDapResponse}; a launch `lldb-dap` accepted changes nothing.
    * @param response - The answer to the `launch` request.
    * @example this.recordLaunchAnswer({ seq: 3, type: 'response', request_seq: 2, command: 'launch', success: false, message: 'no such file' }) // the run fails as launch-failed
    */
   private recordLaunchAnswer(response: DebugProtocol.Response): void {
     if (response.success) return
+    const profile = this.launchInput?.runProfile
+    const subject = profile === 'rust-bin' ? 'binary' : 'test'
     const reason = sanitizeCause(
       launchRefusalReason(response),
       causeRootsFor([], this.launchInput?.workspace),
     )
     this.failTerminally(
       new StudyError(
-        'RUST_TEST_FAILED',
-        `The debugger refused to start the test (${reason}). Fix what the debugger names, then start the run again.`,
+        failureCodeFor(profile),
+        `The debugger refused to start the ${subject} (${reason}). Fix what the debugger names, then start the run again.`,
         undefined,
         undefined,
         undefined,
@@ -1513,7 +1589,12 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     } catch (error) {
       // Decided after the request: a debugger that refused to read a pause the test already left (a resume, a newer stop) shows no failure of the run.
       if (signal.aborted || !this.isHandledPauseCurrent(context)) return
-      this.failTerminally(rustInspectionFailure(error))
+      this.failTerminally(
+        rustInspectionFailure(
+          error,
+          failureCodeFor(this.launchInput?.runProfile),
+        ),
+      )
     }
   }
 
@@ -1702,12 +1783,15 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   /** The session ended (`terminated`, the adapter's exit, the editor's end of the session): the test's end when the target reported `exited` first, the launch's failure before the test was released, else a failure (`debugger-exited`). */
   private finishIfUnfinished(): void {
     if (this.terminal) return
-    // A session that ended before the test was released never ran it: the launch failed, the run did not end.
+    const profile = this.launchInput?.runProfile
+    const failureCode = failureCodeFor(profile)
+    const subject = profile === 'rust-bin' ? 'binary' : 'test'
+    // A session that ended before the target was released never ran it: the launch failed, the run did not end.
     if (!this.released) {
       this.failTerminally(
         new StudyError(
-          'RUST_TEST_FAILED',
-          'The debug session ended before the test started. Start the run again.',
+          failureCode,
+          `The debug session ended before the ${subject} started. Start the run again.`,
           undefined,
           undefined,
           undefined,
@@ -1716,15 +1800,15 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       )
       return
     }
-    // Only the target's own `exited` with an exit code before the session's end is the test's end; otherwise the debugger died under it.
+    // Only the target's own `exited` with an exit code before the session's end is the target's end; otherwise the debugger died under it.
     const target = (
       this.claimed ?? this.registration?.getClaimed()
     )?.targetEvidence()
     if (target?.target !== 'exited') {
       this.failTerminally(
         new StudyError(
-          'RUST_TEST_FAILED',
-          'The debugger ended before the test reported its exit, so the result of the test is unknown. Codebook is ending what is left of the run; start the run again.',
+          failureCode,
+          `The debugger ended before the ${subject} reported its exit, so the result of the ${subject} is unknown. Codebook is ending what is left of the run; start the run again.`,
           undefined,
           undefined,
           undefined,
