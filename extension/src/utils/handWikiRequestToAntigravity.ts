@@ -210,6 +210,61 @@ function failureAtSend(
 }
 
 /**
+ * Checks whether this Antigravity build registers its required Agent-panel Wiki commands within a bounded wait so a stalled `getCommands(true)` lookup never blocks Generate, Update, or browser `/update` entry points.
+ *
+ * Why: Preflight checks run before an active `WikiRun` exists to cancel; bounding them with the same timeout as {@link handWikiRequestToAntigravity} guarantees `wikiStart` releases and returns a truthful refusal when command discovery hangs or rejects.
+ * Trigger: called by `checkAntigravityWikiUnavailable` in `extension.ts` before modal confirmation or marker claim.
+ *
+ * @param options.getCommands - Lists the editor's registered commands (`vscode.commands.getCommands(true)`).
+ * @param options.runKind - Whether the preflight is for generating or updating the LLM Wiki.
+ * @param options.timeoutMs - Wait bound in milliseconds (`WIKI_CHAT_SESSION_START_TIMEOUT_MS`).
+ * @param options.signal - Optional abort signal.
+ * @param options.sleep - Optional abortable delay function for tests.
+ * @returns A refusal sentence when required commands are missing, discovery times out, or discovery throws; `undefined` when all required commands are registered.
+ * @example await checkAntigravityWikiCommandsWithin({ getCommands, runKind: 'update', timeoutMs: 5_000 }) // => undefined
+ */
+export async function checkAntigravityWikiCommandsWithin(options: {
+  getCommands: () => PromiseLike<readonly string[]>
+  runKind: WikiRunKind
+  timeoutMs: number
+  signal?: AbortSignal
+  sleep?: (delayMs: number, signal: AbortSignal) => Promise<void>
+}): Promise<string | undefined> {
+  const signal = options.signal ?? new AbortController().signal
+  const listed = await listAntigravityCommandsBounded(options.getCommands, {
+    timeoutMs: options.timeoutMs,
+    signal,
+    sleep: options.sleep ?? sleepUntilAborted,
+  })
+  if (listed.state === 'aborted') return undefined
+  if (listed.state !== 'ok') {
+    const failed = failureBeforeSend(
+      'list editor commands',
+      { ...listed, wasInvoked: true },
+      options.timeoutMs,
+      options.runKind,
+    )
+    return failed.outcome === 'failed' ? failed.reason : undefined
+  }
+  return antigravityWikiUnavailableReason(listed.commands, options.runKind)
+}
+
+/**
+ * Validates that the workspace and run context are still valid right before issuing an Agent-panel command; returns a pre-send failure if the check throws, or `undefined` to continue.
+ */
+async function checkHandOverContext(
+  validateContext: (() => Promise<void> | void) | undefined,
+): Promise<AntigravityWikiHandOver | undefined> {
+  if (!validateContext) return undefined
+  try {
+    await validateContext()
+    return undefined
+  } catch (error) {
+    return { outcome: 'failed', reason: thrownMessage(error) }
+  }
+}
+
+/**
  * Hands a Wiki generate or update request to Antigravity's Agent panel in a brand-new conversation (`antigravity.startNewConversation` -> `antigravity.addContext` -> `antigravity.triggerSend`).
  *
  * Why: Antigravity IDE 2.10.0 has no `workbench.action.chat.open`, its `triggerSend` returns immediately without waiting for the agent reply, and its tools do not emit VS Code text-document or terminal-shell events. This helper enforces the exact Stop/Reload boundary at `triggerSend`: any failure or abort before `triggerSend` leaves nothing sent (`mayBeReplacedLater` absent, `wasSendInvoked: false`), whereas any abort, throw, or timeout once `triggerSend` is invoked marks delivery uncertain so the caller keeps the bounded reservation.
@@ -237,6 +292,8 @@ export async function handWikiRequestToAntigravity(options: {
   runCommand: (command: string, ...argument: unknown[]) => PromiseLike<unknown>
   signal: AbortSignal
   commandTimeoutMs: number
+  /** Re-checked right before each Agent-panel command (`startNewConversation`, `addContext`, `triggerSend`) so a workspace folder switch never submits a request for the previous checkout. */
+  validateContext?: () => Promise<void> | void
   sleep?: (delayMs: number, signal: AbortSignal) => Promise<void>
 }): Promise<AntigravityWikiHandOver> {
   const { query, runKind, runCommand, signal, commandTimeoutMs } = options
@@ -259,6 +316,8 @@ export async function handWikiRequestToAntigravity(options: {
   if (unavailable !== undefined)
     return { outcome: 'failed', reason: unavailable }
 
+  const beforeStart = await checkHandOverContext(options.validateContext)
+  if (beforeStart) return beforeStart
   const started = await runBoundedAntigravityCommand(
     ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
     [],
@@ -275,6 +334,8 @@ export async function handWikiRequestToAntigravity(options: {
       runKind,
     )
 
+  const beforeAdd = await checkHandOverContext(options.validateContext)
+  if (beforeAdd) return beforeAdd
   const added = await runBoundedAntigravityCommand(
     ANTIGRAVITY_ADD_CONTEXT_COMMAND,
     [query],
@@ -291,7 +352,9 @@ export async function handWikiRequestToAntigravity(options: {
       runKind,
     )
 
-  // Explicit Stop/Reload boundary: aborting after addContext but before triggerSend never submits the prompt.
+  const beforeSend = await checkHandOverContext(options.validateContext)
+  if (beforeSend) return beforeSend
+  // Explicit Stop/Reload boundary: aborting or switching folders after addContext but before triggerSend never submits the prompt.
   const sent = await runBoundedAntigravityCommand(
     ANTIGRAVITY_TRIGGER_SEND_COMMAND,
     [],

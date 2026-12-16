@@ -8,6 +8,7 @@ import {
 } from '../constants'
 import {
   antigravityWikiUnavailableReason,
+  checkAntigravityWikiCommandsWithin,
   describeAntigravityWikiHandOver,
   handWikiRequestToAntigravity,
 } from '../utils/handWikiRequestToAntigravity'
@@ -262,5 +263,95 @@ test('stalled getCommands respects abort and timeout without claiming a send', a
     outcome: 'failed',
     reason:
       'Antigravity’s Agent panel did not list editor commands within 5 seconds, so no request was sent. Check the Agent panel, then press Update LLM Wiki again.',
+  })
+})
+
+// Value: protects=preflight command discovery bound so a stalled getCommands(true) at Generate or Update entry refuses cleanly instead of hanging wikiStart forever; fails_when=checkAntigravityWikiCommandsWithin waits indefinitely on a stalled lookup; why_new=Cycle 0181 Pass 1 review finding; seam=checkAntigravityWikiCommandsWithin; no_claim=VS Code command registry
+test('checkAntigravityWikiCommandsWithin bounds stalled command lookup and returns a pre-send refusal', async () => {
+  // Arrange
+  const clock = createManualClock()
+
+  // Act
+  const pending = checkAntigravityWikiCommandsWithin({
+    getCommands: () => new Promise(() => {}),
+    runKind: 'generate',
+    timeoutMs: 5_000,
+    sleep: sleepOnClock(clock),
+  })
+  clock.advance(5_000)
+  const reason = await pending
+
+  // Assert
+  assert.equal(
+    reason,
+    'Antigravity’s Agent panel did not list editor commands within 5 seconds, so no request was sent. Check the Agent panel, then press Generate LLM Wiki again.',
+  )
+})
+
+// Value: protects=workspace folder-switch check between startNewConversation, addContext, and triggerSend so a folder switch mid-handoff never submits a request for the previous checkout; fails_when=triggerSend still runs after validateContext throws; why_new=Cycle 0181 Pass 1 Specialist review finding; seam=handWikiRequestToAntigravity; no_claim=VS Code workspaceFolder events
+test('handWikiRequestToAntigravity stops before addContext and before triggerSend when validateContext throws after a folder switch', async () => {
+  // Arrange: folder switches while startNewConversation is pending
+  let isCurrent = true
+  const callsAfterStart: string[] = []
+
+  // Act
+  const stoppedBeforeAdd = await handWikiRequestToAntigravity({
+    query: '/codebook Update LLM Wiki for this project',
+    runKind: 'update',
+    getCommands: async () => [
+      ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
+      ANTIGRAVITY_ADD_CONTEXT_COMMAND,
+      ANTIGRAVITY_TRIGGER_SEND_COMMAND,
+    ],
+    runCommand: async (command) => {
+      callsAfterStart.push(command)
+      if (command === ANTIGRAVITY_NEW_CONVERSATION_COMMAND) isCurrent = false
+    },
+    validateContext: () => {
+      if (!isCurrent)
+        throw new Error('The opened repository changed during the Wiki update.')
+    },
+    signal: new AbortController().signal,
+    commandTimeoutMs: 5_000,
+  })
+
+  // Arrange: folder switches while addContext is pending
+  isCurrent = true
+  const callsAfterAdd: string[] = []
+
+  // Act
+  const stoppedBeforeSend = await handWikiRequestToAntigravity({
+    query: '/codebook Update LLM Wiki for this project',
+    runKind: 'update',
+    getCommands: async () => [
+      ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
+      ANTIGRAVITY_ADD_CONTEXT_COMMAND,
+      ANTIGRAVITY_TRIGGER_SEND_COMMAND,
+    ],
+    runCommand: async (command) => {
+      callsAfterAdd.push(command)
+      if (command === ANTIGRAVITY_ADD_CONTEXT_COMMAND) isCurrent = false
+    },
+    validateContext: () => {
+      if (!isCurrent)
+        throw new Error('The opened repository changed during the Wiki update.')
+    },
+    signal: new AbortController().signal,
+    commandTimeoutMs: 5_000,
+  })
+
+  // Assert
+  assert.deepEqual(callsAfterStart, [ANTIGRAVITY_NEW_CONVERSATION_COMMAND])
+  assert.deepEqual(stoppedBeforeAdd, {
+    outcome: 'failed',
+    reason: 'The opened repository changed during the Wiki update.',
+  })
+  assert.deepEqual(callsAfterAdd, [
+    ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
+    ANTIGRAVITY_ADD_CONTEXT_COMMAND,
+  ])
+  assert.deepEqual(stoppedBeforeSend, {
+    outcome: 'failed',
+    reason: 'The opened repository changed during the Wiki update.',
   })
 })

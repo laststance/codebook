@@ -40,6 +40,8 @@ export type WikiUpdateEndFacts = {
   isFailureCodebookSentence?: boolean
   /** Set with `failure` when whoever worked on the update was not stopped and can still publish (a VS Code chat that may still hold its request, or one whose watch broke); the failed result then carries `mayBeReplacedLater`, so a reader does not say the site is kept for good. */
   mayBeReplacedLater?: boolean
+  /** Set with `cancelled` when a watched run stopped before submitting any request to the agent, so notices say nothing was sent instead of advising the learner to stop an agent. */
+  wasRequestNeverSent?: true
   /** What the run did; absent for an update. A generation is judged by {@link endOfFinishedGeneration}: its success needs a new publication of this project with its entry page, not a current freshness (Cycle 0055, Eng decision 75). */
   runKind?: WikiRunKind
   /** For a generation: the sentence of the check a new publication failed, the manifest of another checkout or an entry page that cannot be read as a file of the Wiki folder; absent when both checks passed or no new publication is there. */
@@ -230,7 +232,12 @@ function stoppedEnd(
   facts: WikiUpdateEndFacts,
   site: WikiUpdateSite,
 ): WikiUpdateEnd | undefined {
-  if (facts.cancelled) return { state: 'cancelled', site }
+  if (facts.cancelled)
+    return {
+      state: 'cancelled',
+      site,
+      ...(facts.wasRequestNeverSent ? { wasRequestNeverSent: true } : {}),
+    }
   if (facts.timedOut) return { state: 'timed-out', site }
   return undefined
 }

@@ -192,6 +192,8 @@ export async function openWikiUpdateWindow(options: {
   editorCommand?: (name: string, argument?: unknown) => unknown
   missingEditorCommands?: string[]
   commandListFails?: 'reject' | 'throw'
+  /** Overrides `vscode.commands.getCommands(true)` for tests that simulate a stalled or recovering command registry. */
+  getCommands?: () => Promise<string[]>
   signWatchFails?: string
   cursorAgent?: (
     root: string,
@@ -606,6 +608,7 @@ export async function openWikiUpdateWindow(options: {
                   'workbench.action.chat.cancel',
                   'workbench.action.chat.removeAllPendingRequests',
                 ]
+            if (options.getCommands) return options.getCommands()
             return Promise.resolve(
               defaultCommands.filter(
                 (command) => !options.missingEditorCommands?.includes(command),

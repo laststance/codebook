@@ -81,6 +81,12 @@ function cancelledNotice(
           : `Codebook stopped watching the LLM Wiki generation at ${at}, after an LLM Wiki was published in ${cancelled.outputLabel}.`,
       actions: [OPEN_WIKI_IN_BROWSER_ACTION],
     }
+  if (cancelled.wasRequestNeverSent && cancelled.host !== 'cursor')
+    return {
+      severity: 'information',
+      message: `LLM Wiki generation stopped at ${at} before sending to ${cancelled.host === 'antigravity' ? 'Antigravity’s Agent panel' : 'the editor chat'}; nothing was published.`,
+      actions: [],
+    }
   return {
     severity: 'information',
     message:

@@ -351,6 +351,15 @@ export function describeWikiUpdate(
       cancelled.host === 'antigravity'
         ? 'Antigravity’s Agent panel'
         : 'The VS Code chat'
+    if (cancelled.wasRequestNeverSent && !replaced)
+      return describe(
+        'Stopped before sending',
+        ' at ' +
+          at +
+          '. No request was sent to ' +
+          watchedAgent +
+          '. The last usable site is kept.',
+      )
     const stopPlace =
       cancelled.host === 'antigravity' ? 'the Agent panel' : 'the chat'
     return describe(

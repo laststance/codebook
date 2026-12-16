@@ -144,3 +144,40 @@ test('prefillAntigravityWikiQuestion revalidates before addContext and never ins
     /Antigravity’s Agent panel did not prefill the question in time/,
   )
 })
+
+// Value: protects=signal abort while startNewConversation is still pending so closing the browser tab rejects promptly and never runs addContext or triggerSend once startNewConversation settles; fails_when=prefill waits for startNewConversation or still calls addContext after abort; why_new=Cycle 0181 Pass 1 Adversarial Testing review finding; seam=prefillAntigravityWikiQuestion; no_claim=browser fetch cancellation
+test('prefillAntigravityWikiQuestion rejects immediately on signal abort while startNewConversation is pending and never invokes addContext or triggerSend', async () => {
+  // Arrange
+  const controller = new AbortController()
+  const calls: string[] = []
+  let releaseStart: (() => void) | undefined
+
+  // Act
+  const pending = prefillAntigravityWikiQuestion({
+    query: '/codebook Question: How does auth work?',
+    getCommands: async () => [
+      ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
+      ANTIGRAVITY_ADD_CONTEXT_COMMAND,
+    ],
+    runCommand: (command) => {
+      calls.push(command)
+      if (command === ANTIGRAVITY_NEW_CONVERSATION_COMMAND)
+        return new Promise<void>((resolve) => {
+          releaseStart = resolve
+        })
+      return Promise.resolve()
+    },
+    verifyStillValid: async () => {},
+    signal: controller.signal,
+    commandTimeoutMs: 5_000,
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(releaseStart, 'startNewConversation should be pending')
+  controller.abort()
+
+  // Assert: rejects before startNewConversation settles
+  await assert.rejects(() => pending, { name: 'AbortError' })
+  releaseStart()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(calls, [ANTIGRAVITY_NEW_CONVERSATION_COMMAND])
+})

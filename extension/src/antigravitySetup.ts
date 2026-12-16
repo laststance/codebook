@@ -351,13 +351,23 @@ async function verifyRecordedNode(storageRoot: string): Promise<void> {
 }
 
 /** The body of {@link refreshAntigravity}, run when no other step of this window runs. */
-function refreshInOrder(
+async function refreshInOrder(
   input: AntigravitySetupInput,
 ): Promise<'none' | 'refreshed'> {
   // A remote window's storage is the remote machine's, whose launcher and skill the Agent panel never starts.
-  if (input.remoteName || (input.platform ?? process.platform) === 'win32')
-    return Promise.resolve('none')
+  if (input.remoteName) return 'none'
   const homeRoot = input.homeRoot ?? homedir()
+  // Windows does not run the runtime MCP bridge/launcher, but a Wiki-only skill placed by ensureAntigravityWikiSkill still needs its publisher path refreshed after extension upgrades; windows with no installed skill leave storage untouched and return 'none'.
+  if ((input.platform ?? process.platform) === 'win32') {
+    if (!(await hasInstalledAntigravitySkill(input.storageRoot, homeRoot)))
+      return 'none'
+    await verifyManagedAntigravitySkill(
+      input.extensionPath,
+      input.storageRoot,
+      homeRoot,
+    )
+    return 'refreshed'
+  }
   return refreshSetupPieces({
     refreshLauncher: () =>
       refreshClaudeLauncher(
@@ -634,8 +644,12 @@ export function ensureAntigravityWikiSkill(input: {
       ),
     )
   const homeRoot = input.homeRoot ?? homedir()
-  return inStepOrder(() =>
-    antigravitySetupLock(input.storageRoot, async () => {
+  return inStepOrder(() => {
+    // A step that was stopped or timed out while queued in this window must never acquire the lock or mutate the shared skill file.
+    if (input.isAborted())
+      return Promise.reject(new Error('Antigravity skill step aborted.'))
+    return antigravitySetupLock(input.storageRoot, async () => {
+      if (input.isAborted()) throw new Error('Antigravity skill step aborted.')
       try {
         await verifyManagedAntigravitySkill(
           input.extensionPath,
@@ -650,6 +664,6 @@ export function ensureAntigravityWikiSkill(input: {
           homeRoot,
         )
       }
-    }),
-  )
+    })
+  })
 }

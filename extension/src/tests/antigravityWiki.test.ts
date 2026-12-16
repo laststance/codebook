@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { ensureAntigravityWikiSkill } from '../antigravitySetup'
+import {
+  ensureAntigravityWikiSkill,
+  refreshAntigravity,
+} from '../antigravitySetup'
 import {
   ANTIGRAVITY_ADD_CONTEXT_COMMAND,
   ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
@@ -16,6 +19,8 @@ import {
   WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE,
 } from '../constants'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { describeWikiUpdate } from '../utils/describeWikiUpdate'
+import { wikiGenerateNotice } from '../utils/wikiGenerateNotice'
 
 import {
   exists,
@@ -643,5 +648,191 @@ test('clicking the browser Update LLM Wiki link in Devin Desktop still asks for 
       warnings: [],
       chatRequests: [],
     },
+  )
+})
+
+// Value: protects=aborted queued ensureAntigravityWikiSkill never mutates or creates the shared skill file after reporting stopped; fails_when=verifyManagedAntigravitySkill runs despite isAborted() returning true; why_new=Cycle 0181 Pass 1 Codex review finding; seam=ensureAntigravityWikiSkill; no_claim=real OS locking
+test('ensureAntigravityWikiSkill skips verification and deployment when already aborted before lock acquisition', async (context) => {
+  // Arrange
+  const root = await mkdtemp(join(tmpdir(), 'codebook-ag-skill-abort-'))
+  context.after(() => removeTestFolder(root))
+  const extensionPath = join(root, 'ext')
+  const storageRoot = join(root, 'storage')
+  const homeRoot = join(root, 'home')
+
+  // Act & Assert
+  await assert.rejects(
+    () =>
+      ensureAntigravityWikiSkill({
+        extensionPath,
+        storageRoot,
+        homeRoot,
+        isAborted: () => true,
+      }),
+    /aborted/,
+  )
+  assert.equal(
+    await exists(join(homeRoot, '.gemini', 'config', 'skills', 'codebook')),
+    false,
+  )
+  assert.equal(await exists(storageRoot), false)
+})
+
+// Value: protects=Windows Wiki-only Antigravity skill refresh on extension upgrade without breaking empty Windows storage; fails_when=refreshAntigravity skips an installed skill on win32; why_new=Cycle 0181 Pass 1 Codex review finding; seam=refreshAntigravity + ensureAntigravityWikiSkill; no_claim=Windows runtime MCP bridge
+test('refreshAntigravity refreshes a Wiki-only Antigravity skill on Windows after extension upgrade', async (context) => {
+  // Arrange
+  const root = await mkdtemp(join(tmpdir(), 'codebook-ag-win-refresh-'))
+  context.after(() => removeTestFolder(root))
+  const extensionV1 = join(root, 'ext-v1')
+  const extensionV2 = join(root, 'ext-v2')
+  const storageRoot = join(root, 'storage')
+  const homeRoot = join(root, 'home')
+  const bundledSkillDirectory = join(
+    __dirname,
+    '..',
+    '..',
+    'skills',
+    'codebook',
+  )
+  const { cp, mkdir } = await import('node:fs/promises')
+  await mkdir(homeRoot, { recursive: true })
+  await mkdir(storageRoot, { recursive: true })
+  for (const dir of [extensionV1, extensionV2])
+    await cp(bundledSkillDirectory, join(dir, 'skills', 'codebook'), {
+      recursive: true,
+    })
+  await ensureAntigravityWikiSkill({
+    extensionPath: extensionV1,
+    storageRoot,
+    homeRoot,
+    isAborted: () => false,
+  })
+
+  // Act
+  const outcome = await refreshAntigravity({
+    extensionPath: extensionV2,
+    storageRoot,
+    homeRoot,
+    platform: 'win32',
+    resolveNode: async () => '/unused',
+  })
+
+  // Assert
+  assert.equal(outcome, 'refreshed')
+  const refreshedText = await readFile(
+    join(homeRoot, '.gemini', 'config', 'skills', 'codebook', 'SKILL.md'),
+    'utf8',
+  )
+  assert.ok(refreshedText.includes('ext-v2'))
+  assert.equal(refreshedText.includes('ext-v1'), false)
+})
+
+// Value: protects=pre-send cancellation wording in browser reader and editor generate notice so a run stopped before triggerSend never falsely tells the learner to stop an agent in the Agent panel; fails_when=wasRequestNeverSent is ignored by describeWikiUpdate or wikiGenerateNotice; why_new=Cycle 0181 Pass 1 Codex & Specialist review finding; seam=describeWikiUpdate + wikiGenerateNotice; no_claim=DOM layout
+test('pre-send cancellation notices say nothing was sent to Antigravity Agent panel instead of advising to stop an agent', () => {
+  // Arrange
+  const cancelledUpdate = {
+    state: 'cancelled' as const,
+    host: 'antigravity' as const,
+    finishedAt: '2026-12-16T14:00:00.000Z',
+    site: 'kept' as const,
+    wasRequestNeverSent: true as const,
+    outputDirectory: '/repo/.codebook/wiki',
+    outputLabel: '.codebook/wiki',
+  }
+  const cancelledGenerate = {
+    ...cancelledUpdate,
+    runKind: 'generate' as const,
+  }
+
+  // Act
+  const readerDescription = describeWikiUpdate(cancelledUpdate, {
+    formatTime: () => '02:00 PM',
+    pathLimit: 5,
+    reasonLimitChars: 240,
+    msPerMinute: 60_000,
+    recoveryRequest: '/codebook Recover LLM Wiki',
+    outsideOutputApprovalsNote: '',
+    refusedStepAdvice: '',
+    freshnessLabelPlace: 'above',
+  })
+  const editorNotice = wikiGenerateNotice(cancelledGenerate, () => '02:00 PM')
+
+  // Assert
+  assert.ok(readerDescription)
+  assert.equal(readerDescription.lead, 'Stopped before sending')
+  assert.equal(
+    readerDescription.rest,
+    ' at 02:00 PM. No request was sent to Antigravity’s Agent panel. The last usable site is kept.',
+  )
+  assert.ok(editorNotice)
+  assert.equal(
+    editorNotice.message,
+    'LLM Wiki generation stopped at 02:00 PM before sending to Antigravity’s Agent panel; nothing was published.',
+  )
+  assert.deepEqual(editorNotice.actions, [])
+})
+
+// Value: protects=stalled Antigravity getCommands(true) at Generate and Update entry points releasing wikiStart cleanly on timeout so a later attempt succeeds; fails_when=preflight awaits unbounded getCommands and locks out subsequent starts; why_new=Cycle 0181 Pass 1 unanimous P1/P2 finding; seam=openProjectWithoutWiki + registered Antigravity commands; no_claim=real Jetski command latency
+test('stalled Antigravity command discovery at Generate entry times out cleanly and lets a subsequent attempt succeed', async (context) => {
+  // Arrange
+  let shouldStall = true
+  const project = await openEditorProject(context, 'antigravity', {
+    constants: { ...FAST, WIKI_CHAT_SESSION_START_TIMEOUT_MS: 60 },
+    getCommands: () =>
+      shouldStall
+        ? new Promise(() => {})
+        : Promise.resolve([
+            ANTIGRAVITY_NEW_CONVERSATION_COMMAND,
+            ANTIGRAVITY_ADD_CONTEXT_COMMAND,
+            ANTIGRAVITY_TRIGGER_SEND_COMMAND,
+          ]),
+  })
+
+  // Act: first Generate stalls during preflight command lookup and times out cleanly
+  await project.runCommand(GENERATE_COMMAND)
+  const firstErrors = [...project.errors]
+
+  // Act: command registry recovers and second Generate hands off cleanly
+  shouldStall = false
+  await project.runCommand(GENERATE_COMMAND)
+
+  // Assert
+  assert.deepEqual(firstErrors, [
+    'Codebook did not start the LLM Wiki generation: Antigravity’s Agent panel did not list editor commands within 0.06 seconds, so no request was sent. Check the Agent panel, then press Generate LLM Wiki again.',
+  ])
+  assert.equal(project.chatRequests.length, 1)
+})
+
+// Value: protects=browser /update confirmation output-folder drift check so changing codebook.wikiOutputDirectory while the modal is open refuses cleanly instead of updating an unconfirmed folder; fails_when=updateDeepWiki proceeds to the changed output folder without fresh confirmation; why_new=Cycle 0181 Pass 1 Red Team P1 finding; seam=handleWikiUpdateUri + updateDeepWiki; no_claim=OS protocol dispatch
+test('browser Update LLM Wiki refuses cleanly when the configured Wiki output folder changes while the confirmation modal is open', async (context) => {
+  // Arrange
+  const outsideFolder = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-ag-drift-out-')),
+  )
+  context.after(() => removeTestFolder(outsideFolder))
+  let projectRef: Awaited<ReturnType<typeof openProjectWithoutWiki>> | undefined
+  const project = await openProjectWithoutWiki({
+    constants: FAST,
+    editorEnv: EDITORS.antigravity,
+    answerConfirmation: () => {
+      // Simulate the learner changing codebook.wikiOutputDirectory while the confirmation modal is open.
+      projectRef?.setOutputSetting(outsideFolder)
+      return 'Update LLM Wiki'
+    },
+  })
+  projectRef = project
+  context.after(() => project.close())
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+
+  // Act
+  await project.clickUpdate()
+
+  // Assert
+  assert.equal(project.chatRequests.length, 0)
+  assert.equal(project.errors.length, 1)
+  assert.ok(
+    project.errors[0]?.includes(
+      'The Wiki output folder changed while you confirmed the update.',
+    ),
   )
 })

@@ -93,6 +93,8 @@ export type WikiUpdateStatus =
       host: WikiUpdateHost
       finishedAt: string
       site: WikiUpdateSite
+      /** True when a watched run was stopped before any prompt was submitted to the agent (for example before Antigravity's `triggerSend`), so no agent is working in the background. */
+      wasRequestNeverSent?: true
     } & GenerateMark &
       WikiUpdateOutput)
   | ({
@@ -135,7 +137,10 @@ export type WikiUpdateEnd =
       Extract<WikiUpdateStatus, { state: 'failed' }>,
       'state' | 'reason' | 'isCodebookSentence' | 'mayBeReplacedLater' | 'site'
     >
-  | Pick<Extract<WikiUpdateStatus, { state: 'cancelled' }>, 'state' | 'site'>
+  | Pick<
+      Extract<WikiUpdateStatus, { state: 'cancelled' }>,
+      'state' | 'site' | 'wasRequestNeverSent'
+    >
   | Pick<Extract<WikiUpdateStatus, { state: 'timed-out' }>, 'state' | 'site'>
   | Pick<
       Extract<WikiUpdateStatus, { state: 'conflict' }>,
