@@ -42,6 +42,9 @@ const WORKER_PAUSE: ExtensionHistoryPause = {
   workerGeneration: 1,
 }
 
+/** Generous recorder-start bound for real-disk history tests under c8 coverage load (production keeps EXTENSION_HISTORY_START_BOUND_MS). */
+const HISTORY_TEST_START_BOUND_MS = 60_000
+
 /** Starts a recorder over a real store and returns it with the store and header. */
 async function recorderOver(
   context: Parameters<typeof openExtensionStore>[0],
@@ -53,6 +56,7 @@ async function recorderOver(
     start: () => store.start(header),
     describeCause: String,
     summarize: (studyId) => store.summarize(studyId),
+    startBoundMs: HISTORY_TEST_START_BOUND_MS,
     ...(onFault ? { onFault } : {}),
   })
   assert.ok('recorder' in begun)
