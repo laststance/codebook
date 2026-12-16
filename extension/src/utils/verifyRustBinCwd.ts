@@ -114,20 +114,25 @@ export async function verifyRustBinCwd(
   }
 }
 
+/** Stage at which runtime `cwd` identity is rechecked so refusal wording and `sideEffects` reflect whether Cargo already compiled. */
+type RustBinCwdRecheckStage = 'pre-build' | 'post-build'
+
 /**
  * Re-verifies that the original `declaredCwd` still resolves to the exact canonical path and `{ dev, ino }` identity approved at planning time.
  *
  * Why it exists: detects symlink swaps or directory replacement between planning, learner confirmation, build, and debugger launch.
- * Called by {@link OwnedRustBinRun} after confirmation and right before debugger launch.
+ * Called by {@link OwnedRustBinRun} after confirmation (`'pre-build'`) and right before debugger launch (`'post-build'`).
  *
  * @param workspaceRoot - Canonical repository root.
  * @param expected - The approved {@link CheckedRustBinCwd}.
+ * @param stage - `'pre-build'` before Cargo runs (`sideEffects: 'none'`) or `'post-build'` after compilation (`sideEffects: 'partial'`).
  * @throws `RUST_BIN_FAILED` (`reason: 'cwd-changed'`) when the path moved, left the repository, or no longer names the same directory inode.
- * @example await assertRustBinCwdUnchanged('/repo', plan.cwd)
+ * @example await assertRustBinCwdUnchanged('/repo', plan.cwd, 'post-build')
  */
 export async function assertRustBinCwdUnchanged(
   workspaceRoot: string,
   expected: CheckedRustBinCwd,
+  stage: RustBinCwdRecheckStage = 'pre-build',
 ): Promise<void> {
   const candidate =
     expected.declaredPath === '.'
@@ -139,31 +144,39 @@ export async function assertRustBinCwdUnchanged(
     currentReal !== expected.realPath ||
     !isWorkspaceOrDescendant(workspaceRoot, currentReal) ||
     !isUnchangedDirectory(currentReal, expected.identity)
-  )
+  ) {
+    const isPostBuild = stage === 'post-build'
     throw new StudyError(
       'RUST_BIN_FAILED',
-      `Working folder "${expected.declaredPath}" changed after it was approved; nothing was started. Start a new run.`,
+      isPostBuild
+        ? `Working folder "${expected.declaredPath}" changed after it was approved; Cargo already compiled the binary, so Codebook did not start it. Start a new run.`
+        : `Working folder "${expected.declaredPath}" changed after it was approved; nothing was built or started. Start a new run.`,
       undefined,
       undefined,
       undefined,
-      { reason: 'cwd-changed', path: expected.declaredPath },
+      {
+        reason: 'cwd-changed',
+        path: expected.declaredPath,
+        sideEffects: isPostBuild ? 'partial' : 'none',
+      },
     )
+  }
 }
 
 /**
- * Creates the `RUST_BIN_FAILED` (`reason: 'cwd-changed'`) error emitted when `cwdIdentity` drifts right before DAP `launch` is forwarded.
+ * Creates the `RUST_BIN_FAILED` (`reason: 'cwd-changed'`) error emitted when `cwdIdentity` drifts right before DAP `launch` is forwarded (after Cargo already compiled the binary).
  * Called by {@link VscodeRustLldbDebugger} when the LLDB adapter refuses launch on `cwd-changed`.
  *
- * @returns `StudyError` with code `'RUST_BIN_FAILED'` and `{ reason: 'cwd-changed', sideEffects: 'none' }`.
- * @example rustBinCwdChangedError().details?.reason // => 'cwd-changed'
+ * @returns `StudyError` with code `'RUST_BIN_FAILED'` and `{ reason: 'cwd-changed', sideEffects: 'partial' }`.
+ * @example rustBinCwdChangedError().details?.sideEffects // => 'partial'
  */
 export function rustBinCwdChangedError(): StudyError {
   return new StudyError(
     'RUST_BIN_FAILED',
-    'Working folder changed after it was approved; nothing was started. Start a new run.',
+    'Working folder changed after it was approved; Cargo already compiled the binary, so Codebook did not start it. Start a new run.',
     undefined,
     undefined,
     undefined,
-    { reason: 'cwd-changed', sideEffects: 'none' },
+    { reason: 'cwd-changed', sideEffects: 'partial' },
   )
 }

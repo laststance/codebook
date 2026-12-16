@@ -1,9 +1,4 @@
-import {
-  access,
-  constants as fsConstants,
-  readFile,
-  realpath,
-} from 'node:fs/promises'
+import { access, constants as fsConstants, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import {
@@ -12,7 +7,6 @@ import {
   RUST_TEST_BUILD_FAILURE_STDERR_LINES,
 } from '../constants'
 import { StudyError } from '../errors'
-import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import type { BuildClock, BuildSpawner } from './buildProcessTypes'
 import {
@@ -52,14 +46,14 @@ type BuildRustBinDependencies = {
   onCaptureFolderCreated?: (cleanup: () => Promise<boolean>) => void
 }
 
-/** Re-verifies every planned stop `.rs` file still matches its declared SHA-256 hash after Cargo compilation. */
+/** Re-verifies every planned stop `.rs` file still matches its declared SHA-256 hash after Cargo compilation via streaming hashing. */
 async function recheckBinStopHashes(plan: RustBinExecutionPlan): Promise<void> {
   const seen = new Set<string>()
   for (const stop of plan.stops) {
     if (seen.has(stop.realPath)) continue
     seen.add(stop.realPath)
-    const bytes = await readFile(stop.realPath).catch(() => undefined)
-    if (!bytes || sha256(bytes) !== stop.hash)
+    const digest = await hashFileSha256(stop.realPath).catch(() => undefined)
+    if (digest !== stop.hash)
       throw new StudyError(
         'RUST_BIN_BUILD_FAILED',
         `Source file "${stop.declaredPath}" changed while Cargo compiled the binary; start a new run.`,

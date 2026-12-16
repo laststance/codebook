@@ -312,7 +312,7 @@ export class OwnedRustBinRun
     },
   ): Promise<void> {
     this.assertMayAcquireResources()
-    await assertRustBinCwdUnchanged(plan.workspace, plan.cwd)
+    await assertRustBinCwdUnchanged(plan.workspace, plan.cwd, 'pre-build')
     if (this.deps.onConfirmed) {
       const sink = await this.deps.onConfirmed()
       this.assertMayAcquireResources()
@@ -343,7 +343,7 @@ export class OwnedRustBinRun
       built.executableSha256,
       'rust-bin',
     )
-    await assertRustBinCwdUnchanged(plan.workspace, plan.cwd)
+    await assertRustBinCwdUnchanged(plan.workspace, plan.cwd, 'post-build')
     this.assertMayAcquireResources()
     this.launchedAtMs = this.deps.runClock.now()
     this.tellHistory((history) =>

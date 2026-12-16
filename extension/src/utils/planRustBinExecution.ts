@@ -1,4 +1,4 @@
-import { readFile, realpath } from 'node:fs/promises'
+import { realpath } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import { z } from 'zod'
@@ -9,7 +9,6 @@ import {
   RUST_TEST_METADATA_TIMEOUT_MS,
 } from '../constants'
 import { StudyError } from '../errors'
-import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
 import { CARGO_NAME_PATTERN } from '../rustTestConfigSchemas'
 
@@ -19,6 +18,7 @@ import {
   probeRustHostTriple,
 } from './checkRustBinCargoConfig'
 import { formatRustBinArgsForModal } from './formatRustBinArgsForModal'
+import { hashFileSha256 } from './hashFileSha256'
 import { isInsideFolder } from './isInsideFolder'
 import type { CheckedRustStop } from './planRustTestExecution'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
@@ -42,11 +42,19 @@ const cargoBinTargetSchema = z.object({
   'required-features': z.array(z.string()).optional(),
 })
 
+const cargoBinDependencySchema = z.object({
+  name: z.string().min(1),
+  rename: z.string().min(1).nullable().optional(),
+  optional: z.boolean().optional(),
+  features: z.array(z.string()).optional(),
+})
+
 const cargoBinPackageSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
   manifest_path: z.string().min(1),
   features: z.record(z.string(), z.array(z.string())).optional(),
+  dependencies: z.array(cargoBinDependencySchema).optional(),
   targets: z.array(cargoBinTargetSchema),
 })
 
@@ -64,13 +72,14 @@ type ResolvedBinTarget = {
   requiredFeatures: string[]
 }
 
-/** One resolved Cargo workspace member with its `[[bin]]` targets and feature table. */
+/** One resolved Cargo workspace member with its `[[bin]]` targets, dependencies, and feature table. */
 type ResolvedBinPackage = {
   id: string
   name: string
   root: string
   manifestPath: string
   features: Record<string, string[]>
+  dependencies: ReadonlyArray<z.infer<typeof cargoBinDependencySchema>>
   bins: ResolvedBinTarget[]
 }
 
@@ -135,14 +144,13 @@ async function checkStopSourceFile(
       `Stop ${index} source "${declaredPath}" does not resolve inside the opened repository.`,
       { path: declaredPath },
     )
-  const bytes = await readFile(realPath).catch(() => undefined)
-  if (!bytes)
+  const actualHash = await hashFileSha256(realPath).catch(() => undefined)
+  if (!actualHash)
     throw rustBinSourceRefusal(
       'stop-file',
       `Stop ${index} source "${declaredPath}" could not be read.`,
       { path: declaredPath },
     )
-  const actualHash = sha256(bytes)
   if (actualHash !== expectedHash)
     throw new StudyError(
       'SOURCE_CHANGED',
@@ -279,6 +287,7 @@ async function resolveBinMember(
     root: dirname(manifestReal),
     manifestPath: manifestReal,
     features: pkg.features ?? {},
+    dependencies: pkg.dependencies ?? [],
     bins,
   }
 }
@@ -319,15 +328,52 @@ function defaultEnabledFeatures(
   return enabled
 }
 
-/** Refuses a binary target whose `required-features` are not all enabled by the package's default features. */
+/** Collects non-optional dependency names and any explicit `dep/feat` entries declared on non-optional dependencies in `Cargo.toml`. */
+function collectNonOptionalDependencyFeatures(
+  dependencies: ResolvedBinPackage['dependencies'],
+): { nonOptionalDeps: Set<string>; depFeatures: Set<string> } {
+  const nonOptionalDeps = new Set<string>()
+  const depFeatures = new Set<string>()
+  for (const dep of dependencies) {
+    if (dep.optional) continue
+    const depKey = dep.rename ?? dep.name
+    nonOptionalDeps.add(depKey)
+    for (const feat of dep.features ?? []) depFeatures.add(`${depKey}/${feat}`)
+  }
+  return { nonOptionalDeps, depFeatures }
+}
+
+/** Checks whether one `required-features` entry is decidably absent under default features (deferring non-optional `dep/feat` expressions that `--no-deps` cannot resolve to Cargo). */
+function isRequiredFeatureMissing(
+  feature: string,
+  enabled: ReadonlySet<string>,
+  nonOptionalDeps: ReadonlySet<string>,
+  depFeatures: ReadonlySet<string>,
+): boolean {
+  if (enabled.has(feature) || depFeatures.has(feature)) return false
+  const slashIndex = feature.indexOf('/')
+  if (slashIndex <= 0) return true
+  const rawDep = feature.slice(0, slashIndex)
+  const depKey = rawDep.endsWith('?') ? rawDep.slice(0, -1) : rawDep
+  const normalized = `${depKey}/${feature.slice(slashIndex + 1)}`
+  if (enabled.has(normalized) || depFeatures.has(normalized)) return false
+  // Non-optional or already-enabled dependencies may satisfy `dep/feat` via their own default features or workspace unification, which `--no-deps` does not resolve: defer to Cargo rather than falsely refusing.
+  if (nonOptionalDeps.has(depKey) || enabled.has(depKey)) return false
+  return true
+}
+
+/** Refuses a binary target whose `required-features` are decidably not enabled by the package's default features. */
 function assertRequiredFeaturesSatisfied(
   pkg: ResolvedBinPackage,
   bin: ResolvedBinTarget,
 ): void {
   if (bin.requiredFeatures.length === 0) return
   const enabled = defaultEnabledFeatures(pkg.features)
-  const missingFeatures = bin.requiredFeatures.filter(
-    (feature) => !enabled.has(feature),
+  const { nonOptionalDeps, depFeatures } = collectNonOptionalDependencyFeatures(
+    pkg.dependencies,
+  )
+  const missingFeatures = bin.requiredFeatures.filter((feature) =>
+    isRequiredFeatureMissing(feature, enabled, nonOptionalDeps, depFeatures),
   )
   if (missingFeatures.length === 0) return
   throw rustBinSourceRefusal(

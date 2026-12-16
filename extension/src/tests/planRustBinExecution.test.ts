@@ -24,6 +24,7 @@ import type {
 import { planRustBinExecution } from '../utils/planRustBinExecution'
 import {
   assertRustBinCwdUnchanged,
+  rustBinCwdChangedError,
   verifyRustBinCwd,
 } from '../utils/verifyRustBinCwd'
 
@@ -438,17 +439,32 @@ test('verifyRustBinCwd refuses symlink escapes and non-directories, and assertRu
   await writeFile(join(workspace, 'sub', 'build-output.txt'), 'hello')
   await assertRustBinCwdUnchanged(workspace, verified)
 
-  // Act / Assert — replacing directory with a fresh inode triggers cwd-changed
+  // Act / Assert — replacing directory with a fresh inode triggers cwd-changed (`pre-build` none, `post-build` partial)
   const movedAside = join(outer, 'sub-old')
   await rename(join(workspace, 'sub'), movedAside)
   await mkdir(join(workspace, 'sub'))
   await assert.rejects(
-    () => assertRustBinCwdUnchanged(workspace, verified),
+    () => assertRustBinCwdUnchanged(workspace, verified, 'pre-build'),
     (error: unknown) =>
       error instanceof StudyError &&
       error.code === 'RUST_BIN_FAILED' &&
-      error.details?.reason === 'cwd-changed',
+      error.details?.reason === 'cwd-changed' &&
+      error.details?.sideEffects === 'none',
   )
+  await assert.rejects(
+    () => assertRustBinCwdUnchanged(workspace, verified, 'post-build'),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_FAILED' &&
+      error.details?.reason === 'cwd-changed' &&
+      error.details?.sideEffects === 'partial' &&
+      error.message.includes('already compiled'),
+  )
+  const launchCwdError = rustBinCwdChangedError()
+  assert.equal(launchCwdError.code, 'RUST_BIN_FAILED')
+  assert.equal(launchCwdError.details?.reason, 'cwd-changed')
+  assert.equal(launchCwdError.details?.sideEffects, 'partial')
+  assert.equal(launchCwdError.message.includes('already compiled'), true)
   await removeTestFolder(movedAside)
 })
 
@@ -655,5 +671,75 @@ test('planRustBinExecution reports cargo metadata cancellation, timeout with rus
       error.code === 'RUST_BIN_SOURCE_REFUSED' &&
       error.details?.reason === 'metadata-failed' &&
       error.message.includes('failed to parse manifest'),
+  )
+})
+
+test('planRustBinExecution accepts non-optional dependency features in required-features without local default while still refusing unenabled optional dependency features', async (context) => {
+  // Arrange
+  const fixture = await createBinFixture(context)
+  const metadataJson = JSON.stringify({
+    packages: [
+      {
+        id: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
+        name: 'fallow-cli',
+        manifest_path: join(fixture.root, 'crates/cli/Cargo.toml'),
+        features: {},
+        dependencies: [
+          { name: 'serde', optional: false, features: ['derive'] },
+          { name: 'extra', optional: true, features: ['json'] },
+        ],
+        targets: [
+          {
+            name: 'fallow',
+            kind: ['bin'],
+            src_path: join(fixture.root, 'crates/cli/src/main.rs'),
+            'required-features': ['serde/derive', 'serde/std'],
+          },
+          {
+            name: 'fallow-extra',
+            kind: ['bin'],
+            src_path: join(fixture.root, 'crates/cli/src/bin/schema.rs'),
+            'required-features': ['extra/json'],
+          },
+        ],
+      },
+    ],
+    workspace_members: ['path+file:///ws/crates/cli#fallow-cli@0.1.0'],
+    target_directory: join(fixture.root, 'target'),
+    workspace_root: fixture.root,
+  })
+  const { spawner } = createPlannerSpawner(metadataJson)
+  const deps = {
+    spawner,
+    clock: createLibraryClock(),
+    env: { PATH: '/usr/bin', CARGO_HOME: fixture.cargoHome },
+    homeDirectory: dirname(fixture.root),
+  }
+
+  // Act — non-optional dependency features pass (no local `default` feature needed)
+  const plan = await planRustBinExecution(
+    fixture.root,
+    { cargo: 'cargo', rustc: 'rustc' },
+    makeConfig(fixture, { bin: 'fallow' }),
+    new AbortController().signal,
+    deps,
+  )
+
+  // Assert
+  assert.equal(plan.bin.name, 'fallow')
+  await assert.rejects(
+    () =>
+      planRustBinExecution(
+        fixture.root,
+        { cargo: 'cargo', rustc: 'rustc' },
+        makeConfig(fixture, { bin: 'fallow-extra' }),
+        new AbortController().signal,
+        deps,
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUST_BIN_SOURCE_REFUSED' &&
+      error.details?.reason === 'required-features' &&
+      error.details?.sideEffects === 'none',
   )
 })

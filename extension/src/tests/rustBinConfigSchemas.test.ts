@@ -219,7 +219,7 @@ test('cargoBinSelectionArgs adds package, bin, and per-package profile.dev debug
   )
 })
 
-test('createRustBinArgSanitizer masks inline secret flags, opaque inline/positional values, and standalone secret values while keeping plain keywords and flags readable', () => {
+test('createRustBinArgSanitizer masks positional identifiers fail-closed (including short lowercase words like northwind) while keeping known subcommands, public format flags, and bare flags readable', () => {
   // Arrange
   const hideRoots = (text: string) =>
     text.replaceAll('/Users/dev/repo', '<workspace>')
@@ -229,7 +229,7 @@ test('createRustBinArgSanitizer masks inline secret flags, opaque inline/positio
     '--api-key=inline-val-1',
     '--token:colon-val-2',
     '--token=',
-    '--tenant=cust-482910',
+    '--tenant=northwind',
     '--password',
     'pw-next-val',
     'acct-998811',
@@ -239,16 +239,28 @@ test('createRustBinArgSanitizer masks inline secret flags, opaque inline/positio
   const sanitize = createRustBinArgSanitizer(hideRoots, args)
   const plainOnly = createRustBinArgSanitizer(hideRoots, [
     'list',
-    '--format=json',
+    '--format',
+    'json',
     '--no-color',
+  ])
+  const positionalShortWord = createRustBinArgSanitizer(hideRoots, [
+    'lookup',
+    'northwind',
+  ])
+  const unknownFormatValue = createRustBinArgSanitizer(hideRoots, [
+    'list',
+    '--format',
+    'acme',
   ])
 
   // Assert
   assert.equal(plainOnly, hideRoots)
   assert.equal(
     sanitize(
-      'root=/Users/dev/repo cmd=list fmt=json k=inline-val-1 t=colon-val-2 u=cust-482910 p=pw-next-val a=acct-998811',
+      'root=/Users/dev/repo cmd=list fmt=json k=inline-val-1 t=colon-val-2 u=northwind p=pw-next-val a=acct-998811',
     ),
     'root=<workspace> cmd=list fmt=json k=[masked] t=[masked] u=[masked] p=[masked] a=[masked]',
   )
+  assert.equal(positionalShortWord('customer=northwind'), 'customer=[masked]')
+  assert.equal(unknownFormatValue('target=acme'), 'target=[masked]')
 })
