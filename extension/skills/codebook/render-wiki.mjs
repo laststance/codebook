@@ -997,16 +997,16 @@ function headerBeforeBrace(code, openIndex) {
 }
 /** Tells whether the `{` at `openIndex` opens a Rust `trait` or `impl` body (where `type Foo` is an associated type, not a lexical type alias). Called by {@link scopeKindForBrace}. */
 const isTraitOrImplBrace = (code, openIndex) => RUST_TRAIT_OR_IMPL_HEADER.test(headerBeforeBrace(code, openIndex));
-/** Builds the nested `{ … }` module/trait-or-impl/block scope tree for Rust code whose `use …;` statements have been space-masked at matching offsets, tagging inline `mod` scopes with `modName`. Called by {@link rustScopeTreeOf}. */
+/** Builds the nested `{ … }` module/trait-or-impl/block scope tree for Rust code whose `use …;` statements have been space-masked at matching offsets, tagging inline `mod` scopes with `modName` and tracking `declaredMods` separately from other type declarations. Called by {@link parseRustFileScopes}. */
 function buildRustScopeTree(codeWithoutUse) {
-  const root = { kind: 'module', modName: undefined, start: 0, end: codeWithoutUse.length, parent: null, children: [], localNames: new Set() };
+  const root = { kind: 'module', modName: undefined, start: 0, end: codeWithoutUse.length, parent: null, children: [], localNames: new Set(), declaredMods: new Set() };
   let current = root;
   for (let index = 0; index < codeWithoutUse.length; index++) {
     const ch = codeWithoutUse[index];
     if (ch === '{') {
       const modName = inlineModNameAtBrace(codeWithoutUse, index);
       const kind = modName ? 'module' : (isTraitOrImplBrace(codeWithoutUse, index) ? 'trait-or-impl' : 'block');
-      const child = { kind, modName, start: index, end: codeWithoutUse.length, parent: current, children: [], localNames: new Set() };
+      const child = { kind, modName, start: index, end: codeWithoutUse.length, parent: current, children: [], localNames: new Set(), declaredMods: new Set() };
       current.children.push(child);
       current = child;
     } else if (ch === '}' && current.parent) {
@@ -1045,52 +1045,85 @@ function rustUseBoundNameOf(entry) {
   if (!last || last === '*') return undefined;
   return (last === 'self' ? entry.segments.at(-2) : last)?.replace(/^r#/, '');
 }
-/** Returns the nearest enclosing `'module'` scope for `scope` (including `scope` itself). Called by {@link inlineUseOriginOf}. */
+/** Rust files whose direct child `mod foo;` files live in the same folder rather than in a `<stem>/` subfolder. */
+const RUST_DIR_MOD_FILES = new Set(['lib.rs', 'main.rs', 'mod.rs', 'build.rs']);
+/** Returns the repository-relative folder holding out-of-line `mod foo;` files declared at the top level of `filePath`. Called by {@link moduleBaseDirOf} and {@link descendRustModule}. */
+function rustFileChildDir(filePath) {
+  return RUST_DIR_MOD_FILES.has(posix.basename(filePath)) ? posix.dirname(filePath) : filePath.slice(0, -'.rs'.length);
+}
+/** Returns the nearest enclosing `'module'` scope for `scope` (including `scope` itself). Called by {@link usePathOriginOf}. */
 function enclosingModuleOf(scope) {
   let cursor = scope;
   while (cursor && cursor.kind !== 'module') cursor = cursor.parent;
   return cursor;
 }
-/** Resolves the starting inline module scope and remaining segments for a Rust `use` path (`crate::…`, `self::…`, `super::…` or relative). Called by {@link resolvesToInlineTypeDecl}. */
-function inlineUseOriginOf(segments, scope, root) {
-  const clean = segments.map(part => part.replace(/^r#/, ''));
-  if (clean[0] === 'crate') return { start: root, rest: clean.slice(1) };
-  if (clean[0] === 'self') return { start: enclosingModuleOf(scope), rest: clean.slice(1) };
-  if (clean[0] !== 'super') return { start: enclosingModuleOf(scope), rest: clean };
-  let cursor = enclosingModuleOf(scope), index = 0;
-  while (clean[index] === 'super' && cursor?.parent) { cursor = enclosingModuleOf(cursor.parent); index++; }
-  return { start: cursor, rest: clean.slice(index) };
-}
-/** Tells whether a multi-segment `use` entry targets a local type/module declaration declared inside an inline `mod` in the same file. Called by {@link isKnownTypeNamespaceUse}. */
-function resolvesToInlineTypeDecl(entry, scope, root) {
-  const { start, rest } = inlineUseOriginOf(entry.segments, scope, root);
-  if (!start || rest.length < 2) return false;
-  let cursor = start;
-  for (const segment of rest.slice(0, -1)) {
-    cursor = cursor.children.find(child => child.modName === segment);
-    if (!cursor) return false;
+/** Computes the child-module folder for an enclosing module scope inside `filePath` (walking any inline `mod <name>` ancestors from the file root). Called by {@link usePathOriginOf}. */
+function moduleBaseDirOf(moduleScope, filePath) {
+  const inlineNames = [];
+  for (let cursor = moduleScope; cursor?.parent; cursor = cursor.parent) {
+    if (cursor.modName) inlineNames.push(cursor.modName);
   }
-  return cursor.localNames.has(rest.at(-1));
+  const base = rustFileChildDir(filePath);
+  return inlineNames.length ? posix.join(base, ...inlineNames.reverse()) : base;
 }
-/** Tells whether a `use` entry targets a Rust module file (`<base>/<path>.rs` or `<base>/<path>/mod.rs`) indexed inside the same crate. Called by {@link isKnownTypeNamespaceUse}. */
-function resolvesToCrateModuleFile(entry, filePath, owner, rustFileSet) {
-  const clean = entry.segments.map(part => part.replace(/^r#/, ''));
-  const isCrateRoot = clean[0] === 'crate';
-  const relParts = isCrateRoot || clean[0] === 'self' ? clean.slice(1) : clean;
-  if (!relParts.length || clean[0] === 'super') return false;
-  const base = isCrateRoot ? `${owner.folder}src` : posix.dirname(filePath);
-  const target = posix.join(base, ...relParts);
-  return rustFileSet.has(`${target}.rs`) || rustFileSet.has(`${target}/mod.rs`);
+/** Finds the parsed crate root file (`build.rs`, `src/lib.rs`, or `src/main.rs`) for `crate::` resolution inside `filePath`. Called by {@link usePathOriginOf}. */
+function crateRootPathOf(filePath, owner, parsedFiles) {
+  if (filePath === `${owner.folder}build.rs` || filePath === `${owner.folder}src/main.rs` || filePath === `${owner.folder}src/lib.rs`) return filePath;
+  const libPath = `${owner.folder}src/lib.rs`;
+  if (parsedFiles.has(libPath)) return libPath;
+  const mainPath = `${owner.folder}src/main.rs`;
+  return parsedFiles.has(mainPath) ? mainPath : undefined;
 }
-/** Tells whether a flattened Rust `use` entry imports into the type/module namespace (module-only `::{self}`, PascalCase type, in-scope local type/module or extern crate alias, inline `mod` type/module declaration, or same-crate module file) rather than a value-namespace function import. Called by {@link addLocalUseBindings}. */
+/** Steps upward through enclosing inline module scopes for leading `super::` segments in a relative Rust `use` path. Called by {@link usePathOriginOf}. */
+function superUseOriginOf(clean, modScope, filePath) {
+  let cursor = modScope, index = 0;
+  while (clean[index] === 'super' && cursor?.parent) { cursor = enclosingModuleOf(cursor.parent); index++; }
+  return clean[index] === 'super' ? { scope: undefined, baseDir: '', rest: [] } : { scope: cursor, baseDir: moduleBaseDirOf(cursor, filePath), rest: clean.slice(index) };
+}
+/** Resolves the starting `{ scope, baseDir }` and remaining path segments for a relative Rust `use` path (`crate::…`, `self::…`, `super::…` or local). Called by {@link resolvesToDeclaredType}. */
+function usePathOriginOf(segments, scope, context) {
+  const clean = segments.map(part => part.replace(/^r#/, ''));
+  if (clean[0] === 'crate') {
+    const rootPath = crateRootPathOf(context.path, context.owner, context.parsedFiles);
+    const rootEntry = rootPath ? context.parsedFiles.get(rootPath) : undefined;
+    return rootEntry ? { scope: rootEntry.scopeRoot, baseDir: rustFileChildDir(rootPath), rest: clean.slice(1) } : { scope: undefined, baseDir: '', rest: [] };
+  }
+  const modScope = enclosingModuleOf(scope);
+  if (clean[0] === 'super') return superUseOriginOf(clean, modScope, context.path);
+  return { scope: modScope, baseDir: moduleBaseDirOf(modScope, context.path), rest: clean[0] === 'self' ? clean.slice(1) : clean };
+}
+/** Descends one declared Rust `mod <segment>` hop (inline `mod <segment> { … }` first, else a declared out-of-line `mod <segment>;` backed by `<baseDir>/<segment>.rs` or `<baseDir>/<segment>/mod.rs`). Called by {@link resolvesToDeclaredType}. */
+function descendRustModule(current, segment, parsedFiles) {
+  const inline = current.scope.children.find(child => child.modName === segment);
+  if (inline) return { scope: inline, baseDir: posix.join(current.baseDir, segment) };
+  if (!current.scope.declaredMods.has(segment)) return undefined;
+  const directPath = `${posix.join(current.baseDir, segment)}.rs`;
+  const modPath = `${posix.join(current.baseDir, segment)}/mod.rs`;
+  const targetPath = parsedFiles.has(directPath) ? directPath : (parsedFiles.has(modPath) ? modPath : undefined);
+  return targetPath ? { scope: parsedFiles.get(targetPath).scopeRoot, baseDir: rustFileChildDir(targetPath) } : undefined;
+}
+/** Tells whether a multi-segment relative Rust `use` entry resolves along declared `mod` hops to a local type/module declaration in the target module (never matching unreferenced `.rs` files on disk or another file's inline module for `crate::`). Called by {@link isKnownTypeNamespaceUse}. */
+function resolvesToDeclaredType(entry, scope, context) {
+  const origin = usePathOriginOf(entry.segments, scope, context);
+  if (!origin.scope || origin.rest.length < 2) return false;
+  let current = origin;
+  for (const segment of origin.rest.slice(0, -1)) {
+    current = descendRustModule(current, segment, context.parsedFiles);
+    if (!current) return false;
+  }
+  return current.scope.localNames.has(origin.rest.at(-1));
+}
+/** Tells whether a flattened Rust `use` entry imports into the type/module namespace (module-only `::{self}`, single-segment local type/module or extern crate alias, multi-segment PascalCase type, or a declared Rust module chain ending in a type/module declaration) rather than a value-namespace function or constant import. Called by {@link addLocalUseBindings}. */
 function isKnownTypeNamespaceUse(entry, scope, context) {
   const last = entry.segments.at(-1)?.replace(/^r#/, '');
   if (!last || last === '*') return false;
-  if (last === 'self' || /^[A-Z]/.test(last)) return true;
-  if (entry.segments.length === 1) return isLocallyShadowed(scope, last) || context.cratesByIdent.has(last);
-  return resolvesToInlineTypeDecl(entry, scope, context.root) || resolvesToCrateModuleFile(entry, context.path, context.owner, context.rustFileSet);
+  if (last === 'self') return true;
+  if (entry.segments.length === 1) return entry.absolute ? context.cratesByIdent.has(last) : (isLocallyShadowed(scope, last) || context.cratesByIdent.has(last));
+  if (entry.absolute) return false;
+  if (/^[A-Z][a-z]/.test(last)) return true;
+  return resolvesToDeclaredType(entry, scope, context);
 }
-/** Records non-extern-crate type/module `use` bindings (`use local as engine`, `use backend as engine`, `use crate::helpers::engine`) in their enclosing scope so relative `engine::…` paths recognize local shadowing without letting value-only function imports or `use engine;` suppress real external crate calls. Called by {@link rustScopeTreeOf}. */
+/** Records non-extern-crate type/module `use` bindings (`use local as engine`, `use backend as engine`, `use crate::helpers::engine`) in their enclosing scope so relative `engine::…` paths recognize local shadowing without letting value-only function/constant imports or `use engine;` suppress real external crate calls. Called by {@link rustImportsForParsedFile}. */
 function addLocalUseBindings(root, code, context) {
   for (const match of code.matchAll(RUST_USE_STATEMENT)) {
     const scope = scopeContainingOffset(root, match.index);
@@ -1101,19 +1134,22 @@ function addLocalUseBindings(root, code, context) {
     }
   }
 }
-/** Builds and populates the Rust 2018+ module/block scope tree with local type/module declarations (`mod`, `struct`, `enum`, `trait`, `union`, and non-associated `type`), aliased `extern crate` bindings and type/module `use` bindings. Called by {@link rustImportsOf}. */
-function rustScopeTreeOf(code, codeWithoutUse, context) {
-  const root = buildRustScopeTree(codeWithoutUse);
+/** Strips comments/strings/`#[cfg(test)]` items from one Rust source file and builds its base scope tree with lexical type/module declarations (`mod`, `struct`, `enum`, `trait`, `union`, non-associated `type`) and aliased `extern crate` bindings. Called by {@link cargoWorkspaceImportsOf}. */
+function parseRustFileScopes(text) {
+  const code = stripRustCfgTestItems(stripRustCommentsAndStrings(text));
+  // Mask `use …;` statements with equal-length spaces so scope offsets match `code` exactly without parsing `use` brace groups as code blocks.
+  const codeWithoutUse = code.replace(RUST_USE_STATEMENT, match => ' '.repeat(match.length));
+  const scopeRoot = buildRustScopeTree(codeWithoutUse);
   for (const match of codeWithoutUse.matchAll(RUST_LOCAL_TYPE_DECL)) {
-    const scope = scopeContainingOffset(root, match.index);
+    const scope = scopeContainingOffset(scopeRoot, match.index);
     if (match[1] === 'type' && scope.kind === 'trait-or-impl') continue;
     scope.localNames.add(match[2]);
+    if (match[1] === 'mod') scope.declaredMods.add(match[2]);
   }
   for (const match of codeWithoutUse.matchAll(RUST_EXTERN_CRATE)) {
-    if (match[2] && match[2] !== '_' && match[2] !== match[1]) scopeContainingOffset(root, match.index).localNames.add(match[2]);
+    if (match[2] && match[2] !== '_' && match[2] !== match[1]) scopeContainingOffset(scopeRoot, match.index).localNames.add(match[2]);
   }
-  addLocalUseBindings(root, code, { ...context, root });
-  return root;
+  return { code, codeWithoutUse, scopeRoot };
 }
 /** Tells whether `ident` is shadowed by a local type/module declaration visible from `scope` in Rust 2018+ (walking enclosing blocks up to and including the nearest enclosing module scope, never past a module boundary). Called by {@link rustUseImportOf} and {@link rustQualifiedImportOf}. */
 function isLocallyShadowed(scope, ident) {
@@ -1170,13 +1206,10 @@ function rustDirectImportsOf(codeWithoutUse, scopeRoot, path, owner, cratesByIde
   const qualified = [...codeWithoutUse.matchAll(RUST_QUALIFIED_PATH)].map(match => rustQualifiedImportOf(match, scopeContainingOffset(scopeRoot, match.index + match[0].length - 1), path, owner, cratesByIdent)).filter(Boolean);
   return [...externs, ...qualified];
 }
-/** Extracts every cross-crate workspace import in one Rust source file (`use`, `extern crate` and direct qualified paths, excluding comments, strings, `#[cfg(test)]` items and locally shadowed relative paths). Called by {@link cargoWorkspaceImportsOf}. */
-function rustImportsOf(text, path, owner, cratesByIdent, rustFileSet) {
-  const code = stripRustCfgTestItems(stripRustCommentsAndStrings(text));
-  // Mask `use …;` statements with equal-length spaces so scope offsets match `code` exactly without parsing `use` brace groups as code blocks.
-  const codeWithoutUse = code.replace(RUST_USE_STATEMENT, match => ' '.repeat(match.length));
-  const scopeRoot = rustScopeTreeOf(code, codeWithoutUse, { path, owner, cratesByIdent, rustFileSet });
-  return [...rustUseImportsOf(code, scopeRoot, path, owner, cratesByIdent), ...rustDirectImportsOf(codeWithoutUse, scopeRoot, path, owner, cratesByIdent)];
+/** Extracts every cross-crate workspace import in one parsed Rust source file (`use`, `extern crate` and direct qualified paths, excluding comments, strings, `#[cfg(test)]` items and locally shadowed relative paths). Called by {@link cargoWorkspaceImportsOf}. */
+function rustImportsForParsedFile(parsed, path, owner, cratesByIdent, parsedFiles) {
+  addLocalUseBindings(parsed.scopeRoot, parsed.code, { path, owner, cratesByIdent, parsedFiles });
+  return [...rustUseImportsOf(parsed.code, parsed.scopeRoot, path, owner, cratesByIdent), ...rustDirectImportsOf(parsed.codeWithoutUse, parsed.scopeRoot, path, owner, cratesByIdent)];
 }
 /** Picks the `[workspace.dependencies]` table for `owner`: when `[package] workspace = "…"` is declared, resolves strictly against that explicit workspace root (never falling back to an unrelated ancestor); otherwise uses the nearest ancestor Cargo workspace root owning `owner.folder`. Called by {@link cargoWorkspaceImportsOf}. */
 function workspaceDepsForOwner(owner, workspaceScopes) {
@@ -1220,15 +1253,18 @@ async function cargoWorkspaceImportsOf(crates, workspaceScopes, codeFiles, textO
     return [crate, { normal: ownerCratesByIdent(crate, crate.dependencies, workspaceDeps, cratesByFolder), build: ownerCratesByIdent(crate, crate.buildDependencies, workspaceDeps, cratesByFolder) }];
   }));
   const rustFiles = codeFiles.filter(file => RUST_FILE.test(file) && !RUST_TEST_OR_BENCH_PATH.test(file));
-  const rustFileSet = new Set(rustFiles);
-  const imports = [];
+  // Pre-parse lexical module declarations for every Rust file belonging to a crate with local deps so `use crate::…` resolves through actual declared `mod` hops.
+  const entries = [], parsedFiles = new Map();
   for (const path of rustFiles) {
     const owner = ownerOf(path, crates);
     const scope = owner ? depMaps.get(owner) : undefined;
     const byIdent = scope ? (isCrateBuildScript(path, owner) ? scope.build : scope.normal) : undefined;
-    if (byIdent?.size) imports.push(...rustImportsOf(await textOf(path), path, owner, byIdent, rustFileSet));
+    if (!byIdent?.size) continue;
+    const parsed = parseRustFileScopes(await textOf(path));
+    parsedFiles.set(path, parsed);
+    entries.push({ path, owner, byIdent, parsed });
   }
-  return imports;
+  return entries.flatMap(({ path, owner, byIdent, parsed }) => rustImportsForParsedFile(parsed, path, owner, byIdent, parsedFiles));
 }
 /** The text of a code file that runs, as {@link moduleStatementsOf} reads it: for a component ({@link COMPONENT_FILE}) the text of its `<script>` elements one after another, each up to its `</script>` or, without one, to the end of the file; for any other file the whole text. The scan only moves forward, so it stays linear however many tags a file holds. Called by {@link workspaceImportsOf}. @example scriptTextOf('Today.vue', '<template><code>import { a } from "x"</code></template><script setup>import { b } from "y"</script>') // => 'import { b } from "y"' */
 function scriptTextOf(path, text) {

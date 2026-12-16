@@ -2065,6 +2065,74 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
         root,
       ),
     ),
+    // Unreferenced `helpers/engine.rs` on disk without `mod engine;` in `helpers/mod.rs` does NOT make `use crate::helpers::engine;` shadow extern crate `engine`.
+    unreferencedFileDoesNotShadow: await inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(
+          root,
+          {
+            ...engineWorkspace(
+              'mod helpers;\nuse crate::helpers::engine;\nfn main() { engine(); engine::scan(); }\n',
+            ),
+            'crates/cli/src/helpers/mod.rs': 'pub fn engine() {}\n',
+            'crates/cli/src/helpers/engine.rs': 'pub fn unused() {}\n',
+          },
+          [
+            {
+              path: 'index.html',
+              text: 'The engine crate scans projects.',
+              cites: ['crates/engine/src/lib.rs'],
+            },
+            {
+              path: 'cli.html',
+              text: 'The CLI delegates to local helpers.',
+              cites: [
+                'crates/cli/src/main.rs',
+                'crates/cli/src/helpers/mod.rs',
+                'crates/cli/src/helpers/engine.rs',
+              ],
+            },
+          ],
+        ),
+        root,
+      ),
+    ),
+    // In a submodule `src/consumer.rs`, `use crate::helpers::engine;` resolves from the crate root (`src/main.rs`), not `consumer.rs`'s own inline `mod helpers`.
+    submoduleCrateUseResolvesFromCrateRoot: await inProject(async (root) =>
+      outcomeOf(
+        await manifestOf(
+          root,
+          {
+            ...engineWorkspace(
+              'mod helpers { pub fn engine() {} }\nmod consumer;\nfn main() { consumer::run(); }\n',
+            ),
+            'crates/cli/src/consumer.rs':
+              'mod helpers { pub mod engine { pub fn scan() {} } }\nuse crate::helpers::engine;\npub fn run() { engine(); engine::scan(); }\n',
+          },
+          [
+            {
+              path: 'index.html',
+              text: 'The engine crate scans projects.',
+              cites: ['crates/engine/src/lib.rs'],
+            },
+            {
+              path: 'cli.html',
+              text: 'The CLI delegates to consumer.',
+              cites: ['crates/cli/src/main.rs', 'crates/cli/src/consumer.rs'],
+            },
+          ],
+        ),
+        root,
+      ),
+    ),
+    // Absolute `use ::other::engine;` does not resolve to local `mod other { pub mod engine {} }`.
+    absoluteUseSkipsLocalModLookup: await check(
+      'mod other { pub mod engine { pub fn scan() {} } }\nuse ::other::engine;\nfn main() { engine(); engine::scan(); }\n',
+    ),
+    // Single-segment uppercase constant `use VALUE as engine;` occupies only the value namespace and does not shadow extern crate `engine`.
+    uppercaseConstAliasDoesNotShadow: await check(
+      'const VALUE: i32 = 1;\nfn main() { use VALUE as engine; let _ = engine; engine::scan(); }\n',
+    ),
     // Aliasing another extern crate `use backend as engine;` shadows unrelated dependency `engine` (only `backend` owes explanation).
     externCrateAliasShadowsUnrelatedDep: await inProject(async (root) =>
       outcomeOf(
@@ -2123,6 +2191,10 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     traitAssocTypeDoesNotShadow: expectedRefusal,
     implAssocTypeDoesNotShadow: expectedRefusal,
     crossFileModulePlainUseShadows: 'rendered',
+    unreferencedFileDoesNotShadow: expectedRefusal,
+    submoduleCrateUseResolvesFromCrateRoot: expectedRefusal,
+    absoluteUseSkipsLocalModLookup: expectedRefusal,
+    uppercaseConstAliasDoesNotShadow: expectedRefusal,
     externCrateAliasShadowsUnrelatedDep: 'rendered',
   })
 })
