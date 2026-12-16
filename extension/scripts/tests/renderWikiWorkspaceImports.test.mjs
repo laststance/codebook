@@ -2536,6 +2536,15 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     cfgAnyTurbofishCommaStaysMasked: await check(
       'fn helper<A, B>() {}\nfn main() { #[cfg(any())] let _ = helper::<u8, engine::Type>(); }\n',
     ),
+    cfgAnyComparisonFieldKeepsLiveSibling: await check(
+      'struct Flags { on: bool }\nfn main() { let (x, y) = (0, 1); let _ = Flags { #[cfg(any())] off: x < y, on: engine::scan() > 0 }; }\n',
+    ),
+    cfgAnyIfBlockConditionStaysMasked: await check(
+      'fn enabled() -> bool { true }\nfn main() { #[cfg(any())] if { enabled() } { engine::scan(); } }\n',
+    ),
+    cfgAnyAsyncPostfixCallStaysMasked: await check(
+      'fn main() { #[cfg(any())] async {}.then(engine::scan); }\n',
+    ),
     // Unexpanded `macro_rules!` tokens (`[]`, `()`, `{}`) never register as local declarations, while real `mod engine` still does.
     macroRulesBracketsDoesNotShadow: await check(
       'macro_rules! unused [ () => (mod engine { pub fn scan() {} }); ];\nfn main() { engine::scan(); }\n',
@@ -2602,6 +2611,9 @@ test('Cargo workspace import verification respects Rust 2018+ local shadowing vs
     cfgAnyIfStmtKeepsLiveCall: expectedRefusal,
     cfgAnyIfElseStmtKeepsLiveCall: expectedRefusal,
     cfgAnyTurbofishCommaStaysMasked: 'rendered',
+    cfgAnyComparisonFieldKeepsLiveSibling: expectedRefusal,
+    cfgAnyIfBlockConditionStaysMasked: 'rendered',
+    cfgAnyAsyncPostfixCallStaysMasked: 'rendered',
     macroRulesBracketsDoesNotShadow: expectedRefusal,
     macroRulesBracketsUseDoesNotShadow: expectedRefusal,
   })

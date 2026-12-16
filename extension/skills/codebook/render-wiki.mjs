@@ -902,13 +902,20 @@ function rustBlockItemStepAt(code, cursor) {
   const closer = RUST_BALANCED_CLOSERS[ch];
   return { done: false, next: closer ? skipBalanced(code, cursor, ch, closer) : cursor + 1 };
 }
-/** Advances one step through a `#[cfg(…)]`-annotated non-item construct (match arm, struct field, enum variant or expression), skipping balanced `<…>` generic arguments and stopping at `,`/`;`, an unmatched enclosing `}`/`)`/`]`, or a match-arm `=> { … }` block. Called by {@link skipRustNonItemEnd}. */
+/** Whether `<` at `cursor` opens a generic argument list (turbofish `::<` or an adjacent capitalized type name like `HashMap<…>`) rather than a comparison operator (`x < y`). Called by {@link rustNonItemStepAt}. */
+function isRustGenericAngleAt(code, cursor) {
+  const prev = walkBackWhile(code, cursor - 1, ch => /\s/.test(ch));
+  if (prev >= 1 && code[prev] === ':' && code[prev - 1] === ':') return true;
+  if (prev !== cursor - 1 || !/\w/.test(code[prev] ?? '')) return false;
+  return /[A-Z]/.test(code[walkBackWhile(code, prev, ch => /\w/.test(ch)) + 1] ?? '');
+}
+/** Advances one step through a `#[cfg(…)]`-annotated non-item construct (match arm, struct field, enum variant or expression), skipping balanced `<…>` generic arguments (never comparison `<`) and stopping at `,`/`;`, an unmatched enclosing `}`/`)`/`]`, or a match-arm `=> { … }` block. Called by {@link skipRustNonItemEnd}. */
 function rustNonItemStepAt(code, cursor, sawArrow) {
   const ch = code[cursor];
   if (RUST_NON_ITEM_STOPS.has(ch)) return { done: true, next: cursor + 1, sawArrow };
   if (RUST_CLOSING_DELIMS.has(ch)) return { done: true, next: cursor, sawArrow };
   if (code.startsWith('=>', cursor)) return { done: false, next: cursor + 2, sawArrow: true };
-  if (ch === '<') return { done: false, next: skipRustAngleList(code, cursor), sawArrow };
+  if (ch === '<' && isRustGenericAngleAt(code, cursor)) return { done: false, next: skipRustAngleList(code, cursor), sawArrow };
   const closer = RUST_BALANCED_CLOSERS[ch];
   if (!closer) return { done: false, next: cursor + 1, sawArrow };
   const next = skipBalanced(code, cursor, ch, closer);
@@ -925,16 +932,24 @@ function skipRustNonItemEnd(code, start) {
   }
   return code.length;
 }
-/** Finds the end of a `#[cfg(…)]`-annotated block statement/expression (`if … {} [else …]`, `while`, `for`, `loop`, `match`, `unsafe {}`, `async {}`) ending at its final `}` without requiring `;`. Called by {@link skipRustItemEnd}. */
+/** Skips a leading block condition immediately after `if`/`while`/`match` (such as `if { enabled() } { body }`) before locating the statement body. Called by {@link skipRustBlockExprEnd}. */
+function skipRustConditionBlock(code, start) {
+  const kw = /^(?:if|while|match)\b/.exec(code.slice(start, start + 8));
+  if (!kw) return start;
+  const afterKw = skipRustWhitespace(code, start + kw[0].length);
+  return code[afterKw] === '{' ? skipBalanced(code, afterKw, '{', '}') : start;
+}
+/** Finds the end of a `#[cfg(…)]`-annotated block statement/expression (`if … {} [else …]`, `while`, `for`, `loop`, `match`, `unsafe {}`, `async {}`), handling block conditions and postfix `.method(…)` continuations while stopping before the next live statement. Called by {@link skipRustItemEnd}. */
 function skipRustBlockExprEnd(code, start) {
-  let cursor = start;
+  let cursor = skipRustConditionBlock(code, skipRustWhitespace(code, start));
   while (cursor < code.length) {
     const step = rustBlockItemStepAt(code, cursor);
     cursor = step.next;
     if (!step.done) continue;
     const after = skipRustWhitespace(code, cursor);
+    if (code[after] === '.') return skipRustNonItemEnd(code, after);
     if (!/^else\b/.test(code.slice(after, after + 8))) return cursor;
-    cursor = after + 4;
+    cursor = skipRustConditionBlock(code, skipRustWhitespace(code, after + 4));
   }
   return code.length;
 }
