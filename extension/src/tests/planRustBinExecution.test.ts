@@ -683,9 +683,13 @@ test('planRustBinExecution accepts non-optional dependency features in required-
         id: 'path+file:///ws/crates/cli#fallow-cli@0.1.0',
         name: 'fallow-cli',
         manifest_path: join(fixture.root, 'crates/cli/Cargo.toml'),
-        features: {},
+        features: {
+          default: ['dep:codec', 'strong-dep/base'],
+        },
         dependencies: [
           { name: 'serde', optional: false, features: ['derive'] },
+          { name: 'codec', optional: true, features: ['derive'] },
+          { name: 'strong-dep', optional: true, features: [] },
           { name: 'extra', optional: true, features: ['json'] },
         ],
         targets: [
@@ -693,7 +697,12 @@ test('planRustBinExecution accepts non-optional dependency features in required-
             name: 'fallow',
             kind: ['bin'],
             src_path: join(fixture.root, 'crates/cli/src/main.rs'),
-            'required-features': ['serde/derive', 'serde/std'],
+            'required-features': [
+              'serde/derive',
+              'serde/std',
+              'codec/derive',
+              'strong-dep/extra',
+            ],
           },
           {
             name: 'fallow-extra',

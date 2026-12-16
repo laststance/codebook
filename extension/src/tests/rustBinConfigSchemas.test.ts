@@ -252,6 +252,15 @@ test('createRustBinArgSanitizer masks positional identifiers fail-closed (includ
     '--format',
     'acme',
   ])
+  const shortAndAfterDashDash = createRustBinArgSanitizer(hideRoots, [
+    'list',
+    '--tenant=Q7',
+    '--',
+    '--client-4829',
+    '--format',
+    'json',
+    'X9',
+  ])
 
   // Assert
   assert.equal(plainOnly, hideRoots)
@@ -263,4 +272,10 @@ test('createRustBinArgSanitizer masks positional identifiers fail-closed (includ
   )
   assert.equal(positionalShortWord('customer=northwind'), 'customer=[masked]')
   assert.equal(unknownFormatValue('target=acme'), 'target=[masked]')
+  assert.equal(
+    shortAndAfterDashDash(
+      't=Q7 id=--client-4829 f=--format v=json p=X9 sep=--',
+    ),
+    't=[masked] id=[masked] f=[masked] v=[masked] p=[masked] sep=--',
+  )
 })

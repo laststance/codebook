@@ -100,9 +100,6 @@ const PUBLIC_FLAG_VALUES = new Set([
   'desc',
 ])
 
-/** Minimum length for a non-secret-flagged positional or inline argument value to be masked (secret-flagged values mask at any non-empty length). */
-const MIN_POSITIONAL_MASK_CHARS = 3
-
 /**
  * Checks whether a long flag name (without leading `--`) names a secret field via {@link isSecretName}.
  *
@@ -134,7 +131,7 @@ function isKnownPublicFlagValue(flagName: string, value: string): boolean {
   )
 }
 
-/** Fails closed: masks every inline `--flag=value` / `--flag:value` value unless it is an existing workspace path or a known public keyword for a formatting flag. */
+/** Fails closed: masks every non-empty inline `--flag=value` / `--flag:value` value unless it is an existing workspace path or a known public keyword for a formatting flag. */
 function inlineFlagMaskValue(
   arg: string,
   workspace: string | undefined,
@@ -145,37 +142,42 @@ function inlineFlagMaskValue(
   const rawValue = inline[3] ?? ''
   if (!rawValue) return undefined
   if (isRustBinSecretFlagName(flagName)) return rawValue
-  if (rawValue.length < MIN_POSITIONAL_MASK_CHARS) return undefined
   if (isKnownPublicFlagValue(flagName, rawValue)) return undefined
   if (isExistingWorkspaceRelativePath(rawValue, workspace)) return undefined
   return rawValue
 }
 
-/** Classifies a bare flag token (`--token`, `--format`, `-v`) into next-arg masking or public-flag context. */
-function classifyBareFlag(arg: string): {
+/** Parser state across CLI arguments so `--` ends option parsing and secret/public flag context never leaks across tokens. */
+type ArgMaskState = {
   maskNext: boolean
+  afterEndOfOptions: boolean
   pendingFlag?: string
-} {
+}
+
+/** Classifies a bare flag token (`--token`, `--format`, `-v`) into next-arg masking or public-flag context. */
+function classifyBareFlag(arg: string): ArgMaskState {
   const standalone = RUST_BIN_STANDALONE_LONG_FLAG.exec(arg)
   const flagName = standalone?.[1]
-  if (!flagName) return { maskNext: false }
-  if (isRustBinSecretFlagName(flagName)) return { maskNext: true }
+  if (!flagName) return { maskNext: false, afterEndOfOptions: false }
+  if (isRustBinSecretFlagName(flagName))
+    return { maskNext: true, afterEndOfOptions: false }
   return {
     maskNext: false,
+    afterEndOfOptions: false,
     ...(PUBLIC_VALUE_FLAGS.has(flagName.toLowerCase())
       ? { pendingFlag: flagName }
       : {}),
   }
 }
 
-/** Classifies a non-flag positional or flag-value argument fail-closed: exempts only explicit context keywords, checked-out workspace paths, or a known CLI subcommand at index 0. */
+/** Classifies a non-flag positional or flag-value argument fail-closed with no length cutoff: exempts only explicit context keywords, checked-out workspace paths, or a known CLI subcommand at index 0. */
 function classifyValueArg(
   arg: string,
   index: number,
   pendingFlag: string | undefined,
   workspace: string | undefined,
 ): string | undefined {
-  if (arg.length < MIN_POSITIONAL_MASK_CHARS) return undefined
+  if (!arg) return undefined
   if (pendingFlag && isKnownPublicFlagValue(pendingFlag, arg)) return undefined
   if (isExistingWorkspaceRelativePath(arg, workspace)) return undefined
   if (index === 0 && PUBLIC_CLI_SUBCOMMANDS.has(arg)) return undefined
@@ -186,23 +188,43 @@ function classifyValueArg(
 function classifyArgForMasking(
   arg: string,
   index: number,
-  state: { maskNext: boolean; pendingFlag?: string },
+  state: ArgMaskState,
   workspace: string | undefined,
-): { value?: string; maskNext: boolean; pendingFlag?: string } {
-  if (state.maskNext) return { value: arg || undefined, maskNext: false }
+): { value?: string; nextState: ArgMaskState } {
+  if (state.maskNext)
+    return {
+      value: arg || undefined,
+      nextState: {
+        maskNext: false,
+        afterEndOfOptions: state.afterEndOfOptions,
+      },
+    }
+  if (state.afterEndOfOptions)
+    return {
+      value:
+        arg && !isExistingWorkspaceRelativePath(arg, workspace)
+          ? arg
+          : undefined,
+      nextState: { maskNext: false, afterEndOfOptions: true },
+    }
+  if (arg === '--')
+    return { nextState: { maskNext: false, afterEndOfOptions: true } }
   if (RUST_BIN_LONG_FLAG_ASSIGNMENT.test(arg))
-    return { value: inlineFlagMaskValue(arg, workspace), maskNext: false }
-  if (BARE_CLI_FLAG.test(arg)) return classifyBareFlag(arg)
+    return {
+      value: inlineFlagMaskValue(arg, workspace),
+      nextState: { maskNext: false, afterEndOfOptions: false },
+    }
+  if (BARE_CLI_FLAG.test(arg)) return { nextState: classifyBareFlag(arg) }
   return {
     value: classifyValueArg(arg, index, state.pendingFlag, workspace),
-    maskNext: false,
+    nextState: { maskNext: false, afterEndOfOptions: false },
   }
 }
 
 /**
  * Extracts sensitive and positional CLI argument values fail-closed from a `rust-bin` `args` array so they are masked in recorded stdout/stderr, live output tails, and captured debugger locals (`events.jsonl`).
  *
- * Why it exists: `rust-bin` omits raw positional CLI arguments from `header.json` and `manifest`, so any positional identifier (including short lowercase names such as `northwind`) or secret-flag value echoed to stdout/stderr or held in a local is masked by default while bare flags (`--format`), explicit formatting keywords paired with display flags (`--format json`), leading known CLI subcommands (`list`), and checked-out workspace paths stay readable.
+ * Why it exists: `rust-bin` omits raw positional CLI arguments from `header.json` and `manifest`, so any non-empty positional identifier (of any length, including values after `--`) or secret-flag value echoed to stdout/stderr or held in a local is masked by default while bare flags before `--`, explicit formatting keywords paired with display flags before `--`, leading known CLI subcommands (`list`), and checked-out workspace paths stay readable.
  * Called by {@link OwnedRustBinRun} and `StudyService.beginRustBinHistory`.
  *
  * @param args - Confirmed `rust-bin` CLI arguments.
@@ -214,12 +236,12 @@ function extractSensitiveRustBinArgValues(
   workspace?: string,
 ): ReadonlySet<string> {
   const values = new Set<string>()
-  let state: { maskNext: boolean; pendingFlag?: string } = { maskNext: false }
+  let state: ArgMaskState = { maskNext: false, afterEndOfOptions: false }
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? ''
     const step = classifyArgForMasking(arg, index, state, workspace)
     if (step.value !== undefined) values.add(step.value)
-    state = { maskNext: step.maskNext, pendingFlag: step.pendingFlag }
+    state = step.nextState
   }
   return values
 }

@@ -343,7 +343,18 @@ function collectNonOptionalDependencyFeatures(
   return { nonOptionalDeps, depFeatures }
 }
 
-/** Checks whether one `required-features` entry is decidably absent under default features (deferring non-optional `dep/feat` expressions that `--no-deps` cannot resolve to Cargo). */
+/** Checks whether an optional dependency `depKey` is activated by default features directly, via `dep:<depKey>`, or via a strong `<depKey>/<feature>` entry. */
+function isDependencyActivatedByDefault(
+  depKey: string,
+  enabled: ReadonlySet<string>,
+): boolean {
+  if (enabled.has(depKey) || enabled.has(`dep:${depKey}`)) return true
+  const strongPrefix = `${depKey}/`
+  for (const entry of enabled) if (entry.startsWith(strongPrefix)) return true
+  return false
+}
+
+/** Checks whether one `required-features` entry is decidably absent under default features (deferring non-optional or default-activated `dep/feat` expressions that `--no-deps` cannot resolve to Cargo). */
 function isRequiredFeatureMissing(
   feature: string,
   enabled: ReadonlySet<string>,
@@ -357,8 +368,12 @@ function isRequiredFeatureMissing(
   const depKey = rawDep.endsWith('?') ? rawDep.slice(0, -1) : rawDep
   const normalized = `${depKey}/${feature.slice(slashIndex + 1)}`
   if (enabled.has(normalized) || depFeatures.has(normalized)) return false
-  // Non-optional or already-enabled dependencies may satisfy `dep/feat` via their own default features or workspace unification, which `--no-deps` does not resolve: defer to Cargo rather than falsely refusing.
-  if (nonOptionalDeps.has(depKey) || enabled.has(depKey)) return false
+  // Non-optional or default-activated dependencies (including `dep:<key>` or strong `<key>/<feat>`) may satisfy `dep/feat` via their own default features or workspace unification, which `--no-deps` does not resolve: defer to Cargo rather than falsely refusing.
+  if (
+    nonOptionalDeps.has(depKey) ||
+    isDependencyActivatedByDefault(depKey, enabled)
+  )
+    return false
   return true
 }
 
