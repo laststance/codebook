@@ -5,9 +5,9 @@ import { isInsideFolder } from './isInsideFolder'
 import { isSecretName } from './isSecretName'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
 
-/** Matches a long CLI flag with an inline value (`--api-key=secret` or `--token:secret`). */
+/** Matches a long CLI flag with an inline value (`--api-key=secret` or `--token:secret`), using `/s` so Unicode line separators (U+2028/U+2029) stay matched. */
 export const RUST_BIN_LONG_FLAG_ASSIGNMENT =
-  /^(--[A-Za-z0-9][A-Za-z0-9_-]*)([=:])(.*)$/
+  /^(--[A-Za-z0-9][A-Za-z0-9_-]*)([=:])(.*)$/s
 
 /** Matches a standalone long CLI flag (`--api-key`, `--password`). */
 export const RUST_BIN_STANDALONE_LONG_FLAG = /^--([A-Za-z0-9][A-Za-z0-9_-]*)$/
@@ -15,8 +15,8 @@ export const RUST_BIN_STANDALONE_LONG_FLAG = /^--([A-Za-z0-9][A-Za-z0-9_-]*)$/
 /** Matches a bare CLI flag carrying no attached value: single-letter short flag (`-v`, `-q`) or long flag (`--format`, `--no-color`). Multi-char single-dash tokens like `-ksecret` fail closed as values. */
 const BARE_CLI_FLAG = /^(?:-[A-Za-z]|--[A-Za-z0-9][A-Za-z0-9_-]*)$/
 
-/** Matches a short option with an attached value (`-kZ9`, `-k=Z9`, `-k:Z9`) so both the raw token and the parsed value are masked. */
-const SHORT_OPTION_WITH_ATTACHED_VALUE = /^-[A-Za-z][=:]?(.+)$/
+/** Matches the two-character prefix of a short option (`-k`) without backtracking on `=`/`:` or stopping at Unicode line separators. */
+const SHORT_OPTION_PREFIX = /^-[A-Za-z]/
 
 /** Explicit public CLI subcommands exempt only in the leading command position (`args[0]`). */
 const PUBLIC_CLI_SUBCOMMANDS = new Set([
@@ -175,10 +175,13 @@ function classifyBareFlag(arg: string): ArgMaskState {
   }
 }
 
-/** Returns `[arg]` plus the parsed attached value when `arg` has the shape `-kVALUE`, `-k=VALUE`, or `-k:VALUE`. */
+/** Returns `[arg]` plus the parsed attached value when `arg` has the shape `-kVALUE`, `-k=VALUE`, or `-k:VALUE` (never adding lone `=`/`:` on empty `-p=` and matching Unicode line separators). */
 function maskableTokenWithAttachedShortValue(arg: string): string[] {
-  const attached = SHORT_OPTION_WITH_ATTACHED_VALUE.exec(arg)?.[1]
-  return attached ? [arg, attached] : [arg]
+  if (arg.length <= 2 || !SHORT_OPTION_PREFIX.test(arg)) return [arg]
+  const rest = arg.slice(2)
+  const parsed =
+    rest.startsWith('=') || rest.startsWith(':') ? rest.slice(1) : rest
+  return parsed ? [arg, parsed] : [arg]
 }
 
 /** Classifies a non-flag positional or flag-value argument fail-closed with no length cutoff: exempts only explicit context keywords, checked-out workspace paths, or a known CLI subcommand at index 0. */

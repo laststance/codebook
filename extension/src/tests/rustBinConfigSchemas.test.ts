@@ -257,6 +257,8 @@ test('createRustBinArgSanitizer masks positional identifiers fail-closed (includ
     '--tenant=Q7',
     '-kZ9',
     '-p=W8',
+    '-q=',
+    `-mA\u2028B`,
     '--',
     '--client-4829',
     '--token=val-a',
@@ -283,9 +285,9 @@ test('createRustBinArgSanitizer masks positional identifiers fail-closed (includ
   assert.equal(unknownFormatValue('target=acme'), 'target=[masked]')
   assert.equal(
     shortAndAfterDashDash(
-      't=Q7 rawS=-kZ9 parsedS=Z9 rawEq=-p=W8 parsedEq=W8 id=--client-4829 raw=--token=val-a val=val-a f=--format v=json p=X9 sep=--',
+      `t=Q7 rawS=-kZ9 parsedS=Z9 rawEq=-p=W8 parsedEq=W8 empty=-q= status=ok lineSep=A\u2028B id=--client-4829 raw=--token=val-a val=val-a f=--format v=json p=X9 sep=--`,
     ),
-    't=[masked] rawS=[masked] parsedS=[masked] rawEq=[masked] parsedEq=[masked] id=[masked] raw=[masked] val=[masked] f=[masked] v=[masked] p=[masked] sep=--',
+    't=[masked] rawS=[masked] parsedS=[masked] rawEq=[masked] parsedEq=[masked] empty=[masked] status=ok lineSep=[masked] id=[masked] raw=[masked] val=[masked] f=[masked] v=[masked] p=[masked] sep=--',
   )
   assert.equal(
     secretFlagBeforeDashDash('fmt=json flag=--format sep=--'),
