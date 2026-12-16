@@ -495,6 +495,7 @@ test('codebook_stop answers HISTORY_SEAL_FAILED when rust-bin history fails to s
   context.after(() => harness.close())
   const { run } = await recordRustBinHistories(harness, context)
   const { service, record } = await startFakeRustBinRun(harness, { run })
+  const originalSealBoundMs = service.nodeServerHistorySealBoundMs
   service.nodeServerHistorySealBoundMs = 30
   run.pauseAt(0)
   const writer = record.rustBin?.history?.writer
@@ -519,7 +520,8 @@ test('codebook_stop answers HISTORY_SEAL_FAILED when rust-bin history fails to s
     /timed out after 0\.03 s/,
   )
 
-  // Arrange / Act — cleanly sealed run returns no sealFailure
+  // Arrange / Act — cleanly sealed run returns no sealFailure (restore normal seal bound first)
+  service.nodeServerHistorySealBoundMs = originalSealBoundMs
   const { run: okRun } = await recordRustBinHistories(harness, context)
   const second = await startFakeRustBinRun(harness, {
     key: 'sealed-ok',
