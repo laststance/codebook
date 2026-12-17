@@ -95,13 +95,13 @@ test('the node-test help and the README say that a bun-test start needs no exter
 
   // Act
   const readmeMissing = [
-    'A `bun-test` start needs no external Node: the Node that `codebook.nodeExecutable` names runs only Vitest, so its missing entry in `codebook_status` holds a `vitest-node` start only, and the `readiness` sentence says so.',
+    "A `bun-test` start needs no external Node: the Node that `codebook.nodeExecutable` names runs Vitest (`vitest-node`) and Node's built-in test runner (`node-native`), so its missing entry in `codebook_status` holds a `vitest-node` or `node-native` start only, and the `readiness` sentence says so.",
   ].filter((phrase) => !section.includes(phrase))
 
   // Assert
   assert.equal(
     prerequisite,
-    "Bun 1.4.4 or later, found as the first bun on the editor's PATH, then ~/.bun/bin/bun; the start checks it before the run's history begins. No external Node is needed: codebook.nodeExecutable names the Node that runs Vitest, and its missing entry in codebook_status holds a vitest-node start only. The editor must run on macOS, Linux or WSL (a window connected to WSL runs on Linux): on native Windows bunTest reads not ready without asking Bun, and a start is refused before anything is launched (refusals).",
+    "Bun 1.4.4 or later, found as the first bun on the editor's PATH, then ~/.bun/bin/bun; the start checks it before the run's history begins. No external Node is needed: codebook.nodeExecutable names the Node that runs Vitest (vitest-node) and Node's built-in test runner (node-native), and its missing entry in codebook_status holds a vitest-node or node-native start only. The editor must run on macOS, Linux or WSL (a window connected to WSL runs on Linux): on native Windows bunTest reads not ready without asking Bun, and a start is refused before anything is launched (refusals).",
   )
   assert.deepEqual(readmeMissing, [])
 })
