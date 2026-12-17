@@ -2539,9 +2539,9 @@ export const SAVE_LEARNING_REPLAY_COMMAND = 'codebook.saveLearningReplay'
 export const OPEN_LEARNING_REPLAY_COMMAND = 'codebook.openLearningReplay'
 /** The `version` of a node-test history's seal and every record other than its header; the header has {@link NODE_TEST_HISTORY_HEADER_VERSION}. */
 export const NODE_TEST_HISTORY_VERSION = 1
-/** The `version` a node-test history header is written with since replay frames keep their recorded location, for a run whose configuration declares `adapter: "vitest-node"`; Codebook reads headers 1, 2 and 3 ({@link NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION}), and an earlier Codebook does not list a history with header 2 and keeps its files. */
+/** The `version` a node-test history header is written with since replay frames keep their recorded location, for a run whose configuration declares `adapter: "vitest-node"`; Codebook reads headers 1, 2, 3 ({@link NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION}) and 4 (`node-native`), and an earlier Codebook skips unknown versions or API 1.55 Vitest fields/filenames safely while keeping their files on disk. */
 export const NODE_TEST_HISTORY_HEADER_VERSION = 2
-/** The `version` a node-test history header is written with when its run declared `adapter: "bun-test"` (Cycle 0156), and only then: Codebook 0.2.151 and older read headers 1 and 2 with `adapter: "vitest-node"` alone, so they neither list nor count such a history and leave its files as they are, while Vitest histories keep header 2 and stay readable there ({@link nodeTestHistoryHeaderVersionOf}). */
+/** The `version` a node-test history header is written with when its run declared `adapter: "bun-test"` (Cycle 0156), and only then: Codebook 0.2.151 and older read headers 1 and 2 with plain `adapter: "vitest-node"` alone, so they neither list nor count such a history and leave its files as they are, while plain Vitest histories keep header 2 and stay readable there (API 1.55 Vitest histories using `config`/`project`/`packageRoot` or relaxed filenames are safely skipped by pre-1.55 strict schemas with files preserved) ({@link nodeTestHistoryHeaderVersionOf}). */
 export const NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION = 3
 export const NODE_TEST_READER_POSITION_VERSION = 1
 export const NODE_TEST_READER_POSITION_LIMIT_BYTES = 4_096

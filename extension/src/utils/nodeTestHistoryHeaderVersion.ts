@@ -8,7 +8,7 @@ import { NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION } from '../nodeTestNativeC
 /**
  * Names the header version a node-test run's history is written with.
  *
- * Why it exists: older Codebook builds read headers only at the versions they know (`1` and `2` for `vitest-node`, `3` for `bun-test`), so a `node-native` run is written at version `4`, which older builds skip while preserving its files on disk, while earlier runners keep their existing versions for full backward compatibility.
+ * Why it exists: older Codebook builds read headers only at the versions they know (`1` and `2` for plain `vitest-node`, `3` for `bun-test`), so a `node-native` run is written at version `4` which older builds skip while preserving its files on disk; plain Vitest histories keep header `2` for backward compatibility, while API 1.55 Vitest histories declaring `config`/`project`/`packageRoot` or relaxed filenames keep header `2` and are safely skipped by pre-1.55 strict schemas with files preserved.
  * Called by {@link nodeTestStorageDescriptor} when it stamps a new header, and by the version rule of {@link nodeTestHistoryHeaderSchema}.
  *
  * @param configuration - The run's configuration as the header stores it; only its `adapter` decides.
