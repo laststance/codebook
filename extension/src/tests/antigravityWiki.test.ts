@@ -217,6 +217,11 @@ test('browser Update LLM Wiki link in Antigravity confirms with Agent-panel copy
     'update succeeded after refreshed publish',
     6_000,
   )
+  await waitUntil(
+    async () => !(await exists(`${externalOutput}.update-run.json`)),
+    'marker removal after update',
+    6_000,
+  )
   const sequenceAfterSuccess = project.statusSequence()
 
   // Assert
