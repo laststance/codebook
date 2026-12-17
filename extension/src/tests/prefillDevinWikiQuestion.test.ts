@@ -263,3 +263,64 @@ test('prefillDevinWikiQuestion rejects immediately on signal abort while openNew
   await new Promise((resolve) => setImmediate(resolve))
   assert.deepEqual(calls, [DEVIN_NEW_CONVERSATION_COMMAND])
 })
+
+// Value: protects=CodeRabbit PR #457 Minor: verifyStillValid() (e.g. a stalled filesystem realpath) is bounded by commandTimeoutMs and the browser AbortSignal across every check in runBoundedPanelQuestionPrefill so a hung filesystem or closed tab releases the panel guard cleanly without calling sendTextToChat; fails_when=stalled verifyStillValid hangs past timeout or ignores signal abort; why_new=Cycle 0182 CodeRabbit review fix; seam=prefillDevinWikiQuestion / runBoundedPanelQuestionPrefill; no_claim=OS filesystem stall
+test('prefillDevinWikiQuestion bounds stalled verifyStillValid by timeout and browser abort signal without calling sendTextToChat', async () => {
+  // Arrange 1: timeout during final verifyStillValid right after openNewConversation(false)
+  const clock = createManualClock()
+  const timeoutCalls: string[] = []
+  let verifyCount = 0
+  const timedOut = prefillDevinWikiQuestion({
+    query: '/devin:codebook Question: How does auth work?',
+    getCommands: async () => [
+      DEVIN_NEW_CONVERSATION_COMMAND,
+      DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
+    ],
+    runCommand: async (command) => {
+      timeoutCalls.push(command)
+    },
+    verifyStillValid: () => {
+      verifyCount += 1
+      return verifyCount === 3 ? new Promise(() => {}) : Promise.resolve()
+    },
+    signal: new AbortController().signal,
+    commandTimeoutMs: 5_000,
+    sleep: sleepOnClock(clock),
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  clock.advance(5_000)
+
+  // Assert 1
+  await assert.rejects(
+    () => timedOut,
+    /Devin Local did not confirm the repository is still open in time/,
+  )
+  assert.deepEqual(timeoutCalls, [DEVIN_NEW_CONVERSATION_COMMAND])
+
+  // Arrange 2: abort during stalled verifyStillValid rejects with AbortError immediately
+  const controller = new AbortController()
+  const abortCalls: string[] = []
+  let abortVerifyCount = 0
+  const aborted = prefillDevinWikiQuestion({
+    query: '/devin:codebook Question: How does auth work?',
+    getCommands: async () => [
+      DEVIN_NEW_CONVERSATION_COMMAND,
+      DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
+    ],
+    runCommand: async (command) => {
+      abortCalls.push(command)
+    },
+    verifyStillValid: () => {
+      abortVerifyCount += 1
+      return abortVerifyCount === 3 ? new Promise(() => {}) : Promise.resolve()
+    },
+    signal: controller.signal,
+    commandTimeoutMs: 5_000,
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  controller.abort()
+
+  // Assert 2
+  await assert.rejects(() => aborted, { name: 'AbortError' })
+  assert.deepEqual(abortCalls, [DEVIN_NEW_CONVERSATION_COMMAND])
+})

@@ -982,6 +982,8 @@ export function activate(
     releaseMarker: () => Promise<boolean>
     /** Leaves the marker as the reservation of a watch that was stopped while its chat may still work, for other windows to read; `false` while the claim on the marker could not be had and the run's marker stayed. */
     reserveMarker: ClaimedWikiRunMarker['reserve']
+    /** Stopped-watch reservation this run's claim took over (via `Update anyway` / `Generate anyway`), restored unchanged if this run ends before placing or sending any request (`wasRequestNeverSent`). */
+    takenOverReservation?: TakenOverWikiReservation
     startedAtMs: number
     /** Folder names of the candidates the run's looks saw that were written since its start; a stopped VS Code watch keeps them for the next start, which tells the chat's own publish by them ({@link hasWikiPublishEndedWait}). */
     seenCandidateNames: Set<string>
@@ -989,8 +991,10 @@ export function activate(
     timeoutMs: number
     /** Stops the run: the learner's Cancel and the closing window both abort it. */
     controller: AbortController
-    /** Workspace folder-change generation captured when the run selected its project so Antigravity hand-over aborts before sending if the workspace switched meanwhile. */
+    /** Workspace folder-change generation captured when the run selected its project so Antigravity/Devin hand-over aborts before sending if the workspace switched meanwhile. */
     folderGeneration: number
+    /** Count of Devin Desktop setup removals begun when the run started so Devin hand-over aborts before `sendTextToChat` if removal begins during `openNewConversation(false)`. */
+    devinRemovalsBefore: number
     /** The Cursor agent's exit code or signal where its process closed without a clean exit; the run's Output record names it ({@link wikiRunRecord}). */
     agentExit?: WikiAgentExit
   }
@@ -4086,8 +4090,17 @@ export function activate(
     run: WikiRun,
     endedAtMs: number,
     mayAgentStillWork: boolean,
+    shouldRestoreTakenOver: boolean,
   ): Promise<void> => {
     if (!mayAgentStillWork) {
+      if (shouldRestoreTakenOver && run.takenOverReservation !== undefined) {
+        await leaveWikiMarkerOfRefusedStart(run.outputDirectory, {
+          release: run.releaseMarker,
+          reserve: run.reserveMarker,
+          takenOver: run.takenOverReservation,
+        })
+        return
+      }
       await changeWikiMarker(run.outputDirectory, run.releaseMarker)
       return
     }
@@ -4136,17 +4149,25 @@ export function activate(
         // An end the run itself marks as one its chat can publish after (a watch that broke off, a request left in the chat, or an uncertain triggerSend) leaves the reservation a stopped watch leaves.
         observed.mayBeReplacedLater ?? false,
       )
+    // When a rerun took over a stopped-watch reservation (via Update/Generate anyway) yet ended before placing or sending any new request, preserve the prior run's record and restore its disk reservation instead of clearing it.
+    const shouldRestoreTakenOver = Boolean(
+      observed.wasRequestNeverSent &&
+      !hasNewPublication &&
+      run.takenOverReservation,
+    )
     const persistedHost = watchedPanelEditorHost(run.host)
-    const recordWritten = rememberLastWikiRun({
-      outputDirectory: run.outputDirectory,
-      startedAtMs: run.startedAtMs,
-      endedAtMs,
-      mayAgentStillWork,
-      candidateNames: [...run.seenCandidateNames],
-      // A reload keeps a generation's bound and host identity for its stopped watch.
-      ...(run.kind === 'generate' ? { runKind: run.kind } : {}),
-      ...(persistedHost ? { host: persistedHost } : {}),
-    })
+    const recordWritten = shouldRestoreTakenOver
+      ? Promise.resolve(true)
+      : rememberLastWikiRun({
+          outputDirectory: run.outputDirectory,
+          startedAtMs: run.startedAtMs,
+          endedAtMs,
+          mayAgentStillWork,
+          candidateNames: [...run.seenCandidateNames],
+          // A reload keeps a generation's bound and host identity for its stopped watch.
+          ...(run.kind === 'generate' ? { runKind: run.kind } : {}),
+          ...(persistedHost ? { host: persistedHost } : {}),
+        })
     // The editor tells the learner in the same turn the page's status changes; the marker's file work below would put the notice a turn or more behind the page.
     try {
       if (run.kind === 'generate') {
@@ -4156,7 +4177,12 @@ export function activate(
     } catch {
       // A notice the editor cannot show has nobody to report to. The end is recorded and the page shows it; the marker below must still be freed or reserved.
     }
-    await settleWikiRunMarker(run, endedAtMs, mayAgentStillWork)
+    await settleWikiRunMarker(
+      run,
+      endedAtMs,
+      mayAgentStillWork,
+      shouldRestoreTakenOver,
+    )
     // A closing window shows no notice, and its record is all its reloaded self gets of this run: the close waits until the editor's storage took it.
     if (isExtensionStopping) await recordWritten
   }
@@ -4639,6 +4665,8 @@ export function activate(
       release: claim.release,
       watchEndedAtMs: takenOver.watchEndedAtMs,
       runKind: takenOver.runKind,
+      // Keep this window's host (such as Antigravity or Devin Desktop) when restoring its own reservation so window close preserves it.
+      ...(takenOver.replacedMarker === undefined ? { host: wikiHost } : {}),
       // Another window's marker was read from the disk under the claim; this window's own reservation names none.
       isWrittenBack: takenOver.replacedMarker !== undefined,
     })
@@ -4824,6 +4852,13 @@ export function activate(
         validateContext: () => {
           if (workspaceFolderGeneration !== run.folderGeneration)
             throw new Error(REPOSITORY_CHANGED_SENTENCES[run.kind])
+          if (
+            isDevinHost &&
+            isSkillRemovalBlocking('devin', run.devinRemovalsBefore)
+          )
+            throw new Error(
+              'Codebook is removing the managed Devin Desktop skill in this window. Try again when the removal has finished.',
+            )
         },
       }),
     )
@@ -5032,7 +5067,13 @@ export function activate(
       WikiRun,
       'tokenAtStart' | 'publicationAtStart' | 'uncoveredAtStart' | 'startedAtMs'
     > & { claim: ClaimedWikiRunMarker },
-    folderGeneration = workspaceFolderGeneration,
+    startContext: {
+      folderGeneration: number
+      devinRemovalsBefore: number
+    } = {
+      folderGeneration: workspaceFolderGeneration,
+      devinRemovalsBefore: devinRemovalsBegun,
+    },
   ): WikiRun => ({
     kind,
     projectRoot,
@@ -5047,6 +5088,7 @@ export function activate(
       wikiOutput.outputLabel === wikiOutput.outputDirectory,
     releaseMarker: start.claim.release,
     reserveMarker: start.claim.reserve,
+    takenOverReservation: start.claim.takenOver,
     startedAtMs: start.startedAtMs,
     seenCandidateNames: new Set(),
     // The bounds this module reads itself, so a host test that shortens one reaches the run.
@@ -5056,7 +5098,8 @@ export function activate(
       watchedUpdateMs: WIKI_UPDATE_WATCH_TIMEOUT_MS,
     }),
     controller: new AbortController(),
-    folderGeneration,
+    folderGeneration: startContext.folderGeneration,
+    devinRemovalsBefore: startContext.devinRemovalsBefore,
   })
   /** Resolves the opened project, its Wiki folder with the label the learner reads, and the editor host, for a run's start. @example await wikiRunPlace() // => { projectRoot: '/repo', wikiOutput: { outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' }, host: 'vscode' } */
   const wikiRunPlace = async (): Promise<{
@@ -5213,14 +5256,10 @@ export function activate(
           return
         }
         const { hasGitRepository } = start
-        const run = newWikiRun(
-          'update',
-          projectRoot,
-          wikiOutput,
-          host,
-          start,
-          startFolderGeneration,
-        )
+        const run = newWikiRun('update', projectRoot, wikiOutput, host, start, {
+          folderGeneration: startFolderGeneration,
+          devinRemovalsBefore: removalsBefore.devin,
+        })
         await launchWikiRun(run, () =>
           buildWikiUpdatePrompt({
             manifestPath: join(wikiOutput.outputDirectory, WIKI_MANIFEST_FILE),
@@ -5700,7 +5739,10 @@ export function activate(
             tokenAtStart: undefined,
             uncoveredAtStart: [],
           },
-          startFolderGeneration,
+          {
+            folderGeneration: startFolderGeneration,
+            devinRemovalsBefore,
+          },
         )
         await launchWikiRun(run, () =>
           buildWikiGeneratePrompt({
@@ -6086,6 +6128,10 @@ export function activate(
               const devinRemovalsBefore = devinRemovalsBegun
               const verifyDevinStillValid = async (): Promise<void> => {
                 await verifyStillValid()
+                if (isExtensionStopping)
+                  throw new Error(
+                    'Codebook is closing this window. Ask your question again after it reopens.',
+                  )
                 if (isSkillRemovalBlocking('devin', devinRemovalsBefore))
                   throw new Error(
                     'Codebook is removing the managed Devin Desktop skill in this window. Try your question again when the removal has finished.',

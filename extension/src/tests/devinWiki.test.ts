@@ -1222,9 +1222,14 @@ test('a timed-out Devin Local command reports stalled reload guidance for both U
     message: WIKI_DEVIN_PANEL_BUSY_SENTENCE,
   })
 
-  // Act 2: advance the manual clock to time out Update while sendTextToChat remains unsettled -> Browser Q&A and Update anyway both show stalled reload guidance
+  // Act 2: advance the manual clock to time out Update while sendTextToChat remains unsettled -> Browser Q&A and Update anyway both show stalled reload guidance, AND the taken-over reservation on disk + prior lastRun survive the panel-guard refusal
   clock.advance(5_000)
   await updatePromise
+  const markerBeforeRetry = JSON.parse(
+    await readFile(project.markerPath, 'utf8'),
+  ) as { watchEndedAtMs?: number; editorHost?: string }
+  assert.equal(typeof markerBeforeRetry.watchEndedAtMs, 'number')
+  assert.equal(markerBeforeRetry.editorHost, 'devin')
   await assert.rejects(() => project.askReaderQuestion('After timeout'), {
     message: WIKI_DEVIN_PANEL_STALLED_SENTENCE,
   })
@@ -1237,8 +1242,18 @@ test('a timed-out Devin Local command reports stalled reload guidance for both U
     'Update anyway reaches handOffPanelWikiRun and reports stalled reload guidance',
     6_000,
   )
+  // CodeRabbit PR #457 Major: panel-guard refusal after Update anyway must restore the taken-over reservation on disk with its original watchEndedAtMs rather than deleting it
+  assert.equal(await exists(project.markerPath), true)
+  const markerAfterRetry = JSON.parse(
+    await readFile(project.markerPath, 'utf8'),
+  ) as { watchEndedAtMs?: number; editorHost?: string }
+  assert.equal(
+    markerAfterRetry.watchEndedAtMs,
+    markerBeforeRetry.watchEndedAtMs,
+  )
+  assert.equal(markerAfterRetry.editorHost, 'devin')
 
-  // Act 3: settling the deferred command restores ordinary Browser Q&A access
+  // Act 3: settling the deferred command restores ordinary Browser Q&A access, while this window still remembers the prior stopped-watch reservation (refusing a plain Update with Update anyway)
   shouldStallSend = false
   releaseStalledSend?.()
   await new Promise((resolve) => setImmediate(resolve))
@@ -1247,6 +1262,15 @@ test('a timed-out Devin Local command reports stalled reload guidance for both U
     handoff:
       'Devin Desktop exposes no model to the Wiki reader. Your question is ready in Devin Local. Send it there for a source-cited answer.',
   })
+  const offersBeforePlainRetry = project.offeredActions.length
+  await project.runCommand(UPDATE_COMMAND)
+  assert.ok(
+    project.offeredActions
+      .slice(offersBeforePlainRetry)
+      .some((offer) => offer.actions.includes('Update anyway')),
+    'prior stopped-watch lastRun must survive a pre-send panel-guard refusal',
+  )
+  await project.runCommand(CANCEL_COMMAND)
 })
 
 // Value: protects=Pass 1 Adversarial [P2]: when both Devin hand-over commands exist (so Update succeeds) but windsurf.cascadePanel.focus is missing, clicking Open Chat catches the focus failure, logs it to Output › Codebook, and shows an actionable fallback notice instead of rejecting with a raw command error; fails_when=Open Chat throws unhandled command-not-found error or omits fallback notice; why_new=Cycle 0182 Pass 1 review fix; seam=extension.ts llmWikiHostCommands + registerLlmWikiCommands; no_claim=real Devin Desktop sidebar UI
@@ -1274,4 +1298,87 @@ test('Open Chat in Devin Desktop shows an actionable fallback notice when both h
     `Expected Output record, got: ${JSON.stringify(project.outputLines)}`,
   )
   await project.runCommand(CANCEL_COMMAND)
+})
+
+// Value: protects=CodeRabbit PR #457 Minor: removing Devin Desktop Setup while Generate/Update's openNewConversation(false) is pending cancels before sendTextToChat so /devin:codebook is never placed after the managed skill was removed, and releases the marker cleanly; fails_when=sendTextToChat still runs after Remove Devin Desktop Setup completes during openNewConversation; why_new=Cycle 0182 CodeRabbit review fix; seam=extension.ts handOffPanelWikiRun validateContext; no_claim=real Devin Local UI
+test('Update LLM Wiki in Devin Desktop skips sendTextToChat when Remove Devin Desktop Setup completes while openNewConversation is pending', async (context) => {
+  // Arrange
+  let releaseOpen: (() => void) | undefined
+  const project = await openDevinProject(context, {
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 2_000 },
+    editorCommand: (name) => {
+      if (name === DEVIN_NEW_CONVERSATION_COMMAND)
+        return new Promise<void>((resolve) => {
+          releaseOpen = resolve
+        })
+      return undefined
+    },
+  })
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+
+  // Act: start Update, pause inside openNewConversation(false), remove Devin Desktop setup, then release openNewConversation
+  const updatePromise = project.runCommand(UPDATE_COMMAND)
+  await waitUntil(
+    () => releaseOpen !== undefined,
+    'openNewConversation pending during Update LLM Wiki',
+    6_000,
+  )
+  await project.runCommand(REMOVE_DEVIN_COMMAND)
+  releaseOpen?.()
+  await updatePromise
+
+  // Assert
+  assert.equal(
+    project.executedCommands.includes(DEVIN_SEND_TEXT_TO_CHAT_COMMAND),
+    false,
+  )
+  assert.equal(await exists(project.markerPath), false)
+  assert.ok(
+    project.errors.some((line) =>
+      line.includes(
+        'Codebook is removing the managed Devin Desktop skill in this window.',
+      ),
+    ),
+    `Expected removal refusal error, got: ${JSON.stringify(project.errors)}`,
+  )
+})
+
+// Value: protects=CodeRabbit PR #457 Minor: starting window shutdown while Browser Q&A's openNewConversation(false) is pending aborts before sendTextToChat so no stray draft is placed in Devin Local during close; fails_when=sendTextToChat runs after isExtensionStopping becomes true; why_new=Cycle 0182 CodeRabbit review fix; seam=extension.ts verifyDevinStillValid + stopExtension; no_claim=real Devin Local UI
+test('Browser Q&A in Devin Desktop skips sendTextToChat when extension shutdown begins while openNewConversation is pending', async (context) => {
+  // Arrange
+  let releaseOpen: (() => void) | undefined
+  const project = await openDevinProject(context, {
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 2_000 },
+    editorCommand: (name) => {
+      if (name === DEVIN_NEW_CONVERSATION_COMMAND)
+        return new Promise<void>((resolve) => {
+          releaseOpen = resolve
+        })
+      return undefined
+    },
+  })
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+  await project.runCommand('codebook.openDeepWiki')
+
+  // Act: start Browser Q&A, pause in openNewConversation(false), begin window shutdown (sets isExtensionStopping), then release openNewConversation
+  const qaPromise = project.askReaderQuestion('How does routing work?')
+  const qaAssertion = assert.rejects(
+    () => qaPromise,
+    /Codebook is closing this window\. Ask your question again after it reopens\./,
+  )
+  await waitUntil(
+    () => releaseOpen !== undefined,
+    'openNewConversation pending during Browser Q&A shutdown test',
+    6_000,
+  )
+  const closing = project.close()
+  releaseOpen?.()
+  await qaAssertion
+  await closing
+
+  // Assert
+  assert.equal(
+    project.executedCommands.includes(DEVIN_SEND_TEXT_TO_CHAT_COMMAND),
+    false,
+  )
 })

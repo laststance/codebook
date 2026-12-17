@@ -334,13 +334,19 @@ export async function runBoundedPanelQuestionPrefill(
     signal: options.signal,
     sleep: options.sleep ?? sleepUntilAborted,
   }
-  await options.verifyStillValid()
+  const verifyWithin = (): Promise<void> =>
+    runBoundedPrefillStep(
+      () => options.verifyStillValid(),
+      wait,
+      options.timeoutMessageFor('confirm the repository is still open'),
+    )
+  await verifyWithin()
   const commands = await runBoundedPrefillStep(
     () => options.getCommands(),
     wait,
     options.timeoutMessageFor('list editor commands'),
   )
-  await options.verifyStillValid()
+  await verifyWithin()
   if (
     !commands.includes(options.newConversationCommand) ||
     !commands.includes(options.insertCommand)
@@ -349,7 +355,7 @@ export async function runBoundedPanelQuestionPrefill(
 
   if (options.prepareSkill) {
     await options.prepareSkill()
-    await options.verifyStillValid()
+    await verifyWithin()
   }
 
   await runBoundedPrefillStep(
@@ -363,7 +369,7 @@ export async function runBoundedPanelQuestionPrefill(
       options.timeoutMessageFor('start a new conversation'),
   )
   // Revalidate after opening the conversation so a closed browser tab or switched workspace never inserts text into the panel.
-  await options.verifyStillValid()
+  await verifyWithin()
   await runBoundedPrefillStep(
     () => options.runCommand(options.insertCommand, options.query),
     wait,
