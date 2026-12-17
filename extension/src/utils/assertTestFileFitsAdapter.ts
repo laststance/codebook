@@ -1,6 +1,7 @@
 import { BUN_TEST_API } from '../constants'
 import { StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
+import { NODE_NATIVE_TEST_FILE_PATTERN } from '../nodeTestNativeConstants'
 
 import {
   listLiteralLoadCalls,
@@ -22,8 +23,6 @@ const ALL_LOAD_FORMS: ReadonlySet<ModuleLoadForm> = new Set([
   'require',
 ])
 const REQUIRE_ONLY: ReadonlySet<ModuleLoadForm> = new Set(['require'])
-/** Non-JSX `*.(test|spec).(js|mjs|cjs|ts|mts|cts)` pattern enforced for `node-native`. */
-const NODE_NATIVE_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]s$/
 
 /**
  * The other test runner modules than the declared adapter runs, and the forms of loading them that the declared runner cannot run:

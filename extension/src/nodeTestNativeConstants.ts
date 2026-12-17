@@ -19,6 +19,9 @@ export const NODE_NATIVE_TEST_BOOTSTRAP_FILE_NAME = 'nodeNativeTestBootstrap.js'
 /** Bundled filename of the `--test-reporter` module for `adapter: "node-native"`. */
 export const NODE_NATIVE_TEST_REPORTER_FILE_NAME = 'nodeNativeTestReporter.js'
 
+/** Strict `node --test` filename pattern: `*.test.*` or `*.spec.*` with JS/TS extensions only (no `.jsx`/`.tsx`). */
+export const NODE_NATIVE_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]s$/
+
 /** Glob metacharacters that Node 24's `node --test` expands in positional file arguments (`*`, `?`, `[`, `]`, `\`, `{`, `}`). */
 export const NODE_NATIVE_TEST_GLOB_METACHARACTER_PATTERN = /[*?[\]\\{}]/
 
@@ -36,7 +39,7 @@ export const NODE_NATIVE_TEST_BOOTSTRAP_URL = pathToFileURL(
 /** Absolute path to the compiled `nodeNativeTestReporter.js` beside this module (in both `dist/` and packaged VSIX `dist/extension.js`). */
 export const NODE_NATIVE_TEST_REPORTER = join(
   __dirname,
-  NODE_NATIVE_TEST_REPORTER_FILE_NAME,
+  'nodeNativeTestReporter.js',
 )
 
 /** `file://` URL passed to Node's `--test-reporter=` for `nodeNativeTestReporter.js`. */

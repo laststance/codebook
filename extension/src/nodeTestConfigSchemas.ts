@@ -6,7 +6,10 @@ import {
   NODE_TEST_TITLE_PATH_LIMIT,
   REPOSITORY_CONFIG_LIMIT_BYTES,
 } from './constants'
-import { NODE_NATIVE_TEST_API } from './nodeTestNativeConstants'
+import {
+  NODE_NATIVE_TEST_API,
+  NODE_NATIVE_TEST_FILE_PATTERN,
+} from './nodeTestNativeConstants'
 import {
   repositoryBookSelectionSchema,
   repositorySourceStopSchema,
@@ -20,8 +23,6 @@ const STANDARD_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/
 /** Vitest-only relaxed filename pattern accepting bare or hyphen/underscore-prefixed `test.ts` / `test-ssr.ts` / `spec.ts` entries once Vitest's own single-file listing proves membership. */
 const VITEST_RELAXED_TEST_FILE_PATTERN =
   /(?:^|\/)(?:test|spec)(?:[-_.][^/]+)?\.[cm]?[jt]sx?$/
-/** Strict `node --test` filename pattern: `*.test.*` or `*.spec.*` with JS/TS extensions only (no `.jsx`/`.tsx`). */
-const NODE_NATIVE_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]s$/
 /** Strict literal Vitest project name grammar rejecting leading `-`, glob/selector punctuation (`* ? ! , [ ] { } ( ) | \`), and ASCII control characters. */
 const VITEST_PROJECT_LITERAL_PATTERN =
   /^[^-\x00-\x1f\x7f*?!,[\]{}()\\|][^\x00-\x1f\x7f*?!,[\]{}()\\|]*$/

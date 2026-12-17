@@ -91,9 +91,12 @@ async function createNativeRunHarness(
     execution: { runner: 'node-native', workingFolder: '.' },
     testFile,
     testTitles,
-    sourceFile,
     stops: [{ file: sourceFile, source: stop, inspections: [] }],
-    args: buildNodeNativeTestArgs(testFile, testTitles, reportFile),
+    args: buildNodeNativeTestArgs(
+      './scripts/double.test.mts',
+      testTitles,
+      reportFile,
+    ),
     report: { directory: reportDirectory, file: reportFile },
     windowToken: TEST_WINDOW_TOKEN,
   }
