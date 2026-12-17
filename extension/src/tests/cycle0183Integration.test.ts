@@ -1,8 +1,19 @@
 import assert from 'node:assert/strict'
-import { access, mkdtemp, readFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { before, test } from 'node:test'
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { z } from 'zod'
 
 import {
   API_VERSION,
@@ -10,18 +21,24 @@ import {
   NODE_SCRIPT_PROFILE,
   NODE_TEST_PROFILE,
 } from '../constants'
+import type * as EnvironmentModule from '../environment'
+import { StudyError } from '../errors'
 import {
   NODE_SCRIPT_ARGS_MINIMUM_API,
   NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION,
 } from '../nodeScriptArgsConstants'
+import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import { NodeTestHistoryStore } from '../nodeTestHistoryStore'
 import {
   NODE_NATIVE_TEST_API,
   NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION,
 } from '../nodeTestNativeConstants'
 import { createOwnedNodeScriptRun } from '../ownedNodeScriptRun'
+import type { NodeTestSourceStop } from '../ownedNodeTestRun'
 import { readResource } from '../resources'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { startServer } from '../server'
+import type * as ServiceModule from '../service'
 import { describeLibraryCorrespondence } from '../utils/describeLibraryCorrespondence'
 import { describeNodeTestReplay } from '../utils/describeNodeTestReplay'
 import {
@@ -31,6 +48,9 @@ import {
 
 import { createHarness } from './helpers'
 import { bunTestHistoryHeader } from './utils/bunTestHistoryFixture'
+import { defer } from './utils/defer'
+import { FakeNodeScriptRuntime } from './utils/fakeNodeScriptRuntime'
+import { loadModule } from './utils/loadModule'
 import {
   createScriptHarness,
   settle,
@@ -41,6 +61,7 @@ import { WORKSPACE } from './utils/nodeServerRunHarness'
 import { readBundledSkillFile } from './utils/readBundledSkillFile'
 import { realProcessStart } from './utils/realProcessStart'
 import { removeTestFolder } from './utils/removeTestFolder'
+import { RUST_TEST_ENVIRONMENT_STUBS } from './utils/rustTestEnvironmentStubs'
 
 before(async () => {
   await realProcessStart(process.pid)
@@ -391,4 +412,448 @@ test('extension README and bundled skill reference document API 1.55 node-native
   // Assert
   assert.deepEqual(missingReadme, [])
   assert.deepEqual(missingReference, [])
+})
+
+test('stopping a library node-script run while readLibraryPackageName is in flight creates no node-scripts.v1 directory on disk', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { repository, learningDirectory } = await openServerRepository(context)
+  const readStarted = defer<void>()
+  const readRelease = defer<void>()
+  const loadedService = await loadModule<typeof ServiceModule>(
+    resolve(__dirname, '../service.js'),
+    {
+      './utils/readLibraryPackageName': {
+        readLibraryPackageName: async () => {
+          readStarted.resolve()
+          await readRelease.promise
+          return '@demo/widgets'
+        },
+      },
+    },
+  )
+  const service = new loadedService.StudyService(
+    harness.service.environment,
+    harness.directory,
+  )
+  service.repository = harness.service.repository
+  service.nodeHistoryRepository = repository
+  context.after(() => service.shutdown())
+
+  const libraryHarness = createScriptHarness({
+    ...SCRIPT_HARNESS_BASE,
+    library: { packageRoot: 'packages/widgets' },
+    describeLibrary: async () => ({
+      package: '@demo/widgets',
+      packageManager: 'pnpm',
+    }),
+  })
+  service.environment.createNodeScriptRun = async (
+    configuration,
+    record,
+    citedSources,
+    runId,
+    serviceHistory,
+    privateRoots,
+    traceUri,
+    onConfirmed,
+  ) =>
+    createOwnedNodeScriptRun({
+      workspace: WORKSPACE,
+      configuration,
+      record,
+      citedSources,
+      runId,
+      history: serviceHistory,
+      onConfirmed,
+      privateRoots,
+      traceUri,
+      dependencies: libraryHarness.dependencies,
+    })
+  const base = harness.configuration
+
+  // Act
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: NODE_SCRIPT_PROFILE,
+    key: 'first',
+    configuration: {
+      version: 1,
+      adapter: 'node-script',
+      book: base.book,
+      entry: 'src/run.mjs',
+      library: { packageRoot: 'packages/widgets' },
+      source: base.source,
+      inspections: base.inspections.slice(0, 1),
+    },
+  })
+  const record = service.record(receipt)
+  await readStarted.promise
+  const stopPromise = service.stop({
+    instanceId: service.instanceId,
+    runId: record.id,
+  })
+  readRelease.resolve()
+  await stopPromise
+  await record.preparation
+  const scriptHistoryDirectoryExists = await access(
+    join(learningDirectory, NODE_SCRIPT_HISTORY_DIRECTORY),
+  ).then(
+    () => true,
+    () => false,
+  )
+
+  // Assert
+  assert.equal(record.stopped, true)
+  assert.equal(record.nodeScript?.history, undefined)
+  assert.equal(scriptHistoryDirectoryExists, false)
+})
+
+test('node-test.stop-outside-test forwards validated node-native phase on run events and omits unknown or absent phase', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const { service } = harness
+  service.nodeHistoryStore = new NodeTestHistoryStore(
+    join(harness.directory, '.learning'),
+    TEST_WORKSPACE_KEY,
+  )
+  service.environment.build.sourceHash = 'f'.repeat(64)
+  const base = harness.configuration
+  const firstStop: NodeTestSourceStop = {
+    index: 0,
+    runId: 'node-native-run',
+    sessionId: 'owned-session',
+    threadId: 7,
+    elapsedMs: 25,
+    worker: { pid: 1, processGroup: 1, workspace: harness.directory },
+    source: base.source,
+    frame: { id: 10, name: 'selectTheme', line: 1, column: 1 },
+    variables: [{ name: 'nextTheme', value: "'dark'", variablesReference: 0 }],
+    facts: [
+      { path: 'nextTheme', mode: 'value', display: "'dark'", type: 'string' },
+    ],
+    debuggerSnapshot: {
+      version: 1,
+      frames: [
+        {
+          name: 'selectTheme',
+          line: 1,
+          column: 1,
+          source: {
+            name: base.source.path,
+            text: 'const nextTheme = "dark";\n',
+            hash: base.source.hash,
+            line: 1,
+          },
+          scopes: [{ name: 'Local', variables: [0] }],
+        },
+      ],
+      variables: [{ name: 'nextTheme', value: "'dark'", children: [] }],
+      limitations: [],
+    },
+  }
+  service.environment.createNodeTestRun = async (_configuration, record) => ({
+    id: 'node-native-run',
+    async prepare() {
+      await record('node-test.stop-outside-test', {
+        index: 0,
+        testsEntered: 0,
+        resumed: true,
+        phase: 'outside',
+      })
+      await record('node-test.stop-outside-test', {
+        index: 0,
+        testsEntered: 0,
+        resumed: true,
+        phase: 'beforeEach',
+      })
+      await record('node-test.stop-outside-test', {
+        index: 0,
+        testsEntered: 1,
+        resumed: false,
+        phase: 'hook',
+      })
+      await record('node-test.stop-outside-test', {
+        index: 0,
+        testsEntered: 1,
+        resumed: true,
+        phase: 'afterEach',
+      })
+      await record('node-test.stop-outside-test', {
+        index: 0,
+        testsEntered: 2,
+        resumed: true,
+        phase: 'test',
+      })
+      await record('node-test.stop-outside-test', {
+        index: 0,
+        testsEntered: 0,
+        resumed: true,
+        phase: 'unexpected',
+      })
+      await record('node-test.stop-outside-test', {
+        index: 0,
+        testsEntered: 0,
+        resumed: true,
+      })
+      return firstStop
+    },
+    hasNextStop: () => false,
+    advance: async () => {
+      throw new Error('no second stop')
+    },
+    complete: async () => ({
+      exitCode: 0,
+      signal: null,
+      output: 'ok',
+      elapsedMs: 40,
+    }),
+    stop: async (): Promise<void> => {},
+  })
+
+  // Act
+  const receipt = service.start({
+    instanceId: service.instanceId,
+    profile: NODE_TEST_PROFILE,
+    key: 'first',
+    configuration: {
+      version: 1,
+      adapter: 'node-native',
+      book: base.book,
+      testFile: 'src/theme.test.mts',
+      testTitles: ['theme', 'switches to dark'],
+      testHash: 'a'.repeat(64),
+      source: base.source,
+      inspections: [{ path: 'nextTheme', mode: 'value', required: true }],
+    },
+  })
+  const record = service.record(receipt)
+  await record.preparation
+  const eventsResource = await readResource(
+    service,
+    service.uri(record.id, 'events/0'),
+  )
+  assert.ok('text' in eventsResource)
+  const parsedEvents = z
+    .object({
+      events: z.array(
+        z.object({
+          type: z.string(),
+          detail: z.record(z.string(), z.unknown()),
+        }),
+      ),
+    })
+    .parse(JSON.parse(eventsResource.text))
+  const outsideDetails = parsedEvents.events
+    .filter((entry) => entry.type === 'node-test.stop-outside-test')
+    .map((entry) => entry.detail)
+
+  // Assert
+  assert.deepEqual(outsideDetails, [
+    { index: 0, testsEntered: 0, resumed: true, phase: 'outside' },
+    { index: 0, testsEntered: 0, resumed: true, phase: 'beforeEach' },
+    { index: 0, testsEntered: 1, resumed: false, phase: 'hook' },
+    { index: 0, testsEntered: 1, resumed: true, phase: 'afterEach' },
+    { index: 0, testsEntered: 2, resumed: true, phase: 'test' },
+    { index: 0, testsEntered: 0, resumed: true },
+    { index: 0, testsEntered: 0, resumed: true },
+  ])
+})
+
+test('McpServer instructions reflect API 1.55 node-script bounded CLI args and explicit loader "node" on TypeScript entries', async (context) => {
+  // Arrange
+  const harness = await createHarness()
+  context.after(() => harness.close())
+  const endpoint = await startServer(harness.service)
+  const transport = new StreamableHTTPClientTransport(
+    new URL(endpoint.descriptor.url),
+    {
+      requestInit: {
+        headers: { Authorization: `Bearer ${endpoint.descriptor.token}` },
+      },
+    },
+  )
+  const client = new Client({ name: 'codebook-c183-test', version: '1.0' })
+  context.after(async () => {
+    await transport.terminateSession().catch(() => undefined)
+    await client.close()
+    await endpoint.close()
+  })
+
+  // Act
+  await client.connect(transport)
+  const instructions = client.getInstructions() ?? ''
+
+  // Assert
+  assert.equal(
+    instructions.includes(
+      'with no port, request, environment or Node option (optional bounded CLI args and explicit loader "node" on .ts/.mts/.cts since API 1.55)',
+    ),
+    true,
+  )
+  assert.equal(
+    instructions.includes(
+      'with no port, request, environment, option or argument',
+    ),
+    false,
+  )
+})
+
+test('node-native preparation end reports a node-native test-run recovery instead of browser-click wording', async (context) => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-c183-env-node-native-')),
+  )
+  context.after(() => removeTestFolder(root))
+  const sourceText = 'export const limit = 5\n'
+  const testText = 'test("enforces limit", () => {})\n'
+  await writeFile(
+    join(root, 'product.json'),
+    JSON.stringify({ version: '1.140.0', commit: 'fixture' }),
+  )
+  await mkdir(join(root, 'dist'))
+  await writeFile(
+    join(root, 'dist/build.json'),
+    JSON.stringify({
+      revision: 'fixture',
+      dirty: false,
+      sourceHash: 'fixture',
+    }),
+  )
+  await mkdir(join(root, 'src'), { recursive: true })
+  await writeFile(join(root, 'src', 'rate.ts'), sourceText)
+  await writeFile(join(root, 'src', 'rate.test.mts'), testText)
+  const chromeExecutable = join(root, 'chrome')
+  await writeFile(chromeExecutable, '#!/bin/sh\n', { mode: 0o755 })
+  const disposable = { dispose(): void {} }
+  const boundary = await loadModule<typeof EnvironmentModule>(
+    resolve(__dirname, '../environment.js'),
+    {
+      './configuredBrowserRun': {},
+      ...RUST_TEST_ENVIRONMENT_STUBS,
+      './utils/resolveExternalNodeExecutable': {
+        resolveExternalNodeExecutable: async () => '/external/node',
+      },
+      vscode: {
+        workspace: {
+          isTrusted: true,
+          workspaceFolders: [{ uri: { scheme: 'file', fsPath: root } }],
+          textDocuments: [],
+          getConfiguration: () => ({
+            get: (key: string, fallback: string) =>
+              key === 'chromeExecutable' ? chromeExecutable : fallback,
+          }),
+        },
+        env: { appRoot: root, appName: 'Visual Studio Code', remoteName: '' },
+        version: '1.140.0',
+        extensions: { getExtension: () => ({}) },
+        debug: {
+          registerDebugAdapterTrackerFactory: () => disposable,
+          onDidTerminateDebugSession: () => disposable,
+          onDidChangeActiveDebugSession: () => disposable,
+        },
+      },
+    },
+  )
+  const environment = await boundary.createEnvironment({ extensionPath: root })
+  context.after(() => environment.dispose())
+  const configuration: NodeTestConfiguration = {
+    version: 1,
+    adapter: 'node-native',
+    book: { bookId: 'rate', revision: 1, nodeId: 'limit', anchorIndex: 0 },
+    testFile: 'src/rate.test.mts',
+    testHash: sha256(testText),
+    testTitles: ['enforces limit'],
+    source: {
+      path: 'src/rate.ts',
+      hash: sha256(sourceText),
+      line: 1,
+      column: 1,
+    },
+    inspections: [{ path: 'limit', mode: 'value', required: true }],
+  }
+  const citedSources = [
+    {
+      path: 'src/rate.ts',
+      hash: sha256(sourceText),
+      text: sourceText,
+      lineCount: 1,
+    },
+  ]
+  const stoppedController = new AbortController()
+  stoppedController.abort()
+  const describedSchema = z.object({
+    code: z.string(),
+    message: z.string(),
+    cause: z.string(),
+    recovery: z.string(),
+    docs: z.string(),
+  })
+
+  // Act
+  const expiredError = await environment
+    .checkNodeTestFiles?.(configuration, citedSources, {
+      signal: new AbortController().signal,
+      deadlineAt: Date.now() - 1,
+      now: Date.now,
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  const stoppedError = await environment
+    .checkNodeTestFiles?.(configuration, citedSources, {
+      signal: stoppedController.signal,
+      deadlineAt: Date.now() + 60_000,
+      now: Date.now,
+    })
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  const expiredDescribed = describedSchema.parse(
+    expiredError instanceof StudyError ? expiredError.describe() : undefined,
+  )
+  const stoppedDescribed = describedSchema.parse(
+    stoppedError instanceof StudyError ? stoppedError.describe() : undefined,
+  )
+
+  // Assert
+  assert.equal(expiredDescribed.code, 'RUNTIME_FAILED')
+  assert.equal(stoppedDescribed.code, 'RUNTIME_FAILED')
+  assert.match(expiredDescribed.recovery, /Node's built-in test runner/)
+  assert.match(expiredDescribed.recovery, /no test ran/)
+  assert.doesNotMatch(expiredDescribed.recovery, /click/i)
+  assert.equal(stoppedDescribed.recovery, expiredDescribed.recovery)
+})
+
+test('FakeNodeScriptRuntime.prepare stays stopped and throws RUNTIME_FAILED if stopped while onConfirmed is in flight', async () => {
+  // Arrange
+  const fakeRuntime = new FakeNodeScriptRuntime()
+  const onConfirmedEntered = defer<void>()
+  const onConfirmedRelease = defer<void>()
+  fakeRuntime.onConfirmed = async (): Promise<void> => {
+    onConfirmedEntered.resolve()
+    await onConfirmedRelease.promise
+  }
+
+  // Act
+  const preparation = fakeRuntime.prepare()
+  await onConfirmedEntered.promise
+  await fakeRuntime.stop()
+  onConfirmedRelease.resolve()
+  const failure = await preparation.then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+
+  // Assert
+  assert.equal(failure instanceof StudyError, true)
+  if (failure instanceof StudyError) {
+    assert.equal(failure.code, 'RUNTIME_FAILED')
+    assert.equal(failure.message, 'Stopped during preparation.')
+  }
+  assert.equal(fakeRuntime.view().state, 'stopped')
 })

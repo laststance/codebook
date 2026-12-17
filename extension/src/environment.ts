@@ -118,6 +118,10 @@ export interface StudyPresentation {
   revealSource(snapshot: RuntimeSnapshot, path: string): Promise<boolean>
 }
 
+/** What the learner does after an `adapter: "node-native"` start ended before its launch, in place of the general `RUNTIME_FAILED` recovery, which is worded for a browser click. */
+const NODE_NATIVE_TEST_PREPARATION_ENDED_RECOVERY =
+  "Codebook ended the run before it launched Node's built-in test runner (`node --test`); no test ran, no stop was recorded and no learning was saved. If external Node answers slowly, check that `node --version` answers quickly in a terminal. Then start a new run deliberately with a new key; never retry automatically."
+
 /** Ends an `adapter: "node-native"` start that was stopped or passed its preparation deadline before the run's history begins. */
 function assertNodeNativeTestPreparationActive(
   control: Pick<NodeTestPreparationControl, 'signal' | 'deadlineAt' | 'now'>,
@@ -131,6 +135,7 @@ function assertNodeNativeTestPreparationActive(
     stopped
       ? `node-test's start of ${testFile} was stopped before Codebook launched node --test.`
       : `node-test's preparation deadline passed before Codebook could plan ${testFile} on node --test.`,
+    NODE_NATIVE_TEST_PREPARATION_ENDED_RECOVERY,
   )
 }
 

@@ -114,7 +114,10 @@ import { nodeTestLearningMaterialContentSchema } from './nodeTestHistorySchemas'
 import type { NodeTestLearningMaterialContent } from './nodeTestHistorySchemas'
 import type { NodeTestHistoryStore } from './nodeTestHistoryStore'
 import type { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
-import { NODE_NATIVE_TEST_API } from './nodeTestNativeConstants'
+import {
+  NODE_NATIVE_TEST_API,
+  type NodeNativeTestWindowPhase,
+} from './nodeTestNativeConstants'
 import type {
   OperationsConfirmationSetting,
   OperationsConfirmationState,
@@ -792,11 +795,73 @@ function nodeTestReportLabel(
   return "Vitest's test report"
 }
 
+/** Allowed `phase` values for `node-test.stop-outside-test` emitted by {@link OwnedNodeTestRun} on `adapter: "node-native"`. */
+const NODE_NATIVE_TEST_WINDOW_PHASES: readonly NodeNativeTestWindowPhase[] = [
+  'outside',
+  'hook',
+  'beforeEach',
+  'afterEach',
+  'test',
+]
+
+/**
+ * Extracts a validated `phase` property for `node-test.stop-outside-test` run events when present.
+ * Called by the `node-test` event journal callback in {@link StudyService}.
+ * @param phase - Raw `phase` value emitted by {@link OwnedNodeTestRun}.
+ * @returns
+ * - `{ phase }` when `phase` matches a valid {@link NodeNativeTestWindowPhase}
+ * - `{}` when omitted or not a recognized phase
+ * @example
+ * nodeNativeTestPhaseField('beforeEach') // => { phase: 'beforeEach' }
+ * nodeNativeTestPhaseField(undefined)    // => {}
+ */
+function nodeNativeTestPhaseField(
+  phase: unknown,
+): { phase: NodeNativeTestWindowPhase } | Record<string, never> {
+  const matchedPhase = NODE_NATIVE_TEST_WINDOW_PHASES.find(
+    (knownPhase) => knownPhase === phase,
+  )
+  return matchedPhase !== undefined ? { phase: matchedPhase } : {}
+}
+
 /** Returns `{ argCount }` for a `node-script` history header when bounded CLI `args` are declared, or `{}` when omitted/empty so plain runs keep format 1/2. */
 function nodeScriptArgCountField(
   args: readonly string[] | undefined,
 ): { argCount: number } | Record<string, never> {
   return args && args.length > 0 ? { argCount: args.length } : {}
+}
+
+/**
+ * Builds the optional `library` header field for a `node-script` history run when the configuration declares a workspace library.
+ * Called by {@link StudyService.beginNodeScriptHistory} after reading the library package name.
+ * @param declaredLibrary - Declared library configuration, if any.
+ * @param libraryName - Resolved npm package name, or `undefined` to fall back to the bounded `packageRoot`.
+ * @returns
+ * - `{ library }` when `declaredLibrary` is present
+ * - `{}` when no workspace library is declared
+ * @example
+ * nodeScriptHistoryLibraryField({ packageRoot: 'packages/lib' }, '@demo/lib')
+ * // => { library: { package: '@demo/lib', packageRoot: 'packages/lib' } }
+ */
+function nodeScriptHistoryLibraryField(
+  declaredLibrary: NodeScriptConfiguration['library'],
+  libraryName: string | undefined,
+):
+  | { library: { package: string; packageRoot: string } }
+  | Record<string, never> {
+  if (!declaredLibrary) return {}
+  return {
+    library: {
+      // A folder standing in for an unreadable name is cut to the header's package bound, so the strict header still parses.
+      package:
+        libraryName ??
+        cutTextToLength(
+          declaredLibrary.packageRoot,
+          NODE_SCRIPT_LIBRARY_PACKAGE_LIMIT_CHARS,
+        ),
+      packageRoot: declaredLibrary.packageRoot,
+    },
+  }
 }
 
 function nodeScriptRecordFields(profile: string) {
@@ -6550,7 +6615,7 @@ export class StudyService {
                                                             )
                                                           : 'paused',
                                                     }
-                                                  : // A Bun pause at a declared stop outside the cited test: which stop, how many tests Bun had entered, and whether Codebook resumed it or left it to the learner.
+                                                  : // A Bun or Node-native pause at a declared stop outside the cited test: which stop, how many tests the runner had entered, whether Codebook resumed it or left it to the learner, and (on node-native) the execution phase.
                                                     type ===
                                                       'node-test.stop-outside-test'
                                                     ? {
@@ -6562,6 +6627,9 @@ export class StudyService {
                                                         resumed:
                                                           input.resumed ===
                                                           true,
+                                                        ...nodeNativeTestPhaseField(
+                                                          input.phase,
+                                                        ),
                                                       }
                                                     : // A Bun pause whose test window could not be read counts as before; the agent reads why.
                                                       type ===
@@ -9326,6 +9394,8 @@ export class StudyService {
           declaredLibrary.packageRoot,
         ).catch(() => undefined)
       : undefined
+    // Stop or shutdown may arrive while reading the library manifest; skip creating a node-scripts.v1 folder on disk.
+    if (this.stopping || record.stopping) return
     const begun = await startNodeScriptHistory({
       ...this.nodeHistoryStartOptions(record, runRoots),
       args: configuration.args,
@@ -9346,20 +9416,7 @@ export class StudyService {
           hash: source.hash,
         })),
         ...nodeScriptArgCountField(configuration.args),
-        ...(declaredLibrary
-          ? {
-              library: {
-                // A folder standing in for an unreadable name is cut to the header's package bound, so the strict header still parses.
-                package:
-                  libraryName ??
-                  cutTextToLength(
-                    declaredLibrary.packageRoot,
-                    NODE_SCRIPT_LIBRARY_PACKAGE_LIMIT_CHARS,
-                  ),
-                packageRoot: declaredLibrary.packageRoot,
-              },
-            }
-          : {}),
+        ...nodeScriptHistoryLibraryField(declaredLibrary, libraryName),
       },
     })
     if ('recorder' in begun) state.history = begun.recorder

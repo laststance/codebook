@@ -57,10 +57,17 @@ export class FakeNodeScriptRuntime implements NodeScriptRuntime {
       this.change({ state: 'confirming', confirmation: 'awaiting-learner' })
       await this.confirmGate.promise
     }
+    this.assertNotStopped()
+    await this.onConfirmed?.()
+    // Stop may arrive while onConfirmed is awaited; never resurrect a stopped fake run to running.
+    this.assertNotStopped()
+    this.change({ state: 'running', confirmation: 'confirmed' })
+  }
+
+  /** Fails preparation when `stop()` moved the fake run to `'stopped'` across an awaited hook. */
+  private assertNotStopped(): void {
     if (this.current.state === 'stopped')
       throw new StudyError('RUNTIME_FAILED', 'Stopped during preparation.')
-    await this.onConfirmed?.()
-    this.change({ state: 'running', confirmation: 'confirmed' })
   }
 
   view(): NodeScriptView {

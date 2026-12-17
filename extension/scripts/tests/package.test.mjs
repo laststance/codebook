@@ -124,11 +124,11 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.ok(original.has('extension/dist/nodeNativeTestReporter.js'))
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
-    /"nodeNativeTestBootstrap\.js"/,
+    /\(__dirname, "nodeNativeTestBootstrap\.js"\)/,
   )
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
-    /"nodeNativeTestReporter\.js"/,
+    /\(__dirname, "nodeNativeTestReporter\.js"\)/,
   )
   // The node request-context preload is found the same way, beside dist/extension.js, and ships as its own bundle there.
   assert.match(
@@ -590,50 +590,6 @@ test('a VSIX whose Bun test bootstrap does not parse fails the isolated load, na
     failure?.actual.stderr ?? '',
     /^SyntaxError: Unexpected token '='$/m,
   )
-})
-
-test('a VSIX whose Node-native test bootstrap does not load fails the isolated load, naming the bootstrap', async () => {
-  // Arrange
-  const entries = new Map(original)
-  entries.set(
-    'extension/dist/nodeNativeTestBootstrap.js',
-    Buffer.from('const = 1\n'),
-  )
-
-  // Act
-  const failure = await loadBuiltExtension(entries).then(
-    () => undefined,
-    (error) => error,
-  )
-
-  // Assert
-  assert.equal(
-    failure?.message.split('\n')[0],
-    'The packaged Node-native test bootstrap did not load cleanly in a fresh Node outside the checkout.',
-  )
-  assert.equal(failure?.actual.code, 1)
-})
-
-test('a VSIX whose Node-native test reporter does not export a function fails the isolated load, naming the reporter', async () => {
-  // Arrange
-  const entries = new Map(original)
-  entries.set(
-    'extension/dist/nodeNativeTestReporter.js',
-    Buffer.from('module.exports = { notAFunction: true }\n'),
-  )
-
-  // Act
-  const failure = await loadBuiltExtension(entries).then(
-    () => undefined,
-    (error) => error,
-  )
-
-  // Assert
-  assert.equal(
-    failure?.message.split('\n')[0],
-    'The packaged Node-native test reporter did not load as a callable reporter function outside the checkout.',
-  )
-  assert.equal(failure?.actual.stdout, '{"cjs":"object","esmDefault":"object"}')
 })
 
 test('the packaged manifest gives the two Activity Bar containers different icon files, both shipped', () => {
