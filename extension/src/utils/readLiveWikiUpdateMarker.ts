@@ -28,9 +28,9 @@ const wikiUpdateMarkerSchema = z.object({
   /** Random id of the editor window's activation; two windows of one test process share a pid, never this. */
   windowId: z.string().min(1),
   host: z.enum(['vscode', 'cursor']),
-  /** Specific watched editor host when distinct from the backward-compatible `host` lifecycle value (Antigravity writes `host: 'vscode'` beside `editorHost: 'antigravity'` so previous VS Code/Cursor versions still honor its live marker and reservation instead of discarding it as malformed). Absent in markers written by earlier versions and for VS Code/Cursor; unknown future values read as absent. */
+  /** Specific watched editor host when distinct from the backward-compatible `host` lifecycle value (Antigravity and Devin Desktop write `host: 'vscode'` beside `editorHost: 'antigravity' | 'devin'` so previous VS Code/Cursor versions still honor their live marker and reservation instead of discarding it as malformed). Absent in markers written by earlier versions and for VS Code/Cursor; unknown future values read as absent. */
   editorHost: z
-    .enum(['vscode', 'cursor', 'antigravity'])
+    .enum(['vscode', 'cursor', 'antigravity', 'devin'])
     .optional()
     .catch(undefined),
   /** When the run started (epoch milliseconds). */
@@ -240,11 +240,33 @@ function isStoppedWatchInsideBound(
 }
 
 /**
+ * Keeps an unexpired running Devin Desktop marker alive after its extension host crashes, because an already-started out-of-process `devin acp` session can still publish without the extension host writing `watchEndedAtMs`; called by {@link mayMarkerOwnerRun}.
+ * @param marker - The host, editorHost, start time, run kind, and optional stopped-watch time.
+ * @param nowMs - The asking window's current epoch milliseconds.
+ * @returns `true` for a running Devin Desktop marker (`editorHost: 'devin'`, no `watchEndedAtMs`) before its run bound expires; `false` otherwise.
+ * @example isOutOfProcessDevinRunInsideBound({ host: 'vscode', editorHost: 'devin', startedAtMs: 1_000 }, 1_001) // => true
+ */
+function isOutOfProcessDevinRunInsideBound(
+  marker: Pick<
+    WikiUpdateMarker,
+    'host' | 'editorHost' | 'watchEndedAtMs' | 'startedAtMs' | 'runKind'
+  >,
+  nowMs: number,
+): boolean {
+  return (
+    marker.host === 'vscode' &&
+    marker.editorHost === 'devin' &&
+    marker.watchEndedAtMs === undefined &&
+    nowMs < marker.startedAtMs + wikiRunBoundMs(marker.runKind, 'devin')
+  )
+}
+
+/**
  * Says whether the owner of another window's marker may still run, by the rules that look at the owner; called by {@link isLiveMarkerOfAnotherWindow} for a marker that is not expired.
- * The rules, in this order: a marker whose owner is proven to run here counts, whatever its times say ({@link isVerifiedLiveOwner}); a marker whose run starts, or whose stopped watch ended, more than {@link WIKI_UPDATE_MARKER_CLOCK_TOLERANCE_MS} ahead of now is nobody's ({@link isFromTooFarAhead}: a file a repository supplies cannot refuse every start); a stopped VS Code watch's reservation still inside its bound counts even after the extension host ended, because the reload may have no stored record of that chat; every other marker counts until its owner is gone ({@link isMarkerOwnerGone}).
+ * The rules, in this order: a marker whose owner is proven to run here counts, whatever its times say ({@link isVerifiedLiveOwner}); a marker whose run starts, or whose stopped watch ended, more than {@link WIKI_UPDATE_MARKER_CLOCK_TOLERANCE_MS} ahead of now is nobody's ({@link isFromTooFarAhead}: a file a repository supplies cannot refuse every start); a stopped VS Code watch's reservation still inside its bound counts even after the extension host ended, because the reload may have no stored record of that chat; an unexpired running Devin Desktop marker still counts after its extension host crashed because out-of-process `devin acp` can still publish; every other marker counts until its owner is gone ({@link isMarkerOwnerGone}).
  * @param marker - The marker beside the Wiki.
  * @param judgement - The identity of this process, the reader of process starts and the present.
- * @returns `true` while the owner may run or a stopped VS Code watch's reservation remains inside its bound; `false` for a marker from too far ahead without a proven owner and for an ended owner without such a reservation.
+ * @returns `true` while the owner may run, a stopped VS Code watch's reservation remains inside its bound, or an unexpired running Devin Desktop marker stays inside its bound; `false` for a marker from too far ahead without a proven owner and for an ended owner without such a hold.
  * @example
  * await mayMarkerOwnerRun({ pid: 2 ** 22 + 1, windowId: 'other', host: 'vscode', startedAtMs: Date.now() }, judgement) // => false where no such process exists
  */
@@ -257,6 +279,8 @@ async function mayMarkerOwnerRun(
   if (isFromTooFarAhead(marker, judgement.nowMs)) return false
   // A stopped watch's reservation stands for its chat, including after a reload lost the workspace record and replaced the extension host.
   if (isStoppedWatchInsideBound(marker, judgement.nowMs)) return true
+  // Out-of-process `devin acp` can keep publishing even if the extension host died before shutdown wrote `watchEndedAtMs`.
+  if (isOutOfProcessDevinRunInsideBound(marker, judgement.nowMs)) return true
   return !(await isMarkerOwnerGone(marker, judgement))
 }
 

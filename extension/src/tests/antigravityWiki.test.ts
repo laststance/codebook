@@ -66,8 +66,8 @@ async function openEditorProject(
   return project
 }
 
-// Value: protects=the LLM Wiki welcome row each editor shows (`codebook.host` picks it): Antigravity gets its own row, and VS Code, Cursor and Devin Desktop keep the values their rows were chosen by; fails_when=an Antigravity window keeps the VS Code value (its welcome then names Copilot Chat), or another editor's value changes; no_claim=the welcome text (the manifest test reads it); seam=the stubbed editor's context keys
-test('the LLM Wiki view sets its host key to antigravity in Antigravity and keeps vscode, cursor and vscode for VS Code, Cursor and Devin Desktop', async (context) => {
+// Value: protects=the LLM Wiki welcome row each editor shows (`codebook.host` picks it): VS Code, Cursor, Devin Desktop and Antigravity each get their own row; fails_when=an Antigravity or Devin Desktop window keeps the VS Code value (its welcome then names Copilot Chat), or another editor's value changes; no_claim=the welcome text (the manifest test reads it); seam=the stubbed editor's context keys
+test('the LLM Wiki view sets its host key to vscode, cursor, devin and antigravity for each supported editor', async (context) => {
   // Arrange
   const windows = {
     vscode: await openEditorProject(context, 'vscode'),
@@ -88,7 +88,7 @@ test('the LLM Wiki view sets its host key to antigravity in Antigravity and keep
   assert.deepEqual(keys, {
     vscode: 'vscode',
     cursor: 'cursor',
-    devin: 'vscode',
+    devin: 'devin',
     antigravity: 'antigravity',
   })
 })

@@ -30,19 +30,20 @@ function didWatchStopBeforeChat(
 /**
  * Says whether the chat of an ended Wiki update may still publish; called by the extension when it records a run's end, to decide whether the next press is held back and whether the run's marker stays as a reservation for other windows.
  *
- * Why: stopping a VS Code or Antigravity watch does not stop the chat or Agent panel it watched, so a cancelled or timed-out watch leaves an agent that can still publish, and so do a watch that ended because a file of the learner's is in the way (the agent publishes once the file is moved), a watch that broke off with an error while the agent worked, and a start whose request Codebook left in the chat or dispatched with an uncertain send outcome. A second run beside it is what the reservation prevents. A Cursor agent is stopped with its run. A closing VS Code window ends its active watch without reserving it, whereas Antigravity's Agent panel agent runs out-of-process and can survive a window reload or close, so an Antigravity run whose request was sent keeps its bounded reservation across shutdown as well; an earlier stopped watch's reservation is settled separately by {@link dropWikiReservation}.
+ * Why: stopping a VS Code, Antigravity or Devin Desktop watch does not stop the chat, Agent panel or Devin Local session it watched, so a cancelled or timed-out watch leaves an agent that can still publish, and so do a watch that ended because a file of the learner's is in the way (the agent publishes once the file is moved), a watch that broke off with an error while the agent worked, and a start whose request Codebook left in the chat or dispatched/prefilled with an uncertain outcome. A second run beside it is what the reservation prevents. A Cursor agent is stopped with its run. A closing VS Code window ends its active watch without reserving it, whereas Antigravity's Agent panel and Devin Local's `devin acp` run out-of-process and can survive a window reload or close, so an Antigravity or Devin run whose request was sent/prefilled keeps its bounded reservation across shutdown as well; an earlier stopped watch's reservation is settled separately by {@link dropWikiReservation}.
  *
  * @param host - Editor host that ran the update.
  * @param endState - The state the run ended in.
  * @param isWindowClosing - Whether the editor window is closing or reloading.
- * @param wasChatLeftAtWork - Whether the run's own end says its chat or Agent panel was not stopped: the watch itself threw while the agent worked, Codebook left its request in the chat at 30 seconds, or an Antigravity send outcome was unknown after dispatch; such a run ends as `failed`.
- * @returns `true` for a VS Code update in an open window (or an Antigravity update whether the window stays open or closes) whose watch was cancelled, timed out, ended as a conflict over a learner's file, or ended as failed with `wasChatLeftAtWork`; `false` otherwise.
+ * @param wasChatLeftAtWork - Whether the run's own end says its chat, Agent panel or Devin Local session was not stopped: the watch itself threw while the agent worked, Codebook left its request in the chat at 30 seconds, or an Antigravity/Devin dispatch outcome was unknown after invoke; such a run ends as `failed`.
+ * @returns `true` for a VS Code update in an open window (or an Antigravity or Devin Desktop update whether the window stays open or closes) whose watch was cancelled, timed out, ended as a conflict over a learner's file, or ended as failed with `wasChatLeftAtWork`; `false` otherwise.
  * @example
  * mayWikiChatStillPublish('vscode', 'cancelled', false, false)      // => true
  * mayWikiChatStillPublish('vscode', 'failed', false, true)          // => true
  * mayWikiChatStillPublish('vscode', 'failed', false, false)         // => false
  * mayWikiChatStillPublish('vscode', 'cancelled', true, false)       // => false
  * mayWikiChatStillPublish('antigravity', 'cancelled', true, false)  // => true
+ * mayWikiChatStillPublish('devin', 'cancelled', true, false)        // => true
  * mayWikiChatStillPublish('cursor', 'timed-out', false, false)      // => false
  */
 export function mayWikiChatStillPublish(
@@ -52,7 +53,7 @@ export function mayWikiChatStillPublish(
   wasChatLeftAtWork: boolean,
 ): boolean {
   if (host === 'cursor') return false
-  // Closing a VS Code window closes Copilot Chat with it; Antigravity's Agent panel agent runs out-of-process and can still publish after reload/close.
+  // Closing a VS Code window closes Copilot Chat with it; Antigravity's Agent panel and Devin Local (`devin acp`) run out-of-process and can still publish after reload/close.
   if (host === 'vscode' && isWindowClosing) return false
   return didWatchStopBeforeChat(endState, wasChatLeftAtWork)
 }

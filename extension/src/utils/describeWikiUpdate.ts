@@ -196,9 +196,44 @@ export function describeWikiUpdate(
         '.',
     )
   /**
+   * Words the running line of a Devin Desktop update, whose request was placed in Devin Local for the learner to send; called by {@link describeRunning}.
+   * @param running - The running state.
+   * @param since - When the request was placed, as the learner's local time.
+   * @param bound - The watch's bound in whole minutes, for example "15 minutes".
+   * @returns The description naming Devin Local, pressing Enter there, and Stop watching.
+   * @example describeRunningInDevin(running, '21:00', '15 minutes').lead // => 'Updating LLM Wiki…'
+   */
+  const describeRunningInDevin = (
+    running: WikiUpdateStatusOf<'running'>,
+    since: string,
+    bound: string,
+  ): WikiUpdateDescription => {
+    if (running.isAwaitingPlacement)
+      return describe(
+        'Updating LLM Wiki…',
+        ' Preparing the request in Devin Local (started ' +
+          since +
+          '). Wait for it to appear there before pressing Enter. This site stays readable.',
+      )
+    return describe(
+      'Updating LLM Wiki…',
+      (running.candidateStaged
+        ? ' Devin Local is preparing a new site (placed in Devin Local at ' +
+          since +
+          '). Codebook watches for the publish for up to '
+        : ' Ready in Devin Local (placed at ' +
+          since +
+          ') — if the request is still a draft, press Enter in Devin Local to start it; if you already sent it, Codebook watches for the new site for up to ') +
+        bound +
+        '. This site stays readable. If you do not send it or stop it in Devin Local, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole ' +
+        bound +
+        '.',
+    )
+  }
+  /**
    * Words a run that is still under way, by its host; called by {@link describeWikiUpdate} for the state `running`.
    * @param running - The running state.
-   * @returns The description of {@link describeRunningInCursor} for Cursor, {@link describeRunningInAntigravity} for Antigravity, of {@link describeRunningInVsCode} otherwise.
+   * @returns The description of {@link describeRunningInCursor} for Cursor, {@link describeRunningInAntigravity} for Antigravity, {@link describeRunningInDevin} for Devin Desktop, or {@link describeRunningInVsCode} otherwise.
    * @example describeRunning(running).lead // => 'Updating LLM Wiki…'
    */
   const describeRunning = (
@@ -210,6 +245,8 @@ export function describeWikiUpdate(
       return describeRunningInCursor(running, since, bound)
     if (running.host === 'antigravity')
       return describeRunningInAntigravity(running, since, bound)
+    if (running.host === 'devin')
+      return describeRunningInDevin(running, since, bound)
     return describeRunningInVsCode(running, since, bound)
   }
   /**
@@ -332,6 +369,14 @@ export function describeWikiUpdate(
    * @returns The description: "Update cancelled" for Cursor, whose agent was stopped; "Stopped watching" for VS Code, whose chat may still publish.
    * @example describeCancelled(cancelled, '21:10', false).rest // => ' at 21:10. Cursor Agent was stopped. The last usable site is kept.'
    */
+  /** Names the watched non-Cursor editor surface for cancelled, timed-out and overwrite-conflict sentences. */
+  const watchedAgentName = (
+    host: WikiUpdateStatusOf<'cancelled'>['host'],
+  ): string => {
+    if (host === 'antigravity') return 'Antigravity’s Agent panel'
+    if (host === 'devin') return 'Devin Local'
+    return 'The VS Code chat'
+  }
   const describeCancelled = (
     cancelled: WikiUpdateStatusOf<'cancelled'>,
     at: string,
@@ -347,18 +392,32 @@ export function describeWikiUpdate(
               freshnessStep
             : '. Cursor Agent was stopped. The last usable site is kept.'),
       )
-    const watchedAgent =
-      cancelled.host === 'antigravity'
-        ? 'Antigravity’s Agent panel'
-        : 'The VS Code chat'
+    const watchedAgent = watchedAgentName(cancelled.host)
     if (cancelled.wasRequestNeverSent && !replaced)
       return describe(
         'Stopped before sending',
         ' at ' +
           at +
-          '. No request was sent to ' +
-          watchedAgent +
-          '. The last usable site is kept.',
+          (cancelled.host === 'devin'
+            ? '. Nothing was placed in Devin Local. The last usable site is kept.'
+            : '. No request was sent to ' +
+              watchedAgent +
+              '. The last usable site is kept.'),
+      )
+    if (replaced)
+      return describe(
+        'Stopped watching',
+        ' at ' +
+          at +
+          '. A new site was published just before; ' +
+          freshnessStep,
+      )
+    if (cancelled.host === 'devin')
+      return describe(
+        'Stopped watching',
+        ' at ' +
+          at +
+          '. Devin Local may still publish if the request is running or if you press Enter on that draft later; stop or clear it in Devin Local to cancel the update itself. Nothing has been replaced so far.',
       )
     const stopPlace =
       cancelled.host === 'antigravity' ? 'the Agent panel' : 'the chat'
@@ -366,13 +425,11 @@ export function describeWikiUpdate(
       'Stopped watching',
       ' at ' +
         at +
-        (replaced
-          ? '. A new site was published just before; ' + freshnessStep
-          : '. ' +
-            watchedAgent +
-            ' may still be working and can still publish; stop it in ' +
-            stopPlace +
-            ' to cancel the update itself. Nothing has been replaced so far.'),
+        '. ' +
+        watchedAgent +
+        ' may still be working and can still publish; stop it in ' +
+        stopPlace +
+        ' to cancel the update itself. Nothing has been replaced so far.',
     )
   }
   /**
@@ -399,6 +456,17 @@ export function describeWikiUpdate(
           (replaced
             ? ' after it replaced the site on disk; ' + freshnessStep
             : '. The last usable site is kept. Press Update LLM Wiki to try again.'),
+      )
+    if (timedOut.host === 'devin')
+      return describe(
+        'No new site appeared',
+        ' within ' +
+          bound +
+          ', so Codebook stopped watching at ' +
+          at +
+          (replaced
+            ? '. The site on disk changed during the watch; ' + freshnessStep
+            : '. Nothing had been replaced by then. Check Devin Local: press Enter if you have not sent the request yet, answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for Devin Local.'),
       )
     const checkTarget =
       timedOut.host === 'antigravity'
@@ -462,13 +530,21 @@ export function describeWikiUpdate(
    * @returns The sentence after the time, with the next step.
    * @example describeMissingPages('index.md', false).slice(0, 44) // => 'a generated page is missing (index.md). Resto'
    */
-  const describeMissingPages = (named: string, many: boolean): string =>
+  const describeMissingPages = (
+    named: string,
+    many: boolean,
+    host: WikiUpdateStatusOf<'conflict'>['host'],
+  ): string =>
     (many ? 'generated pages are' : 'a generated page is') +
     ' missing (' +
     named +
     '). Restore ' +
     (many ? 'them' : 'it') +
-    ' from Git or the editor’s local history; if you cannot, move the Wiki folder aside and ask the editor chat "/codebook Generate the LLM Wiki for this project".'
+    ' from Git or the editor’s local history; if you cannot, move the Wiki folder aside and ask the editor chat "' +
+    (host === 'devin'
+      ? '/devin:codebook Generate the LLM Wiki for this project'
+      : '/codebook Generate the LLM Wiki for this project') +
+    '".'
   /**
    * Words why links or special files in the Wiki folder keep an update from starting; called by {@link describePageRefusal}.
    * @param named - The paths as the sentence names them.
@@ -496,9 +572,10 @@ export function describeWikiUpdate(
     cause: WikiUpdateStatusOf<'conflict'>['cause'],
     named: string,
     many: boolean,
+    host: WikiUpdateStatusOf<'conflict'>['host'],
   ): string | undefined => {
     if (cause === 'edited-page') return describeEditedPages(named, many)
-    if (cause === 'missing-page') return describeMissingPages(named, many)
+    if (cause === 'missing-page') return describeMissingPages(named, many, host)
     if (cause === 'special-file') return describeSpecialFiles(named, many)
     return undefined
   }
@@ -630,16 +707,14 @@ export function describeWikiUpdate(
     const { named, detail } = shownPaths(conflict.paths)
     const many = conflict.paths.length > 1
     const refusal =
-      describePageRefusal(conflict.cause, named, many) ??
+      describePageRefusal(conflict.cause, named, many, conflict.host) ??
       describeFolderRefusal(conflict.cause, named) ??
       describeRecoveryRefusal(conflict.cause, named)
     if (refusal !== undefined)
       return describe('Update not started', ' (' + at + '): ' + refusal, detail)
-    // Only a Cursor agent is stopped with its run; VS Code's chat and Antigravity's Agent panel go on after the watch.
-    let watchedAgent: string | undefined
-    if (conflict.host === 'antigravity')
-      watchedAgent = 'Antigravity’s Agent panel'
-    else if (conflict.host !== 'cursor') watchedAgent = 'The VS Code chat'
+    // Only a Cursor agent is stopped with its run; VS Code's chat, Antigravity's Agent panel and Devin Local go on after the watch.
+    const watchedAgent =
+      conflict.host === 'cursor' ? undefined : watchedAgentName(conflict.host)
     return describe(
       'Update stopped',
       describeOverwriteStop(

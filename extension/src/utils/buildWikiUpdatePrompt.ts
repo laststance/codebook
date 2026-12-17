@@ -58,7 +58,8 @@ function describeUncoveredPaths(uncoveredPaths: string[]): string[] {
  * @param options.isReplyRead - Whether somebody reads the agent's reply (VS Code's chat: yes; the Cursor CLI: no, so the report of changed pages is not asked for).
  * @param options.hasGitRepository - Whether the opened folder is inside a Git repository; without one the revision and the added-file condition are not asked for.
  * @param options.uncoveredPaths - Source files added since the Wiki's revision that it neither indexes nor excludes right now; the first few are named, the rest counted.
- * @returns The one-paragraph request, starting with `/codebook Update LLM Wiki`.
+ * @param options.skillCommand - Explicit slash skill prefix (`'/devin:codebook'` in Devin Desktop, default `'/codebook'`), passed at construction time so literal `/codebook` inside paths is never rewritten.
+ * @returns The one-paragraph request, starting with `<skillCommand> Update LLM Wiki`.
  *
  * @example
  * ```ts
@@ -72,9 +73,11 @@ export function buildWikiUpdatePrompt(options: {
   isReplyRead: boolean
   hasGitRepository: boolean
   uncoveredPaths: string[]
+  skillCommand?: string
 }): string {
+  const skillCommand = options.skillCommand ?? '/codebook'
   return [
-    `/codebook Update LLM Wiki for this opened repository. Read ${JSON.stringify(options.manifestPath)} and the installed Codebook skill.`,
+    `${skillCommand} Update LLM Wiki for this opened repository. Read ${JSON.stringify(options.manifestPath)} and the installed Codebook skill.`,
     'Reinspect current source, preserve manual files and the last usable Wiki on failure.',
     `Codebook is watching this folder and shows the learner "Updated" only if you publish through the installed publisher within ${describeMinutes(options.timeoutMs)} and the published manifest matches the source at that moment: ${describeMatchingManifest(options.hasGitRepository)}`,
     ...describeUncoveredPaths(options.uncoveredPaths),

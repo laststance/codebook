@@ -610,6 +610,7 @@ export async function devinWindow(
           }
           return { status: 'installed' }
         },
+        hasInstalledDevinSkill: async () => false,
         verifyManagedDevinSkill: async () => {
           steps.push('verify Devin skill')
           if (options.holdSkillCheck) await holds.skillCheck.wait()

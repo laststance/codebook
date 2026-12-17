@@ -1,7 +1,7 @@
 import { WIKI_UPDATE_UNNAMED_BLOCK_REASON } from '../constants'
 
 /** Editor host that runs a Wiki update. */
-export type WikiUpdateHost = 'vscode' | 'cursor' | 'antigravity'
+export type WikiUpdateHost = 'vscode' | 'cursor' | 'antigravity' | 'devin'
 
 /** What a run does: `generate` writes the first LLM Wiki of a folder that has none, `update` refreshes an existing one. Both share one lifecycle (start checks, marker, watch or agent, end); only the request, the bound and the words differ (Cycle 0055, O3). */
 export type WikiRunKind = 'generate' | 'update'
@@ -62,6 +62,8 @@ export type WikiUpdateStatus =
       timeoutMs: number
       candidateStaged: boolean
       isOutputOutsideProject?: true
+      /** True while Devin Desktop is still opening Devin Local and placing the prompt, before the draft is confirmed in the composer. */
+      isAwaitingPlacement?: true
     } & GenerateMark &
       WikiUpdateOutput)
   | ({
@@ -310,6 +312,7 @@ export class WikiUpdateRun {
     timeoutMs: number,
     isOutputOutsideProject: boolean,
     runKind: WikiRunKind = 'update',
+    isAwaitingPlacement = false,
   ): boolean {
     if (this.isRunning()) return false
     this.#record({
@@ -319,10 +322,22 @@ export class WikiUpdateRun {
       timeoutMs,
       candidateStaged: false,
       ...(isOutputOutsideProject ? { isOutputOutsideProject: true } : {}),
+      ...(isAwaitingPlacement ? { isAwaitingPlacement: true } : {}),
       ...(runKind === 'generate' ? { runKind } : {}),
       ...output,
     })
     return true
+  }
+
+  /** Marks that a prefilled panel request has been placed in the composer, clearing `isAwaitingPlacement` and notifying listeners. Ignored when no run is active. @example run.markRequestPlaced() */
+  markRequestPlaced(): void {
+    if (
+      this.#status.state !== 'running' ||
+      this.#status.isAwaitingPlacement !== true
+    )
+      return
+    const { isAwaitingPlacement: _cleared, ...placed } = this.#status
+    this.#record(placed)
   }
 
   /** Notes that the agent has staged a candidate site, so the page can say work is under way. Ignored when no run is active. @example run.markCandidateStaged() */

@@ -190,6 +190,127 @@ test('pressing an Antigravity Update LLM Wiki link waits for editor confirmation
   )
 })
 
+// Value: protects=Devin Desktop learners clicking Update LLM Wiki in the browser reader see the standard confirmation wait and truthful Devin Local status copy across running (press Enter), pre-send stop, post-send stop (late-Enter warning), timed-out, and overwrite conflict states without VS Code or Copilot wording; fails_when=describeWikiUpdate names VS Code chat or omits press-Enter/late-Enter guidance for host "devin"; why_new=Cycle 0182 Devin Desktop LLM Wiki 3A support; seam=the fake Wiki page running the real served client script; no_claim=Chrome's OS protocol prompt
+test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmation and displays Devin Local status copy across running, pre-send stop, stopped watching, timed-out, and conflict states', async () => {
+  // Arrange
+  const page = await openFakeWikiPage(
+    await readServedWikiScript(),
+    'published-before-the-group',
+    { freshness: 'changed', statusSequence: 0 },
+    { initialStatusSequence: 0 },
+  )
+  const link = page.find('.wiki-update')
+  link?.setAttribute('href', 'devin://laststance.codebook/update?root=%2Frepo')
+  const status = page.find('[data-codebook-update-status]')
+
+  // Act & Assert: waiting for editor confirmation
+  await page.click(link)
+  assert.equal(
+    status?.textContent,
+    'Confirm the update in your editor to start it.',
+  )
+  assert.equal(status?.getAttribute('data-state'), 'awaiting')
+
+  // Act & Assert: opening Devin Local before draft is placed (no press-Enter instruction yet)
+  page.reader.updateStatus = {
+    state: 'running',
+    host: 'devin',
+    startedAt: '2026-10-03T12:03:00.000Z',
+    timeoutMs: 900_000,
+    candidateStaged: false,
+    isAwaitingPlacement: true,
+    ...output,
+  }
+  page.reader.statusSequence = 1
+  await page.advance(2_000)
+  assert.equal(
+    status?.textContent,
+    'Updating LLM Wiki… Preparing the request in Devin Local (started 12:03). Wait for it to appear there before pressing Enter. This site stays readable.',
+  )
+  assert.equal(link?.getAttribute('aria-disabled'), 'true')
+
+  // Act & Assert: draft placed in Devin Local (truthful conditional press-Enter guidance, zero VS Code/Copilot wording)
+  page.reader.updateStatus = {
+    state: 'running',
+    host: 'devin',
+    startedAt: '2026-10-03T12:03:00.000Z',
+    timeoutMs: 900_000,
+    candidateStaged: false,
+    ...output,
+  }
+  page.reader.statusSequence = 2
+  await page.advance(2_000)
+  assert.equal(
+    status?.textContent,
+    'Updating LLM Wiki… Ready in Devin Local (placed at 12:03) — if the request is still a draft, press Enter in Devin Local to start it; if you already sent it, Codebook watches for the new site for up to 15 minutes. This site stays readable. If you do not send it or stop it in Devin Local, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+  )
+  assert.equal(link?.getAttribute('aria-disabled'), 'true')
+
+  // Act & Assert: stopped before placing draft in Devin Local
+  page.reader.updateStatus = {
+    state: 'cancelled',
+    host: 'devin',
+    finishedAt: '2026-10-03T12:04:00.000Z',
+    site: 'kept',
+    wasRequestNeverSent: true,
+    ...output,
+  }
+  page.reader.statusSequence = 3
+  await page.advance(2_000)
+  assert.equal(
+    status?.textContent,
+    'Stopped before sending at 12:04. Nothing was placed in Devin Local. The last usable site is kept.',
+  )
+
+  // Act & Assert: stopped watching after draft was placed in Devin Local (late-Enter warning)
+  page.reader.updateStatus = {
+    state: 'cancelled',
+    host: 'devin',
+    finishedAt: '2026-10-03T12:06:00.000Z',
+    site: 'kept',
+    ...output,
+  }
+  page.reader.statusSequence = 4
+  await page.advance(15_000)
+  assert.equal(
+    status?.textContent,
+    'Stopped watching at 12:06. Devin Local may still publish if the request is running or if you press Enter on that draft later; stop or clear it in Devin Local to cancel the update itself. Nothing has been replaced so far.',
+  )
+
+  // Act & Assert: timed out
+  page.reader.updateStatus = {
+    state: 'timed-out',
+    host: 'devin',
+    finishedAt: '2026-10-03T12:18:00.000Z',
+    timeoutMs: 900_000,
+    site: 'kept',
+    ...output,
+  }
+  page.reader.statusSequence = 5
+  await page.advance(15_000)
+  assert.equal(
+    status?.textContent,
+    'No new site appeared within 15 minutes, so Codebook stopped watching at 12:18. Nothing had been replaced by then. Check Devin Local: press Enter if you have not sent the request yet, answer it if it waits for you, or let it finish if it is still working (it can still publish, and the Wiki page says when it has). If you cleared or stopped it, or it reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for Devin Local.',
+  )
+
+  // Act & Assert: overwrite conflict
+  page.reader.updateStatus = {
+    state: 'conflict',
+    host: 'devin',
+    finishedAt: '2026-10-03T12:19:00.000Z',
+    cause: 'learner-file',
+    paths: ['notes.md'],
+    site: 'kept',
+    ...output,
+  }
+  page.reader.statusSequence = 6
+  await page.advance(15_000)
+  assert.equal(
+    status?.textContent,
+    'Update stopped at 12:19: it would overwrite your own file in the Wiki folder (notes.md). Nothing was replaced. Move or rename the file. Devin Local was not stopped: answer it and it can publish, or stop it and press Update LLM Wiki, then Update anyway if Codebook still waits for it.',
+  )
+})
+
 // Value: protects=Issue #442 initial poll baseline race: a fast synchronous refusal after an early Update LLM Wiki click (before the first api/update-status poll resolves) is shown immediately via monotonic statusSequence instead of being swallowed as the pre-click baseline, while an unchanged pre-existing failure or cross-output idle reset does not prematurely end waiting; fails_when=installWikiUpdateStatus ignores data-codebook-status-sequence or statusSequence, treats an unchanged sequence as an answer, or treats a sequence jump to idle as an answer; why_new=Cycle 0181 Issue #442 fix; seam=the fake Wiki page running the real served client script with heldAtLoad; no_claim=network packet ordering
 test('early clicks before the first status poll distinguish fast refusals from pre-existing failures and cross-output idle resets via statusSequence', async () => {
   const script = await readServedWikiScript()

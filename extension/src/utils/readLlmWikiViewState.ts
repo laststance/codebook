@@ -1,6 +1,9 @@
 import {
   LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE,
   LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE,
+  LLM_WIKI_DEVIN_OPENING_MESSAGE,
+  LLM_WIKI_DEVIN_RESERVATION_MESSAGE,
+  LLM_WIKI_DEVIN_WATCHING_MESSAGE,
   LLM_WIKI_RESERVATION_MESSAGE,
   LLM_WIKI_ROW_ACTIONS,
   LLM_WIKI_WATCHING_MESSAGE,
@@ -301,7 +304,8 @@ function runWord(kind: WikiRunKind | undefined): string {
 /** Names an editor host as the learner knows it. @example hostName('vscode') // => 'VS Code' */
 function hostName(host: WikiUpdateHost): string {
   if (host === 'cursor') return 'Cursor'
-  return host === 'antigravity' ? 'Antigravity' : 'VS Code'
+  if (host === 'antigravity') return 'Antigravity'
+  return host === 'devin' ? 'Devin Desktop' : 'VS Code'
 }
 
 /** Counts the whole minutes of a duration with one rule for every number of a row, so `N min of M` rounds both numbers alike. @example wholeMinutes(750_000) // => 12 */
@@ -382,6 +386,18 @@ function runRowCopy(
       tooltip:
         'Codebook is watching Antigravity’s Agent panel for the new Wiki. Stop watching ends Codebook’s watch, not the Agent panel.',
     }
+  if (host === 'devin')
+    return isAwaitingChat
+      ? {
+          description: 'Opening Devin Local',
+          tooltip:
+            'Codebook is opening Devin Local and placing the LLM Wiki request. Wait for it to appear before pressing Enter.',
+        }
+      : {
+          description: `Ready in Devin Local${progress}`,
+          tooltip:
+            'Codebook placed the request in Devin Local — press Enter there if it is still a draft. Stop watching ends Codebook’s watch, not Devin Local.',
+        }
   return {
     description: isAwaitingChat
       ? 'Waiting for the chat to start'
@@ -459,18 +475,34 @@ function elsewhereRow(
  * @returns The row, with the retry time in its description and the run's start in its tooltip.
  * @example reservationRow(facts, reservation, wording).label // => 'Waiting for chat'
  */
-/** Words the tooltip guidance telling the learner how to stop a reserved chat or Agent panel run, omitting Open Chat when another editor owns the reservation. */
+/** Words the tooltip guidance telling the learner how to stop a reserved chat, Agent panel or Devin Local run, omitting Open Chat when another editor owns the reservation. */
 function reservationOpenStep(
-  isAntigravity: boolean,
+  host: WikiUpdateHost,
   isSameHost: boolean,
 ): string {
-  if (isAntigravity)
+  if (host === 'antigravity')
     return isSameHost
       ? 'Open Chat opens the Agent panel; find the conversation in its history to stop it.'
       : 'Open Antigravity’s Agent panel and find the conversation in its history to stop it.'
+  if (host === 'devin')
+    return isSameHost
+      ? 'Open Chat focuses Devin Local; stop or clear the session there if you do not want it to publish.'
+      : 'Open Devin Local in Devin Desktop and stop or clear the session there if you do not want it to publish.'
   return isSameHost
     ? 'Open Chat opens the chat view; find the session in the chat history to stop it.'
     : 'Open VS Code’s Chat view and find the session in its chat history to stop it.'
+}
+
+/** Names the reservation row label and background actor noun for a stopped watch host. */
+function reservationHostWords(host: WikiUpdateHost): {
+  label: string
+  actor: string
+} {
+  if (host === 'antigravity')
+    return { label: 'Waiting for Agent panel', actor: 'agent' }
+  if (host === 'devin')
+    return { label: 'Waiting for Devin Local', actor: 'session' }
+  return { label: 'Waiting for chat', actor: 'chat' }
 }
 
 function reservationRow(
@@ -489,13 +521,12 @@ function reservationRow(
   const startedAt = Number.isFinite(reservation.startedAtMs)
     ? ` at ${wording.formatTime(reservation.startedAtMs)}`
     : ''
-  const isAntigravity = reservation.host === 'antigravity'
   const isSameHost = reservation.host === facts.host
-  const openStep = reservationOpenStep(isAntigravity, isSameHost)
-  const actor = isAntigravity ? 'agent' : 'chat'
+  const openStep = reservationOpenStep(reservation.host, isSameHost)
+  const { label, actor } = reservationHostWords(reservation.host)
   return {
     id: 'reservation',
-    label: isAntigravity ? 'Waiting for Agent panel' : 'Waiting for chat',
+    label,
     description: `retry after ${retryTime} (about ${minutesLeft} min)`,
     tooltip: `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. ${openStep} Codebook allows a new start after ${retryTime} even if the ${actor} stopped earlier.`,
     icon: 'clock',
@@ -646,20 +677,24 @@ function watchMessageOf(
 ): Pick<LlmWikiViewModel, 'message'> {
   if (facts.host === 'cursor') return {}
   // A run is a watch Codebook still keeps; a reservation alone is what a stopped watch left (whose owner host may differ from the current editor).
-  if (facts.run)
-    return {
-      message:
-        facts.host === 'antigravity'
-          ? LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE
-          : LLM_WIKI_WATCHING_MESSAGE,
-    }
-  if (facts.reservation)
-    return {
-      message:
-        facts.reservation.host === 'antigravity'
-          ? LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE
-          : LLM_WIKI_RESERVATION_MESSAGE,
-    }
+  if (facts.run) {
+    if (facts.host === 'antigravity')
+      return { message: LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE }
+    if (facts.host === 'devin')
+      return {
+        message: facts.run.isAwaitingChat
+          ? LLM_WIKI_DEVIN_OPENING_MESSAGE
+          : LLM_WIKI_DEVIN_WATCHING_MESSAGE,
+      }
+    return { message: LLM_WIKI_WATCHING_MESSAGE }
+  }
+  if (facts.reservation) {
+    if (facts.reservation.host === 'antigravity')
+      return { message: LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE }
+    if (facts.reservation.host === 'devin')
+      return { message: LLM_WIKI_DEVIN_RESERVATION_MESSAGE }
+    return { message: LLM_WIKI_RESERVATION_MESSAGE }
+  }
   return {}
 }
 

@@ -7,7 +7,8 @@ import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
 /** Names the editor host of another window's marker for the learner. */
 const markerHostLabel = (host: WikiUpdateHost): string => {
   if (host === 'cursor') return 'Cursor'
-  return host === 'antigravity' ? 'Antigravity' : 'VS Code'
+  if (host === 'antigravity') return 'Antigravity'
+  return host === 'devin' ? 'Devin Desktop' : 'VS Code'
 }
 
 /** What holds a Wiki against this window's start: another window's running update, a marker another window is writing or that stayed unreadable or is dated ahead of the clock, or a marker another window is changing ({@link claimWikiUpdateMarker}). */
