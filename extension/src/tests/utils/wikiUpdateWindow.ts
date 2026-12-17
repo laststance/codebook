@@ -232,6 +232,13 @@ export async function openWikiUpdateWindow(options: {
     }) => Promise<void>
     remove?: () => Promise<unknown>
   }
+  /** Stands in for Devin Desktop's managed skill readiness, activation refresh and removal (`./cursorSkillDeployment`); resolves without touching the learner's home unless the test says otherwise. */
+  devinSkill?: {
+    hasInstalled?: () => Promise<boolean>
+    verify?: () => Promise<unknown>
+    deploy?: () => Promise<unknown>
+    remove?: () => Promise<unknown>
+  }
   answerConfirmation?: (
     message: string,
     choices: string[],
@@ -593,21 +600,29 @@ export async function openWikiUpdateWindow(options: {
               )
             const isAntigravity =
               options.editorEnv?.uriScheme === 'antigravity-ide'
-            const defaultCommands = isAntigravity
-              ? [
-                  'workbench.trust.manage',
-                  'antigravity.startNewConversation',
-                  'antigravity.addContext',
-                  'antigravity.triggerSend',
-                  'antigravity.panel.focus',
-                ]
-              : [
-                  'workbench.trust.manage',
-                  'workbench.action.chat.open',
-                  'workbench.action.chat.newChat',
-                  'workbench.action.chat.cancel',
-                  'workbench.action.chat.removeAllPendingRequests',
-                ]
+            const isDevin = options.editorEnv?.uriScheme === 'devin'
+            let defaultCommands = [
+              'workbench.trust.manage',
+              'workbench.action.chat.open',
+              'workbench.action.chat.newChat',
+              'workbench.action.chat.cancel',
+              'workbench.action.chat.removeAllPendingRequests',
+            ]
+            if (isAntigravity)
+              defaultCommands = [
+                'workbench.trust.manage',
+                'antigravity.startNewConversation',
+                'antigravity.addContext',
+                'antigravity.triggerSend',
+                'antigravity.panel.focus',
+              ]
+            else if (isDevin)
+              defaultCommands = [
+                'workbench.trust.manage',
+                'devin.prioritized.chat.openNewConversation',
+                'devin.sendTextToChat',
+                'windsurf.cascadePanel.focus',
+              ]
             if (options.getCommands) return options.getCommands()
             return Promise.resolve(
               defaultCommands.filter(
@@ -654,7 +669,8 @@ export async function openWikiUpdateWindow(options: {
             if (query === undefined) {
               const result = await options.editorCommand?.(name, argument)
               if (
-                name === 'antigravity.addContext' &&
+                (name === 'antigravity.addContext' ||
+                  name === 'devin.sendTextToChat') &&
                 typeof argument === 'string'
               )
                 chatRequests.push({ name, query: argument })
@@ -865,6 +881,25 @@ export async function openWikiUpdateWindow(options: {
           await options.cursorSkill?.remove?.()
           return { status: 'removed' }
         },
+        hasInstalledDevinSkill: async () => {
+          skillCalls.push('has-installed-devin')
+          return (await options.devinSkill?.hasInstalled?.()) ?? false
+        },
+        verifyManagedDevinSkill: async () => {
+          skillCalls.push('verify-devin')
+          return (await options.devinSkill?.verify?.()) ?? { status: 'current' }
+        },
+        deployDevinSkill: async () => {
+          skillCalls.push('deploy-devin')
+          return (
+            (await options.devinSkill?.deploy?.()) ?? { status: 'installed' }
+          )
+        },
+        removeManagedDevinSkill: async () => {
+          skillCalls.push('remove-devin')
+          await options.devinSkill?.remove?.()
+          return { status: 'removed' }
+        },
       },
       // Antigravity skill readiness and removal stay hermetic in tests and never touch the developer's home directory.
       './antigravitySetup': {
@@ -884,6 +919,21 @@ export async function openWikiUpdateWindow(options: {
         antigravityRemovalMessage: () =>
           'Codebook removed its skill from Antigravity.',
         setUpAntigravity: async () => ({ state: 'ready' }),
+      },
+      // Devin MCP config operations stay hermetic in Wiki tests and record any unexpected MCP config read/write.
+      './devinMcpConfig': {
+        writeManagedDevinMcpEntry: async () => {
+          skillCalls.push('devin-mcp-write')
+          return { status: 'installed', path: '/fake/mcp_config.json' }
+        },
+        refreshManagedDevinMcpEntry: async () => {
+          skillCalls.push('devin-mcp-refresh')
+          return { status: 'current', path: '/fake/mcp_config.json' }
+        },
+        removeManagedDevinMcpEntry: async () => {
+          skillCalls.push('remove-devin-mcp')
+          return { status: 'not-managed', path: '/fake/mcp_config.json' }
+        },
       },
       // Each Cursor skill step is counted when it begins to wait under its stop and bound; the step's body has by then run up to its first wait (for an earlier step, when one has not settled).
       './utils/runUnderAbortSignal': {

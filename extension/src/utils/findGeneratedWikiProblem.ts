@@ -1,7 +1,11 @@
 import {
+  WIKI_DEVIN_GENERATE_CHAT_REQUEST,
+  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
   WIKI_GENERATE_CHAT_REQUEST,
   WIKI_UPDATE_RECOVERY_REQUEST,
 } from '../constants'
+
+import type { WikiUpdateHost } from './wikiUpdateRun'
 
 /**
  * Checks the new publication a generation left: that its manifest names this opened project and that its entry page can be opened, each read as a file of the Wiki folder.
@@ -21,17 +25,26 @@ export async function findGeneratedWikiProblem(
     readEntryPage: () => Promise<unknown>
   },
   outputLabel: string,
+  host?: WikiUpdateHost,
 ): Promise<string | undefined> {
+  const recoveryRequest =
+    host === 'devin'
+      ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST
+      : WIKI_UPDATE_RECOVERY_REQUEST
+  const generateRequest =
+    host === 'devin'
+      ? WIKI_DEVIN_GENERATE_CHAT_REQUEST
+      : WIKI_GENERATE_CHAT_REQUEST
   const isOwned = await checks.isOwnedByProject().catch(() => undefined)
   // A manifest that cannot be read is a publish to recover, not another checkout's, and never a success.
   if (isOwned === undefined)
-    return `An LLM Wiki was published in ${outputLabel}, but Codebook cannot read its manifest. Ask the editor chat "${WIKI_UPDATE_RECOVERY_REQUEST}".`
+    return `An LLM Wiki was published in ${outputLabel}, but Codebook cannot read its manifest. Ask the editor chat "${recoveryRequest}".`
   if (!isOwned)
     return `The LLM Wiki published in ${outputLabel} does not identify this opened project. Set codebook.wikiOutputDirectory to a folder of this project, then press Generate LLM Wiki again.`
   try {
     await checks.readEntryPage()
   } catch {
-    return `The LLM Wiki published in ${outputLabel} has no entry page Codebook can open (index.html). Ask the editor chat "${WIKI_GENERATE_CHAT_REQUEST}" to publish it again.`
+    return `The LLM Wiki published in ${outputLabel} has no entry page Codebook can open (index.html). Ask the editor chat "${generateRequest}" to publish it again.`
   }
   return undefined
 }

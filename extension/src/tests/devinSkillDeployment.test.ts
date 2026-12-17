@@ -16,6 +16,7 @@ import { test } from 'node:test'
 import * as constants from '../constants'
 import {
   deployDevinSkill,
+  hasInstalledDevinSkill,
   removeManagedDevinSkill,
 } from '../cursorSkillDeployment'
 import type * as SkillDeploymentModule from '../cursorSkillDeployment'
@@ -206,5 +207,35 @@ test('Devin setup on a file system that refuses hard links says so in Devin Desk
       throw error
     }),
     [],
+  )
+})
+
+// Value: protects=Wiki-only Devin skill activation refresh check (`hasInstalledDevinSkill`): returns false before deployment and after removal (so window activation never installs a missing or removed skill), returns true only when an owned Devin skill receipt for this home exists, and rejects with an invalid-receipt error when a receipt targets another home folder; fails_when=hasInstalledDevinSkill reports true before install or after remove, misses a deployed receipt, or silently accepts a receipt targeting another user home; why_new=Cycle 0182 Plan Review Amendment 3; seam=real filesystem via cursorSkillDeployment.ts; no_claim=extension activation timing (covered by devinWiki.test.ts)
+test('hasInstalledDevinSkill reports true only while an owned Devin skill receipt for this home is present', async (context) => {
+  // Arrange
+  const paths = await fixture(context)
+
+  // Act & Assert: before installation
+  assert.equal(
+    await hasInstalledDevinSkill(paths.storageRoot, paths.homeRoot),
+    false,
+  )
+
+  // Act & Assert: after installation for matching home vs another home (which rejects as an invalid receipt so cross-home storage is never silently adopted)
+  await deployDevinSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot)
+  assert.equal(
+    await hasInstalledDevinSkill(paths.storageRoot, paths.homeRoot),
+    true,
+  )
+  await assert.rejects(
+    hasInstalledDevinSkill(paths.storageRoot, join(paths.homeRoot, 'other')),
+    /Devin Desktop skill ownership receipt is invalid/,
+  )
+
+  // Act & Assert: after removal
+  await removeManagedDevinSkill(paths.storageRoot, paths.homeRoot)
+  assert.equal(
+    await hasInstalledDevinSkill(paths.storageRoot, paths.homeRoot),
+    false,
   )
 })

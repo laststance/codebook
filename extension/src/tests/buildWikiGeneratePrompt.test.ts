@@ -110,3 +110,23 @@ test('the generate request tells the agent its own instructions and user rules a
     ),
   )
 })
+
+// Value: protects=Cycle 0182 plan review amendment 6: explicit skillCommand sets the leading /devin:codebook prefix without string-replacing literal /codebook segments inside the repository output path; fails_when=a path containing /codebook is rewritten to /devin:codebook or the leading command stays /codebook; why_new=Cycle 0182; seam=none
+test('an explicit Devin skillCommand sets only the leading invocation prefix and leaves literal /codebook inside outputDirectory intact', () => {
+  // Act
+  const prompt = buildWikiGeneratePrompt({
+    outputDirectory: '/Users/dev/codebook/.codebook/wiki',
+    timeoutMs: 3_300_000,
+    isReplyRead: true,
+    hasGitRepository: true,
+    skillCommand: '/devin:codebook',
+  })
+
+  // Assert
+  assert.equal(
+    prompt.startsWith(
+      '/devin:codebook Generate the LLM Wiki for this opened repository into "/Users/dev/codebook/.codebook/wiki",',
+    ),
+    true,
+  )
+})

@@ -423,6 +423,11 @@
         "contents": "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.\n[Generate LLM Wiki](command:codebook.generateDeepWiki)\nIt runs in a new conversation in Antigravity's Agent panel and uses your Antigravity plan. Keep the Agent panel open in case it asks for confirmation.\nThe Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)"
       },
       {
+        "view": "codebook.llmWiki",
+        "when": "codebook.llmWiki.state == none && codebook.host == devin",
+        "contents": "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.\n[Generate LLM Wiki](command:codebook.generateDeepWiki)\nIt prefills the request in a new Devin Local conversation and uses your Devin plan; press Enter in Devin Local to start it.\nThe Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)"
+      },
+      {
         "view": "codebook.learningOutline",
         "contents": "Connect the application screen with its actual code.\n[Open Study workspace](command:codebook.openStudyWorkspace)"
       }

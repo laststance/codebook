@@ -122,3 +122,25 @@ test('the update request tells the agent its own instructions and user rules are
     ),
   )
 })
+
+// Value: protects=Cycle 0182 plan review amendment 6: explicit skillCommand sets the leading /devin:codebook prefix without rewriting literal /codebook inside manifestPath or uncoveredPaths; fails_when=a path containing /codebook is rewritten or the leading command stays /codebook; why_new=Cycle 0182; seam=none
+test('an explicit Devin skillCommand sets only the leading invocation prefix and leaves literal /codebook inside manifestPath and uncoveredPaths intact', () => {
+  // Act
+  const prompt = buildWikiUpdatePrompt({
+    manifestPath: '/Users/dev/codebook/.codebook/wiki/codebook-wiki.json',
+    timeoutMs: 900_000,
+    isReplyRead: true,
+    hasGitRepository: true,
+    uncoveredPaths: ['docs/codebook/guide.md'],
+    skillCommand: '/devin:codebook',
+  })
+
+  // Assert
+  assert.equal(
+    prompt.startsWith(
+      '/devin:codebook Update LLM Wiki for this opened repository. Read "/Users/dev/codebook/.codebook/wiki/codebook-wiki.json"',
+    ),
+    true,
+  )
+  assert.equal(prompt.includes('"docs/codebook/guide.md"'), true)
+})

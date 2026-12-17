@@ -1,5 +1,6 @@
 import {
   MS_PER_MINUTE,
+  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
   WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE,
   WIKI_REFUSED_STEP_ADVICE,
   WIKI_UPDATE_RECOVERY_REQUEST,
@@ -96,7 +97,10 @@ export function wikiUpdateNotice(
     // The page moves a long reason into a disclosure; a notification has none, so it keeps the whole reason and its next step.
     reasonLimitChars: Number.POSITIVE_INFINITY,
     msPerMinute: MS_PER_MINUTE,
-    recoveryRequest: WIKI_UPDATE_RECOVERY_REQUEST,
+    recoveryRequest:
+      'host' in status && status.host === 'devin'
+        ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST
+        : WIKI_UPDATE_RECOVERY_REQUEST,
     outsideOutputApprovalsNote: WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE,
     refusedStepAdvice: WIKI_REFUSED_STEP_ADVICE,
     // The editor shows no freshness label; the page's is in the browser reader.

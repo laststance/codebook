@@ -53,8 +53,10 @@ type LlmWikiCommandOptions = {
   }>
   /** Writes a failure to Output › Codebook, as the view's own record does. */
   recordFailure: (message: string, cause: unknown) => void
-  /** Editor command executed by the Open Chat inline action; Antigravity focuses its Agent panel (`antigravity.panel.focus`), while VS Code and other hosts use {@link OPEN_CHAT_COMMAND}. */
+  /** Editor command executed by the Open Chat inline action; Antigravity focuses its Agent panel (`antigravity.panel.focus`), Devin Desktop focuses Devin Local (`windsurf.cascadePanel.focus`), and VS Code uses {@link OPEN_CHAT_COMMAND}. */
   openChatCommand?: string
+  /** Chat request copied by Copy Recovery Request; Devin Desktop uses `/devin:codebook`, while other hosts default to {@link WIKI_UPDATE_RECOVERY_REQUEST}. */
+  recoveryRequest?: string
 }
 
 /**
@@ -133,7 +135,9 @@ export function registerLlmWikiCommands(
       showRowDetail(options, rowId),
     ),
     registerCommand(COPY_WIKI_RECOVERY_REQUEST_COMMAND, async () => {
-      await editor.env.clipboard.writeText(WIKI_UPDATE_RECOVERY_REQUEST)
+      await editor.env.clipboard.writeText(
+        options.recoveryRequest ?? WIKI_UPDATE_RECOVERY_REQUEST,
+      )
       void options.showNotice(
         'information',
         LLM_WIKI_RECOVERY_REQUEST_COPIED_NOTICE,

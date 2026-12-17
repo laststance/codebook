@@ -1,6 +1,9 @@
 import { basename } from 'node:path'
 
-import { WIKI_UPDATE_RECOVERY_REQUEST } from '../constants'
+import {
+  WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
+  WIKI_UPDATE_RECOVERY_REQUEST,
+} from '../constants'
 
 import type { WikiAgentExit } from './agentExitOf'
 import { describeWikiGenerateBlock } from './describeWikiGenerateBlock'
@@ -97,7 +100,7 @@ function sentenceOfBlock(
   nowMs: number,
 ): string {
   if (!isWikiPresent)
-    return describeWikiGenerateBlock(block, location.outputLabel)
+    return describeWikiGenerateBlock(block, location.outputLabel, host)
   const notice = wikiUpdateNotice({
     state: 'conflict',
     host,
@@ -108,7 +111,8 @@ function sentenceOfBlock(
     ...location,
   })
   return (
-    notice?.message ?? describeWikiGenerateBlock(block, location.outputLabel)
+    notice?.message ??
+    describeWikiGenerateBlock(block, location.outputLabel, host)
   )
 }
 
@@ -300,7 +304,7 @@ async function readManifestFacts(
       : {
           attention: {
             cause: 'unreadable-manifest',
-            sentence: `The manifest in ${outputLabel} cannot be read as an LLM Wiki of this project. Ask the editor chat "${WIKI_UPDATE_RECOVERY_REQUEST}" to recover it.`,
+            sentence: `The manifest in ${outputLabel} cannot be read as an LLM Wiki of this project. Ask the editor chat "${dependencies.host === 'devin' ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST : WIKI_UPDATE_RECOVERY_REQUEST}" to recover it.`,
           },
         }
   }

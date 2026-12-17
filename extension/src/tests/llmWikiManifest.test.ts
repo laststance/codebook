@@ -70,6 +70,15 @@ test('the LLM Wiki view’s welcome content shows only in the none state, per ho
           'The Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)',
         ],
       },
+      {
+        when: 'codebook.llmWiki.state == none && codebook.host == devin',
+        lines: [
+          "Explore this project through source-linked chapters, diagrams and questions, written by your editor's AI.",
+          '[Generate LLM Wiki](command:codebook.generateDeepWiki)',
+          'It prefills the request in a new Devin Local conversation and uses your Devin plan; press Enter in Devin Local to start it.',
+          'The Wiki is written to .codebook/wiki unless the setting codebook.wikiOutputDirectory names another folder. [Change location](command:workbench.action.openSettings?%5B%22%40id%3Acodebook.wikiOutputDirectory%22%5D)',
+        ],
+      },
     ],
   )
 })
@@ -94,6 +103,29 @@ test('the Antigravity welcome row of the LLM Wiki view offers Generate LLM Wiki 
     /^\[Generate LLM Wiki\]\(command:codebook\.generateDeepWiki\)$/m,
   )
   assert.match(row?.contents ?? '', /Agent panel/)
+})
+
+// Value: protects=a learner in Devin Desktop gets a Generate LLM Wiki button that prefills Devin Local and is never told to use Copilot Chat; fails_when=the Devin welcome row names Copilot, omits the Generate LLM Wiki button, or omits Devin Local / pressing Enter; no_claim=that Devin Local then writes the Wiki (native QA covers live generation); seam=the packaged manifest
+test('the Devin Desktop welcome row of the LLM Wiki view offers Generate LLM Wiki and names Devin Local with press Enter, with no Copilot wording', async () => {
+  // Arrange
+  const manifest = await readManifest()
+
+  // Act
+  const row = manifest.contributes.viewsWelcome.find(
+    (entry) =>
+      entry.view === 'codebook.llmWiki' &&
+      entry.when.includes('codebook.host == devin'),
+  )
+
+  // Assert
+  assert.equal(row?.view, 'codebook.llmWiki')
+  assert.doesNotMatch(row?.contents ?? '', /copilot/i)
+  assert.match(
+    row?.contents ?? '',
+    /^\[Generate LLM Wiki\]\(command:codebook\.generateDeepWiki\)$/m,
+  )
+  assert.match(row?.contents ?? '', /Devin Local/)
+  assert.match(row?.contents ?? '', /press Enter/)
 })
 
 // Value: protects=task 5b and AC-ENTRY, two Activity Bar entries with one icon; fails_when=the Learning summary container uses the same icon file as the codebook container, or its file is missing; no_claim=how the icon looks (N55 step 1); seam=the packaged manifest

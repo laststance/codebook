@@ -2526,7 +2526,22 @@ export function hasInstalledAntigravitySkill(
 }
 
 /**
- * Reads the receipt of one host's skill for {@link hasInstalledClaudeSkill} and {@link hasInstalledAntigravitySkill}.
+ * Tells whether the receipt of the Devin Desktop skill says Codebook has the skill installed, so the Wiki-only refresh at window load checks the skill only when there is one, as {@link hasInstalledAntigravitySkill} does for Antigravity.
+ * @param storageRoot - Codebook's private storage, which holds the `devin-skill` receipt.
+ * @param homeRoot - The home folder whose `.config/devin/skills/codebook/SKILL.md` is managed.
+ * @returns `true` when the receipt says `installed`; `false` without a receipt and after a removal.
+ * @throws With the sentence of an invalid record, as the reconnect does for a receipt it cannot read.
+ * @example await hasInstalledDevinSkill('/private', '/home') // => false after Codebook: Remove Devin Desktop Setup
+ */
+export function hasInstalledDevinSkill(
+  storageRoot: string,
+  homeRoot = homedir(),
+): Promise<boolean> {
+  return hasInstalledForHost('devin', storageRoot, homeRoot)
+}
+
+/**
+ * Reads the receipt of one host's skill for {@link hasInstalledClaudeSkill}, {@link hasInstalledAntigravitySkill} and {@link hasInstalledDevinSkill}.
  * @param host - The editor whose receipt is read.
  * @returns Whether the receipt says `installed`.
  * @example await hasInstalledForHost('antigravity', '/private', '/home')

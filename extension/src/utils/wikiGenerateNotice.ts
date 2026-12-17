@@ -24,14 +24,18 @@ const CHAT_MAY_STILL_PUBLISH =
 /** What Antigravity's Agent panel that Codebook stopped watching may still do, and where the learner stops it. */
 const AGENT_PANEL_MAY_STILL_PUBLISH =
   ' Antigravity’s Agent panel may still publish; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop the request in the Agent panel.'
+/** What Devin Local that Codebook stopped watching may still do, and where the learner stops or clears it. */
+const DEVIN_MAY_STILL_PUBLISH =
+  ' Devin Local may still publish if the request is running or sent later; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop or clear the request in Devin Local.'
 
-/** Picks the still-publishing clause for a watched host (`vscode` or `antigravity`). */
+/** Picks the still-publishing clause for a watched host (`vscode`, `antigravity` or `devin`). */
 const stillPublishingClause = (
   host: Extract<WikiUpdateStatus, { state: 'cancelled' }>['host'],
-): string =>
-  host === 'antigravity'
-    ? AGENT_PANEL_MAY_STILL_PUBLISH
-    : CHAT_MAY_STILL_PUBLISH
+): string => {
+  if (host === 'antigravity') return AGENT_PANEL_MAY_STILL_PUBLISH
+  if (host === 'devin') return DEVIN_MAY_STILL_PUBLISH
+  return CHAT_MAY_STILL_PUBLISH
+}
 
 /**
  * Words a generation that published; called by {@link wikiGenerateNotice} for `succeeded`.
@@ -84,7 +88,10 @@ function cancelledNotice(
   if (cancelled.wasRequestNeverSent && cancelled.host !== 'cursor')
     return {
       severity: 'information',
-      message: `LLM Wiki generation stopped at ${at} before sending to ${cancelled.host === 'antigravity' ? 'Antigravity’s Agent panel' : 'the editor chat'}; nothing was published.`,
+      message:
+        cancelled.host === 'devin'
+          ? `LLM Wiki generation stopped at ${at} before placing a request in Devin Local; nothing was published.`
+          : `LLM Wiki generation stopped at ${at} before sending to ${cancelled.host === 'antigravity' ? 'Antigravity’s Agent panel' : 'the editor chat'}; nothing was published.`,
       actions: [],
     }
   return {

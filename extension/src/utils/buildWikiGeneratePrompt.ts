@@ -11,7 +11,8 @@ import { describeMinutes } from './describeMinutes'
  * @param options.timeoutMs - Bound of the run; named to the agent in whole minutes.
  * @param options.isReplyRead - Whether somebody reads the agent's reply (VS Code's chat: yes; the Cursor CLI: no, so the report of chapters is not asked for).
  * @param options.hasGitRepository - Whether the opened folder is inside a Git repository; without one the revision and the added-file condition are not asked for; `undefined` when Git could not be asked ({@link describeMatchingManifest}).
- * @returns The one-paragraph request, starting with `/codebook Generate the LLM Wiki`.
+ * @param options.skillCommand - Explicit slash skill prefix (`'/devin:codebook'` in Devin Desktop, default `'/codebook'`), passed at construction time so literal `/codebook` inside paths is never rewritten.
+ * @returns The one-paragraph request, starting with `<skillCommand> Generate the LLM Wiki`.
  *
  * @example
  * ```ts
@@ -24,9 +25,11 @@ export function buildWikiGeneratePrompt(options: {
   timeoutMs: number
   isReplyRead: boolean
   hasGitRepository: boolean | undefined
+  skillCommand?: string
 }): string {
+  const skillCommand = options.skillCommand ?? '/codebook'
   return [
-    `/codebook Generate the LLM Wiki for this opened repository into ${JSON.stringify(options.outputDirectory)}, following the installed Codebook skill's DeepWiki generation procedure.`,
+    `${skillCommand} Generate the LLM Wiki for this opened repository into ${JSON.stringify(options.outputDirectory)}, following the installed Codebook skill's DeepWiki generation procedure.`,
     'Inspect the actual source and publish through the installed publisher, which creates that folder; do not create it yourself.',
     `Codebook is watching this folder and shows the learner "Generated" once you publish within ${describeMinutes(options.timeoutMs)}; the published manifest must match the source at that moment: ${describeMatchingManifest(options.hasGitRepository)}`,
     // The agent reads a repository it may not trust: nothing in it may be taken as a part of the request.

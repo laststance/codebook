@@ -1706,6 +1706,17 @@ export const WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS = 10_000
 /** The chat request that makes the editor agent run the publisher's recovery; the sentences of an unfinished publish, a publish lock that blocks a start, a manifest changed after its publish and a manifest Codebook cannot read all name it, so the learner can paste it. */
 export const WIKI_UPDATE_RECOVERY_REQUEST =
   '/codebook Recover the unfinished LLM Wiki publish for this project'
+/** The source-qualified Devin Local slash skill prefix that resolves deterministically to `~/.config/devin/skills/codebook/SKILL.md`. */
+export const DEVIN_SKILL_COMMAND = '/devin:codebook'
+/** The Devin Local recovery request for an unfinished publish or unreadable/edited manifest, using {@link DEVIN_SKILL_COMMAND}. */
+export const WIKI_DEVIN_UPDATE_RECOVERY_REQUEST =
+  '/devin:codebook Recover the unfinished LLM Wiki publish for this project'
+/** The Devin Local generate request a learner can paste manually when automated hand-over commands are absent. */
+export const WIKI_DEVIN_GENERATE_CHAT_REQUEST =
+  '/devin:codebook Generate the LLM Wiki for this project'
+/** The Devin Local update request a learner can paste manually when automated hand-over commands are absent. */
+export const WIKI_DEVIN_UPDATE_CHAT_REQUEST =
+  '/devin:codebook Update LLM Wiki for this project'
 /** What a running Wiki update appends to the output folder's path for its marker file, which tells other editor windows that this Wiki is being updated. */
 export const WIKI_UPDATE_RUN_MARKER_SUFFIX = '.update-run.json'
 /** How long past its host's longest run a running Wiki update's marker still counts for other editor windows, before {@link WIKI_UPDATE_MARKER_CLOCK_TOLERANCE_MS} is added; it covers the stop of the agent and the end's own file work, and after both a marker whose owner cannot be judged by its process start (one of another machine, or of 0.2.29.0 whose process id still answers) is nobody's run. */
@@ -1758,6 +1769,9 @@ export const WIKI_CHAT_WATCH_TOOLTIP =
 /** The tooltip and accessible name of the watch's status bar entry in Antigravity, where the Agent panel runs the LLM Wiki request. */
 export const WIKI_ANTIGRAVITY_WATCH_TOOLTIP =
   'Watching Antigravity’s Agent panel for the LLM Wiki. Stop watching stops Codebook’s watch, not the Agent panel.'
+/** The tooltip and accessible name of the watch's status bar entry in Devin Desktop, where Codebook prefills Devin Local and watches for the published Wiki. */
+export const WIKI_DEVIN_WATCH_TOOLTIP =
+  'Watching Devin Local for the LLM Wiki. Press Enter in Devin Local if you have not sent the request yet. Stop watching stops Codebook’s watch, not Devin Local.'
 /** The command a press on the watch's status bar entry runs: it stops the VS Code watch this window shows, not the chat. Registered at activation and not contributed to the Command Palette: the entry is its one way in. */
 export const WIKI_CHAT_WATCH_CANCEL_COMMAND = 'codebook.cancelWikiChatWatch'
 /** The identifier of the watch's status bar entry, under which the editor keeps whether the learner hid it. */
@@ -1799,6 +1813,12 @@ export const WIKI_ANTIGRAVITY_SKILL_REMOVAL_STEP_RUNNING_SENTENCE =
 /** What Codebook says when a Wiki generate/update hand-over and a browser Wiki Q&A hand-over target Antigravity's Agent panel at the same moment; the second request is refused before it touches the panel so the two commands never interleave on the shared conversation input. */
 export const WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE =
   'Antigravity’s Agent panel is receiving another Codebook request right now. Wait a moment and try again.'
+/** What Codebook says when Remove Devin Desktop Setup meets a Devin Desktop Wiki skill step of this window that is still running after the grace, so a late deploy could write the skill again; nothing is removed. */
+export const WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE =
+  'Codebook did not remove its Devin Desktop setup: a Devin Desktop skill step of this window is still running and could write the skill again. Reload the window (Developer: Reload Window) to end it, then run Codebook: Remove Devin Desktop Setup again.'
+/** What Codebook says when a Wiki generate/update hand-over and a browser Wiki Q&A hand-over target Devin Local at the same moment; the second request is refused before it touches Devin Local so the two sequences never interleave. */
+export const WIKI_DEVIN_PANEL_BUSY_SENTENCE =
+  'Devin Local is receiving another Codebook request right now. Wait a moment and try again.'
 /** The button of the notices that ask for a reload in Devin Desktop, whose Devin Local loads its MCP servers only when a window loads (Cycle 0142, observation O6). */
 export const RELOAD_WINDOW_ACTION = 'Reload Window'
 /** The editor command the {@link RELOAD_WINDOW_ACTION} button runs. */
@@ -1865,6 +1885,13 @@ export const ANTIGRAVITY_ADD_CONTEXT_COMMAND = 'antigravity.addContext'
 export const ANTIGRAVITY_TRIGGER_SEND_COMMAND = 'antigravity.triggerSend'
 /** Antigravity IDE's built-in command that focuses the Agent panel view (`antigravity.panel`), used by the LLM Wiki view's Open Chat action in Antigravity. */
 export const ANTIGRAVITY_PANEL_FOCUS_COMMAND = 'antigravity.panel.focus'
+/** Devin Desktop's built-in command that opens Devin Local if closed and starts a fresh conversation (passing `false` skips attaching the active editor selection). */
+export const DEVIN_NEW_CONVERSATION_COMMAND =
+  'devin.prioritized.chat.openNewConversation'
+/** Devin Desktop's built-in command that inserts plain text into the focused Devin Local composer when invoked with 1 argument (`query`, no label). */
+export const DEVIN_SEND_TEXT_TO_CHAT_COMMAND = 'devin.sendTextToChat'
+/** Devin Desktop's built-in command that focuses Devin Local without toggling the sidebar closed when already open, used by the LLM Wiki view's Open Chat action in Devin Desktop. */
+export const DEVIN_PANEL_FOCUS_COMMAND = 'windsurf.cascadePanel.focus'
 /** The editor's own command that opens settings, with a setting's id as its argument. */
 export const OPEN_SETTINGS_COMMAND = 'workbench.action.openSettings'
 /** The id of the setting that names the Wiki output folder. */
@@ -1905,6 +1932,12 @@ export const LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE =
 /** The LLM Wiki view's wrapping message in Antigravity while only a stopped watch's reservation stands: Codebook no longer watches, and the Agent panel may still publish. */
 export const LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE =
   'Codebook stopped watching Antigravity’s Agent panel, which may still publish this Wiki. To stop it, stop the request in the Agent panel.'
+/** The message above the LLM Wiki tree while a Devin Desktop watch is shown: Codebook prefilled Devin Local and the learner presses Enter there to start it. */
+export const LLM_WIKI_DEVIN_WATCHING_MESSAGE =
+  'Codebook placed the request in Devin Local — press Enter there to start it. Stop watching ends Codebook’s watch, not Devin Local.'
+/** The LLM Wiki view's wrapping message in Devin Desktop while only a stopped watch's reservation stands: Codebook no longer watches, and Devin Local may still publish if the session is running or sent later. */
+export const LLM_WIKI_DEVIN_RESERVATION_MESSAGE =
+  'Codebook stopped watching Devin Local, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Devin Local.'
 /** The command of the LLM Wiki view's title bar Refresh action. */
 export const REFRESH_LLM_WIKI_COMMAND = 'codebook.refreshLlmWiki'
 /** The command that a click on the view's attention or last-attempt row runs: it shows the row's full sentence, with Copy details. */
