@@ -5,6 +5,7 @@ import {
 } from '../constants'
 
 import { enclosingLongDeclarationOf, type LineRange } from './codeUnitOfLine'
+import type { ComponentScriptScope } from './componentScriptLines'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
 import { isQualifiedRouteMember } from './routeIdentifierMember'
 
@@ -171,13 +172,18 @@ export function longFunctionWindowsOf(
   lines: readonly string[],
   anchors: readonly number[],
   priorityTerms: readonly string[],
+  componentScope?: ComponentScriptScope,
 ): LongFunctionWindow[] {
   const groups = new Map<
     number,
     { declaration: LineRange; anchors: number[] }
   >()
   for (const anchor of anchors) {
-    const declaration = enclosingLongDeclarationOf(lines, anchor)
+    const declaration = enclosingLongDeclarationOf(
+      lines,
+      anchor,
+      componentScope,
+    )
     // An anchor outside every long function stays a single line.
     if (!declaration) continue
     const group = groups.get(declaration.first)

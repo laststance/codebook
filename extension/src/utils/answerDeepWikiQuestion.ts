@@ -18,6 +18,11 @@ import {
   WIKI_SOURCE_MATCH_LIMIT,
 } from '../constants'
 
+import {
+  COMPONENT_SOURCE_EXTENSIONS,
+  extractComponentScriptBlocks,
+  isComponentSourcePath,
+} from './componentScriptLines'
 import { declaredNamesLineOf } from './declaredNamesLineOf'
 import { replaceExcerptIdsWithPaths } from './replaceExcerptIdsWithPaths'
 import { resolveDeepWikiSource } from './resolveDeepWikiSource'
@@ -122,8 +127,62 @@ function parseStructuredModelObject(response: string): unknown {
   return objects[0]
 }
 
+const JS_LOCAL_IMPORT_SUFFIXES = [
+  '',
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  ...COMPONENT_SOURCE_EXTENSIONS,
+  '/index.ts',
+  '/index.tsx',
+  '/index.js',
+  '/index.jsx',
+  '/index.svelte',
+  '/index.vue',
+  '/index.astro',
+] as const
+
+const ESM_JS_TO_TS_FALLBACKS: Readonly<Record<string, readonly string[]>> = {
+  '.js': ['.ts', '.tsx'],
+  '.mjs': ['.mts'],
+  '.cjs': ['.cts'],
+}
+
 /**
- * Resolves JS/TS relative and `@/` import specifiers of one named source against indexed candidates.
+ * Resolves one normalized local module path against indexed Wiki candidates, trying exact paths (such as `./Card.svelte` or `./Layout.astro`), extensionless JS/TS/SFC suffixes, and ESM `.js`/`.mjs`/`.cjs` -> `.ts`/`.tsx`/`.mts`/`.cts` mappings.
+ * Called by {@link jsImportTargetsOf}.
+ *
+ * @param modulePath - Normalized repository-relative module path without leading `./`.
+ * @param indexed - Hash-verified Wiki candidates keyed by repository path.
+ * @returns Matched indexed candidate, or `undefined` when absent.
+ */
+function resolveLocalJsCandidate(
+  modulePath: string,
+  indexed: ReadonlyMap<string, SourceCandidate>,
+): SourceCandidate | undefined {
+  for (const suffix of JS_LOCAL_IMPORT_SUFFIXES) {
+    const candidate = indexed.get(`${modulePath}${suffix}`)
+    if (candidate) return candidate
+  }
+  // ESM TypeScript imports often spell `.js`/`.mjs`/`.cjs` for `.ts`/`.tsx`/`.mts`/`.cts` source files.
+  for (const [jsExt, tsExts] of Object.entries(ESM_JS_TO_TS_FALLBACKS)) {
+    if (!modulePath.endsWith(jsExt)) continue
+    const stem = modulePath.slice(0, -jsExt.length)
+    for (const tsExt of tsExts) {
+      const candidate = indexed.get(`${stem}${tsExt}`)
+      if (candidate) return candidate
+    }
+  }
+  return undefined
+}
+
+/**
+ * Resolves JS/TS and SFC (`<script>` / Astro frontmatter) relative and `@/` import specifiers of one named source against indexed candidates.
  * Called by {@link importTargetsForNamedSources}.
  *
  * @param source - Directly named non-Rust source candidate.
@@ -138,7 +197,15 @@ function jsImportTargetsOf(
   indexed: ReadonlyMap<string, SourceCandidate>,
 ): SourceCandidate[] {
   const targets: SourceCandidate[] = []
-  const imports = source.lines.join('\n').matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)
+  const rawLines = isComponentSourcePath(source.path)
+    ? extractComponentScriptBlocks(source.lines, source.path).flatMap(
+        (block) => block.lines,
+      )
+    : source.lines
+  const scriptText = rawLines
+    .filter((line) => !/^\s*(?:\/\/|\/\*|\*)/.test(line))
+    .join('\n')
+  const imports = scriptText.matchAll(/\b(?:from|import)\s+['"]([^'"]+)['"]/g)
   for (const imported of imports) {
     const specifier = imported[1]
     if (
@@ -150,18 +217,7 @@ function jsImportTargetsOf(
     const modulePath = specifier.startsWith('@/')
       ? specifier.slice(2)
       : posix.normalize(posix.join(posix.dirname(source.path), specifier))
-    const target = [
-      '.ts',
-      '.tsx',
-      '.js',
-      '.jsx',
-      '/index.ts',
-      '/index.tsx',
-      '/index.js',
-      '/index.jsx',
-    ]
-      .map((suffix) => indexed.get(`${modulePath}${suffix}`))
-      .find((candidate) => candidate !== undefined)
+    const target = resolveLocalJsCandidate(modulePath, indexed)
     if (target && !targets.includes(target)) targets.push(target)
   }
   return targets
@@ -612,7 +668,12 @@ async function routedSources(
   // The reply's identifiers find the answering lines of a long file whose lines the question's own words do not match.
   return routed.map((source) => ({
     ...source,
-    selectedLines: selectWikiSourceLines(source.lines, terms, routeTerms),
+    selectedLines: selectWikiSourceLines(
+      source.lines,
+      terms,
+      routeTerms,
+      source.path,
+    ),
   }))
 }
 
@@ -672,7 +733,10 @@ export async function answerDeepWikiQuestionWithPrompt(
   const candidates: SourceCandidate[] = []
   let sourceChanged = false
   for (const source of sources) {
-    if (sourceExclusion(source.path) || !/^[a-f0-9]{64}$/i.test(source.sha256))
+    if (
+      sourceExclusion(source.path, { includeComponents: true }) ||
+      !/^[a-f0-9]{64}$/i.test(source.sha256)
+    )
       continue
     try {
       const resolved = await resolveDeepWikiSource(
@@ -689,7 +753,7 @@ export async function answerDeepWikiQuestionWithPrompt(
         continue
       const lines = (await readFile(resolved.filePath, 'utf8')).split(/\r?\n/)
       const lowerLines = lines.map((line) => line.toLowerCase())
-      const selectedLines = selectWikiSourceLines(lines, terms)
+      const selectedLines = selectWikiSourceLines(lines, terms, [], source.path)
       const pathScore = terms.filter((term) =>
         source.path.toLowerCase().includes(term),
       ).length

@@ -584,8 +584,24 @@ const TEST_OR_FIXTURE_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|__test
 const PACKAGE_BENCH_PATH = /(?:^|\/)bench(?:es)?\//;
 /** A Rust test, benchmark or fixture path: adds Rust `bench/`/`benches/` folders and `tests.rs` / `benches.rs` / `*_test(s).rs` / `*_bench(es).rs` files on top of test/fixture folders so Cargo test and benchmark code owes no cross-crate explanation. */
 const RUST_TEST_OR_BENCH_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|__testfixtures__|fixtures?|tests?|bench(?:es)?|e2e)\/|(?:^|\/)(?:tests|benches)\.rs$|_(?:tests?|bench(?:es)?)\.rs$/;
-/** A Vue or Svelte single-file component, whose code runs only from its `<script>` elements: its template and styles are markup, so import text there (a code sample in the template) is no import. */
-const COMPONENT_FILE = /\.(?:vue|svelte)$/i;
+/** A Vue, Svelte or Astro single-file component, whose executable code runs only from Astro leading `--- ... ---` frontmatter and `<script>` elements: its template and styles are markup, so import text there (a code sample in the template) is no import. */
+const COMPONENT_FILE = /\.(?:vue|svelte|astro)$/i;
+/** An Astro component file, which may open with a leading `--- ... ---` frontmatter code block before its markup and `<script>` elements. */
+const ASTRO_FILE = /\.astro$/i;
+/** Leading Astro frontmatter opening fence (`---`), allowing an optional UTF-8 BOM and leading blank lines. */
+const ASTRO_OPEN_FENCE = /^(?:\uFEFF)?(?:[ \t]*\r?\n)*[ \t]*---[ \t]*(?:\r?\n|$)/;
+/** Sticky Astro frontmatter closing fence (`---`) tested only at physical line starts outside JS strings, templates, regexes and comments. */
+const ASTRO_CLOSE_FENCE = /[ \t]*---[ \t]*(?=\r?\n|$)/y;
+/** Sticky non-template JS token inside SFC script/frontmatter blocks: single/double string, line/block comment, or regex literal. */
+const SFC_JS_TOKEN = /"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|\/(?<=(?:^|\n|[=(,:;!&|?{}[\]>]|\breturn)[ \t]*\/)(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*/y;
+/** Sticky ASCII HTML tag name followed by a legal tag-name boundary (`>`, `/` or whitespace). */
+const SFC_TAG_NAME = /([A-Za-z][A-Za-z0-9:_-]*)(?=[\s/>])/y;
+/** Sticky closing `</script>` or `</style>` tag matcher. */
+const SFC_CLOSE_SCRIPT = /<\/script\s*>/iy;
+const SFC_CLOSE_STYLE = /<\/style\s*>/gi;
+/** `<script type="…">` attribute values that hold executable JS/TS rather than JSON-LD, import maps or data. */
+const SFC_EXECUTABLE_SCRIPT_TYPES = new Set(['', 'module', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript', 'text/typescript', 'application/typescript']);
+const SFC_SCRIPT_TYPE_ATTR = /(?:^|[\s/])type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
 /** A Rust source file, scanned against Cargo workspace crates rather than npm packages. */
 const RUST_FILE = /\.rs$/i;
 /** A TOML table or array-of-tables header (`[package]`, `[lib]`, `[[bin]]`, `[dependencies]`) in a `Cargo.toml` file. */
@@ -1579,18 +1595,184 @@ async function cargoWorkspaceImportsOf(crates, workspaceScopes, codeFiles, textO
   populateLocalUseBindings(entries, parsedFiles, rootsByFile, parentsByFile);
   return entries.flatMap(({ path, owner, byIdent, parsed }) => rustImportsForParsedFile(parsed, path, owner, byIdent));
 }
-/** The text of a code file that runs, as {@link moduleStatementsOf} reads it: for a component ({@link COMPONENT_FILE}) the text of its `<script>` elements one after another, each up to its `</script>` or, without one, to the end of the file; for any other file the whole text. The scan only moves forward, so it stays linear however many tags a file holds. Called by {@link workspaceImportsOf}. @example scriptTextOf('Today.vue', '<template><code>import { a } from "x"</code></template><script setup>import { b } from "y"</script>') // => 'import { b } from "y"' */
+/** Replaces non-newline characters of a skipped SFC markup slice with nothing so every remaining script line keeps its exact 1-based physical line number. Called by {@link scriptTextOf}. */
+const keepLineBreaks = slice => slice.replace(/[^\n]/g, '');
+/** Advances one character inside template-text mode of an SFC JS template literal. Called by {@link advanceSfcTemplate}. */
+function stepSfcTemplateBody(text, pos, exprDepths) {
+  const ch = text[pos];
+  if (ch === '\\') return { pos: pos + 2, inTemplate: true, done: false };
+  if (ch === '`') return exprDepths.length ? { pos: pos + 1, inTemplate: false, done: false } : { pos: pos + 1, inTemplate: true, done: true };
+  if (ch === '$' && text[pos + 1] === '{') { exprDepths.push(1); return { pos: pos + 2, inTemplate: false, done: false }; }
+  return { pos: pos + 1, inTemplate: true, done: false };
+}
+/** Advances one step inside `${ ... }` expression mode of an SFC JS template literal. Called by {@link advanceSfcTemplate}. */
+function stepSfcTemplateExpr(text, pos, exprDepths) {
+  SFC_JS_TOKEN.lastIndex = pos;
+  if (SFC_JS_TOKEN.exec(text)) return { pos: SFC_JS_TOKEN.lastIndex, inTemplate: false };
+  const ch = text[pos];
+  if (ch === '`') return { pos: pos + 1, inTemplate: true };
+  if (ch === '{') { exprDepths[exprDepths.length - 1] += 1; return { pos: pos + 1, inTemplate: false }; }
+  if (ch === '}') {
+    exprDepths[exprDepths.length - 1] -= 1;
+    if (exprDepths[exprDepths.length - 1] === 0) { exprDepths.pop(); return { pos: pos + 1, inTemplate: true }; }
+  }
+  return { pos: pos + 1, inTemplate: false };
+}
+/** Advances past a JS template literal starting at `start` (handling nested `${...}` expressions and nested backticks) in linear time. Called by {@link advanceSfcJsToken}. */
+function advanceSfcTemplate(text, start) {
+  const exprDepths = [];
+  let inTemplate = true, pos = start + 1;
+  while (pos < text.length) {
+    if (inTemplate) {
+      const step = stepSfcTemplateBody(text, pos, exprDepths);
+      if (step.done) return step.pos;
+      pos = step.pos; inTemplate = step.inTemplate;
+    } else {
+      const step = stepSfcTemplateExpr(text, pos, exprDepths);
+      pos = step.pos; inTemplate = step.inTemplate;
+    }
+  }
+  return text.length;
+}
+/** Advances past a JS string, template literal, comment or regex literal at `pos`, or returns `-1` when `pos` does not start one. Called by {@link sliceAstroFrontmatter}, {@link findSfcScriptClose} and {@link skipSfcBraces}. */
+function advanceSfcJsToken(text, pos) {
+  if (text[pos] === '`') return advanceSfcTemplate(text, pos);
+  SFC_JS_TOKEN.lastIndex = pos;
+  return SFC_JS_TOKEN.exec(text) ? SFC_JS_TOKEN.lastIndex : -1;
+}
+/** Advances past balanced `{ ... }` inside an opening SFC HTML tag attribute so `>` inside expressions never ends the tag early. Called by {@link scanSfcOpenTagEnd}. */
+function skipSfcBraces(text, start) {
+  let depth = 1, pos = start + 1;
+  while (pos < text.length) {
+    const next = advanceSfcJsToken(text, pos);
+    if (next >= 0) { pos = next; continue; }
+    if (text[pos] === '{') depth += 1;
+    else if (text[pos] === '}' && --depth === 0) return pos + 1;
+    pos += 1;
+  }
+  return text.length;
+}
+/** Scans an opening SFC HTML tag after its tag name without backtracking: returns `{ end }` on `>`, `{ interrupted }` on an unquoted `<`, or `{ eof: true }`. Called by {@link extractSfcScripts}. */
+function scanSfcOpenTagEnd(text, start) {
+  for (let pos = start; pos < text.length; ) {
+    const ch = text[pos];
+    if (ch === '"' || ch === "'") {
+      const close = text.indexOf(ch, pos + 1);
+      if (close < 0) return { eof: true };
+      pos = close + 1;
+      continue;
+    }
+    if (ch === '{') { pos = skipSfcBraces(text, pos); continue; }
+    if (ch === '>') return { end: pos + 1 };
+    if (ch === '<') return { interrupted: pos };
+    pos += 1;
+  }
+  return { eof: true };
+}
+/** Reports whether a `<script>` element's attributes hold executable JS/TS rather than data (`application/ld+json`, `importmap`, etc.). Called by {@link extractSfcScripts}. */
+function isExecutableSfcScript(attributes) {
+  const match = SFC_SCRIPT_TYPE_ATTR.exec(attributes);
+  if (!match) return true;
+  const raw = (match[1] ?? match[2] ?? match[3] ?? '').split(';')[0].trim().toLowerCase();
+  return SFC_EXECUTABLE_SCRIPT_TYPES.has(raw);
+}
+/** Finds the closing `</script>` tag starting from `contentStart`, ignoring `</script>` inside JS strings, templates, regexes and comments. Called by {@link extractSfcScripts}. */
+function findSfcScriptClose(text, contentStart) {
+  for (let pos = contentStart; pos < text.length; ) {
+    const next = advanceSfcJsToken(text, pos);
+    if (next >= 0) { pos = next; continue; }
+    SFC_CLOSE_SCRIPT.lastIndex = pos;
+    const closed = SFC_CLOSE_SCRIPT.exec(text);
+    if (closed) return { contentEnd: pos, afterTag: SFC_CLOSE_SCRIPT.lastIndex };
+    pos += 1;
+  }
+  return { contentEnd: text.length, afterTag: text.length };
+}
+/** Returns the offset immediately after a closing Astro `---` fence at line start `pos`, or `-1` when `pos` does not hold one. Called by {@link sliceAstroFrontmatter}. */
+function astroCloseFenceEnd(text, pos) {
+  ASTRO_CLOSE_FENCE.lastIndex = pos;
+  if (!ASTRO_CLOSE_FENCE.exec(text)) return -1;
+  const end = ASTRO_CLOSE_FENCE.lastIndex;
+  if (text[end] === '\r' && text[end + 1] === '\n') return end + 2;
+  return text[end] === '\n' ? end + 1 : end;
+}
+/** Extracts Astro leading `--- ... ---` frontmatter while preserving exact 1-based physical line numbers and ignoring `---` inside JS strings, templates, regexes and comments. Called by {@link scriptTextOf}. */
+function sliceAstroFrontmatter(text) {
+  const open = ASTRO_OPEN_FENCE.exec(text);
+  if (!open) return { chunk: '', nextPos: 0 };
+  const start = open[0].length;
+  for (let pos = start; pos < text.length; ) {
+    const afterFence = pos === start || text[pos - 1] === '\n' ? astroCloseFenceEnd(text, pos) : -1;
+    if (afterFence >= 0) return { chunk: keepLineBreaks(open[0]) + text.slice(start, pos) + keepLineBreaks(text.slice(pos, afterFence)), nextPos: afterFence };
+    const next = advanceSfcJsToken(text, pos);
+    pos = next >= 0 ? next : pos + 1;
+  }
+  return { chunk: keepLineBreaks(open[0]) + text.slice(start), nextPos: text.length };
+}
+/** Applies tag-specific handling (`<template>`, `<style>`, `<script>`, or ordinary element) once {@link stepSfcOpenTag} has found a complete opening tag. */
+function dispatchSfcOpenTag(text, lt, tagName, afterName, openEnd, templateDepth) {
+  const selfClosing = text.slice(afterName, openEnd - 1).trimEnd().endsWith('/');
+  if (selfClosing) return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth };
+  if (tagName === 'template') return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth: templateDepth + 1 };
+  if (tagName === 'style') {
+    SFC_CLOSE_STYLE.lastIndex = openEnd;
+    const afterStyle = SFC_CLOSE_STYLE.exec(text) ? SFC_CLOSE_STYLE.lastIndex : text.length;
+    return { chunk: keepLineBreaks(text.slice(lt, afterStyle)), nextPos: afterStyle, templateDepth };
+  }
+  if (tagName === 'script' && templateDepth === 0) {
+    const { contentEnd, afterTag } = findSfcScriptClose(text, openEnd);
+    const body = isExecutableSfcScript(text.slice(afterName, openEnd - 1)) ? text.slice(openEnd, contentEnd) : keepLineBreaks(text.slice(openEnd, contentEnd));
+    return { chunk: keepLineBreaks(text.slice(lt, openEnd)) + body + keepLineBreaks(text.slice(contentEnd, afterTag)), nextPos: afterTag, templateDepth };
+  }
+  return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth };
+}
+/** Handles one opening tag encountered in {@link extractSfcScripts} and returns the line-preserving output chunk, next scan offset and updated `<template>` nesting depth. */
+function stepSfcOpenTag(text, lt, templateDepth) {
+  SFC_TAG_NAME.lastIndex = lt + 1;
+  const tagMatch = SFC_TAG_NAME.exec(text);
+  if (!tagMatch) return { chunk: '', nextPos: lt + 1, templateDepth };
+  const tagName = tagMatch[1].toLowerCase(), afterName = SFC_TAG_NAME.lastIndex;
+  const open = scanSfcOpenTagEnd(text, afterName);
+  if (open.eof) return { chunk: keepLineBreaks(text.slice(lt)), nextPos: text.length, templateDepth };
+  if (open.interrupted !== undefined) return { chunk: keepLineBreaks(text.slice(lt, open.interrupted)), nextPos: open.interrupted, templateDepth };
+  return dispatchSfcOpenTag(text, lt, tagName, afterName, open.end, templateDepth);
+}
+/** Dispatches one `<…>` token at `lt` (HTML comment, closing tag or opening tag) for {@link extractSfcScripts}. */
+function stepSfcTag(text, lt, templateDepth) {
+  if (text.startsWith('<!--', lt)) {
+    const endComment = text.indexOf('-->', lt + 4);
+    const nextPos = endComment >= 0 ? endComment + 3 : text.length;
+    return { chunk: keepLineBreaks(text.slice(lt, nextPos)), nextPos, templateDepth };
+  }
+  if (text[lt + 1] === '/') {
+    const gt = text.indexOf('>', lt + 2);
+    const nextPos = gt >= 0 ? gt + 1 : text.length;
+    SFC_TAG_NAME.lastIndex = lt + 2;
+    const isTemplate = SFC_TAG_NAME.exec(text)?.[1].toLowerCase() === 'template';
+    return { chunk: keepLineBreaks(text.slice(lt, nextPos)), nextPos, templateDepth: isTemplate && templateDepth > 0 ? templateDepth - 1 : templateDepth };
+  }
+  return stepSfcOpenTag(text, lt, templateDepth);
+}
+/** Extracts executable `<script>` elements from `text` starting at `startPos`, preserving 1-based physical line numbers by keeping line breaks of skipped markup, comments, `<style>` and `<template>` sections. Called by {@link scriptTextOf}. */
+function extractSfcScripts(text, startPos) {
+  const parts = [];
+  let templateDepth = 0, pos = startPos;
+  while (pos < text.length) {
+    const lt = text.indexOf('<', pos);
+    if (lt < 0) { parts.push(keepLineBreaks(text.slice(pos))); break; }
+    parts.push(keepLineBreaks(text.slice(pos, lt)));
+    const step = stepSfcTag(text, lt, templateDepth);
+    parts.push(step.chunk);
+    pos = step.nextPos;
+    templateDepth = step.templateDepth;
+  }
+  return parts.join('');
+}
+/** The executable script text of a code file, as {@link moduleStatementsOf} reads it: for a `.vue`, `.svelte` or `.astro` component ({@link COMPONENT_FILE}), Astro leading `--- ... ---` frontmatter plus executable `<script>` elements with non-script markup replaced by its line breaks alone so every script line stays at its exact 1-based physical line number; for any other file the whole text. The scan moves strictly forward in linear time. Called by {@link workspaceImportsOf}. @example scriptTextOf('Today.vue', '<template><code>import { a } from "x"</code></template>\n<script setup>import { b } from "y"</script>') // => '\nimport { b } from "y"' */
 function scriptTextOf(path, text) {
   if (!COMPONENT_FILE.test(path)) return text;
-  const scripts = [], scriptTag = /<script\b[^>]{0,2000}>/gi, endTag = /<\/script/gi;
-  for (let tag = scriptTag.exec(text); tag; tag = scriptTag.exec(text)) {
-    endTag.lastIndex = scriptTag.lastIndex;
-    const end = endTag.exec(text)?.index ?? text.length;
-    scripts.push(text.slice(scriptTag.lastIndex, end));
-    // The next search starts after this element; an element without its end tag runs to the end of the file.
-    scriptTag.lastIndex = end;
-  }
-  return scripts.join('\n');
+  const frontmatter = ASTRO_FILE.test(path) ? sliceAstroFrontmatter(text) : { chunk: '', nextPos: 0 };
+  return frontmatter.chunk + extractSfcScripts(text, frontmatter.nextPos);
 }
 /** Every value a workspace package's code imports from another workspace package, by name or by a relative path into its folder ({@link importedPackageOf}), read from each statement ({@link moduleStatementsOf}) of an explained code file: one `{ path, owner, target, name }` per imported name, and one with no `name` for a default or `* as` import of the whole module ({@link importedNamesOf}). A type-only statement imports nothing that runs, a package's own name points back into it, and tests and fixtures ({@link TEST_OR_FIXTURE_PATH}) are no part of what the package's code uses, so none of them counts. Called by {@link workspaceShortfallsOf}. @param codeFiles - The explained code files: included code files no coverage exception covers. @example await workspaceImportsOf(packages, ['apps/app/src/day.ts'], textOf) // => [{ path: 'apps/app/src/day.ts', owner: app, target: shared, name: 'localDay' }] */
 async function workspaceImportsOf(packages, codeFiles, textOf) {

@@ -2804,3 +2804,116 @@ test('npm bench packages stay verified while Rust r#use, raw aliases, const-gene
     },
   )
 })
+
+// Value: protects=Astro components in npm workspaces: imports in leading `--- ... ---` frontmatter (including after `---` inside a template literal) and in client `<script>` blocks both owe an explanation, while sample import text in Astro markup, `<style>`, HTML comments, and `<script type="application/ld+json">` never triggers a false refusal; fails_when=`COMPONENT_FILE` omits `.astro`, `scriptTextOf` fails to parse Astro frontmatter or breaks on inner `---`, or template markup leaks into `moduleStatementsOf`; why_new=Cycle 0183 Part 2 (P14 middleapi/orpc apps/content .astro support); seam=none (the real renderer); no_claim=Astro MDX files
+test('an Astro component owes a sentence for frontmatter and script workspace imports but not for template, comment, style, or JSON-LD text', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const astroFiles = {
+      ...WORKSPACE,
+      'apps/app/src/today.ts':
+        'export const today = (now: string): string => now.slice(0, 10)\n',
+      'apps/app/src/Guide.astro': [
+        '\uFEFF---',
+        'const sep = `',
+        '---',
+        '`',
+        "import { formatBanner } from '@acme/shared'",
+        'const banner = formatBanner(sep)',
+        '---',
+        '<article>',
+        "  <pre><code>import { fakeTemplateImport } from '@acme/shared'</code></pre>",
+        "  <!-- <script>import { fakeCommentImport } from '@acme/shared'</script> -->",
+        '</article>',
+        '<script type="application/ld+json">',
+        '{"sample": "import { fakeJsonImport } from \'@acme/shared\'"}',
+        '</script>',
+        '<script>',
+        '  const tag = "</script>"',
+        "  import { hydrateBanner } from '@acme/shared'",
+        '  hydrateBanner(tag)',
+        '</script>',
+        '<style>',
+        "  /* import { fakeStyleImport } from '@acme/shared' */",
+        '</style>',
+      ].join('\n'),
+    }
+    const unexplained = await manifestOf(root, astroFiles, [
+      SHARED_PAGE,
+      {
+        path: 'app.html',
+        text: 'The app renders documentation banners.',
+        cites: ['apps/app/src/today.ts', 'apps/app/src/Guide.astro'],
+      },
+      API_PAGE,
+    ])
+    const explained = await manifestOf(root, astroFiles, [
+      SHARED_PAGE,
+      {
+        path: 'app.html',
+        text: 'The app uses formatBanner from @acme/shared in its Astro page frontmatter and hydrateBanner in its client script.',
+        cites: ['apps/app/src/today.ts', 'apps/app/src/Guide.astro'],
+      },
+      API_PAGE,
+    ])
+
+    // Act
+    const refusedOutcome = await outcomeOf(unexplained, root)
+    const acceptedOutcome = await outcomeOf(explained, root)
+
+    // Assert
+    assert.equal(
+      refusedOutcome,
+      'apps/app imports @acme/shared (formatBanner, hydrateBanner), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
+    )
+    assert.equal(acceptedOutcome, 'rendered')
+  })
+})
+
+// Value: protects=Svelte components with `<script module>`, generic `<script lang="ts" generics="T extends Record<string, any>">`, and `"</script>"` inside strings/backticks: real script imports after string literals and generic attributes are detected while template markup imports are ignored; fails_when=`>` inside `generics="..."` or `</script>` inside a JS string ends the script scan early; why_new=Cycle 0183 Part 2; seam=none (the real renderer); no_claim=Svelte compiler runes
+test('a Svelte component detects imports across module and generic script blocks containing </script> strings while ignoring template samples', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await manifestOf(
+      root,
+      {
+        ...WORKSPACE,
+        'apps/app/src/today.ts':
+          'export const today = (now: string): string => now.slice(0, 10)\n',
+        'apps/app/src/Board.svelte': [
+          '<script module lang="ts">',
+          "  import { parseBoard } from '@acme/shared'",
+          '  export const init = () => parseBoard("ok")',
+          '</script>',
+          '<script lang="ts" generics="T extends Record<string, any>">',
+          '  const marker = `</script> ${"</script>"}`',
+          "  import { saveBoard } from '@acme/shared'",
+          '  export const run = (v: T) => saveBoard(marker, v)',
+          '</script>',
+          '<template>',
+          "  <script>import { fakeNested } from '@acme/shared'</script>",
+          "  <code>import { fakeTemplate } from '@acme/shared'</code>",
+          '</template>',
+        ].join('\n'),
+      },
+      [
+        SHARED_PAGE,
+        {
+          path: 'app.html',
+          text: 'The app renders the board.',
+          cites: ['apps/app/src/today.ts', 'apps/app/src/Board.svelte'],
+        },
+        API_PAGE,
+      ],
+    )
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+
+    // Assert
+    assert.equal(
+      outcome,
+      'apps/app imports @acme/shared (parseBoard, saveBoard), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
+    )
+  })
+})

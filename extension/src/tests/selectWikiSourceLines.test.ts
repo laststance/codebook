@@ -2119,3 +2119,48 @@ test('declaresPriorityTerm and longFunctionWindowsOf recognize Rust declarations
     ],
   )
 })
+
+// Value: protects=SFC excerpt selection for `.svelte`, `.vue`, and `.astro` components: fake declarations inside `<template>` never win declaration bonus or form fake code units, while real declarations in a second `<script>` block or Astro frontmatter keep exact physical line indices; fails_when=selectWikiSourceLines treats template text as declarations or shifts line indices across script blocks; why_new=Cycle 0183 Part 2 (Codex plan review item 9); seam=none; no_claim=HTML/template AST parsing
+test('selectWikiSourceLines ignores fake declarations in SFC templates and preserves physical lines in second script blocks', () => {
+  // Arrange: 95-line Svelte component with `<script module>`, second `<script>`, and fake declaration in template markup.
+  const lines = [
+    '<script module lang="ts">',
+    '  export const VERSION = 1',
+    '</script>',
+    '',
+    '<script lang="ts">',
+    '  /** Computes the final discount total. */',
+    '  export function computeDiscount(price: number) {',
+    '    const reduced = price * 0.9',
+    '    return Math.round(reduced)',
+    '  }',
+    '</script>',
+    '',
+    '<template>',
+    '  function computeDiscount(fake: number) {',
+    '    return fake',
+    '  }',
+    '</template>',
+    ...Array.from(
+      { length: 90 },
+      (_, index) => `<p>discount note ${index} computeDiscount</p>`,
+    ),
+  ]
+
+  // Act
+  const selected = selectWikiSourceLines(
+    lines,
+    ['discount'],
+    ['computediscount'],
+    'src/Pricing.svelte',
+  )
+
+  // Assert: the real second-`<script>` unit (0-based 5..9 = physical 1-based lines 6..10) is selected whole, while fake template body lines (14, 15) are not pulled as a declaration unit.
+  for (const physicalIndex of [5, 6, 7, 8, 9])
+    assert.ok(
+      selected.includes(physicalIndex),
+      `expected second-<script> physical line ${physicalIndex + 1} to be selected`,
+    )
+  assert.equal(selected.includes(14), false)
+  assert.equal(selected.includes(15), false)
+})

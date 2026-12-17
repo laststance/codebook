@@ -3,6 +3,12 @@ import {
   WIKI_CONTEXT_UNIT_LINE_LIMIT,
 } from '../constants'
 
+import {
+  resolveComponentScriptBlocks,
+  type ComponentScriptBlock,
+  type ComponentScriptScope,
+} from './componentScriptLines'
+
 /** A line that begins a JS/TS `function`, `class`, `interface`, `enum`, `namespace`, `module` or `type` declaration, or a Rust `fn`, `struct`, `enum`, `trait`, `impl`, `mod`, `macro_rules!`, `pub type`, `pub const` or typed `static` declaration. */
 const DECLARATION_START =
   /^(?:(?:export|default|declare|abstract|async|const)\s+)*(?:function|class|interface|enum|namespace|module|type)\b|^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|const|async|unsafe|extern(?:\s+"[^"]*")?)\s+)*(?:fn|struct|trait|impl|mod)\b|^pub(?:\s*\([^)]*\))?\s+(?:enum|type|const)\b|^(?:pub(?:\s*\([^)]*\))?\s+)?static\s+(?:mut\s+)?[A-Za-z_]\w*\s*:|^macro_rules!\s/
@@ -383,15 +389,44 @@ function declarationLineOf(
 }
 
 /**
+ * Runs a unit or declaration lookup inside the SFC script block enclosing `anchor`, translating local block indices back to exact 0-based physical file lines.
+ * Returns `{ handled: false }` for non-SFC sources so normal full-file parsing runs unchanged.
+ * Called by {@link codeUnitOfLine}, {@link longDeclarationHeadOfLine}, and {@link enclosingLongDeclarationOf}.
+ *
+ * @param lines - Complete physical source lines.
+ * @param anchor - Zero-based physical anchor line index.
+ * @param scope - Optional SFC file path or pre-extracted script blocks.
+ * @param run - Callback executed against a matching script block and its block-local anchor index.
+ * @returns Whether the lookup was scoped to SFC blocks and its mapped result (`undefined` for template/style lines).
+ */
+function mapComponentBlocks<T>(
+  lines: readonly string[],
+  anchor: number,
+  scope: ComponentScriptScope | undefined,
+  run: (block: ComponentScriptBlock, localAnchor: number) => T | undefined,
+): { handled: true; result: T | undefined } | { handled: false } {
+  const blocks = resolveComponentScriptBlocks(lines, scope)
+  if (!blocks) return { handled: false }
+  for (const block of blocks) {
+    if (anchor < block.startLine || anchor > block.endLine) continue
+    const result = run(block, anchor - block.startLine)
+    if (result !== undefined) return { handled: true, result }
+  }
+  return { handled: true, result: undefined }
+}
+
+/**
  * Finds the lines of the code unit a line of a long source belongs to, so a Wiki question's excerpt carries a whole function, class or object instead of one line of it.
  * A line inside a comment brings the declaration the comment documents, with its brace block; a code line that begins a declaration, or opens a brace block other than a control-flow statement, brings that declaration and its block. The comment directly above the declaration (past one-line decorators) comes too when both fit in {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines; otherwise the anchor line comes with the declaration alone.
+ * When `componentScope` names a `.svelte`, `.vue`, or `.astro` file (or supplies its pre-extracted script blocks), the search stays strictly within the enclosing `<script>` or Astro frontmatter block and returns exact 0-based physical line indices, returning `undefined` for template or `<style>` lines.
  * Why: Cycle 0122 (F3) — the excerpt of P03's `createStore.ts` held the doc comments that matched a question and not the function body that answered it, so the editor model called the behavior unknown.
  * Called by {@link selectWikiSourceLines} for each ranked anchor of a source longer than its excerpt budget.
  * @param lines - Complete verified source, indexed from zero.
  * @param anchor - A zero-based line that holds a question word or a route identifier.
+ * @param componentScope - Optional SFC file path or pre-extracted script blocks.
  * @returns
  * - The unit's zero-based lines in order, the anchor included
- * - `undefined` when the anchor documents or begins no declaration, the declaration's block does not close at its indentation, or the unit (a detached anchor line included) passes {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines
+ * - `undefined` when the anchor lies outside SFC script blocks, documents or begins no declaration, the declaration's block does not close at its indentation, or the unit (a detached anchor line included) passes {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines
  * @example
  * codeUnitOfLine(['/**', ' * Sends the state once.', ' *\/', 'subscribe(observer) {', '  observer.next(state)', '},'], 1)
  * // => [0, 1, 2, 3, 4, 5]
@@ -400,7 +435,18 @@ function declarationLineOf(
 export function codeUnitOfLine(
   lines: readonly string[],
   anchor: number,
+  componentScope?: ComponentScriptScope,
 ): number[] | undefined {
+  const scoped = mapComponentBlocks(
+    lines,
+    anchor,
+    componentScope,
+    (block, localAnchor) =>
+      codeUnitOfLine(block.lines, localAnchor)?.map(
+        (index) => index + block.startLine,
+      ),
+  )
+  if (scoped.handled) return scoped.result
   const comment = commentAround(lines, anchor)
   const declarationLine = declarationLineOf(lines, anchor, comment)
   if (declarationLine === undefined) return undefined
@@ -441,7 +487,18 @@ export function codeUnitOfLine(
 export function longDeclarationHeadOfLine(
   lines: readonly string[],
   anchor: number,
+  componentScope?: ComponentScriptScope,
 ): number[] | undefined {
+  const scoped = mapComponentBlocks(
+    lines,
+    anchor,
+    componentScope,
+    (block, localAnchor) =>
+      longDeclarationHeadOfLine(block.lines, localAnchor)?.map(
+        (index) => index + block.startLine,
+      ),
+  )
+  if (scoped.handled) return scoped.result
   if (commentAround(lines, anchor)) return undefined
   const declarationLine = declarationLineOf(lines, anchor, undefined)
   if (declarationLine === undefined) return undefined
@@ -555,7 +612,23 @@ function signatureStartOf(
 export function enclosingLongDeclarationOf(
   lines: readonly string[],
   anchor: number,
+  componentScope?: ComponentScriptScope,
 ): LineRange | undefined {
+  const scoped = mapComponentBlocks(
+    lines,
+    anchor,
+    componentScope,
+    (block, localAnchor) => {
+      const range = enclosingLongDeclarationOf(block.lines, localAnchor)
+      return range
+        ? {
+            first: range.first + block.startLine,
+            last: range.last + block.startLine,
+          }
+        : undefined
+    },
+  )
+  if (scoped.handled) return scoped.result
   let bound = indentationOf(lines[anchor]!)
   for (let index = anchor - 1; index >= 0 && bound > 0; index--) {
     const line = lines[index]!

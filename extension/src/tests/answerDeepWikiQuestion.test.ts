@@ -2415,3 +2415,148 @@ test('Wiki question naming a multi-file Rust src/bin/<name>/main.rs resolves cra
     'multi-file src/bin/<name>/main.rs does not resolve crate:: to parent src/',
   )
 })
+
+// Value: protects=browser Wiki Q&A over `.svelte`, `.vue`, and `.astro` components: admits SFC sources, preserves exact 1-based physical line numbers across `<script module>` + `<script>` and Astro `--- ... ---` frontmatter, resolves local relative imports from scripts/frontmatter (including explicit `.svelte`/`.astro` and ESM `.js` -> `.ts` specifiers), and ignores fake imports inside `<template>` markup; fails_when=`answerDeepWikiQuestionWithPrompt` rejects SFC extensions, shifts line numbers, misses explicit SFC/ESM local imports, or follows fake template imports; why_new=Cycle 0183 Part 2; seam=a stub request function stands in for the editor model; no_claim=real LLM answer accuracy
+test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-script physical line numbers, and follows only script/frontmatter local imports', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-sfc-qa-'))
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const files: Record<string, string> = {
+    'src/aaa_01.ts': 'export const pad1 = 1\n',
+    'src/aaa_02.ts': 'export const pad2 = 2\n',
+    'src/aaa_03.ts': 'export const pad3 = 3\n',
+    'src/aaa_04.ts': 'export const pad4 = 4\n',
+    'src/aaa_05.ts': 'export const pad5 = 5\n',
+    'src/aaa_06.ts': 'export const pad6 = 6\n',
+    'src/components/Order.svelte': [
+      '<script module lang="ts">',
+      "  import { formatCents } from '../utils/format.js'",
+      '  export function displayPrice(cents: number) {',
+      '    return formatCents(cents)',
+      '  }',
+      '</script>',
+      '',
+      '<script lang="ts">',
+      "  import Badge from './Badge.svelte'",
+      '  export function submitOrder(total: number) {',
+      '    return displayPrice(total)',
+      '  }',
+      '</script>',
+      '<template>',
+      "  <code>import { fakeOnly } from '../utils/fake'</code>",
+      '  function fakeInTemplate() { return 0 }',
+      '</template>',
+    ].join('\n'),
+    'src/components/Badge.svelte':
+      '<script lang="ts">\nexport const badgeKind = "paid"\n</script>\n',
+    'src/utils/format.ts':
+      'export function formatCents(cents: number) {\n  return `$${cents}`\n}\n',
+    'src/utils/fake.ts': 'export const fakeOnly = true\n',
+    'src/pages/Guide.astro': [
+      '---',
+      "import Layout from '../layouts/Layout.astro'",
+      'export function loadGuide() {',
+      '  return Layout',
+      '}',
+      '---',
+      '<main>',
+      "  <pre>import { fakeOnly } from '../utils/fake'</pre>",
+      '</main>',
+      '<script>',
+      '  export function hydrateGuide() {',
+      '    return true',
+      '  }',
+      '</script>',
+    ].join('\n'),
+    'src/layouts/Layout.astro':
+      '---\nexport const layoutName = "docs"\n---\n<slot />\n',
+  }
+  await Promise.all(
+    Object.entries(files).map(async ([relativePath, content]) => {
+      const fullPath = join(root, relativePath)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, content)
+    }),
+  )
+  const sources = Object.entries(files).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+
+  // Act: ask about the Svelte component (citing line 10 in the second `<script>` block) and about the Astro page (citing line 11 in client `<script>`).
+  let sveltePrompt = ''
+  const svelteAnswer = await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      sveltePrompt = received
+      return JSON.stringify({
+        answer:
+          'submitOrder in src/components/Order.svelte calls displayPrice.',
+        citations: [{ id: 'S1', line: 10 }],
+      })
+    },
+    root,
+    sources,
+    'Explain src/components/Order.svelte',
+    'vscode',
+  )
+  let astroPrompt = ''
+  const astroAnswer = await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      astroPrompt = received
+      return JSON.stringify({
+        answer:
+          'hydrateGuide in src/pages/Guide.astro initializes client state.',
+        citations: [{ id: 'S1', line: 11 }],
+      })
+    },
+    root,
+    sources,
+    'Explain src/pages/Guide.astro',
+    'vscode',
+  )
+
+  // Assert
+  assert.ok(
+    sveltePrompt.includes('10:   export function submitOrder(total: number) {'),
+    'Svelte excerpt preserves exact 1-based physical line 10 in the second <script> block',
+  )
+  assert.ok(
+    sveltePrompt.includes('src/utils/format.ts'),
+    'Svelte <script module> ESM .js import resolves to src/utils/format.ts',
+  )
+  assert.ok(
+    sveltePrompt.includes('src/components/Badge.svelte'),
+    'Svelte second <script> explicit .svelte import resolves to Badge.svelte',
+  )
+  assert.equal(
+    sveltePrompt.includes('src/utils/fake.ts'),
+    false,
+    'fake import inside Svelte <template> markup is ignored',
+  )
+  assert.equal(svelteAnswer.citations[0]!.path, 'src/components/Order.svelte')
+  assert.equal(svelteAnswer.citations[0]!.line, 10)
+  assert.ok(
+    astroPrompt.includes('11:   export function hydrateGuide() {'),
+    'Astro excerpt preserves exact 1-based physical line 11 in client <script>',
+  )
+  assert.ok(
+    astroPrompt.includes('src/layouts/Layout.astro'),
+    'Astro frontmatter explicit .astro import resolves to Layout.astro',
+  )
+  assert.equal(
+    astroPrompt.includes('src/utils/fake.ts'),
+    false,
+    'fake import inside Astro markup is ignored',
+  )
+  assert.equal(astroAnswer.citations[0]!.path, 'src/pages/Guide.astro')
+  assert.equal(astroAnswer.citations[0]!.line, 11)
+})
