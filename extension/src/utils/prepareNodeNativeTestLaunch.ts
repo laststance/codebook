@@ -19,6 +19,7 @@ import {
 import { escapeRegExp } from './escapeRegExp'
 import { nodeTestPlanChangedText } from './nodeTestPlanChangedText'
 import {
+  assertLiteralNodeNativeTestPath,
   findNodeNativeTestWorkingFolder,
   type NodeNativeTestExecutionPlan,
   type NodeNativeTestExecutionSummary,
@@ -38,7 +39,6 @@ export type PreparedNodeNativeTestLaunch = {
   execution: NodeNativeTestExecutionSummary
   testFile: string
   testTitles: string[]
-  sourceFile: string
   stops: CheckedNodeTestStop[]
   /** Full Node argv vector using `--inspect-brk=127.0.0.1:0` placeholder bound to a reserved port by {@link launchNodeTest}. */
   args: string[]
@@ -70,12 +70,10 @@ export async function verifyNodeNativeTestWorkingFolder(
     signal,
   )
   if (now === launch.workingFolder) return
-  throw new StudyError(
-    'INVALID_CONFIGURATION',
-    nodeTestPlanChangedText(
-      repositoryPosixPath(launch.workspace, launch.testFile),
-      `the nearest package.json is now in ${repositoryPosixPath(launch.workspace, now)}, not ${launch.execution.workingFolder}`,
-    ),
+  throw planChangedError(
+    launch.workspace,
+    launch.testFile,
+    `the nearest package.json is now in ${repositoryPosixPath(launch.workspace, now)}, not ${launch.execution.workingFolder}`,
   )
 }
 
@@ -143,20 +141,22 @@ export async function verifyNodeNativeTestFile(
 }
 
 /**
- * Builds the exact Node 24 CLI argv vector for an `adapter: "node-native"` run using ONLY the space-joined anchored `--test-name-pattern=^<escaped titles>$` and dual reporters (`spec` to `stdout`, bundled zero-dep NDJSON reporter to the private `0700` report file).
+ * Builds the exact Node 24 CLI argv vector for an `adapter: "node-native"` run using ONLY the space-joined anchored `--test-name-pattern=^<escaped titles>$`, dual reporters (`spec` to `stdout`, bundled zero-dep NDJSON reporter to the private `0700` report file), and a working-folder-relative `./` POSIX test path verified free of glob metacharacters.
  * Called by {@link prepareNodeNativeTestLaunch}.
  *
- * @param testFile - Canonical real path of the verified test file.
+ * @param testPath - Working-folder-relative POSIX path of the verified test file (for example `./scripts/rate.test.mts`).
  * @param testTitles - Enclosing suite titles followed by the leaf test title.
  * @param reportFile - Absolute path inside the run's private `0700` report folder.
  * @returns Node argv vector starting with `--inspect-brk=127.0.0.1:0`.
- * @example buildNodeNativeTestArgs('/repo/a.test.mts', ['A', 'B'], '/tmp/r/node-native-report.ndjson')
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when `testPath` contains Node glob metacharacters.
+ * @example buildNodeNativeTestArgs('./scripts/a.test.mts', ['A', 'B'], '/tmp/r/node-native-report.ndjson')
  */
 export function buildNodeNativeTestArgs(
-  testFile: string,
+  testPath: string,
   testTitles: readonly string[],
   reportFile: string,
 ): string[] {
+  assertLiteralNodeNativeTestPath(testPath)
   // Use ONLY space-joined `^A B$` (never union `^(?:A|A B)$`, which would run sibling tests inside describe('A')).
   const pattern = `^${testTitles.map(escapeRegExp).join(' ')}$`
   return [
@@ -172,7 +172,7 @@ export function buildNodeNativeTestArgs(
     '--test-reporter-destination=stdout',
     `--test-reporter=${NODE_NATIVE_TEST_REPORTER_URL}`,
     `--test-reporter-destination=${reportFile}`,
-    testFile,
+    testPath,
   ]
 }
 
@@ -200,13 +200,19 @@ export async function prepareNodeNativeTestLaunch(
     configuration,
   )
   if (testFile !== plan.testFile)
-    throw new StudyError(
-      'INVALID_CONFIGURATION',
-      nodeTestPlanChangedText(
-        repositoryPosixPath(root, plan.testFile),
-        `the test file path ${configuration.testFile} now leads to ${repositoryPosixPath(root, testFile)}`,
-      ),
+    throw planChangedError(
+      root,
+      plan.testFile,
+      `the test file path ${configuration.testFile} now leads to ${repositoryPosixPath(root, testFile)}`,
     )
+  const testPath = `./${repositoryPosixPath(plan.workingFolder, testFile)}`
+  if (testPath !== plan.testPath)
+    throw planChangedError(
+      root,
+      testFile,
+      `the test file is now ${testPath} from ${plan.summary.workingFolder}, not ${plan.testPath}`,
+    )
+  assertLiteralNodeNativeTestPath(testPath)
   const checkTarget = {
     workspace: root,
     workingFolder: plan.workingFolder,
@@ -231,9 +237,8 @@ export async function prepareNodeNativeTestLaunch(
     execution: plan.summary,
     testFile,
     testTitles,
-    sourceFile: stops[0]!.file,
     stops,
-    args: buildNodeNativeTestArgs(testFile, testTitles, report.file),
+    args: buildNodeNativeTestArgs(testPath, testTitles, report.file),
     report,
     windowToken: randomUUID().replaceAll('-', ''),
   }

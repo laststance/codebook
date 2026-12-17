@@ -3,6 +3,7 @@ import {
   NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
   NODE_NATIVE_TEST_REPORT_LIMIT_BYTES,
   NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
+  nodeNativeTestGlobPathRefusalText,
   severalNodeNativeTestsEnteredText,
   unconfirmedNodeNativeTestWindowText,
 } from './nodeTestNativeConstants'
@@ -27,7 +28,7 @@ export function nodeTestNativeHelp() {
     prerequisite:
       'External Node.js 24 or later (codebook.nodeExecutable) and the native debugger; no Vitest installation or Bun runtime is required. Native Node 24 type stripping supports erasable TypeScript syntax (.ts, .mts, .cts) directly without tsx.',
     command:
-      "Codebook runs `node --inspect-brk=127.0.0.1:<port> --require <baselineTierOff> --import <nodeNativeTestBootstrap> --test --test-isolation=none --test-name-pattern=^<space-joined-escaped-titles>$ --test-reporter=spec --test-reporter-destination=stdout --test-reporter=<nodeNativeTestReporter> --test-reporter-destination=<private-0700-report> <canonicalTestFile>` with Codebook's restricted test environment (CI=true, NODE_ENV=test) in an owned process group.",
+      "Codebook runs `node --inspect-brk=127.0.0.1:<port> --require <baselineTierOff> --import <nodeNativeTestBootstrap> --test --test-isolation=none --test-name-pattern=^<space-joined-escaped-titles>$ --test-reporter=spec --test-reporter-destination=stdout --test-reporter=<nodeNativeTestReporter> --test-reporter-destination=<private-0700-report> ./<testPath>` with Codebook's restricted test environment (CI=true, NODE_ENV=test) in an owned process group.",
     titlePattern: `testTitles lists every enclosing describe()/suite() title, outermost first, followed by the leaf it()/test() title. Codebook joins them with a single space, escapes regular-expression metacharacters, and anchors both ends (^…$) because Node's testMatchesPattern joins ancestor titles with spaces. Imperative nested t.test() subtests inside test() are skipped with 0 matches when the parent test() title does not match ^…$; cite a standalone top-level test() or group tests with describe()/suite(). Because Node has no dry-run listing, colliding titles (such as describe("A") > it("B") beside top-level it("A B")) both run and are detected and rejected after execution from the private NDJSON report ("${NODE_NATIVE_REPORT_REFUSAL.severalTests('<N>', '<testFile>', '<their title paths>')}"), withdrawing stop attribution.`,
     refusals: [
       {
@@ -52,6 +53,11 @@ export function nodeTestNativeHelp() {
         code: 'INVALID_CONFIGURATION',
         when: 'the working folder or cited test file (canonical path or SHA-256) changed between planning and launch',
         message: nodeTestPlanChangedText('<testFile>', '<what changed>'),
+      },
+      {
+        code: 'INVALID_CONFIGURATION',
+        when: 'the test file path relative to its working folder contains Node glob metacharacters (*, ?, [, ], \\, {, or })',
+        message: nodeNativeTestGlobPathRefusalText('./<testPath>'),
       },
     ],
     results: [

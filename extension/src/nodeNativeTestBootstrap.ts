@@ -4,11 +4,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { realpathSync } from 'node:fs'
 import { Module, registerHooks } from 'node:module'
+import { basename } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import {
   NODE_NATIVE_TEST_BOOTSTRAP_FILE_NAME,
   NODE_NATIVE_TEST_CALLSITE_SYMBOL,
+  NODE_NATIVE_TEST_REPORTER_FILE_NAME,
   NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE,
   nodeNativeTestWindowGlobalName,
   type NodeNativeCallSite,
@@ -18,24 +20,54 @@ import {
 } from './nodeTestNativeConstants'
 import { forgetOwnPreloadEntries } from './runtimeSupport/forgetOwnPreloadEntries'
 
+/** Virtual ESM URL returned by `registerHooks.resolve` for intercepted `'node:test'` imports. */
+const NODE_NATIVE_TEST_SHIM_ESM_URL = 'node:test?codebook-shim=esm'
+
+/** Virtual CJS URL returned by `registerHooks.resolve` for intercepted `'node:test'` requires so `require.resolve('node:test')` never exposes `__filename`. */
+const NODE_NATIVE_TEST_SHIM_CJS_URL = 'node:test?codebook-shim=cjs'
+
+/** Regex literal syntax accepted by Node's `--test-name-pattern` (e.g. `/foo/i`). */
+const REGEX_LITERAL_PATTERN = /^\/(.*)\/([a-z]*)$/s
+
 type UnknownFn = (...args: unknown[]) => unknown
 
 type WindowEntry = {
   phase: NodeNativeTestWindowPhase
   titlePath: string[]
+  open: boolean
+}
+
+type PendingSuiteEntry = {
+  titlePath: string[]
+  location: NodeNativeCallSite | undefined
+  parent: PendingSuiteEntry | undefined
+  orderPath: readonly number[]
+  matchedByPattern: boolean
+  promoted: boolean
 }
 
 type RegistrationEntry = {
   suitePath: string[]
   inSuiteBody: boolean
+  pendingSuite: PendingSuiteEntry | undefined
+  matchedByPattern: boolean
+}
+
+type QueuedCallSite = {
+  orderPath: readonly number[]
+  location: NodeNativeCallSite
 }
 
 type BootstrapState = {
   realNodeTest: Record<string, unknown> & UnknownFn
   windowStore: AsyncLocalStorage<WindowEntry>
   registrationStore: AsyncLocalStorage<RegistrationEntry>
-  callSites: Map<string, NodeNativeCallSite[]>
+  callSites: Map<string, QueuedCallSite[]>
+  topLevelHookSites: NodeNativeCallSite[]
+  failedTopLevelHookSites: NodeNativeCallSite[]
+  namePatterns: readonly RegExp[]
   skipFiles: ReadonlySet<string>
+  registrationSequence: number
   registrationsCount: number
   testsEntered: number
 }
@@ -98,13 +130,154 @@ function clearModulePathCache(filenames: ReadonlySet<unknown>): void {
 }
 
 /**
- * Removes preload `--import` arguments and CJS module cache entries so user code and child processes do not see the bootstrap path.
+ * Matches one CLI flag in `argv` at `index` in either `--flag=value` or spaced `--flag value` form.
+ * Called by {@link stripOwnReporterExecArgv} and {@link readTestNamePatterns}.
+ *
+ * @param argv - Argument array to inspect.
+ * @param index - Current entry index.
+ * @param flagName - Exact flag prefix including leading dashes (for example `--test-reporter`).
+ * @returns Extracted value and consumed entry count (`1` or `2`), or `undefined` when not matched.
+ * @example matchExecArgvFlag(['--test-reporter=spec'], 0, '--test-reporter') // => { value: 'spec', consumed: 1 }
+ */
+function matchExecArgvFlag(
+  argv: readonly string[],
+  index: number,
+  flagName: string,
+): { value: string; consumed: number } | undefined {
+  const entry = argv[index]
+  if (entry === undefined) return undefined
+  if (entry.startsWith(`${flagName}=`))
+    return { value: entry.slice(flagName.length + 1), consumed: 1 }
+  if (entry === flagName && index + 1 < argv.length)
+    return { value: argv[index + 1]!, consumed: 2 }
+  return undefined
+}
+
+/**
+ * Tells whether a `--test-reporter` flag value refers to Codebook's own bundled NDJSON reporter file.
+ * Called by {@link stripOwnReporterExecArgv}.
+ *
+ * @param rawValue - Value following `--test-reporter=` or `--test-reporter`.
+ * @param reporterFileName - Expected basename (`nodeNativeTestReporter.js`).
+ * @returns `true` when `rawValue` points to the bundled reporter.
+ * @example isOwnReporterValue('file:///ext/dist/nodeNativeTestReporter.js', 'nodeNativeTestReporter.js') // => true
+ */
+function isOwnReporterValue(
+  rawValue: string,
+  reporterFileName: string,
+): boolean {
+  let normalized = rawValue
+  if (rawValue.startsWith('file://')) {
+    try {
+      normalized = fileURLToPath(rawValue)
+    } catch {
+      normalized = rawValue
+    }
+  }
+  return basename(normalized) === reporterFileName
+}
+
+/**
+ * Strips `--test-reporter=<...nodeNativeTestReporter.js>` and its immediately following `--test-reporter-destination=...` entry from `process.execArgv` so forked children never write into the parent's private NDJSON report and user code cannot read the private report or extension path.
+ * Called by {@link erasePreloadTraces}.
+ *
+ * @param reporterFileName - Basename of Codebook's bundled reporter (`nodeNativeTestReporter.js`).
+ * @example stripOwnReporterExecArgv('nodeNativeTestReporter.js')
+ */
+function stripOwnReporterExecArgv(reporterFileName: string): void {
+  const argv = process.execArgv
+  const kept: string[] = []
+  let index = 0
+  while (index < argv.length) {
+    const reporter = matchExecArgvFlag(argv, index, '--test-reporter')
+    if (reporter && isOwnReporterValue(reporter.value, reporterFileName)) {
+      index += reporter.consumed
+      const destination = matchExecArgvFlag(
+        argv,
+        index,
+        '--test-reporter-destination',
+      )
+      if (destination) index += destination.consumed
+      continue
+    }
+    kept.push(argv[index]!)
+    index += 1
+  }
+  argv.splice(0, argv.length, ...kept)
+}
+
+/**
+ * Compiles one `--test-name-pattern` CLI value into a stateless `RegExp`, matching Node 24's `/pattern/flags` and raw string rules.
+ * Called by {@link readTestNamePatterns}.
+ *
+ * @param rawPattern - Raw `--test-name-pattern` argument value.
+ * @returns Compiled `RegExp`, or `undefined` when invalid.
+ * @example compileNamePattern('^A B$') // => /^A B$/
+ */
+function compileNamePattern(rawPattern: string): RegExp | undefined {
+  const literalMatch = REGEX_LITERAL_PATTERN.exec(rawPattern)
+  try {
+    if (literalMatch) {
+      const safeFlags = literalMatch[2]!.replace(/[gy]/g, '')
+      return new RegExp(literalMatch[1]!, safeFlags)
+    }
+    return new RegExp(rawPattern)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Reads all `--test-name-pattern` arguments from `argv` so registration call-site tracking matches Node 24's exact filtering.
+ * Called once during {@link installBootstrap} before user code runs.
+ *
+ * @param argv - `process.execArgv` entries.
+ * @returns Array of compiled patterns (empty when no pattern filter was passed).
+ * @example readTestNamePatterns(['--test-name-pattern=^A B$']) // => [/^A B$/]
+ */
+function readTestNamePatterns(argv: readonly string[]): RegExp[] {
+  const patterns: RegExp[] = []
+  let index = 0
+  while (index < argv.length) {
+    const matched = matchExecArgvFlag(argv, index, '--test-name-pattern')
+    if (matched) {
+      const compiled = compileNamePattern(matched.value)
+      if (compiled) patterns.push(compiled)
+      index += matched.consumed
+      continue
+    }
+    index += 1
+  }
+  return patterns
+}
+
+/**
+ * Checks whether a space-joined `titlePath` matches at least one active `--test-name-pattern` (or always returns `true` when no pattern was passed).
+ * Called by {@link wrapSuiteRegistration} and {@link wrapLeafRegistration}.
+ *
+ * @param patterns - Compiled `--test-name-pattern` list.
+ * @param titlePath - Full enclosing suite + item title path.
+ * @returns `true` when Node's runner will include this item by name pattern.
+ * @example matchesNamePatterns([/^S cited$/], ['S', 'cited']) // => true
+ */
+function matchesNamePatterns(
+  patterns: readonly RegExp[],
+  titlePath: readonly string[],
+): boolean {
+  if (patterns.length === 0) return true
+  const joinedTitle = titlePath.join(' ')
+  return patterns.some((pattern) => pattern.test(joinedTitle))
+}
+
+/**
+ * Removes preload `--import` arguments, private `--test-reporter` / `--test-reporter-destination` arguments, and CJS module cache entries so user code and forked child processes do not see the bootstrap or private report paths.
  * Called once during preload initialization after `registerHooks` is active.
  *
  * @example erasePreloadTraces()
  */
 function erasePreloadTraces(): void {
   forgetOwnPreloadEntries(NODE_NATIVE_TEST_BOOTSTRAP_FILE_NAME)
+  stripOwnReporterExecArgv(NODE_NATIVE_TEST_REPORTER_FILE_NAME)
   const preloadEntries = [module, ...module.children]
   const filenames = new Set<unknown>()
   for (const entry of preloadEntries) {
@@ -179,7 +352,11 @@ function callSiteFromFrame(
   if (file === undefined) return undefined
   const line = frame.getLineNumber()
   const column = frame.getColumnNumber()
-  return line === null || column === null ? undefined : { file, line, column }
+  const validLine =
+    typeof line === 'number' && Number.isInteger(line) && line > 0
+  const validColumn =
+    typeof column === 'number' && Number.isInteger(column) && column > 0
+  return validLine && validColumn ? { file, line, column } : undefined
 }
 
 /**
@@ -233,19 +410,19 @@ function captureCallerLocation(
 }
 
 /**
- * Preserves the exact parameter arity (`0`, `1`, or `2`) of a `node:test` test or hook callback so callback-style `(t, done)` tests keep identical runner semantics.
- * Called when wrapping suite, test, and hook callbacks.
+ * Creates a wrapper function with parameter arity `0`, `1`, or `2` delegating to `invoke`.
+ * Called by {@link wrapWithArity}.
  *
- * @param original - User callback passed to `node:test`.
- * @param invoke - Wrapper invoking `original` inside the desired `AsyncLocalStorage` context.
- * @returns Function whose `.length` matches `node:test`'s arity thresholds (`0`, `1`, or `2`).
- * @example wrapWithArity(fn, (self, args) => Reflect.apply(fn, self, args))
+ * @param arity - Original callback `.length`.
+ * @param invoke - Invocation handler receiving `(thisArg, args)`.
+ * @returns Function matching `node:test`'s arity threshold.
+ * @example createArityWrapper(2, (self, args) => Reflect.apply(fn, self, args))
  */
-function wrapWithArity(
-  original: UnknownFn,
+function createArityWrapper(
+  arity: number,
   invoke: (thisArg: unknown, args: unknown[]) => unknown,
 ): UnknownFn {
-  if (original.length >= 2)
+  if (arity >= 2)
     return function codebookWrappedDoneCallback(
       this: unknown,
       first: unknown,
@@ -254,7 +431,7 @@ function wrapWithArity(
     ): unknown {
       return invoke(this, [first, done, ...rest])
     }
-  if (original.length === 1)
+  if (arity === 1)
     return function codebookWrappedContextCallback(
       this: unknown,
       first: unknown,
@@ -268,6 +445,27 @@ function wrapWithArity(
   ): unknown {
     return invoke(this, args)
   }
+}
+
+/**
+ * Preserves the exact parameter arity (`0`, `1`, or `2`) and function `.name` of a `node:test` test, suite, or hook callback so callback-style `(t, done)` tests and named-function titles (`test(function myTest() {})`) keep identical runner semantics.
+ * Called when wrapping suite, test, and hook callbacks.
+ *
+ * @param original - User callback passed to `node:test`.
+ * @param invoke - Wrapper invoking `original` inside the desired `AsyncLocalStorage` context.
+ * @returns Function whose `.length` and `.name` match `original`.
+ * @example wrapWithArity(fn, (self, args) => Reflect.apply(fn, self, args))
+ */
+function wrapWithArity(
+  original: UnknownFn,
+  invoke: (thisArg: unknown, args: unknown[]) => unknown,
+): UnknownFn {
+  const wrapped = createArityWrapper(original.length, invoke)
+  Object.defineProperty(wrapped, 'name', {
+    value: original.name,
+    configurable: true,
+  })
+  return wrapped
 }
 
 /**
@@ -285,19 +483,19 @@ function findCallbackIndex(args: readonly unknown[]): number {
 }
 
 /**
- * Resolves the display title of a `node:test` suite or test from its first argument or callback name.
+ * Resolves the display title of a `node:test` suite or test from its first non-empty string argument or callback name.
  * Called by {@link extractTestArguments}.
  *
  * @param firstArg - First argument passed to `describe`/`it`/`test`.
  * @param fn - Optional callback function.
  * @returns Title string.
- * @example resolveTestTitle('adds', undefined) // => 'adds'
+ * @example resolveTestTitle('', function myFn() {}) // => 'myFn'
  */
 function resolveTestTitle(
   firstArg: unknown,
   fn: UnknownFn | undefined,
 ): string {
-  if (typeof firstArg === 'string') return firstArg
+  if (typeof firstArg === 'string' && firstArg.length > 0) return firstArg
   if (fn?.name) return fn.name
   return '<anonymous>'
 }
@@ -321,24 +519,200 @@ function extractTestArguments(args: readonly unknown[]): {
 }
 
 /**
- * Appends a recovered caller location to the FIFO queue keyed by `titlePath` for `nodeNativeTestReporter.ts`.
- * Called by {@link wrapSuiteRegistration} and {@link wrapLeafRegistration}.
+ * Tells whether a returned callback value is a Promise/thenable whose settlement closes an async window or suite registration body.
+ * Called by {@link runInWindow} and {@link runWrappedSuiteBody}.
+ *
+ * @param value - Value returned by a user callback.
+ * @returns `true` when `value` exposes a callable `.then`.
+ * @example isThenable(Promise.resolve()) // => true
+ */
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof Reflect.get(value, 'then') === 'function'
+  )
+}
+
+/**
+ * Wraps the `done` callback argument (`cbArgs[1]`) of an arity-2 `node:test` callback so completion runs `onFinish` once before delegating to Node's real `done`.
+ * Called by {@link runInWindow} and {@link runWrappedSuiteBody}.
+ *
+ * @param cbArgs - Runtime arguments passed by `node:test` (`[t, done, ...]`).
+ * @param onFinish - Hook notified with `done`'s first error argument before delegating.
+ * @returns Cloned argument array with a wrapped `done` callback.
+ * @example wrapDoneArgument([t, done], () => { entry.open = false })
+ */
+function wrapDoneArgument(
+  cbArgs: readonly unknown[],
+  onFinish: (error: unknown) => void,
+): unknown[] {
+  const originalDone = cbArgs[1] as UnknownFn
+  const nextArgs = [...cbArgs]
+  let finished = false
+  nextArgs[1] = function codebookWrappedDone(
+    this: unknown,
+    ...doneArgs: unknown[]
+  ): unknown {
+    if (!finished) {
+      finished = true
+      onFinish(doneArgs[0])
+    }
+    return Reflect.apply(originalDone, this, doneArgs)
+  }
+  return nextArgs
+}
+
+/**
+ * Lexicographically compares two hierarchical registration order paths so call-site queues always match Node's suite/test emission order even when async `describe` blocks settle out of order.
+ * Called by {@link recordCallSite}.
+ *
+ * @param left - First registration order tuple.
+ * @param right - Second registration order tuple.
+ * @returns Negative when `left` precedes `right`, positive when it follows, or `0`.
+ * @example compareOrderPaths([1, 4], [2, 3]) // => -1
+ */
+function compareOrderPaths(
+  left: readonly number[],
+  right: readonly number[],
+): number {
+  const sharedLength = Math.min(left.length, right.length)
+  for (let index = 0; index < sharedLength; index += 1) {
+    const difference = left[index]! - right[index]!
+    if (difference !== 0) return difference
+  }
+  return left.length - right.length
+}
+
+/**
+ * Inserts a recovered caller location into the title-keyed queue in registration order for `nodeNativeTestReporter.ts`.
+ * Called by {@link promoteSuiteChain} and {@link wrapLeafRegistration}.
  *
  * @param state - Bootstrap state holding the call-site map.
  * @param titlePath - Full enclosing suite + item title path.
  * @param location - Caller site captured via V8 `CallSite`.
- * @example recordCallSite(state, ['A', 'B'], { file: '/repo/a.test.mts', line: 10, column: 3 })
+ * @param orderPath - Hierarchical registration sequence tuple.
+ * @example recordCallSite(state, ['A', 'B'], { file: '/repo/a.test.mts', line: 10, column: 3 }, [1, 2])
  */
 function recordCallSite(
   state: BootstrapState,
   titlePath: readonly string[],
   location: NodeNativeCallSite | undefined,
+  orderPath: readonly number[],
 ): void {
   if (!location) return
   const key = JSON.stringify(titlePath)
   const queue = state.callSites.get(key)
-  if (queue) queue.push(location)
-  else state.callSites.set(key, [location])
+  const queued: QueuedCallSite = { orderPath, location }
+  if (!queue) {
+    state.callSites.set(key, [queued])
+    return
+  }
+  const insertAt = queue.findIndex(
+    (existing) => compareOrderPaths(orderPath, existing.orderPath) < 0,
+  )
+  if (insertAt === -1) queue.push(queued)
+  else queue.splice(insertAt, 0, queued)
+}
+
+/**
+ * Promotes an enclosing chain of unpromoted suites into `state.callSites` outermost-first when the suite itself matches `--test-name-pattern`, a descendant matches, or the suite callback fails.
+ * Called by {@link wrapSuiteRegistration}, {@link runWrappedSuiteBody}, {@link settleSuitePromise}, and {@link wrapLeafRegistration}.
+ *
+ * @param state - Bootstrap state.
+ * @param suite - Innermost suite to promote along with unpromoted ancestors.
+ * @example promoteSuiteChain(state, pendingSuite)
+ */
+function promoteSuiteChain(
+  state: BootstrapState,
+  suite: PendingSuiteEntry | undefined,
+): void {
+  const chain: PendingSuiteEntry[] = []
+  let cursor = suite
+  while (cursor !== undefined && !cursor.promoted) {
+    chain.push(cursor)
+    cursor = cursor.parent
+  }
+  for (let index = chain.length - 1; index >= 0; index -= 1) {
+    const item = chain[index]!
+    item.promoted = true
+    recordCallSite(state, item.titlePath, item.location, item.orderPath)
+  }
+}
+
+/**
+ * Closes a `WindowEntry` once its returned thenable settles, invoking optional `onFailure` on rejection without swallowing the error.
+ * Called by {@link runInWindow}.
+ *
+ * @param thenable - Promise-like value returned by the test or hook callback.
+ * @param entry - Active {@link WindowEntry} to close on settlement.
+ * @param onFailure - Optional callback notified on rejection.
+ * @returns Promise preserving the original resolution or rejection.
+ * @example settleWindowPromise(result, entry)
+ */
+function settleWindowPromise(
+  thenable: PromiseLike<unknown>,
+  entry: WindowEntry,
+  onFailure?: () => void,
+): Promise<unknown> {
+  return Promise.resolve(thenable).then(
+    (resolved) => {
+      entry.open = false
+      return resolved
+    },
+    (rejection: unknown) => {
+      entry.open = false
+      onFailure?.()
+      throw rejection
+    },
+  )
+}
+
+/**
+ * Runs a leaf test or hook callback inside `windowStore` and guarantees `entry.open` flips to `false` on sync return/throw, wrapped `done` callback completion, or thenable settlement so dangling timers never inherit an open window.
+ * Called by {@link wrapHookArguments} and {@link runWrappedLeafBody}.
+ *
+ * @param state - Bootstrap state.
+ * @param entry - Newly created open {@link WindowEntry}.
+ * @param fn - Original user callback.
+ * @param cbArgs - Runtime arguments passed by `node:test`.
+ * @param invokeInStore - Invoker called inside `windowStore.run(entry, ...)`.
+ * @param onFailure - Optional callback invoked if the callback throws, rejects, or calls `done(error)`.
+ * @returns Original return value (or wrapped settlement promise for thenables).
+ * @example runInWindow(state, entry, fn, cbArgs, (args) => Reflect.apply(fn, thisArg, args))
+ */
+function runInWindow(
+  state: BootstrapState,
+  entry: WindowEntry,
+  fn: UnknownFn,
+  cbArgs: readonly unknown[],
+  invokeInStore: (effectiveArgs: readonly unknown[]) => unknown,
+  onFailure?: () => void,
+): unknown {
+  const hasDoneCallback = fn.length >= 2 && typeof cbArgs[1] === 'function'
+  const effectiveArgs = hasDoneCallback
+    ? wrapDoneArgument(cbArgs, (error) => {
+        entry.open = false
+        if (error !== undefined && error !== null) onFailure?.()
+      })
+    : cbArgs
+  let staysOpen = hasDoneCallback
+  try {
+    const result = state.windowStore.run(entry, () =>
+      invokeInStore(effectiveArgs),
+    )
+    if (!hasDoneCallback && isThenable(result)) {
+      staysOpen = true
+      return settleWindowPromise(result, entry, onFailure)
+    }
+    return result
+  } catch (error) {
+    entry.open = false
+    onFailure?.()
+    throw error
+  } finally {
+    if (!staysOpen) entry.open = false
+  }
 }
 
 /**
@@ -349,6 +723,7 @@ function recordCallSite(
  * @param args - Original hook call arguments.
  * @param phase - Hook phase (`'hook'`, `'beforeEach'`, `'afterEach'`).
  * @param suitePath - Enclosing suite title path.
+ * @param onFailure - Optional hook failure recorder for top-level `before`/`after` hooks.
  * @returns Argument array ready to delegate to `node:test`.
  * @example wrapHookArguments(state, args, 'beforeEach', ['A'])
  */
@@ -357,20 +732,51 @@ function wrapHookArguments(
   args: readonly unknown[],
   phase: 'hook' | 'beforeEach' | 'afterEach',
   suitePath: string[],
+  onFailure?: () => void,
 ): unknown[] {
   const nextArgs = [...args]
   const fn = nextArgs[0]
   if (typeof fn === 'function')
     nextArgs[0] = wrapWithArity(fn as UnknownFn, (thisArg, cbArgs) =>
-      state.windowStore.run({ phase, titlePath: suitePath }, () =>
-        Reflect.apply(fn as UnknownFn, thisArg, cbArgs),
+      runInWindow(
+        state,
+        { phase, titlePath: suitePath, open: true },
+        fn as UnknownFn,
+        cbArgs,
+        (effectiveArgs) =>
+          Reflect.apply(fn as UnknownFn, thisArg, effectiveArgs),
+        onFailure,
       ),
     )
   return nextArgs
 }
 
 /**
- * Wraps a `before`, `after`, `beforeEach`, or `afterEach` hook registration so the callback runs inside `windowStore` with its hook phase and enclosing suite path.
+ * Records a top-level `before`/`after` hook caller site and builds a failure callback that pushes that exact site onto `failedTopLevelHookSites` when the hook fails.
+ * Called by {@link wrapHookRegistration}.
+ *
+ * @param state - Bootstrap state.
+ * @param phase - Hook phase.
+ * @param isTopLevel - `true` when registered at module top level (no `fixedPath` and empty `suitePath`).
+ * @returns Failure recorder callback, or `undefined` for non-top-level or per-test hooks.
+ * @example registerTopLevelHookSite(state, 'hook', true)
+ */
+function registerTopLevelHookSite(
+  state: BootstrapState,
+  phase: 'hook' | 'beforeEach' | 'afterEach',
+  isTopLevel: boolean,
+): (() => void) | undefined {
+  if (phase !== 'hook' || !isTopLevel) return undefined
+  const location = captureCallerLocation(state.skipFiles)
+  if (!location) return undefined
+  state.topLevelHookSites.push(location)
+  return (): void => {
+    state.failedTopLevelHookSites.push(location)
+  }
+}
+
+/**
+ * Wraps a `before`, `after`, `beforeEach`, or `afterEach` hook registration so the callback runs inside `windowStore` with its hook phase and enclosing suite path, and records top-level `before`/`after` caller sites for `hookFailed` recovery.
  * Called for top-level hooks and `TestContext` hooks (`t.before`, `t.after`, `t.beforeEach`, `t.afterEach`).
  *
  * @param state - Bootstrap state.
@@ -394,7 +800,12 @@ function wrapHookRegistration(
     const suitePath = [
       ...(fixedPath ?? state.registrationStore.getStore()?.suitePath ?? []),
     ]
-    const nextArgs = wrapHookArguments(state, args, phase, suitePath)
+    const onFailure = registerTopLevelHookSite(
+      state,
+      phase,
+      fixedPath === undefined && suitePath.length === 0,
+    )
+    const nextArgs = wrapHookArguments(state, args, phase, suitePath, onFailure)
     return Reflect.apply(original, this, nextArgs)
   }
 }
@@ -490,36 +901,116 @@ function wrapTestContext(
 }
 
 /**
- * Replaces the suite callback in `args` with an arity-preserving wrapper running inside `registrationStore`.
+ * Clears `entry.inSuiteBody` once an async suite callback settles and promotes `pendingSuite` if it rejects so Node's failure event still recovers caller attribution.
+ * Called by {@link runWrappedSuiteBody}.
+ *
+ * @param thenable - Promise-like value returned by the suite callback.
+ * @param entry - Suite registration entry whose `inSuiteBody` flag closes on settlement.
+ * @param state - Bootstrap state.
+ * @param pendingSuite - Suite entry to promote on rejection.
+ * @returns Promise preserving the original resolution or rejection.
+ * @example settleSuitePromise(result, entry, state, pendingSuite)
+ */
+function settleSuitePromise(
+  thenable: PromiseLike<unknown>,
+  entry: RegistrationEntry,
+  state: BootstrapState,
+  pendingSuite: PendingSuiteEntry,
+): Promise<unknown> {
+  return Promise.resolve(thenable).then(
+    (resolved) => {
+      entry.inSuiteBody = false
+      return resolved
+    },
+    (rejection: unknown) => {
+      entry.inSuiteBody = false
+      promoteSuiteChain(state, pendingSuite)
+      throw rejection
+    },
+  )
+}
+
+/**
+ * Executes a `describe`/`suite` callback inside `registrationStore` and flips `entry.inSuiteBody` to `false` when the callback finishes (sync, `done`, or thenable) so child tests created via `process.getBuiltinModule('node:test')` never inherit `inSuiteBody: true`.
+ * Called by {@link wrapSuiteArguments}.
+ *
+ * @param state - Bootstrap state.
+ * @param fn - User suite callback.
+ * @param thisArg - Receiver `this`.
+ * @param cbArgs - Runtime arguments passed by `node:test`.
+ * @param pendingSuite - Pending suite registration descriptor.
+ * @returns Result returned by `fn`.
+ * @example runWrappedSuiteBody(state, fn, thisArg, cbArgs, pendingSuite)
+ */
+function runWrappedSuiteBody(
+  state: BootstrapState,
+  fn: UnknownFn,
+  thisArg: unknown,
+  cbArgs: readonly unknown[],
+  pendingSuite: PendingSuiteEntry,
+): unknown {
+  const entry: RegistrationEntry = {
+    suitePath: pendingSuite.titlePath,
+    inSuiteBody: true,
+    pendingSuite,
+    matchedByPattern: pendingSuite.matchedByPattern,
+  }
+  const hasDoneCallback = fn.length >= 2 && typeof cbArgs[1] === 'function'
+  const effectiveArgs = hasDoneCallback
+    ? wrapDoneArgument(cbArgs, (error) => {
+        entry.inSuiteBody = false
+        if (error !== undefined && error !== null)
+          promoteSuiteChain(state, pendingSuite)
+      })
+    : cbArgs
+  let staysOpen = hasDoneCallback
+  try {
+    const result = state.registrationStore.run(entry, () =>
+      Reflect.apply(fn, thisArg, effectiveArgs),
+    )
+    if (!hasDoneCallback && isThenable(result)) {
+      staysOpen = true
+      return settleSuitePromise(result, entry, state, pendingSuite)
+    }
+    return result
+  } catch (error) {
+    entry.inSuiteBody = false
+    promoteSuiteChain(state, pendingSuite)
+    throw error
+  } finally {
+    if (!staysOpen) entry.inSuiteBody = false
+  }
+}
+
+/**
+ * Replaces the suite callback in `args` with an arity- and name-preserving wrapper running inside `registrationStore`.
  * Called by {@link wrapSuiteRegistration}.
  *
  * @param state - Bootstrap state.
  * @param args - Original suite registration arguments.
  * @param fnIndex - Index of the suite callback, or `-1`.
  * @param fn - Suite callback if present.
- * @param suitePath - Enclosing suite title path including this suite.
+ * @param pendingSuite - Pending suite registration descriptor.
  * @returns Argument array ready to delegate to `node:test`.
- * @example wrapSuiteArguments(state, args, 1, fn, ['A'])
+ * @example wrapSuiteArguments(state, args, 1, fn, pendingSuite)
  */
 function wrapSuiteArguments(
   state: BootstrapState,
   args: readonly unknown[],
   fnIndex: number,
   fn: UnknownFn | undefined,
-  suitePath: string[],
+  pendingSuite: PendingSuiteEntry,
 ): unknown[] {
   const nextArgs = [...args]
   if (fn !== undefined && fnIndex >= 0)
     nextArgs[fnIndex] = wrapWithArity(fn, (thisArg, cbArgs) =>
-      state.registrationStore.run({ suitePath, inSuiteBody: true }, () =>
-        Reflect.apply(fn, thisArg, cbArgs),
-      ),
+      runWrappedSuiteBody(state, fn, thisArg, cbArgs, pendingSuite),
     )
   return nextArgs
 }
 
 /**
- * Wraps a `describe` or `suite` registration (including `.only`/`.skip`/`.todo`/`.expectFailure`) to track enclosing suite paths and caller sites while keeping suite-body execution in phase `'outside'`.
+ * Wraps a `describe` or `suite` registration (including `.only`/`.skip`/`.todo`/`.expectFailure`) to track enclosing suite paths and caller sites lazily (promoting call-sites only when the suite itself matches, a descendant matches, or the suite callback throws) while keeping suite-body execution in phase `'outside'`.
  * Called when building the wrapped `node:test` namespace.
  *
  * @param state - Bootstrap state.
@@ -537,18 +1028,33 @@ function wrapSuiteRegistration(
   ): unknown {
     state.registrationsCount += 1
     const { name, fnIndex, fn } = extractTestArguments(args)
-    const suitePath = [
-      ...(state.registrationStore.getStore()?.suitePath ?? []),
-      name,
+    const parentEntry = state.registrationStore.getStore()
+    const parentSuite = parentEntry?.pendingSuite
+    const suitePath = [...(parentEntry?.suitePath ?? []), name]
+    state.registrationSequence += 1
+    const orderPath = [
+      ...(parentSuite?.orderPath ?? []),
+      state.registrationSequence,
     ]
-    recordCallSite(state, suitePath, captureCallerLocation(state.skipFiles))
-    const nextArgs = wrapSuiteArguments(state, args, fnIndex, fn, suitePath)
+    const selfMatches =
+      parentEntry?.matchedByPattern === true ||
+      matchesNamePatterns(state.namePatterns, suitePath)
+    const pendingSuite: PendingSuiteEntry = {
+      titlePath: suitePath,
+      location: captureCallerLocation(state.skipFiles),
+      parent: parentSuite,
+      orderPath,
+      matchedByPattern: selfMatches,
+      promoted: false,
+    }
+    if (selfMatches) promoteSuiteChain(state, pendingSuite)
+    const nextArgs = wrapSuiteArguments(state, args, fnIndex, fn, pendingSuite)
     return Reflect.apply(original, this, nextArgs)
   }
 }
 
 /**
- * Executes a leaf test callback inside `windowStore` (`phase: 'test'`) and wraps its `TestContext` argument when present.
+ * Executes a leaf test callback inside `windowStore` (`phase: 'test'`, `open: true`) and wraps its `TestContext` argument when present.
  * Called by {@link wrapLeafArguments}.
  *
  * @param state - Bootstrap state.
@@ -556,8 +1062,9 @@ function wrapSuiteRegistration(
  * @param thisArg - Receiver `this`.
  * @param cbArgs - Arguments passed by `node:test` (`[]`, `[t]`, or `[t, done]`).
  * @param titlePath - Full title path of the test.
+ * @param matchedByPattern - Whether this test matched `--test-name-pattern` (so nested `t.test` inherits it).
  * @returns Result of invoking `fn`.
- * @example runWrappedLeafBody(state, fn, thisArg, cbArgs, ['A', 'B'])
+ * @example runWrappedLeafBody(state, fn, thisArg, cbArgs, ['A', 'B'], true)
  */
 function runWrappedLeafBody(
   state: BootstrapState,
@@ -565,19 +1072,30 @@ function runWrappedLeafBody(
   thisArg: unknown,
   cbArgs: unknown[],
   titlePath: string[],
+  matchedByPattern: boolean,
 ): unknown {
   state.testsEntered += 1
   if (cbArgs.length > 0) wrapTestContext(state, cbArgs[0], titlePath)
-  return state.windowStore.run({ phase: 'test', titlePath }, () =>
-    state.registrationStore.run(
-      { suitePath: titlePath, inSuiteBody: false },
-      () => Reflect.apply(fn, thisArg, cbArgs),
-    ),
+  const registrationEntry: RegistrationEntry = {
+    suitePath: titlePath,
+    inSuiteBody: false,
+    pendingSuite: undefined,
+    matchedByPattern,
+  }
+  return runInWindow(
+    state,
+    { phase: 'test', titlePath, open: true },
+    fn,
+    cbArgs,
+    (effectiveArgs) =>
+      state.registrationStore.run(registrationEntry, () =>
+        Reflect.apply(fn, thisArg, effectiveArgs),
+      ),
   )
 }
 
 /**
- * Replaces the leaf test callback in `args` with an arity-preserving wrapper invoking {@link runWrappedLeafBody}.
+ * Replaces the leaf test callback in `args` with an arity- and name-preserving wrapper invoking {@link runWrappedLeafBody}.
  * Called by {@link wrapLeafRegistration}.
  *
  * @param state - Bootstrap state.
@@ -585,8 +1103,9 @@ function runWrappedLeafBody(
  * @param fnIndex - Index of the test callback, or `-1`.
  * @param fn - User test callback if present.
  * @param titlePath - Full title path of the test.
+ * @param matchedByPattern - Whether this leaf matched `--test-name-pattern`.
  * @returns Argument array ready to delegate to `node:test`.
- * @example wrapLeafArguments(state, args, 1, fn, ['A', 'B'])
+ * @example wrapLeafArguments(state, args, 1, fn, ['A', 'B'], true)
  */
 function wrapLeafArguments(
   state: BootstrapState,
@@ -594,17 +1113,73 @@ function wrapLeafArguments(
   fnIndex: number,
   fn: UnknownFn | undefined,
   titlePath: string[],
+  matchedByPattern: boolean,
 ): unknown[] {
   const nextArgs = [...args]
   if (fn !== undefined && fnIndex >= 0)
     nextArgs[fnIndex] = wrapWithArity(fn, (thisArg, cbArgs) =>
-      runWrappedLeafBody(state, fn, thisArg, cbArgs, titlePath),
+      runWrappedLeafBody(
+        state,
+        fn,
+        thisArg,
+        cbArgs,
+        titlePath,
+        matchedByPattern,
+      ),
     )
   return nextArgs
 }
 
 /**
- * Wraps an `it` or `test` registration (including `.only`/`.skip`/`.todo`/`.expectFailure` and `t.test`) to record caller sites, count entered tests, and run the body inside `windowStore` with `phase: 'test'` and exact `titlePath`.
+ * Computes the hierarchical registration order path for a leaf test inside an optional parent suite.
+ * Called by {@link wrapLeafRegistration}.
+ *
+ * @param state - Bootstrap state.
+ * @param parentEntry - Enclosing suite or test registration entry.
+ * @returns Order tuple preserving registration order across suites.
+ * @example nextLeafOrderPath(state, parentEntry) // => [1, 2]
+ */
+function nextLeafOrderPath(
+  state: BootstrapState,
+  parentEntry: RegistrationEntry | undefined,
+): number[] {
+  state.registrationSequence += 1
+  const prefix = parentEntry?.pendingSuite?.orderPath ?? []
+  return [...prefix, state.registrationSequence]
+}
+
+/**
+ * Checks whether a leaf test matches `--test-name-pattern` (directly or via a matched ancestor) and records its caller site plus any unpromoted enclosing suites when matched.
+ * Called by {@link wrapLeafRegistration}.
+ *
+ * @param state - Bootstrap state.
+ * @param parentEntry - Enclosing suite or test registration entry.
+ * @param titlePath - Full title path of the leaf test.
+ * @returns `true` when this leaf matches `--test-name-pattern`.
+ * @example recordMatchedLeafCallSite(state, parentEntry, ['S', 'cited']) // => true
+ */
+function recordMatchedLeafCallSite(
+  state: BootstrapState,
+  parentEntry: RegistrationEntry | undefined,
+  titlePath: readonly string[],
+): boolean {
+  const orderPath = nextLeafOrderPath(state, parentEntry)
+  const matches =
+    parentEntry?.matchedByPattern === true ||
+    matchesNamePatterns(state.namePatterns, titlePath)
+  if (!matches) return false
+  promoteSuiteChain(state, parentEntry?.pendingSuite)
+  recordCallSite(
+    state,
+    titlePath,
+    captureCallerLocation(state.skipFiles),
+    orderPath,
+  )
+  return true
+}
+
+/**
+ * Wraps an `it` or `test` registration (including `.only`/`.skip`/`.todo`/`.expectFailure` and `t.test`) to record caller sites only when matched by `--test-name-pattern`, promote enclosing suites, count entered tests, and run the body inside `windowStore` with `phase: 'test'` and exact `titlePath`.
  * Called when building the wrapped `node:test` namespace and by {@link wrapTestContext}.
  *
  * @param state - Bootstrap state.
@@ -624,11 +1199,18 @@ function wrapLeafRegistration(
   ): unknown {
     state.registrationsCount += 1
     const { name, fnIndex, fn } = extractTestArguments(args)
-    const parentPath =
-      fixedParentPath ?? state.registrationStore.getStore()?.suitePath ?? []
+    const parentEntry = state.registrationStore.getStore()
+    const parentPath = fixedParentPath ?? parentEntry?.suitePath ?? []
     const titlePath = [...parentPath, name]
-    recordCallSite(state, titlePath, captureCallerLocation(state.skipFiles))
-    const nextArgs = wrapLeafArguments(state, args, fnIndex, fn, titlePath)
+    const matches = recordMatchedLeafCallSite(state, parentEntry, titlePath)
+    const nextArgs = wrapLeafArguments(
+      state,
+      args,
+      fnIndex,
+      fn,
+      titlePath,
+      matches,
+    )
     return Reflect.apply(original, this, nextArgs)
   }
 }
@@ -793,7 +1375,7 @@ function isUntrackedBuiltinContext(state: BootstrapState): boolean {
  */
 function readWindowState(state: BootstrapState): NodeNativeTestWindow {
   const active = state.windowStore.getStore()
-  if (active !== undefined)
+  if (active !== undefined && active.open)
     return {
       phase: active.phase,
       titlePath: [...active.titlePath],
@@ -806,7 +1388,8 @@ function readWindowState(state: BootstrapState): NodeNativeTestWindow {
     titlePath: null,
     registrationsCount: state.registrationsCount,
     testsEntered: state.testsEntered,
-    untracked: isUntrackedBuiltinContext(state),
+    // A closed tracked window (for example a dangling setTimeout from a finished test) is still tracked, just outside.
+    untracked: active !== undefined ? false : isUntrackedBuiltinContext(state),
   }
 }
 
@@ -844,7 +1427,12 @@ function shouldInterceptNodeTest(
   parentURL: string | undefined,
   ownUrls: ReadonlySet<string>,
 ): boolean {
-  if (specifier !== 'node:test') return false
+  if (
+    specifier !== 'node:test' &&
+    specifier !== NODE_NATIVE_TEST_SHIM_CJS_URL &&
+    specifier !== NODE_NATIVE_TEST_SHIM_ESM_URL
+  )
+    return false
   return parentURL === undefined || !ownUrls.has(parentURL)
 }
 
@@ -909,9 +1497,10 @@ function installBootstrap(): void {
     return
   }
   const selfUrl = pathToFileURL(__filename).href
-  const shimEsmUrl = `${selfUrl}?codebook-shim=esm`
-  const shimCjsUrl = `${selfUrl}?codebook-shim=cjs`
+  const shimEsmUrl = NODE_NATIVE_TEST_SHIM_ESM_URL
+  const shimCjsUrl = NODE_NATIVE_TEST_SHIM_CJS_URL
   const skipFiles = collectBootstrapFiles(shimEsmUrl, shimCjsUrl)
+  const namePatterns = readTestNamePatterns(process.execArgv)
   // Load genuine node:test BEFORE installing registerHooks so our wrapper always delegates to Node's built-in runner.
   const realNodeTest = require('node:test') as Record<string, unknown> &
     UnknownFn
@@ -919,8 +1508,12 @@ function installBootstrap(): void {
     realNodeTest,
     windowStore: new AsyncLocalStorage<WindowEntry>(),
     registrationStore: new AsyncLocalStorage<RegistrationEntry>(),
-    callSites: new Map<string, NodeNativeCallSite[]>(),
+    callSites: new Map<string, QueuedCallSite[]>(),
+    topLevelHookSites: [],
+    failedTopLevelHookSites: [],
+    namePatterns,
     skipFiles,
+    registrationSequence: 0,
     registrationsCount: 0,
     testsEntered: 0,
   }
@@ -938,15 +1531,17 @@ function installBootstrap(): void {
     configurable: false,
     writable: false,
   })
-  const callSiteRegistry: NodeNativeCallSiteRegistry = {
-    bootstrapFiles: skipFiles,
-    consume: (titlePath) =>
-      state.callSites.get(JSON.stringify(titlePath))?.shift(),
-  }
+  const callSiteRegistry: NodeNativeCallSiteRegistry = Object.freeze({
+    isBootstrapFile: (file: string) => skipFiles.has(file),
+    consume: (titlePath: readonly string[]) =>
+      state.callSites.get(JSON.stringify(titlePath))?.shift()?.location,
+    consumeHookFailure: () =>
+      state.failedTopLevelHookSites.shift() ?? state.topLevelHookSites.shift(),
+  })
   Object.defineProperty(globalThis, NODE_NATIVE_TEST_CALLSITE_SYMBOL, {
     value: callSiteRegistry,
     enumerable: false,
-    configurable: true,
+    configurable: false,
     writable: false,
   })
   registerNodeTestHooks(selfUrl, shimEsmUrl, shimCjsUrl, shimGlobalName)

@@ -16,6 +16,12 @@ export const NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE =
 /** Bundled filename of the `--import` preload for `adapter: "node-native"`. */
 export const NODE_NATIVE_TEST_BOOTSTRAP_FILE_NAME = 'nodeNativeTestBootstrap.js'
 
+/** Bundled filename of the `--test-reporter` module for `adapter: "node-native"`. */
+export const NODE_NATIVE_TEST_REPORTER_FILE_NAME = 'nodeNativeTestReporter.js'
+
+/** Glob metacharacters that Node 24's `node --test` expands in positional file arguments (`*`, `?`, `[`, `]`, `\`, `{`, `}`). */
+export const NODE_NATIVE_TEST_GLOB_METACHARACTER_PATTERN = /[*?[\]\\{}]/
+
 /** Absolute path to the compiled `nodeNativeTestBootstrap.js` beside this module (in both `dist/` and packaged VSIX `dist/extension.js`). */
 export const NODE_NATIVE_TEST_BOOTSTRAP = join(
   __dirname,
@@ -30,7 +36,7 @@ export const NODE_NATIVE_TEST_BOOTSTRAP_URL = pathToFileURL(
 /** Absolute path to the compiled `nodeNativeTestReporter.js` beside this module (in both `dist/` and packaged VSIX `dist/extension.js`). */
 export const NODE_NATIVE_TEST_REPORTER = join(
   __dirname,
-  'nodeNativeTestReporter.js',
+  NODE_NATIVE_TEST_REPORTER_FILE_NAME,
 )
 
 /** `file://` URL passed to Node's `--test-reporter=` for `nodeNativeTestReporter.js`. */
@@ -85,10 +91,11 @@ export type NodeNativeCallSite = {
 }
 
 /** In-process call-site lookup populated by `nodeNativeTestBootstrap.ts` and read by `nodeNativeTestReporter.ts` only when `node:test` attributes an event to the bootstrap shim file. */
-export type NodeNativeCallSiteRegistry = {
-  bootstrapFiles: ReadonlySet<string>
+export type NodeNativeCallSiteRegistry = Readonly<{
+  isBootstrapFile: (file: string) => boolean
   consume: (titlePath: readonly string[]) => NodeNativeCallSite | undefined
-}
+  consumeHookFailure: () => NodeNativeCallSite | undefined
+}>
 
 /**
  * Names the non-enumerable `globalThis` property holding one `node-native` run's synchronous window reader.
@@ -177,4 +184,21 @@ export function severalNodeNativeTestsEnteredText(
   stopNumber: number | string,
 ): string {
   return `Node's test runner had entered ${entered} tests of ${testFile} when declared stop ${stopNumber} paused, so no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
+}
+
+/**
+ * Words the `INVALID_CONFIGURATION` refusal when a `node-native` test file's path relative to its working folder contains glob metacharacters expanded by `node --test`.
+ *
+ * Why it exists: Node 24's `node --test` treats positional file arguments as glob patterns and does not treat backslash escapes as literal paths, so paths containing `*`, `?`, `[`, `]`, `\`, `{`, or `}` can run unverified sibling files or match nothing.
+ * Called by {@link planNodeNativeTestExecution}, {@link prepareNodeNativeTestLaunch}, {@link buildNodeNativeTestArgs}, and {@link nodeTestNativeHelp}.
+ *
+ * @param testPath - Working-folder-relative POSIX test path (for example `./app/users/[id]/route.test.mjs`).
+ * @returns The refusal sentence.
+ * @example
+ * ```ts
+ * nodeNativeTestGlobPathRefusalText('./app/users/[id]/route.test.mjs')
+ * ```
+ */
+export function nodeNativeTestGlobPathRefusalText(testPath: string): string {
+  return `node-test cannot run ${testPath} with adapter "node-native": Node's \`node --test\` treats positional arguments as glob patterns, and this path relative to its working folder contains glob metacharacters (*, ?, [, ], \\, {, or }). Rename or move the test file (or place a package.json inside the folder holding those characters so the working-folder-relative path contains none), then start the test again.`
 }

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import {
   NODE_NATIVE_TEST_CALLSITE_SYMBOL,
   NODE_NATIVE_TEST_TITLE_PATH_LIMIT,
+  type NodeNativeCallSite,
   type NodeNativeCallSiteRegistry,
 } from './nodeTestNativeConstants'
 
@@ -75,6 +76,28 @@ function normalizeEventFile(value: unknown): string | null {
   return value.startsWith('file://') ? fileUrlToPathSafe(value) : value
 }
 
+const REQUIRED_REGISTRY_METHODS = [
+  'isBootstrapFile',
+  'consume',
+  'consumeHookFailure',
+] as const
+
+/**
+ * Checks that a candidate object exposes every required {@link NodeNativeCallSiteRegistry} method.
+ * Called by {@link readCallSiteRegistry}.
+ *
+ * @param candidate - Plain record read from `globalThis[NODE_NATIVE_TEST_CALLSITE_SYMBOL]`.
+ * @returns `true` when all registry methods are functions.
+ * @example hasCallSiteRegistryMethods(candidate)
+ */
+function hasCallSiteRegistryMethods(
+  candidate: Record<string, unknown>,
+): candidate is NodeNativeCallSiteRegistry {
+  return REQUIRED_REGISTRY_METHODS.every(
+    (method) => typeof candidate[method] === 'function',
+  )
+}
+
 /**
  * Reads the optional in-process call-site registry installed by `nodeNativeTestBootstrap.ts`.
  * Called once per reporter invocation.
@@ -83,8 +106,12 @@ function normalizeEventFile(value: unknown): string | null {
  * @example readCallSiteRegistry()
  */
 function readCallSiteRegistry(): NodeNativeCallSiteRegistry | undefined {
-  return asRecord(Reflect.get(globalThis, NODE_NATIVE_TEST_CALLSITE_SYMBOL)) as
-    NodeNativeCallSiteRegistry | undefined
+  const candidate = asRecord(
+    Reflect.get(globalThis, NODE_NATIVE_TEST_CALLSITE_SYMBOL),
+  )
+  return candidate && hasCallSiteRegistryMethods(candidate)
+    ? candidate
+    : undefined
 }
 
 /**
@@ -139,48 +166,136 @@ function buildTitlePath(
 }
 
 /**
+ * Returns `value` when it is a positive integer (1-based source line or column), or `null` otherwise.
+ * Called by {@link resolveLocation}.
+ *
+ * @param value - Raw line or column number from a test event or call-site.
+ * @returns Positive integer or `null`.
+ * @example positiveIntegerOrNull(0) // => null
+ */
+function positiveIntegerOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+    ? value
+    : null
+}
+
+/**
+ * Consumes the next recovered caller location from `registry`, preferring top-level hook-failure sites when `isHookFailure` is set.
+ * Called by {@link recoverBootstrapCallSite}.
+ *
+ * @param registry - Active bootstrap call-site registry.
+ * @param titlePath - Full title path of the node.
+ * @param isHookFailure - `true` for a `test:fail` event carrying `failureType: 'hookFailed'`.
+ * @returns Recovered caller location, or `undefined`.
+ * @example consumeRecoveredCallSite(registry, ['A', 'B'], false)
+ */
+function consumeRecoveredCallSite(
+  registry: NodeNativeCallSiteRegistry,
+  titlePath: readonly string[],
+  isHookFailure: boolean,
+): NodeNativeCallSite | undefined {
+  const hookSite = isHookFailure ? registry.consumeHookFailure() : undefined
+  return hookSite ?? registry.consume(titlePath)
+}
+
+/**
  * Recovers the original user-code `{ file, line, column }` from the bootstrap registry when `node:test` attributed `rawFile` to the bootstrap shim.
  * Called by {@link resolveLocation}.
  *
  * @param rawFile - Normalized file path reported by `node:test`.
  * @param titlePath - Full title path of the node.
  * @param registry - Optional bootstrap call-site registry.
+ * @param isHookFailure - `true` for a `test:fail` event carrying `failureType: 'hookFailed'`.
  * @returns Recovered caller location, or `undefined`.
- * @example recoverBootstrapCallSite(rawFile, ['A', 'B'], registry)
+ * @example recoverBootstrapCallSite(rawFile, ['A', 'B'], registry, false)
  */
 function recoverBootstrapCallSite(
   rawFile: string | null,
   titlePath: readonly string[],
   registry: NodeNativeCallSiteRegistry | undefined,
-): { file: string; line: number; column: number } | undefined {
+  isHookFailure: boolean,
+): NodeNativeCallSite | undefined {
   if (rawFile === null || registry === undefined) return undefined
-  if (!registry.bootstrapFiles.has(rawFile)) return undefined
-  return registry.consume(titlePath)
+  return registry.isBootstrapFile(rawFile)
+    ? consumeRecoveredCallSite(registry, titlePath, isHookFailure)
+    : undefined
 }
 
 /**
- * Resolves the best `{ file, line, column }` for a node, substituting the bootstrap's V8 `CallSite` only when `node:test` attributed the registration to the bootstrap shim itself.
+ * Resolves the best `{ file, line, column }` for a node, substituting the bootstrap's V8 `CallSite` only when `node:test` attributed the registration to the bootstrap shim itself, and normalizing non-positive or non-integer line/column values to `null`.
  * Called by {@link createTrackedNode}.
  *
  * @param data - Raw event payload.
  * @param titlePath - Full title path of the node.
  * @param registry - Optional bootstrap call-site registry.
+ * @param isHookFailure - `true` for a `test:fail` event carrying `failureType: 'hookFailed'`.
  * @returns Normalized `{ file, line, column }`.
- * @example resolveLocation(data, ['A', 'B'], registry)
+ * @example resolveLocation(data, ['A', 'B'], registry, false)
  */
 function resolveLocation(
   data: Record<string, unknown>,
   titlePath: readonly string[],
   registry: NodeNativeCallSiteRegistry | undefined,
+  isHookFailure: boolean,
 ): { file: string | null; line: number | null; column: number | null } {
   const rawFile = normalizeEventFile(data.file)
-  const recovered = recoverBootstrapCallSite(rawFile, titlePath, registry)
-  if (recovered !== undefined) return recovered
+  const recovered = recoverBootstrapCallSite(
+    rawFile,
+    titlePath,
+    registry,
+    isHookFailure,
+  )
+  if (recovered !== undefined)
+    return {
+      file: recovered.file,
+      line: positiveIntegerOrNull(recovered.line),
+      column: positiveIntegerOrNull(recovered.column),
+    }
   return {
     file: rawFile,
-    line: typeof data.line === 'number' ? data.line : null,
-    column: typeof data.column === 'number' ? data.column : null,
+    line: positiveIntegerOrNull(data.line),
+    column: positiveIntegerOrNull(data.column),
   }
+}
+
+/**
+ * Checks whether a raw event name (either filesystem path or `file://` URL) points to the bootstrap shim file.
+ * Called by {@link resolveTrackedNodeName}.
+ *
+ * @param rawName - Raw `event.data.name`.
+ * @param registry - Optional bootstrap call-site registry.
+ * @returns `true` when `rawName` identifies the bootstrap preload.
+ * @example isBootstrapEventName('/ext/nodeNativeTestBootstrap.js', registry) // => true
+ */
+function isBootstrapEventName(
+  rawName: string,
+  registry: NodeNativeCallSiteRegistry | undefined,
+): boolean {
+  if (registry === undefined) return false
+  if (registry.isBootstrapFile(rawName)) return true
+  const normalizedName = normalizeEventFile(rawName)
+  return normalizedName !== null && registry.isBootstrapFile(normalizedName)
+}
+
+/**
+ * Replaces a hook-failure node name equal to the bootstrap file with its recovered caller file so the bootstrap path never leaks into `name` or `titlePath`.
+ * Called by {@link createTrackedNode}.
+ *
+ * @param rawName - Raw `event.data.name`.
+ * @param recoveredFile - Resolved `file` path for the node.
+ * @param registry - Optional bootstrap call-site registry.
+ * @param isHookFailure - `true` for a `test:fail` event carrying `failureType: 'hookFailed'`.
+ * @returns Sanitized node name.
+ * @example resolveTrackedNodeName('/ext/nodeNativeTestBootstrap.js', '/repo/a.test.mjs', registry, true) // => '/repo/a.test.mjs'
+ */
+function resolveTrackedNodeName(
+  rawName: string,
+  recoveredFile: string | null,
+  registry: NodeNativeCallSiteRegistry | undefined,
+  isHookFailure: boolean,
+): string {
+  if (!isHookFailure || recoveredFile === null) return rawName
+  return isBootstrapEventName(rawName, registry) ? recoveredFile : rawName
 }
 
 /**
@@ -272,17 +387,34 @@ function createTrackedNode(
   data: Record<string, unknown>,
   testId: number,
   isSuite: boolean,
+  isHookFailure: boolean,
 ): TrackedNode {
-  const name = stringField(data, 'name', '')
+  const rawName = stringField(data, 'name', '')
   const nesting = numberField(data, 'nesting', 0)
   const parentId = numberField(data, 'parentId', 0)
-  const titlePath = buildTitlePath(
+  const initialTitlePath = buildTitlePath(
     state.nodes,
     state.nestingStack,
-    name,
+    rawName,
     parentId,
     nesting,
   )
+  const location = resolveLocation(
+    data,
+    initialTitlePath,
+    state.registry,
+    isHookFailure,
+  )
+  const name = resolveTrackedNodeName(
+    rawName,
+    location.file,
+    state.registry,
+    isHookFailure,
+  )
+  const titlePath =
+    name === rawName
+      ? initialTitlePath
+      : [...initialTitlePath.slice(0, -1), name]
   state.nestingStack.length = nesting
   state.nestingStack[nesting] = name
   const node: TrackedNode = {
@@ -292,7 +424,7 @@ function createTrackedNode(
     isSuite,
     hasChildren: false,
     titlePath,
-    ...resolveLocation(data, titlePath, state.registry),
+    ...location,
   }
   registerTrackedNode(state, testId, parentId, node)
   return node
@@ -304,12 +436,14 @@ function createTrackedNode(
  *
  * @param state - Mutable reporter state.
  * @param data - Raw event data object.
+ * @param isHookFailure - `true` when invoked for a `test:fail` event carrying `failureType: 'hookFailed'`.
  * @returns The tracked node record.
- * @example upsertNode(state, event.data)
+ * @example upsertNode(state, event.data, false)
  */
 function upsertNode(
   state: ReporterState,
   data: Record<string, unknown>,
+  isHookFailure = false,
 ): TrackedNode {
   const testId = numberField(data, 'testId', -1)
   const isSuite = isSuitePayload(data)
@@ -318,7 +452,7 @@ function upsertNode(
     if (isSuite) existing.isSuite = true
     return existing
   }
-  return createTrackedNode(state, data, testId, isSuite)
+  return createTrackedNode(state, data, testId, isSuite, isHookFailure)
 }
 
 /**
@@ -345,7 +479,9 @@ function failureTypeOf(
   error: Record<string, unknown> | undefined,
 ): string | undefined {
   if (!error) return undefined
-  return typeof error.failureType === 'string' ? error.failureType : undefined
+  return typeof error.failureType === 'string' && error.failureType.length > 0
+    ? error.failureType
+    : undefined
 }
 
 /**
@@ -480,8 +616,14 @@ const EVENT_HANDLERS: Record<
   'test:start': (state, data) => formatStartRecord(upsertNode(state, data)),
   'test:pass': (state, data) =>
     formatOutcomeRecord('test:pass', upsertNode(state, data), data),
-  'test:fail': (state, data) =>
-    formatOutcomeRecord('test:fail', upsertNode(state, data), data),
+  'test:fail': (state, data) => {
+    const isHookFailure = extractFailureType('test:fail', data) === 'hookFailed'
+    return formatOutcomeRecord(
+      'test:fail',
+      upsertNode(state, data, isHookFailure),
+      data,
+    )
+  },
   'test:summary': (_state, data) => formatCompleteRecord(data),
 }
 

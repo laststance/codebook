@@ -274,12 +274,49 @@ async function assertOnlyCitedFile(
 }
 
 /**
- * Checks suite-level hook failures, cancellations, skips, and TODOs before leaf verification.
+ * Tells whether a suite outcome failed for a reason other than `subtestsFailed` (indicating a `before()`/`after()` suite hook or suite-body failure).
+ * Called by {@link assertNoHookCancelSkipOrTodo}.
+ *
+ * @param report - Parsed NDJSON report.
+ * @returns `true` when any suite outcome failed directly.
+ * @example hasSuiteHookFailure(report)
+ */
+function hasSuiteHookFailure(report: ParsedNodeNativeReport): boolean {
+  return report.outcomes.some(
+    (item) =>
+      item.isSuite &&
+      item.type === 'test:fail' &&
+      item.failureType !== 'subtestsFailed',
+  )
+}
+
+/**
+ * Tells whether the report contains an extra non-suite `test:fail` with `failureType === 'hookFailed'` (emitted by Node 24 for a failing top-level `after()` hook alongside executed tests).
+ * Called by {@link assertNoHookCancelSkipOrTodo}.
+ *
+ * @param report - Parsed NDJSON report.
+ * @returns `true` when an extra top-level hook failure record is present.
+ * @example hasExtraNonSuiteHookFailure(report)
+ */
+function hasExtraNonSuiteHookFailure(report: ParsedNodeNativeReport): boolean {
+  const leaves = report.outcomes.filter((item) => !item.isSuite)
+  const hasNonSuiteHookFail = leaves.some(
+    (item) => item.type === 'test:fail' && item.failureType === 'hookFailed',
+  )
+  if (!hasNonSuiteHookFail) return false
+  return (
+    report.complete.counts.failed === 0 ||
+    leaves.length > report.complete.counts.tests
+  )
+}
+
+/**
+ * Checks suite/top-level hook failures, cancellations, skips, and TODOs before file and leaf verification.
  * Called by {@link verifyNodeNativeTestResult}.
  *
  * @param report - Parsed NDJSON report.
  * @param citedFile - Repository-relative `testFile` for error wording.
- * @throws Typed refusal sentences for cancelled tests, suite hook failures, skips, or TODOs.
+ * @throws Typed refusal sentences for hook failures, cancelled tests, skips, or TODOs.
  * @example assertNoHookCancelSkipOrTodo(report, 'scripts/a.test.mjs')
  */
 function assertNoHookCancelSkipOrTodo(
@@ -287,6 +324,9 @@ function assertNoHookCancelSkipOrTodo(
   citedFile: string,
 ): void {
   const { counts } = report.complete
+  // Check suite and top-level hook failures BEFORE cancellation so a throwing describe() before() hook reports hookFailed rather than cancelledByParent.
+  if (hasSuiteHookFailure(report) || hasExtraNonSuiteHookFailure(report))
+    throw new Error(NODE_NATIVE_REPORT_REFUSAL.hookFailed(citedFile))
   if (
     counts.cancelled > 0 ||
     report.outcomes.some(
@@ -295,16 +335,6 @@ function assertNoHookCancelSkipOrTodo(
     )
   )
     throw new Error(NODE_NATIVE_REPORT_REFUSAL.cancelled(citedFile))
-  // A suite failure other than subtestsFailed indicates a before()/after() suite hook failure.
-  if (
-    report.outcomes.some(
-      (item) =>
-        item.isSuite &&
-        item.type === 'test:fail' &&
-        item.failureType !== 'subtestsFailed',
-    )
-  )
-    throw new Error(NODE_NATIVE_REPORT_REFUSAL.hookFailed(citedFile))
   if (counts.skipped > 0 || report.outcomes.some((item) => item.skip === true))
     throw new Error(NODE_NATIVE_REPORT_REFUSAL.skipped(citedFile))
   if (counts.todo > 0 || report.outcomes.some((item) => item.todo === true))
@@ -405,8 +435,8 @@ export async function verifyNodeNativeTestResult(input: {
   if (read.kind === 'unreadable')
     throw new Error(NODE_NATIVE_REPORT_REFUSAL.unreadable)
   const report = parseNodeNativeReport(read.text)
-  await assertOnlyCitedFile(report.files, report.hasMissingFile, input.testFile)
   assertNoHookCancelSkipOrTodo(report, input.citedFile)
+  await assertOnlyCitedFile(report.files, report.hasMissingFile, input.testFile)
   const leaves = report.outcomes.filter((item) => !item.isSuite)
   if (leaves.length === 0 || report.complete.counts.tests === 0)
     throw new Error(NODE_NATIVE_REPORT_REFUSAL.noMatch(input.citedFile))

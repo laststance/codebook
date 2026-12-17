@@ -1,6 +1,12 @@
 import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
+import { StudyError } from '../errors'
+import {
+  NODE_NATIVE_TEST_GLOB_METACHARACTER_PATTERN,
+  nodeNativeTestGlobPathRefusalText,
+} from '../nodeTestNativeConstants'
+
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { runUnderAbortSignal } from './runUnderAbortSignal'
 
@@ -18,7 +24,7 @@ export type NodeNativeTestExecutionPlan = {
   workingFolder: string
   /** Canonical real path of the cited test file inside the repository root. */
   testFile: string
-  /** Cited test path relative to {@link NodeNativeTestExecutionPlan.workingFolder}, POSIX form. */
+  /** Cited test path relative to {@link NodeNativeTestExecutionPlan.workingFolder}, POSIX form with leading `./`, guaranteed free of Node glob metacharacters. */
   testPath: string
   summary: NodeNativeTestExecutionSummary
 }
@@ -74,6 +80,7 @@ export async function findNodeNativeTestWorkingFolder(
   testFile: string,
   signal: AbortSignal = new AbortController().signal,
 ): Promise<string> {
+  signal.throwIfAborted()
   let folder = dirname(testFile)
   while (
     folder !== root &&
@@ -91,18 +98,40 @@ export async function findNodeNativeTestWorkingFolder(
 }
 
 /**
- * Plans one `adapter: "node-native"` (`node --test`) execution: locates the nearest package working folder up to the opened root without running any Vitest config search or listing.
+ * Refuses a working-folder-relative `node --test` positional path that contains Node glob metacharacters (`*`, `?`, `[`, `]`, `\`, `{`, `}`).
  *
- * Why it exists: `node --test` needs only external Node 24+ and the verified test file; freezing the working folder before the run's history starts keeps pre-history checks and pre-launch checks consistent.
+ * Why it exists: Node 24's `node --test` expands positional arguments as globs and does not interpret backslash escapes as literal characters, so such paths can execute unverified sibling files or match zero tests.
+ * Called by {@link planNodeNativeTestExecution}, {@link prepareNodeNativeTestLaunch}, and {@link buildNodeNativeTestArgs}.
+ *
+ * @param testPath - Working-folder-relative POSIX test path (for example `./scripts/rate.test.mts`).
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} worded by {@link nodeNativeTestGlobPathRefusalText}.
+ * @example
+ * ```ts
+ * assertLiteralNodeNativeTestPath('./scripts/rate.test.mts') // resolves normally
+ * assertLiteralNodeNativeTestPath('./app/[id]/route.test.mjs') // throws INVALID_CONFIGURATION
+ * ```
+ */
+export function assertLiteralNodeNativeTestPath(testPath: string): void {
+  if (NODE_NATIVE_TEST_GLOB_METACHARACTER_PATTERN.test(testPath))
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      nodeNativeTestGlobPathRefusalText(testPath),
+    )
+}
+
+/**
+ * Plans one `adapter: "node-native"` (`node --test`) execution: locates the nearest package working folder up to the opened root and checks that the working-folder-relative test path has no Node glob metacharacters.
+ *
+ * Why it exists: `node --test` needs only external Node 24+ and the verified test file; freezing the working folder and relative `./` path before the run's history starts keeps pre-history checks and pre-launch checks consistent and isolates ancestor directories containing brackets.
  * Called by the study environment during `node-test` preparation for `adapter: "node-native"`.
  *
  * @param input - Repository root, canonical test file path, and optional abort signal.
  * @returns The frozen {@link NodeNativeTestExecutionPlan}.
- * @throws When `signal` aborts or `testFile` lies outside `root`.
+ * @throws When `signal` aborts, `testFile` lies outside `root`, or the working-folder-relative path contains glob metacharacters.
  * @example
  * ```ts
  * await planNodeNativeTestExecution({ root: '/repo', testFile: '/repo/scripts/rate.test.mts' })
- * // => { runner: 'node-native', workingFolder: '/repo', testFile: '/repo/scripts/rate.test.mts', testPath: 'scripts/rate.test.mts', summary: { runner: 'node-native', workingFolder: '.' } }
+ * // => { runner: 'node-native', workingFolder: '/repo', testFile: '/repo/scripts/rate.test.mts', testPath: './scripts/rate.test.mts', summary: { runner: 'node-native', workingFolder: '.' } }
  * ```
  */
 export async function planNodeNativeTestExecution(
@@ -113,11 +142,13 @@ export async function planNodeNativeTestExecution(
     input.testFile,
     input.signal,
   )
+  const testPath = `./${repositoryPosixPath(workingFolder, input.testFile)}`
+  assertLiteralNodeNativeTestPath(testPath)
   return {
     runner: 'node-native',
     workingFolder,
     testFile: input.testFile,
-    testPath: repositoryPosixPath(workingFolder, input.testFile),
+    testPath,
     summary: {
       runner: 'node-native',
       workingFolder: repositoryPosixPath(input.root, workingFolder),

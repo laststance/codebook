@@ -33,6 +33,7 @@ import {
   NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE,
   NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION,
   NODE_TEST_NODE_NATIVE_FAILED_RECOVERY,
+  nodeNativeTestGlobPathRefusalText,
   nodeNativeTestWindowExpression,
   severalNodeNativeTestsEnteredText,
   unconfirmedNodeNativeTestWindowText,
@@ -54,6 +55,7 @@ import { launchNodeTest } from '../utils/launchNodeTest'
 import { nodeTestHistoryHeaderVersionOf } from '../utils/nodeTestHistoryHeaderVersion'
 import { nodeTestPlanChangedText } from '../utils/nodeTestPlanChangedText'
 import {
+  findNodeNativeTestWorkingFolder,
   planNodeNativeTestExecution,
   type NodeNativeTestExecutionPlan,
 } from '../utils/planNodeNativeTestExecution'
@@ -210,7 +212,7 @@ async function launchRealNodeNativeTest(
           file: options.reportFile,
         },
         args: buildNodeNativeTestArgs(
-          prepared.testFile,
+          plan.testPath,
           prepared.testTitles,
           options.reportFile,
         ),
@@ -398,6 +400,7 @@ async function createMockedNodeNativeRun(
     extraStackFrames?: DebugProtocol.StackFrame[]
     exitBeforeFirstStop?: boolean
     verifyError?: Error
+    rejectLivenessProbe?: boolean
   } = {},
 ) {
   const directory = await createTempRepo(context, 'codebook-owned-native-')
@@ -435,10 +438,9 @@ async function createMockedNodeNativeRun(
     execution: { runner: 'node-native', workingFolder: '.' },
     testFile,
     testTitles,
-    sourceFile,
     stops: [{ file: sourceFile, source: stop, inspections: [] }],
     args: buildNodeNativeTestArgs(
-      testFile,
+      './scripts/compute.test.mts',
       testTitles,
       join(reportDirectory, 'node-native-report.ndjson'),
     ),
@@ -478,6 +480,13 @@ async function createMockedNodeNativeRun(
       type: 'event',
       event: 'stopped',
       body: { threadId: 1, reason: 'entry' },
+    })
+  }
+  const emitContinued = (): void => {
+    tracker?.onDidSendMessage?.({
+      type: 'event',
+      event: 'continued',
+      body: { threadId: 1 },
     })
   }
 
@@ -695,6 +704,8 @@ async function createMockedNodeNativeRun(
                 pauseIndex += 1
                 return { result: { type: 'object', value: answer } }
               }
+              if (options.rejectLivenessProbe && parameters.expression === '1')
+                throw new Error('Cannot find context with specified id')
               return { result: { type: 'undefined' } }
             },
           },
@@ -767,6 +778,7 @@ async function createMockedNodeNativeRun(
     getStopDebuggingCalls: () => [...stopDebuggingCalls],
     getCapturedSnapshotStack: () => capturedSnapshotStack,
     getRequestedStackLevels: () => [...requestedStackLevels],
+    emitContinued,
     fireDisconnectNotice: () => disconnectNoticeCallback?.(),
   }
 }
@@ -982,6 +994,11 @@ test('nodeTestNativeHelp quotes exact runtime refusal sentences', () => {
     help.refusals[2]?.message,
     nodeTestPlanChangedText('<testFile>', '<what changed>'),
   )
+  assert.equal(
+    help.refusals[3]?.message,
+    nodeNativeTestGlobPathRefusalText('./<testPath>'),
+  )
+  assert.ok(help.command.includes('./<testPath>'))
   const resultsJoined = help.results.join('\n')
   assert.ok(resultsJoined.includes(NODE_NATIVE_REPORT_REFUSAL.noReport))
   assert.ok(resultsJoined.includes(NODE_NATIVE_REPORT_REFUSAL.incomplete))
@@ -1034,6 +1051,7 @@ test('planNodeNativeTestExecution and prepareNodeNativeTestLaunch freeze nearest
 
   // Assert
   assert.equal(plan.workingFolder, join(root, 'packages/pkg'))
+  assert.equal(plan.testPath, './scripts/rate.test.mts')
   assert.deepEqual(plan.summary, {
     runner: 'node-native',
     workingFolder: 'packages/pkg',
@@ -1053,7 +1071,7 @@ test('planNodeNativeTestExecution and prepareNodeNativeTestLaunch freeze nearest
     '--test-reporter-destination=stdout',
     `--test-reporter=${NODE_NATIVE_TEST_REPORTER_URL}`,
     `--test-reporter-destination=${launch.report.file}`,
-    testPath,
+    './scripts/rate.test.mts',
   ])
 
   // Act / Assert — TOCTOU detection on nearest package.json and testFile bytes
@@ -1603,7 +1621,7 @@ test(
           '',
         ].join('\n'),
         titles: ['S', 'leaf'],
-        expected: NODE_NATIVE_REPORT_REFUSAL.cancelled(
+        expected: NODE_NATIVE_REPORT_REFUSAL.hookFailed(
           'scripts/before-fail.test.mjs',
         ),
       },
@@ -2014,8 +2032,15 @@ test('OwnedNodeTestRun withdraws stop attribution when a second node-native test
 
 test('OwnedNodeTestRun detaches CDP and root debug session once when node-native emits Waiting for the debugger to disconnect', async (context) => {
   // Arrange
-  const { run, getCdpClosed, getStopDebuggingCalls, fireDisconnectNotice } =
-    await createMockedNodeNativeRun(context, [
+  const {
+    run,
+    getCdpClosed,
+    getStopDebuggingCalls,
+    emitContinued,
+    fireDisconnectNotice,
+  } = await createMockedNodeNativeRun(
+    context,
+    [
       {
         phase: 'test',
         titlePath: ['A', 'B'],
@@ -2023,10 +2048,14 @@ test('OwnedNodeTestRun detaches CDP and root debug session once when node-native
         testsEntered: 1,
         untracked: false,
       },
-    ])
+    ],
+    'passed',
+    { rejectLivenessProbe: true },
+  )
 
   // Act
   await run.prepare()
+  emitContinued()
   fireDisconnectNotice()
   fireDisconnectNotice()
   await waitUntil(
@@ -2286,3 +2315,900 @@ test(
     }
   },
 )
+
+test(
+  'real Node 24 isolates ancestor [proj] folder via ./ relative path and refuses working-folder-relative glob metacharacters before spawn',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange — ancestor directory containing glob brackets `[proj]`
+    const outer = await createTempRepo(context, 'codebook-glob-outer-')
+    const bracketedRoot = join(outer, '[proj]', 'repo')
+    await mkdir(bracketedRoot, { recursive: true })
+    const okText =
+      "import { it } from 'node:test'\nit('runs inside bracketed ancestor', () => {})\n"
+    await writeRepoFile(bracketedRoot, 'package.json', '{"name":"bracketed"}\n')
+    await writeRepoFile(bracketedRoot, 'scripts/ok.test.mjs', okText)
+
+    // Act — real Node 24 launch inside `[proj]/repo`
+    const { launch, owned, bindCdpForDisconnect } =
+      await launchRealNodeNativeTest(context, {
+        root: bracketedRoot,
+        testFile: 'scripts/ok.test.mjs',
+        testText: okText,
+        testTitles: ['runs inside bracketed ancestor'],
+      })
+    const result = await runInspectBrkToCompletion(
+      context,
+      owned,
+      bindCdpForDisconnect,
+    )
+    const verdict = await verifyNodeNativeTestResult({
+      reportFile: launch.report.file,
+      testFile: launch.testFile,
+      citedFile: 'scripts/ok.test.mjs',
+      testTitles: ['runs inside bracketed ancestor'],
+    })
+
+    // Assert — ancestor `[proj]` isolated and positional arg is `./scripts/ok.test.mjs`
+    assert.equal(launch.args.at(-1), './scripts/ok.test.mjs')
+    assert.equal(result.exitCode, 0, result.output)
+    assert.equal(verdict, 'passed')
+
+    // Arrange — working-folder-relative glob metacharacters (`[id]`, `{a,b}`, `a?b`, `a*b`)
+    const globRoot = await createTempRepo(context, 'codebook-glob-refuse-')
+    await writeRepoFile(globRoot, 'package.json', '{"name":"glob-refuse"}\n')
+    for (const badRelative of [
+      'app/users/[id]/route.test.mjs',
+      'tests/{a,b}/foo.test.mjs',
+      'scripts/a?b.test.mjs',
+      'scripts/a*b.test.mjs',
+    ]) {
+      const badAbsolute = await writeRepoFile(globRoot, badRelative, okText)
+      await assert.rejects(
+        planNodeNativeTestExecution({ root: globRoot, testFile: badAbsolute }),
+        (error: unknown) =>
+          error instanceof StudyError &&
+          error.code === 'INVALID_CONFIGURATION' &&
+          /glob metacharacters/i.test(error.message),
+        badRelative,
+      )
+      assert.throws(
+        () =>
+          buildNodeNativeTestArgs(
+            `./${badRelative}`,
+            ['runs inside bracketed ancestor'],
+            join(globRoot, 'report.ndjson'),
+          ),
+        (error: unknown) =>
+          error instanceof StudyError &&
+          error.code === 'INVALID_CONFIGURATION' &&
+          /glob metacharacters/i.test(error.message),
+        badRelative,
+      )
+    }
+  },
+)
+
+test(
+  'real Node 24 strips private reporter args from process.execArgv so child_process.fork does not corrupt NDJSON report',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange
+    const root = await createTempRepo(context)
+    const childPath = await writeRepoFile(
+      root,
+      'scripts/fork-child.mjs',
+      'process.send?.({ execArgv: process.execArgv })\n',
+    )
+    const testText = [
+      "import { it } from 'node:test'",
+      "import assert from 'node:assert/strict'",
+      "import { fork } from 'node:child_process'",
+      "it('hides reporter from parent and forked child', async () => {",
+      "  const hasOwnReporter = (argv) => argv.some((arg) => arg.includes('nodeNativeTestReporter') || arg.includes('node-native-report.ndjson'))",
+      '  assert.equal(hasOwnReporter(process.execArgv), false)',
+      '  const childMessage = await new Promise((resolve, reject) => {',
+      `    const child = fork(${JSON.stringify(childPath)})`,
+      '    child.on("message", resolve)',
+      '    child.on("error", reject)',
+      '  })',
+      '  assert.equal(hasOwnReporter(childMessage.execArgv), false)',
+      '})',
+      '',
+    ].join('\n')
+    await writeRepoFile(root, 'scripts/fork.test.mjs', testText)
+    const { launch, owned, bindCdpForDisconnect } =
+      await launchRealNodeNativeTest(context, {
+        root,
+        testFile: 'scripts/fork.test.mjs',
+        testText,
+        testTitles: ['hides reporter from parent and forked child'],
+      })
+
+    // Act
+    const result = await runInspectBrkToCompletion(
+      context,
+      owned,
+      bindCdpForDisconnect,
+    )
+    const verdict = await verifyNodeNativeTestResult({
+      reportFile: launch.report.file,
+      testFile: launch.testFile,
+      citedFile: 'scripts/fork.test.mjs',
+      testTitles: ['hides reporter from parent and forked child'],
+    })
+
+    // Assert
+    assert.equal(result.exitCode, 0, result.output)
+    assert.equal(verdict, 'passed')
+  },
+)
+
+test(
+  'real Node 24 does not let filtered-out suites shift CallSite queues in helper-before-cited, cited-before-helper, foreign-match, or repeated describe orders',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Case 1: helper registers filtered-out describe('S') BEFORE cited file registers matching describe('S')
+    const rootBefore = await createTempRepo(context)
+    await writeRepoFile(
+      rootBefore,
+      'scripts/helper.mjs',
+      "import { describe, it } from 'node:test'\ndescribe('S', () => { it('other', () => {}) })\n",
+    )
+    const citedAfterText = [
+      "import './helper.mjs'",
+      "import { describe, it } from 'node:test'",
+      "describe('S', () => {",
+      "  it('cited', () => {})",
+      '})',
+      '',
+    ].join('\n')
+    const citedAfterPath = await writeRepoFile(
+      rootBefore,
+      'scripts/a.test.mjs',
+      citedAfterText,
+    )
+    const runBefore = await launchRealNodeNativeTest(context, {
+      root: rootBefore,
+      testFile: 'scripts/a.test.mjs',
+      testText: citedAfterText,
+      testTitles: ['S', 'cited'],
+    })
+    const resBefore = await runInspectBrkToCompletion(
+      context,
+      runBefore.owned,
+      runBefore.bindCdpForDisconnect,
+    )
+    assert.equal(resBefore.exitCode, 0, resBefore.output)
+    assert.equal(
+      await verifyNodeNativeTestResult({
+        reportFile: runBefore.launch.report.file,
+        testFile: runBefore.launch.testFile,
+        citedFile: 'scripts/a.test.mjs',
+        testTitles: ['S', 'cited'],
+      }),
+      'passed',
+    )
+    const linesBefore = (await readFile(runBefore.launch.report.file, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    const suiteBefore = linesBefore.find(
+      (record) => record.type === 'test:pass' && record.isSuite === true,
+    )
+    assert.equal(suiteBefore?.file, citedAfterPath)
+    assert.equal(suiteBefore?.line, 3)
+
+    // Case 2: cited file registers filtered-out describe('S') BEFORE helper registers MATCHING describe('S') — must reject as otherFile(helper)
+    const rootForeign = await createTempRepo(context)
+    const helperForeignPath = await writeRepoFile(
+      rootForeign,
+      'scripts/helper-match.mjs',
+      "import { describe, it } from 'node:test'\ndescribe('S', () => { it('cited', () => {}) })\n",
+    )
+    const citedFilteredText = [
+      "import { describe, it } from 'node:test'",
+      "describe('S', () => { it('other', () => {}) })",
+      "await import('./helper-match.mjs')",
+      '',
+    ].join('\n')
+    await writeRepoFile(rootForeign, 'scripts/b.test.mjs', citedFilteredText)
+    const runForeign = await launchRealNodeNativeTest(context, {
+      root: rootForeign,
+      testFile: 'scripts/b.test.mjs',
+      testText: citedFilteredText,
+      testTitles: ['S', 'cited'],
+    })
+    const resForeign = await runInspectBrkToCompletion(
+      context,
+      runForeign.owned,
+      runForeign.bindCdpForDisconnect,
+    )
+    assert.equal(resForeign.exitCode, 0, resForeign.output)
+    await assert.rejects(
+      verifyNodeNativeTestResult({
+        reportFile: runForeign.launch.report.file,
+        testFile: runForeign.launch.testFile,
+        citedFile: 'scripts/b.test.mjs',
+        testTitles: ['S', 'cited'],
+      }),
+      { message: NODE_NATIVE_REPORT_REFUSAL.otherFile(helperForeignPath) },
+    )
+
+    // Case 3: repeated describe('S') in one file reports the matching suite's exact line number
+    const rootRepeat = await createTempRepo(context)
+    const repeatText = [
+      "import { describe, it } from 'node:test'",
+      "describe('S', () => { it('first-other', () => {}) })",
+      "describe('S', () => { it('second-other', () => {}) })",
+      "describe('S', () => {",
+      "  it('cited', () => {})",
+      '})',
+      '',
+    ].join('\n')
+    const repeatPath = await writeRepoFile(
+      rootRepeat,
+      'scripts/repeat.test.mjs',
+      repeatText,
+    )
+    const runRepeat = await launchRealNodeNativeTest(context, {
+      root: rootRepeat,
+      testFile: 'scripts/repeat.test.mjs',
+      testText: repeatText,
+      testTitles: ['S', 'cited'],
+    })
+    const resRepeat = await runInspectBrkToCompletion(
+      context,
+      runRepeat.owned,
+      runRepeat.bindCdpForDisconnect,
+    )
+    assert.equal(resRepeat.exitCode, 0, resRepeat.output)
+    assert.equal(
+      await verifyNodeNativeTestResult({
+        reportFile: runRepeat.launch.report.file,
+        testFile: runRepeat.launch.testFile,
+        citedFile: 'scripts/repeat.test.mjs',
+        testTitles: ['S', 'cited'],
+      }),
+      'passed',
+    )
+    const repeatLines = (await readFile(runRepeat.launch.report.file, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    const repeatSuite = repeatLines.find(
+      (record) => record.type === 'test:pass' && record.isSuite === true,
+    )
+    assert.equal(repeatSuite?.file, repeatPath)
+    assert.equal(repeatSuite?.line, 4)
+
+    // Case 4: cited file registers matching describe('S') BEFORE helper registers filtered-out describe('S') — passes with cited file attribution
+    const rootCitedFirst = await createTempRepo(context)
+    await writeRepoFile(
+      rootCitedFirst,
+      'scripts/helper-after.mjs',
+      "import { describe, it } from 'node:test'\ndescribe('S', () => { it('other', () => {}) })\n",
+    )
+    const citedFirstText = [
+      "import { describe, it } from 'node:test'",
+      "describe('S', () => {",
+      "  it('cited', () => {})",
+      '})',
+      "await import('./helper-after.mjs')",
+      '',
+    ].join('\n')
+    const citedFirstPath = await writeRepoFile(
+      rootCitedFirst,
+      'scripts/c.test.mjs',
+      citedFirstText,
+    )
+    const runCitedFirst = await launchRealNodeNativeTest(context, {
+      root: rootCitedFirst,
+      testFile: 'scripts/c.test.mjs',
+      testText: citedFirstText,
+      testTitles: ['S', 'cited'],
+    })
+    const resCitedFirst = await runInspectBrkToCompletion(
+      context,
+      runCitedFirst.owned,
+      runCitedFirst.bindCdpForDisconnect,
+    )
+    assert.equal(resCitedFirst.exitCode, 0, resCitedFirst.output)
+    assert.equal(
+      await verifyNodeNativeTestResult({
+        reportFile: runCitedFirst.launch.report.file,
+        testFile: runCitedFirst.launch.testFile,
+        citedFile: 'scripts/c.test.mjs',
+        testTitles: ['S', 'cited'],
+      }),
+      'passed',
+    )
+    const citedFirstLines = (
+      await readFile(runCitedFirst.launch.report.file, 'utf8')
+    )
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    const citedFirstSuite = citedFirstLines.find(
+      (record) => record.type === 'test:pass' && record.isSuite === true,
+    )
+    assert.equal(citedFirstSuite?.file, citedFirstPath)
+    assert.equal(citedFirstSuite?.line, 2)
+
+    // Case 5: unmatched describe() whose callback throws still promotes its call-site (no bootstrap leak) and fails with hookFailed
+    const rootSuiteThrow = await createTempRepo(context)
+    const suiteThrowText = [
+      "import { describe, it } from 'node:test'",
+      "describe('Other', () => { throw new Error('suite callback boom') })",
+      "describe('S', () => { it('cited', () => {}) })",
+      '',
+    ].join('\n')
+    const suiteThrowPath = await writeRepoFile(
+      rootSuiteThrow,
+      'scripts/suite-throw.test.mjs',
+      suiteThrowText,
+    )
+    const runSuiteThrow = await launchRealNodeNativeTest(context, {
+      root: rootSuiteThrow,
+      testFile: 'scripts/suite-throw.test.mjs',
+      testText: suiteThrowText,
+      testTitles: ['S', 'cited'],
+    })
+    await runInspectBrkToCompletion(
+      context,
+      runSuiteThrow.owned,
+      runSuiteThrow.bindCdpForDisconnect,
+    )
+    const rawSuiteThrow = await readFile(
+      runSuiteThrow.launch.report.file,
+      'utf8',
+    )
+    assert.equal(rawSuiteThrow.includes('nodeNativeTestBootstrap'), false)
+    assert.equal(rawSuiteThrow.includes(suiteThrowPath), true)
+    await assert.rejects(
+      verifyNodeNativeTestResult({
+        reportFile: runSuiteThrow.launch.report.file,
+        testFile: runSuiteThrow.launch.testFile,
+        citedFile: 'scripts/suite-throw.test.mjs',
+        testTitles: ['S', 'cited'],
+      }),
+      {
+        message: NODE_NATIVE_REPORT_REFUSAL.hookFailed(
+          'scripts/suite-throw.test.mjs',
+        ),
+      },
+    )
+  },
+)
+
+test(
+  'real Node 24 preserves original callback function name for named tests/suites and empty-string fallback',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange
+    const cases = [
+      {
+        file: 'scripts/named-leaf.test.mjs',
+        titles: ['myNamedTest'],
+        text: "import { test } from 'node:test'\ntest(function myNamedTest() {})\n",
+      },
+      {
+        file: 'scripts/named-suite-empty.test.mjs',
+        titles: ['myNamedSuite', 'myFallbackLeaf'],
+        text: [
+          "import { describe, it } from 'node:test'",
+          'describe(function myNamedSuite() {',
+          "  it('', function myFallbackLeaf() {})",
+          '})',
+          '',
+        ].join('\n'),
+      },
+      {
+        file: 'scripts/options-named.test.mjs',
+        titles: ['optionsNamedLeaf'],
+        text: "import { test } from 'node:test'\ntest({}, function optionsNamedLeaf() {})\n",
+      },
+    ]
+
+    for (const item of cases) {
+      const root = await createTempRepo(context)
+      const absPath = await writeRepoFile(root, item.file, item.text)
+      const { launch, owned, bindCdpForDisconnect } =
+        await launchRealNodeNativeTest(context, {
+          root,
+          testFile: item.file,
+          testText: item.text,
+          testTitles: item.titles,
+        })
+      // Act
+      const result = await runInspectBrkToCompletion(
+        context,
+        owned,
+        bindCdpForDisconnect,
+      )
+      const verdict = await verifyNodeNativeTestResult({
+        reportFile: launch.report.file,
+        testFile: launch.testFile,
+        citedFile: item.file,
+        testTitles: item.titles,
+      })
+      const rawReport = await readFile(launch.report.file, 'utf8')
+
+      // Assert
+      assert.equal(result.exitCode, 0, `${item.file}: ${result.output}`)
+      assert.equal(verdict, 'passed', item.file)
+      assert.equal(rawReport.includes('nodeNativeTestBootstrap'), false)
+      assert.equal(rawReport.includes(absPath), true)
+    }
+  },
+)
+
+test(
+  'real Node 24 detects untracked process.getBuiltinModule("node:test") child tests inside wrapped sync and async describe blocks',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange — both sync and async wrapped describe containing untracked builtin it()
+    for (const [fileName, describeHead] of [
+      ['scripts/sync-mixed-bypass.test.mjs', "describe('S', () => {"],
+      [
+        'scripts/async-mixed-bypass.test.mjs',
+        "describe('S', async () => {\n  await Promise.resolve()",
+      ],
+    ] as const) {
+      const root = await createTempRepo(context)
+      const lines = [
+        "import { describe } from 'node:test'",
+        "const builtinTest = process.getBuiltinModule('node:test')",
+        'function touch(label) {',
+        '  const value = label',
+        '  return value',
+        '}',
+        describeHead,
+        "  touch('in-describe-body')",
+        "  builtinTest.it('bypassed', () => {",
+        "    touch('in-bypassed-it')",
+        '  })',
+        '})',
+        '',
+      ]
+      const testText = lines.join('\n')
+      const testPath = await writeRepoFile(root, fileName, testText)
+      const { launch, owned, bindCdpForDisconnect } =
+        await launchRealNodeNativeTest(context, {
+          root,
+          testFile: fileName,
+          testText,
+          testTitles: ['S', 'bypassed'],
+          line: 4,
+        })
+
+      // Act
+      const { observations, result } = await captureCdpWindowObservations(
+        context,
+        owned,
+        launch,
+        bindCdpForDisconnect,
+        testPath,
+        4,
+        'label',
+      )
+
+      // Assert
+      assert.equal(result.exitCode, 0, `${fileName}: ${result.output}`)
+      assert.deepEqual(
+        observations.map((entry) => ({
+          label: entry.frameValue,
+          phase: entry.window.phase,
+          untracked: entry.window.untracked,
+        })),
+        [
+          { label: 'in-describe-body', phase: 'outside', untracked: false },
+          { label: 'in-bypassed-it', phase: 'outside', untracked: true },
+        ],
+        fileName,
+      )
+    }
+  },
+)
+
+test(
+  'real Node 24 failing top-level after() hook recovers caller file/name without leaking bootstrap path and rejects with hookFailed',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange — passing after() before throwing after() verifies exact failing hook recovery
+    const root = await createTempRepo(context)
+    const testText = [
+      "import { after, it } from 'node:test'",
+      'after(() => {})',
+      "after(() => { throw new Error('top-level after boom') })",
+      "it('cited', () => {})",
+      '',
+    ].join('\n')
+    const testPath = await writeRepoFile(
+      root,
+      'scripts/top-after-fail.test.mjs',
+      testText,
+    )
+    const { launch, owned, bindCdpForDisconnect } =
+      await launchRealNodeNativeTest(context, {
+        root,
+        testFile: 'scripts/top-after-fail.test.mjs',
+        testText,
+        testTitles: ['cited'],
+      })
+
+    // Act
+    await runInspectBrkToCompletion(context, owned, bindCdpForDisconnect)
+    const rawReport = await readFile(launch.report.file, 'utf8')
+    const records = rawReport
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+    const hookFail = records.find(
+      (record) =>
+        record.type === 'test:fail' && record.failureType === 'hookFailed',
+    )
+
+    // Assert — exact failing hook file/line/name recovered and zero bootstrap path leaked
+    assert.equal(rawReport.includes('nodeNativeTestBootstrap'), false)
+    assert.equal(hookFail?.file, testPath)
+    assert.equal(hookFail?.name, testPath)
+    assert.equal(hookFail?.line, 3)
+    await assert.rejects(
+      verifyNodeNativeTestResult({
+        reportFile: launch.report.file,
+        testFile: launch.testFile,
+        citedFile: 'scripts/top-after-fail.test.mjs',
+        testTitles: ['cited'],
+      }),
+      {
+        message: NODE_NATIVE_REPORT_REFUSAL.hookFailed(
+          'scripts/top-after-fail.test.mjs',
+        ),
+      },
+    )
+  },
+)
+
+test(
+  'real Node 24 dangling timers scheduled in sync, async, and done-callback tests report phase outside after test body ends',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange
+    const cases = [
+      {
+        file: 'scripts/dangling-sync.test.mjs',
+        body: [
+          "  it('cited', () => {",
+          "    touch('in-test')",
+          "    setTimeout(() => touch('after-return'), 15)",
+          '  })',
+        ],
+      },
+      {
+        file: 'scripts/dangling-async.test.mjs',
+        body: [
+          "  it('cited', async () => {",
+          '    await delay(10)',
+          "    touch('in-test')",
+          "    setTimeout(() => touch('after-return'), 15)",
+          '  })',
+        ],
+      },
+      {
+        file: 'scripts/dangling-done.test.mjs',
+        body: [
+          "  it('cited', (_t, done) => {",
+          '    setTimeout(() => {',
+          "      touch('in-test')",
+          '      done()',
+          "      setTimeout(() => touch('after-return'), 15)",
+          '    }, 10)',
+          '  })',
+        ],
+      },
+    ]
+
+    for (const item of cases) {
+      const root = await createTempRepo(context)
+      const testLines = [
+        "import { after, describe, it } from 'node:test'",
+        "import { setTimeout as delay } from 'node:timers/promises'",
+        'function touch(label) {',
+        '  const value = label',
+        '  return value',
+        '}',
+        "describe('S', () => {",
+        ...item.body,
+        '  after(async () => { await delay(60) })',
+        '})',
+        '',
+      ]
+      const testText = testLines.join('\n')
+      const testPath = await writeRepoFile(root, item.file, testText)
+      const { launch, owned, bindCdpForDisconnect } =
+        await launchRealNodeNativeTest(context, {
+          root,
+          testFile: item.file,
+          testText,
+          testTitles: ['S', 'cited'],
+          line: 4,
+        })
+
+      // Act
+      const { observations, result } = await captureCdpWindowObservations(
+        context,
+        owned,
+        launch,
+        bindCdpForDisconnect,
+        testPath,
+        4,
+        'label',
+      )
+
+      // Assert
+      assert.equal(result.exitCode, 0, `${item.file}: ${result.output}`)
+      assert.deepEqual(
+        observations.map((entry) => ({
+          label: entry.frameValue,
+          phase: entry.window.phase,
+          titlePath: entry.window.titlePath,
+          untracked: entry.window.untracked,
+        })),
+        [
+          {
+            label: 'in-test',
+            phase: 'test',
+            titlePath: ['S', 'cited'],
+            untracked: false,
+          },
+          {
+            label: 'after-return',
+            phase: 'outside',
+            titlePath: null,
+            untracked: false,
+          },
+        ],
+        item.file,
+      )
+    }
+  },
+)
+
+test(
+  'real Node 24 freezes CallSite registry on non-configurable symbol and keeps require.resolve("node:test") on virtual shim URL',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange
+    const root = await createTempRepo(context)
+    const testText = [
+      "const assert = require('node:assert/strict')",
+      "const resolved = require.resolve('node:test')",
+      "const modA = require('node:test')",
+      'const modB = require(resolved)',
+      "modB.it('locks callSite registry and virtual shim URL', () => {",
+      "  assert.equal(resolved, 'node:test?codebook-shim=cjs')",
+      "  assert.equal(resolved.includes('nodeNativeTestBootstrap'), false)",
+      '  assert.equal(modA, modB)',
+      "  assert.equal(Object.keys(require.cache).some((key) => key.includes('nodeNativeTestBootstrap')), false)",
+      "  const sym = Symbol.for('codebook.nodeNativeTest.callSites.v1')",
+      '  const descriptor = Object.getOwnPropertyDescriptor(globalThis, sym)',
+      '  assert.equal(descriptor?.configurable, false)',
+      '  assert.equal(descriptor?.writable, false)',
+      '  assert.equal(descriptor?.enumerable, false)',
+      '  assert.equal(Object.isFrozen(descriptor?.value), true)',
+      "  assert.equal('bootstrapFiles' in descriptor.value, false)",
+      "  assert.equal(typeof descriptor.value.isBootstrapFile, 'function')",
+      '})',
+      '',
+    ].join('\n')
+    await writeRepoFile(root, 'scripts/hardening.test.cjs', testText)
+    const { launch, owned, bindCdpForDisconnect } =
+      await launchRealNodeNativeTest(context, {
+        root,
+        testFile: 'scripts/hardening.test.cjs',
+        testText,
+        testTitles: ['locks callSite registry and virtual shim URL'],
+      })
+
+    // Act
+    const result = await runInspectBrkToCompletion(
+      context,
+      owned,
+      bindCdpForDisconnect,
+    )
+    const verdict = await verifyNodeNativeTestResult({
+      reportFile: launch.report.file,
+      testFile: launch.testFile,
+      citedFile: 'scripts/hardening.test.cjs',
+      testTitles: ['locks callSite registry and virtual shim URL'],
+    })
+
+    // Assert
+    assert.equal(result.exitCode, 0, result.output)
+    assert.equal(verdict, 'passed')
+  },
+)
+
+test('nodeNativeTestReporter normalizes non-positive/non-integer line/column and empty failureType so verifyNodeNativeTestResult parses cleanly', async (context) => {
+  // Arrange
+  const dir = await createTempRepo(context, 'codebook-reporter-sanitize-')
+  const testFile = await writeRepoFile(dir, 'scripts/a.test.mjs', 'export {}\n')
+  const reporterPath = resolve(__dirname, '../nodeNativeTestReporter.js')
+  const reporter = (await import(pathToFileURL(reporterPath).href)).default as (
+    source: AsyncIterable<{ type: string; data?: Record<string, unknown> }>,
+  ) => AsyncGenerator<string, void, undefined>
+  async function* syntheticEvents() {
+    yield {
+      type: 'test:fail',
+      data: {
+        name: 'leaf',
+        testId: 1,
+        parentId: 0,
+        nesting: 0,
+        file: testFile,
+        line: 0,
+        column: 1.5,
+        details: { error: { failureType: '' } },
+      },
+    }
+    yield {
+      type: 'test:summary',
+      data: {
+        success: false,
+        counts: {
+          tests: 1,
+          failed: 1,
+          passed: 0,
+          cancelled: 0,
+          skipped: 0,
+          todo: 0,
+          topLevel: 1,
+          suites: 0,
+        },
+      },
+    }
+  }
+
+  // Act
+  const chunks: string[] = []
+  for await (const chunk of reporter(syntheticEvents())) chunks.push(chunk)
+  const reportFile = join(dir, 'sanitized.ndjson')
+  await writeFile(reportFile, chunks.join(''))
+  const failRecord = JSON.parse(chunks[0]!) as Record<string, unknown>
+  const verdict = await verifyNodeNativeTestResult({
+    reportFile,
+    testFile,
+    citedFile: 'scripts/a.test.mjs',
+    testTitles: ['leaf'],
+  })
+
+  // Assert
+  assert.equal(failRecord.line, null)
+  assert.equal(failRecord.column, null)
+  assert.equal('failureType' in failRecord, false)
+  assert.equal(verdict, 'failed')
+})
+
+test('verifyNodeNativeTestResult distinguishes pure cancellation from suite hookFailed and refuses extra non-suite hookFailed before otherFile/severalTests', async (context) => {
+  // Arrange
+  const dir = await createTempRepo(context, 'codebook-hook-cancel-')
+  const testFile = await writeRepoFile(dir, 'scripts/a.test.mjs', 'export {}\n')
+  const otherFile = await writeRepoFile(
+    dir,
+    'scripts/b.test.mjs',
+    'export {}\n',
+  )
+  const cancelledReport = join(dir, 'cancelled.ndjson')
+  await writeFile(
+    cancelledReport,
+    [
+      JSON.stringify({
+        type: 'test:fail',
+        name: 'B',
+        nesting: 0,
+        titlePath: ['B'],
+        isSuite: false,
+        hasChildren: false,
+        file: testFile,
+        line: 1,
+        column: 1,
+        failureType: 'cancelledByParent',
+      }),
+      JSON.stringify({
+        type: 'test:complete',
+        success: false,
+        counts: {
+          tests: 1,
+          failed: 0,
+          passed: 0,
+          cancelled: 1,
+          skipped: 0,
+          todo: 0,
+          topLevel: 1,
+          suites: 0,
+        },
+      }),
+      '',
+    ].join('\n'),
+  )
+  const extraHookFailReport = join(dir, 'extra-hook.ndjson')
+  await writeFile(
+    extraHookFailReport,
+    [
+      JSON.stringify({
+        type: 'test:pass',
+        name: 'B',
+        nesting: 0,
+        titlePath: ['B'],
+        isSuite: false,
+        hasChildren: false,
+        file: testFile,
+        line: 1,
+        column: 1,
+      }),
+      JSON.stringify({
+        type: 'test:fail',
+        name: otherFile,
+        nesting: 0,
+        titlePath: [otherFile],
+        isSuite: false,
+        hasChildren: false,
+        file: otherFile,
+        line: 2,
+        column: 1,
+        failureType: 'hookFailed',
+      }),
+      JSON.stringify({
+        type: 'test:complete',
+        success: true,
+        counts: {
+          tests: 1,
+          failed: 0,
+          passed: 1,
+          cancelled: 0,
+          skipped: 0,
+          todo: 0,
+          topLevel: 1,
+          suites: 0,
+        },
+      }),
+      '',
+    ].join('\n'),
+  )
+
+  // Act / Assert
+  await assert.rejects(
+    verifyNodeNativeTestResult({
+      reportFile: cancelledReport,
+      testFile,
+      citedFile: 'scripts/a.test.mjs',
+      testTitles: ['B'],
+    }),
+    { message: NODE_NATIVE_REPORT_REFUSAL.cancelled('scripts/a.test.mjs') },
+  )
+  await assert.rejects(
+    verifyNodeNativeTestResult({
+      reportFile: extraHookFailReport,
+      testFile,
+      citedFile: 'scripts/a.test.mjs',
+      testTitles: ['B'],
+    }),
+    { message: NODE_NATIVE_REPORT_REFUSAL.hookFailed('scripts/a.test.mjs') },
+  )
+})
+
+test('findNodeNativeTestWorkingFolder rejects immediately when given an already-aborted signal for a root-level test file', async (context) => {
+  // Arrange
+  const root = await createTempRepo(context)
+  const rootTest = await writeRepoFile(root, 'root.test.mjs', 'export {}\n')
+  const reason = new Error('stopped before planning')
+  const controller = new AbortController()
+  controller.abort(reason)
+
+  // Act / Assert
+  await assert.rejects(
+    findNodeNativeTestWorkingFolder(root, rootTest, controller.signal),
+    (error: unknown) => error === reason,
+  )
+})
