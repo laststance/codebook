@@ -29,10 +29,11 @@ export function describeWikiGenerateConfirmation(options: {
 }): WikiGenerateConfirmation {
   const bound = describeMinutes(options.timeoutMs)
   // Each host says where the request goes and what the learner does while it runs.
-  const runner =
-    options.host === 'cursor'
-      ? `It runs through Cursor’s agent CLI (cursor-agent) without further prompts and uses your Cursor plan; the agent can edit files and run commands in this project. The model is the one cursor-agent is set to use; Codebook does not choose it. Codebook waits up to ${bound}; you can keep working.`
-      : `${options.chatHandOver} The chat asks you to approve its commands and may ask you to Continue, so keep the Chat view open; it uses your chat plan. Codebook watches for up to ${bound}.`
+  let runner = `${options.chatHandOver} The chat asks you to approve its commands and may ask you to Continue, so keep the Chat view open; it uses your chat plan. Codebook watches for up to ${bound}.`
+  if (options.host === 'cursor')
+    runner = `It runs through Cursor’s agent CLI (cursor-agent) without further prompts and uses your Cursor plan; the agent can edit files and run commands in this project. The model is the one cursor-agent is set to use; Codebook does not choose it. Codebook waits up to ${bound}; you can keep working.`
+  else if (options.host === 'antigravity')
+    runner = `${options.chatHandOver} Keep the Agent panel open in case it asks for confirmation; it uses your Antigravity plan. Codebook watches for up to ${bound}.`
   return {
     title: `Generate the LLM Wiki of ${options.projectName}?`,
     detail: `It is written to ${options.outputDirectory}.\n\n${runner}`,

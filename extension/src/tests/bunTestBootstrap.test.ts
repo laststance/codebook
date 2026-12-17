@@ -235,7 +235,10 @@ test(
       BUN_STEP_TIMEOUT_MS,
     )
     inspector = await Cdp.connect(endpoint, () => undefined)
-    await inspector.request('Runtime.runIfWaitingForDebugger', undefined)
+    // Without a test hold, program.ts runs one line and exits right after release, which can close the inspector before its reply arrives.
+    letTestRunToItsEnd(
+      inspector.request('Runtime.runIfWaitingForDebugger', undefined),
+    )
     const ended = await waitUntil(
       () => exit,
       'the program exit',

@@ -11,9 +11,14 @@ import {
   selectActiveWikiCandidate,
   type WikiLastRun,
 } from './selectActiveWikiCandidate'
+import { wikiMarkerHostOf } from './wikiMarkerHostOf'
 import { wikiRunBoundMs } from './wikiRunBoundMs'
 import { WIKI_RUN_KIND_WORDS } from './wikiRunKindWords'
-import type { WikiRunKind } from './wikiUpdateRun'
+import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
+
+/** Names the watched chat surface for a stopped-watch refusal. */
+const watchedChatSurface = (host: WikiUpdateHost | undefined): string =>
+  host === 'antigravity' ? 'Antigravity’s Agent panel' : 'The VS Code chat'
 
 /** One refusal of a Wiki update's start for an earlier chat that may still publish: the leftovers of that one chat the refusal names, which its "Update anyway" passes, and the sentence that names them. */
 type WikiLeftoverRefusal = { named: WikiLeftover[]; reason: string }
@@ -50,16 +55,30 @@ function overrideActionOf(runKind: WikiRunKind | undefined): string {
  * @example
  * await reservationRefusal('/repo/.codebook/wiki', look) // => { named: [{ kind: 'reservation', windowId: '3f6c', startedAtMs: 1_790_000_000_000 }], reason: 'The VS Code chat another editor window asked at …' }
  */
+/** Words the leftover refusal sentence for another window's stopped watch. */
+function describeOtherWindowReservation(
+  otherWindow: WikiUpdateMarker,
+  otherHost: WikiUpdateHost,
+  watchEndedAtMs: number,
+  watchTimeoutMs: number,
+  runKind: WikiRunKind | undefined,
+): string {
+  const actor = otherHost === 'antigravity' ? 'agent' : 'chat'
+  const verb = WIKI_RUN_KIND_WORDS[otherWindow.runKind ?? 'update'].verb
+  return `${watchedChatSurface(otherHost)} another editor window asked at ${formatClockTime(otherWindow.startedAtMs, {})} may still be ${verb} this Wiki; that window stopped watching it at ${formatClockTime(watchEndedAtMs, {})} and Codebook waits for it until ${formatWaitEnd(watchEndedAtMs + watchTimeoutMs)}. If that ${actor} was stopped, choose ${overrideActionOf(runKind)} in the editor’s notification.`
+}
+
 async function reservationRefusal(
   outputDirectory: string,
   { nowMs, otherWindow, runKind }: LeftoverLook,
 ): Promise<WikiLeftoverRefusal | undefined> {
-  const watchEndedAtMs = otherWindow?.watchEndedAtMs
+  if (otherWindow === undefined || otherWindow.watchEndedAtMs === undefined)
+    return undefined
+  const watchEndedAtMs = otherWindow.watchEndedAtMs
   // The other window's chat is waited for by the bound of its own run's kind: a generation's is longer than an update's.
-  const watchTimeoutMs = wikiRunBoundMs(otherWindow?.runKind, 'vscode')
+  const otherHost = wikiMarkerHostOf(otherWindow)
+  const watchTimeoutMs = wikiRunBoundMs(otherWindow.runKind, otherHost)
   if (
-    otherWindow === undefined ||
-    watchEndedAtMs === undefined ||
     nowMs >= watchEndedAtMs + watchTimeoutMs ||
     (await hasWikiPublishEndedWait(outputDirectory, {
       watchEndedAtMs,
@@ -75,7 +94,13 @@ async function reservationRefusal(
         startedAtMs: otherWindow.startedAtMs,
       },
     ],
-    reason: `The VS Code chat another editor window asked at ${formatClockTime(otherWindow.startedAtMs, {})} may still be ${WIKI_RUN_KIND_WORDS[otherWindow.runKind ?? 'update'].verb} this Wiki; that window stopped watching it at ${formatClockTime(watchEndedAtMs, {})} and Codebook waits for it until ${formatWaitEnd(watchEndedAtMs + watchTimeoutMs)}. If that chat was stopped, choose ${overrideActionOf(runKind)} in the editor’s notification.`,
+    reason: describeOtherWindowReservation(
+      otherWindow,
+      otherHost,
+      watchEndedAtMs,
+      watchTimeoutMs,
+      runKind,
+    ),
   }
 }
 
@@ -126,7 +151,7 @@ function ownChatReason(
   const staged = seenCandidate
     ? ` (candidate ${seenCandidate.name}, written ${formatClockTime(seenCandidate.writtenAtMs, {})})`
     : ''
-  return `The VS Code chat this window asked at ${formatClockTime(awaitedOwnRun.startedAtMs, {})} may still be ${WIKI_RUN_KIND_WORDS[awaitedOwnRun.runKind ?? 'update'].verb} this Wiki${staged}; Codebook stopped watching it at ${formatClockTime(awaitedOwnRun.endedAtMs, {})} and waits for it until ${formatWaitEnd(waitEndsAtMs)}. If that chat was stopped, choose ${overrideAction} in the editor’s notification.`
+  return `${watchedChatSurface(awaitedOwnRun.host)} this window asked at ${formatClockTime(awaitedOwnRun.startedAtMs, {})} may still be ${WIKI_RUN_KIND_WORDS[awaitedOwnRun.runKind ?? 'update'].verb} this Wiki${staged}; Codebook stopped watching it at ${formatClockTime(awaitedOwnRun.endedAtMs, {})} and waits for it until ${formatWaitEnd(waitEndsAtMs)}. If that ${awaitedOwnRun.host === 'antigravity' ? 'agent' : 'chat'} was stopped, choose ${overrideAction} in the editor’s notification.`
 }
 
 /**

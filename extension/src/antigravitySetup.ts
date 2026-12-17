@@ -351,13 +351,23 @@ async function verifyRecordedNode(storageRoot: string): Promise<void> {
 }
 
 /** The body of {@link refreshAntigravity}, run when no other step of this window runs. */
-function refreshInOrder(
+async function refreshInOrder(
   input: AntigravitySetupInput,
 ): Promise<'none' | 'refreshed'> {
   // A remote window's storage is the remote machine's, whose launcher and skill the Agent panel never starts.
-  if (input.remoteName || (input.platform ?? process.platform) === 'win32')
-    return Promise.resolve('none')
+  if (input.remoteName) return 'none'
   const homeRoot = input.homeRoot ?? homedir()
+  // Windows does not run the runtime MCP bridge/launcher, but a Wiki-only skill placed by ensureAntigravityWikiSkill still needs its publisher path refreshed after extension upgrades; windows with no installed skill leave storage untouched and return 'none'.
+  if ((input.platform ?? process.platform) === 'win32') {
+    if (!(await hasInstalledAntigravitySkill(input.storageRoot, homeRoot)))
+      return 'none'
+    await verifyManagedAntigravitySkill(
+      input.extensionPath,
+      input.storageRoot,
+      homeRoot,
+    )
+    return 'refreshed'
+  }
   return refreshSetupPieces({
     refreshLauncher: () =>
       refreshClaudeLauncher(
@@ -603,4 +613,57 @@ export function antigravityRemovalMessage(removal: AntigravityRemoval): string {
   if (sentences.length === 0)
     return 'Codebook had set up nothing in Antigravity.'
   return sentences.join(' ')
+}
+
+/**
+ * Ensures Codebook's bundled skill is installed and current for Antigravity LLM Wiki runs without requiring or touching runtime/debug MCP setup or an external Node.js executable.
+ *
+ * Why: LLM Wiki generation and updates stay independent of live/replay MCP setup while sharing Antigravity's per-window step order and cross-window storage lock so a Wiki skill step never races with Set Up AI Chat, window-load refresh, or Remove Antigravity Setup. Remote windows refuse cleanly rather than pretending the local Agent panel's skill was verified or placed.
+ * Trigger: called by `prepareManagedWikiSkill` in `extension.ts` before launching an Antigravity Wiki generate or update run.
+ *
+ * @param input.extensionPath - Installed extension directory holding the bundled skill.
+ * @param input.storageRoot - Codebook's private global storage directory holding the skill receipt and setup lock.
+ * @param input.remoteName - `vscode.env.remoteName`; when set, refuses with an actionable local-window sentence.
+ * @param input.isAborted - Checked after verify fails and before deploying so an aborted step never writes the skill.
+ * @param input.homeRoot - Optional home root override for tests.
+ * @throws Local-window refusal in remote windows, ownership conflicts or unreadable receipt errors from {@link deployAntigravitySkill}, or {@link ANTIGRAVITY_SETUP_BUSY_SENTENCE} while another window holds the Antigravity setup lock.
+ * @example await ensureAntigravityWikiSkill({ extensionPath, storageRoot, remoteName: undefined, isAborted: () => false })
+ */
+export function ensureAntigravityWikiSkill(input: {
+  extensionPath: string
+  storageRoot: string
+  remoteName?: string
+  isAborted: () => boolean
+  homeRoot?: string
+}): Promise<void> {
+  // In a remote window the extension runs on the remote host while Antigravity's Agent panel reads skills from the local machine's home directory, so Codebook cannot verify or place that skill here.
+  if (input.remoteName)
+    return Promise.reject(
+      new Error(
+        "Codebook's Antigravity LLM Wiki skill setup supports local windows only: in a remote window (SSH, WSL or a container) Codebook cannot verify or place Antigravity's local skill in ~/.gemini/config/skills/codebook/SKILL.md. Open a local Antigravity window to ready the skill, or ask the Agent panel manually.",
+      ),
+    )
+  const homeRoot = input.homeRoot ?? homedir()
+  return inStepOrder(() => {
+    // A step that was stopped or timed out while queued in this window must never acquire the lock or mutate the shared skill file.
+    if (input.isAborted())
+      return Promise.reject(new Error('Antigravity skill step aborted.'))
+    return antigravitySetupLock(input.storageRoot, async () => {
+      if (input.isAborted()) throw new Error('Antigravity skill step aborted.')
+      try {
+        await verifyManagedAntigravitySkill(
+          input.extensionPath,
+          input.storageRoot,
+          homeRoot,
+        )
+      } catch (verifyError) {
+        if (input.isAborted()) throw verifyError
+        await deployAntigravitySkill(
+          input.extensionPath,
+          input.storageRoot,
+          homeRoot,
+        )
+      }
+    })
+  })
 }

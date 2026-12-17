@@ -25,17 +25,21 @@ export async function publishGeneratedWiki(
   outputDirectory: string,
   projectRoot: string,
   repositoryRoot = projectRoot,
+  revision = '1936e41913729663cc99081e3224db89bb2d8e56',
+  includedSources: ReadonlyArray<{ path: string; sha256: string }> = [
+    { path: 'src/a.ts', sha256: 'a'.repeat(64) },
+  ],
 ): Promise<void> {
   await mkdir(outputDirectory, { recursive: true })
   await writeFile(join(outputDirectory, 'index.html'), '<title>Wiki</title>')
   const manifestText = JSON.stringify({
     schemaVersion: 1,
     repositoryRoot,
-    generated: { revision: '1936e41913729663cc99081e3224db89bb2d8e56' },
+    generated: { revision },
     pages: [],
     assets: [],
     excludedPaths: [],
-    includedSources: [{ path: 'src/a.ts', sha256: 'a'.repeat(64) }],
+    includedSources,
   })
   const manifestPath = join(outputDirectory, 'codebook-wiki.json')
   await writeFile(`${manifestPath}.next`, manifestText)

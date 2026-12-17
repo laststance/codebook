@@ -100,12 +100,14 @@ test('pressing Update LLM Wiki tells the learner to confirm the update in the ed
   assert.equal(status?.getAttribute('data-state'), 'awaiting')
 })
 
-// Value: protects=Antigravity learners clicking Update LLM Wiki in the browser reader from being told to confirm a modal Antigravity never shows; fails_when=installWikiUpdateStatus displays "Confirm the update in your editor" or "Confirm it in the editor" for an antigravity-ide:// update link; why_new=Cycle 0175 /ship pass 1 Adversarial Native; seam=the fake Wiki page running the real served client script; no_claim=Chrome's OS protocol prompt
-test('pressing an Antigravity Update LLM Wiki link reports waiting on Antigravity without promising a confirmation modal and gives Agent-panel recovery on timeout', async () => {
+// Value: protects=Antigravity learners clicking Update LLM Wiki in the browser reader see the standard confirmation wait, truthful Antigravity Agent-panel running/stopped/timed-out/conflict copy (never Copilot Chat or VS Code chat), and normal timeout recovery; fails_when=installWikiUpdateStatus retains Cycle 0175's temporary bypass or describeWikiUpdate names VS Code chat for host "antigravity"; why_new=Cycle 0181 Antigravity LLM Wiki 3A support; seam=the fake Wiki page running the real served client script; no_claim=Chrome's OS protocol prompt
+test('pressing an Antigravity Update LLM Wiki link waits for editor confirmation and displays Antigravity Agent-panel status copy across running, stopped watching, timed-out, and conflict states', async () => {
   // Arrange
   const page = await openFakeWikiPage(
     await readServedWikiScript(),
     'published-before-the-group',
+    { freshness: 'changed', statusSequence: 0 },
+    { initialStatusSequence: 0 },
   )
   const link = page.find('.wiki-update')
   link?.setAttribute(
@@ -114,17 +116,163 @@ test('pressing an Antigravity Update LLM Wiki link reports waiting on Antigravit
   )
   const status = page.find('[data-codebook-update-status]')
 
-  // Act
+  // Act & Assert: waiting for editor confirmation
   await page.click(link)
-  const textWhileWaiting = status?.textContent
-  await page.advance(120_000)
-  const textAfterTimeout = status?.textContent
-
-  // Assert
-  assert.equal(textWhileWaiting, 'Checking with Antigravity…')
   assert.equal(
-    textAfterTimeout,
-    'No response from Antigravity. Allow opening Antigravity in your browser, or ask the Agent panel: /codebook Update LLM Wiki for this project.',
+    status?.textContent,
+    'Confirm the update in your editor to start it.',
+  )
+  assert.equal(status?.getAttribute('data-state'), 'awaiting')
+
+  // Act & Assert: running in Antigravity's Agent panel (zero VS Code/Copilot wording)
+  page.reader.updateStatus = {
+    state: 'running',
+    host: 'antigravity',
+    startedAt: '2026-10-03T12:03:00.000Z',
+    timeoutMs: 900_000,
+    candidateStaged: false,
+    ...output,
+  }
+  page.reader.statusSequence = 1
+  await page.advance(2_000)
+  assert.equal(
+    status?.textContent,
+    'Updating LLM Wiki… The request went to Antigravity’s Agent panel at 12:03. Follow it there in case it asks for confirmation. Codebook watches for the new site for up to 15 minutes. This site stays readable. If you stop the request in the Agent panel, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+  )
+  assert.equal(link?.getAttribute('aria-disabled'), 'true')
+
+  // Act & Assert: stopped watching
+  page.reader.updateStatus = {
+    state: 'cancelled',
+    host: 'antigravity',
+    finishedAt: '2026-10-03T12:06:00.000Z',
+    site: 'kept',
+    ...output,
+  }
+  page.reader.statusSequence = 2
+  await page.advance(2_000)
+  assert.equal(
+    status?.textContent,
+    'Stopped watching at 12:06. Antigravity’s Agent panel may still be working and can still publish; stop it in the Agent panel to cancel the update itself. Nothing has been replaced so far.',
+  )
+
+  // Act & Assert: timed out
+  page.reader.updateStatus = {
+    state: 'timed-out',
+    host: 'antigravity',
+    finishedAt: '2026-10-03T12:18:00.000Z',
+    timeoutMs: 900_000,
+    site: 'kept',
+    ...output,
+  }
+  page.reader.statusSequence = 3
+  await page.advance(15_000)
+  assert.equal(
+    status?.textContent,
+    'No new site appeared within 15 minutes, so Codebook stopped watching at 12:18. Nothing had been replaced by then. Check Antigravity’s Agent panel: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that agent.',
+  )
+
+  // Act & Assert: overwrite conflict
+  page.reader.updateStatus = {
+    state: 'conflict',
+    host: 'antigravity',
+    finishedAt: '2026-10-03T12:19:00.000Z',
+    cause: 'learner-file',
+    paths: ['notes.md'],
+    site: 'kept',
+    ...output,
+  }
+  page.reader.statusSequence = 4
+  await page.advance(15_000)
+  assert.equal(
+    status?.textContent,
+    'Update stopped at 12:19: it would overwrite your own file in the Wiki folder (notes.md). Nothing was replaced. Move or rename the file. Antigravity’s Agent panel was not stopped: answer it and it can publish, or stop it and press Update LLM Wiki, then Update anyway if Codebook still waits for it.',
+  )
+})
+
+// Value: protects=Issue #442 initial poll baseline race: a fast synchronous refusal after an early Update LLM Wiki click (before the first api/update-status poll resolves) is shown immediately via monotonic statusSequence instead of being swallowed as the pre-click baseline, while an unchanged pre-existing failure or cross-output idle reset does not prematurely end waiting; fails_when=installWikiUpdateStatus ignores data-codebook-status-sequence or statusSequence, treats an unchanged sequence as an answer, or treats a sequence jump to idle as an answer; why_new=Cycle 0181 Issue #442 fix; seam=the fake Wiki page running the real served client script with heldAtLoad; no_claim=network packet ordering
+test('early clicks before the first status poll distinguish fast refusals from pre-existing failures and cross-output idle resets via statusSequence', async () => {
+  const script = await readServedWikiScript()
+
+  // Scenario 1: Page served at sequence 0 (idle); learner clicks before first poll resolves; editor refuses synchronously at sequence 1 -> shown immediately.
+  const fastRefusalPage = await openFakeWikiPage(
+    script,
+    'current-shell',
+    {
+      freshness: 'changed',
+      updateStatus: {
+        state: 'failed',
+        host: 'antigravity',
+        finishedAt: '2026-10-03T12:00:05.000Z',
+        reason: 'Missing Agent panel commands',
+        isCodebookSentence: true,
+        site: 'kept',
+        ...output,
+      },
+      statusSequence: 1,
+    },
+    { heldAtLoad: ['api/update-status'], initialStatusSequence: 0 },
+  )
+  await fastRefusalPage.click(fastRefusalPage.find('.wiki-update'))
+  assert.equal(
+    fastRefusalPage.find('[data-codebook-update-status]')?.textContent,
+    'Confirm the update in your editor to start it.',
+  )
+  await fastRefusalPage.release('api/update-status')
+  assert.equal(
+    fastRefusalPage.find('[data-codebook-update-status]')?.textContent,
+    'Update failed at 12:00: Missing Agent panel commands. The last usable site is kept.',
+  )
+
+  // Scenario 2: Page served at sequence 1 (pre-existing failure); learner clicks before first poll resolves; unchanged sequence 1 stays awaiting, then identical-wording new refusal at sequence 2 shows immediately.
+  const preExistingFailure = {
+    state: 'failed' as const,
+    host: 'antigravity' as const,
+    finishedAt: '2026-10-03T12:00:00.000Z',
+    reason: 'Same failure text',
+    isCodebookSentence: true as const,
+    site: 'kept' as const,
+    ...output,
+  }
+  const sameFailurePage = await openFakeWikiPage(
+    script,
+    'current-shell',
+    {
+      freshness: 'changed',
+      updateStatus: preExistingFailure,
+      statusSequence: 1,
+    },
+    { heldAtLoad: ['api/update-status'], initialStatusSequence: 1 },
+  )
+  await sameFailurePage.click(sameFailurePage.find('.wiki-update'))
+  await sameFailurePage.release('api/update-status')
+  assert.equal(
+    sameFailurePage.find('[data-codebook-update-status]')?.textContent,
+    'Confirm the update in your editor to start it.',
+  )
+  sameFailurePage.reader.statusSequence = 2
+  await sameFailurePage.advance(2_000)
+  assert.equal(
+    sameFailurePage.find('[data-codebook-update-status]')?.textContent,
+    'Update failed at 12:00: Same failure text. The last usable site is kept.',
+  )
+
+  // Scenario 3: Page served at sequence 1; learner clicks before first poll; another output resets this output to idle at sequence 2 -> stays awaiting instead of clearing silently.
+  const idleResetPage = await openFakeWikiPage(
+    script,
+    'current-shell',
+    {
+      freshness: 'changed',
+      updateStatus: { state: 'idle' },
+      statusSequence: 2,
+    },
+    { heldAtLoad: ['api/update-status'], initialStatusSequence: 1 },
+  )
+  await idleResetPage.click(idleResetPage.find('.wiki-update'))
+  await idleResetPage.release('api/update-status')
+  assert.equal(
+    idleResetPage.find('[data-codebook-update-status]')?.textContent,
+    'Confirm the update in your editor to start it.',
   )
 })
 

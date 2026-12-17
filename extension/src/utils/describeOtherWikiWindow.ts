@@ -1,7 +1,14 @@
 import type { WikiUpdateMarkerClaim } from './claimWikiUpdateMarker'
 import { formatClockTime } from './formatClockTime'
 import { formatWaitEnd } from './formatWaitEnd'
-import type { WikiRunKind } from './wikiUpdateRun'
+import { wikiMarkerHostOf } from './wikiMarkerHostOf'
+import type { WikiRunKind, WikiUpdateHost } from './wikiUpdateRun'
+
+/** Names the editor host of another window's marker for the learner. */
+const markerHostLabel = (host: WikiUpdateHost): string => {
+  if (host === 'cursor') return 'Cursor'
+  return host === 'antigravity' ? 'Antigravity' : 'VS Code'
+}
 
 /** What holds a Wiki against this window's start: another window's running update, a marker another window is writing or that stayed unreadable or is dated ahead of the clock, or a marker another window is changing ({@link claimWikiUpdateMarker}). */
 type OtherWikiWindowHolder = Extract<
@@ -68,5 +75,5 @@ export function describeOtherWikiWindow(
   // A marker another window is writing names no run yet.
   if ('beingWrittenSinceMs' in holder) return words.beingWritten
   // A generation's marker names its run as one (Cycle 0055, D5); the learner presses the same entry again once it has finished.
-  return `Another editor window is ${holder.runKind === 'generate' ? 'generating' : 'updating'} this Wiki (${holder.host === 'cursor' ? 'Cursor' : 'VS Code'}, started ${formatClockTime(holder.startedAtMs, {})}). Wait for it to finish, then press ${holder.runKind === 'generate' ? 'Open LLM Wiki in Browser' : 'Update LLM Wiki again'}.`
+  return `Another editor window is ${holder.runKind === 'generate' ? 'generating' : 'updating'} this Wiki (${markerHostLabel(wikiMarkerHostOf(holder))}, started ${formatClockTime(holder.startedAtMs, {})}). Wait for it to finish, then press ${holder.runKind === 'generate' ? 'Open LLM Wiki in Browser' : 'Update LLM Wiki again'}.`
 }

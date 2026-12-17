@@ -326,6 +326,8 @@ export type FakeWikiReader = {
   publication: string | undefined
   /** The reader's source-change stamp; a test raises it when a file of the project changed. */
   sourceChangeStamp: number
+  /** Monotonic revision of the window's Wiki update run state; omitted when simulating an older reader. */
+  statusSequence?: number
   freshness: WikiFreshness['status']
   /** What the freshness answer carries beside its status: the reason of an undecided check, or that added files were not checked. */
   freshnessDetail: Partial<
@@ -349,6 +351,8 @@ export type FakeWikiPageLoad = {
   browserClockAheadMs?: number
   /** The publication the reader wrote into the page's HTML; `null` for a site that had none. The one the fake reader answers at load when omitted. */
   publication?: string | null
+  /** Monotonic status revision embedded on the served script tag (`data-codebook-status-sequence`) when the HTML was served. */
+  initialStatusSequence?: number
   /** Routes whose first answer is kept back from the load on, until `release(route)`. */
   heldAtLoad?: string[]
   /** The query of the address the page was opened at, with its question mark; none when omitted. */
@@ -611,10 +615,17 @@ export async function openFakeWikiPage(
     body,
     createElement: (tagName: string): PageElement => new PageElement(tagName),
     createTextNode: (text: string): string => text,
-    // The script tag the reader added to the page; it carries the publication the page was served from.
+    // The script tag the reader added to the page; it carries the publication and initial status sequence the page was served with.
     currentScript: {
-      getAttribute: (name: string): string | null =>
-        name === 'data-codebook-publication' ? pagePublication : null,
+      getAttribute: (name: string): string | null => {
+        if (name === 'data-codebook-publication') return pagePublication
+        if (
+          name === 'data-codebook-status-sequence' &&
+          load.initialStatusSequence !== undefined
+        )
+          return String(load.initialStatusSequence)
+        return null
+      },
     },
     querySelector: (selector: string): PageElement | null =>
       root.querySelector(selector),
@@ -654,6 +665,9 @@ export async function openFakeWikiPage(
         sitePublishedAt: pageReader.sitePublishedAt,
         publication: pageReader.publication,
         sourceChangeStamp: pageReader.sourceChangeStamp,
+        ...(pageReader.statusSequence !== undefined
+          ? { statusSequence: pageReader.statusSequence }
+          : {}),
       }
       return { ok: true, json: async () => answer }
     }

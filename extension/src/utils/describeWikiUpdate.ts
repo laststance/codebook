@@ -169,9 +169,36 @@ export function describeWikiUpdate(
         '.',
     )
   /**
+   * Words the running line of an Antigravity update, whose request went to Antigravity's Agent panel; called by {@link describeRunning}.
+   * @param running - The running state.
+   * @param since - When the request was sent, as the learner's local time.
+   * @param bound - The watch's bound in whole minutes, for example "15 minutes".
+   * @returns The description naming Antigravity's Agent panel and Stop watching.
+   * @example describeRunningInAntigravity(running, '21:00', '15 minutes').lead // => 'Updating LLM Wiki…'
+   */
+  const describeRunningInAntigravity = (
+    running: WikiUpdateStatusOf<'running'>,
+    since: string,
+    bound: string,
+  ): WikiUpdateDescription =>
+    describe(
+      'Updating LLM Wiki…',
+      (running.candidateStaged
+        ? ' Antigravity’s Agent panel is preparing a new site (request sent ' +
+          since +
+          '). Codebook watches for the publish for up to '
+        : ' The request went to Antigravity’s Agent panel at ' +
+          since +
+          '. Follow it there in case it asks for confirmation. Codebook watches for the new site for up to ') +
+        bound +
+        '. This site stays readable. If you stop the request in the Agent panel, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole ' +
+        bound +
+        '.',
+    )
+  /**
    * Words a run that is still under way, by its host; called by {@link describeWikiUpdate} for the state `running`.
    * @param running - The running state.
-   * @returns The description of {@link describeRunningInCursor} for Cursor, of {@link describeRunningInVsCode} otherwise.
+   * @returns The description of {@link describeRunningInCursor} for Cursor, {@link describeRunningInAntigravity} for Antigravity, of {@link describeRunningInVsCode} otherwise.
    * @example describeRunning(running).lead // => 'Updating LLM Wiki…'
    */
   const describeRunning = (
@@ -181,6 +208,8 @@ export function describeWikiUpdate(
     const bound = minutes(running.timeoutMs)
     if (running.host === 'cursor')
       return describeRunningInCursor(running, since, bound)
+    if (running.host === 'antigravity')
+      return describeRunningInAntigravity(running, since, bound)
     return describeRunningInVsCode(running, since, bound)
   }
   /**
@@ -318,13 +347,32 @@ export function describeWikiUpdate(
               freshnessStep
             : '. Cursor Agent was stopped. The last usable site is kept.'),
       )
+    const watchedAgent =
+      cancelled.host === 'antigravity'
+        ? 'Antigravity’s Agent panel'
+        : 'The VS Code chat'
+    if (cancelled.wasRequestNeverSent && !replaced)
+      return describe(
+        'Stopped before sending',
+        ' at ' +
+          at +
+          '. No request was sent to ' +
+          watchedAgent +
+          '. The last usable site is kept.',
+      )
+    const stopPlace =
+      cancelled.host === 'antigravity' ? 'the Agent panel' : 'the chat'
     return describe(
       'Stopped watching',
       ' at ' +
         at +
         (replaced
           ? '. A new site was published just before; ' + freshnessStep
-          : '. The VS Code chat may still be working and can still publish; stop it in the chat to cancel the update itself. Nothing has been replaced so far.'),
+          : '. ' +
+            watchedAgent +
+            ' may still be working and can still publish; stop it in ' +
+            stopPlace +
+            ' to cancel the update itself. Nothing has been replaced so far.'),
     )
   }
   /**
@@ -352,6 +400,12 @@ export function describeWikiUpdate(
             ? ' after it replaced the site on disk; ' + freshnessStep
             : '. The last usable site is kept. Press Update LLM Wiki to try again.'),
       )
+    const checkTarget =
+      timedOut.host === 'antigravity'
+        ? 'Antigravity’s Agent panel'
+        : 'the VS Code chat'
+    const waitedSubject =
+      timedOut.host === 'antigravity' ? 'that agent' : 'that chat'
     return describe(
       'No new site appeared',
       ' within ' +
@@ -361,7 +415,11 @@ export function describeWikiUpdate(
         (replaced
           ? '. The site on disk changed during the watch; ' + freshnessStep
           : // The editor keeps this notice on screen and the chat goes on: nothing here may say "now", and each state the chat can be in gets a step that works (a press is refused while Codebook waits for that chat).
-            '. Nothing had been replaced by then. Check the VS Code chat: answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for that chat.'),
+            '. Nothing had been replaced by then. Check ' +
+            checkTarget +
+            ': answer it if it waits for you; let it finish if it is still working (it can still publish, and the Wiki page says when it has). If it stopped or reported a problem, press Update LLM Wiki, then Update anyway in the editor’s notification if Codebook still waits for ' +
+            waitedSubject +
+            '.'),
     )
   }
   /**
@@ -530,7 +588,7 @@ export function describeWikiUpdate(
    * @param site - What became of the site, as {@link siteAtOverwriteStop} words it.
    * @param named - The paths as the sentence names them.
    * @param many - Whether more than one file is in the way.
-   * @param isChatStillThere - Whether the agent was not stopped with the run (VS Code's chat, which Codebook only stopped watching): the next step then names that chat and its two ways on, to answer it so that it publishes, or to stop it and press, which Codebook answers with the wait for it. The step is kept short: with twelve long paths the sentence must still fit the rail's bound of 45vh at 960 x 600.
+   * @param watchedAgent - Names the watched chat or Agent panel when the agent was not stopped with the run (`The VS Code chat` or `Antigravity’s Agent panel`), or `undefined` for Cursor: the next step then names that surface and its two ways on, to answer it so that it publishes, or to stop it and press, which Codebook answers with the wait for it. The step is kept short: with twelve long paths the sentence must still fit the rail's bound of 45vh at 960 x 600.
    * @returns The rest of the sentence after "Update stopped", with the next step.
    * @example describeOverwriteStop('21:10', 'Nothing was replaced.', 'notes.md', false, false) // => ' at 21:10: it would overwrite your own file in the Wiki folder (notes.md). Nothing was replaced. Move or rename the file, then press Update LLM Wiki again.'
    */
@@ -539,7 +597,7 @@ export function describeWikiUpdate(
     site: string,
     named: string,
     many: boolean,
-    isChatStillThere: boolean,
+    watchedAgent: string | undefined,
   ): string =>
     ' at ' +
     at +
@@ -551,15 +609,17 @@ export function describeWikiUpdate(
     site +
     ' Move or rename ' +
     (many ? 'them' : 'the file') +
-    (isChatStillThere
-      ? '. The VS Code chat was not stopped: answer it and it can publish, or stop it and press Update LLM Wiki, then Update anyway if Codebook still waits for it.'
+    (watchedAgent !== undefined
+      ? '. ' +
+        watchedAgent +
+        ' was not stopped: answer it and it can publish, or stop it and press Update LLM Wiki, then Update anyway if Codebook still waits for it.'
       : ', then press Update LLM Wiki again.')
   /**
    * Words an update that paths in the Wiki folder kept from starting or from finishing; called by {@link describeStoppedRun} for the state `conflict`.
    * @param conflict - The conflict state.
    * @param at - When the conflict was found, as the learner's local time.
    * @param replaced - Whether the site on disk changed during the run.
-   * @returns The description: "Update not started" for a cause that refused the start, "Update stopped" otherwise (also for a cause this version does not know), with the chat named for VS Code, where it was not stopped; `detail` holds all paths when the sentence names only the first.
+   * @returns The description: "Update not started" for a cause that refused the start, "Update stopped" otherwise (also for a cause this version does not know), with the watched chat or Agent panel named where it was not stopped; `detail` holds all paths when the sentence names only the first.
    * @example describeConflict(conflict, '21:10', false).lead // => 'Update not started'
    */
   const describeConflict = (
@@ -575,8 +635,11 @@ export function describeWikiUpdate(
       describeRecoveryRefusal(conflict.cause, named)
     if (refusal !== undefined)
       return describe('Update not started', ' (' + at + '): ' + refusal, detail)
-    // Only a Cursor agent is stopped with its run; VS Code's chat goes on after the watch.
-    const isChatStillThere = conflict.host !== 'cursor'
+    // Only a Cursor agent is stopped with its run; VS Code's chat and Antigravity's Agent panel go on after the watch.
+    let watchedAgent: string | undefined
+    if (conflict.host === 'antigravity')
+      watchedAgent = 'Antigravity’s Agent panel'
+    else if (conflict.host !== 'cursor') watchedAgent = 'The VS Code chat'
     return describe(
       'Update stopped',
       describeOverwriteStop(
@@ -584,7 +647,7 @@ export function describeWikiUpdate(
         siteAtOverwriteStop(replaced),
         named,
         many,
-        isChatStillThere,
+        watchedAgent,
       ),
       detail,
     )

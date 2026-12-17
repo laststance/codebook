@@ -21,6 +21,17 @@ type WikiGenerateNotice = {
 /** What a VS Code chat that Codebook stopped watching may still do, and where the learner stops it; every VS Code generation that ends without its publication says it. */
 const CHAT_MAY_STILL_PUBLISH =
   ' The chat may still publish; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop the request in the chat.'
+/** What Antigravity's Agent panel that Codebook stopped watching may still do, and where the learner stops it. */
+const AGENT_PANEL_MAY_STILL_PUBLISH =
+  ' Antigravity’s Agent panel may still publish; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop the request in the Agent panel.'
+
+/** Picks the still-publishing clause for a watched host (`vscode` or `antigravity`). */
+const stillPublishingClause = (
+  host: Extract<WikiUpdateStatus, { state: 'cancelled' }>['host'],
+): string =>
+  host === 'antigravity'
+    ? AGENT_PANEL_MAY_STILL_PUBLISH
+    : CHAT_MAY_STILL_PUBLISH
 
 /**
  * Words a generation that published; called by {@link wikiGenerateNotice} for `succeeded`.
@@ -70,12 +81,18 @@ function cancelledNotice(
           : `Codebook stopped watching the LLM Wiki generation at ${at}, after an LLM Wiki was published in ${cancelled.outputLabel}.`,
       actions: [OPEN_WIKI_IN_BROWSER_ACTION],
     }
+  if (cancelled.wasRequestNeverSent && cancelled.host !== 'cursor')
+    return {
+      severity: 'information',
+      message: `LLM Wiki generation stopped at ${at} before sending to ${cancelled.host === 'antigravity' ? 'Antigravity’s Agent panel' : 'the editor chat'}; nothing was published.`,
+      actions: [],
+    }
   return {
     severity: 'information',
     message:
       cancelled.host === 'cursor'
         ? `LLM Wiki generation cancelled at ${at}. Cursor Agent was stopped; nothing was published.`
-        : `Codebook stopped watching the LLM Wiki generation at ${at}.${CHAT_MAY_STILL_PUBLISH}`,
+        : `Codebook stopped watching the LLM Wiki generation at ${at}.${stillPublishingClause(cancelled.host)}`,
     actions: [],
   }
 }
@@ -107,7 +124,7 @@ function timedOutNotice(
     }
   return {
     severity: 'error',
-    message: `${lead}${CHAT_MAY_STILL_PUBLISH}`,
+    message: `${lead}${stillPublishingClause(timedOut.host)}`,
     actions: [],
   }
 }

@@ -11,6 +11,8 @@ export type WikiUpdateStatusAnswer = WikiUpdateStatus & {
   publication?: string
   /** Rises when a project file that can change freshness was changed; the page reads freshness again when it differs from the one its last check was made for. */
   sourceChangeStamp?: number
+  /** Monotonic revision of the window's Wiki update run state for this output; rises on every recorded transition so early clicks before the first poll distinguish fast new responses from pre-existing states. */
+  statusSequence?: number
 }
 
 /** What the served page script hands to {@link installWikiUpdateStatus}: where its reader answers, the shared wording and the page's bounds. */
@@ -23,6 +25,8 @@ type WikiUpdatePageSettings = {
   freshnessRoute: string
   /** The publication the page's HTML was read from, as the reader wrote it into the page; undefined when that site had no publisher's receipt. The page offers a reload when the reader answers another one. */
   pagePublication: string | undefined
+  /** The monotonic status sequence when the page was served (`data-codebook-status-sequence`); undefined when an older reader or test omits it. */
+  initialStatusSequence?: number
   /** The one wording shared with the editor notification, embedded next to this function. */
   describeUpdate: typeof describeWikiUpdate
   /** The one wording of the freshness label shared with the editor's LLM Wiki view, embedded next to this function ({@link describeWikiFreshness}). */
@@ -274,9 +278,10 @@ export function installWikiUpdateStatus(
   // A page this script runs in is served by Codebook: the offline text of the published page gives way to what happens until the first answer.
   if (freshnessLabel) freshnessLabel.textContent = 'Checking freshness…'
 
-  /** The last state the reader answered, and its serialized form for comparing two answers. */
+  /** The last state the reader answered, its serialized form, and its monotonic status sequence (when provided by the reader). */
   let lastAnswer: WikiUpdateStatus | undefined
   let lastAnswerText = ''
+  let lastStatusSequence: number | undefined
   /** The last freshness the reader answered; undefined before the first answer and after a read that failed. */
   let freshness: string | undefined
   /** The freshness read in flight and the generation of site and source it reads; a look that needs the same generation joins it. */
@@ -292,9 +297,10 @@ export function installWikiUpdateStatus(
   let sitePublishedAtMs: number | undefined
   /** Which publication is on disk, as the reader last answered it; the pages on screen are older when it is not the one they were served from. */
   let sitePublication: string | undefined
-  /** After a press of the link: the answer at that moment, and until when the page waits for a different one. */
+  /** After a press of the link: the answer and status sequence at that moment, and until when the page waits for a different one. */
   let isAwaitingStart = false
   let answerAtPress: string | undefined
+  let sequenceAtPress: number | undefined
   let awaitingStartUntilMs = 0
   let didStartWaitPass = false
   /** Reads that failed in a row, and whether the page has given up on its reader for now. */
@@ -418,35 +424,52 @@ export function installWikiUpdateStatus(
 
   /** Tells whether the last answer of the reader was a run in progress; asked by {@link noteAnswer} before it takes in the next answer, by {@link noteFailedRead} and by {@link nextLookDelayMs}. @returns true while the last answered state is "running", false for any other state and before the first answer. @example isRunLastAnswered() // => true between the answer that began a run and the one that ended it */
   const isRunLastAnswered = (): boolean => lastAnswer?.state === 'running'
-  /** Tells whether an answer ends the wait a press of the update link began; asked by {@link weighAnswerAgainstPress} once the answer at the press is known. @param answer - The answer just read. @param answerText - Its serialized form. @returns true when the answer differs from the one the press started from or names a run in progress, false while the reader still answers what it answered at the press. @example isPressAnswered({ state: 'running', … }, answerText) // => true */
+  /** Tells whether an answer ends the wait a press of the update link began; asked by {@link weighAnswerAgainstPress} once the answer at the press is known. @param answer - The answer just read. @param answerText - Its serialized form. @param statusSequence - Monotonic revision from the reader, if present. @returns true when the status sequence advanced past the baseline to a non-idle state, the serialized answer differs from the baseline, or a run is active. @example isPressAnswered({ state: 'running', … }, answerText, 1) // => true */
   const isPressAnswered = (
     answer: WikiUpdateStatus,
     answerText: string,
-  ): boolean => answerText !== answerAtPress || answer.state === 'running'
-  /** Weighs one answer against the press of the update link the page still waits for; called by {@link noteAnswer} while that wait lasts. @param answer - The answer just read. @param answerText - Its serialized form. @returns Nothing; the wait ends when the answer changed or a run is active, and ends as "no update started" once the start wait passed. @example weighAnswerAgainstPress({ state: 'idle' }, '{"state":"idle"}') // the page says "No update started." 120 s after the press */
+    statusSequence: number | undefined,
+  ): boolean => {
+    if (answer.state === 'running') return true
+    if (statusSequence !== undefined && sequenceAtPress !== undefined)
+      return answer.state !== 'idle' && statusSequence > sequenceAtPress
+    return answerText !== answerAtPress
+  }
+  /** Weighs one answer against the press of the update link the page still waits for; called by {@link noteAnswer} while that wait lasts. @param answer - The answer just read. @param answerText - Its serialized form. @param statusSequence - Monotonic revision from the reader, if present. @returns Nothing; the wait ends when the answer changed or a run is active, and ends as "no update started" once the start wait passed. @example weighAnswerAgainstPress({ state: 'idle' }, '{"state":"idle"}', 0) // the page says "No update started." 120 s after the press */
   const weighAnswerAgainstPress = (
     answer: WikiUpdateStatus,
     answerText: string,
+    statusSequence: number | undefined,
   ): void => {
-    // A press before the first answer takes that answer as its starting point.
-    answerAtPress ??= answerText
+    // When the reader supplied no page-load sequence, a press before the first answer falls back to taking that answer as its starting point.
+    if (sequenceAtPress === undefined) answerAtPress ??= answerText
     // A run that is active is what the press waits for, also when it is the very answer the press started from: after lost contact the link was free during a run.
-    if (isPressAnswered(answer, answerText)) isAwaitingStart = false
+    if (isPressAnswered(answer, answerText, statusSequence))
+      isAwaitingStart = false
     else if (Date.now() >= awaitingStartUntilMs) {
       isAwaitingStart = false
       didStartWaitPass = true
     }
   }
-  /** Takes in one answer of `api/update-status`; called by {@link look} for every answer that names a state. @param answer - The answered run state, without the site's publish time, publication and source stamp. @returns Whether the run it describes just ended: true when the answer before it was a run in progress and this one is not. @example noteAnswer({ state: 'succeeded', … }) // => true right after a run */
-  const noteAnswer = (answer: WikiUpdateStatus): boolean => {
+  /** Takes in one answer of `api/update-status`; called by {@link look} for every answer that names a state. @param answer - The answered run state, without the site's publish time, publication, source stamp and status sequence. @param statusSequence - Monotonic revision from the reader, if present. @returns Whether the run it describes just ended: true when the answer before it was a run in progress and this one is not. @example noteAnswer({ state: 'succeeded', … }, 2) // => true right after a run */
+  const noteAnswer = (
+    answer: WikiUpdateStatus,
+    statusSequence: number | undefined,
+  ): boolean => {
     const answerText = JSON.stringify(answer)
     const didRunEnd = isRunLastAnswered() && answer.state !== 'running'
+    const didStatusChange =
+      statusSequence !== undefined && lastStatusSequence !== undefined
+        ? statusSequence !== lastStatusSequence
+        : answerText !== lastAnswerText
     failedReadCount = 0
     isUnreachable = false
-    if (isAwaitingStart) weighAnswerAgainstPress(answer, answerText)
-    else if (answerText !== lastAnswerText) didStartWaitPass = false
+    if (isAwaitingStart)
+      weighAnswerAgainstPress(answer, answerText, statusSequence)
+    else if (didStatusChange) didStartWaitPass = false
     lastAnswer = answer
     lastAnswerText = answerText
+    if (statusSequence !== undefined) lastStatusSequence = statusSequence
     return didRunEnd
   }
 
@@ -532,28 +555,6 @@ export function installWikiUpdateStatus(
     if (isOvertakenBySource(state)) return undefined
     return weighUnsuccessfulEnd(lastAnswer, state, described)
   }
-  /** Whether the served update button targets Antigravity IDE, which refuses directly without a confirmation dialog until Agent-panel hand-over exists. */
-  const isAntigravityUpdate = (): boolean =>
-    Boolean(
-      updateLink &&
-      (updateLink.getAttribute('href') || '').startsWith('antigravity-ide://'),
-    )
-  /** Waiting wording after pressing Update LLM Wiki: Antigravity skips confirmation, while other editors ask in a modal first. */
-  const awaitingPrompt = (): { lead: string; rest: string } =>
-    isAntigravityUpdate()
-      ? { lead: 'Checking with Antigravity…', rest: '' }
-      : { lead: 'Confirm the update in your editor', rest: ' to start it.' }
-  /** Timeout wording when no update state arrived after pressing Update LLM Wiki. */
-  const notStartedPrompt = (): { lead: string; rest: string } =>
-    isAntigravityUpdate()
-      ? {
-          lead: 'No response from Antigravity.',
-          rest: ' Allow opening Antigravity in your browser, or ask the Agent panel: /codebook Update LLM Wiki for this project.',
-        }
-      : {
-          lead: 'No update started.',
-          rest: ' Confirm it in the editor, or press Update LLM Wiki again.',
-        }
   /** Decides what the status line says from everything the page knows; called by {@link show} on every look and press. @returns The sentence of the page's own state (lost contact, awaiting the confirmation, no start), else what {@link describeAnsweredRun} says, which is undefined when the line stays empty. @example describeShown() // => { state: 'awaiting', lead: 'Confirm the update in your editor', rest: ' to start it.', detail: [], output: '', offerReload: false } right after a press */
   const describeShown = (): Shown | undefined => {
     const pageOnly = { detail: [], output: '', offerReload: false }
@@ -568,13 +569,15 @@ export function installWikiUpdateStatus(
     if (isAwaitingStart)
       return {
         state: 'awaiting',
-        ...awaitingPrompt(),
+        lead: 'Confirm the update in your editor',
+        rest: ' to start it.',
         ...pageOnly,
       }
     if (didStartWaitPass)
       return {
         state: 'not-started',
-        ...notStartedPrompt(),
+        lead: 'No update started.',
+        rest: ' Confirm it in the editor, or press Update LLM Wiki again.',
         ...pageOnly,
       }
     return describeAnsweredRun()
@@ -711,8 +714,17 @@ export function installWikiUpdateStatus(
       if (lookNumber !== lookCount) return
       if (!isUpdateStatus(answer))
         throw new Error('The update answer has no state.')
-      const { sitePublishedAt, publication, sourceChangeStamp, ...status } =
-        answer
+      const {
+        sitePublishedAt,
+        publication,
+        sourceChangeStamp,
+        statusSequence,
+        ...status
+      } = answer
+      const answeredSequence =
+        typeof statusSequence === 'number' && Number.isFinite(statusSequence)
+          ? statusSequence
+          : undefined
       sitePublication =
         typeof publication === 'string' ? publication : undefined
       const answeredPublishMs =
@@ -722,7 +734,10 @@ export function installWikiUpdateStatus(
       sitePublishedAtMs = answeredPublishMs
       answeredGeneration = answeredPublishMs + '|' + sourceChangeStamp
       // A finished run changes freshness, and so do a publish (the chat may publish after its run was given up) and a changed source file, which the reader's stamp tells without hashing anything. The generation of the last answered check is compared, so a check that failed stays owed.
-      if (noteAnswer(status) || answeredGeneration !== freshnessGeneration)
+      if (
+        noteAnswer(status, answeredSequence) ||
+        answeredGeneration !== freshnessGeneration
+      )
         isFreshnessDue = true
     } catch {
       if (lookNumber !== lookCount) return
@@ -744,9 +759,13 @@ export function installWikiUpdateStatus(
       event.preventDefault()
       return
     }
-    // The editor asks for confirmation before a run exists, so the page watches for the answer to change.
+    // The editor asks for confirmation before a run exists, so the page watches for the answer or monotonic status sequence to advance past the press baseline.
     isAwaitingStart = true
     answerAtPress = lastAnswer && lastAnswerText
+    sequenceAtPress =
+      lastStatusSequence !== undefined
+        ? lastStatusSequence
+        : settings.initialStatusSequence
     awaitingStartUntilMs = Date.now() + settings.startWaitMs
     didStartWaitPass = false
     isUnreachable = false

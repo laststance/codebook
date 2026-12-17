@@ -26,14 +26,20 @@ export function servedWikiPageHtml(
     editorScheme: WikiEditorScheme
     clientAddress: string
     publication: string | undefined
+    /** Monotonic update-status sequence when the page was served, so an early Update LLM Wiki click before the first poll resolves distinguishes unchanged pre-existing states from fast post-click responses. */
+    statusSequence?: number
   },
 ): string {
-  const { editorScheme, clientAddress, publication } = options
+  const { editorScheme, clientAddress, publication, statusSequence } = options
   // The page carries the publication it was served from, so it can tell when newer pages are on disk.
   const publicationAttribute = publication
     ? ` data-codebook-publication="${escapeHtml(publication)}"`
     : ''
-  const clientTag = `<script src="${escapeHtml(clientAddress)}"${publicationAttribute}></script>`
+  const sequenceAttribute =
+    statusSequence !== undefined
+      ? ` data-codebook-status-sequence="${String(statusSequence)}"`
+      : ''
+  const clientTag = `<script src="${escapeHtml(clientAddress)}"${publicationAttribute}${sequenceAttribute}></script>`
   // The filter puts the tag in at the body's end after the rail's edits, as it is: no text of the tag is read as a pattern.
   return rebindDeepWikiEditorLinks(html, editorScheme, clientTag)
 }

@@ -463,7 +463,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.177'
+export const EXTENSION_VERSION = '0.2.178'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -1755,6 +1755,9 @@ export const WIKI_CHAT_WATCH_STATUS_TEXT =
 /** The tooltip and accessible name of the watch's status bar entry ({@link WIKI_CHAT_WATCH_STATUS_TEXT}). It says what is watched and what its Stop watching stops, in words that are true wherever the request went: a new chat, the chat the Chat view restored, or the chat that was open. Where the request went, when the watch ends and what to do after a refused step are said by the confirmation, the page's running line and the README. */
 export const WIKI_CHAT_WATCH_TOOLTIP =
   'Watching the editor chat for the LLM Wiki. Stop watching stops Codebook’s watch, not the chat.'
+/** The tooltip and accessible name of the watch's status bar entry in Antigravity, where the Agent panel runs the LLM Wiki request. */
+export const WIKI_ANTIGRAVITY_WATCH_TOOLTIP =
+  'Watching Antigravity’s Agent panel for the LLM Wiki. Stop watching stops Codebook’s watch, not the Agent panel.'
 /** The command a press on the watch's status bar entry runs: it stops the VS Code watch this window shows, not the chat. Registered at activation and not contributed to the Command Palette: the entry is its one way in. */
 export const WIKI_CHAT_WATCH_CANCEL_COMMAND = 'codebook.cancelWikiChatWatch'
 /** The identifier of the watch's status bar entry, under which the editor keeps whether the learner hid it. */
@@ -1790,6 +1793,12 @@ export const WIKI_SKILL_STEP_REMOVAL_END = 'skill-removal'
 /** What Codebook says when Remove Managed Cursor Skill meets a Cursor skill step of this window that is still running after the grace, so a late deploy could write the skill again; nothing is removed (Cycle 0056 RT3-C). */
 export const WIKI_SKILL_REMOVAL_STEP_RUNNING_SENTENCE =
   'Codebook did not remove the managed Cursor skill: a Cursor skill step of this window is still running and could write the skill again. Reload the window (Developer: Reload Window) to end it, then run Codebook: Remove Managed Cursor Skill again.'
+/** What Codebook says when Remove Antigravity Setup meets an Antigravity Wiki skill step of this window that is still running after the grace, so a late deploy could write the skill again; nothing is removed. */
+export const WIKI_ANTIGRAVITY_SKILL_REMOVAL_STEP_RUNNING_SENTENCE =
+  'Codebook did not remove its Antigravity setup: an Antigravity skill step of this window is still running and could write the skill again. Reload the window (Developer: Reload Window) to end it, then run Codebook: Remove Antigravity Setup again.'
+/** What Codebook says when a Wiki generate/update hand-over and a browser Wiki Q&A hand-over target Antigravity's Agent panel at the same moment; the second request is refused before it touches the panel so the two commands never interleave on the shared conversation input. */
+export const WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE =
+  'Antigravity’s Agent panel is receiving another Codebook request right now. Wait a moment and try again.'
 /** The button of the notices that ask for a reload in Devin Desktop, whose Devin Local loads its MCP servers only when a window loads (Cycle 0142, observation O6). */
 export const RELOAD_WINDOW_ACTION = 'Reload Window'
 /** The editor command the {@link RELOAD_WINDOW_ACTION} button runs. */
@@ -1847,6 +1856,15 @@ export const WIKI_SHORT_REVISION_CHARS = 7
 export const LIBRARY_SHORT_REVISION_CHARS = 7
 /** VS Code's command that reveals the chat a request would go to (the chat focused last when it can be shown, the Chat view otherwise) and makes it the chat focused last; with a query it sends the query as a request into that chat and, with `blockOnResponse`, returns when the response completes or waits for a confirmation. Without one it only reveals the chat: the LLM Wiki view's Open Chat action runs it, so a chat that waits for an approval, or never started the skill, is one click away. */
 export const OPEN_CHAT_COMMAND = 'workbench.action.chat.open'
+/** Antigravity IDE's built-in Jetski command that opens the Agent panel if closed and starts a fresh conversation (leaving prior conversations in conversation history). */
+export const ANTIGRAVITY_NEW_CONVERSATION_COMMAND =
+  'antigravity.startNewConversation'
+/** Antigravity IDE's built-in Jetski command that focuses the Agent panel and inserts text or scope items into its input box. */
+export const ANTIGRAVITY_ADD_CONTEXT_COMMAND = 'antigravity.addContext'
+/** Antigravity IDE's built-in Jetski command that submits the current Agent panel input immediately without waiting for the agent reply. */
+export const ANTIGRAVITY_TRIGGER_SEND_COMMAND = 'antigravity.triggerSend'
+/** Antigravity IDE's built-in command that focuses the Agent panel view (`antigravity.panel`), used by the LLM Wiki view's Open Chat action in Antigravity. */
+export const ANTIGRAVITY_PANEL_FOCUS_COMMAND = 'antigravity.panel.focus'
 /** The editor's own command that opens settings, with a setting's id as its argument. */
 export const OPEN_SETTINGS_COMMAND = 'workbench.action.openSettings'
 /** The id of the setting that names the Wiki output folder. */
@@ -1881,6 +1899,12 @@ export const LLM_WIKI_WATCHING_MESSAGE =
 /** The LLM Wiki view's wrapping message (VS Code) while only a stopped watch's reservation stands: Codebook no longer watches, the chat may still publish. */
 export const LLM_WIKI_RESERVATION_MESSAGE =
   'Codebook stopped watching the chat, which may still publish this Wiki. To stop it, stop the request in the chat.'
+/** The message above the LLM Wiki tree while an Antigravity watch is shown: Stop watching ends Codebook's watch only, not Antigravity's Agent panel. */
+export const LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE =
+  'Codebook is watching Antigravity’s Agent panel. Stop watching does not stop the Agent panel; stop it in the Agent panel.'
+/** The LLM Wiki view's wrapping message in Antigravity while only a stopped watch's reservation stands: Codebook no longer watches, and the Agent panel may still publish. */
+export const LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE =
+  'Codebook stopped watching Antigravity’s Agent panel, which may still publish this Wiki. To stop it, stop the request in the Agent panel.'
 /** The command of the LLM Wiki view's title bar Refresh action. */
 export const REFRESH_LLM_WIKI_COMMAND = 'codebook.refreshLlmWiki'
 /** The command that a click on the view's attention or last-attempt row runs: it shows the row's full sentence, with Copy details. */

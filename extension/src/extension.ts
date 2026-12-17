@@ -15,6 +15,7 @@ import * as vscode from 'vscode'
 
 import {
   antigravityRemovalMessage,
+  ensureAntigravityWikiSkill,
   refreshAntigravity,
   removeAntigravitySetup,
   setUpAntigravity,
@@ -43,6 +44,7 @@ import {
 } from './claudeCodeSetup'
 import {
   AGENT_STORAGE_DIRECTORY,
+  ANTIGRAVITY_PANEL_FOCUS_COMMAND,
   API_VERSION,
   CANCEL_WIKI_RUN_COMMAND,
   CHANGE_WIKI_LOCATION_ACTION,
@@ -61,6 +63,9 @@ import {
   SHOW_WIKI_OUTPUT_COMMAND,
   UPDATE_DEEP_WIKI_COMMAND,
   UPDATE_WIKI_ACTION,
+  WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE,
+  WIKI_ANTIGRAVITY_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
+  WIKI_ANTIGRAVITY_WATCH_TOOLTIP,
   WIKI_CHAT_OPEN_TIMEOUT_MS,
   WIKI_CHAT_SESSION_START_TIMEOUT_MS,
   WIKI_CHAT_WATCH_CANCEL_COMMAND,
@@ -180,7 +185,6 @@ import {
   answerDeepWikiQuestion,
   answerDeepWikiQuestionWithPrompt,
 } from './utils/answerDeepWikiQuestion'
-import { antigravityWikiRefusal } from './utils/antigravityWikiRefusal'
 import { assertNoLinkOnWikiPath } from './utils/assertNoLinkOnWikiPath'
 import { buildWikiGeneratePrompt } from './utils/buildWikiGeneratePrompt'
 import { buildWikiUpdatePrompt } from './utils/buildWikiUpdatePrompt'
@@ -252,6 +256,11 @@ import {
   formatCodebookDiagnostic,
   type CodebookDiagnostic,
 } from './utils/formatCodebookDiagnostic'
+import {
+  checkAntigravityWikiCommandsWithin,
+  describeAntigravityWikiHandOver,
+  handWikiRequestToAntigravity,
+} from './utils/handWikiRequestToAntigravity'
 import { hasDevinEntryReceipt } from './utils/hasDevinEntryReceipt'
 import { hasDevinSetupReceipts } from './utils/hasDevinSetupReceipts'
 import { hasUnsavedEditsAt } from './utils/hasUnsavedEditsAt'
@@ -276,6 +285,7 @@ import {
   recordOwedDevinTakeBack,
   type OwedDevinTakeBack,
 } from './utils/owedDevinTakeBack'
+import { prefillAntigravityWikiQuestion } from './utils/prefillAntigravityWikiQuestion'
 import { readAntigravityEntryToCopy } from './utils/readAntigravityEntryToCopy'
 import { readDevinInstallationId } from './utils/readDevinInstallationId'
 import { readDevinInstallationIdWithin } from './utils/readDevinInstallationIdWithin'
@@ -471,6 +481,58 @@ export function activate(
   let antigravityRemovalsConfirmed = 0
   /** How many saves of an Antigravity setup of this window have landed in the editor's storage, counted in the save's own turn of {@link inSavedSetupQueue}; the clear at window load compares it across its look at the skill's receipt, so it keeps a saved setup only when a setup of this window saved it since ({@link clearRemovedAntigravitySetupAtLoad}). */
   let antigravitySetupsSaved = 0
+  /** Count of confirmed Codebook: Remove Antigravity Setup runs currently in flight in this window so overlapping removals never clear the guard early while a Wiki skill step is pending. */
+  let antigravityRemovalsInFlight = 0
+  /** Synchronous window-local guard shared across Antigravity Wiki Generate/Update hand-over and Browser Q&A prefill so concurrent requests never interleave `startNewConversation`, `addContext`, and `triggerSend`. */
+  let isAntigravityPanelHandOffBusy = false
+  /** Count of issued Antigravity Agent-panel `executeCommand` promises that have not yet settled (e.g. after Stop or timeout returned early), keeping the panel guard held until the editor finishes the in-flight command. */
+  let antigravityPanelCommandsInFlight = 0
+  /** Wraps `vscode.commands.executeCommand` so the panel guard remains held until every issued Jetski command actually settles, even when Stop or timeout returns early to the caller. */
+  const runTrackedAntigravityPanelCommand = (
+    command: string,
+    ...argument: unknown[]
+  ): PromiseLike<unknown> => {
+    antigravityPanelCommandsInFlight += 1
+    let settled: Promise<unknown>
+    try {
+      settled = Promise.resolve(
+        vscode.commands.executeCommand(command, ...argument),
+      )
+    } catch (error) {
+      antigravityPanelCommandsInFlight -= 1
+      throw error
+    }
+    void settled.then(
+      () => {
+        antigravityPanelCommandsInFlight -= 1
+      },
+      () => {
+        antigravityPanelCommandsInFlight -= 1
+      },
+    )
+    return settled
+  }
+  /** True while an Antigravity Agent-panel hand-over step or any previously issued Jetski command is still unsettled in this window. */
+  const isAntigravityPanelBusy = (): boolean =>
+    isAntigravityPanelHandOffBusy || antigravityPanelCommandsInFlight > 0
+  /** Runs one Antigravity Agent-panel command sequence exclusively in this window, rejecting concurrent callers immediately before any await and keeping the panel guarded until every issued command settles. */
+  const runExclusiveAntigravityPanelStep = async <Result>(
+    step: (
+      runCommand: (
+        command: string,
+        ...argument: unknown[]
+      ) => PromiseLike<unknown>,
+    ) => Promise<Result>,
+  ): Promise<Result> => {
+    if (isAntigravityPanelBusy())
+      throw new Error(WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE)
+    isAntigravityPanelHandOffBusy = true
+    try {
+      return await step(runTrackedAntigravityPanelCommand)
+    } finally {
+      isAntigravityPanelHandOffBusy = false
+    }
+  }
   /** What this window still runs after its Devin Desktop command answered because a step waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on storage, with the step it waits on now; while it is set, setup and removal refuse at once ({@link assertNoDevinBackgroundWork}). */
   let devinBackgroundWork: DevinLapse | undefined
   /** Whether the take-back of a failed Devin Desktop setup that runs in this window now owes nothing a reload of the window would lose: `true` when its setup installed no entry, or once its record of that entry was written ({@link recordTakeBackOwed}); `false` while that write waits on storage or after it failed. Set by {@link rollBackDevinSetup}; read by {@link assertNoDevinBackgroundWork} for the reload its refusal offers. */
@@ -768,6 +830,8 @@ export function activate(
     /** When that watch ended and the kind of its run. */
     watchEndedAtMs: number
     runKind: WikiRunKind
+    /** Editor host whose watch left this reservation; Antigravity keeps its disk reservation across window close/reload because its out-of-process Agent panel can still publish. */
+    host?: WikiUpdateHost
     /** Whether this window wrote back another window's marker after a refused start: that marker is the original owner's, whose chat may still publish, so this window's shutdown leaves it on disk. A later start reads that owner's marker from the disk, never from this entry ({@link claimWikiRunMarker}). Absent for this window's own reservation. */
     isWrittenBack?: boolean
   }
@@ -847,21 +911,22 @@ export function activate(
       }),
     )
   }
-  /** Checks whether a reload needs the stopped watch's disk reservation; called by {@link dropWikiReservation} before releasing it. @param isWindowClosing - Whether this removal is part of shutdown. @param mayAgentStillWork - Whether the last run of the reservation's output left a chat that may publish. @param recordWritten - Whether the workspace state holds that run's record ({@link storedWikiRunWriteOf}), which never rejects. @returns `true` only at shutdown when a chat may still publish and its record could not be stored. @example await doesReloadNeedWikiReservation(true, true, Promise.resolve(false)) // => true */
+  /** Checks whether a reload or closing window needs the stopped watch's disk reservation; called by {@link dropWikiReservation} before releasing it. @param isWindowClosing - Whether this removal is part of shutdown. @param mayAgentStillWork - Whether the last run of the reservation's output left a chat that may publish. @param recordWritten - Whether the workspace state holds that run's record ({@link storedWikiRunWriteOf}), which never rejects. @param reservationHost - Host of the stopped watch; Antigravity keeps its disk reservation across window close/reload because its out-of-process Agent panel survives closing the window. @returns `true` at shutdown when an Antigravity agent may still publish, or when a VS Code chat may still publish and its record could not be stored. @example await doesReloadNeedWikiReservation(true, true, Promise.resolve(false), 'vscode') // => true */
   const doesReloadNeedWikiReservation = async (
     isWindowClosing: boolean,
     mayAgentStillWork: boolean | undefined,
     recordWritten: Promise<boolean> | undefined,
+    reservationHost: WikiUpdateHost | undefined,
   ): Promise<boolean> =>
     isWindowClosing &&
     mayAgentStillWork === true &&
-    (await recordWritten) === false
+    (reservationHost === 'antigravity' || (await recordWritten) === false)
   /** Says whether the workspace state holds the record of an output's last run; called by {@link dropWikiReservation} at shutdown. @param outputDirectory - The Wiki output of the reservation. @returns The storage result of the latest write when it was that output's record; `false` when a later run of another output took its place there, so a reloaded window has no record of this output's chat. @example await storedWikiRunWriteOf('/repo/.codebook/wiki') // => false after a later run of '/repo/docs/wiki' */
   const storedWikiRunWriteOf = (outputDirectory: string): Promise<boolean> =>
     lastWikiRunWrite?.outputDirectory === outputDirectory
       ? lastWikiRunWrite.written
       : Promise.resolve(false)
-  /** Removes this window's reservation of one Wiki output at its bound or shutdown; called by its timer and by {@link dropWikiReservations}. A record of the stopped watch that the workspace state does not hold (its write failed, or a later run of another output took its place) keeps the reservation for the reloaded window, which otherwise has no record of the chat that may still publish. @param outputDirectory - The Wiki output whose reservation is removed. @param isWindowClosing - Whether shutdown must first check that the record was stored. @example await dropWikiReservation('/repo/.codebook/wiki', true) */
+  /** Removes this window's reservation of one Wiki output at its bound or shutdown; called by its timer and by {@link dropWikiReservations}. A record of the stopped watch that the workspace state does not hold (its write failed, or a later run of another output took its place), or an Antigravity agent that survives closing the window, keeps the reservation on disk for other windows and reloads. @param outputDirectory - The Wiki output whose reservation is removed. @param isWindowClosing - Whether shutdown must first check that the record was stored. @example await dropWikiReservation('/repo/.codebook/wiki', true) */
   const dropWikiReservation = async (
     outputDirectory: string,
     isWindowClosing = false,
@@ -872,12 +937,14 @@ export function activate(
     clearTimeout(reservation.timer)
     // Another window's stopped watch that this window wrote back stays on disk at this window's close: its chat may still publish, and only this window's own reservations are dropped here. Its bound removes it for the windows that read it.
     if (isWindowClosing && reservation.isWrittenBack) return
-    // The disk marker is the reload's only protection when its stopped-watch record is not in storage.
+    const lastRun = lastWikiRuns.get(outputDirectory)
+    // The disk marker protects reloads when the stopped-watch record is not in storage, and protects other windows when Antigravity's out-of-process Agent panel outlives closing this window.
     if (
       await doesReloadNeedWikiReservation(
         isWindowClosing,
-        lastWikiRuns.get(outputDirectory)?.mayAgentStillWork,
+        lastRun?.mayAgentStillWork,
         storedWikiRunWriteOf(outputDirectory),
+        reservation.host ?? lastRun?.host,
       )
     )
       return
@@ -925,6 +992,8 @@ export function activate(
     timeoutMs: number
     /** Stops the run: the learner's Cancel and the closing window both abort it. */
     controller: AbortController
+    /** Workspace folder-change generation captured when the run selected its project so Antigravity hand-over aborts before sending if the workspace switched meanwhile. */
+    folderGeneration: number
     /** The Cursor agent's exit code or signal where its process closed without a clean exit; the run's Output record names it ({@link wikiRunRecord}). */
     agentExit?: WikiAgentExit
   }
@@ -3297,20 +3366,39 @@ export function activate(
       confirmAction,
     )
     if (choice !== confirmAction) return
-    antigravityRemovalsConfirmed += 1
-    // A setup that is still going would place again what this removal takes away.
-    await antigravitySetup?.catch(() => undefined)
-    const [removal] = await Promise.allSettled([
-      removeAntigravitySetup(antigravitySetupInput()),
-    ])
-    // The learner confirmed, so the saved setup goes whatever the removal answers: one it refuses in part (an edited skill, a config it cannot use) would otherwise leave it, and the next window load would start the agent server again.
-    const answer = await clearForAntigravityRemoval(
-      removal.status === 'fulfilled'
-        ? antigravityRemovalMessage(removal.value)
-        : thrownMessage(removal.reason),
-    )
-    if (removal.status === 'rejected') throw new Error(answer)
-    void showNotice('information', answer)
+    antigravityRemovalsInFlight += 1
+    try {
+      // An Antigravity Wiki skill step of this window that is still running would rewrite the skill after removal: abort and await it within grace, leaving everything untouched if it does not settle.
+      if (wikiSkillStepStop) stopWikiSkillStep(wikiSkillStepStop)
+      if (
+        !(await settledWithin(
+          wikiSkillStepInFlight,
+          WIKI_CURSOR_TERMINATION_GRACE_MS,
+        ))
+      ) {
+        void showNotice(
+          'warning',
+          WIKI_ANTIGRAVITY_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
+        )
+        return
+      }
+      antigravityRemovalsConfirmed += 1
+      // A setup that is still going would place again what this removal takes away.
+      await antigravitySetup?.catch(() => undefined)
+      const [removal] = await Promise.allSettled([
+        removeAntigravitySetup(antigravitySetupInput()),
+      ])
+      // The learner confirmed, so the saved setup goes whatever the removal answers: one it refuses in part (an edited skill, a config it cannot use) would otherwise leave it, and the next window load would start the agent server again.
+      const answer = await clearForAntigravityRemoval(
+        removal.status === 'fulfilled'
+          ? antigravityRemovalMessage(removal.value)
+          : thrownMessage(removal.reason),
+      )
+      if (removal.status === 'rejected') throw new Error(answer)
+      void showNotice('information', answer)
+    } finally {
+      antigravityRemovalsInFlight -= 1
+    }
   }
   /**
    * Brings an earlier Antigravity setup to this installation at window load: the launcher's pointer follows this installation, the skill is checked and the recorded Node is looked for, with no program run; a window that never ran the setup changes nothing. A failure is one warning with the step to run. Called once at activation; the reconnect at load reads its answer ({@link antigravitySetupStandsAtLoad}).
@@ -3806,6 +3894,8 @@ export function activate(
     >
   > & {
     publish?: { token: string; published: WikiUpdateEndFacts['published'] }
+    /** True when the run ended before sending any request to the editor agent (e.g. Antigravity aborted or failed before `triggerSend`), so no reservation is kept. */
+    wasRequestNeverSent?: true
   }
   /** Reads the published manifest at a run's end, and only when the site on disk is not the one the run started from; called by {@link readWikiSiteAtEnd}. @example await readPublishedIfReplaced(run, 'a@1') // => undefined for a run that started from 'a@1' */
   const readPublishedIfReplaced = async (
@@ -3866,6 +3956,7 @@ export function activate(
         failure: observed.failure,
         isFailureCodebookSentence: observed.isFailureCodebookSentence,
         mayBeReplacedLater: observed.mayBeReplacedLater,
+        wasRequestNeverSent: observed.wasRequestNeverSent,
       }),
       hasNewPublication,
     }
@@ -3938,6 +4029,7 @@ export function activate(
       release: run.releaseMarker,
       watchEndedAtMs: endedAtMs,
       runKind: run.kind,
+      host: run.host,
     })
   }
   /** Records how a run of either host ended: lets {@link readWikiUpdateEnd} decide from the disk, stores its answer for the reader, frees the Wiki for other windows and keeps how the run ended for this window's next start. It never rejects: a run whose end cannot be read from the disk is recorded as failed without a word about the site ({@link unreadWikiUpdateEnd}), so no window stays "already updating", and a notice that cannot be shown does not keep the run's marker in place. @example await finishWikiUpdate(run, { cancelled: true }) */
@@ -3963,14 +4055,15 @@ export function activate(
     lastWikiAgentExit = run.agentExit
     wikiUpdateRun.end(end)
     const endedAtMs = Date.now()
-    // Stopping a VS Code watch does not stop the chat, and neither does a watch that broke off or a request Codebook left in the chat at the 30 seconds; a Cursor agent is stopped with its run, and a closing window takes its chat with it. A chat whose publish is on disk has done its work, also when the watch was stopped while it read that publish or just before its next look: it leaves no chat that may still publish and no reservation.
+    // Stopping a watched chat or Antigravity watch does not stop the agent, and neither does a watch that broke off or an uncertain send; a Cursor agent is stopped with its run, and an Antigravity run aborted or failed before triggerSend never started an agent. A chat whose publish is on disk has done its work, leaving no reservation.
     const mayAgentStillWork =
       !hasNewPublication &&
+      !observed.wasRequestNeverSent &&
       mayWikiChatStillPublish(
         run.host,
         stoppedAs,
         isExtensionStopping,
-        // An end the run itself marks as one its chat can publish after (a watch that broke off, a request left in the chat) leaves the reservation a stopped watch leaves.
+        // An end the run itself marks as one its chat can publish after (a watch that broke off, a request left in the chat, or an uncertain triggerSend) leaves the reservation a stopped watch leaves.
         observed.mayBeReplacedLater ?? false,
       )
     const recordWritten = rememberLastWikiRun({
@@ -3979,8 +4072,9 @@ export function activate(
       endedAtMs,
       mayAgentStillWork,
       candidateNames: [...run.seenCandidateNames],
-      // A reload keeps a generation's bound for its stopped watch.
+      // A reload keeps a generation's bound and host identity for its stopped watch.
       ...(run.kind === 'generate' ? { runKind: run.kind } : {}),
+      ...(run.host === 'antigravity' ? { host: run.host } : {}),
     })
     // The editor tells the learner in the same turn the page's status changes; the marker's file work below would put the notice a turn or more behind the page.
     try {
@@ -4047,6 +4141,7 @@ export function activate(
     const entry = showWikiChatWatchStatus(
       vscode.window,
       vscode.StatusBarAlignment.Right,
+      run.host === 'antigravity' ? WIKI_ANTIGRAVITY_WATCH_TOOLTIP : undefined,
     )
     const cancel = (): void => run.controller.abort()
     cancelShownWikiChatWatch = cancel
@@ -4059,21 +4154,21 @@ export function activate(
       entry.dispose()
     }
   }
-  /** Watches for the editor agent's publish after VS Code's chat took up the request, then records the run's result for the reader; settles when the watch has stopped. For that time the status bar shows the watch and its Cancel, the same for every run ({@link withWikiChatWatchStatus}), and no notification lies over the chat's approval buttons. @param chat - Of the start in the chat: the watch of the chat's reply (when the reply ends, one more look decides and the run ends at once). @example await watchVsCodeWikiUpdate(run, chatStart) */
+  /** Watches for the editor agent's publish after VS Code's chat or Antigravity's Agent panel took up the request, then records the run's result for the reader; settles when the watch has stopped. For that time the status bar shows the watch and its Cancel, the same for every run ({@link withWikiChatWatchStatus}), and no notification lies over the chat's approval buttons. @param chat - Of the start in VS Code's chat: the watch of the chat's reply; omitted in Antigravity, where `triggerSend` returns immediately without a reply handle. @example await watchVsCodeWikiUpdate(run, chatStart) */
   const watchVsCodeWikiUpdate = async (
     run: WikiRun,
-    { reply }: WatchedWikiChat,
+    chat?: WatchedWikiChat,
   ): Promise<void> => {
     const observed = await withWikiChatWatchStatus(run, () =>
-      watchForWikiPublish(run, reply),
+      watchForWikiPublish(run, chat?.reply),
     )
     // The end is recorded after the entry is gone, so the page and the notice never tell an end while the entry still offers Cancel; and outside the watch's guard: only what the watch itself threw is a watch that broke off.
     await finishWikiUpdate(run, observed)
   }
-  /** Watches the Wiki's output for the publish of a VS Code update and says what the run observed; called by {@link watchVsCodeWikiUpdate}, which records the end. It never rejects: a watch that throws is answered as a watch that broke off, in whose end the chat goes on. @param reply - The watch of the chat's reply. @example await watchForWikiPublish(run, reply) // => { cancelled: false, timedOut: true, blockingPaths: [], publish: undefined } */
+  /** Watches the Wiki's output for the publish of a VS Code or Antigravity run and says what the run observed; called by {@link watchVsCodeWikiUpdate}, which records the end. It never rejects: a watch that throws is answered as a watch that broke off, in whose end the agent goes on. @param reply - The watch of VS Code's chat reply, or `undefined` in Antigravity. @example await watchForWikiPublish(run, reply) // => { cancelled: false, timedOut: true, blockingPaths: [], publish: undefined } */
   const watchForWikiPublish = async (
     run: WikiRun,
-    reply: WatchedWikiChat['reply'],
+    reply: WatchedWikiChat['reply'] | undefined,
   ): Promise<ObservedWikiRunEnd> => {
     try {
       const result = await waitForWikiPublish({
@@ -4085,8 +4180,8 @@ export function activate(
           inspectPublishedWiki(run.projectRoot, run.outputDirectory),
         unreadableGraceMs: WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS,
         findBlockingFiles: () => probeWikiCandidates(run),
-        // A chat whose reply ended has said its last word: the look after it decides, and the bound is not waited out.
-        replyEnded: reply.ended,
+        // A chat whose reply ended has said its last word: the look after it decides, and the bound is not waited out. Antigravity has no reply handle.
+        replyEnded: reply?.ended,
         signal: run.controller.signal,
         timeoutMs: run.timeoutMs,
         pollMs: WIKI_UPDATE_WATCH_POLL_MS,
@@ -4096,7 +4191,9 @@ export function activate(
         timedOut: result.outcome === 'timed-out',
         blockingPaths: result.outcome === 'blocked' ? result.paths : [],
         publish: result.outcome === 'published' ? result : undefined,
-        ...failureOfWikiChatReplyEnd(result.outcome, reply.end(), run.kind),
+        ...(reply
+          ? failureOfWikiChatReplyEnd(result.outcome, reply.end(), run.kind)
+          : {}),
       }
     } catch (error) {
       // The watch broke off, not the chat: the end says so, and the next press is held back as after a stopped watch, so no second chat starts beside the first.
@@ -4217,11 +4314,20 @@ export function activate(
   const startWikiUpdateAnyway = (
     leftovers: WikiLeftover[],
     refusedAttempt?: Promise<void>,
+    confirmedProjectRoot?: string,
+    confirmedOutputDirectory?: string,
   ): void => {
     // The refused attempt may still be unwinding when the button is pressed; the override is a start of its own, after it.
     Promise.resolve(attemptToAwaitBeforeOverride(refusedAttempt))
       .catch(() => undefined)
-      .then(() => updateDeepWiki(leftovers, true))
+      .then(() =>
+        updateDeepWiki(
+          leftovers,
+          true,
+          confirmedProjectRoot,
+          confirmedOutputDirectory,
+        ),
+      )
       .catch((error: unknown) => {
         void showNotice(
           'error',
@@ -4406,7 +4512,9 @@ export function activate(
     const claim = await claimWikiMarkerForStart(outputDirectory, {
       pid: process.pid,
       windowId: wikiWindowId,
-      host,
+      // Older releases recognize only 'vscode' | 'cursor'; Antigravity writes host: 'vscode' with optional editorHost: 'antigravity' so older windows still honor its live marker and reservation while current windows display Antigravity.
+      host: host === 'cursor' ? 'cursor' : 'vscode',
+      ...(host === 'antigravity' ? { editorHost: host } : {}),
       startedAtMs,
       // An update's marker stays as earlier versions wrote it.
       ...(runKind === 'generate' ? { runKind } : {}),
@@ -4476,6 +4584,8 @@ export function activate(
     wikiOutput: WikiUpdateOutput,
     host: WikiUpdateHost,
     acknowledgedLeftovers: readonly WikiLeftover[],
+    confirmedProjectRoot?: string,
+    confirmedOutputDirectory?: string,
   ): Promise<WikiUpdateStart | undefined | 'published-meanwhile'> => {
     const { outputDirectory } = wikiOutput
     const wikiToUpdate = await inspectWikiToUpdate(
@@ -4490,7 +4600,13 @@ export function activate(
       outputDirectory,
       acknowledgedLeftovers,
       'update',
-      startWikiUpdateAnyway,
+      (leftovers, refusedAttempt) =>
+        startWikiUpdateAnyway(
+          leftovers,
+          refusedAttempt,
+          confirmedProjectRoot,
+          confirmedOutputDirectory,
+        ),
     )
     // Another window's run, which nothing overrides, or an earlier chat's leftover, which "Update anyway" passes.
     if (inTheWay)
@@ -4545,6 +4661,8 @@ export function activate(
     wikiOutput: WikiUpdateOutput,
     host: WikiUpdateHost,
     acknowledgedLeftovers: readonly WikiLeftover[],
+    confirmedProjectRoot?: string,
+    confirmedOutputDirectory?: string,
   ): Promise<WikiUpdateStart | undefined> => {
     for (const isLastAttempt of [false, true]) {
       const look = await lookAtWikiStart(
@@ -4552,6 +4670,8 @@ export function activate(
         wikiOutput,
         host,
         acknowledgedLeftovers,
+        confirmedProjectRoot,
+        confirmedOutputDirectory,
       )
       // A start that may go ahead, or one that was refused or found nothing to update, ends the checks; only a publish that landed meanwhile asks for another look.
       if (look !== 'published-meanwhile') return look
@@ -4565,12 +4685,108 @@ export function activate(
     }
     return undefined
   }
+  /** Hands a Wiki generate or update prompt to Antigravity's Agent panel under the shared panel guard and finishes the run immediately when hand-over fails, cancels, or hits window shutdown; returns `true` only when the publish watch should begin. */
+  const handOffAntigravityWikiRun = async (
+    run: WikiRun,
+    query: string,
+  ): Promise<boolean> => {
+    if (isAntigravityPanelBusy()) {
+      await finishWikiUpdate(run, {
+        failure: WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE,
+        isFailureCodebookSentence: true,
+        wasRequestNeverSent: true,
+      })
+      return false
+    }
+    const handOver = await runExclusiveAntigravityPanelStep((runCommand) =>
+      handWikiRequestToAntigravity({
+        query,
+        runKind: run.kind,
+        getCommands: () => vscode.commands.getCommands(true),
+        runCommand,
+        signal: run.controller.signal,
+        commandTimeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
+        validateContext: () => {
+          if (workspaceFolderGeneration !== run.folderGeneration)
+            throw new Error(REPOSITORY_CHANGED_SENTENCES[run.kind])
+        },
+      }),
+    )
+    if (handOver.outcome === 'failed') {
+      await finishWikiUpdate(run, {
+        failure: handOver.reason,
+        isFailureCodebookSentence: true,
+        ...(handOver.mayBeReplacedLater
+          ? { mayBeReplacedLater: true }
+          : { wasRequestNeverSent: true }),
+      })
+      return false
+    }
+    if (handOver.outcome === 'cancelled') {
+      await finishWikiUpdate(run, {
+        cancelled: true,
+        ...(handOver.wasSendInvoked ? {} : { wasRequestNeverSent: true }),
+      })
+      return false
+    }
+    // `triggerSend` already submitted the prompt to the out-of-process Agent panel: if stop or shutdown arrived simultaneously, finish as cancelled without `wasRequestNeverSent` so the bounded reservation stays on disk.
+    if (isExtensionStopping || run.controller.signal.aborted) {
+      await finishWikiUpdate(run, { cancelled: true })
+      return false
+    }
+    return true
+  }
+  /** Hands a Wiki generate or update prompt to VS Code's chat session and waits for its first sign, finishing the run immediately if the start fails or cancels; returns the active chat start only when the publish watch should begin. */
+  const handOffVsCodeWikiRun = async (
+    run: WikiRun,
+    query: string,
+  ): Promise<WikiChatStart | undefined> => {
+    // The request gets a chat session of its own; only what the update's own steps name counts as a sign that the chat works on it, and a request without a sign within the bound is left in the chat, whose commands cannot name it.
+    const chatStart = await startWikiChatUpdate({
+      query,
+      // A command without an argument is run without one: the editor reads an argument that is `undefined` as a given one.
+      runCommand: (command, ...argument) =>
+        vscode.commands.executeCommand(command, ...argument),
+      watchSigns: (reportSign) =>
+        watchWikiUpdateSigns(
+          {
+            onDidOpenTextDocument: vscode.workspace.onDidOpenTextDocument,
+            onDidStartTerminalShellExecution:
+              vscode.window.onDidStartTerminalShellExecution,
+          },
+          {
+            outputDirectory: run.outputDirectory,
+            skillDirectory: join(context.extensionPath, 'skills', 'codebook'),
+          },
+          reportSign,
+        ),
+      readOutputStamp: () => readWikiWatchStamp(run.outputDirectory),
+      signal: run.controller.signal,
+      bounds: {
+        sessionStartMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
+        answerMs: WIKI_CHAT_OPEN_TIMEOUT_MS,
+        outputPollMs: WIKI_UPDATE_WATCH_POLL_MS,
+      },
+    })
+    // Only a chat that works on the request is watched; a window that began to close meanwhile starts no watch that its shutdown no longer finds.
+    const startEnd = endOfWikiChatStart(
+      chatStart,
+      WIKI_CHAT_OPEN_TIMEOUT_MS,
+      isExtensionStopping || run.controller.signal.aborted,
+      run.kind,
+    )
+    if (startEnd) {
+      await finishWikiUpdate(run, startEnd)
+      return undefined
+    }
+    return chatStart
+  }
   /**
-   * Begins a run whose start checks passed and whose marker is claimed, generation or update alike, and hands its request to the editor agent: VS Code's chat in a session of its own, with a watch for the publish once the chat gives its first sign, or the Cursor agent CLI; called by {@link updateDeepWiki} and {@link generateDeepWiki}.
+   * Begins a run whose start checks passed and whose marker is claimed, generation or update alike, and hands its request to the editor agent: VS Code's chat in a session of its own, Antigravity's Agent panel in a new conversation, or the Cursor agent CLI; called by {@link updateDeepWiki} and {@link generateDeepWiki}.
    * Every step from the run's begin to the hand-over is guarded: one that throws ends the run as failed with what was thrown, so this window does not stay "already running" with its marker in place.
    * @param run - The run, with its kind, its bound and its claimed marker.
    * @param buildQuery - Writes the run's request once the run has begun.
-   * @returns Once the Cursor agent closed, or once the VS Code chat's opening ended (the watch outlives this call).
+   * @returns Once the Cursor agent closed, or once the VS Code chat's or Antigravity panel's opening ended (the watch outlives this call).
    * @throws What was thrown before the run began; a run that began records its failure instead.
    * @example await launchWikiRun(run, () => buildWikiGeneratePrompt({ … }))
    */
@@ -4586,7 +4802,7 @@ export function activate(
         if (activeWikiRun === tracked) activeWikiRun = undefined
       })
     }
-    // Ends the opening of a VS Code start: the closing window no longer finds it and stops waiting for it. Nothing to end before the opening began, and for Cursor.
+    // Ends the opening of a VS Code or Antigravity start: the closing window no longer finds it and stops waiting for it. Nothing to end before the opening began, and for Cursor.
     let endOpening = (): void => {}
     // Every step from the run's begin to the hand-over is guarded: one that throws ends the run as failed with what was thrown, so this window does not stay "already updating" with its marker in place.
     try {
@@ -4594,8 +4810,8 @@ export function activate(
         run.host,
         { outputDirectory: run.outputDirectory, outputLabel: run.outputLabel },
         run.timeoutMs,
-        // Only VS Code's chat asks for approvals; the Cursor agent runs without prompts.
-        !isCursorHost && run.isOutputOutsideProject,
+        // Only VS Code's chat asks for per-step approvals outside the project; Cursor and Antigravity do not.
+        wikiHost === 'vscode' && run.isOutputOutsideProject,
         run.kind,
       )
       const query = buildQuery()
@@ -4603,14 +4819,14 @@ export function activate(
         await track(runCursorWikiAgent(run, query))
         return
       }
-      // Until the chat answers, the closing window finds this run, aborts it and waits until its end was recorded and its marker removed.
+      // Until the chat or Agent panel hand-over finishes, the closing window finds this run, aborts it and waits until its end was recorded and its marker settled.
       let reportOpeningEnded = (): void => {}
       const opening = {
         controller: run.controller,
         settled: new Promise<void>((resolveSettled) => {
           reportOpeningEnded = resolveSettled
         }),
-        // Until the chat's first sign the status bar shows no watch of this run; a second start says so.
+        // Until the watch starts, the status bar shows no watch of this run; a second start says so.
         awaitsChat: true as const,
       }
       activeWikiRun = opening
@@ -4618,51 +4834,25 @@ export function activate(
         if (activeWikiRun === opening) activeWikiRun = undefined
         reportOpeningEnded()
       }
-      // The request gets a chat session of its own; only what the update's own steps name counts as a sign that the chat works on it, and a request without a sign within the bound is left in the chat, whose commands cannot name it.
-      const chatStart = await startWikiChatUpdate({
-        query,
-        // A command without an argument is run without one: the editor reads an argument that is `undefined` as a given one.
-        runCommand: (command, ...argument) =>
-          vscode.commands.executeCommand(command, ...argument),
-        watchSigns: (reportSign) =>
-          watchWikiUpdateSigns(
-            {
-              onDidOpenTextDocument: vscode.workspace.onDidOpenTextDocument,
-              onDidStartTerminalShellExecution:
-                vscode.window.onDidStartTerminalShellExecution,
-            },
-            {
-              outputDirectory: run.outputDirectory,
-              skillDirectory: join(context.extensionPath, 'skills', 'codebook'),
-            },
-            reportSign,
-          ),
-        readOutputStamp: () => readWikiWatchStamp(run.outputDirectory),
-        signal: run.controller.signal,
-        bounds: {
-          sessionStartMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
-          answerMs: WIKI_CHAT_OPEN_TIMEOUT_MS,
-          outputPollMs: WIKI_UPDATE_WATCH_POLL_MS,
-        },
-      })
-      // Only a chat that works on the request is watched; a window that began to close meanwhile starts no watch that its shutdown no longer finds.
-      const startEnd = endOfWikiChatStart(
-        chatStart,
-        WIKI_CHAT_OPEN_TIMEOUT_MS,
-        isExtensionStopping || run.controller.signal.aborted,
-        run.kind,
-      )
-      if (startEnd) {
-        await finishWikiUpdate(run, startEnd)
+      if (isAntigravityHost) {
+        if (!(await handOffAntigravityWikiRun(run, query))) return
+        endOpening()
+        void track(watchVsCodeWikiUpdate(run))
         return
       }
+      const chatStart = await handOffVsCodeWikiRun(run, query)
+      if (!chatStart) return
       // The opening has ended; the watch takes the run over. A chat that works says nothing more until its reply ends, so the extension watches for the publish itself and for that end; the watch outlives this call.
       endOpening()
       void track(watchVsCodeWikiUpdate(run, chatStart))
     } catch (error) {
       // A run whose end was recorded has nothing left to end; what was thrown is the caller's.
       if (!wikiUpdateRun.isRunning()) throw error
-      await finishWikiUpdate(run, { failure: thrownMessage(error) })
+      await finishWikiUpdate(run, {
+        failure: thrownMessage(error),
+        // Any uncaught throw before handOffAntigravityWikiRun finished (e.g. buildQuery) sent nothing to the Agent panel.
+        ...(isAntigravityHost ? { wasRequestNeverSent: true } : {}),
+      })
     } finally {
       // Only now does the run count as settled: a closing window waits until the end was recorded and the marker released, also the failed end of a step that threw.
       endOpening()
@@ -4731,6 +4921,7 @@ export function activate(
       WikiRun,
       'tokenAtStart' | 'publicationAtStart' | 'uncoveredAtStart' | 'startedAtMs'
     > & { claim: ClaimedWikiRunMarker },
+    folderGeneration = workspaceFolderGeneration,
   ): WikiRun => ({
     kind,
     projectRoot,
@@ -4754,6 +4945,7 @@ export function activate(
       watchedUpdateMs: WIKI_UPDATE_WATCH_TIMEOUT_MS,
     }),
     controller: new AbortController(),
+    folderGeneration,
   })
   /** Resolves the opened project, its Wiki folder with the label the learner reads, and the editor host, for a run's start. @example await wikiRunPlace() // => { projectRoot: '/repo', wikiOutput: { outputDirectory: '/repo/.codebook/wiki', outputLabel: '.codebook/wiki' }, host: 'vscode' } */
   const wikiRunPlace = async (): Promise<{
@@ -4771,31 +4963,89 @@ export function activate(
       host: wikiHost,
     }
   }
-  /** Resolves the opened project, Wiki folder, and editor host, refusing the update when a browser-confirmed checkout no longer matches the active workspace. */
-  const wikiRunPlaceFor = async (confirmedProjectRoot?: string) => {
+  /** Resolves the opened project, Wiki folder, and editor host, refusing the update when a browser-confirmed checkout or destination folder no longer matches the active workspace. */
+  const wikiRunPlaceFor = async (
+    confirmedProjectRoot?: string,
+    confirmedOutputDirectory?: string,
+  ) => {
     const place = await wikiRunPlace()
     if (
       confirmedProjectRoot !== undefined &&
       place.projectRoot !== confirmedProjectRoot
     )
       throw new Error('The Wiki update link belongs to another checkout.')
+    if (
+      confirmedOutputDirectory !== undefined &&
+      place.wikiOutput.outputDirectory !== confirmedOutputDirectory
+    ) {
+      // Record the refusal against the confirmed output folder so the browser tab serving that Wiki receives the failure instead of idle.
+      refuseWikiStart(
+        place.host,
+        {
+          outputDirectory: confirmedOutputDirectory,
+          outputLabel: wikiOutputLabel(
+            place.projectRoot,
+            confirmedOutputDirectory,
+          ),
+        },
+        'The Wiki output folder changed while you confirmed the update. Press Update LLM Wiki again to confirm the new destination.',
+      )
+      return undefined
+    }
     return place
   }
-  /** Starts a project-bound skill update from the browser or command, coalescing repeated clicks. @param acknowledgedLeftovers - Given when the learner pressed "Update anyway": the leftovers named by the refusals it was pressed on, one press after the other, which alone are ignored; every other leftover, there already or appeared since, refuses the start with a notice of its own, and another window's running update still refuses it. @param isChoiceCarried - Whether the press carries a choice (Update anyway, the offer's Update), which a start under way would not apply ({@link runWikiAttempt}). @param confirmedProjectRoot - When started from a browser `/update` link, the canonical checkout root confirmed by the learner so the update target is bound to it directly. @example await updateDeepWiki() */
+  /** Checks whether an Antigravity build lacks its Agent-panel Wiki commands within the command bound before start checks or modal confirmation; returns `undefined` on other hosts or when all commands exist. */
+  const checkAntigravityWikiUnavailable = async (
+    runKind: WikiRunKind,
+  ): Promise<string | undefined> =>
+    isAntigravityHost
+      ? checkAntigravityWikiCommandsWithin({
+          getCommands: () => vscode.commands.getCommands(true),
+          runKind,
+          timeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
+        })
+      : undefined
+  /** Readies the managed user-level skill for Cursor or Antigravity after update start checks pass, skipping other hosts and closing windows. */
+  const prepareSkillForUpdateIfNeeded = async (
+    start: WikiUpdateStart,
+    host: WikiUpdateHost,
+    wikiOutput: WikiUpdateOutput,
+    antigravityRemovalsBefore: number,
+  ): Promise<void> => {
+    if (isExtensionStopping) return
+    if (isCursorHost)
+      await prepareManagedSkillForUpdate(start, host, wikiOutput, 'cursor')
+    else if (isAntigravityHost)
+      await prepareManagedSkillForUpdate(
+        start,
+        host,
+        wikiOutput,
+        'antigravity',
+        antigravityRemovalsBefore,
+      )
+  }
+  /** Starts a project-bound skill update from the browser or command, coalescing repeated clicks. @param acknowledgedLeftovers - Given when the learner pressed "Update anyway": the leftovers named by the refusals it was pressed on, one press after the other, which alone are ignored; every other leftover, there already or appeared since, refuses the start with a notice of its own, and another window's running update still refuses it. @param isChoiceCarried - Whether the press carries a choice (Update anyway, the offer's Update), which a start under way would not apply ({@link runWikiAttempt}). @param confirmedProjectRoot - When started from a browser `/update` link, the canonical checkout root confirmed by the learner so the update target is bound to it directly. @param confirmedOutputDirectory - When started from a browser `/update` link, the resolved Wiki output folder shown when the modal opened so a setting change while the modal was open requires fresh confirmation. @example await updateDeepWiki() */
   const updateDeepWiki = (
     acknowledgedLeftovers: readonly WikiLeftover[] = [],
     isChoiceCarried = false,
     confirmedProjectRoot?: string,
+    confirmedOutputDirectory?: string,
   ): Promise<void> =>
     runWikiAttempt(
       'update',
       async () => {
-        const { projectRoot, wikiOutput, host } =
-          await wikiRunPlaceFor(confirmedProjectRoot)
-        // Antigravity has no Copilot Chat to hand the request to and no hand-over to its Agent panel yet (Issue 412, I7): say how to ask the panel, before any check, marker or chat.
-        const agentPanelRefusal = antigravityWikiRefusal(editorKind, 'update')
-        if (agentPanelRefusal !== undefined) {
-          refuseWikiStart(host, wikiOutput, agentPanelRefusal)
+        const startFolderGeneration = workspaceFolderGeneration
+        const antigravityRemovalsBefore = antigravityRemovalsConfirmed
+        const place = await wikiRunPlaceFor(
+          confirmedProjectRoot,
+          confirmedOutputDirectory,
+        )
+        if (!place) return
+        const { projectRoot, wikiOutput, host } = place
+        // Fail fast before checking files or claiming a marker if this Antigravity build lacks the Agent-panel commands needed to open and send a fresh conversation.
+        const unavailable = await checkAntigravityWikiUnavailable('update')
+        if (unavailable !== undefined) {
+          refuseWikiStart(host, wikiOutput, unavailable)
           return
         }
         let start: WikiUpdateStart | undefined
@@ -4805,6 +5055,8 @@ export function activate(
             wikiOutput,
             host,
             acknowledgedLeftovers,
+            confirmedProjectRoot,
+            confirmedOutputDirectory,
           )
         } catch (error) {
           // The page waits for this start; a check that threw must reach it as a failed start with the reason, not as silence, and the Output record names it as every refused start's does.
@@ -4816,10 +5068,13 @@ export function activate(
           throw error
         }
         if (!start) return
-        // The update request names the managed skill's procedure, so Cursor's agent gets the skill once the checks passed, as a generation's does (Eng decision 73).
-        // A window that began to close between the claim and the skill step has already looked for a step to stop and found none: it starts no verify or deploy, which nothing would end before the host does. The check below then leaves the marker.
-        if (isCursorHost && !isExtensionStopping)
-          await prepareCursorSkillForUpdate(start, host, wikiOutput)
+        // The update request names the managed skill's procedure, so Cursor and Antigravity ready the user-level skill once start checks pass, without requiring runtime MCP.
+        await prepareSkillForUpdateIfNeeded(
+          start,
+          host,
+          wikiOutput,
+          antigravityRemovalsBefore,
+        )
         // The checks and the skill take time (the freshness inspection hashes every source). A window that began to close meanwhile has already looked for a run to stop, so it starts none: no watch and no unattended agent.
         if (isExtensionStopping) {
           await leaveWikiMarkerOfRefusedStart(
@@ -4829,7 +5084,14 @@ export function activate(
           return
         }
         const { hasGitRepository } = start
-        const run = newWikiRun('update', projectRoot, wikiOutput, host, start)
+        const run = newWikiRun(
+          'update',
+          projectRoot,
+          wikiOutput,
+          host,
+          start,
+          startFolderGeneration,
+        )
         await launchWikiRun(run, () =>
           buildWikiUpdatePrompt({
             manifestPath: join(wikiOutput.outputDirectory, WIKI_MANIFEST_FILE),
@@ -4927,16 +5189,19 @@ export function activate(
     projectRoot: string,
     wikiOutput: WikiUpdateOutput,
   ): Promise<'generate' | 'change-location' | undefined> => {
+    let chatHandOver = ''
+    if (isAntigravityHost)
+      chatHandOver = describeAntigravityWikiHandOver('generate')
+    else if (!isCursorHost)
+      chatHandOver = describeWikiChatHandOver(
+        await vscode.commands.getCommands(true),
+        'generate',
+      )
     const confirmation = describeWikiGenerateConfirmation({
       host: wikiHost,
       projectName: basename(projectRoot),
       outputDirectory: wikiOutput.outputDirectory,
-      chatHandOver: isCursorHost
-        ? ''
-        : describeWikiChatHandOver(
-            await vscode.commands.getCommands(true),
-            'generate',
-          ),
+      chatHandOver,
       timeoutMs: WIKI_GENERATE_TIMEOUT_MS,
     })
     const choice = await vscode.window.showWarningMessage(
@@ -4951,14 +5216,17 @@ export function activate(
       : undefined
   }
   /**
-   * Readies the managed Cursor skill the run's request names, without starting the runtime MCP connection (Cycle 0055, Eng decision 73): an installed current skill is kept; a missing or outdated one is deployed alone ({@link deployCursorSkill}), which keeps a learner's own or edited same-name skill and throws its conflict.
-   * The step runs with the start's marker claimed and no agent yet, so it runs under an abort that Stop LLM Wiki Run and a bound of {@link WIKI_SKILL_STEP_TIMEOUT_MS} fire (Cycle 0056 task 13). A verify or deploy that settles after the abort is not awaited: its result is ignored, no agent starts, and a skill file it already wrote stays (the managed skill is then current); a new step waits for it, so two deploys never run at once (the wait ends with the new step's own Stop and bound).
+   * Readies the managed Cursor or Antigravity skill the run's request names, without starting the runtime MCP connection: an installed current skill is kept; a missing or outdated one is deployed alone, which keeps a learner's own or edited same-name skill and throws its conflict.
+   * The step runs with the start's marker claimed and no agent yet, so it runs under an abort that Stop LLM Wiki Run and a bound of {@link WIKI_SKILL_STEP_TIMEOUT_MS} fire. A verify or deploy that settles after the abort is not awaited: its result is ignored, no agent starts, and a skill file it already wrote stays; a new step waits for it, so two deploys never run at once.
    * @param runKind - The kind of the start, which the stop and bound sentences name.
+   * @param skillHost - Which editor's user-level skill directory is readied (`cursor` or `antigravity`).
    * @throws The deployment's refusal; the stop or bound sentence ({@link describeWikiSkillStepEnd}) after an abort.
-   * @example await prepareCursorWikiSkill('generate')
+   * @example await prepareManagedWikiSkill('generate', 'antigravity')
    */
-  const prepareCursorWikiSkill = async (
+  const prepareManagedWikiSkill = async (
     runKind: WikiRunKind,
+    skillHost: 'cursor' | 'antigravity',
+    antigravityRemovalsBefore = antigravityRemovalsConfirmed,
   ): Promise<void> => {
     const skillStep: NonNullable<typeof wikiSkillStepStop> = {
       controller: new AbortController(),
@@ -4977,16 +5245,31 @@ export function activate(
       isWaitingForEarlierStep = false
       // A step that was stopped or bounded while it waited writes nothing.
       stop.signal.throwIfAborted()
-      // A step that begins while Remove Managed Cursor Skill is under way would write back the skill it takes away; the removal waits only for the step it found running.
-      if (cursorRemoving)
+      // A step that begins while skill removal is under way, or after a removal was confirmed since this Wiki request started, would undo what the learner just removed.
+      const isRemoving =
+        skillHost === 'antigravity'
+          ? antigravityRemovalsInFlight > 0 ||
+            antigravityRemovalsConfirmed !== antigravityRemovalsBefore
+          : cursorRemoving
+      if (isRemoving)
         throw new Error(
           describeWikiSkillStepEnd(
             WIKI_SKILL_STEP_REMOVAL_END,
             runKind,
             WIKI_SKILL_STEP_TIMEOUT_MS,
             formatClockTime(Date.now()),
+            skillHost,
           ),
         )
+      if (skillHost === 'antigravity') {
+        await ensureAntigravityWikiSkill({
+          extensionPath: context.extensionPath,
+          storageRoot: context.globalStorageUri.fsPath,
+          remoteName: vscode.env.remoteName,
+          isAborted: () => stop.signal.aborted,
+        })
+        return
+      }
       try {
         await verifyManagedCursorSkill(
           context.extensionPath,
@@ -5022,6 +5305,7 @@ export function activate(
             WIKI_SKILL_STEP_TIMEOUT_MS,
             // The moment of the Stop, not of this handling.
             formatClockTime(skillStep.stoppedAtMs ?? Date.now()),
+            skillHost,
           ),
         )
       throw error
@@ -5031,21 +5315,28 @@ export function activate(
     }
   }
   /**
-   * Readies the managed Cursor skill for an update whose start checks passed and whose marker is claimed ({@link prepareCursorWikiSkill}); called by {@link updateDeepWiki} in Cursor right before the agent's launch.
+   * Readies the managed Cursor or Antigravity skill for an update whose start checks passed and whose marker is claimed ({@link prepareManagedWikiSkill}); called by {@link updateDeepWiki} right before the agent's launch.
    * Why: a press that starts no agent (no Wiki, a current Wiki, another window's run) writes no skill, and a skill in the learner's way never hides what the checks found.
    * @param start - The passed start, whose marker is released when the skill cannot be readied.
    * @param host - The editor host that was asked.
    * @param wikiOutput - The Wiki folder and its label, which the refused start records.
+   * @param skillHost - Which editor's user-level skill directory is readied.
    * @throws The deployment's refusal, after the marker was released and the refused start recorded.
-   * @example await prepareCursorSkillForUpdate(start, 'cursor', wikiOutput)
+   * @example await prepareManagedSkillForUpdate(start, 'antigravity', wikiOutput, 'antigravity')
    */
-  const prepareCursorSkillForUpdate = async (
+  const prepareManagedSkillForUpdate = async (
     start: WikiUpdateStart,
     host: WikiUpdateHost,
     wikiOutput: WikiUpdateOutput,
+    skillHost: 'cursor' | 'antigravity',
+    antigravityRemovalsBefore = antigravityRemovalsConfirmed,
   ): Promise<void> => {
     try {
-      await prepareCursorWikiSkill('update')
+      await prepareManagedWikiSkill(
+        'update',
+        skillHost,
+        antigravityRemovalsBefore,
+      )
     } catch (error) {
       // A skill in the learner's way refuses the update, frees the marker the checks claimed (or writes a taken-over reservation back), and leaves the refused start's Output record.
       await leaveWikiMarkerOfRefusedStart(
@@ -5090,11 +5381,13 @@ export function activate(
     runWikiAttempt(
       'generate',
       async () => {
+        const startFolderGeneration = workspaceFolderGeneration
+        const antigravityRemovalsBefore = antigravityRemovalsConfirmed
         const { projectRoot, wikiOutput, host } = await wikiRunPlace()
-        // Antigravity has no Copilot Chat to hand the request to and no hand-over to its Agent panel yet (Issue 412, I7): say how to ask the panel, before the confirmation, the marker or any chat.
-        const agentPanelRefusal = antigravityWikiRefusal(editorKind, 'generate')
-        if (agentPanelRefusal !== undefined) {
-          refuseWikiGenerate(host, wikiOutput, agentPanelRefusal)
+        // Refuse cleanly before modal confirmation or marker claim if this Antigravity build lacks the Agent-panel commands needed to start and send a fresh conversation (bounded so stalled discovery never blocks retries).
+        const unavailable = await checkAntigravityWikiUnavailable('generate')
+        if (unavailable !== undefined) {
+          refuseWikiGenerate(host, wikiOutput, unavailable)
           return
         }
         const { outputDirectory } = wikiOutput
@@ -5124,8 +5417,12 @@ export function activate(
           },
           // A window that began to close between the claim and the skill step starts no verify or deploy (as for an update); the check after the start leaves the marker.
           prepareAgent: () =>
-            isCursorHost && !isExtensionStopping
-              ? prepareCursorWikiSkill('generate')
+            (isCursorHost || isAntigravityHost) && !isExtensionStopping
+              ? prepareManagedWikiSkill(
+                  'generate',
+                  isCursorHost ? 'cursor' : 'antigravity',
+                  antigravityRemovalsBefore,
+                )
               : Promise.resolve(),
           // The same bounded retry every change of this window's marker has; a closing window gets its one attempt.
           leaveMarker: (claim) =>
@@ -5172,11 +5469,18 @@ export function activate(
           await leaveWikiMarkerOfRefusedStart(outputDirectory, start.claim)
           return
         }
-        const run = newWikiRun('generate', projectRoot, wikiOutput, host, {
-          ...start,
-          tokenAtStart: undefined,
-          uncoveredAtStart: [],
-        })
+        const run = newWikiRun(
+          'generate',
+          projectRoot,
+          wikiOutput,
+          host,
+          {
+            ...start,
+            tokenAtStart: undefined,
+            uncoveredAtStart: [],
+          },
+          startFolderGeneration,
+        )
         await launchWikiRun(run, () =>
           buildWikiGeneratePrompt({
             outputDirectory,
@@ -5189,27 +5493,40 @@ export function activate(
       },
       isChoiceCarried,
     )
-  /** Builds the agent-access warning detail shown before confirming a browser-triggered Wiki update. */
+  /** Builds the agent-access warning detail and resolved destination shown before confirming a browser-triggered Wiki update. */
   const wikiUpdateUriAccessSummary = async (
     projectRoot: string,
-  ): Promise<string> => {
+  ): Promise<{ agentAccess: string; outputDirectory: string }> => {
     const { projectRoot: currentRoot, outputDirectory } = await wikiLocation()
     if (currentRoot !== projectRoot)
       throw new Error('The Wiki update link belongs to another checkout.')
     const isOutputOutsideProject =
       wikiOutputLabel(projectRoot, outputDirectory) === outputDirectory
+    if (isCursorHost)
+      return {
+        agentAccess:
+          'Cursor Agent runs without further prompts and can edit files and run commands in this project.',
+        outputDirectory,
+      }
+    if (isAntigravityHost)
+      return {
+        agentAccess: `${describeAntigravityWikiHandOver('update')}${isOutputOutsideProject ? ` Output folder: ${outputDirectory}.` : ''}`,
+        outputDirectory,
+      }
     // The request starts a new chat where the editor has one, and the chat asks to approve every step outside the workspace; the learner should know both before confirming.
-    return isCursorHost
-      ? 'Cursor Agent runs without further prompts and can edit files and run commands in this project.'
-      : `${describeWikiChatHandOver(await vscode.commands.getCommands(true))}${isOutputOutsideProject ? ` ${WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE}` : ''}`
+    return {
+      agentAccess: `${describeWikiChatHandOver(await vscode.commands.getCommands(true))}${isOutputOutsideProject ? ` ${WIKI_OUTSIDE_OUTPUT_APPROVALS_NOTE}` : ''}`,
+      outputDirectory,
+    }
   }
-  /** Asks the learner to confirm a browser-triggered Wiki update and starts {@link updateDeepWiki} bound to the confirmed checkout root. */
+  /** Asks the learner to confirm a browser-triggered Wiki update and starts {@link updateDeepWiki} bound to the confirmed checkout root and output folder. */
   const confirmAndRunWikiUpdateUri = async (
     projectRoot: string,
   ): Promise<void> => {
     // Any page can open this link and the project root is printed in the Wiki, so only an explicit in-editor choice starts the agent.
     const updateChoice = 'Update LLM Wiki'
-    const agentAccess = await wikiUpdateUriAccessSummary(projectRoot)
+    const { agentAccess, outputDirectory } =
+      await wikiUpdateUriAccessSummary(projectRoot)
     // Check after async lookup right before opening the modal so a learner who confirms is never told afterwards that a run was already active.
     if (wikiUpdateRun.isRunning()) {
       showWikiUpdateRunning()
@@ -5221,21 +5538,26 @@ export function activate(
       updateChoice,
     )
     if (choice !== updateChoice) return
-    // Re-check workspace ownership before coalescing with any existing run in runWikiAttempt, and keep wikiRunPlaceFor bound to projectRoot for fresh starts.
+    // Re-check workspace ownership before coalescing with any existing run in runWikiAttempt, and keep wikiRunPlaceFor bound to both projectRoot and outputDirectory for fresh starts.
     if ((await realpath(requireWorkspace())) !== projectRoot)
       throw new Error('The Wiki update link belongs to another checkout.')
-    await updateDeepWiki([], false, projectRoot)
+    await updateDeepWiki([], false, projectRoot, outputDirectory)
   }
-  /** Handles `/update` browser links: verifies checkout ownership first, routes Antigravity directly to its truthful refusal without a misleading chat-start confirmation, and otherwise asks for confirmation. */
+  /** Handles `/update` browser links: verifies checkout ownership first, records the truthful refusal directly when this Antigravity build lacks its Agent-panel hand-over commands (never invoking the unconfirmed update starter), and otherwise asks for modal confirmation. */
   const handleWikiUpdateUri = async (
     citedRoot: string,
     projectRoot: string,
   ): Promise<void> => {
     if (citedRoot !== projectRoot)
       throw new Error('The Wiki update link belongs to another checkout.')
-    // Antigravity does not hand updates to the Agent panel yet; skip the misleading confirmation modal and show the truthful refusal directly.
-    if (antigravityWikiRefusal(editorKind, 'update')) {
-      await updateDeepWiki([], false, projectRoot)
+    // If this Antigravity build lacks the Agent-panel hand-over commands, record the refusal directly from this lookup instead of invoking updateDeepWiki unconfirmed (closing any TOCTOU window if commands finish registering between lookups).
+    const unavailable = await checkAntigravityWikiUnavailable('update')
+    if (unavailable !== undefined) {
+      await runWikiAttempt('update', async () => {
+        const place = await wikiRunPlaceFor(projectRoot)
+        if (!place) return
+        refuseWikiStart(place.host, place.wikiOutput, unavailable)
+      })
       return
     }
     await confirmAndRunWikiUpdateUri(projectRoot)
@@ -5485,6 +5807,62 @@ export function activate(
           const { projectRoot, outputDirectory } = await currentDeepWiki()
           await deepWikiReader?.close()
           deepWikiReader = undefined
+          /** Handles a browser Wiki question when the editor exposes no `vscode.lm` chat models: runs Cursor CLI Q&A, prefills Antigravity's Agent panel without auto-sending, or opens the host chat fallback. */
+          const answerWithoutLmModels = async (
+            question: string,
+            sources: Parameters<Parameters<typeof startDeepWikiReader>[2]>[1],
+            signal: AbortSignal,
+            pageGuide: Parameters<Parameters<typeof startDeepWikiReader>[2]>[3],
+          ): ReturnType<Parameters<typeof startDeepWikiReader>[2]> => {
+            if (isCursorHost) {
+              const cancellation = new vscode.CancellationTokenSource()
+              signal.addEventListener('abort', () => cancellation.cancel(), {
+                once: true,
+              })
+              try {
+                return await answerDeepWikiQuestionWithPrompt(
+                  (prompt) => requestCursorWikiText(prompt, cancellation.token),
+                  projectRoot,
+                  sources,
+                  question,
+                  'cursor',
+                  pageGuide,
+                )
+              } finally {
+                cancellation.dispose()
+              }
+            }
+            if (isAntigravityHost) {
+              const query = `/codebook Answer this repository question using the opened project's source and the Wiki at ${JSON.stringify(join(outputDirectory, WIKI_MANIFEST_FILE))}. Cite the supporting file and line for each claim. Do not edit files, start the application or use a debugger. Question: ${JSON.stringify(question)}`
+              return runExclusiveAntigravityPanelStep((runCommand) =>
+                prefillAntigravityWikiQuestion({
+                  query,
+                  getCommands: () => vscode.commands.getCommands(true),
+                  runCommand,
+                  verifyStillValid: async () => {
+                    signal.throwIfAborted()
+                    if ((await realpath(requireWorkspace())) !== projectRoot)
+                      throw new Error(
+                        'The opened repository changed. Reopen its Wiki.',
+                      )
+                  },
+                  signal,
+                  commandTimeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
+                }),
+              )
+            }
+            const { outputDirectory: currentOutputDirectory } =
+              await currentDeepWiki()
+            const query = `/codebook Answer this repository question using the opened project's source and the Wiki at ${JSON.stringify(join(currentOutputDirectory, WIKI_MANIFEST_FILE))}. Cite the supporting file and line for each claim. Do not edit files, start the application or use a debugger. Question: ${JSON.stringify(question)}`
+            await vscode.commands.executeCommand('workbench.action.chat.open', {
+              query,
+              isPartialQuery: true,
+            })
+            return {
+              handoff:
+                'This editor exposes no model to the Wiki reader. Your question is ready in the editor chat. Send it there for a source-cited answer.',
+            }
+          }
           const openedReader = await startDeepWikiReader(
             outputDirectory,
             projectRoot,
@@ -5498,41 +5876,13 @@ export function activate(
                 : []
               // The browser tab may have been closed while the editor listed its models: a question nobody waits for is not sent.
               signal.throwIfAborted()
-              if (!models.length) {
-                if (isCursorHost) {
-                  const cancellation = new vscode.CancellationTokenSource()
-                  signal.addEventListener(
-                    'abort',
-                    () => cancellation.cancel(),
-                    {
-                      once: true,
-                    },
-                  )
-                  try {
-                    return await answerDeepWikiQuestionWithPrompt(
-                      (prompt) =>
-                        requestCursorWikiText(prompt, cancellation.token),
-                      projectRoot,
-                      sources,
-                      question,
-                      'cursor',
-                      pageGuide,
-                    )
-                  } finally {
-                    cancellation.dispose()
-                  }
-                }
-                const { outputDirectory } = await currentDeepWiki()
-                const query = `/codebook Answer this repository question using the opened project's source and the Wiki at ${JSON.stringify(join(outputDirectory, WIKI_MANIFEST_FILE))}. Cite the supporting file and line for each claim. Do not edit files, start the application or use a debugger. Question: ${JSON.stringify(question)}`
-                await vscode.commands.executeCommand(
-                  'workbench.action.chat.open',
-                  { query, isPartialQuery: true },
+              if (!models.length)
+                return answerWithoutLmModels(
+                  question,
+                  sources,
+                  signal,
+                  pageGuide,
                 )
-                return {
-                  handoff:
-                    'This editor exposes no model to the Wiki reader. Your question is ready in the editor chat. Send it there for a source-cited answer.',
-                }
-              }
               const automatic = models.find((model) =>
                 /auto/i.test(`${model.id} ${model.name}`),
               )
@@ -5576,6 +5926,7 @@ export function activate(
             },
             wikiEditorScheme,
             () => wikiUpdateRun.status(),
+            () => wikiUpdateRun.sequence(),
           )
           // A source also changes without a save in this editor (an agent's CLI and Git write files directly), so the project's files are watched for as long as the reader serves.
           const sourceWatcher = vscode.workspace.createFileSystemWatcher(
@@ -5846,6 +6197,9 @@ export function activate(
         cancelRun: cancelWikiRun,
         findWikiLocation: wikiLocation,
         recordFailure: recordLlmWikiFailure,
+        openChatCommand: isAntigravityHost
+          ? ANTIGRAVITY_PANEL_FOCUS_COMMAND
+          : undefined,
       }),
     )
   }

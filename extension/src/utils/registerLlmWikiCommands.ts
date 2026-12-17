@@ -53,6 +53,8 @@ type LlmWikiCommandOptions = {
   }>
   /** Writes a failure to Output › Codebook, as the view's own record does. */
   recordFailure: (message: string, cause: unknown) => void
+  /** Editor command executed by the Open Chat inline action; Antigravity focuses its Agent panel (`antigravity.panel.focus`), while VS Code and other hosts use {@link OPEN_CHAT_COMMAND}. */
+  openChatCommand?: string
 }
 
 /**
@@ -173,7 +175,9 @@ export function registerLlmWikiCommands(
     registerCommand(LLM_WIKI_ROW_ACTIONS['stop-watching'].command, cancelRun),
     registerCommand(LLM_WIKI_ROW_ACTIONS['cancel-run'].command, cancelRun),
     registerCommand(LLM_WIKI_ROW_ACTIONS['open-chat'].command, () =>
-      editor.commands.executeCommand(OPEN_CHAT_COMMAND),
+      editor.commands.executeCommand(
+        options.openChatCommand ?? OPEN_CHAT_COMMAND,
+      ),
     ),
     registerCommand(LLM_WIKI_ROW_ACTIONS['change-location'].command, () =>
       editor.commands.executeCommand(

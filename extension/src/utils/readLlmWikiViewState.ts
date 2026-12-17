@@ -1,4 +1,6 @@
 import {
+  LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE,
+  LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE,
   LLM_WIKI_RESERVATION_MESSAGE,
   LLM_WIKI_ROW_ACTIONS,
   LLM_WIKI_WATCHING_MESSAGE,
@@ -298,7 +300,8 @@ function runWord(kind: WikiRunKind | undefined): string {
 
 /** Names an editor host as the learner knows it. @example hostName('vscode') // => 'VS Code' */
 function hostName(host: WikiUpdateHost): string {
-  return host === 'cursor' ? 'Cursor' : 'VS Code'
+  if (host === 'cursor') return 'Cursor'
+  return host === 'antigravity' ? 'Antigravity' : 'VS Code'
 }
 
 /** Counts the whole minutes of a duration with one rule for every number of a row, so `N min of M` rounds both numbers alike. @example wholeMinutes(750_000) // => 12 */
@@ -360,11 +363,39 @@ function wikiRow(
   }
 }
 
+/** Words the description and tooltip of row 2 for one host; called by {@link runRow}. */
+function runRowCopy(
+  host: WikiUpdateHost,
+  isAwaitingChat: boolean,
+  progress: string,
+): { description: string; tooltip: string } {
+  if (host === 'cursor')
+    return {
+      description: `cursor-agent${progress}`,
+      tooltip: 'Cursor Agent is writing the Wiki. Cancel stops it.',
+    }
+  if (host === 'antigravity')
+    return {
+      description: isAwaitingChat
+        ? 'Waiting for Agent panel'
+        : `In Agent panel${progress}`,
+      tooltip:
+        'Codebook is watching Antigravity’s Agent panel for the new Wiki. Stop watching ends Codebook’s watch, not the Agent panel.',
+    }
+  return {
+    description: isAwaitingChat
+      ? 'Waiting for the chat to start'
+      : `In chat${progress}`,
+    tooltip:
+      'Codebook is watching the chat for the new Wiki. Stop watching ends Codebook’s watch, not the chat.',
+  }
+}
+
 /**
  * Builds row 2, this window's run, with the actions that fit its host.
  * @param facts - The ready facts that hold a run.
  * @param run - This window's run.
- * @returns The run row: Stop watching, Open Chat and Show Output in VS Code; Cancel and Show Output in Cursor.
+ * @returns The run row: Stop watching, Open Chat and Show Output in VS Code and Antigravity; Cancel and Show Output in Cursor.
  * @example runRow(facts, run).label // => 'Generating…'
  */
 function runRow(
@@ -376,17 +407,16 @@ function runRow(
   const progress = Number.isFinite(run.startedAtMs)
     ? ` · ${wholeMinutes(facts.nowMs - run.startedAtMs)} min of ${wholeMinutes(run.timeoutMs)}`
     : ''
-  let description: string
-  if (isCursor) description = `cursor-agent${progress}`
-  else if (run.isAwaitingChat) description = 'Waiting for the chat to start'
-  else description = `In chat${progress}`
+  const { description, tooltip } = runRowCopy(
+    facts.host,
+    run.isAwaitingChat,
+    progress,
+  )
   return {
     id: 'run',
     label: `${runWord(run.kind)}…`,
     description,
-    tooltip: isCursor
-      ? 'Cursor Agent is writing the Wiki. Cancel stops it.'
-      : 'Codebook is watching the chat for the new Wiki. Stop watching ends Codebook’s watch, not the chat.',
+    tooltip,
     icon: 'sync~spin',
     actions: isCursor
       ? ['cancel-run', 'show-output']
@@ -429,6 +459,20 @@ function elsewhereRow(
  * @returns The row, with the retry time in its description and the run's start in its tooltip.
  * @example reservationRow(facts, reservation, wording).label // => 'Waiting for chat'
  */
+/** Words the tooltip guidance telling the learner how to stop a reserved chat or Agent panel run, omitting Open Chat when another editor owns the reservation. */
+function reservationOpenStep(
+  isAntigravity: boolean,
+  isSameHost: boolean,
+): string {
+  if (isAntigravity)
+    return isSameHost
+      ? 'Open Chat opens the Agent panel; find the conversation in its history to stop it.'
+      : 'Open Antigravity’s Agent panel and find the conversation in its history to stop it.'
+  return isSameHost
+    ? 'Open Chat opens the chat view; find the session in the chat history to stop it.'
+    : 'Open VS Code’s Chat view and find the session in its chat history to stop it.'
+}
+
 function reservationRow(
   facts: Extract<LlmWikiViewFacts, { kind: 'ready' }>,
   reservation: NonNullable<
@@ -445,13 +489,17 @@ function reservationRow(
   const startedAt = Number.isFinite(reservation.startedAtMs)
     ? ` at ${wording.formatTime(reservation.startedAtMs)}`
     : ''
+  const isAntigravity = reservation.host === 'antigravity'
+  const isSameHost = reservation.host === facts.host
+  const openStep = reservationOpenStep(isAntigravity, isSameHost)
+  const actor = isAntigravity ? 'agent' : 'chat'
   return {
     id: 'reservation',
-    label: 'Waiting for chat',
+    label: isAntigravity ? 'Waiting for Agent panel' : 'Waiting for chat',
     description: `retry after ${retryTime} (about ${minutesLeft} min)`,
-    tooltip: `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. Open Chat opens the chat view; find the session in the chat history to stop it. Codebook allows a new start after ${retryTime} even if the chat stopped earlier.`,
+    tooltip: `${runWord(reservation.kind)} started${startedAt} in ${hostName(reservation.host)}. ${openStep} Codebook allows a new start after ${retryTime} even if the ${actor} stopped earlier.`,
     icon: 'clock',
-    actions: ['open-chat'],
+    actions: isSameHost ? ['open-chat'] : [],
   }
 }
 
@@ -596,10 +644,22 @@ function outputRow(
 function watchMessageOf(
   facts: Extract<LlmWikiViewFacts, { kind: 'ready' }>,
 ): Pick<LlmWikiViewModel, 'message'> {
-  if (facts.host !== 'vscode') return {}
-  // A run is a watch Codebook still keeps; a reservation alone is what a stopped watch left.
-  if (facts.run) return { message: LLM_WIKI_WATCHING_MESSAGE }
-  if (facts.reservation) return { message: LLM_WIKI_RESERVATION_MESSAGE }
+  if (facts.host === 'cursor') return {}
+  // A run is a watch Codebook still keeps; a reservation alone is what a stopped watch left (whose owner host may differ from the current editor).
+  if (facts.run)
+    return {
+      message:
+        facts.host === 'antigravity'
+          ? LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE
+          : LLM_WIKI_WATCHING_MESSAGE,
+    }
+  if (facts.reservation)
+    return {
+      message:
+        facts.reservation.host === 'antigravity'
+          ? LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE
+          : LLM_WIKI_RESERVATION_MESSAGE,
+    }
   return {}
 }
 
