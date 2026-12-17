@@ -61,6 +61,7 @@ import {
   createCliArgKnownValueMask,
   type CliArgKnownValueMask,
 } from './utils/maskRustBinArgValues'
+import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
 import { createNodeRunHistoryHooks } from './utils/nodeRunHistoryHooks'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import type { LibraryObservation } from './utils/readLibraryObservation'
@@ -261,18 +262,20 @@ function maskSnapshotFrame(
 }
 
 /**
- * Masks sensitive CLI argument values across every frame, scope, nested variable, and limitation of a {@link ReplayDebugSnapshot} while preserving verified source text and paths and bounding every masked text field to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} with a secret-safe truncation suffix.
+ * Classifies secret variable names, sibling records, and `process.env` aliases via {@link maskSavedDebugSnapshot} BEFORE masking sensitive CLI argument values across every frame, scope, nested variable, and limitation of a {@link ReplayDebugSnapshot}, preserving verified source text and paths and bounding every masked text field to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} with a secret-safe truncation suffix.
  *
  * @param snapshot - Captured debugger snapshot.
  * @param maskText - Root-hiding and CLI-argument masker.
  * @param roots - Frozen private roots for hiding root fragments left at a truncation boundary.
- * @returns Masked and length-bounded snapshot copy.
+ * @returns Classified, masked, and length-bounded snapshot copy.
  */
 function maskReplaySnapshotText(
   snapshot: ReplayDebugSnapshot,
   maskText: (text: string) => string,
   roots: CauseRoots,
 ): ReplayDebugSnapshot {
+  // Run saved-snapshot variable classification on raw unmasked names BEFORE CLI-argument masking can rewrite identifiers such as `AWS_ACCOUNT_ID` or `accessToken`.
+  const redactedSnapshot = maskSavedDebugSnapshot(snapshot)
   const suffix = secretSafeTruncationSuffix(maskText)
   const maskBoundedText = (text: string): string => {
     const masked = maskText(hideTrailingRootPrefix(text, roots))
@@ -286,11 +289,11 @@ function maskReplaySnapshotText(
         )
   }
   return {
-    ...snapshot,
-    frames: snapshot.frames.map((frame) =>
+    ...redactedSnapshot,
+    frames: redactedSnapshot.frames.map((frame) =>
       maskSnapshotFrame(frame, maskBoundedText),
     ),
-    variables: snapshot.variables.map((variable) => ({
+    variables: redactedSnapshot.variables.map((variable) => ({
       ...variable,
       name: maskBoundedText(variable.name),
       value: maskBoundedText(variable.value),
@@ -301,7 +304,7 @@ function maskReplaySnapshotText(
         ? {}
         : { unavailable: maskBoundedText(variable.unavailable) }),
     })),
-    limitations: snapshot.limitations.map(maskBoundedText),
+    limitations: redactedSnapshot.limitations.map(maskBoundedText),
   }
 }
 
@@ -541,7 +544,8 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       ...(this.argMask
         ? {
             knownValues: this.argMask.knownValues,
-            maskKnownText: this.argMask.maskText,
+            // Normalize private roots (including macOS `/tmp` <-> `/private/tmp` symlink aliases) BEFORE CLI-arg masking so snapshot truncation at 4,096 chars never leaks a partial path tail.
+            maskKnownText: (text: string) => this.maskArgText(text),
           }
         : {}),
       options: {

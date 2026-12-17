@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 
 import {
   NODE_SCRIPT_HISTORY_DIRECTORY,
@@ -32,6 +32,7 @@ import {
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { buildNodeScriptHistoryHeader } from '../utils/buildNodeScriptHistoryHeader'
 import { captureProcessOutput } from '../utils/captureProcessOutput'
+import { captureReplayDebugSnapshot } from '../utils/captureReplayDebugSnapshot'
 import {
   createNodeScriptRunAsker,
   RUN_SCRIPT_LABEL,
@@ -1805,20 +1806,13 @@ test('ERROR_RECOVERY.NODE_SCRIPT_SOURCE_REFUSED and nodeScriptHelp align on load
   assert.equal(Object.keys(help.samples).length, 4)
 })
 
-test('dead sensitiveArgValues getter and unused CliArgKnownValueMask.forms are absent while unavailable inspection metadata stays unmasked under 1-char args', async (t) => {
+test('unavailable inspection metadata stays unmasked in live view and events.jsonl under 1-char CLI args', async (t) => {
   // Arrange
   const { repository } = await openServerRepository(t)
   const instanceId = randomUUID()
   const runId = randomUUID()
   const studyId = `${instanceId}_${runId}`
   const configuration = scriptConfig({ args: ['v', 'e'] })
-  const mask = createCliArgKnownValueMask(
-    (text) => text,
-    ['v', 'e'],
-    WORKSPACE,
-    () => undefined,
-  )
-  assert.ok(mask)
 
   const order: string[] = []
   const clock = createManualClock()
@@ -1970,12 +1964,9 @@ test('dead sensitiveArgValues getter and unused CliArgKnownValueMask.forms are a
   const history = await repository.scriptHistories.read(studyId)
   const persistedStop = history.entries.find((entry) => entry.type === 'stop')
 
-  // Assert — dead surfaces removed, knownValues.forms() still works, zero sink faults, and unavailable metadata stays intact.
+  // Assert — zero sink faults and declared unavailable inspection metadata stays intact.
   assert.equal(onFaultCalls, 0)
   assert.equal(onAppendFailedCalls, 0)
-  assert.equal('sensitiveArgValues' in run, false)
-  assert.equal('forms' in mask, false)
-  assert.equal(mask.knownValues.forms?.().includes('v'), true)
   const expectedUnavailable = [
     {
       path: 'value:result',
@@ -1985,4 +1976,570 @@ test('dead sensitiveArgValues getter and unused CliArgKnownValueMask.forms are a
   assert.deepEqual(liveUnavailable, expectedUnavailable)
   assert.ok(persistedStop && persistedStop.type === 'stop')
   assert.deepEqual(persistedStop.unavailable, expectedUnavailable)
+})
+
+/** Runs one confirmed node-script stop through {@link createOwnedNodeScriptRun} and durable `events.jsonl`, returning both live and persisted snapshots. */
+async function runScriptStopAndReadHistory(options: {
+  testContext: TestContext
+  args: string[]
+  workspace?: string
+  privateRoots?: {
+    storage: readonly string[]
+    workspace: string
+    home: string
+  }
+  hideRoots?: (text: string) => string
+  buildSnapshot: (
+    maskKnownText: ((text: string) => string) | undefined,
+  ) => Promise<ReplayDebugSnapshot>
+}): Promise<{
+  liveSnapshot: ReplayDebugSnapshot
+  persistedSnapshot: ReplayDebugSnapshot
+  onFaultCalls: number
+  onAppendFailedCalls: number
+}> {
+  const { repository } = await openServerRepository(options.testContext)
+  const workspace = options.workspace ?? WORKSPACE
+  const instanceId = randomUUID()
+  const runId = randomUUID()
+  const studyId = `${instanceId}_${runId}`
+  const configuration = scriptConfig({ args: options.args })
+  const order: string[] = []
+  const clock = createManualClock()
+  const state: {
+    exit?: { exitCode: number | null; signal: NodeJS.Signals | null }
+    output: string
+  } = { output: '' }
+  const baseServer = fakeServer(order, {}, state)
+  const exitEvent = defer<{
+    exitCode: number | null
+    signal: NodeJS.Signals | null
+  }>()
+  const fakeProcess = Object.assign(baseServer, {
+    exitedEvent: () => state.exit,
+    whenExitEvent: () => exitEvent.promise,
+  })
+  let debugInstance: FakeNodeServerDebugger | undefined
+  let onFaultCalls = 0
+  let onAppendFailedCalls = 0
+  let recorder:
+    | Extract<
+        Awaited<ReturnType<typeof startNodeScriptHistory>>,
+        { recorder: unknown }
+      >['recorder']
+    | undefined
+
+  const run = createOwnedNodeScriptRun({
+    workspace,
+    ...(options.privateRoots ? { privateRoots: options.privateRoots } : {}),
+    configuration,
+    record: () => undefined,
+    citedSources: [],
+    runId,
+    onConfirmed: async () => {
+      const begun = await startNodeScriptHistory({
+        repository,
+        workspace,
+        ...(options.privateRoots ? { roots: options.privateRoots } : {}),
+        args: configuration.args,
+        hideRoots: options.hideRoots ?? ((text) => text),
+        describeCause: String,
+        onFault: () => {
+          onFaultCalls += 1
+        },
+        onAppendFailed: () => {
+          onAppendFailedCalls += 1
+        },
+        run: {
+          instanceId,
+          runId,
+          createdAtMs: Date.UTC(2026, 11, 17, 16, 30, 0),
+          packageRoot: '.',
+          entry: configuration.entry,
+          loader: configuration.loader,
+          declaredStops: [{ path: 'scripts/check.mts', line: 3 }],
+          sourceHashes: [{ path: 'scripts/check.mts', hash: SOURCE_HASH }],
+          argCount: configuration.args?.length,
+        },
+      })
+      assert.ok('recorder' in begun)
+      recorder = begun.recorder
+      return begun.recorder.sink
+    },
+    dependencies: {
+      clock: {
+        now: () => clock.now(),
+        set: (callback, delayMs) => {
+          const id = clock.setTimeout(callback, delayMs)
+          return (): void => clock.clearTimeout(id)
+        },
+      },
+      node: { executable: '/usr/bin/node', version: '24.23.0' },
+      createDebugger: (input) => {
+        const fakeDebugger = new FakeNodeServerDebugger(input, order, {})
+        fakeDebugger.capture = async () => ({
+          path: 'scripts/check.mts',
+          line: 3,
+          sourceHash: SOURCE_HASH,
+          facts: [],
+          unavailable: [],
+          snapshot: await options.buildSnapshot(input.maskKnownText),
+        })
+        debugInstance = fakeDebugger
+        return fakeDebugger
+      },
+      resolveLaunch: async () => ({
+        packageRoot: workspace,
+        entry: `${workspace}/scripts/check.mts`,
+        loader: { kind: 'node' },
+      }),
+      resolveStops: async () => [
+        {
+          declaredStopIndex: 0,
+          path: 'scripts/check.mts',
+          file: `${workspace}/scripts/check.mts`,
+          line: 3,
+          column: 1,
+          hash: SOURCE_HASH,
+          inspections: [],
+        },
+      ],
+      confirmRun: async () => true,
+      launch: async () => fakeProcess,
+      signalGroup: () => undefined,
+      isGroupGone: () => true,
+      isProcessGone: () => true,
+      readProcessStart: async () => 'start-1',
+      readProcessCwd: async () => undefined,
+      readListeningPorts: async () => [],
+      rememberProcess: async () => undefined,
+      forgetProcess: async () => undefined,
+    },
+  })
+
+  await run.prepare()
+  debugInstance!.hit(0)
+  await settle()
+  const liveSnapshot = run.view().captures[0]?.snapshot
+  assert.ok(liveSnapshot)
+  await run.continue(run.view().pause!)
+  state.exit = { exitCode: 0, signal: null }
+  exitEvent.resolve(state.exit)
+  baseServer.exitNow(state.exit)
+  await until(
+    { run, onDidChange: run.onDidChange.bind(run) } as unknown as Parameters<
+      typeof until
+    >[0],
+    (view) => view.end !== undefined,
+  )
+  assert.ok(recorder)
+  await recorder.seal(undefined, 10_000)
+
+  const history = await repository.scriptHistories.read(studyId)
+  const persistedStop = history.entries.find((entry) => entry.type === 'stop')
+  assert.ok(persistedStop && persistedStop.type === 'stop')
+  return {
+    liveSnapshot,
+    persistedSnapshot: persistedStop.debuggerSnapshot,
+    onFaultCalls,
+    onAppendFailedCalls,
+  }
+}
+
+test('short CLI args (_, A, E, tok) do not bypass process.env alias collapse or secret-name masking in captureReplayDebugSnapshot, live view, or events.jsonl', async (testContext) => {
+  // Arrange — each short arg collides with SCREAMING_SNAKE_CASE env keys or `accessToken` / `access_token` names.
+  const leakedEnvSecrets = [
+    'AWS_ACCOUNT_ID',
+    'acct-demo-42',
+    'SSH_AUTH_SOCK',
+    'com.apple.launchd.123',
+    'learner-demo',
+    'DATABASE_HOST',
+    'db.example.test',
+    'INTERNAL_WEBHOOK_URL',
+    'hooks.example.test',
+    'secret-access-token-9988',
+    'secret-snake-token-7766',
+  ]
+  const envAliasChildren = [
+    {
+      name: 'AWS_ACCOUNT_ID',
+      value: "'acct-demo-42'",
+      type: 'string',
+      variablesReference: 0,
+    },
+    {
+      name: 'SSH_AUTH_SOCK',
+      value: "'/private/tmp/com.apple.launchd.123/Listeners'",
+      type: 'string',
+      variablesReference: 0,
+    },
+    {
+      name: 'HOME',
+      value: "'/Users/learner-demo'",
+      type: 'string',
+      variablesReference: 0,
+    },
+    {
+      name: 'USER',
+      value: "'learner-demo'",
+      type: 'string',
+      variablesReference: 0,
+    },
+    {
+      name: 'DATABASE_HOST',
+      value: "'db.example.test'",
+      type: 'string',
+      variablesReference: 0,
+    },
+    {
+      name: 'INTERNAL_WEBHOOK_URL',
+      value: "'https://hooks.example.test/notify'",
+      type: 'string',
+      variablesReference: 0,
+    },
+  ]
+
+  for (const args of [['_'], ['A'], ['E'], ['tok']]) {
+    // Act
+    const {
+      liveSnapshot,
+      persistedSnapshot,
+      onFaultCalls,
+      onAppendFailedCalls,
+    } = await runScriptStopAndReadHistory({
+      testContext,
+      args,
+      buildSnapshot: (maskKnownText) =>
+        captureReplayDebugSnapshot({
+          stack: {
+            stackFrames: [{ id: 1, name: 'main', line: 3, column: 1 }],
+            totalFrames: 1,
+          },
+          verifiedSource: {
+            name: 'scripts/check.mts',
+            text: HANDLER_SOURCE_TEXT,
+            hash: SOURCE_HASH,
+            line: 3,
+          },
+          workspaceRoot: WORKSPACE,
+          maskKnownText,
+          assertCurrent: () => undefined,
+          request: async (command, arguments_) => {
+            if (command === 'scopes') {
+              return {
+                scopes: [
+                  {
+                    name: 'Local',
+                    presentationHint: 'locals',
+                    variablesReference: 1,
+                  },
+                ],
+              }
+            }
+            if (arguments_.variablesReference === 1) {
+              return {
+                variables: [
+                  {
+                    name: 'env',
+                    value: 'Object',
+                    type: 'Object',
+                    variablesReference: 10,
+                  },
+                  {
+                    name: 'accessToken',
+                    value: "'secret-access-token-9988'",
+                    type: 'string',
+                    variablesReference: 0,
+                  },
+                  {
+                    name: 'access_token',
+                    value: "'secret-snake-token-7766'",
+                    type: 'string',
+                    variablesReference: 0,
+                  },
+                  {
+                    name: 'count',
+                    value: '42',
+                    type: 'number',
+                    variablesReference: 0,
+                  },
+                ],
+              }
+            }
+            if (arguments_.variablesReference === 10) {
+              return { variables: envAliasChildren }
+            }
+            return { variables: [] }
+          },
+        }),
+    })
+
+    // Assert
+    assert.equal(onFaultCalls, 0)
+    assert.equal(onAppendFailedCalls, 0)
+    for (const [label, snapshot] of [
+      [`live (${args.join(',')})`, liveSnapshot],
+      [`persisted (${args.join(',')})`, persistedSnapshot],
+    ] as const) {
+      assert.doesNotThrow(
+        () => replayDebugSnapshotSchema.parse(snapshot),
+        `${label} failed schema`,
+      )
+      const envVariable = snapshot.variables.find(
+        (variable) => variable.name === 'env',
+      )
+      assert.ok(envVariable, `${label} missing env variable`)
+      assert.equal(envVariable.value, 'Object', `${label} env value`)
+      assert.deepEqual(envVariable.children, [], `${label} env children`)
+      const accessTokenVariable = snapshot.variables.find(
+        (variable) => variable.name === 'accessToken',
+      )
+      assert.ok(accessTokenVariable, `${label} missing accessToken`)
+      assert.equal(
+        accessTokenVariable.value,
+        '[masked]',
+        `${label} accessToken value`,
+      )
+      const snakeTokenVariable = snapshot.variables.find(
+        (variable) =>
+          variable.name === 'access_token' ||
+          variable.name === 'access[masked]token' ||
+          variable.name === 'access_[masked]en',
+      )
+      assert.ok(snakeTokenVariable, `${label} missing access_token`)
+      assert.equal(
+        snakeTokenVariable.value,
+        '[masked]',
+        `${label} access_token value`,
+      )
+      const countVariable = snapshot.variables.find(
+        (variable) => variable.name === 'count',
+      )
+      assert.equal(countVariable?.value, '42', `${label} count value`)
+      const serialized = JSON.stringify(snapshot)
+      for (const secret of leakedEnvSecrets) {
+        assert.equal(
+          serialized.includes(secret),
+          false,
+          `${label} leaked ${secret}`,
+        )
+      }
+    }
+  }
+})
+
+test('OwnedNodeScriptRun classifies unmasked secret variable names and process.env aliases before CLI-arg masking in live view and events.jsonl', async (testContext) => {
+  // Arrange — raw snapshot entering OwnedNodeScriptRun directly (not pre-withheld) with CLI args that would corrupt variable names if arg-masking ran first.
+  const unmaskedSnapshot: ReplayDebugSnapshot = {
+    version: 1,
+    frames: [
+      {
+        name: 'main',
+        line: 3,
+        column: 1,
+        source: {
+          name: 'scripts/check.mts',
+          text: HANDLER_SOURCE_TEXT,
+          hash: SOURCE_HASH,
+          line: 3,
+        },
+        scopes: [{ name: 'Local', variables: [0, 7, 8] }],
+      },
+    ],
+    variables: [
+      {
+        name: 'env',
+        value: 'Object',
+        type: 'Object',
+        children: [1, 2, 3, 4, 5, 6],
+      },
+      {
+        name: 'AWS_ACCOUNT_ID',
+        value: "'acct-demo-42'",
+        type: 'string',
+        children: [],
+      },
+      {
+        name: 'SSH_AUTH_SOCK',
+        value: "'/private/tmp/ssh-agent.sock'",
+        type: 'string',
+        children: [],
+      },
+      {
+        name: 'HOME',
+        value: "'/Users/learner-demo'",
+        type: 'string',
+        children: [],
+      },
+      {
+        name: 'USER',
+        value: "'learner-demo'",
+        type: 'string',
+        children: [],
+      },
+      {
+        name: 'DATABASE_HOST',
+        value: "'db.example.test'",
+        type: 'string',
+        children: [],
+      },
+      {
+        name: 'INTERNAL_WEBHOOK_URL',
+        value: "'https://hooks.example.test/notify'",
+        type: 'string',
+        children: [],
+      },
+      {
+        name: 'accessToken',
+        value: "'plaintext-access-secret'",
+        type: 'string',
+        children: [],
+      },
+      {
+        name: 'access_token',
+        value: "'plaintext-snake-secret'",
+        type: 'string',
+        children: [],
+      },
+    ],
+    limitations: [],
+  }
+
+  // Act
+  const { liveSnapshot, persistedSnapshot, onFaultCalls, onAppendFailedCalls } =
+    await runScriptStopAndReadHistory({
+      testContext,
+      args: ['_', 'A', 'Tok', 'tok'],
+      buildSnapshot: async () => unmaskedSnapshot,
+    })
+
+  // Assert
+  assert.equal(onFaultCalls, 0)
+  assert.equal(onAppendFailedCalls, 0)
+  for (const [label, snapshot] of [
+    ['live view', liveSnapshot],
+    ['events.jsonl', persistedSnapshot],
+  ] as const) {
+    assert.doesNotThrow(
+      () => replayDebugSnapshotSchema.parse(snapshot),
+      `${label} failed schema`,
+    )
+    assert.equal(snapshot.variables.length, 3, `${label} dropped env children`)
+    assert.equal(snapshot.variables[0]?.name, 'env')
+    assert.equal(snapshot.variables[0]?.value, 'Object')
+    assert.deepEqual(snapshot.variables[0]?.children, [])
+    assert.equal(snapshot.variables[1]?.value, '[masked]')
+    assert.equal(snapshot.variables[2]?.value, '[masked]')
+    const serialized = JSON.stringify(snapshot)
+    for (const secret of [
+      'acct-demo-42',
+      'ssh-agent.sock',
+      'learner-demo',
+      'db.example.test',
+      'hooks.example.test',
+      'plaintext-access-secret',
+      'plaintext-snake-secret',
+    ]) {
+      assert.equal(
+        serialized.includes(secret),
+        false,
+        `${label} leaked ${secret}`,
+      )
+    }
+  }
+})
+
+test('symlink-aliased path CLI arg straddling 4096-char truncation boundary leaks zero path tail fragments through OwnedNodeScriptRun maskKnownText', async (testContext) => {
+  // Arrange — CLI arg uses canonical `/private/tmp/...`, while captured variable text echoes macOS `/tmp/...` alias straddling the 4,096-char snapshot cut.
+  const canonicalWorkspace = '/private/tmp/codebook-alias-repo'
+  const canonicalArgPath =
+    '/private/tmp/codebook-alias-repo/secret-tenant-token.json'
+  const aliasEchoPath = '/tmp/codebook-alias-repo/secret-tenant-token.json'
+  // `'` (1) + 4,048 + ` ` (1) + `/tmp/codebook-alias-repo/` (25) = 4,075, placing `secret-tenant-token.json` directly across the 4,083-char truncation boundary.
+  const boundaryEchoValue = `'${'x'.repeat(4_048)} ${aliasEchoPath}${'y'.repeat(60)}'`
+  const privateRoots = {
+    storage: [],
+    workspace: canonicalWorkspace,
+    home: '/private/tmp/codebook-home',
+  }
+
+  // Act
+  const { liveSnapshot, persistedSnapshot, onFaultCalls, onAppendFailedCalls } =
+    await runScriptStopAndReadHistory({
+      testContext,
+      args: ['--key', canonicalArgPath],
+      workspace: canonicalWorkspace,
+      privateRoots,
+      hideRoots: (text) =>
+        text
+          .replaceAll(canonicalWorkspace, '<workspace>')
+          .replaceAll('/tmp/codebook-alias-repo', '<workspace>'),
+      buildSnapshot: (maskKnownText) =>
+        captureReplayDebugSnapshot({
+          stack: {
+            stackFrames: [{ id: 1, name: 'main', line: 3, column: 1 }],
+            totalFrames: 1,
+          },
+          verifiedSource: {
+            name: 'scripts/check.mts',
+            text: HANDLER_SOURCE_TEXT,
+            hash: SOURCE_HASH,
+            line: 3,
+          },
+          workspaceRoot: canonicalWorkspace,
+          maskKnownText,
+          assertCurrent: () => undefined,
+          request: async (command) =>
+            command === 'scopes'
+              ? {
+                  scopes: [
+                    {
+                      name: 'Local',
+                      presentationHint: 'locals',
+                      variablesReference: 1,
+                    },
+                  ],
+                }
+              : {
+                  variables: [
+                    {
+                      name: 'logLine',
+                      value: boundaryEchoValue,
+                      type: 'string',
+                      variablesReference: 0,
+                    },
+                  ],
+                },
+        }),
+    })
+
+  // Assert — symlink alias was normalized before the 4,096-char cut, leaving [masked] and zero path tail fragments.
+  assert.equal(onFaultCalls, 0)
+  assert.equal(onAppendFailedCalls, 0)
+  for (const [label, snapshot] of [
+    ['live view', liveSnapshot],
+    ['events.jsonl', persistedSnapshot],
+  ] as const) {
+    assert.doesNotThrow(
+      () => replayDebugSnapshotSchema.parse(snapshot),
+      `${label} failed schema`,
+    )
+    const savedValue = snapshot.variables[0]?.value ?? ''
+    assert.ok(savedValue.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS, label)
+    assert.equal(savedValue.includes('[masked]'), true, `${label} masked arg`)
+    for (const fragment of [
+      '/tmp/codebook-alias-repo',
+      '/private/tmp/codebook-alias-repo',
+      'secret-tenant-token.json',
+      'secret-tenant',
+      'secret-t',
+    ]) {
+      assert.equal(
+        savedValue.includes(fragment),
+        false,
+        `${label} leaked ${fragment}`,
+      )
+    }
+  }
 })
