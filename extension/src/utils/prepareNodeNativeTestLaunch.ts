@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { chmod, mkdtemp, readFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -177,6 +177,36 @@ export function buildNodeNativeTestArgs(
 }
 
 /**
+ * Creates a private `0700` temporary report directory for one `node-native` run, removing it if tightening permissions fails so no orphaned folder remains.
+ * Called by {@link prepareNodeNativeTestLaunch}.
+ *
+ * @returns Absolute paths for the private report directory and its NDJSON report file.
+ * @throws Any filesystem error from `mkdtemp` or `chmod`.
+ * @example await createPrivateReportLocation()
+ */
+async function createPrivateReportLocation(): Promise<{
+  directory: string
+  file: string
+}> {
+  const reportDirectory = await mkdtemp(
+    join(tmpdir(), 'codebook-node-native-test-report-'),
+  )
+  try {
+    await chmod(reportDirectory, 0o700)
+  } catch (error) {
+    // Best-effort cleanup so a failed chmod never leaves an orphaned temporary folder behind.
+    await rm(reportDirectory, { recursive: true, force: true }).catch(
+      () => undefined,
+    )
+    throw error
+  }
+  return {
+    directory: reportDirectory,
+    file: join(reportDirectory, 'node-native-report.ndjson'),
+  }
+}
+
+/**
  * Seals one `node --test` command for `adapter: "node-native"` after re-verifying cited sources, test hash, adapter compatibility, and execution plan, and creating an extension-owned private `0700` report directory.
  *
  * Why it exists: keeps pre-launch verification, private report directory creation, random window token generation, and exact Node 24 CLI argument assembly in one auditable module before spawn.
@@ -222,14 +252,7 @@ export async function prepareNodeNativeTestLaunch(
   await verifyNodeNativeTestWorkingFolder(checkTarget)
   await verifyNodeNativeTestFile(checkTarget, configuration)
   // Created last so a refused preparation leaves no temporary folder behind; OwnedNodeTestRun removes it on release.
-  const reportDirectory = await mkdtemp(
-    join(tmpdir(), 'codebook-node-native-test-report-'),
-  )
-  await chmod(reportDirectory, 0o700)
-  const report = {
-    directory: reportDirectory,
-    file: join(reportDirectory, 'node-native-report.ndjson'),
-  }
+  const report = await createPrivateReportLocation()
   return {
     runner: 'node-native',
     workspace: root,

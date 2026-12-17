@@ -29,9 +29,13 @@ type TrackedNode = {
 
 type ReporterState = {
   nodes: Map<number, TrackedNode>
+  pendingByTitlePath: Map<string, TrackedNode[]>
   nestingStack: string[]
+  ancestorNodes: TrackedNode[]
   registry: NodeNativeCallSiteRegistry | undefined
 }
+
+type NodeLookupMode = 'enqueue' | 'reuse' | 'finish'
 
 /**
  * Safely casts an unknown value to a plain string-keyed object record.
@@ -331,25 +335,109 @@ function numberField(
 }
 
 /**
- * Stores a newly created node by `testId` and marks its parent as having child nodes.
+ * Pushes an id-less node onto the FIFO queue for its serialized `titlePath` so later lifecycle events reuse its recovered `CallSite`.
+ * Called by {@link registerTrackedNode}.
+ *
+ * @param state - Mutable reporter state.
+ * @param node - Newly created {@link TrackedNode}.
+ * @example pushPendingNode(state, node)
+ */
+function pushPendingNode(state: ReporterState, node: TrackedNode): void {
+  const key = JSON.stringify(node.titlePath)
+  const queue = state.pendingByTitlePath.get(key)
+  if (queue) queue.push(node)
+  else state.pendingByTitlePath.set(key, [node])
+}
+
+/**
+ * Peeks or shifts the oldest pending id-less node matching `key`, removing emptied queues from the map.
+ * Called by {@link findTrackedNode}.
+ *
+ * @param state - Mutable reporter state.
+ * @param key - Serialized `titlePath` key.
+ * @param consume - `true` for terminal `test:pass`/`test:fail` events; `false` for `test:start`/`test:complete`.
+ * @returns Pending {@link TrackedNode}, or `undefined` when none is queued.
+ * @example takePendingNode(state, '["A","B"]', false)
+ */
+function takePendingNode(
+  state: ReporterState,
+  key: string,
+  consume: boolean,
+): TrackedNode | undefined {
+  const queue = state.pendingByTitlePath.get(key)
+  if (!queue || queue.length === 0) return undefined
+  if (!consume) return queue[0]
+  const node = queue.shift()
+  if (queue.length === 0) state.pendingByTitlePath.delete(key)
+  return node
+}
+
+/**
+ * Marks the immediate parent node as having children via `parentId` when present, falling back to `ancestorNodes[nesting - 1]` when `parentId` is omitted.
+ * Called by {@link syncNestingCursor}.
+ *
+ * @param state - Mutable reporter state.
+ * @param parentId - Parent `testId` (or `0` when absent).
+ * @param nesting - Zero-based nesting depth of the child node.
+ * @example markParentHasChildren(state, 0, 1)
+ */
+function markParentHasChildren(
+  state: ReporterState,
+  parentId: number,
+  nesting: number,
+): void {
+  if (parentId > 0) {
+    const parent = state.nodes.get(parentId)
+    if (parent) parent.hasChildren = true
+    return
+  }
+  if (nesting <= 0) return
+  const ancestor = state.ancestorNodes[nesting - 1]
+  if (ancestor) ancestor.hasChildren = true
+}
+
+/**
+ * Updates `nestingStack` and `ancestorNodes` to reflect an active or finished node, marking its parent as having children first.
+ * Called by {@link registerTrackedNode} and {@link upsertNode}.
+ *
+ * @param state - Mutable reporter state.
+ * @param node - Current {@link TrackedNode}.
+ * @param popped - `true` when the node has finished (`test:pass`/`test:fail`), popping it from the active stack.
+ * @example syncNestingCursor(state, node, false)
+ */
+function syncNestingCursor(
+  state: ReporterState,
+  node: TrackedNode,
+  popped: boolean,
+): void {
+  markParentHasChildren(state, node.parentId, node.nesting)
+  state.nestingStack.length = node.nesting
+  state.ancestorNodes.length = node.nesting
+  if (popped) return
+  state.nestingStack[node.nesting] = node.name
+  state.ancestorNodes[node.nesting] = node
+}
+
+/**
+ * Stores a newly created node by `testId` (or in `pendingByTitlePath` when `testId` is omitted and the node is not already finishing) and synchronizes the active nesting stack.
  * Called by {@link createTrackedNode}.
  *
  * @param state - Mutable reporter state.
  * @param testId - Event `testId` (or `-1`).
- * @param parentId - Parent `testId` (or `0`).
  * @param node - Newly created {@link TrackedNode}.
- * @example registerTrackedNode(state, 2, 1, node)
+ * @param mode - Event lifecycle lookup mode.
+ * @example registerTrackedNode(state, 2, node, 'enqueue')
  */
 function registerTrackedNode(
   state: ReporterState,
   testId: number,
-  parentId: number,
   node: TrackedNode,
+  mode: NodeLookupMode,
 ): void {
   if (testId > 0) state.nodes.set(testId, node)
-  if (parentId <= 0) return
-  const parent = state.nodes.get(parentId)
-  if (parent) parent.hasChildren = true
+  // On Node 24 releases omitting testId, queue non-terminal nodes so start/complete/outcome reuse the recovered CallSite.
+  else if (mode !== 'finish') pushPendingNode(state, node)
+  syncNestingCursor(state, node, mode === 'finish')
 }
 
 /**
@@ -373,24 +461,27 @@ function stringField(
 
 /**
  * Creates, registers, and links a new {@link TrackedNode} in `state`.
- * Called by {@link upsertNode} when a `testId` has not been seen before.
+ * Called by {@link upsertNode} when no existing node matches the event.
  *
  * @param state - Mutable reporter state.
  * @param data - Raw event data object.
  * @param testId - Event `testId` (or `-1`).
  * @param isSuite - Whether the node is a suite.
+ * @param mode - Event lifecycle lookup mode.
+ * @param isHookFailure - `true` for a `test:fail` event carrying `failureType: 'hookFailed'`.
  * @returns Newly registered {@link TrackedNode}.
- * @example createTrackedNode(state, event.data, 2, false)
+ * @example createTrackedNode(state, event.data, 2, false, 'enqueue', false)
  */
 function createTrackedNode(
   state: ReporterState,
   data: Record<string, unknown>,
   testId: number,
   isSuite: boolean,
+  mode: NodeLookupMode,
   isHookFailure: boolean,
 ): TrackedNode {
   const rawName = stringField(data, 'name', '')
-  const nesting = numberField(data, 'nesting', 0)
+  const nesting = Math.max(0, numberField(data, 'nesting', 0))
   const parentId = numberField(data, 'parentId', 0)
   const initialTitlePath = buildTitlePath(
     state.nodes,
@@ -415,8 +506,6 @@ function createTrackedNode(
     name === rawName
       ? initialTitlePath
       : [...initialTitlePath.slice(0, -1), name]
-  state.nestingStack.length = nesting
-  state.nestingStack[nesting] = name
   const node: TrackedNode = {
     name,
     parentId,
@@ -426,8 +515,40 @@ function createTrackedNode(
     titlePath,
     ...location,
   }
-  registerTrackedNode(state, testId, parentId, node)
+  registerTrackedNode(state, testId, node, mode)
   return node
+}
+
+/**
+ * Looks up an already-tracked node by `testId` when positive, or from the FIFO `pendingByTitlePath` map when `testId` is omitted.
+ * Called by {@link upsertNode}.
+ *
+ * @param state - Mutable reporter state.
+ * @param data - Raw event data object.
+ * @param testId - Event `testId` (or `-1`).
+ * @param mode - Event lifecycle lookup mode (`'enqueue'` never reuses a pending id-less node).
+ * @returns Existing {@link TrackedNode}, or `undefined`.
+ * @example findTrackedNode(state, event.data, -1, 'reuse')
+ */
+function findTrackedNode(
+  state: ReporterState,
+  data: Record<string, unknown>,
+  testId: number,
+  mode: NodeLookupMode,
+): TrackedNode | undefined {
+  if (testId > 0) return state.nodes.get(testId)
+  if (mode === 'enqueue') return undefined
+  const rawName = stringField(data, 'name', '')
+  const nesting = Math.max(0, numberField(data, 'nesting', 0))
+  const parentId = numberField(data, 'parentId', 0)
+  const titlePath = buildTitlePath(
+    state.nodes,
+    state.nestingStack,
+    rawName,
+    parentId,
+    nesting,
+  )
+  return takePendingNode(state, JSON.stringify(titlePath), mode === 'finish')
 }
 
 /**
@@ -436,23 +557,26 @@ function createTrackedNode(
  *
  * @param state - Mutable reporter state.
  * @param data - Raw event data object.
+ * @param mode - Lifecycle mode (`'enqueue'`, `'reuse'`, or `'finish'`).
  * @param isHookFailure - `true` when invoked for a `test:fail` event carrying `failureType: 'hookFailed'`.
  * @returns The tracked node record.
- * @example upsertNode(state, event.data, false)
+ * @example upsertNode(state, event.data, 'reuse', false)
  */
 function upsertNode(
   state: ReporterState,
   data: Record<string, unknown>,
+  mode: NodeLookupMode,
   isHookFailure = false,
 ): TrackedNode {
   const testId = numberField(data, 'testId', -1)
   const isSuite = isSuitePayload(data)
-  const existing = testId > 0 ? state.nodes.get(testId) : undefined
+  const existing = findTrackedNode(state, data, testId, mode)
   if (existing) {
     if (isSuite) existing.isSuite = true
+    if (testId <= 0) syncNestingCursor(state, existing, mode === 'finish')
     return existing
   }
-  return createTrackedNode(state, data, testId, isSuite, isHookFailure)
+  return createTrackedNode(state, data, testId, isSuite, mode, isHookFailure)
 }
 
 /**
@@ -606,21 +730,22 @@ const EVENT_HANDLERS: Record<
   (state: ReporterState, data: Record<string, unknown>) => string | undefined
 > = {
   'test:enqueue': (state, data) => {
-    upsertNode(state, data)
+    upsertNode(state, data, 'enqueue')
     return undefined
   },
   'test:complete': (state, data) => {
-    upsertNode(state, data)
+    upsertNode(state, data, 'reuse')
     return undefined
   },
-  'test:start': (state, data) => formatStartRecord(upsertNode(state, data)),
+  'test:start': (state, data) =>
+    formatStartRecord(upsertNode(state, data, 'reuse')),
   'test:pass': (state, data) =>
-    formatOutcomeRecord('test:pass', upsertNode(state, data), data),
+    formatOutcomeRecord('test:pass', upsertNode(state, data, 'finish'), data),
   'test:fail': (state, data) => {
     const isHookFailure = extractFailureType('test:fail', data) === 'hookFailed'
     return formatOutcomeRecord(
       'test:fail',
-      upsertNode(state, data, isHookFailure),
+      upsertNode(state, data, 'finish', isHookFailure),
       data,
     )
   },
@@ -660,7 +785,9 @@ async function* nodeNativeTestReporter(
 ): AsyncGenerator<string, void, undefined> {
   const state: ReporterState = {
     nodes: new Map<number, TrackedNode>(),
+    pendingByTitlePath: new Map<string, TrackedNode[]>(),
     nestingStack: [],
+    ancestorNodes: [],
     registry: readCallSiteRegistry(),
   }
   for await (const event of source) {

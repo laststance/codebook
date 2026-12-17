@@ -56,7 +56,7 @@ export function nodeTestNativeHelp() {
       },
       {
         code: 'INVALID_CONFIGURATION',
-        when: 'the test file path relative to its working folder contains Node glob metacharacters (*, ?, [, ], \\, {, or })',
+        when: 'the test file path relative to its working folder contains Node glob metacharacters (*, ?, [, ], \\, {, }) or extglob starters (`!(`, `+(`, or `@(`)',
         message: nodeNativeTestGlobPathRefusalText('./<testPath>'),
       },
     ],

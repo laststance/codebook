@@ -76,7 +76,12 @@ type OwnedTestLaunch = (
     >
   | Pick<
       PreparedNodeNativeTestLaunch,
-      'runner' | 'workingFolder' | 'execution' | 'args' | 'windowToken'
+      | 'runner'
+      | 'workingFolder'
+      | 'execution'
+      | 'args'
+      | 'windowToken'
+      | 'report'
     >
 ) & {
   /** The window's private roots (its storage folders, the opened repository, the home folder); hidden statefully in the test's output, across chunk boundaries, before it is delivered, journaled or kept ({@link captureProcessOutput}). */
@@ -243,6 +248,8 @@ function fixedMaskValuesOf(launch: OwnedTestLaunch): string[] | undefined {
   if (launch.runner === 'node-native')
     return [
       launch.windowToken,
+      launch.report.file,
+      launch.report.directory,
       BASELINE_TIER_OFF_PRELOAD,
       NODE_NATIVE_TEST_BOOTSTRAP_URL,
       NODE_NATIVE_TEST_BOOTSTRAP,
@@ -434,7 +441,7 @@ export async function launchNodeTest(
     // The inspector's address names the live debugger's endpoint: the attach reads it from the raw announcement, and no event or kept output carries it.
     dropInspectorLines: true,
     ...(launch.privateRoots ? { privateRoots: launch.privateRoots } : {}),
-    // Per-run hold/window tokens and internal preload paths reach no event and no kept output.
+    // Per-run hold/window tokens, private report paths, and internal preload paths reach no event and no kept output.
     ...(fixedValues ? { fixedValues } : {}),
     ...(disconnectNotice
       ? {

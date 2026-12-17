@@ -22,8 +22,8 @@ export const NODE_NATIVE_TEST_REPORTER_FILE_NAME = 'nodeNativeTestReporter.js'
 /** Strict `node --test` filename pattern: `*.test.*` or `*.spec.*` with JS/TS extensions only (no `.jsx`/`.tsx`). */
 export const NODE_NATIVE_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]s$/
 
-/** Glob metacharacters that Node 24's `node --test` expands in positional file arguments (`*`, `?`, `[`, `]`, `\`, `{`, `}`). */
-export const NODE_NATIVE_TEST_GLOB_METACHARACTER_PATTERN = /[*?[\]\\{}]/
+/** Glob metacharacters and extglob starters that Node 24's `node --test` expands in positional file arguments (`*`, `?`, `[`, `]`, `\`, `{`, `}`, `!(`, `+(`, `@(`). */
+export const NODE_NATIVE_TEST_GLOB_METACHARACTER_PATTERN = /[*?[\]\\{}]|[!+@]\(/
 
 /** Absolute path to the compiled `nodeNativeTestBootstrap.js` beside this module (in both `dist/` and packaged VSIX `dist/extension.js`). */
 export const NODE_NATIVE_TEST_BOOTSTRAP = join(
@@ -190,9 +190,9 @@ export function severalNodeNativeTestsEnteredText(
 }
 
 /**
- * Words the `INVALID_CONFIGURATION` refusal when a `node-native` test file's path relative to its working folder contains glob metacharacters expanded by `node --test`.
+ * Words the `INVALID_CONFIGURATION` refusal when a `node-native` test file's path relative to its working folder contains glob metacharacters or extglob starters expanded by `node --test`.
  *
- * Why it exists: Node 24's `node --test` treats positional file arguments as glob patterns and does not treat backslash escapes as literal paths, so paths containing `*`, `?`, `[`, `]`, `\`, `{`, or `}` can run unverified sibling files or match nothing.
+ * Why it exists: Node 24's `node --test` treats positional file arguments as minimatch glob patterns with extglobs enabled and does not treat backslash escapes as literal paths, so paths containing `*`, `?`, `[`, `]`, `\`, `{`, `}`, `!(`, `+(`, or `@(` can run unverified sibling files or match nothing.
  * Called by {@link planNodeNativeTestExecution}, {@link prepareNodeNativeTestLaunch}, {@link buildNodeNativeTestArgs}, and {@link nodeTestNativeHelp}.
  *
  * @param testPath - Working-folder-relative POSIX test path (for example `./app/users/[id]/route.test.mjs`).
@@ -203,5 +203,5 @@ export function severalNodeNativeTestsEnteredText(
  * ```
  */
 export function nodeNativeTestGlobPathRefusalText(testPath: string): string {
-  return `node-test cannot run ${testPath} with adapter "node-native": Node's \`node --test\` treats positional arguments as glob patterns, and this path relative to its working folder contains glob metacharacters (*, ?, [, ], \\, {, or }). Rename or move the test file (or place a package.json inside the folder holding those characters so the working-folder-relative path contains none), then start the test again.`
+  return `node-test cannot run ${testPath} with adapter "node-native": Node's \`node --test\` treats positional arguments as glob patterns, and this path relative to its working folder contains glob metacharacters (*, ?, [, ], \\, {, }) or extglob starters (\`!(\`, \`+(\`, or \`@(\`). Rename or move the test file (or place a package.json inside the folder holding those characters so the working-folder-relative path contains none), then start the test again.`
 }

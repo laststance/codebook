@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   realpath,
+  rm,
   stat,
   symlink,
   writeFile,
@@ -26,6 +27,7 @@ import { nodeTestHistoryHeaderSchema } from '../nodeTestHistorySchemas'
 import {
   NODE_NATIVE_TEST_BOOTSTRAP,
   NODE_NATIVE_TEST_BOOTSTRAP_URL,
+  NODE_NATIVE_TEST_CALLSITE_SYMBOL,
   NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
   NODE_NATIVE_TEST_REPORTER_URL,
   NODE_NATIVE_TEST_REPORT_LIMIT_BYTES,
@@ -37,6 +39,8 @@ import {
   nodeNativeTestWindowExpression,
   severalNodeNativeTestsEnteredText,
   unconfirmedNodeNativeTestWindowText,
+  type NodeNativeCallSite,
+  type NodeNativeCallSiteRegistry,
   type NodeNativeTestWindow,
 } from '../nodeTestNativeConstants'
 import { nodeTestNativeHelp } from '../nodeTestNativeHelp'
@@ -51,9 +55,13 @@ import {
 } from '../utils/assertTestFileFitsAdapter'
 import { checkNodeTestFiles } from '../utils/checkNodeTestFiles'
 import { escapeRegExp } from '../utils/escapeRegExp'
-import { launchNodeTest } from '../utils/launchNodeTest'
+import {
+  launchNodeTest,
+  type NodeTestOutputEvent,
+} from '../utils/launchNodeTest'
 import { nodeTestHistoryHeaderVersionOf } from '../utils/nodeTestHistoryHeaderVersion'
 import { nodeTestPlanChangedText } from '../utils/nodeTestPlanChangedText'
+import type * as PlanNodeNativeTestExecutionModule from '../utils/planNodeNativeTestExecution'
 import {
   findNodeNativeTestWorkingFolder,
   planNodeNativeTestExecution,
@@ -3211,4 +3219,626 @@ test('findNodeNativeTestWorkingFolder rejects immediately when given an already-
     findNodeNativeTestWorkingFolder(root, rootTest, controller.signal),
     (error: unknown) => error === reason,
   )
+})
+
+test(
+  'node-native refuses extglob test paths before spawn while keeping ordinary @scope/, a+b, (group)/, and leading-bang paths literal',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange — literal extglob filenames beside matching siblings that Node 24's Glob would expand
+    const root = await createTempRepo(context, 'codebook-extglob-')
+    const siblingText =
+      "import { it } from 'node:test'\nit('sibling must not run', () => {})\n"
+    const literalText =
+      "import { it } from 'node:test'\nit('runs literal target', () => {})\n"
+    await writeRepoFile(root, 'package.json', '{"name":"extglob-fixture"}\n')
+    await writeRepoFile(root, 'scripts/one.test.mjs', siblingText)
+    await writeRepoFile(root, 'scripts/two.test.mjs', siblingText)
+    await writeRepoFile(root, 'scripts/foo.test.mjs', siblingText)
+    await writeRepoFile(root, 'scripts/a.test.mjs', siblingText)
+    await writeRepoFile(root, 'scripts/other/a.test.mjs', siblingText)
+
+    const rejectedRelatives = [
+      'scripts/@(one|two).test.mjs',
+      'scripts/!(foo).test.mjs',
+      'scripts/+(a).test.mjs',
+      'scripts/!(foo)/a.test.mjs',
+    ]
+
+    // Act / Assert — planner, sealer, and arg builder all refuse extglob starters with exact wording
+    for (const relativePath of rejectedRelatives) {
+      const absolutePath = await writeRepoFile(root, relativePath, literalText)
+      const relativeArg = `./${relativePath}`
+      const expectedMessage = nodeNativeTestGlobPathRefusalText(relativeArg)
+      assert.match(expectedMessage, /extglob/i)
+      assert.ok(expectedMessage.includes('!('))
+      assert.ok(expectedMessage.includes('+('))
+      assert.ok(expectedMessage.includes('@('))
+
+      await assert.rejects(
+        planNodeNativeTestExecution({ root, testFile: absolutePath }),
+        (error: unknown) =>
+          error instanceof StudyError &&
+          error.code === 'INVALID_CONFIGURATION' &&
+          error.message === expectedMessage,
+        relativePath,
+      )
+      assert.throws(
+        () =>
+          buildNodeNativeTestArgs(
+            relativeArg,
+            ['runs literal target'],
+            join(root, 'report.ndjson'),
+          ),
+        (error: unknown) =>
+          error instanceof StudyError &&
+          error.code === 'INVALID_CONFIGURATION' &&
+          error.message === expectedMessage,
+        relativePath,
+      )
+      const fakePlan: NodeNativeTestExecutionPlan = {
+        runner: 'node-native',
+        workingFolder: root,
+        testFile: absolutePath,
+        testPath: relativeArg,
+        summary: { runner: 'node-native', workingFolder: '.' },
+      }
+      const configuration = buildNodeNativeConfig({
+        testFile: relativePath,
+        testText: literalText,
+        sourceFile: relativePath,
+        sourceText: literalText,
+        line: 2,
+        testTitles: ['runs literal target'],
+      })
+      await assert.rejects(
+        prepareNodeNativeTestLaunch(root, configuration, fakePlan),
+        (error: unknown) =>
+          error instanceof StudyError &&
+          error.code === 'INVALID_CONFIGURATION' &&
+          error.message === expectedMessage,
+        relativePath,
+      )
+    }
+
+    // Assert — help section names extglob starters accurately
+    const helpGlobRefusal = nodeTestNativeHelp().refusals[3]
+    assert.ok(helpGlobRefusal?.when.includes('!('))
+    assert.ok(helpGlobRefusal?.when.includes('+('))
+    assert.ok(helpGlobRefusal?.when.includes('@('))
+
+    // Arrange / Act / Assert — ordinary @scope/, a+b, (group)/, and leading-bang paths stay literal on Node 24
+    const literalRelatives = [
+      '@scope/literal.test.mjs',
+      'a+b/literal.test.mjs',
+      '(group)/literal.test.mjs',
+      'scripts/!foo.test.mjs',
+    ]
+    for (const relativePath of literalRelatives) {
+      await writeRepoFile(root, relativePath, literalText)
+      const { launch, owned, bindCdpForDisconnect } =
+        await launchRealNodeNativeTest(context, {
+          root,
+          testFile: relativePath,
+          testText: literalText,
+          testTitles: ['runs literal target'],
+        })
+      const result = await runInspectBrkToCompletion(
+        context,
+        owned,
+        bindCdpForDisconnect,
+      )
+      const verdict = await verifyNodeNativeTestResult({
+        reportFile: launch.report.file,
+        testFile: launch.testFile,
+        citedFile: relativePath,
+        testTitles: ['runs literal target'],
+      })
+      assert.equal(result.exitCode, 0, `${relativePath}: ${result.output}`)
+      assert.equal(verdict, 'passed', relativePath)
+    }
+  },
+)
+
+test('findNodeNativeTestWorkingFolder propagates EIO and EACCES instead of climbing to parent package while treating ENOENT and ENOTDIR as absent', async () => {
+  // Arrange
+  const root = '/virtual/repo'
+  const nestedTestFile = '/virtual/repo/packages/app/src/rate.test.mts'
+  const nestedPackage = '/virtual/repo/packages/app/package.json'
+  const rootPackage = '/virtual/repo/package.json'
+
+  const loadPlannerWithStat = (
+    statStub: (candidate: string) => Promise<{ isFile: () => boolean }>,
+  ) =>
+    loadModule<typeof PlanNodeNativeTestExecutionModule>(
+      resolve(__dirname, '../utils/planNodeNativeTestExecution.js'),
+      { 'node:fs/promises': { stat: statStub } },
+    )
+
+  const ioError = Object.assign(new Error('disk I/O failure'), { code: 'EIO' })
+  const accessError = Object.assign(new Error('permission denied'), {
+    code: 'EACCES',
+  })
+  const missingError = Object.assign(new Error('not found'), { code: 'ENOENT' })
+  const notDirError = Object.assign(new Error('not a directory'), {
+    code: 'ENOTDIR',
+  })
+
+  // Act / Assert — EIO and EACCES propagate instead of silently climbing to rootPackage
+  for (const fatalError of [ioError, accessError]) {
+    const planner = await loadPlannerWithStat(async (candidate) => {
+      if (candidate === nestedPackage) throw fatalError
+      if (candidate === rootPackage) return { isFile: () => true }
+      throw missingError
+    })
+    await assert.rejects(
+      planner.findNodeNativeTestWorkingFolder(root, nestedTestFile),
+      (error: unknown) => error === fatalError,
+    )
+    await assert.rejects(
+      planner.planNodeNativeTestExecution({ root, testFile: nestedTestFile }),
+      (error: unknown) => error === fatalError,
+    )
+  }
+
+  // Act / Assert — ENOENT and ENOTDIR still treat the candidate as absent and climb to parent package
+  const plannerMissing = await loadPlannerWithStat(async (candidate) => {
+    if (candidate === nestedPackage) throw notDirError
+    if (candidate === '/virtual/repo/packages/package.json')
+      return { isFile: () => true }
+    throw missingError
+  })
+  const resolvedFolder = await plannerMissing.findNodeNativeTestWorkingFolder(
+    root,
+    nestedTestFile,
+  )
+  assert.equal(resolvedFolder, '/virtual/repo/packages')
+})
+
+test('nodeNativeTestReporter recovers bootstrap CallSite locations and isSuite/hasChildren when Node 24 events omit testId and parentId', async (context) => {
+  // Arrange — synthetic Node 24 stream without testId/parentId using a strict one-shot bootstrap registry
+  const dir = await createTempRepo(context, 'codebook-reporter-no-testid-')
+  const testFile = await writeRepoFile(
+    dir,
+    'scripts/nested.test.mjs',
+    'export {}\n',
+  )
+  const bootstrapFile = '/virtual/extension/dist/nodeNativeTestBootstrap.js'
+  const reporterPath = resolve(__dirname, '../nodeNativeTestReporter.js')
+  const reporter = (await import(pathToFileURL(reporterPath).href)).default as (
+    source: AsyncIterable<{ type: string; data?: Record<string, unknown> }>,
+  ) => AsyncGenerator<string, void, undefined>
+
+  const consumeCounts = new Map<string, number>()
+  const runStreamWithRegistry = async (
+    callSites: Map<string, NodeNativeCallSite[]>,
+    events: Array<{ type: string; data?: Record<string, unknown> }>,
+  ): Promise<Record<string, unknown>[]> => {
+    const previousDescriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      NODE_NATIVE_TEST_CALLSITE_SYMBOL,
+    )
+    const registry: NodeNativeCallSiteRegistry = {
+      isBootstrapFile: (file) => file === bootstrapFile,
+      consume: (titlePath) => {
+        const key = JSON.stringify(titlePath)
+        consumeCounts.set(key, (consumeCounts.get(key) ?? 0) + 1)
+        const queue = callSites.get(key)
+        return queue?.shift()
+      },
+      consumeHookFailure: () => undefined,
+    }
+    Reflect.set(globalThis, NODE_NATIVE_TEST_CALLSITE_SYMBOL, registry)
+    try {
+      async function* stream() {
+        for (const event of events) yield event
+      }
+      const lines: string[] = []
+      for await (const chunk of reporter(stream())) lines.push(chunk)
+      return lines.map((line) => JSON.parse(line) as Record<string, unknown>)
+    } finally {
+      if (previousDescriptor)
+        Object.defineProperty(
+          globalThis,
+          NODE_NATIVE_TEST_CALLSITE_SYMBOL,
+          previousDescriptor,
+        )
+      else Reflect.deleteProperty(globalThis, NODE_NATIVE_TEST_CALLSITE_SYMBOL)
+    }
+  }
+
+  // Act — passing nested describe('A') > it('B') stream without testId/parentId
+  const passRecords = await runStreamWithRegistry(
+    new Map<string, NodeNativeCallSite[]>([
+      ['["A"]', [{ file: testFile, line: 5, column: 1 }]],
+      ['["A","B"]', [{ file: testFile, line: 6, column: 3 }]],
+    ]),
+    [
+      {
+        type: 'test:enqueue',
+        data: {
+          name: 'A',
+          nesting: 0,
+          type: 'suite',
+          file: bootstrapFile,
+          line: 90,
+          column: 1,
+        },
+      },
+      {
+        type: 'test:enqueue',
+        data: {
+          name: 'B',
+          nesting: 1,
+          type: 'test',
+          file: bootstrapFile,
+          line: 91,
+          column: 1,
+        },
+      },
+      {
+        type: 'test:complete',
+        data: {
+          name: 'B',
+          nesting: 1,
+          details: { type: 'test', passed: true },
+          file: bootstrapFile,
+          line: 91,
+          column: 1,
+        },
+      },
+      {
+        type: 'test:start',
+        data: {
+          name: 'A',
+          nesting: 0,
+          file: bootstrapFile,
+          line: 90,
+          column: 1,
+        },
+      },
+      {
+        type: 'test:start',
+        data: {
+          name: 'B',
+          nesting: 1,
+          file: bootstrapFile,
+          line: 91,
+          column: 1,
+        },
+      },
+      {
+        type: 'test:pass',
+        data: {
+          name: 'B',
+          nesting: 1,
+          details: { type: 'test' },
+          file: bootstrapFile,
+          line: 91,
+          column: 1,
+        },
+      },
+      {
+        type: 'test:complete',
+        data: {
+          name: 'A',
+          nesting: 0,
+          details: { type: 'suite', passed: true },
+          file: bootstrapFile,
+          line: 90,
+          column: 1,
+        },
+      },
+      {
+        type: 'test:pass',
+        data: {
+          name: 'A',
+          nesting: 0,
+          details: { type: 'suite' },
+          file: bootstrapFile,
+          line: 90,
+          column: 1,
+        },
+      },
+      {
+        type: 'test:summary',
+        data: {
+          success: true,
+          counts: {
+            tests: 1,
+            failed: 0,
+            passed: 1,
+            cancelled: 0,
+            skipped: 0,
+            todo: 0,
+            topLevel: 1,
+            suites: 1,
+          },
+        },
+      },
+    ],
+  )
+  const passReportFile = join(dir, 'idless-pass.ndjson')
+  await writeFile(
+    passReportFile,
+    `${passRecords.map((record) => JSON.stringify(record)).join('\n')}\n`,
+  )
+  const passVerdict = await verifyNodeNativeTestResult({
+    reportFile: passReportFile,
+    testFile,
+    citedFile: 'scripts/nested.test.mjs',
+    testTitles: ['A', 'B'],
+  })
+
+  // Assert — registry consumed once per node; exact file/line/column, isSuite, hasChildren preserved
+  assert.equal(consumeCounts.get('["A"]'), 1)
+  assert.equal(consumeCounts.get('["A","B"]'), 1)
+  assert.equal(passVerdict, 'passed')
+  const suiteStart = passRecords.find(
+    (record) => record.type === 'test:start' && record.name === 'A',
+  )
+  const leafStart = passRecords.find(
+    (record) => record.type === 'test:start' && record.name === 'B',
+  )
+  const leafPass = passRecords.find(
+    (record) => record.type === 'test:pass' && record.name === 'B',
+  )
+  const suitePass = passRecords.find(
+    (record) => record.type === 'test:pass' && record.name === 'A',
+  )
+  assert.deepEqual(suiteStart, {
+    type: 'test:start',
+    name: 'A',
+    nesting: 0,
+    titlePath: ['A'],
+    isSuite: true,
+    file: testFile,
+    line: 5,
+    column: 1,
+  })
+  assert.deepEqual(leafStart, {
+    type: 'test:start',
+    name: 'B',
+    nesting: 1,
+    titlePath: ['A', 'B'],
+    isSuite: false,
+    file: testFile,
+    line: 6,
+    column: 3,
+  })
+  assert.deepEqual(leafPass, {
+    type: 'test:pass',
+    name: 'B',
+    nesting: 1,
+    titlePath: ['A', 'B'],
+    isSuite: false,
+    hasChildren: false,
+    file: testFile,
+    line: 6,
+    column: 3,
+  })
+  assert.deepEqual(suitePass, {
+    type: 'test:pass',
+    name: 'A',
+    nesting: 0,
+    titlePath: ['A'],
+    isSuite: true,
+    hasChildren: true,
+    file: testFile,
+    line: 5,
+    column: 1,
+  })
+
+  // Act — id-less stream where test:enqueue omits type:'suite' and test:fail updates isSuite from payload
+  const failRecords = await runStreamWithRegistry(
+    new Map<string, NodeNativeCallSite[]>([
+      ['["A"]', [{ file: testFile, line: 10, column: 1 }]],
+      ['["A","B"]', [{ file: testFile, line: 11, column: 3 }]],
+    ]),
+    [
+      {
+        type: 'test:enqueue',
+        data: { name: 'A', nesting: 0, file: bootstrapFile },
+      },
+      {
+        type: 'test:enqueue',
+        data: { name: 'B', nesting: 1, file: bootstrapFile },
+      },
+      {
+        type: 'test:start',
+        data: { name: 'A', nesting: 0, file: bootstrapFile },
+      },
+      {
+        type: 'test:start',
+        data: { name: 'B', nesting: 1, file: bootstrapFile },
+      },
+      {
+        type: 'test:fail',
+        data: {
+          name: 'B',
+          nesting: 1,
+          details: { type: 'test', error: { failureType: 'testCodeFailure' } },
+          file: bootstrapFile,
+        },
+      },
+      {
+        type: 'test:fail',
+        data: {
+          name: 'A',
+          nesting: 0,
+          details: { type: 'suite', error: { failureType: 'subtestsFailed' } },
+          file: bootstrapFile,
+        },
+      },
+      {
+        type: 'test:summary',
+        data: {
+          success: false,
+          counts: {
+            tests: 1,
+            failed: 1,
+            passed: 0,
+            cancelled: 0,
+            skipped: 0,
+            todo: 0,
+            topLevel: 1,
+            suites: 1,
+          },
+        },
+      },
+    ],
+  )
+  const failReportFile = join(dir, 'idless-fail.ndjson')
+  await writeFile(
+    failReportFile,
+    `${failRecords.map((record) => JSON.stringify(record)).join('\n')}\n`,
+  )
+  const failVerdict = await verifyNodeNativeTestResult({
+    reportFile: failReportFile,
+    testFile,
+    citedFile: 'scripts/nested.test.mjs',
+    testTitles: ['A', 'B'],
+  })
+
+  // Assert — suite test:fail promotes isSuite from details.type and retains recovered CallSite + hasChildren
+  assert.equal(failVerdict, 'failed')
+  const suiteFail = failRecords.find(
+    (record) => record.type === 'test:fail' && record.name === 'A',
+  )
+  assert.equal(suiteFail?.isSuite, true)
+  assert.equal(suiteFail?.hasChildren, true)
+  assert.equal(suiteFail?.file, testFile)
+  assert.equal(suiteFail?.line, 10)
+})
+
+test(
+  'launchNodeTest masks private report directory and file paths for node-native when process.report commandLine prints them',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange
+    const root = await createTempRepo(context, 'codebook-mask-report-')
+    const testText = [
+      "import { it } from 'node:test'",
+      "it('prints diagnostic commandLine', () => {",
+      '  const commandLine = process.report.getReport().header.commandLine ?? []',
+      "  console.log('cmd:' + JSON.stringify(commandLine))",
+      '})',
+      '',
+    ].join('\n')
+    await writeRepoFile(root, 'scripts/report-mask.test.mjs', testText)
+    const canonicalTestFile = await realpath(
+      join(root, 'scripts/report-mask.test.mjs'),
+    )
+    const configuration = buildNodeNativeConfig({
+      testFile: 'scripts/report-mask.test.mjs',
+      testText,
+      sourceFile: 'scripts/report-mask.test.mjs',
+      sourceText: testText,
+      line: 3,
+      testTitles: ['prints diagnostic commandLine'],
+    })
+    const plan = await planNodeNativeTestExecution({
+      root,
+      testFile: canonicalTestFile,
+    })
+    const launch = await prepareNodeNativeTestLaunch(root, configuration, plan)
+    context.after(() => removeTestFolder(launch.report.directory))
+
+    const delivered: NodeTestOutputEvent[] = []
+    let activeCdp: Cdp | undefined
+    let waitingForDisconnect = false
+    const owned = await launchNodeTest(
+      {
+        ...launch,
+        onDebuggerDisconnectNotice: () => {
+          waitingForDisconnect = true
+          activeCdp?.close()
+        },
+      },
+      process.execPath,
+      () => undefined,
+      (event) => {
+        delivered.push(event)
+      },
+    )
+    endProcessesAfter(
+      context,
+      () => (owned.processGroup === undefined ? [] : [owned.processGroup]),
+      { group: true },
+    )
+    context.after(async () => {
+      await owned.close().catch(() => undefined)
+    })
+
+    // Act
+    const result = await runInspectBrkToCompletion(context, owned, (cdp) => {
+      activeCdp = cdp
+      if (waitingForDisconnect) cdp.close()
+    })
+    const combinedDelivered = delivered.map((event) => event.text).join('')
+
+    // Assert — neither captured tail nor delivered output events leak report directory or report file
+    assert.equal(result.exitCode, 0, result.output)
+    assert.equal(result.output.includes(launch.report.file), false)
+    assert.equal(result.output.includes(launch.report.directory), false)
+    assert.equal(combinedDelivered.includes(launch.report.file), false)
+    assert.equal(combinedDelivered.includes(launch.report.directory), false)
+    assert.match(result.output, /--test-reporter-destination=\[masked\]/)
+  },
+)
+
+test('prepareNodeNativeTestLaunch removes the newly created temporary report directory when chmod fails', async (context) => {
+  // Arrange
+  const root = await createTempRepo(context, 'codebook-chmod-cleanup-')
+  const testText = "import { it } from 'node:test'\nit('ok', () => {})\n"
+  const canonicalTestFile = await writeRepoFile(
+    root,
+    'scripts/ok.test.mjs',
+    testText,
+  )
+  await writeRepoFile(root, 'package.json', '{"name":"chmod-cleanup"}\n')
+  const configuration = buildNodeNativeConfig({
+    testFile: 'scripts/ok.test.mjs',
+    testText,
+    sourceFile: 'scripts/ok.test.mjs',
+    sourceText: testText,
+    line: 2,
+    testTitles: ['ok'],
+  })
+  const plan = await planNodeNativeTestExecution({
+    root,
+    testFile: canonicalTestFile,
+  })
+
+  let createdReportDirectory: string | undefined
+  const chmodError = Object.assign(new Error('chmod refused'), {
+    code: 'EPERM',
+  })
+  const prepareModule = await loadModule<
+    typeof prepareNodeNativeTestLaunchModule
+  >(resolve(__dirname, '../utils/prepareNodeNativeTestLaunch.js'), {
+    'node:fs/promises': {
+      mkdtemp: async (prefix: string) => {
+        createdReportDirectory = await mkdtemp(prefix)
+        return createdReportDirectory
+      },
+      chmod: async () => {
+        throw chmodError
+      },
+      readFile,
+      rm,
+    },
+  })
+  context.after(async () => {
+    if (createdReportDirectory)
+      await removeTestFolder(createdReportDirectory).catch(() => undefined)
+  })
+
+  // Act / Assert — chmod failure propagates AND removes the created temp report directory
+  await assert.rejects(
+    prepareModule.prepareNodeNativeTestLaunch(root, configuration, plan),
+    (error: unknown) => error === chmodError,
+  )
+  assert.ok(createdReportDirectory, 'expected mkdtemp to create a directory')
+  await assert.rejects(stat(createdReportDirectory), { code: 'ENOENT' })
 })

@@ -7,6 +7,7 @@ import {
   nodeNativeTestGlobPathRefusalText,
 } from '../nodeTestNativeConstants'
 
+import { isMissingEntryError } from './isMissingEntryError'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { runUnderAbortSignal } from './runUnderAbortSignal'
 
@@ -40,12 +41,13 @@ type NodeNativeTestPlanInput = {
 }
 
 /**
- * Checks whether `path` resolves to a regular file while respecting `signal`.
+ * Checks whether `path` resolves to a regular file while respecting `signal`, treating only `ENOENT` and `ENOTDIR` as absence and propagating all other filesystem errors.
  * Called by {@link findNodeNativeTestWorkingFolder}.
  *
  * @param path - Candidate `package.json` path.
  * @param signal - Abort signal cancelling the lookup.
- * @returns `true` for a regular file (following symlinks as Node does); `false` otherwise.
+ * @returns `true` for a regular file (following symlinks as Node does); `false` for `ENOENT`/`ENOTDIR` or non-regular entries.
+ * @throws When `signal` aborts or `stat` fails with a non-missing filesystem error (such as `EIO` or `EACCES`).
  * @example await isRegularFileAt('/repo/package.json', signal) // => true
  */
 async function isRegularFileAt(
@@ -53,7 +55,12 @@ async function isRegularFileAt(
   signal: AbortSignal,
 ): Promise<boolean> {
   const entry = await runUnderAbortSignal(
-    () => stat(path).catch(() => undefined),
+    () =>
+      stat(path).catch((error: unknown) => {
+        // Only absence errors mean no package.json stands here; EIO/EACCES must propagate instead of silently climbing to a parent package.
+        if (isMissingEntryError(error)) return undefined
+        throw error
+      }),
     signal,
   )
   return entry?.isFile() === true
@@ -98,9 +105,9 @@ export async function findNodeNativeTestWorkingFolder(
 }
 
 /**
- * Refuses a working-folder-relative `node --test` positional path that contains Node glob metacharacters (`*`, `?`, `[`, `]`, `\`, `{`, `}`).
+ * Refuses a working-folder-relative `node --test` positional path that contains Node glob metacharacters (`*`, `?`, `[`, `]`, `\`, `{`, `}`) or extglob starters (`!(`, `+(`, `@(`).
  *
- * Why it exists: Node 24's `node --test` expands positional arguments as globs and does not interpret backslash escapes as literal characters, so such paths can execute unverified sibling files or match zero tests.
+ * Why it exists: Node 24's `node --test` expands positional arguments as minimatch globs with extglobs enabled and does not interpret backslash escapes as literal characters, so such paths can execute unverified sibling files or match zero tests.
  * Called by {@link planNodeNativeTestExecution}, {@link prepareNodeNativeTestLaunch}, and {@link buildNodeNativeTestArgs}.
  *
  * @param testPath - Working-folder-relative POSIX test path (for example `./scripts/rate.test.mts`).
