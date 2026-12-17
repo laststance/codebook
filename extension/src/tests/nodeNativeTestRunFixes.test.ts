@@ -36,11 +36,30 @@ type PauseSpec = {
   onWindowRead?: () => Promise<void> | void
 }
 
+type ContinueHandlerContext = {
+  continueNumber: number
+  requestSeq: number
+  emitContinueRequest: () => void
+  emitContinueResponse: (success: boolean) => void
+  emitContinued: () => void
+  emitNextPause: () => void
+  fireDisconnectNotice: () => void
+}
+
+type LearnerBreakpointSpec = {
+  line: number
+  enabled?: boolean
+  logMessage?: string
+}
+
 type HarnessOptions = {
   pauses: PauseSpec[]
   learnerBreakpointLines?: number[]
+  learnerBreakpoints?: LearnerBreakpointSpec[]
   onDisconnectProbe?: () => Promise<unknown>
   onInspectorEndpoint?: (fireNotice: () => void) => Promise<void> | void
+  onContinue?: (context: ContinueHandlerContext) => Promise<unknown> | unknown
+  exitOnStopDebugging?: boolean
 }
 
 /**
@@ -107,34 +126,67 @@ async function createNativeRunHarness(
   let disconnectNoticeCallback: (() => void) | undefined
   let nextPauseIndex = 0
   let nextWindowIndex = 0
+  let nextRequestSeq = 10
   let continueCount = 0
   let cdpClosedCount = 0
   let disconnectProbeCount = 0
   let activeProbeHandler = options.onDisconnectProbe
   const stopDebuggingCalls: string[] = []
+  let processExited = !options.exitOnStopDebugging
+  let resolveProcessExit!: () => void
+  const processExitedPromise = new Promise<void>((resolveExit) => {
+    resolveProcessExit = resolveExit
+  })
+  const markProcessExited = (): void => {
+    if (processExited) return
+    processExited = true
+    resolveProcessExit()
+  }
 
   class FakeSourceBreakpoint {
-    readonly enabled = true
     constructor(
       readonly id: string,
       readonly location: {
         uri: { fsPath: string }
         range: { start: { line: number; character: number } }
       },
+      readonly enabled = true,
       readonly logMessage?: string,
     ) {}
   }
 
-  const editorBreakpoints: FakeSourceBreakpoint[] = (
-    options.learnerBreakpointLines ?? []
-  ).map(
-    (line, idx) =>
-      new FakeSourceBreakpoint(`learner-bp-${idx}`, {
-        uri: { fsPath: sourceFile },
-        range: { start: { line: line - 1, character: 0 } },
-      }),
+  const configuredBreakpoints: LearnerBreakpointSpec[] =
+    options.learnerBreakpoints ??
+    (options.learnerBreakpointLines ?? []).map((line) => ({ line }))
+  const editorBreakpoints: FakeSourceBreakpoint[] = configuredBreakpoints.map(
+    (spec, idx) =>
+      new FakeSourceBreakpoint(
+        `learner-bp-${idx}`,
+        {
+          uri: { fsPath: sourceFile },
+          range: { start: { line: spec.line - 1, character: 0 } },
+        },
+        spec.enabled ?? true,
+        spec.logMessage,
+      ),
   )
 
+  const emitContinueRequest = (requestSeq: number): void => {
+    tracker?.onWillReceiveMessage?.({
+      type: 'request',
+      seq: requestSeq,
+      command: 'continue',
+      arguments: { threadId: 1 },
+    })
+  }
+  const emitContinueResponse = (requestSeq: number, success: boolean): void => {
+    tracker?.onDidSendMessage?.({
+      type: 'response',
+      request_seq: requestSeq,
+      command: 'continue',
+      success,
+    })
+  }
   const emitContinued = (): void => {
     tracker?.onDidSendMessage?.({
       type: 'event',
@@ -183,6 +235,20 @@ async function createNativeRunHarness(
     async customRequest(command: string): Promise<unknown> {
       if (command === 'continue') {
         continueCount += 1
+        const requestSeq = nextRequestSeq
+        nextRequestSeq += 1
+        if (options.onContinue) {
+          return options.onContinue({
+            continueNumber: continueCount,
+            requestSeq,
+            emitContinueRequest: () => emitContinueRequest(requestSeq),
+            emitContinueResponse: (success) =>
+              emitContinueResponse(requestSeq, success),
+            emitContinued,
+            emitNextPause,
+            fireDisconnectNotice: () => disconnectNoticeCallback?.(),
+          })
+        }
         emitContinued()
         queueMicrotask(emitNextPause)
         return {}
@@ -282,6 +348,7 @@ async function createNativeRunHarness(
       },
       async stopDebugging(target?: vscode.DebugSession): Promise<void> {
         stopDebuggingCalls.push(target?.id ?? 'unknown')
+        markProcessExited()
       },
     },
   }
@@ -316,13 +383,62 @@ async function createNativeRunHarness(
             },
             elapsedMs: () => 15,
             output: () => 'ok 1 - B\n',
-            async result() {
+            async result(signal?: AbortSignal) {
+              if (!processExited) {
+                let timer: ReturnType<typeof setTimeout> | undefined
+                try {
+                  await new Promise<void>((resolveWait, rejectWait) => {
+                    const onAbort = (): void => {
+                      rejectWait(signal?.reason ?? new Error('Aborted'))
+                    }
+                    if (signal?.aborted) {
+                      onAbort()
+                      return
+                    }
+                    signal?.addEventListener('abort', onAbort, { once: true })
+                    timer = setTimeout(() => {
+                      signal?.removeEventListener('abort', onAbort)
+                      rejectWait(
+                        new Error(
+                          'Process stayed open waiting for debugger disconnect.',
+                        ),
+                      )
+                    }, 3_000)
+                    void processExitedPromise.then(() => {
+                      signal?.removeEventListener('abort', onAbort)
+                      resolveWait()
+                    })
+                  })
+                } finally {
+                  if (timer !== undefined) clearTimeout(timer)
+                }
+              }
               return { exitCode: 0, signal: null, output: 'ok 1 - B\n' }
             },
-            async waitForExit() {
-              return { exitCode: 0, signal: null }
+            async waitForExit(timeoutMs?: number) {
+              if (processExited) return { exitCode: 0, signal: null }
+              let timer: ReturnType<typeof setTimeout> | undefined
+              const timedOut = new Promise<undefined>((resolveTimeout) => {
+                timer = setTimeout(
+                  () => resolveTimeout(undefined),
+                  timeoutMs ?? 2_000,
+                )
+              })
+              try {
+                return await Promise.race([
+                  processExitedPromise.then(() => ({
+                    exitCode: 0,
+                    signal: null,
+                  })),
+                  timedOut,
+                ])
+              } finally {
+                if (timer !== undefined) clearTimeout(timer)
+              }
             },
-            async close(): Promise<void> {},
+            async close(): Promise<void> {
+              markProcessExited()
+            },
           }
         },
       },
@@ -448,12 +564,12 @@ async function createNativeRunHarness(
   }
 }
 
-test('disconnect notice skips before bind, while paused, and while V8 context is live without latching, then detaches once when context has ended', async (context) => {
+test('disconnect notice defers before bind and while paused, stays attached on live V8 without latching, and detaches once when context has ended', async (context) => {
   // Arrange
   let earlyNoticeFired = false
   const harness = await createNativeRunHarness(context, {
     onInspectorEndpoint: (fireNotice) => {
-      // Notice arrives before bound/active are populated (Case a).
+      // Notice arrives before bound/active are populated; must defer until bound and unpaused.
       fireNotice()
       earlyNoticeFired = true
     },
@@ -471,23 +587,31 @@ test('disconnect notice skips before bind, while paused, and while V8 context is
     ],
   })
 
-  // Act — 1) Notice before bind + notice while paused at stop 1
+  // Act — 1) Pre-bind notice probes once after entry resume on live V8 without detaching; notice while paused at stop 1 does not probe yet
   await harness.run.prepare()
   assert.equal(earlyNoticeFired, true)
+  const probesAfterPrepare = harness.getDisconnectProbeCount()
+  assert.equal(probesAfterPrepare, 1)
   harness.fireDisconnectNotice()
   await flushAsyncTurn()
 
-  // Assert — still paused: zero CDP probes, zero detaches
-  assert.equal(harness.getDisconnectProbeCount(), 0)
+  // Assert — still paused: no new CDP probe while paused, zero detaches
+  assert.equal(harness.getDisconnectProbeCount(), probesAfterPrepare)
   assert.equal(harness.getCdpClosedCount(), 0)
   assert.deepEqual(harness.getStopDebuggingCalls(), [])
 
-  // Act — 2) Unpaused but live V8 context (spurious stderr line resolves `1`)
+  // Act — 2) Unpaused with live V8 context: deferred notice from pause probes once and clears without detaching; fresh spurious notice also stays attached
   harness.emitContinued()
+  await waitUntil(
+    () => harness.getDisconnectProbeCount() === probesAfterPrepare + 1,
+    'deferred live V8 liveness probe after resume',
+    2_000,
+  )
+  await flushAsyncTurn()
   harness.fireDisconnectNotice()
   await waitUntil(
-    () => harness.getDisconnectProbeCount() === 1,
-    'live V8 liveness probe',
+    () => harness.getDisconnectProbeCount() === probesAfterPrepare + 2,
+    'fresh live V8 liveness probe',
     2_000,
   )
   await flushAsyncTurn()
@@ -515,7 +639,7 @@ test('disconnect notice skips before bind, while paused, and while V8 context is
   )
 
   // Assert — exactly one detach and one extra probe despite two concurrent notices
-  assert.equal(harness.getDisconnectProbeCount(), 2)
+  assert.equal(harness.getDisconnectProbeCount(), probesAfterPrepare + 3)
   assert.equal(harness.getCdpClosedCount(), 1)
   assert.deepEqual(harness.getStopDebuggingCalls(), ['owned-native-root'])
   await harness.run.stop()
@@ -636,6 +760,247 @@ test('disconnect notice does not detach when liveness probe times out or session
   await harness.run.stop()
 })
 
+test('disconnect notice arriving while continue is in flight retries automatically once DAP delivers continued or an accepted continue response', async (context) => {
+  for (const deliveryMode of [
+    'continued-event',
+    'accepted-response',
+  ] as const) {
+    // Arrange
+    let probesWhileContinueInFlight = -1
+    const harness = await createNativeRunHarness(context, {
+      exitOnStopDebugging: true,
+      pauses: [
+        {
+          hitBreakpointIds: [OWNED_BREAKPOINT_ID],
+          windowAnswer: {
+            phase: 'test',
+            titlePath: ['A', 'B'],
+            registrationsCount: 2,
+            testsEntered: 1,
+            untracked: false,
+          },
+        },
+      ],
+      onContinue: async ({
+        continueNumber,
+        emitContinueRequest,
+        emitContinueResponse,
+        emitContinued,
+        emitNextPause,
+        fireDisconnectNotice,
+      }) => {
+        if (continueNumber === 1) {
+          emitContinueRequest()
+          emitContinued()
+          emitContinueResponse(true)
+          queueMicrotask(emitNextPause)
+          return {}
+        }
+        // Final continue: requestResume keeps remainsPaused === true while stderr delivers the one-time disconnect notice first.
+        emitContinueRequest()
+        fireDisconnectNotice()
+        await flushAsyncTurn()
+        probesWhileContinueInFlight = harness.getDisconnectProbeCount()
+        if (deliveryMode === 'continued-event') emitContinued()
+        else emitContinueResponse(true)
+        return {}
+      },
+    })
+    await harness.run.prepare()
+    harness.setDisconnectProbeHandler(async () => {
+      throw new Error('Runtime.evaluate: Cannot find context with specified id')
+    })
+
+    // Act
+    const result = await harness.run.complete()
+
+    // Assert
+    assert.equal(probesWhileContinueInFlight, 0, deliveryMode)
+    assert.equal(result.exitCode, 0, deliveryMode)
+    assert.equal(harness.getDisconnectProbeCount(), 1, deliveryMode)
+    assert.equal(harness.getCdpClosedCount(), 1, deliveryMode)
+    assert.deepEqual(
+      harness.getStopDebuggingCalls(),
+      ['owned-native-root'],
+      deliveryMode,
+    )
+    await harness.run.stop()
+  }
+})
+
+test('disconnect notice combined with rejected continue in resumeToEnd detaches immediately when V8 context has ended without hitting exit grace timeout', async (context) => {
+  for (const noticeOrder of ['before-reject', 'after-reject'] as const) {
+    // Arrange
+    const harness = await createNativeRunHarness(context, {
+      exitOnStopDebugging: true,
+      pauses: [
+        {
+          hitBreakpointIds: [OWNED_BREAKPOINT_ID],
+          windowAnswer: {
+            phase: 'test',
+            titlePath: ['A', 'B'],
+            registrationsCount: 2,
+            testsEntered: 1,
+            untracked: false,
+          },
+        },
+      ],
+      onContinue: ({
+        continueNumber,
+        emitContinueRequest,
+        emitContinueResponse,
+        emitContinued,
+        emitNextPause,
+        fireDisconnectNotice,
+      }) => {
+        if (continueNumber === 1) {
+          emitContinueRequest()
+          emitContinued()
+          emitContinueResponse(true)
+          queueMicrotask(emitNextPause)
+          return {}
+        }
+        // Final continue rejected after V8 tore down: settleResume(..., false) leaves remainsPaused === true.
+        emitContinueRequest()
+        if (noticeOrder === 'before-reject') fireDisconnectNotice()
+        emitContinueResponse(false)
+        if (noticeOrder === 'after-reject')
+          setTimeout(() => fireDisconnectNotice(), 20)
+        return Promise.reject(new Error('Unable to resume'))
+      },
+    })
+    await harness.run.prepare()
+    harness.setDisconnectProbeHandler(async () => {
+      throw new Error('Runtime.evaluate: Cannot find context with specified id')
+    })
+
+    // Act
+    const result = await harness.run.complete()
+
+    // Assert
+    assert.equal(result.exitCode, 0, noticeOrder)
+    assert.equal(harness.getDisconnectProbeCount(), 1, noticeOrder)
+    assert.equal(harness.getCdpClosedCount(), 1, noticeOrder)
+    assert.deepEqual(
+      harness.getStopDebuggingCalls(),
+      ['owned-native-root'],
+      noticeOrder,
+    )
+    assert.ok(
+      harness.events.some(
+        (event) =>
+          event.type === 'node-test.final-continue-refused' &&
+          (event.detail as { reason?: string })?.reason === 'Unable to resume',
+      ),
+      noticeOrder,
+    )
+    await harness.run.stop()
+  }
+})
+
+test('rejected continue in resumeToEnd with a fake disconnect notice keeps a live V8 session attached and surfaces the refusal', async (context) => {
+  // Arrange
+  const harness = await createNativeRunHarness(context, {
+    exitOnStopDebugging: true,
+    pauses: [
+      {
+        hitBreakpointIds: [OWNED_BREAKPOINT_ID],
+        windowAnswer: {
+          phase: 'test',
+          titlePath: ['A', 'B'],
+          registrationsCount: 2,
+          testsEntered: 1,
+          untracked: false,
+        },
+      },
+    ],
+    onContinue: ({
+      continueNumber,
+      emitContinueRequest,
+      emitContinueResponse,
+      emitContinued,
+      emitNextPause,
+      fireDisconnectNotice,
+    }) => {
+      if (continueNumber === 1) {
+        emitContinueRequest()
+        emitContinued()
+        emitContinueResponse(true)
+        queueMicrotask(emitNextPause)
+        return {}
+      }
+      emitContinueRequest()
+      fireDisconnectNotice()
+      emitContinueResponse(false)
+      return Promise.reject(new Error('Unable to resume'))
+    },
+  })
+  await harness.run.prepare()
+
+  // Act & Assert — default probe resolves `1` (live V8), so resumeToEnd must NOT detach and must rethrow
+  await assert.rejects(() => harness.run.complete(), /Unable to resume/)
+  assert.equal(harness.getDisconnectProbeCount(), 1)
+  assert.equal(harness.getCdpClosedCount(), 0)
+  assert.deepEqual(harness.getStopDebuggingCalls(), [])
+  await harness.run.stop()
+})
+
+test('fake disconnect notice printed while paused at a live breakpoint does not detach while paused and clears after a live resume without repeated probes', async (context) => {
+  // Arrange
+  const harness = await createNativeRunHarness(context, {
+    pauses: [
+      {
+        hitBreakpointIds: [OWNED_BREAKPOINT_ID],
+        windowAnswer: {
+          phase: 'test',
+          titlePath: ['A', 'B'],
+          registrationsCount: 2,
+          testsEntered: 1,
+          untracked: false,
+        },
+      },
+      {
+        hitBreakpointIds: [OWNED_BREAKPOINT_ID],
+      },
+    ],
+  })
+  await harness.run.prepare()
+
+  // Act — 1) Fake stderr disconnect notice while paused at a live breakpoint (no resume in flight)
+  harness.fireDisconnectNotice()
+  await flushAsyncTurn()
+
+  // Assert — paused protection holds: zero probes, zero detaches
+  assert.equal(harness.getDisconnectProbeCount(), 0)
+  assert.equal(harness.getCdpClosedCount(), 0)
+  assert.deepEqual(harness.getStopDebuggingCalls(), [])
+
+  // Act — 2) Real resume occurs while V8 is live (`Runtime.evaluate('1')` -> `1`)
+  harness.emitContinued()
+  await waitUntil(
+    () => harness.getDisconnectProbeCount() === 1,
+    'single live-V8 probe after resume',
+    2_000,
+  )
+  await flushAsyncTurn()
+
+  // Assert — stays attached
+  assert.equal(harness.getCdpClosedCount(), 0)
+  assert.deepEqual(harness.getStopDebuggingCalls(), [])
+
+  // Act — 3) Subsequent pause and resume must not re-probe from the cleared fake notice
+  harness.emitNextPause()
+  await flushAsyncTurn()
+  harness.emitContinued()
+  await flushAsyncTurn()
+
+  // Assert — still exactly one probe and still attached
+  assert.equal(harness.getDisconnectProbeCount(), 1)
+  assert.equal(harness.getCdpClosedCount(), 0)
+  assert.deepEqual(harness.getStopDebuggingCalls(), [])
+  await harness.run.stop()
+})
+
 test('node-native snapshots learnerBreakpoints on outside-test id-less pauses so learner breakpoints are never auto-resumed', async (context) => {
   // Arrange — learner has an enabled source breakpoint on the declared stop line 2, and removes it while the window read runs
   let clearBreakpoints!: () => void
@@ -750,55 +1115,114 @@ test('node-native auto-resumes outside-test id-less pauses when learnerBreakpoin
   assert.equal(stop.unattributed, undefined)
 })
 
-test('isOwnedBreakpointPauseAlone fails closed when learnerBreakpoints snapshot is undefined on an id-less pause', async (context) => {
-  // Arrange
-  const harness = await createNativeRunHarness(context, { pauses: [] })
-  const check = (
-    harness.run as unknown as {
-      isOwnedBreakpointPauseAlone: (
-        pause: {
-          sessionId: string
-          threadId: number
-          reason: string
-          afterClientResume: boolean
-          afterLearnerStep: boolean
-          hitBreakpointIds?: number[]
-          learnerBreakpoints?: Array<{ file: string; line: number }>
+test('node-native routes id-less outside-test pauses by enabled learner breakpoints on the declared stop line through onStopped', async (context) => {
+  // Arrange — 1) Enabled learner breakpoint on stop line 2 must hold the id-less outside-test pause as a learner pause
+  const heldHarness = await createNativeRunHarness(context, {
+    learnerBreakpoints: [{ line: 2, enabled: true }],
+    pauses: [
+      {
+        reason: 'breakpoint',
+        hitBreakpointIds: [],
+        windowAnswer: {
+          phase: 'hook',
+          titlePath: ['A'],
+          registrationsCount: 2,
+          testsEntered: 0,
+          untracked: false,
         },
-        selected: { file: string; source: { line: number } },
-      ) => boolean
-    }
-  ).isOwnedBreakpointPauseAlone.bind(harness.run)
+      },
+      {
+        reason: 'breakpoint',
+        hitBreakpointIds: [OWNED_BREAKPOINT_ID],
+        windowAnswer: {
+          phase: 'test',
+          titlePath: ['A', 'B'],
+          registrationsCount: 2,
+          testsEntered: 1,
+          untracked: false,
+        },
+      },
+    ],
+  })
 
-  // Act
-  const missingSnapshot = check(
-    {
-      sessionId: 'owned-native-child',
-      threadId: 1,
-      reason: 'breakpoint',
-      afterClientResume: false,
-      afterLearnerStep: false,
-      hitBreakpointIds: [],
-    },
-    { file: join(harness.workspace, 'src/double.mts'), source: { line: 2 } },
+  // Act — 1) Wait for learner-paused, confirm no auto-continue, then manually resume to cited test
+  const heldPrepare = heldHarness.run.prepare()
+  await waitUntil(
+    () =>
+      heldHarness.events.some(
+        (event) => event.type === 'node-test.learner-paused',
+      ),
+    'id-less outside-test pause held for learner breakpoint on stop line',
+    2_000,
   )
-  const emptySnapshot = check(
-    {
-      sessionId: 'owned-native-child',
-      threadId: 1,
-      reason: 'breakpoint',
-      afterClientResume: false,
-      afterLearnerStep: false,
-      hitBreakpointIds: [],
-      learnerBreakpoints: [],
-    },
-    { file: join(harness.workspace, 'src/double.mts'), source: { line: 2 } },
-  )
-  await harness.run.stop()
+  const continuesWhileHeld = heldHarness.getContinueCount()
+  heldHarness.emitContinued()
+  heldHarness.emitNextPause()
+  const heldStop = await heldPrepare
+  await heldHarness.run.stop()
 
-  // Assert
-  assert.equal(missingSnapshot, false)
-  assert.equal(emptySnapshot, true)
+  // Assert — 1) Held as learner pause, never auto-resumed
+  assert.equal(continuesWhileHeld, 1)
+  assert.deepEqual(
+    heldHarness.events
+      .filter((event) => event.type === 'node-test.stop-outside-test')
+      .map((event) => event.detail),
+    [{ index: 0, phase: 'hook', testsEntered: 0, resumed: false }],
+  )
+  assert.equal(heldStop.unattributed, undefined)
+
+  // Arrange — 2) No enabled pausing learner breakpoint on stop line 2 (only disabled, logpoint, and other-line breakpoints)
+  const resumedHarness = await createNativeRunHarness(context, {
+    learnerBreakpoints: [
+      { line: 2, enabled: false },
+      { line: 2, enabled: true, logMessage: 'trace {out}' },
+      { line: 3, enabled: true },
+    ],
+    pauses: [
+      {
+        reason: 'breakpoint',
+        hitBreakpointIds: [],
+        windowAnswer: {
+          phase: 'hook',
+          titlePath: ['A'],
+          registrationsCount: 2,
+          testsEntered: 0,
+          untracked: false,
+        },
+      },
+      {
+        reason: 'breakpoint',
+        hitBreakpointIds: [OWNED_BREAKPOINT_ID],
+        windowAnswer: {
+          phase: 'test',
+          titlePath: ['A', 'B'],
+          registrationsCount: 2,
+          testsEntered: 1,
+          untracked: false,
+        },
+      },
+    ],
+  })
+
+  // Act — 2) Auto-resumes past the id-less outside-test pause to the cited test
+  const resumedStop = await resumedHarness.run.prepare()
+  await resumedHarness.run.stop()
+
+  // Assert — 2) Auto-resumed (entry + outside-test pause = 2 continues, zero learner-paused events)
+  assert.equal(resumedHarness.getContinueCount(), 2)
+  assert.equal(
+    resumedHarness.events.some(
+      (event) => event.type === 'node-test.learner-paused',
+    ),
+    false,
+  )
+  assert.deepEqual(
+    resumedHarness.events
+      .filter((event) => event.type === 'node-test.stop-outside-test')
+      .map((event) => event.detail),
+    [{ index: 0, phase: 'hook', testsEntered: 0, resumed: true }],
+  )
+  assert.equal(resumedStop.unattributed, undefined)
 })
 
 test('stale late window read from a non-matching first test never bypasses isCurrentPause or poisons attribution', async (context) => {

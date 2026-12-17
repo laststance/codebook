@@ -704,6 +704,10 @@ export class OwnedNodeTestRun {
   private detachNoticeCheckInFlight = false
   /** Tracks a disconnect notice arriving while an earlier probe was in flight so a genuine notice behind a spurious one still runs a follow-up check. */
   private pendingDisconnectNoticeRecheck = false
+  /** Records Node's one-time `Waiting for the debugger to disconnect.` stderr notice until detached, released, or proven live by a CDP probe. */
+  private sawDisconnectNotice = false
+  /** True only while {@link resumeToEnd} waits for exit after a refused final `continue` on `node-native`, permitting a disconnect-notice probe despite `remainsPaused`. */
+  private awaitingRefusedFinalContinueExit = false
   /** The adapter's id for the breakpoint of the stop being awaited, from its registration receipt. */
   private ownedBreakpointId?: number
   private advancing = false
@@ -775,25 +779,17 @@ export class OwnedNodeTestRun {
             }
           },
           onDidSendMessage: (message): void => {
-            if (message.type === 'response') {
-              const response = message as DebugProtocol.Response
-              this.breakpoint?.onResponse(session, response)
-              // A resume or step the adapter refused leaves the test paused, so the time a learner's pause still holds it is never counted as running time.
-              this.pausedSessions.settleResume(
-                session.id,
-                response.request_seq,
-                response.success === true,
-              )
-              // Nor does such a request change whether the next pause follows the learner's step.
-              this.settleRunOnRequest(session.id, response)
-            }
+            if (message.type === 'response')
+              this.onAdapterResponse(session, message as DebugProtocol.Response)
             // The adapter's later news about the owned breakpoint (a pending one it verifies) is read before the editor drops its column.
             this.forwardBreakpointNews(session, message)
             if (
               message.type === 'event' &&
               (message as DebugProtocol.Event).event === 'continued'
-            )
+            ) {
               this.pausedSessions.resume(session.id)
+              this.retryPendingDisconnectNotice()
+            }
             if (
               message.type === 'event' &&
               (message as DebugProtocol.Event).event === 'stopped'
@@ -817,6 +813,32 @@ export class OwnedNodeTestRun {
       if (this.active.delete(session.id))
         this.record('node-test.session-terminated', { sessionId: session.id })
     })
+  }
+
+  /**
+   * Handles a DAP response from an owned debug session: forwards breakpoint replies, settles pause/step tracking, and retries any deferred `node-native` disconnect-notice probe once an accepted resume clears pause state.
+   * Called by the debug adapter tracker registered in the constructor.
+   *
+   * @param session - Owned debug session emitting the response.
+   * @param response - DAP response payload.
+   * @example this.onAdapterResponse(session, { request_seq: 12, success: true, command: 'continue', type: 'response', seq: 1 })
+   */
+  private onAdapterResponse(
+    session: vscode.DebugSession,
+    response: DebugProtocol.Response,
+  ): void {
+    this.breakpoint?.onResponse(session, response)
+    const wasPaused = this.pausedSessions.remainsPaused(session.id)
+    // A resume or step the adapter refused leaves the test paused, so the time a learner's pause still holds it is never counted as running time.
+    this.pausedSessions.settleResume(
+      session.id,
+      response.request_seq,
+      response.success === true,
+    )
+    // Nor does such a request change whether the next pause follows the learner's step.
+    this.settleRunOnRequest(session.id, response)
+    if (wasPaused && !this.pausedSessions.remainsPaused(session.id))
+      this.retryPendingDisconnectNotice()
   }
 
   /**
@@ -1084,7 +1106,7 @@ export class OwnedNodeTestRun {
         ...(this.runsOnNodeNative
           ? {
               onDebuggerDisconnectNotice: (): void => {
-                void this.detachForDebuggerDisconnectNotice()
+                this.onDebuggerDisconnectNotice()
               },
             }
           : {}),
@@ -1118,7 +1140,30 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Reports whether the run is currently eligible to probe and detach on a `node-native` debugger-disconnect notice: not already detached, release not begun, debug session bound and active, and bound session not paused.
+   * Records Node's one-time `Waiting for the debugger to disconnect.` stderr notice as sticky until detached, released, or proven live, then probes and detaches once eligible.
+   * Called via {@link launchNodeTest}'s `onDebuggerDisconnectNotice` hook for `adapter: "node-native"`.
+   *
+   * @example this.onDebuggerDisconnectNotice()
+   */
+  private onDebuggerDisconnectNotice(): void {
+    if (this.detachedForDisconnectNotice || this.releaseBegun) return
+    this.sawDisconnectNotice = true
+    void this.detachForDebuggerDisconnectNotice()
+  }
+
+  /**
+   * Retries a deferred `node-native` disconnect-notice probe once the debug session binds or clears pause state.
+   * Called by {@link attachOwned}, {@link onAdapterResponse}, and the `continued` event handler in the debug adapter tracker.
+   *
+   * @example this.retryPendingDisconnectNotice()
+   */
+  private retryPendingDisconnectNotice(): void {
+    if (!this.sawDisconnectNotice || this.detachNoticeCheckInFlight) return
+    void this.detachForDebuggerDisconnectNotice()
+  }
+
+  /**
+   * Reports whether the run is currently eligible to probe and detach on a `node-native` debugger-disconnect notice: not already detached, release not begun, debug session bound and active, and either not paused or waiting on exit after a refused final `continue`.
    * Called by {@link detachForDebuggerDisconnectNotice}.
    *
    * @returns `true` when probing/detaching is permitted.
@@ -1130,7 +1175,8 @@ export class OwnedNodeTestRun {
       !this.releaseBegun &&
       this.bound !== undefined &&
       this.active.size > 0 &&
-      !this.pausedSessions.remainsPaused(this.bound.session.id)
+      (this.awaitingRefusedFinalContinueExit ||
+        !this.pausedSessions.remainsPaused(this.bound.session.id))
     )
   }
 
@@ -1160,6 +1206,7 @@ export class OwnedNodeTestRun {
     const targets = this.disconnectNoticeTargets()
     if (targets.length === 0) return
     this.detachedForDisconnectNotice = true
+    this.sawDisconnectNotice = false
     bound.cdp.close()
     await Promise.allSettled(
       targets.map((session) => vscode.debug.stopDebugging(session)),
@@ -1168,8 +1215,8 @@ export class OwnedNodeTestRun {
 
   /**
    * Detaches the native debugger once a finished `node --test --inspect-brk` process writes Node's `Waiting for the debugger to disconnect` notice AND a short-timeout CDP liveness probe confirms the target V8 context has ended.
-   * Skips without latching while unbound, paused, releasing, or while V8 still evaluates live code (preventing spurious stderr logs or inspected child processes from aborting a live test).
-   * Called via {@link launchNodeTest}'s `onDebuggerDisconnectNotice` hook for `adapter: "node-native"`.
+   * Keeps {@link sawDisconnectNotice} set while unbound or paused so bind/resume transitions retry automatically; clears it once probed so live or timed-out runs stay attached unless a fresh notice arrives.
+   * Called by {@link onDebuggerDisconnectNotice}, {@link retryPendingDisconnectNotice}, and {@link waitForExitAfterRefusedContinue}.
    *
    * @example await this.detachForDebuggerDisconnectNotice()
    */
@@ -1180,6 +1227,7 @@ export class OwnedNodeTestRun {
     }
     if (!this.canDetachForDisconnectNotice()) return
     const bound = this.bound!
+    this.sawDisconnectNotice = false
     this.detachNoticeCheckInFlight = true
     try {
       const contextEnded = await isNodeNativeContextEnded(
@@ -1404,6 +1452,7 @@ export class OwnedNodeTestRun {
       sessionId: this.bound.session.id,
       identity: this.bound.identity,
     })
+    this.retryPendingDisconnectNotice()
   }
 
   /**
@@ -3360,6 +3409,30 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Waits for the owned test process to exit after a refused final `continue`; on `node-native`, probes and detaches on a sticky or newly arriving disconnect notice even though `remainsPaused` stays true after a refused `continue`.
+   * Called by {@link resumeToEnd}.
+   *
+   * @param owned - Running test process handle.
+   * @returns Exit status when the process exits within {@link NODE_TEST_EXIT_GRACE_MS}, or `undefined`.
+   * @example const exit = await this.waitForExitAfterRefusedContinue(owned)
+   */
+  private async waitForExitAfterRefusedContinue(
+    owned: Awaited<ReturnType<typeof launchNodeTest>>,
+  ): Promise<Awaited<ReturnType<typeof owned.waitForExit>>> {
+    if (!this.runsOnNodeNative)
+      return owned.waitForExit(NODE_TEST_EXIT_GRACE_MS)
+    this.awaitingRefusedFinalContinueExit = true
+    try {
+      if (this.sawDisconnectNotice)
+        await this.detachForDebuggerDisconnectNotice()
+      if (this.abort.signal.aborted) return undefined
+      return await owned.waitForExit(NODE_TEST_EXIT_GRACE_MS)
+    } finally {
+      this.awaitingRefusedFinalContinueExit = false
+    }
+  }
+
+  /**
    * Sends the final Continue. A Continue the adapter refused although the test process ended is taken for an accepted one, for a Vitest run as for a Bun run, and journaled as `node-test.final-continue-refused` with the adapter's words: a test that ends right after its last stop can let its process exit before the debugger answers the resume, and js-debug then refuses the Continue ("Unable to resume", about 7 of 100 runs of a short test on Bun 1.4.5), although the test ran to its end and wrote its report (Cycle 0157, review round; the event: /gstack-ship pass 1).
    * Called by {@link completeOwned}. A release waits for this continuation before it removes the report, so an unanswered Continue must not outlive the run's cancellation.
    * A Stop while the exit is awaited ends the process itself, so that exit shows no run on: the refusal then stands, unjournaled (Cycle 0157 /gstack-ship pass 2).
@@ -3383,7 +3456,7 @@ export class OwnedNodeTestRun {
     } catch (error) {
       // The process's end shows that it ran on, whatever the adapter answered; a cancelled run ends here.
       if (this.abort.signal.aborted) throw error
-      const exit = await owned.waitForExit(NODE_TEST_EXIT_GRACE_MS)
+      const exit = await this.waitForExitAfterRefusedContinue(owned)
       // A Stop during that wait ended the process itself, which shows no run on.
       if (!exit || this.abort.signal.aborted) throw error
       // The run's events keep the refusal it took for an accepted Continue.
@@ -3744,6 +3817,7 @@ export class OwnedNodeTestRun {
    */
   private async release(): Promise<void> {
     this.releaseBegun = true
+    this.sawDisconnectNotice = false
     const attempt = (this.cleanup ??= this.releaseOwned())
     try {
       await attempt
