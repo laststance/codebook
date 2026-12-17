@@ -67,6 +67,7 @@ export async function startNodeScriptHistory(
     describeCause: input.describeCause,
     sink: {
       sanitize,
+      hidePathRoots: input.hideRoots,
       roots: input.roots,
       onFault: input.onFault,
       onAppendFailed: input.onAppendFailed,

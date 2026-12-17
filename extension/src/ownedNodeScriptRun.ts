@@ -4,6 +4,7 @@ import {
   NODE_SCRIPT_RUN_WORDS,
   NODE_SERVER_EXIT_SETTLE_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
+  REPLAY_DEBUG_TEXT_LIMIT_CHARS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
@@ -46,7 +47,12 @@ import {
   describeNodeScriptRefusal,
 } from './utils/describeNodeScriptRefusal'
 import { serverExitedError } from './utils/describeNodeServerRunFailure'
+import {
+  cutMaskedTextSafely,
+  secretSafeTruncationSuffix,
+} from './utils/formatMaskedBoundedText'
 import { formatCliArgsForModal } from './utils/formatRustBinArgsForModal'
+import { hideTrailingRootPrefix } from './utils/hideTrailingRootPrefix'
 import type { NodeServerExit } from './utils/launchNodeServer'
 import { libraryFactsView } from './utils/libraryFactsView'
 import type { RepositoryPackageCopy } from './utils/listRepositoryPackageCopies'
@@ -192,76 +198,118 @@ function maskOptionalText(
 }
 
 /**
+ * Hides private roots recursively across string leaves before secret masking so macOS `/private/tmp` <-> `/tmp` symlink aliases normalize to `<workspace>`/`~` ahead of CLI argument matching.
+ *
+ * @param value - Structured value to normalize.
+ * @param hideRoots - Private root hider for the run.
+ * @returns Copy with string leaves normalized through `hideRoots`.
+ */
+function hideRootsDeep(
+  value: unknown,
+  hideRoots: (text: string) => string,
+): unknown {
+  if (typeof value === 'string') return hideRoots(value)
+  if (Array.isArray(value))
+    return value.map((entry) => hideRootsDeep(entry, hideRoots))
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      hideRootsDeep(entry, hideRoots),
+    ]),
+  )
+}
+
+/**
  * Masks sensitive CLI argument values in one debugger frame while preserving verified `source.name` and SHA-256-sealed `source.text` so 1-char arguments never desync recorded source identities.
  *
  * @param frame - Captured replay stack frame.
- * @param maskText - Pre-spawn CLI argument text masker.
- * @returns Frame copy with runtime strings masked and source identity intact.
+ * @param maskBoundedText - Bounded snapshot-field masker (already limited to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS}).
+ * @returns Frame copy with runtime strings masked, bounded, and source identity intact.
  */
 function maskSnapshotFrame(
   frame: ReplayDebugSnapshot['frames'][number],
-  maskText: (text: string) => string,
+  maskBoundedText: (text: string) => string,
 ): ReplayDebugSnapshot['frames'][number] {
   return {
     ...frame,
-    name: maskText(frame.name),
+    name: maskBoundedText(frame.name),
     ...(frame.sourceUnavailable === undefined
       ? {}
-      : { sourceUnavailable: maskText(frame.sourceUnavailable) }),
+      : { sourceUnavailable: maskBoundedText(frame.sourceUnavailable) }),
     ...(frame.recordedLocation
       ? {
           recordedLocation: {
-            name: maskText(frame.recordedLocation.name),
+            name: maskBoundedText(frame.recordedLocation.name),
             ...(frame.recordedLocation.path === undefined
               ? {}
-              : { path: maskText(frame.recordedLocation.path) }),
+              : { path: maskBoundedText(frame.recordedLocation.path) }),
           },
         }
       : {}),
     ...(frame.unavailable === undefined
       ? {}
-      : { unavailable: maskText(frame.unavailable) }),
+      : { unavailable: maskBoundedText(frame.unavailable) }),
     scopes: frame.scopes.map((scope) => ({
       ...scope,
-      name: maskText(scope.name),
+      name: maskBoundedText(scope.name),
       ...(scope.unavailable === undefined
         ? {}
-        : { unavailable: maskText(scope.unavailable) }),
+        : { unavailable: maskBoundedText(scope.unavailable) }),
     })),
   }
 }
 
 /**
- * Masks sensitive CLI argument values across every frame, scope, nested variable, and limitation of a {@link ReplayDebugSnapshot} while preserving verified source text and paths.
+ * Masks sensitive CLI argument values across every frame, scope, nested variable, and limitation of a {@link ReplayDebugSnapshot} while preserving verified source text and paths and bounding every masked text field to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} with a secret-safe truncation suffix.
  *
  * @param snapshot - Captured debugger snapshot.
- * @param maskText - Pre-spawn CLI argument text masker.
- * @returns Masked snapshot copy.
+ * @param maskText - Root-hiding and CLI-argument masker.
+ * @param roots - Frozen private roots for hiding root fragments left at a truncation boundary.
+ * @returns Masked and length-bounded snapshot copy.
  */
 function maskReplaySnapshotText(
   snapshot: ReplayDebugSnapshot,
   maskText: (text: string) => string,
+  roots: CauseRoots,
 ): ReplayDebugSnapshot {
+  const suffix = secretSafeTruncationSuffix(maskText)
+  const maskBoundedText = (text: string): string => {
+    const masked = maskText(hideTrailingRootPrefix(text, roots))
+    return masked.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS
+      ? masked
+      : cutMaskedTextSafely(
+          masked,
+          REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+          suffix,
+          maskText,
+        )
+  }
   return {
     ...snapshot,
-    frames: snapshot.frames.map((frame) => maskSnapshotFrame(frame, maskText)),
+    frames: snapshot.frames.map((frame) =>
+      maskSnapshotFrame(frame, maskBoundedText),
+    ),
     variables: snapshot.variables.map((variable) => ({
       ...variable,
-      name: maskText(variable.name),
-      value: maskText(variable.value),
-      ...(variable.type === undefined ? {} : { type: maskText(variable.type) }),
+      name: maskBoundedText(variable.name),
+      value: maskBoundedText(variable.value),
+      ...(variable.type === undefined
+        ? {}
+        : { type: maskBoundedText(variable.type) }),
       ...(variable.unavailable === undefined
         ? {}
-        : { unavailable: maskText(variable.unavailable) }),
+        : { unavailable: maskBoundedText(variable.unavailable) }),
     })),
-    limitations: snapshot.limitations.map(maskText),
+    limitations: snapshot.limitations.map(maskBoundedText),
   }
 }
 
-/** Masks sensitive CLI argument values across one debugger stop capture before forwarding to `events.jsonl`. */
+/** Masks sensitive CLI argument values across one debugger stop capture before forwarding to `events.jsonl`, keeping declared `unavailable` inspection paths unmasked. */
 function maskStopCaptureText(
   read: NodeServerStopCapture,
   maskText: (text: string) => string,
+  roots: CauseRoots,
 ): NodeServerStopCapture {
   return {
     ...read,
@@ -272,17 +320,18 @@ function maskStopCaptureText(
     ...(read.frameName === undefined
       ? {}
       : { frameName: maskText(read.frameName) }),
-    unavailable: read.unavailable.map(maskText),
-    snapshot: maskReplaySnapshotText(read.snapshot, maskText),
+    snapshot: maskReplaySnapshotText(read.snapshot, maskText, roots),
   }
 }
 
-/** Masks sensitive CLI argument values across one live `view().captures` entry while preserving verified `path` and `sourceHash`. */
+/** Masks sensitive CLI argument values across one live `view().captures` entry while preserving verified `path`, `sourceHash`, and declared `unavailable` inspection metadata. */
 function maskCaptureViewText(
   capture: NodeServerCapture,
   argMask: CliArgKnownValueMask,
+  hideRoots: (text: string) => string,
+  roots: CauseRoots,
 ): NodeServerCapture {
-  const { maskText, values } = argMask
+  const maskText = (text: string): string => argMask.maskText(hideRoots(text))
   return {
     ...capture,
     facts: Object.fromEntries(
@@ -290,15 +339,14 @@ function maskCaptureViewText(
         key,
         typeof value === 'string'
           ? maskText(value)
-          : maskLearnerSecretData(value, values),
+          : maskLearnerSecretData(
+              hideRootsDeep(value, hideRoots),
+              argMask.values,
+            ),
       ]),
     ),
-    unavailable: capture.unavailable.map((entry) => ({
-      path: maskText(entry.path),
-      reason: maskText(entry.reason),
-    })),
     ...(capture.snapshot
-      ? { snapshot: maskReplaySnapshotText(capture.snapshot, maskText) }
+      ? { snapshot: maskReplaySnapshotText(capture.snapshot, maskText, roots) }
       : {}),
   }
 }
@@ -323,25 +371,31 @@ const MASKED_EVENT_FIELDS: Readonly<Record<string, readonly string[]>> = {
   'node-server.output': ['text'],
 }
 
-/** Masks non-protocol fields of `StudyError.details` while preserving structured protocol keys (`sideEffects`, `confirmation`, `reason`, `trace`, `cleanup`, `maxChars`). */
+/** Masks non-protocol fields of `StudyError.details` after hiding private roots, preserving structured protocol keys (`sideEffects`, `confirmation`, `reason`, `trace`, `cleanup`, `maxChars`). */
 function maskErrorDetails(
   details: Record<string, unknown>,
   argMask: CliArgKnownValueMask,
+  hideRoots: (text: string) => string,
 ): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(details).map(([key, value]) => {
       if (PRESERVED_ERROR_DETAIL_KEYS.has(key)) return [key, value]
-      if (typeof value === 'string') return [key, argMask.maskText(value)]
-      return [key, maskLearnerSecretData(value, argMask.values)]
+      if (typeof value === 'string')
+        return [key, argMask.maskText(hideRoots(value))]
+      return [
+        key,
+        maskLearnerSecretData(hideRootsDeep(value, hideRoots), argMask.values),
+      ]
     }),
   )
 }
 
-/** Masks only free-text runtime fields of a `node-server.*` journal event so structured protocol and launch fields (`channel`, `loader`, `cwd`, `args`, `nodeVersion`, `inheritedVariables`, `code`, `kind`, `path`, `group-not-signalled.reason`) never corrupt on 1-char CLI arguments. */
+/** Masks only free-text runtime fields of a `node-server.*` journal event after hiding private roots so macOS symlink aliases normalize before CLI arg matching while structured protocol fields stay verbatim. */
 function maskEventDetailWithArgs(
   type: string,
   detail: unknown,
   argMask: CliArgKnownValueMask,
+  hideRoots: (text: string) => string,
 ): unknown {
   const fields = MASKED_EVENT_FIELDS[type]
   if (!fields || typeof detail !== 'object' || detail === null) return detail
@@ -350,22 +404,28 @@ function maskEventDetailWithArgs(
   }
   for (const field of fields) {
     const value = next[field]
-    if (typeof value === 'string') next[field] = argMask.maskText(value)
+    if (typeof value === 'string')
+      next[field] = argMask.maskText(hideRoots(value))
     else if (value !== undefined)
-      next[field] = maskLearnerSecretData(value, argMask.values)
+      next[field] = maskLearnerSecretData(
+        hideRootsDeep(value, hideRoots),
+        argMask.values,
+      )
   }
   return next
 }
 
-/** Masks sensitive CLI argument values in a post-spawn {@link StudyError}'s message, causeDetail, and non-protocol details without altering error codes or structured protocol keys. */
+/** Masks sensitive CLI argument values in a post-spawn {@link StudyError}'s message, causeDetail, and non-protocol details after hiding private roots without altering error codes or structured protocol keys. */
 function maskStudyErrorWithArgs(
   error: StudyError,
   argMask: CliArgKnownValueMask,
+  hideRoots: (text: string) => string,
 ): StudyError {
-  const maskedMessage = argMask.maskText(error.message)
-  const maskedCause = maskOptionalText(error.causeDetail, argMask.maskText)
+  const maskText = (text: string): string => argMask.maskText(hideRoots(text))
+  const maskedMessage = maskText(error.message)
+  const maskedCause = maskOptionalText(error.causeDetail, maskText)
   const maskedDetails = error.details
-    ? maskErrorDetails(error.details, argMask)
+    ? maskErrorDetails(error.details, argMask, hideRoots)
     : undefined
   return new StudyError(
     error.code,
@@ -512,32 +572,40 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     })
   }
 
-  /** Sensitive/opaque CLI argument values extracted fail-closed before spawn, exposed read-only for service-wide masking when wired. */
-  get sensitiveArgValues(): ReadonlySet<string> | undefined {
-    return this.argMask?.values
-  }
-
-  /** Masks sensitive CLI argument values in a string when the run carries any. */
+  /** Hides private roots first and masks sensitive CLI argument values in a string when the run carries any. */
   private maskArgText(text: string): string {
-    return this.argMask ? this.argMask.maskText(text) : text
+    return this.argMask
+      ? this.argMask.maskText(this.privateRootHider(text))
+      : text
   }
 
   /** Masks sensitive CLI argument values across a stop capture before forwarding to `events.jsonl`. */
   private maskStopCapture(read: NodeServerStopCapture): NodeServerStopCapture {
     return this.argMask
-      ? maskStopCaptureText(read, this.argMask.maskText)
+      ? maskStopCaptureText(
+          read,
+          (text) => this.maskArgText(text),
+          this.core.privateRoots(),
+        )
       : read
   }
 
   /** Masks sensitive CLI argument values in a {@link StudyError} when the run carries any. */
   private maskStudyError(error: StudyError): StudyError {
-    return this.argMask ? maskStudyErrorWithArgs(error, this.argMask) : error
+    return this.argMask
+      ? maskStudyErrorWithArgs(error, this.argMask, this.privateRootHider)
+      : error
   }
 
   /** Masks sensitive CLI argument values in free-text runtime fields of journal event details (`eventsUri`) while keeping structured protocol fields intact. */
   private maskEventDetail(type: string, detail: unknown): unknown {
     if (!this.argMask || detail === undefined) return detail
-    return maskEventDetailWithArgs(type, detail, this.argMask)
+    return maskEventDetailWithArgs(
+      type,
+      detail,
+      this.argMask,
+      this.privateRootHider,
+    )
   }
 
   private get dependencies(): NodeScriptRunDependencies {
@@ -637,7 +705,12 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     const snapshot = this.core.snapshot()
     const captures = this.argMask
       ? snapshot.captures.map((capture) =>
-          maskCaptureViewText(capture, this.argMask!),
+          maskCaptureViewText(
+            capture,
+            this.argMask!,
+            this.privateRootHider,
+            this.core.privateRoots(),
+          ),
         )
       : snapshot.captures
     const heldPause =

@@ -335,8 +335,6 @@ function expandCliArgMaskValues(
 export type CliArgKnownValueMask = {
   /** Expanded sensitive argument values (raw + non-placeholder root-hidden forms) for structured object masking (`maskLearnerSecretData`). */
   readonly values: ReadonlySet<string>
-  /** Raw plus URL-, form-, HTML-, Rust-, and JSON-escaped forms for single-pass text masking. */
-  readonly forms: ReadonlySet<string>
   /** Masks every sensitive argument form in a string. */
   readonly maskText: (text: string) => string
   /** Streaming chunk-boundary masker forwarded to `captureProcessOutput` (`knownValues`) before spawn. */
@@ -377,7 +375,6 @@ export function createCliArgKnownValueMask(
   const maskText = (text: string): string => maskRunSecrets(text, forms)
   return {
     values,
-    forms,
     maskText,
     knownValues: {
       mask: maskText,

@@ -8,6 +8,29 @@ import {
 } from './maskRustBinArgValues'
 import { redactSecretText } from './redactSecretText'
 
+/** DEL, C1 controls (`U+007F`–`U+009F`), and Unicode bidirectional formatting controls (`U+061C`, `U+200E`–`U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`) that `JSON.stringify` leaves unescaped. */
+const MODAL_ESCAPED_CONTROLS =
+  /[\u{7F}-\u{9F}\u{61C}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}]/gu
+
+/** Base and padded width for JSON `\uXXXX` escapes. */
+const HEXADECIMAL_RADIX = 16
+const UNICODE_ESCAPE_HEX_WIDTH = 4
+
+/**
+ * Serializes one modal CLI argument as a JSON string literal and escapes C1 and Unicode bidirectional control characters as `\uXXXX` so hostile arguments cannot visually reorder the confirmation dialog.
+ *
+ * @param text - Already-redacted argument text.
+ * @returns JSON string literal with C1 and bidi controls escaped as lowercase `\uXXXX`.
+ * @example formatModalJsonLiteral('safe\u{202e}txt') // => '"safe\\u202etxt"'
+ */
+function formatModalJsonLiteral(text: string): string {
+  return JSON.stringify(text).replace(
+    MODAL_ESCAPED_CONTROLS,
+    (character) =>
+      `\\u${character.charCodeAt(0).toString(HEXADECIMAL_RADIX).padStart(UNICODE_ESCAPE_HEX_WIDTH, '0')}`,
+  )
+}
+
 /** Formats an inline `--flag=value` or `--flag:value` token, masking the value when the flag names a secret. */
 function formatInlineFlagAssignment(
   arg: string,
@@ -19,7 +42,7 @@ function formatInlineFlagAssignment(
   const safeValue = isRustBinSecretFlagName(flag.slice(2))
     ? '[masked]'
     : redactSecretText(hideRoots(rawValue))
-  return JSON.stringify(`${flag}${separator}${safeValue}`)
+  return formatModalJsonLiteral(`${flag}${separator}${safeValue}`)
 }
 
 /**
@@ -46,13 +69,13 @@ function formatOneModalArg(
     }
   if (afterEndOfOptions)
     return {
-      display: JSON.stringify(redactSecretText(hideRoots(arg))),
+      display: formatModalJsonLiteral(redactSecretText(hideRoots(arg))),
       maskNext: false,
       afterEndOfOptions: true,
     }
   if (arg === '--')
     return {
-      display: JSON.stringify(arg),
+      display: formatModalJsonLiteral(arg),
       maskNext: false,
       afterEndOfOptions: true,
     }
@@ -66,12 +89,12 @@ function formatOneModalArg(
   const standalone = RUST_BIN_STANDALONE_LONG_FLAG.exec(arg)
   if (standalone?.[1] && isRustBinSecretFlagName(standalone[1]))
     return {
-      display: JSON.stringify(arg),
+      display: formatModalJsonLiteral(arg),
       maskNext: true,
       afterEndOfOptions: false,
     }
   return {
-    display: JSON.stringify(redactSecretText(hideRoots(arg))),
+    display: formatModalJsonLiteral(redactSecretText(hideRoots(arg))),
     maskNext: false,
     afterEndOfOptions: false,
   }

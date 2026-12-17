@@ -223,7 +223,7 @@ function nodeScriptLibraryHelp() {
 }
 
 /**
- * Builds the body of `codebook://help/node-script`: the ordered walkthrough from `codebook_status` to saving, three samples, the script selection rule, the end fields and their precedence, the limits and the code table with its anchors.
+ * Builds the body of `codebook://help/node-script`: the ordered walkthrough from `codebook_status` to saving, four samples, the script selection rule, the end fields and their precedence, the limits and the code table with its anchors.
  * Called by {@link readResource}; it holds nothing about any repository.
  * @returns The JSON-serializable help.
  * @example
@@ -242,7 +242,7 @@ export function nodeScriptHelp() {
       io: 'input',
     }),
     walkthrough: [
-      "codebook_status: copy instanceId; the node-script profile is ready when Node, ps and a supported system (not native Windows) are present, and each missing item is named. It needs no listener tool. The repository's tsx is checked at start, for a TypeScript entry only.",
+      'codebook_status: copy instanceId; the node-script profile is ready when Node, ps and a supported system (not native Windows) are present, and each missing item is named. It needs no listener tool. The repository\'s tsx is checked at start when loader is tsx (the default for TypeScript entries); declaring loader "node" explicitly runs erasable TypeScript on Node 24+ without tsx.',
       'codebook://help/node-script (this resource): the configuration schema, the samples and these steps.',
       "codebook_sources, then codebook_source for the entry and the files to stop in: copy each path and its hash, and choose the stop lines from numberedText. Each stop is a line the script runs, in the package's own source.",
       'codebook_publish_book: publish the article whose node cites the stop sources; copy bookId, revision and the node id.',

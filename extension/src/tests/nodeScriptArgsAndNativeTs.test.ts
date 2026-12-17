@@ -9,8 +9,10 @@ import { test } from 'node:test'
 import {
   NODE_SCRIPT_HISTORY_DIRECTORY,
   PROCESS_OUTPUT_LIMIT_BYTES,
+  REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+  REPLAY_DEBUG_TRUNCATION_MARKER,
 } from '../constants'
-import { StudyError } from '../errors'
+import { ERROR_RECOVERY, StudyError } from '../errors'
 import type { NodeScriptConfiguration } from '../nodeScriptConfigSchemas'
 import { nodeScriptHelp } from '../nodeScriptHelp'
 import {
@@ -23,7 +25,10 @@ import { describeNodeScriptProfile } from '../nodeScriptProfile'
 import { nodeScriptStorageDescriptor } from '../nodeScriptStorageDescriptor'
 import { NodeHistoryStore } from '../nodeTestHistoryStore'
 import { createOwnedNodeScriptRun } from '../ownedNodeScriptRun'
-import type { ReplayDebugSnapshot } from '../replayDebugSchemas'
+import {
+  replayDebugSnapshotSchema,
+  type ReplayDebugSnapshot,
+} from '../replayDebugSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { buildNodeScriptHistoryHeader } from '../utils/buildNodeScriptHistoryHeader'
 import { captureProcessOutput } from '../utils/captureProcessOutput'
@@ -32,9 +37,14 @@ import {
   RUN_SCRIPT_LABEL,
 } from '../utils/createNodeScriptRunAsker'
 import {
+  formatCliArgsForModal,
+  formatRustBinArgsForModal,
+} from '../utils/formatRustBinArgsForModal'
+import {
   createCliArgKnownValueMask,
   createCliArgSanitizer,
 } from '../utils/maskRustBinArgValues'
+import { startNodeScriptHistory } from '../utils/startNodeScriptHistory'
 
 import { createManualClock } from './utils/createManualClock'
 import { defer } from './utils/defer'
@@ -1235,4 +1245,744 @@ test('nodeScriptProfile and nodeScriptHelp document native Node 24 TS, bounded a
     'shell: false',
   ])
     assert.ok(helpText.includes(phrase), `missing help phrase: ${phrase}`)
+})
+
+test('startNodeScriptHistory passes hidePathRoots and preserves frame.source.name, library metadata, and fact/unavailable keys under short CLI args', async (t) => {
+  // Arrange
+  const { repository } = await openServerRepository(t)
+  const instanceId = randomUUID()
+  const runId = randomUUID()
+  const studyId = `${instanceId}_${runId}`
+  const begun = await startNodeScriptHistory({
+    repository,
+    workspace: WORKSPACE,
+    args: ['s', '1', 'v'],
+    hideRoots: (text) => text.replaceAll('/private/root', '<workspace>'),
+    describeCause: String,
+    run: {
+      instanceId,
+      runId,
+      createdAtMs: Date.UTC(2026, 11, 17, 16, 0, 0),
+      packageRoot: '.',
+      entry: 'scripts/verify.mts',
+      loader: 'node',
+      declaredStops: [{ path: 'scripts/verify.mts', line: 3 }],
+      sourceHashes: [{ path: 'scripts/verify.mts', hash: SOURCE_HASH }],
+      library: { package: '@acme/lib-1', packageRoot: 'packages/lib' },
+      argCount: 3,
+    },
+  })
+  assert.ok('recorder' in begun)
+
+  // Act
+  begun.recorder.sink.libraryPrepared(5, {
+    package: '@acme/lib-1',
+    version: '1.2.3',
+    packageRoot: '/private/root/packages/lib',
+    revision: 'abc1234567890',
+    dirty: false,
+    packageManager: 'pnpm',
+    buildMs: 100,
+    packMs: 50,
+    tarballSha256: sha256('tarball'),
+    installedVersion: '1.0.0',
+  })
+  begun.recorder.sink.stop(10, { declaredStopIndex: 0 }, 1, {
+    path: 'scripts/verify.mts',
+    line: 3,
+    sourceHash: SOURCE_HASH,
+    frameName: 'verify',
+    facts: [{ path: 'status', mode: 'value', display: 's=1 v' }],
+    unavailable: ['value:result'],
+    snapshot: {
+      version: 1,
+      frames: [
+        {
+          name: 'verify',
+          line: 3,
+          column: 1,
+          source: {
+            name: 'scripts/verify.mts',
+            text: HANDLER_SOURCE_TEXT,
+            hash: SOURCE_HASH,
+            line: 3,
+          },
+          scopes: [{ name: 'Local', variables: [] }],
+        },
+      ],
+      variables: [],
+      limitations: [],
+    },
+  })
+  begun.recorder.sink.libraryObserved(15, {
+    loaded: true,
+    loadCount: 1,
+    otherCopyLoaded: true,
+    otherCopyPath: '/private/root/node_modules/lib-1/index.js',
+    observation: 'complete',
+  })
+  begun.recorder.sink.end(20, {
+    kind: 'exited',
+    exitCode: 0,
+    stopsReached: [0],
+    stopsNeverReached: [],
+  })
+  await begun.recorder.seal(undefined, 10_000)
+
+  const history = await repository.scriptHistories.read(studyId)
+  const prepared = history.entries.find(
+    (entry) => entry.type === 'library.prepared',
+  )
+  const observed = history.entries.find(
+    (entry) => entry.type === 'library.observed',
+  )
+  const stop = history.entries.find((entry) => entry.type === 'stop')
+
+  // Assert
+  assert.ok(prepared && prepared.type === 'library.prepared')
+  assert.equal(prepared.package, '@acme/lib-1')
+  assert.equal(prepared.version, '1.2.3')
+  assert.equal(prepared.packageRoot, '<workspace>/packages/lib')
+  assert.equal(prepared.revision, 'abc1234567890')
+  assert.equal(prepared.installedVersion, '1.0.0')
+
+  assert.ok(observed && observed.type === 'library.observed')
+  assert.equal(
+    observed.otherCopyPath,
+    '<workspace>/node_modules/lib-1/index.js',
+  )
+
+  assert.ok(stop && stop.type === 'stop')
+  assert.equal(
+    stop.debuggerSnapshot.frames[0]?.source?.name,
+    'scripts/verify.mts',
+  )
+  assert.deepEqual(stop.facts, { 'value:status': '[masked]=[masked] [masked]' })
+  assert.deepEqual(stop.unavailable, [
+    {
+      path: 'value:result',
+      reason: 'The debugger could not read this required value at the stop.',
+    },
+  ])
+})
+
+test('short CLI args matching truncation marker keep every replay snapshot field within 4096 chars without re-introducing secrets in view or events.jsonl', async (t) => {
+  // Arrange
+  const { repository } = await openServerRepository(t)
+  const instanceId = randomUUID()
+  const runId = randomUUID()
+  const studyId = `${instanceId}_${runId}`
+  const truncatedOf = (fill: string): string =>
+    fill.repeat(
+      REPLAY_DEBUG_TEXT_LIMIT_CHARS - REPLAY_DEBUG_TRUNCATION_MARKER.length,
+    ) + REPLAY_DEBUG_TRUNCATION_MARKER
+  // 4,096 chars without 'a'/'t'/'cat', carrying `{ cookie: 'x' }` at the start so `maskSavedDebugSnapshot` expands `'x'` -> `[masked]` past 4,096 and re-cuts with `'… [truncated]'`.
+  const expandableCredentialValue = `{ cookie: 'x', msg: '${'z'.repeat(4_072)}' }`
+  assert.equal(expandableCredentialValue.length, REPLAY_DEBUG_TEXT_LIMIT_CHARS)
+
+  const longSnapshot: ReplayDebugSnapshot = {
+    version: 1,
+    frames: [
+      {
+        name: truncatedOf('x'),
+        line: 3,
+        column: 1,
+        source: {
+          name: 'scripts/check.mts',
+          text: HANDLER_SOURCE_TEXT,
+          hash: SOURCE_HASH,
+          line: 3,
+        },
+        sourceUnavailable: truncatedOf('u'),
+        recordedLocation: {
+          name: truncatedOf('r'),
+          path: truncatedOf('p'),
+        },
+        unavailable: truncatedOf('f'),
+        scopes: [
+          {
+            name: truncatedOf('n'),
+            unavailable: truncatedOf('s'),
+            variables: [0, 1],
+          },
+        ],
+      },
+    ],
+    variables: [
+      {
+        name: truncatedOf('k'),
+        value: expandableCredentialValue,
+        type: truncatedOf('b'),
+        unavailable: truncatedOf('w'),
+        children: [],
+      },
+      {
+        name: 'plain',
+        value: truncatedOf('q'),
+        type: 'string',
+        children: [],
+      },
+    ],
+    limitations: [truncatedOf('l')],
+  }
+
+  const configuration = scriptConfig({ args: ['a', 't', 'cat'] })
+  const order: string[] = []
+  const clock = createManualClock()
+  const state: {
+    exit?: { exitCode: number | null; signal: NodeJS.Signals | null }
+    output: string
+  } = { output: '' }
+  const baseServer = fakeServer(order, {}, state)
+  const exitEvent = defer<{
+    exitCode: number | null
+    signal: NodeJS.Signals | null
+  }>()
+  const fakeProcess = Object.assign(baseServer, {
+    exitedEvent: () => state.exit,
+    whenExitEvent: () => exitEvent.promise,
+  })
+  let debugInstance: FakeNodeServerDebugger | undefined
+  let onFaultCalls = 0
+  let onAppendFailedCalls = 0
+  let recorder:
+    | Extract<
+        Awaited<ReturnType<typeof startNodeScriptHistory>>,
+        { recorder: unknown }
+      >['recorder']
+    | undefined
+
+  const run = createOwnedNodeScriptRun({
+    workspace: WORKSPACE,
+    configuration,
+    record: () => undefined,
+    citedSources: [],
+    runId,
+    onConfirmed: async () => {
+      const begun = await startNodeScriptHistory({
+        repository,
+        workspace: WORKSPACE,
+        args: configuration.args,
+        hideRoots: (text) => text,
+        describeCause: String,
+        onFault: () => {
+          onFaultCalls += 1
+        },
+        onAppendFailed: () => {
+          onAppendFailedCalls += 1
+        },
+        run: {
+          instanceId,
+          runId,
+          createdAtMs: Date.UTC(2026, 11, 17, 16, 10, 0),
+          packageRoot: '.',
+          entry: configuration.entry,
+          loader: configuration.loader,
+          declaredStops: [{ path: 'scripts/check.mts', line: 3 }],
+          sourceHashes: [{ path: 'scripts/check.mts', hash: SOURCE_HASH }],
+          argCount: configuration.args?.length,
+        },
+      })
+      assert.ok('recorder' in begun)
+      recorder = begun.recorder
+      return begun.recorder.sink
+    },
+    dependencies: {
+      clock: {
+        now: () => clock.now(),
+        set: (callback, delayMs) => {
+          const id = clock.setTimeout(callback, delayMs)
+          return (): void => clock.clearTimeout(id)
+        },
+      },
+      node: { executable: '/usr/bin/node', version: '24.23.0' },
+      createDebugger: (input) => {
+        debugInstance = new FakeNodeServerDebugger(input, order, {
+          capture: () => ({
+            path: 'scripts/check.mts',
+            line: 3,
+            sourceHash: SOURCE_HASH,
+            facts: [{ path: 'payload', mode: 'value', display: 'cat' }],
+            unavailable: [],
+            snapshot: longSnapshot,
+          }),
+        })
+        return debugInstance
+      },
+      resolveLaunch: async () => ({
+        packageRoot: WORKSPACE,
+        entry: `${WORKSPACE}/scripts/check.mts`,
+        loader: { kind: 'node' },
+      }),
+      resolveStops: async () => [
+        {
+          declaredStopIndex: 0,
+          path: 'scripts/check.mts',
+          file: `${WORKSPACE}/scripts/check.mts`,
+          line: 3,
+          column: 1,
+          hash: SOURCE_HASH,
+          inspections: [{ path: 'payload', mode: 'value', required: true }],
+        },
+      ],
+      confirmRun: async () => true,
+      launch: async () => fakeProcess,
+      signalGroup: () => undefined,
+      isGroupGone: () => true,
+      isProcessGone: () => true,
+      readProcessStart: async () => 'start-1',
+      readProcessCwd: async () => undefined,
+      readListeningPorts: async () => [],
+      rememberProcess: async () => undefined,
+      forgetProcess: async () => undefined,
+    },
+  })
+
+  // Act
+  await run.prepare()
+  debugInstance!.hit(0)
+  await settle()
+  const liveSnapshot = run.view().captures[0]?.snapshot
+  assert.ok(liveSnapshot)
+  await run.continue(run.view().pause!)
+  state.exit = { exitCode: 0, signal: null }
+  exitEvent.resolve(state.exit)
+  baseServer.exitNow(state.exit)
+  await until(
+    { run, onDidChange: run.onDidChange.bind(run) } as unknown as Parameters<
+      typeof until
+    >[0],
+    (view) => view.end !== undefined,
+  )
+  assert.ok(recorder)
+  await recorder.seal(undefined, 10_000)
+
+  const history = await repository.scriptHistories.read(studyId)
+  const summary = await repository.scriptHistories.summarize(studyId)
+  const persistedStop = history.entries.find((entry) => entry.type === 'stop')
+
+  // Assert — history sealed cleanly without ZodError writer failure, and every snapshot text field is bounded and free of re-introduced secrets.
+  assert.equal(onFaultCalls, 0)
+  assert.equal(onAppendFailedCalls, 0)
+  assert.ok(summary)
+  assert.equal(summary.verification, 'verified')
+  assert.equal(
+    summary.captureMissing.some(
+      (reason) => reason.code === 'SCRIPT_HISTORY_APPEND_FAILED',
+    ),
+    false,
+  )
+  assert.ok(persistedStop && persistedStop.type === 'stop')
+  assert.equal(
+    persistedStop.debuggerSnapshot.variables[0]?.value.startsWith(
+      '{ cookie: [masked], msg: ',
+    ),
+    true,
+  )
+  assert.equal(
+    persistedStop.debuggerSnapshot.variables[0]?.value.endsWith('…'),
+    true,
+  )
+  for (const [label, snapshot] of [
+    ['live view snapshot', liveSnapshot],
+    ['persisted events.jsonl snapshot', persistedStop.debuggerSnapshot],
+  ] as const) {
+    assert.doesNotThrow(
+      () => replayDebugSnapshotSchema.parse(snapshot),
+      `${label} failed replayDebugSnapshotSchema`,
+    )
+    const frame = snapshot.frames[0]!
+    const scope = frame.scopes[0]!
+    const textFields = [
+      frame.name,
+      frame.sourceUnavailable ?? '',
+      frame.recordedLocation?.name ?? '',
+      frame.recordedLocation?.path ?? '',
+      frame.unavailable ?? '',
+      scope.name,
+      scope.unavailable ?? '',
+      ...snapshot.variables.flatMap((variable) => [
+        variable.name,
+        variable.value,
+        variable.type ?? '',
+        variable.unavailable ?? '',
+      ]),
+      ...snapshot.limitations,
+    ]
+    for (const field of textFields) {
+      assert.ok(
+        field.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+        `${label} field overflowed 4096 chars: ${field.length}`,
+      )
+      assert.equal(
+        field.includes(REPLAY_DEBUG_TRUNCATION_MARKER),
+        false,
+        `${label} re-introduced truncation marker`,
+      )
+      assert.equal(
+        field.includes('cat'),
+        false,
+        `${label} leaked short arg "cat"`,
+      )
+      const withoutMaskTokens = field.replaceAll('[masked]', '')
+      assert.equal(
+        withoutMaskTokens.includes('a') || withoutMaskTokens.includes('t'),
+        false,
+        `${label} leaked short arg "a" or "t"`,
+      )
+    }
+  }
+})
+
+test('macOS /private/tmp symlink aliases of sensitive path CLI args are masked in events, StudyErrors, and heldPause', async () => {
+  // Arrange — arg uses `/private/tmp/...` (stored as `/private/tmp/...` and `<workspace>/...`), while runtime errors and events report the macOS `/tmp/...` alias.
+  const canonicalWorkspace = '/private/tmp/codebook-alias-repo'
+  const canonicalArgPath = '/private/tmp/codebook-alias-repo/secret-tenant.json'
+  const aliasEcho = '/tmp/codebook-alias-repo/secret-tenant.json'
+  const events: Array<{ type: string; detail: unknown }> = []
+  const clock = createManualClock()
+  const order: string[] = []
+  const state: {
+    exit?: { exitCode: number | null; signal: NodeJS.Signals | null }
+    output: string
+  } = { output: '' }
+  const server = fakeServer(order, {}, state)
+  let debugInstance: FakeNodeServerDebugger | undefined
+
+  const run = createOwnedNodeScriptRun({
+    workspace: canonicalWorkspace,
+    privateRoots: {
+      storage: [],
+      workspace: canonicalWorkspace,
+      home: '/private/tmp/codebook-home',
+    },
+    configuration: scriptConfig({ args: ['--key', canonicalArgPath] }),
+    record: (type, detail) => events.push({ type, detail }),
+    citedSources: [],
+    runId: 'alias-mask-run',
+    dependencies: {
+      clock: {
+        now: () => clock.now(),
+        set: (callback, delayMs) => {
+          const id = clock.setTimeout(callback, delayMs)
+          return (): void => clock.clearTimeout(id)
+        },
+      },
+      node: { executable: '/usr/bin/node', version: '24.23.0' },
+      createDebugger: (input) => {
+        debugInstance = new FakeNodeServerDebugger(input, order, {
+          resumeFails: new StudyError(
+            'RUNTIME_FAILED',
+            `cannot resume ${aliasEcho}`,
+            `cause at ${aliasEcho}`,
+            undefined,
+            undefined,
+            { nested: { file: aliasEcho }, sideEffects: 'unknown' },
+          ),
+        })
+        return debugInstance
+      },
+      resolveLaunch: async () => ({
+        packageRoot: canonicalWorkspace,
+        entry: `${canonicalWorkspace}/scripts/check.mts`,
+        loader: { kind: 'node' },
+      }),
+      resolveStops: async () => [
+        {
+          declaredStopIndex: 0,
+          path: 'scripts/check.mts',
+          file: `${canonicalWorkspace}/scripts/check.mts`,
+          line: 3,
+          column: 1,
+          hash: SOURCE_HASH,
+          inspections: [],
+        },
+      ],
+      confirmRun: async () => true,
+      launch: async () => server,
+      signalGroup: () => undefined,
+      isGroupGone: () => true,
+      isProcessGone: () => true,
+      readProcessStart: async () => 'start-1',
+      readProcessCwd: async () => undefined,
+      readListeningPorts: async () => [],
+      rememberProcess: async () => undefined,
+      forgetProcess: async () => undefined,
+    },
+  })
+
+  // Act
+  await run.prepare()
+  debugInstance!.hit(0)
+  await settle()
+  const pause = run.view().pause
+  assert.ok(pause)
+  const continueError = await run
+    .continue(pause)
+    .catch((error: unknown) => error)
+  debugInstance!.learnerPause(`paused near ${aliasEcho}`)
+  await settle()
+  const heldReason = run.view().heldPause?.reason ?? ''
+  await run.stop()
+
+  // Assert
+  assert.ok(continueError instanceof StudyError)
+  const serializedEvents = JSON.stringify(events)
+  const serializedError = JSON.stringify({
+    message: continueError.message,
+    causeDetail: continueError.causeDetail,
+    details: continueError.details,
+  })
+  for (const surface of [serializedEvents, serializedError, heldReason]) {
+    assert.equal(surface.includes('secret-tenant.json'), false, surface)
+    assert.equal(surface.includes('/tmp/codebook-alias-repo'), false, surface)
+    assert.equal(surface.includes('[masked]'), true, surface)
+  }
+  assert.equal(continueError.details?.sideEffects, 'unknown')
+})
+
+test('formatCliArgsForModal and formatRustBinArgsForModal escape C1 and Unicode bidi controls as \\uXXXX while preserving normal Unicode', () => {
+  // Arrange
+  const bidiAndC1Args = [
+    `safe\u{202E}evil`,
+    `--name=pre\u{061C}\u{200E}\u{200F}\u{202A}\u{2066}\u{2069}post`,
+    '--',
+    `c1\u{0080}\u{0085}\u{009B}\u{009F}日本語`,
+  ]
+  const rawControlPattern =
+    /[\u{80}-\u{9F}\u{61C}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2066}-\u{2069}]/u
+
+  // Act
+  const scriptPreview = formatCliArgsForModal(bidiAndC1Args, (text) => text, {
+    errorCode: 'NODE_SCRIPT_SOURCE_REFUSED',
+  })
+  const rustPreview = formatRustBinArgsForModal(bidiAndC1Args, (text) => text)
+
+  // Assert
+  for (const preview of [scriptPreview, rustPreview]) {
+    assert.equal(rawControlPattern.test(preview), false, preview)
+    for (const escape of [
+      '\\u202e',
+      '\\u061c',
+      '\\u200e',
+      '\\u200f',
+      '\\u202a',
+      '\\u2066',
+      '\\u2069',
+      '\\u0080',
+      '\\u0085',
+      '\\u009b',
+      '\\u009f',
+    ])
+      assert.ok(preview.includes(escape), `missing ${escape} in ${preview}`)
+    assert.ok(preview.includes('日本語'))
+  }
+})
+
+test('ERROR_RECOVERY.NODE_SCRIPT_SOURCE_REFUSED and nodeScriptHelp align on loader "node" for erasable TS and args-preview-too-long', () => {
+  // Arrange / Act
+  const help = nodeScriptHelp()
+  const refused = ERROR_RECOVERY.NODE_SCRIPT_SOURCE_REFUSED
+
+  // Assert
+  assert.equal(help.codes[0]?.code, 'NODE_SCRIPT_SOURCE_REFUSED')
+  assert.equal(help.codes[0]?.recovery, refused)
+  assert.ok(refused.includes('args-preview-too-long'))
+  assert.ok(refused.includes('loader "node"'))
+  assert.equal(
+    refused.includes(
+      "a TypeScript entry runs only through the repository's own tsx",
+    ),
+    false,
+  )
+  assert.equal(
+    refused.includes(
+      'A TypeScript entry declared with loader node is refused earlier as INVALID_CONFIGURATION',
+    ),
+    false,
+  )
+  assert.ok(help.walkthrough[0]?.includes('loader "node"'))
+  assert.equal(Object.keys(help.samples).length, 4)
+})
+
+test('dead sensitiveArgValues getter and unused CliArgKnownValueMask.forms are absent while unavailable inspection metadata stays unmasked under 1-char args', async (t) => {
+  // Arrange
+  const { repository } = await openServerRepository(t)
+  const instanceId = randomUUID()
+  const runId = randomUUID()
+  const studyId = `${instanceId}_${runId}`
+  const configuration = scriptConfig({ args: ['v', 'e'] })
+  const mask = createCliArgKnownValueMask(
+    (text) => text,
+    ['v', 'e'],
+    WORKSPACE,
+    () => undefined,
+  )
+  assert.ok(mask)
+
+  const order: string[] = []
+  const clock = createManualClock()
+  const state: {
+    exit?: { exitCode: number | null; signal: NodeJS.Signals | null }
+    output: string
+  } = { output: '' }
+  const baseServer = fakeServer(order, {}, state)
+  const exitEvent = defer<{
+    exitCode: number | null
+    signal: NodeJS.Signals | null
+  }>()
+  const fakeProcess = Object.assign(baseServer, {
+    exitedEvent: () => state.exit,
+    whenExitEvent: () => exitEvent.promise,
+  })
+  let debugInstance: FakeNodeServerDebugger | undefined
+  let onFaultCalls = 0
+  let onAppendFailedCalls = 0
+  let recorder:
+    | Extract<
+        Awaited<ReturnType<typeof startNodeScriptHistory>>,
+        { recorder: unknown }
+      >['recorder']
+    | undefined
+
+  const run = createOwnedNodeScriptRun({
+    workspace: WORKSPACE,
+    configuration,
+    record: () => undefined,
+    citedSources: [],
+    runId,
+    onConfirmed: async () => {
+      const begun = await startNodeScriptHistory({
+        repository,
+        workspace: WORKSPACE,
+        args: configuration.args,
+        hideRoots: (text) => text,
+        describeCause: String,
+        onFault: () => {
+          onFaultCalls += 1
+        },
+        onAppendFailed: () => {
+          onAppendFailedCalls += 1
+        },
+        run: {
+          instanceId,
+          runId,
+          createdAtMs: Date.UTC(2026, 11, 17, 16, 20, 0),
+          packageRoot: '.',
+          entry: configuration.entry,
+          loader: configuration.loader,
+          declaredStops: [{ path: 'scripts/check.mts', line: 3 }],
+          sourceHashes: [{ path: 'scripts/check.mts', hash: SOURCE_HASH }],
+          argCount: configuration.args?.length,
+        },
+      })
+      assert.ok('recorder' in begun)
+      recorder = begun.recorder
+      return begun.recorder.sink
+    },
+    dependencies: {
+      clock: {
+        now: () => clock.now(),
+        set: (callback, delayMs) => {
+          const id = clock.setTimeout(callback, delayMs)
+          return (): void => clock.clearTimeout(id)
+        },
+      },
+      node: { executable: '/usr/bin/node', version: '24.23.0' },
+      createDebugger: (input) => {
+        debugInstance = new FakeNodeServerDebugger(input, order, {
+          capture: () => ({
+            path: 'scripts/check.mts',
+            line: 3,
+            sourceHash: SOURCE_HASH,
+            facts: [],
+            unavailable: ['value:result'],
+            snapshot: {
+              version: 1,
+              frames: [
+                {
+                  name: 'main',
+                  line: 3,
+                  column: 1,
+                  source: {
+                    name: 'scripts/check.mts',
+                    text: HANDLER_SOURCE_TEXT,
+                    hash: SOURCE_HASH,
+                    line: 3,
+                  },
+                  scopes: [{ name: 'Local', variables: [] }],
+                },
+              ],
+              variables: [],
+              limitations: [],
+            },
+          }),
+        })
+        return debugInstance
+      },
+      resolveLaunch: async () => ({
+        packageRoot: WORKSPACE,
+        entry: `${WORKSPACE}/scripts/check.mts`,
+        loader: { kind: 'node' },
+      }),
+      resolveStops: async () => [
+        {
+          declaredStopIndex: 0,
+          path: 'scripts/check.mts',
+          file: `${WORKSPACE}/scripts/check.mts`,
+          line: 3,
+          column: 1,
+          hash: SOURCE_HASH,
+          inspections: [{ path: 'result', mode: 'value', required: true }],
+        },
+      ],
+      confirmRun: async () => true,
+      launch: async () => fakeProcess,
+      signalGroup: () => undefined,
+      isGroupGone: () => true,
+      isProcessGone: () => true,
+      readProcessStart: async () => 'start-1',
+      readProcessCwd: async () => undefined,
+      readListeningPorts: async () => [],
+      rememberProcess: async () => undefined,
+      forgetProcess: async () => undefined,
+    },
+  })
+
+  // Act
+  await run.prepare()
+  debugInstance!.hit(0)
+  await settle()
+  const liveUnavailable = run.view().captures[0]?.unavailable
+  await run.continue(run.view().pause!)
+  state.exit = { exitCode: 0, signal: null }
+  exitEvent.resolve(state.exit)
+  baseServer.exitNow(state.exit)
+  await until(
+    { run, onDidChange: run.onDidChange.bind(run) } as unknown as Parameters<
+      typeof until
+    >[0],
+    (view) => view.end !== undefined,
+  )
+  assert.ok(recorder)
+  await recorder.seal(undefined, 10_000)
+
+  const history = await repository.scriptHistories.read(studyId)
+  const persistedStop = history.entries.find((entry) => entry.type === 'stop')
+
+  // Assert — dead surfaces removed, knownValues.forms() still works, zero sink faults, and unavailable metadata stays intact.
+  assert.equal(onFaultCalls, 0)
+  assert.equal(onAppendFailedCalls, 0)
+  assert.equal('sensitiveArgValues' in run, false)
+  assert.equal('forms' in mask, false)
+  assert.equal(mask.knownValues.forms?.().includes('v'), true)
+  const expectedUnavailable = [
+    {
+      path: 'value:result',
+      reason: 'The debugger could not read this required value at the stop.',
+    },
+  ]
+  assert.deepEqual(liveUnavailable, expectedUnavailable)
+  assert.ok(persistedStop && persistedStop.type === 'stop')
+  assert.deepEqual(persistedStop.unavailable, expectedUnavailable)
 })
