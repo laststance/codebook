@@ -18,6 +18,8 @@ export const REQUIRED_PACKAGE_FILES = [
   'dist/viteLauncher.js',
   'dist/bunInspectorBootstrap.js',
   'dist/bunTestBootstrap.js',
+  'dist/nodeNativeTestBootstrap.js',
+  'dist/nodeNativeTestReporter.js',
   'dist/nodeRequestContext.js',
   'dist/baselineTierOff.js',
   'dist/build.json',

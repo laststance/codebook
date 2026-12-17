@@ -1,7 +1,5 @@
 import {
   NODE_SCRIPT_HISTORY_DIRECTORY,
-  NODE_SCRIPT_HISTORY_FORMAT_VERSION,
-  NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION,
   NODE_SERVER_HISTORY_LIMIT_BYTES,
   NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
 } from './constants'
@@ -15,6 +13,7 @@ import {
 } from './nodeRunStorageParts'
 import {
   nodeScriptHistoryEntrySchema,
+  nodeScriptHistoryHeaderFormatOf,
   nodeScriptHistoryHeaderSchema,
   nodeScriptHistorySealSchema,
   type NodeScriptHistoryEntry,
@@ -107,13 +106,13 @@ export const nodeScriptStorageDescriptor: HistoryStorageDescriptor<NodeScriptHis
       nodeScriptLearningMaterialSchema,
       nodeScriptLearningMaterialContentSchema,
     ),
-    // A header that declares its library is a `library` run's (format 2); every other run keeps format 1, which older versions read.
+    // A header with positive `argCount` uses format 3 (optionally with `library`); a run with `library` and no args uses format 2; every other run keeps format 1, which older versions read.
     stampHeader: (input) => ({
       ...input,
-      formatVersion:
-        'library' in input && input.library !== undefined
-          ? NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION
-          : NODE_SCRIPT_HISTORY_FORMAT_VERSION,
+      formatVersion: nodeScriptHistoryHeaderFormatOf({
+        library: 'library' in input ? input.library : undefined,
+        argCount: 'argCount' in input ? input.argCount : undefined,
+      }),
     }),
     parseHeader: (value) => nodeScriptHistoryHeaderSchema.parse(value),
     parseSeal: (value) => nodeScriptHistorySealSchema.parse(value),

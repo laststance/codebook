@@ -280,7 +280,7 @@ function classifyArgForMasking(
  * extractSensitiveCliArgValues(['--token', 'tok-123', '--fast']) // => Set { 'tok-123' }
  * ```
  */
-export function extractSensitiveCliArgValues(
+function extractSensitiveCliArgValues(
   args: readonly string[],
   workspace?: string,
 ): ReadonlySet<string> {
@@ -314,7 +314,7 @@ const ROOT_PLACEHOLDERS = new Set(['<workspace>', '~', '<storage>'])
  * // => Set { '/repo/secret', '<workspace>/secret' }
  * ```
  */
-export function expandCliArgMaskValues(
+function expandCliArgMaskValues(
   hideRoots: (text: string) => string,
   args: readonly string[],
   workspace?: string,

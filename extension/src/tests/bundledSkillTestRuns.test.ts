@@ -153,7 +153,7 @@ test("the bundled skill declares bun-test for a test on Bun's test runner only w
   )
   assert.match(
     skill,
-    /\*\*Test runs\.\*\*[^\n]*for a test whose runner is neither, say that this version does not run it and do not substitute a source-only answer as if it were observed/,
+    /\*\*Test runs\.\*\*[^\n]*for a test whose runner is none of these, say that this version does not run it and do not substitute a source-only answer as if it were observed/,
   )
 })
 

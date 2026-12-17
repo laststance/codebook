@@ -16,13 +16,10 @@ export const NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE =
 /** Bundled filename of the `--import` preload for `adapter: "node-native"`. */
 export const NODE_NATIVE_TEST_BOOTSTRAP_FILE_NAME = 'nodeNativeTestBootstrap.js'
 
-/** Bundled filename of the zero-dep NDJSON `--test-reporter` for `adapter: "node-native"`. */
-export const NODE_NATIVE_TEST_REPORTER_FILE_NAME = 'nodeNativeTestReporter.js'
-
 /** Absolute path to the compiled `nodeNativeTestBootstrap.js` beside this module (in both `dist/` and packaged VSIX `dist/extension.js`). */
 export const NODE_NATIVE_TEST_BOOTSTRAP = join(
   __dirname,
-  NODE_NATIVE_TEST_BOOTSTRAP_FILE_NAME,
+  'nodeNativeTestBootstrap.js',
 )
 
 /** `file://` URL passed to Node's `--import` for `nodeNativeTestBootstrap.js`. */
@@ -33,7 +30,7 @@ export const NODE_NATIVE_TEST_BOOTSTRAP_URL = pathToFileURL(
 /** Absolute path to the compiled `nodeNativeTestReporter.js` beside this module (in both `dist/` and packaged VSIX `dist/extension.js`). */
 export const NODE_NATIVE_TEST_REPORTER = join(
   __dirname,
-  NODE_NATIVE_TEST_REPORTER_FILE_NAME,
+  'nodeNativeTestReporter.js',
 )
 
 /** `file://` URL passed to Node's `--test-reporter=` for `nodeNativeTestReporter.js`. */

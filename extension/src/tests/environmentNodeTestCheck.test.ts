@@ -245,9 +245,11 @@ test('a start refused for an unreadable or outside Vitest is planned once the le
       run.citedSources,
       CONTROL,
     ).then(
-      // A vitest-node configuration is planned with Vitest's plan; the Bun plan has no Vitest root.
+      // A vitest-node configuration is planned with Vitest's plan; Bun and node-native plans have no Vitest root.
       (plan) =>
-        plan.runner === 'bun-test' ? plan.runner : plan.summary.vitestRoot,
+        plan.runner === 'bun-test' || plan.runner === 'node-native'
+          ? plan.runner
+          : plan.summary.vitestRoot,
       (error: unknown) => refusalOf(error).message,
     )
 

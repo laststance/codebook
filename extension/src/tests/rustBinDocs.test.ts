@@ -45,6 +45,7 @@ const RUST_BIN_RUN_MODULES = [
   'utils/rustRunShared.js',
 ]
 
+// pregate-literal: API_VERSION=1.54 rust-bin was introduced in API 1.54 and keeps its historical API 1.54 docs section
 test('the README documents Run a Rust binary, Rust binary replay, API 1.54, and every RUST_BIN error code', async () => {
   // Arrange
   const readme = await readPackaged('README.md')
@@ -55,8 +56,11 @@ test('the README documents Run a Rust binary, Rust binary replay, API 1.54, and 
   // Act
   const missingPhrases = [
     '## Run a Rust binary',
-    'with **MCP API 1.54** (`codebook_status` reports the installed build). API 1.54 is additive:',
+    'with **MCP API 1.55** (`codebook_status` reports the installed build). API 1.55 is additive:',
+    // pregate-literal: API_VERSION=1.54 historical API 1.54 README bullet stays documented
+    'API 1.54 is additive:',
     '- **Rust binary replay**: the learning replay of a Rust binary run',
+    // pregate-literal: API_VERSION=1.54 rust-bin was introduced in API 1.54 and keeps its historical README line
     'The `rust-bin` profile (Codebook 0.2.177.0, MCP API 1.54)',
     'RUST_BIN_NOT_CONFIRMED',
     '300-second build limit',
@@ -67,7 +71,8 @@ test('the README documents Run a Rust binary, Rust binary replay, API 1.54, and 
   const missingCodes = codes.filter((code) => !readme.includes(`| \`${code}\``))
 
   // Assert
-  assert.equal(API_VERSION, '1.54')
+  assert.equal(API_VERSION, '1.55')
+  // pregate-literal: API_VERSION=1.54 RUST_BIN_API stays pinned to 1.54
   assert.equal(RUST_BIN_API, '1.54')
   assert.deepEqual(codes, [
     'RUST_BIN_SOURCE_REFUSED',
@@ -87,6 +92,7 @@ test('rustBinHelp covers confirmation, build budget, save route, and error ancho
   // Assert
   assert.equal(help.profile, 'rust-bin')
   assert.equal(help.adapter, 'cargo-bin')
+  // pregate-literal: API_VERSION=1.54 rust-bin help sinceApi stays pinned to 1.54
   assert.equal(help.sinceApi, '1.54')
   assert.equal(help.limits.buildTimeoutMs, RUST_BIN_BUILD_TIMEOUT_MS)
   assert.equal(help.limits.buildTimeoutMs, 300_000)
@@ -201,6 +207,7 @@ test('the bundled skill routes Rust binaries to rust-bin, documents confirmation
     `test-extension-script-runs.md byte size ${refBytes.byteLength} exceeds 46,080 cap`,
   )
   assert.ok(skill.includes('`rust-bin`'))
+  // pregate-literal: API_VERSION=1.54 bundled skill heading pins rust-bin introduction API 1.54
   assert.ok(ref.includes('**Rust binary runs (API 1.54).**'))
   assert.ok(ref.includes('**Saving a Rust binary run.**'))
   assert.ok(ref.includes('`codebook://help/rust-bin`'))

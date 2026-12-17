@@ -247,13 +247,13 @@ export type NodeScriptHistoryHeaderDraft = Omit<
  * ```
  */
 export function nodeScriptHistoryHeaderFormatOf(input: {
-  library?: NodeScriptHistoryLibrary
-  argCount?: number
+  library?: unknown
+  argCount?: unknown
 }):
   | typeof NODE_SCRIPT_HISTORY_FORMAT_VERSION
   | typeof NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION
   | typeof NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION {
-  if (input.argCount !== undefined && input.argCount > 0)
+  if (typeof input.argCount === 'number' && input.argCount > 0)
     return NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION
   if (input.library !== undefined)
     return NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION

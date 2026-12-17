@@ -85,6 +85,7 @@ import { nodeServerMachineGaps } from './utils/nodeServerMachineGaps'
 import type { NodeServerOrphanStore } from './utils/nodeServerOrphanRecords'
 import { nodeTestVitestFailure } from './utils/nodeTestVitestFailure'
 import { planBunTestExecution } from './utils/planBunTestExecution'
+import { planNodeNativeTestExecution } from './utils/planNodeNativeTestExecution'
 import {
   planNodeTestExecution,
   type NodeTestRunPlan,
@@ -115,6 +116,22 @@ export interface StudyPresentation {
     signal?: AbortSignal,
   ) => Promise<OutputTerminalPlacement>
   revealSource(snapshot: RuntimeSnapshot, path: string): Promise<boolean>
+}
+
+/** Ends an `adapter: "node-native"` start that was stopped or passed its preparation deadline before the run's history begins. */
+function assertNodeNativeTestPreparationActive(
+  control: Pick<NodeTestPreparationControl, 'signal' | 'deadlineAt' | 'now'>,
+  testFile: string,
+): void {
+  const stopped = control.signal.aborted
+  if (!stopped && control.now() < control.deadlineAt) return
+  throw new StudyError(
+    'RUNTIME_FAILED',
+    "The node-test run ended before its first stop: its preparation ended before Codebook launched Node's built-in test runner.",
+    stopped
+      ? `node-test's start of ${testFile} was stopped before Codebook launched node --test.`
+      : `node-test's preparation deadline passed before Codebook could plan ${testFile} on node --test.`,
+  )
 }
 
 /** Builds optional left-column output-terminal dependencies when editor presentation is wired; called by {@link createEnvironment} for non-page Node runs. */
@@ -384,9 +401,9 @@ export async function createEnvironment(
   }
   /**
    * Refuses a node-test run whose prerequisites for its plan are missing, or whose window's workspace changed, before anything is created; called by the node-test run factory.
-   * A Vitest plan needs the editor's prerequisites and the external Node, which lists and runs Vitest ({@link requireNodeRunPrerequisites}). A Bun plan runs on the learner's Bun, which its pre-history check found, and needs the editor's prerequisites alone: no Node is looked up.
+   * Vitest and `node-native` plans need the editor's prerequisites and the external Node ({@link requireNodeRunPrerequisites}). A Bun plan runs on the learner's Bun, which its pre-history check found, and needs the editor's prerequisites alone: no Node is looked up.
    * @param plan - The run's plan from its pre-history check.
-   * @returns The Node executable the owned run gets: the external Node for a Vitest plan, {@link BUN_RUN_NODE_EXECUTABLE} for a Bun plan.
+   * @returns The Node executable the owned run gets: the external Node for Vitest and `node-native` plans, {@link BUN_RUN_NODE_EXECUTABLE} for a Bun plan.
    * @throws `PREREQUISITE_MISSING` naming every gap (the workspace's identity among the editor's); `STALE_INSTANCE` after a workspace change during the Node lookup.
    * @example await requireNodeTestRunPrerequisites(bunPlan) // => '' in the trusted window that still has the workspace open
    */
@@ -907,10 +924,33 @@ export async function createEnvironment(
         assertBunTestPreparationActive(control, configuration.testFile)
         return plan
       }
+      // A node-native test runs on the external Node 24+ in its nearest package working folder, with no Vitest search or Bun lookup.
+      if (configuration.adapter === 'node-native') {
+        assertNodeNativeTestPreparationActive(control, configuration.testFile)
+        const plan = await planNodeNativeTestExecution({
+          root,
+          testFile,
+          signal: control.signal,
+        }).catch((error: unknown) => {
+          assertNodeNativeTestPreparationActive(control, configuration.testFile)
+          throw error
+        })
+        assertNodeNativeTestPreparationActive(control, configuration.testFile)
+        return plan
+      }
       return planNodeTestExecution({
         root,
         testFile,
         declaredTestFile: configuration.testFile,
+        ...(configuration.config !== undefined
+          ? { config: configuration.config }
+          : {}),
+        ...(configuration.project !== undefined
+          ? { project: configuration.project }
+          : {}),
+        ...(configuration.packageRoot !== undefined
+          ? { packageRoot: configuration.packageRoot }
+          : {}),
         // The Node executable is looked up only when a root claim lists from the root.
         listRootClaim: async (request) =>
           listVitestForRootClaim(request, {
@@ -995,6 +1035,10 @@ export async function createEnvironment(
       history?: NodeScriptHistorySink,
       privateRoots?: CauseRoots,
       traceUri?: string,
+      onConfirmed?: () =>
+        | Promise<NodeScriptHistorySink | undefined>
+        | NodeScriptHistorySink
+        | undefined,
     ) {
       const node = await resolveExternalNode(
         await requireNodeRunPrerequisites('the Node script run'),
@@ -1014,6 +1058,7 @@ export async function createEnvironment(
         citedSources,
         runId,
         history,
+        onConfirmed,
         traceUri,
         ...(privateRoots ? { privateRoots } : {}),
         ...outputTerminalOptions(presentation),

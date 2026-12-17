@@ -8,8 +8,8 @@ import { COMPILED_DIRECTORIES } from './packageConstants.mjs'
 /** Inventories actual emitted inputs, bundled dependency notices and native externals before a VSIX can be staged. @example await inspectBundle(metafile, repository, capturedInputs) */
 export async function inspectBundle(metafile, repository, capturedInputs) {
   const outputs = Object.values(metafile.outputs)
-  // Ten entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun test bootstrap, the node request-context preload and the baseline switch.
-  if (outputs.length < 1 || outputs.length > 10)
+  // Twelve entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the node request-context preload and the baseline switch.
+  if (outputs.length < 1 || outputs.length > 12)
     throw new Error('Unexpected JavaScript bundle count.')
   const imports = outputs.flatMap((output) => output.imports)
   const externals = [...new Set(imports.map((value) => value.path))].sort()
@@ -69,6 +69,24 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       output.imports.some((value) => !isBuiltin(value.path))
     )
       throw new Error('Bun test bootstrap contains a non-built-in import.')
+  // The Node-native test bootstrap runs inside the learner's `node --test` (`--import`), where only Node's built-in modules exist.
+  for (const [path, output] of Object.entries(metafile.outputs))
+    if (
+      basename(path) === 'nodeNativeTestBootstrap.js' &&
+      output.imports.some((value) => !isBuiltin(value.path))
+    )
+      throw new Error(
+        'Node-native test bootstrap contains a non-built-in import.',
+      )
+  // The Node-native test NDJSON reporter runs inside the learner's `node --test` (`--test-reporter=`), where only Node's built-in modules exist.
+  for (const [path, output] of Object.entries(metafile.outputs))
+    if (
+      basename(path) === 'nodeNativeTestReporter.js' &&
+      output.imports.some((value) => !isBuiltin(value.path))
+    )
+      throw new Error(
+        'Node-native test reporter contains a non-built-in import.',
+      )
   // The request-context preload runs inside the learner's Node (`node --import`), where only Node's built-in modules exist.
   for (const [path, output] of Object.entries(metafile.outputs))
     if (

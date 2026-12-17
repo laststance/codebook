@@ -827,7 +827,7 @@ export interface StudyEnvironment {
     >
   }>
   /**
-   * The prerequisites a node-test start waits on, by the configuration's adapter: the editor's own and the bundled debugger, and for `vitest-node` also the external Node, never the repository-wide Vitest search, since the start checks the cited test's own Vitest (or a `bun-test` start the learner's Bun) before its history begins. A `bun-test` run runs on Bun alone and never needs the external Node. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}.
+   * The prerequisites a node-test start waits on, by the configuration's adapter: the editor's own and the bundled debugger, and for `vitest-node` and `node-native` also the external Node, never the repository-wide Vitest search, since the start checks the cited test's own Vitest (or a `bun-test` start the learner's Bun, or a `node-native` start its working folder) before its history begins. A `bun-test` run runs on Bun alone and never needs the external Node. Environments without it make the start wait on {@link StudyEnvironment.prerequisites}.
    * @param adapter - The adapter the start's configuration declares.
    */
   nodeTestStartPrerequisites?(
@@ -869,11 +869,11 @@ export interface StudyEnvironment {
     control?: RuntimeControl,
   ): Promise<StudyRuntime>
   /**
-   * Checks the files a node-test configuration names against the opened repository and the editor's open documents of the cited sources ({@link checkNodeTestFiles}), then plans the run before its history begins: for `vitest-node` its Vitest root, the root claim, its Vitest and its filter ({@link planNodeTestExecution}), for `bun-test` its working folder and the learner's Bun ({@link planBunTestExecution}); a refusal ends the run with its typed error and records nothing.
+   * Checks the files a node-test configuration names against the opened repository and the editor's open documents of the cited sources ({@link checkNodeTestFiles}), then plans the run before its history begins: for `vitest-node` its Vitest root, optional explicit `config`/`project`/`packageRoot`, root claim, Vitest and filter ({@link planNodeTestExecution}), for `bun-test` its working folder and the learner's Bun ({@link planBunTestExecution}), and for `node-native` its nearest package working folder ({@link planNodeNativeTestExecution}); a refusal ends the run with its typed error and records nothing.
    * @param citedSources - The article's text of every source the selected node cites; an open editor document with other text refuses the start.
    * @param control - The start's cancellation, its preparation deadline and who hears of an unreleased root listing ({@link NodeTestPreparationControl}).
    * @returns The execution plan the run launches with.
-   * @throws The typed refusal of a path that is not a file, a changed source or a changed test file, a test file written for the other test runner, a cited source open in the editor with other text, every refusal of the plan's Vitest rules, a missing, unreadable or older Bun of a `bun-test` run (`PREREQUISITE_MISSING`), and a `bun-test` start that was stopped or passed its preparation deadline before or while Bun was looked up (`RUNTIME_FAILED`).
+   * @throws The typed refusal of a path that is not a file, a changed source or a changed test file, a test file written for another test runner, a cited source open in the editor with other text, every refusal of the plan's Vitest rules, a missing, unreadable or older Bun of a `bun-test` run (`PREREQUISITE_MISSING`), and a start that was stopped or passed its preparation deadline before planning finished (`RUNTIME_FAILED`).
    */
   checkNodeTestFiles?(
     configuration: NodeTestConfiguration,
@@ -909,14 +909,15 @@ export interface StudyEnvironment {
     registerLearnerSecrets?: (values: Iterable<string>) => Promise<number>,
   ): Promise<NodeServerRuntime>
   /**
-   * Creates the node-script run of a parsed configuration ({@link NodeScriptRuntime}); its {@link NodeScriptRuntime.prepare} checks the source, asks the learner to confirm, then spawns and attaches. Environments without it read node-script as not ready.
+   * Creates the node-script run of a parsed configuration ({@link NodeScriptRuntime}); its {@link NodeScriptRuntime.prepare} checks the source, asks the learner to confirm, invokes `onConfirmed` lazily to create the `node-scripts.v1/` history only after explicit consent, then spawns and attaches. Environments without it read node-script as not ready.
    * @param configuration - The strictly parsed node-script configuration.
    * @param record - Journals the run's whitelisted events.
    * @param citedSources - The article's text of every source the selected node cites; an open editor document with other text refuses the start.
    * @param runId - The service's run id, named in the dialog and the debug session.
-   * @param history - Where the run reports what it records for a saved script replay; absent when no history started.
+   * @param history - Where the run reports what it records for a saved script replay; absent when started lazily via `onConfirmed` or when no history started.
    * @param privateRoots - The service's private roots, hidden in the script's output.
    * @param traceUri - Where an unexpected failure points the chat to reconcile what the script did.
+   * @param onConfirmed - Lazy post-confirmation hook starting `node-scripts.v1/` history only after **Run once** is confirmed, so Cancel/timeout creates zero history directory on disk.
    */
   createNodeScriptRun?(
     configuration: NodeScriptConfiguration,
@@ -926,6 +927,10 @@ export interface StudyEnvironment {
     history?: NodeScriptHistorySink,
     privateRoots?: CauseRoots,
     traceUri?: string,
+    onConfirmed?: () =>
+      | Promise<NodeScriptHistorySink | undefined>
+      | NodeScriptHistorySink
+      | undefined,
   ): Promise<NodeScriptRuntime>
   /**
    * Creates the rust-test run of a parsed configuration ({@link RustTestRuntime}); its {@link RustTestRuntime.prepare} checks the toolchain, compiles the declared test and launches it under Codebook's `codebook-lldb` debugger. Environments without it read rust-test as not ready.

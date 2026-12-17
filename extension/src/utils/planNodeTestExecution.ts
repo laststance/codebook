@@ -70,8 +70,8 @@ export type NodeTestExecutionPlan = {
   explicitPackageRoot?: string
 }
 
-/** The plan of one node-test run for existing Vitest/Bun environment callers (`@c183-integrator` widens this alias to {@link NodeTestAnyRunPlan} when wiring `environment.ts` and `environmentNodeTestCheck.test.ts`). */
-export type NodeTestRunPlan = NodeTestExecutionPlan | BunTestExecutionPlan
+/** The plan of one node-test run across all supported runners (`vitest-node`, `bun-test`, and `node-native`). */
+export type NodeTestRunPlan = NodeTestAnyRunPlan
 
 /** Full union of all node-test execution plans including `adapter: "node-native"` ({@link NodeNativeTestExecutionPlan}), accepted by {@link OwnedNodeTestRun}. */
 export type NodeTestAnyRunPlan =

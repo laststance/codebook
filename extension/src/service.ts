@@ -114,6 +114,7 @@ import { nodeTestLearningMaterialContentSchema } from './nodeTestHistorySchemas'
 import type { NodeTestLearningMaterialContent } from './nodeTestHistorySchemas'
 import type { NodeTestHistoryStore } from './nodeTestHistoryStore'
 import type { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
+import { NODE_NATIVE_TEST_API } from './nodeTestNativeConstants'
 import type {
   OperationsConfirmationSetting,
   OperationsConfirmationState,
@@ -775,6 +776,29 @@ function isNodeServerRecord(
  * @returns The fields for a node-script run; none for another profile.
  * @example nodeScriptRecordFields('node-script').nodeEvents // => []
  */
+/** Reports whether a `node-test` adapter carries post-run report attribution withdrawal (`unattributedStops` / `stops-unattributed`, header versions 3 and 4). */
+function isReportAttributedNodeTestAdapter(
+  adapter: NodeTestConfiguration['adapter'] | undefined,
+): boolean {
+  return adapter === 'bun-test' || adapter === 'node-native'
+}
+
+/** Names the test runner's report in a `node-test` completion error. */
+function nodeTestReportLabel(
+  adapter: NodeTestConfiguration['adapter'] | undefined,
+): string {
+  if (adapter === 'bun-test') return "Bun's test report"
+  if (adapter === 'node-native') return "Node's test report"
+  return "Vitest's test report"
+}
+
+/** Returns `{ argCount }` for a `node-script` history header when bounded CLI `args` are declared, or `{}` when omitted/empty so plain runs keep format 1/2. */
+function nodeScriptArgCountField(
+  args: readonly string[] | undefined,
+): { argCount: number } | Record<string, never> {
+  return args && args.length > 0 ? { argCount: args.length } : {}
+}
+
 function nodeScriptRecordFields(profile: string) {
   return profile === NODE_SCRIPT_PROFILE
     ? {
@@ -1880,7 +1904,7 @@ export class StudyService {
         {
           id: NODE_TEST_PROFILE,
           title: 'Repository Node test',
-          description: `Run one cited repository test (Vitest on Node, or Bun's test runner from API ${BUN_TEST_API}) with ordered native source stops.`,
+          description: `Run one cited repository test (Vitest on Node, Bun's test runner from API ${BUN_TEST_API}, or Node's built-in test runner from API ${NODE_NATIVE_TEST_API}) with ordered native source stops.`,
           requiresConfiguration: true,
           configurationVersions: [1],
           minimumExtensionVersion: NODE_TEST_MINIMUM_EXTENSION_VERSION,
@@ -3310,10 +3334,9 @@ export class StudyService {
     if (record.nodePhase === 'advancing') record.nodePhase = 'completed'
     // The exit already says the test did not pass; the run's error names why the runner's report could not confirm the cited test.
     if (result.reportFailure !== undefined) {
-      const report =
-        record.nodePrepared?.configuration.adapter === 'bun-test'
-          ? "Bun's test report"
-          : "Vitest's test report"
+      const report = nodeTestReportLabel(
+        record.nodePrepared?.configuration.adapter,
+      )
       record.error = this.sanitizedError(
         new StudyError(
           'RUNTIME_FAILED',
@@ -7130,11 +7153,12 @@ export class StudyService {
           `The test passed, but the debugger could not read the required ${unread.length === 1 ? 'fact' : 'facts'} ${unread.join(', ')}.`,
         ),
       }
-    // So does one whose stops the Bun run attributed to no test.
-    const stopsRefusal =
-      writer.header.configuration.adapter === 'bun-test'
-        ? record.nodeRun?.reportRefusal
-        : undefined
+    // So does one whose stops a Bun or Node-native run attributed to no test.
+    const stopsRefusal = isReportAttributedNodeTestAdapter(
+      writer.header.configuration.adapter,
+    )
+      ? record.nodeRun?.reportRefusal
+      : undefined
     return stopsRefusal === undefined
       ? { complete: true }
       : { complete: false, reason: this.sanitizedCause(stopsRefusal) }
@@ -7218,19 +7242,20 @@ export class StudyService {
    */
   private nodeStopsUnattributed(record: StudyRecord): boolean {
     return (
-      record.nodePrepared?.configuration.adapter === 'bun-test' &&
-      record.nodeRun?.reportRefusal !== undefined
+      isReportAttributedNodeTestAdapter(
+        record.nodePrepared?.configuration.adapter,
+      ) && record.nodeRun?.reportRefusal !== undefined
     )
   }
 
   /**
-   * Marks, right before a test run's seal, that none of its stops is the cited test's observation, with the sanitized sentence a Bun test run's report refused the cited test with ({@link NodeTestRuntime.reportRefusal}): the seal then attributes the run's stops to no test (F3). Called by {@link StudyService.sealNodeHistory} inside its seal attempt.
-   * Why it exists: Bun has no listing, so a title pattern that matches two tests runs both, and the stops recorded meanwhile name no test; only the report at the run's end tells, and nothing withdrew them before.
+   * Marks, right before a test run's seal, that none of its stops is the cited test's observation, with the sanitized sentence a Bun or Node-native test run's report refused the cited test with ({@link NodeTestRuntime.reportRefusal}): the seal then attributes the run's stops to no test (F3). Called by {@link StudyService.sealNodeHistory} inside its seal attempt.
+   * Why it exists: Bun and `node --test` have no dry-run listing, so a title pattern that matches two tests runs both, and the stops recorded meanwhile name no test; only the report at the run's end tells, and nothing withdrew them before.
    * A Vitest run's history (header 2) gets no mark although its report can refuse the cited test too (Vitest 5 can select two tests with one anchored pattern): an older Codebook reads that history's seal strictly and would no longer open it.
    * @param record - The test run.
    * @param writer - Its history writer, still recording.
-   * @returns When the writer holds the mark, or when the run needs none: its report confirmed the cited test, was never read (the run stopped or failed before its result) or the run is no Bun test run.
-   * @example this.markUnattributedStops(record, writer) // the seal of a Bun run whose two matched tests both ran holds unattributedStops
+   * @returns When the writer holds the mark, or when the run needs none: its report confirmed the cited test, was never read (the run stopped or failed before its result) or the run is a Vitest run.
+   * @example this.markUnattributedStops(record, writer) // the seal of a Bun or Node-native run whose two matched tests both ran holds unattributedStops
    */
   private markUnattributedStops(
     record: StudyRecord,
@@ -7239,7 +7264,7 @@ export class StudyService {
     const refusal = record.nodeRun?.reportRefusal
     if (
       refusal === undefined ||
-      writer.header.configuration.adapter !== 'bun-test'
+      !isReportAttributedNodeTestAdapter(writer.header.configuration.adapter)
     )
       return
     writer.markStopsUnattributed(this.sanitizedCause(refusal))
@@ -9239,19 +9264,8 @@ export class StudyService {
         'The owned Node script adapter is unavailable.',
       )
     if (this.stopping || record.stopping) return
-    const runRoots = this.causeRoots
-    await this.beginNodeScriptHistory(record, runRoots)
-    // The history may have been started while a stop arrived: the stop path seals it, and no script launches.
-    if (this.stopping || record.stopping) return
-    const run = await this.environment.createNodeScriptRun(
-      state.prepared.configuration,
-      this.nodeRunJournal(record, runRoots),
-      state.prepared.descriptor.sources,
-      record.id,
-      state.history?.sink,
-      runRoots,
-      `codebook://node-history/${this.instanceId}_${record.id}`,
-    )
+    const run = await this.createRecordedNodeScriptRun(record, state.prepared)
+    if (!run) return
     state.run = run
     state.subscription = run.onDidChange(() => this.adoptNodeScriptEnd(record))
     if (this.stopping || record.stopping) return
@@ -9262,8 +9276,37 @@ export class StudyService {
     record.prepared = true
   }
 
+  /** Creates a `node-script` run with a lazy `onConfirmed` hook so `node-scripts.v1/` is created on disk only after explicit learner consent. */
+  private async createRecordedNodeScriptRun(
+    record: NodeScriptStudyRecord,
+    prepared: NonNullable<NodeScriptRecordState['prepared']>,
+  ): Promise<NodeScriptRuntime | undefined> {
+    if (
+      !this.environment.createNodeScriptRun ||
+      this.stopping ||
+      record.stopping
+    )
+      return undefined
+    const runRoots = this.causeRoots
+    return this.environment.createNodeScriptRun(
+      prepared.configuration,
+      this.nodeRunJournal(record, runRoots),
+      prepared.descriptor.sources,
+      record.id,
+      undefined,
+      runRoots,
+      `codebook://node-history/${this.instanceId}_${record.id}`,
+      async () => {
+        if (this.stopping || record.stopping) return undefined
+        await this.beginNodeScriptHistory(record, runRoots)
+        if (this.stopping || record.stopping) return undefined
+        return record.nodeScript.history?.sink
+      },
+    )
+  }
+
   /**
-   * Starts the history of a node-script run, within its bound, before the script launches; a failure of any kind leaves the live run running and is kept as the cause the status shows and Save answers.
+   * Starts the history of a node-script run, within its bound, right after learner confirmation and before the script builds/launches; a failure of any kind leaves the live run running and is kept as the cause the status shows and Save answers.
    * @param record - The node-script run, whose configuration was pinned.
    * @param runRoots - The run's frozen private roots, shared with the run itself.
    * @example await this.beginNodeScriptHistory(record, this.causeRoots)
@@ -9275,7 +9318,7 @@ export class StudyService {
     const state = record.nodeScript
     if (!state.prepared) return
     const { configuration, descriptor } = state.prepared
-    // A run with `library` declares its identity in the header (format 2); the build's results are journal events.
+    // A run with `library` declares its identity in the header (format 2, or format 3 with `args`); the build's results are journal events.
     const declaredLibrary = configuration.library
     const libraryName = declaredLibrary
       ? await readLibraryPackageName(
@@ -9285,6 +9328,7 @@ export class StudyService {
       : undefined
     const begun = await startNodeScriptHistory({
       ...this.nodeHistoryStartOptions(record, runRoots),
+      args: configuration.args,
       run: {
         instanceId: this.instanceId,
         runId: record.id,
@@ -9301,6 +9345,7 @@ export class StudyService {
           path: source.path,
           hash: source.hash,
         })),
+        ...nodeScriptArgCountField(configuration.args),
         ...(declaredLibrary
           ? {
               library: {

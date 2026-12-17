@@ -78,7 +78,7 @@ function formatOneModalArg(
 }
 
 /** Options customizing the refusal error code, preview bound, and closing sentence of {@link formatCliArgsForModal}. */
-export type FormatCliArgsModalOptions = {
+type FormatCliArgsModalOptions = {
   /** Maximum character length of the redacted `[...]` preview; defaults to {@link RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS}. */
   maxChars?: number
   /** Error code thrown when the redacted preview exceeds `maxChars`; defaults to `'RUST_BIN_SOURCE_REFUSED'`. */

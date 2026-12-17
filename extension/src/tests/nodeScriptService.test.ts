@@ -47,7 +47,19 @@ async function startFakeScriptRun(
   const { service } = harness
   const run = new FakeNodeScriptRuntime()
   run.holdsConfirmation = options.holdConfirmation === true
-  service.environment.createNodeScriptRun = async () => run
+  service.environment.createNodeScriptRun = async (
+    _configuration,
+    _record,
+    _citedSources,
+    _runId,
+    _history,
+    _privateRoots,
+    _traceUri,
+    onConfirmed,
+  ) => {
+    run.onConfirmed = onConfirmed
+    return run
+  }
   const receipt = service.start({
     instanceId: service.instanceId,
     profile: NODE_SCRIPT_PROFILE,

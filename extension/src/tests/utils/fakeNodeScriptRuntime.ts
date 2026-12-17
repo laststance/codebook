@@ -24,6 +24,8 @@ export class FakeNodeScriptRuntime implements NodeScriptRuntime {
   readonly id = 'fake-script-run'
   /** Each call the service made, in order. */
   readonly calls: string[] = []
+  /** Optional lazy post-confirmation hook matching {@link createOwnedNodeScriptRun}. */
+  onConfirmed?: () => Promise<unknown> | unknown
   /** Holds `prepare()` in the learner's confirmation until the test settles it. */
   readonly confirmGate = defer<void>()
   holdsConfirmation = false
@@ -57,6 +59,7 @@ export class FakeNodeScriptRuntime implements NodeScriptRuntime {
     }
     if (this.current.state === 'stopped')
       throw new StudyError('RUNTIME_FAILED', 'Stopped during preparation.')
+    await this.onConfirmed?.()
     this.change({ state: 'running', confirmation: 'confirmed' })
   }
 

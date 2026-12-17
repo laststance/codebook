@@ -103,9 +103,11 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedBaselineTierOffPreload, true)
   assert.equal(receipt.bunInspectorBootstrapParses, true)
   assert.equal(receipt.bunTestBootstrapParses, true)
+  assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
+  assert.equal(receipt.isolatedNodeNativeTestReporter, true)
   assert.equal(checked.extension.version, '0.2.179')
-  assert.equal(checked.extension.apiVersion, '1.54')
-  assert.equal(checked.entries, 44)
+  assert.equal(checked.extension.apiVersion, '1.55')
+  assert.equal(checked.entries, 46)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -117,6 +119,17 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
     /\(__dirname, "bunTestBootstrap\.js"\)/,
   )
   assert.ok(original.has('extension/dist/bunTestBootstrap.js'))
+  // An `adapter: "node-native"` launch finds its preload and NDJSON reporter beside dist/extension.js, and both ship as their own zero-dep bundles there.
+  assert.ok(original.has('extension/dist/nodeNativeTestBootstrap.js'))
+  assert.ok(original.has('extension/dist/nodeNativeTestReporter.js'))
+  assert.match(
+    original.get('extension/dist/extension.js').toString('utf8'),
+    /"nodeNativeTestBootstrap\.js"/,
+  )
+  assert.match(
+    original.get('extension/dist/extension.js').toString('utf8'),
+    /"nodeNativeTestReporter\.js"/,
+  )
   // The node request-context preload is found the same way, beside dist/extension.js, and ships as its own bundle there.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -510,6 +523,50 @@ test('a VSIX whose Bun inspector bootstrap does not parse fails the isolated loa
   )
 })
 
+test('a VSIX whose Node-native test bootstrap does not load fails the isolated load, naming the bootstrap', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/nodeNativeTestBootstrap.js',
+    Buffer.from('const = 1\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Node-native test bootstrap did not load cleanly in a fresh Node outside the checkout.',
+  )
+  assert.equal(failure?.actual.code, 1)
+})
+
+test('a VSIX whose Node-native test reporter does not export a function fails the isolated load, naming the reporter', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/nodeNativeTestReporter.js',
+    Buffer.from('module.exports = { notAFunction: true }\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Node-native test reporter did not load as a callable reporter function outside the checkout.',
+  )
+  assert.equal(failure?.actual.stdout, '{"cjs":"object","esmDefault":"object"}')
+})
+
 // Value: protects=every `adapter: "bun-test"` test run of the installed VSIX, which preloads dist/bunTestBootstrap.js into the learner's `bun test` (`--preload`): a test bootstrap bundle that does not parse fails the package build, naming the test bootstrap, instead of shipping; fails_when=the isolated load no longer parses the shipped test bootstrap, or accepts one whose parse exits non-zero, or names the server's bootstrap instead; why_new=Cycle 0156 Task 2 ships the test bootstrap as its own bundled entry; seam=loadBuiltExtension on the real VSIX's entries with the test bootstrap's bytes replaced; no_claim=that the bootstrap holds a test under Bun (the real-Bun node-test tests show that)
 test('a VSIX whose Bun test bootstrap does not parse fails the isolated load, naming the test bootstrap', async () => {
   // Arrange
@@ -533,6 +590,50 @@ test('a VSIX whose Bun test bootstrap does not parse fails the isolated load, na
     failure?.actual.stderr ?? '',
     /^SyntaxError: Unexpected token '='$/m,
   )
+})
+
+test('a VSIX whose Node-native test bootstrap does not load fails the isolated load, naming the bootstrap', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/nodeNativeTestBootstrap.js',
+    Buffer.from('const = 1\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Node-native test bootstrap did not load cleanly in a fresh Node outside the checkout.',
+  )
+  assert.equal(failure?.actual.code, 1)
+})
+
+test('a VSIX whose Node-native test reporter does not export a function fails the isolated load, naming the reporter', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/nodeNativeTestReporter.js',
+    Buffer.from('module.exports = { notAFunction: true }\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Node-native test reporter did not load as a callable reporter function outside the checkout.',
+  )
+  assert.equal(failure?.actual.stdout, '{"cjs":"object","esmDefault":"object"}')
 })
 
 test('the packaged manifest gives the two Activity Bar containers different icon files, both shipped', () => {
@@ -1508,16 +1609,16 @@ test('an unexpected connection descriptor is rejected even when the other packag
   )
 })
 
-// Value: protects=the dependency notices of the VSIX: an archive without the license text of a bundled dependency its manifest lists is refused, naming the missing file, instead of shipping without that notice; fails_when=the package check passes an archive whose listed notice is missing, or names no file; the case itself fails with "Missing expected rejection" when it deletes a notice the archive does not hold, so it names ws 8.23.2, the release the lockfile pins, and a ws update changes both of its paths; why_new=Cycle 0155 dependency step (ws 8.23.0 to 8.23.1: the 8.23.0 path deleted nothing, so the check had nothing to refuse); seam=verifyPackageContent on the real VSIX's entries with one notice removed; no_claim=that the notice holds ws's license text
+// Value: protects=the dependency notices of the VSIX: an archive without the license text of a bundled dependency its manifest lists is refused, naming the missing file, instead of shipping without that notice; fails_when=the package check passes an archive whose listed notice is missing, or names no file; the case itself fails with "Missing expected rejection" when it deletes a notice the archive does not hold, so it names ws 8.23.3, the release the lockfile pins, and a ws update changes both of its paths; why_new=Cycle 0155 dependency step (ws 8.23.0 to 8.23.1: the 8.23.0 path deleted nothing, so the check had nothing to refuse); seam=verifyPackageContent on the real VSIX's entries with one notice removed; no_claim=that the notice holds ws's license text
 test('a missing dependency license is rejected instead of silently dropping its notice', async () => {
   // Arrange
   const entries = new Map(original)
-  entries.delete('extension/notices/ws8.23.2/LICENSE')
+  entries.delete('extension/notices/ws8.23.3/LICENSE')
   const path = await writeArchive(entries, 'missing-notice')
   // Act / Assert
   await assert.rejects(
     verifyPackageContent(await readVsixEntries(path)),
-    /Missing package file: notices\/ws8.23.2\/LICENSE/,
+    /Missing package file: notices\/ws8.23.3\/LICENSE/,
   )
 })
 

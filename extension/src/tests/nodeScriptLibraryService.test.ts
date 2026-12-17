@@ -66,6 +66,9 @@ function wireRealRun(
     citedSources,
     runId,
     serviceHistory,
+    _privateRoots,
+    _traceUri,
+    onConfirmed,
   ) =>
     createOwnedNodeScriptRun({
       workspace: WORKSPACE,
@@ -74,6 +77,7 @@ function wireRealRun(
       citedSources,
       runId,
       history: history ?? serviceHistory,
+      onConfirmed: history ? undefined : onConfirmed,
       dependencies: scripts.dependencies,
     })
 }

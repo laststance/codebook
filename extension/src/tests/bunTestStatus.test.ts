@@ -16,8 +16,8 @@ const NO_VITEST =
 
 /** What codebook_status says beside bunTest about the runner `ready` answers for. */
 const READINESS_NOTE =
-  // pregate-literal: API_VERSION=1.47 the note names the API that added adapter "bun-test", not the current API
-  'ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API 1.47) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search\'s and the external Node\'s (codebook.nodeExecutable) applies to it too.'
+  // pregate-literal: API_VERSION=1.47 the note names the APIs that added bun-test and node-native, not only the current API
+  'ready and missing answer for adapter "vitest-node" (vitestSearch names what the search for a usable Vitest found). A start with adapter "bun-test" (API 1.47) needs bunTest.ready instead of that Vitest, and no external Node; bunTest.missing names what Bun lacks, and every missing entry other than the Vitest search\'s and the external Node\'s (codebook.nodeExecutable) applies to it too. A start with adapter "node-native" (API 1.55) runs on the external Node 24+ (codebook.nodeExecutable) and native debugger, needing neither Vitest nor Bun.'
 
 /** A Bun reader that answers as a Bun 1.4.5 on the PATH does. */
 const bunOnPath: RunBunProgram = async (program) => {
@@ -304,10 +304,10 @@ test("codebook_status's node-test profile names both runners and keeps vitest-no
       },
       {
         adapter: 'vitest-node',
-        adapters: ['vitest-node', 'bun-test'],
+        adapters: ['vitest-node', 'bun-test', 'node-native'],
         description:
-          // pregate-literal: API_VERSION=1.47 the profile description names the API that added the bun-test adapter, not the current API
-          "Run one cited repository test (Vitest on Node, or Bun's test runner from API 1.47) with ordered native source stops.",
+          // pregate-literal: API_VERSION=1.47 the profile description names the APIs that added bun-test and node-native, not only the current API
+          "Run one cited repository test (Vitest on Node, Bun's test runner from API 1.47, or Node's built-in test runner from API 1.55) with ordered native source stops.",
       },
     )
   } finally {
