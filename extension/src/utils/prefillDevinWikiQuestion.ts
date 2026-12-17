@@ -48,6 +48,7 @@ export function prefillDevinWikiQuestion(
     missingCommandsMessage: `Devin Desktop exposes no model to the Wiki reader, and this version of Devin Desktop does not expose the Devin Local commands to prefill it. Open Devin Local and ask your question there with ${DEVIN_SKILL_COMMAND}.`,
     timeoutMessageFor: (stepLabel) =>
       `Devin Local did not ${stepLabel} in time. Open Devin Local and ask your question there with ${DEVIN_SKILL_COMMAND}.`,
+    insertTimeoutMessage: `Devin Local did not confirm placing the question in time; the draft may still appear there. Check Devin Local before typing or pressing Enter, or ask your question there with ${DEVIN_SKILL_COMMAND}.`,
     handoffMessage: DEVIN_QA_HANDOFF_MESSAGE,
   })
 }

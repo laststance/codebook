@@ -10,6 +10,7 @@ import {
   DEVIN_NEW_CONVERSATION_COMMAND,
   DEVIN_PANEL_FOCUS_COMMAND,
   DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
+  LLM_WIKI_DEVIN_OPENING_MESSAGE,
   LLM_WIKI_DEVIN_RESERVATION_MESSAGE,
   LLM_WIKI_DEVIN_WATCHING_MESSAGE,
   LLM_WIKI_ROW_ACTIONS,
@@ -44,6 +45,7 @@ const FAST = {
   WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS: 50,
   WIKI_CHAT_SESSION_START_TIMEOUT_MS: 120,
   WIKI_CURSOR_TERMINATION_GRACE_MS: 60,
+  LLM_WIKI_REFRESH_DEBOUNCE_MS: 20,
 } as const
 
 const DEVIN_EDITOR = {
@@ -60,12 +62,12 @@ const openDevinProject = async (
   context: TestContext,
   options: Omit<
     NonNullable<Parameters<typeof openProjectWithoutWiki>[0]>,
-    'constants' | 'editorEnv'
+    'editorEnv'
   > = {},
 ) => {
   const project = await openProjectWithoutWiki({
     ...options,
-    constants: FAST,
+    constants: { ...FAST, ...options.constants },
     editorEnv: DEVIN_EDITOR,
   })
   context.after(() => project.close())
@@ -445,6 +447,7 @@ test('deferred sendTextToChat keeps the Devin Local guard busy after Stop until 
   let releaseDeferredSend: (() => void) | undefined
   let shouldHoldSend = true
   const project = await openDevinProject(context, {
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 2_000 },
     editorCommand: (name) => {
       if (name === DEVIN_SEND_TEXT_TO_CHAT_COMMAND && shouldHoldSend)
         return new Promise<void>((resolve) => {
@@ -894,4 +897,196 @@ test('Devin Desktop status, notice, leftover, view, and browser reader wording c
   const scriptText = await response.text()
   assert.equal(response.status, 200)
   assert.ok(scriptText.includes(WIKI_DEVIN_UPDATE_RECOVERY_REQUEST))
+})
+
+// Value: protects=OCR Reviewer 1 [P1] & Reviewer 4 [P2]: while openNewConversation or sendTextToChat is still pending in Devin Desktop, the LLM Wiki view banner, row tooltip, and browser update-status never tell the learner to press Enter to start the request (avoiding submitting an unrelated prior draft); once sendTextToChat succeeds, all surfaces flip immediately to Ready in Devin Local with conditional press-Enter guidance; fails_when=Enter instruction appears while opening or prefilling is pending, or fails to appear after placement succeeds; why_new=Cycle 0182 OCR review fix; seam=extension.ts launchWikiRun + wikiUpdateRun + llmWiki view; no_claim=real Devin Local composer focus
+test('Devin Desktop sidebar and browser status withhold press-Enter instructions until sendTextToChat succeeds', async (context) => {
+  // Arrange
+  let releaseOpen: (() => void) | undefined
+  let releaseSend: (() => void) | undefined
+  const project = await openDevinProject(context, {
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 2_000 },
+    editorCommand: (name) => {
+      if (name === DEVIN_NEW_CONVERSATION_COMMAND)
+        return new Promise<void>((resolve) => {
+          releaseOpen = resolve
+        })
+      if (name === DEVIN_SEND_TEXT_TO_CHAT_COMMAND)
+        return new Promise<void>((resolve) => {
+          releaseSend = resolve
+        })
+      return undefined
+    },
+  })
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+  await project.runCommand('codebook.openDeepWiki')
+
+  // Act 1: start Update and pause while openNewConversation is pending
+  const updatePromise = project.runCommand(UPDATE_COMMAND)
+  await waitUntil(
+    () => releaseOpen !== undefined,
+    'openNewConversation pending',
+    6_000,
+  )
+  await waitUntil(
+    () => project.llmWiki.message() === LLM_WIKI_DEVIN_OPENING_MESSAGE,
+    'opening message shown while openNewConversation pending',
+    6_000,
+  )
+  const openingRow = project.llmWiki
+    .rows()
+    .find((row) => row.label === 'Updating…')
+  assert.equal(openingRow?.description, 'Opening Devin Local')
+  assert.match(
+    openingRow?.tooltip ?? '',
+    /Wait for it to appear before pressing Enter/,
+  )
+  assert.doesNotMatch(project.llmWiki.message() ?? '', /press Enter/)
+  const statusOpening = project.status()
+  assert.equal(statusOpening.state, 'running')
+  if (statusOpening.state === 'running')
+    assert.equal(statusOpening.isAwaitingPlacement, true)
+
+  // Act 2: release openNewConversation, pause while sendTextToChat is still pending
+  releaseOpen?.()
+  await waitUntil(
+    () => releaseSend !== undefined,
+    'sendTextToChat pending',
+    6_000,
+  )
+  assert.equal(project.llmWiki.message(), LLM_WIKI_DEVIN_OPENING_MESSAGE)
+  const sendingRow = project.llmWiki
+    .rows()
+    .find((row) => row.label === 'Updating…')
+  assert.equal(sendingRow?.description, 'Opening Devin Local')
+  const statusSending = project.status()
+  assert.equal(statusSending.state, 'running')
+  if (statusSending.state === 'running')
+    assert.equal(statusSending.isAwaitingPlacement, true)
+
+  // Act 3: release sendTextToChat -> sidebar and browser status immediately transition to Ready in Devin Local
+  releaseSend?.()
+  await updatePromise
+  await waitUntil(
+    () => project.llmWiki.message() === LLM_WIKI_DEVIN_WATCHING_MESSAGE,
+    'watching message shown once sendTextToChat succeeded',
+    6_000,
+  )
+  const readyRow = project.llmWiki
+    .rows()
+    .find((row) => row.label === 'Updating…')
+  assert.match(readyRow?.description ?? '', /^Ready in Devin Local/)
+  assert.match(
+    readyRow?.tooltip ?? '',
+    /press Enter there if it is still a draft/,
+  )
+  const statusReady = project.status()
+  assert.equal(statusReady.state, 'running')
+  if (statusReady.state === 'running')
+    assert.equal(statusReady.isAwaitingPlacement, undefined)
+
+  await project.runCommand(CANCEL_COMMAND)
+})
+
+// Value: protects=OCR Reviewer 3 [P1]: an unexpired running Devin Desktop marker (editorHost: 'devin', no watchEndedAtMs) whose extension host crashed (owner process gone) still holds the Wiki inside its run bound so another window does not race an out-of-process devin acp session, and releases once the run bound expires; fails_when=dead Devin extension host immediately releases an unexpired running marker or holds it past expiry; why_new=Cycle 0182 OCR review fix; seam=readLiveWikiUpdateMarker.ts on real filesystem; no_claim=OS process crash simulation
+test('an unexpired running Devin Desktop marker stays live after its extension host dies and releases after its run bound expires', async (context) => {
+  // Arrange
+  const dir = await mkdtemp(join(tmpdir(), 'codebook-devin-crash-marker-'))
+  context.after(() => removeTestFolder(dir))
+  const updateOutput = join(dir, 'wiki-update')
+  const generateOutput = join(dir, 'wiki-generate')
+  const startedAtMs = 1_790_000_000_000
+  const deadIdentity = {
+    pid: 2 ** 22 + 99,
+    windowId: 'crashed-devin-window',
+    host: 'vscode',
+    editorHost: 'devin',
+    startedAtMs,
+    hostKey: 'd195d36bd79da7df',
+    processStart: 'darwin:dead',
+  }
+  await writeFile(
+    `${updateOutput}.update-run.json`,
+    JSON.stringify(deadIdentity),
+  )
+  await writeFile(
+    `${generateOutput}.update-run.json`,
+    JSON.stringify({ ...deadIdentity, runKind: 'generate' }),
+  )
+  const deadOwnerJudgement = {
+    identity: {
+      hostname: 'workstation',
+      hostKey: 'd195d36bd79da7df',
+      processStart: 'darwin:live',
+    },
+    readStart: async () => undefined,
+  }
+
+  // Act & Assert: update marker stays live inside 15 min bound and frees at/after 15 min
+  const updateInside = await readLiveWikiUpdateMarker(updateOutput, 'own', {
+    ...deadOwnerJudgement,
+    nowMs: startedAtMs + 14 * 60_000,
+  })
+  const updateExpired = await readLiveWikiUpdateMarker(updateOutput, 'own', {
+    ...deadOwnerJudgement,
+    nowMs: startedAtMs + 15 * 60_000,
+  })
+  assert.equal(updateInside.kind, 'live')
+  assert.equal(updateExpired.kind, 'unowned')
+
+  // Act & Assert: generate marker stays live inside 55 min bound and frees at/after 55 min
+  const generateInside = await readLiveWikiUpdateMarker(generateOutput, 'own', {
+    ...deadOwnerJudgement,
+    nowMs: startedAtMs + 54 * 60_000,
+  })
+  const generateExpired = await readLiveWikiUpdateMarker(
+    generateOutput,
+    'own',
+    {
+      ...deadOwnerJudgement,
+      nowMs: startedAtMs + 55 * 60_000,
+    },
+  )
+  assert.equal(generateInside.kind, 'live')
+  assert.equal(generateExpired.kind, 'unowned')
+})
+
+// Value: protects=OCR Reviewer 1 & 2 [P2]: removing Devin Desktop Setup while Browser Q&A's openNewConversation(false) is pending cancels before sendTextToChat so /devin:codebook is never inserted after the managed skill was removed; fails_when=sendTextToChat runs after Remove Devin Desktop Setup completed during openNewConversation; why_new=Cycle 0182 OCR review fix; seam=extension.ts answerWithoutLmModels + prefillDevinWikiQuestion; no_claim=real Devin Local UI
+test('Browser Q&A in Devin Desktop skips sendTextToChat when Remove Devin Desktop Setup completes while openNewConversation is pending', async (context) => {
+  // Arrange
+  let releaseOpen: (() => void) | undefined
+  const project = await openDevinProject(context, {
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 2_000 },
+    editorCommand: (name) => {
+      if (name === DEVIN_NEW_CONVERSATION_COMMAND)
+        return new Promise<void>((resolve) => {
+          releaseOpen = resolve
+        })
+      return undefined
+    },
+  })
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+  await project.runCommand('codebook.openDeepWiki')
+
+  // Act: start Browser Q&A, pause in openNewConversation(false), run Remove Devin Desktop Setup, then resolve openNewConversation
+  const qaPromise = project.askReaderQuestion('How does routing work?')
+  // Attach rejection handler immediately while openNewConversation is held so Node never flags an unhandled rejection.
+  const qaAssertion = assert.rejects(
+    () => qaPromise,
+    /Codebook is removing the managed Devin Desktop skill in this window/,
+  )
+  await waitUntil(
+    () => releaseOpen !== undefined,
+    'openNewConversation pending during Browser Q&A',
+    6_000,
+  )
+  await project.runCommand(REMOVE_DEVIN_COMMAND)
+  releaseOpen?.()
+  await qaAssertion
+
+  // Assert
+  assert.equal(
+    project.executedCommands.includes(DEVIN_SEND_TEXT_TO_CHAT_COMMAND),
+    false,
+  )
 })

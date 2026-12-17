@@ -1932,9 +1932,12 @@ export const LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE =
 /** The LLM Wiki view's wrapping message in Antigravity while only a stopped watch's reservation stands: Codebook no longer watches, and the Agent panel may still publish. */
 export const LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE =
   'Codebook stopped watching Antigravity’s Agent panel, which may still publish this Wiki. To stop it, stop the request in the Agent panel.'
-/** The message above the LLM Wiki tree while a Devin Desktop watch is shown: Codebook prefilled Devin Local and the learner presses Enter there to start it. */
+/** The message above the LLM Wiki tree in Devin Desktop while opening Devin Local and placing the request, before it is safe to ask the learner to press Enter. */
+export const LLM_WIKI_DEVIN_OPENING_MESSAGE =
+  'Preparing the LLM Wiki request in Devin Local…'
+/** The message above the LLM Wiki tree while a Devin Desktop watch is shown after placement: Codebook prefilled Devin Local and the learner presses Enter there if the request is still a draft. */
 export const LLM_WIKI_DEVIN_WATCHING_MESSAGE =
-  'Codebook placed the request in Devin Local — press Enter there to start it. Stop watching ends Codebook’s watch, not Devin Local.'
+  'Codebook placed the request in Devin Local — press Enter there if it is still a draft. Stop watching ends Codebook’s watch, not Devin Local.'
 /** The LLM Wiki view's wrapping message in Devin Desktop while only a stopped watch's reservation stands: Codebook no longer watches, and Devin Local may still publish if the session is running or sent later. */
 export const LLM_WIKI_DEVIN_RESERVATION_MESSAGE =
   'Codebook stopped watching Devin Local, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Devin Local.'

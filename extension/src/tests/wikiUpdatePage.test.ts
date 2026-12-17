@@ -211,7 +211,25 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
   )
   assert.equal(status?.getAttribute('data-state'), 'awaiting')
 
-  // Act & Assert: running in Devin Local (explicit press-Enter guidance, zero VS Code/Copilot wording)
+  // Act & Assert: opening Devin Local before draft is placed (no press-Enter instruction yet)
+  page.reader.updateStatus = {
+    state: 'running',
+    host: 'devin',
+    startedAt: '2026-10-03T12:03:00.000Z',
+    timeoutMs: 900_000,
+    candidateStaged: false,
+    isAwaitingPlacement: true,
+    ...output,
+  }
+  page.reader.statusSequence = 1
+  await page.advance(2_000)
+  assert.equal(
+    status?.textContent,
+    'Updating LLM Wiki… Preparing the request in Devin Local (started 12:03). Wait for it to appear there before pressing Enter. This site stays readable.',
+  )
+  assert.equal(link?.getAttribute('aria-disabled'), 'true')
+
+  // Act & Assert: draft placed in Devin Local (truthful conditional press-Enter guidance, zero VS Code/Copilot wording)
   page.reader.updateStatus = {
     state: 'running',
     host: 'devin',
@@ -220,11 +238,11 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
     candidateStaged: false,
     ...output,
   }
-  page.reader.statusSequence = 1
+  page.reader.statusSequence = 2
   await page.advance(2_000)
   assert.equal(
     status?.textContent,
-    'Updating LLM Wiki… Ready in Devin Local (placed at 12:03) — press Enter in Devin Local to start it. Codebook watches for the new site for up to 15 minutes. This site stays readable. If you do not send it or stop it in Devin Local, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
+    'Updating LLM Wiki… Ready in Devin Local (placed at 12:03) — if the request is still a draft, press Enter in Devin Local to start it; if you already sent it, Codebook watches for the new site for up to 15 minutes. This site stays readable. If you do not send it or stop it in Devin Local, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole 15 minutes.',
   )
   assert.equal(link?.getAttribute('aria-disabled'), 'true')
 
@@ -237,7 +255,7 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
     wasRequestNeverSent: true,
     ...output,
   }
-  page.reader.statusSequence = 2
+  page.reader.statusSequence = 3
   await page.advance(2_000)
   assert.equal(
     status?.textContent,
@@ -252,7 +270,7 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
     site: 'kept',
     ...output,
   }
-  page.reader.statusSequence = 3
+  page.reader.statusSequence = 4
   await page.advance(15_000)
   assert.equal(
     status?.textContent,
@@ -268,7 +286,7 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
     site: 'kept',
     ...output,
   }
-  page.reader.statusSequence = 4
+  page.reader.statusSequence = 5
   await page.advance(15_000)
   assert.equal(
     status?.textContent,
@@ -285,7 +303,7 @@ test('pressing a Devin Desktop Update LLM Wiki link waits for editor confirmatio
     site: 'kept',
     ...output,
   }
-  page.reader.statusSequence = 5
+  page.reader.statusSequence = 6
   await page.advance(15_000)
   assert.equal(
     status?.textContent,

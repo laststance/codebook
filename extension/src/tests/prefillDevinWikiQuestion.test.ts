@@ -174,10 +174,36 @@ test('prefillDevinWikiQuestion revalidates after prepareSkill and openNewConvers
   await new Promise((resolve) => setImmediate(resolve))
   clock.advance(5_000)
 
-  // Assert
+  // Assert: sendTextToChat timeout explicitly warns that the draft may still arrive so the learner inspects Devin Local before typing
   await assert.rejects(
     () => timedOut,
-    /Devin Local did not prefill the question in time.*\/devin:codebook/,
+    /Devin Local did not confirm placing the question in time; the draft may still appear there\. Check Devin Local before typing or pressing Enter, or ask your question there with \/devin:codebook\./,
+  )
+
+  // Arrange & Act: openNewConversation timeout advises opening Devin Local manually
+  const startClock = createManualClock()
+  const startTimedOut = prefillDevinWikiQuestion({
+    query: '/devin:codebook Question: How does auth work?',
+    getCommands: async () => [
+      DEVIN_NEW_CONVERSATION_COMMAND,
+      DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
+    ],
+    runCommand: (command) =>
+      command === DEVIN_NEW_CONVERSATION_COMMAND
+        ? new Promise(() => {})
+        : Promise.resolve(),
+    verifyStillValid: async () => {},
+    signal: new AbortController().signal,
+    commandTimeoutMs: 5_000,
+    sleep: sleepOnClock(startClock),
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  startClock.advance(5_000)
+
+  // Assert
+  await assert.rejects(
+    () => startTimedOut,
+    /Devin Local did not start a new conversation in time\. Open Devin Local and ask your question there with \/devin:codebook\./,
   )
 })
 

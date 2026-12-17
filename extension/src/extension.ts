@@ -4920,6 +4920,8 @@ export function activate(
         // Only VS Code's chat asks for per-step approvals outside the project; Cursor, Antigravity and Devin Desktop do not.
         wikiHost === 'vscode' && run.isOutputOutsideProject,
         run.kind,
+        // Devin Local stays in "preparing" wording until sendTextToChat succeeds so the learner is never told to press Enter while an older draft could still be focused.
+        isDevinHost,
       )
       const query = buildQuery()
       if (isCursorHost) {
@@ -4944,6 +4946,7 @@ export function activate(
       if (panelTarget) {
         if (!(await handOffPanelWikiRun(run, query, panelTarget))) return
         endOpening()
+        wikiUpdateRun.markRequestPlaced()
         void track(watchVsCodeWikiUpdate(run))
         return
       }
@@ -6071,6 +6074,13 @@ export function activate(
                 ? antigravityPanelGuard
                 : devinPanelGuard
               const devinRemovalsBefore = devinRemovalsBegun
+              const verifyDevinStillValid = async (): Promise<void> => {
+                await verifyStillValid()
+                if (isSkillRemovalBlocking('devin', devinRemovalsBefore))
+                  throw new Error(
+                    'Codebook is removing the managed Devin Desktop skill in this window. Try your question again when the removal has finished.',
+                  )
+              }
               return panelGuard.runExclusive((runCommand) =>
                 isAntigravityHost
                   ? prefillAntigravityWikiQuestion({
@@ -6085,7 +6095,7 @@ export function activate(
                       query,
                       getCommands: () => vscode.commands.getCommands(true),
                       runCommand,
-                      verifyStillValid,
+                      verifyStillValid: verifyDevinStillValid,
                       prepareSkill: () =>
                         prepareDevinWikiSkillForQuestion(
                           signal,
@@ -6393,7 +6403,14 @@ export function activate(
           // A change is registered in the turn the run's end is recorded, and its end (made or given up) makes the view read again.
           isMarkerChangePending: (outputDirectory) =>
             wikiMarkerChanges.has(outputDirectory),
-          isAwaitingChat: () => activeWikiRun?.awaitsChat === true,
+          isAwaitingChat: () => {
+            if (activeWikiRun?.awaitsChat === true) return true
+            const current = wikiUpdateRun.status()
+            return (
+              current.state === 'running' &&
+              current.isAwaitingPlacement === true
+            )
+          },
           lastAgentExit: () => lastWikiAgentExit,
           now: () => Date.now(),
         }),

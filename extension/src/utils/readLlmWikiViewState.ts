@@ -1,6 +1,7 @@
 import {
   LLM_WIKI_ANTIGRAVITY_RESERVATION_MESSAGE,
   LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE,
+  LLM_WIKI_DEVIN_OPENING_MESSAGE,
   LLM_WIKI_DEVIN_RESERVATION_MESSAGE,
   LLM_WIKI_DEVIN_WATCHING_MESSAGE,
   LLM_WIKI_RESERVATION_MESSAGE,
@@ -386,13 +387,17 @@ function runRowCopy(
         'Codebook is watching Antigravity’s Agent panel for the new Wiki. Stop watching ends Codebook’s watch, not the Agent panel.',
     }
   if (host === 'devin')
-    return {
-      description: isAwaitingChat
-        ? 'Opening Devin Local'
-        : `Ready in Devin Local${progress}`,
-      tooltip:
-        'Codebook placed the request in Devin Local — press Enter there to start it. Stop watching ends Codebook’s watch, not Devin Local.',
-    }
+    return isAwaitingChat
+      ? {
+          description: 'Opening Devin Local',
+          tooltip:
+            'Codebook is opening Devin Local and placing the LLM Wiki request. Wait for it to appear before pressing Enter.',
+        }
+      : {
+          description: `Ready in Devin Local${progress}`,
+          tooltip:
+            'Codebook placed the request in Devin Local — press Enter there if it is still a draft. Stop watching ends Codebook’s watch, not Devin Local.',
+        }
   return {
     description: isAwaitingChat
       ? 'Waiting for the chat to start'
@@ -676,7 +681,11 @@ function watchMessageOf(
     if (facts.host === 'antigravity')
       return { message: LLM_WIKI_ANTIGRAVITY_WATCHING_MESSAGE }
     if (facts.host === 'devin')
-      return { message: LLM_WIKI_DEVIN_WATCHING_MESSAGE }
+      return {
+        message: facts.run.isAwaitingChat
+          ? LLM_WIKI_DEVIN_OPENING_MESSAGE
+          : LLM_WIKI_DEVIN_WATCHING_MESSAGE,
+      }
     return { message: LLM_WIKI_WATCHING_MESSAGE }
   }
   if (facts.reservation) {

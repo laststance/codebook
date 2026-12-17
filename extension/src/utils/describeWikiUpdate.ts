@@ -207,8 +207,15 @@ export function describeWikiUpdate(
     running: WikiUpdateStatusOf<'running'>,
     since: string,
     bound: string,
-  ): WikiUpdateDescription =>
-    describe(
+  ): WikiUpdateDescription => {
+    if (running.isAwaitingPlacement)
+      return describe(
+        'Updating LLM Wiki…',
+        ' Preparing the request in Devin Local (started ' +
+          since +
+          '). Wait for it to appear there before pressing Enter. This site stays readable.',
+      )
+    return describe(
       'Updating LLM Wiki…',
       (running.candidateStaged
         ? ' Devin Local is preparing a new site (placed in Devin Local at ' +
@@ -216,12 +223,13 @@ export function describeWikiUpdate(
           '). Codebook watches for the publish for up to '
         : ' Ready in Devin Local (placed at ' +
           since +
-          ') — press Enter in Devin Local to start it. Codebook watches for the new site for up to ') +
+          ') — if the request is still a draft, press Enter in Devin Local to start it; if you already sent it, Codebook watches for the new site for up to ') +
         bound +
         '. This site stays readable. If you do not send it or stop it in Devin Local, press Stop watching in the editor’s status bar; otherwise Codebook keeps watching for the whole ' +
         bound +
         '.',
     )
+  }
   /**
    * Words a run that is still under way, by its host; called by {@link describeWikiUpdate} for the state `running`.
    * @param running - The running state.

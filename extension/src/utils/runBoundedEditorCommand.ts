@@ -322,6 +322,8 @@ export async function runBoundedPanelQuestionPrefill(
     insertCommand: string
     missingCommandsMessage: string
     timeoutMessageFor: (stepLabel: string) => string
+    /** Optional specialized timeout message when the final insert command times out (the draft may still arrive later). */
+    insertTimeoutMessage?: string
     handoffMessage: string
   },
 ): Promise<{ handoff: string }> {
@@ -362,7 +364,8 @@ export async function runBoundedPanelQuestionPrefill(
   await runBoundedPrefillStep(
     () => options.runCommand(options.insertCommand, options.query),
     wait,
-    options.timeoutMessageFor('prefill the question'),
+    options.insertTimeoutMessage ??
+      options.timeoutMessageFor('prefill the question'),
   )
   return { handoff: options.handoffMessage }
 }

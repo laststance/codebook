@@ -1,5 +1,4 @@
 import {
-  WIKI_DEVIN_GENERATE_CHAT_REQUEST,
   WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
   WIKI_GENERATE_CHAT_REQUEST,
   WIKI_UPDATE_RECOVERY_REQUEST,
@@ -57,12 +56,6 @@ const recoveryRequestOf = (host: WikiUpdateHost): string =>
   host === 'devin'
     ? WIKI_DEVIN_UPDATE_RECOVERY_REQUEST
     : WIKI_UPDATE_RECOVERY_REQUEST
-
-/** Selects the host-appropriate manual generate request so Devin Desktop names `/devin:codebook`. */
-const generateRequestOf = (host: WikiUpdateHost): string =>
-  host === 'devin'
-    ? WIKI_DEVIN_GENERATE_CHAT_REQUEST
-    : WIKI_GENERATE_CHAT_REQUEST
 
 /** The remedy for each cause that keeps a new publish from being checked against the source. A retry helps only where the cause can pass by itself. */
 const UNVERIFIED_REMEDIES: Record<
@@ -516,7 +509,7 @@ function unpublishedGenerationEnd(
     }
   let reason = `The editor chat finished its reply without publishing an LLM Wiki in ${folder}. Read its reply in the Chat view, then press Generate LLM Wiki again.`
   if (facts.host === 'cursor')
-    reason = `Cursor Agent finished without publishing an LLM Wiki in ${folder}. Press Generate LLM Wiki to try again, or ask the editor chat "${generateRequestOf(facts.host)}" to see what it says.`
+    reason = `Cursor Agent finished without publishing an LLM Wiki in ${folder}. Press Generate LLM Wiki to try again, or ask the editor chat "${WIKI_GENERATE_CHAT_REQUEST}" to see what it says.`
   else if (facts.host === 'antigravity')
     reason = `Antigravity’s Agent panel finished without publishing an LLM Wiki in ${folder}. Read its reply in the Agent panel, then press Generate LLM Wiki again.`
   else if (facts.host === 'devin')
