@@ -311,3 +311,200 @@ test('returns all physical lines unchanged for non-component files', () => {
     { line: 3, index: 2, text: '}' },
   ])
 })
+
+// Value: protects=bracket indexing division (`a[0] / 2`) followed by comments, inline scripts, or Astro frontmatter comments with backticks: `]` never opens a fake regex literal; fails_when=`]` is in `REGEX_PREFIX_PUNCTUATION`, causing `/ 2 /` to parse as a regex literal and break comments, inline script splits, or Astro frontmatter; why_new=Cycle 0183 Part 2 verifier audit finding 1; seam=none; no_claim=full JS expression grammar
+test('treats slash after bracket indexing as division rather than a regex literal in scripts and Astro frontmatter', () => {
+  // Arrange
+  const lineCommentScript = [
+    '<script lang="ts">',
+    '  const r = a[0] / 2 // </script>',
+    '  export function afterLineComment() { return r }',
+    '</script>',
+  ]
+  const blockCommentScript = [
+    '<script lang="ts">',
+    '  const r = a[0] / 2 /* </script> */',
+    '  export function afterBlockComment() { return r }',
+    '</script>',
+  ]
+  const inlineDivisionScripts = [
+    '<script>const r = a[0] / 2</script><script>const s = b[0] / 2; export function secondInline() { return s }</script>',
+  ]
+  const astroDivisionComment = [
+    '---',
+    'const r = a[0] / 2 // backtick ` in comment',
+    'export function afterAstroComment() { return r }',
+    '---',
+    '<p>body</p>',
+  ]
+
+  // Act
+  const lineCommentLines = componentScriptLines(
+    lineCommentScript,
+    'src/DivLine.svelte',
+  )
+  const blockCommentLines = componentScriptLines(
+    blockCommentScript,
+    'src/DivBlock.svelte',
+  )
+  const inlineBlocks = extractComponentScriptBlocks(
+    inlineDivisionScripts,
+    'src/DivInline.svelte',
+  )
+  const astroBlocks = extractComponentScriptBlocks(
+    astroDivisionComment,
+    'src/DivAstro.astro',
+  )
+
+  // Assert
+  assert.ok(
+    lineCommentLines.some(
+      (entry) =>
+        entry.line === 3 &&
+        entry.text.includes('export function afterLineComment'),
+    ),
+  )
+  assert.ok(
+    blockCommentLines.some(
+      (entry) =>
+        entry.line === 3 &&
+        entry.text.includes('export function afterBlockComment'),
+    ),
+  )
+  assert.equal(inlineBlocks.length, 2)
+  assert.equal(inlineBlocks[0]!.lines[0], 'const r = a[0] / 2')
+  assert.ok(inlineBlocks[1]!.lines[0]!.includes('export function secondInline'))
+  assert.equal(astroBlocks.length, 1)
+  assert.equal(astroBlocks[0]!.kind, 'frontmatter')
+  assert.equal(astroBlocks[0]!.startLine, 1)
+  assert.equal(astroBlocks[0]!.endLine, 2)
+})
+
+// Value: protects=regex literals containing backticks or closing braces inside `${ ... }` template expressions (`` `${s.replace(/`/, "")}` ``, `` `${s.replace(/}/, "")}` ``) keeping template/expression state in phase so `</script>` closes cleanly and following `<template>` markup never leaks; fails_when=`stepTemplateExpression` omits `skipRegexLiteral`; why_new=Cycle 0183 Part 2 verifier audit finding 2; seam=none; no_claim=arbitrary nested JS ASTs
+test('skips regex literals containing backticks or braces inside template expressions without leaking template markup', () => {
+  // Arrange
+  const lines = [
+    '<script lang="ts">',
+    '  const a = `${s.replace(/`/, "")}`',
+    '  const b = `${s.replace(/}/, "")}`',
+    '  export function realScriptFn() { return a + b }',
+    '</script>',
+    '<template>',
+    '  function leakedFakeInTemplate() {}',
+    '</template>',
+    '<script lang="ts">',
+    '  export function secondScriptFn() { return 2 }',
+    '</script>',
+  ]
+
+  // Act
+  const blocks = extractComponentScriptBlocks(lines, 'src/TemplateRegex.vue')
+  const scriptLines = componentScriptLines(lines, 'src/TemplateRegex.vue')
+
+  // Assert
+  assert.equal(blocks.length, 2)
+  assert.deepEqual(
+    blocks.map((block) => [block.startLine, block.endLine]),
+    [
+      [1, 3],
+      [9, 9],
+    ],
+  )
+  assert.equal(
+    scriptLines.some((entry) => entry.text.includes('leakedFakeInTemplate')),
+    false,
+  )
+  assert.ok(
+    scriptLines.some(
+      (entry) =>
+        entry.line === 10 &&
+        entry.text.includes('export function secondScriptFn'),
+    ),
+  )
+})
+
+// Value: protects=unquoted `<name ` comparisons in markup/expressions followed by prose apostrophes (`{a<b && ok} It's working`, `x <b and It's fine`) so bare quotes outside `=`-preceded attributes never swallow later `<script>` blocks; fails_when=`findOpeningTagEnd` treats any `'`/`"` as an HTML attribute quote or fails to stop on bare `}`; why_new=Cycle 0183 Part 2 verifier audit finding 3; seam=none; no_claim=HTML5 tokenizer edge cases
+test('does not let <name comparisons followed by bare apostrophes swallow later script blocks', () => {
+  // Arrange
+  const exprWithApostrophe = [
+    "<p>{a<b && ok} It's working</p>",
+    '<script lang="ts">',
+    '  export function afterApostrophe() { return 1 }',
+    '</script>',
+  ]
+  const proseWithApostrophe = [
+    "<p>x <b and It's still fine</p>",
+    '<script lang="ts">',
+    '  export function afterProseApostrophe() { return 2 }',
+    '</script>',
+  ]
+  const attrContainingScriptTag = [
+    '<div title="<script>function fakeInAttr() {}</script>">ok</div>',
+    '<script lang="ts">',
+    '  export function afterQuotedAttr() { return 3 }',
+    '</script>',
+  ]
+
+  // Act
+  const exprLines = componentScriptLines(
+    exprWithApostrophe,
+    'src/Apostrophe.svelte',
+  )
+  const proseLines = componentScriptLines(
+    proseWithApostrophe,
+    'src/Prose.svelte',
+  )
+  const attrLines = componentScriptLines(
+    attrContainingScriptTag,
+    'src/Attr.svelte',
+  )
+
+  // Assert
+  assert.deepEqual(exprLines, [
+    {
+      line: 3,
+      index: 2,
+      text: '  export function afterApostrophe() { return 1 }',
+    },
+  ])
+  assert.deepEqual(proseLines, [
+    {
+      line: 3,
+      index: 2,
+      text: '  export function afterProseApostrophe() { return 2 }',
+    },
+  ])
+  assert.deepEqual(attrLines, [
+    {
+      line: 3,
+      index: 2,
+      text: '  export function afterQuotedAttr() { return 3 }',
+    },
+  ])
+})
+
+// Value: protects=CRLF (`\r`-suffixed) lines passed into `extractComponentScriptBlocks` for Astro frontmatter and self-closing `<script>` tags; fails_when=`astroFrontmatterOpenLine`, `isAstroFenceLineAt`, or `isSelfClosingTag` rejects trailing `\r`; why_new=Cycle 0183 Part 2 verifier audit finding 5; seam=none; no_claim=CR-only files
+test('extracts Astro frontmatter and respects self-closing script tags when lines retain trailing CR characters', () => {
+  // Arrange
+  const lines = [
+    '---\r',
+    'export function crlfFrontmatter() { return 1 }\r',
+    '---\r',
+    '<script src="./ext.js" /\r>',
+    '<script lang="ts">\r',
+    'export function crlfClient() { return 2 }\r',
+    '</script>\r',
+  ]
+
+  // Act
+  const blocks = extractComponentScriptBlocks(lines, 'src/Crlf.astro')
+
+  // Assert
+  assert.equal(blocks.length, 2)
+  assert.equal(blocks[0]!.kind, 'frontmatter')
+  assert.equal(blocks[0]!.startLine, 1)
+  assert.equal(blocks[0]!.endLine, 1)
+  assert.equal(blocks[1]!.kind, 'script')
+  assert.equal(blocks[1]!.startLine, 5)
+  assert.equal(blocks[1]!.endLine, 5)
+})

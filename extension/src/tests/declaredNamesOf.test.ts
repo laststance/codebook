@@ -477,3 +477,36 @@ test('declaredNamesOf ignores fake declarations in SFC templates/styles and extr
   assert.deepEqual(svelteNames, ['formatInvoice', 'submitInvoice'])
   assert.deepEqual(astroNames, ['loadSidebar', 'toggleSidebar'])
 })
+
+// Value: protects=`declaredNamesOf` against bracket-division comments, regexes inside template `${...}`, `<name ` comparisons followed by apostrophes, and CRLF Astro frontmatter; fails_when=any of verifier findings 1, 2, 3, or 5 drops real declarations or leaks `<template>` declarations; why_new=Cycle 0183 Part 2 verifier audit findings 1-3 & 5; seam=none; no_claim=non-SFC JS parsing
+test('declaredNamesOf handles bracket division, template-expression regexes, markup apostrophes, and CRLF Astro frontmatter', () => {
+  // Arrange
+  const svelteDivisionAndApostrophe = [
+    "<p>{a<b && ok} It's working</p>",
+    '<script lang="ts">',
+    '  const r = a[0] / 2 // </script>',
+    '  const x = `${s.replace(/`/, "")}`',
+    '  export function afterEdgeCases() { return r + x }',
+    '</script>',
+    '<template>',
+    '  function leakedFakeInTemplate() {}',
+    '</template>',
+  ]
+  const crlfAstro = [
+    '---\r',
+    'const r = a[0] / 2 // backtick ` in comment\r',
+    'export function astroCrlfFn() { return r }\r',
+    '---\r',
+  ]
+
+  // Act
+  const svelteNames = declaredNamesOf(
+    svelteDivisionAndApostrophe,
+    'src/Edge.svelte',
+  )
+  const astroNames = declaredNamesOf(crlfAstro, 'src/Edge.astro')
+
+  // Assert
+  assert.deepEqual(svelteNames, ['afterEdgeCases'])
+  assert.deepEqual(astroNames, ['astroCrlfFn'])
+})

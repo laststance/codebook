@@ -521,7 +521,7 @@ async function wikiDepthShortfallsOf(manifest, indexedSources, citedTextsOf, tex
 /** How many imported names, and how many of a package's pages, one sentence of {@link workspaceShortfallOf} names. */
 const WORKSPACE_MAX_NAMED = 3;
 /** A string literal (group 1, kept), a regular-expression literal or a comment (both blanked) of JavaScript or TypeScript text, so {@link moduleTextOf} drops comments without reading into strings or patterns: a commented-out import is no import, a comment inside an import's braces hides none of its names, and a pattern such as `/[/*]/` opens no comment. A regular-expression literal is recognised after an operator (an arrow's `=>` and a comparison's `>` included), a bracket, `return` or a line start. Every match always succeeds and moves on: an unclosed string runs to the end of its line, an unclosed template or block comment to the end of the text, so the scan is linear however many quotes a line holds. */
-const COMMENT_OR_STRING = /("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)|\/(?<=(?:^|\n|[=(,:;!&|?{}[\]>]|\breturn)[ \t]*\/)(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
+const COMMENT_OR_STRING = /("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)|\/(?<=(?:^|[\r\n]|[=(,:;!&|?{}[>+*%^~-]|\b(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do))[ \t]*\/)(?![*/])(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\\r\n[])+\/[a-z]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
 /** A code file's text as {@link MODULE_STATEMENT}, {@link BOUND_LOAD} and {@link LOAD_EXPRESSION} read it: comments removed ({@link COMMENT_OR_STRING}), each string literal replaced by a numbered token `'N'` whose text `literals[N]` keeps, and every whitespace run one space. A statement written across lines reads as one line, a long run of spaces costs one step, and import text inside a string (a code sample, a generator's template) is no statement. Called by {@link moduleStatementsOf}. @example moduleTextOf("import {\n  a, // note\n  b\n} from 'x'") // => { code: "import { a, b } from '0'", literals: ['x'] } */
 function moduleTextOf(text) {
   const literals = [];
@@ -592,8 +592,8 @@ const ASTRO_FILE = /\.astro$/i;
 const ASTRO_OPEN_FENCE = /^(?:\uFEFF)?(?:[ \t]*\r?\n)*[ \t]*---[ \t]*(?:\r?\n|$)/;
 /** Sticky Astro frontmatter closing fence (`---`) tested only at physical line starts outside JS strings, templates, regexes and comments. */
 const ASTRO_CLOSE_FENCE = /[ \t]*---[ \t]*(?=\r?\n|$)/y;
-/** Sticky non-template JS token inside SFC script/frontmatter blocks: single/double string, line/block comment, or regex literal. */
-const SFC_JS_TOKEN = /"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|\/(?<=(?:^|\n|[=(,:;!&|?{}[\]>]|\breturn)[ \t]*\/)(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*/y;
+/** Sticky non-template JS token inside SFC script/frontmatter blocks: single/double string, line/block comment, or regex literal (excluding `)` and `]` from regex prefixes so `a[0] / 2` stays division). */
+const SFC_JS_TOKEN = /"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|\/(?<=(?:^|[\r\n]|[=(,:;!&|?{}[>+*%^~-]|\b(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do))[ \t]*\/)(?![*/])(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\\r\n[])+\/[a-z]*/y;
 /** Sticky ASCII HTML tag name followed by a legal tag-name boundary (`>`, `/` or whitespace). */
 const SFC_TAG_NAME = /([A-Za-z][A-Za-z0-9:_-]*)(?=[\s/>])/y;
 /** Sticky closing `</script>` or `</style>` tag matcher. */
@@ -1652,19 +1652,30 @@ function skipSfcBraces(text, start) {
   }
   return text.length;
 }
-/** Scans an opening SFC HTML tag after its tag name without backtracking: returns `{ end }` on `>`, `{ interrupted }` on an unquoted `<`, or `{ eof: true }`. Called by {@link extractSfcScripts}. */
+/** Tells whether a quote at `pos` opens an HTML attribute value (preceded by `=`, ignoring ASCII whitespace) rather than prose punctuation such as an apostrophe in `It's`. Called by {@link advanceSfcTagAttr}. */
+function isSfcAttributeQuote(text, pos) {
+  let back = pos - 1;
+  while (back >= 0 && /\s/.test(text[back])) back -= 1;
+  return back >= 0 && text[back] === '=';
+}
+/** Advances past a `=`-preceded quoted attribute value or balanced `{ ... }` expression inside an opening SFC tag; returns `-1` for an unclosed quote and `0` when `pos` opens neither. Called by {@link scanSfcOpenTagEnd}. */
+function advanceSfcTagAttr(text, pos) {
+  const ch = text[pos];
+  if (ch === '{') return skipSfcBraces(text, pos);
+  if ((ch !== '"' && ch !== "'") || !isSfcAttributeQuote(text, pos)) return 0;
+  const close = text.indexOf(ch, pos + 1);
+  return close >= 0 ? close + 1 : -1;
+}
+/** Scans an opening SFC HTML tag after its tag name without backtracking: returns `{ end }` on `>`, `{ interrupted }` on an unquoted `<` or bare `}`, or `{ eof: true }`. Called by {@link stepSfcOpenTag}. */
 function scanSfcOpenTagEnd(text, start) {
   for (let pos = start; pos < text.length; ) {
+    const attrEnd = advanceSfcTagAttr(text, pos);
+    if (attrEnd < 0) return { eof: true };
+    if (attrEnd > 0) { pos = attrEnd; continue; }
     const ch = text[pos];
-    if (ch === '"' || ch === "'") {
-      const close = text.indexOf(ch, pos + 1);
-      if (close < 0) return { eof: true };
-      pos = close + 1;
-      continue;
-    }
-    if (ch === '{') { pos = skipSfcBraces(text, pos); continue; }
     if (ch === '>') return { end: pos + 1 };
     if (ch === '<') return { interrupted: pos };
+    if (ch === '}') return { interrupted: pos + 1 };
     pos += 1;
   }
   return { eof: true };
@@ -1709,6 +1720,15 @@ function sliceAstroFrontmatter(text) {
   }
   return { chunk: keepLineBreaks(open[0]) + text.slice(start), nextPos: text.length };
 }
+/** Slices one executable or non-JS `<script>` element for {@link dispatchSfcOpenTag}, emitting `;` when an executable block closes without a newline so same-line `<script>` blocks never glue tokens together. */
+function sliceSfcScriptElement(text, lt, afterName, openEnd, templateDepth) {
+  const { contentEnd, afterTag } = findSfcScriptClose(text, openEnd);
+  const executable = isExecutableSfcScript(text.slice(afterName, openEnd - 1));
+  const body = executable ? text.slice(openEnd, contentEnd) : keepLineBreaks(text.slice(openEnd, contentEnd));
+  const closeBreaks = keepLineBreaks(text.slice(contentEnd, afterTag));
+  const closeSep = executable && !closeBreaks ? ';' : closeBreaks;
+  return { chunk: keepLineBreaks(text.slice(lt, openEnd)) + body + closeSep, nextPos: afterTag, templateDepth };
+}
 /** Applies tag-specific handling (`<template>`, `<style>`, `<script>`, or ordinary element) once {@link stepSfcOpenTag} has found a complete opening tag. */
 function dispatchSfcOpenTag(text, lt, tagName, afterName, openEnd, templateDepth) {
   const selfClosing = text.slice(afterName, openEnd - 1).trimEnd().endsWith('/');
@@ -1719,11 +1739,7 @@ function dispatchSfcOpenTag(text, lt, tagName, afterName, openEnd, templateDepth
     const afterStyle = SFC_CLOSE_STYLE.exec(text) ? SFC_CLOSE_STYLE.lastIndex : text.length;
     return { chunk: keepLineBreaks(text.slice(lt, afterStyle)), nextPos: afterStyle, templateDepth };
   }
-  if (tagName === 'script' && templateDepth === 0) {
-    const { contentEnd, afterTag } = findSfcScriptClose(text, openEnd);
-    const body = isExecutableSfcScript(text.slice(afterName, openEnd - 1)) ? text.slice(openEnd, contentEnd) : keepLineBreaks(text.slice(openEnd, contentEnd));
-    return { chunk: keepLineBreaks(text.slice(lt, openEnd)) + body + keepLineBreaks(text.slice(contentEnd, afterTag)), nextPos: afterTag, templateDepth };
-  }
+  if (tagName === 'script' && templateDepth === 0) return sliceSfcScriptElement(text, lt, afterName, openEnd, templateDepth);
   return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth };
 }
 /** Handles one opening tag encountered in {@link extractSfcScripts} and returns the line-preserving output chunk, next scan offset and updated `<template>` nesting depth. */

@@ -28,7 +28,7 @@ const SCRIPT_TYPE_ATTRIBUTE =
 
 const HTML_TAG_NAME = /[A-Za-z][A-Za-z0-9:_-]*/y
 const SINGLE_LINE_REGEX_LITERAL =
-  /\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\//y
+  /\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\\r\n[])+\//y
 
 /** Keywords that can directly precede a JavaScript regular expression literal (`return /'/`, `typeof /a/`). */
 const REGEX_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
@@ -48,7 +48,7 @@ const REGEX_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
   'do',
 ])
 
-/** Punctuation characters that can directly precede a JavaScript regular expression literal. */
+/** Punctuation characters that can directly precede a JavaScript regular expression literal (excluding `)` and `]`, after which `/` is division). */
 const REGEX_PREFIX_PUNCTUATION: ReadonlySet<string> = new Set([
   '=',
   '(',
@@ -62,7 +62,6 @@ const REGEX_PREFIX_PUNCTUATION: ReadonlySet<string> = new Set([
   '{',
   '}',
   '[',
-  ']',
   '>',
   '+',
   '-',
@@ -71,6 +70,7 @@ const REGEX_PREFIX_PUNCTUATION: ReadonlySet<string> = new Set([
   '^',
   '~',
   '\n',
+  '\r',
 ])
 
 /** One contiguous executable script region extracted from a `.svelte`, `.vue`, or `.astro` file with its exact 0-based physical line bounds. */
@@ -240,6 +240,19 @@ function skipRegexLiteral(text: string, index: number): number | undefined {
 }
 
 /**
+ * Skips a JS line/block comment or single-line regex literal starting at `/`.
+ * Called by {@link skipJsToken} and {@link stepTemplateExpression}.
+ *
+ * @param text - Joined source text.
+ * @param index - Index of `/`.
+ * @returns Index after the comment or regex literal, or `undefined` when `/` is division.
+ */
+function skipJsSlashToken(text: string, index: number): number | undefined {
+  if (text[index] !== '/') return undefined
+  return skipJsComment(text, index) ?? skipRegexLiteral(text, index)
+}
+
+/**
  * Advances one step inside the expression body `${ ... }` of a template literal.
  * Called by {@link skipTemplateLiteral}.
  *
@@ -256,9 +269,8 @@ function stepTemplateExpression(
   const ch = text[index]!
   if (ch === "'" || ch === '"')
     return { nextIndex: skipQuotedString(text, index, ch), inTemplate: false }
-  const commentEnd = skipJsComment(text, index)
-  if (commentEnd !== undefined)
-    return { nextIndex: commentEnd, inTemplate: false }
+  const slashEnd = skipJsSlashToken(text, index)
+  if (slashEnd !== undefined) return { nextIndex: slashEnd, inTemplate: false }
   if (ch === '`') return { nextIndex: index + 1, inTemplate: true }
   if (ch === '{') {
     exprBraceDepths[exprBraceDepths.length - 1]! += 1
@@ -329,9 +341,7 @@ function skipJsToken(text: string, index: number): number | undefined {
   const ch = text[index]
   if (ch === "'" || ch === '"') return skipQuotedString(text, index, ch)
   if (ch === '`') return skipTemplateLiteral(text, index)
-  if (ch === '/')
-    return skipJsComment(text, index) ?? skipRegexLiteral(text, index)
-  return undefined
+  return skipJsSlashToken(text, index)
 }
 
 /**
@@ -348,6 +358,7 @@ function isAstroFenceLineAt(text: string, lineStart: number): boolean {
   if (!text.startsWith('---', cursor)) return false
   cursor += 3
   while (text[cursor] === ' ' || text[cursor] === '\t') cursor++
+  if (text[cursor] === '\r') cursor++
   return cursor === text.length || text[cursor] === '\n'
 }
 
@@ -364,7 +375,7 @@ function astroFrontmatterOpenLine(
   for (let index = 0; index < lines.length; index++) {
     const raw = index === 0 ? lines[0]!.replace(/^\uFEFF/, '') : lines[index]!
     if (!raw.trim()) continue
-    return /^[ \t]*---[ \t]*$/.test(raw) ? index : undefined
+    return /^[ \t]*---[ \t]*\r?$/.test(raw) ? index : undefined
   }
   return undefined
 }
@@ -487,29 +498,69 @@ function skipBalancedBraces(text: string, start: number): number {
 }
 
 /**
- * Finds the end of an HTML opening tag starting right after its tag name, skipping quoted attributes (`"..."`, `'...'`) and braced expressions (`{...}`) so `generics="T extends Record<string, any>"` or `on:click={() => a > b}` never end the tag early.
- * Never backtracks: an unquoted `<` stops and yields `nextLt` so scans remain strictly linear O(n).
+ * Tells whether a quote at `quoteIndex` opens an HTML attribute value (preceded by `=`, ignoring ASCII whitespace) rather than prose punctuation such as an apostrophe in `It's`.
+ * Called by {@link findOpeningTagEnd}.
+ *
+ * @param text - Joined source text.
+ * @param quoteIndex - Index of `"` or `'`.
+ * @returns `true` when `=` precedes the quote.
+ */
+function isAttributeQuoteStart(text: string, quoteIndex: number): boolean {
+  let back = quoteIndex - 1
+  while (
+    back >= 0 &&
+    (text[back] === ' ' ||
+      text[back] === '\t' ||
+      text[back] === '\n' ||
+      text[back] === '\r')
+  )
+    back--
+  return back >= 0 && text[back] === '='
+}
+
+/**
+ * Skips a `=`-preceded quoted attribute value or balanced `{ ... }` expression inside an opening HTML tag.
+ * Returns `-1` for an unclosed attribute quote and `undefined` when `cursor` does not start a delimited attribute value.
+ * Called by {@link findOpeningTagEnd}.
+ *
+ * @param text - Joined source text.
+ * @param cursor - Candidate attribute value start index.
+ * @returns Next offset after the value, `-1` on unclosed quote, or `undefined`.
+ */
+function skipTagDelimitedValue(
+  text: string,
+  cursor: number,
+): number | undefined {
+  const ch = text[cursor]
+  if (ch === '{') return skipBalancedBraces(text, cursor)
+  if ((ch === '"' || ch === "'") && isAttributeQuoteStart(text, cursor)) {
+    const close = text.indexOf(ch, cursor + 1)
+    return close >= 0 ? close + 1 : -1
+  }
+  return undefined
+}
+
+/**
+ * Finds the end of an HTML opening tag starting right after its tag name, skipping `=`-preceded quoted attributes (`"..."`, `'...'`) and braced expressions (`{...}`) so `generics="T extends Record<string, any>"` or `on:click={() => a > b}` never end the tag early, while a comparison like `{a<b && ok} It's` stops at bare `}` or unquoted `<` instead of swallowing later `<script>` blocks.
+ * Never backtracks: an unquoted `<` or bare `}` stops and yields `nextLt` so scans remain strictly linear O(n).
  * Called by {@link consumeOpeningTag}.
  *
  * @param text - Joined source text.
  * @param start - Index immediately after the tag name.
- * @returns Tag end offset, interrupting `<` offset, or EOF.
+ * @returns Tag end offset, interrupting offset, or EOF.
  */
 function findOpeningTagEnd(text: string, start: number): OpeningTagScan {
   for (let cursor = start; cursor < text.length;) {
+    const skipped = skipTagDelimitedValue(text, cursor)
+    if (skipped === -1) return { kind: 'eof' }
+    if (skipped !== undefined) {
+      cursor = skipped
+      continue
+    }
     const ch = text[cursor]
-    if (ch === '"' || ch === "'") {
-      const close = text.indexOf(ch, cursor + 1)
-      if (close < 0) return { kind: 'eof' }
-      cursor = close + 1
-      continue
-    }
-    if (ch === '{') {
-      cursor = skipBalancedBraces(text, cursor)
-      continue
-    }
     if (ch === '>') return { kind: 'tag', end: cursor + 1 }
     if (ch === '<') return { kind: 'interrupted', nextLt: cursor }
+    if (ch === '}') return { kind: 'interrupted', nextLt: cursor + 1 }
     cursor++
   }
   return { kind: 'eof' }
@@ -532,7 +583,10 @@ function isSelfClosingTag(
   let cursor = openEnd - 2
   while (
     cursor > tagStart &&
-    (text[cursor] === ' ' || text[cursor] === '\t' || text[cursor] === '\n')
+    (text[cursor] === ' ' ||
+      text[cursor] === '\t' ||
+      text[cursor] === '\n' ||
+      text[cursor] === '\r')
   )
     cursor--
   return text[cursor] === '/'

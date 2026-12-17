@@ -2917,3 +2917,60 @@ test('a Svelte component detects imports across module and generic script blocks
     )
   })
 })
+
+// Value: protects=render-wiki SFC script extraction against bracket division (`a[0] / 2 // </script>`), binary/keyword regex prefixes (`x + /`/`, `typeof /`/`), `<name ` comparisons followed by prose apostrophes (`{a<b && ok} It's`), and same-line adjacent `<script>` blocks without token gluing; fails_when=any of verifier findings 1, 3, or 4 drops a workspace import or merges tokens across same-line `<script>` elements; why_new=Cycle 0183 Part 2 verifier audit findings 1, 3, 4; seam=none (the real renderer); no_claim=full JS/HTML parser conformance
+test('SFC workspace import checking handles bracket division, operator/keyword regex prefixes, markup apostrophes, and same-line adjacent scripts', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const manifest = await manifestOf(
+      root,
+      {
+        ...WORKSPACE,
+        'apps/app/src/today.ts':
+          'export const today = (now: string): string => now.slice(0, 10)\n',
+        'apps/app/src/Edge.svelte': [
+          "<p>{a<b && ok} It's working</p>",
+          '<script lang="ts">',
+          '  const ratio = arr[0] / 2 // </script>',
+          '  const plusRe = x + /`/.source',
+          '  const plusCharClassRe = x + /[</script>]/.source',
+          '  const typeRe = typeof /`/',
+          "  import { afterDivision } from '@acme/shared'",
+          '  export const run = () => afterDivision(ratio, plusRe, plusCharClassRe, typeRe)',
+          '</script>',
+          '<script>const x = 1</script><script>import { sameLineImport } from "@acme/shared"; sameLineImport(x)</script>',
+        ].join('\n'),
+        'apps/app/src/Edge.astro': [
+          '---',
+          'const ratio = arr[0] / 2 // backtick ` in comment',
+          "import { astroDivisionImport } from '@acme/shared'",
+          'const label = astroDivisionImport(ratio)',
+          '---',
+          '<p>{label}</p>',
+        ].join('\n'),
+      },
+      [
+        SHARED_PAGE,
+        {
+          path: 'app.html',
+          text: 'The app renders edge components.',
+          cites: [
+            'apps/app/src/today.ts',
+            'apps/app/src/Edge.svelte',
+            'apps/app/src/Edge.astro',
+          ],
+        },
+        API_PAGE,
+      ],
+    )
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+
+    // Assert
+    assert.equal(
+      outcome,
+      'apps/app imports @acme/shared (afterDivision, sameLineImport, astroDivisionImport), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
+    )
+  })
+})
