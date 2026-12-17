@@ -1,12 +1,23 @@
+import { dirname } from 'node:path'
+
 import { StudyError } from '../errors'
+import { isValidVitestProjectName } from '../nodeTestConfigSchemas'
 
 import type { NodeTestRootClaim } from './decideNodeTestRootClaim'
 import { decideRootClaimFromListing } from './decideRootClaimFromListing'
+import { isInsideFolder } from './isInsideFolder'
 import type { RootClaimListing } from './listVitestForRootClaim'
 import type { ListVitestTestFilesRequest } from './listVitestTestFiles'
 import type { BunTestExecutionPlan } from './planBunTestExecution'
+import type { NodeNativeTestExecutionPlan } from './planNodeNativeTestExecution'
 import { readRootClaimBasis, type RootClaimBasis } from './readRootClaimBasis'
-import type { VitestConfigEntries } from './readVitestConfigEntries'
+import {
+  readVitestConfigEntries,
+  resolveExplicitVitestConfig,
+  resolveExplicitVitestPackageRoot,
+  type ExplicitVitestConfig,
+  type VitestConfigEntries,
+} from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { requireOwnedVitest, type OwnedVitest } from './requireOwnedVitest'
 import {
@@ -16,7 +27,12 @@ import {
 
 /** Why a node-test run uses its Vitest root, as the run manifest names it (`vitestRootReason`). */
 type NodeTestVitestRootReason =
-  'no-config' | 'root-config' | 'root-claim' | 'nearest-config'
+  | 'no-config'
+  | 'root-config'
+  | 'root-claim'
+  | 'nearest-config'
+  | 'explicit-config'
+  | 'explicit-project'
 /** The plan's facts the node-test run manifest adds beside its configuration; every path is relative to the opened root, POSIX form. */
 export type NodeTestExecutionSummary = {
   /** The Vitest root, `.` in root mode. */
@@ -27,27 +43,41 @@ export type NodeTestExecutionSummary = {
   vitestConfigFiles: string[]
   /** Config-named entries the walk passed over below the Vitest root. */
   skippedConfigFiles: string[]
+  /** Declared repository-relative config path when explicit `config` was requested. */
+  explicitConfig?: string
+  /** Declared literal Vitest project name when explicit `project` was requested. */
+  explicitProject?: string
 }
 /** How one cited test runs, computed once before the run's history begins and compared again right before the launch ({@link prepareNodeTestLaunch}). */
 export type NodeTestExecutionPlan = {
-  /** The runner the plan is for: Vitest, whether named or not; an `adapter: "bun-test"` run plans with {@link BunTestExecutionPlan} instead. */
+  /** The runner the plan is for: Vitest, whether named or not; `bun-test` uses {@link BunTestExecutionPlan} and `node-native` uses {@link NodeNativeTestExecutionPlan}. */
   runner?: 'vitest-node'
   /** The canonical Vitest root: the listing's and the launch's working directory. */
   vitestRoot: string
-  /** Where the config walk stopped; differs from {@link NodeTestExecutionPlan.vitestRoot} only when a root claim kept the run at the opened root. */
+  /** Where the config walk stopped; equals `vitestRoot` for explicit config/project plans and differs only when a root claim kept the run at the opened root. */
   nearestConfigDirectory: string
   vitest: OwnedVitest
-  /** The cited test relative to the Vitest root, POSIX form: the declared repository-relative path in root mode, exactly as today. */
+  /** The cited test relative to the Vitest root (or repo-relative when `testFile` lies outside an explicit config's directory), POSIX form. */
   filter: string
   summary: NodeTestExecutionSummary
-  /** What the root claim was decided from, whenever the walk stopped below the opened root; absent when it stopped at the root, where no claim is made. */
+  /** What the root claim was decided from, whenever the walk stopped below the opened root; absent when it stopped at the root or when explicit `config`/`project` bypassed `claimFromRoot`. */
   rootClaimBasis?: RootClaimBasis
+  /** Frozen explicit Vitest config realpath and file identity when `config` was specified. */
+  explicitConfig?: ExplicitVitestConfig
+  /** Frozen literal Vitest project name when `project` was specified. */
+  explicitProject?: string
+  /** Declared explicit `packageRoot` when specified alongside `config` or `project`. */
+  explicitPackageRoot?: string
 }
 
-/** The plan of one node-test run, whichever runner its configuration declares: the Vitest plan of a `vitest-node` run or the Bun plan of a `bun-test` run; `runner` tells them apart. */
+/** The plan of one node-test run for existing Vitest/Bun environment callers (`@c183-integrator` widens this alias to {@link NodeTestAnyRunPlan} when wiring `environment.ts` and `environmentNodeTestCheck.test.ts`). */
 export type NodeTestRunPlan = NodeTestExecutionPlan | BunTestExecutionPlan
 
-/** What {@link planNodeTestExecution} plans from: the repository, the cited test and the root claim's listing. */
+/** Full union of all node-test execution plans including `adapter: "node-native"` ({@link NodeNativeTestExecutionPlan}), accepted by {@link OwnedNodeTestRun}. */
+export type NodeTestAnyRunPlan =
+  NodeTestExecutionPlan | BunTestExecutionPlan | NodeNativeTestExecutionPlan
+
+/** What {@link planNodeTestExecution} plans from: the repository, the cited test, optional explicit Vitest `config`/`project`/`packageRoot`, and the root claim's listing. */
 type NodeTestPlanInput = {
   /** The opened repository's real root. */
   root: string
@@ -55,6 +85,12 @@ type NodeTestPlanInput = {
   testFile: string
   /** The configuration's repository-relative test file, the root-mode filter. */
   declaredTestFile: string
+  /** Optional explicit repository-relative Vitest config file; bypasses `claimFromRoot`. */
+  config?: string
+  /** Optional strict literal Vitest project name; bypasses `claimFromRoot`. */
+  project?: string
+  /** Optional explicit invocation cwd (`"."` or repository-relative folder) when `config` or `project` is specified. */
+  packageRoot?: string
   /** Lists the cited test from the root with the root's Vitest ({@link listVitestForRootClaim}); called only when a claim applies. */
   listRootClaim: (
     request: ListVitestTestFilesRequest,
@@ -69,6 +105,229 @@ type ChosenVitestRoot = {
   rootVitest?: OwnedVitest
   /** What the claim was decided from; absent when the walk stopped at the root. */
   rootClaimBasis?: RootClaimBasis
+}
+
+/**
+ * Throws a `PREREQUISITE_MISSING` refusal when a chosen Vitest directory holds a config-named folder or outside symlink.
+ * Called by {@link planNodeTestExecution} and {@link resolveImplicitProjectRoot}.
+ *
+ * @param root - Canonical repository root.
+ * @param directory - Candidate Vitest working directory.
+ * @param testFile - Canonical test file path.
+ * @param entries - Config entries of `directory`.
+ * @throws `PREREQUISITE_MISSING` when `entries.refusedEntries` is non-empty.
+ * @example assertNoRefusedConfigEntries(root, vitestRoot, testFile, entries)
+ */
+function assertNoRefusedConfigEntries(
+  root: string,
+  directory: string,
+  testFile: string,
+  entries: VitestConfigEntries,
+): void {
+  const refusedEntry = entries.refusedEntries[0]
+  if (refusedEntry === undefined) return
+  const testPath = repositoryPosixPath(root, testFile)
+  const rootPath = repositoryPosixPath(root, directory)
+  throw new StudyError(
+    'PREREQUISITE_MISSING',
+    `node-test does not start Vitest in ${rootPath} for ${testPath}: ${refusedEntry} there is a folder or a link that leaves the repository, and Vitest could load it as its config. Ask the learner to remove or replace it, then start the test again.`,
+  )
+}
+
+/**
+ * Computes and validates the Vitest file filter relative to `vitestRoot`, falling back to `declaredTestFile` when an explicit config resides in a sibling folder outside `testFile`'s ancestors.
+ * Called by {@link planNodeTestExecution} and {@link planExplicitVitestExecution}.
+ *
+ * @param root - Canonical repository root.
+ * @param vitestRoot - Canonical invocation working directory.
+ * @param testFile - Canonical test file path.
+ * @param declaredTestFile - Repository-relative declared test path.
+ * @returns Non-dash-prefixed filter string for Vitest.
+ * @throws `INVALID_CONFIGURATION` if the resulting filter begins with `-`.
+ * @example computeVitestFilter('/repo', '/repo/packages/eve', '/repo/packages/eve/src/a.test.ts', 'packages/eve/src/a.test.ts') // => 'src/a.test.ts'
+ */
+function computeVitestFilter(
+  root: string,
+  vitestRoot: string,
+  testFile: string,
+  declaredTestFile: string,
+): string {
+  const filter =
+    vitestRoot === root || !isInsideFolder(vitestRoot, testFile)
+      ? declaredTestFile
+      : repositoryPosixPath(vitestRoot, testFile)
+  if (filter.startsWith('-'))
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test cannot pass ${repositoryPosixPath(root, testFile)} to Vitest from ${repositoryPosixPath(root, vitestRoot)}: its path there starts with "-", which Vitest would read as an option. Ask the learner to rename that file or folder, then start the test again.`,
+    )
+  return filter
+}
+
+/**
+ * Picks the invocation directory and discovered config files when `project` is specified without `config` or `packageRoot`: prefers a clean root config (workspace projects), otherwise falls back to the nearest config above `testFile`.
+ * Called by {@link planExplicitVitestExecution}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @returns Chosen `vitestRoot`, config file names, and skipped config entries.
+ * @example await resolveImplicitProjectRoot('/repo', '/repo/packages/svelte/tests/runes/test.ts')
+ */
+async function resolveImplicitProjectRoot(
+  root: string,
+  testFile: string,
+): Promise<{
+  vitestRoot: string
+  configFiles: string[]
+  skippedConfigFiles: string[]
+}> {
+  const rootEntries = await readVitestConfigEntries(root, root, testFile)
+  assertNoRefusedConfigEntries(root, root, testFile, rootEntries)
+  if (rootEntries.configFiles.length > 0)
+    return {
+      vitestRoot: root,
+      configFiles: rootEntries.configFiles,
+      skippedConfigFiles: rootEntries.skippedEntries,
+    }
+  const walk = await resolveNodeTestVitestRoot(root, testFile)
+  assertNoRefusedConfigEntries(root, walk.directory, testFile, walk.entries)
+  return {
+    vitestRoot: walk.directory,
+    configFiles: walk.entries.configFiles,
+    skippedConfigFiles: walk.skippedConfigFiles,
+  }
+}
+
+/**
+ * Resolves the explicit invocation `cwd` and config file list for an explicit `config`/`project` plan.
+ * Called by {@link planExplicitVitestExecution}.
+ *
+ * @param input - Plan input with at least one of `config`, `project`, or `packageRoot`.
+ * @param explicitConfig - Already-frozen explicit config, if `input.config` was given.
+ * @returns Invocation directory (`vitestRoot`), config file list, and skipped config entries.
+ * @example await resolveExplicitInvocationRoot(input, explicitConfig)
+ */
+async function resolveExplicitInvocationRoot(
+  input: NodeTestPlanInput,
+  explicitConfig: ExplicitVitestConfig | undefined,
+): Promise<{
+  vitestRoot: string
+  configFiles: string[]
+  skippedConfigFiles: string[]
+}> {
+  const { root, testFile } = input
+  if (input.packageRoot !== undefined) {
+    const vitestRoot = await resolveExplicitVitestPackageRoot(
+      root,
+      input.packageRoot,
+    )
+    if (explicitConfig !== undefined)
+      return {
+        vitestRoot,
+        configFiles: [repositoryPosixPath(root, explicitConfig.realPath)],
+        skippedConfigFiles: [],
+      }
+    const entries = await readVitestConfigEntries(root, vitestRoot, testFile)
+    assertNoRefusedConfigEntries(root, vitestRoot, testFile, entries)
+    return {
+      vitestRoot,
+      configFiles: entries.configFiles,
+      skippedConfigFiles: entries.skippedEntries,
+    }
+  }
+  if (explicitConfig !== undefined)
+    return {
+      vitestRoot: dirname(explicitConfig.realPath),
+      configFiles: [repositoryPosixPath(root, explicitConfig.realPath)],
+      skippedConfigFiles: [],
+    }
+  return resolveImplicitProjectRoot(root, testFile)
+}
+
+/**
+ * Builds the manifest summary for an explicit `config`/`project` Vitest execution plan.
+ * Called by {@link planExplicitVitestExecution}.
+ *
+ * @param input - Plan input.
+ * @param vitestRoot - Resolved canonical invocation cwd.
+ * @param explicitConfig - Frozen explicit config, if declared.
+ * @param configFiles - Config files in `vitestRoot` (or `[explicitConfig]`).
+ * @param skippedConfigFiles - Config-named entries passed over.
+ * @returns Summary object for the run manifest.
+ * @example buildExplicitPlanSummary(input, vitestRoot, explicitConfig, configFiles, [])
+ */
+function buildExplicitPlanSummary(
+  input: Pick<NodeTestPlanInput, 'root' | 'config' | 'project'>,
+  vitestRoot: string,
+  explicitConfig: ExplicitVitestConfig | undefined,
+  configFiles: string[],
+  skippedConfigFiles: string[],
+): NodeTestExecutionSummary {
+  return {
+    vitestRoot: repositoryPosixPath(input.root, vitestRoot),
+    vitestRootReason:
+      explicitConfig !== undefined ? 'explicit-config' : 'explicit-project',
+    rootClaim: 'not-applicable',
+    vitestConfigFiles: configFiles,
+    skippedConfigFiles,
+    ...(input.config !== undefined ? { explicitConfig: input.config } : {}),
+    ...(input.project !== undefined ? { explicitProject: input.project } : {}),
+  }
+}
+
+/**
+ * Dedicated planning branch for explicit Vitest `config` and/or `project`, completely bypassing `claimFromRoot` so no unconfigured root listing runs before the declared config/project.
+ * Freezes canonical config realpath + file identity, explicit invocation `cwd` (`packageRoot` or `dirname(config)`), Vitest executable, file filter, and strict literal `project` before the first listing.
+ * Called by {@link planNodeTestExecution} when `config`, `project`, or `packageRoot` is provided.
+ *
+ * @param input - Plan input carrying explicit `config`, `project`, and/or `packageRoot`.
+ * @returns Frozen {@link NodeTestExecutionPlan} with `rootClaim: 'not-applicable'`.
+ * @throws `INVALID_CONFIGURATION` for invalid `project` grammar, missing/outside/directory `config` or `packageRoot`, or dash-prefixed filter; `PREREQUISITE_MISSING` for missing/unusable Vitest.
+ * @example await planExplicitVitestExecution({ root, testFile, declaredTestFile, config: 'packages/eve/vitest.unit.config.ts', listRootClaim })
+ */
+async function planExplicitVitestExecution(
+  input: NodeTestPlanInput,
+): Promise<NodeTestExecutionPlan> {
+  if (input.project !== undefined && !isValidVitestProjectName(input.project))
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: project "${input.project}" is not a literal Vitest project name.`,
+    )
+  const explicitConfig =
+    input.config !== undefined
+      ? await resolveExplicitVitestConfig(input.root, input.config)
+      : undefined
+  const { vitestRoot, configFiles, skippedConfigFiles } =
+    await resolveExplicitInvocationRoot(input, explicitConfig)
+  const vitest = await requireOwnedVitest(
+    input.root,
+    vitestRoot,
+    input.testFile,
+  )
+  const filter = computeVitestFilter(
+    input.root,
+    vitestRoot,
+    input.testFile,
+    input.declaredTestFile,
+  )
+  return {
+    vitestRoot,
+    nearestConfigDirectory: vitestRoot,
+    vitest,
+    filter,
+    ...(explicitConfig !== undefined ? { explicitConfig } : {}),
+    ...(input.project !== undefined ? { explicitProject: input.project } : {}),
+    ...(input.packageRoot !== undefined
+      ? { explicitPackageRoot: input.packageRoot }
+      : {}),
+    summary: buildExplicitPlanSummary(
+      input,
+      vitestRoot,
+      explicitConfig,
+      configFiles,
+      skippedConfigFiles,
+    ),
+  }
 }
 
 /**
@@ -139,53 +398,53 @@ function vitestRootReasonOf(
 }
 
 /**
- * Plans how one cited test runs the way its package's own `vitest` command would: in the nearest folder above the test that holds a Vitest or Vite config (its Vitest root), with that folder's config and the Vitest Node resolves from it, unless the opened root's own config already selects the test exactly once (the root claim), which keeps the run at the root as it runs today.
- * Called by the study environment's check before the run's history begins, so every refusal of these rules comes before the history; {@link prepareNodeTestLaunch} compares the plan again right before the launch.
- * @param input - The repository's real root, the cited test's real path, its declared repository-relative path and the root claim's listing.
- * @returns The Vitest root, the walk's stop, the Vitest, the filter and the manifest's facts.
+ * Plans how one cited Vitest test runs: when explicit `config` or `project` is specified, runs {@link planExplicitVitestExecution} bypassing `claimFromRoot`; otherwise discovers the nearest folder above the test holding a Vitest or Vite config unless the opened root's own config already selects the test exactly once (the root claim).
+ * Called by the study environment's check before the run's history begins, so every refusal of these rules comes before the history; {@link prepareNodeTestLaunch} compares the plan again right before each listing and before the launch.
+ * @param input - The repository's real root, the cited test's real path, its declared repository-relative path, optional explicit `config`/`project`/`packageRoot`, and the root claim's listing.
+ * @returns The Vitest root, the walk's stop, the Vitest, the filter, any frozen explicit config/project, and the manifest's facts.
  * @throws
  * - The listing's error when a root claim's listing was cancelled, passed its deadline or could not confirm its process group ended.
  * - A `PREREQUISITE_MISSING` {@link StudyError} when the Vitest root holds a config-named folder or a link that leaves the repository, and every refusal of {@link requireOwnedVitest}.
- * - An `INVALID_CONFIGURATION` {@link StudyError} when the Vitest-root-relative filter starts with `-`.
+ * - An `INVALID_CONFIGURATION` {@link StudyError} when an explicit `config`/`project`/`packageRoot` is invalid or the Vitest-root-relative filter starts with `-`.
  * @example
  * await planNodeTestExecution({ root: '/repo', testFile: '/repo/packages/query-core/src/__tests__/query.test.tsx', declaredTestFile: 'packages/query-core/src/__tests__/query.test.tsx', listRootClaim })
- * // => { vitestRoot: '/repo/packages/query-core', filter: 'src/__tests__/query.test.tsx', summary: { vitestRoot: 'packages/query-core', vitestRootReason: 'nearest-config', rootClaim: 'not-applicable', vitestConfigFiles: ['vite.config.ts'], skippedConfigFiles: [] }, ... }
  */
 export async function planNodeTestExecution(
   input: NodeTestPlanInput,
 ): Promise<NodeTestExecutionPlan> {
+  // Explicit config/project bypasses claimFromRoot completely so no unconfigured root listing runs.
+  if (
+    input.config !== undefined ||
+    input.project !== undefined ||
+    input.packageRoot !== undefined
+  )
+    return planExplicitVitestExecution(input)
   const { root, testFile } = input
   const walk = await resolveNodeTestVitestRoot(root, testFile)
   const chosen = await claimFromRoot(input, walk)
-  const testPath = repositoryPosixPath(root, testFile)
-  const rootPath = repositoryPosixPath(root, chosen.vitestRoot)
   // Vitest's own config search could load a folder's or an outside link's target from the folder it starts in.
-  const refusedEntry = chosen.entries.refusedEntries[0]
-  if (refusedEntry !== undefined)
-    throw new StudyError(
-      'PREREQUISITE_MISSING',
-      `node-test does not start Vitest in ${rootPath} for ${testPath}: ${refusedEntry} there is a folder or a link that leaves the repository, and Vitest could load it as its config. Ask the learner to remove or replace it, then start the test again.`,
-    )
+  assertNoRefusedConfigEntries(
+    root,
+    chosen.vitestRoot,
+    testFile,
+    chosen.entries,
+  )
   const vitest =
     chosen.rootVitest ??
     (await requireOwnedVitest(root, chosen.vitestRoot, testFile))
-  // Root mode passes the declared path exactly as before; a package gets its own relative path, as its `vitest` command would.
-  const filter =
-    chosen.vitestRoot === root
-      ? input.declaredTestFile
-      : repositoryPosixPath(chosen.vitestRoot, testFile)
-  if (filter.startsWith('-'))
-    throw new StudyError(
-      'INVALID_CONFIGURATION',
-      `node-test cannot pass ${testPath} to Vitest from ${rootPath}: its path there starts with "-", which Vitest would read as an option. Ask the learner to rename that file or folder, then start the test again.`,
-    )
+  const filter = computeVitestFilter(
+    root,
+    chosen.vitestRoot,
+    testFile,
+    input.declaredTestFile,
+  )
   return {
     vitestRoot: chosen.vitestRoot,
     nearestConfigDirectory: walk.directory,
     vitest,
     filter,
     summary: {
-      vitestRoot: rootPath,
+      vitestRoot: repositoryPosixPath(root, chosen.vitestRoot),
       vitestRootReason: vitestRootReasonOf(root, chosen),
       rootClaim: chosen.rootClaim,
       vitestConfigFiles: chosen.entries.configFiles,

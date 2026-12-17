@@ -1,0 +1,126 @@
+import { stat } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+
+import { repositoryPosixPath } from './repositoryPosixPath'
+import { runUnderAbortSignal } from './runUnderAbortSignal'
+
+/** The plan's facts added beside an `adapter: "node-native"` configuration in the run manifest; repository-relative POSIX paths only. */
+export type NodeNativeTestExecutionSummary = {
+  runner: 'node-native'
+  /** The folder `node --test` runs in, `.` at the opened repository root. */
+  workingFolder: string
+}
+
+/** How one cited test of an `adapter: "node-native"` run executes, computed before the run's history begins and re-verified before launch ({@link prepareNodeNativeTestLaunch}). */
+export type NodeNativeTestExecutionPlan = {
+  runner: 'node-native'
+  /** Canonical real folder `node --test` runs in. */
+  workingFolder: string
+  /** Canonical real path of the cited test file inside the repository root. */
+  testFile: string
+  /** Cited test path relative to {@link NodeNativeTestExecutionPlan.workingFolder}, POSIX form. */
+  testPath: string
+  summary: NodeNativeTestExecutionSummary
+}
+
+/** Input to {@link planNodeNativeTestExecution}. */
+type NodeNativeTestPlanInput = {
+  /** The opened repository's canonical real root. */
+  root: string
+  /** The cited test file's canonical real path inside `root`. */
+  testFile: string
+  /** Optional cancellation signal ending filesystem lookups promptly on Stop. */
+  signal?: AbortSignal
+}
+
+/**
+ * Checks whether `path` resolves to a regular file while respecting `signal`.
+ * Called by {@link findNodeNativeTestWorkingFolder}.
+ *
+ * @param path - Candidate `package.json` path.
+ * @param signal - Abort signal cancelling the lookup.
+ * @returns `true` for a regular file (following symlinks as Node does); `false` otherwise.
+ * @example await isRegularFileAt('/repo/package.json', signal) // => true
+ */
+async function isRegularFileAt(
+  path: string,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const entry = await runUnderAbortSignal(
+    () => stat(path).catch(() => undefined),
+    signal,
+  )
+  return entry?.isFile() === true
+}
+
+/**
+ * Finds the working folder where a package's own `node --test` runs: the nearest directory at or above `testFile` inside `root` holding a `package.json`, falling back to `root`.
+ *
+ * Why it exists: Node resolves package `"type": "module"`, `"imports"` subpath aliases, and relative fixture paths from the package folder.
+ * Called by {@link planNodeNativeTestExecution} before the run's history begins and by {@link verifyNodeNativeTestWorkingFolder} before launch.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical real path of the cited test file inside `root`.
+ * @param signal - Optional abort signal.
+ * @returns Canonical real path of the working folder.
+ * @throws When the walk reaches the filesystem root without meeting `root`, or when `signal` aborts.
+ * @example
+ * ```ts
+ * await findNodeNativeTestWorkingFolder('/repo', '/repo/scripts/verify.test.mjs') // => '/repo'
+ * ```
+ */
+export async function findNodeNativeTestWorkingFolder(
+  root: string,
+  testFile: string,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<string> {
+  let folder = dirname(testFile)
+  while (
+    folder !== root &&
+    !(await isRegularFileAt(join(folder, 'package.json'), signal))
+  ) {
+    const parent = dirname(folder)
+    // Defensive guard: testFile is verified inside root, so the walk always reaches root first.
+    if (parent === folder)
+      throw new Error(
+        'node-test looked for a package above a test file outside the opened repository.',
+      )
+    folder = parent
+  }
+  return folder
+}
+
+/**
+ * Plans one `adapter: "node-native"` (`node --test`) execution: locates the nearest package working folder up to the opened root without running any Vitest config search or listing.
+ *
+ * Why it exists: `node --test` needs only external Node 24+ and the verified test file; freezing the working folder before the run's history starts keeps pre-history checks and pre-launch checks consistent.
+ * Called by the study environment during `node-test` preparation for `adapter: "node-native"`.
+ *
+ * @param input - Repository root, canonical test file path, and optional abort signal.
+ * @returns The frozen {@link NodeNativeTestExecutionPlan}.
+ * @throws When `signal` aborts or `testFile` lies outside `root`.
+ * @example
+ * ```ts
+ * await planNodeNativeTestExecution({ root: '/repo', testFile: '/repo/scripts/rate.test.mts' })
+ * // => { runner: 'node-native', workingFolder: '/repo', testFile: '/repo/scripts/rate.test.mts', testPath: 'scripts/rate.test.mts', summary: { runner: 'node-native', workingFolder: '.' } }
+ * ```
+ */
+export async function planNodeNativeTestExecution(
+  input: NodeNativeTestPlanInput,
+): Promise<NodeNativeTestExecutionPlan> {
+  const workingFolder = await findNodeNativeTestWorkingFolder(
+    input.root,
+    input.testFile,
+    input.signal,
+  )
+  return {
+    runner: 'node-native',
+    workingFolder,
+    testFile: input.testFile,
+    testPath: repositoryPosixPath(workingFolder, input.testFile),
+    summary: {
+      runner: 'node-native',
+      workingFolder: repositoryPosixPath(input.root, workingFolder),
+    },
+  }
+}

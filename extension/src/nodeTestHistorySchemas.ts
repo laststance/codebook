@@ -24,6 +24,7 @@ import {
 } from './learningSummarySchemas'
 import { studyIdSchema } from './legacyStudySchemas'
 import { nodeTestConfigSchema } from './nodeTestConfigSchemas'
+import { NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION } from './nodeTestNativeConstants'
 import { replayDebugSnapshotSchema } from './replayDebugSchemas'
 import { repositoryHashSchema } from './sourceSchemas'
 import { learningSummaryIssues } from './utils/learningSummaryIssues'
@@ -49,8 +50,8 @@ const fact = z.strictObject({
 
 /**
  * The header of a node-test history: the run's identity, the configuration it ran, its book descriptor and the extension build that wrote it.
- * `version` follows the configuration's runner: 1 (a history saved before recorded caller locations) and 2 hold a Vitest run, 3 a Bun test run ({@link nodeTestHistoryHeaderVersionOf}); Codebook 0.2.151 and older know 1 and 2 only, so they skip a version 3 history and keep its files.
- * @example nodeTestHistoryHeaderSchema.parse({ version: 3, profile: 'node-test', configuration: { adapter: 'bun-test', … }, … })
+ * `version` follows the configuration's runner: 1 (a history saved before recorded caller locations) and 2 hold a Vitest run, 3 a Bun test run, and 4 a `node-native` (`node --test`) run ({@link nodeTestHistoryHeaderVersionOf}); older Codebook builds skip unknown newer versions and keep their files on disk.
+ * @example nodeTestHistoryHeaderSchema.parse({ version: 4, profile: 'node-test', configuration: { adapter: 'node-native', … }, … })
  */
 export const nodeTestHistoryHeaderSchema = z
   .strictObject({
@@ -58,6 +59,7 @@ export const nodeTestHistoryHeaderSchema = z
       z.literal(NODE_TEST_HISTORY_VERSION),
       z.literal(NODE_TEST_HISTORY_HEADER_VERSION),
       z.literal(NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION),
+      z.literal(NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION),
     ]),
     profile: z.literal(NODE_TEST_PROFILE),
     workspaceKey: repositoryHashSchema,
@@ -84,7 +86,7 @@ export const nodeTestHistoryHeaderSchema = z
       value.version === nodeTestHistoryHeaderVersionOf(value.configuration) ||
       (value.version === NODE_TEST_HISTORY_VERSION &&
         value.configuration.adapter === 'vitest-node'),
-    'Node test history header 3 belongs to a configuration with adapter bun-test, and headers 1 and 2 to one with adapter vitest-node.',
+    'Node test history header 4 belongs to adapter node-native, header 3 to adapter bun-test, and headers 1 and 2 to adapter vitest-node.',
   )
 
 export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [

@@ -6,6 +6,7 @@ import {
   NODE_TEST_TITLE_PATH_LIMIT,
   REPOSITORY_CONFIG_LIMIT_BYTES,
 } from './constants'
+import { NODE_NATIVE_TEST_API } from './nodeTestNativeConstants'
 import {
   repositoryBookSelectionSchema,
   repositorySourceStopSchema,
@@ -14,15 +15,69 @@ import {
 import { repositoryHashSchema, repositoryPathSchema } from './sourceSchemas'
 import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
 
-const testFileSchema = repositoryPathSchema
-  .refine(
-    (path) => /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path),
-    'Select a repository test or spec file.',
+/** Standard `*.test.*` / `*.spec.*` filename pattern required by `bun-test` and accepted by `vitest-node`. */
+const STANDARD_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]sx?$/
+/** Vitest-only relaxed filename pattern accepting bare or hyphen/underscore-prefixed `test.ts` / `test-ssr.ts` / `spec.ts` entries once Vitest's own single-file listing proves membership. */
+const VITEST_RELAXED_TEST_FILE_PATTERN =
+  /(?:^|\/)(?:test|spec)(?:[-_.][^/]+)?\.[cm]?[jt]sx?$/
+/** Strict `node --test` filename pattern: `*.test.*` or `*.spec.*` with JS/TS extensions only (no `.jsx`/`.tsx`). */
+const NODE_NATIVE_TEST_FILE_PATTERN = /\.(?:test|spec)\.[cm]?[jt]s$/
+/** Strict literal Vitest project name grammar rejecting leading `-`, glob/selector punctuation (`* ? ! , [ ] { } ( ) | \`), and ASCII control characters. */
+const VITEST_PROJECT_LITERAL_PATTERN =
+  /^[^-\x00-\x1f\x7f*?!,[\]{}()\\|][^\x00-\x1f\x7f*?!,[\]{}()\\|]*$/
+
+/**
+ * Checks whether a candidate Vitest `project` name satisfies the strict literal grammar (non-empty, bounded, no leading `-`, no glob/selector punctuation, no leading/trailing whitespace, no control characters).
+ * Called by `vitestProjectSchema` and by `planNodeTestExecution` as defense in depth.
+ *
+ * @param name - Candidate Vitest project name.
+ * @returns `true` when `name` is a valid literal project name.
+ * @example isValidVitestProjectName('runtime-runes') // => true
+ */
+export function isValidVitestProjectName(name: string): boolean {
+  return (
+    name.length >= 1 &&
+    name.length <= BOOK_TITLE_LIMIT_CHARS &&
+    name.trim() === name &&
+    VITEST_PROJECT_LITERAL_PATTERN.test(name)
   )
-  // Vitest receives this path as a bare argument; a leading dash would be parsed as an option such as --config.
+}
+
+const testFileSchema = repositoryPathSchema
+  // Vitest and Node receive this path as an argument; a leading dash would be parsed as an option such as --config.
   .refine(
     (path) => !path.startsWith('-'),
     'A test file path cannot begin with "-".',
+  )
+const vitestConfigSchema = repositoryPathSchema
+  .refine(
+    (path) => !path.startsWith('-'),
+    'A Vitest config file path cannot begin with "-".',
+  )
+  .describe(
+    'Optional under adapter "vitest-node" only: repository-relative path to an explicit Vitest config file (for example "packages/eve/vitest.unit.config.ts"). Bypasses automatic root-claim discovery and passes --config=<canonicalPath> to both listing and execution.',
+  )
+const vitestProjectSchema = z
+  .string()
+  .min(1)
+  .max(BOOK_TITLE_LIMIT_CHARS)
+  .refine(
+    isValidVitestProjectName,
+    'Vitest project must be a literal project name without leading "-", glob/selector punctuation (* ? ! , [ ] { } ( ) | \\), leading/trailing whitespace or control characters.',
+  )
+  .describe(
+    'Optional under adapter "vitest-node" only: exact literal Vitest workspace project name passed as --project=<name> to both listing and execution.',
+  )
+const vitestPackageRootSchema = z
+  .union([
+    z.literal('.'),
+    repositoryPathSchema.refine(
+      (path) => !path.startsWith('-'),
+      'A Vitest package root path cannot begin with "-".',
+    ),
+  ])
+  .describe(
+    'Optional under adapter "vitest-node" when config or project is specified: explicit repository-relative invocation cwd ("." for the repository root); defaults to dirname(config) when config is specified.',
   )
 const testTitleSchema = z
   .string()
@@ -35,18 +90,110 @@ export const nodeTestStopSchema = repositorySourceStopSchema.extend({
   inspections: nodeTestStopInspectionsSchema,
 })
 
-/** Bounds the intended repository-local test (Vitest on Node, or Bun's test runner) and its debugger observations before a runtime is acquired. @example nodeTestConfigSchema.parse({ version: 1, adapter: 'vitest-node', book, testFile: 'src/a.test.ts', testHash: sha256(testText), testTitles: ['subscription', 'notifies once'], source, inspections }) */
+/**
+ * Checks whether a declared `testFile` path matches the filename rules of its declared adapter.
+ *
+ * Why it exists: `vitest-node` allows repository entries like `packages/svelte/tests/hydration/test.ts` and `test-ssr.ts` because Vitest's own listing verifies membership, whereas `bun-test` stays on `*.(test|spec).*` and `node-native` allows non-JSX `*.(test|spec).(js|mjs|cjs|ts|mts|cts)` only.
+ * Called by {@link addAdapterTestFileIssue} during `nodeTestConfigSchema` validation.
+ *
+ * @param adapter - The declared test adapter.
+ * @param path - Repository-relative `testFile` path.
+ * @returns `true` when the filename fits the adapter's pattern.
+ * @example
+ * ```ts
+ * testFileFitsAdapterPattern('vitest-node', 'packages/svelte/tests/runes/test.ts') // => true
+ * testFileFitsAdapterPattern('node-native', 'packages/svelte/tests/runes/test.ts') // => false
+ * ```
+ */
+function testFileFitsAdapterPattern(
+  adapter: 'vitest-node' | 'bun-test' | 'node-native',
+  path: string,
+): boolean {
+  if (adapter === 'node-native') return NODE_NATIVE_TEST_FILE_PATTERN.test(path)
+  if (adapter === 'bun-test') return STANDARD_TEST_FILE_PATTERN.test(path)
+  return (
+    STANDARD_TEST_FILE_PATTERN.test(path) ||
+    VITEST_RELAXED_TEST_FILE_PATTERN.test(path)
+  )
+}
+
+/**
+ * Records a `testFile` Zod issue when the filename fails the declared adapter's filename rule.
+ * Called by {@link nodeTestConfigSchema}'s `superRefine`.
+ *
+ * @param adapter - Declared adapter.
+ * @param testFile - Declared `testFile`.
+ * @param context - Zod refinement context.
+ * @example addAdapterTestFileIssue('node-native', 'src/a.test.tsx', context)
+ */
+function addAdapterTestFileIssue(
+  adapter: 'vitest-node' | 'bun-test' | 'node-native',
+  testFile: string,
+  context: z.RefinementCtx,
+): void {
+  if (testFileFitsAdapterPattern(adapter, testFile)) return
+  const message =
+    adapter === 'node-native'
+      ? 'Select a repository Node test or spec file (*.test.* or *.spec.* with .js, .mjs, .cjs, .ts, .mts or .cts; JSX/TSX files are unsupported by adapter "node-native").'
+      : 'Select a repository test or spec file.'
+  context.addIssue({ code: 'custom', path: ['testFile'], message })
+}
+
+/**
+ * Rejects Vitest-only options (`config`, `project`, `packageRoot`) on non-Vitest adapters and requires `config` or `project` when `packageRoot` is given.
+ * Called by {@link nodeTestConfigSchema}'s `superRefine`.
+ *
+ * @param configuration - Validated candidate configuration fields.
+ * @param context - Zod refinement context.
+ * @example addVitestOptionIssues(configuration, context)
+ */
+function addVitestOptionIssues(
+  configuration: {
+    adapter: 'vitest-node' | 'bun-test' | 'node-native'
+    config?: string | undefined
+    project?: string | undefined
+    packageRoot?: string | undefined
+  },
+  context: z.RefinementCtx,
+): void {
+  if (configuration.adapter !== 'vitest-node') {
+    for (const field of ['config', 'project', 'packageRoot'] as const)
+      if (configuration[field] !== undefined)
+        context.addIssue({
+          code: 'custom',
+          path: [field],
+          message: `${field} is only supported with adapter "vitest-node".`,
+        })
+    return
+  }
+  if (
+    configuration.packageRoot !== undefined &&
+    configuration.config === undefined &&
+    configuration.project === undefined
+  )
+    context.addIssue({
+      code: 'custom',
+      path: ['packageRoot'],
+      message:
+        'packageRoot requires config or project under adapter "vitest-node".',
+    })
+}
+
+/** Bounds the intended repository-local test (Vitest on Node, Bun's test runner, or Node's built-in `node --test` runner) and its debugger observations before a runtime is acquired. @example nodeTestConfigSchema.parse({ version: 1, adapter: 'vitest-node', book, testFile: 'src/a.test.ts', testHash: sha256(testText), testTitles: ['subscription', 'notifies once'], source, inspections }) */
 export const nodeTestConfigSchema = z
   .strictObject({
     version: z.literal(1),
     adapter: z
-      .enum(['vitest-node', 'bun-test'])
+      .enum(['vitest-node', 'bun-test', 'node-native'])
       .describe(
-        'The test runner, declared and never detected: "vitest-node" runs the test with the repository\'s own Vitest on Node; "bun-test" (API 1.47 or later) runs it with Bun\'s test runner (`bun test`).',
+        `The test runner, declared and never detected: "vitest-node" runs the test with the repository's own Vitest on Node; "bun-test" (API 1.47 or later) runs it with Bun's test runner (\`bun test\`); "node-native" (API ${NODE_NATIVE_TEST_API} or later) runs it with Node's built-in test runner (\`node --test\`).`,
       ),
     book: repositoryBookSelectionSchema,
     testFile: testFileSchema,
     testHash: repositoryHashSchema,
+    config: vitestConfigSchema.optional(),
+    project: vitestProjectSchema.optional(),
+    packageRoot: vitestPackageRootSchema.optional(),
     testName: testTitleSchema
       .optional()
       .describe(
@@ -58,7 +205,7 @@ export const nodeTestConfigSchema = z
       .max(NODE_TEST_TITLE_PATH_LIMIT)
       .optional()
       .describe(
-        'Required for a new run: every enclosing describe title, outermost first, then the test title, exactly as the test runner reports them (Vitest, or `bun test`). Example: ["job scheduler", "runs a delayed job after its timer"].',
+        'Required for a new run: every enclosing describe/suite title, outermost first, then the test title, exactly as the test runner reports them (Vitest, `bun test`, or `node --test`). Example: ["job scheduler", "runs a delayed job after its timer"].',
       ),
     source: repositorySourceStopSchema,
     inspections: nodeTestStopInspectionsSchema,
@@ -68,6 +215,12 @@ export const nodeTestConfigSchema = z
       .optional(),
   })
   .superRefine((configuration, context) => {
+    addAdapterTestFileIssue(
+      configuration.adapter,
+      configuration.testFile,
+      context,
+    )
+    addVitestOptionIssues(configuration, context)
     // One citation names its test once; the retired field only remains for saved histories.
     if (
       configuration.testName !== undefined &&

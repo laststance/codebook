@@ -1,0 +1,183 @@
+// Shared slice-local constants, runtime window protocol, and path resolvers for `adapter: "node-native"` (`node --test`).
+// Imports only Node built-ins (`node:path`, `node:url`) so the bundled preload (`nodeNativeTestBootstrap.ts`) and NDJSON reporter (`nodeNativeTestReporter.ts`) stay zero-dependency when loaded into the learner's Node process.
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+/** Minimum Codebook MCP API version that accepts `adapter: "node-native"` in a `node-test` configuration. */
+export const NODE_NATIVE_TEST_API = '1.55'
+
+/** The `version` a node-test history header is written with for an `adapter: "node-native"` run; older Codebook builds read headers 1–3 only, so they skip version 4 histories and keep their files on disk. */
+export const NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION = 4
+
+/** Environment variable carrying the per-run random window token to `nodeNativeTestBootstrap.ts`; the preload reads and deletes it from `process.env` immediately on load before user code runs. */
+export const NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE =
+  'CODEBOOK_NODE_NATIVE_TEST_WINDOW'
+
+/** Bundled filename of the `--import` preload for `adapter: "node-native"`. */
+export const NODE_NATIVE_TEST_BOOTSTRAP_FILE_NAME = 'nodeNativeTestBootstrap.js'
+
+/** Bundled filename of the zero-dep NDJSON `--test-reporter` for `adapter: "node-native"`. */
+export const NODE_NATIVE_TEST_REPORTER_FILE_NAME = 'nodeNativeTestReporter.js'
+
+/** Absolute path to the compiled `nodeNativeTestBootstrap.js` beside this module (in both `dist/` and packaged VSIX `dist/extension.js`). */
+export const NODE_NATIVE_TEST_BOOTSTRAP = join(
+  __dirname,
+  NODE_NATIVE_TEST_BOOTSTRAP_FILE_NAME,
+)
+
+/** `file://` URL passed to Node's `--import` for `nodeNativeTestBootstrap.js`. */
+export const NODE_NATIVE_TEST_BOOTSTRAP_URL = pathToFileURL(
+  NODE_NATIVE_TEST_BOOTSTRAP,
+).href
+
+/** Absolute path to the compiled `nodeNativeTestReporter.js` beside this module (in both `dist/` and packaged VSIX `dist/extension.js`). */
+export const NODE_NATIVE_TEST_REPORTER = join(
+  __dirname,
+  NODE_NATIVE_TEST_REPORTER_FILE_NAME,
+)
+
+/** `file://` URL passed to Node's `--test-reporter=` for `nodeNativeTestReporter.js`. */
+export const NODE_NATIVE_TEST_REPORTER_URL = pathToFileURL(
+  NODE_NATIVE_TEST_REPORTER,
+).href
+
+/** Internal symbol shared in-process under `--test-isolation=none` so `nodeNativeTestReporter.ts` recovers original caller `file`/`line`/`column` captured by `nodeNativeTestBootstrap.ts` when `node:test`'s own event file points to the bootstrap shim. */
+export const NODE_NATIVE_TEST_CALLSITE_SYMBOL = Symbol.for(
+  'codebook.nodeNativeTest.callSites.v1',
+)
+
+/** Maximum bytes read from a private `node-native` NDJSON report file (1 MiB). */
+export const NODE_NATIVE_TEST_REPORT_LIMIT_BYTES = 1_048_576
+
+/** Maximum milliseconds waited when reading the synchronous test-window state over CDP at a `node-native` pause. */
+export const NODE_NATIVE_TEST_WINDOW_READ_TIMEOUT_MS = 5_000
+
+/** Maximum characters kept when formatting colliding title paths in a `node-native` report refusal. */
+export const NODE_NATIVE_TEST_LISTED_TITLES_LIMIT_CHARS = 512
+
+/** Maximum enclosing suite + leaf title depth mirrored for zero-dep preload/reporter bounds. */
+export const NODE_NATIVE_TEST_TITLE_PATH_LIMIT = 16
+
+/** Explanation appended when a `node-native` run ended before a stop that paused only outside the cited test body (module initialization, `before`/`after`/`beforeEach`/`afterEach` hooks, or another test). */
+export const NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT =
+  'On node-native, Codebook attributes a declared stop only while the cited test body itself executes (outside module initialization and before/after/beforeEach/afterEach hooks). The stop paused only outside the cited test; declare a line executed inside the cited test body.'
+
+/** Explanation appended when a `node-native` run's cited test executed alone but never reached the declared line. */
+export const NODE_NATIVE_TEST_UNREACHED_STOP_TEXT =
+  'The cited node:test leaf ran alone without reaching the declared line; check that the cited test body executes that line.'
+
+/** Execution phase tracked synchronously by `nodeNativeTestBootstrap.ts` via `AsyncLocalStorage`. */
+export type NodeNativeTestWindowPhase =
+  'outside' | 'hook' | 'beforeEach' | 'afterEach' | 'test'
+
+/** Synchronous test-window state returned over CDP at a `node-native` pause. */
+export type NodeNativeTestWindow = {
+  phase: NodeNativeTestWindowPhase
+  titlePath: string[] | null
+  registrationsCount: number
+  testsEntered: number
+  /** True when Node's built-in `getTestContext()` reports an active non-root test/suite context that bypassed the bootstrap's `node:test` wrapper (for example `process.getBuiltinModule('node:test')`). */
+  untracked: boolean
+}
+
+/** One caller declaration site recovered via V8 `Error.prepareStackTrace` (`CallSite`). */
+export type NodeNativeCallSite = {
+  file: string
+  line: number
+  column: number
+}
+
+/** In-process call-site lookup populated by `nodeNativeTestBootstrap.ts` and read by `nodeNativeTestReporter.ts` only when `node:test` attributes an event to the bootstrap shim file. */
+export type NodeNativeCallSiteRegistry = {
+  bootstrapFiles: ReadonlySet<string>
+  consume: (titlePath: readonly string[]) => NodeNativeCallSite | undefined
+}
+
+/**
+ * Names the non-enumerable `globalThis` property holding one `node-native` run's synchronous window reader.
+ *
+ * Why it exists: keying the global reader behind a per-run random 128-bit token deleted from `process.env` at preload prevents user tests from reading or forging window state by guessing a static global name.
+ * Called by `nodeNativeTestBootstrap.ts` when installing the reader and by {@link nodeNativeTestWindowExpression} when evaluating over CDP.
+ *
+ * @param token - Per-run lowercase hex token.
+ * @returns Non-enumerable property name on `globalThis`.
+ * @example
+ * ```ts
+ * nodeNativeTestWindowGlobalName('0f3c9a1e') // => '__codebookNodeNativeTestWindow_0f3c9a1e'
+ * ```
+ */
+export function nodeNativeTestWindowGlobalName(token: string): string {
+  return `__codebookNodeNativeTestWindow_${token}`
+}
+
+/**
+ * Builds the CDP `Runtime.evaluate` expression that synchronously reads the current `AsyncLocalStorage` test-window state of a paused `node-native` process.
+ *
+ * Why it exists: `--test-reporter` runs asynchronously on a buffered stream after test execution, so pause-time attribution must read synchronous `AsyncLocalStorage` state directly at the breakpoint pause.
+ * Called by {@link OwnedNodeTestRun} at each `node-native` pause on a declared stop and by `nodeNativeTest.test.ts`.
+ *
+ * @param token - Per-run window token passed to the bootstrap.
+ * @returns JavaScript expression evaluating to {@link NodeNativeTestWindow} or `null`.
+ * @example
+ * ```ts
+ * nodeNativeTestWindowExpression('0f3c9a1e')
+ * // => '(() => { const reader = globalThis["__codebookNodeNativeTestWindow_0f3c9a1e"]; return typeof reader === "function" ? reader() : null })()'
+ * ```
+ */
+export function nodeNativeTestWindowExpression(token: string): string {
+  return `(() => { const reader = globalThis[${JSON.stringify(nodeNativeTestWindowGlobalName(token))}]; return typeof reader === "function" ? reader() : null })()`
+}
+
+/**
+ * Words the stop-attribution refusal when Codebook could not confirm the synchronous test window at a `node-native` pause.
+ *
+ * Why it exists: `OwnedNodeTestRun` and `nodeTestNativeHelp` share one wording so help docs and runtime refusals stay identical.
+ * Called by {@link OwnedNodeTestRun} when CDP window reads fail or detect an untracked `node:test` handle (`registrationsCount === 0`), and by `nodeTestNativeHelp`.
+ *
+ * @param testFile - Configuration's repository-relative `testFile`.
+ * @param stopNumber - One-based declared stop number (or placeholder string in help).
+ * @param reason - Optional concrete cause (for example `process.getBuiltinModule('node:test')` bypass).
+ * @returns The refusal sentence stored in `stops-unattributed` and the history seal.
+ * @example
+ * ```ts
+ * unconfirmedNodeNativeTestWindowText('scripts/rate.test.mts', 1)
+ * ```
+ */
+export function unconfirmedNodeNativeTestWindowText(
+  testFile: string,
+  stopNumber: number | string,
+  reason?: string,
+): string {
+  const detail = reason ? ` (${reason})` : ''
+  return `Codebook could not confirm whether the cited test of ${testFile} was executing when declared stop ${stopNumber} paused${detail}: module initialization, a hook, or an untracked node:test handle may have run the stop's line, so no stop of the run can be attributed to the cited test; Codebook requires a verified pause inside the cited test body.`
+}
+
+/**
+ * Recovery guidance for an `adapter: "node-native"` (`node --test`) run that ended before its first stop (early exit, 0-match pattern, non-erasable TS syntax, or unreached stop), replacing {@link NODE_TEST_VITEST_FAILED_RECOVERY}.
+ * Set as {@link StudyError.recoveryOverride} by {@link OwnedNodeTestRun.explainEarlyExit}.
+ */
+export const NODE_TEST_NODE_NATIVE_FAILED_RECOVERY =
+  "Node's built-in test runner (`node --test`) ended the run before the test's first stop; no stop was recorded and no learning was saved. Read the cause for Node's own error (it is also in the Codebook test output) and fix what it names in the test's working folder, for example install the missing dependency, replace non-erasable TypeScript syntax, move a stop into the cited test body, or make testTitles name the cited test exactly. Then start a new run deliberately with a new key; never retry automatically."
+
+/**
+ * Words the stop-attribution withdrawal when `node --test` entered more than one test before or at a declared stop pause.
+ *
+ * Why it exists: `--test-name-pattern` can match two tests whose space-joined titles collide, so entering a second test withdraws stop attribution immediately.
+ * Called by {@link OwnedNodeTestRun} and `nodeTestNativeHelp`.
+ *
+ * @param entered - Number of tests entered so far (or placeholder string in help).
+ * @param testFile - Configuration's repository-relative `testFile`.
+ * @param stopNumber - One-based declared stop number (or placeholder string in help).
+ * @returns The withdrawal sentence.
+ * @example
+ * ```ts
+ * severalNodeNativeTestsEnteredText(2, 'scripts/rate.test.mts', 1)
+ * ```
+ */
+export function severalNodeNativeTestsEnteredText(
+  entered: number | string,
+  testFile: string,
+  stopNumber: number | string,
+): string {
+  return `Node's test runner had entered ${entered} tests of ${testFile} when declared stop ${stopNumber} paused, so no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
+}

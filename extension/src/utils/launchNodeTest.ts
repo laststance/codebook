@@ -2,11 +2,20 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 
 import {
+  NODE_SERVER_DEBUGGER_DISCONNECT_NOTICE,
   NODE_TEST_GROUP_RELEASE_MS,
   NODE_TEST_HISTORY_LIMIT_BYTES,
   NODE_TEST_OUTPUT_DRAIN_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from '../constants'
+import {
+  NODE_NATIVE_TEST_BOOTSTRAP,
+  NODE_NATIVE_TEST_BOOTSTRAP_URL,
+  NODE_NATIVE_TEST_REPORTER,
+  NODE_NATIVE_TEST_REPORTER_URL,
+  NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE,
+} from '../nodeTestNativeConstants'
+import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
 import { BUN_TEST_HOLD_TOKEN_VARIABLE } from '../runtimeSupport/bunTestHold'
 import { NANOSECONDS_PER_MILLISECOND } from '../runtimeSupport/constants'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
@@ -18,9 +27,11 @@ import type {
   ProcessOutputCapture,
   ProcessOutputEvent,
 } from './captureProcessOutput'
+import { createNoticeLineDetector } from './createNoticeLineDetector'
 import { isProcessGone } from './isProcessGone'
 import { isProcessGroupGone } from './isProcessGroupGone'
 import type { PreparedBunTestLaunch } from './prepareBunTestLaunch'
+import type { PreparedNodeNativeTestLaunch } from './prepareNodeNativeTestLaunch'
 import type { PreparedNodeTestLaunch } from './prepareNodeTestLaunch'
 import { readNodeInspectorEndpoint } from './readNodeInspectorEndpoint'
 import type { CauseRoots } from './sanitizeCause'
@@ -48,7 +59,7 @@ async function availableInspectorPort(): Promise<number> {
   return address.port
 }
 
-/** What {@link launchNodeTest} starts: a sealed Vitest command ({@link prepareNodeTestLaunch}) or a sealed `bun test` command ({@link prepareBunTestLaunch}), with the private roots its output must not carry. */
+/** What {@link launchNodeTest} starts: a sealed Vitest command ({@link prepareNodeTestLaunch}), a sealed `bun test` command ({@link prepareBunTestLaunch}), or a sealed `node --test` command ({@link prepareNodeNativeTestLaunch}), with the private roots its output must not carry. */
 type OwnedTestLaunch = (
   | Pick<
       PreparedNodeTestLaunch,
@@ -63,9 +74,15 @@ type OwnedTestLaunch = (
       | 'args'
       | 'holdToken'
     >
+  | Pick<
+      PreparedNodeNativeTestLaunch,
+      'runner' | 'workingFolder' | 'execution' | 'args' | 'windowToken'
+    >
 ) & {
   /** The window's private roots (its storage folders, the opened repository, the home folder); hidden statefully in the test's output, across chunk boundaries, before it is delivered, journaled or kept ({@link captureProcessOutput}). */
   privateRoots?: CauseRoots
+  /** Called once when Node writes `Waiting for the debugger to disconnect` on raw stderr so an `--inspect-brk` `node --test` caller can detach its debugger and let the finished process exit cleanly. */
+  onDebuggerDisconnectNotice?: () => void
 }
 
 /** The process one owned test runs as: its program and arguments, its working folder and environment, the inspector port it must announce when the launch chose one, and the facts the start journal records. */
@@ -148,6 +165,91 @@ function bunTestCommand(
       bunVersion: launch.execution.bunVersion,
     },
   }
+}
+
+/**
+ * Builds the process of an `adapter: "node-native"` (`node --test`) launch: external Node with reserved `--inspect-brk=127.0.0.1:<port>`, preloads, dual reporters, and per-run random window token in the restricted test environment (omitted from the journal and masked from output).
+ * Called by {@link buildOwnedTestCommand}.
+ *
+ * @param launch - Sealed `node-native` launch command.
+ * @param node - External Node 24+ executable.
+ * @returns Spawn command, reserved inspector port, and sanitized journal fields.
+ * @throws When the sealed arguments do not hold a single `--inspect-brk=127.0.0.1:0` placeholder.
+ * @example await nodeNativeTestCommand(launch, '/usr/bin/node')
+ */
+async function nodeNativeTestCommand(
+  launch: Pick<
+    PreparedNodeNativeTestLaunch,
+    'workingFolder' | 'execution' | 'args' | 'windowToken'
+  >,
+  node: string,
+): Promise<OwnedTestCommand> {
+  const port = await availableInspectorPort()
+  const boundFlag = `--inspect-brk=127.0.0.1:${port}`
+  const args = launch.args.map((argument) =>
+    argument === '--inspect-brk=127.0.0.1:0' ? boundFlag : argument,
+  )
+  if (args.filter((argument) => argument === boundFlag).length !== 1)
+    throw new Error('Node native test launch has no single Inspector pause.')
+  return {
+    program: node,
+    args,
+    cwd: launch.workingFolder,
+    environment: {
+      ...buildNodeTestEnvironment(),
+      [NODE_NATIVE_TEST_WINDOW_TOKEN_VARIABLE]: launch.windowToken,
+    },
+    inspectorPort: port,
+    journal: {
+      port,
+      program: node,
+      args,
+      cwd: launch.workingFolder,
+      runner: launch.execution.runner,
+      workingFolder: launch.execution.workingFolder,
+    },
+  }
+}
+
+/**
+ * Dispatches command construction for Vitest, Bun, or Node native test launches.
+ * Called by {@link launchNodeTest}.
+ *
+ * @param launch - Sealed owned test launch.
+ * @param node - External Node executable (unused for Bun).
+ * @returns Spawn command and journal metadata.
+ * @example await buildOwnedTestCommand(launch, node)
+ */
+async function buildOwnedTestCommand(
+  launch: OwnedTestLaunch,
+  node: string,
+): Promise<OwnedTestCommand> {
+  if (launch.runner === 'bun-test') return bunTestCommand(launch)
+  if (launch.runner === 'node-native')
+    return nodeNativeTestCommand(launch, node)
+  return vitestTestCommand(launch, node)
+}
+
+/**
+ * Returns fixed secret/internal values to mask statefully across stdout/stderr output chunks for the given runner.
+ * Called by {@link launchNodeTest}.
+ *
+ * @param launch - Sealed owned test launch.
+ * @returns Array of fixed values to mask, or `undefined` when none apply.
+ * @example fixedMaskValuesOf(launch)
+ */
+function fixedMaskValuesOf(launch: OwnedTestLaunch): string[] | undefined {
+  if (launch.runner === 'bun-test') return [launch.holdToken]
+  if (launch.runner === 'node-native')
+    return [
+      launch.windowToken,
+      BASELINE_TIER_OFF_PRELOAD,
+      NODE_NATIVE_TEST_BOOTSTRAP_URL,
+      NODE_NATIVE_TEST_BOOTSTRAP,
+      NODE_NATIVE_TEST_REPORTER_URL,
+      NODE_NATIVE_TEST_REPORTER,
+    ]
+  return undefined
 }
 
 /**
@@ -304,10 +406,14 @@ export async function launchNodeTest(
   onOutput?: (event: NodeTestOutputEvent) => void | Promise<void>,
 ) {
   const started = process.hrtime.bigint()
-  const command =
-    launch.runner === 'bun-test'
-      ? bunTestCommand(launch)
-      : await vitestTestCommand(launch, node)
+  const command = await buildOwnedTestCommand(launch, node)
+  const fixedValues = fixedMaskValuesOf(launch)
+  const disconnectNotice = launch.onDebuggerDisconnectNotice
+    ? createNoticeLineDetector(
+        NODE_SERVER_DEBUGGER_DISCONNECT_NOTICE,
+        launch.onDebuggerDisconnectNotice,
+      )
+    : undefined
   // The owned test receives basic process settings without inheriting unrelated account credentials, exactly as its file-listing preflight did.
   const child = spawn(command.program, command.args, {
     cwd: command.cwd,
@@ -328,9 +434,14 @@ export async function launchNodeTest(
     // The inspector's address names the live debugger's endpoint: the attach reads it from the raw announcement, and no event or kept output carries it.
     dropInspectorLines: true,
     ...(launch.privateRoots ? { privateRoots: launch.privateRoots } : {}),
-    // A Bun launch's hold token, which a `Bun.spawn` child or a Worker the test starts still finds in its environment, reaches no event and no kept output.
-    ...(launch.runner === 'bun-test'
-      ? { fixedValues: [launch.holdToken] }
+    // Per-run hold/window tokens and internal preload paths reach no event and no kept output.
+    ...(fixedValues ? { fixedValues } : {}),
+    ...(disconnectNotice
+      ? {
+          onRawText: (channel, text): void => {
+            if (channel === 'stderr') disconnectNotice.write(text)
+          },
+        }
       : {}),
   })
   // The exit event tells the test's end; `exit` (the close) also waits for the output pipes, which only the drain reads to their end.

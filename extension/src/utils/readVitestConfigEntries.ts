@@ -1,11 +1,28 @@
 import { lstat, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { VITEST_CONFIG_FILE_NAMES } from '../constants'
+import {
+  NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES,
+  VITEST_CONFIG_FILE_NAMES,
+} from '../constants'
+import { StudyError } from '../errors'
+import { sha256 } from '../runtimeSupport/utils/sha256'
 
 import { isInsideFolder } from './isInsideFolder'
 import { isMissingEntryError } from './isMissingEntryError'
+import { openWithoutFollowing } from './openWithoutFollowing'
+import { readUpToLimit } from './readUpToLimit'
 import { unreadableFolderRefusal } from './unreadableFolderRefusal'
+
+/** Frozen identity of an explicit Vitest config file resolved inside the repository root and re-verified before every Vitest listing and run. */
+export type ExplicitVitestConfig = {
+  /** Declared repository-relative config path from the configuration. */
+  declaredPath: string
+  /** Canonical real path inside the repository root. */
+  realPath: string
+  /** Frozen file identity combining device, inode, and SHA-256 (or size/mtime above the byte cap). */
+  identity: string
+}
 
 /** The entries of one directory named like a Vitest or Vite config, sorted by what node-test does with them; each list keeps Vitest's own name order. */
 export type VitestConfigEntries = {
@@ -81,4 +98,112 @@ export async function readVitestConfigEntries(
     refusedEntries: named('refused'),
     skippedEntries: named('skipped'),
   }
+}
+
+/**
+ * Computes a bounded content + file-system identity (`dev:ino:<sha256|size:mtime>`) directly from an open `O_NOFOLLOW` regular config file handle so path swaps between stat and read cannot bypass identity checks.
+ * Called by {@link resolveExplicitVitestConfig}.
+ *
+ * @param realPath - Canonical real path of the config file inside the repository root.
+ * @returns Frozen identity string, or `undefined` when the path is no longer a readable regular file.
+ * @example await readExplicitConfigIdentity('/repo/packages/eve/vitest.unit.config.ts')
+ */
+async function readExplicitConfigIdentity(
+  realPath: string,
+): Promise<string | undefined> {
+  const handle = await openWithoutFollowing(realPath).catch(() => undefined)
+  if (!handle) return undefined
+  try {
+    const info = await handle.stat({ bigint: true })
+    if (!info.isFile()) return undefined
+    const bytes =
+      info.size > BigInt(NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES)
+        ? undefined
+        : await readUpToLimit(
+            handle,
+            Number(info.size),
+            NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES,
+          )
+    const body = bytes ? sha256(bytes) : `${info.size}:${info.mtimeNs}`
+    return `${info.dev}:${info.ino}:${body}`
+  } catch {
+    return undefined
+  } finally {
+    await handle.close().catch(() => undefined)
+  }
+}
+
+/**
+ * Resolves and freezes an explicit repository-relative Vitest config file path inside `root`, refusing missing entries, directories, non-regular files, and symlinks resolving outside `root`.
+ *
+ * Why it exists: explicit `--config=<path>` bypasses directory scanning, so Codebook must verify containment inside the repository and freeze both canonical realpath and file identity before the first listing and again before every Vitest invocation.
+ * Called by {@link planNodeTestExecution} and {@link prepareNodeTestLaunch}.
+ *
+ * @param root - Canonical repository root.
+ * @param declaredPath - Declared repository-relative config file path.
+ * @returns Frozen {@link ExplicitVitestConfig}.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the path is missing, a directory, resolves outside `root`, or is not a readable regular file.
+ * @example await resolveExplicitVitestConfig('/repo', 'packages/eve/vitest.unit.config.ts')
+ */
+export async function resolveExplicitVitestConfig(
+  root: string,
+  declaredPath: string,
+): Promise<ExplicitVitestConfig> {
+  const candidate = join(root, declaredPath)
+  const entry = await lstat(candidate).catch(() => undefined)
+  if (!entry)
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: config ${declaredPath} does not exist in the opened repository.`,
+    )
+  if (entry.isDirectory())
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: config ${declaredPath} is a directory, not a regular file in the opened repository.`,
+    )
+  const realPath = await realpath(candidate).catch(() => undefined)
+  if (!realPath || !isInsideFolder(root, realPath))
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: config ${declaredPath} resolves outside the opened repository.`,
+    )
+  const identity = await readExplicitConfigIdentity(realPath)
+  if (identity === undefined)
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: config ${declaredPath} is not a readable regular file in the opened repository.`,
+    )
+  return { declaredPath, realPath, identity }
+}
+
+/**
+ * Resolves an explicit Vitest `packageRoot` (`"."` or repository-relative directory) inside `root`, refusing missing entries, files, and symlinks leaving `root`.
+ * Called by {@link planNodeTestExecution} and {@link prepareNodeTestLaunch}.
+ *
+ * @param root - Canonical repository root.
+ * @param declaredPackageRoot - Declared `packageRoot` (`"."` or relative path).
+ * @returns Canonical real directory path inside or equal to `root`.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the path is missing, resolves outside `root`, or is not a directory.
+ * @example await resolveExplicitVitestPackageRoot('/repo', 'packages/eve') // => '/repo/packages/eve'
+ */
+export async function resolveExplicitVitestPackageRoot(
+  root: string,
+  declaredPackageRoot: string,
+): Promise<string> {
+  if (declaredPackageRoot === '.') return root
+  const realDir = await realpath(join(root, declaredPackageRoot)).catch(
+    () => undefined,
+  )
+  if (!realDir || (realDir !== root && !isInsideFolder(root, realDir)))
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: packageRoot ${declaredPackageRoot} resolves outside the opened repository.`,
+    )
+  const info = await stat(realDir).catch(() => undefined)
+  if (!info?.isDirectory())
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: packageRoot ${declaredPackageRoot} is not a directory in the opened repository.`,
+    )
+  return realDir
 }

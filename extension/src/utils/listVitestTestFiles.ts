@@ -23,11 +23,15 @@ export type VitestListedFile = { file: string; projectName?: string }
 /** What {@link prepareNodeTestLaunch} and a root claim ask Vitest; the caller binds the Node executable and cancellation. */
 export type ListVitestTestFilesRequest = {
   program: string
-  /** The Vitest root the listing runs in, its working directory: the cited test's nearest config folder, or the opened root. */
+  /** The Vitest root the listing runs in, its working directory: the cited test's nearest config folder, the explicit invocation cwd, or the opened root. */
   vitestRoot: string
   /** The cited test file relative to {@link ListVitestTestFilesRequest.vitestRoot}, with `/` separators. */
   filter: string
   excludes: string[]
+  /** Optional canonical real path of an explicit Vitest config file, passed as one `--config=<path>` argv token. */
+  config?: string
+  /** Optional strict literal Vitest project name, passed as one `--project=<name>` argv token. */
+  project?: string
   /** Also told when this listing's process group could not be confirmed as ended, beside the owner the caller binds; a launch's root claim re-check reads it to refuse instead of falling back. */
   onReleaseFailed?: (
     failure: VitestListingReleaseFailure,
@@ -111,6 +115,10 @@ export async function listVitestTestFiles(
         request.program,
         'list',
         '--filesOnly',
+        ...(request.config !== undefined ? [`--config=${request.config}`] : []),
+        ...(request.project !== undefined
+          ? [`--project=${request.project}`]
+          : []),
         `--json=${output}`,
         request.filter,
         ...request.excludes.map((exclude) => `--exclude=${exclude}`),
