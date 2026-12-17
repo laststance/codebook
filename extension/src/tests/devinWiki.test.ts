@@ -34,6 +34,7 @@ import { wikiGenerateNotice } from '../utils/wikiGenerateNotice'
 import { wikiMarkerHostOf } from '../utils/wikiMarkerHostOf'
 import { wikiUpdateNotice } from '../utils/wikiUpdateNotice'
 
+import { createManualClock } from './utils/createManualClock'
 import {
   exists,
   openProjectWithoutWiki,
@@ -1174,11 +1175,29 @@ test('Browser Q&A in Devin Desktop skips sendTextToChat when workspace folders s
 
 // Value: protects=Pass 1 Red Team [P2] end-to-end: while sendTextToChat is active concurrent Browser Q&A sees WIKI_DEVIN_PANEL_BUSY_SENTENCE; once sendTextToChat times out and remains unsettled both Browser Q&A and another Update run (even via Update anyway) see WIKI_DEVIN_PANEL_STALLED_SENTENCE directing reload; settling the command restores ordinary access; fails_when=timed-out command keeps "Wait a moment" or blocks after settle; why_new=Cycle 0182 Pass 1 review fix; seam=extension.ts devinPanelGuard + handOffPanelWikiRun + reader Q&A; no_claim=real Devin Local composer UI
 test('a timed-out Devin Local command reports stalled reload guidance for both Update and Browser Q&A until settled', async (context) => {
-  // Arrange
+  // Arrange: drive the command timeout with a manual clock so loaded CI runners never fire timeout before the active-state assertion runs
+  const clock = createManualClock()
+  const sleepOnClock = (delayMs: number, signal: AbortSignal): Promise<void> =>
+    new Promise((resolve) => {
+      if (signal.aborted) {
+        resolve()
+        return
+      }
+      const timer = clock.setTimeout(resolve, delayMs)
+      signal.addEventListener(
+        'abort',
+        () => {
+          clock.clearTimeout(timer)
+          resolve()
+        },
+        { once: true },
+      )
+    })
   let releaseStalledSend: (() => void) | undefined
   let shouldStallSend = true
   const project = await openDevinProject(context, {
-    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 200 },
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 5_000 },
+    chatAnswerClock: { sleep: sleepOnClock },
     chooseAction: (_message, actions) =>
       actions.includes('Update anyway') ? 'Update anyway' : undefined,
     editorCommand: (name) => {
@@ -1192,7 +1211,7 @@ test('a timed-out Devin Local command reports stalled reload guidance for both U
   await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
   await project.runCommand('codebook.openDeepWiki')
 
-  // Act 1: start Update; while active before timeout, concurrent Browser Q&A gets active busy sentence
+  // Act 1: start Update; while active before advancing the manual clock, concurrent Browser Q&A gets active busy sentence
   const updatePromise = project.runCommand(UPDATE_COMMAND)
   await waitUntil(
     () => releaseStalledSend !== undefined,
@@ -1203,7 +1222,8 @@ test('a timed-out Devin Local command reports stalled reload guidance for both U
     message: WIKI_DEVIN_PANEL_BUSY_SENTENCE,
   })
 
-  // Act 2: let Update time out while sendTextToChat remains unsettled -> Browser Q&A and Update anyway both show stalled reload guidance
+  // Act 2: advance the manual clock to time out Update while sendTextToChat remains unsettled -> Browser Q&A and Update anyway both show stalled reload guidance
+  clock.advance(5_000)
   await updatePromise
   await assert.rejects(() => project.askReaderQuestion('After timeout'), {
     message: WIKI_DEVIN_PANEL_STALLED_SENTENCE,

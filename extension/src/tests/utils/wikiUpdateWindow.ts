@@ -8,6 +8,7 @@ import { StudyError } from '../../errors'
 import type * as ExtensionModule from '../../extension'
 import type * as ClaimWikiUpdateMarkerModule from '../../utils/claimWikiUpdateMarker'
 import { findWikiUpdateStartBlock } from '../../utils/findWikiUpdateStartBlock'
+import * as handWikiRequestToDevinModule from '../../utils/handWikiRequestToDevin'
 import {
   inspectDeepWikiFreshness,
   type WikiFreshness,
@@ -1151,6 +1152,22 @@ export async function openWikiUpdateWindow(options: {
             ...options.chatAnswerClock,
           }),
       },
+      ...(options.chatAnswerClock
+        ? {
+            './utils/handWikiRequestToDevin': {
+              ...handWikiRequestToDevinModule,
+              handWikiRequestToDevin: (
+                handOverOptions: Parameters<
+                  typeof handWikiRequestToDevinModule.handWikiRequestToDevin
+                >[0],
+              ) =>
+                handWikiRequestToDevinModule.handWikiRequestToDevin({
+                  ...handOverOptions,
+                  ...options.chatAnswerClock,
+                }),
+            },
+          }
+        : {}),
       // The real watch runs; only its two-second wait between looks is shortened, or replaced by the test's clock.
       './utils/waitForWikiPublish': {
         waitForWikiPublish: <Published>(
