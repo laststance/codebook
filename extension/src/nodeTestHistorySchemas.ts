@@ -113,7 +113,7 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
     }),
     facts: z.array(fact).max(10),
     debuggerSnapshot: replayDebugSnapshotSchema,
-    // Only a Bun test history (header 3) holds it: by this stop the run could not attribute its stops to the cited test (a test window it could not read, or a second test Bun entered), so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
+    // Only a Bun (header 3) or node-native (header 4) test history holds it: by this stop the run could not attribute its stops to the cited test (a test window it could not confirm, or a second / non-matching test the runner entered), so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
     unattributed: z
       .strictObject({ reason: z.string().min(1).max(1_024) })
       .optional(),
@@ -124,10 +124,10 @@ export const nodeTestHistoryEntrySchema = z.discriminatedUnion('type', [
     exitCode: z.number().int().nullable(),
     signal: z.string().max(32).nullable(),
     outputTail: z.string().max(32_768),
-    // Only a Bun test history (header 3) holds it: Bun's report showed the cited test failed although Bun exited with code 0, so the result reads failed beside that exit code.
+    // Only a Bun (header 3) or node-native (header 4) test history holds it: the runner's report showed the cited test failed although the process exited with code 0, so the result reads failed beside that exit code.
     reportStatus: z.literal('failed').optional(),
   }),
-  // Only a Bun test history (header 3) holds it, a storage-only entry that no learning step cites and no test replay shows: here the run withdrew its stops' attribution to the cited test (a test window it could not read, a second test Bun entered, or Bun's report that refused the cited test), journaled as soon as the run saw it, so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
+  // Only a Bun (header 3) or node-native (header 4) test history holds it, a storage-only entry that no learning step cites and no test replay shows: here the run withdrew its stops' attribution to the cited test (a test window it could not confirm, a second / non-matching test the runner entered, or a runner report that refused the cited test), journaled as soon as the run saw it, so no stop of the history is citable while it has no seal; once sealed, the seal's unattributedStops decides.
   z.strictObject({
     type: z.literal('stops-unattributed'),
     ...base,
@@ -144,7 +144,7 @@ export const nodeTestHistorySealSchema = z.strictObject({
   status: z.enum(['complete', 'partial']),
   endedAt: z.iso.datetime(),
   reason: z.string().max(1_024).optional(),
-  // Only a partial Bun test history (header 3) with a stop holds it: Codebook could not attribute its stops to the cited test (its test report could not confirm that exactly the cited test ran, or the run withdrew the attribution at a pause), so no stop is the cited test's observation; `reason` names why.
+  // Only a partial Bun (header 3) or node-native (header 4) test history with a stop holds it: Codebook could not attribute its stops to the cited test (its test report could not confirm that exactly the cited test ran, or the run withdrew the attribution at a pause), so no stop is the cited test's observation; `reason` names why.
   unattributedStops: z
     .strictObject({ reason: z.string().min(1).max(1_024) })
     .optional(),

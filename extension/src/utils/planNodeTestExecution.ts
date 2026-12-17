@@ -276,23 +276,40 @@ function buildExplicitPlanSummary(
 }
 
 /**
+ * Validates explicit Vitest planning options as defense in depth matching `nodeTestConfigSchema`: refuses `packageRoot` without `config` or `project`, and enforces literal Vitest `project` grammar.
+ * Called by {@link planExplicitVitestExecution}.
+ *
+ * @param input - Explicit plan input.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when `packageRoot` lacks `config`/`project` or `project` violates literal grammar.
+ * @example assertExplicitVitestInput(input)
+ */
+function assertExplicitVitestInput(input: NodeTestPlanInput): void {
+  if (input.config === undefined && input.project === undefined)
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      'node-test preparation refused: packageRoot requires config or project to be declared.',
+    )
+  if (input.project !== undefined && !isValidVitestProjectName(input.project))
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: project "${input.project}" is not a literal Vitest project name.`,
+    )
+}
+
+/**
  * Dedicated planning branch for explicit Vitest `config` and/or `project`, completely bypassing `claimFromRoot` so no unconfigured root listing runs before the declared config/project.
  * Freezes canonical config realpath + file identity, explicit invocation `cwd` (`packageRoot` or `dirname(config)`), Vitest executable, file filter, and strict literal `project` before the first listing.
  * Called by {@link planNodeTestExecution} when `config`, `project`, or `packageRoot` is provided.
  *
  * @param input - Plan input carrying explicit `config`, `project`, and/or `packageRoot`.
  * @returns Frozen {@link NodeTestExecutionPlan} with `rootClaim: 'not-applicable'`.
- * @throws `INVALID_CONFIGURATION` for invalid `project` grammar, missing/outside/directory `config` or `packageRoot`, or dash-prefixed filter; `PREREQUISITE_MISSING` for missing/unusable Vitest.
+ * @throws `INVALID_CONFIGURATION` for `packageRoot` without `config`/`project`, invalid `project` grammar, missing/outside/directory `config` or `packageRoot`, or dash-prefixed filter; `PREREQUISITE_MISSING` for missing/unusable Vitest.
  * @example await planExplicitVitestExecution({ root, testFile, declaredTestFile, config: 'packages/eve/vitest.unit.config.ts', listRootClaim })
  */
 async function planExplicitVitestExecution(
   input: NodeTestPlanInput,
 ): Promise<NodeTestExecutionPlan> {
-  if (input.project !== undefined && !isValidVitestProjectName(input.project))
-    throw new StudyError(
-      'INVALID_CONFIGURATION',
-      `node-test preparation refused: project "${input.project}" is not a literal Vitest project name.`,
-    )
+  assertExplicitVitestInput(input)
   const explicitConfig =
     input.config !== undefined
       ? await resolveExplicitVitestConfig(input.root, input.config)

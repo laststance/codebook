@@ -30,6 +30,7 @@ import {
   NODE_TEST_EXIT_PROBE_MS,
   NODE_TEST_LISTING_PHASE_TIMEOUT_MS,
   NODE_TEST_STACK_LEVELS,
+  REDACTION_MASK,
 } from './constants'
 import {
   NODE_TEST_BUN_FAILED_RECOVERY,
@@ -68,9 +69,11 @@ import {
   bunTestWindowExpression,
   type BunTestWindow,
 } from './runtimeSupport/bunTestHold'
+import type { Cdp } from './runtimeSupport/cdp'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { RESUME_COMMANDS } from './runtimeSupport/constants'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
+import { CdpRequestTimeoutError } from './runtimeSupport/utils/cdpRequestTimeoutError'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
@@ -157,7 +160,7 @@ type NativePause = {
   hitBreakpointIds?: number[]
   /** Whether it follows the learner's step ({@link OwnedNodeTestRun.followsLearnerStep}): the newest request to run on (by sequence number) that the adapter accepted before it was a step (any but a plain Continue, the only one Codebook sends), or a step sent after that request still waited for the adapter's answer; the adapter names the breakpoint a step lands on as its reason, so the reason does not tell. */
   afterLearnerStep: boolean
-  /** A Bun run: the learner's enabled source breakpoints that can pause (none of the run's own, no logpoint) on a declared stop's line, as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
+  /** A test-window run (`bun-test` or `node-native`): the learner's enabled source breakpoints that can pause (none of the run's own, no logpoint) on a declared stop's line, as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
   learnerBreakpoints?: LearnerBreakpointPlace[]
 }
 
@@ -198,6 +201,52 @@ const NODE_NATIVE_WINDOW_PHASES: ReadonlySet<string> = new Set([
 
 /** Extra stack frames requested on `node-native` runs so stripping Codebook's preload and `AsyncLocalStorage.run` wrappers leaves a full {@link NODE_TEST_STACK_LEVELS} window of user frames. */
 const NODE_NATIVE_STACK_EXTRA_LEVELS = 8
+
+/** Maximum milliseconds waited for the V8 liveness probe when `node-native` stderr prints `Waiting for the debugger to disconnect`. */
+const NODE_NATIVE_DISCONNECT_PROBE_TIMEOUT_MS = 500
+
+/** Matches loopback or remote `ws://` / `wss://` inspector URLs (including IPv6 `[::1]`) so caught CDP errors never leak inspector endpoints into durable history or events. */
+const INSPECTOR_WEBSOCKET_URL =
+  /\bwss?:\/\/(?:\[[^\s\]]+\]|[^\s'"<>)}\]]+)[^\s'"<>)}]*/gi
+
+/**
+ * Probes a bound `node-native` CDP connection to verify whether its target V8 context has ended before auto-detaching on a stderr disconnect notice.
+ *
+ * Why it exists: raw stderr can emit `Waiting for the debugger to disconnect` from test output or an inspected child process while the target V8 context is still live; on Node 24's genuine disconnect wait, `Runtime.evaluate('1')` rejects immediately (`Cannot find context with specified id`).
+ * Called by {@link OwnedNodeTestRun.detachForDebuggerDisconnectNotice}.
+ *
+ * @param cdp - Bound CDP connection to probe.
+ * @param timeoutMs - Maximum milliseconds to wait before treating the probe as inconclusive (live/busy).
+ * @returns `true` only when the CDP probe itself rejects (context destroyed or connection closed); `false` when it resolves or times out.
+ * @example await isNodeNativeContextEnded(bound.cdp, NODE_NATIVE_DISCONNECT_PROBE_TIMEOUT_MS)
+ */
+async function isNodeNativeContextEnded(
+  cdp: Pick<Cdp, 'request'>,
+  timeoutMs: number,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const probe = Promise.resolve()
+      .then(() =>
+        cdp.request(
+          'Runtime.evaluate',
+          { expression: '1', returnByValue: true },
+          timeoutMs,
+        ),
+      )
+      .then(
+        () => false,
+        (error: unknown) => !(error instanceof CdpRequestTimeoutError),
+      )
+    const timedOut = new Promise<boolean>((resolveTimer) => {
+      timer = setTimeout(() => resolveTimer(false), timeoutMs)
+      timer.unref?.()
+    })
+    return await Promise.race([probe, timedOut])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
 
 /** Cached normalized spellings (raw and realpath) of `nodeNativeTestBootstrap.js` and `baselineTierOff.js` for zero-I/O stack frame filtering. */
 let cachedNodeNativePreloadPaths: ReadonlySet<string> | undefined
@@ -651,6 +700,10 @@ export class OwnedNodeTestRun {
   private readingEarlyExitReport?: Promise<unknown>
   /** Guards against detaching more than once when Node prints `Waiting for the debugger to disconnect`. */
   private detachedForDisconnectNotice = false
+  /** Prevents overlapping V8 context liveness probes when multiple disconnect notices arrive concurrently. */
+  private detachNoticeCheckInFlight = false
+  /** Tracks a disconnect notice arriving while an earlier probe was in flight so a genuine notice behind a spurious one still runs a follow-up check. */
+  private pendingDisconnectNoticeRecheck = false
   /** The adapter's id for the breakpoint of the stop being awaited, from its registration receipt. */
   private ownedBreakpointId?: number
   private advancing = false
@@ -768,7 +821,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Keeps one `stopped` event of an owned session as a pause of the run, in arrival order, marks the session paused and journals the pause as `node-test.dap-stopped`; the tracker of every owned session calls it.
-   * A Bun pause also keeps the learner's breakpoints as they stood when it arrived ({@link learnerBreakpointsNow}), because such a pause may name no hit id and is then judged by its place. While a Bun wait looks at each new pause ({@link looksAtEachPause}), its `node-test.dap-stopped` waits until the pause is told apart ({@link pendingPauseRecords}), after the records of the pause before it.
+   * A test-window run (`bun-test` or `node-native`) also keeps the learner's breakpoints as they stood when the pause arrived ({@link learnerBreakpointsNow}), because an outside-test pause may name no hit id and is then judged by its place. While a test-window wait looks at each new pause ({@link looksAtEachPause}), its `node-test.dap-stopped` waits until the pause is told apart ({@link pendingPauseRecords}), after the records of the pause before it.
    * @param session - The owned session that stopped.
    * @param body - The event's body; a stop that names no thread is no pause the run can read, and is not kept.
    * @example this.onStopped(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [7] })
@@ -789,7 +842,7 @@ export class OwnedNodeTestRun {
       afterClientResume: this.clientResumes.delete(session.id),
       afterLearnerStep: this.followsLearnerStep(session.id),
       hitBreakpointIds,
-      ...(this.runsOnBun
+      ...(this.tracksTestWindow
         ? { learnerBreakpoints: this.learnerBreakpointsNow() }
         : {}),
     }
@@ -1065,21 +1118,87 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Detaches the native debugger once a finished `node --test --inspect-brk` process writes Node's `Waiting for the debugger to disconnect` notice so the process exits cleanly instead of waiting for debugger teardown.
+   * Reports whether the run is currently eligible to probe and detach on a `node-native` debugger-disconnect notice: not already detached, release not begun, debug session bound and active, and bound session not paused.
+   * Called by {@link detachForDebuggerDisconnectNotice}.
+   *
+   * @returns `true` when probing/detaching is permitted.
+   * @example this.canDetachForDisconnectNotice()
+   */
+  private canDetachForDisconnectNotice(): boolean {
+    return (
+      !this.detachedForDisconnectNotice &&
+      !this.releaseBegun &&
+      this.bound !== undefined &&
+      this.active.size > 0 &&
+      !this.pausedSessions.remainsPaused(this.bound.session.id)
+    )
+  }
+
+  /**
+   * Selects the active root debug sessions (falling back to all active sessions) to stop when detaching on a verified disconnect notice.
+   * Called by {@link detachDisconnectTargets}.
+   *
+   * @returns Active debug sessions to stop.
+   * @example this.disconnectNoticeTargets()
+   */
+  private disconnectNoticeTargets(): vscode.DebugSession[] {
+    const sessions = [...this.active.values()]
+    const roots = sessions.filter((session) => !session.parentSession)
+    return roots.length > 0 ? roots : sessions
+  }
+
+  /**
+   * Latches `detachedForDisconnectNotice`, closes the bound CDP connection, and stops the active root debug sessions once the V8 context has been verified ended.
+   * Called by {@link detachForDebuggerDisconnectNotice}.
+   *
+   * @param bound - Bound session whose context was verified ended.
+   * @example await this.detachDisconnectTargets(bound)
+   */
+  private async detachDisconnectTargets(
+    bound: NonNullable<OwnedNodeTestRun['bound']>,
+  ): Promise<void> {
+    const targets = this.disconnectNoticeTargets()
+    if (targets.length === 0) return
+    this.detachedForDisconnectNotice = true
+    bound.cdp.close()
+    await Promise.allSettled(
+      targets.map((session) => vscode.debug.stopDebugging(session)),
+    )
+  }
+
+  /**
+   * Detaches the native debugger once a finished `node --test --inspect-brk` process writes Node's `Waiting for the debugger to disconnect` notice AND a short-timeout CDP liveness probe confirms the target V8 context has ended.
+   * Skips without latching while unbound, paused, releasing, or while V8 still evaluates live code (preventing spurious stderr logs or inspected child processes from aborting a live test).
    * Called via {@link launchNodeTest}'s `onDebuggerDisconnectNotice` hook for `adapter: "node-native"`.
    *
    * @example await this.detachForDebuggerDisconnectNotice()
    */
   private async detachForDebuggerDisconnectNotice(): Promise<void> {
-    if (this.detachedForDisconnectNotice) return
-    this.detachedForDisconnectNotice = true
-    this.bound?.cdp.close()
-    const sessions = [...this.active.values()]
-    const roots = sessions.filter((session) => !session.parentSession)
-    const targets = roots.length > 0 ? roots : sessions
-    await Promise.allSettled(
-      targets.map((session) => vscode.debug.stopDebugging(session)),
-    )
+    if (this.detachNoticeCheckInFlight) {
+      this.pendingDisconnectNoticeRecheck = true
+      return
+    }
+    if (!this.canDetachForDisconnectNotice()) return
+    const bound = this.bound!
+    this.detachNoticeCheckInFlight = true
+    try {
+      const contextEnded = await isNodeNativeContextEnded(
+        bound.cdp,
+        NODE_NATIVE_DISCONNECT_PROBE_TIMEOUT_MS,
+      )
+      if (
+        contextEnded &&
+        this.bound === bound &&
+        this.canDetachForDisconnectNotice()
+      )
+        await this.detachDisconnectTargets(bound)
+    } finally {
+      const shouldRecheck = this.pendingDisconnectNoticeRecheck
+      this.detachNoticeCheckInFlight = false
+      this.pendingDisconnectNoticeRecheck = false
+      if (shouldRecheck && this.canDetachForDisconnectNotice())
+        void this.detachForDebuggerDisconnectNotice()
+    }
   }
 
   /**
@@ -2589,7 +2708,9 @@ export class OwnedNodeTestRun {
       testWindow.phase === 'test' &&
       titlesEqual(testWindow.titlePath, launch.testTitles)
     const isOutsideFirstTest =
-      testWindow !== undefined && !matchesCited && testWindow.testsEntered <= 1
+      testWindow !== undefined &&
+      testWindow.phase !== 'test' &&
+      testWindow.testsEntered <= 1
     if (!isOutsideFirstTest && !this.isCurrentPause(candidate.stop))
       return this.lookAgainWhileResumeAwaited(candidate.stop)
     this.withdrawNodeNativeAtPause(index, testWindow, matchesCited)
@@ -2652,6 +2773,25 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Sanitizes a caught `evaluateInTest` failure for `node-native` window reads: hides private roots, redacts credential shapes and control characters ({@link sanitizeCause}), masks `ws://`/`wss://` inspector URLs, and masks the run's per-run window token.
+   * Called by {@link readNodeNativeTestWindow} before storing `windowAbsenceReason` or journaling `node-test.test-window-unconfirmed`.
+   *
+   * @param error - Caught CDP evaluation failure.
+   * @param windowToken - Per-run window token to redact if echoed.
+   * @returns Sanitized cause safe for events, durable history, and replay responses.
+   * @example this.sanitizeWindowReadError(error, windowToken)
+   */
+  private sanitizeWindowReadError(error: unknown, windowToken: string): string {
+    const sanitized = sanitizeCause(error, this.privateRoots).replace(
+      INSPECTOR_WEBSOCKET_URL,
+      REDACTION_MASK,
+    )
+    return windowToken.length > 0
+      ? sanitized.split(windowToken).join(REDACTION_MASK)
+      : sanitized
+  }
+
+  /**
    * Reads the synchronous `AsyncLocalStorage` test-window state of a paused `node-native` process over CDP; marks `node-test.test-window-unconfirmed` when the read fails, returns no window, or detects an untracked `node:test` handle (`registrationsCount === 0` / `untracked: true`).
    * Called by {@link stopInsideCitedNodeNativeTest}.
    *
@@ -2675,7 +2815,7 @@ export class OwnedNodeTestRun {
       )
     } catch (error) {
       this.abort.signal.throwIfAborted()
-      const reason = thrownMessage(error)
+      const reason = this.sanitizeWindowReadError(error, windowToken)
       this.windowAbsenceReason = reason
       this.record('node-test.test-window-unconfirmed', { index, reason })
       return undefined
@@ -2717,11 +2857,15 @@ export class OwnedNodeTestRun {
       testWindow.testsEntered > 1 ||
       (testWindow.phase === 'test' && !matchesCited)
     if (!enteredOtherTest || this.refusedAfterSecondTest !== undefined) return
-    this.refusedAfterSecondTest = severalNodeNativeTestsEnteredText(
-      Math.max(testWindow.testsEntered, 2),
-      this.configuration.testFile,
-      index + 1,
-    )
+    // Report the real multi-test count only when more than one test entered; a single non-matching test states that accurately instead of fabricating 2.
+    this.refusedAfterSecondTest =
+      testWindow.testsEntered > 1
+        ? severalNodeNativeTestsEnteredText(
+            testWindow.testsEntered,
+            this.configuration.testFile,
+            index + 1,
+          )
+        : `Node's test runner had entered another test of ${this.configuration.testFile} (not the cited test) when declared stop ${index + 1} paused, so no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
     this.journalStopsUnattributed(
       this.refusedAfterSecondTest,
       this.owned?.elapsedMs() ?? 0,
@@ -2916,13 +3060,15 @@ export class OwnedNodeTestRun {
     // The adapter names the breakpoint that a step lands on, so the learner's step shows only in the request before the pause.
     if (pause.reason !== 'breakpoint' || pause.afterLearnerStep) return false
     const hitIds = pause.hitBreakpointIds ?? []
-    // An id-less pause is the owned breakpoint's alone only while no breakpoint of the learner lay on the line.
-    if (hitIds.length === 0)
+    // An id-less pause is the owned breakpoint's alone only when learner breakpoints were snapshotted and none lay on the line (fail closed).
+    if (hitIds.length === 0) {
+      if (pause.learnerBreakpoints === undefined) return false
       return !this.learnerHeldBreakpointAt(
         pause,
         selected.file,
         selected.source.line,
       )
+    }
     return hitIds.every((id) => id === this.ownedBreakpointId)
   }
 

@@ -1,5 +1,5 @@
 import { lstat, realpath, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 import {
   NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES,
@@ -8,6 +8,7 @@ import {
 import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { isAtOrInsideFolder } from './isAtOrInsideFolder'
 import { isInsideFolder } from './isInsideFolder'
 import { isMissingEntryError } from './isMissingEntryError'
 import { openWithoutFollowing } from './openWithoutFollowing'
@@ -134,7 +135,37 @@ async function readExplicitConfigIdentity(
 }
 
 /**
- * Resolves and freezes an explicit repository-relative Vitest config file path inside `root`, refusing missing entries, directories, non-regular files, and symlinks resolving outside `root`.
+ * Joins a declared repository-relative path onto `root` and rejects empty, absolute, or lexically outside-repository paths before any filesystem syscall.
+ * Called by {@link resolveExplicitVitestConfig} and {@link resolveExplicitVitestPackageRoot}.
+ *
+ * @param root - Canonical repository root.
+ * @param declaredPath - Declared repository-relative path.
+ * @param optionName - Option name (`config` or `packageRoot`) used in refusal text.
+ * @param allowRoot - Whether `root` itself is permitted (`true` for `packageRoot`, `false` for `config`).
+ * @returns Lexically contained candidate path under `root`.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when `declaredPath` is empty, absolute, or escapes `root`.
+ * @example resolveContainedCandidatePath('/repo', 'packages/eve/vitest.unit.config.ts', 'config', false)
+ */
+function resolveContainedCandidatePath(
+  root: string,
+  declaredPath: string,
+  optionName: 'config' | 'packageRoot',
+  allowRoot: boolean,
+): string {
+  const candidate = join(root, declaredPath)
+  const contained = allowRoot
+    ? isAtOrInsideFolder(root, candidate)
+    : isInsideFolder(root, candidate)
+  if (!declaredPath || isAbsolute(declaredPath) || !contained)
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: ${optionName} ${declaredPath} resolves outside the opened repository.`,
+    )
+  return candidate
+}
+
+/**
+ * Resolves and freezes an explicit repository-relative Vitest config file path inside `root`, refusing absolute/traversal paths before filesystem probes, as well as missing entries, dangling links, directories, non-regular files, and symlinks resolving outside `root`.
  *
  * Why it exists: explicit `--config=<path>` bypasses directory scanning, so Codebook must verify containment inside the repository and freeze both canonical realpath and file identity before the first listing and again before every Vitest invocation.
  * Called by {@link planNodeTestExecution} and {@link prepareNodeTestLaunch}.
@@ -142,14 +173,19 @@ async function readExplicitConfigIdentity(
  * @param root - Canonical repository root.
  * @param declaredPath - Declared repository-relative config file path.
  * @returns Frozen {@link ExplicitVitestConfig}.
- * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the path is missing, a directory, resolves outside `root`, or is not a readable regular file.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the path is outside `root`, missing/dangling, a directory, or not a readable regular file.
  * @example await resolveExplicitVitestConfig('/repo', 'packages/eve/vitest.unit.config.ts')
  */
 export async function resolveExplicitVitestConfig(
   root: string,
   declaredPath: string,
 ): Promise<ExplicitVitestConfig> {
-  const candidate = join(root, declaredPath)
+  const candidate = resolveContainedCandidatePath(
+    root,
+    declaredPath,
+    'config',
+    false,
+  )
   const entry = await lstat(candidate).catch(() => undefined)
   if (!entry)
     throw new StudyError(
@@ -162,7 +198,12 @@ export async function resolveExplicitVitestConfig(
       `node-test preparation refused: config ${declaredPath} is a directory, not a regular file in the opened repository.`,
     )
   const realPath = await realpath(candidate).catch(() => undefined)
-  if (!realPath || !isInsideFolder(root, realPath))
+  if (!realPath)
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: config ${declaredPath} does not exist or cannot be resolved in the opened repository.`,
+    )
+  if (!isInsideFolder(root, realPath))
     throw new StudyError(
       'INVALID_CONFIGURATION',
       `node-test preparation refused: config ${declaredPath} resolves outside the opened repository.`,
@@ -177,13 +218,13 @@ export async function resolveExplicitVitestConfig(
 }
 
 /**
- * Resolves an explicit Vitest `packageRoot` (`"."` or repository-relative directory) inside `root`, refusing missing entries, files, and symlinks leaving `root`.
+ * Resolves an explicit Vitest `packageRoot` (`"."` or repository-relative directory) inside `root`, refusing absolute/traversal paths before filesystem probes, as well as missing entries, dangling links, files, and symlinks leaving `root`.
  * Called by {@link planNodeTestExecution} and {@link prepareNodeTestLaunch}.
  *
  * @param root - Canonical repository root.
  * @param declaredPackageRoot - Declared `packageRoot` (`"."` or relative path).
  * @returns Canonical real directory path inside or equal to `root`.
- * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the path is missing, resolves outside `root`, or is not a directory.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the path is outside `root`, missing/dangling, or not a directory.
  * @example await resolveExplicitVitestPackageRoot('/repo', 'packages/eve') // => '/repo/packages/eve'
  */
 export async function resolveExplicitVitestPackageRoot(
@@ -191,10 +232,25 @@ export async function resolveExplicitVitestPackageRoot(
   declaredPackageRoot: string,
 ): Promise<string> {
   if (declaredPackageRoot === '.') return root
-  const realDir = await realpath(join(root, declaredPackageRoot)).catch(
-    () => undefined,
+  const candidate = resolveContainedCandidatePath(
+    root,
+    declaredPackageRoot,
+    'packageRoot',
+    true,
   )
-  if (!realDir || (realDir !== root && !isInsideFolder(root, realDir)))
+  const entry = await lstat(candidate).catch(() => undefined)
+  if (!entry)
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: packageRoot ${declaredPackageRoot} does not exist in the opened repository.`,
+    )
+  const realDir = await realpath(candidate).catch(() => undefined)
+  if (!realDir)
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      `node-test preparation refused: packageRoot ${declaredPackageRoot} does not exist or cannot be resolved in the opened repository.`,
+    )
+  if (!isAtOrInsideFolder(root, realDir))
     throw new StudyError(
       'INVALID_CONFIGURATION',
       `node-test preparation refused: packageRoot ${declaredPackageRoot} resolves outside the opened repository.`,

@@ -227,14 +227,54 @@ async function verifyRootClaimBasisUnchanged(
 }
 
 /**
- * Re-verifies an explicit `config`/`project` plan without invoking `resolveNodeTestVitestRoot` or `readRootClaimBasis`.
+ * Re-verifies an implicit-root `project` plan (where neither `config` nor `packageRoot` was declared): checks repository-root config entries for newly added refused entries or root configs, and re-runs `resolveNodeTestVitestRoot` whenever the plan fell back below root or had no root config files.
+ * Called by {@link verifyExplicitPlan}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param plan - Explicit `project` plan with no explicit `config` or `packageRoot`.
+ * @throws `INVALID_CONFIGURATION` when root config entries or nearest-config discovery drifted after planning.
+ * @example await verifyImplicitProjectRoot('/repo', '/repo/packages/eve/src/a.test.ts', plan)
+ */
+async function verifyImplicitProjectRoot(
+  root: string,
+  testFile: string,
+  plan: NodeTestExecutionPlan,
+): Promise<void> {
+  const rootEntries = await readVitestConfigEntries(root, root, testFile)
+  const refusedRootEntry = rootEntries.refusedEntries[0]
+  if (refusedRootEntry !== undefined)
+    throw changedPlanError(
+      root,
+      testFile,
+      `${refusedRootEntry} in . is now a folder or a link that leaves the repository`,
+    )
+  if (plan.vitestRoot !== root && rootEntries.configFiles.length > 0)
+    throw changedPlanError(
+      root,
+      testFile,
+      `the repository root now has Vitest or Vite config files (${rootEntries.configFiles.join(', ')})`,
+    )
+  if (plan.vitestRoot !== root || plan.summary.vitestConfigFiles.length === 0) {
+    const walk = await resolveNodeTestVitestRoot(root, testFile)
+    if (walk.directory !== plan.vitestRoot)
+      throw changedPlanError(
+        root,
+        testFile,
+        `the nearest Vitest config is now in ${repositoryPosixPath(root, walk.directory)}, not ${repositoryPosixPath(root, plan.vitestRoot)}`,
+      )
+  }
+}
+
+/**
+ * Re-verifies an explicit `config`/`project` plan without invoking `readRootClaimBasis`; when neither `config` nor `packageRoot` was declared, also re-verifies repository-root config entries and implicit root discovery ({@link verifyImplicitProjectRoot}).
  * Called by {@link verifyExecutionPlan}.
  *
  * @param root - Canonical repository root.
  * @param testFile - Canonical test file path.
  * @param plan - Explicit execution plan.
  * @returns Re-resolved {@link OwnedVitest}.
- * @throws `INVALID_CONFIGURATION` when explicit config, packageRoot, implicit config entries, or Vitest changed.
+ * @throws `INVALID_CONFIGURATION` when explicit config, packageRoot, implicit project root, config entries, or Vitest changed.
  * @example await verifyExplicitPlan('/repo', '/repo/packages/eve/src/a.test.ts', plan)
  */
 async function verifyExplicitPlan(
@@ -260,6 +300,11 @@ async function verifyExplicitPlan(
         `the explicit packageRoot ${plan.explicitPackageRoot} changed after planning`,
       )
   }
+  if (
+    plan.explicitConfig === undefined &&
+    plan.explicitPackageRoot === undefined
+  )
+    await verifyImplicitProjectRoot(root, testFile, plan)
   if (plan.explicitConfig === undefined)
     await verifyVitestRootEntries(root, testFile, plan)
   return verifyOwnedVitestUnchanged(root, testFile, plan)

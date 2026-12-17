@@ -10,7 +10,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import { StudyError } from '../errors'
@@ -32,6 +32,10 @@ import {
   prepareNodeTestLaunch,
   verifyExplicitVitestConfigIdentity,
 } from '../utils/prepareNodeTestLaunch'
+import {
+  resolveExplicitVitestConfig,
+  resolveExplicitVitestPackageRoot,
+} from '../utils/readVitestConfigEntries'
 
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import { removeTestFolder } from './utils/removeTestFolder'
@@ -876,4 +880,236 @@ test('explicit config identity is re-verified before first listing, before confi
   )
   assert.equal(refused4.code, 'INVALID_CONFIGURATION')
   assert.match(refused4.message, /changed after planning/)
+})
+
+test('verifyExplicitPlan rejects root config additions, refused root entries, and closer configs for implicit project plans', async (context) => {
+  // Arrange — 1) Root has no config at plan time, so project falls back to packages/eve/vitest.config.ts
+  const rootAdded = await createExplicitFixture(context, {
+    project: 'unit',
+    testFile: 'packages/eve/src/unit.test.ts',
+    sourceFile: 'packages/eve/src/feature.ts',
+  })
+  await writeRepoFile(
+    rootAdded.root,
+    'packages/eve/vitest.config.ts',
+    'export default {}\n',
+  )
+  const planRootAdded = await planNodeTestExecution({
+    root: rootAdded.root,
+    testFile: rootAdded.canonicalTestFile,
+    declaredTestFile: rootAdded.configuration.testFile,
+    project: 'unit',
+    listRootClaim: async () => assert.fail('must bypass root claim'),
+  })
+  assert.equal(planRootAdded.vitestRoot, join(rootAdded.root, 'packages/eve'))
+  await writeRepoFile(rootAdded.root, 'vitest.config.ts', 'export default {}\n')
+
+  // Act / Assert — 1) Newly added root config invalidates the subpackage implicit project plan
+  const refusedRootAdded = await studyRefusalOf(
+    prepareNodeTestLaunch(
+      rootAdded.root,
+      rootAdded.configuration,
+      async () => assert.fail('must refuse before listing'),
+      planRootAdded,
+    ),
+  )
+  assert.equal(refusedRootAdded.code, 'INVALID_CONFIGURATION')
+  assert.match(refusedRootAdded.message, /vitest\.config\.ts/)
+
+  // Arrange — 2) Refused config-named folder added at repository root after planning
+  const rootRefused = await createExplicitFixture(context, {
+    project: 'unit',
+    testFile: 'packages/eve/src/unit.test.ts',
+    sourceFile: 'packages/eve/src/feature.ts',
+  })
+  await writeRepoFile(
+    rootRefused.root,
+    'packages/eve/vitest.config.ts',
+    'export default {}\n',
+  )
+  const planRootRefused = await planNodeTestExecution({
+    root: rootRefused.root,
+    testFile: rootRefused.canonicalTestFile,
+    declaredTestFile: rootRefused.configuration.testFile,
+    project: 'unit',
+    listRootClaim: async () => assert.fail('must bypass root claim'),
+  })
+  await mkdir(join(rootRefused.root, 'vitest.config.ts'))
+
+  // Act / Assert — 2) Refused root config entry invalidates implicit project plan
+  const refusedRootEntry = await studyRefusalOf(
+    prepareNodeTestLaunch(
+      rootRefused.root,
+      rootRefused.configuration,
+      async () => assert.fail('must refuse before listing'),
+      planRootRefused,
+    ),
+  )
+  assert.equal(refusedRootEntry.code, 'INVALID_CONFIGURATION')
+  assert.match(refusedRootEntry.message, /folder or a link/)
+
+  // Arrange — 3) Closer config added above testFile after planning
+  const closerAdded = await createExplicitFixture(context, {
+    project: 'unit',
+    testFile: 'packages/eve/sub/unit.test.ts',
+    sourceFile: 'packages/eve/src/feature.ts',
+  })
+  await writeRepoFile(
+    closerAdded.root,
+    'packages/eve/vitest.config.ts',
+    'export default {}\n',
+  )
+  const planCloser = await planNodeTestExecution({
+    root: closerAdded.root,
+    testFile: closerAdded.canonicalTestFile,
+    declaredTestFile: closerAdded.configuration.testFile,
+    project: 'unit',
+    listRootClaim: async () => assert.fail('must bypass root claim'),
+  })
+  await writeRepoFile(
+    closerAdded.root,
+    'packages/eve/sub/vitest.config.ts',
+    'export default {}\n',
+  )
+
+  // Act / Assert — 3) Closer config changes the implicit project walk
+  const refusedCloser = await studyRefusalOf(
+    prepareNodeTestLaunch(
+      closerAdded.root,
+      closerAdded.configuration,
+      async () => assert.fail('must refuse before listing'),
+      planCloser,
+    ),
+  )
+  assert.equal(refusedCloser.code, 'INVALID_CONFIGURATION')
+  assert.match(refusedCloser.message, /packages\/eve\/sub/)
+
+  // Arrange — 4) No configs anywhere at plan time (vitestRoot === root, empty configFiles), then subpackage config added
+  const noConfigInitially = await createExplicitFixture(context, {
+    project: 'unit',
+    testFile: 'packages/eve/src/unit.test.ts',
+    sourceFile: 'packages/eve/src/feature.ts',
+  })
+  const planNoConfig = await planNodeTestExecution({
+    root: noConfigInitially.root,
+    testFile: noConfigInitially.canonicalTestFile,
+    declaredTestFile: noConfigInitially.configuration.testFile,
+    project: 'unit',
+    listRootClaim: async () => assert.fail('must bypass root claim'),
+  })
+  assert.equal(planNoConfig.vitestRoot, noConfigInitially.root)
+  await writeRepoFile(
+    noConfigInitially.root,
+    'packages/eve/vitest.config.ts',
+    'export default {}\n',
+  )
+
+  // Act / Assert — 4) Newly added package config invalidates no-config root project plan
+  const refusedNoConfigDrift = await studyRefusalOf(
+    prepareNodeTestLaunch(
+      noConfigInitially.root,
+      noConfigInitially.configuration,
+      async () => assert.fail('must refuse before listing'),
+      planNoConfig,
+    ),
+  )
+  assert.equal(refusedNoConfigDrift.code, 'INVALID_CONFIGURATION')
+  assert.match(refusedNoConfigDrift.message, /packages\/eve/)
+})
+
+test('explicit config and packageRoot reject traversal and absolute paths before filesystem probes and distinguish missing or dangling entries from outside symlinks', async (context) => {
+  // Arrange
+  const root = await createRepository(context)
+  const outside = await createRepository(context)
+  const outsideDir = join(outside, 'existing-dir')
+  await mkdir(outsideDir)
+  await writeRepoFile(outside, 'outside.config.ts', 'export default {}\n')
+  await symlink(
+    join(root, 'missing-target.config.ts'),
+    join(root, 'dangling-config.ts'),
+  )
+  await symlink(join(root, 'missing-pkg-target'), join(root, 'dangling-pkg'))
+  const traversalToOutsideDir = relative(root, outsideDir)
+  const traversalToOutsideFile = relative(
+    root,
+    join(outside, 'outside.config.ts'),
+  )
+  const traversalToOutsideMissing = relative(
+    root,
+    join(outside, 'missing-outside-pkg'),
+  )
+
+  // Act
+  const missingPackageRoot = await studyRefusalOf(
+    resolveExplicitVitestPackageRoot(root, 'packages/typo'),
+  )
+  const danglingConfig = await studyRefusalOf(
+    resolveExplicitVitestConfig(root, 'dangling-config.ts'),
+  )
+  const danglingPackageRoot = await studyRefusalOf(
+    resolveExplicitVitestPackageRoot(root, 'dangling-pkg'),
+  )
+  const absoluteDirConfig = await studyRefusalOf(
+    resolveExplicitVitestConfig(root, outsideDir),
+  )
+  const traversalDirConfig = await studyRefusalOf(
+    resolveExplicitVitestConfig(root, traversalToOutsideDir),
+  )
+  const traversalFileConfig = await studyRefusalOf(
+    resolveExplicitVitestConfig(root, traversalToOutsideFile),
+  )
+  const absoluteMissingPkg = await studyRefusalOf(
+    resolveExplicitVitestPackageRoot(root, join(outside, 'missing-outside')),
+  )
+  const traversalMissingPkg = await studyRefusalOf(
+    resolveExplicitVitestPackageRoot(root, traversalToOutsideMissing),
+  )
+
+  // Assert — missing folder and dangling links never misreport outside containment
+  assert.equal(missingPackageRoot.code, 'INVALID_CONFIGURATION')
+  assert.match(
+    missingPackageRoot.message,
+    /does not exist in the opened repository/,
+  )
+  assert.equal(danglingConfig.code, 'INVALID_CONFIGURATION')
+  assert.match(danglingConfig.message, /does not exist or cannot be resolved/)
+  assert.equal(danglingPackageRoot.code, 'INVALID_CONFIGURATION')
+  assert.match(
+    danglingPackageRoot.message,
+    /does not exist or cannot be resolved/,
+  )
+  // Assert — traversal and absolute paths reject before lstat/realpath (no directory vs missing status leak)
+  for (const refusal of [
+    absoluteDirConfig,
+    traversalDirConfig,
+    traversalFileConfig,
+    absoluteMissingPkg,
+    traversalMissingPkg,
+  ]) {
+    assert.equal(refusal.code, 'INVALID_CONFIGURATION')
+    assert.match(refusal.message, /resolves outside the opened repository/)
+  }
+})
+
+test('planNodeTestExecution refuses packageRoot without config or project as defense in depth', async (context) => {
+  // Arrange
+  const root = await createRepository(context)
+  await writeRepoFile(root, 'packages/eve/src/a.test.ts', 'export {}\n')
+  await installVitest(root, '.', '5.0.2')
+  const testFile = join(root, 'packages/eve/src/a.test.ts')
+
+  // Act
+  const refused = await studyRefusalOf(
+    planNodeTestExecution({
+      root,
+      testFile,
+      declaredTestFile: 'packages/eve/src/a.test.ts',
+      packageRoot: 'packages/eve',
+      listRootClaim: async () => assert.fail('must not call listRootClaim'),
+    }),
+  )
+
+  // Assert
+  assert.equal(refused.code, 'INVALID_CONFIGURATION')
+  assert.match(refused.message, /packageRoot requires config or project/)
 })
