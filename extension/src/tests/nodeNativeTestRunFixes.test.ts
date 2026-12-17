@@ -1385,3 +1385,76 @@ test('caught evaluateInTest errors in readNodeNativeTestWindow sanitize private 
     assert.match(text, /\[masked\]/)
   }
 })
+
+test('disconnect notice is preserved when a pause arrives while the context-ended probe is in flight and detaches after resume', async (context) => {
+  // Arrange
+  const harness = await createNativeRunHarness(context, {
+    pauses: [
+      {
+        hitBreakpointIds: [OWNED_BREAKPOINT_ID],
+        windowAnswer: {
+          phase: 'test',
+          titlePath: ['A', 'B'],
+          registrationsCount: 2,
+          testsEntered: 1,
+          untracked: false,
+        },
+      },
+      {
+        hitBreakpointIds: [OWNED_BREAKPOINT_ID],
+        windowAnswer: {
+          phase: 'test',
+          titlePath: ['A', 'B'],
+          registrationsCount: 2,
+          testsEntered: 1,
+          untracked: false,
+        },
+      },
+    ],
+  })
+  await harness.run.prepare()
+  harness.emitContinued()
+
+  let rejectProbe: ((error: Error) => void) | undefined
+  let probeStarted = false
+  harness.setDisconnectProbeHandler(
+    () =>
+      new Promise((_, reject) => {
+        probeStarted = true
+        rejectProbe = reject
+      }),
+  )
+
+  // Act — 1) Disconnect notice starts the CDP probe while unpaused; a stopped event arrives mid-probe
+  harness.fireDisconnectNotice()
+  await waitUntil(() => probeStarted, 'disconnect probe started', 2_000)
+  harness.emitNextPause()
+  // Probe confirms V8 context ended, but detachment is deferred because session is paused; sawDisconnectNotice must be preserved.
+  rejectProbe!(new Error('Cannot find context with specified id'))
+  await waitUntil(
+    () => harness.getDisconnectProbeCount() >= 1,
+    'in-flight disconnect probe settled',
+    2_000,
+  )
+  await flushAsyncTurn()
+  const closedWhilePaused = harness.getCdpClosedCount()
+
+  // Act — 2) Subsequent resume retries the preserved disconnect notice and detaches once
+  harness.setDisconnectProbeHandler(async () => {
+    throw new Error('Cannot find context with specified id')
+  })
+  harness.emitContinued()
+  await waitUntil(
+    () => harness.getCdpClosedCount() === 1,
+    'preserved disconnect notice detaches after resume',
+    2_000,
+  )
+  const closedAfterResume = harness.getCdpClosedCount()
+  const stopCallsAfterResume = harness.getStopDebuggingCalls()
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(closedWhilePaused, 0)
+  assert.equal(closedAfterResume, 1)
+  assert.deepEqual(stopCallsAfterResume, ['owned-native-root'])
+})

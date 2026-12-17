@@ -1214,8 +1214,29 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Applies the outcome of a disconnect-notice liveness probe: detaches when the context has ended and detachment is allowed, or preserves {@link sawDisconnectNotice} if a pause arrived while the probe was in flight so a later resume or refused-continue exit still retries.
+   * Called by {@link detachForDebuggerDisconnectNotice}.
+   *
+   * @param bound - Bound debug session probed.
+   * @param contextEnded - Whether the CDP probe confirmed the V8 context ended.
+   * @example await this.applyDisconnectProbeOutcome(bound, true)
+   */
+  private async applyDisconnectProbeOutcome(
+    bound: NonNullable<OwnedNodeTestRun['bound']>,
+    contextEnded: boolean,
+  ): Promise<void> {
+    if (!contextEnded) return
+    if (this.bound === bound && this.canDetachForDisconnectNotice()) {
+      await this.detachDisconnectTargets(bound)
+      return
+    }
+    if (!this.detachedForDisconnectNotice && !this.releaseBegun)
+      this.sawDisconnectNotice = true
+  }
+
+  /**
    * Detaches the native debugger once a finished `node --test --inspect-brk` process writes Node's `Waiting for the debugger to disconnect` notice AND a short-timeout CDP liveness probe confirms the target V8 context has ended.
-   * Keeps {@link sawDisconnectNotice} set while unbound or paused so bind/resume transitions retry automatically; clears it once probed so live or timed-out runs stay attached unless a fresh notice arrives.
+   * Keeps {@link sawDisconnectNotice} set while unbound or paused so bind/resume transitions retry automatically; clears it once probed live, and preserves it if the probe confirmed termination while a pause deferred detachment.
    * Called by {@link onDebuggerDisconnectNotice}, {@link retryPendingDisconnectNotice}, and {@link waitForExitAfterRefusedContinue}.
    *
    * @example await this.detachForDebuggerDisconnectNotice()
@@ -1234,12 +1255,7 @@ export class OwnedNodeTestRun {
         bound.cdp,
         NODE_NATIVE_DISCONNECT_PROBE_TIMEOUT_MS,
       )
-      if (
-        contextEnded &&
-        this.bound === bound &&
-        this.canDetachForDisconnectNotice()
-      )
-        await this.detachDisconnectTargets(bound)
+      await this.applyDisconnectProbeOutcome(bound, contextEnded)
     } finally {
       const shouldRecheck = this.pendingDisconnectNoticeRecheck
       this.detachNoticeCheckInFlight = false
