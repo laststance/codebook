@@ -1,5 +1,5 @@
 import { RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS } from '../constants'
-import { StudyError } from '../errors'
+import { StudyError, type ErrorCode } from '../errors'
 
 import {
   isRustBinSecretFlagName,
@@ -77,10 +77,80 @@ function formatOneModalArg(
   }
 }
 
+/** Options customizing the refusal error code, preview bound, and closing sentence of {@link formatCliArgsForModal}. */
+export type FormatCliArgsModalOptions = {
+  /** Maximum character length of the redacted `[...]` preview; defaults to {@link RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS}. */
+  maxChars?: number
+  /** Error code thrown when the redacted preview exceeds `maxChars`; defaults to `'RUST_BIN_SOURCE_REFUSED'`. */
+  errorCode?: ErrorCode
+  /** Closing sentence describing that nothing started; defaults to `'Nothing was built or run.'`. */
+  nothingDoneMessage?: string
+}
+
+/**
+ * Formats EVERY declared CLI argument of a `rust-bin` or `node-script` run into a complete, boundary-preserving, secret-redacted preview clause for the learner confirmation modal, refusing declarations whose redacted preview cannot be displayed in full.
+ *
+ * Why it exists: the learner must inspect every argument they authorize before clicking `Run once`; silently truncating an argument list would let an early long argument hide a trailing option that changes what the script or binary does.
+ * Called by {@link formatRustBinArgsForModal} and `OwnedNodeScriptRun`.
+ *
+ * @param args - Declared CLI arguments.
+ * @param hideRoots - Private root hider for the run.
+ * @param options - Optional profile-specific error code, preview limit, and closing sentence.
+ * @returns
+ * - Empty string when `args` is empty
+ * - A `, N argument(s) [...]` clause showing every redacted argument in full
+ * @throws `StudyError` with `options.errorCode` (`reason: 'args-preview-too-long'`, `sideEffects: 'none'`) when the redacted preview exceeds `maxChars`
+ * @example
+ * ```ts
+ * formatCliArgsForModal(['--check', '--token', 'abc'], (t) => t, { errorCode: 'NODE_SCRIPT_SOURCE_REFUSED' })
+ * // => ', 3 arguments ["--check", "--token", [masked]]'
+ * ```
+ */
+export function formatCliArgsForModal(
+  args: readonly string[],
+  hideRoots: (text: string) => string,
+  options: FormatCliArgsModalOptions = {},
+): string {
+  if (args.length === 0) return ''
+  const maxChars = options.maxChars ?? RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS
+  const errorCode = options.errorCode ?? 'RUST_BIN_SOURCE_REFUSED'
+  const nothingDoneMessage =
+    options.nothingDoneMessage ?? 'Nothing was built or run.'
+  const tokens: string[] = []
+  let maskNext = false
+  let afterEndOfOptions = false
+  for (const arg of args) {
+    const formatted = formatOneModalArg(
+      arg,
+      maskNext,
+      afterEndOfOptions,
+      hideRoots,
+    )
+    tokens.push(formatted.display)
+    maskNext = formatted.maskNext
+    afterEndOfOptions = formatted.afterEndOfOptions
+  }
+  const joined = `[${tokens.join(', ')}]`
+  if (joined.length > maxChars)
+    throw new StudyError(
+      errorCode,
+      `The redacted CLI arguments preview (${joined.length} characters) exceeds the ${maxChars}-character confirmation dialog limit; shorten the arguments so the learner can inspect every argument in full before confirming. ${nothingDoneMessage}`,
+      undefined,
+      undefined,
+      undefined,
+      {
+        reason: 'args-preview-too-long',
+        sideEffects: 'none',
+        maxChars,
+      },
+    )
+  return `, ${args.length} argument${args.length === 1 ? '' : 's'} ${joined}`
+}
+
 /**
  * Formats EVERY declared CLI argument of a `rust-bin` run into a complete, boundary-preserving, secret-redacted preview clause for the learner confirmation modal, refusing declarations whose redacted preview cannot be displayed in full.
  *
- * Why it exists: the learner must inspect every argument they authorize before clicking `Run once`; silently truncating an argument list would let an early long argument hide a trailing option that changes what the binary does.
+ * Why it exists: preserves the `rust-bin` helper signature and `RUST_BIN_SOURCE_REFUSED` contract on top of {@link formatCliArgsForModal}.
  * Called by {@link planRustBinExecution} and {@link OwnedRustBinRun}.
  *
  * @param args - Declared CLI arguments.
@@ -99,34 +169,9 @@ export function formatRustBinArgsForModal(
   args: readonly string[],
   hideRoots: (text: string) => string,
 ): string {
-  if (args.length === 0) return ''
-  const tokens: string[] = []
-  let maskNext = false
-  let afterEndOfOptions = false
-  for (const arg of args) {
-    const formatted = formatOneModalArg(
-      arg,
-      maskNext,
-      afterEndOfOptions,
-      hideRoots,
-    )
-    tokens.push(formatted.display)
-    maskNext = formatted.maskNext
-    afterEndOfOptions = formatted.afterEndOfOptions
-  }
-  const joined = `[${tokens.join(', ')}]`
-  if (joined.length > RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS)
-    throw new StudyError(
-      'RUST_BIN_SOURCE_REFUSED',
-      `The redacted CLI arguments preview (${joined.length} characters) exceeds the ${RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS}-character confirmation dialog limit; shorten the arguments so the learner can inspect every argument in full before confirming. Nothing was built or run.`,
-      undefined,
-      undefined,
-      undefined,
-      {
-        reason: 'args-preview-too-long',
-        sideEffects: 'none',
-        maxChars: RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS,
-      },
-    )
-  return `, ${args.length} argument${args.length === 1 ? '' : 's'} ${joined}`
+  return formatCliArgsForModal(args, hideRoots, {
+    maxChars: RUST_BIN_MODAL_ARGS_PREVIEW_MAX_CHARS,
+    errorCode: 'RUST_BIN_SOURCE_REFUSED',
+    nothingDoneMessage: 'Nothing was built or run.',
+  })
 }

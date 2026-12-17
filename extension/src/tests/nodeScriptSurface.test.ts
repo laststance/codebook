@@ -124,42 +124,50 @@ test('the node-script configuration runs a TypeScript entry through tsx by defau
   assert.equal(parsed.loader, 'tsx')
 })
 
-// protects=a script run cannot declare a port, request, environment, node option or argument; fails_when=a field that would let a chat change how the script runs is accepted; no_claim=that the start refuses it the same way (the schema is the boundary)
-test('the node-script configuration refuses a port, request, environment, option and argument field', () => {
+// protects=a script run cannot declare a port, request, environment or node option, while bounded CLI args are accepted; fails_when=a forbidden field is accepted or valid bounded args are refused; no_claim=that the start refuses it the same way (the schema is the boundary)
+test('the node-script configuration refuses port, request, environment and nodeOptions while accepting bounded args', () => {
   // Arrange
   const base = { ...BASE_CONFIGURATION, entry: 'check.mjs' }
   // Act
-  const outcomes = [
+  const forbiddenOutcomes = [
     { port: 4100 },
     { request: { method: 'GET', path: '/' } },
-    { env: { TOKEN: 'x' } },
+    { env: { SAMPLE_VAR: 'x' } },
     { nodeOptions: ['--inspect'] },
-    { args: ['--flag'] },
   ].map(
     (extra) => nodeScriptConfigSchema.safeParse({ ...base, ...extra }).success,
   )
+  const validArgs = nodeScriptConfigSchema.safeParse({
+    ...base,
+    args: ['--fast', '--inspect', '', 'a b'],
+  })
   // Assert
-  assert.deepEqual(outcomes, [false, false, false, false, false])
+  assert.deepEqual(forbiddenOutcomes, [false, false, false, false])
+  assert.equal(validArgs.success, true)
+  assert.deepEqual(validArgs.data?.args, ['--fast', '--inspect', '', 'a b'])
 })
 
-// protects=a TypeScript entry declared with the node loader and an entry that node would read as an option are refused; fails_when=either is accepted; no_claim=none beyond protects
-test('the node-script configuration refuses a TypeScript entry with the node loader and an entry beginning with a dash', () => {
+// protects=explicit loader "node" on TypeScript (.ts/.mts/.cts) is accepted in node-script while loader "bun" and a leading-dash entry stay refused; fails_when=explicit native TS is refused or bun/leading-dash entries are accepted; no_claim=node-server/apiServer (nodeLaunchSchemas.test.ts pins their refusal)
+test('the node-script configuration accepts explicit loader node on TypeScript entries and refuses loader bun and leading-dash entries', () => {
   // Arrange / Act
-  const loaderMismatch = nodeScriptConfigSchema.safeParse({
+  const nativeTs = nodeScriptConfigSchema.safeParse({
+    ...BASE_CONFIGURATION,
+    entry: 'task.mts',
+    loader: 'node',
+  })
+  const bunLoader = nodeScriptConfigSchema.safeParse({
     ...BASE_CONFIGURATION,
     entry: 'task.ts',
-    loader: 'node',
+    loader: 'bun',
   })
   const optionLikeEntry = nodeScriptConfigSchema.safeParse({
     ...BASE_CONFIGURATION,
     entry: '-r.js',
   })
   // Assert
-  assert.equal(loaderMismatch.success, false)
-  assert.match(
-    JSON.stringify(loaderMismatch.error?.issues),
-    /for a TypeScript entry/,
-  )
+  assert.equal(nativeTs.success, true)
+  assert.equal(nativeTs.data?.loader, 'node')
+  assert.equal(bunLoader.success, false)
   assert.equal(optionLikeEntry.success, false)
   assert.match(
     JSON.stringify(optionLikeEntry.error?.issues),
@@ -338,6 +346,14 @@ test('the node-script help samples parse with the live schema once their placeho
       packageRoot: 'examples/tool',
       additionalStops: 0,
     },
+    {
+      name: 'nativeTypeScriptWithArgs',
+      profile: 'node-script',
+      success: true,
+      entry: 'scripts/verify.mts',
+      packageRoot: undefined,
+      additionalStops: 0,
+    },
   ])
 })
 
@@ -382,7 +398,7 @@ test('the node-script help names the command a script run starts, with the basel
   // Assert
   assert.match(
     help.entry,
-    /Codebook starts only `node --require <Codebook's baseline switch> \[--import <the repository's tsx>\] <entry>` in packageRoot:/,
+    /Codebook starts only `node --require <Codebook's baseline switch> \[--import <the repository's tsx>\] \[--import <library hook>\] <entry> \[args\.\.\.\]` in packageRoot with `shell: false`:/,
   )
 })
 

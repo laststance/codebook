@@ -34,10 +34,10 @@ function journalPath(workspace: string, path: string): string {
 }
 
 /**
- * Builds the program and arguments one owned server process runs; called by `launchNodeServer` before the spawn.
+ * Builds the program and arguments one owned server or script process runs; called by `launchNodeServer` before the spawn (`shell: false`).
  * @param launch - The resolved launch.
  * @returns
- * - node: `node --inspect-brk=127.0.0.1:0 --require <baseline switch> [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry>`, paused before its first line; the baseline switch is {@link BASELINE_TIER_OFF_PRELOAD}, so a stop inside a callback pauses (Cycle 0168, Issue 423); it erases its own trace, so neither the entry's `process.execArgv` nor its `require.cache` nor `Module._pathCache` holds it; the process's command line keeps the path, which `launchNodeServer`'s output capture masks
+ * - node: `node --inspect-brk=127.0.0.1:0 --require <baseline switch> [--import <request-context preload>] [--import <tsx loader>] [<library hook>] <entry> [scriptArgs...]`, paused before its first line; the baseline switch is {@link BASELINE_TIER_OFF_PRELOAD}, so a stop inside a callback pauses (Cycle 0168, Issue 423); it erases its own trace, so neither the entry's `process.execArgv` nor its `require.cache` nor `Module._pathCache` holds it; the process's command line keeps the path, which `launchNodeServer`'s output capture masks; any bounded `scriptArgs` follow the verified `<entry>` verbatim so Node passes them to `process.argv.slice(2)` with zero option injection
  * - Bun: `bun --no-install --preload <inspector bootstrap> <entry>`, which waits for the debugger in the bootstrap (Bun has no `--inspect-brk` for the protocol the debugger speaks)
  * @example launchCommandOf({ loader: { kind: 'bun', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5', bootstrap: '/ext/dist/bunInspectorBootstrap.js' }, entry: '/repo/src/index.ts', … }) // => { program: '/Users/learner/.bun/bin/bun', args: ['--no-install', '--preload', '/ext/dist/bunInspectorBootstrap.js', '/repo/src/index.ts'] }
  */
@@ -70,14 +70,16 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
       // The library's resolve hook loads after the tsx loader, which stays first.
       ...(launch.libraryArguments ?? []),
       launch.entry,
+      // Bounded script CLI arguments always follow the verified `<entry>` so Node treats every token verbatim as script argv (`shell: false`).
+      ...(launch.scriptArgs ?? []),
     ],
   }
 }
 
 /**
- * The launch facts the start journal records, with every path written relative to the workspace; called by `launchNodeServer` for `node-server.started`.
+ * The launch facts the start journal records, with every path written relative to the workspace and raw `scriptArgs` omitted (recording only `scriptArgCount` when non-empty); called by `launchNodeServer` for `node-server.started`.
  * @param launch - The resolved launch.
- * @returns The journaled arguments, folder, loader and runtime release (`nodeVersion` for node and tsx, `bunVersion` for Bun).
+ * @returns The journaled arguments (ending at `<entry>`), optional `scriptArgCount`, folder, loader and runtime release (`nodeVersion` for node and tsx, `bunVersion` for Bun).
  * @example journaledLaunchOf(bunLaunch) // => { args: ['--no-install', '--preload', '<inspector-bootstrap>', 'src/index.ts'], cwd: '.', loader: 'bun', bunVersion: '1.4.5' }
  */
 export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
@@ -96,6 +98,7 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
       loader: 'bun',
       bunVersion: launch.loader.version,
     }
+  const scriptArgCount = launch.scriptArgs?.length ?? 0
   return {
     args: [
       INSPECTOR_OPTION,
@@ -110,8 +113,10 @@ export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
         ? ['--import', journalPath(launch.workspace, launch.loader.path)]
         : []),
       ...(launch.libraryArguments ? ['--import', '<library-hook>'] : []),
+      // Raw `scriptArgs` are intentionally omitted from the start journal to prevent leaking sensitive CLI argument values.
       entry,
     ],
+    ...(scriptArgCount > 0 ? { scriptArgCount } : {}),
     cwd,
     loader:
       launch.loader.kind === 'tsx'

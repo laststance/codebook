@@ -41,12 +41,25 @@ export const nodePackageRootSchema = nodePackageFolderSchema
     'The folder the process runs in, relative to the repository: "." or a package folder such as "apps/api".',
   )
 
-/** How node runs the entry (`tsx` or `node`); shared with the node-script configuration. */
+/** How node runs the entry (`tsx` or `node`) for `node-server` and `apiServer`; refuses `loader: "node"` on TypeScript entries via {@link addNodeLoaderIssue}. */
 export const nodeLoaderSchema = z
   .enum(['tsx', 'node'])
   .optional()
   .describe(
     'How node runs the entry: "tsx" through the repository\'s own tsx, "node" for a JavaScript entry. Defaults from the entry\'s extension.',
+  )
+
+/**
+ * How a `node-script` run loads its entry: `"tsx"` through the repository's own tsx (default for `.ts`/`.mts`/`.cts`), or `"node"` (default for `.js`/`.mjs`/`.cjs`; explicitly runs erasable TypeScript `.ts`/`.mts`/`.cts` natively on Node 24+ without `tsx`).
+ *
+ * Why separate from {@link nodeLoaderSchema}: explicit native TypeScript (`loader: "node"` on `.ts`/`.mts`/`.cts`) is scoped strictly to `node-script`, leaving `node-server` and `apiServer` unchanged.
+ * Used by `nodeScriptConfigSchema`.
+ */
+export const nodeScriptLoaderSchema = z
+  .enum(['tsx', 'node'])
+  .optional()
+  .describe(
+    'How node runs the script entry: "tsx" through the repository\'s own tsx (default for .ts/.mts/.cts), or "node" (default for .js/.mjs/.cjs; explicitly runs erasable TypeScript .ts/.mts/.cts natively on Node 24+ without tsx).',
   )
 
 /** Every loader a Node run's declaration can name: the shared `tsx` and `node`, and `bun`, which only a node-server declaration accepts ({@link nodeServerLoaderSchema}). */
@@ -78,9 +91,9 @@ export const nodeServerPortSchema = z
   )
 
 /**
- * Refuses a TypeScript entry declared with the plain `node` loader, which runs JavaScript only.
+ * Refuses a TypeScript entry declared with the plain `node` loader, which runs JavaScript only on `node-server` and `apiServer`.
  *
- * Called from the `superRefine` of {@link nodeServerConfigSchema}, the node-script configuration schema and the `apiServer` declaration, so one rule serves all three.
+ * Called from the `superRefine` of {@link nodeServerConfigSchema} and the `apiServer` declaration; `node-script` allows explicit `loader: "node"` on `.ts`/`.mts`/`.cts` via Node 24+ native type stripping instead.
  *
  * @param configuration - The parsed entry and optional loader.
  * @param context - The refinement context that receives the issue at `loader`.

@@ -4,7 +4,7 @@ import { isInsideFolder } from './isInsideFolder'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
 
-/** The `details.reason` values of a `NODE_SCRIPT_SOURCE_REFUSED` refusal. */
+/** The `details.reason` values of a `NODE_SCRIPT_SOURCE_REFUSED` refusal (including `args-preview-too-long` raised by {@link formatCliArgsForModal}). */
 type NodeScriptRefusalReason =
   | 'package-root'
   | 'entry'
@@ -12,6 +12,7 @@ type NodeScriptRefusalReason =
   | 'tsx-missing'
   | 'outside-package'
   | 'node-modules'
+  | 'args-preview-too-long'
   | 'source-refused'
 
 /**

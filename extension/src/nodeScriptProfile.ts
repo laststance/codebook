@@ -11,11 +11,16 @@ import {
   REPOSITORY_SETUP_TIMEOUT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
 } from './constants'
+import {
+  NODE_SCRIPT_ARG_MAX_CHARS,
+  NODE_SCRIPT_ARGS_MAX_BYTES,
+  NODE_SCRIPT_MAX_ARGS,
+} from './nodeScriptArgsConstants'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
 
-/** What `codebook_status` says about the repository's own tsx: it depends on the declared entry, so it is checked at start, not here. */
+/** What `codebook_status` says about the repository's own tsx and native Node 24 TypeScript: checked at start when `loader` is `tsx`. */
 const NODE_SCRIPT_LOADER_NOTE =
-  "The repository's own tsx is checked at start, for a TypeScript entry only; a missing tsx, or one without a loader file inside the repository, is refused with NODE_SCRIPT_SOURCE_REFUSED (reason tsx-missing), and a tsx that resolves outside the repository with reason outside-package."
+  'The repository\'s own tsx is checked at start when loader is tsx (the default for TypeScript entries): a missing tsx, or one without a loader file inside the repository, is refused with NODE_SCRIPT_SOURCE_REFUSED (reason tsx-missing), and a tsx that resolves outside the repository with reason outside-package. Declaring loader: "node" explicitly runs erasable TypeScript (.ts, .mts, .cts) natively on Node 24+ without tsx.'
 
 /**
  * Describes the node-script profile for `codebook_status`: its identity, its limits and its machine prerequisites, so an agent knows before a start whether a script run can happen here and what is missing.
@@ -55,6 +60,11 @@ export function describeNodeScriptProfile(prerequisites: {
       configurationBytes: REPOSITORY_CONFIG_LIMIT_BYTES,
       stops: CONFIGURED_OBSERVATION_LIMIT,
       inspections: REPOSITORY_INSPECTION_LIMIT,
+      args: {
+        maxCount: NODE_SCRIPT_MAX_ARGS,
+        maxArgChars: NODE_SCRIPT_ARG_MAX_CHARS,
+        maxTotalBytes: NODE_SCRIPT_ARGS_MAX_BYTES,
+      },
       sourceBytes: { typescript: REPOSITORY_SOURCE_LIMIT_BYTES },
     },
     prerequisites: {

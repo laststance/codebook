@@ -1,11 +1,16 @@
 import { z } from 'zod'
 
+import { REPOSITORY_CONFIG_LIMIT_BYTES } from './constants'
 import { libraryDeclarationSchema } from './libraryDeclarationSchema'
+import { nodeScriptLoaderSchema } from './nodeLaunchSchemas'
 import {
-  addNodeRunConfigurationIssues,
+  NODE_SCRIPT_ARG_MAX_CHARS,
+  NODE_SCRIPT_ARGS_MAX_BYTES,
+  NODE_SCRIPT_MAX_ARGS,
+} from './nodeScriptArgsConstants'
+import {
   nodeAdditionalStopsSchema,
   nodeEntrySchema,
-  nodeLoaderSchema,
   nodePackageRootSchema,
   withDefaultNodeLoader,
 } from './nodeServerConfigSchemas'
@@ -14,15 +19,77 @@ import {
   repositoryBookSelectionSchema,
   repositorySourceStopSchema,
 } from './repositoryConfigSchemas'
+import { sha256 } from './runtimeSupport/utils/sha256'
+import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
+
+/** Matches ASCII control characters (including NUL, CR, LF, ESC) disallowed in `node-script` CLI arguments. */
+const DISALLOWED_ARG_CONTROL_CHARS = /[\x00-\x1f\x7f]/
+
+/** One bounded CLI argument passed verbatim to the script after the verified entry file (never through a shell). */
+const nodeScriptArgSchema = z
+  .string()
+  .max(
+    NODE_SCRIPT_ARG_MAX_CHARS,
+    `Each CLI argument may hold at most ${NODE_SCRIPT_ARG_MAX_CHARS} characters.`,
+  )
+  .refine(
+    (value) => !DISALLOWED_ARG_CONTROL_CHARS.test(value),
+    'CLI arguments cannot contain NUL or ASCII control characters.',
+  )
+
+/** Returns the combined UTF-8 byte length of declared script CLI arguments. */
+function argsUtf8ByteLength(args: readonly string[] | undefined): number {
+  let bytes = 0
+  for (const arg of args ?? []) bytes += Buffer.byteLength(arg, 'utf8')
+  return bytes
+}
 
 /**
- * Bounds one Node script run before anything is spawned: the repository's own script entry (run once by node, optionally through the repository's tsx) and the stops with their inspections.
- * No port, request, environment, node option or script argument can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] <entry>` in `packageRoot`.
- * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); a TypeScript entry declared with `node` is refused, and so is an entry beginning with `-`.
- * Reuses the node-server entry, loader, package-root, stop and refinement rules so both profiles share one rule set; parsed by the node-script start.
+ * Adds cross-field validation rules for a `node-script` declaration: required value inspections, total argument UTF-8 byte bound, and overall configuration byte cap.
+ *
+ * Why separate from `addNodeRunConfigurationIssues`: `node-script` permits explicit `loader: "node"` on `.ts`/`.mts`/`.cts` via Node 24+ native type stripping while `node-server` and `apiServer` continue refusing it.
+ * Called from the `superRefine` of {@link nodeScriptConfigSchema}.
+ *
+ * @param configuration - Parsed script declaration before loader defaulting.
+ * @param context - Zod refinement context receiving validation issues.
+ */
+function addNodeScriptConfigurationIssues(
+  configuration: Parameters<typeof addStopInspectionIssues>[0] & {
+    args?: readonly string[]
+  },
+  context: z.RefinementCtx,
+): void {
+  // Every requested stop needs a concrete value; type-only output cannot prove runtime state.
+  addStopInspectionIssues(configuration, context)
+  if (argsUtf8ByteLength(configuration.args) > NODE_SCRIPT_ARGS_MAX_BYTES) {
+    context.addIssue({
+      code: 'custom',
+      path: ['args'],
+      message: `Total script CLI arguments exceed ${NODE_SCRIPT_ARGS_MAX_BYTES} bytes.`,
+    })
+  }
+  if (
+    Buffer.byteLength(JSON.stringify(configuration)) >
+    REPOSITORY_CONFIG_LIMIT_BYTES
+  ) {
+    context.addIssue({
+      code: 'custom',
+      message: `expected a configuration of at most ${REPOSITORY_CONFIG_LIMIT_BYTES} bytes.`,
+    })
+  }
+}
+
+/**
+ * Bounds one Node script run before anything is spawned: the repository's own script entry (run once by Node 24+, either through the repository's `tsx` or natively with `loader: "node"`), optional bounded script CLI `args`, optional checked-out `library`, and the stops with their inspections.
+ * No port, request, environment or node option can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` in `packageRoot` with `shell: false`.
+ * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); explicit `loader: "node"` is accepted on `.ts`/`.mts`/`.cts` (Node 24+ native erasable TypeScript), while entries beginning with `-` stay refused.
+ * Parsed by the node-script start.
+ *
  * @example
+ * ```ts
  * nodeScriptConfigSchema.parse({ version: 1, adapter: 'node-script', book, entry: 'check.mjs', source, inspections })
  * // => { ..., packageRoot: '.', loader: 'node', ... }
+ * ```
  */
 export const nodeScriptConfigSchema = z
   .strictObject({
@@ -33,13 +100,66 @@ export const nodeScriptConfigSchema = z
     entry: nodeEntrySchema.describe(
       'The script file node runs once, relative to packageRoot, exactly as its package runs it (for example "test-esm.mjs").',
     ),
-    loader: nodeLoaderSchema,
+    loader: nodeScriptLoaderSchema,
+    args: z
+      .array(nodeScriptArgSchema)
+      .max(
+        NODE_SCRIPT_MAX_ARGS,
+        `Declare at most ${NODE_SCRIPT_MAX_ARGS} CLI arguments.`,
+      )
+      .optional()
+      .describe(
+        'Optional bounded CLI arguments passed verbatim after the entry file (never through a shell; at most 32 strings, 1,024 chars each, 8,192 UTF-8 bytes total, no NUL or ASCII control characters). Raw argument values stay in memory and are omitted from persisted replay headers and the start journal.',
+      ),
     library: libraryDeclarationSchema.optional(),
     source: repositorySourceStopSchema,
     inspections: nodeTestStopInspectionsSchema,
     additionalStops: nodeAdditionalStopsSchema,
   })
-  .superRefine(addNodeRunConfigurationIssues)
+  .superRefine(addNodeScriptConfigurationIssues)
   .transform(withDefaultNodeLoader)
 
 export type NodeScriptConfiguration = z.infer<typeof nodeScriptConfigSchema>
+
+/**
+ * Removes raw CLI `args` from a `node-script` configuration before publishing it in a public manifest resource, keeping only `argCount` when non-empty.
+ *
+ * Why it exists: raw CLI argument values stay strictly in memory for the live launch and must never leak into `codebook://runs/<id>/manifest` or persisted files (matching `rust-bin`'s privacy contract).
+ * Called by {@link publicNodeScriptConfigurationHash} and `readResource` for `node-script` manifests.
+ *
+ * @param configuration - Strictly parsed `node-script` declaration.
+ * @returns Declaration without raw `args`, carrying `argCount` when at least one argument was declared.
+ * @example
+ * ```ts
+ * sanitizeNodeScriptConfigurationForManifest(config).argCount // => 2
+ * ```
+ */
+export function sanitizeNodeScriptConfigurationForManifest(
+  configuration: NodeScriptConfiguration,
+): Omit<NodeScriptConfiguration, 'args'> & { argCount?: number } {
+  const { args, ...safeConfig } = configuration
+  return args && args.length > 0
+    ? { ...safeConfig, argCount: args.length }
+    : safeConfig
+}
+
+/**
+ * Computes the public `configurationHash` of a `node-script` declaration without hashing raw CLI `args` values (replacing non-empty `args` with `argCount`), preventing offline dictionary guessing of low-entropy sensitive CLI arguments.
+ *
+ * Why it exists: matches and hardens Cycle 0180's `rust-bin` privacy contract while preserving exact byte-for-byte hashes for existing declarations without `args`.
+ * Called by `prepareNodeScriptStudy` when pinning a `node-script` run.
+ *
+ * @param configuration - Strictly parsed `node-script` declaration.
+ * @returns 64-hex SHA-256 digest over the non-argument declaration fields (plus `argCount` when non-empty).
+ * @example
+ * ```ts
+ * publicNodeScriptConfigurationHash(configWithArgs) // => 64-hex sha256 independent of raw arg values
+ * ```
+ */
+export function publicNodeScriptConfigurationHash(
+  configuration: NodeScriptConfiguration,
+): string {
+  return sha256(
+    JSON.stringify(sanitizeNodeScriptConfigurationForManifest(configuration)),
+  )
+}

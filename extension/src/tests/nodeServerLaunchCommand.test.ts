@@ -157,3 +157,63 @@ test('the start journal of a Bun launch names bun, its release and only workspac
     bunVersion: '1.4.5',
   })
 })
+
+// protects=scriptArgs are appended verbatim AFTER the verified entry in launchCommandOf and omitted completely from journaledLaunchOf (which keeps scriptArgCount only); fails_when=any script arg precedes the entry (enabling Node option injection) or any raw arg leaks into journaledLaunchOf; no_claim=Node's own argv parsing (nodeScriptNativeTsProcess.test.ts runs real Node 24)
+test('scriptArgs follow the verified entry verbatim in launchCommandOf and are omitted from journaledLaunchOf', () => {
+  // Arrange
+  const scriptArgs = [
+    '--inspect',
+    '--preload',
+    'evil.js',
+    '',
+    'a b',
+    '-r',
+    'arg-sentinel-5501',
+  ]
+  const launch = {
+    ...SHARED,
+    entry: '/repo/apps/api/scripts/soak.mts',
+    loader: { kind: 'node' as const },
+    libraryArguments: ['--import', 'file:///tmp/codebook-lib/hook.mjs'],
+    scriptArgs,
+  }
+
+  // Act
+  const command = launchCommandOf(launch)
+  const journaled = journaledLaunchOf(launch)
+  const serializedJournal = JSON.stringify(journaled)
+
+  // Assert
+  assert.deepEqual(command.args, [
+    '--inspect-brk=127.0.0.1:0',
+    '--require',
+    join(__dirname, '..', 'runtimeSupport', 'baselineTierOff.js'),
+    '--import',
+    'file:///tmp/codebook-lib/hook.mjs',
+    '/repo/apps/api/scripts/soak.mts',
+    '--inspect',
+    '--preload',
+    'evil.js',
+    '',
+    'a b',
+    '-r',
+    'arg-sentinel-5501',
+  ])
+  assert.deepEqual(journaled, {
+    args: [
+      '--inspect-brk=127.0.0.1:0',
+      '--require',
+      '<baseline-tier-off>',
+      '--import',
+      '<library-hook>',
+      '<workspace>/apps/api/scripts/soak.mts',
+    ],
+    scriptArgCount: 7,
+    cwd: '<workspace>/apps/api',
+    loader: 'node',
+    nodeVersion: '24.22.1',
+  })
+  assert.equal(serializedJournal.includes('arg-sentinel-5501'), false)
+  assert.equal(serializedJournal.includes('evil.js'), false)
+  assert.equal(serializedJournal.includes('a b'), false)
+})

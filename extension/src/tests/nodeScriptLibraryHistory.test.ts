@@ -181,8 +181,8 @@ test('a run without library keeps the format 1 header with no library key', asyn
   assert.equal('library' in header, false)
 })
 
-// protects=the header schemas are strict per format: format 2 needs the library, format 1 refuses it, and format 3 is refused; fails_when=format 2 parses without library, format 1 parses with it, or format 3 parses; no_claim=how the store words the refusal
-test('header format 2 requires library, format 1 refuses it and format 3 is refused', () => {
+// protects=the header schemas are strict per format: format 1 refuses library/argCount, format 2 requires library and refuses argCount, format 3 requires argCount (with optional library) and refuses raw args, and format 4 is refused; fails_when=any format loosens its fields or admits raw args or format 4; no_claim=how the store words the refusal
+test('header format 1, 2, and 3 enforce strict fields, omit raw args, and refuse format 4', () => {
   // Arrange
   const stored = {
     ...headerFor('a'.repeat(64), false),
@@ -193,10 +193,19 @@ test('header format 2 requires library, format 1 refuses it and format 3 is refu
     ...stored,
     library: LIBRARY_IDENTITY,
   }
+  const format3Plain = { formatVersion: 3, ...stored, argCount: 2 }
+  const format3Library = {
+    formatVersion: 3,
+    ...stored,
+    argCount: 1,
+    library: LIBRARY_IDENTITY,
+  }
 
   // Act / Assert
   assert.doesNotThrow(() => nodeScriptHistoryHeaderSchema.parse(format1))
   assert.doesNotThrow(() => nodeScriptHistoryHeaderSchema.parse(format2))
+  assert.doesNotThrow(() => nodeScriptHistoryHeaderSchema.parse(format3Plain))
+  assert.doesNotThrow(() => nodeScriptHistoryHeaderSchema.parse(format3Library))
   assert.throws(() =>
     nodeScriptHistoryHeaderSchema.parse({ ...format2, library: undefined }),
   )
@@ -207,7 +216,25 @@ test('header format 2 requires library, format 1 refuses it and format 3 is refu
     }),
   )
   assert.throws(() =>
+    nodeScriptHistoryHeaderSchema.parse({ ...format1, argCount: 1 }),
+  )
+  assert.throws(() =>
+    nodeScriptHistoryHeaderSchema.parse({ ...format2, argCount: 1 }),
+  )
+  assert.throws(() =>
     nodeScriptHistoryHeaderSchema.parse({ ...format2, formatVersion: 3 }),
+  )
+  assert.throws(() =>
+    nodeScriptHistoryHeaderSchema.parse({
+      ...format3Plain,
+      args: ['--leaked'],
+    }),
+  )
+  assert.throws(() =>
+    nodeScriptHistoryHeaderSchema.parse({ ...format3Plain, argCount: 0 }),
+  )
+  assert.throws(() =>
+    nodeScriptHistoryHeaderSchema.parse({ ...format3Plain, formatVersion: 4 }),
   )
 })
 

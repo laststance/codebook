@@ -23,10 +23,12 @@ export type ResolvedNodeServerLaunch = {
   packageRoot: string
   entry: string
   loader: NodeServerLoader
-  /** `node-script` with `library` only: the arguments of the library's resolve hook (`['--import', <hook URL>]`), placed after the tsx loader. */
+  /** `node-script` with `library` only: the arguments of the library's resolve hook (`['--import', <hook URL>]`), placed after the tsx loader (or alone with `loader: "node"`). */
   libraryArguments?: readonly string[]
   /** A `node-server` run with a node or tsx loader only: the file URL of Codebook's request-context preload ({@link NODE_REQUEST_CONTEXT_PRELOAD}), imported before the tsx loader ({@link resolveNodeServerRunLaunch}). */
   requestContextPreload?: string
+  /** `node-script` only: bounded CLI arguments appended verbatim after the verified entry file (`shell: false`). Never written to disk or the start journal. */
+  scriptArgs?: readonly string[]
 }
 
 /** The one field of a package manifest the loader lookup reads. */
@@ -229,8 +231,8 @@ async function resolveLoader(
 }
 
 /**
- * Checks a node-server declaration's launch inputs on disk before anything is spawned: the package root is a folder inside the opened repository, the entry a file inside the package root, and a TypeScript entry's loader the repository's own tsx, each by its real path.
- * Called by the node-server run's preparation after the declaration parsed ({@link nodeServerConfigSchema}) and before the launch ({@link launchNodeServer}), which runs exactly these real paths.
+ * Checks a node-server or node-script declaration's launch inputs on disk before anything is spawned: the package root is a folder inside the opened repository, the entry a file inside the package root, and when `loader` is `"tsx"` the repository's own tsx, each by its real path (`loader: "node"` needs no `tsx`, including explicit Node 24+ native TypeScript in `node-script`).
+ * Called by the node-server and node-script runs' preparation after the declaration parsed and before the launch ({@link launchNodeServer}), which runs exactly these real paths.
  * @param workspace - The opened repository's real root.
  * @param configuration - The declaration's packageRoot, entry and (defaulted) loader.
  * @returns The real package root, the real entry and the loader ({@link ResolvedNodeServerLaunch}).
