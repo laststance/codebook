@@ -55,6 +55,8 @@ type LlmWikiCommandOptions = {
   recordFailure: (message: string, cause: unknown) => void
   /** Editor command executed by the Open Chat inline action; Antigravity focuses its Agent panel (`antigravity.panel.focus`), Devin Desktop focuses Devin Local (`windsurf.cascadePanel.focus`), and VS Code uses {@link OPEN_CHAT_COMMAND}. */
   openChatCommand?: string
+  /** Optional fallback notice shown when `openChatCommand` is absent or throws (for example, a Devin Desktop build missing `windsurf.cascadePanel.focus` while hand-over commands exist). */
+  openChatFallbackNotice?: string
   /** Chat request copied by Copy Recovery Request; Devin Desktop uses `/devin:codebook`, while other hosts default to {@link WIKI_UPDATE_RECOVERY_REQUEST}. */
   recoveryRequest?: string
 }
@@ -110,6 +112,28 @@ async function manageTrust(options: LlmWikiCommandOptions): Promise<void> {
         ? LLM_WIKI_MANAGE_TRUST_FAILED_NOTICE
         : LLM_WIKI_MANAGE_TRUST_FALLBACK_NOTICE,
     )
+  }
+}
+
+/**
+ * Runs the editor's chat-focus command; when `openChatFallbackNotice` is configured and the command is absent or throws, records the failure in Output › Codebook and shows an actionable fallback notice.
+ *
+ * Trigger: the Open Chat inline action of the LLM Wiki view ({@link registerLlmWikiCommands}).
+ * @param options - The window's closures.
+ * @returns Nothing; rethrows when no host fallback notice is configured.
+ * @example await openChat(options)
+ */
+async function openChat(options: LlmWikiCommandOptions): Promise<void> {
+  const command = options.openChatCommand ?? OPEN_CHAT_COMMAND
+  try {
+    await options.editor.commands.executeCommand(command)
+  } catch (cause) {
+    if (!options.openChatFallbackNotice) throw cause
+    options.recordFailure(
+      'Open Chat could not focus the editor chat panel',
+      cause,
+    )
+    void options.showNotice('information', options.openChatFallbackNotice)
   }
 }
 
@@ -179,9 +203,7 @@ export function registerLlmWikiCommands(
     registerCommand(LLM_WIKI_ROW_ACTIONS['stop-watching'].command, cancelRun),
     registerCommand(LLM_WIKI_ROW_ACTIONS['cancel-run'].command, cancelRun),
     registerCommand(LLM_WIKI_ROW_ACTIONS['open-chat'].command, () =>
-      editor.commands.executeCommand(
-        options.openChatCommand ?? OPEN_CHAT_COMMAND,
-      ),
+      openChat(options),
     ),
     registerCommand(LLM_WIKI_ROW_ACTIONS['change-location'].command, () =>
       editor.commands.executeCommand(

@@ -10,11 +10,13 @@ import {
   DEVIN_NEW_CONVERSATION_COMMAND,
   DEVIN_PANEL_FOCUS_COMMAND,
   DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
+  LLM_WIKI_DEVIN_OPEN_CHAT_FALLBACK_NOTICE,
   LLM_WIKI_DEVIN_OPENING_MESSAGE,
   LLM_WIKI_DEVIN_RESERVATION_MESSAGE,
   LLM_WIKI_DEVIN_WATCHING_MESSAGE,
   LLM_WIKI_ROW_ACTIONS,
   WIKI_DEVIN_PANEL_BUSY_SENTENCE,
+  WIKI_DEVIN_PANEL_STALLED_SENTENCE,
   WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
   WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
 } from '../constants'
@@ -288,11 +290,11 @@ test('missing Devin Local commands refuse Generate, Command Palette Update, and 
   assert.equal(await exists(project.markerPath), false)
   assert.match(
     project.errors[0] ?? '',
-    /does not expose the Devin Local commands Codebook needs \(devin\.sendTextToChat\)\. Open Devin Local and ask it: \/devin:codebook Generate the LLM Wiki for this project/,
+    /does not expose the Devin Local commands Codebook needs \(devin\.sendTextToChat\)\. If \/devin:codebook is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: \/devin:codebook Generate the LLM Wiki for this project/,
   )
   assert.match(
     project.errors[1] ?? '',
-    /does not expose the Devin Local commands Codebook needs \(devin\.sendTextToChat\)\. Open Devin Local and ask it: \/devin:codebook Update LLM Wiki for this project/,
+    /does not expose the Devin Local commands Codebook needs \(devin\.sendTextToChat\)\. If \/devin:codebook is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: \/devin:codebook Update LLM Wiki for this project/,
   )
   assert.ok(seqAfterBrowserRefusal > seqBeforeUpdate)
   assert.equal(project.status().state, 'failed')
@@ -469,12 +471,12 @@ test('deferred sendTextToChat keeps the Devin Local guard busy after Stop until 
   await project.runCommand(CANCEL_COMMAND)
   await updatePromise
 
-  // Because sendTextToChat was invoked before Stop, the reservation stays on disk AND the panel guard remains held until sendTextToChat settles
+  // Because sendTextToChat was invoked before Stop, the reservation stays on disk AND the panel guard stays held with reload recovery guidance until sendTextToChat settles
   assert.equal(await exists(project.markerPath), true)
   await assert.rejects(
     () => project.askReaderQuestion('How does /codebook work here?'),
     {
-      message: WIKI_DEVIN_PANEL_BUSY_SENTENCE,
+      message: WIKI_DEVIN_PANEL_STALLED_SENTENCE,
     },
   )
 
@@ -846,7 +848,38 @@ test('Devin Desktop status, notice, leftover, view, and browser reader wording c
     },
   )
   assert.match(leftover?.reason ?? '', /^Devin Local another editor window/)
-  assert.match(leftover?.reason ?? '', /If that session was stopped/)
+  assert.match(
+    leftover?.reason ?? '',
+    /Clear any unsent draft in Devin Local or stop the running session there, then choose Update anyway in the editor’s notification\./,
+  )
+  const sameWindowLeftover = await findUnacknowledgedWikiLeftover(
+    '/repo/.codebook/wiki',
+    {
+      nowMs: 1_790_000_010_000,
+      watchTimeoutMs: 900_000,
+      runKind: 'generate',
+      otherWindow: undefined,
+      lastRun: {
+        outputDirectory: '/repo/.codebook/wiki',
+        host: 'devin',
+        runKind: 'generate',
+        startedAtMs: 1_790_000_000_000,
+        endedAtMs: 1_790_000_005_000,
+        mayAgentStillWork: true,
+        candidateNames: [],
+      },
+      acknowledged: [],
+      listCandidates: async () => [],
+    },
+  )
+  assert.match(
+    sameWindowLeftover?.reason ?? '',
+    /^Devin Local this window asked/,
+  )
+  assert.match(
+    sameWindowLeftover?.reason ?? '',
+    /Clear any unsent draft in Devin Local or stop the running session there, then choose Generate anyway in the editor’s notification\./,
+  )
   assert.match(
     describeWikiSkillStepEnd('stopped', 'generate', 30_000, '21:10', 'devin'),
     /Devin Desktop skill/,
@@ -1089,4 +1122,136 @@ test('Browser Q&A in Devin Desktop skips sendTextToChat when Remove Devin Deskto
     project.executedCommands.includes(DEVIN_SEND_TEXT_TO_CHAT_COMMAND),
     false,
   )
+})
+
+// Value: protects=Pass 1 Specialist [P1] Major: Browser Q&A checks workspaceFolderGeneration synchronously after realpath(requireWorkspace()) resolves so switching folders while the final realpath check is pending never injects the old checkout's question into the new workspace's Devin Local composer; fails_when=devin.sendTextToChat runs after workspace folders changed mid-realpath; why_new=Cycle 0182 Pass 1 review fix; seam=extension.ts OPEN_DEEP_WIKI_COMMAND + assertReaderWorkspaceCurrent; no_claim=real Devin Local composer UI
+test('Browser Q&A in Devin Desktop skips sendTextToChat when workspace folders switch while the final realpath ownership check is pending', async (context) => {
+  // Arrange
+  const otherWorkspace = await mkdtemp(join(tmpdir(), 'codebook-devin-other-'))
+  context.after(() => removeTestFolder(otherWorkspace))
+  let hasOpenedNewConversation = false
+  let releaseFinalRealpath: (() => void) | undefined
+  const project = await openDevinProject(context, {
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 2_000 },
+    editorCommand: (name) => {
+      if (name === DEVIN_NEW_CONVERSATION_COMMAND)
+        hasOpenedNewConversation = true
+      return undefined
+    },
+    onRealpath: async (targetPath, realRealpath) => {
+      const resolved = await realRealpath(targetPath)
+      if (hasOpenedNewConversation && !releaseFinalRealpath) {
+        await new Promise<void>((resolve) => {
+          releaseFinalRealpath = resolve
+        })
+      }
+      return resolved
+    },
+  })
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+  await project.runCommand('codebook.openDeepWiki')
+
+  // Act: start Browser Q&A, pause inside the final realpath() after openNewConversation(false), switch folders while realpath is pending, then let realpath resolve with the old path
+  const qaPromise = project.askReaderQuestion('How does routing work?')
+  const qaAssertion = assert.rejects(() => qaPromise, {
+    message: 'The opened repository changed. Reopen its Wiki.',
+  })
+  await waitUntil(
+    () => releaseFinalRealpath !== undefined,
+    'final realpath check pending before sendTextToChat',
+    6_000,
+  )
+  project.changeWorkspaceFolders(otherWorkspace)
+  releaseFinalRealpath?.()
+  await qaAssertion
+
+  // Assert
+  assert.equal(
+    project.executedCommands.includes(DEVIN_SEND_TEXT_TO_CHAT_COMMAND),
+    false,
+  )
+})
+
+// Value: protects=Pass 1 Red Team [P2] end-to-end: while sendTextToChat is active concurrent Browser Q&A sees WIKI_DEVIN_PANEL_BUSY_SENTENCE; once sendTextToChat times out and remains unsettled both Browser Q&A and another Update run (even via Update anyway) see WIKI_DEVIN_PANEL_STALLED_SENTENCE directing reload; settling the command restores ordinary access; fails_when=timed-out command keeps "Wait a moment" or blocks after settle; why_new=Cycle 0182 Pass 1 review fix; seam=extension.ts devinPanelGuard + handOffPanelWikiRun + reader Q&A; no_claim=real Devin Local composer UI
+test('a timed-out Devin Local command reports stalled reload guidance for both Update and Browser Q&A until settled', async (context) => {
+  // Arrange
+  let releaseStalledSend: (() => void) | undefined
+  let shouldStallSend = true
+  const project = await openDevinProject(context, {
+    constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 200 },
+    chooseAction: (_message, actions) =>
+      actions.includes('Update anyway') ? 'Update anyway' : undefined,
+    editorCommand: (name) => {
+      if (name === DEVIN_SEND_TEXT_TO_CHAT_COMMAND && shouldStallSend)
+        return new Promise<void>((resolve) => {
+          releaseStalledSend = resolve
+        })
+      return undefined
+    },
+  })
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+  await project.runCommand('codebook.openDeepWiki')
+
+  // Act 1: start Update; while active before timeout, concurrent Browser Q&A gets active busy sentence
+  const updatePromise = project.runCommand(UPDATE_COMMAND)
+  await waitUntil(
+    () => releaseStalledSend !== undefined,
+    'sendTextToChat invoked',
+    6_000,
+  )
+  await assert.rejects(() => project.askReaderQuestion('Active concurrent'), {
+    message: WIKI_DEVIN_PANEL_BUSY_SENTENCE,
+  })
+
+  // Act 2: let Update time out while sendTextToChat remains unsettled -> Browser Q&A and Update anyway both show stalled reload guidance
+  await updatePromise
+  await assert.rejects(() => project.askReaderQuestion('After timeout'), {
+    message: WIKI_DEVIN_PANEL_STALLED_SENTENCE,
+  })
+  await project.runCommand(UPDATE_COMMAND)
+  await waitUntil(
+    () =>
+      project.errors.some((line) =>
+        line.includes(WIKI_DEVIN_PANEL_STALLED_SENTENCE),
+      ),
+    'Update anyway reaches handOffPanelWikiRun and reports stalled reload guidance',
+    6_000,
+  )
+
+  // Act 3: settling the deferred command restores ordinary Browser Q&A access
+  shouldStallSend = false
+  releaseStalledSend?.()
+  await new Promise((resolve) => setImmediate(resolve))
+  const recovered = await project.askReaderQuestion('After settle')
+  assert.deepEqual(recovered, {
+    handoff:
+      'Devin Desktop exposes no model to the Wiki reader. Your question is ready in Devin Local. Send it there for a source-cited answer.',
+  })
+})
+
+// Value: protects=Pass 1 Adversarial [P2]: when both Devin hand-over commands exist (so Update succeeds) but windsurf.cascadePanel.focus is missing, clicking Open Chat catches the focus failure, logs it to Output › Codebook, and shows an actionable fallback notice instead of rejecting with a raw command error; fails_when=Open Chat throws unhandled command-not-found error or omits fallback notice; why_new=Cycle 0182 Pass 1 review fix; seam=extension.ts llmWikiHostCommands + registerLlmWikiCommands; no_claim=real Devin Desktop sidebar UI
+test('Open Chat in Devin Desktop shows an actionable fallback notice when both hand-over commands exist but windsurf.cascadePanel.focus is absent', async (context) => {
+  // Arrange
+  const project = await openDevinProject(context, {
+    missingEditorCommands: [DEVIN_PANEL_FOCUS_COMMAND],
+  })
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+
+  // Act: Update prepares the draft cleanly using openNewConversation + sendTextToChat, then learner clicks Open Chat
+  await project.runCommand(UPDATE_COMMAND)
+  assert.equal(project.chatRequests.length, 1)
+  await project.runCommand(LLM_WIKI_ROW_ACTIONS['open-chat'].command)
+
+  // Assert
+  assert.ok(
+    project.notices.includes(LLM_WIKI_DEVIN_OPEN_CHAT_FALLBACK_NOTICE),
+    `Expected fallback notice, got: ${JSON.stringify(project.notices)}`,
+  )
+  assert.ok(
+    project.outputLines.some((line) =>
+      line.includes('Open Chat could not focus the editor chat panel'),
+    ),
+    `Expected Output record, got: ${JSON.stringify(project.outputLines)}`,
+  )
+  await project.runCommand(CANCEL_COMMAND)
 })

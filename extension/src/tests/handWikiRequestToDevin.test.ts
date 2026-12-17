@@ -6,6 +6,7 @@ import {
   DEVIN_PANEL_FOCUS_COMMAND,
   DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
 } from '../constants'
+import { createExclusiveEditorPanelGuard } from '../utils/createExclusiveEditorPanelGuard'
 import {
   checkDevinWikiCommandsWithin,
   describeDevinWikiHandOver,
@@ -57,11 +58,11 @@ test('devinWikiUnavailableReason requires both Devin Local commands and names mi
   assert.equal(available, undefined)
   assert.equal(
     missingStart,
-    'This version of Devin Desktop does not expose the Devin Local commands Codebook needs (devin.prioritized.chat.openNewConversation). Open Devin Local and ask it: /devin:codebook Generate the LLM Wiki for this project',
+    'This version of Devin Desktop does not expose the Devin Local commands Codebook needs (devin.prioritized.chat.openNewConversation). If /devin:codebook is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: /devin:codebook Generate the LLM Wiki for this project',
   )
   assert.equal(
     missingBoth,
-    'This version of Devin Desktop does not expose the Devin Local commands Codebook needs (devin.prioritized.chat.openNewConversation, devin.sendTextToChat). Open Devin Local and ask it: /devin:codebook Update LLM Wiki for this project',
+    'This version of Devin Desktop does not expose the Devin Local commands Codebook needs (devin.prioritized.chat.openNewConversation, devin.sendTextToChat). If /devin:codebook is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: /devin:codebook Update LLM Wiki for this project',
   )
 })
 
@@ -274,4 +275,58 @@ test('handWikiRequestToDevin stops before sendTextToChat when validateContext th
     outcome: 'failed',
     reason: 'The opened repository changed during the Wiki update.',
   })
+})
+
+// Value: protects=Pass 1 Red Team [P2]: createExclusiveEditorPanelGuard distinguishes an actively running hand-over from a deferred command still unsettled after timeout/stop, showing stalled reload guidance while unsettled and restoring ordinary access once the deferred command settles; fails_when=stalled command still shows "Wait a moment" forever or guard stays stuck after settlement; why_new=Cycle 0182 Pass 1 review fix; seam=createExclusiveEditorPanelGuard; no_claim=Devin Desktop workbench internals
+test('createExclusiveEditorPanelGuard shows active busy sentence while running, stalled reload guidance after caller times out with unsettled command, and restores access on settle', async () => {
+  // Arrange
+  let releaseDeferred: (() => void) | undefined
+  const guard = createExclusiveEditorPanelGuard(
+    (command) => {
+      if (command === DEVIN_SEND_TEXT_TO_CHAT_COMMAND)
+        return new Promise<void>((resolve) => {
+          releaseDeferred = resolve
+        })
+      return Promise.resolve()
+    },
+    'Active busy sentence.',
+    'Stalled reload sentence.',
+  )
+  const clock = createManualClock()
+
+  // Act 1: active hand-over holds active busy sentence
+  const timedOutHandOver = guard.runExclusive((runCommand) =>
+    handWikiRequestToDevin({
+      query: '/devin:codebook Update LLM Wiki for this project',
+      runKind: 'update',
+      getCommands: async () => ALL_DEVIN_COMMANDS,
+      runCommand,
+      signal: new AbortController().signal,
+      commandTimeoutMs: 5_000,
+      sleep: sleepOnClock(clock),
+    }),
+  )
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(guard.isBusy(), true)
+  assert.equal(guard.busyReason(), 'Active busy sentence.')
+  await assert.rejects(() => guard.runExclusive(async () => 'concurrent'), {
+    message: 'Active busy sentence.',
+  })
+
+  // Act 2: timeout ends the caller while sendTextToChat stays unsettled -> stalled reload guidance
+  clock.advance(5_000)
+  const handOverOutcome = await timedOutHandOver
+  assert.equal(handOverOutcome.outcome, 'failed')
+  assert.equal(guard.isBusy(), true)
+  assert.equal(guard.busyReason(), 'Stalled reload sentence.')
+  await assert.rejects(() => guard.runExclusive(async () => 'after-timeout'), {
+    message: 'Stalled reload sentence.',
+  })
+
+  // Act 3: settling the deferred command restores ordinary access
+  releaseDeferred?.()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(guard.isBusy(), false)
+  assert.equal(guard.busyReason(), undefined)
+  assert.equal(await guard.runExclusive(async () => 'recovered'), 'recovered')
 })

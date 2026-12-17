@@ -56,6 +56,7 @@ import {
   GENERATE_CONFIRM_ACTION,
   GENERATE_DEEP_WIKI_COMMAND,
   GENERATE_WIKI_ACTION,
+  LLM_WIKI_DEVIN_OPEN_CHAT_FALLBACK_NOTICE,
   LLM_WIKI_POLL_MS,
   LLM_WIKI_REFRESH_DEBOUNCE_MS,
   LLM_WIKI_VIEW_WINDOW_ID,
@@ -74,6 +75,7 @@ import {
   WIKI_CURSOR_TERMINATION_GRACE_MS,
   WIKI_CURSOR_UPDATE_TIMEOUT_MS,
   WIKI_DEVIN_PANEL_BUSY_SENTENCE,
+  WIKI_DEVIN_PANEL_STALLED_SENTENCE,
   WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE,
   WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
   WIKI_DEVIN_WATCH_TOOLTIP,
@@ -524,6 +526,7 @@ export function activate(
     (command, ...argument) =>
       vscode.commands.executeCommand(command, ...argument),
     WIKI_DEVIN_PANEL_BUSY_SENTENCE,
+    WIKI_DEVIN_PANEL_STALLED_SENTENCE,
   )
   /** What this window still runs after its Devin Desktop command answered because a step waited {@link DEVIN_SETUP_ROLLBACK_BUDGET_MS} on storage, with the step it waits on now; while it is set, setup and removal refuse at once ({@link assertNoDevinBackgroundWork}). */
   let devinBackgroundWork: DevinLapse | undefined
@@ -4798,13 +4801,13 @@ export function activate(
     query: string,
     panel: {
       guard: typeof antigravityPanelGuard
-      busySentence: string
       handOver: typeof handWikiRequestToAntigravity
     },
   ): Promise<boolean> => {
-    if (panel.guard.isBusy()) {
+    const busyReason = panel.guard.busyReason()
+    if (busyReason !== undefined) {
       await finishWikiUpdate(run, {
-        failure: panel.busySentence,
+        failure: busyReason,
         isFailureCodebookSentence: true,
         wasRequestNeverSent: true,
       })
@@ -4876,13 +4879,11 @@ export function activate(
     if (isAntigravityHost)
       return {
         guard: antigravityPanelGuard,
-        busySentence: WIKI_ANTIGRAVITY_PANEL_BUSY_SENTENCE,
         handOver: handWikiRequestToAntigravity,
       }
     if (isDevinHost)
       return {
         guard: devinPanelGuard,
-        busySentence: WIKI_DEVIN_PANEL_BUSY_SENTENCE,
         handOver: handWikiRequestToDevin,
       }
     return undefined
@@ -6030,9 +6031,21 @@ export function activate(
             await showMissingWikiNotice(missingWiki, wikiStart !== undefined)
             return
           }
+          const readerFolderGeneration = workspaceFolderGeneration
           const { projectRoot, outputDirectory } = await currentDeepWiki()
+          if (workspaceFolderGeneration !== readerFolderGeneration)
+            throw new Error('The opened repository changed. Reopen its Wiki.')
           await deepWikiReader?.close()
           deepWikiReader = undefined
+          /** Asserts that this window still owns the reader's repository checkout, checking `workspaceFolderGeneration` synchronously after `realpath()` resolves so a workspace switch during path resolution cannot inject an old repo's question into the new workspace's panel. */
+          const assertReaderWorkspaceCurrent = async (): Promise<void> => {
+            if (
+              workspaceFolderGeneration !== readerFolderGeneration ||
+              (await realpath(requireWorkspace())) !== projectRoot ||
+              workspaceFolderGeneration !== readerFolderGeneration
+            )
+              throw new Error('The opened repository changed. Reopen its Wiki.')
+          }
           /** Handles a browser Wiki question when the editor exposes no `vscode.lm` chat models: runs Cursor CLI Q&A, prefills Antigravity's Agent panel without auto-sending, or opens the host chat fallback. */
           const answerWithoutLmModels = async (
             question: string,
@@ -6065,10 +6078,7 @@ export function activate(
               const query = `${skillCommand} Answer this repository question using the opened project's source and the Wiki at ${JSON.stringify(join(outputDirectory, WIKI_MANIFEST_FILE))}. Cite the supporting file and line for each claim. Do not edit files, start the application or use a debugger. Question: ${JSON.stringify(question)}`
               const verifyStillValid = async (): Promise<void> => {
                 signal.throwIfAborted()
-                if ((await realpath(requireWorkspace())) !== projectRoot)
-                  throw new Error(
-                    'The opened repository changed. Reopen its Wiki.',
-                  )
+                await assertReaderWorkspaceCurrent()
               }
               const panelGuard = isAntigravityHost
                 ? antigravityPanelGuard
@@ -6122,10 +6132,7 @@ export function activate(
             outputDirectory,
             projectRoot,
             async (question, sources, signal, pageGuide) => {
-              if ((await realpath(requireWorkspace())) !== projectRoot)
-                throw new Error(
-                  'The opened repository changed. Reopen its Wiki.',
-                )
+              await assertReaderWorkspaceCurrent()
               const models = vscode.lm?.selectChatModels
                 ? await vscode.lm.selectChatModels()
                 : []
@@ -6451,6 +6458,7 @@ export function activate(
     })
     const llmWikiHostCommands = (): {
       openChatCommand?: string
+      openChatFallbackNotice?: string
       recoveryRequest?: string
     } => {
       if (isAntigravityHost)
@@ -6458,6 +6466,7 @@ export function activate(
       if (isDevinHost)
         return {
           openChatCommand: DEVIN_PANEL_FOCUS_COMMAND,
+          openChatFallbackNotice: LLM_WIKI_DEVIN_OPEN_CHAT_FALLBACK_NOTICE,
           recoveryRequest: WIKI_DEVIN_UPDATE_RECOVERY_REQUEST,
         }
       return {}

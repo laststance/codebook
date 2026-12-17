@@ -87,7 +87,7 @@ test('prefillDevinWikiQuestion refuses cleanly without preparing skill or touchi
         signal: new AbortController().signal,
         commandTimeoutMs: 5_000,
       }),
-    /does not expose the Devin Local commands to prefill it.*\/devin:codebook/,
+    /does not expose the Devin Local commands to prefill it\. If \/devin:codebook is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask your question there with \/devin:codebook\./,
   )
   assert.deepEqual(calls, [])
 })
@@ -180,7 +180,7 @@ test('prefillDevinWikiQuestion revalidates after prepareSkill and openNewConvers
     /Devin Local did not confirm placing the question in time; the draft may still appear there\. Check Devin Local before typing or pressing Enter, or ask your question there with \/devin:codebook\./,
   )
 
-  // Arrange & Act: openNewConversation timeout advises opening Devin Local manually
+  // Arrange & Act: openNewConversation timeout warns that a fresh conversation may still open and advises waiting or reloading before typing
   const startClock = createManualClock()
   const startTimedOut = prefillDevinWikiQuestion({
     query: '/devin:codebook Question: How does auth work?',
@@ -203,7 +203,27 @@ test('prefillDevinWikiQuestion revalidates after prepareSkill and openNewConvers
   // Assert
   await assert.rejects(
     () => startTimedOut,
-    /Devin Local did not start a new conversation in time\. Open Devin Local and ask your question there with \/devin:codebook\./,
+    /Devin Local did not confirm starting a new conversation in time; a fresh conversation may still open there\. Wait for it or reload this window \(Developer: Reload Window\) before typing, then ask your question in Devin Local with \/devin:codebook\./,
+  )
+
+  // Arrange & Act: getCommands timeout keeps the immediate manual fallback (naming Set Up AI Chat if the skill is not installed yet)
+  const listClock = createManualClock()
+  const listTimedOut = prefillDevinWikiQuestion({
+    query: '/devin:codebook Question: How does auth work?',
+    getCommands: () => new Promise(() => {}),
+    runCommand: async () => {},
+    verifyStillValid: async () => {},
+    signal: new AbortController().signal,
+    commandTimeoutMs: 5_000,
+    sleep: sleepOnClock(listClock),
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  listClock.advance(5_000)
+
+  // Assert
+  await assert.rejects(
+    () => listTimedOut,
+    /Devin Local did not list editor commands in time\. If \/devin:codebook is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask your question there with \/devin:codebook\./,
   )
 })
 

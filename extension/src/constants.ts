@@ -1819,6 +1819,12 @@ export const WIKI_DEVIN_SKILL_REMOVAL_STEP_RUNNING_SENTENCE =
 /** What Codebook says when a Wiki generate/update hand-over and a browser Wiki Q&A hand-over target Devin Local at the same moment; the second request is refused before it touches Devin Local so the two sequences never interleave. */
 export const WIKI_DEVIN_PANEL_BUSY_SENTENCE =
   'Devin Local is receiving another Codebook request right now. Wait a moment and try again.'
+/** What Codebook says when a prior Devin Local command timed out or was stopped yet its `executeCommand` promise has still not settled; the guard stays held so a late draft cannot interleave, and retrying alone cannot recover a stalled command. */
+export const WIKI_DEVIN_PANEL_STALLED_SENTENCE =
+  'An earlier Codebook request to Devin Local has not finished responding. Check Devin Local and reload this window (Developer: Reload Window) before trying again.'
+/** Notice shown when Devin Desktop's `windsurf.cascadePanel.focus` command is absent or throws when clicking Open Chat in the LLM Wiki view. */
+export const LLM_WIKI_DEVIN_OPEN_CHAT_FALLBACK_NOTICE =
+  'Codebook could not focus Devin Local automatically. Open Devin Local manually to check the prepared LLM Wiki draft.'
 /** The button of the notices that ask for a reload in Devin Desktop, whose Devin Local loads its MCP servers only when a window loads (Cycle 0142, observation O6). */
 export const RELOAD_WINDOW_ACTION = 'Reload Window'
 /** The editor command the {@link RELOAD_WINDOW_ACTION} button runs. */

@@ -1,6 +1,7 @@
 import {
   DEVIN_NEW_CONVERSATION_COMMAND,
   DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
+  DEVIN_SKILL_COMMAND,
   WIKI_DEVIN_GENERATE_CHAT_REQUEST,
   WIKI_DEVIN_UPDATE_CHAT_REQUEST,
 } from '../constants'
@@ -46,7 +47,7 @@ const MANUAL_DEVIN_REQUESTS: Record<WikiRunKind, string> = {
  * devinWikiUnavailableReason(['devin.prioritized.chat.openNewConversation', 'devin.sendTextToChat'], 'generate')
  * // => undefined
  * devinWikiUnavailableReason(['windsurf.cascadePanel.focus'], 'update')
- * // => 'This version of Devin Desktop does not expose the Devin Local commands Codebook needs (devin.prioritized.chat.openNewConversation, devin.sendTextToChat). Open Devin Local and ask it: /devin:codebook Update LLM Wiki for this project'
+ * // => 'This version of Devin Desktop does not expose the Devin Local commands Codebook needs (devin.prioritized.chat.openNewConversation, devin.sendTextToChat). If /devin:codebook is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: /devin:codebook Update LLM Wiki for this project'
  * ```
  */
 export function devinWikiUnavailableReason(
@@ -57,7 +58,7 @@ export function devinWikiUnavailableReason(
     (command) => !editorCommands.includes(command),
   )
   if (missing.length === 0) return undefined
-  return `This version of Devin Desktop does not expose the Devin Local commands Codebook needs (${missing.join(', ')}). Open Devin Local and ask it: ${MANUAL_DEVIN_REQUESTS[runKind]}`
+  return `This version of Devin Desktop does not expose the Devin Local commands Codebook needs (${missing.join(', ')}). If ${DEVIN_SKILL_COMMAND} is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask it: ${MANUAL_DEVIN_REQUESTS[runKind]}`
 }
 
 /**

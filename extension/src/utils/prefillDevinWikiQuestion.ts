@@ -45,9 +45,10 @@ export function prefillDevinWikiQuestion(
     // Pass `false` so Devin Desktop does not attach the current editor selection into the repository question.
     newConversationArgs: [false],
     insertCommand: DEVIN_SEND_TEXT_TO_CHAT_COMMAND,
-    missingCommandsMessage: `Devin Desktop exposes no model to the Wiki reader, and this version of Devin Desktop does not expose the Devin Local commands to prefill it. Open Devin Local and ask your question there with ${DEVIN_SKILL_COMMAND}.`,
+    missingCommandsMessage: `Devin Desktop exposes no model to the Wiki reader, and this version of Devin Desktop does not expose the Devin Local commands to prefill it. If ${DEVIN_SKILL_COMMAND} is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask your question there with ${DEVIN_SKILL_COMMAND}.`,
     timeoutMessageFor: (stepLabel) =>
-      `Devin Local did not ${stepLabel} in time. Open Devin Local and ask your question there with ${DEVIN_SKILL_COMMAND}.`,
+      `Devin Local did not ${stepLabel} in time. If ${DEVIN_SKILL_COMMAND} is not installed in Devin Local yet, run Codebook: Set Up AI Chat first, then open Devin Local and ask your question there with ${DEVIN_SKILL_COMMAND}.`,
+    newConversationTimeoutMessage: `Devin Local did not confirm starting a new conversation in time; a fresh conversation may still open there. Wait for it or reload this window (Developer: Reload Window) before typing, then ask your question in Devin Local with ${DEVIN_SKILL_COMMAND}.`,
     insertTimeoutMessage: `Devin Local did not confirm placing the question in time; the draft may still appear there. Check Devin Local before typing or pressing Enter, or ask your question there with ${DEVIN_SKILL_COMMAND}.`,
     handoffMessage: DEVIN_QA_HANDOFF_MESSAGE,
   })

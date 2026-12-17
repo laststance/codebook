@@ -257,6 +257,11 @@ export async function openWikiUpdateWindow(options: {
   markerReserveFailures?: number
   /** Replaces `Date.now()` inside `extension.ts` itself (the utilities it requires keep the real clock), so a test can place the moment a Stop is pressed and the moment its rejection is handled in different minutes. */
   clock?: () => number
+  /** Intercepts `node:fs/promises` `realpath()` calls made inside `extension.ts` so a test can simulate a workspace-folder switch while a path check is pending. */
+  onRealpath?: (
+    path: string,
+    realRealpath: typeof fileSystem.realpath,
+  ) => Promise<string>
 }): Promise<{
   chatRequests: Array<{ name: string; query: string }>
   executedCommands: string[]
@@ -313,6 +318,8 @@ export async function openWikiUpdateWindow(options: {
   }
   markerChanges: WikiMarkerChange[]
   openWorkspace(nextProjectRoot: string): void
+  /** Switches the opened workspace folder and fires `vscode.workspace.onDidChangeWorkspaceFolders`, incrementing `workspaceFolderGeneration` in `extension.ts`. */
+  changeWorkspaceFolders(nextProjectRoot: string): void
   openDocument(path: string, scheme?: string): void
   openTerminal(): void
   runTerminalCommand(commandLine: string): void
@@ -375,6 +382,7 @@ export async function openWikiUpdateWindow(options: {
     )
   }
   // What the editor reports while the chat works: a document it opened, a terminal it opened, a command it started there.
+  const workspaceFolderListeners: Array<() => void> = []
   const documentOpenListeners: Array<(document: FakeTextDocument) => void> = []
   const terminalOpenListeners: Array<() => void> = []
   const terminalCommandListeners: Array<(event: FakeShellExecution) => void> =
@@ -686,7 +694,8 @@ export async function openWikiUpdateWindow(options: {
         },
         workspace: {
           getConfiguration: () => ({ get: () => outputSetting }),
-          onDidChangeWorkspaceFolders: () => ({ dispose(): void {} }),
+          onDidChangeWorkspaceFolders: (listener: () => void) =>
+            listenTo(workspaceFolderListeners, listener),
           onDidChangeConfiguration: (
             listener: (event: {
               affectsConfiguration: (id: string) => boolean
@@ -955,6 +964,15 @@ export async function openWikiUpdateWindow(options: {
       },
       ...(options.constants
         ? { './constants': { ...constants, ...options.constants } }
+        : {}),
+      ...(options.onRealpath
+        ? {
+            'node:fs/promises': {
+              ...fileSystem,
+              realpath: (path: string) =>
+                options.onRealpath!(path, fileSystem.realpath),
+            },
+          }
         : {}),
       // The real start check runs; a test that holds its wait at a fresh journal decides when the second look comes, and otherwise the real time passes.
       './utils/findWikiUpdateStartBlock': {
@@ -1252,6 +1270,10 @@ export async function openWikiUpdateWindow(options: {
     markerChanges,
     openWorkspace(nextProjectRoot: string): void {
       openedWorkspace = nextProjectRoot
+    },
+    changeWorkspaceFolders(nextProjectRoot: string): void {
+      openedWorkspace = nextProjectRoot
+      for (const listener of [...workspaceFolderListeners]) listener()
     },
     openDocument(path: string, scheme = 'file'): void {
       for (const listener of [...documentOpenListeners])

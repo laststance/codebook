@@ -322,6 +322,8 @@ export async function runBoundedPanelQuestionPrefill(
     insertCommand: string
     missingCommandsMessage: string
     timeoutMessageFor: (stepLabel: string) => string
+    /** Optional specialized timeout message when opening a new conversation times out (the new conversation may still open and switch focus later). */
+    newConversationTimeoutMessage?: string
     /** Optional specialized timeout message when the final insert command times out (the draft may still arrive later). */
     insertTimeoutMessage?: string
     handoffMessage: string
@@ -357,7 +359,8 @@ export async function runBoundedPanelQuestionPrefill(
         ...options.newConversationArgs,
       ),
     wait,
-    options.timeoutMessageFor('start a new conversation'),
+    options.newConversationTimeoutMessage ??
+      options.timeoutMessageFor('start a new conversation'),
   )
   // Revalidate after opening the conversation so a closed browser tab or switched workspace never inserts text into the panel.
   await options.verifyStillValid()
