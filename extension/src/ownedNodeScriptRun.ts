@@ -220,8 +220,8 @@ function maskOptionalText(
  * @returns Copy with string leaves normalized through `hideRoots` and object keys preserved.
  * @example
  * ```ts
- * hideRootsDeep({ '/repo/key': '/repo/scripts/run.mts' }, (t) => t.replace('/repo', '<workspace>'))
- * // => { '/repo/key': '<workspace>/scripts/run.mts' }
+ * hideRootsDeep({ '/repo/label': '/repo/scripts/run.mts' }, (t) => t.replace('/repo', '<workspace>'))
+ * // => { '/repo/label': '<workspace>/scripts/run.mts' }
  * ```
  */
 function hideRootsDeep(
