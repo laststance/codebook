@@ -59,20 +59,39 @@ const SKILL_HOSTS: Record<SkillHost, SkillHostDefinition> = {
   },
 }
 
-const hostOfRun = new AsyncLocalStorage<SkillHost>()
+/** Optional per-call policy flags for managed skill operations ({@link runForSkillHost}). */
+export type SkillDeploymentOptions = {
+  /** When `true` on macOS/Linux, permits verified user-owned ancestor directory symlinks strictly inside `$HOME` above the managed `codebook` skill folder; defaults to `false`. */
+  allowHomeDirectorySymlinks?: boolean
+}
+
+type SkillRunContext = {
+  host: SkillHost
+  allowHomeDirectorySymlinks: boolean
+}
+
+const hostOfRun = new AsyncLocalStorage<SkillRunContext>()
 
 /**
- * Runs one skill command for a host, so every path, receipt folder and sentence below it reads that host's row of the table; called by the entries of the skill deployment ({@link deployCursorSkill}, {@link deployDevinSkill} and their siblings).
+ * Runs one skill command for a host, so every path, receipt folder, sentence and ancestor-symlink policy below it reads that call's context; called by the entries of the skill deployment ({@link deployCursorSkill}, {@link deployDevinSkill} and their siblings).
  * @param host - The editor the command is for.
  * @param run - The command's work.
+ * @param options - Optional per-call policy flags; defaults to `allowHomeDirectorySymlinks: false`.
  * @returns What `run` returned.
- * @example await runForSkillHost('devin', () => deploySkill('/ext', '/private', '/home', 'setup'))
+ * @example await runForSkillHost('devin', () => deploySkill('/ext', '/private', '/home', 'setup'), { allowHomeDirectorySymlinks: true })
  */
 export function runForSkillHost<Result>(
   host: SkillHost,
   run: () => Promise<Result>,
+  options?: SkillDeploymentOptions,
 ): Promise<Result> {
-  return hostOfRun.run(host, run)
+  return hostOfRun.run(
+    {
+      host,
+      allowHomeDirectorySymlinks: options?.allowHomeDirectorySymlinks === true,
+    },
+    run,
+  )
 }
 
 /**
@@ -81,5 +100,14 @@ export function runForSkillHost<Result>(
  * @example currentSkillHost().label // => 'Cursor'
  */
 export function currentSkillHost(): SkillHostDefinition {
-  return SKILL_HOSTS[hostOfRun.getStore() ?? 'cursor']
+  return SKILL_HOSTS[hostOfRun.getStore()?.host ?? 'cursor']
+}
+
+/**
+ * Tells whether the active managed skill call opted into following verified user-owned ancestor directory symlinks strictly inside `$HOME`.
+ * @returns `true` only inside a {@link runForSkillHost} call passed `{ allowHomeDirectorySymlinks: true }`; `false` otherwise.
+ * @example allowHomeSkillDirectorySymlinks() // => false by default
+ */
+export function allowHomeSkillDirectorySymlinks(): boolean {
+  return hostOfRun.getStore()?.allowHomeDirectorySymlinks === true
 }

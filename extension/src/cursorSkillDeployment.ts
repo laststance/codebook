@@ -38,13 +38,16 @@ import { isFullPath } from './utils/isFullPath'
 import { isNewerExtensionVersion } from './utils/isNewerExtensionVersion'
 import { isRecordedFileId } from './utils/isRecordedFileId'
 import { isSameFileId } from './utils/isSameFileId'
+import { isVerifiedHomeAncestorSymlink } from './utils/isVerifiedHomeAncestorSymlink'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { passIfMissing } from './utils/passIfMissing'
 import { readUpToLimit } from './utils/readUpToLimit'
 import { recordedFileId, type RecordedFileId } from './utils/recordedFileId'
 import {
+  allowHomeSkillDirectorySymlinks,
   currentSkillHost,
   runForSkillHost,
+  type SkillDeploymentOptions,
   type SkillHost,
 } from './utils/skillHost'
 import { SET_UP_AI_CHAT_COMMAND, startOverBy } from './utils/startOverBy'
@@ -58,7 +61,7 @@ import { systemErrorCode } from './utils/systemErrorCode'
 import { unopenedFileCode } from './utils/unopenedFileCode'
 import { withStorageLock } from './utils/withStorageLock'
 
-export type { SkillHost }
+export type { SkillDeploymentOptions, SkillHost }
 
 /** The host the running command is for, named as every sentence names it. @returns "Cursor" or "Devin Desktop". @example hostLabel() // => "Cursor" */
 const hostLabel = (): string => currentSkillHost().label
@@ -522,6 +525,49 @@ function refuseUnlessRealFolder(
   if (step) throw new Error(`${refusal}: ${folder.path}. ${step}`)
 }
 
+/**
+ * Verifies one ancestor folder strictly above `.../skills/codebook`: accepts a real directory, or—only when opted in via `allowHomeDirectorySymlinks`—a POSIX user-owned symlink verified by {@link isVerifiedHomeAncestorSymlink}.
+ * Never called for the leaf `codebook` skill folder itself.
+ *
+ * @param homeRoot - Logical home directory path.
+ * @param folder - Ancestor folder entry and its link recovery wording.
+ * @param refusal - Leading refusal sentence ({@link NOT_A_FOLDER_REFUSAL} or {@link MISSING_OR_REDIRECTED_REFUSAL}).
+ * @param commandToRunAgain - Command title named in the refusal sentence.
+ * @param status - Optional pre-read `BigIntStats` for `folder.path`.
+ * @throws Same refusal as {@link refuseUnlessRealFolder} whenever the path is missing, non-directory, or an unverified/disallowed symlink.
+ */
+async function assertAncestorFolder(
+  homeRoot: string,
+  folder: SkillPathFolder,
+  refusal: string,
+  commandToRunAgain: string,
+  status?: BigIntStats,
+): Promise<void> {
+  const inspected = status ?? (await inspectedPath(folder.path))
+  if (
+    inspected?.isSymbolicLink() &&
+    allowHomeSkillDirectorySymlinks() &&
+    (await isVerifiedHomeAncestorSymlink(homeRoot, folder.path, inspected))
+  )
+    return
+  refuseUnlessRealFolder(inspected, folder, refusal, commandToRunAgain)
+}
+
+/** Creates or verifies one ancestor folder strictly above `.../skills/codebook` during {@link deploySkill}. */
+async function ensureAncestorDirectory(
+  homeRoot: string,
+  folder: SkillPathFolder,
+): Promise<void> {
+  const existing = await inspectedPath(folder.path)
+  if (!existing) await mkdir(folder.path, { mode: PRIVATE_DIRECTORY_MODE })
+  await assertAncestorFolder(
+    homeRoot,
+    folder,
+    NOT_A_FOLDER_REFUSAL,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+}
+
 /** Creates or verifies a folder of the skill's path when {@link deploySkill} prepares its owned paths. @param folder - The folder to make or to verify, and how a link at it is taken out of the way. @returns After a real folder exists. @throws For a link and for anything that is no folder, with the step after which a setup finishes ({@link refuseUnlessRealFolder}). @example await ensureDirectory(skillFolderOf('/home/user')) // => resolves */
 async function ensureDirectory(folder: SkillPathFolder): Promise<void> {
   const existing = await inspectedPath(folder.path)
@@ -534,21 +580,25 @@ async function ensureDirectory(folder: SkillPathFolder): Promise<void> {
   )
 }
 
-/** Rejects a missing or redirected folder of the skill's path before a reconnect ({@link verifyManagedCursorSkill}) or a removal ({@link removeManagedCursorSkill}) reads the skill. @param homeRoot - Cursor user home. @param commandToRunAgain - The command the refusal names as the one to run again: the setup for a reconnect, the removal for a removal. @returns After `.cursor`, `.cursor/skills` and the skill folder are real folders. @throws For the first of them that is gone, a link or no folder ({@link refuseUnlessRealFolder}). @example await assertSkillParents('/home/user', 'Codebook: Set Up AI Chat') // => resolves */
+/** Rejects a missing or redirected folder of the skill's path before a reconnect ({@link verifyManagedCursorSkill}) or a removal ({@link removeManagedCursorSkill}) reads the skill. @param homeRoot - User home directory. @param commandToRunAgain - The command the refusal names as the one to run again: the setup for a reconnect, the removal for a removal. @returns After ancestor folders (or opted-in verified home symlinks) and the real leaf skill folder exist. @throws For the first folder that is gone, an unverified/disallowed link or no folder ({@link refuseUnlessRealFolder}). @example await assertSkillParents('/home/user', 'Codebook: Set Up AI Chat') // => resolves */
 async function assertSkillParents(
   homeRoot: string,
   commandToRunAgain: string,
 ): Promise<void> {
-  for (const folder of [
-    ...foldersAboveSkillFolder(homeRoot),
-    skillFolderOf(homeRoot),
-  ])
-    refuseUnlessRealFolder(
-      await inspectedPath(folder.path),
+  for (const folder of foldersAboveSkillFolder(homeRoot))
+    await assertAncestorFolder(
+      homeRoot,
       folder,
       MISSING_OR_REDIRECTED_REFUSAL,
       commandToRunAgain,
     )
+  const leafFolder = skillFolderOf(homeRoot)
+  refuseUnlessRealFolder(
+    await inspectedPath(leafFolder.path),
+    leafFolder,
+    MISSING_OR_REDIRECTED_REFUSAL,
+    commandToRunAgain,
+  )
 }
 
 /**
@@ -2095,8 +2145,9 @@ export async function deployCursorSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return deployForHost('cursor', extensionPath, storageRoot, homeRoot)
+  return deployForHost('cursor', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2104,6 +2155,7 @@ export async function deployCursorSkill(
  * @param extensionPath - The running installation, whose bundled skill is deployed.
  * @param storageRoot - Codebook's private storage, which holds the receipt (`devin-skill`) and the storage lock.
  * @param homeRoot - The home folder whose `.config/devin/skills/codebook/SKILL.md` is managed; tests pass a temporary one.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns What was done ({@link CursorSkillResult}): `installed`, `updated`, `restored` or `current`.
  * @throws As {@link deployCursorSkill}, with sentences that name Devin Desktop.
  * @example await deployDevinSkill('/ext', '/private', '/home') // => { status: 'installed', path, sha256, version }
@@ -2112,8 +2164,9 @@ export async function deployDevinSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return deployForHost('devin', extensionPath, storageRoot, homeRoot)
+  return deployForHost('devin', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2122,6 +2175,7 @@ export async function deployDevinSkill(
  * @param extensionPath - The running installation, whose bundled skill is deployed.
  * @param storageRoot - Codebook's private storage, which holds the receipt (`claude-skill`) and the storage lock.
  * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed; tests pass a temporary one.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns What was done ({@link CursorSkillResult}): `installed`, `updated`, `restored` or `current`.
  * @throws As {@link deployCursorSkill}, with sentences that name Claude Code.
  * @example await deployClaudeSkill('/ext', '/private', '/home') // => { status: 'installed', path, sha256, version }
@@ -2130,8 +2184,9 @@ export async function deployClaudeSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return deployForHost('claude', extensionPath, storageRoot, homeRoot)
+  return deployForHost('claude', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2140,6 +2195,7 @@ export async function deployClaudeSkill(
  * @param extensionPath - The running installation, whose bundled skill is deployed.
  * @param storageRoot - Codebook's private storage, which holds the receipt (`antigravity-skill`) and the storage lock.
  * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed; tests pass a temporary one.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns What was done ({@link CursorSkillResult}): `installed`, `updated`, `restored` or `current`.
  * @throws As {@link deployCursorSkill}, with sentences that name Antigravity.
  * @example await deployAntigravitySkill('/ext', '/private', '/home') // => { status: 'installed', path, sha256, version }
@@ -2148,8 +2204,15 @@ export async function deployAntigravitySkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return deployForHost('antigravity', extensionPath, storageRoot, homeRoot)
+  return deployForHost(
+    'antigravity',
+    extensionPath,
+    storageRoot,
+    homeRoot,
+    options,
+  )
 }
 
 /**
@@ -2163,11 +2226,15 @@ function deployForHost(
   extensionPath: string,
   storageRoot: string,
   homeRoot: string,
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return runForSkillHost(host, () =>
-    wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, () =>
-      deploySkill(extensionPath, storageRoot, homeRoot, 'setup'),
-    ),
+  return runForSkillHost(
+    host,
+    () =>
+      wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, () =>
+        deploySkill(extensionPath, storageRoot, homeRoot, 'setup'),
+      ),
+    options,
   )
 }
 
@@ -2217,9 +2284,9 @@ async function deploySkill(
           version: held.receipt.skillVersion,
         }
     }
-    // A setup makes the two folders above the skill folder where they are missing.
+    // A setup makes the ancestor folders above the skill folder where they are missing (allowing verified in-$HOME symlinks only when opted in).
     for (const folder of foldersAboveSkillFolder(homeRoot))
-      await ensureDirectory(folder)
+      await ensureAncestorDirectory(homeRoot, folder)
     await assertSkillFolderNotRedirected(homeRoot, SET_UP_AI_CHAT_COMMAND)
     await recoverRemoval(
       removalPath,
@@ -2440,8 +2507,9 @@ export async function verifyManagedCursorSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return verifyForHost('cursor', extensionPath, storageRoot, homeRoot)
+  return verifyForHost('cursor', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2449,6 +2517,7 @@ export async function verifyManagedCursorSkill(
  * @param extensionPath - The running installation.
  * @param storageRoot - Codebook's private storage.
  * @param homeRoot - The home folder whose `.config/devin/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns `current` for this installation's or a newer window's skill, `updated` after the implicit update.
  * @throws As {@link verifyManagedCursorSkill}, with sentences that name Devin Desktop.
  * @example await verifyManagedDevinSkill('/ext', '/private', '/home')
@@ -2457,8 +2526,9 @@ export async function verifyManagedDevinSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return verifyForHost('devin', extensionPath, storageRoot, homeRoot)
+  return verifyForHost('devin', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2466,6 +2536,7 @@ export async function verifyManagedDevinSkill(
  * @param extensionPath - The running installation.
  * @param storageRoot - Codebook's private storage.
  * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns `current` for this installation's or a newer window's skill, `updated` after the implicit update.
  * @throws As {@link verifyManagedCursorSkill}, with sentences that name Claude Code.
  * @example await verifyManagedClaudeSkill('/ext', '/private', '/home')
@@ -2474,8 +2545,9 @@ export async function verifyManagedClaudeSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return verifyForHost('claude', extensionPath, storageRoot, homeRoot)
+  return verifyForHost('claude', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2483,6 +2555,7 @@ export async function verifyManagedClaudeSkill(
  * @param extensionPath - The running installation.
  * @param storageRoot - Codebook's private storage.
  * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns `current` for this installation's or a newer window's skill, `updated` after the implicit update.
  * @throws As {@link verifyManagedCursorSkill}, with sentences that name Antigravity.
  * @example await verifyManagedAntigravitySkill('/ext', '/private', '/home')
@@ -2491,8 +2564,15 @@ export async function verifyManagedAntigravitySkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return verifyForHost('antigravity', extensionPath, storageRoot, homeRoot)
+  return verifyForHost(
+    'antigravity',
+    extensionPath,
+    storageRoot,
+    homeRoot,
+    options,
+  )
 }
 
 /**
@@ -2574,11 +2654,15 @@ function verifyForHost(
   extensionPath: string,
   storageRoot: string,
   homeRoot: string,
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return runForSkillHost(host, () =>
-    wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, () =>
-      reconnectManagedSkill(extensionPath, storageRoot, homeRoot),
-    ),
+  return runForSkillHost(
+    host,
+    () =>
+      wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, () =>
+        reconnectManagedSkill(extensionPath, storageRoot, homeRoot),
+      ),
+    options,
   )
 }
 
@@ -2727,11 +2811,12 @@ async function assertSkillParentsOfRemoval(homeRoot: string): Promise<void> {
     const status = await inspectedPath(folder.path)
     // Nothing is below a folder that is not there.
     if (!status) return
-    refuseUnlessRealFolder(
-      status,
+    await assertAncestorFolder(
+      homeRoot,
       folder,
       MISSING_OR_REDIRECTED_REFUSAL,
       removalCommand(),
+      status,
     )
   }
 }
@@ -2751,14 +2836,16 @@ async function assertSkillParentsOfRemoval(homeRoot: string): Promise<void> {
 export async function removeManagedCursorSkill(
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return removeForHost('cursor', storageRoot, homeRoot)
+  return removeForHost('cursor', storageRoot, homeRoot, options)
 }
 
 /**
  * Removes only the exact receipted Devin Desktop skill after an explicit user command; the same work as {@link removeManagedCursorSkill}, for the Devin skill and its `devin-skill` receipt. Called by the Devin removal command of {@link activate}.
  * @param storageRoot - Codebook's private storage, which holds the receipt and the storage lock.
  * @param homeRoot - The home folder whose `.config/devin/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns How the removal ended ({@link CursorSkillRemoval}): `removed`, `already-removed` or `not-installed`.
  * @throws As {@link removeManagedCursorSkill}, with sentences that name Devin Desktop.
  * @example await removeManagedDevinSkill('/private', '/home') // => { status: 'removed', path, sha256, version }
@@ -2766,14 +2853,16 @@ export async function removeManagedCursorSkill(
 export async function removeManagedDevinSkill(
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return removeForHost('devin', storageRoot, homeRoot)
+  return removeForHost('devin', storageRoot, homeRoot, options)
 }
 
 /**
  * Removes only the exact receipted Claude Code skill after an explicit user command; the same work as {@link removeManagedCursorSkill}, for the Claude Code skill and its `claude-skill` receipt. Called by **Codebook: Remove Managed Claude Code Setup**.
  * @param storageRoot - Codebook's private storage, which holds the receipt and the storage lock.
  * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns How the removal ended ({@link CursorSkillRemoval}): `removed`, `already-removed` or `not-installed`.
  * @throws As {@link removeManagedCursorSkill}, with sentences that name Claude Code.
  * @example await removeManagedClaudeSkill('/private', '/home') // => { status: 'removed', path, sha256, version }
@@ -2781,14 +2870,16 @@ export async function removeManagedDevinSkill(
 export async function removeManagedClaudeSkill(
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return removeForHost('claude', storageRoot, homeRoot)
+  return removeForHost('claude', storageRoot, homeRoot, options)
 }
 
 /**
  * Removes only the exact receipted Antigravity skill after an explicit user command; the same work as {@link removeManagedCursorSkill}, for the Antigravity skill and its `antigravity-skill` receipt. Called by **Codebook: Remove Antigravity Setup**.
  * @param storageRoot - Codebook's private storage, which holds the receipt and the storage lock.
  * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns How the removal ended ({@link CursorSkillRemoval}): `removed`, `already-removed` or `not-installed`.
  * @throws As {@link removeManagedCursorSkill}, with sentences that name Antigravity.
  * @example await removeManagedAntigravitySkill('/private', '/home') // => { status: 'removed', path, sha256, version }
@@ -2796,8 +2887,9 @@ export async function removeManagedClaudeSkill(
 export async function removeManagedAntigravitySkill(
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return removeForHost('antigravity', storageRoot, homeRoot)
+  return removeForHost('antigravity', storageRoot, homeRoot, options)
 }
 
 /**
@@ -2810,11 +2902,15 @@ function removeForHost(
   host: SkillHost,
   storageRoot: string,
   homeRoot: string,
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return runForSkillHost(host, () =>
-    wordingUnopenedFiles(removalCommand(), () =>
-      removeManagedSkillUnderLock(storageRoot, homeRoot),
-    ),
+  return runForSkillHost(
+    host,
+    () =>
+      wordingUnopenedFiles(removalCommand(), () =>
+        removeManagedSkillUnderLock(storageRoot, homeRoot),
+      ),
+    options,
   )
 }
 

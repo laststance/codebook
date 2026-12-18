@@ -2878,6 +2878,13 @@ export const REVIEW_SAVED_SESSION_OPERATIONS_COMMAND =
 /** The user setting (under `codebook.`) that turns the saved-session operations confirmation off; only a user value counts. */
 export const CONFIRM_SAVED_SESSION_OPERATIONS_SETTING =
   'confirmSavedSessionOperations'
+/** The machine-local user setting (under `codebook.`) that opts POSIX managed skill operations into following verified user-owned ancestor directory symlinks strictly inside `$HOME`. */
+export const ALLOW_HOME_SKILL_DIRECTORY_SYMLINKS_SETTING =
+  'skill.allowHomeDirectorySymlinks'
+/** POSIX mode bit indicating world-writable permissions (`o+w`); refused on real directories along a verified home ancestor symlink target. */
+export const POSIX_WORLD_WRITABLE_MODE_BIT = 0o002
+/** Maximum symlink resolution hops checked when verifying a POSIX user-owned home ancestor symlink chain. */
+export const HOME_ANCESTOR_SYMLINK_MAX_HOPS = 40
 /** The most characters of one operation title or value the saved-session confirmation shows. */
 export const SAVED_SESSION_CONFIRMATION_VALUE_LIMIT_CHARS = 80
 /** How long the read of the page's controls for the saved-session confirmation may take. */

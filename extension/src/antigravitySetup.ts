@@ -36,6 +36,7 @@ import {
   removeManagedAntigravitySkill,
   verifyManagedAntigravitySkill,
 } from './cursorSkillDeployment'
+import { captureSkillRemoval } from './utils/captureSkillRemoval'
 import { createStepOrder } from './utils/createStepOrder'
 import { isCommandStartable } from './utils/isCommandStartable'
 import { isInsideFolder } from './utils/isInsideFolder'
@@ -63,6 +64,8 @@ export interface AntigravitySetupInput {
   homeRoot?: string
   /** The operating system; tests pass their own. */
   platform?: NodeJS.Platform
+  /** Opt-in flag from `codebook.skill.allowHomeDirectorySymlinks` (machine-local user setting only) allowing verified in-`$HOME` ancestor directory symlinks for managed skill operations. */
+  allowHomeDirectorySymlinks?: boolean
 }
 
 /** What the learner reads on Windows, before anything is placed: the bridge names its window from the process listing, which Windows lacks. */
@@ -301,6 +304,7 @@ async function setUpInOrder(
       input.extensionPath,
       input.storageRoot,
       homeRoot,
+      { allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks },
     )
     await placeClaudeLauncher(
       input.storageRoot,
@@ -365,6 +369,7 @@ async function refreshInOrder(
       input.extensionPath,
       input.storageRoot,
       homeRoot,
+      { allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks },
     )
     return 'refreshed'
   }
@@ -384,6 +389,7 @@ async function refreshInOrder(
           input.extensionPath,
           input.storageRoot,
           homeRoot,
+          { allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks },
         ),
     },
   })
@@ -543,17 +549,13 @@ async function settleEntryRecord(
 async function removeUnderLock(
   input: AntigravitySetupInput,
 ): Promise<AntigravityRemoval> {
-  let skillFailure: Error | undefined, entryFailure: Error | undefined
-  const skill = await removeManagedAntigravitySkill(
-    input.storageRoot,
-    input.homeRoot,
-  ).then(
-    (removal) => removal.status,
-    (error: Error) => {
-      skillFailure = error
-      return 'not-installed' as const
-    },
+  const { status: skill, failure: skillFailure } = await captureSkillRemoval(
+    () =>
+      removeManagedAntigravitySkill(input.storageRoot, input.homeRoot, {
+        allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks,
+      }),
   )
+  let entryFailure: Error | undefined
   const removal = await settleEntryRecord(input).catch(
     (error: Error): AntigravityEntryRemoval => {
       entryFailure = error
@@ -635,6 +637,7 @@ export function ensureAntigravityWikiSkill(input: {
   remoteName?: string
   isAborted: () => boolean
   homeRoot?: string
+  allowHomeDirectorySymlinks?: boolean
 }): Promise<void> {
   // In a remote window the extension runs on the remote host while Antigravity's Agent panel reads skills from the local machine's home directory, so Codebook cannot verify or place that skill here.
   if (input.remoteName)
@@ -644,6 +647,9 @@ export function ensureAntigravityWikiSkill(input: {
       ),
     )
   const homeRoot = input.homeRoot ?? homedir()
+  const skillOptions = {
+    allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks,
+  }
   return inStepOrder(() => {
     // A step that was stopped or timed out while queued in this window must never acquire the lock or mutate the shared skill file.
     if (input.isAborted())
@@ -655,6 +661,7 @@ export function ensureAntigravityWikiSkill(input: {
           input.extensionPath,
           input.storageRoot,
           homeRoot,
+          skillOptions,
         )
       } catch (verifyError) {
         if (input.isAborted()) throw verifyError
@@ -662,6 +669,7 @@ export function ensureAntigravityWikiSkill(input: {
           input.extensionPath,
           input.storageRoot,
           homeRoot,
+          skillOptions,
         )
       }
     })
