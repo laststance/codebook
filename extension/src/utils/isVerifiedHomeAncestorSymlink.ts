@@ -9,11 +9,11 @@ import {
 
 import { isInsideFolder } from './isInsideFolder'
 
-/** Injectable environment overrides for {@link isVerifiedHomeAncestorSymlink} tests. */
+/** Injectable environment overrides for {@link resolveVerifiedHomeAncestorSymlink}, {@link isVerifiedHomeAncestorSymlink}, and {@link isVerifiedOwnedSafeDirectory}. */
 type HomeAncestorSymlinkCheckOptions = {
-  /** Operating system platform; `win32` always returns `false`. Defaults to `process.platform`. */
+  /** Operating system platform; `win32` always fails closed. Defaults to `process.platform`. */
   platform?: NodeJS.Platform
-  /** Effective POSIX user id lookup; absent returns `false`. Defaults to `process.geteuid ?? process.getuid`. */
+  /** Effective POSIX user id lookup; absent fails closed. Defaults to `process.geteuid ?? process.getuid`. */
   getuid?: (() => number) | undefined
 }
 
@@ -110,7 +110,30 @@ function resolveExpectedUid(
   return linkStats.uid === expectedUid ? expectedUid : undefined
 }
 
-/** Resolves `realHome`, validates `$HOME` ownership/mode, and decomposes `folderPath` into safe parent and leaf segments. */
+/** Resolves `homeRoot` to a verified non-root owned safe directory and constructs the walk context. */
+async function resolveSafeHomeContext(
+  homeRoot: string,
+  expectedUid: bigint,
+): Promise<ContainedWalkContext | undefined> {
+  const logicalHome = resolve(homeRoot)
+  const realHome = await realpath(logicalHome).catch(() => undefined)
+  if (realHome === undefined) return undefined
+  if (!(await isOwnedSafeDirectory(realHome, expectedUid))) return undefined
+  const realHomeSegments = splitPosixSegments(realHome)
+  const logicalHomeSegments = splitPosixSegments(logicalHome)
+  // Reject filesystem root `/` so empty home prefixes never widen containment to the entire filesystem.
+  if (realHomeSegments.length === 0 || logicalHomeSegments.length === 0)
+    return undefined
+  return {
+    realHome,
+    realHomeSegments,
+    logicalHomeSegments,
+    expectedUid,
+    hops: 0,
+  }
+}
+
+/** Resolves `realHome`, validates `$HOME` ownership/mode (rejecting filesystem root `/`), and decomposes `folderPath` into safe parent and leaf segments. */
 async function prepareContainedWalk(
   homeRoot: string,
   folderPath: string,
@@ -124,16 +147,12 @@ async function prepareContainedWalk(
   | undefined
 > {
   if (!isAbsolute(homeRoot) || !isAbsolute(folderPath)) return undefined
-  const logicalHome = resolve(homeRoot)
-  const realHome = await realpath(logicalHome).catch(() => undefined)
-  if (realHome === undefined) return undefined
-  if (!(await isOwnedSafeDirectory(realHome, expectedUid))) return undefined
-  const realHomeSegments = splitPosixSegments(realHome)
-  const logicalHomeSegments = splitPosixSegments(logicalHome)
+  const context = await resolveSafeHomeContext(homeRoot, expectedUid)
+  if (!context) return undefined
   const folderSegments = stripHomePrefix(
     folderPath,
-    realHomeSegments,
-    logicalHomeSegments,
+    context.realHomeSegments,
+    context.logicalHomeSegments,
   )
   const leafName = folderSegments?.[folderSegments.length - 1]
   if (
@@ -143,13 +162,7 @@ async function prepareContainedWalk(
   )
     return undefined
   return {
-    context: {
-      realHome,
-      realHomeSegments,
-      logicalHomeSegments,
-      expectedUid,
-      hops: 0,
-    },
+    context,
     parentSegments: folderSegments.slice(0, -1),
     leafName,
   }
@@ -235,22 +248,90 @@ async function walkContainedSegments(
 }
 
 /**
- * Verifies whether a symlinked ancestor folder strictly above Codebook's managed skill folder may be traversed under `codebook.skill.allowHomeDirectorySymlinks`.
+ * Checks whether an existing real directory is non-symlink, owned by the current effective POSIX UID, and not world-writable.
  *
- * Why it exists: dotfiles managers commonly symlink `~/.config`, `~/.cursor`, `~/.claude`, or `~/.gemini` to a dotfiles folder inside `$HOME` (Issue #460). This guard performs component-by-component POSIX resolution anchored at `realpath(homeRoot)` so every parent directory, symlink hop, intermediate directory, and canonical target stays strictly inside `$HOME`, owned by the current user, with non-world-writable real directories.
- * Called by `cursorSkillDeployment` ancestor checks only when opt-in `allowHomeDirectorySymlinks` is enabled; never called for the leaf `codebook` skill folder, `SKILL.md`, `references/*`, receipts, or VSIX paths.
+ * Why it exists: when an opted-in ancestor symlink is accepted, real descendant directories below it (such as `devin`, `devin/skills`, and existing `codebook`) must uphold the same ownership and non-world-writable guarantees.
+ * Called by `cursorSkillDeployment` whenever a managed skill operation traverses an opted-in ancestor symlink.
+ *
+ * @param directoryPath - Real directory path to verify.
+ * @param options - Optional platform / UID overrides for deterministic unit tests.
+ * @returns `true` only on POSIX when `directoryPath` is a non-symlink directory owned by the current effective UID without `o+w`.
+ * @example
+ * ```ts
+ * await isVerifiedOwnedSafeDirectory('/Users/dev/dotfiles/.config/devin/skills')
+ * // => true for a user-owned 0o700 directory, false for 0o777 or foreign-owned directories
+ * ```
+ */
+export async function isVerifiedOwnedSafeDirectory(
+  directoryPath: string,
+  options?: HomeAncestorSymlinkCheckOptions,
+): Promise<boolean> {
+  if ((options?.platform ?? process.platform) === 'win32') return false
+  const uid = readEffectiveUid(options)
+  if (uid === undefined) return false
+  return isOwnedSafeDirectory(directoryPath, BigInt(uid))
+}
+
+/**
+ * Resolves and verifies a symlinked ancestor folder strictly above Codebook's managed skill folder under `codebook.skill.allowHomeDirectorySymlinks`.
+ *
+ * Why it exists: returning the verified canonical target directory lets callers keep all subsequent file operations on the exact directory that passed verification and bind ownership receipts to it instead of re-resolving the symlink later.
+ * Called by `cursorSkillDeployment` ancestor verification and {@link isVerifiedHomeAncestorSymlink}.
  *
  * @param homeRoot - Logical home directory path.
  * @param folderPath - Ancestor directory path strictly above `.../skills/codebook`.
  * @param linkStats - `lstat(..., { bigint: true })` status of `folderPath`.
  * @param options - Optional platform / UID overrides for deterministic unit tests.
- * @returns
- * - `true`: POSIX host, `folderPath` sits inside `homeRoot` with safe owned parent directories, every symlink hop is owned by the current user and stays inside `$HOME` within {@link HOME_ANCESTOR_SYMLINK_MAX_HOPS}, and the resolved canonical target is a user-owned non-world-writable directory strictly inside `realpath(homeRoot)`
- * - `false`: Windows (`win32`), missing UID, non-symlink, unowned symlink/directory, world-writable directory (including `$HOME` or any parent of `folderPath`), bounce outside `$HOME`, dangling/looping symlink, non-directory target, `$HOME` itself, or target leaving `$HOME`
+ * @returns The verified canonical target directory strictly inside `realpath(homeRoot)`, or `undefined` if any security, ownership, permission, hop-limit, or containment check fails.
+ * @example
+ * ```ts
+ * await resolveVerifiedHomeAncestorSymlink('/Users/dev', '/Users/dev/.config', await lstat('/Users/dev/.config', { bigint: true }))
+ * // => '/Users/dev/dotfiles/.config'
+ * ```
+ */
+export async function resolveVerifiedHomeAncestorSymlink(
+  homeRoot: string,
+  folderPath: string,
+  linkStats: Pick<BigIntStats, 'isSymbolicLink' | 'uid'>,
+  options?: HomeAncestorSymlinkCheckOptions,
+): Promise<string | undefined> {
+  const expectedUid = resolveExpectedUid(linkStats, options)
+  if (expectedUid === undefined) return undefined
+  const prepared = await prepareContainedWalk(homeRoot, folderPath, expectedUid)
+  if (!prepared) return undefined
+  const { context, parentSegments, leafName } = prepared
+  // Verify the entire parent directory chain of folderPath (realHome down to dirname(folderPath)) first.
+  const resolvedParent = await walkContainedSegments(
+    context.realHome,
+    parentSegments,
+    context,
+  )
+  if (resolvedParent === undefined) return undefined
+  const hopsBeforeLeaf = context.hops
+  const resolvedTarget = await walkContainedSegments(
+    resolvedParent,
+    [leafName],
+    context,
+  )
+  if (resolvedTarget === undefined || context.hops === hopsBeforeLeaf)
+    return undefined
+  return isInsideFolder(context.realHome, resolvedTarget)
+    ? resolvedTarget
+    : undefined
+}
+
+/**
+ * Boolean convenience wrapper around {@link resolveVerifiedHomeAncestorSymlink}.
+ *
+ * @param homeRoot - Logical home directory path.
+ * @param folderPath - Ancestor directory path strictly above `.../skills/codebook`.
+ * @param linkStats - `lstat(..., { bigint: true })` status of `folderPath`.
+ * @param options - Optional platform / UID overrides for deterministic unit tests.
+ * @returns `true` only when {@link resolveVerifiedHomeAncestorSymlink} returns a verified canonical directory strictly inside `realpath(homeRoot)`.
  * @example
  * ```ts
  * await isVerifiedHomeAncestorSymlink('/Users/dev', '/Users/dev/.config', await lstat('/Users/dev/.config', { bigint: true }))
- * // => true when ~/.config -> ~/dotfiles/.config and all directories are user-owned and not world-writable
+ * // => true
  * ```
  */
 export async function isVerifiedHomeAncestorSymlink(
@@ -259,25 +340,12 @@ export async function isVerifiedHomeAncestorSymlink(
   linkStats: Pick<BigIntStats, 'isSymbolicLink' | 'uid'>,
   options?: HomeAncestorSymlinkCheckOptions,
 ): Promise<boolean> {
-  const expectedUid = resolveExpectedUid(linkStats, options)
-  if (expectedUid === undefined) return false
-  const prepared = await prepareContainedWalk(homeRoot, folderPath, expectedUid)
-  if (!prepared) return false
-  const { context, parentSegments, leafName } = prepared
-  // Verify the entire parent directory chain of folderPath (realHome down to dirname(folderPath)) first.
-  const resolvedParent = await walkContainedSegments(
-    context.realHome,
-    parentSegments,
-    context,
+  return (
+    (await resolveVerifiedHomeAncestorSymlink(
+      homeRoot,
+      folderPath,
+      linkStats,
+      options,
+    )) !== undefined
   )
-  if (resolvedParent === undefined) return false
-  const hopsBeforeLeaf = context.hops
-  const resolvedTarget = await walkContainedSegments(
-    resolvedParent,
-    [leafName],
-    context,
-  )
-  if (resolvedTarget === undefined || context.hops === hopsBeforeLeaf)
-    return false
-  return isInsideFolder(context.realHome, resolvedTarget)
 }

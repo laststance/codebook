@@ -1387,11 +1387,13 @@ export function activate(
         `Codebook server or Cursor setup changed before MCP registration. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
       )
   }
-  /** Reads the machine-local user opt-in for following verified user-owned ancestor directory symlinks strictly inside `$HOME` during managed skill operations. */
+  /** Reads the machine-local user opt-in for following verified user-owned ancestor directory symlinks strictly inside `$HOME` during managed skill operations (local windows only; remote extension hosts ignore desktop consent). */
   const skillDeploymentOptions = (): SkillDeploymentOptions => ({
-    allowHomeDirectorySymlinks: readAllowHomeSkillDirectorySymlinks(
-      vscode.workspace.getConfiguration?.('codebook'),
-    ),
+    allowHomeDirectorySymlinks:
+      !vscode.env?.remoteName &&
+      readAllowHomeSkillDirectorySymlinks(
+        vscode.workspace.getConfiguration?.('codebook'),
+      ),
   })
   /**
    * Registers this server's stdio bridge in Cursor under the server's instance name, replacing this window's earlier registration.
@@ -1521,16 +1523,27 @@ export function activate(
       )
       assertCursorRegistrationCurrent(server)
       const name = `codebook-${server.service.instanceId}`
-      if (registeredCursorServer !== name)
+      const newlyRegistered = registeredCursorServer !== name
+      if (newlyRegistered)
         await registerCursorBridge(
           cursorMcp,
           server,
           name,
           validatedNodeExecutable,
         )
-      const refreshId = await refreshCursorMcpCatalog(
-        context.globalStorageUri.fsPath,
-      )
+      let refreshId: string | undefined
+      try {
+        refreshId = await refreshCursorMcpCatalog(
+          context.globalStorageUri.fsPath,
+        )
+      } catch (error) {
+        // Unregister a freshly registered bridge when catalog refresh fails (for example on a symlinked ~/.cursor) so setup leaves no dangling Cursor MCP server.
+        if (newlyRegistered && registeredCursorServer === name) {
+          registeredCursorServer = undefined
+          cursorMcp.unregisterServer?.(name)
+        }
+        throw error
+      }
       try {
         await verifyManagedCursorSkill(
           context.extensionPath,

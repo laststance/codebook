@@ -45,7 +45,10 @@ import {
 } from '../cursorSkillDeployment'
 import type * as ExtensionModule from '../extension'
 import { readAllowHomeSkillDirectorySymlinks } from '../utils/allowHomeSkillDirectorySymlinksSetting'
-import { isVerifiedHomeAncestorSymlink } from '../utils/isVerifiedHomeAncestorSymlink'
+import {
+  isVerifiedHomeAncestorSymlink,
+  resolveVerifiedHomeAncestorSymlink,
+} from '../utils/isVerifiedHomeAncestorSymlink'
 
 import { createFakeFileWatching } from './utils/fakeFileWatching'
 import { loadModule } from './utils/loadModule'
@@ -251,6 +254,7 @@ test(
     const trailingSlashValidLink = join(homeRoot, '.trailing-valid')
     const homeLinkLogicalAbs = join(homeRoot, '.home-link-logical-abs')
     const homeLinkCanonicalAbs = join(homeRoot, '.home-link-canonical-abs')
+    const dotSegmentValidLink = join(homeRoot, '.dot-segment-valid')
     await symlink('dotfiles/.config', relativeLink)
     await symlink(realConfig, absoluteLink)
     await symlink('nested/real-config', intermediateHop)
@@ -260,9 +264,10 @@ test(
     await symlink(`${homeRoot}/dotfiles/hop-link/`, trailingSlashValidLink)
     await symlink(join(homeLink, 'dotfiles', '.config'), homeLinkLogicalAbs)
     await symlink(await realpath(realConfig), homeLinkCanonicalAbs)
+    await symlink('./dotfiles/./.config', dotSegmentValidLink)
 
     // Invalid layouts: outside, subpath bounce via outside, intermediate in-home bounce, trailing-slash bounce,
-    // lexical .. bounce, relative ../../outside, self-home, file, dangling, world-writable target/parent/home, cycle
+    // lexical .. bounce, transient .. above $HOME, world-writable intermediate dir, self-home, file, dangling, world-writable target/parent/home, cycle
     const outsideLink = join(homeRoot, '.outside')
     const outsideBounce = join(outsideDir, 'attacker-bounce')
     const bounceLink = join(homeRoot, '.bounce')
@@ -272,7 +277,11 @@ test(
     const viaInHomeBounceLink = join(homeRoot, '.via-in-home-bounce')
     const trailingSlashBounceLink = join(homeRoot, '.trailing-bounce')
     const lexicalBounceLink = join(homeRoot, '.lexical-bounce')
+    const transientEscapeLink = join(homeRoot, '.transient-escape')
     const relativeEscapeLink = join(homeRoot, '.relative-escape')
+    const worldWritableMid = join(homeRoot, 'dotfiles', 'ww-mid')
+    const safeLeafUnderWorldMid = join(worldWritableMid, 'safe-leaf')
+    const worldWritableMidLink = join(homeRoot, '.ww-intermediate')
     const selfHomeLink = join(homeRoot, '.self-home')
     const fileLink = join(homeRoot, '.file-link')
     const danglingLink = join(homeRoot, '.dangling')
@@ -284,19 +293,23 @@ test(
     const loopA = join(homeRoot, '.loop-a')
     const loopB = join(homeRoot, '.loop-b')
 
+    await mkdir(safeLeafUnderWorldMid, { recursive: true, mode: 0o700 })
+    await chmod(worldWritableMid, 0o777)
     await symlink(outsideDir, outsideLink)
     await symlink(join(homeRoot, 'dotfiles'), outsideBounce)
     await symlink(outsideBounce, bounceLink)
     await symlink(join(outsideBounce, '.config'), subpathBounceLink)
-    await symlink(join(outsideBounce, '.'), dotBounceLink)
+    await symlink(`${outsideBounce}/.`, dotBounceLink)
     await symlink(outsideBounce, inHomeBounceLink)
     await symlink('dotfiles/in-home-bounce/.config', viaInHomeBounceLink)
     await symlink(`${inHomeBounceLink}/`, trailingSlashBounceLink)
     await symlink(
-      `dotfiles/in-home-bounce/../../../../..${realConfig}`,
+      'dotfiles/in-home-bounce/../../dotfiles/.config',
       lexicalBounceLink,
     )
+    await symlink('../home/dotfiles/.config', transientEscapeLink)
     await symlink('../outside', relativeEscapeLink)
+    await symlink('dotfiles/ww-mid/safe-leaf', worldWritableMidLink)
     await symlink(homeRoot, selfHomeLink)
     await symlink(fileTarget, fileLink)
     await symlink(join(homeRoot, 'dotfiles', 'missing'), danglingLink)
@@ -329,7 +342,23 @@ test(
     // Act & Assert: valid symlinks pass, including explicit Linux 0o120777n symlink mode and symlinked homeRoot
     const relStats = await lstat(relativeLink, { bigint: true })
     assert.equal(
+      await resolveVerifiedHomeAncestorSymlink(
+        homeRoot,
+        relativeLink,
+        relStats,
+      ),
+      await realpath(realConfig),
+    )
+    assert.equal(
       await isVerifiedHomeAncestorSymlink(homeRoot, relativeLink, relStats),
+      true,
+    )
+    assert.equal(
+      await isVerifiedHomeAncestorSymlink(
+        homeRoot,
+        dotSegmentValidLink,
+        await lstat(dotSegmentValidLink, { bigint: true }),
+      ),
       true,
     )
     const linuxLinkStats = {
@@ -446,7 +475,9 @@ test(
       viaInHomeBounceLink,
       trailingSlashBounceLink,
       lexicalBounceLink,
+      transientEscapeLink,
       relativeEscapeLink,
+      worldWritableMidLink,
       selfHomeLink,
       fileLink,
       danglingLink,
@@ -467,6 +498,24 @@ test(
         `expected rejection for ${badLink}`,
       )
     }
+    // Stale/forged symlink stats against a real directory must fail closed (context.hops === hopsBeforeLeaf)
+    assert.equal(
+      await isVerifiedHomeAncestorSymlink(homeRoot, realConfig, {
+        isSymbolicLink: () => true,
+        uid: BigInt(currentUid!),
+      }),
+      false,
+    )
+    // Filesystem root `/` as $HOME under uid 0 must fail closed (never widen containment to `/`)
+    assert.equal(
+      await isVerifiedHomeAncestorSymlink(
+        '/',
+        '/.config',
+        { isSymbolicLink: () => true, uid: 0n },
+        { getuid: () => 0 },
+      ),
+      false,
+    )
     assert.equal(
       await isVerifiedHomeAncestorSymlink(
         worldWritableHome,
@@ -718,12 +767,16 @@ test(
     await mkdir(claudeCodebookDir, { recursive: true, mode: 0o700 })
     await writeFile(decoySkill, 'decoy\n', 'utf8')
     await symlink(decoySkill, join(claudeCodebookDir, 'SKILL.md'))
+    const canonicalClaudeSkillPath = join(
+      await realpath(claudeCodebookDir),
+      'SKILL.md',
+    )
     await assert.rejects(
       () => deployClaudeSkill(extV1, storageRoot, homeRoot, optIn),
       (error: unknown) =>
         error instanceof Error &&
         error.message ===
-          `Codebook will not read through a link: ${join(homeRoot, '.claude', 'skills', 'codebook', 'SKILL.md')}. Remove the link, then run Codebook: Set Up AI Chat again.`,
+          `Codebook will not read through a link: ${canonicalClaudeSkillPath}. Remove the link, then run Codebook: Set Up AI Chat again.`,
     )
     assert.equal(await readFile(decoySkill, 'utf8'), 'decoy\n')
 
@@ -874,10 +927,132 @@ test(
   },
 )
 
-// Value: protects=extension.ts activate() wires codebook.skill.allowHomeDirectorySymlinks fresh per command from machine-local globalValue only (ignoring workspaceValue); fails_when=activate() omits skillDeploymentOptions(), caches an old value across commands, or honors workspaceValue; why_new=Cycle 0184 Part 1 (#460) + OCR 4; seam=real extension.ts activate() with mocked vscode and spied cursorSkillDeployment
-test('activate() passes fresh machine-local codebook.skill.allowHomeDirectorySymlinks to managed skill commands and ignores workspace overrides', async (context) => {
+// Value: protects=ownership receipt destination binding across dotfiles profile switches (Codex [P1]) and real descendant directory permissions below an opted-in symlink (Codex [P2]); fails_when=switching ~/.config to another dotfiles profile writes into an unrelated codebook/ folder or marks the first profile removed, or a world-writable real descendant directory below an opted-in symlink is accepted; why_new=Cycle 0184 Part 1 Pass 1 review hardening; seam=real cursorSkillDeployment Devin host APIs
+test(
+  'receipts bind to the verified symlink destination (refusing profile switches) and real descendant directories below an opted-in symlink enforce ownership and non-world-writable permissions',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange
+    const root = await createTempRoot(context)
+    const extV1 = await createExtensionFixture(root, '1.0.0')
+    const storageRoot = join(root, 'storage')
+    const homeRoot = join(root, 'home')
+    const profileAConfig = join(homeRoot, 'dotfiles', 'profile-a', '.config')
+    const profileADevinSkills = join(profileAConfig, 'devin', 'skills')
+    const profileBConfig = join(homeRoot, 'dotfiles', 'profile-b', '.config')
+    const profileBCodebook = join(profileBConfig, 'devin', 'skills', 'codebook')
+    const profileCConfig = join(homeRoot, 'dotfiles', 'profile-c', '.config')
+    await mkdir(storageRoot, { recursive: true, mode: 0o700 })
+    await mkdir(profileADevinSkills, { recursive: true, mode: 0o700 })
+    await mkdir(profileBCodebook, { recursive: true, mode: 0o700 })
+    await mkdir(profileCConfig, { recursive: true, mode: 0o700 })
+    await writeFile(join(profileBCodebook, 'notes.md'), 'user notes\n', 'utf8')
+    const configLink = join(homeRoot, '.config')
+    await symlink('dotfiles/profile-a/.config', configLink)
+    const optIn: SkillDeploymentOptions = { allowHomeDirectorySymlinks: true }
+
+    // Act & Assert (Codex [P2]): world-writable real descendant below accepted symlink refuses deploy
+    await chmod(profileADevinSkills, 0o777)
+    await assert.rejects(
+      () => deployDevinSkill(extV1, storageRoot, homeRoot, optIn),
+      /world-writable or owned by another user/,
+    )
+    await chmod(profileADevinSkills, 0o700)
+
+    // Act: install cleanly in Profile A
+    const installed = await deployDevinSkill(
+      extV1,
+      storageRoot,
+      homeRoot,
+      optIn,
+    )
+    assert.equal(installed.status, 'installed')
+    const receiptJson = JSON.parse(
+      await readFile(join(storageRoot, 'devin-skill', 'receipt.json'), 'utf8'),
+    ) as { resolvedTargetPath?: string; installed?: boolean }
+    assert.equal(
+      receiptJson.resolvedTargetPath,
+      join(await realpath(profileADevinSkills), 'codebook', 'SKILL.md'),
+    )
+
+    // Act & Assert (Codex [P2]): world-writable real descendant or leaf codebook below accepted symlink refuses verify and remove without deleting SKILL.md
+    await chmod(profileADevinSkills, 0o777)
+    await assert.rejects(
+      () => verifyManagedDevinSkill(extV1, storageRoot, homeRoot, optIn),
+      /world-writable or owned by another user/,
+    )
+    await assert.rejects(
+      () => removeManagedDevinSkill(storageRoot, homeRoot, optIn),
+      /world-writable or owned by another user/,
+    )
+    await chmod(profileADevinSkills, 0o700)
+    await chmod(join(profileADevinSkills, 'codebook'), 0o777)
+    await assert.rejects(
+      () => verifyManagedDevinSkill(extV1, storageRoot, homeRoot, optIn),
+      /world-writable or owned by another user/,
+    )
+    await assert.rejects(
+      () => removeManagedDevinSkill(storageRoot, homeRoot, optIn),
+      /world-writable or owned by another user/,
+    )
+    await chmod(join(profileADevinSkills, 'codebook'), 0o700)
+
+    // Act & Assert (Codex [P1]): switching ~/.config to Profile B (holding codebook/notes.md, no SKILL.md) refuses deploy, verify, AND remove while keeping both profiles untouched
+    await rm(configLink)
+    await symlink('dotfiles/profile-b/.config', configLink)
+    await assert.rejects(
+      () => deployDevinSkill(extV1, storageRoot, homeRoot, optIn),
+      /Devin Desktop skill destination changed:/,
+    )
+    await assert.rejects(
+      () => verifyManagedDevinSkill(extV1, storageRoot, homeRoot, optIn),
+      /Devin Desktop skill destination changed:/,
+    )
+    await assert.rejects(
+      () => removeManagedDevinSkill(storageRoot, homeRoot, optIn),
+      /Devin Desktop skill destination changed:/,
+    )
+    assert.equal(
+      await readFile(join(profileBCodebook, 'notes.md'), 'utf8'),
+      'user notes\n',
+    )
+    assert.equal(existsSync(join(profileBCodebook, 'SKILL.md')), false)
+    assert.equal(
+      existsSync(join(profileADevinSkills, 'codebook', 'SKILL.md')),
+      true,
+    )
+
+    // Act & Assert (Codex [P1]): switching ~/.config to empty Profile C (missing devin/skills) refuses remove and keeps Profile A's receipt installed
+    await rm(configLink)
+    await symlink('dotfiles/profile-c/.config', configLink)
+    await assert.rejects(
+      () => removeManagedDevinSkill(storageRoot, homeRoot, optIn),
+      /Devin Desktop skill destination changed:/,
+    )
+    const receiptAfterEmptyProfile = JSON.parse(
+      await readFile(join(storageRoot, 'devin-skill', 'receipt.json'), 'utf8'),
+    ) as { installed?: boolean }
+    assert.equal(receiptAfterEmptyProfile.installed, true)
+
+    // Switching back to Profile A restores normal verification and removal
+    await rm(configLink)
+    await symlink('dotfiles/profile-a/.config', configLink)
+    assert.equal(
+      (await verifyManagedDevinSkill(extV1, storageRoot, homeRoot, optIn))
+        .status,
+      'current',
+    )
+    assert.equal(
+      (await removeManagedDevinSkill(storageRoot, homeRoot, optIn)).status,
+      'removed',
+    )
+  },
+)
+
+// Value: protects=extension.ts activate() wires codebook.skill.allowHomeDirectorySymlinks fresh per command from machine-local globalValue on local windows only (ignoring workspaceValue and remote windows) and unregisters a newly registered Cursor MCP server when refreshCursorMcpCatalog throws; fails_when=activate() honors workspaceValue or remote desktop consent, caches stale config, or leaves a dangling Cursor MCP registration; why_new=Cycle 0184 Part 1 (#460) + Pass 1 Codex/Adversarial hardening; seam=real extension.ts activate() with mocked vscode and spied cursorSkillDeployment
+test('activate() passes fresh machine-local codebook.skill.allowHomeDirectorySymlinks on local windows only and rolls back Cursor MCP registration if catalog refresh fails', async (context) => {
   // Arrange
-  const root = await createTempRoot(context)
+  const root = await mkdtemp(join(tmpdir(), 'codebook-home-symlink-'))
   const storageRoot = join(root, 'storage')
   await mkdir(storageRoot, { recursive: true })
   const commands = new Map<string, () => Promise<void>>()
@@ -887,6 +1062,20 @@ test('activate() passes fresh machine-local codebook.skill.allowHomeDirectorySym
     globalValue: false,
     workspaceValue: true,
   }
+  const editorEnv: {
+    appName: string
+    uriScheme: string
+    remoteName: string | undefined
+    machineId: string
+  } = {
+    appName: 'Cursor',
+    uriScheme: 'cursor',
+    remoteName: undefined,
+    machineId: 'test-machine',
+  }
+  const registeredServers: string[] = []
+  const unregisteredServers: string[] = []
+  let catalogRefreshShouldFail = false
   const watching = createFakeFileWatching()
   const boundary = await loadModule<typeof ExtensionModule>(
     resolve(__dirname, '../extension.js'),
@@ -900,7 +1089,7 @@ test('activate() passes fresh machine-local codebook.skill.allowHomeDirectorySym
           executeCommand: async () => undefined,
         },
         workspace: {
-          workspaceFolders: [],
+          workspaceFolders: [{ uri: { fsPath: root } }],
           getConfiguration: (section?: string) => ({
             get: () => undefined,
             inspect: (key: string) =>
@@ -944,12 +1133,17 @@ test('activate() passes fresh machine-local codebook.skill.allowHomeDirectorySym
           registerDebugAdapterDescriptorFactory: () => ({ dispose(): void {} }),
           registerDebugAdapterTrackerFactory: () => ({ dispose(): void {} }),
         },
-        env: {
-          appName: 'Cursor',
-          uriScheme: 'cursor',
-          remoteName: undefined,
-          machineId: 'test-machine',
+        cursor: {
+          mcp: {
+            registerServer: async (entry: { name: string }) => {
+              registeredServers.push(entry.name)
+            },
+            unregisterServer: async (name: string) => {
+              unregisteredServers.push(name)
+            },
+          },
         },
+        env: editorEnv,
         StatusBarAlignment: { Left: 1, Right: 2 },
         ThemeIcon: class ThemeIcon {
           constructor(public readonly id: string) {}
@@ -1002,20 +1196,54 @@ test('activate() passes fresh machine-local codebook.skill.allowHomeDirectorySym
       },
       './utils/refreshCursorMcpCatalog': {
         captureOwnedCursorMcpCatalogGeneration: async () => undefined,
-        refreshCursorMcpCatalog: async () => ({ status: 'missing' }),
+        refreshCursorMcpCatalog: async () => {
+          if (catalogRefreshShouldFail)
+            throw new Error(
+              'Codebook will not follow a link for Cursor MCP catalog: ~/.cursor',
+            )
+          return 'refresh-1'
+        },
         removeOwnedCursorMcpCatalog: async () => ({ status: 'not-managed' }),
+      },
+      './utils/resolveExternalNodeExecutable': {
+        resolveExternalNodeExecutable: async () => process.execPath,
+      },
+      './service': {
+        StudyService: class {
+          instanceId = 'inst-cursor-rollback'
+          async dispose(): Promise<void> {}
+        },
+      },
+      './server': {
+        startServer: async () => ({
+          listening: true,
+          descriptor: { instanceId: 'inst-cursor-rollback' },
+          close: async () => undefined,
+        }),
       },
       './utils/reapOrphanedNodeServers': {
         reapOrphanedNodeServers: async () => undefined,
       },
-      './environment': { requireWorkspace: () => root },
+      './environment': {
+        requireWorkspace: () => root,
+        createEnvironment: async () => ({
+          workspace: { root },
+          dispose: async () => undefined,
+        }),
+      },
       './repositoryReader': {
         RepositoryReader: class {
+          async storage(): Promise<undefined> {
+            return undefined
+          }
           async dispose(): Promise<void> {}
         },
       },
       './studyWorkspace': {
         StudyWorkspace: class {
+          presentation = {}
+          async attach(): Promise<void> {}
+          async retire(): Promise<void> {}
           async dispose(): Promise<void> {}
         },
       },
@@ -1035,19 +1263,41 @@ test('activate() passes fresh machine-local codebook.skill.allowHomeDirectorySym
       update: async () => undefined,
     },
   }
+  let activated = false
+  context.after(async () => {
+    try {
+      if (activated) await boundary.deactivate()
+    } finally {
+      await removeTestFolder(root)
+    }
+  })
   boundary.activate(extensionContext)
-  context.after(() => boundary.deactivate())
+  activated = true
 
-  // Act: run once with workspace override only (must pass false), then flip globalValue to true (must pass true without restart)
+  // Act: workspace override only -> false; local globalValue: true -> true; remote window with globalValue: true -> false
   const removeCursor = commands.get('codebook.removeManagedCursorSkill')
   assert.ok(removeCursor)
   await removeCursor()
   inspectedSetting = { globalValue: true, workspaceValue: false }
   await removeCursor()
+  editorEnv.remoteName = 'ssh-remote'
+  await removeCursor()
+
+  // Act: local Cursor Set Up AI Chat when refreshCursorMcpCatalog rejects must unregister its newly registered MCP bridge
+  editorEnv.remoteName = undefined
+  catalogRefreshShouldFail = true
+  const setupAiChat = commands.get('codebook.setupAiChat')
+  assert.ok(setupAiChat)
+  await assert.rejects(
+    () => setupAiChat(),
+    /Codebook will not follow a link for Cursor MCP catalog/,
+  )
 
   // Assert
   assert.deepEqual(
     observedRemoveOptions.map((option) => option?.allowHomeDirectorySymlinks),
-    [false, true],
+    [false, true, false],
   )
+  assert.deepEqual(registeredServers, ['codebook-inst-cursor-rollback'])
+  assert.deepEqual(unregisteredServers, ['codebook-inst-cursor-rollback'])
 })
