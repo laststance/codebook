@@ -1920,20 +1920,24 @@ function isExecutableScriptType(firstType) {
 }
 /** Whether `text[pos]` continues an unquoted HTML attribute value inside an opening tag. Called by {@link readSfcScriptAttrValue}. */
 const isUnquotedAttrChar = (text, pos) => !isHtmlAsciiSpace(text[pos]) && text[pos] !== '>' && openTagInterruptAt(text, pos) < 0;
-/** Extracts a single static JS string literal (`"..."`, `'...'`, or substitution-free template) from a `{ ... }` attribute expression, or `undefined` when dynamic. Called by {@link readSfcScriptAttrValue}. */
-function staticBraceStringValue(text, braceStart, braceEnd) {
-  const inner = trimHtmlAsciiSpace(text.slice(braceStart + 1, braceEnd - 1));
-  if (inner.length < 2) return undefined;
-  const quote = inner[0];
-  if ((quote !== '"' && quote !== "'" && quote !== '`') || inner.at(-1) !== quote) return undefined;
-  if (quote === '`' && inner.includes('${')) return undefined;
+/** Reports whether `inner` (a trimmed string already starting and ending with `quote`) holds no unescaped inner `quote`. Called by {@link staticBraceStringValue}. */
+function isSingleStaticQuotedBody(inner, quote) {
   let pos = 1;
   while (pos < inner.length - 1) {
     if (inner[pos] === '\\') { pos += 2; continue; }
-    if (inner[pos] === quote) return undefined;
+    if (inner[pos] === quote) return false;
     pos += 1;
   }
-  return pos === inner.length - 1 ? inner.slice(1, -1) : undefined;
+  return pos === inner.length - 1;
+}
+/** Extracts a single static JS string literal (`"..."`, `'...'`, or substitution-free template) from a `{ ... }` attribute expression, or `undefined` when dynamic. Called by {@link readSfcScriptAttrValue}. */
+function staticBraceStringValue(text, braceStart, braceEnd) {
+  const inner = trimHtmlAsciiSpace(text.slice(braceStart + 1, braceEnd - 1));
+  const quote = inner[0];
+  if (inner.length < 2 || inner.at(-1) !== quote) return undefined;
+  if (quote !== '"' && quote !== "'" && quote !== '`') return undefined;
+  if (quote === '`' && inner.includes('${')) return undefined;
+  return isSingleStaticQuotedBody(inner, quote) ? inner.slice(1, -1) : undefined;
 }
 /** Reads one attribute value after `=` inside a `<script>` opening tag in a single pass, returning `{ value, nextPos }` or `{ eof: true }` on an unclosed quote. Called by {@link stepSfcScriptAttr}. */
 function readSfcScriptAttrValue(text, start, regexCache, fileKind, propDepth) {
