@@ -1286,7 +1286,7 @@ test('explicit packageRoot directory identity (dev:ino) is verified before first
     const dirPath = join(root, relativeDir)
     const backup = join(root, `${relativeDir}-old`)
     const { cp, rename } = await import('node:fs/promises')
-    await rm(backup, { recursive: true, force: true })
+    await removeTestFolder(backup)
     // Move original directory aside and recreate an identical directory tree on a brand-new inode so only directory identity changed.
     await rename(dirPath, backup)
     await cp(backup, dirPath, { recursive: true })
