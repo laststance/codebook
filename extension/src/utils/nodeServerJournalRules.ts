@@ -1,10 +1,9 @@
+import { NODE_SERVER_HISTORY_MAX_STOPS } from '../constants'
 import {
-  NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION,
-  NODE_SERVER_HISTORY_MAX_STOPS,
-} from '../constants'
-import type {
-  NodeScriptHistoryEntry,
-  NodeScriptHistoryHeader,
+  nodeScriptHeaderSupportsLibrary,
+  type NodeScriptHistoryEntry,
+  type NodeScriptHistoryHeader,
+  type NodeScriptHistoryLibrary,
 } from '../nodeScriptHistorySchemas'
 import type {
   NodeServerHistoryEntry,
@@ -134,7 +133,9 @@ export function acceptNodeScriptEntry(
   progress: NodeServerJournalProgress,
   entry: NodeScriptHistoryEntry,
   header: Pick<NodeScriptHistoryHeader, 'declaredStops'> &
-    Partial<Pick<NodeScriptHistoryHeader, 'formatVersion'>>,
+    Partial<Pick<NodeScriptHistoryHeader, 'formatVersion'>> & {
+      library?: NodeScriptHistoryLibrary
+    },
 ): void {
   acceptOrderedEntry(progress, entry, SCRIPT_SUBJECT, () => {
     // The table is keyed by type, so each entry meets exactly its own rule; the lookup is the one place the union is narrowed.
@@ -223,6 +224,7 @@ type EntryOfType<Type extends NodeServerHistoryEntry['type']> = Extract<
 >
 type RuleHeader = Pick<NodeServerHistoryHeader, 'declaredStops'> & {
   formatVersion?: number
+  library?: NodeScriptHistoryLibrary
 }
 
 /** The rule of an `output` entry: nothing follows an output cut. */
@@ -383,9 +385,9 @@ const SCRIPT_ENTRY_RULES: {
 } = {
   ...endClosedEvidenceRules(SCRIPT_SUBJECT),
   'library.prepared': (progress, _entry, header) => {
-    if (header.formatVersion !== NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION)
+    if (!nodeScriptHeaderSupportsLibrary(header))
       throw new Error(
-        'Node script history prepares a library without a format 2 header.',
+        'Node script history prepares a library without a format 2 or format 3 library header.',
       )
     if (progress.hasLibraryPrepared)
       throw new Error('Node script history prepares its library twice.')
@@ -401,9 +403,9 @@ const SCRIPT_ENTRY_RULES: {
     progress.hasLibraryPrepared = true
   },
   'library.observed': (progress, _entry, header) => {
-    if (header.formatVersion !== NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION)
+    if (!nodeScriptHeaderSupportsLibrary(header))
       throw new Error(
-        'Node script history observes a library without a format 2 header.',
+        'Node script history observes a library without a format 2 or format 3 library header.',
       )
     if (!progress.hasLibraryPrepared)
       throw new Error(

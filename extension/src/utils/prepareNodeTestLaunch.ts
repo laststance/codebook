@@ -29,24 +29,35 @@ import type {
   NodeTestExecutionSummary,
 } from './planNodeTestExecution'
 import { readRootClaimBasis } from './readRootClaimBasis'
-import { readVitestConfigEntries } from './readVitestConfigEntries'
+import {
+  readVitestConfigEntries,
+  resolveExplicitVitestConfig,
+  resolveExplicitVitestPackageRoot,
+  type ExplicitVitestConfig,
+  type ExplicitVitestPackageRoot,
+} from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { requireNodeTestTitles } from './requireNodeTestTitles'
 import { requireOwnedVitest, type OwnedVitest } from './requireOwnedVitest'
 import { resolveNodeTestVitestRoot } from './resolveNodeTestVitestRoot'
+import { formatVitestProjectOption } from './vitestProjectOption'
 
 type PreparedNodeTestStop = CheckedNodeTestStop
 /** A private folder owned by one run; `file` is where Vitest writes the JSON report that proves which test ran. */
 type NodeTestReportLocation = { directory: string; file: string }
 export type PreparedNodeTestLaunch = {
-  /** The runner the launch is for: Vitest, whether named or not; an `adapter: "bun-test"` run launches a `PreparedBunTestLaunch` instead. */
+  /** The runner the launch is for: Vitest, whether named or not; `bun-test` launches `PreparedBunTestLaunch` and `node-native` launches `PreparedNodeNativeTestLaunch`. */
   runner?: 'vitest-node'
   /** The opened repository's real root: source checks, citations, the debugger's attach, history and replay stay bound to it. */
   workspace: string
-  /** The canonical Vitest root the listing and the launch run in: the cited test's nearest config folder, or {@link PreparedNodeTestLaunch.workspace} in root mode. */
+  /** The canonical Vitest root the listing and the launch run in: the cited test's nearest config folder, explicit invocation cwd, or {@link PreparedNodeTestLaunch.workspace} in root mode. */
   vitestRoot: string
   /** The execution plan's facts, journaled when the test starts. */
   execution: NodeTestExecutionSummary
+  /** Frozen explicit config identity when `config` was declared; re-verified right before spawn. */
+  explicitConfig?: ExplicitVitestConfig
+  /** Frozen explicit `packageRoot` directory identity when `packageRoot` was declared; re-verified right before spawn. */
+  explicitPackageRoot?: ExplicitVitestPackageRoot
   testFile: string
   testTitles: string[]
   sourceFile: string
@@ -64,73 +75,338 @@ type ListVitestTestFiles = (
 const literalGlob = (path: string) => path.replace(/[\\*?[\]{}()!+@]/g, '\\$&')
 
 /**
- * Compares the execution plan made before the run's history began with the repository right before the launch: the config walk still stops in the same folder, the root claim's basis is unchanged (the opened root's config files, byte for byte, and its Vitest), the Vitest root holds the same config files and no folder or outside link named like one, and the same Vitest (package folder and version) resolves from it.
- * @param root - The repository's real root.
- * @param testFile - The cited test's real path.
- * @param plan - The plan of the run's pre-history check.
- * @returns The Vitest the launch runs, resolved again.
- * @throws An `INVALID_CONFIGURATION` {@link StudyError} naming what changed; the refusals of {@link requireOwnedVitest} for a Vitest that is no longer usable.
- * @example await verifyExecutionPlan('/repo', '/repo/packages/a/src/a.test.ts', plan) // => { major: 5, version: '5.0.5', program: '/repo/node_modules/vitest/vitest.mjs', ... }
+ * Builds an `INVALID_CONFIGURATION` changed-plan error naming the cited test and what drifted.
+ * Called by execution-plan verification helpers.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param what - Clause describing what changed.
+ * @returns Typed {@link StudyError}.
+ * @example changedPlanError('/repo', '/repo/a.test.ts', 'explicit config changed')
  */
-async function verifyExecutionPlan(
+function changedPlanError(
+  root: string,
+  testFile: string,
+  what: string,
+): StudyError {
+  return new StudyError(
+    'INVALID_CONFIGURATION',
+    nodeTestPlanChangedText(repositoryPosixPath(root, testFile), what),
+  )
+}
+
+/**
+ * Re-verifies an explicit Vitest `config` file's canonical realpath and content/inode identity against the frozen plan before any Vitest invocation.
+ * Called by {@link verifyExplicitPlan}, {@link excludeOtherTestFiles} (before every listing), and {@link OwnedNodeTestRun} right before spawn.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param explicitConfig - Frozen explicit config from planning.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the config path moved, changed content/inode, became unreadable/a directory, or left the repository.
+ * @example await verifyExplicitVitestConfigIdentity('/repo', '/repo/src/a.test.ts', plan.explicitConfig)
+ */
+export async function verifyExplicitVitestConfigIdentity(
+  root: string,
+  testFile: string,
+  explicitConfig: ExplicitVitestConfig,
+): Promise<void> {
+  let current: ExplicitVitestConfig | undefined
+  let exceededLimit = false
+  try {
+    current = await resolveExplicitVitestConfig(
+      root,
+      explicitConfig.declaredPath,
+    )
+  } catch (error) {
+    exceededLimit =
+      error instanceof StudyError &&
+      error.message.includes('verification limit')
+  }
+  if (exceededLimit)
+    throw changedPlanError(
+      root,
+      testFile,
+      `the explicit Vitest config ${explicitConfig.declaredPath} exceeded the 1 MiB verification limit after planning`,
+    )
+  if (!current)
+    throw changedPlanError(
+      root,
+      testFile,
+      `the explicit Vitest config ${explicitConfig.declaredPath} is no longer a readable regular file inside the repository`,
+    )
+  if (
+    current.realPath !== explicitConfig.realPath ||
+    current.identity !== explicitConfig.identity
+  )
+    throw changedPlanError(
+      root,
+      testFile,
+      `the explicit Vitest config ${explicitConfig.declaredPath} changed after planning`,
+    )
+}
+
+/**
+ * Re-verifies an explicit Vitest `packageRoot` directory's canonical real path and `dev:ino` identity against the frozen plan before any Vitest invocation.
+ * Called by {@link verifyExplicitPlan} (before first listing and after listings), {@link confirmExcludedTestFiles} (before confirmation listing), and {@link OwnedNodeTestRun} right before spawn.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param explicitPackageRoot - Frozen explicit `packageRoot` from planning.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the directory moved, was replaced with a different inode, became unreadable/non-directory, or left the repository.
+ * @example await verifyExplicitVitestPackageRootIdentity('/repo', '/repo/src/a.test.ts', plan.explicitPackageRoot)
+ */
+export async function verifyExplicitVitestPackageRootIdentity(
+  root: string,
+  testFile: string,
+  explicitPackageRoot: ExplicitVitestPackageRoot,
+): Promise<void> {
+  const current = await resolveExplicitVitestPackageRoot(
+    root,
+    explicitPackageRoot.declaredPath,
+  ).catch(() => undefined)
+  if (
+    !current ||
+    current.realPath !== explicitPackageRoot.realPath ||
+    current.identity !== explicitPackageRoot.identity
+  )
+    throw changedPlanError(
+      root,
+      testFile,
+      `the explicit packageRoot ${explicitPackageRoot.declaredPath} changed after planning`,
+    )
+}
+
+/**
+ * Re-verifies that `plan.vitestRoot` still holds the planned config entries and zero refused config-named folders or outside symlinks.
+ * Called by {@link verifyExplicitPlan} and {@link verifyDiscoveredPlan}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param plan - Execution plan.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} on any drift.
+ * @example await verifyVitestRootEntries('/repo', '/repo/a.test.ts', plan)
+ */
+async function verifyVitestRootEntries(
   root: string,
   testFile: string,
   plan: NodeTestExecutionPlan,
-): Promise<OwnedVitest> {
-  const changed = (what: string) =>
-    new StudyError(
-      'INVALID_CONFIGURATION',
-      nodeTestPlanChangedText(repositoryPosixPath(root, testFile), what),
-    )
-  const walk = await resolveNodeTestVitestRoot(root, testFile)
-  if (walk.directory !== plan.nearestConfigDirectory)
-    throw changed(
-      `the nearest Vitest config is now in ${repositoryPosixPath(root, walk.directory)}, not ${repositoryPosixPath(root, plan.nearestConfigDirectory)}`,
-    )
-  // The root claim decided where the test runs; a root config added, edited or removed, or a root Vitest installed or replaced, could decide it the other way.
-  if (plan.rootClaimBasis) {
-    const { basis } = await readRootClaimBasis(root, testFile)
-    if (
-      basis.configFiles.join('\n') !==
-        plan.rootClaimBasis.configFiles.join('\n') ||
-      basis.refusedEntries.join('\n') !==
-        plan.rootClaimBasis.refusedEntries.join('\n')
-    )
-      throw changed(
-        'the Vitest or Vite config files at the repository root changed after the root claim was decided',
-      )
-    if (basis.vitest !== plan.rootClaimBasis.vitest)
-      throw changed(
-        'the Vitest at the repository root changed after the root claim was decided',
-      )
-  }
+): Promise<void> {
   const rootPath = plan.summary.vitestRoot
   const entries = await readVitestConfigEntries(root, plan.vitestRoot, testFile)
   const refusedEntry = entries.refusedEntries[0]
   if (refusedEntry !== undefined)
-    throw changed(
+    throw changedPlanError(
+      root,
+      testFile,
       `${refusedEntry} in ${rootPath} is now a folder or a link that leaves the repository`,
     )
   if (
     entries.configFiles.join('\n') !== plan.summary.vitestConfigFiles.join('\n')
   )
-    throw changed(
+    throw changedPlanError(
+      root,
+      testFile,
       `the config files in ${rootPath} are now ${entries.configFiles.join(', ') || 'none'}, not ${plan.summary.vitestConfigFiles.join(', ') || 'none'}`,
     )
+}
+
+/**
+ * Re-verifies that the owned Vitest resolved from `plan.vitestRoot` still matches the frozen package directory and version.
+ * Called by {@link verifyExecutionPlan}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param plan - Execution plan.
+ * @returns Re-resolved {@link OwnedVitest}.
+ * @throws `INVALID_CONFIGURATION` when Vitest changed; `PREREQUISITE_MISSING` when unusable.
+ * @example await verifyOwnedVitestUnchanged('/repo', '/repo/a.test.ts', plan)
+ */
+async function verifyOwnedVitestUnchanged(
+  root: string,
+  testFile: string,
+  plan: NodeTestExecutionPlan,
+): Promise<OwnedVitest> {
   const vitest = await requireOwnedVitest(root, plan.vitestRoot, testFile)
   if (
     vitest.packageDirectory !== plan.vitest.packageDirectory ||
     vitest.version !== plan.vitest.version
   )
-    throw changed(
+    throw changedPlanError(
+      root,
+      testFile,
       `the Vitest for it is now ${repositoryPosixPath(root, vitest.directory)}/node_modules/vitest ${vitest.version}, not ${repositoryPosixPath(root, plan.vitest.directory)}/node_modules/vitest ${plan.vitest.version}`,
     )
   return vitest
 }
 
 /**
- * Asks the opened root again, right before a package run's launch, how its own Vitest answers the root claim the plan decided, and refuses the launch when the answer changed: a config the root's `projects` selects can be added, removed or edited without the root config or the root Vitest changing.
- * Only a package run whose plan made a claim (`not-selected`, `several-projects`, `listing-failed`) asks; a root-mode run already lists from the root at launch, and a run without a claim has none to ask. Its answer is decided as the plan's was ({@link decideRootClaimFromListing}); a listing that is cancelled, times out, cannot confirm that its process group ended or cannot run refuses with its own error, as the launch's package listings do.
+ * Re-verifies the frozen root-claim basis when a discovered plan stopped below the opened root.
+ * Called by {@link verifyDiscoveredPlan}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param plan - Discovered execution plan.
+ * @throws `INVALID_CONFIGURATION` when root config files, refused entries, or root Vitest changed.
+ * @example await verifyRootClaimBasisUnchanged('/repo', '/repo/packages/a/a.test.ts', plan)
+ */
+async function verifyRootClaimBasisUnchanged(
+  root: string,
+  testFile: string,
+  plan: NodeTestExecutionPlan,
+): Promise<void> {
+  if (!plan.rootClaimBasis) return
+  const { basis } = await readRootClaimBasis(root, testFile)
+  if (
+    basis.configFiles.join('\n') !==
+      plan.rootClaimBasis.configFiles.join('\n') ||
+    basis.refusedEntries.join('\n') !==
+      plan.rootClaimBasis.refusedEntries.join('\n')
+  )
+    throw changedPlanError(
+      root,
+      testFile,
+      'the Vitest or Vite config files at the repository root changed after the root claim was decided',
+    )
+  if (basis.vitest !== plan.rootClaimBasis.vitest)
+    throw changedPlanError(
+      root,
+      testFile,
+      'the Vitest at the repository root changed after the root claim was decided',
+    )
+}
+
+/**
+ * Re-verifies an implicit-root `project` plan (where neither `config` nor `packageRoot` was declared): checks repository-root config entries for newly added refused entries or root configs, and re-runs `resolveNodeTestVitestRoot` whenever the plan fell back below root or had no root config files.
+ * Called by {@link verifyExplicitPlan}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param plan - Explicit `project` plan with no explicit `config` or `packageRoot`.
+ * @throws `INVALID_CONFIGURATION` when root config entries or nearest-config discovery drifted after planning.
+ * @example await verifyImplicitProjectRoot('/repo', '/repo/packages/eve/src/a.test.ts', plan)
+ */
+async function verifyImplicitProjectRoot(
+  root: string,
+  testFile: string,
+  plan: NodeTestExecutionPlan,
+): Promise<void> {
+  const rootEntries = await readVitestConfigEntries(root, root, testFile)
+  const refusedRootEntry = rootEntries.refusedEntries[0]
+  if (refusedRootEntry !== undefined)
+    throw changedPlanError(
+      root,
+      testFile,
+      `${refusedRootEntry} in . is now a folder or a link that leaves the repository`,
+    )
+  if (plan.vitestRoot !== root && rootEntries.configFiles.length > 0)
+    throw changedPlanError(
+      root,
+      testFile,
+      `the repository root now has Vitest or Vite config files (${rootEntries.configFiles.join(', ')})`,
+    )
+  if (plan.vitestRoot !== root || plan.summary.vitestConfigFiles.length === 0) {
+    const walk = await resolveNodeTestVitestRoot(root, testFile)
+    if (walk.directory !== plan.vitestRoot)
+      throw changedPlanError(
+        root,
+        testFile,
+        `the nearest Vitest config is now in ${repositoryPosixPath(root, walk.directory)}, not ${repositoryPosixPath(root, plan.vitestRoot)}`,
+      )
+  }
+}
+
+/**
+ * Re-verifies an explicit `config`/`project` plan without invoking `readRootClaimBasis`; when neither `config` nor `packageRoot` was declared, also re-verifies repository-root config entries and implicit root discovery ({@link verifyImplicitProjectRoot}).
+ * Called by {@link verifyExecutionPlan}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param plan - Explicit execution plan.
+ * @returns Re-resolved {@link OwnedVitest}.
+ * @throws `INVALID_CONFIGURATION` when explicit config, packageRoot, implicit project root, config entries, or Vitest changed.
+ * @example await verifyExplicitPlan('/repo', '/repo/packages/eve/src/a.test.ts', plan)
+ */
+async function verifyExplicitPlan(
+  root: string,
+  testFile: string,
+  plan: NodeTestExecutionPlan,
+): Promise<OwnedVitest> {
+  if (plan.explicitConfig !== undefined)
+    await verifyExplicitVitestConfigIdentity(
+      root,
+      testFile,
+      plan.explicitConfig,
+    )
+  if (plan.explicitPackageRoot !== undefined)
+    await verifyExplicitVitestPackageRootIdentity(
+      root,
+      testFile,
+      plan.explicitPackageRoot,
+    )
+  if (
+    plan.explicitConfig === undefined &&
+    plan.explicitPackageRoot === undefined
+  )
+    await verifyImplicitProjectRoot(root, testFile, plan)
+  if (plan.explicitConfig === undefined)
+    await verifyVitestRootEntries(root, testFile, plan)
+  return verifyOwnedVitestUnchanged(root, testFile, plan)
+}
+
+/**
+ * Re-verifies a discovered (non-explicit) Vitest execution plan against the repository right before listing and launch.
+ * Called by {@link verifyExecutionPlan}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param plan - Discovered execution plan.
+ * @returns Re-resolved {@link OwnedVitest}.
+ * @throws `INVALID_CONFIGURATION` when config walk, root claim basis, Vitest root entries, or Vitest changed.
+ * @example await verifyDiscoveredPlan('/repo', '/repo/packages/a/src/a.test.ts', plan)
+ */
+async function verifyDiscoveredPlan(
+  root: string,
+  testFile: string,
+  plan: NodeTestExecutionPlan,
+): Promise<OwnedVitest> {
+  const walk = await resolveNodeTestVitestRoot(root, testFile)
+  if (walk.directory !== plan.nearestConfigDirectory)
+    throw changedPlanError(
+      root,
+      testFile,
+      `the nearest Vitest config is now in ${repositoryPosixPath(root, walk.directory)}, not ${repositoryPosixPath(root, plan.nearestConfigDirectory)}`,
+    )
+  await verifyRootClaimBasisUnchanged(root, testFile, plan)
+  await verifyVitestRootEntries(root, testFile, plan)
+  return verifyOwnedVitestUnchanged(root, testFile, plan)
+}
+
+/**
+ * Compares the execution plan made before the run's history began with the repository right before each listing and before the launch.
+ * @param root - The repository's real root.
+ * @param testFile - The cited test's real path.
+ * @param plan - The plan of the run's pre-history check.
+ * @returns The Vitest the launch runs, resolved again.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} naming what changed; the refusals of {@link requireOwnedVitest} for a Vitest that is no longer usable.
+ * @example await verifyExecutionPlan('/repo', '/repo/packages/a/src/a.test.ts', plan)
+ */
+async function verifyExecutionPlan(
+  root: string,
+  testFile: string,
+  plan: NodeTestExecutionPlan,
+): Promise<OwnedVitest> {
+  if (
+    plan.explicitConfig !== undefined ||
+    plan.explicitProject !== undefined ||
+    plan.explicitPackageRoot !== undefined
+  )
+    return verifyExplicitPlan(root, testFile, plan)
+  return verifyDiscoveredPlan(root, testFile, plan)
+}
+
+/**
+ * Asks the opened root again, right before a package run's launch, how its own Vitest answers the root claim the plan decided, and refuses the launch when the answer changed.
+ * Skipped automatically for explicit `config`/`project` plans (`rootClaim === 'not-applicable'`).
  * Called by {@link prepareNodeTestLaunch} after its first plan check and before its package listing.
  * @param root - The repository's real root.
  * @param testFile - The cited test's real path.
@@ -138,7 +414,7 @@ async function verifyExecutionPlan(
  * @param plan - The plan of the run's pre-history check.
  * @param listTestFiles - The owned Vitest file listing, bound to the run's Node, cancellation and listing deadline.
  * @throws An `INVALID_CONFIGURATION` {@link StudyError} naming the new and the planned answer; the error of a root listing that did not end with a list or a clean failure.
- * @example await reaskRootClaim('/repo', '/repo/packages/a/src/a.test.ts', 'packages/a/src/a.test.ts', plan, listTestFiles) // => resolves while the root still answers not-selected
+ * @example await reaskRootClaim('/repo', '/repo/packages/a/src/a.test.ts', 'packages/a/src/a.test.ts', plan, listTestFiles)
  */
 async function reaskRootClaim(
   root: string,
@@ -171,35 +447,25 @@ async function reaskRootClaim(
   const decision = await decideRootClaimFromListing(listing, testFile)
   if (decision.mode === 'refused') throw decision.refusal
   if (decision.rootClaim !== planned)
-    throw new StudyError(
-      'INVALID_CONFIGURATION',
-      nodeTestPlanChangedText(
-        repositoryPosixPath(root, testFile),
-        `the repository root's Vitest now answers rootClaim ${decision.rootClaim}, not ${planned}`,
-      ),
+    throw changedPlanError(
+      root,
+      testFile,
+      `the repository root's Vitest now answers rootClaim ${decision.rootClaim}, not ${planned}`,
     )
 }
 
 /**
- * Seals one repository-local Vitest command that runs exactly the cited test, after checking every cited source and asking Vitest which files it would run.
+ * Seals one repository-local Vitest command that runs exactly the cited test, after checking every cited source, re-verifying explicit config identity before every invocation, and asking Vitest which files it would run with identical `--config=` and `--project=` flags.
  *
- * Vitest's file filter is a substring match and its name filter a regular expression over the full test name, so the command excludes every
- * other file Vitest reports and anchors the literal title path. Vitest 5 joins titles with " > " and Vitest 4 with one space.
- * The listing and the launch run in the plan's Vitest root with its filter, as the test's package would run its own `vitest`; in root mode exactly as before.
  * Called by the owned Node test run during preparation, before any test code executes.
- * The paths and hashes are checked by {@link checkNodeTestFiles} and the plan by {@link verifyExecutionPlan}, the same checks the run's preparation made before its history began; they run again here because time passes between the two, and the plan once more after the listings. Vitest itself loads its config after the launch, so a change after this last check is not seen.
  *
  * @param workspace - Opened repository root.
  * @param configuration - Validated test intent of a new run.
  * @param listTestFiles - Runs the owned `vitest list --filesOnly` with the run's Node and cancellation.
  * @param plan - The execution plan of the run's pre-history check ({@link planNodeTestExecution}).
  * @returns The checked program, argv, Vitest root, stops, cited title path, the plan's facts and the private report location the caller must remove.
- * @throws The typed refusal of {@link checkNodeTestFiles}, a changed plan's `INVALID_CONFIGURATION`, the Vitest's `PREREQUISITE_MISSING`; an error when the identity is retired or missing, or Vitest cannot select the cited file alone, whose cause names the test, the Vitest root, the root claim and the filter.
- * @example
- * ```ts
- * await prepareNodeTestLaunch('/repo', config, listTestFiles, plan)
- * // => { vitestRoot: '/repo/packages/a', program: '/repo/node_modules/vitest/vitest.mjs', args: ['run', 'src/a.test.ts', '--inspect-brk', ..., '--testNamePattern=^subscription > notifies once$', '--reporter=default', '--reporter=json', '--outputFile.json=/tmp/codebook-vitest-report-x/vitest-report.json'] }
- * ```
+ * @throws The typed refusal of {@link checkNodeTestFiles}, a changed plan's `INVALID_CONFIGURATION`, the Vitest's `PREREQUISITE_MISSING`, or a listing refusal when Vitest cannot select exactly the cited file (and exact `projectName` when declared).
+ * @example await prepareNodeTestLaunch('/repo', config, listTestFiles, plan)
  */
 export async function prepareNodeTestLaunch(
   workspace: string,
@@ -227,7 +493,7 @@ export async function prepareNodeTestLaunch(
     program,
     listTestFiles,
   )
-  // The listings take seconds: a config or Vitest changed while they ran is refused too, so the launch follows the plan as it stands after them.
+  // The listings take seconds: re-verify config realpath + file identity and Vitest again before launch.
   await verifyExecutionPlan(root, testFile, plan)
   const separator = major >= 5 ? ' > ' : ' '
   // Created last so a refused preparation leaves nothing behind; the run removes it on release.
@@ -238,10 +504,15 @@ export async function prepareNodeTestLaunch(
     directory: reportDirectory,
     file: join(reportDirectory, 'vitest-report.json'),
   }
-  // Native inspection pauses the test clock; the owned run deadline still bounds execution.
-  // Every option keeps its value in one token: Vitest's parser reads a separate value that begins with "-" as a new option, such as --config.
+  // Every option keeps its value in one token: Vitest's parser reads a separate value that begins with "-" as a new option.
   const args = [
     'run',
+    ...(plan.explicitConfig !== undefined
+      ? [`--config=${plan.explicitConfig.realPath}`]
+      : []),
+    ...(plan.explicitProject !== undefined
+      ? [formatVitestProjectOption(plan.explicitProject)]
+      : []),
     plan.filter,
     '--inspect-brk',
     '--no-file-parallelism',
@@ -256,6 +527,12 @@ export async function prepareNodeTestLaunch(
     workspace: root,
     vitestRoot: plan.vitestRoot,
     execution: plan.summary,
+    ...(plan.explicitConfig !== undefined
+      ? { explicitConfig: plan.explicitConfig }
+      : {}),
+    ...(plan.explicitPackageRoot !== undefined
+      ? { explicitPackageRoot: plan.explicitPackageRoot }
+      : {}),
     testFile,
     testTitles,
     sourceFile: stops[0]!.file,
@@ -267,19 +544,144 @@ export async function prepareNodeTestLaunch(
 }
 
 /**
- * Returns escaped `--exclude` globs for every other file Vitest's substring filter would add, after Vitest confirms the cited file then runs alone.
- * Each refusal keeps its message; its cause names the test, the Vitest root, the root claim's result and the filter, so the agent can tell a config that excludes the file from one that lists it twice.
+ * Verifies that the single listed entry for the cited file reports the exact declared `projectName` when `explicitProject` was specified.
+ * Called by {@link excludeOtherTestFiles} after both the initial listing and any exclusion confirmation listing.
+ *
+ * @param entry - The single listed entry matching canonical `testFile`.
+ * @param explicitProject - Declared literal Vitest project name, if any.
+ * @param refusal - Factory constructing the typed refusal error with diagnostic cause.
+ * @throws `INVALID_CONFIGURATION` when `explicitProject` is set and `entry.projectName !== explicitProject`.
+ * @example assertListedProjectMatches({ file: '/repo/test.ts', projectName: 'unit' }, 'unit', refusal)
+ */
+function assertListedProjectMatches(
+  entry: VitestListedFile,
+  explicitProject: string | undefined,
+  refusal: (message: string) => StudyError,
+): void {
+  if (explicitProject === undefined) return
+  if (entry.projectName === explicitProject) return
+  const reported =
+    entry.projectName === undefined
+      ? 'no projectName'
+      : `project "${entry.projectName}"`
+  throw refusal(
+    `Vitest listed the cited test file under ${reported}, not the declared project "${explicitProject}".`,
+  )
+}
+
+/**
+ * Formats diagnostic context attached as the `cause` of Vitest file-listing refusals, including any explicit `config` or `project`.
+ * Called by {@link excludeOtherTestFiles}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param plan - Execution plan.
+ * @returns Diagnostic sentence naming test, Vitest root, root claim, optional config/project, and filter.
+ * @example listingDiagnosis('/repo', '/repo/a.test.ts', plan)
+ */
+function listingDiagnosis(
+  root: string,
+  testFile: string,
+  plan: NodeTestExecutionPlan,
+): string {
+  const extras = [
+    ...(plan.explicitConfig !== undefined
+      ? [`config: ${plan.explicitConfig.declaredPath}`]
+      : []),
+    ...(plan.explicitProject !== undefined
+      ? [`project: ${plan.explicitProject}`]
+      : []),
+  ]
+  const details = [`root claim: ${plan.summary.rootClaim}`, ...extras].join(
+    ', ',
+  )
+  return `node-test listed ${repositoryPosixPath(root, testFile)} from the Vitest root ${plan.summary.vitestRoot} (${details}) with the filter ${plan.filter}. The config's own root, dir or include may exclude the file.`
+}
+
+/**
+ * Builds the shared Vitest listing request base carrying identical `--config=` and `--project=` options for both listing passes.
+ * Called by {@link excludeOtherTestFiles}.
+ *
+ * @param program - Owned Vitest CLI.
+ * @param plan - Execution plan.
+ * @returns Request base without `excludes`.
+ * @example buildListingRequestBase(program, plan)
+ */
+function buildListingRequestBase(
+  program: string,
+  plan: NodeTestExecutionPlan,
+): Omit<ListVitestTestFilesRequest, 'excludes'> {
+  return {
+    program,
+    vitestRoot: plan.vitestRoot,
+    filter: plan.filter,
+    ...(plan.explicitConfig !== undefined
+      ? { config: plan.explicitConfig.realPath }
+      : {}),
+    ...(plan.explicitProject !== undefined
+      ? { project: plan.explicitProject }
+      : {}),
+  }
+}
+
+/**
+ * Runs the confirmation Vitest listing with `excludes` after re-verifying explicit `config` identity, requiring exactly 1 matching canonical file with exact `projectName` and zero other files.
+ * Called by {@link excludeOtherTestFiles} when the first listing returned extra files.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param plan - Execution plan.
+ * @param requestBase - Shared listing parameters.
+ * @param excludes - Escaped exclusion globs.
+ * @param listTestFiles - Owned Vitest listing function.
+ * @param refusal - Typed refusal factory.
+ * @example await confirmExcludedTestFiles(root, testFile, plan, requestBase, excludes, listTestFiles, refusal)
+ */
+async function confirmExcludedTestFiles(
+  root: string,
+  testFile: string,
+  plan: NodeTestExecutionPlan,
+  requestBase: Omit<ListVitestTestFilesRequest, 'excludes'>,
+  excludes: string[],
+  listTestFiles: ListVitestTestFiles,
+  refusal: (message: string) => StudyError,
+): Promise<void> {
+  // Re-verify explicit config and packageRoot identities before the confirmation listing invocation as well.
+  if (plan.explicitConfig !== undefined)
+    await verifyExplicitVitestConfigIdentity(
+      root,
+      testFile,
+      plan.explicitConfig,
+    )
+  if (plan.explicitPackageRoot !== undefined)
+    await verifyExplicitVitestPackageRootIdentity(
+      root,
+      testFile,
+      plan.explicitPackageRoot,
+    )
+  // Exclusion globs apply per Vitest project; only Vitest can confirm the cited file now runs alone.
+  const confirmed = await partitionListedTestFiles(
+    await listTestFiles({ ...requestBase, excludes }),
+    testFile,
+  )
+  if (confirmed.cited.length !== 1 || confirmed.others.length > 0)
+    throw refusal(
+      'Vitest still selects other test files after Codebook excluded them, so it cannot run only the cited file.',
+    )
+  assertListedProjectMatches(confirmed.cited[0]!, plan.explicitProject, refusal)
+}
+
+/**
+ * Returns escaped `--exclude` globs for every other file Vitest's substring filter would add, after Vitest confirms the cited file (and exact `projectName` when declared) then runs alone.
+ * Re-verifies `plan.explicitConfig` before each listing invocation and passes identical `--config=` and `--project=` flags to every listing.
  *
  * @param root - Canonical repository root.
  * @param testFile - Canonical absolute path of the cited test file.
- * @param plan - The execution plan: its Vitest root is the listing's working directory and its filter the cited file relative to it.
+ * @param plan - The execution plan.
  * @param program - Owned Vitest CLI.
  * @param listTestFiles - The owned Vitest file listing.
- * @throws When Vitest omits the cited file, lists it for several projects, adds too many files or still selects another file after exclusion.
- * @example
- * ```ts
- * await excludeOtherTestFiles('/repo', '/repo/src/a.test.ts', plan, program, list) // => ['/repo/copy/src/a.test.ts']
- * ```
+ * @throws When Vitest omits the cited file, lists it under a different project or several projects, adds too many files, or still selects another file after exclusion.
+ * @example await excludeOtherTestFiles('/repo', '/repo/src/a.test.ts', plan, program, list)
  */
 async function excludeOtherTestFiles(
   root: string,
@@ -288,12 +690,12 @@ async function excludeOtherTestFiles(
   program: string,
   listTestFiles: ListVitestTestFiles,
 ): Promise<string[]> {
-  const { vitestRoot, filter } = plan
-  const diagnosis = `node-test listed ${repositoryPosixPath(root, testFile)} from the Vitest root ${plan.summary.vitestRoot} (root claim: ${plan.summary.rootClaim}) with the filter ${filter}. The config's own root, dir or include may exclude the file.`
+  const diagnosis = listingDiagnosis(root, testFile, plan)
   const refusal = (message: string) =>
     new StudyError('INVALID_CONFIGURATION', message, diagnosis)
+  const requestBase = buildListingRequestBase(program, plan)
   const first = await partitionListedTestFiles(
-    await listTestFiles({ program, vitestRoot, filter, excludes: [] }),
+    await listTestFiles({ ...requestBase, excludes: [] }),
     testFile,
   )
   if (first.cited.length === 0)
@@ -304,21 +706,22 @@ async function excludeOtherTestFiles(
     throw refusal(
       `The cited test file belongs to ${first.cited.length} Vitest projects, so it would run more than once.`,
     )
+  assertListedProjectMatches(first.cited[0]!, plan.explicitProject, refusal)
   const otherFiles = [...new Set(first.others.map((entry) => entry.file))]
   if (otherFiles.length > NODE_TEST_EXCLUDED_FILE_LIMIT)
     throw refusal(
       `Vitest's file filter also selects ${otherFiles.length} other test files; Codebook excludes at most ${NODE_TEST_EXCLUDED_FILE_LIMIT}.`,
     )
   const excludes = otherFiles.map(literalGlob)
-  if (excludes.length === 0) return excludes
-  // Exclusion globs apply per Vitest project; only Vitest can confirm the cited file now runs alone.
-  const confirmed = await partitionListedTestFiles(
-    await listTestFiles({ program, vitestRoot, filter, excludes }),
-    testFile,
-  )
-  if (confirmed.cited.length !== 1 || confirmed.others.length > 0)
-    throw refusal(
-      'Vitest still selects other test files after Codebook excluded them, so it cannot run only the cited file.',
+  if (excludes.length > 0)
+    await confirmExcludedTestFiles(
+      root,
+      testFile,
+      plan,
+      requestBase,
+      excludes,
+      listTestFiles,
+      refusal,
     )
   return excludes
 }

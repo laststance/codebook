@@ -95,6 +95,9 @@ export async function buildPackage(
           bunInspectorBootstrap: 'extension/dist/bunInspectorBootstrap.js',
           // An `adapter: "bun-test"` test run preloads this bootstrap into the learner's `bun test` (`--preload`), so it sits beside the extension's bundle as well.
           bunTestBootstrap: 'extension/dist/bunTestBootstrap.js',
+          // An `adapter: "node-native"` test run imports this preload (`--import`) and loads this NDJSON reporter (`--test-reporter=`) into the learner's Node 24+ `node --test` process.
+          nodeNativeTestBootstrap: 'extension/dist/nodeNativeTestBootstrap.js',
+          nodeNativeTestReporter: 'extension/dist/nodeNativeTestReporter.js',
           // A node or tsx server run imports this preload into the learner's Node first (`node --import`), so it sits beside the extension's bundle as well.
           nodeRequestContext:
             'extension/dist/runtimeSupport/nodeRequestContext.js',
@@ -168,6 +171,8 @@ export async function buildPackage(
         'viteLauncher',
         'bunInspectorBootstrap',
         'bunTestBootstrap',
+        'nodeNativeTestBootstrap',
+        'nodeNativeTestReporter',
         'nodeRequestContext',
         'baselineTierOff',
       ]) {

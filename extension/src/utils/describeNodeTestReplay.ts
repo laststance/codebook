@@ -126,7 +126,7 @@ type NodeTestReplayTestName = {
  */
 const NODE_TEST_RUNNER_NAMES: Readonly<
   Partial<Record<NodeTestConfiguration['adapter'], string>>
-> = { 'bun-test': 'Bun test' }
+> = { 'bun-test': 'Bun test', 'node-native': 'Node test' }
 
 /**
  * Words what a test replay shows the learner outside its Save, so Saved studies, the Study pane and the Application pane read as the String catalog writes them; called by the Study workspace for each Saved studies row, by {@link projectNodeTestSection} for the Study pane's test replay section, and by {@link projectNodeTestApplication} for the Application pane.

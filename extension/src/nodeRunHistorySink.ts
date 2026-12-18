@@ -3,6 +3,7 @@ import {
   NODE_SERVER_HISTORY_UNAVAILABLE_PATH_LIMIT_CHARS,
   NODE_SERVER_OUTPUT_COALESCE_MS,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
+  REPLAY_DEBUG_TEXT_LIMIT_CHARS,
 } from './constants'
 import type { NodeRunWriterStop } from './nodeRunHistoryEvidence'
 import type {
@@ -11,6 +12,10 @@ import type {
 } from './nodeServerDebugger'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import { cutTextToLength } from './utils/cutTextToLength'
+import {
+  cutMaskedTextSafely,
+  secretSafeTruncationSuffix,
+} from './utils/formatMaskedBoundedText'
 import { hideTrailingRootPrefix } from './utils/hideTrailingRootPrefix'
 import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
 import { maskSavedFacts } from './utils/maskSavedFacts'
@@ -37,7 +42,7 @@ export type NodeRunHistorySinkInput<Writer extends NodeRunHistoryWriterPort> = {
   writer: Writer
   /** Hides the private roots of a text (the service's storage, the workspace, the home directory); applied to every recorded text before it is masked. */
   sanitize: (text: string) => string
-  /** Optional private-root hider without CLI-argument masking for verified repository-relative source paths (`stop.path`, `frame.source.name`); defaults to `sanitize`. */
+  /** Optional private-root hider without CLI-argument masking for verified non-runtime metadata (`stop.path`, `frame.source.name`, declared fact/unavailable keys, library metadata); defaults to `sanitize`. */
   hidePathRoots?: (text: string) => string
   /** The private roots behind `sanitize`, frozen for this run (the one snapshot the run's output stage and response sanitizer hide with too): a debugger text the capture cut inside a root is hidden by them, since `sanitize` cannot match a fragment. Every private root the service knows lies under the home root or is a workspace or storage root known at the start; a folder added mid-run is hidden from the next run on. */
   roots?: CauseRoots
@@ -222,11 +227,11 @@ export abstract class NodeRunHistorySinkBase<
     const hit = (this.hits.get(index) ?? 0) + 1
     this.hits.set(index, hit)
     const { column, frameName } = resolveServerStopFrame(read)
-    // The shape rules run here too, so a fact that did not come through the capture's masks is stored masked.
+    // The shape rules run here too, so a fact that did not come through the capture's masks is stored masked; declared fact keys use `hidePath` so short CLI args never corrupt them.
     const facts = maskSavedFacts(
       Object.fromEntries(
         read.facts.map((fact) => [
-          this.hide(`${fact.mode}:${fact.path}`),
+          this.hidePath(`${fact.mode}:${fact.path}`),
           this.hide(fact.display),
         ]),
       ),
@@ -249,31 +254,41 @@ export abstract class NodeRunHistorySinkBase<
       facts,
       unavailable: read.unavailable.map((path) => ({
         path: cutTextToLength(
-          this.hide(path),
+          this.hidePath(path),
           NODE_SERVER_HISTORY_UNAVAILABLE_PATH_LIMIT_CHARS,
         ),
         reason: 'The debugger could not read this required value at the stop.',
       })),
-      // The saved-history rule runs here too, so a snapshot that did not come through the capture is stored masked.
-      snapshot: maskSavedDebugSnapshot(
-        maskSnapshot(
-          read.snapshot,
-          (text) =>
-            // A text the capture cut inside a private root loses that fragment first: the hider only matches whole roots.
-            this.hide(
-              this.input.roots
-                ? hideTrailingRootPrefix(text, this.input.roots)
-                : text,
-            ),
-          (text) =>
-            this.hidePath(
-              this.input.roots
-                ? hideTrailingRootPrefix(text, this.input.roots)
-                : text,
-            ),
-        ),
+      // Apply saved-snapshot variable rules before root/CLI-arg masking so short CLI args cannot break secret variable-name detection and cannot be re-introduced by `maskSavedDebugSnapshot`'s default truncation suffix.
+      snapshot: maskSnapshot(
+        maskSavedDebugSnapshot(read.snapshot),
+        this.createBoundedSnapshotHider((text) => this.hide(text)),
+        this.createBoundedSnapshotHider((text) => this.hidePath(text)),
       ),
     })
+  }
+
+  /** Builds a bounded snapshot field masker that hides trailing root fragments, applies `mask`, and cuts expanded strings back within {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} using a secret-safe truncation suffix. */
+  private createBoundedSnapshotHider(
+    mask: (text: string) => string,
+  ): (text: string) => string {
+    const suffix = secretSafeTruncationSuffix(mask)
+    return (text: string): string => {
+      // A text the capture cut inside a private root loses that fragment first: the hider only matches whole roots.
+      const masked = mask(
+        this.input.roots
+          ? hideTrailingRootPrefix(text, this.input.roots)
+          : text,
+      )
+      return masked.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS
+        ? masked
+        : cutMaskedTextSafely(
+            masked,
+            REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+            suffix,
+            mask,
+          )
+    }
   }
 
   /** Hides private roots, then masks secrets, in one text. */
@@ -281,7 +296,7 @@ export abstract class NodeRunHistorySinkBase<
     return redactSecretText(this.input.sanitize(text))
   }
 
-  /** Hides private roots (without CLI-argument masking), then masks secrets, in one verified source path. */
+  /** Hides private roots (without CLI-argument masking), then masks secrets, in one verified source path or non-runtime metadata string. */
   protected hidePath(text: string): string {
     return redactSecretText(
       (this.input.hidePathRoots ?? this.input.sanitize)(text),

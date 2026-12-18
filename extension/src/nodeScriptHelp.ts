@@ -19,6 +19,13 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
 import { ERROR_RECOVERY, type ErrorCode } from './errors'
+import {
+  NODE_SCRIPT_ARG_MAX_CHARS,
+  NODE_SCRIPT_ARGS_MAX_BYTES,
+  NODE_SCRIPT_ARGS_MINIMUM_API,
+  NODE_SCRIPT_MAX_ARGS,
+  NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS,
+} from './nodeScriptArgsConstants'
 import { nodeScriptConfigSchema } from './nodeScriptConfigSchemas'
 import { nodeSampleStart } from './nodeServerHelp'
 
@@ -26,7 +33,7 @@ import { nodeSampleStart } from './nodeServerHelp'
 const secondsOf = (milliseconds: number) =>
   milliseconds / MILLISECONDS_PER_SECOND
 
-/** The three declarations the help shows: an ES module entry, a CommonJS entry with a second stop in a file it requires, and a script in a package below the root. None names a repository's own code; each is a shape to adapt. */
+/** The four declarations the help shows: an ES module entry, a CommonJS entry with a second stop in a file it requires, a script in a package below the root, and a Node 24 native TypeScript entry with bounded CLI args. None names a repository's own code; each is a shape to adapt. */
 const NODE_SCRIPT_HELP_SAMPLES = {
   esModuleEntry: nodeSampleStart(NODE_SCRIPT_PROFILE, {
     entry: 'scripts/check.mjs',
@@ -69,17 +76,29 @@ const NODE_SCRIPT_HELP_SAMPLES = {
     },
     inspections: [{ path: 'state', mode: 'value', required: true }],
   }),
+  nativeTypeScriptWithArgs: nodeSampleStart(NODE_SCRIPT_PROFILE, {
+    entry: 'scripts/verify.mts',
+    loader: 'node',
+    args: ['--check'],
+    source: {
+      path: 'scripts/verify.mts',
+      hash: '<hash from codebook_source of scripts/verify.mts>',
+      line: 8,
+      column: 3,
+    },
+    inspections: [{ path: 'summary', mode: 'value', required: true }],
+  }),
 } as const
 
 /** The codes a node-script run can answer with their own anchor in this help, and when each arises; the recovery of each is {@link ERROR_RECOVERY}'s, so the table cannot drift from `codebook://help/errors`. */
 const NODE_SCRIPT_CODES: readonly { code: ErrorCode; when: string }[] = [
   {
     code: 'NODE_SCRIPT_SOURCE_REFUSED',
-    when: "start: packageRoot, entry or a stop's file is missing or not a real path inside the opened repository (package-root, entry, stop-file), a TypeScript entry has no usable repository tsx (tsx-missing), a stop lies outside the package or the tsx resolves outside the repository (outside-package), a stop lies in node_modules (node-modules), or a sentence is not classified (source-refused)",
+    when: `start: packageRoot, entry or a stop's file is missing or not a real path inside the opened repository (package-root, entry, stop-file), a TypeScript entry using loader tsx has no usable repository tsx (tsx-missing; declare loader "node" explicitly for erasable TypeScript on Node 24+ without tsx), a stop lies outside the package or the tsx resolves outside the repository (outside-package), a stop lies in node_modules (node-modules), the complete redacted CLI args preview exceeds ${NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS} characters (args-preview-too-long), or a sentence is not classified (source-refused)`,
   },
   {
     code: 'INVALID_CONFIGURATION',
-    when: 'start: the strict schema refuses the declaration, for a port, request, environment, node option or argument, or a TypeScript entry declared with loader node (declare loader tsx)',
+    when: `start: the strict schema refuses the declaration, for a port, request, environment or node option, an unsupported loader, or args exceeding ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} characters per arg, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total or containing NUL/ASCII control characters`,
   },
   {
     code: 'BUSY',
@@ -204,7 +223,7 @@ function nodeScriptLibraryHelp() {
 }
 
 /**
- * Builds the body of `codebook://help/node-script`: the ordered walkthrough from `codebook_status` to saving, three samples, the script selection rule, the end fields and their precedence, the limits and the code table with its anchors.
+ * Builds the body of `codebook://help/node-script`: the ordered walkthrough from `codebook_status` to saving, four samples, the script selection rule, the end fields and their precedence, the limits and the code table with its anchors.
  * Called by {@link readResource}; it holds nothing about any repository.
  * @returns The JSON-serializable help.
  * @example
@@ -216,12 +235,14 @@ export function nodeScriptHelp() {
     minimumApi: NODE_SCRIPT_MINIMUM_API,
     minimumExtension: NODE_SCRIPT_MINIMUM_EXTENSION_VERSION,
     entry:
-      "Use codebook_start with profile node-script and one stable key to run the repository's own Node script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] <entry>` in packageRoot: no port, request, command, environment, node option or script argument can be declared. The script performs its real effects (files, databases, network); the learner confirms each run in the editor before anything is spawned.",
+      "Use codebook_start with profile node-script and one stable key to run the repository's own Node script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` in packageRoot with `shell: false`: no port, request, command, environment or node option can be declared. Optional bounded script `args` (since API " +
+      NODE_SCRIPT_ARGS_MINIMUM_API +
+      ') follow the verified entry verbatim; the script performs its real effects (files, databases, network) and the learner confirms each run (including redacted args) in the editor before anything is spawned.',
     configurationSchema: z.toJSONSchema(nodeScriptConfigSchema, {
       io: 'input',
     }),
     walkthrough: [
-      "codebook_status: copy instanceId; the node-script profile is ready when Node, ps and a supported system (not native Windows) are present, and each missing item is named. It needs no listener tool. The repository's tsx is checked at start, for a TypeScript entry only.",
+      'codebook_status: copy instanceId; the node-script profile is ready when Node, ps and a supported system (not native Windows) are present, and each missing item is named. It needs no listener tool. The repository\'s tsx is checked at start when loader is tsx (the default for TypeScript entries); declaring loader "node" explicitly runs erasable TypeScript on Node 24+ without tsx.',
       'codebook://help/node-script (this resource): the configuration schema, the samples and these steps.',
       "codebook_sources, then codebook_source for the entry and the files to stop in: copy each path and its hash, and choose the stop lines from numberedText. Each stop is a line the script runs, in the package's own source.",
       'codebook_publish_book: publish the article whose node cites the stop sources; copy bookId, revision and the node id.',
@@ -236,12 +257,19 @@ export function nodeScriptHelp() {
     library: nodeScriptLibraryHelp(),
     samples: NODE_SCRIPT_HELP_SAMPLES,
     supportedShape: [
-      'The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by `node`, optionally through the repository\'s own tsx (loader tsx for TypeScript, the default for a TypeScript entry; node for JavaScript). A TypeScript entry with loader node, and an entry beginning with "-", are refused.',
+      'The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by `node`, optionally through the repository\'s own tsx. Omitting `loader` defaults `.ts`/`.mts`/`.cts` to `"tsx"` and `.js`/`.mjs`/`.cjs` to `"node"`. Since API ' +
+        NODE_SCRIPT_ARGS_MINIMUM_API +
+        ', declaring `loader: "node"` explicitly on `.ts`, `.mts` or `.cts` runs erasable TypeScript natively on Node 24+ without requiring `node_modules/tsx` (and works together with `library` `registerHooks` `--import`). An entry beginning with "-" is always refused.',
+      'Under explicit `loader: "node"` on TypeScript, Node 24 strip-only mode rejects non-erasable TypeScript syntax (`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`, such as `enum` or parameter properties) and extensionless ESM relative imports with a non-zero exit: read the sanitized output tail and report Node\'s restriction truthfully without blaming Codebook (use `loader: "tsx"` when the repository installs `tsx`).',
+      `Since API ${NODE_SCRIPT_ARGS_MINIMUM_API}, optional bounded CLI \`args\` (at most ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} characters each, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total, no NUL or ASCII control characters) are appended verbatim after the verified \`<entry>\` with \`shell: false\` so trailing flag-like arguments never inject Node options. Every argument is shown redacted in the native **Run once?** confirmation modal (refused with \`NODE_SCRIPT_SOURCE_REFUSED\` reason \`args-preview-too-long\` if the complete redacted preview exceeds ${NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS} characters).`,
+      "Pre-spawn argument privacy: raw `args` are omitted from the start journal, public manifest, `configurationHash`, and persisted `node-scripts.v1/` headers (header format version 3 stores `argCount` only); sensitive and opaque positional argument values are masked before spawn across live stdout/stderr, `eventsUri`, `view()`, errors, debugger captures, and `events.jsonl`. Honesty limit: while paused in the live editor, the editor's native Variables view still shows runtime `process.argv`.",
       "The script's environment is Codebook's allowlist (PATH, HOME, locale and certificate variables); the restricted environment passes no secrets, and nothing is read from or written to a .env file by Codebook.",
       'Stops arm in the main process only; a child process the script starts is not debugged, and stopping the run ends the whole process group.',
     ],
     scriptSelection:
-      "The entry is the file a package.json script runs as exactly `node <file>` (or `tsx <file>` through the repository's own tsx), or a file the learner names. A script with node options, arguments, environment assignments or several commands (`&&`, `;`) cannot run as declared: say which single plain part can run, if any, and never invent an option or argument.",
+      "The entry is the file a package.json script runs as exactly `node <file>` (or `tsx <file>` through the repository's own tsx), optionally followed by literal script arguments (`args`, API " +
+      NODE_SCRIPT_ARGS_MINIMUM_API +
+      '), or a file the learner names. A script with node options before `<file>`, environment assignments or several commands (`&&`, `;`) cannot run as declared: say which single plain part can run, if any, and never invent a node option or unrequested argument.',
     end: {
       field:
         'nodeScript.end: { kind: "exited" | "signal" | "stopped" | "limit", exitCode?, signal?, exitUnknown?, limit?, stopsReached, stopsNeverReached, captureBudgetExhausted?, stopsNotObserved?, groupNotSignalled?, output: { tail, truncated } }',
@@ -261,7 +289,7 @@ export function nodeScriptHelp() {
         'groupNotSignalled (gone, replaced or unverifiable) says that Codebook sent no signal to the process group after the script exited, because the group was not confirmed as the one it started.',
         'stopsNeverReached is always present. Once the capture budget is spent, captureBudgetExhausted is true and the remaining declared stops are listed as stopsNotObserved, never as never reached.',
       ],
-      output: `stdout and stderr are recorded as printed; the restricted environment passes no secrets, so no value masking is promised and the chat repeats no secret it finds. Output stays open until both pipes close, or ${NODE_SERVER_EXIT_SETTLE_MS} ms after the exit.`,
+      output: `stdout and stderr are recorded as printed with sensitive/opaque declared \`args\` masked before spawn; the restricted environment passes no secrets, so no general secret masking beyond declared args and credential patterns is promised and the chat repeats no secret it finds. Output stays open until both pipes close, or ${NODE_SERVER_EXIT_SETTLE_MS} ms after the exit.`,
     },
     indexBases:
       'declaredStopIndex is zero-based (0 is the configuration source, then additionalStops in order); stopNumber is one-based; stopsReached, stopsNeverReached and stopsNotObserved list declaredStopIndex values; pauseGeneration grows with every pause and is part of the continuation arguments.',
@@ -270,10 +298,11 @@ export function nodeScriptHelp() {
       'A refusal before the spawn and a declined confirmation end the run with an error and no end; sideEffects is none.',
     ],
     limits: [
-      "One run of the repository's own script; no options, arguments, environment, stdin or port. Stops lie in the package's own source only (no node_modules: a published package is not the checked-out library).",
+      `One run of the repository's own script with optional bounded CLI \`args\` (at most ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} chars each, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total, no control chars); no node options, environment, stdin or port. Stops lie in the package's own source only (no node_modules: a published package is not the checked-out library).`,
       `The script's running time outside pauses is bounded at ${secondsOf(NODE_SCRIPT_RUN_TIMEOUT_MS)} s; pauses do not count. The shared run deadline is ${secondsOf(REPOSITORY_RUN_TIMEOUT_MS)} s (pauses count) and a pause longer than ${secondsOf(REPOSITORY_PAUSE_HOLD_TIMEOUT_MS)} s ends the run (PAUSE_HOLD_EXPIRED); a continuation answer waits at most about ${secondsOf(ACTIVE_TIMEOUT_MS).toFixed(0)} s and then reports the latest state, which you read again.`,
       `At most ${CONFIGURED_OBSERVATION_LIMIT} stops and ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} captured pauses per run.`,
       'The script does what it does: a run really changes whatever the script changes. The learner confirms each run in the editor; Replay never runs the script again.',
+      'Privacy and native TypeScript boundaries: live native Variables view still shows runtime `process.argv` while paused (only Codebook-recorded output, captures, events, errors and saved history mask sensitive/opaque args and omit raw `args` from disk). Explicit `loader: "node"` on `.ts`/`.mts`/`.cts` runs Node 24 strip-only TypeScript: non-erasable syntax (`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`, e.g. `enum`) and extensionless ESM imports fail in Node itself with a non-zero exit and output tail, not a Codebook error.',
     ],
     codes: NODE_SCRIPT_CODES.map(({ code, when }) => ({
       code,

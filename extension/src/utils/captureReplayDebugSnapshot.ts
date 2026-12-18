@@ -12,6 +12,7 @@ import {
   REPLAY_DEBUG_MAX_FRAMES,
   REPLAY_DEBUG_MAX_SCOPES,
   REPLAY_DEBUG_MAX_VARIABLES,
+  REPLAY_DEBUG_TEXT_LIMIT_CHARS,
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
   SECRET_SHAPE_SCAN_LIMIT_CHARS,
 } from '../constants'
@@ -23,6 +24,10 @@ import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 
 import { boundedClassNameOf } from './boundedClassNameOf'
 import { cutToSavedTextLimit } from './cutToSavedTextLimit'
+import {
+  cutMaskedTextSafely,
+  secretSafeTruncationSuffix,
+} from './formatMaskedBoundedText'
 import { isEngineInternalVariable } from './isEngineInternalVariable'
 import { isInsideFolder } from './isInsideFolder'
 import { maskSavedDebugSnapshot } from './maskSavedDebugSnapshot'
@@ -315,6 +320,123 @@ function savesNoValuesOf(
   return frameIndex === 0 && input.savesNoScopeValues === true
 }
 
+/**
+ * Builds the text shortener for one snapshot capture: strips terminal controls, masks credentials and known run secrets, and bounds the result to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} without splitting `[masked]` or re-introducing a masked short argument via the truncation suffix.
+ *
+ * Called by {@link captureReplayDebugSnapshot}.
+ *
+ * @param maskKnownText - Optional run-scoped masker for known secrets or CLI arguments.
+ * @returns Shortener that strips controls, masks secrets, and cuts safely to the saved text limit.
+ * @example
+ * createSnapshotTextShortener()('plain') // => 'plain'
+ */
+function createSnapshotTextShortener(
+  maskKnownText?: (text: string) => string,
+): (value: string) => string {
+  if (!maskKnownText) {
+    return (value: string): string =>
+      cutToSavedTextLimit(redactSecretText(stripTerminalControls(value)))
+  }
+  return (value: string): string => {
+    const plain = stripTerminalControls(value)
+    // Redact credential shapes before known-text masking so 1-char CLI args never split `Bearer ` or query keys, then run known-text masking before truncation so secrets straddling 4,096 chars leave no fragment.
+    const masked = redactSecretText(maskKnownText(redactSecretText(plain)))
+    if (masked.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS) return masked
+    const suffix = secretSafeTruncationSuffix(maskKnownText)
+    return cutMaskedTextSafely(
+      masked,
+      REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+      suffix,
+      maskKnownText,
+    )
+  }
+}
+
+/**
+ * Prepares a captured variable's value before {@link maskSavedDebugSnapshot} classifies raw variable names and types: withheld entries keep their raw mask or class name, values within the saved text limit stay uncorrupted by `maskKnownText` until post-classification masking, and values longer than {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} run `shorten` ahead of truncation so a known secret straddling the 4,096-character boundary leaves no partial fragment.
+ *
+ * Called by {@link captureReplayDebugSnapshot}'s `saveVariable`.
+ *
+ * @param plainVariable - The adapter variable with terminal controls already stripped from `value`.
+ * @param withheld - The withheld mask or class name, or `undefined` when saved normally.
+ * @param shorten - Known-text masking and secret-safe truncation helper.
+ * @returns The pre-classification value stored in `snapshot.variables`.
+ * @example
+ * preMaskVariableValue({ value: "'ok'", variablesReference: 0 }, undefined, (text) => text) // => "'ok'"
+ */
+function preMaskVariableValue(
+  plainVariable: {
+    value: string
+    type?: string | undefined
+    variablesReference: number
+  },
+  withheld: string | undefined,
+  shorten: (value: string) => string,
+): string {
+  if (withheld === REDACTION_MASK) return withheld
+  if (withheld !== undefined) return stripTerminalControls(withheld)
+  const preview = redactSecretText(previewValueOf(plainVariable))
+  return preview.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS
+    ? preview
+    : shorten(preview)
+}
+
+/**
+ * Shapes one captured scope entry without leaking internal capture fields into the strict snapshot schema.
+ *
+ * Called by {@link captureReplayDebugSnapshot}.
+ *
+ * @param name - Shortened scope label.
+ * @param captured - Captured variable indices and optional unavailability reason.
+ * @returns Schema-valid scope record.
+ * @example
+ * savedScopeOf('Local', { variables: [0] }) // => { name: 'Local', variables: [0] }
+ */
+function savedScopeOf(
+  name: string,
+  captured: { variables: number[]; unavailable?: string },
+): ReplayDebugSnapshot['frames'][number]['scopes'][number] {
+  return {
+    name,
+    variables: captured.variables,
+    ...(captured.unavailable !== undefined && {
+      unavailable: captured.unavailable,
+    }),
+  }
+}
+
+/**
+ * Applies known-text masking, secret redaction, and secret-safe length bounds to every saved variable field after {@link maskSavedDebugSnapshot} finishes classifying raw variable names and types.
+ *
+ * Why it exists: running `maskKnownText` on variable names or types before {@link maskSavedDebugSnapshot} corrupts names like `AWS_ACCOUNT_ID` or `accessToken` when a run passes short CLI arguments (`_`, `A`, `E`, `tok`). Called by {@link captureReplayDebugSnapshot}.
+ *
+ * @param snapshot - Snapshot already classified and redacted by {@link maskSavedDebugSnapshot}.
+ * @param shorten - Known-text masking and secret-safe truncation helper.
+ * @returns Snapshot copy with masked, length-bounded variable fields.
+ * @example
+ * maskSnapshotVariables(snapshot, (text) => text) // => snapshot with shortened variables
+ */
+function maskSnapshotVariables(
+  snapshot: ReplayDebugSnapshot,
+  shorten: (value: string) => string,
+): ReplayDebugSnapshot {
+  return {
+    ...snapshot,
+    variables: snapshot.variables.map((variable) => ({
+      ...variable,
+      name: shorten(variable.name),
+      value:
+        variable.value === REDACTION_MASK
+          ? REDACTION_MASK
+          : shorten(variable.value),
+      ...(variable.type === undefined ? {} : { type: shorten(variable.type) }),
+      ...(variable.unavailable === undefined
+        ? {}
+        : { unavailable: shorten(variable.unavailable) }),
+    })),
+  }
+}
+
 /** Called at a verified live pause to persist bounded values, never live DAP handles; stale pauses abort the whole capture. Only the stopped frame's local scopes are copied ({@link shouldCaptureReplayScope}), and a module evaluation's own module scope ({@link moduleScopePositionOf}). @example await captureReplayDebugSnapshot({ stack, verifiedSource, request, assertCurrent }) */
 export async function captureReplayDebugSnapshot(
   input: CaptureInput,
@@ -357,12 +479,7 @@ export async function captureReplayDebugSnapshot(
   const deadline = performance.now() + timeoutMs
   // Masks secrets before the cut, for every field: a secret straddling the cut would otherwise leave a fragment shorter than any pattern's minimum.
   // Terminal controls go first: js-debug colors a DOM node's preview with ANSI SGR codes (`\u001b[34m<button …`), which are display noise in a saved value and would otherwise split a secret pattern.
-  const shorten = (value: string) => {
-    const plain = stripTerminalControls(value)
-    return cutToSavedTextLimit(
-      redactSecretText(input.maskKnownText?.(plain) ?? plain),
-    )
-  }
+  const shorten = createSnapshotTextShortener(input.maskKnownText)
   const read = async (
     command: 'scopes' | 'variables',
     arguments_: Record<string, number>,
@@ -393,21 +510,28 @@ export async function captureReplayDebugSnapshot(
     depth: number,
     ancestors: Set<number>,
     parentName?: string,
-  ): Promise<{ variables: number[]; unavailable?: string }> => {
-    if (handle === 0) return { variables: [] }
+  ): Promise<{
+    variables: number[]
+    rawNames: string[]
+    unavailable?: string
+  }> => {
+    if (handle === 0) return { variables: [], rawNames: [] }
     if (ancestors.has(handle))
       return {
         variables: [],
+        rawNames: [],
         unavailable: 'Cyclic debugger reference was not expanded.',
       }
     if (depth >= maxDepth)
       return {
         variables: [],
+        rawNames: [],
         unavailable: 'Historical variable depth limit reached.',
       }
     if (snapshot.variables.length >= maxVariables)
       return {
         variables: [],
+        rawNames: [],
         unavailable: 'Historical variable count limit reached.',
       }
     try {
@@ -419,6 +543,7 @@ export async function captureReplayDebugSnapshot(
         }),
       )
       const variables: number[] = [],
+        rawNames: string[] = [],
         nextAncestors = new Set(ancestors).add(handle)
       // A member a neighbour names secret (`value` beside a secret `name`, the element after `Cookie`) is masked, and its children are never read.
       const maskedSiblings = findSecretSiblingIndexes(response.variables)
@@ -426,38 +551,43 @@ export async function captureReplayDebugSnapshot(
         if (snapshot.variables.length >= maxVariables)
           return {
             variables,
+            rawNames,
             unavailable: 'Historical variable count limit reached.',
           }
         const isMaskedSibling = maskedSiblings.has(position)
         const index = saveVariable(variable, parentName, isMaskedSibling)
         variables.push(index)
+        rawNames.push(variable.name)
         await expandVariable(index, variable, depth + 1, nextAncestors, {
           parentName,
           isMaskedSibling,
         })
       }
-      return { variables }
+      return { variables, rawNames }
     } catch (error) {
-      return { variables: [], unavailable: unavailable(error) }
+      return { variables: [], rawNames: [], unavailable: unavailable(error) }
     }
   }
-  /** Saves one adapter variable without its children and returns its index. */
+  /** Saves one adapter variable without its children and returns its index; raw variable names and types stay unmasked by `maskKnownText` until after {@link maskSavedDebugSnapshot}. */
   const saveVariable = (
     variable: PendingExpansion['variable'],
     parentName: string | undefined,
     isMaskedSibling: boolean,
   ): number => {
     // Redaction contract: a secret-named variable, or one a neighbour names secret, keeps its name and type but reads [masked]; a cookie or header store, a socket, a response and process.env keep their class name; their subtree is neither read nor saved. A parent whose preview shows a credential shape keeps only its class name; any other value is masked where a secret-named member shows in its preview or where it looks like a credential. Masking comes before shortening.
+    const plainVariable = {
+      ...variable,
+      value: stripTerminalControls(variable.value),
+    }
     const withheld = withheldVariableValue(
-      variable,
+      plainVariable,
       parentName,
       isMaskedSibling,
     )
-    const value = withheld ?? previewValueOf(variable)
     snapshot.variables.push({
-      name: shorten(variable.name),
-      value: withheld === REDACTION_MASK ? withheld : shorten(value),
-      type: variable.type && shorten(variable.type),
+      name: stripTerminalControls(variable.name),
+      value: preMaskVariableValue(plainVariable, withheld, shorten),
+      type: variable.type && stripTerminalControls(variable.type),
       children: [],
     })
     return snapshot.variables.length - 1
@@ -470,9 +600,13 @@ export async function captureReplayDebugSnapshot(
     ancestors: Set<number>,
     context: { parentName: string | undefined; isMaskedSibling: boolean },
   ): Promise<void> => {
+    const plainVariable = {
+      ...variable,
+      value: stripTerminalControls(variable.value),
+    }
     if (
       withheldVariableValue(
-        variable,
+        plainVariable,
         context.parentName,
         context.isMaskedSibling,
       ) !== undefined
@@ -493,18 +627,18 @@ export async function captureReplayDebugSnapshot(
       variable.name,
     )
     const saved = snapshot.variables[index]!
-    // A variable named env whose members are environment variable names is an alias of process.env: it keeps its class name, and the members just read are dropped again.
+    // A variable named env whose members are environment variable names is an alias of process.env: classify against raw unmasked child names so short CLI args never hide SCREAMING_SNAKE_CASE keys, then drop the read members.
     const asEnvironment = isEnvironmentAliasName(variable.name)
       ? withheldVariableValue(
-          variable,
+          plainVariable,
           context.parentName,
           context.isMaskedSibling,
-          nested.variables.map((child) => snapshot.variables[child]!.name),
+          nested.rawNames,
         )
       : undefined
     if (asEnvironment !== undefined) {
       snapshot.variables.length = firstChildIndex
-      saved.value = shorten(asEnvironment)
+      saved.value = stripTerminalControls(asEnvironment)
       saved.children = []
       saved.unavailable = undefined
       return
@@ -606,19 +740,15 @@ export async function captureReplayDebugSnapshot(
         if (isTopLevelFirst) {
           const shallow = await captureScopeShallow(scope.variablesReference)
           pending.push(...shallow.pending)
-          saved.scopes.push({
-            name: shorten(scope.name),
-            variables: shallow.variables,
-            ...(shallow.unavailable !== undefined && {
-              unavailable: shallow.unavailable,
-            }),
-          })
+          saved.scopes.push(savedScopeOf(shorten(scope.name), shallow))
           continue
         }
-        saved.scopes.push({
-          name: shorten(scope.name),
-          ...(await captureVariables(scope.variablesReference, 0, new Set())),
-        })
+        const captured = await captureVariables(
+          scope.variablesReference,
+          0,
+          new Set(),
+        )
+        saved.scopes.push(savedScopeOf(shorten(scope.name), captured))
       }
       // Every top-level value is kept before any is expanded; the expansions share what the budget leaves.
       for (const entry of pending)
@@ -635,6 +765,8 @@ export async function captureReplayDebugSnapshot(
   }
   input.assertCurrent()
   input.signal?.throwIfAborted()
-  // The saved-history rule runs once more over the whole tree, so the capture and every later reader mask the same shapes.
-  return replayDebugSnapshotSchema.parse(maskSavedDebugSnapshot(snapshot))
+  // The saved-history rule runs over raw variable names and types first, then known-text masking bounds every variable field so short CLI args never break secret-name or env-alias classification.
+  return replayDebugSnapshotSchema.parse(
+    maskSnapshotVariables(maskSavedDebugSnapshot(snapshot), shorten),
+  )
 }

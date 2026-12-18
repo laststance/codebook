@@ -20,15 +20,17 @@ export type NodeScriptHistoryHeaderInput = {
   declaredStops: NodeScriptHistoryHeader['declaredStops']
   sourceHashes: NodeScriptHistoryHeader['sourceHashes']
   repositoryRevision: NodeScriptHistoryHeader['repositoryRevision']
-  /** The library the run declares (API 1.33); its presence makes the history format 2. Only the declared identity: the build's results are journal events. */
+  /** The library the run declares (API 1.33); its presence makes a non-arg history format 2 (or stays on format 3 when combined with `argCount`). Only the declared identity: the build's results are journal events. */
   library?: NodeScriptHistoryLibrary
+  /** Number of bounded CLI arguments declared for the run (API 1.55); omitted when `0` or `undefined` so plain no-arg runs stay on format 1 (or format 2 with `library`), and a positive count stamps format 3 while raw argument values stay strictly in memory. */
+  argCount?: number
 }
 
 /**
- * Builds the header a node-script history starts with: the run's identity, the script (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision and the hashes of the declared sources. It has no request.
+ * Builds the header a node-script history starts with: the run's identity, the script (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision, the hashes of the declared sources, and optionally `library` and/or positive `argCount` (never raw CLI `args`). It has no request.
  * Called by {@link startNodeScriptHistory} just before the history starts.
  * @param input - The run's identity and prepared script.
- * @returns The header without its `formatVersion`, which the store stamps: format 2 when `library` is declared, else format 1.
+ * @returns The header without its `formatVersion`, which the store stamps: format 3 when `argCount > 0`, else format 2 when `library` is declared, else format 1.
  * @example buildNodeScriptHistoryHeader(input).entry // => 'scripts/seed.mjs'
  */
 export function buildNodeScriptHistoryHeader(
@@ -50,5 +52,8 @@ export function buildNodeScriptHistoryHeader(
     repositoryRevision: input.repositoryRevision,
     sourceHashes: input.sourceHashes,
     ...(input.library === undefined ? {} : { library: input.library }),
+    ...(input.argCount !== undefined && input.argCount > 0
+      ? { argCount: input.argCount }
+      : {}),
   }
 }

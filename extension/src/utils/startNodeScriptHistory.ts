@@ -8,6 +8,7 @@ import {
   buildNodeScriptHistoryHeader,
   type NodeScriptHistoryHeaderInput,
 } from './buildNodeScriptHistoryHeader'
+import { createCliArgSanitizer } from './maskRustBinArgValues'
 import { readRepositoryRevision } from './readRepositoryRevision'
 import type { CauseRoots } from './sanitizeCause'
 
@@ -19,6 +20,8 @@ type StartNodeScriptHistoryInput = {
   workspace: string
   /** The run's identity and prepared script; the workspace key and the revision are filled in here. */
   run: Omit<NodeScriptHistoryHeaderInput, 'workspaceKey' | 'repositoryRevision'>
+  /** Optional confirmed CLI arguments whose extracted sensitive values are masked across every persisted history entry; raw values are never written to disk. */
+  args?: readonly string[]
   /** Hides the private roots of a recorded text; built from the same frozen snapshot as `roots`. */
   hideRoots: (text: string) => string
   /** The private roots behind `hideRoots`, frozen for the run, so a text cut inside a root is hidden by the same set. */
@@ -48,6 +51,10 @@ export async function startNodeScriptHistory(
   const { repository } = input
   if (!repository)
     return { unavailable: 'learning storage is unavailable in this editor.' }
+  const sanitize =
+    input.args && input.args.length > 0
+      ? createCliArgSanitizer(input.hideRoots, input.args, input.workspace)
+      : input.hideRoots
   return NodeScriptHistoryRecorder.begin({
     start: async () =>
       repository.scriptHistories.start(
@@ -59,7 +66,8 @@ export async function startNodeScriptHistory(
       ),
     describeCause: input.describeCause,
     sink: {
-      sanitize: input.hideRoots,
+      sanitize,
+      hidePathRoots: input.hideRoots,
       roots: input.roots,
       onFault: input.onFault,
       onAppendFailed: input.onAppendFailed,

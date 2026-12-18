@@ -11,7 +11,6 @@ import {
 import {
   addNodeLoaderIssue,
   nodeEntrySchema,
-  nodeLoaderSchema,
   nodePackageRootSchema,
   nodeServerLoaderSchema,
   nodeServerPortSchema,
@@ -46,7 +45,7 @@ export const nodeAdditionalStopsSchema = z
  * @param configuration - The parsed declaration (entry, loader, stops and inspections).
  * @param context - The refinement context that receives the issues.
  */
-export function addNodeRunConfigurationIssues(
+function addNodeRunConfigurationIssues(
   configuration: Parameters<typeof addStopInspectionIssues>[0] &
     Parameters<typeof addNodeLoaderIssue>[0],
   context: z.RefinementCtx,
@@ -81,12 +80,7 @@ const CONTENT_TYPES = [
 ] as const
 
 // The launch fields moved to nodeLaunchSchemas (shared with the `apiServer` declaration); the node-script configuration still imports them from here.
-export {
-  nodeEntrySchema,
-  nodeLoaderSchema,
-  nodePackageRootSchema,
-  withDefaultNodeLoader,
-}
+export { nodeEntrySchema, nodePackageRootSchema, withDefaultNodeLoader }
 
 const SIGN_IN_FIELD_TEXT = `expected a non-empty string of at most ${NODE_SERVER_SIGN_IN_FIELD_LIMIT_CHARS} characters.`
 

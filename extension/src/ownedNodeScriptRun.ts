@@ -4,6 +4,7 @@ import {
   NODE_SCRIPT_RUN_WORDS,
   NODE_SERVER_EXIT_SETTLE_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
+  REPLAY_DEBUG_TEXT_LIMIT_CHARS,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
@@ -14,6 +15,7 @@ import {
   type NodeProcessRunDependencies,
   type OwnedNodeProcess,
 } from './nodeProcessRun'
+import { NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS } from './nodeScriptArgsConstants'
 import type { NodeScriptConfiguration } from './nodeScriptConfigSchemas'
 import type { NodeScriptHistorySink } from './nodeScriptHistorySink'
 import type {
@@ -25,12 +27,16 @@ import type {
   NodeScriptState,
   NodeScriptView,
 } from './nodeScriptRuntimeTypes'
+import type { NodeServerStopCapture } from './nodeServerDebugger'
 import type {
   OutputTerminalEditor,
   OutputTerminalPlacement,
 } from './nodeTestOutputTerminal'
+import type { ReplayDebugSnapshot } from './replayDebugSchemas'
+import type { NodeServerCapture } from './runtime'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
 import type { ProcessOutputEvent } from './utils/captureProcessOutput'
+import { causeRootsFor } from './utils/causeRootsFor'
 import { createLibraryBuildError } from './utils/createLibraryBuildError'
 import {
   describeNodeScriptEnd,
@@ -41,9 +47,21 @@ import {
   describeNodeScriptRefusal,
 } from './utils/describeNodeScriptRefusal'
 import { serverExitedError } from './utils/describeNodeServerRunFailure'
+import {
+  cutMaskedTextSafely,
+  secretSafeTruncationSuffix,
+} from './utils/formatMaskedBoundedText'
+import { formatCliArgsForModal } from './utils/formatRustBinArgsForModal'
+import { hideTrailingRootPrefix } from './utils/hideTrailingRootPrefix'
 import type { NodeServerExit } from './utils/launchNodeServer'
 import { libraryFactsView } from './utils/libraryFactsView'
 import type { RepositoryPackageCopy } from './utils/listRepositoryPackageCopies'
+import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
+import {
+  createCliArgKnownValueMask,
+  type CliArgKnownValueMask,
+} from './utils/maskRustBinArgValues'
+import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
 import { createNodeRunHistoryHooks } from './utils/nodeRunHistoryHooks'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import type { LibraryObservation } from './utils/readLibraryObservation'
@@ -51,7 +69,11 @@ import type { resolveNodeServerLaunch } from './utils/resolveNodeServerLaunch'
 import type { resolveNodeServerStops } from './utils/resolveNodeServerStops'
 import { RunChangeListeners } from './utils/RunChangeListeners'
 import { RunningTimeLimit } from './utils/runningTimeLimit'
-import type { CauseRoots } from './utils/sanitizeCause'
+import {
+  createRootHider,
+  hidePrivateRoots,
+  type CauseRoots,
+} from './utils/sanitizeCause'
 
 /** What the editor's confirmation dialog names, so the learner decides on exactly this script. */
 export type NodeScriptRunQuestion = {
@@ -60,6 +82,8 @@ export type NodeScriptRunQuestion = {
   entry: string
   /** The package folder the script runs in, repository-relative. */
   packageRoot: string
+  /** Complete, boundary-preserving, secret-redacted CLI arguments clause (`', N argument(s) [...]'`) from {@link formatCliArgsForModal}, omitted when no arguments are declared. */
+  argsPreview?: string
   /** A run with `library`: what the dialog adds, because the build runs the project's own scripts before the script starts. */
   library?: {
     /** The library's package name (the declared folder while the name is unknown). */
@@ -119,8 +143,13 @@ type NodeScriptRunInput = {
   citedSources: ConfiguredDescriptor['sources']
   /** The service's run id: named in the dialog, the debug session and the orphan record. */
   runId: string
-  /** Where the run reports what a saved script replay records; absent when no history started. */
+  /** Where the run reports what a saved script replay records; absent when no history started or when started lazily through {@link onConfirmed}. */
   history?: NodeScriptHistorySink
+  /** Optional lazy post-confirmation history starter called only after the learner clicks **Run once**, so Cancel / timeout / pre-confirmation refusal leaves zero `node-scripts.v1/` directory on disk. */
+  onConfirmed?: () =>
+    | Promise<NodeScriptHistorySink | undefined>
+    | NodeScriptHistorySink
+    | undefined
   /** The private roots hidden everywhere, frozen for this run. */
   privateRoots?: CauseRoots
   /** Where an unexpected failure points the chat to reconcile what the script did (the run's history resource). */
@@ -134,14 +163,25 @@ type NodeScriptRunInput = {
   dependencies: NodeScriptRunDependencies
 }
 
+/** Selects the best known package label for a declared `node-script` library across preparation phases. */
+function libraryPackageLabel(
+  facts: LibraryPackage['facts'] | undefined,
+  planPackage: string | undefined,
+  packageRoot: string,
+): string {
+  return facts?.package ?? planPackage ?? packageRoot
+}
+
 /**
  * Words what the script was seen to load for the run resource: a complete observation reports every count; an incomplete one reports only a positive (counts are lower bounds) and an unreadable one none, so a missing file never reads as "not loaded".
  * @param seen - The observation, or `undefined` until it was read.
+ * @param maskText - Run sanitizer applied to the runtime-observed `otherCopyPath` so CLI-arg-derived segments never surface in `view().library`.
  * @returns `observation` always, and the load facts the observation supports.
- * @example libraryObservationView(undefined) // => { observation: 'pending' }
+ * @example libraryObservationView(undefined, (text) => text) // => { observation: 'pending' }
  */
 function libraryObservationView(
   seen: LibraryObservation | undefined,
+  maskText: (text: string) => string,
 ): Pick<LibraryRunView, 'observation'> & Partial<LibraryRunView> {
   if (!seen) return { observation: 'pending' }
   const isComplete = seen.observation === 'complete'
@@ -153,13 +193,278 @@ function libraryObservationView(
     ...(isComplete || seen.otherCopyLoaded
       ? { publishedCopyLoaded: seen.otherCopyLoaded }
       : {}),
-    ...(seen.otherCopyPath ? { publishedCopyPath: seen.otherCopyPath } : {}),
+    ...(seen.otherCopyPath
+      ? { publishedCopyPath: maskText(seen.otherCopyPath) }
+      : {}),
   }
 }
 
 /** The pause holds, limits and failures that end a run by Codebook's own cause, and the core failures that are a script's own natural exit. */
 const CORE_EXIT_CODE = 'SERVER_EXITED'
 const CORE_PAUSE_HOLD_CODE = 'PAUSE_HOLD_EXPIRED'
+
+/** Masks one optional string field when present. */
+function maskOptionalText(
+  value: string | undefined,
+  maskText: (text: string) => string,
+): string | undefined {
+  return value === undefined ? undefined : maskText(value)
+}
+
+/**
+ * Hides private roots recursively across string values while keeping object keys verbatim, normalizing macOS `/private/tmp` <-> `/tmp` symlink aliases ahead of CLI-argument secret masking.
+ * Triggered when recording `node-script` event payloads in {@link OwnedNodeScriptRun} so object schema keys stay intact while string values are normalized.
+ *
+ * @param value - Structured value to normalize.
+ * @param hideRoots - Private root hider for the run.
+ * @returns Copy with string leaves normalized through `hideRoots` and object keys preserved.
+ * @example
+ * ```ts
+ * hideRootsDeep({ '/repo/label': '/repo/scripts/run.mts' }, (t) => t.replace('/repo', '<workspace>'))
+ * // => { '/repo/label': '<workspace>/scripts/run.mts' }
+ * ```
+ */
+function hideRootsDeep(
+  value: unknown,
+  hideRoots: (text: string) => string,
+): unknown {
+  if (typeof value === 'string') return hideRoots(value)
+  if (Array.isArray(value))
+    return value.map((entry) => hideRootsDeep(entry, hideRoots))
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [
+      key,
+      hideRootsDeep(entry, hideRoots),
+    ]),
+  )
+}
+
+/**
+ * Masks sensitive CLI argument values in one debugger frame while preserving verified `source.name` and SHA-256-sealed `source.text` so 1-char arguments never desync recorded source identities.
+ *
+ * @param frame - Captured replay stack frame.
+ * @param maskBoundedText - Bounded snapshot-field masker (already limited to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS}).
+ * @returns Frame copy with runtime strings masked, bounded, and source identity intact.
+ */
+function maskSnapshotFrame(
+  frame: ReplayDebugSnapshot['frames'][number],
+  maskBoundedText: (text: string) => string,
+): ReplayDebugSnapshot['frames'][number] {
+  return {
+    ...frame,
+    name: maskBoundedText(frame.name),
+    ...(frame.sourceUnavailable === undefined
+      ? {}
+      : { sourceUnavailable: maskBoundedText(frame.sourceUnavailable) }),
+    ...(frame.recordedLocation
+      ? {
+          recordedLocation: {
+            name: maskBoundedText(frame.recordedLocation.name),
+            ...(frame.recordedLocation.path === undefined
+              ? {}
+              : { path: maskBoundedText(frame.recordedLocation.path) }),
+          },
+        }
+      : {}),
+    ...(frame.unavailable === undefined
+      ? {}
+      : { unavailable: maskBoundedText(frame.unavailable) }),
+    scopes: frame.scopes.map((scope) => ({
+      ...scope,
+      name: maskBoundedText(scope.name),
+      ...(scope.unavailable === undefined
+        ? {}
+        : { unavailable: maskBoundedText(scope.unavailable) }),
+    })),
+  }
+}
+
+/**
+ * Classifies secret variable names, sibling records, and `process.env` aliases via {@link maskSavedDebugSnapshot} BEFORE masking sensitive CLI argument values across every frame, scope, nested variable, and limitation of a {@link ReplayDebugSnapshot}, preserving verified source text and paths and bounding every masked text field to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} with a secret-safe truncation suffix.
+ * Triggered on every captured debugger stop in {@link OwnedNodeScriptRun} before handing the snapshot to `view()` or the durable history sink.
+ *
+ * @param snapshot - Captured debugger snapshot.
+ * @param maskText - Root-hiding and CLI-argument masker.
+ * @param roots - Frozen private roots for hiding root fragments left at a truncation boundary.
+ * @returns Classified, masked, and length-bounded snapshot copy.
+ * @example
+ * ```ts
+ * // Masks runtime variable values (`"secret-1"`) while keeping SHA-256-verified `frame.source` intact:
+ * maskReplaySnapshotText(snapshot, (t) => t.replace('secret-1', '[masked]'), roots)
+ * // => { ...snapshot, frames: [{ ...frame, source: frame.source }], variables: [{ name: 'arg', value: '[masked]' }] }
+ * ```
+ */
+function maskReplaySnapshotText(
+  snapshot: ReplayDebugSnapshot,
+  maskText: (text: string) => string,
+  roots: CauseRoots,
+): ReplayDebugSnapshot {
+  // Run saved-snapshot variable classification on raw unmasked names BEFORE CLI-argument masking can rewrite identifiers such as `AWS_ACCOUNT_ID` or `accessToken`.
+  const redactedSnapshot = maskSavedDebugSnapshot(snapshot)
+  const suffix = secretSafeTruncationSuffix(maskText)
+  const maskBoundedText = (text: string): string => {
+    const masked = maskText(hideTrailingRootPrefix(text, roots))
+    return masked.length <= REPLAY_DEBUG_TEXT_LIMIT_CHARS
+      ? masked
+      : cutMaskedTextSafely(
+          masked,
+          REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+          suffix,
+          maskText,
+        )
+  }
+  return {
+    ...redactedSnapshot,
+    frames: redactedSnapshot.frames.map((frame) =>
+      maskSnapshotFrame(frame, maskBoundedText),
+    ),
+    variables: redactedSnapshot.variables.map((variable) => ({
+      ...variable,
+      name: maskBoundedText(variable.name),
+      value: maskBoundedText(variable.value),
+      ...(variable.type === undefined
+        ? {}
+        : { type: maskBoundedText(variable.type) }),
+      ...(variable.unavailable === undefined
+        ? {}
+        : { unavailable: maskBoundedText(variable.unavailable) }),
+    })),
+    limitations: redactedSnapshot.limitations.map(maskBoundedText),
+  }
+}
+
+/** Masks sensitive CLI argument values across one debugger stop capture before forwarding to `events.jsonl`, keeping declared `unavailable` inspection paths unmasked. */
+function maskStopCaptureText(
+  read: NodeServerStopCapture,
+  maskText: (text: string) => string,
+  roots: CauseRoots,
+): NodeServerStopCapture {
+  return {
+    ...read,
+    facts: read.facts.map((fact) => ({
+      ...fact,
+      display: maskText(fact.display),
+    })),
+    ...(read.frameName === undefined
+      ? {}
+      : { frameName: maskText(read.frameName) }),
+    snapshot: maskReplaySnapshotText(read.snapshot, maskText, roots),
+  }
+}
+
+/** Masks sensitive CLI argument values across one live `view().captures` entry while preserving verified `path`, `sourceHash`, and declared `unavailable` inspection metadata. */
+function maskCaptureViewText(
+  capture: NodeServerCapture,
+  argMask: CliArgKnownValueMask,
+  hideRoots: (text: string) => string,
+  roots: CauseRoots,
+): NodeServerCapture {
+  const maskText = (text: string): string => argMask.maskText(hideRoots(text))
+  return {
+    ...capture,
+    facts: Object.fromEntries(
+      Object.entries(capture.facts).map(([key, value]) => [
+        key,
+        typeof value === 'string'
+          ? maskText(value)
+          : maskLearnerSecretData(
+              hideRootsDeep(value, hideRoots),
+              argMask.values,
+            ),
+      ]),
+    ),
+    ...(capture.snapshot
+      ? { snapshot: maskReplaySnapshotText(capture.snapshot, maskText, roots) }
+      : {}),
+  }
+}
+
+/** Structured protocol metadata keys in `StudyError.details` that carry fixed enums, URIs, or limits rather than runtime script text and must stay intact even on 1-char CLI arguments. */
+const PRESERVED_ERROR_DETAIL_KEYS = new Set([
+  'sideEffects',
+  'confirmation',
+  'reason',
+  'trace',
+  'cleanup',
+  'maxChars',
+])
+
+/** Free-text runtime fields per `node-server.*` journal event type that may carry echoed CLI argument text; all structured protocol and launch fields stay verbatim even on 1-char CLI arguments. */
+const MASKED_EVENT_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  'node-server.failure': ['cause'],
+  'node-server.resume-refused': ['cause'],
+  'node-server.orphan-record-kept': ['cause'],
+  'node-server.output-surface-unavailable': ['cause'],
+  'node-server.learner-paused': ['reason'],
+  'node-server.output': ['text'],
+}
+
+/** Masks non-protocol fields of `StudyError.details` after hiding private roots, preserving structured protocol keys (`sideEffects`, `confirmation`, `reason`, `trace`, `cleanup`, `maxChars`). */
+function maskErrorDetails(
+  details: Record<string, unknown>,
+  argMask: CliArgKnownValueMask,
+  hideRoots: (text: string) => string,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(details).map(([key, value]) => {
+      if (PRESERVED_ERROR_DETAIL_KEYS.has(key)) return [key, value]
+      if (typeof value === 'string')
+        return [key, argMask.maskText(hideRoots(value))]
+      return [
+        key,
+        maskLearnerSecretData(hideRootsDeep(value, hideRoots), argMask.values),
+      ]
+    }),
+  )
+}
+
+/** Masks only free-text runtime fields of a `node-server.*` journal event after hiding private roots so macOS symlink aliases normalize before CLI arg matching while structured protocol fields stay verbatim. */
+function maskEventDetailWithArgs(
+  type: string,
+  detail: unknown,
+  argMask: CliArgKnownValueMask,
+  hideRoots: (text: string) => string,
+): unknown {
+  const fields = MASKED_EVENT_FIELDS[type]
+  if (!fields || typeof detail !== 'object' || detail === null) return detail
+  const next: Record<string, unknown> = {
+    ...(detail as Record<string, unknown>),
+  }
+  for (const field of fields) {
+    const value = next[field]
+    if (typeof value === 'string')
+      next[field] = argMask.maskText(hideRoots(value))
+    else if (value !== undefined)
+      next[field] = maskLearnerSecretData(
+        hideRootsDeep(value, hideRoots),
+        argMask.values,
+      )
+  }
+  return next
+}
+
+/** Masks sensitive CLI argument values in a post-spawn {@link StudyError}'s message, causeDetail, and non-protocol details after hiding private roots without altering error codes or structured protocol keys. */
+function maskStudyErrorWithArgs(
+  error: StudyError,
+  argMask: CliArgKnownValueMask,
+  hideRoots: (text: string) => string,
+): StudyError {
+  const maskText = (text: string): string => argMask.maskText(hideRoots(text))
+  const maskedMessage = maskText(error.message)
+  const maskedCause = maskOptionalText(error.causeDetail, maskText)
+  const maskedDetails = error.details
+    ? maskErrorDetails(error.details, argMask, hideRoots)
+    : undefined
+  return new StudyError(
+    error.code,
+    maskedMessage,
+    maskedCause,
+    error.recoveryOverride,
+    error.cause,
+    maskedDetails,
+  )
+}
 
 /**
  * The node-script run the service drives: it checks the script's source, asks the learner to confirm one run, launches the repository's script under the debugger, arms the declared stops, captures their hits and ends with the script's own exit, a limit Codebook enforces or `codebook_stop`.
@@ -172,6 +477,14 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   private readonly runningTime: RunningTimeLimit
   private readonly core: NodeProcessRun
   private readonly confirmAbort = new AbortController()
+  /** Private-root hider alone, used for confirmation modal previews where non-secret positional args must stay readable to the learner. */
+  private readonly privateRootHider: (text: string) => string
+  /** Pre-spawn CLI argument mask shared across streaming output, debugger captures, run views, errors, and journal events. */
+  private readonly argMask?: CliArgKnownValueMask
+  /** Active durable history sink, either supplied eagerly or opened lazily via `onConfirmed` after learner consent. */
+  private activeHistory?: NodeScriptHistorySink
+  /** Complete redacted CLI argument preview clause formatted before learner confirmation. */
+  private argsPreview = ''
   private confirmation?: NodeScriptConfirmation
   private cause?: NodeScriptEndCause
   /** The process's own exit event, once it fired. */
@@ -221,13 +534,29 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
 
   constructor(private readonly input: NodeScriptRunInput) {
     this.id = input.runId
+    this.activeHistory = input.history
+    const roots = input.privateRoots ?? causeRootsFor([], input.workspace)
+    this.privateRootHider = createRootHider(roots)
+    // Establish the fail-closed CLI argument mask BEFORE preparation or spawn so streaming stdout/stderr, debugger captures, events, views, and errors never leak raw sensitive arguments.
+    this.argMask = createCliArgKnownValueMask(
+      this.privateRootHider,
+      input.configuration.args ?? [],
+      input.workspace,
+      (bytes) => this.recordFromCore('node-server.output-withheld', { bytes }),
+    )
     const { clock } = input.dependencies
     this.runningTime = new RunningTimeLimit(
       NODE_SCRIPT_RUN_TIMEOUT_MS,
       clock,
       () => this.endWithLimit('running-time'),
     )
-    const historyHooks = createNodeRunHistoryHooks(input.history)
+    // Forward lazily through `this.activeHistory` so post-confirmation `onConfirmed` sinks receive stops and capture-budget notices.
+    const historyHooks = createNodeRunHistoryHooks({
+      stop: (elapsedMs, pause, generation, read) =>
+        this.activeHistory?.stop(elapsedMs, pause, generation, read),
+      markCaptureBudgetExhausted: () =>
+        this.activeHistory?.markCaptureBudgetExhausted(),
+    })
     this.core = new NodeProcessRun({
       workspace: input.workspace,
       runId: input.runId,
@@ -238,6 +567,13 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       privateRoots: input.privateRoots,
       dependencies: input.dependencies,
       notify: () => this.onCoreChange(),
+      ...(this.argMask
+        ? {
+            knownValues: this.argMask.knownValues,
+            // Normalize private roots (including macOS `/tmp` <-> `/private/tmp` symlink aliases) BEFORE CLI-arg masking so snapshot truncation at 4,096 chars never leaks a partial path tail.
+            maskKnownText: (text: string) => this.maskArgText(text),
+          }
+        : {}),
       options: {
         confirmEverySignalAfterNaturalExit: true,
         killFirstUnlessReleased: true,
@@ -251,7 +587,12 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         onProcessOutput: (event) => this.onScriptOutput(event),
         ...historyHooks,
         onStopCaptured: (elapsedMs, pause, generation, read) => {
-          historyHooks.onStopCaptured?.(elapsedMs, pause, generation, read)
+          historyHooks.onStopCaptured?.(
+            elapsedMs,
+            pause,
+            generation,
+            this.maskStopCapture(read),
+          )
           // The stop's verdict is in the stop ledger: the script's next stop is Codebook's again only after the run itself continues, so a learner's own Continue hands the keyboard back.
           this.setRequestWindow(false)
         },
@@ -259,6 +600,42 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         onStopped: () => this.outputTerminal.close(),
       },
     })
+  }
+
+  /** Hides private roots first and masks sensitive CLI argument values in a string when the run carries any. */
+  private maskArgText(text: string): string {
+    return this.argMask
+      ? this.argMask.maskText(this.privateRootHider(text))
+      : text
+  }
+
+  /** Masks sensitive CLI argument values across a stop capture before forwarding to `events.jsonl`. */
+  private maskStopCapture(read: NodeServerStopCapture): NodeServerStopCapture {
+    return this.argMask
+      ? maskStopCaptureText(
+          read,
+          (text) => this.maskArgText(text),
+          this.core.privateRoots(),
+        )
+      : read
+  }
+
+  /** Masks sensitive CLI argument values in a {@link StudyError} when the run carries any. */
+  private maskStudyError(error: StudyError): StudyError {
+    return this.argMask
+      ? maskStudyErrorWithArgs(error, this.argMask, this.privateRootHider)
+      : error
+  }
+
+  /** Masks sensitive CLI argument values in free-text runtime fields of journal event details (`eventsUri`) while keeping structured protocol fields intact. */
+  private maskEventDetail(type: string, detail: unknown): unknown {
+    if (!this.argMask || detail === undefined) return detail
+    return maskEventDetailWithArgs(
+      type,
+      detail,
+      this.argMask,
+      this.privateRootHider,
+    )
   }
 
   private get dependencies(): NodeScriptRunDependencies {
@@ -289,7 +666,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       detail.code === CORE_EXIT_CODE
     )
       return
-    this.input.record(type, detail)
+    this.input.record(type, this.maskEventDetail(type, detail))
   }
 
   /** The core changed: once its stop completed the run's end is known and reported. */
@@ -334,7 +711,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       failure.code === CORE_PAUSE_HOLD_CODE
     )
       return undefined
-    return this.withUnknownSideEffects(failure)
+    return this.maskStudyError(this.withUnknownSideEffects(failure))
   }
 
   /** A failure after the spawn: side effects are unknown, and the chat is pointed to the trace to reconcile from. */
@@ -356,6 +733,23 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
 
   view(): NodeScriptView {
     const snapshot = this.core.snapshot()
+    const captures = this.argMask
+      ? snapshot.captures.map((capture) =>
+          maskCaptureViewText(
+            capture,
+            this.argMask!,
+            this.privateRootHider,
+            this.core.privateRoots(),
+          ),
+        )
+      : snapshot.captures
+    const heldPause =
+      snapshot.heldPause && this.argMask
+        ? {
+            ...snapshot.heldPause,
+            reason: this.maskArgText(snapshot.heldPause.reason),
+          }
+        : snapshot.heldPause
     return {
       state: this.currentState(),
       confirmation: this.confirmation,
@@ -364,8 +758,8 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       stopsReached: snapshot.stopsReached,
       pauseGeneration: snapshot.pauseGeneration,
       pause: snapshot.pause,
-      heldPause: snapshot.heldPause,
-      captures: snapshot.captures,
+      heldPause,
+      captures,
       captureBudgetExhausted: snapshot.captureBudgetExhausted,
       runFailure: this.visibleFailure(),
       failedStops: snapshot.failedStops,
@@ -390,12 +784,17 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     if (!declared) return undefined
     const facts = this.preparedReported ? this.libraryPackage?.facts : undefined
     return {
-      package:
-        facts?.package ?? this.libraryPlan?.package ?? declared.packageRoot,
+      package: libraryPackageLabel(
+        facts,
+        this.libraryPlan?.package,
+        declared.packageRoot,
+      ),
       packageRoot: declared.packageRoot,
       prepared: facts !== undefined,
       ...(facts ? libraryFactsView(facts) : {}),
-      ...libraryObservationView(this.libraryObservation),
+      ...libraryObservationView(this.libraryObservation, (text) =>
+        this.maskArgText(text),
+      ),
       ...(this.libraryCleanup ? { cleanup: this.libraryCleanup } : {}),
     }
   }
@@ -412,6 +811,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       await this.checkSource()
       await this.askLearner()
       this.assertStillLive()
+      await this.openConfirmedHistory()
       // After the confirmation: a declined or stopped run reads nothing from the installed dependencies.
       await this.discloseInstalledCopies()
       this.assertStillLive()
@@ -441,8 +841,25 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       await this.closeOutputTerminalAfterPrepareFailure()
       // A library built for a script that never started is removed with the failure.
       if (!this.core.launched) await this.releaseLibrary()
-      throw this.core.launched ? this.afterSpawn(error) : error
+      throw this.normalizePrepareFailure(error)
     }
+  }
+
+  /** Opens durable script history lazily only after explicit learner consent when `onConfirmed` is wired, so Cancel / timeout / pre-confirmation refusal creates zero `node-scripts.v1/` folder on disk. */
+  private async openConfirmedHistory(): Promise<void> {
+    if (!this.input.onConfirmed) return
+    const sink = await this.input.onConfirmed()
+    this.assertStillLive()
+    this.activeHistory = sink
+  }
+
+  /** Marks post-spawn preparation failures as `sideEffects: unknown` and masks sensitive CLI arguments before rejecting `prepare()`; pre-spawn refusals never echo raw arguments and stay verbatim. */
+  private normalizePrepareFailure(error: unknown): unknown {
+    if (!this.core.launched) return error
+    const finalError = this.afterSpawn(error)
+    return finalError instanceof StudyError
+      ? this.maskStudyError(finalError)
+      : finalError
   }
 
   /** Remaining milliseconds of {@link NODE_SERVER_STOP_DEADLINE_MS} from `startedAtMs`, clamped at `0`. */
@@ -512,17 +929,23 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         workspace,
         configuration,
       )
-      // The library's resolve hook loads after the tsx loader.
-      return this.libraryPackage
-        ? { ...launch, libraryArguments: this.libraryPackage.nodeArguments }
-        : launch
+      const scriptArgs = configuration.args
+      return {
+        ...launch,
+        // The library's resolve hook loads after the tsx loader (or alone with loader: "node").
+        ...(this.libraryPackage
+          ? { libraryArguments: this.libraryPackage.nodeArguments }
+          : {}),
+        // Bounded script CLI arguments are appended verbatim after the verified `<entry>` with `shell: false`.
+        ...(scriptArgs && scriptArgs.length > 0 ? { scriptArgs } : {}),
+      }
     } catch (error) {
       throw describeNodeScriptRefusal(error)
     }
   }
 
   /**
-   * Checks everything that needs no process before the learner is asked, so a run that cannot start is never offered: the package root, entry, loader and stops resolve, and every stop lies in the package's own source.
+   * Checks everything that needs no process before the learner is asked, so a run that cannot start is never offered: the package root, entry, loader and stops resolve, every stop lies in the package's own source, and any declared CLI arguments fit the full redacted modal preview limit.
    * @throws `NODE_SCRIPT_SOURCE_REFUSED` (with `sideEffects: none`) or `SOURCE_CHANGED`.
    */
   private async checkSource(): Promise<void> {
@@ -531,6 +954,15 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       await this.resolveLaunch(),
     ]
     assertNodeScriptStopsInPackage(this.input.workspace, launch, stops)
+    this.argsPreview = formatCliArgsForModal(
+      this.input.configuration.args ?? [],
+      this.privateRootHider,
+      {
+        maxChars: NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS,
+        errorCode: 'NODE_SCRIPT_SOURCE_REFUSED',
+        nothingDoneMessage: 'Nothing was run.',
+      },
+    )
     this.examplePackageRoot = launch.packageRoot
   }
 
@@ -601,7 +1033,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     const facts = this.libraryPackage?.facts
     if (!facts) return
     // Reported once, before the script's own entries.
-    this.input.history?.libraryPrepared(this.core.elapsedSinceLaunchMs(), {
+    this.activeHistory?.libraryPrepared(this.core.elapsedSinceLaunchMs(), {
       package: facts.package,
       version: facts.version,
       packageRoot: facts.packageRoot,
@@ -718,6 +1150,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
             runId,
             entry: configuration.entry,
             packageRoot: configuration.packageRoot,
+            ...(this.argsPreview ? { argsPreview: this.argsPreview } : {}),
             ...(declared
               ? {
                   library: {
@@ -777,7 +1210,15 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       // An exit before the release never started the run: the preparation fails with the exit, and no end is reported.
       if (!this.released)
         this.core.failRun(
-          serverExitedError(fact, process.output(), this.input.workspace),
+          this.maskStudyError(
+            serverExitedError(
+              fact,
+              this.maskArgText(
+                hidePrivateRoots(process.output(), this.core.privateRoots()),
+              ),
+              this.input.workspace,
+            ),
+          ),
         )
       const closed = process.whenExited()
       let resolveSettle = (): void => undefined
@@ -813,13 +1254,14 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
 
   /** Journals and records one chunk of the script's output, mirroring it to the left editor terminal when open. */
   private onScriptOutput(event: ProcessOutputEvent): void {
-    this.outputTerminal.writeText(event.text)
-    this.input.history?.output(event.elapsedMs, event.channel, event.text)
-    this.input.record('node-server.output', {
+    const text = this.maskArgText(event.text)
+    this.outputTerminal.writeText(text)
+    this.activeHistory?.output(event.elapsedMs, event.channel, text)
+    this.recordFromCore('node-server.output', {
       sequence: event.sequence,
       elapsedMs: event.elapsedMs,
       channel: event.channel,
-      text: event.text,
+      text,
     })
   }
 
@@ -836,7 +1278,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         timeoutMs: NODE_SERVER_STOP_DEADLINE_MS,
       },
       privateRoots: this.core.privateRoots(),
-      record: (type, detail) => this.input.record(type, detail),
+      record: (type, detail) => this.recordFromCore(type, detail),
     })
   }
 
@@ -848,7 +1290,9 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     } catch (error) {
       // A continuation that failed leaves the thread where it was, so a later resume is the learner's.
       this.setRequestWindow(false)
-      throw error
+      throw error instanceof StudyError && this.core.launched
+        ? this.maskStudyError(error)
+        : error
     }
   }
 
@@ -890,32 +1334,49 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
    * Called whenever the core changes.
    */
   private finalizeIfStopped(): void {
+    if (this.core.lifecycle !== 'stopped') return
     // The run is over: the debugger's ownership window closes so a later pause of the learner stays theirs.
-    if (this.core.lifecycle === 'stopped' && !this.didCloseWindow) {
+    if (!this.didCloseWindow) {
       this.didCloseWindow = true
       this.setRequestWindow(false)
     }
-    if (this.libraryPackage && this.core.lifecycle === 'stopped') {
-      // A library whose script never started is released here.
-      if (!this.core.launched) void this.releaseLibrary()
-      // A launched run that failed visibly still reads the observation and appends it before the release (D24).
-      else if (this.visibleFailure()) this.endLibraryRun(undefined)
-    }
-    if (
-      this.end ||
-      this.libraryEnding ||
-      this.core.lifecycle !== 'stopped' ||
-      !this.core.launched
-    )
+    this.releaseLibraryOnStop()
+    const launched = this.core.launched
+    if (this.end || this.libraryEnding || !launched || this.visibleFailure())
       return
-    if (this.visibleFailure()) return
+    const view = this.buildEndView(launched)
+    if (this.libraryPackage) {
+      this.endLibraryRun(view)
+      return
+    }
+    this.end = view
+    const { output: _output, ...historyEnd } = view
+    this.activeHistory?.end(this.core.elapsedSinceLaunchMs(), historyEnd)
+  }
+
+  /** Releases an unlaunched library or finishes library observation when a launched library run ended with a visible failure. */
+  private releaseLibraryOnStop(): void {
+    if (!this.libraryPackage) return
+    // A library whose script never started is released here.
+    if (!this.core.launched) void this.releaseLibrary()
+    // A launched run that failed visibly still reads the observation and appends it before the release (D24).
+    else if (this.visibleFailure()) this.endLibraryRun(undefined)
+  }
+
+  /** Builds the completed run's end view after masking sensitive CLI arguments ahead of tail truncation. */
+  private buildEndView(launched: OwnedNodeProcess): NodeScriptEndView {
     const cause =
       this.cause ??
       (this.core.runFailure?.code === CORE_PAUSE_HOLD_CODE
         ? ({ kind: 'limit', limit: 'pause-hold' } as const)
         : undefined)
     const accounting = this.core.captureAccounting()
-    const view = describeNodeScriptEnd({
+    const roots = this.core.privateRoots()
+    // Mask both raw and root-hidden CLI argument forms BEFORE `describeNodeScriptEnd` truncates to 4,096 bytes so truncation never splits an unmasked sentinel.
+    const maskedOutput = this.maskArgText(
+      hidePrivateRoots(launched.output(), roots),
+    )
+    return describeNodeScriptEnd({
       cause,
       exit: this.exit,
       declaredStopIndices: this.core
@@ -924,16 +1385,9 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       stopsReached: accounting.stopsReached,
       captureBudgetExhausted: accounting.captureBudgetExhausted,
       groupNotSignalled: this.core.unsignalledGroup(),
-      output: this.core.launched.output(),
-      roots: this.core.privateRoots(),
+      output: maskedOutput,
+      roots,
     })
-    if (this.libraryPackage) {
-      this.endLibraryRun(view)
-      return
-    }
-    this.end = view
-    const { output: _output, ...historyEnd } = view
-    this.input.history?.end(this.core.elapsedSinceLaunchMs(), historyEnd)
   }
 
   /**
@@ -958,7 +1412,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
             observation: 'unreadable',
           }))
         this.libraryObservation = seen
-        this.input.history?.libraryObserved(elapsedMs, {
+        this.activeHistory?.libraryObserved(elapsedMs, {
           loaded: seen.loaded,
           loadCount: seen.loadCount,
           otherCopyLoaded: seen.otherCopyLoaded,
@@ -969,7 +1423,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         })
         if (view) {
           const { output: _output, ...historyEnd } = view
-          this.input.history?.end(elapsedMs, historyEnd)
+          this.activeHistory?.end(elapsedMs, historyEnd)
         }
       } catch {
         // A step that threw must not keep the end or the folder: the finally below completes the ending.
@@ -997,6 +1451,17 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       this.stopTerminalClose = undefined
   }
 
+  /** Stops the process core and masks sensitive CLI arguments in any post-spawn `StudyError` raised while stopping. */
+  private async stopCoreMasked(): Promise<void> {
+    try {
+      await this.core.stop()
+    } catch (error) {
+      throw error instanceof StudyError && this.core.launched
+        ? this.maskStudyError(error)
+        : error
+    }
+  }
+
   async stop(): Promise<void> {
     // A script that already ended, or a limit already under way, keeps its own cause.
     if (!this.cause && this.exit === undefined && !this.end)
@@ -1007,7 +1472,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     this.disclosureAbort.abort()
     // A stop that finds the library building waits for the build's own ending within the stop bound.
     await this.waitForBuild()
-    await this.core.stop()
+    await this.stopCoreMasked()
     await this.closeOutputTerminalBounded(attemptStartedAtMs)
     this.finalizeIfStopped()
     await this.libraryEnding

@@ -23,6 +23,10 @@ import {
 import { buildStructuredHistorySealSchema } from './historySealSchemas'
 import { studyIdSchema } from './legacyStudySchemas'
 import {
+  NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION,
+  NODE_SCRIPT_MAX_ARGS,
+} from './nodeScriptArgsConstants'
+import {
   nodeRunDeclaredStopsSchema,
   nodeRunEntryBase,
   nodeRunOutputEntrySchema,
@@ -72,8 +76,8 @@ const nodeScriptHistoryLibrarySchema = z.strictObject({
 })
 
 /**
- * The header of a node-script history: the run's identity, its question, the script it ran (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision and the hashes of the declared sources. It has no request.
- * Format 1 (a run without `library`) has no `library`; format 2 (a run with `library`) requires the declared identity. A header above 2 fails, so an older reader of a newer history neither lists nor deletes it.
+ * The header of a node-script history: the run's identity, its question, the script it ran (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision and the hashes of the declared sources. It has no request and never stores raw CLI `args`.
+ * Format 1 (a run without `library` or `args`) has neither `library` nor `argCount`; format 2 (a run with `library` and no `args`) requires `library`; format 3 (a run with bounded `args`, optionally also `library`) stores `argCount` only and omits raw argument values. A header above 3 fails, so an older reader of a newer history neither lists nor deletes it.
  * @example nodeScriptHistoryHeaderSchema.parse({ formatVersion: 1, profile: 'node-script', … })
  */
 export const nodeScriptHistoryHeaderSchema = z
@@ -86,6 +90,14 @@ export const nodeScriptHistoryHeaderSchema = z
       formatVersion: z.literal(NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION),
       ...nodeScriptHistoryHeaderShape,
       library: nodeScriptHistoryLibrarySchema,
+    }),
+    z.strictObject({
+      formatVersion: z.literal(NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION),
+      ...nodeScriptHistoryHeaderShape,
+      /** Count of bounded CLI arguments passed to the script (at least 1; runs with 0 args stay on format 1 or 2); raw values stay in memory only and are never written to disk. */
+      argCount: z.number().int().min(1).max(NODE_SCRIPT_MAX_ARGS),
+      /** Optional declared library identity when a script run declares both `library` and `args`. */
+      library: nodeScriptHistoryLibrarySchema.optional(),
     }),
   ])
   .refine(
@@ -212,11 +224,66 @@ export type NodeScriptHistoryEntry = z.infer<
 export type NodeScriptHistoryLibrary = z.infer<
   typeof nodeScriptHistoryLibrarySchema
 >
-/** A header before the store stamps its `formatVersion`: with `library` the store writes format 2, without it format 1. */
+/** A header before the store stamps its `formatVersion`: with `argCount > 0` the store writes format 3, else with `library` format 2, else format 1. */
 export type NodeScriptHistoryHeaderDraft = Omit<
   Extract<NodeScriptHistoryHeader, { formatVersion: 1 }>,
   'formatVersion'
-> & { library?: NodeScriptHistoryLibrary }
+> & {
+  library?: NodeScriptHistoryLibrary
+  argCount?: number
+}
+
+/**
+ * Selects the persisted `formatVersion` for a `node-script` history header draft: format 3 when `argCount > 0`, else format 2 when `library` is present, else format 1 (keeping older Codebook builds able to read plain and library-only histories).
+ *
+ * Why it exists: keeps format-version selection single-sourced for `nodeScriptStorageDescriptor.stampHeader` and header tests.
+ * Called by `nodeScriptStorageDescriptor.stampHeader`.
+ *
+ * @param input - Header draft with optional `argCount` and `library`.
+ * @returns `1`, `2`, or `3`.
+ * @example
+ * ```ts
+ * nodeScriptHistoryHeaderFormatOf({ argCount: 2 }) // => 3
+ * ```
+ */
+export function nodeScriptHistoryHeaderFormatOf(input: {
+  library?: unknown
+  argCount?: unknown
+}):
+  | typeof NODE_SCRIPT_HISTORY_FORMAT_VERSION
+  | typeof NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION
+  | typeof NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION {
+  if (typeof input.argCount === 'number' && input.argCount > 0)
+    return NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION
+  if (input.library !== undefined)
+    return NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION
+  return NODE_SCRIPT_HISTORY_FORMAT_VERSION
+}
+
+/**
+ * Reports whether a parsed `node-script` history header declares a checked-out library and therefore permits `library.prepared` / `library.observed` journal entries (format 2, or format 3 with `library`).
+ *
+ * Why it exists: format 3 supports runs combining `library` with bounded CLI `args`, so journal rules and replay correspondence must recognize both format 2 and format 3+`library`.
+ * Called by `nodeServerJournalRules` and `describeLibraryCorrespondence`.
+ *
+ * @param header - Parsed header (or subset carrying `formatVersion` and optional `library`).
+ * @returns `true` when the header declares a library.
+ * @example
+ * ```ts
+ * nodeScriptHeaderSupportsLibrary({ formatVersion: 3, library: { package: 'x', packageRoot: 'packages/x' } }) // => true
+ * ```
+ */
+export function nodeScriptHeaderSupportsLibrary(header: {
+  formatVersion?: number
+  library?: NodeScriptHistoryLibrary
+}): boolean {
+  if (header.formatVersion === NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION)
+    return true
+  return (
+    header.formatVersion === NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION &&
+    header.library !== undefined
+  )
+}
 /** The `library.prepared` entry of a format 2 script journal. */
 export type NodeScriptLibraryPreparedEntry = z.infer<
   typeof nodeScriptLibraryPreparedEntrySchema

@@ -267,22 +267,40 @@ export async function settle(times = 3): Promise<void> {
 }
 
 /**
- * Waits until the run's view satisfies a condition, by listening to its changes.
+ * Waits until the run's view satisfies a condition, by listening to its changes within a bounded deadline and always disposing the subscription on resolution or timeout.
  * @param harness - The harness under test.
  * @param condition - Reads the view.
+ * @param description - Unmet condition description included in timeout failures.
+ * @param timeoutMs - Maximum wait duration in milliseconds (defaults to 5,000 ms).
  * @returns The view that satisfied it.
- * @example await until(harness, (view) => view.state === 'ended')
+ * @example await until(harness, (view) => view.state === 'ended', 'script run to end')
  */
 export function until(
   harness: ScriptHarness,
   condition: (view: ReturnType<NodeScriptRuntime['view']>) => boolean,
+  description = 'script run view condition',
+  timeoutMs = 5_000,
 ): Promise<ReturnType<NodeScriptRuntime['view']>> {
   const current = harness.run.view()
   if (condition(current)) return Promise.resolve(current)
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      subscription.dispose()
+      reject(
+        new Error(
+          `Timed out after ${timeoutMs} ms waiting for ${description} (last state: ${harness.run.view().state}).`,
+        ),
+      )
+    }, timeoutMs)
     const subscription = harness.run.onDidChange(() => {
+      if (settled) return
       const view = harness.run.view()
       if (!condition(view)) return
+      settled = true
+      clearTimeout(timer)
       subscription.dispose()
       resolve(view)
     })

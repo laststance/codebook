@@ -47,7 +47,6 @@ const FAST = {
   WIKI_UPDATE_WATCH_POLL_MS: 10,
   WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS: 50,
   WIKI_CHAT_SESSION_START_TIMEOUT_MS: 120,
-  WIKI_CURSOR_TERMINATION_GRACE_MS: 60,
   LLM_WIKI_REFRESH_DEBOUNCE_MS: 20,
 } as const
 
@@ -639,6 +638,7 @@ test('Remove Devin Desktop Setup aborts an in-flight Devin Wiki skill step befor
   // Part B: skill step hangs past grace -> removal warns and removes nothing
   let releaseHungStep: (() => void) | undefined
   const hungProject = await openDevinProject(context, {
+    constants: { WIKI_CURSOR_TERMINATION_GRACE_MS: 60 },
     devinSkill: {
       verify: () =>
         new Promise<void>((resolve) => {
@@ -1242,16 +1242,37 @@ test('a timed-out Devin Local command reports stalled reload guidance for both U
     'Update anyway reaches handOffPanelWikiRun and reports stalled reload guidance',
     6_000,
   )
-  // CodeRabbit PR #457 Major: panel-guard refusal after Update anyway must restore the taken-over reservation on disk with its original watchEndedAtMs rather than deleting it
+  // CodeRabbit PR #457 Major: panel-guard refusal after Update anyway must restore the taken-over reservation on disk with its original watchEndedAtMs rather than deleting it (finishWikiUpdate shows the error notice before awaiting settleWikiRunMarker)
+  let markerAfterRetry:
+    { watchEndedAtMs?: number; editorHost?: string } | undefined
+  await waitUntil(
+    async () => {
+      if (!(await exists(project.markerPath))) return false
+      try {
+        const parsed = JSON.parse(
+          await readFile(project.markerPath, 'utf8'),
+        ) as {
+          watchEndedAtMs?: number
+          editorHost?: string
+        }
+        if (parsed.watchEndedAtMs === markerBeforeRetry.watchEndedAtMs) {
+          markerAfterRetry = parsed
+          return true
+        }
+      } catch {
+        // Retry if read hits an in-flight atomic write.
+      }
+      return false
+    },
+    'taken-over reservation restored on disk after panel-guard refusal',
+    6_000,
+  )
   assert.equal(await exists(project.markerPath), true)
-  const markerAfterRetry = JSON.parse(
-    await readFile(project.markerPath, 'utf8'),
-  ) as { watchEndedAtMs?: number; editorHost?: string }
   assert.equal(
-    markerAfterRetry.watchEndedAtMs,
+    markerAfterRetry?.watchEndedAtMs,
     markerBeforeRetry.watchEndedAtMs,
   )
-  assert.equal(markerAfterRetry.editorHost, 'devin')
+  assert.equal(markerAfterRetry?.editorHost, 'devin')
 
   // Act 3: settling the deferred command restores ordinary Browser Q&A access, while this window still remembers the prior stopped-watch reservation (refusing a plain Update with Update anyway)
   shouldStallSend = false

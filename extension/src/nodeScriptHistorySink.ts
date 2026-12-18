@@ -109,9 +109,9 @@ export class NodeScriptHistorySinkImpl
     this.guard(() => {
       if (this.ended) return
       const { installedVersion, ...rest } = facts
-      // Every recorded text is hidden of private roots, then cut to its schema bound so one long value never fails the whole history.
+      // Every verified library metadata field hides private roots without CLI-argument masking, then cuts to its schema bound so one long value never fails the history.
       const text = (value: string, limit: number): string =>
-        cutTextToLength(this.hide(value), limit)
+        cutTextToLength(this.hidePath(value), limit)
       return this.input.writer.appendLibraryPrepared({
         ...rest,
         package: text(facts.package, NODE_SCRIPT_LIBRARY_PACKAGE_LIMIT_CHARS),
@@ -140,7 +140,7 @@ export class NodeScriptHistorySinkImpl
       const { otherCopyPath, ...rest } = facts
       return this.input.writer.appendLibraryObserved({
         ...rest,
-        // The other copy's path is hidden of private roots like every recorded text.
+        // The other copy's path is runtime-observed and may carry CLI-argument segments, so apply the full CLI-arg/secret/root sanitizer while libraryPrepared preserves verified package identifiers.
         ...(otherCopyPath === undefined
           ? {}
           : {

@@ -1,6 +1,7 @@
-import type {
-  NodeScriptHistoryEntry,
-  NodeScriptHistoryHeader,
+import {
+  nodeScriptHeaderSupportsLibrary,
+  type NodeScriptHistoryEntry,
+  type NodeScriptHistoryHeader,
 } from '../nodeScriptHistorySchemas'
 
 import { describeLibraryObservation } from './describeLibraryObservation'
@@ -20,7 +21,7 @@ export function describeLibraryCorrespondence(
   header: NodeScriptHistoryHeader,
   entries: readonly NodeScriptHistoryEntry[],
 ): string | undefined {
-  if (header.formatVersion !== 2) return undefined
+  if (!nodeScriptHeaderSupportsLibrary(header)) return undefined
   const prepared = entries.find((entry) => entry.type === 'library.prepared')
   // A run that stopped before its pack recorded nothing to state.
   if (!prepared) return undefined

@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { readFile, realpath, rm } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import {
+  basename,
+  isAbsolute,
+  join,
+  normalize,
+  relative,
+  resolve,
+} from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
@@ -21,6 +30,7 @@ import {
   NODE_TEST_EXIT_PROBE_MS,
   NODE_TEST_LISTING_PHASE_TIMEOUT_MS,
   NODE_TEST_STACK_LEVELS,
+  REDACTION_MASK,
 } from './constants'
 import {
   NODE_TEST_BUN_FAILED_RECOVERY,
@@ -28,6 +38,19 @@ import {
   StudyError,
 } from './errors'
 import type { NodeTestConfiguration } from './nodeTestConfigSchemas'
+import {
+  NODE_NATIVE_TEST_BOOTSTRAP,
+  NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
+  NODE_NATIVE_TEST_REPORTER,
+  NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
+  NODE_NATIVE_TEST_WINDOW_READ_TIMEOUT_MS,
+  NODE_TEST_NODE_NATIVE_FAILED_RECOVERY,
+  nodeNativeTestWindowExpression,
+  severalNodeNativeTestsEnteredText,
+  unconfirmedNodeNativeTestWindowText,
+  type NodeNativeTestWindow,
+  type NodeNativeTestWindowPhase,
+} from './nodeTestNativeConstants'
 import {
   NodeTestOutputTerminal,
   type OutputTerminalPlacement,
@@ -38,6 +61,7 @@ import {
 } from './ownedRepositoryBreakpoint'
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { NodeTestRuntime } from './runtime'
+import { BASELINE_TIER_OFF_PRELOAD } from './runtimeSupport/baselineTierOffPath'
 import {
   BUN_TEST_CALLBACK_APART_MARKER,
   bunTestHoldReachedExpression,
@@ -45,9 +69,11 @@ import {
   bunTestWindowExpression,
   type BunTestWindow,
 } from './runtimeSupport/bunTestHold'
+import type { Cdp } from './runtimeSupport/cdp'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { RESUME_COMMANDS } from './runtimeSupport/constants'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
+import { CdpRequestTimeoutError } from './runtimeSupport/utils/cdpRequestTimeoutError'
 import { sha256 } from './runtimeSupport/utils/sha256'
 import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
@@ -81,8 +107,8 @@ import {
 } from './utils/openRunOutputTerminal'
 import { PausedSessions } from './utils/pausedSessions'
 import type {
+  NodeTestAnyRunPlan,
   NodeTestExecutionPlan,
-  NodeTestRunPlan,
 } from './utils/planNodeTestExecution'
 import {
   prepareBunTestLaunch,
@@ -90,8 +116,18 @@ import {
   verifyBunTestWorkingFolder,
   type PreparedBunTestLaunch,
 } from './utils/prepareBunTestLaunch'
-import { prepareNodeTestLaunch } from './utils/prepareNodeTestLaunch'
-import type { PreparedNodeTestLaunch } from './utils/prepareNodeTestLaunch'
+import {
+  prepareNodeNativeTestLaunch,
+  verifyNodeNativeTestFile,
+  verifyNodeNativeTestWorkingFolder,
+  type PreparedNodeNativeTestLaunch,
+} from './utils/prepareNodeNativeTestLaunch'
+import {
+  prepareNodeTestLaunch,
+  verifyExplicitVitestConfigIdentity,
+  verifyExplicitVitestPackageRootIdentity,
+  type PreparedNodeTestLaunch,
+} from './utils/prepareNodeTestLaunch'
 import { readBunTestEntries } from './utils/readBunTestEntries'
 import { realOrSame } from './utils/realOrSame'
 import { releaseVitestListings } from './utils/releaseVitestListings'
@@ -108,6 +144,7 @@ import { thrownMessage } from './utils/thrownMessage'
 import { unboundBunStopText } from './utils/unboundBunStopText'
 import { unconfirmedBunTestWindowText } from './utils/unconfirmedBunTestWindowText'
 import { verifyBunTestResult } from './utils/verifyBunTestResult'
+import { verifyNodeNativeTestResult } from './utils/verifyNodeNativeTestResult'
 import { NodeTestInspectorFolderError } from './utils/verifyNodeTestInspectorOwnership'
 import { verifyVitestTestResult } from './utils/verifyVitestTestResult'
 import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFrames'
@@ -124,7 +161,7 @@ type NativePause = {
   hitBreakpointIds?: number[]
   /** Whether it follows the learner's step ({@link OwnedNodeTestRun.followsLearnerStep}): the newest request to run on (by sequence number) that the adapter accepted before it was a step (any but a plain Continue, the only one Codebook sends), or a step sent after that request still waited for the adapter's answer; the adapter names the breakpoint a step lands on as its reason, so the reason does not tell. */
   afterLearnerStep: boolean
-  /** A Bun run: the learner's enabled source breakpoints that can pause (none of the run's own, no logpoint) on a declared stop's line, as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
+  /** A test-window run (`bun-test` or `node-native`): the learner's enabled source breakpoints that can pause (none of the run's own, no logpoint) on a declared stop's line, as the editor listed them when the pause arrived, so a pause that names no hit id is not taken for the declared stop where one of them could have made it, also after the learner removed it while the stack was read. */
   learnerBreakpoints?: LearnerBreakpointPlace[]
 }
 
@@ -151,8 +188,390 @@ export type NodeTestSourceStop = {
   unattributed?: string
 }
 
-/** The sealed command of one run: a Vitest command, or a `bun test` command. */
-type PreparedOwnedTestLaunch = PreparedNodeTestLaunch | PreparedBunTestLaunch
+/** The sealed command of one run: a Vitest command, a `bun test` command, or a `node --test` (`node-native`) command. */
+type PreparedOwnedTestLaunch =
+  PreparedNodeTestLaunch | PreparedBunTestLaunch | PreparedNodeNativeTestLaunch
+
+const NODE_NATIVE_WINDOW_PHASES: ReadonlySet<string> = new Set([
+  'outside',
+  'hook',
+  'beforeEach',
+  'afterEach',
+  'test',
+])
+
+/** Extra stack frames requested on `node-native` runs so stripping Codebook's preload and `AsyncLocalStorage.run` wrappers leaves a full {@link NODE_TEST_STACK_LEVELS} window of user frames. */
+const NODE_NATIVE_STACK_EXTRA_LEVELS = 8
+
+/** Maximum milliseconds waited for the V8 liveness probe when `node-native` stderr prints `Waiting for the debugger to disconnect`. */
+const NODE_NATIVE_DISCONNECT_PROBE_TIMEOUT_MS = 500
+
+/** Matches loopback or remote `ws://` / `wss://` inspector URLs (including IPv6 `[::1]`) so caught CDP errors never leak inspector endpoints into durable history or events. */
+const INSPECTOR_WEBSOCKET_URL =
+  /\bwss?:\/\/(?:\[[^\s\]]+\]|[^\s'"<>)}\]]+)[^\s'"<>)}]*/gi
+
+/**
+ * Probes a bound `node-native` CDP connection to verify whether its target V8 context has ended before auto-detaching on a stderr disconnect notice.
+ *
+ * Why it exists: raw stderr can emit `Waiting for the debugger to disconnect` from test output or an inspected child process while the target V8 context is still live; on Node 24's genuine disconnect wait, `Runtime.evaluate('1')` rejects immediately (`Cannot find context with specified id`).
+ * Called by {@link OwnedNodeTestRun.detachForDebuggerDisconnectNotice}.
+ *
+ * @param cdp - Bound CDP connection to probe.
+ * @param timeoutMs - Maximum milliseconds to wait before treating the probe as inconclusive (live/busy).
+ * @returns `true` only when the CDP probe itself rejects (context destroyed or connection closed); `false` when it resolves or times out.
+ * @example await isNodeNativeContextEnded(bound.cdp, NODE_NATIVE_DISCONNECT_PROBE_TIMEOUT_MS)
+ */
+async function isNodeNativeContextEnded(
+  cdp: Pick<Cdp, 'request'>,
+  timeoutMs: number,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const probe = Promise.resolve()
+      .then(() =>
+        cdp.request(
+          'Runtime.evaluate',
+          { expression: '1', returnByValue: true },
+          timeoutMs,
+        ),
+      )
+      .then(
+        () => false,
+        (error: unknown) => !(error instanceof CdpRequestTimeoutError),
+      )
+    const timedOut = new Promise<boolean>((resolveTimer) => {
+      timer = setTimeout(() => resolveTimer(false), timeoutMs)
+      timer.unref?.()
+    })
+    return await Promise.race([probe, timedOut])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+/** Cached normalized spellings (raw and realpath) of `nodeNativeTestBootstrap.js` and `baselineTierOff.js` for zero-I/O stack frame filtering. */
+let cachedNodeNativePreloadPaths: ReadonlySet<string> | undefined
+
+/**
+ * Normalizes a file path or `file://` URL into a case-folded (on darwin/win32) string for preload frame matching without filesystem I/O.
+ * Called by {@link nodeNativePreloadPaths} and {@link isNodeNativePreloadFrame}.
+ *
+ * @param candidate - Raw path or `file://` URL from a DAP stack frame or preload constant.
+ * @returns Normalized comparable path string.
+ * @example comparablePreloadPath('file:///ext/dist/nodeNativeTestBootstrap.js')
+ */
+function comparablePreloadPath(candidate: string): string {
+  let fsPath = candidate
+  if (candidate.startsWith('file://')) {
+    try {
+      fsPath = fileURLToPath(candidate)
+    } catch {
+      fsPath = candidate
+    }
+  }
+  const normalized = normalize(fsPath)
+  return process.platform === 'darwin' || process.platform === 'win32'
+    ? normalized.toLowerCase()
+    : normalized
+}
+
+/**
+ * Adds a preload path and its `realpathSync.native` spelling (when resolvable) to `target`.
+ * Called by {@link nodeNativePreloadPaths}.
+ *
+ * @param target - Mutable set collecting comparable preload spellings.
+ * @param preloadPath - Raw absolute preload path.
+ * @example addPreloadSpellings(paths, NODE_NATIVE_TEST_BOOTSTRAP)
+ */
+function addPreloadSpellings(target: Set<string>, preloadPath: string): void {
+  target.add(comparablePreloadPath(preloadPath))
+  try {
+    target.add(comparablePreloadPath(realpathSync.native(preloadPath)))
+  } catch {
+    // Keep the raw spelling when realpath is unavailable.
+  }
+}
+
+/**
+ * Returns the memoized set of comparable spellings for `nodeNativeTestBootstrap.js` and `baselineTierOff.js`.
+ * Called by {@link stripNodeNativeBootstrapFrames}.
+ *
+ * @returns Comparable spellings set.
+ * @example nodeNativePreloadPaths()
+ */
+function nodeNativePreloadPaths(): ReadonlySet<string> {
+  if (cachedNodeNativePreloadPaths) return cachedNodeNativePreloadPaths
+  const paths = new Set<string>()
+  addPreloadSpellings(paths, NODE_NATIVE_TEST_BOOTSTRAP)
+  addPreloadSpellings(paths, BASELINE_TIER_OFF_PRELOAD)
+  cachedNodeNativePreloadPaths = paths
+  return paths
+}
+
+/**
+ * Tells whether a DAP stack frame runs inside Codebook's `node-native` preload (`nodeNativeTestBootstrap.js` or `baselineTierOff.js`).
+ * Called by {@link isNodeNativeWrapperFrame}.
+ *
+ * @param frame - Stack frame to inspect.
+ * @param preloadPaths - Memoized comparable preload spellings.
+ * @returns `true` when `frame.source.path` matches a Codebook preload file.
+ * @example isNodeNativePreloadFrame(frame, preloadPaths)
+ */
+function isNodeNativePreloadFrame(
+  frame: DebugProtocol.StackFrame | undefined,
+  preloadPaths: ReadonlySet<string>,
+): boolean {
+  const framePath = frame?.source?.path
+  return (
+    framePath !== undefined &&
+    preloadPaths.has(comparablePreloadPath(framePath))
+  )
+}
+
+/**
+ * Tells whether a DAP stack frame is Node's internal `AsyncLocalStorage.run` entry (`async_hooks` or Node 24's `async_context_frame`).
+ * Called by {@link isNodeNativeWrapperFrame} only for frames directly beneath a preload frame so user `AsyncLocalStorage.run` frames stay intact.
+ *
+ * @param frame - Stack frame to inspect.
+ * @returns `true` for Node's internal `AsyncLocalStorage.run` frame.
+ * @example isNodeNativeAsyncContextFrame(frame)
+ */
+function isNodeNativeAsyncContextFrame(
+  frame: DebugProtocol.StackFrame | undefined,
+): boolean {
+  if (!frame) return false
+  const framePath = frame.source?.path
+  if (framePath === undefined) return false
+  const isAsyncSource =
+    framePath === '<node_internals>/async_hooks' ||
+    framePath === 'node:async_hooks' ||
+    framePath.includes('/async_local_storage/')
+  return isAsyncSource && /^(?:AsyncLocalStorage\.)?run$/.test(frame.name)
+}
+
+/**
+ * Tells whether a DAP stack frame is a nameless/native wrapper frame (no source path and not an async boundary label).
+ * Called by {@link isNodeNativeWrapperFrame}.
+ *
+ * @param frame - Stack frame to inspect.
+ * @returns `true` when `frame` is a native frame without a source path.
+ * @example isNodeNativeEngineFrame(frame)
+ */
+function isNodeNativeEngineFrame(frame: DebugProtocol.StackFrame): boolean {
+  return !frame.source?.path && frame.presentationHint !== 'label'
+}
+
+/**
+ * Classifies whether a `node-native` stack frame belongs solely to Codebook's preload wrapping (`nodeNativeTestBootstrap.js`, `baselineTierOff.js`, or directly enclosing `AsyncLocalStorage.run`/native frames).
+ * Called by {@link stripNodeNativeBootstrapFrames}.
+ *
+ * @param frame - Frame being evaluated.
+ * @param above - Callee frame immediately above `frame`.
+ * @param twoAbove - Callee frame two levels above `frame`.
+ * @param preloadPaths - Memoized comparable preload spellings.
+ * @returns `true` when `frame` should be omitted from recorded replay stacks.
+ * @example isNodeNativeWrapperFrame(frame, frames[i - 1], frames[i - 2], preloadPaths)
+ */
+function isNodeNativeWrapperFrame(
+  frame: DebugProtocol.StackFrame,
+  above: DebugProtocol.StackFrame | undefined,
+  twoAbove: DebugProtocol.StackFrame | undefined,
+  preloadPaths: ReadonlySet<string>,
+): boolean {
+  if (isNodeNativePreloadFrame(frame, preloadPaths)) return true
+  if (isNodeNativePreloadFrame(above, preloadPaths))
+    return (
+      isNodeNativeAsyncContextFrame(frame) || isNodeNativeEngineFrame(frame)
+    )
+  return (
+    isNodeNativeEngineFrame(frame) &&
+    isNodeNativeAsyncContextFrame(above) &&
+    isNodeNativePreloadFrame(twoAbove, preloadPaths)
+  )
+}
+
+/**
+ * Tells whether an async boundary label frame precedes a non-empty section whose frames were all stripped as preload wrappers.
+ * Called by {@link stripNodeNativeBootstrapFrames}.
+ *
+ * @param frames - Original DAP stack frames.
+ * @param omitted - Boolean mask of omitted wrapper frames.
+ * @param labelIndex - Index of the label frame.
+ * @param truncated - Whether DAP may hold additional frames past `frames`.
+ * @returns `true` when the label's section became empty and should also be omitted.
+ * @example isEmptyNodeNativeAsyncSection(frames, omitted, 2, false)
+ */
+function isEmptyNodeNativeAsyncSection(
+  frames: readonly DebugProtocol.StackFrame[],
+  omitted: readonly boolean[],
+  labelIndex: number,
+  truncated: boolean,
+): boolean {
+  const nextLabel = frames.findIndex(
+    (entry, idx) => idx > labelIndex && entry.presentationHint === 'label',
+  )
+  if (nextLabel === -1 && truncated) return false
+  const section = omitted.slice(
+    labelIndex + 1,
+    nextLabel === -1 ? frames.length : nextLabel,
+  )
+  return section.length > 0 && section.every(Boolean)
+}
+
+/**
+ * Computes the final `totalFrames` and bounded `stackFrames` (capped at `maxLevels`) after stripping `node-native` preload wrapper frames.
+ * Called by {@link stripNodeNativeBootstrapFrames}.
+ *
+ * @param kept - Surviving user/runtime frames after wrapper removal.
+ * @param removedCount - Count of stripped wrapper and empty-label frames.
+ * @param rawTotal - Original `totalFrames` (or inferred `fetched + 1` when page filled `requestLevels`).
+ * @param maxLevels - Maximum frames retained in the replay snapshot (`NODE_TEST_STACK_LEVELS`).
+ * @returns Filtered DAP `StackTraceResponse['body']`.
+ * @example finalizeStrippedNodeNativeStack(kept, 7, 15, 32)
+ */
+function finalizeStrippedNodeNativeStack(
+  kept: DebugProtocol.StackFrame[],
+  removedCount: number,
+  rawTotal: number | undefined,
+  maxLevels: number,
+): DebugProtocol.StackTraceResponse['body'] {
+  const adjustedTotal =
+    rawTotal === undefined
+      ? undefined
+      : Math.max(kept.length, rawTotal - removedCount)
+  if (kept.length <= maxLevels)
+    return adjustedTotal === undefined
+      ? { stackFrames: kept }
+      : { stackFrames: kept, totalFrames: adjustedTotal }
+  return {
+    stackFrames: kept.slice(0, maxLevels),
+    totalFrames: adjustedTotal ?? kept.length,
+  }
+}
+
+/**
+ * Strips `nodeNativeTestBootstrap.js`, `baselineTierOff.js`, directly enclosing `AsyncLocalStorage.run`/native wrapper frames, and emptied async section labels from a `node-native` DAP call stack so saved replays expose only user/runtime frames up to `maxLevels`.
+ * Called by {@link OwnedNodeTestRun.stopStackOf} when `this.runsOnNodeNative`.
+ *
+ * @param stack - Raw DAP `stackTrace` response body.
+ * @param requestLevels - `levels` requested from DAP (`NODE_TEST_STACK_LEVELS + NODE_NATIVE_STACK_EXTRA_LEVELS`).
+ * @param maxLevels - Maximum kept frames (`NODE_TEST_STACK_LEVELS`).
+ * @returns Cleaned DAP `StackTraceResponse['body']`.
+ * @example stripNodeNativeBootstrapFrames(trace, 40, 32)
+ */
+function stripNodeNativeBootstrapFrames(
+  stack: DebugProtocol.StackTraceResponse['body'],
+  requestLevels: number,
+  maxLevels: number,
+): DebugProtocol.StackTraceResponse['body'] {
+  const preloadPaths = nodeNativePreloadPaths()
+  const omitted = stack.stackFrames.map((frame, idx, all) =>
+    isNodeNativeWrapperFrame(frame, all[idx - 1], all[idx - 2], preloadPaths),
+  )
+  const rawTotal =
+    stack.totalFrames ??
+    (stack.stackFrames.length >= requestLevels
+      ? stack.stackFrames.length + 1
+      : undefined)
+  const truncated =
+    rawTotal !== undefined && rawTotal > stack.stackFrames.length
+  const kept = stack.stackFrames.filter((frame, idx, all) =>
+    frame.presentationHint === 'label'
+      ? !isEmptyNodeNativeAsyncSection(all, omitted, idx, truncated)
+      : !omitted[idx],
+  )
+  return finalizeStrippedNodeNativeStack(
+    kept,
+    stack.stackFrames.length - kept.length,
+    rawTotal,
+    maxLevels,
+  )
+}
+
+/**
+ * Validates the `titlePath` property returned by `nodeNativeTestBootstrap.ts`: either `null` or a string array.
+ * Called by {@link parseNodeNativeTestWindow}.
+ *
+ * @param titlePath - Raw `titlePath` property.
+ * @returns Cloned string array, `null`, or `undefined` when invalid.
+ * @example parseWindowTitlePath(['A', 'B']) // => ['A', 'B']
+ */
+function parseWindowTitlePath(titlePath: unknown): string[] | null | undefined {
+  if (titlePath === null) return null
+  if (
+    Array.isArray(titlePath) &&
+    titlePath.every((entry) => typeof entry === 'string')
+  )
+    return [...titlePath]
+  return undefined
+}
+
+/**
+ * Validates the primitive phase, counter, and untracked fields of a CDP `NodeNativeTestWindow` payload.
+ * Called by {@link parseNodeNativeTestWindow}.
+ *
+ * @param record - Non-null object from CDP evaluation.
+ * @returns Validated primitive fields, or `undefined` when invalid.
+ * @example parseWindowPrimitives(record)
+ */
+function parseWindowPrimitives(
+  record: Record<string, unknown>,
+): Omit<NodeNativeTestWindow, 'titlePath'> | undefined {
+  const { phase, registrationsCount, testsEntered, untracked } = record
+  if (typeof phase !== 'string' || !NODE_NATIVE_WINDOW_PHASES.has(phase))
+    return undefined
+  if (
+    typeof registrationsCount !== 'number' ||
+    typeof testsEntered !== 'number' ||
+    typeof untracked !== 'boolean'
+  )
+    return undefined
+  return {
+    phase: phase as NodeNativeTestWindowPhase,
+    registrationsCount,
+    testsEntered,
+    untracked,
+  }
+}
+
+/**
+ * Parses the value returned by {@link nodeNativeTestWindowExpression} over CDP into a validated {@link NodeNativeTestWindow}.
+ * Called by {@link OwnedNodeTestRun.readNodeNativeTestWindow}.
+ *
+ * @param value - Raw CDP evaluation result.
+ * @returns Validated window object, or `undefined` when missing or malformed.
+ * @example parseNodeNativeTestWindow({ phase: 'test', titlePath: ['A', 'B'], registrationsCount: 2, testsEntered: 1, untracked: false })
+ */
+function parseNodeNativeTestWindow(
+  value: unknown,
+): NodeNativeTestWindow | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const record = value as Record<string, unknown>
+  const primitives = parseWindowPrimitives(record)
+  const titlePath = parseWindowTitlePath(record.titlePath)
+  if (primitives === undefined || titlePath === undefined) return undefined
+  return { ...primitives, titlePath }
+}
+
+/**
+ * Compares an observed synchronous `titlePath` array from `nodeNativeTestBootstrap.ts` against the declared `testTitles`.
+ * Called by {@link OwnedNodeTestRun.stopInsideCitedNodeNativeTest}.
+ *
+ * @param observed - Title path from `AsyncLocalStorage`, or `null`.
+ * @param expected - Declared `testTitles`.
+ * @returns `true` when lengths and every title match exactly.
+ * @example titlesEqual(['A', 'B'], ['A', 'B']) // => true
+ */
+function titlesEqual(
+  observed: readonly string[] | null,
+  expected: readonly string[],
+): boolean {
+  return (
+    observed !== null &&
+    observed.length === expected.length &&
+    observed.every((title, index) => title === expected[index])
+  )
+}
 
 /** No import binding: Bun binds an imported name as a plain closure variable, so a Bun stop reads every declared root from its scopes alone. */
 const NO_SOURCE_IMPORTS: SourceImports = {
@@ -280,6 +699,16 @@ export class OwnedNodeTestRun {
   private completing?: Promise<unknown>
   /** The read of Bun's report after the test ended before a declared stop ({@link bunEarlyExitText}); the release removes the report only once it settled, as it waits for {@link completing}. */
   private readingEarlyExitReport?: Promise<unknown>
+  /** Guards against detaching more than once when Node prints `Waiting for the debugger to disconnect`. */
+  private detachedForDisconnectNotice = false
+  /** Prevents overlapping V8 context liveness probes when multiple disconnect notices arrive concurrently. */
+  private detachNoticeCheckInFlight = false
+  /** Tracks a disconnect notice arriving while an earlier probe was in flight so a genuine notice behind a spurious one still runs a follow-up check. */
+  private pendingDisconnectNoticeRecheck = false
+  /** Records Node's one-time `Waiting for the debugger to disconnect.` stderr notice until detached, released, or proven live by a CDP probe. */
+  private sawDisconnectNotice = false
+  /** True only while {@link resumeToEnd} waits for exit after a refused final `continue` on `node-native`, permitting a disconnect-notice probe despite `remainsPaused`. */
+  private awaitingRefusedFinalContinueExit = false
   /** The adapter's id for the breakpoint of the stop being awaited, from its registration receipt. */
   private ownedBreakpointId?: number
   private advancing = false
@@ -319,8 +748,8 @@ export class OwnedNodeTestRun {
     private readonly journal: (type: string, detail?: unknown) => unknown,
     /** The article's text of every source the selected node cites; {@link prepareOwned} refuses the run, and {@link prepareFirstBunStop}, {@link advance} and {@link captureStop} end it at a Bun test's release, at a continuation or at a stop, while the editor holds other text for one of them. A trial without an article gives none. */
     private readonly citedSources: ConfiguredDescriptor['sources'],
-    /** The execution plan of the run's pre-history check: for Vitest the Vitest root, the Vitest and the filter, for Bun the working folder, the test's path and the Bun, which {@link prepareOwned} compares again and launches with. */
-    private readonly plan: NodeTestRunPlan,
+    /** The execution plan of the run's pre-history check: for Vitest the Vitest root, the Vitest and the filter, for Bun/node-native the working folder and the test's path, which {@link prepareOwned} compares again and launches with. */
+    private readonly plan: NodeTestAnyRunPlan,
     /** The private roots the test's output must not carry, frozen for the run and handed to its launch: the service's set (its storage folders, the opened repository, the home folder), else, for a run without a service (the native trial), the opened repository and the home folder. */
     private readonly privateRoots: CauseRoots = causeRootsFor([], workspace),
     /** Optional editor presentation hook reserving the left editor column for the run's live output terminal; absent in plain-Node unit tests. */
@@ -351,25 +780,17 @@ export class OwnedNodeTestRun {
             }
           },
           onDidSendMessage: (message): void => {
-            if (message.type === 'response') {
-              const response = message as DebugProtocol.Response
-              this.breakpoint?.onResponse(session, response)
-              // A resume or step the adapter refused leaves the test paused, so the time a learner's pause still holds it is never counted as running time.
-              this.pausedSessions.settleResume(
-                session.id,
-                response.request_seq,
-                response.success === true,
-              )
-              // Nor does such a request change whether the next pause follows the learner's step.
-              this.settleRunOnRequest(session.id, response)
-            }
+            if (message.type === 'response')
+              this.onAdapterResponse(session, message as DebugProtocol.Response)
             // The adapter's later news about the owned breakpoint (a pending one it verifies) is read before the editor drops its column.
             this.forwardBreakpointNews(session, message)
             if (
               message.type === 'event' &&
               (message as DebugProtocol.Event).event === 'continued'
-            )
+            ) {
               this.pausedSessions.resume(session.id)
+              this.retryPendingDisconnectNotice()
+            }
             if (
               message.type === 'event' &&
               (message as DebugProtocol.Event).event === 'stopped'
@@ -396,8 +817,34 @@ export class OwnedNodeTestRun {
   }
 
   /**
+   * Handles a DAP response from an owned debug session: forwards breakpoint replies, settles pause/step tracking, and retries any deferred `node-native` disconnect-notice probe once an accepted resume clears pause state.
+   * Called by the debug adapter tracker registered in the constructor.
+   *
+   * @param session - Owned debug session emitting the response.
+   * @param response - DAP response payload.
+   * @example this.onAdapterResponse(session, { request_seq: 12, success: true, command: 'continue', type: 'response', seq: 1 })
+   */
+  private onAdapterResponse(
+    session: vscode.DebugSession,
+    response: DebugProtocol.Response,
+  ): void {
+    this.breakpoint?.onResponse(session, response)
+    const wasPaused = this.pausedSessions.remainsPaused(session.id)
+    // A resume or step the adapter refused leaves the test paused, so the time a learner's pause still holds it is never counted as running time.
+    this.pausedSessions.settleResume(
+      session.id,
+      response.request_seq,
+      response.success === true,
+    )
+    // Nor does such a request change whether the next pause follows the learner's step.
+    this.settleRunOnRequest(session.id, response)
+    if (wasPaused && !this.pausedSessions.remainsPaused(session.id))
+      this.retryPendingDisconnectNotice()
+  }
+
+  /**
    * Keeps one `stopped` event of an owned session as a pause of the run, in arrival order, marks the session paused and journals the pause as `node-test.dap-stopped`; the tracker of every owned session calls it.
-   * A Bun pause also keeps the learner's breakpoints as they stood when it arrived ({@link learnerBreakpointsNow}), because such a pause may name no hit id and is then judged by its place. While a Bun wait looks at each new pause ({@link looksAtEachPause}), its `node-test.dap-stopped` waits until the pause is told apart ({@link pendingPauseRecords}), after the records of the pause before it.
+   * A test-window run (`bun-test` or `node-native`) also keeps the learner's breakpoints as they stood when the pause arrived ({@link learnerBreakpointsNow}), because an outside-test pause may name no hit id and is then judged by its place. While a test-window wait looks at each new pause ({@link looksAtEachPause}), its `node-test.dap-stopped` waits until the pause is told apart ({@link pendingPauseRecords}), after the records of the pause before it.
    * @param session - The owned session that stopped.
    * @param body - The event's body; a stop that names no thread is no pause the run can read, and is not kept.
    * @example this.onStopped(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [7] })
@@ -418,7 +865,7 @@ export class OwnedNodeTestRun {
       afterClientResume: this.clientResumes.delete(session.id),
       afterLearnerStep: this.followsLearnerStep(session.id),
       hitBreakpointIds,
-      ...(this.runsOnBun
+      ...(this.tracksTestWindow
         ? { learnerBreakpoints: this.learnerBreakpointsNow() }
         : {}),
     }
@@ -649,17 +1096,22 @@ export class OwnedNodeTestRun {
     this.record('node-test.output-surface-ready', {
       terminal: this.outputTerminal.terminal.name,
     })
-    // Bun reads its working folder's bunfig.toml (its test preload and options) only when it starts, so the folder and that file are compared once more now: one saved while Bun was looked up again or the terminal opened would set the test up otherwise than planned. A Stop or a closed output ends that file's read at once.
-    if (launch.runner === 'bun-test') {
-      await verifyBunTestWorkingFolder(launch, signal)
-      // That walk starts from the test path the launch's checks resolved, so the cited path is resolved again under the root and the file hashed: a folder of it replaced by a link to another checkout meanwhile would have Bun load, and run the top level of, a file no check verified.
-      await verifyBunTestFile(launch, this.configuration)
-    }
+    await this.verifyLaunchBeforeSpawn(launch, signal)
     // Read last, with nothing awaited from here to the spawn: a Stop, a closed output or the attach budget's end during the checks above starts no test process, its bunfig.toml preloads and test file included.
     signal.throwIfAborted()
     this.owned = await launchNodeTest(
       // The private roots are hidden in every chunk of the test's output before the terminal, the journal and the history see it.
-      { ...launch, privateRoots: this.privateRoots },
+      {
+        ...launch,
+        privateRoots: this.privateRoots,
+        ...(this.runsOnNodeNative
+          ? {
+              onDebuggerDisconnectNotice: (): void => {
+                this.onDebuggerDisconnectNotice()
+              },
+            }
+          : {}),
+      },
       this.node,
       this.record,
       (event) => {
@@ -670,6 +1122,7 @@ export class OwnedNodeTestRun {
           () => undefined,
         )
       },
+      signal,
     )
     const endpoint = await this.owned.inspectorEndpoint(signal)
     signal.throwIfAborted()
@@ -678,7 +1131,7 @@ export class OwnedNodeTestRun {
       await this.attachOwned(launch, endpoint, signal)
       return this.prepareFirstBunStop(launch)
     }
-    // Vitest waits at its entry pause, so its first stop is armed before any module loads. The debugger may bind the declared line at another column; the stop is then captured there (F155). A registration acknowledged on another line fails here, before the test continues.
+    // Vitest and node-native both wait at their --inspect-brk entry pause, so the first stop is armed before any module loads.
     this.breakpoint = new OwnedRepositoryBreakpoint(
       launch.stops[0]!.file,
       launch.stops[0]!.source.line,
@@ -689,16 +1142,183 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Seals the run's test command right before its launch: a `bun test` command for a Bun plan ({@link prepareBunTestLaunch}), or the Vitest command, which first asks Vitest which files it would run ({@link prepareVitestLaunch}).
+   * Records Node's one-time `Waiting for the debugger to disconnect.` stderr notice as sticky until detached, released, or proven live, then probes and detaches once eligible.
+   * Called via {@link launchNodeTest}'s `onDebuggerDisconnectNotice` hook for `adapter: "node-native"`.
+   *
+   * @example this.onDebuggerDisconnectNotice()
+   */
+  private onDebuggerDisconnectNotice(): void {
+    if (this.detachedForDisconnectNotice || this.releaseBegun) return
+    this.sawDisconnectNotice = true
+    void this.detachForDebuggerDisconnectNotice()
+  }
+
+  /**
+   * Retries a deferred `node-native` disconnect-notice probe once the debug session binds or clears pause state.
+   * Called by {@link attachOwned}, {@link onAdapterResponse}, and the `continued` event handler in the debug adapter tracker.
+   *
+   * @example this.retryPendingDisconnectNotice()
+   */
+  private retryPendingDisconnectNotice(): void {
+    if (!this.sawDisconnectNotice || this.detachNoticeCheckInFlight) return
+    void this.detachForDebuggerDisconnectNotice()
+  }
+
+  /**
+   * Reports whether the run is currently eligible to probe and detach on a `node-native` debugger-disconnect notice: not already detached, release not begun, debug session bound and active, and either not paused or waiting on exit after a refused final `continue`.
+   * Called by {@link detachForDebuggerDisconnectNotice}.
+   *
+   * @returns `true` when probing/detaching is permitted.
+   * @example this.canDetachForDisconnectNotice()
+   */
+  private canDetachForDisconnectNotice(): boolean {
+    return (
+      !this.detachedForDisconnectNotice &&
+      !this.releaseBegun &&
+      this.bound !== undefined &&
+      this.active.size > 0 &&
+      (this.awaitingRefusedFinalContinueExit ||
+        !this.pausedSessions.remainsPaused(this.bound.session.id))
+    )
+  }
+
+  /**
+   * Selects the active root debug sessions (falling back to all active sessions) to stop when detaching on a verified disconnect notice.
+   * Called by {@link detachDisconnectTargets}.
+   *
+   * @returns Active debug sessions to stop.
+   * @example this.disconnectNoticeTargets()
+   */
+  private disconnectNoticeTargets(): vscode.DebugSession[] {
+    const sessions = [...this.active.values()]
+    const roots = sessions.filter((session) => !session.parentSession)
+    return roots.length > 0 ? roots : sessions
+  }
+
+  /**
+   * Latches `detachedForDisconnectNotice`, closes the bound CDP connection, and stops the active root debug sessions once the V8 context has been verified ended.
+   * Called by {@link detachForDebuggerDisconnectNotice}.
+   *
+   * @param bound - Bound session whose context was verified ended.
+   * @example await this.detachDisconnectTargets(bound)
+   */
+  private async detachDisconnectTargets(
+    bound: NonNullable<OwnedNodeTestRun['bound']>,
+  ): Promise<void> {
+    const targets = this.disconnectNoticeTargets()
+    if (targets.length === 0) return
+    this.detachedForDisconnectNotice = true
+    this.sawDisconnectNotice = false
+    bound.cdp.close()
+    await Promise.allSettled(
+      targets.map((session) => vscode.debug.stopDebugging(session)),
+    )
+  }
+
+  /**
+   * Applies the outcome of a disconnect-notice liveness probe: detaches when the context has ended and detachment is allowed, or preserves {@link sawDisconnectNotice} if a pause arrived while the probe was in flight so a later resume or refused-continue exit still retries.
+   * Called by {@link detachForDebuggerDisconnectNotice}.
+   *
+   * @param bound - Bound debug session probed.
+   * @param contextEnded - Whether the CDP probe confirmed the V8 context ended.
+   * @example await this.applyDisconnectProbeOutcome(bound, true)
+   */
+  private async applyDisconnectProbeOutcome(
+    bound: NonNullable<OwnedNodeTestRun['bound']>,
+    contextEnded: boolean,
+  ): Promise<void> {
+    if (!contextEnded) return
+    if (this.bound === bound && this.canDetachForDisconnectNotice()) {
+      await this.detachDisconnectTargets(bound)
+      return
+    }
+    if (!this.detachedForDisconnectNotice && !this.releaseBegun)
+      this.sawDisconnectNotice = true
+  }
+
+  /**
+   * Detaches the native debugger once a finished `node --test --inspect-brk` process writes Node's `Waiting for the debugger to disconnect` notice AND a short-timeout CDP liveness probe confirms the target V8 context has ended.
+   * Keeps {@link sawDisconnectNotice} set while unbound or paused so bind/resume transitions retry automatically; clears it once probed live, and preserves it if the probe confirmed termination while a pause deferred detachment.
+   * Called by {@link onDebuggerDisconnectNotice}, {@link retryPendingDisconnectNotice}, and {@link waitForExitAfterRefusedContinue}.
+   *
+   * @example await this.detachForDebuggerDisconnectNotice()
+   */
+  private async detachForDebuggerDisconnectNotice(): Promise<void> {
+    if (this.detachNoticeCheckInFlight) {
+      this.pendingDisconnectNoticeRecheck = true
+      return
+    }
+    if (!this.canDetachForDisconnectNotice()) return
+    const bound = this.bound!
+    this.sawDisconnectNotice = false
+    this.detachNoticeCheckInFlight = true
+    try {
+      const contextEnded = await isNodeNativeContextEnded(
+        bound.cdp,
+        NODE_NATIVE_DISCONNECT_PROBE_TIMEOUT_MS,
+      )
+      await this.applyDisconnectProbeOutcome(bound, contextEnded)
+    } finally {
+      const shouldRecheck = this.pendingDisconnectNoticeRecheck
+      this.detachNoticeCheckInFlight = false
+      this.pendingDisconnectNoticeRecheck = false
+      if (shouldRecheck && this.canDetachForDisconnectNotice())
+        void this.detachForDebuggerDisconnectNotice()
+    }
+  }
+
+  /**
+   * Re-verifies runner-specific pre-spawn invariants right before spawning the test process (after the output terminal opens): Bun working folder/`bunfig.toml`/test hash, `node-native` working folder/test hash, or Vitest explicit `config` identity.
+   * Called by {@link prepareOwned}.
+   *
+   * @param launch - Sealed test launch.
+   * @param signal - Cancellation and attach budget signal.
+   * @example await this.verifyLaunchBeforeSpawn(launch, signal)
+   */
+  private async verifyLaunchBeforeSpawn(
+    launch: PreparedOwnedTestLaunch,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (launch.runner === 'bun-test') {
+      await verifyBunTestWorkingFolder(launch, signal)
+      await verifyBunTestFile(launch, this.configuration)
+      return
+    }
+    if (launch.runner === 'node-native') {
+      await verifyNodeNativeTestWorkingFolder(launch, signal)
+      await verifyNodeNativeTestFile(launch, this.configuration)
+      return
+    }
+    if (launch.explicitConfig !== undefined)
+      await verifyExplicitVitestConfigIdentity(
+        launch.workspace,
+        launch.testFile,
+        launch.explicitConfig,
+      )
+    if (launch.explicitPackageRoot !== undefined)
+      await verifyExplicitVitestPackageRootIdentity(
+        launch.workspace,
+        launch.testFile,
+        launch.explicitPackageRoot,
+      )
+  }
+
+  /**
+   * Seals the run's test command right before its launch: `bun test` for a Bun plan, `node --test` for a `node-native` plan, or Vitest after its file listings.
    * @returns The sealed command.
    * @throws Every refusal of the sealing step.
-   * @example const launch = await this.prepareLaunch() // => { runner: 'bun-test', program: '/Users/learner/.bun/bin/bun', … }
+   * @example const launch = await this.prepareLaunch()
    */
   private prepareLaunch(): Promise<PreparedOwnedTestLaunch> {
     const plan = this.plan
-    // A Bun test is selected by its path and an anchored title pattern; only Vitest is asked which files it would run.
     if (plan.runner === 'bun-test')
       return prepareBunTestLaunch(this.workspace, this.configuration, plan)
+    if (plan.runner === 'node-native')
+      return prepareNodeNativeTestLaunch(
+        this.workspace,
+        this.configuration,
+        plan,
+      )
     return this.prepareVitestLaunch(plan)
   }
 
@@ -755,6 +1375,30 @@ export class OwnedNodeTestRun {
    * @throws When the editor refuses the attach, a Bun test's process runs in another folder than its working folder, the test process exited, or no session binds within the budget.
    * @example await this.attachOwned(launch, 'ws://127.0.0.1:9229/…', signal)
    */
+  /**
+   * Returns runner-specific `pwa-node` attach options (Bun source-map overrides and skipped frames, or `node-native` skipped preload/reporter frames).
+   * Called by {@link attachOwned}.
+   *
+   * @param launch - Sealed test launch.
+   * @returns Extra debug configuration properties.
+   * @example this.attachOptionsFor(launch)
+   */
+  private attachOptionsFor(
+    launch: PreparedOwnedTestLaunch,
+  ): Record<string, unknown> {
+    if (launch.runner === 'bun-test') return bunTestAttachOptions(launch)
+    if (launch.runner === 'node-native')
+      return {
+        skipFiles: [
+          '<node_internals>/**',
+          BASELINE_TIER_OFF_PRELOAD,
+          NODE_NATIVE_TEST_BOOTSTRAP,
+          NODE_NATIVE_TEST_REPORTER,
+        ],
+      }
+    return {}
+  }
+
   private async attachOwned(
     launch: PreparedOwnedTestLaunch,
     endpoint: string,
@@ -772,7 +1416,7 @@ export class OwnedNodeTestRun {
         autoAttachChildProcesses: false,
         continueOnAttach: false,
         sourceMaps: true,
-        ...(launch.runner === 'bun-test' ? bunTestAttachOptions(launch) : {}),
+        ...this.attachOptionsFor(launch),
         internalConsoleOptions: 'neverOpen',
         timeout: NODE_TEST_ATTACH_TIMEOUT_MS,
       },
@@ -782,9 +1426,11 @@ export class OwnedNodeTestRun {
     signal.throwIfAborted()
     if (!started)
       throw new Error('Native Node debugger refused the owned attach.')
-    // The test runs in the folder it was started in (Vitest's root, or Bun's working folder); the debugger's attach stays bound to the opened checkout.
+    // The test runs in the folder it was started in (Vitest's root, or Bun/node-native's working folder); the debugger's attach stays bound to the opened checkout.
     const workingDirectory =
-      launch.runner === 'bun-test' ? launch.workingFolder : launch.vitestRoot
+      launch.runner === 'bun-test' || launch.runner === 'node-native'
+        ? launch.workingFolder
+        : launch.vitestRoot
     this.bound = await waitUntil(
       async () => {
         let folderRefusal: Error | undefined
@@ -830,6 +1476,7 @@ export class OwnedNodeTestRun {
       sessionId: this.bound.session.id,
       identity: this.bound.identity,
     })
+    this.retryPendingDisconnectNotice()
   }
 
   /**
@@ -873,7 +1520,7 @@ export class OwnedNodeTestRun {
    * @example await this.prepareFirstVitestStop(launch, signal) // => { index: 0, frame: { line: 1, column: 14, … }, … }
    */
   private async prepareFirstVitestStop(
-    launch: PreparedNodeTestLaunch,
+    launch: PreparedNodeTestLaunch | PreparedNodeNativeTestLaunch,
     signal: AbortSignal,
   ): Promise<NodeTestSourceStop> {
     const owned = this.owned!,
@@ -899,6 +1546,20 @@ export class OwnedNodeTestRun {
         elapsedMs: owned.elapsedMs(),
       })
       return this.captureStop(0, this.stops.indexOf(entry))
+    }
+    // Re-verify the node-native test file identity and testHash right before releasing the entry pause so a save during debugger attach cannot execute unverified bytes; never resume if the pause changed during the read.
+    if (launch.runner === 'node-native') {
+      const pausesBeforeRead = this.stops.length
+      await verifyNodeNativeTestFile(launch, this.configuration)
+      signal.throwIfAborted()
+      this.abort.signal.throwIfAborted()
+      if (
+        !this.pausedSessions.remainsPaused(bound.session.id) ||
+        this.stops.length !== pausesBeforeRead
+      )
+        throw new Error(
+          `The node-native entry pause changed while ${this.configuration.testFile} was re-verified before continuing; Codebook did not resume the changed pause.`,
+        )
     }
     const fromIndex = this.stops.length
     // An adapter that never answers would hold the preparation, which a stop waits for; every request below takes the run's cancellation for the same reason.
@@ -1393,6 +2054,16 @@ export class OwnedNodeTestRun {
     return this.plan.runner === 'bun-test'
   }
 
+  /** Whether the run's test runs on Node's built-in test runner (an `adapter: "node-native"` plan). @example this.runsOnNodeNative // => true */
+  private get runsOnNodeNative(): boolean {
+    return this.plan.runner === 'node-native'
+  }
+
+  /** Whether the run tracks a synchronous preload test window and journals header v3/v4 stop-attribution withdrawals (`bun-test` or `node-native`). @example this.tracksTestWindow // => true */
+  private get tracksTestWindow(): boolean {
+    return this.runsOnBun || this.runsOnNodeNative
+  }
+
   /**
    * Tells whether a pause is the hit of the owned breakpoint itself, which {@link prepareOwned} must not take for the entry pause.
    * @param stop - A `stopped` event of the bound session.
@@ -1666,8 +2337,8 @@ export class OwnedNodeTestRun {
     let runningMs = 0,
       lastPollMs = performance.now(),
       held = false
-    // A Bun wait looks at each new pause in turn, so a pause's records wait until it is told apart (p3/red-team#1).
-    this.looksAtEachPause = this.runsOnBun
+    // A Bun or node-native wait looks at each new pause in turn, so a pause's records wait until it is told apart (p3/red-team#1).
+    this.looksAtEachPause = this.tracksTestWindow
     const target = await waitUntil(
       async () => {
         const nowMs = performance.now()
@@ -1868,12 +2539,15 @@ export class OwnedNodeTestRun {
     assertCurrent: () => void,
   ): Promise<DebugProtocol.StackTraceResponse['body']> {
     let trace: DebugProtocol.StackTraceResponse['body']
+    const requestLevels = this.runsOnNodeNative
+      ? NODE_TEST_STACK_LEVELS + NODE_NATIVE_STACK_EXTRA_LEVELS
+      : NODE_TEST_STACK_LEVELS
     try {
       trace = (await awaitResponse(
         this.bound!.session.customRequest('stackTrace', {
           threadId: target.stop.threadId,
           startFrame: 0,
-          levels: NODE_TEST_STACK_LEVELS,
+          levels: requestLevels,
         }),
         "the stop's call stack",
         signal,
@@ -1889,9 +2563,15 @@ export class OwnedNodeTestRun {
       }
     }
     assertCurrent()
+    if (this.runsOnNodeNative)
+      return stripNodeNativeBootstrapFrames(
+        trace,
+        requestLevels,
+        NODE_TEST_STACK_LEVELS,
+      )
     return withoutBunTestBootstrapFrames(
       trace,
-      this.plan.runner,
+      this.plan.runner === 'bun-test' ? 'bun-test' : undefined,
       NODE_TEST_STACK_LEVELS,
     )
   }
@@ -2043,8 +2723,29 @@ export class OwnedNodeTestRun {
     candidate: StopCandidate,
   ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
     const launch = this.launch
+    if (launch?.runner === 'node-native')
+      return this.stopInsideCitedNodeNativeTest(index, candidate, launch)
+    if (launch?.runner === 'bun-test')
+      return this.stopInsideCitedBunTest(index, candidate, launch)
     // Vitest runs only the cited test once it listed it, so a pause at the stop's place is the test's.
-    if (launch?.runner !== 'bun-test') return candidate
+    return candidate
+  }
+
+  /**
+   * Evaluates a `bun-test` pause at a declared stop's place against the Bun test bootstrap's window.
+   * Called by {@link stopInsideCitedTest}.
+   *
+   * @param index - Declared stop index.
+   * @param candidate - Matched pause candidate.
+   * @param launch - Sealed `bun-test` launch.
+   * @returns Stop candidate when inside the cited test, `undefined` when resumed/left to the learner, or {@link LOOK_AT_PAUSE_AGAIN}.
+   * @example await this.stopInsideCitedBunTest(0, candidate, launch)
+   */
+  private async stopInsideCitedBunTest(
+    index: number,
+    candidate: StopCandidate,
+    launch: PreparedBunTestLaunch,
+  ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
     // The pause the test was released at began while the hold kept every test waiting.
     if (candidate.stop === this.releasedAtPause)
       return this.resumeReleasedAtPause(candidate.stop)
@@ -2062,25 +2763,91 @@ export class OwnedNodeTestRun {
     // The stop keeps the attempt of the cited test it paused in.
     if (testWindow.insideTest)
       return { ...candidate, testsEntered: testWindow.testsEntered }
+    return this.handleOutsideTestPause(
+      index,
+      candidate,
+      launch.stops[index]!,
+      testWindow.testsEntered,
+    )
+  }
+
+  /**
+   * Evaluates a `node-native` pause at a declared stop's place against the synchronous `AsyncLocalStorage` window kept by `nodeNativeTestBootstrap.ts`: captures only when `phase === "test"` with exact `titlePath` match, resumes/skips pauses in `outside`/`hook`/`beforeEach`/`afterEach` or non-matching tests, and withdraws attribution when the window is unconfirmed (`untracked: true` — including Node 24.0–24.18 without `getTestContext()` whenever paused outside tracked windows/suites) or a second test entered.
+   * Called by {@link stopInsideCitedTest}.
+   *
+   * @param index - Declared stop index.
+   * @param candidate - Matched pause candidate.
+   * @param launch - Sealed `node-native` launch.
+   * @returns Stop candidate when inside the cited test (or unconfirmed), `undefined` when resumed/left to learner, or {@link LOOK_AT_PAUSE_AGAIN}.
+   * @example await this.stopInsideCitedNodeNativeTest(0, candidate, launch)
+   */
+  private async stopInsideCitedNodeNativeTest(
+    index: number,
+    candidate: StopCandidate,
+    launch: PreparedNodeNativeTestLaunch,
+  ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
+    const testWindow = await this.readNodeNativeTestWindow(
+      index,
+      launch.windowToken,
+    )
+    const matchesCited =
+      testWindow !== undefined &&
+      testWindow.phase === 'test' &&
+      titlesEqual(testWindow.titlePath, launch.testTitles)
+    const isOutsideFirstTest =
+      testWindow !== undefined &&
+      testWindow.phase !== 'test' &&
+      testWindow.testsEntered <= 1
+    if (!isOutsideFirstTest && !this.isCurrentPause(candidate.stop))
+      return this.lookAgainWhileResumeAwaited(candidate.stop)
+    this.withdrawNodeNativeAtPause(index, testWindow, matchesCited)
+    if (testWindow === undefined) return candidate
+    if (matchesCited)
+      return { ...candidate, testsEntered: testWindow.testsEntered }
+    return this.handleOutsideTestPause(
+      index,
+      candidate,
+      launch.stops[index]!,
+      testWindow.testsEntered,
+      testWindow.phase,
+    )
+  }
+
+  /**
+   * Shared handler for a pause at a declared stop's place occurring outside the cited test body (both `bun-test` and `node-native`): records `stopsPausedOutsideTest`, resumes only when the owned breakpoint alone caused the current pause, or hands it to the learner.
+   * Called by {@link stopInsideCitedBunTest} and {@link stopInsideCitedNodeNativeTest}.
+   *
+   * @param index - Declared stop index.
+   * @param candidate - Matched pause candidate.
+   * @param stop - Declared stop metadata.
+   * @param testsEntered - Number of tests entered so far.
+   * @param phase - Optional `node-native` window phase (`outside`, `hook`, `beforeEach`, `afterEach`, `test`).
+   * @returns `undefined` or {@link LOOK_AT_PAUSE_AGAIN}.
+   * @example await this.handleOutsideTestPause(0, candidate, launch.stops[0]!, 0, 'beforeEach')
+   */
+  private async handleOutsideTestPause(
+    index: number,
+    candidate: StopCandidate,
+    stop: { file: string; source: { line: number } },
+    testsEntered: number,
+    phase?: NodeNativeTestWindowPhase,
+  ): Promise<typeof LOOK_AT_PAUSE_AGAIN | undefined> {
     this.stopsPausedOutsideTest.add(index)
     // Read with nothing awaited before the Continue: the learner may have continued this pause, and reached another on its thread, while its stack and window were read.
     const isCurrent = this.isCurrentPause(candidate.stop)
     const resumed =
-      isCurrent &&
-      this.isOwnedBreakpointPauseAlone(candidate.stop, launch.stops[index]!)
+      isCurrent && this.isOwnedBreakpointPauseAlone(candidate.stop, stop)
     const journaled = this.recordStopOutsideTest({
       index,
-      testsEntered: testWindow.testsEntered,
+      testsEntered,
       resumed,
+      ...(phase !== undefined ? { phase } : {}),
     })
-    // A pause that is no longer current is examined no further now: the next look examines the pause that replaced it, or this one again once the adapter refused a resume of it that waited for its answer.
     if (!isCurrent) return this.lookAgainWhileResumeAwaited(candidate.stop)
-    // A pause a breakpoint or step of the learner made too stays theirs to continue.
     if (!resumed) {
       this.recordLearnerPause(index, candidate.stop, candidate.frame)
       return undefined
     }
-    // A pause Codebook resumes as a repeat of a journaled record keeps no record of its own (p3/red-team#1).
     if (!journaled) this.forgetPauseRecords(candidate.stop)
     await awaitResponse(
       this.bound!.session.customRequest('continue', {
@@ -2090,6 +2857,136 @@ export class OwnedNodeTestRun {
       this.abort.signal,
     )
     return undefined
+  }
+
+  /**
+   * Sanitizes a caught `evaluateInTest` failure for `node-native` window reads: hides private roots, redacts credential shapes and control characters ({@link sanitizeCause}), masks `ws://`/`wss://` inspector URLs, and masks the run's per-run window token.
+   * Called by {@link readNodeNativeTestWindow} before storing `windowAbsenceReason` or journaling `node-test.test-window-unconfirmed`.
+   *
+   * @param error - Caught CDP evaluation failure.
+   * @param windowToken - Per-run window token to redact if echoed.
+   * @returns Sanitized cause safe for events, durable history, and replay responses.
+   * @example this.sanitizeWindowReadError(error, windowToken)
+   */
+  private sanitizeWindowReadError(error: unknown, windowToken: string): string {
+    const sanitized = sanitizeCause(error, this.privateRoots).replace(
+      INSPECTOR_WEBSOCKET_URL,
+      REDACTION_MASK,
+    )
+    return windowToken.length > 0
+      ? sanitized.split(windowToken).join(REDACTION_MASK)
+      : sanitized
+  }
+
+  /**
+   * Reads the synchronous `AsyncLocalStorage` test-window state of a paused `node-native` process over CDP; marks `node-test.test-window-unconfirmed` when the read fails, returns no window, or `nodeNativeTestBootstrap.ts` flags `untracked: true` (an untracked `node:test` handle on Node 24.19+, or any pause outside tracked windows/suites on Node 24.0–24.18 without `getTestContext()`).
+   * Called by {@link stopInsideCitedNodeNativeTest}.
+   *
+   * @param index - Declared stop index.
+   * @param windowToken - Per-run window token passed to `nodeNativeTestBootstrap.ts`.
+   * @returns Confirmed {@link NodeNativeTestWindow}, or `undefined` when unconfirmed.
+   * @example await this.readNodeNativeTestWindow(0, launch.windowToken)
+   */
+  private async readNodeNativeTestWindow(
+    index: number,
+    windowToken: string,
+  ): Promise<NodeNativeTestWindow | undefined> {
+    this.windowAbsenceReason = undefined
+    let answer: unknown
+    try {
+      answer = await this.evaluateInTest(
+        nodeNativeTestWindowExpression(windowToken),
+        "the cited node-native test's window",
+        this.abort.signal,
+        NODE_NATIVE_TEST_WINDOW_READ_TIMEOUT_MS,
+      )
+    } catch (error) {
+      this.abort.signal.throwIfAborted()
+      const reason = this.sanitizeWindowReadError(error, windowToken)
+      this.windowAbsenceReason = reason
+      this.record('node-test.test-window-unconfirmed', { index, reason })
+      return undefined
+    }
+    const parsed = parseNodeNativeTestWindow(answer)
+    if (parsed === undefined) {
+      const reason = 'The node-native test bootstrap answered no test window.'
+      this.windowAbsenceReason = reason
+      this.record('node-test.test-window-unconfirmed', { index, reason })
+      return undefined
+    }
+    if (parsed.untracked) {
+      const reason =
+        parsed.registrationsCount === 0
+          ? 'registrationsCount is 0 because the test bypassed import/require("node:test") or ran on Node without getTestContext() before any tracked registration'
+          : 'an untracked node:test handle entered a test outside the bootstrap wrapper'
+      this.windowAbsenceReason = reason
+      this.record('node-test.test-window-unconfirmed', { index, reason })
+      return undefined
+    }
+    return parsed
+  }
+
+  /**
+   * Records a second-test/non-matching-test stop attribution withdrawal for a `node-native` pause.
+   * Called by {@link withdrawNodeNativeAtPause}.
+   *
+   * @param index - Declared stop index.
+   * @param testWindow - Confirmed window.
+   * @param matchesCited - Whether the window is in `phase === "test"` matching `testTitles`.
+   * @example this.withdrawNodeNativeSecondTest(0, testWindow, false)
+   */
+  private withdrawNodeNativeSecondTest(
+    index: number,
+    testWindow: NodeNativeTestWindow,
+    matchesCited: boolean,
+  ): void {
+    const enteredOtherTest =
+      testWindow.testsEntered > 1 ||
+      (testWindow.phase === 'test' && !matchesCited)
+    if (!enteredOtherTest || this.refusedAfterSecondTest !== undefined) return
+    // Report the real multi-test count only when more than one test entered; a single non-matching test states that accurately instead of fabricating 2.
+    this.refusedAfterSecondTest =
+      testWindow.testsEntered > 1
+        ? severalNodeNativeTestsEnteredText(
+            testWindow.testsEntered,
+            this.configuration.testFile,
+            index + 1,
+          )
+        : `Node's test runner had entered another test of ${this.configuration.testFile} (not the cited test) when declared stop ${index + 1} paused, so no stop of the run can be attributed to the cited test; Codebook requires exactly the cited test.`
+    this.journalStopsUnattributed(
+      this.refusedAfterSecondTest,
+      this.owned?.elapsedMs() ?? 0,
+    )
+  }
+
+  /**
+   * Withdraws stop attribution for a `node-native` run when a pause occurs with an unconfirmed test window or after a second / non-matching test entered.
+   * Called by {@link stopInsideCitedNodeNativeTest}.
+   *
+   * @param index - Declared stop index.
+   * @param testWindow - Confirmed window or `undefined` when unconfirmed.
+   * @param matchesCited - Whether the window is in `phase === "test"` matching `testTitles`.
+   * @example this.withdrawNodeNativeAtPause(0, testWindow, false)
+   */
+  private withdrawNodeNativeAtPause(
+    index: number,
+    testWindow: NodeNativeTestWindow | undefined,
+    matchesCited: boolean,
+  ): void {
+    if (testWindow !== undefined) {
+      this.withdrawNodeNativeSecondTest(index, testWindow, matchesCited)
+      return
+    }
+    if (this.refusedUnconfirmedWindow !== undefined) return
+    this.refusedUnconfirmedWindow = unconfirmedNodeNativeTestWindowText(
+      this.configuration.testFile,
+      index + 1,
+      this.windowAbsenceReason,
+    )
+    this.journalStopsUnattributed(
+      this.refusedUnconfirmedWindow,
+      this.owned?.elapsedMs() ?? 0,
+    )
   }
 
   /**
@@ -2177,7 +3074,7 @@ export class OwnedNodeTestRun {
    * @example this.journalStopsUnattributed(this.refusedAfterSecondTest, this.owned?.elapsedMs() ?? 0)
    */
   private journalStopsUnattributed(reason: string, elapsedMs: number): void {
-    if (!this.runsOnBun) return
+    if (!this.tracksTestWindow) return
     // The write settles on its own: one the history refuses ends its timeline, which its seal then reads as partial.
     void Promise.resolve(
       this.record('node-test.stops-unattributed', { reason, elapsedMs }),
@@ -2250,13 +3147,15 @@ export class OwnedNodeTestRun {
     // The adapter names the breakpoint that a step lands on, so the learner's step shows only in the request before the pause.
     if (pause.reason !== 'breakpoint' || pause.afterLearnerStep) return false
     const hitIds = pause.hitBreakpointIds ?? []
-    // An id-less pause is the owned breakpoint's alone only while no breakpoint of the learner lay on the line.
-    if (hitIds.length === 0)
+    // An id-less pause is the owned breakpoint's alone only when learner breakpoints were snapshotted and none lay on the line (fail closed).
+    if (hitIds.length === 0) {
+      if (pause.learnerBreakpoints === undefined) return false
       return !this.learnerHeldBreakpointAt(
         pause,
         selected.file,
         selected.source.line,
       )
+    }
     return hitIds.every((id) => id === this.ownedBreakpointId)
   }
 
@@ -2297,8 +3196,9 @@ export class OwnedNodeTestRun {
     index: number
     testsEntered: BunTestWindow['testsEntered']
     resumed: boolean
+    phase?: NodeNativeTestWindowPhase
   }): boolean {
-    const key = `${outsidePause.index}:${outsidePause.testsEntered}:${outsidePause.resumed}`
+    const key = `${outsidePause.index}:${outsidePause.testsEntered}:${outsidePause.resumed}:${outsidePause.phase ?? ''}`
     // A record the run journaled already says the same.
     if (this.journaledOutsidePauses.has(key)) return false
     this.journaledOutsidePauses.add(key)
@@ -2428,15 +3328,23 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Does the work of {@link complete}, which keeps it while it runs so a release waits for it before it removes the report.
-   * @returns What {@link complete} returns.
-   * @example await this.completeOwned()
+   * Returns the active run handles required for {@link completeOwned}, throwing if the run is not paused at its final declared stop.
+   * Called by {@link completeOwned}.
+   *
+   * @returns The accepted stop, bound session, owned process, and launch.
+   * @throws When the run has no final accepted pause or cannot complete.
+   * @example const ready = this.requireFinalCompletionState()
    */
-  private async completeOwned(): ReturnType<NodeTestRuntime['complete']> {
-    const stop = this.acceptedStop,
-      bound = this.bound,
-      owned = this.owned,
-      launch = this.launch
+  private requireFinalCompletionState(): {
+    stop: NodeTestSourceStop
+    bound: Awaited<ReturnType<typeof bindOwnedNodeTestDebugSession>>
+    owned: Awaited<ReturnType<typeof launchNodeTest>>
+    launch: PreparedOwnedTestLaunch
+  } {
+    const stop = this.acceptedStop
+    const bound = this.bound
+    const owned = this.owned
+    const launch = this.launch
     if (
       !stop ||
       !bound ||
@@ -2447,6 +3355,49 @@ export class OwnedNodeTestRun {
       this.hasNextStop()
     )
       throw new Error('Node test has no final owned source pause to continue.')
+    return { stop, bound, owned, launch }
+  }
+
+  /**
+   * Combines the finished process exit facts with the runner's report verification outcome, throwing on an unconfirmed exit 0 or a Vitest exit-0 failure.
+   * Called by {@link completeOwned}.
+   *
+   * @param launch - Sealed launch command.
+   * @param result - Process exit facts and output tail.
+   * @param report - Verified report status or refusal message.
+   * @returns Optional `reportStatus: 'failed'` for header v3/v4 runs that exited 0 despite a failing report.
+   * @throws When an exit 0 has no confirming report, or a Vitest run reported failed on exit 0.
+   * @example this.resolveCompletionReportStatus(launch, result, report)
+   */
+  private resolveCompletionReportStatus(
+    launch: PreparedOwnedTestLaunch,
+    result: { exitCode: number | null; signal: NodeJS.Signals | null },
+    report: { status?: 'passed' | 'failed'; failure?: string },
+  ): 'failed' | undefined {
+    const exitPassed = result.exitCode === 0 && result.signal === null
+    if (exitPassed && report.failure !== undefined)
+      throw new Error(report.failure)
+    const reportStatus =
+      exitPassed && report.status === 'failed' ? 'failed' : undefined
+    // Vitest histories (header 2) cannot store reportStatus beside exit 0; Bun (header 3) and node-native (header 4) keep both facts.
+    if (
+      reportStatus === 'failed' &&
+      launch.runner !== 'bun-test' &&
+      launch.runner !== 'node-native'
+    )
+      throw new Error(
+        'Vitest reported that the cited test failed despite process exit code 0; the run cannot be marked successful.',
+      )
+    return reportStatus
+  }
+
+  /**
+   * Does the work of {@link complete}, which keeps it while it runs so a release waits for it before it removes the report.
+   * @returns What {@link complete} returns.
+   * @example await this.completeOwned()
+   */
+  private async completeOwned(): ReturnType<NodeTestRuntime['complete']> {
+    const { stop, bound, owned, launch } = this.requireFinalCompletionState()
     this.abort.signal.throwIfAborted()
     await this.assertAcceptedPause(stop, 'the final continuation')
     const signal = AbortSignal.any([
@@ -2472,28 +3423,19 @@ export class OwnedNodeTestRun {
         failure: thrownMessage(error),
       }),
     )
-    const exitPassed = result.exitCode === 0 && result.signal === null
-    // An exit 0 passes only with a report that shows the cited test passed; nothing else confirms it.
-    if (exitPassed && report.failure !== undefined)
-      throw new Error(report.failure)
-    // A plugin can reset process.exitCode after failed assertions; a successful exit cannot override the report.
-    const reportStatus =
-      exitPassed && report.status === 'failed' ? 'failed' : undefined
-    // A Vitest history (header 2) keeps the result entry an older Codebook reads strictly, so only a Bun run records the report's verdict beside its exit; a Vitest run is refused.
-    if (reportStatus === 'failed' && launch.runner !== 'bun-test')
-      throw new Error(
-        'Vitest reported that the cited test failed despite process exit code 0; the run cannot be marked successful.',
-      )
+    const reportStatus = this.resolveCompletionReportStatus(
+      launch,
+      result,
+      report,
+    )
     this.record('node-test.result', {
       exitCode: result.exitCode,
       signal: result.signal,
       elapsedMs,
       output: result.output,
-      // The run's events keep a Bun run's failed verdict beside its exit code 0 too, so they never read as a pass.
       ...(reportStatus === undefined ? {} : { reportStatus }),
     })
     this.revealOutput()
-    // A failing exit is a fact of its own, with the report's problem beside it; a Bun run's exit 0 keeps the report's failed verdict beside it.
     return {
       ...result,
       elapsedMs,
@@ -2501,6 +3443,30 @@ export class OwnedNodeTestRun {
         ? {}
         : { reportFailure: report.failure }),
       ...(reportStatus === undefined ? {} : { reportStatus }),
+    }
+  }
+
+  /**
+   * Waits for the owned test process to exit after a refused final `continue`; on `node-native`, probes and detaches on a sticky or newly arriving disconnect notice even though `remainsPaused` stays true after a refused `continue`.
+   * Called by {@link resumeToEnd}.
+   *
+   * @param owned - Running test process handle.
+   * @returns Exit status when the process exits within {@link NODE_TEST_EXIT_GRACE_MS}, or `undefined`.
+   * @example const exit = await this.waitForExitAfterRefusedContinue(owned)
+   */
+  private async waitForExitAfterRefusedContinue(
+    owned: Awaited<ReturnType<typeof launchNodeTest>>,
+  ): Promise<Awaited<ReturnType<typeof owned.waitForExit>>> {
+    if (!this.runsOnNodeNative)
+      return owned.waitForExit(NODE_TEST_EXIT_GRACE_MS)
+    this.awaitingRefusedFinalContinueExit = true
+    try {
+      if (this.sawDisconnectNotice)
+        await this.detachForDebuggerDisconnectNotice()
+      if (this.abort.signal.aborted) return undefined
+      return await owned.waitForExit(NODE_TEST_EXIT_GRACE_MS)
+    } finally {
+      this.awaitingRefusedFinalContinueExit = false
     }
   }
 
@@ -2528,7 +3494,7 @@ export class OwnedNodeTestRun {
     } catch (error) {
       // The process's end shows that it ran on, whatever the adapter answered; a cancelled run ends here.
       if (this.abort.signal.aborted) throw error
-      const exit = await owned.waitForExit(NODE_TEST_EXIT_GRACE_MS)
+      const exit = await this.waitForExitAfterRefusedContinue(owned)
       // A Stop during that wait ended the process itself, which shows no run on.
       if (!exit || this.abort.signal.aborted) throw error
       // The run's events keep the refusal it took for an accepted Continue.
@@ -2549,6 +3515,48 @@ export class OwnedNodeTestRun {
    * @throws The report's problem: missing, too large, or showing no test or more than one; the first such problem is also kept as {@link reportRefusal}, unless the run was stopped by then (a stopped run keeps its stops citable, F3). Whatever refusal the read leaves kept, thrown or kept beside a status, a Bun run journals for the history at once ({@link journalStopsUnattributed}).
    * @example await this.verifyResult(launch, 'Ran 1 test across 1 file.', 3120) // => 'passed'
    */
+  /**
+   * Dispatches post-exit report verification for Bun, Node native (`node --test`), or Vitest.
+   * Called by {@link verifyResult}.
+   *
+   * @param launch - Sealed test launch.
+   * @param output - Captured process output.
+   * @returns `'passed'` or `'failed'`.
+   * @example await this.verifyRunnerReport(launch, output)
+   */
+  private async verifyRunnerReport(
+    launch: PreparedOwnedTestLaunch,
+    output: string,
+  ): Promise<'passed' | 'failed'> {
+    if (launch.runner === 'bun-test') {
+      const status = await verifyBunTestResult({
+        reportFile: launch.report.file,
+        workingFolder: launch.workingFolder,
+        testFile: launch.testFile,
+        citedFile: this.configuration.testFile,
+        testTitles: launch.testTitles,
+        output,
+        workingFolderHasBunfig: launch.execution.workingFolderHasBunfig,
+      })
+      const ranAgain = await this.bunTestRanAgainRefusal(launch)
+      if (ranAgain === undefined) this.refusedAfterSecondTest = undefined
+      else if (!this.abort.signal.aborted) this.refusedByReport ??= ranAgain
+      return status
+    }
+    if (launch.runner === 'node-native')
+      return verifyNodeNativeTestResult({
+        reportFile: launch.report.file,
+        testFile: launch.testFile,
+        citedFile: this.configuration.testFile,
+        testTitles: launch.testTitles,
+      })
+    return verifyVitestTestResult(
+      launch.report.file,
+      launch.testFile,
+      launch.testTitles,
+    )
+  }
+
   private async verifyResult(
     launch: PreparedOwnedTestLaunch,
     output: string,
@@ -2556,35 +3564,13 @@ export class OwnedNodeTestRun {
   ): Promise<'passed' | 'failed'> {
     const refusalBefore = this.refusedByReport
     try {
-      if (launch.runner === 'bun-test') {
-        const status = await verifyBunTestResult({
-          reportFile: launch.report.file,
-          workingFolder: launch.workingFolder,
-          testFile: launch.testFile,
-          citedFile: this.configuration.testFile,
-          testTitles: launch.testTitles,
-          output,
-          workingFolderHasBunfig: launch.execution.workingFolderHasBunfig,
-        })
-        const ranAgain = await this.bunTestRanAgainRefusal(launch)
-        // Bun's report shows exactly the cited test, which Bun ran once or which captured no stop: a second test's withdrawal ends, while an unread window's stays, since no report shows where a pause came from.
-        if (ranAgain === undefined) this.refusedAfterSecondTest = undefined
-        // Bun ran the test more than once, so no stop is known to be the work the report's result describes; a run stopped meanwhile keeps its stops citable, as below.
-        else if (!this.abort.signal.aborted) this.refusedByReport ??= ranAgain
-        return status
-      }
-      return await verifyVitestTestResult(
-        launch.report.file,
-        launch.testFile,
-        launch.testTitles,
-      )
+      return await this.verifyRunnerReport(launch, output)
     } catch (error) {
-      // The report could not confirm that exactly the cited test ran, so no stop of the run is known to be the cited test's (F3); the report is read once, at the run's end. A run stopped meanwhile keeps its stops citable, as a stopped run does.
+      // The report could not confirm that exactly the cited test ran, so no stop of the run is known to be the cited test's (F3); a run stopped meanwhile keeps its stops citable.
       if (!this.abort.signal.aborted)
         this.refusedByReport ??= thrownMessage(error)
       throw error
     } finally {
-      // Whatever refusal this read left, thrown or kept beside a status, is journaled at once, so a history interrupted before its seal keeps it too.
       if (
         this.refusedByReport !== undefined &&
         this.refusedByReport !== refusalBefore
@@ -2679,6 +3665,51 @@ export class OwnedNodeTestRun {
    * // => Error('Owned Node test exited with code 0 before declared stop 2. A declared stop is reached only when ...')
    * ```
    */
+  /**
+   * Builds the runner-specific early-exit explanation sentence for {@link explainEarlyExit}.
+   * Called once the owned test process exited before reaching `stopNumber`.
+   *
+   * @param exit - Observed process exit code/signal.
+   * @param stopNumber - One-based declared stop number not reached.
+   * @returns Explanation sentence naming the report problem or unreached/outside-test cause.
+   * @example await this.earlyExitMessageFor({ exitCode: 0, signal: null }, 1)
+   */
+  private earlyExitMessageFor(
+    exit: { exitCode: number | null; signal: NodeJS.Signals | null },
+    stopNumber: number,
+  ): Promise<string> {
+    if (this.runsOnBun)
+      return this.reportedEarlyExitText(
+        exit,
+        stopNumber,
+        BUN_TEST_OUTSIDE_TEST_STOP_TEXT,
+        BUN_TEST_LOAD_TIME_STOP_TEXT,
+      )
+    if (this.runsOnNodeNative)
+      return this.reportedEarlyExitText(
+        exit,
+        stopNumber,
+        NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
+        NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
+      )
+    return Promise.resolve(
+      `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. If Vitest skipped the cited test, check that testTitles names it exactly; see codebook://help/node-test.`,
+    )
+  }
+
+  /**
+   * Selects the runner-specific recovery text attached to a pre-first-stop `RUNTIME_FAILED` {@link StudyError}.
+   * Called by {@link explainEarlyExit}.
+   *
+   * @returns Recovery sentence naming Bun, Node's built-in test runner, or Vitest.
+   * @example this.earlyExitRecovery()
+   */
+  private earlyExitRecovery(): string {
+    if (this.runsOnBun) return NODE_TEST_BUN_FAILED_RECOVERY
+    if (this.runsOnNodeNative) return NODE_TEST_NODE_NATIVE_FAILED_RECOVERY
+    return NODE_TEST_VITEST_FAILED_RECOVERY
+  }
+
   private async explainEarlyExit(
     error: unknown,
     stopNumber: number,
@@ -2689,37 +3720,36 @@ export class OwnedNodeTestRun {
     const exit = await this.owned.waitForExit(NODE_TEST_EXIT_GRACE_MS)
     // A stop during that wait began the release, which may remove the report before a read now starts; the read starts only while the run goes on, and the release then waits for it.
     if (!exit || this.abort.signal.aborted) return error
-    const message = this.runsOnBun
-      ? await this.bunEarlyExitText(exit, stopNumber)
-      : `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. If Vitest skipped the cited test, check that testTitles names it exactly; see codebook://help/node-test.`
+    const message = await this.earlyExitMessageFor(exit, stopNumber)
     // Before the first stop nothing was recorded, so the run ends with a test-run recovery; a later stop keeps the general one.
     return stopNumber === 1
       ? new StudyError(
           'RUNTIME_FAILED',
           message,
           // The exit sentence first, then what the run had failed with, so the cause shows more than the message does.
-          `${message} Original error: ${error instanceof Error ? error.message : String(error)}`,
-          this.runsOnBun
-            ? NODE_TEST_BUN_FAILED_RECOVERY
-            : NODE_TEST_VITEST_FAILED_RECOVERY,
+          `${message} Original error: ${thrownMessage(error)}`,
+          this.earlyExitRecovery(),
           error,
         )
       : new Error(message, { cause: error })
   }
 
   /**
-   * Words why a Bun test ended before a declared stop, from Bun's own report of the run: the report's problem when it shows that the title pattern ran no test or more than one (or Bun wrote none), else, the report having shown exactly the cited test, when the stop is reached, with why on Bun: the stop paused only outside the cited test when it did ({@link BUN_TEST_OUTSIDE_TEST_STOP_TEXT}), else a line that runs while a file loads is never reached ({@link BUN_TEST_LOAD_TIME_STOP_TEXT}).
-   * Called by {@link explainEarlyExit} once the process exited, before the release removes the report; a release that a stop begins meanwhile waits for this read ({@link readingEarlyExitReport}) before it removes the report.
+   * Words why a Bun or `node-native` test ended before a declared stop, reading the runner's report before release removes it; a release that a stop begins meanwhile waits for this read ({@link readingEarlyExitReport}).
+   * Called by {@link earlyExitMessageFor}.
+   *
    * @param exit - How the process ended.
    * @param stopNumber - The one-based number of the declared stop the test did not reach.
-   * @returns The explanation.
-   * @example
-   * await this.bunEarlyExitText({ exitCode: 0, signal: null }, 1)
-   * // => 'Owned Node test exited with code 0 before declared stop 1. The first declared stop is reached only when the test runs its line; its output is in the Codebook test output. On Bun, Codebook arms a declared stop once the test file has loaded, … declare a line the test itself runs. See codebook://help/node-test.'
+   * @param outsideStopText - Runner-specific sentence when the stop paused only outside the cited test.
+   * @param unreachedStopText - Runner-specific sentence when the stop never paused.
+   * @returns Actionable early-exit explanation.
+   * @example await this.reportedEarlyExitText({ exitCode: 0, signal: null }, 1, NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT, NODE_NATIVE_TEST_UNREACHED_STOP_TEXT)
    */
-  private async bunEarlyExitText(
+  private async reportedEarlyExitText(
     exit: { exitCode: number | null; signal: NodeJS.Signals | null },
     stopNumber: number,
+    outsideStopText: string,
+    unreachedStopText: string,
   ): Promise<string> {
     const reading = this.verifyResult(this.launch!, this.owned!.output()).then(
       () => undefined,
@@ -2731,8 +3761,10 @@ export class OwnedNodeTestRun {
     // A report that shows the cited test did not run alone names the cause before anything else.
     if (reportProblem !== undefined)
       return `${earlyExitSentence(exit, stopNumber)} ${reportProblem} Its output is in the Codebook test output; see codebook://help/node-test.`
-    // The report confirmed that exactly the cited test ran, so Bun skipped nothing: only the stop's line can be the cause, which ran outside the cited test when the stop paused only there.
-    return `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. ${this.stopsPausedOutsideTest.has(stopNumber - 1) ? BUN_TEST_OUTSIDE_TEST_STOP_TEXT : BUN_TEST_LOAD_TIME_STOP_TEXT} See codebook://help/node-test.`
+    const detail = this.stopsPausedOutsideTest.has(stopNumber - 1)
+      ? outsideStopText
+      : unreachedStopText
+    return `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. ${detail} See codebook://help/node-test.`
   }
 
   private owner(session: vscode.DebugSession): boolean {
@@ -2823,6 +3855,7 @@ export class OwnedNodeTestRun {
    */
   private async release(): Promise<void> {
     this.releaseBegun = true
+    this.sawDisconnectNotice = false
     const attempt = (this.cleanup ??= this.releaseOwned())
     try {
       await attempt

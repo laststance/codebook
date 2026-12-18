@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.179",
+  "version": "0.2.180",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -715,7 +715,7 @@
     "entities": "9.0.0",
     "parse5": "8.1.1",
     "smol-toml": "1.9.1",
-    "ws": "8.23.2",
+    "ws": "8.23.3",
     "zod": "4.6.7"
   },
   "devDependencies": {

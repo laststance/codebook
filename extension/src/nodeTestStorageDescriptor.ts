@@ -22,6 +22,7 @@ import type {
   NodeTestHistoryTypes,
 } from './nodeTestHistoryTypes'
 import { NodeTestHistoryWriter } from './nodeTestHistoryWriter'
+import { NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION } from './nodeTestNativeConstants'
 import { assertNodeLearningCitations } from './utils/assertNodeLearningCitations'
 import { describeNodeTestResult } from './utils/describeNodeTestResult'
 import { journaledStopWithdrawal } from './utils/journaledStopWithdrawal'
@@ -84,23 +85,24 @@ function explainedStopCountOf(
 }
 
 /**
- * Refuses a seal that attributes a history's stops to no test where no such run can have ended: only a partial Bun test history (header 3) that holds a stop carries the mark (F3); called by the descriptor's `verifySeal`.
+ * Refuses a seal that attributes a history's stops to no test where no such run can have ended: only a partial Bun (header 3) or Node-native (header 4) test history that holds a stop carries the mark (F3); called by the descriptor's `verifySeal`.
  * @param seal - The history's seal.
  * @param header - The history's header.
  * @param stopCount - How many stops the verified entries hold.
  * @throws When the mark stands on a complete seal, on a Vitest history (header 1 or 2) or on a history without a stop.
- * @example assertUnattributedStopsMark(seal, header, 1) // returns for a partial header 3 history that marks its one stop
+ * @example assertUnattributedStopsMark(seal, header, 1) // returns for a partial header 3 or 4 history that marks its one stop
  */
 function assertUnattributedStopsMark(
   seal: NodeTestHistorySeal,
   header: NodeTestHistoryHeader,
   stopCount: number,
 ): void {
+  const supportsUnattributed =
+    header.version === NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION ||
+    header.version === NODE_TEST_HISTORY_NODE_NATIVE_HEADER_VERSION
   if (
     seal.unattributedStops &&
-    (seal.status !== 'partial' ||
-      header.version !== NODE_TEST_HISTORY_BUN_TEST_HEADER_VERSION ||
-      stopCount === 0)
+    (seal.status !== 'partial' || !supportsUnattributed || stopCount === 0)
   )
     throw new Error(
       'Sealed Node history attributes stops to no test that no such run can have left.',

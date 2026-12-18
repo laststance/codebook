@@ -41,26 +41,52 @@ const BASELINE_SWITCH_PROBE = [
   ')',
 ].join('\n')
 
+/** Fixed low-entropy token name used only by {@link loadBuiltExtension}'s isolated probe of the packaged `dist/nodeNativeTestBootstrap.js` bundle. */
+const PACKAGED_NODE_NATIVE_WINDOW_PROBE_ID = '0123456789abcdef'
+
+/** Probe run after `--import dist/nodeNativeTestBootstrap.js` outside the checkout: confirms the env variable was deleted and the keyed window reader reports `{ phase: 'outside', registrationsCount: 0 }`. */
+const NODE_NATIVE_TEST_BOOTSTRAP_PROBE = [
+  `const reader = globalThis['__codebookNodeNativeTestWindow_${PACKAGED_NODE_NATIVE_WINDOW_PROBE_ID}']`,
+  'const state = typeof reader === "function" ? reader() : null',
+  'process.stdout.write(JSON.stringify({',
+  '  envDeleted: !("CODEBOOK_NODE_NATIVE_TEST_WINDOW" in process.env),',
+  '  phase: state?.phase ?? null,',
+  '  registrations: state?.registrationsCount ?? null,',
+  '}))',
+].join('\n')
+
+/** Probe checking that `dist/nodeNativeTestReporter.js` exports a callable async-generator function under both CJS `require` and ESM `import()` (as Node 24's `--test-reporter=<fileUrl>` loads it). */
+const NODE_NATIVE_TEST_REPORTER_PROBE = [
+  "const { pathToFileURL } = require('node:url')",
+  "const { join } = require('node:path')",
+  "const target = join(process.cwd(), 'dist/nodeNativeTestReporter.js')",
+  'const cjsExport = require(target)',
+  'import(pathToFileURL(target).href).then((esm) => {',
+  '  process.stdout.write(JSON.stringify({ cjs: typeof cjsExport, esmDefault: typeof esm.default }))',
+  '})',
+].join('\n')
+
 /**
- * Runs one Node process on a file of the extracted package, in that folder and with an empty environment, and says how it ended.
- * Why it exists: the request-context preload, the baseline switch and the Bun bootstrap run in a learner's server process (`node --import`, `node --require`, `bun --preload`), never in the package build's, so each is checked in a fresh process; the empty environment keeps a caller's `NODE_OPTIONS` from adding output.
+ * Runs one Node process on a file of the extracted package, in that folder and with an empty environment (plus optional probe variables), and says how it ended.
+ * Why it exists: the request-context preload, the baseline switch, the Node-native test preload/reporter and the Bun bootstraps run in a learner's process (`node --import`, `node --require`, `node --test-reporter`, `bun --preload`), never in the package build's, so each is checked in a fresh process; the empty environment keeps a caller's `NODE_OPTIONS` from adding output.
  * Called by {@link loadBuiltExtension}.
- * @param nodeArguments - Node's arguments: `--import` with the preload's file URL and `-e` with {@link REQUEST_CONTEXT_HOLDER_PROBE}, `--require` with {@link V8_FLAG_RECORDER}'s file, `--require` with the baseline switch's path and {@link BASELINE_SWITCH_PROBE}'s file, or `--check` with the bootstrap's path.
+ * @param nodeArguments - Node's arguments for the isolated check.
  * @param directory - The extracted package outside the checkout, the process's working directory.
+ * @param env - Explicit environment variables (empty by default so `NODE_OPTIONS` never leaks).
  * @returns How the process ended, with everything it printed:
  * - `code: 0` after a clean exit;
  * - `code` the exit code after a failed one, or the signal's name (`SIGKILL`) when the deadline ended it.
  * @example
  * await runPackagedNode(['--check', '/tmp/load/dist/bunInspectorBootstrap.js'], '/tmp/load') // => { code: 0, stdout: '', stderr: '' }
  */
-function runPackagedNode(nodeArguments, directory) {
+function runPackagedNode(nodeArguments, directory, env = {}) {
   return new Promise((resolve) =>
     execFile(
       process.execPath,
       nodeArguments,
       {
         cwd: directory,
-        env: {},
+        env,
         timeout: PACKAGED_PROCESS_DEADLINE_MS,
         killSignal: 'SIGKILL',
       },
@@ -155,6 +181,42 @@ export async function loadBuiltExtension(entries) {
       { code: 0, stdout: '', stderr: '' },
       'The packaged Bun test bootstrap does not parse.',
     )
+    // An `adapter: "node-native"` test run imports dist/nodeNativeTestBootstrap.js into the learner's Node 24+ process (`--import`), deletes its env variable, and installs the keyed window reader.
+    const nodeNativeBootstrap = await runPackagedNode(
+      [
+        '--import',
+        pathToFileURL(join(directory, 'dist/nodeNativeTestBootstrap.js')).href,
+        '-e',
+        NODE_NATIVE_TEST_BOOTSTRAP_PROBE,
+      ],
+      directory,
+      {
+        CODEBOOK_NODE_NATIVE_TEST_WINDOW: PACKAGED_NODE_NATIVE_WINDOW_PROBE_ID,
+      },
+    )
+    assert.deepEqual(
+      nodeNativeBootstrap,
+      {
+        code: 0,
+        stdout: '{"envDeleted":true,"phase":"outside","registrations":0}',
+        stderr: '',
+      },
+      'The packaged Node-native test bootstrap did not load cleanly in a fresh Node outside the checkout.',
+    )
+    // An `adapter: "node-native"` test run loads dist/nodeNativeTestReporter.js via `--test-reporter=<fileUrl>`, which requires a callable function export.
+    const nodeNativeReporter = await runPackagedNode(
+      ['-e', NODE_NATIVE_TEST_REPORTER_PROBE],
+      directory,
+    )
+    assert.deepEqual(
+      nodeNativeReporter,
+      {
+        code: 0,
+        stdout: '{"cjs":"function","esmDefault":"function"}',
+        stderr: '',
+      },
+      'The packaged Node-native test reporter did not load as a callable reporter function outside the checkout.',
+    )
     /** Compiles one bundled file of the extracted package with a require that finds only the editor and Node's own modules. */
     const loadIsolated = async (file) => {
       const filename = join(directory, file),
@@ -201,6 +263,8 @@ export async function loadBuiltExtension(entries) {
       isolatedBaselineTierOffPreload: true,
       bunInspectorBootstrapParses: true,
       bunTestBootstrapParses: true,
+      isolatedNodeNativeTestBootstrap: true,
+      isolatedNodeNativeTestReporter: true,
     }
   } finally {
     await rm(directory, { recursive: true, force: true })

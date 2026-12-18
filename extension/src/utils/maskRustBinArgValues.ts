@@ -1,9 +1,12 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+import type { KnownValueMask } from './captureProcessOutput'
+import { expandLearnerSecretForms } from './expandLearnerSecretForms'
 import { isInsideFolder } from './isInsideFolder'
 import { isSecretName } from './isSecretName'
 import { maskLearnerSecretText } from './maskLearnerSecretText'
+import { maskRunSecrets } from './maskRunSecrets'
 
 /** Matches a long CLI flag with an inline value (`--api-key=secret` or `--token:secret`), using `/s` so Unicode line separators (U+2028/U+2029) stay matched. */
 export const RUST_BIN_LONG_FLAG_ASSIGNMENT =
@@ -264,16 +267,20 @@ function classifyArgForMasking(
 }
 
 /**
- * Extracts sensitive and positional CLI argument values fail-closed (over-approximating across flag/separator ambiguities) from a `rust-bin` `args` array so they are masked in recorded stdout/stderr, live output tails, and captured debugger locals (`events.jsonl`).
+ * Extracts sensitive and positional CLI argument values fail-closed (over-approximating across flag/separator ambiguities) from a `rust-bin` or `node-script` `args` array so they are masked in recorded stdout/stderr, live output tails, events, errors, and captured debugger locals (`events.jsonl`).
  *
- * Why it exists: `rust-bin` omits raw positional CLI arguments from `header.json` and `manifest`, so any non-empty positional identifier (of any length, including attached short-flag values, tokens after `--`, and unboxed values inside `--flag=val` after `--` or a secret flag) or secret-flag value echoed to stdout/stderr or held in a local is masked by default while bare flags before `--`, explicit formatting keywords paired with display flags before `--`, leading known CLI subcommands (`list`), and checked-out workspace paths stay readable.
- * Called by {@link OwnedRustBinRun} and `StudyService.beginRustBinHistory`.
+ * Why it exists: both `rust-bin` and `node-script` omit raw positional CLI arguments from `header.json` and `manifest`, so any non-empty positional identifier (of any length, including attached short-flag values, tokens after `--`, and unboxed values inside `--flag=val` after `--` or a secret flag) or secret-flag value echoed to stdout/stderr or held in a local is masked by default while bare flags before `--`, explicit formatting keywords paired with display flags before `--`, leading known CLI subcommands (`list`), and checked-out workspace paths stay readable.
+ * Called by {@link expandCliArgMaskValues}, {@link createCliArgSanitizer}, and {@link createCliArgKnownValueMask}.
  *
- * @param args - Confirmed `rust-bin` CLI arguments.
+ * @param args - Declared CLI arguments.
  * @param workspace - Optional canonical workspace root used to avoid masking existing checked-out repository paths (e.g. `crates/types`).
  * @returns Set of argument values to mask.
+ * @example
+ * ```ts
+ * extractSensitiveCliArgValues(['--token', 'tok-123', '--fast']) // => Set { 'tok-123' }
+ * ```
  */
-function extractSensitiveRustBinArgValues(
+function extractSensitiveCliArgValues(
   args: readonly string[],
   workspace?: string,
 ): ReadonlySet<string> {
@@ -292,6 +299,120 @@ function extractSensitiveRustBinArgValues(
 const ROOT_PLACEHOLDERS = new Set(['<workspace>', '~', '<storage>'])
 
 /**
+ * Expands sensitive CLI argument values with their root-hidden forms (`<workspace>/...`, `~/...`) while keeping bare root placeholders out of the mask set.
+ *
+ * Why it exists: output pipelines hide private roots before known-value masking runs, so a sensitive path-like CLI argument (e.g. `/repo/secret-arg`) must be masked in both raw and `<workspace>/secret-arg` forms.
+ * Called by {@link createCliArgSanitizer} and {@link createCliArgKnownValueMask}.
+ *
+ * @param hideRoots - Existing private-root sanitizer for the run.
+ * @param args - Declared CLI arguments.
+ * @param workspace - Optional canonical workspace root.
+ * @returns Expanded set of raw and root-hidden sensitive argument values.
+ * @example
+ * ```ts
+ * expandCliArgMaskValues((t) => t.replace('/repo', '<workspace>'), ['/repo/secret'])
+ * // => Set { '/repo/secret', '<workspace>/secret' }
+ * ```
+ */
+function expandCliArgMaskValues(
+  hideRoots: (text: string) => string,
+  args: readonly string[],
+  workspace?: string,
+): ReadonlySet<string> {
+  const sensitiveValues = extractSensitiveCliArgValues(args, workspace)
+  if (sensitiveValues.size === 0) return sensitiveValues
+  const expanded = new Set(sensitiveValues)
+  for (const value of sensitiveValues) {
+    const hidden = hideRoots(value)
+    // Add root-hidden variants (e.g. `/repo/secret` -> `<workspace>/secret`) without ever masking bare root placeholders themselves.
+    if (hidden && hidden !== value && !ROOT_PLACEHOLDERS.has(hidden))
+      expanded.add(hidden)
+  }
+  return expanded
+}
+
+/** Pre-spawn CLI argument mask bundle shared across streaming stdout/stderr (`KnownValueMask`), debugger captures, run views, errors, and journal events. */
+export type CliArgKnownValueMask = {
+  /** Expanded sensitive argument values (raw + non-placeholder root-hidden forms) for structured object masking (`maskLearnerSecretData`). */
+  readonly values: ReadonlySet<string>
+  /** Masks every sensitive argument form in a string. */
+  readonly maskText: (text: string) => string
+  /** Streaming chunk-boundary masker forwarded to `captureProcessOutput` (`knownValues`) before spawn. */
+  readonly knownValues: KnownValueMask
+}
+
+/**
+ * Builds a pre-spawn streaming and text masking bundle for bounded CLI arguments (`node-script` and other owned CLI runs).
+ *
+ * Why it exists: establishing the mask before spawn lets `captureProcessOutput` hold back across chunk boundaries and truncation while the same expanded set masks debugger locals, run views, error messages, and journal events.
+ * Called by `OwnedNodeScriptRun` in its constructor before preparation or spawn.
+ *
+ * @param hideRoots - Frozen private-root hider for the run.
+ * @param args - Declared CLI arguments.
+ * @param workspace - Optional canonical workspace root.
+ * @param onWithheld - Callback invoked if streaming output holdback discards bytes.
+ * @returns Pre-spawn mask bundle, or `undefined` when no argument values require masking.
+ * @example
+ * ```ts
+ * const mask = createCliArgKnownValueMask((t) => t, ['--token', 'tok-99'], '/repo', () => {})
+ * mask?.maskText('echo tok-99') // => 'echo [masked]'
+ * ```
+ */
+export function createCliArgKnownValueMask(
+  hideRoots: (text: string) => string,
+  args: readonly string[],
+  workspace: string | undefined,
+  onWithheld: (bytes: number) => void,
+): CliArgKnownValueMask | undefined {
+  const values = expandCliArgMaskValues(hideRoots, args, workspace)
+  if (values.size === 0) return undefined
+  const forms = expandLearnerSecretForms(values, true)
+  const formList = [...forms]
+  const longestChars = formList.reduce(
+    (max, form) => Math.max(max, form.length),
+    0,
+  )
+  const maskText = (text: string): string => maskRunSecrets(text, forms)
+  return {
+    values,
+    maskText,
+    knownValues: {
+      mask: maskText,
+      holdback: () => longestChars,
+      forms: () => formList,
+      onWithheld,
+    },
+  }
+}
+
+/**
+ * Creates a text sanitizer that hides private roots and masks every extracted sensitive/opaque CLI argument value — including both raw and root-hidden forms, plus JSON-, URL-, and HTML-escaped forms via {@link maskLearnerSecretText}.
+ *
+ * Why it exists: shared by `rust-bin` and `node-script` history sinks and run sanitizers so one fail-closed CLI arg masking policy governs every profile.
+ * Called by {@link createRustBinArgSanitizer} and `node-script` history sanitization.
+ *
+ * @param hideRoots - Existing private-root sanitizer for the run.
+ * @param args - Confirmed CLI arguments.
+ * @param workspace - Optional canonical workspace root.
+ * @returns Combined idempotent text sanitizer.
+ * @example
+ * ```ts
+ * const sanitize = createCliArgSanitizer((t) => t, ['lookup', 'cust-482910'])
+ * sanitize('id=cust-482910') // => 'id=[masked]'
+ * ```
+ */
+export function createCliArgSanitizer(
+  hideRoots: (text: string) => string,
+  args: readonly string[],
+  workspace?: string,
+): (text: string) => string {
+  const expanded = expandCliArgMaskValues(hideRoots, args, workspace)
+  if (expanded.size === 0) return hideRoots
+  return (text: string): string =>
+    maskLearnerSecretText(hideRoots(text), expanded)
+}
+
+/**
  * Creates a text sanitizer that hides private roots and masks every extracted sensitive/opaque `rust-bin` CLI argument value — including both raw and root-hidden forms, plus JSON-, URL-, and HTML-escaped forms via {@link maskLearnerSecretText}.
  *
  * @param hideRoots - Existing private-root sanitizer for the run.
@@ -307,15 +428,5 @@ export function createRustBinArgSanitizer(
   args: readonly string[],
   workspace?: string,
 ): (text: string) => string {
-  const sensitiveValues = extractSensitiveRustBinArgValues(args, workspace)
-  if (sensitiveValues.size === 0) return hideRoots
-  const expanded = new Set(sensitiveValues)
-  for (const value of sensitiveValues) {
-    const hidden = hideRoots(value)
-    // Add root-hidden variants (e.g. `/repo/secret` -> `<workspace>/secret`) without ever masking bare root placeholders themselves.
-    if (hidden && hidden !== value && !ROOT_PLACEHOLDERS.has(hidden))
-      expanded.add(hidden)
-  }
-  return (text: string): string =>
-    maskLearnerSecretText(hideRoots(text), expanded)
+  return createCliArgSanitizer(hideRoots, args, workspace)
 }
