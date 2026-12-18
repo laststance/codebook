@@ -1234,3 +1234,94 @@ test('Wiki freshness ignores generated Rust files under Cargo target directories
     },
   )
 })
+
+// Value: protects=LLM Wiki freshness detection for `.svelte`, `.vue`, and `.astro` single-file components across additions, edits, and deletions while ignoring generated `.svelte-kit/` and `dist/` outputs; fails_when=`isWikiSourceCandidate` drops SFC extensions so added `.svelte`/`.vue`/`.astro` files never mark the Wiki stale; why_new=Cycle 0183 Part 2; seam=none (real Git); no_claim=live editor file-watch debounce timing
+test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, and .astro components while ignoring generated SFC outputs', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-sfc-fresh-'))
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const initialFiles: Record<string, string> = {
+    'src/Counter.svelte': '<script>export let n = 0</script>\n<p>{n}</p>\n',
+    'src/Card.vue': '<script setup>const ok = true</script>\n',
+    'src/Page.astro': '---\nconst title = "Docs"\n---\n<h1>{title}</h1>\n',
+  }
+  await mkdir(join(root, 'src'), { recursive: true })
+  for (const [relativePath, content] of Object.entries(initialFiles))
+    await writeFile(join(root, relativePath), content)
+  const revision = await commitAll(root)
+  const included = Object.entries(initialFiles).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+
+  // Act 1: baseline + ignored generated/hidden/sensitive component files stay current.
+  await mkdir(join(root, '.svelte-kit', 'generated'), { recursive: true })
+  await writeFile(
+    join(root, '.svelte-kit', 'generated', 'root.svelte'),
+    '<div />',
+  )
+  await mkdir(join(root, '.nuxt'), { recursive: true })
+  await writeFile(join(root, '.nuxt', 'App.vue'), '<template />')
+  await mkdir(join(root, 'dist'), { recursive: true })
+  await writeFile(join(root, 'dist', 'Bundle.vue'), '<template />')
+  await mkdir(join(root, 'config', 'secrets'), { recursive: true })
+  await writeFile(
+    join(root, 'config', 'secrets', 'Auth.astro'),
+    '---\nconst secret = "x"\n---\n',
+  )
+  await writeFile(
+    join(root, '.env.svelte'),
+    '<script>const secret = "x"</script>\n',
+  )
+  const baseline = await inspectDeepWikiFreshness(root, included, revision, [])
+
+  // Act 2: add new `.svelte`, `.vue`, and `.astro` files.
+  await writeFile(
+    join(root, 'src', 'Added.svelte'),
+    '<script>export const a = 1</script>\n',
+  )
+  await writeFile(
+    join(root, 'src', 'Added.vue'),
+    '<script setup>const b = 2</script>\n',
+  )
+  await writeFile(join(root, 'src', 'Added.astro'), '---\nconst c = 3\n---\n')
+  const afterAdd = await inspectDeepWikiFreshness(root, included, revision, [])
+
+  // Act 3: edit indexed `.svelte` and delete indexed `.astro`.
+  await writeFile(
+    join(root, 'src', 'Counter.svelte'),
+    '<script>export let n = 99</script>\n',
+  )
+  await rm(join(root, 'src', 'Page.astro'))
+  const afterEditAndDelete = await inspectDeepWikiFreshness(
+    root,
+    included,
+    revision,
+    [],
+  )
+
+  // Assert
+  assert.deepEqual(
+    {
+      baselineStatus: baseline.status,
+      baselineAdded: baseline.addedPaths,
+      afterAddStatus: afterAdd.status,
+      afterAddChanged: afterAdd.changedPaths,
+      afterAddPaths: afterAdd.addedPaths,
+      afterEditStatus: afterEditAndDelete.status,
+      afterEditChanged: afterEditAndDelete.changedPaths,
+      afterEditAdded: afterEditAndDelete.addedPaths,
+    },
+    {
+      baselineStatus: 'current',
+      baselineAdded: [],
+      afterAddStatus: 'changed',
+      afterAddChanged: [],
+      afterAddPaths: ['src/Added.astro', 'src/Added.svelte', 'src/Added.vue'],
+      afterEditStatus: 'changed',
+      afterEditChanged: ['src/Counter.svelte', 'src/Page.astro'],
+      afterEditAdded: ['src/Added.astro', 'src/Added.svelte', 'src/Added.vue'],
+    },
+  )
+})

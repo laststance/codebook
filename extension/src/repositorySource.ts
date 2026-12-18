@@ -322,7 +322,7 @@ export class RepositorySourceService {
   ) {
     this.assertActive(control)
     const parsed = repositoryPathSchema.safeParse(path),
-      exclusion = sourceExclusion(path)
+      exclusion = sourceExclusion(path, { includeComponents: true })
     if (!parsed.success || exclusion)
       throw new StudyError(
         'SOURCE_UNAVAILABLE',
@@ -508,7 +508,7 @@ export class RepositorySourceService {
         eligible = new Set<string>()
       // Reject excluded names before filesystem access; duplicate merge-stage entries name one source.
       for (const path of paths) {
-        const reason = sourceExclusion(path)
+        const reason = sourceExclusion(path, { includeComponents: true })
         if (reason) excluded[reason] = (excluded[reason] ?? 0) + 1
         else eligible.add(path)
       }

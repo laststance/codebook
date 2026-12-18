@@ -924,3 +924,62 @@ test('source discovery excludes Cargo target build outputs while keeping source 
     'generated-or-dependency': 9,
   })
 })
+
+// Value: protects=repository source discovery and reading of tracked `.svelte`, `.vue`, and `.astro` single-file components while keeping hidden, generated, sensitive, and lockfile component paths excluded from both `list()` and `read()`; fails_when=`RepositorySourceService` drops SFC extensions or leaks excluded component files via `list()` or `read()`; why_new=Cycle 0183 Part 2 + OCR review; seam=none (real Git); no_claim=Next Pages server-bundle sealing (kept excluded via default `sourceExclusion`)
+test('repository discovery and reading admit tracked .svelte, .vue, and .astro components while keeping excluded component paths out', async (context) => {
+  // Arrange
+  const { sources, track } = await sourceHarness(context)
+  const svelteText =
+    '<script lang="ts">\nexport function inc() { return 1 }\n</script>\n'
+  const vueText = '<script setup lang="ts">\nconst count = 0\n</script>\n'
+  const astroText = '---\nexport const title = "Guide"\n---\n<h1>{title}</h1>\n'
+  await track('src/Counter.svelte', svelteText)
+  await track('src/Card.vue', vueText)
+  await track('apps/content/src/pages/index.astro', astroText)
+  const excludedPaths = [
+    '.svelte-kit/generated/root.svelte',
+    'dist/Card.vue',
+    'config/secrets/Auth.astro',
+    '.env.svelte',
+    'src/deps-lock.vue',
+  ] as const
+  await track('.svelte-kit/generated/root.svelte', '<div />')
+  await track('dist/Card.vue', '<template />')
+  await track('config/secrets/Auth.astro', '---\nconst key = "x"\n---\n')
+  await track('.env.svelte', '<script>const secret = "1"</script>\n')
+  await track('src/deps-lock.vue', '<template />')
+
+  // Act
+  const page = await sources.list()
+  const [svelteSource, vueSource, astroSource] = await Promise.all([
+    sources.read('src/Counter.svelte'),
+    sources.read('src/Card.vue'),
+    sources.read('apps/content/src/pages/index.astro'),
+  ])
+
+  // Assert
+  assert.deepEqual(page.files, [
+    'apps/content/src/pages/index.astro',
+    'src/Card.vue',
+    'src/Counter.svelte',
+  ])
+  assert.deepEqual(page.excluded, {
+    'hidden-path': 2,
+    'generated-or-dependency': 1,
+    'sensitive-name': 1,
+    lockfile: 1,
+  })
+  assert.equal(svelteSource.text, svelteText)
+  assert.equal(vueSource.text, vueText)
+  assert.equal(astroSource.text, astroText)
+  for (const excludedPath of excludedPaths) {
+    await assert.rejects(
+      sources.read(excludedPath),
+      (error) =>
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 'SOURCE_UNAVAILABLE',
+      `${excludedPath} should be refused by sources.read()`,
+    )
+  }
+})

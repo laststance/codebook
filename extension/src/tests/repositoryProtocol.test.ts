@@ -1118,3 +1118,33 @@ test('a publish with an unknown key that is no member of the document is still r
     await harness.close()
   }
 })
+
+// Value: protects=MCP agents reading `codebook://help/repository` learning that `.svelte`, `.vue`, and `.astro` single-file components are eligible repository sources; fails_when=`resources.ts` omits `COMPONENT_SOURCE_EXTENSIONS` from `boundaries.extensions`; why_new=Cycle 0183 Part 2; seam=none; no_claim=Next Pages server-bundle citation gate (kept separate via `sourceExclusion` default)
+test('codebook://help/repository advertises .svelte, .vue, and .astro in boundaries.extensions', async () => {
+  // Arrange
+  const harness = await repositoryProtocolHarness()
+  try {
+    // Act
+    const repositoryHelp = await harness.client.callTool({
+      name: 'codebook_read_resource',
+      arguments: { uri: 'codebook://help/repository' },
+    })
+
+    // Assert
+    const extensions = z
+      .object({
+        data: z.object({
+          boundaries: z.object({ extensions: z.array(z.string()) }),
+        }),
+      })
+      .parse(repositoryHelp.structuredContent).data.boundaries.extensions
+    assert.deepEqual(
+      ['.svelte', '.vue', '.astro'].filter((extension) =>
+        extensions.includes(extension),
+      ),
+      ['.svelte', '.vue', '.astro'],
+    )
+  } finally {
+    await harness.close()
+  }
+})

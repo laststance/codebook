@@ -199,3 +199,40 @@ test('two server stops in one page read the server compile once in a run', async
   )
   assert.equal(second.bundle.javascript, first.bundle.javascript)
 })
+
+// Value: protects=Next.js Pages server-bundle citation gate staying strictly free of `.svelte`, `.vue`, and `.astro` extensions when Wiki/repository source discovery enables components; fails_when=`sourceExclusion` admits component extensions globally instead of opting in via `{ includeComponents: true }`, causing `readPagesServerBundle` to read disk or attempt sealing for SFC paths; why_new=Cycle 0183 Part 2 (Codex plan review item 9 negative Next Pages bundle regression control); seam=none; no_claim=App Router or Vite sealing
+test('a Next Pages server-bundle stop in a .svelte, .vue, or .astro file is rejected before any file is read', async (context) => {
+  // Arrange
+  const build = await nextPagesBuild(context)
+  await build.writeServerBuild()
+  const cache = createNextPagesDiscoveryCache()
+  const componentPaths = [
+    'src/pages/Counter.svelte',
+    'src/pages/Card.vue',
+    'src/pages/Guide.astro',
+  ]
+
+  // Act
+  const results = await Promise.all(
+    componentPaths.map((path) =>
+      readPagesServerBundle({
+        workspace: build.workspace,
+        selected: {
+          path,
+          hash: '0'.repeat(64),
+          line: 1,
+          column: 1,
+        },
+        route: '/',
+        cache,
+      }),
+    ),
+  )
+
+  // Assert
+  assert.deepEqual(
+    results,
+    componentPaths.map(() => ({ kind: 'not-a-workspace-source' })),
+  )
+  assert.equal(cache.readBytes, 0)
+})

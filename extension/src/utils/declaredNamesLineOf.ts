@@ -24,7 +24,7 @@ export function declaredNamesLineOf(
   const entries: string[] = []
   for (const source of offeredSources) {
     if (source.lines.length <= WIKI_CONTEXT_LINE_LIMIT) continue
-    const names = declaredNamesOf(source.lines)
+    const names = declaredNamesOf(source.lines, source.path)
     if (!names.length) continue
     const entry = `${JSON.stringify(source.path)}:${JSON.stringify(names)}`
     const withEntry = lineOf([...entries, entry])

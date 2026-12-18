@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
-import { posix } from 'node:path'
+import { posix, relative, sep } from 'node:path'
 import { URLSearchParams } from 'node:url'
 
 import type * as vscode from 'vscode'
@@ -18,6 +19,16 @@ import {
   WIKI_SOURCE_MATCH_LIMIT,
 } from '../constants'
 
+import {
+  COMPONENT_SOURCE_EXTENSIONS,
+  createRegexFailureCache,
+  extractComponentScriptBlocks,
+  isComponentSourcePath,
+  type RegexFailureCache,
+  skipJsComment,
+  skipRegexLiteral,
+  skipTemplateLiteral,
+} from './componentScriptLines'
 import { declaredNamesLineOf } from './declaredNamesLineOf'
 import { replaceExcerptIdsWithPaths } from './replaceExcerptIdsWithPaths'
 import { resolveDeepWikiSource } from './resolveDeepWikiSource'
@@ -122,13 +133,336 @@ function parseStructuredModelObject(response: string): unknown {
   return objects[0]
 }
 
+const JS_LOCAL_INDEX_FILES = [
+  'index.ts',
+  'index.tsx',
+  'index.mts',
+  'index.cts',
+  'index.js',
+  'index.jsx',
+  'index.mjs',
+  'index.cjs',
+  'index.svelte',
+  'index.vue',
+  'index.astro',
+] as const
+
+const JS_LOCAL_IMPORT_SUFFIXES = [
+  '',
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  ...COMPONENT_SOURCE_EXTENSIONS,
+  ...JS_LOCAL_INDEX_FILES.map((file) => `/${file}`),
+] as const
+
+const ESM_JS_TO_TS_FALLBACKS: Readonly<Record<string, readonly string[]>> = {
+  '.js': ['.ts', '.tsx'],
+  '.jsx': ['.tsx'],
+  '.mjs': ['.mts'],
+  '.cjs': ['.cts'],
+}
+
+/** Returns the width of a JS string line continuation at `cursor` (`3` for `\\\r\n`, `2` for `\\\n` or `\\\r`), or `0` when `text[cursor]` is not a line continuation. Called by {@link scanJsQuotedLiteral}. */
+function lineContinuationWidthAt(text: string, cursor: number): number {
+  const next = text[cursor + 1]
+  if (next === '\r' && text[cursor + 2] === '\n') return 3
+  return next === '\n' || next === '\r' ? 2 : 0
+}
+
 /**
- * Resolves JS/TS relative and `@/` import specifiers of one named source against indexed candidates.
+ * Scans one single- or double-quoted JS string literal starting at `start`, honoring LF/CRLF/CR line continuations and removing those line continuations from the decoded specifier value without evaluating escapes.
+ * Called by {@link stripJsForImportScan}.
+ */
+function scanJsQuotedLiteral(
+  text: string,
+  start: number,
+  quote: string,
+): { end: number; value: string } {
+  let cursor = start + 1
+  let chunkStart = cursor
+  let value = ''
+  while (cursor < text.length) {
+    const ch = text[cursor]!
+    if (ch === '\\') {
+      const cont = lineContinuationWidthAt(text, cursor)
+      if (cont > 0) {
+        value += text.slice(chunkStart, cursor)
+        cursor += cont
+        chunkStart = cursor
+      } else cursor += 2
+      continue
+    }
+    if (ch === quote)
+      return { end: cursor + 1, value: value + text.slice(chunkStart, cursor) }
+    if (ch === '\n' || ch === '\r') return { end: cursor, value: '' }
+    cursor += 1
+  }
+  return { end: cursor, value: '' }
+}
+
+/** File extensions treated as implementation code imports (prioritized ahead of side-effect or non-code assets such as `.css` when capping the 6-source Q&A budget). */
+const JS_CODE_IMPORT_EXTENSIONS = new Set<string>([
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  ...COMPONENT_SOURCE_EXTENSIONS,
+])
+
+/** Tells whether `/` at `cursor` belongs to a JSX closing (`</`) or self-closing (`/>`, excluding a `/>/` regex literal) tag rather than starting a JS regex literal. Called by {@link skipJsNonStringAt}. */
+const isJsxTagSlash = (text: string, cursor: number): boolean =>
+  text[cursor - 1] === '<' ||
+  (text[cursor + 1] === '>' && text[cursor + 2] !== '/')
+
+/**
+ * Skips one JS comment, single-line regex literal (excluding JSX `</` and `/>` tag slashes), or iterative template literal at `cursor` using {@link componentScriptLines}, returning the next index or `undefined` for ordinary code/string characters.
+ * Called by {@link stripJsForImportScan}.
+ */
+function skipJsNonStringAt(
+  text: string,
+  cursor: number,
+  regexCache: RegexFailureCache,
+): number | undefined {
+  const ch = text[cursor]!
+  if (ch === '/') {
+    const commentEnd = skipJsComment(text, cursor)
+    if (commentEnd !== undefined) return commentEnd
+    return isJsxTagSlash(text, cursor)
+      ? undefined
+      : skipRegexLiteral(text, cursor, regexCache)
+  }
+  if (ch === '`') return skipTemplateLiteral(text, cursor, regexCache)
+  return undefined
+}
+
+/**
+ * Strips JS comments, regex literals, and iterative template literals (reusing {@link componentScriptLines}) while replacing single/double-quoted string literals with indexed `__STR_N__` placeholders so leading `/* ... *\/ import` statements and imports after regexes like `` /`/ `` or `/[/*]/` stay intact while commented or stringified fake `from '...'` snippets never match.
+ * Called by {@link extractJsImportSpecifiers}.
+ */
+function stripJsForImportScan(text: string): {
+  code: string
+  strings: string[]
+} {
+  const strings: string[] = []
+  const regexCache = createRegexFailureCache()
+  let code = ''
+  let cursor = 0
+  while (cursor < text.length) {
+    const skipped = skipJsNonStringAt(text, cursor, regexCache)
+    if (skipped !== undefined) {
+      code += ' '
+      cursor = skipped
+      continue
+    }
+    const ch = text[cursor]!
+    if (ch === "'" || ch === '"') {
+      const literal = scanJsQuotedLiteral(text, cursor, ch)
+      const id = strings.length
+      strings.push(literal.value)
+      code += ` __STR_${id}__ `
+      cursor = literal.end
+      continue
+    }
+    code += ch
+    cursor += 1
+  }
+  return { code, strings }
+}
+
+/** One extracted local JS/TS import specifier and whether it came from a bare side-effect `import '...'` statement. */
+interface ExtractedJsImportSpecifier {
+  specifier: string
+  sideEffect: boolean
+}
+
+/**
+ * Tells whether the non-whitespace token immediately before `index` is a `.` member-access operator (catching whitespace-separated member calls like `loader . import('./x')`).
+ * Called by {@link extractJsImportSpecifiers}.
+ */
+function isMemberAccessBefore(code: string, index: number): boolean {
+  let cursor = index - 1
+  while (cursor >= 0 && /\s/.test(code[cursor]!)) cursor -= 1
+  return cursor >= 0 && code[cursor] === '.'
+}
+
+/**
+ * Extracts raw JS/TS import specifiers from static `import`/`export ... from`, side-effect `import`, and complete-literal dynamic `import(...)` statements of one script block after stripping comments, regex literals, and template literals.
+ * Partial dynamic expressions such as `import('./pages/' + name)` are rejected by requiring `,` or `)` immediately after the literal placeholder.
+ * Called by {@link jsImportTargetsOf}.
+ */
+function extractJsImportSpecifiers(
+  scriptText: string,
+): ExtractedJsImportSpecifier[] {
+  const { code, strings } = stripJsForImportScan(scriptText)
+  const specifiers: ExtractedJsImportSpecifier[] = []
+  const matches = code.matchAll(
+    /\b(?:(from)\s+|(import)\s+(?:type\s+)?|(import)\s*\(\s*)__STR_(\d+)__/g,
+  )
+  for (const match of matches) {
+    if (isMemberAccessBefore(code, match.index)) continue
+    const isDynamic = match[3] !== undefined
+    // Dynamic `import(...)` requires `,` (import attributes) or `)` immediately after the string literal so computed paths like `import('./pages/' + name)` are ignored.
+    if (
+      isDynamic &&
+      !/^\s*[,)]/.test(code.slice(match.index + match[0].length))
+    )
+      continue
+    const raw = strings[Number(match[4])]
+    if (!raw) continue
+    specifiers.push({
+      specifier: raw,
+      sideEffect: match[2] !== undefined,
+    })
+  }
+  return specifiers
+}
+
+/** Normalized local JS/TS/SFC module target and whether the specifier explicitly targeted a directory (`.`, `..`, or trailing `/`). */
+interface NormalizedLocalJsModule {
+  modulePath: string
+  directoryOnly: boolean
+}
+
+/** Tells whether a stripped specifier explicitly targets a directory (`.` / `..` / trailing `/`). Called by {@link resolveLocalJsModulePath}. */
+const isDirectoryOnlySpecifier = (specifier: string): boolean =>
+  specifier === '.' || specifier === '..' || specifier.endsWith('/')
+
+/** Normalizes an `@/` root-alias import specifier into a repository-relative module path, rejecting empty, leading-slash (`@//...`), or escaping paths. Called by {@link resolveLocalJsModulePath}. */
+function normalizeAliasImportPath(specifier: string): string | undefined {
+  const normalized = posix.normalize(specifier.slice(2)).replace(/\/+$/, '')
+  const invalid =
+    !normalized ||
+    normalized === '.' ||
+    normalized === '..' ||
+    normalized.startsWith('/') ||
+    normalized.startsWith('../')
+  return invalid ? undefined : normalized
+}
+
+/** Tells whether a stripped specifier is a local relative path (`.`, `..`, `./…`, `../…`). Called by {@link resolveLocalJsModulePath}. */
+const isRelativeImportSpecifier = (specifier: string): boolean =>
+  specifier === '.' ||
+  specifier === '..' ||
+  specifier.startsWith('./') ||
+  specifier.startsWith('../')
+
+/**
+ * Normalizes one local JS/TS/SFC import specifier (relative `.`, `..`, `./`, `../`, or `@/`, stripping `?query`/`#hash` suffixes) into a repository-relative module path without trailing slashes (`""` for the repository root directory) and records directory-only intent for `.`, `..`, and trailing `/`.
+ * Called by {@link jsImportTargetsOf}.
+ */
+function resolveLocalJsModulePath(
+  sourcePath: string,
+  rawSpecifier: string,
+): NormalizedLocalJsModule | undefined {
+  const specifier = rawSpecifier.replace(/[?#].*$/, '')
+  const directoryOnly = isDirectoryOnlySpecifier(specifier)
+  if (specifier.startsWith('@/')) {
+    const modulePath = normalizeAliasImportPath(specifier)
+    return modulePath === undefined ? undefined : { modulePath, directoryOnly }
+  }
+  if (!isRelativeImportSpecifier(specifier)) return undefined
+  const joined = posix
+    .normalize(posix.join(posix.dirname(sourcePath), specifier))
+    .replace(/\/+$/, '')
+  if (joined === '..' || joined.startsWith('../')) return undefined
+  return { modulePath: joined === '.' ? '' : joined, directoryOnly }
+}
+
+/** Finds the first indexed candidate matching any path in `paths`. Called by {@link resolveLocalJsCandidate} and {@link resolveEsmJsFallbackCandidate}. */
+function firstIndexedCandidate(
+  paths: readonly string[],
+  indexed: ReadonlyMap<string, SourceCandidate>,
+): SourceCandidate | undefined {
+  for (const path of paths) {
+    const candidate = indexed.get(path)
+    if (candidate) return candidate
+  }
+  return undefined
+}
+
+/** Resolves ESM TypeScript `.js`/`.jsx`/`.mjs`/`.cjs` import specifiers to their `.ts`/`.tsx`/`.mts`/`.cts` source files. Called by {@link resolveLocalJsCandidate}. */
+function resolveEsmJsFallbackCandidate(
+  modulePath: string,
+  indexed: ReadonlyMap<string, SourceCandidate>,
+): SourceCandidate | undefined {
+  const entry = Object.entries(ESM_JS_TO_TS_FALLBACKS).find(([jsExt]) =>
+    modulePath.endsWith(jsExt),
+  )
+  if (!entry) return undefined
+  const [jsExt, tsExts] = entry
+  const stem = modulePath.slice(0, -jsExt.length)
+  return firstIndexedCandidate(
+    tsExts.map((tsExt) => `${stem}${tsExt}`),
+    indexed,
+  )
+}
+
+/**
+ * Resolves one normalized local module path against indexed Wiki candidates, resolving directory-only specifiers (`.`, `..`, trailing `/`) strictly against index files and file specifiers against exact paths (such as `./Card.svelte` or `./Layout.astro`), extensionless JS/TS/SFC suffixes, directory index files, and ESM `.js`/`.jsx`/`.mjs`/`.cjs` -> `.ts`/`.tsx`/`.mts`/`.cts` mappings.
+ * Called by {@link jsImportTargetsOf}.
+ *
+ * @param resolved - Normalized repository-relative module path and directory-only flag.
+ * @param indexed - Hash-verified Wiki candidates keyed by repository path.
+ * @returns Matched indexed candidate, or `undefined` when absent.
+ */
+function resolveLocalJsCandidate(
+  resolved: NormalizedLocalJsModule,
+  indexed: ReadonlyMap<string, SourceCandidate>,
+): SourceCandidate | undefined {
+  const { modulePath, directoryOnly } = resolved
+  if (modulePath === '')
+    return firstIndexedCandidate(JS_LOCAL_INDEX_FILES, indexed)
+  if (directoryOnly)
+    return firstIndexedCandidate(
+      JS_LOCAL_INDEX_FILES.map((file) => `${modulePath}/${file}`),
+      indexed,
+    )
+  const direct = firstIndexedCandidate(
+    JS_LOCAL_IMPORT_SUFFIXES.map((suffix) => `${modulePath}${suffix}`),
+    indexed,
+  )
+  return direct ?? resolveEsmJsFallbackCandidate(modulePath, indexed)
+}
+
+/** Tells whether a resolved Wiki candidate is an implementation code file (JS/TS/SFC) rather than a style or data asset. Called by {@link pushPrioritizedJsCandidate}. */
+const isImplementationJsCandidate = (candidate: SourceCandidate): boolean =>
+  JS_CODE_IMPORT_EXTENSIONS.has(posix.extname(candidate.path).toLowerCase())
+
+/** Appends a unique resolved import target into `primary` (non-side-effect code imports) or `secondary` (side-effect or non-code assets), promoting an existing secondary target when a later non-side-effect implementation import resolves to it. Called by {@link jsImportTargetsOf}. */
+function pushPrioritizedJsCandidate(
+  primary: SourceCandidate[],
+  secondary: SourceCandidate[],
+  target: SourceCandidate,
+  sideEffect: boolean,
+): void {
+  if (primary.includes(target)) return
+  const isPrimary = !sideEffect && isImplementationJsCandidate(target)
+  const secondaryIndex = secondary.indexOf(target)
+  if (isPrimary) {
+    if (secondaryIndex !== -1) secondary.splice(secondaryIndex, 1)
+    primary.push(target)
+    return
+  }
+  if (secondaryIndex === -1) secondary.push(target)
+}
+
+/**
+ * Resolves JS/TS and SFC (`<script>` / Astro frontmatter) relative and `@/` import specifiers of one named source against indexed candidates, scanning each SFC script block independently and prioritizing implementation imports ahead of side-effect or non-code imports within the 6-source Q&A budget.
  * Called by {@link importTargetsForNamedSources}.
  *
  * @param source - Directly named non-Rust source candidate.
  * @param indexed - Hash-verified Wiki candidates keyed by repository path.
- * @returns Matched target candidates in source order.
+ * @returns Matched target candidates with implementation imports first, followed by side-effect or non-code imports.
  *
  * @example
  * jsImportTargetsOf(source, indexed) // => [dbCandidate]
@@ -137,34 +471,25 @@ function jsImportTargetsOf(
   source: SourceCandidate,
   indexed: ReadonlyMap<string, SourceCandidate>,
 ): SourceCandidate[] {
-  const targets: SourceCandidate[] = []
-  const imports = source.lines.join('\n').matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)
-  for (const imported of imports) {
-    const specifier = imported[1]
-    if (
-      !specifier?.startsWith('@/') &&
-      !specifier?.startsWith('./') &&
-      !specifier?.startsWith('../')
-    )
-      continue
-    const modulePath = specifier.startsWith('@/')
-      ? specifier.slice(2)
-      : posix.normalize(posix.join(posix.dirname(source.path), specifier))
-    const target = [
-      '.ts',
-      '.tsx',
-      '.js',
-      '.jsx',
-      '/index.ts',
-      '/index.tsx',
-      '/index.js',
-      '/index.jsx',
-    ]
-      .map((suffix) => indexed.get(`${modulePath}${suffix}`))
-      .find((candidate) => candidate !== undefined)
-    if (target && !targets.includes(target)) targets.push(target)
+  const primary: SourceCandidate[] = []
+  const secondary: SourceCandidate[] = []
+  const blockTexts = isComponentSourcePath(source.path)
+    ? extractComponentScriptBlocks(source.lines, source.path).map((block) =>
+        block.lines.join('\n'),
+      )
+    : [source.lines.join('\n')]
+  for (const scriptText of blockTexts) {
+    for (const { specifier, sideEffect } of extractJsImportSpecifiers(
+      scriptText,
+    )) {
+      const resolved = resolveLocalJsModulePath(source.path, specifier)
+      if (!resolved) continue
+      const target = resolveLocalJsCandidate(resolved, indexed)
+      if (target)
+        pushPrioritizedJsCandidate(primary, secondary, target, sideEffect)
+    }
   }
-  return targets
+  return [...primary, ...secondary]
 }
 
 /**
@@ -612,7 +937,12 @@ async function routedSources(
   // The reply's identifiers find the answering lines of a long file whose lines the question's own words do not match.
   return routed.map((source) => ({
     ...source,
-    selectedLines: selectWikiSourceLines(source.lines, terms, routeTerms),
+    selectedLines: selectWikiSourceLines(
+      source.lines,
+      terms,
+      routeTerms,
+      source.path,
+    ),
   }))
 }
 
@@ -650,6 +980,36 @@ export async function answerDeepWikiQuestion(
   )
 }
 
+/**
+ * Resolves one Wiki source candidate, re-checks exclusions on the canonical realpath (preventing in-repo symlink exposure of excluded or sensitive files), enforces the byte limit, and verifies the excerpt bytes still match `source.sha256`.
+ * Called by {@link answerDeepWikiQuestionWithPrompt}.
+ */
+async function readVerifiedQuestionSourceLines(
+  projectRoot: string,
+  source: WikiIncludedSource,
+): Promise<
+  { kind: 'ok'; lines: string[] } | { kind: 'changed' } | { kind: 'skip' }
+> {
+  const resolved = await resolveDeepWikiSource(
+    projectRoot,
+    projectRoot,
+    source.path,
+    source.sha256,
+  )
+  if (resolved.changed) return { kind: 'changed' }
+  const resolvedRelativePath = relative(projectRoot, resolved.filePath)
+    .split(sep)
+    .join('/')
+  if (sourceExclusion(resolvedRelativePath, { includeComponents: true }))
+    return { kind: 'skip' }
+  if ((await stat(resolved.filePath)).size > WIKI_SOURCE_LIMIT_BYTES)
+    return { kind: 'skip' }
+  const bytes = await readFile(resolved.filePath)
+  const actualHash = createHash('sha256').update(bytes).digest('hex')
+  if (actualHash !== source.sha256.toLowerCase()) return { kind: 'changed' }
+  return { kind: 'ok', lines: bytes.toString('utf8').split(/\r?\n/) }
+}
+
 /** Checks included source and citations for any read-only provider when a browser Wiki question arrives. @param requestText - Provider called only with bounded source excerpts. @param projectRoot - Canonical opened repository. @param sources - Published source identities. @param question - Browser reader's question. @param editorScheme - Current editor URI scheme. @param pageGuide - The published Wiki's page guide ({@link WikiPageGuide}), which a routed question lists; empty for a caller that has none. @returns Answer with validated local citations. @example await answerDeepWikiQuestionWithPrompt(async () => '{"answer":"Yes","citations":[{"id":"S1","line":1}]}', '/repo', sources, 'Is it enabled?', 'cursor', pageGuide) */
 export async function answerDeepWikiQuestionWithPrompt(
   requestText: (prompt: string) => Promise<string>,
@@ -672,24 +1032,20 @@ export async function answerDeepWikiQuestionWithPrompt(
   const candidates: SourceCandidate[] = []
   let sourceChanged = false
   for (const source of sources) {
-    if (sourceExclusion(source.path) || !/^[a-f0-9]{64}$/i.test(source.sha256))
+    if (
+      sourceExclusion(source.path, { includeComponents: true }) ||
+      !/^[a-f0-9]{64}$/i.test(source.sha256)
+    )
       continue
     try {
-      const resolved = await resolveDeepWikiSource(
-        projectRoot,
-        projectRoot,
-        source.path,
-        source.sha256,
-      )
-      if (resolved.changed) {
-        sourceChanged = true
+      const read = await readVerifiedQuestionSourceLines(projectRoot, source)
+      if (read.kind !== 'ok') {
+        if (read.kind === 'changed') sourceChanged = true
         continue
       }
-      if ((await stat(resolved.filePath)).size > WIKI_SOURCE_LIMIT_BYTES)
-        continue
-      const lines = (await readFile(resolved.filePath, 'utf8')).split(/\r?\n/)
+      const { lines } = read
       const lowerLines = lines.map((line) => line.toLowerCase())
-      const selectedLines = selectWikiSourceLines(lines, terms)
+      const selectedLines = selectWikiSourceLines(lines, terms, [], source.path)
       const pathScore = terms.filter((term) =>
         source.path.toLowerCase().includes(term),
       ).length

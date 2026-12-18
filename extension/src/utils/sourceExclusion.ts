@@ -6,11 +6,22 @@ import {
 } from '../constants'
 import { repositoryPathSchema } from '../repositorySchemas'
 
+import { COMPONENT_SOURCE_EXTENSIONS } from './componentScriptLines'
+
+/** Optional policy switches for {@link sourceExclusion}. */
+interface SourceExclusionOptions {
+  /** Whether to admit single-file component extensions (`.svelte`, `.vue`, `.astro`). Defaults to `false` so runtime Next.js Pages server-bundle citation checks stay unchanged. */
+  includeComponents?: boolean
+}
+
 const excludedDirectories: ReadonlySet<string> = new Set(
   REPOSITORY_EXCLUDED_DIRECTORIES,
 )
 const sourceExtensions: ReadonlySet<string> = new Set(
   REPOSITORY_SOURCE_EXTENSIONS,
+)
+const componentExtensions: ReadonlySet<string> = new Set(
+  COMPONENT_SOURCE_EXTENSIONS,
 )
 /** Top-level subdirectories Cargo creates directly inside a workspace or crate `target/` directory. */
 const CARGO_TARGET_SUBDIRECTORIES: ReadonlySet<string> = new Set([
@@ -117,8 +128,26 @@ function isCargoTargetOutputPath(parts: readonly string[]): boolean {
   return false
 }
 
-/** Classifies tracked names before repository source reads; discovery exposes exclusion counts without exposing excluded filenames. @example sourceExclusion('.env') // 'hidden-path' */
-export function sourceExclusion(path: string): string | undefined {
+/**
+ * Classifies tracked names before repository source reads, Wiki freshness checks, or server-bundle citation checks; discovery exposes exclusion counts without exposing excluded filenames.
+ *
+ * All invalid-path, hidden-path, excluded-directory, Cargo `target/`, sensitive-name, and lockfile rules run unconditionally before the extension check, regardless of `options.includeComponents`.
+ *
+ * @param path - Project-relative path with `/` separators.
+ * @param options - Optional switches; set `{ includeComponents: true }` to admit `.svelte`, `.vue`, and `.astro` component sources.
+ * @returns Exclusion reason string, or `undefined` when eligible.
+ *
+ * @example
+ * ```ts
+ * sourceExclusion('.env') // => 'hidden-path'
+ * sourceExclusion('src/App.svelte') // => 'unsupported-extension'
+ * sourceExclusion('src/App.svelte', { includeComponents: true }) // => undefined
+ * ```
+ */
+export function sourceExclusion(
+  path: string,
+  options?: SourceExclusionOptions,
+): string | undefined {
   if (!repositoryPathSchema.safeParse(path).success) return 'invalid-path'
   const parts = path.split('/'),
     name = parts.at(-1)!.toLowerCase()
@@ -145,6 +174,11 @@ export function sourceExclusion(path: string): string | undefined {
     name === 'npm-shrinkwrap.json'
   )
     return 'lockfile'
-  if (!sourceExtensions.has(extname(name))) return 'unsupported-extension'
+  const extension = extname(name)
+  if (
+    !sourceExtensions.has(extension) &&
+    !(options?.includeComponents && componentExtensions.has(extension))
+  )
+    return 'unsupported-extension'
   return undefined
 }

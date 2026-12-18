@@ -1,4 +1,8 @@
 import {
+  componentScriptLines,
+  isComponentSourcePath,
+} from './componentScriptLines'
+import {
   DECLARATION_MODIFIERS,
   RUST_DECLARATION_PREFIX,
 } from './declarationHead'
@@ -86,15 +90,23 @@ function methodNameOf(text: string): string | undefined {
  * Lists the functions, classes and methods a source declares, so a Wiki question's route request can offer the model names no Wiki page mentions.
  * Why: the editor model has no tools and sees only the route request, so a function no page names (Cycle 0124: `pasteItem`) could never be routed to (Cycle 0125 F3b, Issue #320).
  * Called by {@link declaredNamesLineOf} for each long source the route request offers.
- * The rule is line-based: a declaration counts only when one physical line shows both its name and that it is a function, class or method. Only the first declarator of a line is read, and comment lines are skipped.
+ * The rule is line-based: a declaration counts only when one physical line shows both its name and that it is a function, class or method. Only the first declarator of a line is read, and comment lines are skipped. When `path` is a `.svelte`, `.vue`, or `.astro` single-file component, only executable `<script>` blocks and Astro `--- ... ---` frontmatter lines are scanned so template or `<style>` text never yields fake declarations.
  * @param lines - The source's lines.
+ * @param path - Optional source path; when it has a `.svelte`, `.vue`, or `.astro` extension, scanning is scoped to executable script lines via {@link componentScriptLines}.
  * @returns The declared names in source order, each once, with their case kept.
  * @example
  * declaredNamesOf(['export async function pasteItem(paneNum) {', 'const state = {', '  static refresh(id) {']) // => ['pasteItem', 'refresh']
  */
-export function declaredNamesOf(lines: readonly string[]): string[] {
+export function declaredNamesOf(
+  lines: readonly string[],
+  path?: string,
+): string[] {
+  const sourceLines =
+    path !== undefined && isComponentSourcePath(path)
+      ? componentScriptLines(lines, path).map((entry) => entry.text)
+      : lines
   const names = new Set<string>()
-  for (const line of lines) {
+  for (const line of sourceLines) {
     const text = line.trim()
     // Comment lines may quote declarations; they declare nothing.
     if (/^(?:\/\/|\/\*|\*)/.test(text)) continue

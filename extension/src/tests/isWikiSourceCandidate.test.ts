@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { isWikiSourceCandidate } from '../utils/isWikiSourceCandidate'
+
+// Value: protects=Wiki freshness and live watcher candidate classification for `.svelte`, `.vue`, and `.astro` files: real project components count as candidates while non-hidden Wiki output (`docs/wiki`), publisher stage files, manifest exclusions, and hidden/generated/sensitive/lockfile component paths do not; fails_when=`isWikiSourceCandidate` drops `.svelte`/`.vue`/`.astro` or bypasses `!isWikiOutput` or exclusion rules; why_new=Cycle 0183 Part 2 + OCR review; seam=none; no_claim=Git listing behavior (covered by inspectDeepWikiFreshness.test.ts)
+test('isWikiSourceCandidate accepts .svelte, .vue, and .astro sources while excluding Wiki output, excludedPaths, and sensitive/generated paths', () => {
+  // Arrange: non-hidden `outputPath` ensures `!isWikiOutput` is exercised rather than hidden-path exclusion.
+  const outputPath = 'docs/wiki'
+  const excludedPaths = ['examples', 'src/ignored.astro']
+  const paths = [
+    'src/components/Counter.svelte',
+    'src/components/Card.vue',
+    'apps/content/src/pages/index.astro',
+    'docs/wiki/Counter.svelte',
+    'docs/wiki.stage-3f6c/Card.vue',
+    'examples/Demo.svelte',
+    'src/ignored.astro',
+    '.svelte-kit/generated/Root.svelte',
+    'dist/App.svelte',
+    'node_modules/ui/Button.vue',
+    'config/secrets/Auth.astro',
+    '.env.svelte',
+    'src/deps-lock.vue',
+    'public/logo.png',
+  ] as const
+
+  // Act
+  const actual = Object.fromEntries(
+    paths.map((path) => [
+      path,
+      isWikiSourceCandidate(path, outputPath, excludedPaths),
+    ]),
+  )
+
+  // Assert
+  assert.deepEqual(actual, {
+    'src/components/Counter.svelte': true,
+    'src/components/Card.vue': true,
+    'apps/content/src/pages/index.astro': true,
+    'docs/wiki/Counter.svelte': false,
+    'docs/wiki.stage-3f6c/Card.vue': false,
+    'examples/Demo.svelte': false,
+    'src/ignored.astro': false,
+    '.svelte-kit/generated/Root.svelte': false,
+    'dist/App.svelte': false,
+    'node_modules/ui/Button.vue': false,
+    'config/secrets/Auth.astro': false,
+    '.env.svelte': false,
+    'src/deps-lock.vue': false,
+    'public/logo.png': false,
+  })
+})

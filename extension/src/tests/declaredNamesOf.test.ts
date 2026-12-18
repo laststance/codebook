@@ -421,3 +421,112 @@ test('a line with a long run of spaces after a parameter list is read without st
   // gstack-timing-ok: the quadratic pattern took 5.2 s for this line on the Mac (Cycle 0125 /ship review); the linear one takes under 1 ms, so the 1 s bound leaves a wide margin under load
   assert.ok(fastestMs < 1_000, `the line took ${fastestMs.toFixed(0)} ms`)
 })
+
+// Value: protects=negative template-only control and positive multi-`<script>` + `<script setup>` + Astro frontmatter declaration extraction for `.svelte`, `.vue`, and `.astro` components; fails_when=`declaredNamesOf` scans standalone fake declarations inside `<template>`/`<style>`/bare markup as JS declarations or drops symbols in `<script module>`, `<script setup>`, second `<script>`, or Astro `--- ... ---` frontmatter; why_new=Cycle 0183 Part 2 (Codex plan review item 9 + OCR review); seam=none; no_claim=route prompt assembly (tested in answerDeepWikiQuestionDeclaredNames.test.ts)
+test('declaredNamesOf ignores fake declarations in SFC templates/styles and extracts real names from Svelte, Vue, and Astro scripts and frontmatter', () => {
+  // Arrange
+  const templateOnly = [
+    '<template>',
+    '  function fakeInTemplate() {}',
+    '  class FakeClass {}',
+    '</template>',
+    '<style>',
+    '  function fakeInStyle() {}',
+    '</style>',
+  ]
+  const svelteDualScript = [
+    '<script module lang="ts">',
+    '  export function formatInvoice(id: string) {',
+    '    return id',
+    '  }',
+    '</script>',
+    '<script lang="ts">',
+    '  const submitInvoice = async () => {',
+    '    return formatInvoice("1")',
+    '  }',
+    '</script>',
+    '<div>',
+    '  function fakeInSvelteMarkup() {}',
+    '</div>',
+  ]
+  const vueScriptSetup = [
+    '<script setup lang="ts">',
+    '  function loadSummary() {',
+    '    return 1',
+    '  }',
+    '  const saveSummary = () => loadSummary()',
+    '</script>',
+    '<template>',
+    '  function fakeInVueTemplate() {}',
+    '</template>',
+  ]
+  const astroWithFrontmatterAndScript = [
+    '---',
+    'export async function loadSidebar() {',
+    '  return []',
+    '}',
+    '---',
+    '<aside>',
+    '  function fakeInAstroTemplate() {}',
+    '</aside>',
+    '<script>',
+    '  function toggleSidebar() {',
+    '    return true',
+    '  }',
+    '</script>',
+  ]
+
+  // Act
+  const templateOnlyNames = declaredNamesOf(
+    templateOnly,
+    'src/TemplateOnly.vue',
+  )
+  const svelteNames = declaredNamesOf(svelteDualScript, 'src/Invoice.svelte')
+  const vueNames = declaredNamesOf(vueScriptSetup, 'src/Summary.vue')
+  const astroNames = declaredNamesOf(
+    astroWithFrontmatterAndScript,
+    'src/Sidebar.astro',
+  )
+
+  // Assert
+  assert.deepEqual(templateOnlyNames, [])
+  assert.deepEqual(svelteNames, ['formatInvoice', 'submitInvoice'])
+  assert.deepEqual(vueNames, ['loadSummary', 'saveSummary'])
+  assert.deepEqual(astroNames, ['loadSidebar', 'toggleSidebar'])
+})
+
+// Value: protects=`declaredNamesOf` against bracket-division comments, regexes inside template `${...}`, `<name ` comparisons followed by apostrophes, and CRLF Astro frontmatter; fails_when=any of verifier findings 1, 2, 3, or 5 drops real declarations or leaks `<template>` declarations after CRLF `---`; why_new=Cycle 0183 Part 2 verifier audit findings 1-3 & 5 + OCR review; seam=none; no_claim=non-SFC JS parsing
+test('declaredNamesOf handles bracket division, template-expression regexes, markup apostrophes, and CRLF Astro frontmatter', () => {
+  // Arrange
+  const svelteDivisionAndApostrophe = [
+    "<p>{a<b && ok} It's working</p>",
+    '<script lang="ts">',
+    '  const r = a[0] / 2 // </script>',
+    '  const x = `${s.replace(/`/, "")}`',
+    '  export function afterEdgeCases() { return r + x }',
+    '</script>',
+    '<template>',
+    '  function leakedFakeInTemplate() {}',
+    '</template>',
+  ]
+  const crlfAstro = [
+    '---\r',
+    'const r = a[0] / 2 // backtick ` in comment\r',
+    'export function astroCrlfFn() { return r }\r',
+    '---\r',
+    '<main>\r',
+    '  function fakeAfterCrlfFrontmatter() {}\r',
+    '</main>\r',
+  ]
+
+  // Act
+  const svelteNames = declaredNamesOf(
+    svelteDivisionAndApostrophe,
+    'src/Edge.svelte',
+  )
+  const astroNames = declaredNamesOf(crlfAstro, 'src/Edge.astro')
+
+  // Assert
+  assert.deepEqual(svelteNames, ['afterEdgeCases'])
+  assert.deepEqual(astroNames, ['astroCrlfFn'])
+})

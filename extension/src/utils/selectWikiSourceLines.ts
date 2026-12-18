@@ -11,6 +11,12 @@ import {
   type LongFunctionWindow,
 } from './anchorClusters'
 import { codeUnitOfLine, longDeclarationHeadOfLine } from './codeUnitOfLine'
+import {
+  componentScriptTextsByLine,
+  extractComponentScriptBlocks,
+  isComponentSourcePath,
+  type ComponentScriptBlock,
+} from './componentScriptLines'
 import { declaresPriorityTerm } from './declaresPriorityTerm'
 import { matchesRouteIdentifier } from './matchesRouteIdentifier'
 import { isQualifiedRouteMember } from './routeIdentifierMember'
@@ -29,6 +35,123 @@ interface ExcerptBuild {
   windowedDeclarations: Set<number>
   /** The lines selected so far. */
   selected: Set<number>
+  /** Pre-extracted SFC script blocks when the file is `.svelte`, `.vue`, or `.astro`; `undefined` for ordinary sources. */
+  scriptBlocks?: readonly ComponentScriptBlock[]
+  /** Executable script text segments keyed by 0-based physical line index for SFC files; `undefined` for ordinary sources. */
+  scriptTextsByLine?: ReadonlyMap<number, readonly string[]>
+}
+
+/**
+ * Returns the text segments eligible to declare symbols on physical line `index`: executable script text for SFC files, or the whole line for ordinary sources.
+ * Called by {@link selectWikiSourceLines}, {@link admitNamedWindow}, and {@link admitNamedHeads}.
+ *
+ * @param lines - Complete physical source lines.
+ * @param index - Zero-based physical line index.
+ * @param scriptTextsByLine - Extracted SFC script segments by line, or `undefined` for non-SFC sources.
+ * @returns Text segments checked for declarations on that line.
+ */
+function declarationTextsAt(
+  lines: readonly string[],
+  index: number,
+  scriptTextsByLine: ReadonlyMap<number, readonly string[]> | undefined,
+): readonly string[] {
+  return scriptTextsByLine
+    ? (scriptTextsByLine.get(index) ?? [])
+    : [lines[index]!]
+}
+
+/**
+ * Tells whether any executable script segment on a line declares one of `priorityTerms`.
+ * Called by {@link scoreLine}, {@link replyPlaceOf}, {@link admitNamedWindow}, and {@link admitNamedHeads}.
+ *
+ * @param declarationTexts - Executable script text segments for one physical line.
+ * @param priorityTerms - Lowercased route identifiers.
+ * @returns `true` when any segment declares a priority identifier.
+ */
+function declaresPriorityOnTexts(
+  declarationTexts: readonly string[],
+  priorityTerms: readonly string[],
+): boolean {
+  return declarationTexts.some((text) =>
+    declaresPriorityTerm(text, priorityTerms),
+  )
+}
+
+/**
+ * Ranks every line matching `terms` or `priorityTerms` by score, then route-reply declaration order, then line order.
+ * Called by {@link selectWikiSourceLines}.
+ *
+ * @param lines - Complete verified source lines.
+ * @param terms - Normalized question words.
+ * @param priorityTerms - Lowercased route identifiers.
+ * @param scriptTextsByLine - Extracted SFC script segments by line, or `undefined` for non-SFC sources.
+ * @returns Ranked 0-based anchor line indices, best first.
+ */
+function rankedAnchorsOf(
+  lines: readonly string[],
+  terms: readonly string[],
+  priorityTerms: readonly string[],
+  scriptTextsByLine: ReadonlyMap<number, readonly string[]> | undefined,
+): number[] {
+  return (
+    lines
+      .map((line, index) => ({
+        index,
+        score: scoreLine(
+          line,
+          terms,
+          priorityTerms,
+          declarationTextsAt(lines, index, scriptTextsByLine),
+        ),
+      }))
+      .filter((match) => match.score > 0)
+      .map((match) => ({
+        ...match,
+        place: replyPlaceOf(
+          declarationTextsAt(lines, match.index, scriptTextsByLine),
+          priorityTerms,
+        ),
+      }))
+      // Equal scores go to the declaration of the identifier the reply names first, then to line order.
+      .sort(
+        (first, second) =>
+          second.score - first.score ||
+          first.place - second.place ||
+          first.index - second.index,
+      )
+      .slice(0, WIKI_CONTEXT_LINE_LIMIT)
+      .map((match) => match.index)
+  )
+}
+
+/**
+ * Expands `selected` evenly around all `anchors` until {@link WIKI_CONTEXT_LINE_LIMIT} lines are filled.
+ * Called by {@link selectWikiSourceLines}.
+ *
+ * @param selected - Selected 0-based line indices to extend in place.
+ * @param anchors - Ranked anchor indices.
+ * @param lineCount - Total physical lines in the source file.
+ */
+function fillAroundAnchors(
+  selected: Set<number>,
+  anchors: readonly number[],
+  lineCount: number,
+): void {
+  // Expand all matching regions together so an early function cannot consume every surrounding line.
+  for (
+    let distance = 1;
+    selected.size < WIKI_CONTEXT_LINE_LIMIT && distance < lineCount;
+    distance++
+  ) {
+    for (const anchor of anchors) {
+      const before = anchor - distance
+      if (before >= 0 && selected.size < WIKI_CONTEXT_LINE_LIMIT)
+        selected.add(before)
+      const after = anchor + distance
+      if (after < lineCount && selected.size < WIKI_CONTEXT_LINE_LIMIT)
+        selected.add(after)
+    }
+  }
 }
 
 /**
@@ -38,6 +161,7 @@ interface ExcerptBuild {
  * @param lines - Complete verified source, indexed from zero.
  * @param terms - Normalized words from the repository question.
  * @param priorityTerms - Terms whose lines come before any line that matches only `terms`: the identifiers a route reply names to mark the answering lines (Cycle 0119 hosted review: lines matching a common question word filled the excerpt first).
+ * @param path - Optional source path; when `.svelte`, `.vue`, or `.astro`, declaration bonuses and code units stay scoped to executable `<script>` blocks and Astro frontmatter while preserving exact 0-based physical line indices.
  * @returns Sorted zero-based lines within the Wiki context budget.
  * @example selectWikiSourceLines(['export const value = 1;'], ['value']) // => [0]
  */
@@ -45,53 +169,34 @@ export function selectWikiSourceLines(
   lines: string[],
   terms: string[],
   priorityTerms: string[] = [],
+  path?: string,
 ): number[] {
-  const indices = lines.map((_, index) => index)
-  if (lines.length <= WIKI_CONTEXT_LINE_LIMIT) return indices
-  const matches = indices
-    .map((index) => ({
-      index,
-      score: scoreLine(lines[index]!, terms, priorityTerms),
-    }))
-    .filter((match) => match.score > 0)
-    .map((match) => ({
-      ...match,
-      place: replyPlaceOf(lines[match.index]!, priorityTerms),
-    }))
-    // Equal scores go to the declaration of the identifier the reply names first, then to line order.
-    .sort(
-      (first, second) =>
-        second.score - first.score ||
-        first.place - second.place ||
-        first.index - second.index,
-    )
-  if (!matches.length) return indices.slice(0, WIKI_CONTEXT_LINE_LIMIT)
-  const anchors = matches
-    .slice(0, WIKI_CONTEXT_LINE_LIMIT)
-    .map((match) => match.index)
+  if (lines.length <= WIKI_CONTEXT_LINE_LIMIT)
+    return lines.map((_, index) => index)
+  const scriptBlocks =
+    path !== undefined && isComponentSourcePath(path)
+      ? extractComponentScriptBlocks(lines, path)
+      : undefined
+  const scriptTextsByLine = scriptBlocks
+    ? componentScriptTextsByLine(scriptBlocks)
+    : undefined
+  const anchors = rankedAnchorsOf(
+    lines,
+    terms,
+    priorityTerms,
+    scriptTextsByLine,
+  )
+  if (!anchors.length)
+    return Array.from({ length: WIKI_CONTEXT_LINE_LIMIT }, (_, index) => index)
   const selected = codeUnitsOfAnchors(
     lines,
     anchors,
     keptAnchorsOf(lines, anchors, priorityTerms),
     priorityTerms,
+    scriptBlocks,
+    scriptTextsByLine,
   )
-  // Expand all matching regions together so an early function cannot consume every surrounding line.
-  for (
-    let distance = 1;
-    selected.size < WIKI_CONTEXT_LINE_LIMIT && distance < lines.length;
-    distance++
-  ) {
-    for (const anchor of anchors) {
-      for (const index of [anchor - distance, anchor + distance]) {
-        if (
-          index >= 0 &&
-          index < lines.length &&
-          selected.size < WIKI_CONTEXT_LINE_LIMIT
-        )
-          selected.add(index)
-      }
-    }
-  }
+  fillAroundAnchors(selected, anchors, lines.length)
   return [...selected].sort((first, second) => first - second)
 }
 
@@ -102,15 +207,17 @@ export function selectWikiSourceLines(
  * @param line - One source line.
  * @param terms - Normalized words from the repository question.
  * @param priorityTerms - The identifiers the route reply named, lowercased.
+ * @param declarationTexts - Executable script/frontmatter texts at this physical line checked for declaration bonuses (empty for SFC template/style lines).
  * @returns The line's score; 0 when nothing matches.
  * @example
- * scoreLine('function pasteItem() {', ['paste'], ['pasteitem']) // => 7
- * scoreLine('chrome.bookmarks.create(x)', [], ['chrome.bookmarks.create', 'create']) // => 2
+ * scoreLine('function pasteItem() {', ['paste'], ['pasteitem'], ['function pasteItem() {']) // => 7
+ * scoreLine('chrome.bookmarks.create(x)', [], ['chrome.bookmarks.create', 'create'], ['chrome.bookmarks.create(x)']) // => 2
  */
 function scoreLine(
   line: string,
   terms: readonly string[],
   priorityTerms: readonly string[],
+  declarationTexts: readonly string[],
 ): number {
   const lower = line.toLowerCase()
   const priorityWeight = terms.length + 1
@@ -122,7 +229,10 @@ function scoreLine(
   const distinct = matched.filter(
     (term) => !matched.some((other) => isQualifiedRouteMember(other, term)),
   )
-  const declarationBonus = declaresPriorityTerm(line, priorityTerms)
+  const declarationBonus = declaresPriorityOnTexts(
+    declarationTexts,
+    priorityTerms,
+  )
     ? (priorityTerms.length + 1) * priorityWeight
     : 0
   return (
@@ -151,6 +261,8 @@ function codeUnitsOfAnchors(
   anchors: readonly number[],
   keptAnchors: readonly number[],
   priorityTerms: readonly string[],
+  scriptBlocks?: readonly ComponentScriptBlock[],
+  scriptTextsByLine?: ReadonlyMap<number, readonly string[]>,
 ): Set<number> {
   const build: ExcerptBuild = {
     lines,
@@ -160,9 +272,12 @@ function codeUnitsOfAnchors(
       lines,
       routeAnchorsOf(lines, anchors, priorityTerms),
       priorityTerms,
+      scriptBlocks,
     ),
     windowedDeclarations: new Set<number>(),
     selected: new Set<number>(),
+    scriptBlocks,
+    scriptTextsByLine,
   }
   const { selected } = build
   let didAdmitWindows = false
@@ -219,7 +334,7 @@ function routeAnchorsOf(
  * admitUnitOrNamedWindow(build, 0) // => false for `const a = 1` with no route identifier
  */
 function admitUnitOrNamedWindow(build: ExcerptBuild, anchor: number): boolean {
-  const wholeUnit = codeUnitOfLine(build.lines, anchor)
+  const wholeUnit = codeUnitOfLine(build.lines, anchor, build.scriptBlocks)
   // A unit that does not fit leaves the anchor a single line, before which the windows come.
   if (wholeUnit)
     return admitWholeUnit(wholeUnit, build.keptAnchors, build.selected)
@@ -238,8 +353,14 @@ function admitUnitOrNamedWindow(build: ExcerptBuild, anchor: number): boolean {
  */
 function admitNamedWindow(build: ExcerptBuild, anchor: number): boolean {
   const { lines, keptAnchors, priorityTerms, selected } = build
-  if (!declaresPriorityTerm(lines[anchor]!, priorityTerms)) return false
-  const head = longDeclarationHeadOfLine(lines, anchor)
+  if (
+    !declaresPriorityOnTexts(
+      declarationTextsAt(lines, anchor, build.scriptTextsByLine),
+      priorityTerms,
+    )
+  )
+    return false
+  const head = longDeclarationHeadOfLine(lines, anchor, build.scriptBlocks)
   if (!head || build.windowedDeclarations.has(head[0]!)) return false
   const declarationLine = head[0]!
   const holder = build.windows.find(
@@ -328,8 +449,14 @@ function admitNamedHeads(
   const { lines, keptAnchors, priorityTerms, selected } = build
   for (const anchor of anchors) {
     if (selected.size >= WIKI_CONTEXT_LINE_LIMIT) return
-    if (!declaresPriorityTerm(lines[anchor]!, priorityTerms)) continue
-    const head = longDeclarationHeadOfLine(lines, anchor)
+    if (
+      !declaresPriorityOnTexts(
+        declarationTextsAt(lines, anchor, build.scriptTextsByLine),
+        priorityTerms,
+      )
+    )
+      continue
+    const head = longDeclarationHeadOfLine(lines, anchor, build.scriptBlocks)
     // A function whose window or head is already in is not brought again.
     if (!head || build.windowedDeclarations.has(head[0]!)) continue
     if (admitHead(head, keptAnchors, selected))
@@ -341,17 +468,23 @@ function admitNamedHeads(
  * Gives a source line the place the route reply names the identifier it declares, so lines with equal scores rank the declaration of the earlier-named identifier first.
  * Why: Cycle 0125 `/ship` native checks (Cursor, 6F): the reply named `pasteItem` first, yet declarations of identifiers it named later (`handlePaneAction`; then `loadPaneContent` and `setupContextMenu`, whole units) tied with `pasteItem`'s, came first by line order and took the places its head or window needed, so the answer called what a paste creates unknown.
  * Called by {@link selectWikiSourceLines} for each matching line before the anchors are ranked.
- * @param line - One source line.
+ * @param declarationTexts - Executable script/frontmatter texts at this physical line (empty for SFC template/style lines).
  * @param priorityTerms - The route reply's identifiers, lowercased, in the reply's order.
  * @returns The index of the first identifier the line declares; `priorityTerms.length` for a line that declares none.
  * @example
- * replyPlaceOf('async function pasteItem(paneNum) {', ['handlecontextaction', 'pasteitem']) // => 1
- * replyPlaceOf('  pasteItem(paneNum)', ['pasteitem']) // => 1
+ * replyPlaceOf(['async function pasteItem(paneNum) {'], ['handlecontextaction', 'pasteitem']) // => 1
+ * replyPlaceOf(['  pasteItem(paneNum)'], ['pasteitem']) // => 1
  */
-function replyPlaceOf(line: string, priorityTerms: readonly string[]): number {
+function replyPlaceOf(
+  declarationTexts: readonly string[],
+  priorityTerms: readonly string[],
+): number {
   // Only a declaration of a named identifier has a place; every other line ties at the end.
-  if (!declaresPriorityTerm(line, priorityTerms)) return priorityTerms.length
-  return priorityTerms.findIndex((term) => declaresPriorityTerm(line, [term]))
+  if (!declaresPriorityOnTexts(declarationTexts, priorityTerms))
+    return priorityTerms.length
+  return priorityTerms.findIndex((term) =>
+    declaresPriorityOnTexts(declarationTexts, [term]),
+  )
 }
 
 /**
@@ -445,7 +578,7 @@ function admitLongDeclarationHeads(
   const { lines, keptAnchors, selected, windowedDeclarations } = build
   for (const anchor of anchors) {
     if (selected.size >= WIKI_CONTEXT_LINE_LIMIT) return
-    const head = longDeclarationHeadOfLine(lines, anchor)
+    const head = longDeclarationHeadOfLine(lines, anchor, build.scriptBlocks)
     // A function whose window is in already shows the lines that hold its anchors.
     if (head && !windowedDeclarations.has(head[0]!))
       admitHead(head, keptAnchors, selected)

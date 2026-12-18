@@ -84,7 +84,7 @@ export function isWikiSourceCandidate(
   // The Wiki folder, the backups the publisher keeps beside it, its candidates, its journal and a running update's marker are generated, never added source.
   const isWikiOutput = isWikiOutputPath(path, outputPath)
   return (
-    !sourceExclusion(path) &&
+    !sourceExclusion(path, { includeComponents: true }) &&
     !isWikiOutput &&
     !excludedPaths.some((exclusion) => matchesWikiExclusion(path, exclusion))
   )
