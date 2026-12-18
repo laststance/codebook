@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
-import { posix } from 'node:path'
+import { posix, relative, sep } from 'node:path'
 import { URLSearchParams } from 'node:url'
 
 import type * as vscode from 'vscode'
@@ -167,8 +168,15 @@ const ESM_JS_TO_TS_FALLBACKS: Readonly<Record<string, readonly string[]>> = {
   '.cjs': ['.cts'],
 }
 
+/** Returns the width of a JS string line continuation at `cursor` (`3` for `\\\r\n`, `2` for `\\\n` or `\\\r`), or `0` when `text[cursor]` is not a line continuation. Called by {@link scanJsQuotedLiteral}. */
+function lineContinuationWidthAt(text: string, cursor: number): number {
+  const next = text[cursor + 1]
+  if (next === '\r' && text[cursor + 2] === '\n') return 3
+  return next === '\n' || next === '\r' ? 2 : 0
+}
+
 /**
- * Scans one single- or double-quoted JS string literal starting at `start`, honoring LF and CRLF line continuations.
+ * Scans one single- or double-quoted JS string literal starting at `start`, honoring LF/CRLF/CR line continuations and removing those line continuations from the decoded specifier value without evaluating escapes.
  * Called by {@link stripJsForImportScan}.
  */
 function scanJsQuotedLiteral(
@@ -177,14 +185,21 @@ function scanJsQuotedLiteral(
   quote: string,
 ): { end: number; value: string } {
   let cursor = start + 1
+  let chunkStart = cursor
+  let value = ''
   while (cursor < text.length) {
     const ch = text[cursor]!
     if (ch === '\\') {
-      cursor += text[cursor + 1] === '\r' && text[cursor + 2] === '\n' ? 3 : 2
+      const cont = lineContinuationWidthAt(text, cursor)
+      if (cont > 0) {
+        value += text.slice(chunkStart, cursor)
+        cursor += cont
+        chunkStart = cursor
+      } else cursor += 2
       continue
     }
     if (ch === quote)
-      return { end: cursor + 1, value: text.slice(start + 1, cursor) }
+      return { end: cursor + 1, value: value + text.slice(chunkStart, cursor) }
     if (ch === '\n' || ch === '\r') return { end: cursor, value: '' }
     cursor += 1
   }
@@ -271,6 +286,16 @@ interface ExtractedJsImportSpecifier {
 }
 
 /**
+ * Tells whether the non-whitespace token immediately before `index` is a `.` member-access operator (catching whitespace-separated member calls like `loader . import('./x')`).
+ * Called by {@link extractJsImportSpecifiers}.
+ */
+function isMemberAccessBefore(code: string, index: number): boolean {
+  let cursor = index - 1
+  while (cursor >= 0 && /\s/.test(code[cursor]!)) cursor -= 1
+  return cursor >= 0 && code[cursor] === '.'
+}
+
+/**
  * Extracts raw JS/TS import specifiers from static `import`/`export ... from`, side-effect `import`, and complete-literal dynamic `import(...)` statements of one script block after stripping comments, regex literals, and template literals.
  * Partial dynamic expressions such as `import('./pages/' + name)` are rejected by requiring `,` or `)` immediately after the literal placeholder.
  * Called by {@link jsImportTargetsOf}.
@@ -281,9 +306,10 @@ function extractJsImportSpecifiers(
   const { code, strings } = stripJsForImportScan(scriptText)
   const specifiers: ExtractedJsImportSpecifier[] = []
   const matches = code.matchAll(
-    /(?<!\.)\b(?:(from)\s+|(import)\s+(?:type\s+)?|(import)\s*\(\s*)__STR_(\d+)__/g,
+    /\b(?:(from)\s+|(import)\s+(?:type\s+)?|(import)\s*\(\s*)__STR_(\d+)__/g,
   )
   for (const match of matches) {
+    if (isMemberAccessBefore(code, match.index)) continue
     const isDynamic = match[3] !== undefined
     // Dynamic `import(...)` requires `,` (import attributes) or `)` immediately after the string literal so computed paths like `import('./pages/' + name)` are ignored.
     if (
@@ -954,6 +980,36 @@ export async function answerDeepWikiQuestion(
   )
 }
 
+/**
+ * Resolves one Wiki source candidate, re-checks exclusions on the canonical realpath (preventing in-repo symlink exposure of excluded or sensitive files), enforces the byte limit, and verifies the excerpt bytes still match `source.sha256`.
+ * Called by {@link answerDeepWikiQuestionWithPrompt}.
+ */
+async function readVerifiedQuestionSourceLines(
+  projectRoot: string,
+  source: WikiIncludedSource,
+): Promise<
+  { kind: 'ok'; lines: string[] } | { kind: 'changed' } | { kind: 'skip' }
+> {
+  const resolved = await resolveDeepWikiSource(
+    projectRoot,
+    projectRoot,
+    source.path,
+    source.sha256,
+  )
+  if (resolved.changed) return { kind: 'changed' }
+  const resolvedRelativePath = relative(projectRoot, resolved.filePath)
+    .split(sep)
+    .join('/')
+  if (sourceExclusion(resolvedRelativePath, { includeComponents: true }))
+    return { kind: 'skip' }
+  if ((await stat(resolved.filePath)).size > WIKI_SOURCE_LIMIT_BYTES)
+    return { kind: 'skip' }
+  const bytes = await readFile(resolved.filePath)
+  const actualHash = createHash('sha256').update(bytes).digest('hex')
+  if (actualHash !== source.sha256.toLowerCase()) return { kind: 'changed' }
+  return { kind: 'ok', lines: bytes.toString('utf8').split(/\r?\n/) }
+}
+
 /** Checks included source and citations for any read-only provider when a browser Wiki question arrives. @param requestText - Provider called only with bounded source excerpts. @param projectRoot - Canonical opened repository. @param sources - Published source identities. @param question - Browser reader's question. @param editorScheme - Current editor URI scheme. @param pageGuide - The published Wiki's page guide ({@link WikiPageGuide}), which a routed question lists; empty for a caller that has none. @returns Answer with validated local citations. @example await answerDeepWikiQuestionWithPrompt(async () => '{"answer":"Yes","citations":[{"id":"S1","line":1}]}', '/repo', sources, 'Is it enabled?', 'cursor', pageGuide) */
 export async function answerDeepWikiQuestionWithPrompt(
   requestText: (prompt: string) => Promise<string>,
@@ -982,19 +1038,12 @@ export async function answerDeepWikiQuestionWithPrompt(
     )
       continue
     try {
-      const resolved = await resolveDeepWikiSource(
-        projectRoot,
-        projectRoot,
-        source.path,
-        source.sha256,
-      )
-      if (resolved.changed) {
-        sourceChanged = true
+      const read = await readVerifiedQuestionSourceLines(projectRoot, source)
+      if (read.kind !== 'ok') {
+        if (read.kind === 'changed') sourceChanged = true
         continue
       }
-      if ((await stat(resolved.filePath)).size > WIKI_SOURCE_LIMIT_BYTES)
-        continue
-      const lines = (await readFile(resolved.filePath, 'utf8')).split(/\r?\n/)
+      const { lines } = read
       const lowerLines = lines.map((line) => line.toLowerCase())
       const selectedLines = selectWikiSourceLines(lines, terms, [], source.path)
       const pathScore = terms.filter((term) =>

@@ -643,6 +643,8 @@ function advanceJsSlashToken(text, pos, regexCache) {
     const close = text.indexOf('*/', pos + 2);
     return close >= 0 ? close + 2 : text.length;
   }
+  // Ignore JSX closing (`</`) and self-closing (`/>`, excluding a `/>/` regex literal) slashes so following re-exports stay visible.
+  if (text[pos - 1] === '<' || (next === '>' && text[pos + 2] !== '/')) return -1;
   return scanSingleLineRegex(text, pos, regexCache);
 }
 /** Advances past a non-template JS token (single/double-quoted string with LF/CRLF line continuations, line/block comment, or regex literal) at `pos`, or returns `-1`. Called by {@link stepSfcTemplateExpr} and {@link advanceSfcJsToken}. */
@@ -731,7 +733,7 @@ const ownerOf = (path, packages) => packages.filter(candidate => path.startsWith
 /** The workspace package a module specifier names: its package name alone or followed by a subpath (`@acme/shared/time`). Called by {@link workspaceImportsOf}. @example packageOfSpecifier('@acme/shared/time', packages) // => { name: '@acme/shared', folder: 'packages/shared/' } */
 const packageOfSpecifier = (specifier, packages) => packages.find(candidate => specifier === candidate.name || specifier.startsWith(`${candidate.name}/`));
 /** The import statements of one code file, ES modules ({@link MODULE_STATEMENT}), bound requires and dynamic imports ({@link BOUND_LOAD}) and loads written as expressions ({@link LOAD_EXPRESSION}): `{ typeOnly, clause, specifier }`, a binding's `{ a: b }` rename read as `a as b`, a property read from a `require` call as `{ a }`, and any other expression load as `*`, the whole module. Called by {@link workspaceImportsOf}. @example moduleStatementsOf("const { localDay } = require('@acme/shared')") // => [{ typeOnly: false, clause: '{ localDay }', specifier: '@acme/shared' }] @example moduleStatementsOf("const day = (await import('@acme/shared')).localDay") // => [{ typeOnly: false, clause: '*', specifier: '@acme/shared' }] */
-function moduleStatementsOf(text) {
+export function moduleStatementsOf(text) {
   const { code, literals } = moduleTextOf(text);
   const modules = [...code.matchAll(MODULE_STATEMENT)].map(match => ({ typeOnly: Boolean(match[1]), clause: match[2], specifier: literals[match[3]] }));
   const bound = [...code.matchAll(BOUND_LOAD)].map(match => ({ typeOnly: false, clause: match[1].replace(/ ?: ?/g, ' as '), specifier: literals[match[2]] }));
@@ -1918,6 +1920,21 @@ function isExecutableScriptType(firstType) {
 }
 /** Whether `text[pos]` continues an unquoted HTML attribute value inside an opening tag. Called by {@link readSfcScriptAttrValue}. */
 const isUnquotedAttrChar = (text, pos) => !isHtmlAsciiSpace(text[pos]) && text[pos] !== '>' && openTagInterruptAt(text, pos) < 0;
+/** Extracts a single static JS string literal (`"..."`, `'...'`, or substitution-free template) from a `{ ... }` attribute expression, or `undefined` when dynamic. Called by {@link readSfcScriptAttrValue}. */
+function staticBraceStringValue(text, braceStart, braceEnd) {
+  const inner = trimHtmlAsciiSpace(text.slice(braceStart + 1, braceEnd - 1));
+  if (inner.length < 2) return undefined;
+  const quote = inner[0];
+  if ((quote !== '"' && quote !== "'" && quote !== '`') || inner.at(-1) !== quote) return undefined;
+  if (quote === '`' && inner.includes('${')) return undefined;
+  let pos = 1;
+  while (pos < inner.length - 1) {
+    if (inner[pos] === '\\') { pos += 2; continue; }
+    if (inner[pos] === quote) return undefined;
+    pos += 1;
+  }
+  return pos === inner.length - 1 ? inner.slice(1, -1) : undefined;
+}
 /** Reads one attribute value after `=` inside a `<script>` opening tag in a single pass, returning `{ value, nextPos }` or `{ eof: true }` on an unclosed quote. Called by {@link stepSfcScriptAttr}. */
 function readSfcScriptAttrValue(text, start, regexCache, fileKind, propDepth) {
   const pos = skipAsciiSpace(text, start), ch = text[pos];
@@ -1925,7 +1942,10 @@ function readSfcScriptAttrValue(text, start, regexCache, fileKind, propDepth) {
     const close = text.indexOf(ch, pos + 1);
     return close < 0 ? { eof: true } : { value: text.slice(pos + 1, close), nextPos: close + 1 };
   }
-  if (ch === '{') return { value: undefined, nextPos: skipSfcBraces(text, pos, regexCache, fileKind, propDepth) };
+  if (ch === '{') {
+    const nextPos = skipSfcBraces(text, pos, regexCache, fileKind, propDepth);
+    return { value: staticBraceStringValue(text, pos, nextPos), nextPos };
+  }
   let end = pos;
   while (end < text.length && isUnquotedAttrChar(text, end)) end += 1;
   return { value: text.slice(pos, end), nextPos: end };
@@ -2011,10 +2031,11 @@ function sliceSfcScriptElement(text, lt, openEnd, executable, templateDepth, reg
   }
   const { contentEnd, afterTag } = findSfcScriptClose(text, openEnd, regexCache);
   const emit = templateDepth === 0;
-  const body = emit ? text.slice(openEnd, contentEnd) : keepLineBreaks(text.slice(openEnd, contentEnd));
+  const scriptBody = emit ? text.slice(openEnd, contentEnd) : undefined;
+  const body = emit ? scriptBody : keepLineBreaks(text.slice(openEnd, contentEnd));
   const closeBreaks = keepLineBreaks(text.slice(contentEnd, afterTag));
   const closeSep = emit && !closeBreaks ? ';' : closeBreaks;
-  return { chunk: keepLineBreaks(text.slice(lt, openEnd)) + body + closeSep, nextPos: afterTag, templateDepth };
+  return { chunk: keepLineBreaks(text.slice(lt, openEnd)) + body + closeSep, nextPos: afterTag, templateDepth, scriptBody };
 }
 /** Whether the attribute slice of an opening tag ends with `/` (ignoring trailing HTML5 ASCII whitespace only). Called by {@link dispatchSfcOpenTag}. */
 function isSelfClosingAttrSlice(text, afterName, openEnd) {
@@ -2146,6 +2167,7 @@ function unwindSfcJsxOnBrace(state, pos) {
 function applySfcTag(text, lt, state) {
   const step = stepSfcTag(text, lt, state.templateDepth, state.regexCache, state.fileKind, state.propDepth);
   state.parts.push(step.chunk);
+  if (step.scriptBody !== undefined) state.scriptBlocks.push(step.scriptBody);
   state.templateDepth = step.templateDepth;
   updateJsxFrame(state, step);
   return step.nextPos;
@@ -2222,10 +2244,11 @@ function sfcFileKindOf(path) {
   if (VUE_FILE.test(path)) return 'vue';
   return 'svelte';
 }
-/** Extracts executable `<script>` elements from `text` starting at `startPos`, preserving 1-based physical line numbers by keeping line breaks of skipped markup, expressions, comments, CDATA, `<style>`, `<textarea>`, `<title>`, and `<template>` sections. Called by {@link scriptTextOf}. */
-function extractSfcScripts(text, startPos, fileKind = 'svelte') {
+/** Extracts separate executable `<script>` block texts from `text` starting at `startPos`, ignoring markup, expressions, comments, CDATA, `<style>`, `<textarea>`, `<title>`, and `<template>` sections so adjacent blocks never splice into one statement. Called by {@link scriptBlocksOf}. */
+function extractSfcScriptBlocks(text, startPos, fileKind = 'svelte') {
   const state = {
     parts: [],
+    scriptBlocks: [],
     frames: [],
     templateDepth: 0,
     fileKind,
@@ -2239,26 +2262,33 @@ function extractSfcScripts(text, startPos, fileKind = 'svelte') {
     const inExpr = state.frames.at(-1)?.kind === 'expr';
     pos = inExpr ? stepSfcMarkupExpr(text, pos, state) : stepSfcMarkupHtml(text, pos, state);
   }
-  return state.parts.join('');
+  return state.scriptBlocks;
 }
-/** The executable script text of a code file, as {@link moduleStatementsOf} reads it: for a `.vue`, `.svelte` or `.astro` component ({@link COMPONENT_FILE}), Astro leading `--- ... ---` frontmatter plus executable `<script>` elements with non-script markup replaced by its line breaks alone so every script line stays at its exact 1-based physical line number; for any other file the whole text. The scan moves strictly forward in linear time. Called by {@link workspaceImportsOf}. @example scriptTextOf('Today.vue', '<template><code>import { a } from "x"</code></template>\n<script setup>import { b } from "y"</script>') // => '\nimport { b } from "y";' */
-function scriptTextOf(path, text) {
-  if (!COMPONENT_FILE.test(path)) return text;
+/** Separate executable script blocks of a code file, as {@link moduleStatementsOf} reads each independently: for a `.vue`, `.svelte` or `.astro` component ({@link COMPONENT_FILE}), Astro leading `--- ... ---` frontmatter (when present) followed by each executable `<script>` element so frontmatter and client scripts never splice across block boundaries; for any other file `[text]`. Called by {@link workspaceImportsOf}. */
+function scriptBlocksOf(path, text) {
+  if (!COMPONENT_FILE.test(path)) return [text];
   const fileKind = sfcFileKindOf(path);
   const frontmatter = fileKind === 'astro' ? sliceAstroFrontmatter(text) : { chunk: '', nextPos: 0 };
-  return frontmatter.chunk + extractSfcScripts(text, frontmatter.nextPos, fileKind);
+  const blocks = extractSfcScriptBlocks(text, frontmatter.nextPos, fileKind);
+  return frontmatter.chunk ? [frontmatter.chunk, ...blocks] : blocks;
 }
-/** Every value a workspace package's code imports from another workspace package, by name or by a relative path into its folder ({@link importedPackageOf}), read from each statement ({@link moduleStatementsOf}) of an explained code file: one `{ path, owner, target, name }` per imported name, and one with no `name` for a default or `* as` import of the whole module ({@link importedNamesOf}). A type-only statement imports nothing that runs, a package's own name points back into it, and tests and fixtures ({@link TEST_OR_FIXTURE_PATH}) are no part of what the package's code uses, so none of them counts. Called by {@link workspaceShortfallsOf}. @param codeFiles - The explained code files: included code files no coverage exception covers. @example await workspaceImportsOf(packages, ['apps/app/src/day.ts'], textOf) // => [{ path: 'apps/app/src/day.ts', owner: app, target: shared, name: 'localDay' }] */
+/** Appends cross-package runtime imports found in one executable script block (`block`) of `path` to `imports`. Called by {@link workspaceImportsOf}. */
+function appendBlockWorkspaceImports(imports, path, owner, block, packages) {
+  for (const statement of moduleStatementsOf(block)) {
+    const target = importedPackageOf(statement.specifier, path, packages);
+    if (statement.typeOnly || !target || target === owner) continue;
+    const { names, wholeModule } = importedNamesOf(statement.clause);
+    imports.push(...names.map(name => ({ path, owner, target, name })), ...(wholeModule ? [{ path, owner, target }] : []));
+  }
+}
+/** Every value a workspace package's code imports from another workspace package, by name or by a relative path into its folder ({@link importedPackageOf}), read from each statement ({@link moduleStatementsOf}) of each executable script block ({@link scriptBlocksOf}) of an explained code file: one `{ path, owner, target, name }` per imported name, and one with no `name` for a default or `* as` import of the whole module ({@link importedNamesOf}). A type-only statement imports nothing that runs, a package's own name points back into it, and tests and fixtures ({@link TEST_OR_FIXTURE_PATH}) are no part of what the package's code uses, so none of them counts. Called by {@link workspaceShortfallsOf}. @param codeFiles - The explained code files: included code files no coverage exception covers. @example await workspaceImportsOf(packages, ['apps/app/src/day.ts'], textOf) // => [{ path: 'apps/app/src/day.ts', owner: app, target: shared, name: 'localDay' }] */
 async function workspaceImportsOf(packages, codeFiles, textOf) {
   const imports = [];
   for (const path of codeFiles.filter(file => !RUST_FILE.test(file) && !TEST_OR_FIXTURE_PATH.test(file))) {
     const owner = ownerOf(path, packages);
     if (!owner || PACKAGE_BENCH_PATH.test(path.slice(owner.folder.length))) continue;
-    for (const statement of moduleStatementsOf(scriptTextOf(path, await textOf(path)))) {
-      const target = importedPackageOf(statement.specifier, path, packages);
-      if (statement.typeOnly || !target || target === owner) continue;
-      const { names, wholeModule } = importedNamesOf(statement.clause);
-      imports.push(...names.map(name => ({ path, owner, target, name })), ...(wholeModule ? [{ path, owner, target }] : []));
+    for (const block of scriptBlocksOf(path, await textOf(path))) {
+      appendBlockWorkspaceImports(imports, path, owner, block, packages);
     }
   }
   return imports;

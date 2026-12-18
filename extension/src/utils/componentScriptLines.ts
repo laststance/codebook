@@ -143,7 +143,7 @@ type OpeningTagScan =
 
 type AttrValueScan =
   | { kind: 'value'; value: string; nextCursor: number }
-  | { kind: 'brace'; braceOffset: number }
+  | { kind: 'brace'; braceOffset: number; quote?: '"' | "'" }
   | { kind: 'eof' }
 
 /** Lazily allocated per-line failure bitmap (bit 1 = outside `[...]`, bit 2 = inside `[...]`) preventing quadratic re-scans on lines with unclosed regex candidates. Shared with `answerDeepWikiQuestion.ts`. */
@@ -173,6 +173,7 @@ interface TagFrame {
   readonly tagStart: number
   hasSrc: boolean
   firstType: string | undefined
+  quotedAttrChar?: '"' | "'"
 }
 
 type MarkupFrame = ExprFrame | JsxFrame | TagFrame
@@ -1140,25 +1141,105 @@ function recordScriptAttribute(
 }
 
 /**
- * Reads one attribute value (`{...}` brace start, quoted `"..."`/`'...'`, or unquoted token) right after `=` during single-pass opening-tag scanning.
+ * Scans inside a quoted HTML/Svelte attribute value starting at `start` (immediately after the opening quote or after a resumed Svelte `{...}` expression), stopping at the matching closing quote or (in `.svelte`) the next `{` interpolation.
+ * Called by {@link readOpeningTagAttrValue} and {@link resumeQuotedTagAttribute}.
+ *
+ * @param text - Joined source text.
+ * @param start - First character inside the remaining quoted attribute segment.
+ * @param quote - Enclosing attribute quote character (`"` or `'`).
+ * @param allowBrace - `true` in `.svelte`, where `{...}` expressions may appear inside quoted attribute values.
+ * @returns End offset after the closing quote, `{` brace offset to suspend on, or EOF.
+ */
+function scanQuotedAttrSegment(
+  text: string,
+  start: number,
+  quote: '"' | "'",
+  allowBrace: boolean,
+):
+  | { kind: 'closed'; closeIndex: number }
+  | { kind: 'brace'; braceOffset: number }
+  | { kind: 'eof' } {
+  for (let cursor = start; cursor < text.length; cursor++) {
+    const ch = text[cursor]
+    if (ch === quote) return { kind: 'closed', closeIndex: cursor }
+    if (allowBrace && ch === '{') return { kind: 'brace', braceOffset: cursor }
+  }
+  return { kind: 'eof' }
+}
+
+/**
+ * Finds the closing quote offset of a single static JS string literal (rejecting interpolated `${...}` templates and unescaped line breaks inside quoted strings), or `-1` when invalid.
+ * Called by {@link readStaticBraceStringValue}.
+ */
+function findStaticStringClose(
+  text: string,
+  quoteStart: number,
+  quote: '"' | "'" | '`',
+): number {
+  let cursor = quoteStart + 1
+  while (cursor < text.length) {
+    const ch = text[cursor]!
+    if (ch === '\\') {
+      cursor += 2
+      continue
+    }
+    if (ch === quote) return cursor
+    if (quote === '`' && ch === '$' && text[cursor + 1] === '{') return -1
+    if (quote !== '`' && (ch === '\n' || ch === '\r')) return -1
+    cursor += 1
+  }
+  return -1
+}
+
+/**
+ * Extracts a single static JS string literal (`"..."`, `'...'`, or substitution-free template) from a `{ ... }` attribute expression starting at `braceOffset`, or `undefined` when dynamic or multi-token.
+ * Called by {@link stepOpeningTagAttribute} so Astro `<script type={"application/ld+json"}>` classifies identically to static `type="application/ld+json"`.
+ *
+ * @param text - Joined source text.
+ * @param braceOffset - Index of the opening `{`.
+ * @returns Unquoted string literal content when the expression is a single static string literal, else `undefined`.
+ */
+function readStaticBraceStringValue(
+  text: string,
+  braceOffset: number,
+): string | undefined {
+  const quoteStart = skipHtmlWhitespace(text, braceOffset + 1)
+  const quote = text[quoteStart]
+  if (quote !== '"' && quote !== "'" && quote !== '`') return undefined
+  const close = findStaticStringClose(text, quoteStart, quote)
+  if (close < 0) return undefined
+  const afterQuote = skipHtmlWhitespace(text, close + 1)
+  return text[afterQuote] === '}'
+    ? text.slice(quoteStart + 1, close)
+    : undefined
+}
+
+/**
+ * Reads one attribute value (`{...}` brace start, quoted `"..."`/`'...'` with Svelte `{...}` interpolation support, or unquoted token) right after `=` during single-pass opening-tag scanning.
  * Called by {@link stepOpeningTagAttribute}.
  *
  * @param text - Joined source text.
  * @param start - First character of the attribute value.
- * @returns Parsed static value, brace-suspension signal, or EOF on unclosed quote.
+ * @param allowQuotedBrace - `true` in `.svelte`, where `{...}` expressions may appear inside quoted attribute values.
+ * @returns Parsed static value, brace-suspension signal (with optional enclosing `quote`), or EOF on unclosed quote.
  */
-function readOpeningTagAttrValue(text: string, start: number): AttrValueScan {
+function readOpeningTagAttrValue(
+  text: string,
+  start: number,
+  allowQuotedBrace: boolean,
+): AttrValueScan {
   const ch = text[start]
   if (ch === '{') return { kind: 'brace', braceOffset: start }
   if (ch === '"' || ch === "'") {
-    const close = text.indexOf(ch, start + 1)
-    return close >= 0
-      ? {
-          kind: 'value',
-          value: text.slice(start + 1, close),
-          nextCursor: close + 1,
-        }
-      : { kind: 'eof' }
+    const segment = scanQuotedAttrSegment(text, start + 1, ch, allowQuotedBrace)
+    if (segment.kind === 'eof') return { kind: 'eof' }
+    if (segment.kind === 'brace')
+      return { kind: 'brace', braceOffset: segment.braceOffset, quote: ch }
+    return {
+      kind: 'value',
+      value: text.slice(start + 1, segment.closeIndex),
+      nextCursor: segment.closeIndex + 1,
+    }
   }
   let end = start
   while (!isOpeningTagValueStop(text, end)) end++
@@ -1586,7 +1667,25 @@ function suspendTagOnBrace(
 }
 
 /**
- * Applies tag-specific handling (`<style>`/`<textarea>`/`<title>`, `<script>`, `<template>`, or ordinary/JSX element) once {@link scanOpeningTag} completes an opening tag.
+ * Reports whether an opening tag at top level of a `.vue` SFC is a custom block (e.g. `<docs>`, `<i18n>`) whose body is raw non-script content per Vue SFC spec.
+ * Called by {@link dispatchOpeningTag}.
+ */
+function isVueTopLevelCustomBlock(
+  state: MarkupScanState,
+  tagName: string,
+): boolean {
+  return (
+    state.fileKind === 'vue' &&
+    state.templateDepth === 0 &&
+    state.frames.length === 0 &&
+    tagName !== 'script' &&
+    tagName !== 'template' &&
+    !HTML_VOID_TAGS.has(tagName)
+  )
+}
+
+/**
+ * Applies tag-specific handling (`<style>`/`<textarea>`/`<title>`, Vue top-level custom blocks, `<script>`, `<template>`, or ordinary/JSX element) once {@link scanOpeningTag} completes an opening tag.
  * Called by {@link finishOpeningTagScan}.
  *
  * @param state - Active markup scan state.
@@ -1605,7 +1704,10 @@ function dispatchOpeningTag(
     refreshExposedExprToken(state)
     return
   }
-  if (RAW_TEXT_TAGS.has(tag.tagName)) {
+  if (
+    RAW_TEXT_TAGS.has(tag.tagName) ||
+    isVueTopLevelCustomBlock(state, tag.tagName)
+  ) {
     state.cursor = skipRawTextElement(state.text, openEnd, tag.tagName)
     refreshExposedExprToken(state)
     return
@@ -1686,10 +1788,16 @@ function stepOpeningTagAttribute(
   const parsed = readOpeningTagAttrValue(
     text,
     skipHtmlWhitespace(text, afterName + 1),
+    state.fileKind === 'svelte',
   )
   if (parsed.kind === 'eof') return 'eof'
   if (parsed.kind === 'brace') {
-    recordScriptAttribute(tag, name, undefined)
+    const staticTypeValue =
+      tag.tagName === 'script' && name === 'type' && parsed.quote === undefined
+        ? readStaticBraceStringValue(text, parsed.braceOffset)
+        : undefined
+    recordScriptAttribute(tag, name, staticTypeValue)
+    tag.quotedAttrChar = parsed.quote
     suspendTagOnBrace(state, tag, parsed.braceOffset)
     return 'suspended'
   }
@@ -1910,6 +2018,40 @@ function stepExprMode(state: MarkupScanState, frame: ExprFrame): void {
 }
 
 /**
+ * Resumes scanning a quoted Svelte attribute value after an embedded `{ ... }` expression completes, re-suspending if another `{` appears before the closing quote.
+ * Called by {@link stepMarkupScan}.
+ *
+ * @param state - Active markup scan state.
+ * @param tag - Resumed opening-tag frame holding `quotedAttrChar`.
+ * @returns `true` when the quoted attribute closed and tag scanning can continue; `false` when re-suspended or EOF was reached.
+ */
+function resumeQuotedTagAttribute(
+  state: MarkupScanState,
+  tag: TagFrame,
+): boolean {
+  const quote = tag.quotedAttrChar
+  if (!quote) return true
+  const segment = scanQuotedAttrSegment(
+    state.text,
+    state.cursor,
+    quote,
+    state.fileKind === 'svelte',
+  )
+  if (segment.kind === 'eof') {
+    tag.quotedAttrChar = undefined
+    state.cursor = state.text.length
+    return false
+  }
+  if (segment.kind === 'brace') {
+    suspendTagOnBrace(state, tag, segment.braceOffset)
+    return false
+  }
+  tag.quotedAttrChar = undefined
+  state.cursor = segment.closeIndex + 1
+  return true
+}
+
+/**
  * Advances one markup, suspended opening-tag, or `{ ... }` expression step on `state`.
  * Called by {@link extractScriptTagBlocks}.
  *
@@ -1924,7 +2066,7 @@ function stepMarkupScan(state: MarkupScanState): void {
   if (top?.kind === 'tag') {
     state.frames.pop()
     state.attrTagDepth -= 1
-    scanOpeningTag(state, top)
+    if (resumeQuotedTagAttribute(state, top)) scanOpeningTag(state, top)
     return
   }
   stepMarkupMode(state)

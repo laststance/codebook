@@ -1288,3 +1288,92 @@ test('classifies Astro script attributes in one non-recursive pass across JSX pr
     },
   ])
 })
+
+test('componentScriptLines preserves Svelte quoted-attribute braces, ignores Vue top-level custom blocks, and classifies Astro static braced script types', () => {
+  // Arrange
+  const svelteQuotedBraces = [
+    `<div title="a {foo("<script>function decoyOne() {}</script>")} b {'<script>function decoyTwo() {}</script>'}" data-s='x {bar(\`<script>function decoyThree() {}</script>\`)}'></div>`,
+    '<script>',
+    'export function realSvelte() { return 1 }',
+    '</script>',
+    '<div data-unclosed="a {foo("b")}',
+  ]
+  const vueCustomBlock = [
+    '<docs>',
+    '<script>function exampleInsideDocs() {}</script>',
+    '</docs>',
+    '<i18n lang="json">{"code": "<script>function exampleInsideI18n() {}</script>"}</i18n>',
+    '<script setup lang="ts">',
+    'export function realVueSetup() { return 2 }',
+    '</script>',
+  ]
+  const astroBracedTypes = [
+    '<script type={"application/ld+json"}>',
+    '{"url": "https://example.test"}',
+    '</script>',
+    `<script type={'text/plain'}>`,
+    'https://another.example.test',
+    '</script>',
+    '<script type={"module"}>',
+    'export function fromDoubleBracedModule() { return 3 }',
+    '</script>',
+    '<script type={`module`}>',
+    'export function fromTemplateBracedModule() { return 4 }',
+    '</script>',
+    '<script type={dynamicType()}>',
+    'export function fromDynamicType() { return 5 }',
+    '</script>',
+    '<script type={`text/${sub}`}>',
+    'export function fromInterpolatedType() { return 6 }',
+    '</script>',
+  ]
+
+  // Act
+  const svelteLines = componentScriptLines(
+    svelteQuotedBraces,
+    'src/QuotedBraces.svelte',
+  )
+  const vueLines = componentScriptLines(vueCustomBlock, 'src/CustomDocs.vue')
+  const astroLines = componentScriptLines(
+    astroBracedTypes,
+    'src/BracedTypes.astro',
+  )
+
+  // Assert
+  assert.deepEqual(svelteLines, [
+    {
+      line: 3,
+      index: 2,
+      text: 'export function realSvelte() { return 1 }',
+    },
+  ])
+  assert.deepEqual(vueLines, [
+    {
+      line: 6,
+      index: 5,
+      text: 'export function realVueSetup() { return 2 }',
+    },
+  ])
+  assert.deepEqual(astroLines, [
+    {
+      line: 8,
+      index: 7,
+      text: 'export function fromDoubleBracedModule() { return 3 }',
+    },
+    {
+      line: 11,
+      index: 10,
+      text: 'export function fromTemplateBracedModule() { return 4 }',
+    },
+    {
+      line: 14,
+      index: 13,
+      text: 'export function fromDynamicType() { return 5 }',
+    },
+    {
+      line: 17,
+      index: 16,
+      text: 'export function fromInterpolatedType() { return 6 }',
+    },
+  ])
+})

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -2916,4 +2916,151 @@ test('Wiki Q&A import scanning handles regex literals, nested templates without 
     'later non-side-effect import promotes src/init.ts from secondary to primary',
   )
   assert.equal(deepAnswer.citations[0]!.path, 'src/deepTemplate.ts')
+})
+
+test('Wiki question excludes in-repo symlinks to excluded files, resolves line-continued specifiers, ignores spaced member import(), and rejects concurrent file edits before excerpt read', async (t) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-cr-'))
+  const root = await realpath(directory)
+  t.after(() => removeTestFolder(directory))
+
+  const envText = 'DEMO_FLAG=from-env-file\n'
+  const entryText = [
+    "import { help } from './\\",
+    "helper.vue'",
+    "import { other } from './\\\r\nother.ts'",
+    "const ignored = loader . import('./zdecoy')",
+    'export function runEntry() { return [help, other, ignored] }',
+    '',
+  ].join('\n')
+  const helperText =
+    '<script setup>\nexport function help() { return 1 }\n</script>\n'
+  const otherText = 'export function other() { return 2 }\n'
+  const decoyText = 'export function decoy() { return 3 }\n'
+  const fillerFiles = Array.from({ length: 5 }, (_, index) => ({
+    path: `src/fill${index + 1}.ts`,
+    text: `export function filler${index + 1}() { return 'work' }\n`,
+  }))
+
+  await mkdir(join(root, 'src'), { recursive: true })
+  await writeFile(join(root, '.env'), envText)
+  await symlink(join(root, '.env'), join(root, 'src/Linked.astro'))
+  await writeFile(join(root, 'src/entry.ts'), entryText)
+  await writeFile(join(root, 'src/helper.vue'), helperText)
+  await writeFile(join(root, 'src/other.ts'), otherText)
+  await writeFile(join(root, 'src/zdecoy.ts'), decoyText)
+  for (const filler of fillerFiles) {
+    await writeFile(join(root, filler.path), filler.text)
+  }
+
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+  const sources = [
+    { path: 'src/Linked.astro', sha256: sha(envText) },
+    { path: 'src/entry.ts', sha256: sha(entryText) },
+    { path: 'src/helper.vue', sha256: sha(helperText) },
+    { path: 'src/other.ts', sha256: sha(otherText) },
+    { path: 'src/zdecoy.ts', sha256: sha(decoyText) },
+    ...fillerFiles.map((filler) => ({
+      path: filler.path,
+      sha256: sha(filler.text),
+    })),
+  ]
+
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+
+  let capturedPrompt = ''
+  // Act
+  const answer = await boundary.answerDeepWikiQuestionWithPrompt(
+    async (prompt) => {
+      capturedPrompt = prompt
+      return JSON.stringify({
+        answer: 'runEntry uses help and other.',
+        citations: [{ id: 'S1', line: 5 }],
+      })
+    },
+    root,
+    sources,
+    'How does src/entry.ts and src/Linked.astro work?',
+    'vscode',
+  )
+
+  // Verify concurrent save between resolveDeepWikiSource and readFile sets sourceChanged and refuses stale hash pairing.
+  const fsPromises = await import('node:fs/promises')
+  let entryReads = 0
+  const toctouBoundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+      'node:fs/promises': {
+        ...fsPromises,
+        readFile: async (
+          filePath: Parameters<typeof fsPromises.readFile>[0],
+          options?: Parameters<typeof fsPromises.readFile>[1],
+        ) => {
+          if (String(filePath).endsWith('entry.ts')) {
+            entryReads += 1
+            if (entryReads === 1)
+              return Buffer.from('export function mutatedDuringRead() {}\n')
+          }
+          return options === undefined
+            ? fsPromises.readFile(filePath)
+            : fsPromises.readFile(filePath, options)
+        },
+      },
+    },
+  )
+
+  // Assert
+  const excerptsSection = capturedPrompt.slice(
+    capturedPrompt.indexOf('Source excerpts: '),
+  )
+  assert.equal(
+    excerptsSection.includes('DEMO_FLAG=from-env-file'),
+    false,
+    'symlink from non-hidden .astro path to in-repo .env must never enter Q&A excerpts',
+  )
+  assert.equal(
+    excerptsSection.includes('src/Linked.astro'),
+    false,
+    'symlink to in-repo .env must not appear in Q&A excerpts',
+  )
+  assert.ok(
+    excerptsSection.includes('src/helper.vue'),
+    'LF line-continued specifier resolves src/helper.vue',
+  )
+  assert.ok(
+    excerptsSection.includes('src/other.ts'),
+    'CRLF line-continued specifier resolves src/other.ts',
+  )
+  assert.equal(
+    excerptsSection.includes('src/zdecoy.ts'),
+    false,
+    'whitespace-separated member call loader . import(...) must not resolve src/zdecoy.ts',
+  )
+  assert.equal(answer.citations[0]!.path, 'src/entry.ts')
+
+  await assert.rejects(
+    () =>
+      toctouBoundary.answerDeepWikiQuestionWithPrompt(
+        async () =>
+          JSON.stringify({
+            answer: 'should not run',
+            citations: [{ id: 'S1', line: 1 }],
+          }),
+        root,
+        [{ path: 'src/entry.ts', sha256: sha(entryText) }],
+        'How does src/entry.ts work?',
+        'vscode',
+      ),
+    /No unchanged, readable Wiki source is available/,
+  )
 })

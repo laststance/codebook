@@ -5,7 +5,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import { renderWikiPages } from '../../skills/codebook/render-wiki.mjs'
+import {
+  moduleStatementsOf,
+  renderWikiPages,
+} from '../../skills/codebook/render-wiki.mjs'
 
 /**
  * Writes the given files into a project folder and answers a Wiki manifest whose pages cite the given files at line 1.
@@ -3744,5 +3747,68 @@ test('single-pass script attributes, bounded JSX prop recursion, and linear MIME
     )
     // gstack-timing-ok: separates single-pass linear scanning + two-pointer trim (tens of ms) from 2^12 exponential reparsing and regex backtracking; 1,000 ms leaves ample margin.
     assert.ok(elapsedMs < 1000, `expected < 1000 ms, got ${elapsedMs} ms`)
+  })
+})
+
+// Value: protects=direct raw CRLF line continuations in JS strings, JSX self-closing tags before re-exports, separate Astro frontmatter vs client script scanning, and Astro static braced script types; fails_when=raw CRLF continuation leaks fake import, `/>` starts a regex swallowing `export ... from`, frontmatter splices into client script, or `type={"application/ld+json"}` swallows `</script>`; why_new=Cycle 0183 PR #461 CodeRabbit findings; seam=moduleStatementsOf direct scanner + renderWikiPages; no_claim=non-static runtime type expressions
+test('handles raw CRLF continuations, JSX self-closing re-exports, separate Astro script blocks, and static braced script types', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const rawCrlfSource =
+      "const sample = 'before \\\r\nimport { fake } from \"@acme/shared\";';\r\nimport { realCrlf } from '@acme/shared';\r\n"
+    const manifest = await manifestOf(
+      root,
+      {
+        ...WORKSPACE,
+        'apps/app/src/today.ts': "export const localToday = 'ok'\n",
+        'apps/app/src/Widget.tsx':
+          "export const view = <Widget {...props} />; export { runWidget } from '@acme/shared/api';\n",
+        'apps/app/src/NoSplice.astro': [
+          '---',
+          'const load = require',
+          '---',
+          '<script>',
+          "('@acme/shared')",
+          '</script>',
+          '<script type={"application/ld+json"}>',
+          '{"url": "https://example.test"}',
+          '</script>',
+          '<script type={"module"}>',
+          "import { afterJsonLd } from '@acme/shared'",
+          'afterJsonLd()',
+          '</script>',
+        ].join('\n'),
+      },
+      [
+        SHARED_PAGE,
+        {
+          path: 'app.html',
+          text: 'The app renders Widget and NoSplice.',
+          cites: [
+            'apps/app/src/today.ts',
+            'apps/app/src/Widget.tsx',
+            'apps/app/src/NoSplice.astro',
+          ],
+        },
+        API_PAGE,
+      ],
+    )
+
+    // Act
+    const rawStatements = moduleStatementsOf(rawCrlfSource)
+    const outcome = await outcomeOf(manifest, root)
+
+    // Assert
+    assert.deepEqual(rawStatements, [
+      {
+        typeOnly: false,
+        clause: '{ realCrlf }',
+        specifier: '@acme/shared',
+      },
+    ])
+    assert.equal(
+      outcome,
+      'apps/app imports @acme/shared (runWidget, afterJsonLd), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
+    )
   })
 })
