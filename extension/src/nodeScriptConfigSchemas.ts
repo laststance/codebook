@@ -25,6 +25,10 @@ import { addStopInspectionIssues } from './utils/addStopInspectionIssues'
 /** Matches ASCII control characters (including NUL, CR, LF, ESC) disallowed in `node-script` CLI arguments. */
 const DISALLOWED_ARG_CONTROL_CHARS = /[\x00-\x1f\x7f]/
 
+/** Matches an unpaired UTF-16 high or low surrogate that Node's `spawn` would silently replace with U+FFFD during UTF-8 conversion. */
+const UNPAIRED_UTF16_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
 /** One bounded CLI argument passed verbatim to the script after the verified entry file (never through a shell). */
 const nodeScriptArgSchema = z
   .string()
@@ -35,6 +39,10 @@ const nodeScriptArgSchema = z
   .refine(
     (value) => !DISALLOWED_ARG_CONTROL_CHARS.test(value),
     'CLI arguments cannot contain NUL or ASCII control characters.',
+  )
+  .refine(
+    (value) => !UNPAIRED_UTF16_SURROGATE.test(value),
+    'CLI arguments cannot contain unpaired UTF-16 surrogates.',
   )
 
 /** Returns the combined UTF-8 byte length of declared script CLI arguments. */

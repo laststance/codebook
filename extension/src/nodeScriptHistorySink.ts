@@ -140,12 +140,12 @@ export class NodeScriptHistorySinkImpl
       const { otherCopyPath, ...rest } = facts
       return this.input.writer.appendLibraryObserved({
         ...rest,
-        // The other copy's path hides private roots without CLI-argument masking.
+        // The other copy's path is runtime-observed and may carry CLI-argument segments, so apply the full CLI-arg/secret/root sanitizer while libraryPrepared preserves verified package identifiers.
         ...(otherCopyPath === undefined
           ? {}
           : {
               otherCopyPath: cutTextToLength(
-                this.hidePath(otherCopyPath),
+                this.hide(otherCopyPath),
                 NODE_SCRIPT_LIBRARY_PATH_LIMIT_CHARS,
               ),
             }),

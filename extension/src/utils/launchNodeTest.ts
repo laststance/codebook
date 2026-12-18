@@ -403,6 +403,7 @@ async function drainExitedTestOutput(
  * @param node - External Node executable; a Bun launch runs the learner's Bun instead.
  * @param record - Bounded process event sink.
  * @param onOutput - Receives each stamped chunk at once, in arrival order; its promise settles when the chunk is durable.
+ * @param signal - Optional cancellation signal checked before and after async inspector port reservation so cancelled runs never spawn a test process.
  * @returns The owned process: its pid and group, its output, its inspector announcement, its result and its release.
  * @example const testRun = await launchNodeTest({ ...launch, privateRoots }, '/usr/bin/node', record); await testRun.inspectorEndpoint(signal)
  */
@@ -411,9 +412,13 @@ export async function launchNodeTest(
   node: string,
   record: (type: string, detail?: unknown) => unknown,
   onOutput?: (event: NodeTestOutputEvent) => void | Promise<void>,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted()
   const started = process.hrtime.bigint()
   const command = await buildOwnedTestCommand(launch, node)
+  // Re-check cancellation after async inspector port reservation so an aborted run never spawns a test process.
+  signal?.throwIfAborted()
   const fixedValues = fixedMaskValuesOf(launch)
   const disconnectNotice = launch.onDebuggerDisconnectNotice
     ? createNoticeLineDetector(

@@ -17,6 +17,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { buildNodeTestEnvironment } from './buildNodeTestEnvironment'
 import { isProcessGroupGone } from './isProcessGroupGone'
 import { signalProcessGroup } from './signalProcessGroup'
+import { formatVitestProjectOption } from './vitestProjectOption'
 
 /** One test file Vitest would run; a file included by several Vitest projects appears once per project. */
 export type VitestListedFile = { file: string; projectName?: string }
@@ -117,7 +118,7 @@ export async function listVitestTestFiles(
         '--filesOnly',
         ...(request.config !== undefined ? [`--config=${request.config}`] : []),
         ...(request.project !== undefined
-          ? [`--project=${request.project}`]
+          ? [formatVitestProjectOption(request.project)]
           : []),
         `--json=${output}`,
         request.filter,

@@ -55,6 +55,8 @@ import {
 } from '../utils/assertTestFileFitsAdapter'
 import { checkNodeTestFiles } from '../utils/checkNodeTestFiles'
 import { escapeRegExp } from '../utils/escapeRegExp'
+import { isProcessGone } from '../utils/isProcessGone'
+import type * as LaunchNodeTestModule from '../utils/launchNodeTest'
 import {
   launchNodeTest,
   type NodeTestOutputEvent,
@@ -359,9 +361,9 @@ async function captureCdpWindowObservations(
 
   await cdp.request('Debugger.enable', {})
   await cdp.request('Runtime.enable', undefined)
-  // Match both file:// (ESM) and raw fs path (CJS) script URLs in Node 24.
+  // Match both exact encoded file:// URL (ESM, including spaces as %20) and exact raw fs path (CJS) in Node 24.
   await cdp.request('Debugger.setBreakpointByUrl', {
-    urlRegex: `${escapeRegExp(targetFile)}$`,
+    urlRegex: `^(?:${escapeRegExp(targetFile)}|${escapeRegExp(targetUrl)})$`,
     lineNumber: targetZeroBased,
   })
   cdp
@@ -1605,18 +1607,52 @@ test(
   { timeout: NODE_CASE_TIMEOUT_MS },
   async (context) => {
     // Arrange
-    const cases = [
+    const todoRoot = await createTempRepo(context)
+    const todoMarkerPath = join(todoRoot, 'todo-ran.txt')
+    const cases: Array<{
+      file: string
+      text: string
+      titles: string[]
+      root?: string
+      assertMessage: (message: string) => void
+      afterRun?: () => Promise<void>
+    }> = [
       {
         file: 'scripts/skip.test.mjs',
         text: "import { it } from 'node:test'\nit.skip('skipped leaf', () => {})\n",
         titles: ['skipped leaf'],
-        expected: NODE_NATIVE_REPORT_REFUSAL.skipped('scripts/skip.test.mjs'),
+        assertMessage: (message): void => {
+          assert.equal(
+            message,
+            "Node skipped the cited test in scripts/skip.test.mjs (skip/t.skip), so Codebook cannot confirm the cited test's result.",
+          )
+          assert.equal(message.includes('did not execute'), false)
+        },
       },
       {
         file: 'scripts/todo.test.mjs',
-        text: "import { it } from 'node:test'\nit.todo('todo leaf', () => {})\n",
+        text: [
+          "import { it } from 'node:test'",
+          "import { writeFileSync } from 'node:fs'",
+          "it.todo('todo leaf', () => {",
+          `  writeFileSync(${JSON.stringify(todoMarkerPath)}, 'executed')`,
+          '})',
+          '',
+        ].join('\n'),
         titles: ['todo leaf'],
-        expected: NODE_NATIVE_REPORT_REFUSAL.todo('scripts/todo.test.mjs'),
+        root: todoRoot,
+        assertMessage: (message): void => {
+          assert.equal(
+            message,
+            "Node marked the cited test in scripts/todo.test.mjs as TODO (todo/t.todo), so Codebook cannot confirm the cited test's result.",
+          )
+          assert.equal(message.includes('did not execute'), false)
+        },
+        afterRun: async (): Promise<void> => {
+          // Node 24 executes the TODO callback body even though it reports the test as TODO.
+          const marker = await readFile(todoMarkerPath, 'utf8')
+          assert.equal(marker, 'executed')
+        },
       },
       {
         file: 'scripts/before-fail.test.mjs',
@@ -1629,9 +1665,14 @@ test(
           '',
         ].join('\n'),
         titles: ['S', 'leaf'],
-        expected: NODE_NATIVE_REPORT_REFUSAL.hookFailed(
-          'scripts/before-fail.test.mjs',
-        ),
+        assertMessage: (message): void => {
+          assert.equal(
+            message,
+            NODE_NATIVE_REPORT_REFUSAL.hookFailed(
+              'scripts/before-fail.test.mjs',
+            ),
+          )
+        },
       },
       {
         file: 'scripts/after-fail.test.mjs',
@@ -1644,14 +1685,19 @@ test(
           '',
         ].join('\n'),
         titles: ['S', 'leaf'],
-        expected: NODE_NATIVE_REPORT_REFUSAL.hookFailed(
-          'scripts/after-fail.test.mjs',
-        ),
+        assertMessage: (message): void => {
+          assert.equal(
+            message,
+            NODE_NATIVE_REPORT_REFUSAL.hookFailed(
+              'scripts/after-fail.test.mjs',
+            ),
+          )
+        },
       },
     ]
 
     for (const item of cases) {
-      const root = await createTempRepo(context)
+      const root = item.root ?? (await createTempRepo(context))
       await writeRepoFile(root, item.file, item.text)
       const { launch, owned, bindCdpForDisconnect } =
         await launchRealNodeNativeTest(context, {
@@ -1670,9 +1716,14 @@ test(
           citedFile: item.file,
           testTitles: item.titles,
         }),
-        { message: item.expected },
+        (error: unknown) => {
+          assert.ok(error instanceof Error)
+          item.assertMessage(error.message)
+          return true
+        },
         item.file,
       )
+      await item.afterRun?.()
     }
   },
 )
@@ -1855,20 +1906,46 @@ test(
   'real Node 24 lifecycle handles same-group stderr helper, detached helper, and process.chdir() cleanly',
   { timeout: NODE_CASE_TIMEOUT_MS },
   async (context) => {
-    // Arrange
-    const root = await createTempRepo(context)
+    // Arrange — own folder cleanup in a single ordered hook so helper PIDs are read and terminated BEFORE removing root.
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-node-native-lifecycle-')),
+    )
     const subDir = join(root, 'subdir')
     await mkdir(subDir)
     const detachedPidFile = join(root, 'detached.pid')
-    endProcessesAfter(
-      context,
-      async () => {
-        const text = await readFile(detachedPidFile, 'utf8').catch(() => '')
-        const pid = Number.parseInt(text.trim(), 10)
-        return Number.isFinite(pid) && pid > 0 ? [pid] : []
-      },
-      { group: true },
-    )
+    const sameGroupPidFile = join(root, 'same-group.pid')
+    const readPidFile = async (file: string): Promise<number | undefined> => {
+      const text = await readFile(file, 'utf8').catch(() => '')
+      const pid = Number.parseInt(text.trim(), 10)
+      return Number.isFinite(pid) && pid > 0 ? pid : undefined
+    }
+    context.after(async () => {
+      try {
+        const [detachedPid, sameGroupPid] = await Promise.all([
+          readPidFile(detachedPidFile),
+          readPidFile(sameGroupPidFile),
+        ])
+        for (const target of [
+          { pid: detachedPid, group: true },
+          { pid: sameGroupPid, group: false },
+        ]) {
+          if (target.pid === undefined) continue
+          const signalTarget = target.group ? -target.pid : target.pid
+          try {
+            process.kill(signalTarget, 'SIGKILL')
+          } catch {
+            // Already exited.
+          }
+          await waitUntil(
+            () => isProcessGone(target.pid!),
+            `helper process ${target.pid} to exit`,
+            NODE_STEP_TIMEOUT_MS,
+          ).catch(() => undefined)
+        }
+      } finally {
+        await removeTestFolder(root)
+      }
+    })
     const testText = [
       "import { it } from 'node:test'",
       "import { spawn } from 'node:child_process'",
@@ -1876,6 +1953,7 @@ test(
       "it('spawns helpers and changes cwd', () => {",
       `  process.chdir(${JSON.stringify(subDir)})`,
       "  const sameGroup = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'inherit'] })",
+      `  writeFileSync(${JSON.stringify(sameGroupPidFile)}, String(sameGroup.pid))`,
       '  sameGroup.unref()',
       "  const detached = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })",
       `  writeFileSync(${JSON.stringify(detachedPidFile)}, String(detached.pid))`,
@@ -1909,12 +1987,19 @@ test(
     // Assert
     assert.equal(result.exitCode, 0, result.output)
     assert.equal(verdict, 'passed')
+    const sameGroupPid = await waitUntil(
+      () => readPidFile(sameGroupPidFile),
+      'same-group helper pid file',
+      NODE_STEP_TIMEOUT_MS,
+    )
+    // Verify owned.close() itself ended the same-group helper rather than relying on the after-hook backstop.
+    await waitUntil(
+      () => isProcessGone(sameGroupPid),
+      'same-group helper exited after owned.close()',
+      NODE_STEP_TIMEOUT_MS,
+    )
     const detachedPid = await waitUntil(
-      async () => {
-        const text = await readFile(detachedPidFile, 'utf8').catch(() => '')
-        const pid = Number.parseInt(text.trim(), 10)
-        return Number.isFinite(pid) && pid > 0 ? pid : undefined
-      },
+      () => readPidFile(detachedPidFile),
       'detached helper pid file',
       NODE_STEP_TIMEOUT_MS,
     )
@@ -3777,13 +3862,15 @@ test(
     })
     const combinedDelivered = delivered.map((event) => event.text).join('')
 
-    // Assert — neither captured tail nor delivered output events leak report directory or report file
+    // Assert — neither captured tail nor delivered output events leak report directory or report file, and delivered stream carries masked diagnostic line
     assert.equal(result.exitCode, 0, result.output)
     assert.equal(result.output.includes(launch.report.file), false)
     assert.equal(result.output.includes(launch.report.directory), false)
     assert.equal(combinedDelivered.includes(launch.report.file), false)
     assert.equal(combinedDelivered.includes(launch.report.directory), false)
     assert.match(result.output, /--test-reporter-destination=\[masked\]/)
+    assert.match(combinedDelivered, /cmd:/)
+    assert.match(combinedDelivered, /--test-reporter-destination=\[masked\]/)
   },
 )
 
@@ -3841,4 +3928,227 @@ test('prepareNodeNativeTestLaunch removes the newly created temporary report dir
   )
   assert.ok(createdReportDirectory, 'expected mkdtemp to create a directory')
   await assert.rejects(stat(createdReportDirectory), { code: 'ENOENT' })
+})
+
+test(
+  'real Node 24 callback with length >= 3 stays synchronous instead of waiting for an uncalled done callback',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange
+    const root = await createTempRepo(context)
+    const testText = [
+      "import assert from 'node:assert/strict'",
+      "import { it } from 'node:test'",
+      "it('picked', function check(t, unused, alsoUnused) {",
+      "  const observedName = t.name + String(unused ?? '') + String(alsoUnused ?? '')",
+      "  assert.equal(observedName, 'picked')",
+      '})',
+      '',
+    ].join('\n')
+    const testPath = await writeRepoFile(
+      root,
+      'scripts/arity3.test.mjs',
+      testText,
+    )
+    const { launch, owned, bindCdpForDisconnect } =
+      await launchRealNodeNativeTest(context, {
+        root,
+        testFile: 'scripts/arity3.test.mjs',
+        testText,
+        testTitles: ['picked'],
+        line: 5,
+      })
+
+    // Act
+    const { observations, result } = await captureCdpWindowObservations(
+      context,
+      owned,
+      launch,
+      bindCdpForDisconnect,
+      testPath,
+      5,
+      'observedName',
+    )
+    const verdict = await verifyNodeNativeTestResult({
+      reportFile: launch.report.file,
+      testFile: launch.testFile,
+      citedFile: 'scripts/arity3.test.mjs',
+      testTitles: ['picked'],
+    })
+
+    // Assert
+    assert.equal(result.exitCode, 0, result.output)
+    assert.equal(verdict, 'passed')
+    assert.equal(observations.length, 1)
+    assert.equal(observations[0]?.frameValue, 'picked')
+    assert.equal(observations[0]?.window.phase, 'test')
+    assert.deepEqual(observations[0]?.window.titlePath, ['picked'])
+  },
+)
+
+test(
+  'real Node 24 bootstrap reads custom thenable .then getter only once so one-shot getters settle cleanly',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange
+    const root = await createTempRepo(context)
+    const testText = [
+      "import assert from 'node:assert/strict'",
+      "import { it } from 'node:test'",
+      'let thenReads = 0',
+      "it('one-shot thenable', () => {",
+      '  return {',
+      '    get then() {',
+      '      thenReads += 1',
+      "      if (thenReads > 1) throw new Error('then read twice')",
+      '      return (resolve) => setTimeout(() => { resolve(undefined) }, 5)',
+      '    },',
+      '  }',
+      '})',
+      '',
+    ].join('\n')
+    await writeRepoFile(root, 'scripts/thenable.test.mjs', testText)
+    const { launch, owned, bindCdpForDisconnect } =
+      await launchRealNodeNativeTest(context, {
+        root,
+        testFile: 'scripts/thenable.test.mjs',
+        testText,
+        testTitles: ['one-shot thenable'],
+        line: 9,
+      })
+
+    // Act
+    const result = await runInspectBrkToCompletion(
+      context,
+      owned,
+      bindCdpForDisconnect,
+    )
+    const verdict = await verifyNodeNativeTestResult({
+      reportFile: launch.report.file,
+      testFile: launch.testFile,
+      citedFile: 'scripts/thenable.test.mjs',
+      testTitles: ['one-shot thenable'],
+    })
+
+    // Assert
+    assert.equal(result.exitCode, 0, result.output)
+    assert.equal(verdict, 'passed')
+  },
+)
+
+test(
+  'real Node 24 without getTestContext() marks untracked process.getBuiltinModule("node:test") pauses as untracked',
+  { timeout: NODE_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange — delete getTestContext on the built-in node:test module to simulate Node 24.0–24.18.
+    const root = await createTempRepo(context)
+    const testText = [
+      'const builtinTest = process.getBuiltinModule("node:test")',
+      'delete builtinTest.getTestContext',
+      'function touch(label) {',
+      '  return label',
+      '}',
+      "builtinTest.it('bypassed-no-ctx', () => {",
+      "  touch('inside-bypass-24-18')",
+      '})',
+      '',
+    ].join('\n')
+    const testPath = await writeRepoFile(
+      root,
+      'scripts/bypass-no-ctx.test.mjs',
+      testText,
+    )
+    const { launch, owned, bindCdpForDisconnect } =
+      await launchRealNodeNativeTest(context, {
+        root,
+        testFile: 'scripts/bypass-no-ctx.test.mjs',
+        testText,
+        testTitles: ['bypassed-no-ctx'],
+        line: 4,
+      })
+
+    // Act
+    const { observations, result } = await captureCdpWindowObservations(
+      context,
+      owned,
+      launch,
+      bindCdpForDisconnect,
+      testPath,
+      4,
+      'label',
+    )
+
+    // Assert
+    assert.equal(result.exitCode, 0, result.output)
+    assert.equal(observations.length, 1)
+    assert.equal(observations[0]?.frameValue, 'inside-bypass-24-18')
+    assert.equal(observations[0]?.window.registrationsCount, 0)
+    assert.equal(observations[0]?.window.untracked, true)
+  },
+)
+
+test('launchNodeTest aborts before spawn when signal cancels during async inspector port reservation', async (context) => {
+  // Arrange
+  const root = await createTempRepo(context, 'codebook-launch-abort-')
+  const testText = "import { it } from 'node:test'\nit('ok', () => {})\n"
+  const canonicalTestFile = await writeRepoFile(
+    root,
+    'scripts/ok.test.mjs',
+    testText,
+  )
+  await writeRepoFile(root, 'package.json', '{"name":"abort-check"}\n')
+  const configuration = buildNodeNativeConfig({
+    testFile: 'scripts/ok.test.mjs',
+    testText,
+    sourceFile: 'scripts/ok.test.mjs',
+    sourceText: testText,
+    line: 2,
+    testTitles: ['ok'],
+  })
+  const plan = await planNodeNativeTestExecution({
+    root,
+    testFile: canonicalTestFile,
+  })
+  const launch = await prepareNodeNativeTestLaunch(root, configuration, plan)
+  context.after(() => removeTestFolder(launch.report.directory))
+
+  const controller = new AbortController()
+  let spawnCalls = 0
+  const launchModule = await loadModule<typeof LaunchNodeTestModule>(
+    resolve(__dirname, '../utils/launchNodeTest.js'),
+    {
+      'node:child_process': {
+        spawn: () => {
+          spawnCalls += 1
+          throw new Error('spawn must never run after cancellation')
+        },
+      },
+      'node:net': {
+        createServer: () => ({
+          once: () => undefined,
+          listen: (_port: number, _host: string, cb: () => void): void => {
+            controller.abort(new Error('stopped during port reservation'))
+            queueMicrotask(cb)
+          },
+          address: () => ({ port: 54321 }),
+          close: (cb: (err?: Error) => void): void => {
+            queueMicrotask(() => cb())
+          },
+        }),
+      },
+    },
+  )
+
+  // Act / Assert
+  await assert.rejects(
+    launchModule.launchNodeTest(
+      launch,
+      process.execPath,
+      () => undefined,
+      undefined,
+      controller.signal,
+    ),
+    { message: 'stopped during port reservation' },
+  )
+  assert.equal(spawnCalls, 0)
 })

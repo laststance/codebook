@@ -10,9 +10,10 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES } from '../constants'
 import { StudyError } from '../errors'
 import {
   isValidVitestProjectName,
@@ -31,13 +32,17 @@ import {
 import {
   prepareNodeTestLaunch,
   verifyExplicitVitestConfigIdentity,
+  verifyExplicitVitestPackageRootIdentity,
 } from '../utils/prepareNodeTestLaunch'
+import type * as ReadVitestConfigEntriesModule from '../utils/readVitestConfigEntries'
 import {
   resolveExplicitVitestConfig,
   resolveExplicitVitestPackageRoot,
 } from '../utils/readVitestConfigEntries'
+import { formatVitestProjectOption } from '../utils/vitestProjectOption'
 
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
+import { loadModule } from './utils/loadModule'
 import { removeTestFolder } from './utils/removeTestFolder'
 
 /**
@@ -443,11 +448,12 @@ test('explicit config honours packageRoot override and keeps repo-relative filte
   assert.equal(siblingPlan.vitestRoot, join(root, 'configs'))
   assert.equal(
     siblingPlan.filter,
-    'packages/eve/src/unit.test.ts',
-    'filter never uses ../ when testFile lies outside dirname(config)',
+    canonicalTestFile.split(sep).join('/'),
+    'when cwd is below repo root and testFile is outside cwd, filter uses normalized canonical absolute path so Vitest matches even when test.dir points outside cwd',
   )
   assert.equal(rootCwdPlan.vitestRoot, root)
-  assert.equal(rootCwdPlan.explicitPackageRoot, '.')
+  assert.equal(rootCwdPlan.explicitPackageRoot?.declaredPath, '.')
+  assert.equal(rootCwdPlan.explicitPackageRoot?.realPath, root)
   assert.equal(rootCwdPlan.filter, 'packages/eve/src/unit.test.ts')
 })
 
@@ -1112,4 +1118,285 @@ test('planNodeTestExecution refuses packageRoot without config or project as def
   // Assert
   assert.equal(refused.code, 'INVALID_CONFIGURATION')
   assert.match(refused.message, /packageRoot requires config or project/)
+})
+
+test('formatVitestProjectOption quotes numeric-looking project names so Vitest CLI preserves strings while keeping plain names intact', async (context) => {
+  // Arrange — emulate Vitest's cac/mri numeric coercion + removeQuotes transform in a real list child process.
+  const directory = await createRepository(context)
+  const workspace = await createRepository(context)
+  const program = join(directory, 'vitest.mjs')
+  await writeFile(
+    program,
+    `import { writeFileSync } from 'node:fs';
+const argv = process.argv.slice(2);
+const output = argv.find((arg) => arg.startsWith('--json='))?.slice('--json='.length);
+const projectArg = argv.find((arg) => arg.startsWith('--project='))?.slice('--project='.length) ?? '';
+const coerced = (Number(projectArg) * 0 === 0) ? Number(projectArg) : projectArg;
+const stripped = typeof coerced === 'string' && ((coerced.startsWith('"') && coerced.endsWith('"')) || (coerced.startsWith("'") && coerced.endsWith("'")))
+  ? coerced.slice(1, -1)
+  : coerced;
+const entry = stripped === '01' || stripped === 'unit'
+  ? [{ file: '/repo/src/a.test.ts', projectName: stripped }]
+  : [];
+writeFileSync(output, JSON.stringify(entry));
+`,
+  )
+
+  // Act / Assert — helper formatting
+  assert.equal(formatVitestProjectOption('unit'), '--project=unit')
+  assert.equal(formatVitestProjectOption('01'), '--project="01"')
+  assert.equal(formatVitestProjectOption('1e2'), '--project="1e2"')
+  assert.equal(formatVitestProjectOption('0x10'), '--project="0x10"')
+  assert.equal(formatVitestProjectOption('"quoted"'), `--project='"quoted"'`)
+
+  // Act — listVitestTestFiles + prepareNodeTestLaunch preserve "01" and "unit" identically
+  const numericListed = await listVitestTestFiles({
+    node: process.execPath,
+    program,
+    vitestRoot: workspace,
+    project: '01',
+    filter: 'src/a.test.ts',
+    excludes: [],
+    signal: new AbortController().signal,
+  })
+  const plainListed = await listVitestTestFiles({
+    node: process.execPath,
+    program,
+    vitestRoot: workspace,
+    project: 'unit',
+    filter: 'src/a.test.ts',
+    excludes: [],
+    signal: new AbortController().signal,
+  })
+  const fixture = await createExplicitFixture(context, {
+    configPath: 'vitest.unit.config.ts',
+    project: '01',
+    testFile: 'src/a.test.ts',
+    sourceFile: 'src/a.ts',
+  })
+  const plan = await planNodeTestExecution({
+    root: fixture.root,
+    testFile: fixture.canonicalTestFile,
+    declaredTestFile: fixture.configuration.testFile,
+    config: fixture.configuration.config,
+    project: '01',
+    listRootClaim: async () => assert.fail('must bypass root claim'),
+  })
+  const prepared = await prepareNodeTestLaunch(
+    fixture.root,
+    fixture.configuration,
+    async () => [{ file: fixture.canonicalTestFile, projectName: '01' }],
+    plan,
+  )
+  context.after(() => removeTestFolder(prepared.report.directory))
+
+  // Assert
+  assert.deepEqual(numericListed, [
+    { file: '/repo/src/a.test.ts', projectName: '01' },
+  ])
+  assert.deepEqual(plainListed, [
+    { file: '/repo/src/a.test.ts', projectName: 'unit' },
+  ])
+  assert.ok(prepared.args.includes('--project="01"'))
+})
+
+test('explicit config outside test.dir selects the cited test file when cwd differs from test.dir', async (context) => {
+  // Arrange — emulate Vitest's project.ts filter matching: resolve relative filter against cwd, keep absolute filter verbatim, match against test.dir files.
+  const { root, configuration, canonicalTestFile } =
+    await createExplicitFixture(context, {
+      configPath: 'configs/vitest.unit.config.ts',
+      testFile: 'packages/eve/src/unit.test.ts',
+      sourceFile: 'packages/eve/src/feature.ts',
+    })
+  const plan = await planNodeTestExecution({
+    root,
+    testFile: canonicalTestFile,
+    declaredTestFile: configuration.testFile,
+    config: 'configs/vitest.unit.config.ts',
+    listRootClaim: async () => assert.fail('must bypass root claim'),
+  })
+  const vitestSim = join(root, 'sim-vitest.mjs')
+  await writeFile(
+    vitestSim,
+    `import { writeFileSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+const argv = process.argv.slice(2);
+const output = argv.find((arg) => arg.startsWith('--json='))?.slice('--json='.length);
+const filter = argv[argv.length - 1];
+const testDirFile = ${JSON.stringify(canonicalTestFile.split(sep).join('/'))};
+const normalizedFilter = (isAbsolute(filter) ? filter : resolve(process.cwd(), filter)).replace(/\\\\/g, '/');
+const matched = testDirFile.startsWith(normalizedFilter) ? [{ file: testDirFile }] : [];
+writeFileSync(output, JSON.stringify(matched));
+`,
+  )
+
+  // Act
+  const listed = await listVitestTestFiles({
+    node: process.execPath,
+    program: vitestSim,
+    vitestRoot: plan.vitestRoot,
+    config: plan.explicitConfig?.realPath,
+    filter: plan.filter,
+    excludes: [],
+    signal: new AbortController().signal,
+  })
+
+  // Assert
+  assert.deepEqual(listed, [{ file: canonicalTestFile.split(sep).join('/') }])
+})
+
+test('resolveExplicitVitestConfig rejects configs larger than 1 MiB at stat time and when growing past 1 MiB during read', async (context) => {
+  // Arrange — 1) Stat-time > 1 MiB refusal
+  const root = await createRepository(context)
+  const oversizedConfig =
+    'export default {} // ' + 'a'.repeat(NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES)
+  await writeRepoFile(root, 'vitest.huge.config.ts', oversizedConfig)
+
+  // Act / Assert — 1)
+  const refusedStat = await studyRefusalOf(
+    resolveExplicitVitestConfig(root, 'vitest.huge.config.ts'),
+  )
+  assert.equal(refusedStat.code, 'INVALID_CONFIGURATION')
+  assert.match(refusedStat.message, /1 MiB/)
+
+  // Arrange — 2) Growth past 1 MiB during read (readUpToLimit returns undefined)
+  await writeRepoFile(root, 'vitest.grow.config.ts', 'export default {}\n')
+  const entriesModule = await loadModule<typeof ReadVitestConfigEntriesModule>(
+    resolve(__dirname, '../utils/readVitestConfigEntries.js'),
+    {
+      './readUpToLimit': {
+        readUpToLimit: async () => undefined,
+      },
+    },
+  )
+
+  // Act / Assert — 2)
+  const refusedGrowth = await studyRefusalOf(
+    entriesModule.resolveExplicitVitestConfig(root, 'vitest.grow.config.ts'),
+  )
+  assert.equal(refusedGrowth.code, 'INVALID_CONFIGURATION')
+  assert.match(refusedGrowth.message, /1 MiB/)
+})
+
+test('explicit packageRoot directory identity (dev:ino) is verified before first listing, before confirmation listing, after listing, and before spawn', async (context) => {
+  const replacePackageRoot = async (
+    root: string,
+    relativeDir: string,
+  ): Promise<void> => {
+    const dirPath = join(root, relativeDir)
+    const backup = join(root, `${relativeDir}-old`)
+    const { cp, rename } = await import('node:fs/promises')
+    await rm(backup, { recursive: true, force: true })
+    // Move original directory aside and recreate an identical directory tree on a brand-new inode so only directory identity changed.
+    await rename(dirPath, backup)
+    await cp(backup, dirPath, { recursive: true })
+  }
+
+  // Arrange — 1) Replaced before first listing (config sits OUTSIDE packageRoot so config inode is unchanged)
+  const beforeFirst = await createExplicitFixture(context, {
+    configPath: 'configs/vitest.unit.config.ts',
+    packageRoot: 'packages/eve',
+    testFile: 'packages/eve/src/unit.test.ts',
+    sourceFile: 'packages/eve/src/feature.ts',
+  })
+  const plan1 = await planNodeTestExecution({
+    root: beforeFirst.root,
+    testFile: beforeFirst.canonicalTestFile,
+    declaredTestFile: beforeFirst.configuration.testFile,
+    config: 'configs/vitest.unit.config.ts',
+    packageRoot: 'packages/eve',
+    listRootClaim: async () => assert.fail('must bypass root claim'),
+  })
+  await replacePackageRoot(beforeFirst.root, 'packages/eve')
+  let firstCalls = 0
+
+  // Act / Assert — 1)
+  const refused1 = await studyRefusalOf(
+    prepareNodeTestLaunch(
+      beforeFirst.root,
+      beforeFirst.configuration,
+      async () => {
+        firstCalls += 1
+        return [{ file: beforeFirst.canonicalTestFile }]
+      },
+      plan1,
+    ),
+  )
+  assert.equal(refused1.code, 'INVALID_CONFIGURATION')
+  assert.match(
+    refused1.message,
+    /packageRoot packages\/eve changed after planning/,
+  )
+  assert.equal(firstCalls, 0)
+
+  // Arrange — 2) Replaced between first listing and confirmation listing
+  const between = await createExplicitFixture(context, {
+    configPath: 'configs/vitest.unit.config.ts',
+    packageRoot: 'packages/eve',
+    testFile: 'packages/eve/src/unit.test.ts',
+    sourceFile: 'packages/eve/src/feature.ts',
+  })
+  const plan2 = await planNodeTestExecution({
+    root: between.root,
+    testFile: between.canonicalTestFile,
+    declaredTestFile: between.configuration.testFile,
+    config: 'configs/vitest.unit.config.ts',
+    packageRoot: 'packages/eve',
+    listRootClaim: async () => assert.fail('must bypass root claim'),
+  })
+  let betweenCalls = 0
+
+  // Act / Assert — 2)
+  const refused2 = await studyRefusalOf(
+    prepareNodeTestLaunch(
+      between.root,
+      between.configuration,
+      async () => {
+        betweenCalls += 1
+        await replacePackageRoot(between.root, 'packages/eve')
+        return [
+          { file: between.canonicalTestFile },
+          { file: join(between.root, 'packages/eve/src/other.test.ts') },
+        ]
+      },
+      plan2,
+    ),
+  )
+  assert.equal(refused2.code, 'INVALID_CONFIGURATION')
+  assert.match(
+    refused2.message,
+    /packageRoot packages\/eve changed after planning/,
+  )
+  assert.equal(betweenCalls, 1)
+
+  // Arrange — 3) Pre-spawn helper called by OwnedNodeTestRun.verifyLaunchBeforeSpawn
+  const preSpawn = await createExplicitFixture(context, {
+    configPath: 'configs/vitest.unit.config.ts',
+    packageRoot: 'packages/eve',
+    testFile: 'packages/eve/src/unit.test.ts',
+    sourceFile: 'packages/eve/src/feature.ts',
+  })
+  const plan3 = await planNodeTestExecution({
+    root: preSpawn.root,
+    testFile: preSpawn.canonicalTestFile,
+    declaredTestFile: preSpawn.configuration.testFile,
+    config: 'configs/vitest.unit.config.ts',
+    packageRoot: 'packages/eve',
+    listRootClaim: async () => assert.fail('must bypass root claim'),
+  })
+  await replacePackageRoot(preSpawn.root, 'packages/eve')
+
+  // Act / Assert — 3)
+  const refused3 = await studyRefusalOf(
+    verifyExplicitVitestPackageRootIdentity(
+      preSpawn.root,
+      preSpawn.canonicalTestFile,
+      plan3.explicitPackageRoot!,
+    ),
+  )
+  assert.equal(refused3.code, 'INVALID_CONFIGURATION')
+  assert.match(
+    refused3.message,
+    /packageRoot packages\/eve changed after planning/,
+  )
 })

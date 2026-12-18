@@ -34,11 +34,13 @@ import {
   resolveExplicitVitestConfig,
   resolveExplicitVitestPackageRoot,
   type ExplicitVitestConfig,
+  type ExplicitVitestPackageRoot,
 } from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { requireNodeTestTitles } from './requireNodeTestTitles'
 import { requireOwnedVitest, type OwnedVitest } from './requireOwnedVitest'
 import { resolveNodeTestVitestRoot } from './resolveNodeTestVitestRoot'
+import { formatVitestProjectOption } from './vitestProjectOption'
 
 type PreparedNodeTestStop = CheckedNodeTestStop
 /** A private folder owned by one run; `file` is where Vitest writes the JSON report that proves which test ran. */
@@ -54,6 +56,8 @@ export type PreparedNodeTestLaunch = {
   execution: NodeTestExecutionSummary
   /** Frozen explicit config identity when `config` was declared; re-verified right before spawn. */
   explicitConfig?: ExplicitVitestConfig
+  /** Frozen explicit `packageRoot` directory identity when `packageRoot` was declared; re-verified right before spawn. */
+  explicitPackageRoot?: ExplicitVitestPackageRoot
   testFile: string
   testTitles: string[]
   sourceFile: string
@@ -106,10 +110,24 @@ export async function verifyExplicitVitestConfigIdentity(
   testFile: string,
   explicitConfig: ExplicitVitestConfig,
 ): Promise<void> {
-  const current = await resolveExplicitVitestConfig(
-    root,
-    explicitConfig.declaredPath,
-  ).catch(() => undefined)
+  let current: ExplicitVitestConfig | undefined
+  let exceededLimit = false
+  try {
+    current = await resolveExplicitVitestConfig(
+      root,
+      explicitConfig.declaredPath,
+    )
+  } catch (error) {
+    exceededLimit =
+      error instanceof StudyError &&
+      error.message.includes('verification limit')
+  }
+  if (exceededLimit)
+    throw changedPlanError(
+      root,
+      testFile,
+      `the explicit Vitest config ${explicitConfig.declaredPath} exceeded the 1 MiB verification limit after planning`,
+    )
   if (!current)
     throw changedPlanError(
       root,
@@ -124,6 +142,37 @@ export async function verifyExplicitVitestConfigIdentity(
       root,
       testFile,
       `the explicit Vitest config ${explicitConfig.declaredPath} changed after planning`,
+    )
+}
+
+/**
+ * Re-verifies an explicit Vitest `packageRoot` directory's canonical real path and `dev:ino` identity against the frozen plan before any Vitest invocation.
+ * Called by {@link verifyExplicitPlan} (before first listing and after listings), {@link confirmExcludedTestFiles} (before confirmation listing), and {@link OwnedNodeTestRun} right before spawn.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical test file path.
+ * @param explicitPackageRoot - Frozen explicit `packageRoot` from planning.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when the directory moved, was replaced with a different inode, became unreadable/non-directory, or left the repository.
+ * @example await verifyExplicitVitestPackageRootIdentity('/repo', '/repo/src/a.test.ts', plan.explicitPackageRoot)
+ */
+export async function verifyExplicitVitestPackageRootIdentity(
+  root: string,
+  testFile: string,
+  explicitPackageRoot: ExplicitVitestPackageRoot,
+): Promise<void> {
+  const current = await resolveExplicitVitestPackageRoot(
+    root,
+    explicitPackageRoot.declaredPath,
+  ).catch(() => undefined)
+  if (
+    !current ||
+    current.realPath !== explicitPackageRoot.realPath ||
+    current.identity !== explicitPackageRoot.identity
+  )
+    throw changedPlanError(
+      root,
+      testFile,
+      `the explicit packageRoot ${explicitPackageRoot.declaredPath} changed after planning`,
     )
 }
 
@@ -288,18 +337,12 @@ async function verifyExplicitPlan(
       testFile,
       plan.explicitConfig,
     )
-  if (plan.explicitPackageRoot !== undefined) {
-    const currentRoot = await resolveExplicitVitestPackageRoot(
+  if (plan.explicitPackageRoot !== undefined)
+    await verifyExplicitVitestPackageRootIdentity(
       root,
+      testFile,
       plan.explicitPackageRoot,
-    ).catch(() => undefined)
-    if (currentRoot !== plan.vitestRoot)
-      throw changedPlanError(
-        root,
-        testFile,
-        `the explicit packageRoot ${plan.explicitPackageRoot} changed after planning`,
-      )
-  }
+    )
   if (
     plan.explicitConfig === undefined &&
     plan.explicitPackageRoot === undefined
@@ -468,7 +511,7 @@ export async function prepareNodeTestLaunch(
       ? [`--config=${plan.explicitConfig.realPath}`]
       : []),
     ...(plan.explicitProject !== undefined
-      ? [`--project=${plan.explicitProject}`]
+      ? [formatVitestProjectOption(plan.explicitProject)]
       : []),
     plan.filter,
     '--inspect-brk',
@@ -486,6 +529,9 @@ export async function prepareNodeTestLaunch(
     execution: plan.summary,
     ...(plan.explicitConfig !== undefined
       ? { explicitConfig: plan.explicitConfig }
+      : {}),
+    ...(plan.explicitPackageRoot !== undefined
+      ? { explicitPackageRoot: plan.explicitPackageRoot }
       : {}),
     testFile,
     testTitles,
@@ -600,12 +646,18 @@ async function confirmExcludedTestFiles(
   listTestFiles: ListVitestTestFiles,
   refusal: (message: string) => StudyError,
 ): Promise<void> {
-  // Re-verify explicit config realpath + file identity before the confirmation listing invocation as well.
+  // Re-verify explicit config and packageRoot identities before the confirmation listing invocation as well.
   if (plan.explicitConfig !== undefined)
     await verifyExplicitVitestConfigIdentity(
       root,
       testFile,
       plan.explicitConfig,
+    )
+  if (plan.explicitPackageRoot !== undefined)
+    await verifyExplicitVitestPackageRootIdentity(
+      root,
+      testFile,
+      plan.explicitPackageRoot,
     )
   // Exclusion globs apply per Vitest project; only Vitest can confirm the cited file now runs alone.
   const confirmed = await partitionListedTestFiles(

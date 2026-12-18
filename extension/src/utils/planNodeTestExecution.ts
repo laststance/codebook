@@ -1,4 +1,4 @@
-import { dirname } from 'node:path'
+import { dirname, sep } from 'node:path'
 
 import { StudyError } from '../errors'
 import { isValidVitestProjectName } from '../nodeTestConfigSchemas'
@@ -16,6 +16,7 @@ import {
   resolveExplicitVitestConfig,
   resolveExplicitVitestPackageRoot,
   type ExplicitVitestConfig,
+  type ExplicitVitestPackageRoot,
   type VitestConfigEntries,
 } from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
@@ -57,7 +58,7 @@ export type NodeTestExecutionPlan = {
   /** Where the config walk stopped; equals `vitestRoot` for explicit config/project plans and differs only when a root claim kept the run at the opened root. */
   nearestConfigDirectory: string
   vitest: OwnedVitest
-  /** The cited test relative to the Vitest root (or repo-relative when `testFile` lies outside an explicit config's directory), POSIX form. */
+  /** The cited test relative to the Vitest root, or its normalized canonical absolute path when `vitestRoot` is not `root` and `testFile` lies outside `vitestRoot` (POSIX separators). */
   filter: string
   summary: NodeTestExecutionSummary
   /** What the root claim was decided from, whenever the walk stopped below the opened root; absent when it stopped at the root or when explicit `config`/`project` bypassed `claimFromRoot`. */
@@ -66,8 +67,8 @@ export type NodeTestExecutionPlan = {
   explicitConfig?: ExplicitVitestConfig
   /** Frozen literal Vitest project name when `project` was specified. */
   explicitProject?: string
-  /** Declared explicit `packageRoot` when specified alongside `config` or `project`. */
-  explicitPackageRoot?: string
+  /** Frozen explicit `packageRoot` realpath and directory identity when specified alongside `config` or `project`. */
+  explicitPackageRoot?: ExplicitVitestPackageRoot
 }
 
 /** The plan of one node-test run across all supported runners (`vitest-node`, `bun-test`, and `node-native`). */
@@ -135,7 +136,7 @@ function assertNoRefusedConfigEntries(
 }
 
 /**
- * Computes and validates the Vitest file filter relative to `vitestRoot`, falling back to `declaredTestFile` when an explicit config resides in a sibling folder outside `testFile`'s ancestors.
+ * Computes and validates the Vitest file filter: uses `declaredTestFile` at the repository root, `repositoryPosixPath(vitestRoot, testFile)` when `testFile` lies inside `vitestRoot`, and the normalized canonical absolute path of `testFile` when `vitestRoot` is a subdirectory outside `testFile`'s ancestors (so Vitest matches even when `test.dir` points outside `cwd`).
  * Called by {@link planNodeTestExecution} and {@link planExplicitVitestExecution}.
  *
  * @param root - Canonical repository root.
@@ -152,10 +153,13 @@ function computeVitestFilter(
   testFile: string,
   declaredTestFile: string,
 ): string {
+  // When cwd is not repo root and testFile is outside cwd (e.g. configs/vitest.config.ts with test.dir pointing to packages/eve), pass normalized canonical absolute path so Vitest matches regardless of cwd vs test.dir.
   const filter =
-    vitestRoot === root || !isInsideFolder(vitestRoot, testFile)
+    vitestRoot === root
       ? declaredTestFile
-      : repositoryPosixPath(vitestRoot, testFile)
+      : isInsideFolder(vitestRoot, testFile)
+        ? repositoryPosixPath(vitestRoot, testFile)
+        : testFile.split(sep).join('/')
   if (filter.startsWith('-'))
     throw new StudyError(
       'INVALID_CONFIGURATION',
@@ -212,18 +216,21 @@ async function resolveExplicitInvocationRoot(
   explicitConfig: ExplicitVitestConfig | undefined,
 ): Promise<{
   vitestRoot: string
+  explicitPackageRoot?: ExplicitVitestPackageRoot
   configFiles: string[]
   skippedConfigFiles: string[]
 }> {
   const { root, testFile } = input
   if (input.packageRoot !== undefined) {
-    const vitestRoot = await resolveExplicitVitestPackageRoot(
+    const explicitPackageRoot = await resolveExplicitVitestPackageRoot(
       root,
       input.packageRoot,
     )
+    const vitestRoot = explicitPackageRoot.realPath
     if (explicitConfig !== undefined)
       return {
         vitestRoot,
+        explicitPackageRoot,
         configFiles: [repositoryPosixPath(root, explicitConfig.realPath)],
         skippedConfigFiles: [],
       }
@@ -231,6 +238,7 @@ async function resolveExplicitInvocationRoot(
     assertNoRefusedConfigEntries(root, vitestRoot, testFile, entries)
     return {
       vitestRoot,
+      explicitPackageRoot,
       configFiles: entries.configFiles,
       skippedConfigFiles: entries.skippedEntries,
     }
@@ -314,7 +322,7 @@ async function planExplicitVitestExecution(
     input.config !== undefined
       ? await resolveExplicitVitestConfig(input.root, input.config)
       : undefined
-  const { vitestRoot, configFiles, skippedConfigFiles } =
+  const { vitestRoot, explicitPackageRoot, configFiles, skippedConfigFiles } =
     await resolveExplicitInvocationRoot(input, explicitConfig)
   const vitest = await requireOwnedVitest(
     input.root,
@@ -334,9 +342,7 @@ async function planExplicitVitestExecution(
     filter,
     ...(explicitConfig !== undefined ? { explicitConfig } : {}),
     ...(input.project !== undefined ? { explicitProject: input.project } : {}),
-    ...(input.packageRoot !== undefined
-      ? { explicitPackageRoot: input.packageRoot }
-      : {}),
+    ...(explicitPackageRoot !== undefined ? { explicitPackageRoot } : {}),
     summary: buildExplicitPlanSummary(
       input,
       vitestRoot,

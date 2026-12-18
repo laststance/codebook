@@ -410,19 +410,19 @@ function captureCallerLocation(
 }
 
 /**
- * Creates a wrapper function with parameter arity `0`, `1`, or `2` delegating to `invoke`.
+ * Creates a wrapper function delegating to `invoke` while preserving `node:test`'s exact `length === 2` `done`-callback threshold and matching `original.length` for every arity (`0`, `1`, `2`, `3`, ...).
  * Called by {@link wrapWithArity}.
  *
  * @param arity - Original callback `.length`.
  * @param invoke - Invocation handler receiving `(thisArg, args)`.
- * @returns Function matching `node:test`'s arity threshold.
- * @example createArityWrapper(2, (self, args) => Reflect.apply(fn, self, args))
+ * @returns Function matching `original.length` so `arity === 2` stays `done`-style and `arity >= 3` stays synchronous.
+ * @example createArityWrapper(3, (self, args) => Reflect.apply(fn, self, args)).length // => 3
  */
 function createArityWrapper(
   arity: number,
   invoke: (thisArg: unknown, args: unknown[]) => unknown,
 ): UnknownFn {
-  if (arity >= 2)
+  if (arity === 2)
     return function codebookWrappedDoneCallback(
       this: unknown,
       first: unknown,
@@ -439,16 +439,22 @@ function createArityWrapper(
     ): unknown {
       return invoke(this, [first, ...rest])
     }
-  return function codebookWrappedCallback(
+  const wrapped: UnknownFn = function codebookWrappedCallback(
     this: unknown,
     ...args: unknown[]
   ): unknown {
     return invoke(this, args)
   }
+  if (arity > 0)
+    Object.defineProperty(wrapped, 'length', {
+      value: arity,
+      configurable: true,
+    })
+  return wrapped
 }
 
 /**
- * Preserves the exact parameter arity (`0`, `1`, or `2`) and function `.name` of a `node:test` test, suite, or hook callback so callback-style `(t, done)` tests and named-function titles (`test(function myTest() {})`) keep identical runner semantics.
+ * Preserves the exact parameter `.length` and function `.name` of a `node:test` test, suite, or hook callback so arity-2 `(t, done)` tests stay `done`-style, arity-3+ callbacks stay synchronous, and named-function titles (`test(function myTest() {})`) keep identical runner semantics.
  * Called when wrapping suite, test, and hook callbacks.
  *
  * @param original - User callback passed to `node:test`.
@@ -519,19 +525,42 @@ function extractTestArguments(args: readonly unknown[]): {
 }
 
 /**
- * Tells whether a returned callback value is a Promise/thenable whose settlement closes an async window or suite registration body.
+ * Reads a returned callback value's callable `.then` property exactly once so non-idempotent or throwing `.then` getters are never accessed twice.
  * Called by {@link runInWindow} and {@link runWrappedSuiteBody}.
  *
  * @param value - Value returned by a user callback.
- * @returns `true` when `value` exposes a callable `.then`.
- * @example isThenable(Promise.resolve()) // => true
+ * @returns The callable `.then` function when `value` is a Promise/thenable, or `undefined` for synchronous values.
+ * @example readThenMethod(Promise.resolve()) !== undefined // => true
  */
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    (typeof value === 'object' || typeof value === 'function') &&
-    value !== null &&
-    typeof Reflect.get(value, 'then') === 'function'
+function readThenMethod(value: unknown): UnknownFn | undefined {
+  if (
+    (typeof value !== 'object' && typeof value !== 'function') ||
+    value === null
   )
+    return undefined
+  const thenMethod = Reflect.get(value, 'then')
+  return typeof thenMethod === 'function'
+    ? (thenMethod as UnknownFn)
+    : undefined
+}
+
+/**
+ * Adopts an object/function together with its already-read `.then` method into a native Promise without reading `.then` a second time.
+ * Called by {@link settleWindowPromise} and {@link settleSuitePromise}.
+ *
+ * @param value - Original thenable returned by a user callback.
+ * @param thenMethod - Callable `.then` function already retrieved by {@link readThenMethod}.
+ * @returns Native Promise settling with `value`'s outcome.
+ * @example adoptThenable(thenable, thenFn)
+ */
+function adoptThenable(
+  value: unknown,
+  thenMethod: UnknownFn,
+): Promise<unknown> {
+  if (value instanceof Promise) return value
+  return new Promise<unknown>((resolve, reject) => {
+    Reflect.apply(thenMethod, value, [resolve, reject])
+  })
 }
 
 /**
@@ -641,21 +670,23 @@ function promoteSuiteChain(
 }
 
 /**
- * Closes a `WindowEntry` once its returned thenable settles, invoking optional `onFailure` on rejection without swallowing the error.
+ * Closes a `WindowEntry` once its returned thenable settles, invoking optional `onFailure` on rejection without swallowing the error or re-reading `.then`.
  * Called by {@link runInWindow}.
  *
- * @param thenable - Promise-like value returned by the test or hook callback.
+ * @param value - Promise-like value returned by the test or hook callback.
+ * @param thenMethod - Callable `.then` method already read by {@link readThenMethod}.
  * @param entry - Active {@link WindowEntry} to close on settlement.
  * @param onFailure - Optional callback notified on rejection.
  * @returns Promise preserving the original resolution or rejection.
- * @example settleWindowPromise(result, entry)
+ * @example settleWindowPromise(result, thenFn, entry)
  */
 function settleWindowPromise(
-  thenable: PromiseLike<unknown>,
+  value: unknown,
+  thenMethod: UnknownFn,
   entry: WindowEntry,
   onFailure?: () => void,
 ): Promise<unknown> {
-  return Promise.resolve(thenable).then(
+  return adoptThenable(value, thenMethod).then(
     (resolved) => {
       entry.open = false
       return resolved
@@ -689,7 +720,7 @@ function runInWindow(
   invokeInStore: (effectiveArgs: readonly unknown[]) => unknown,
   onFailure?: () => void,
 ): unknown {
-  const hasDoneCallback = fn.length >= 2 && typeof cbArgs[1] === 'function'
+  const hasDoneCallback = fn.length === 2 && typeof cbArgs[1] === 'function'
   const effectiveArgs = hasDoneCallback
     ? wrapDoneArgument(cbArgs, (error) => {
         entry.open = false
@@ -701,9 +732,10 @@ function runInWindow(
     const result = state.windowStore.run(entry, () =>
       invokeInStore(effectiveArgs),
     )
-    if (!hasDoneCallback && isThenable(result)) {
+    const thenMethod = hasDoneCallback ? undefined : readThenMethod(result)
+    if (thenMethod !== undefined) {
       staysOpen = true
-      return settleWindowPromise(result, entry, onFailure)
+      return settleWindowPromise(result, thenMethod, entry, onFailure)
     }
     return result
   } catch (error) {
@@ -901,23 +933,25 @@ function wrapTestContext(
 }
 
 /**
- * Clears `entry.inSuiteBody` once an async suite callback settles and promotes `pendingSuite` if it rejects so Node's failure event still recovers caller attribution.
+ * Clears `entry.inSuiteBody` once an async suite callback settles and promotes `pendingSuite` if it rejects so Node's failure event still recovers caller attribution, without re-reading `.then`.
  * Called by {@link runWrappedSuiteBody}.
  *
- * @param thenable - Promise-like value returned by the suite callback.
+ * @param value - Promise-like value returned by the suite callback.
+ * @param thenMethod - Callable `.then` method already read by {@link readThenMethod}.
  * @param entry - Suite registration entry whose `inSuiteBody` flag closes on settlement.
  * @param state - Bootstrap state.
  * @param pendingSuite - Suite entry to promote on rejection.
  * @returns Promise preserving the original resolution or rejection.
- * @example settleSuitePromise(result, entry, state, pendingSuite)
+ * @example settleSuitePromise(result, thenFn, entry, state, pendingSuite)
  */
 function settleSuitePromise(
-  thenable: PromiseLike<unknown>,
+  value: unknown,
+  thenMethod: UnknownFn,
   entry: RegistrationEntry,
   state: BootstrapState,
   pendingSuite: PendingSuiteEntry,
 ): Promise<unknown> {
-  return Promise.resolve(thenable).then(
+  return adoptThenable(value, thenMethod).then(
     (resolved) => {
       entry.inSuiteBody = false
       return resolved
@@ -955,7 +989,7 @@ function runWrappedSuiteBody(
     pendingSuite,
     matchedByPattern: pendingSuite.matchedByPattern,
   }
-  const hasDoneCallback = fn.length >= 2 && typeof cbArgs[1] === 'function'
+  const hasDoneCallback = fn.length === 2 && typeof cbArgs[1] === 'function'
   const effectiveArgs = hasDoneCallback
     ? wrapDoneArgument(cbArgs, (error) => {
         entry.inSuiteBody = false
@@ -968,9 +1002,10 @@ function runWrappedSuiteBody(
     const result = state.registrationStore.run(entry, () =>
       Reflect.apply(fn, thisArg, effectiveArgs),
     )
-    if (!hasDoneCallback && isThenable(result)) {
+    const thenMethod = hasDoneCallback ? undefined : readThenMethod(result)
+    if (thenMethod !== undefined) {
       staysOpen = true
-      return settleSuitePromise(result, entry, state, pendingSuite)
+      return settleSuitePromise(result, thenMethod, entry, state, pendingSuite)
     }
     return result
   } catch (error) {
@@ -1352,15 +1387,19 @@ function readBuiltinTestContextName(
 }
 
 /**
- * Tells whether Node's built-in `getTestContext()` reports an active non-root test/suite outside any tracked test, hook, or suite registration body (indicating an untracked `node:test` handle such as `process.getBuiltinModule('node:test')`).
+ * Tells whether Node is executing an untracked `node:test` test/suite outside any tracked test, hook, or suite registration body (for example via `process.getBuiltinModule('node:test')`).
+ * Uses `node:test`'s `getTestContext()` on Node 24.19+, and fails closed on Node 24.0–24.18 (where `getTestContext()` is absent) whenever execution pauses outside every tracked test, hook, and suite registration body.
  * Called by {@link readWindowState}.
  *
  * @param state - Bootstrap state.
- * @returns `true` when an untracked test/suite is active.
- * @example isUntrackedBuiltinContext(state) // => false during normal module init
+ * @returns `true` when an untracked test/suite is active or Node lacks `getTestContext()` to rule one out.
+ * @example isUntrackedBuiltinContext(state) // => false during normal module init on Node 24.19+
  */
 function isUntrackedBuiltinContext(state: BootstrapState): boolean {
   if (state.registrationStore.getStore()?.inSuiteBody === true) return false
+  // On Node 24.0–24.18 (`getTestContext` absent), any pause outside tracked windows/suites cannot rule out an untracked `node:test` handle, so fail closed as untracked.
+  if (typeof Reflect.get(state.realNodeTest, 'getTestContext') !== 'function')
+    return true
   const builtinName = readBuiltinTestContextName(state.realNodeTest)
   return builtinName !== undefined && builtinName !== '<root>'
 }

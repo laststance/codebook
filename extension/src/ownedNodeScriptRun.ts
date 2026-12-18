@@ -163,14 +163,25 @@ type NodeScriptRunInput = {
   dependencies: NodeScriptRunDependencies
 }
 
+/** Selects the best known package label for a declared `node-script` library across preparation phases. */
+function libraryPackageLabel(
+  facts: LibraryPackage['facts'] | undefined,
+  planPackage: string | undefined,
+  packageRoot: string,
+): string {
+  return facts?.package ?? planPackage ?? packageRoot
+}
+
 /**
  * Words what the script was seen to load for the run resource: a complete observation reports every count; an incomplete one reports only a positive (counts are lower bounds) and an unreadable one none, so a missing file never reads as "not loaded".
  * @param seen - The observation, or `undefined` until it was read.
+ * @param maskText - Run sanitizer applied to the runtime-observed `otherCopyPath` so CLI-arg-derived segments never surface in `view().library`.
  * @returns `observation` always, and the load facts the observation supports.
- * @example libraryObservationView(undefined) // => { observation: 'pending' }
+ * @example libraryObservationView(undefined, (text) => text) // => { observation: 'pending' }
  */
 function libraryObservationView(
   seen: LibraryObservation | undefined,
+  maskText: (text: string) => string,
 ): Pick<LibraryRunView, 'observation'> & Partial<LibraryRunView> {
   if (!seen) return { observation: 'pending' }
   const isComplete = seen.observation === 'complete'
@@ -182,7 +193,9 @@ function libraryObservationView(
     ...(isComplete || seen.otherCopyLoaded
       ? { publishedCopyLoaded: seen.otherCopyLoaded }
       : {}),
-    ...(seen.otherCopyPath ? { publishedCopyPath: seen.otherCopyPath } : {}),
+    ...(seen.otherCopyPath
+      ? { publishedCopyPath: maskText(seen.otherCopyPath) }
+      : {}),
   }
 }
 
@@ -199,11 +212,17 @@ function maskOptionalText(
 }
 
 /**
- * Hides private roots recursively across string leaves before secret masking so macOS `/private/tmp` <-> `/tmp` symlink aliases normalize to `<workspace>`/`~` ahead of CLI argument matching.
+ * Hides private roots recursively across string values while keeping object keys verbatim, normalizing macOS `/private/tmp` <-> `/tmp` symlink aliases ahead of CLI-argument secret masking.
+ * Triggered when recording `node-script` event payloads in {@link OwnedNodeScriptRun} so object schema keys stay intact while string values are normalized.
  *
  * @param value - Structured value to normalize.
  * @param hideRoots - Private root hider for the run.
- * @returns Copy with string leaves normalized through `hideRoots`.
+ * @returns Copy with string leaves normalized through `hideRoots` and object keys preserved.
+ * @example
+ * ```ts
+ * hideRootsDeep({ '/repo/key': '/repo/scripts/run.mts' }, (t) => t.replace('/repo', '<workspace>'))
+ * // => { '/repo/key': '<workspace>/scripts/run.mts' }
+ * ```
  */
 function hideRootsDeep(
   value: unknown,
@@ -263,11 +282,18 @@ function maskSnapshotFrame(
 
 /**
  * Classifies secret variable names, sibling records, and `process.env` aliases via {@link maskSavedDebugSnapshot} BEFORE masking sensitive CLI argument values across every frame, scope, nested variable, and limitation of a {@link ReplayDebugSnapshot}, preserving verified source text and paths and bounding every masked text field to {@link REPLAY_DEBUG_TEXT_LIMIT_CHARS} with a secret-safe truncation suffix.
+ * Triggered on every captured debugger stop in {@link OwnedNodeScriptRun} before handing the snapshot to `view()` or the durable history sink.
  *
  * @param snapshot - Captured debugger snapshot.
  * @param maskText - Root-hiding and CLI-argument masker.
  * @param roots - Frozen private roots for hiding root fragments left at a truncation boundary.
  * @returns Classified, masked, and length-bounded snapshot copy.
+ * @example
+ * ```ts
+ * // Masks runtime variable values (`"secret-1"`) while keeping SHA-256-verified `frame.source` intact:
+ * maskReplaySnapshotText(snapshot, (t) => t.replace('secret-1', '[masked]'), roots)
+ * // => { ...snapshot, frames: [{ ...frame, source: frame.source }], variables: [{ name: 'arg', value: '[masked]' }] }
+ * ```
  */
 function maskReplaySnapshotText(
   snapshot: ReplayDebugSnapshot,
@@ -758,12 +784,17 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     if (!declared) return undefined
     const facts = this.preparedReported ? this.libraryPackage?.facts : undefined
     return {
-      package:
-        facts?.package ?? this.libraryPlan?.package ?? declared.packageRoot,
+      package: libraryPackageLabel(
+        facts,
+        this.libraryPlan?.package,
+        declared.packageRoot,
+      ),
       packageRoot: declared.packageRoot,
       prepared: facts !== undefined,
       ...(facts ? libraryFactsView(facts) : {}),
-      ...libraryObservationView(this.libraryObservation),
+      ...libraryObservationView(this.libraryObservation, (text) =>
+        this.maskArgText(text),
+      ),
       ...(this.libraryCleanup ? { cleanup: this.libraryCleanup } : {}),
     }
   }

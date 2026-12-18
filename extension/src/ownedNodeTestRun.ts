@@ -125,6 +125,7 @@ import {
 import {
   prepareNodeTestLaunch,
   verifyExplicitVitestConfigIdentity,
+  verifyExplicitVitestPackageRootIdentity,
   type PreparedNodeTestLaunch,
 } from './utils/prepareNodeTestLaunch'
 import { readBunTestEntries } from './utils/readBunTestEntries'
@@ -1121,6 +1122,7 @@ export class OwnedNodeTestRun {
           () => undefined,
         )
       },
+      signal,
     )
     const endpoint = await this.owned.inspectorEndpoint(signal)
     signal.throwIfAborted()
@@ -1292,6 +1294,12 @@ export class OwnedNodeTestRun {
         launch.workspace,
         launch.testFile,
         launch.explicitConfig,
+      )
+    if (launch.explicitPackageRoot !== undefined)
+      await verifyExplicitVitestPackageRootIdentity(
+        launch.workspace,
+        launch.testFile,
+        launch.explicitPackageRoot,
       )
   }
 
@@ -1538,6 +1546,20 @@ export class OwnedNodeTestRun {
         elapsedMs: owned.elapsedMs(),
       })
       return this.captureStop(0, this.stops.indexOf(entry))
+    }
+    // Re-verify the node-native test file identity and testHash right before releasing the entry pause so a save during debugger attach cannot execute unverified bytes; never resume if the pause changed during the read.
+    if (launch.runner === 'node-native') {
+      const pausesBeforeRead = this.stops.length
+      await verifyNodeNativeTestFile(launch, this.configuration)
+      signal.throwIfAborted()
+      this.abort.signal.throwIfAborted()
+      if (
+        !this.pausedSessions.remainsPaused(bound.session.id) ||
+        this.stops.length !== pausesBeforeRead
+      )
+        throw new Error(
+          `The node-native entry pause changed while ${this.configuration.testFile} was re-verified before continuing; Codebook did not resume the changed pause.`,
+        )
     }
     const fromIndex = this.stops.length
     // An adapter that never answers would hold the preparation, which a stop waits for; every request below takes the run's cancellation for the same reason.
@@ -2750,7 +2772,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Evaluates a `node-native` pause at a declared stop's place against the synchronous `AsyncLocalStorage` window kept by `nodeNativeTestBootstrap.ts`: captures only when `phase === "test"` with exact `titlePath` match, resumes/skips pauses in `outside`/`hook`/`beforeEach`/`afterEach` or non-matching tests, and withdraws attribution when the window is unconfirmed (`registrationsCount === 0` / untracked handle) or a second test entered.
+   * Evaluates a `node-native` pause at a declared stop's place against the synchronous `AsyncLocalStorage` window kept by `nodeNativeTestBootstrap.ts`: captures only when `phase === "test"` with exact `titlePath` match, resumes/skips pauses in `outside`/`hook`/`beforeEach`/`afterEach` or non-matching tests, and withdraws attribution when the window is unconfirmed (`untracked: true` — including Node 24.0–24.18 without `getTestContext()` whenever paused outside tracked windows/suites) or a second test entered.
    * Called by {@link stopInsideCitedTest}.
    *
    * @param index - Declared stop index.
@@ -2857,7 +2879,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Reads the synchronous `AsyncLocalStorage` test-window state of a paused `node-native` process over CDP; marks `node-test.test-window-unconfirmed` when the read fails, returns no window, or detects an untracked `node:test` handle (`registrationsCount === 0` / `untracked: true`).
+   * Reads the synchronous `AsyncLocalStorage` test-window state of a paused `node-native` process over CDP; marks `node-test.test-window-unconfirmed` when the read fails, returns no window, or `nodeNativeTestBootstrap.ts` flags `untracked: true` (an untracked `node:test` handle on Node 24.19+, or any pause outside tracked windows/suites on Node 24.0–24.18 without `getTestContext()`).
    * Called by {@link stopInsideCitedNodeNativeTest}.
    *
    * @param index - Declared stop index.
@@ -2895,7 +2917,7 @@ export class OwnedNodeTestRun {
     if (parsed.untracked) {
       const reason =
         parsed.registrationsCount === 0
-          ? 'registrationsCount is 0 because the test bypassed import/require("node:test")'
+          ? 'registrationsCount is 0 because the test bypassed import/require("node:test") or ran on Node without getTestContext() before any tracked registration'
           : 'an untracked node:test handle entered a test outside the bootstrap wrapper'
       this.windowAbsenceReason = reason
       this.record('node-test.test-window-unconfirmed', { index, reason })

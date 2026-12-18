@@ -13,7 +13,10 @@ import {
   REPLAY_DEBUG_TRUNCATION_MARKER,
 } from '../constants'
 import { ERROR_RECOVERY, StudyError } from '../errors'
-import type { NodeScriptConfiguration } from '../nodeScriptConfigSchemas'
+import {
+  nodeScriptConfigSchema,
+  type NodeScriptConfiguration,
+} from '../nodeScriptConfigSchemas'
 import { nodeScriptHelp } from '../nodeScriptHelp'
 import {
   nodeScriptHeaderSupportsLibrary,
@@ -49,6 +52,7 @@ import { startNodeScriptHistory } from '../utils/startNodeScriptHistory'
 
 import { createManualClock } from './utils/createManualClock'
 import { defer } from './utils/defer'
+import { fakeLibraryPackage } from './utils/fakeLibraryPackage'
 import { legacyNodeScriptHistoryHeaderSchema } from './utils/legacyNodeScriptHistoryHeaderSchema'
 import {
   createScriptHarness,
@@ -117,6 +121,24 @@ function openV3ScriptStore(learningDirectory: string, workspaceKey: string) {
 /** Waits for stream listeners to settle one macrotask turn. */
 function nextTurn(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
+}
+
+/** Bounded wait for `view.end` on a harness or raw `OwnedNodeScriptRun`, always unsubscribing on both resolve and timeout. */
+function waitForScriptEnd(
+  target:
+    Parameters<typeof until>[0] | ReturnType<typeof createOwnedNodeScriptRun>,
+  description: string,
+  timeoutMs = 5_000,
+) {
+  const harnessLike = (
+    'run' in target ? target : { run: target }
+  ) as Parameters<typeof until>[0]
+  return until(
+    harnessLike,
+    (view) => view.end !== undefined,
+    description,
+    timeoutMs,
+  )
 }
 
 test('createNodeScriptRunAsker displays formatted redacted args in Run once modal and omits clause when empty', async () => {
@@ -527,11 +549,9 @@ test('OwnedNodeScriptRun masks nested debugger locals, facts, view, events, erro
   state.exit = { exitCode: 0, signal: null }
   exitEvent.resolve(state.exit)
   baseServer.exitNow(state.exit)
-  const endedView = await until(
-    { run, onDidChange: run.onDidChange.bind(run) } as unknown as Parameters<
-      typeof until
-    >[0],
-    (view) => view.end !== undefined,
+  const endedView = await waitForScriptEnd(
+    run,
+    'script run view.end after natural exit',
   )
   sink!.flush()
   await writer!.seal()
@@ -826,7 +846,10 @@ test('confirmEverySignalAfterNaturalExit and killFirstUnlessReleased hold across
 
   // Act 1
   replaced.exits({ exitCode: 0, signal: null }, true)
-  const replacedEnd = await until(replaced, (view) => view.end !== undefined)
+  const replacedEnd = await waitForScriptEnd(
+    replaced,
+    'replaced-group script run view.end',
+  )
 
   // Assert 1
   assert.deepEqual(replacedSignals, [])
@@ -867,12 +890,16 @@ test('confirmEverySignalAfterNaturalExit and killFirstUnlessReleased hold across
   helper.dependencies.readProcessCwd = async () => undefined
   await helper.run.prepare()
 
-  // Act 3 — leader exits while helper still holds pipes open, then pipes close on settle.
+  // Act 3 — let exit notification register the exit-settle timer while pipes stay open, then advance the settle deadline and assert view.end settles BEFORE closePipes().
   helper.exits({ exitCode: 0, signal: null }, false)
+  await settle()
   helper.clock.advance(2_000)
   await settle()
+  const helperEnd = await waitForScriptEnd(
+    helper,
+    'helper-open-pipes script run view.end before closePipes',
+  )
   helper.closePipes({ exitCode: 0, signal: null })
-  const helperEnd = await until(helper, (view) => view.end !== undefined)
 
   // Assert 3
   assert.equal(helperEnd.state, 'ended')
@@ -1354,7 +1381,7 @@ test('startNodeScriptHistory passes hidePathRoots and preserves frame.source.nam
   assert.ok(observed && observed.type === 'library.observed')
   assert.equal(
     observed.otherCopyPath,
-    '<workspace>/node_modules/lib-1/index.js',
+    '<work[masked]pace>/node_module[masked]/lib-[masked]/index.j[masked]',
   )
 
   assert.ok(stop && stop.type === 'stop')
@@ -1554,12 +1581,7 @@ test('short CLI args matching truncation marker keep every replay snapshot field
   state.exit = { exitCode: 0, signal: null }
   exitEvent.resolve(state.exit)
   baseServer.exitNow(state.exit)
-  await until(
-    { run, onDidChange: run.onDidChange.bind(run) } as unknown as Parameters<
-      typeof until
-    >[0],
-    (view) => view.end !== undefined,
-  )
+  await waitForScriptEnd(run, 'script run view.end before sealing history')
   assert.ok(recorder)
   await recorder.seal(undefined, 10_000)
 
@@ -1958,12 +1980,7 @@ test('unavailable inspection metadata stays unmasked in live view and events.jso
   state.exit = { exitCode: 0, signal: null }
   exitEvent.resolve(state.exit)
   baseServer.exitNow(state.exit)
-  await until(
-    { run, onDidChange: run.onDidChange.bind(run) } as unknown as Parameters<
-      typeof until
-    >[0],
-    (view) => view.end !== undefined,
-  )
+  await waitForScriptEnd(run, 'script run view.end before sealing history')
   assert.ok(recorder)
   await recorder.seal(undefined, 10_000)
 
@@ -2133,12 +2150,7 @@ async function runScriptStopAndReadHistory(options: {
   state.exit = { exitCode: 0, signal: null }
   exitEvent.resolve(state.exit)
   baseServer.exitNow(state.exit)
-  await until(
-    { run, onDidChange: run.onDidChange.bind(run) } as unknown as Parameters<
-      typeof until
-    >[0],
-    (view) => view.end !== undefined,
-  )
+  await waitForScriptEnd(run, 'script run view.end before sealing history')
   assert.ok(recorder)
   await recorder.seal(undefined, 10_000)
 
@@ -2549,4 +2561,169 @@ test('symlink-aliased path CLI arg straddling 4096-char truncation boundary leak
       )
     }
   }
+})
+
+test('formatCliArgsForModal and formatRustBinArgsForModal mask inline secret-flag assignments after -- while keeping positional semantics for standalone flags', () => {
+  // Arrange
+  const args = ['--', '--token=opaque-73912', '--token', 'positional-keep']
+
+  // Act
+  const scriptPreview = formatCliArgsForModal(args, (text) => text, {
+    errorCode: 'NODE_SCRIPT_SOURCE_REFUSED',
+    nothingDoneMessage: 'Nothing was run.',
+  })
+  const rustPreview = formatRustBinArgsForModal(args, (text) => text)
+
+  // Assert
+  const expected =
+    ', 4 arguments ["--", "--token=[masked]", "--token", "positional-keep"]'
+  assert.equal(scriptPreview, expected)
+  assert.equal(rustPreview, expected)
+  assert.equal(scriptPreview.includes('opaque-73912'), false)
+})
+
+test('nodeScriptConfigSchema rejects unpaired UTF-16 surrogates in CLI args while accepting valid surrogate pairs', () => {
+  // Arrange
+  const base = scriptConfig()
+
+  // Act / Assert — unpaired high, unpaired low, and reversed surrogates are rejected
+  for (const badArg of [
+    'item\uD800tail',
+    'item\uDC00tail',
+    '\uD800',
+    '\uDC00',
+    '\uDC00\uD800',
+  ]) {
+    const parsed = nodeScriptConfigSchema.safeParse({ ...base, args: [badArg] })
+    assert.equal(
+      parsed.success,
+      false,
+      `expected rejection for ${JSON.stringify(badArg)}`,
+    )
+    assert.match(parsed.error.message, /unpaired UTF-16 surrogates/)
+  }
+
+  // Act / Assert — valid surrogate pair (emoji) is accepted verbatim
+  const valid = nodeScriptConfigSchema.safeParse({
+    ...base,
+    args: ['deploy-🚀-ok'],
+  })
+  assert.equal(valid.success, true)
+  assert.deepEqual(valid.data.args, ['deploy-🚀-ok'])
+})
+
+test('library.observed otherCopyPath masks CLI-arg-derived path tails in both events.jsonl and view().library while preserving verified libraryPrepared metadata', async (t) => {
+  // Arrange
+  const { repository } = await openServerRepository(t)
+  const instanceId = randomUUID()
+  const runId = randomUUID()
+  const studyId = `${instanceId}_${runId}`
+  const secretSegment = 'secret-tenant-73912'
+  const secretPath = `/private/root/${secretSegment}/pkg/index.js`
+  const begun = await startNodeScriptHistory({
+    repository,
+    workspace: WORKSPACE,
+    args: ['--key', secretPath],
+    hideRoots: (text) => text.replaceAll('/private/root', '<workspace>'),
+    describeCause: String,
+    startBoundMs: HISTORY_TEST_START_BOUND_MS,
+    run: {
+      instanceId,
+      runId,
+      createdAtMs: Date.UTC(2026, 11, 18, 16, 0, 0),
+      packageRoot: '.',
+      entry: 'scripts/verify.mts',
+      loader: 'node',
+      declaredStops: [{ path: 'scripts/verify.mts', line: 3 }],
+      sourceHashes: [{ path: 'scripts/verify.mts', hash: SOURCE_HASH }],
+      library: { package: '@acme/lib', packageRoot: 'packages/lib' },
+      argCount: 2,
+    },
+  })
+  assert.ok('recorder' in begun)
+
+  // Act — 1) Durable events.jsonl sink
+  begun.recorder.sink.libraryPrepared(5, {
+    package: '@acme/lib',
+    version: '1.2.3',
+    packageRoot: '/private/root/packages/lib',
+    revision: 'abc1234567890',
+    dirty: false,
+    packageManager: 'pnpm',
+    buildMs: 50,
+    packMs: 25,
+    tarballSha256: sha256('tarball'),
+    installedVersion: '1.0.0',
+  })
+  begun.recorder.sink.libraryObserved(10, {
+    loaded: false,
+    loadCount: 0,
+    otherCopyLoaded: true,
+    otherCopyPath: secretPath,
+    observation: 'complete',
+  })
+  begun.recorder.sink.end(15, {
+    kind: 'exited',
+    exitCode: 0,
+    stopsReached: [],
+    stopsNeverReached: [0],
+  })
+  await begun.recorder.seal(undefined, 10_000)
+
+  const history = await repository.scriptHistories.read(studyId)
+  const prepared = history.entries.find(
+    (entry) => entry.type === 'library.prepared',
+  )
+  const observed = history.entries.find(
+    (entry) => entry.type === 'library.observed',
+  )
+
+  // Assert — 1)
+  assert.ok(prepared && prepared.type === 'library.prepared')
+  assert.equal(prepared.package, '@acme/lib')
+  assert.equal(prepared.packageRoot, '<workspace>/packages/lib')
+  assert.ok(observed && observed.type === 'library.observed')
+  assert.equal(observed.otherCopyPath?.includes(secretSegment), false)
+  assert.match(observed.otherCopyPath ?? '', /\[masked\]/)
+
+  // Arrange — 2) Live view().library.publishedCopyPath on OwnedNodeScriptRun
+  const order: string[] = []
+  const harness = createScriptHarness({
+    order,
+    library: { packageRoot: 'packages/lib' },
+    prepareLibrary: async () =>
+      fakeLibraryPackage(order, {
+        observation: {
+          loaded: false,
+          loadCount: 0,
+          otherCopyLoaded: true,
+          otherCopyPath: secretPath,
+          observation: 'complete',
+        },
+      }),
+  })
+  const run = createOwnedNodeScriptRun({
+    runId: randomUUID(),
+    workspace: '/private/root',
+    configuration: scriptConfig({
+      args: ['--key', secretPath],
+      library: { packageRoot: 'packages/lib' },
+    }),
+    citedSources: [],
+    record: () => undefined,
+    dependencies: harness.dependencies,
+  })
+
+  // Act — 2)
+  await run.prepare()
+  harness.exits({ exitCode: 0, signal: null }, true)
+  const ended = await waitForScriptEnd(
+    run,
+    'library otherCopyPath masking test view.end',
+  )
+
+  // Assert — 2)
+  assert.equal(ended.library?.publishedCopyLoaded, true)
+  assert.equal(ended.library?.publishedCopyPath?.includes(secretSegment), false)
+  assert.match(ended.library?.publishedCopyPath ?? '', /\[masked\]/)
 })

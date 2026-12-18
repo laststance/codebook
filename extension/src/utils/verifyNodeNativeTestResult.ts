@@ -110,9 +110,9 @@ export const NODE_NATIVE_REPORT_REFUSAL = {
   cancelled: (testFile: string) =>
     `Node cancelled a test while running ${testFile}, so Codebook cannot confirm the cited test's result.`,
   skipped: (testFile: string) =>
-    `Node skipped the cited test in ${testFile} (skip/t.skip), so the cited test body did not execute.`,
+    `Node skipped the cited test in ${testFile} (skip/t.skip), so Codebook cannot confirm the cited test's result.`,
   todo: (testFile: string) =>
-    `Node marked the cited test in ${testFile} as TODO (todo/t.todo), so the cited test body did not execute.`,
+    `Node marked the cited test in ${testFile} as TODO (todo/t.todo), so Codebook cannot confirm the cited test's result.`,
   noMatch: (testFile: string) =>
     `The title pattern matched no test in ${testFile}. Check that testTitles names the enclosing describe/suite titles and test title exactly; if the test uses imperative t.test() subtests inside test(), Node's --test-name-pattern skips the parent test before subtests register—cite a standalone top-level test() or group tests with describe()/suite().`,
   severalTests: (

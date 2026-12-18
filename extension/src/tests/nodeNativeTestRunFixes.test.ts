@@ -57,7 +57,16 @@ type HarnessOptions = {
   learnerBreakpointLines?: number[]
   learnerBreakpoints?: LearnerBreakpointSpec[]
   onDisconnectProbe?: () => Promise<unknown>
-  onInspectorEndpoint?: (fireNotice: () => void) => Promise<void> | void
+  onInspectorEndpoint?: (
+    fireNotice: () => void,
+    context: { testFile: string; workspace: string },
+  ) => Promise<void> | void
+  onBeforeVerifyNodeNativeTestFile?: (context: {
+    callNumber: number
+    testFile: string
+    emitContinued: () => void
+    emitNextPause: () => void
+  }) => Promise<void> | void
   onContinue?: (context: ContinueHandlerContext) => Promise<unknown> | unknown
   exitOnStopDebugging?: boolean
 }
@@ -128,6 +137,7 @@ async function createNativeRunHarness(
   let nextWindowIndex = 0
   let nextRequestSeq = 10
   let continueCount = 0
+  let verifyTestFileCalls = 0
   let cdpClosedCount = 0
   let disconnectProbeCount = 0
   let activeProbeHandler = options.onDisconnectProbe
@@ -367,6 +377,24 @@ async function createNativeRunHarness(
       './utils/prepareNodeNativeTestLaunch': {
         ...prepareNodeNativeTestLaunchModule,
         prepareNodeNativeTestLaunch: async () => launch,
+        verifyNodeNativeTestFile: async (
+          targetLaunch: PreparedNodeNativeTestLaunch,
+          targetConfig: Parameters<
+            typeof prepareNodeNativeTestLaunchModule.verifyNodeNativeTestFile
+          >[1],
+        ) => {
+          verifyTestFileCalls += 1
+          await options.onBeforeVerifyNodeNativeTestFile?.({
+            callNumber: verifyTestFileCalls,
+            testFile,
+            emitContinued,
+            emitNextPause,
+          })
+          return prepareNodeNativeTestLaunchModule.verifyNodeNativeTestFile(
+            targetLaunch,
+            targetConfig,
+          )
+        },
       },
       './utils/launchNodeTest': {
         launchNodeTest: async (request: {
@@ -376,8 +404,9 @@ async function createNativeRunHarness(
           return {
             processGroup: 8383,
             inspectorEndpoint: async () => {
-              await options.onInspectorEndpoint?.(() =>
-                disconnectNoticeCallback?.(),
+              await options.onInspectorEndpoint?.(
+                () => disconnectNoticeCallback?.(),
+                { testFile, workspace },
               )
               return 'ws://127.0.0.1:52199/native'
             },
@@ -1457,4 +1486,49 @@ test('disconnect notice is preserved when a pause arrives while the context-ende
   assert.equal(closedWhilePaused, 0)
   assert.equal(closedAfterResume, 1)
   assert.deepEqual(stopCallsAfterResume, ['owned-native-root'])
+})
+
+test('node-native entry pause re-verifies testHash right before first continue and refuses without resuming on mutation or changed pause', async (context) => {
+  // Arrange — 1) Mutate testFile during debugger attach (after pre-spawn verification, before entry pause continues)
+  const mutatedHarness = await createNativeRunHarness(context, {
+    pauses: [],
+    onInspectorEndpoint: async (_fireNotice, { testFile }) => {
+      await writeFile(
+        testFile,
+        "import { describe, it } from 'node:test'\nimport { doubleValue } from '../src/double.mts'\ndescribe('A', () => { it('B', () => { doubleValue(999) }) })\n",
+      )
+    },
+  })
+
+  // Act / Assert — 1) Refuses with SOURCE_MISMATCH and never sends continue on the entry pause
+  await assert.rejects(mutatedHarness.run.prepare(), (error: unknown) => {
+    const message =
+      error && typeof error === 'object' && 'message' in error
+        ? String(error.message)
+        : ''
+    assert.match(message, /changed/i)
+    return true
+  })
+  assert.equal(mutatedHarness.getContinueCount(), 0)
+  await mutatedHarness.run.stop()
+
+  // Arrange — 2) Pause leaves paused state while the entry-pause testFile re-verification (call #2) is in flight
+  const changedPauseHarness = await createNativeRunHarness(context, {
+    pauses: [],
+    onBeforeVerifyNodeNativeTestFile: ({ callNumber, emitContinued }) => {
+      if (callNumber === 2) emitContinued()
+    },
+  })
+
+  // Act / Assert — 2) Refuses without sending continue on the changed pause
+  await assert.rejects(changedPauseHarness.run.prepare(), (error: unknown) => {
+    const message =
+      error && typeof error === 'object' && 'message' in error
+        ? String(error.message)
+        : ''
+    assert.match(message, /entry pause changed/)
+    return true
+  })
+  assert.equal(changedPauseHarness.getContinueCount(), 0)
+  await changedPauseHarness.run.stop()
 })

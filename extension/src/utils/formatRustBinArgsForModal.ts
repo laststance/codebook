@@ -45,9 +45,20 @@ function formatInlineFlagAssignment(
   return formatModalJsonLiteral(`${flag}${separator}${safeValue}`)
 }
 
+/** Formats one positional or post-`--` modal CLI argument, masking inline secret-flag assignments (`--token=value`) as well as general secret patterns and private root paths. */
+function formatPositionalModalArg(
+  arg: string,
+  hideRoots: (text: string) => string,
+): string {
+  return (
+    formatInlineFlagAssignment(arg, hideRoots) ??
+    formatModalJsonLiteral(redactSecretText(hideRoots(arg)))
+  )
+}
+
 /**
  * Formats one CLI argument for the confirmation modal, masking inline secret-flag values, secret patterns, and private root paths, and quoting each argument as a JSON literal so boundaries stay visible.
- * Once `--` (end-of-options) is seen, subsequent tokens are treated as positional values and never arm `maskNext` for a secret-looking flag name, while ordinary secret-pattern redaction and private-root hiding still apply.
+ * Once `--` (end-of-options) is seen, subsequent tokens are treated as positional values and never arm `maskNext` for a standalone secret-looking flag name, while inline secret-flag assignments (`--token=value`), ordinary secret-pattern redaction, and private-root hiding still apply.
  *
  * @param arg - Raw CLI argument.
  * @param maskValue - Whether the previous standalone flag requires masking this entire argument.
@@ -69,7 +80,7 @@ function formatOneModalArg(
     }
   if (afterEndOfOptions)
     return {
-      display: formatModalJsonLiteral(redactSecretText(hideRoots(arg))),
+      display: formatPositionalModalArg(arg, hideRoots),
       maskNext: false,
       afterEndOfOptions: true,
     }

@@ -29,18 +29,61 @@ import { openServerRepository } from './utils/nodeServerHistoryFixture'
 import { realNodeServerDependencies } from './utils/realNodeServerDependencies'
 import { removeTestFolder } from './utils/removeTestFolder'
 
-/** Waits until the run's view satisfies `condition`, listening to view updates. */
+/** Waits until the run's view satisfies `condition` within a bounded deadline, always unsubscribing on completion or timeout. */
 function untilView(
   run: ReturnType<typeof createOwnedNodeScriptRun>,
   condition: (view: ReturnType<typeof run.view>) => boolean,
+  description = 'node-script run view condition',
+  timeoutMs = 15_000,
 ) {
   if (condition(run.view())) return Promise.resolve(run.view())
-  return new Promise<ReturnType<typeof run.view>>((resolve) => {
+  return new Promise<ReturnType<typeof run.view>>((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      subscription.dispose()
+      reject(
+        new Error(
+          `Timed out after ${timeoutMs} ms waiting for ${description} (last state: ${run.view().state}).`,
+        ),
+      )
+    }, timeoutMs)
     const subscription = run.onDidChange(() => {
+      if (settled) return
       if (!condition(run.view())) return
+      settled = true
+      clearTimeout(timer)
       subscription.dispose()
       resolve(run.view())
     })
+  })
+}
+
+/** Bounds a promise wait with a descriptive unmet-condition error and cleans up its timer when settled. */
+function waitBounded<T>(
+  promise: Promise<T>,
+  description: string,
+  timeoutMs = 15_000,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(
+        new Error(
+          `Timed out after ${timeoutMs} ms waiting for ${description}.`,
+        ),
+      )
+    }, timeoutMs)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
   })
 }
 
@@ -580,8 +623,10 @@ test('real Node 24 subprocess runs plain .ts entry with loader node (no tsx) and
   let pausedLine: number | undefined
   let evaluatedFlag: unknown
   let resolveHit = (): void => undefined
-  const hitStop = new Promise<void>((resolve) => {
+  let rejectHit: (error: unknown) => void = () => undefined
+  const hitStop = new Promise<void>((resolve, reject) => {
     resolveHit = resolve
+    rejectHit = reject
   })
   let resolveEntry = (): void => undefined
   const hitEntry = new Promise<void>((resolve) => {
@@ -595,28 +640,36 @@ test('real Node 24 subprocess runs plain .ts entry with loader node (no tsx) and
     }
     pausedLine = (event.callFrames[0]?.location.lineNumber ?? -1) + 1
     const frameId = event.callFrames[0]?.callFrameId
-    if (frameId)
-      void cdp
-        .request('Debugger.evaluateOnCallFrame', {
-          callFrameId: frameId,
-          expression: 'label',
-          returnByValue: true,
-        })
-        .then((res) => {
-          evaluatedFlag = res.result.value
-          resolveHit()
-        })
+    if (!frameId) {
+      rejectHit(
+        new Error('Debugger.paused at script stop carried no callFrameId.'),
+      )
+      return
+    }
+    void cdp
+      .request('Debugger.evaluateOnCallFrame', {
+        callFrameId: frameId,
+        expression: 'label',
+        returnByValue: true,
+      })
+      .then((res) => {
+        evaluatedFlag = res.result.value
+        resolveHit()
+      }, rejectHit)
   })
   await cdp.request('Debugger.enable', undefined)
   await cdp.request('Runtime.enable', undefined)
   await cdp.request('Runtime.runIfWaitingForDebugger', undefined)
-  await hitEntry
+  await waitBounded(hitEntry, 'initial Debugger.paused entry stop')
   await cdp.request('Debugger.setBreakpointByUrl', {
     lineNumber: 1,
     url: pathToFileURL(entryPath).href,
   })
   await cdp.request('Debugger.resume', {})
-  await hitStop
+  await waitBounded(
+    hitStop,
+    'Debugger.paused breakpoint stop and label evaluation',
+  )
   await cdp.request('Debugger.resume', {})
   cdp.close()
   const exit = await proc.waitForExit(10_000)

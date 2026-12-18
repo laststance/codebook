@@ -774,19 +774,35 @@ function isNodeServerRecord(
 }
 
 /**
- * Gives the fields a new run's record starts with because it is a node-script run: its events and its script state.
- * @param profile - The profile of the start.
- * @returns The fields for a node-script run; none for another profile.
- * @example nodeScriptRecordFields('node-script').nodeEvents // => []
+ * Reports whether a `node-test` adapter uses post-run report attribution withdrawal (`unattributedStops` / `stops-unattributed`, header versions 3 and 4).
+ * Triggered by {@link StudyService} when assembling test history headers and stop-attribution fields; omitted adapters default to Vitest (`false`).
+ *
+ * @param adapter - Declared `node-test` adapter, or `undefined` when omitted (Vitest default).
+ * @returns `true` for `'bun-test'` and `'node-native'`, `false` for `'vitest-node'` or `undefined`.
+ * @example
+ * ```ts
+ * isReportAttributedNodeTestAdapter('node-native') // => true
+ * isReportAttributedNodeTestAdapter(undefined)     // => false
+ * ```
  */
-/** Reports whether a `node-test` adapter carries post-run report attribution withdrawal (`unattributedStops` / `stops-unattributed`, header versions 3 and 4). */
 function isReportAttributedNodeTestAdapter(
   adapter: NodeTestConfiguration['adapter'] | undefined,
 ): boolean {
   return adapter === 'bun-test' || adapter === 'node-native'
 }
 
-/** Names the test runner's report in a `node-test` completion error. */
+/**
+ * Names the test runner's report in a `node-test` completion error.
+ * Triggered by {@link StudyService} when formatting missing or refused test report diagnostics; omitted adapters default to Vitest.
+ *
+ * @param adapter - Declared `node-test` adapter, or `undefined` when omitted (Vitest default).
+ * @returns Human-readable report label for the runner.
+ * @example
+ * ```ts
+ * nodeTestReportLabel('node-native') // => "Node's test report"
+ * nodeTestReportLabel(undefined)     // => "Vitest's test report"
+ * ```
+ */
 function nodeTestReportLabel(
   adapter: NodeTestConfiguration['adapter'] | undefined,
 ): string {
@@ -824,7 +840,18 @@ function nodeNativeTestPhaseField(
   return matchedPhase !== undefined ? { phase: matchedPhase } : {}
 }
 
-/** Returns `{ argCount }` for a `node-script` history header when bounded CLI `args` are declared, or `{}` when omitted/empty so plain runs keep format 1/2. */
+/**
+ * Returns `{ argCount }` for a `node-script` history header when bounded CLI `args` are declared, or `{}` when omitted/empty so plain runs keep history format 1/2.
+ * Triggered by {@link StudyService.beginNodeScriptHistory} when constructing the persisted header without storing raw argument values.
+ *
+ * @param args - Declared script CLI arguments, or `undefined` when omitted.
+ * @returns `{ argCount }` when non-empty, otherwise `{}`.
+ * @example
+ * ```ts
+ * nodeScriptArgCountField(['--check']) // => { argCount: 1 }
+ * nodeScriptArgCountField(undefined)   // => {}
+ * ```
+ */
 function nodeScriptArgCountField(
   args: readonly string[] | undefined,
 ): { argCount: number } | Record<string, never> {
@@ -864,6 +891,12 @@ function nodeScriptHistoryLibraryField(
   }
 }
 
+/**
+ * Gives the fields a new run's record starts with because it is a node-script run: its events and its script state.
+ * @param profile - The profile of the start.
+ * @returns The fields for a node-script run; none for another profile.
+ * @example nodeScriptRecordFields('node-script').nodeEvents // => []
+ */
 function nodeScriptRecordFields(profile: string) {
   return profile === NODE_SCRIPT_PROFILE
     ? {
