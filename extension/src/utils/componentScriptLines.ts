@@ -1038,6 +1038,21 @@ function isHtmlAttrNameStop(ch: string | undefined): boolean {
   )
 }
 
+/** Single characters that immediately end an attribute name or unquoted attribute value inside an opening tag. */
+const OPENING_TAG_STOP_CHARS = new Set(['>', '<', '}'])
+
+/**
+ * Reports whether `cursor` hits a structural opening-tag boundary (`>`, `<`, `}`, or `&&`/`||`).
+ * Called by {@link isOpeningTagAttrNameStop} and {@link isOpeningTagValueStop}.
+ */
+function isOpeningTagInterrupt(text: string, cursor: number): boolean {
+  const ch = text[cursor]
+  return (
+    (ch !== undefined && OPENING_TAG_STOP_CHARS.has(ch)) ||
+    isLogicalOperatorAt(text, cursor)
+  )
+}
+
 /**
  * Reports whether `cursor` ends an attribute name during single-pass opening-tag scanning (stopping before `>`, `<`, `}`, and `&&`/`||` as well as standard attribute delimiters).
  * Called by {@link stepOpeningTagAttribute}.
@@ -1047,14 +1062,7 @@ function isHtmlAttrNameStop(ch: string | undefined): boolean {
  * @returns `true` when `cursor` cannot continue an attribute name.
  */
 function isOpeningTagAttrNameStop(text: string, cursor: number): boolean {
-  const ch = text[cursor]
-  return (
-    isHtmlAttrNameStop(ch) ||
-    ch === '>' ||
-    ch === '<' ||
-    ch === '}' ||
-    isLogicalOperatorAt(text, cursor)
-  )
+  return isHtmlAttrNameStop(text[cursor]) || isOpeningTagInterrupt(text, cursor)
 }
 
 /**
@@ -1070,10 +1078,7 @@ function isOpeningTagValueStop(text: string, cursor: number): boolean {
   return (
     ch === undefined ||
     isHtmlWhitespace(ch) ||
-    ch === '>' ||
-    ch === '<' ||
-    ch === '}' ||
-    isLogicalOperatorAt(text, cursor)
+    isOpeningTagInterrupt(text, cursor)
   )
 }
 

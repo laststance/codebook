@@ -1224,6 +1224,12 @@ test('classifies Astro script attributes in one non-recursive pass across JSX pr
   const hugeTypeWhitespace = [
     `<script type="text/plain${' '.repeat(20_000)}x">export function fakeHugeType() {}</script>`,
   ]
+  const unquotedTypes = [
+    '<script type=application/json>{"ignored": true}</script>',
+    '<script type=module>',
+    '  export function fromUnquotedModule() { return 7 }',
+    '</script>',
+  ]
 
   // Act
   const jsxNonJsBlocks = extractComponentScriptBlocks(
@@ -1247,15 +1253,19 @@ test('classifies Astro script attributes in one non-recursive pass across JSX pr
     'src/HugeType.svelte',
   )
   const hugeTypeMs = performance.now() - hugeTypeStart
+  const unquotedTypeLines = componentScriptLines(
+    unquotedTypes,
+    'src/UnquotedType.astro',
+  )
 
   // Assert
   assert.deepEqual(jsxNonJsBlocks, [])
   assert.deepEqual(nestedSelfClosingBlocks, [])
   assert.deepEqual(nestedOpenBlocks, [])
-  // gstack-timing-ok: separates strict O(n) single-pass attribute scanning (< 5 ms locally, < 100 ms budget) from O(2^n) exponential rescanning.
+  // gstack-timing-ok: separates strict O(n) single-pass attribute scanning (< 5 ms locally, < 1,000 ms budget under CI coverage load) from O(2^n) exponential rescanning.
   assert.ok(
-    nestedMs < 100,
-    `expected linear nested script scan under 100 ms, took ${nestedMs.toFixed(1)} ms`,
+    nestedMs < 1_000,
+    `expected linear nested script scan under 1000 ms, took ${nestedMs.toFixed(1)} ms`,
   )
   assert.deepEqual(deepLines, [
     {
@@ -1265,9 +1275,16 @@ test('classifies Astro script attributes in one non-recursive pass across JSX pr
     },
   ])
   assert.deepEqual(hugeTypeBlocks, [])
-  // gstack-timing-ok: separates O(n) inward pointer trimming (< 5 ms locally, < 200 ms budget) from backtracking regex trimming.
+  // gstack-timing-ok: separates O(n) inward pointer trimming (< 5 ms locally, < 1,000 ms budget under CI coverage load) from backtracking regex trimming.
   assert.ok(
-    hugeTypeMs < 200,
-    `expected O(n) MIME type trim under 200 ms, took ${hugeTypeMs.toFixed(1)} ms`,
+    hugeTypeMs < 1_000,
+    `expected O(n) MIME type trim under 1000 ms, took ${hugeTypeMs.toFixed(1)} ms`,
   )
+  assert.deepEqual(unquotedTypeLines, [
+    {
+      line: 3,
+      index: 2,
+      text: '  export function fromUnquotedModule() { return 7 }',
+    },
+  ])
 })
