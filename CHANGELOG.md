@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.181.0] - 2026-12-19 (development candidate)
+
+Cycle 0183 Part 2 ([Issue #458](https://github.com/laststance/codebook/issues/458)), a feature cycle. **Codebook now discovers, tracks freshness for, verifies workspace imports in, and answers browser LLM Wiki questions over `.svelte`, `.vue`, and `.astro` single-file components while preserving exact 1-based physical file line numbers across Astro frontmatter and multiple executable `<script>` blocks (independent of runtime/debug MCP; study format 28 unchanged, MCP API 1.55 unchanged).**
+
+### Added
+
+- **Single-file component (`.svelte`, `.vue`, `.astro`) repository source discovery, LLM Wiki freshness, and workspace import verification.** Single-file components now participate in repository source discovery and LLM Wiki freshness tracking under the same hidden, sensitive, generated, and lockfile exclusions. During Wiki generation and publication, `render-wiki.mjs` reads Astro's leading `--- ... ---` frontmatter and executable `<script>` elements (including `<script module>`, `<script setup>`, and `<script lang="ts">`) in `.svelte`, `.vue`, and `.astro` files to verify cross-package workspace imports while ignoring `<template>`, `<style>`, HTML comments, and non-JavaScript `<script>` data blocks.
+- **Physical-line-preserving SFC browser Q&A.** Browser Q&A in `.svelte`, `.vue`, and `.astro` components scopes declared names, declaration priority, code-unit extraction, and local import resolution to Astro frontmatter and executable `<script>` blocks while ignoring template, style, comment, and non-JavaScript data blocks, so answers cite exact 1-based physical file lines across frontmatter and multiple `<script>` blocks.
+- **Native verification on P14 `middleapi/orpc` with runtime/debug MCP unavailable.** Verified end-to-end on macOS with OBS 30 fps recordings: VS Code Copilot Chat (`MAI Code 2` High) generated and published a 30-chapter / 45-diagram Wiki indexing all 34 `.astro` components, Browser Q&A cited exact physical `<script>` lines after 382-line Astro frontmatter (`apps/content/pages/_home/Showcase.astro:467`) and activated VS Code at `Ln 467`, editing `Showcase.astro` triggered live `Source changed · Update available` and browser **Update LLM Wiki** (3A), and Devin Desktop opened the same published Wiki with **Open in Devin Desktop**, `devin://` activation into `Header.astro`, and live `.astro` freshness detection.
+
+### Not in this version
+
+- `node-script` `loader: "bun"`; deleting saved non-browser replays from Saved studies; Chrome MV3 content scripts; Devin Desktop skill deployment through symlinked `~/.config` dotfiles directories ([Issue #460](https://github.com/laststance/codebook/issues/460)); and native Windows editor runs.
+
 ## [0.2.180.0] - 2026-12-18 (development candidate)
 
 Cycle 0183 Part 1 ([Issue #458](https://github.com/laststance/codebook/issues/458)), a feature cycle. **Codebook now explains, records, saves, and replays a repository's own Node built-in test files (`node --test`), Vitest tests that use a custom `--config` file, a named `--project`, or non-standard Vitest test filenames such as `test.ts`, and Node 24 native TypeScript scripts (`loader: "node"`) with bounded CLI arguments whose sensitive values stay masked in saved history (study format 28 unchanged, MCP API 1.55).**
