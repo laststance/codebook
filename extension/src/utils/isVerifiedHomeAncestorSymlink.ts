@@ -315,7 +315,9 @@ export async function resolveVerifiedHomeAncestorSymlink(
   )
   if (resolvedTarget === undefined || context.hops === hopsBeforeLeaf)
     return undefined
-  return isInsideFolder(context.realHome, resolvedTarget)
+  if (!isInsideFolder(context.realHome, resolvedTarget)) return undefined
+  // Confirm the OS kernel traverses folderPath to the exact same canonical directory (for example within macOS's 32-hop SYMLOOP_MAX) so the editor can read the deployed skill.
+  return (await realpath(folderPath).catch(() => undefined)) === resolvedTarget
     ? resolvedTarget
     : undefined
 }

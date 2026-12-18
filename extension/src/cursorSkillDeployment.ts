@@ -815,12 +815,50 @@ function assertResolvedDestinationMatches(
   )
 }
 
-/** Re-verifies an opted-in symlink destination right before committing a setup write, rolling back staging and pending journal if the ancestor link was repointed mid-operation. */
+/**
+ * Settles a receipt read during {@link deploySkill} against `destination`:
+ * - matching destination -> returns `receipt` unchanged;
+ * - removed receipt (`installed: false`) for a different destination -> returns `undefined` so setup can install cleanly in a new dotfiles profile under normal collision checks;
+ * - installed receipt (`installed: true`) for a different destination -> throws destination-changed refusal before any directory is created.
+ */
+function settleReceiptForSetupDestination(
+  receipt: SkillReceipt | undefined,
+  destination: VerifiedSkillDestination,
+): SkillReceipt | undefined {
+  if (!receipt) return undefined
+  if (receipt.resolvedTargetPath === destination.resolvedTargetPath)
+    return receipt
+  if (!receipt.installed) return undefined
+  assertResolvedDestinationMatches(receipt, destination, SET_UP_AI_CHAT_COMMAND)
+  return receipt
+}
+
+/** Creates missing ancestor directories for {@link deploySkill} only after receipt and pending ownership checks succeeded, confirming the destination did not change. */
+async function ensureSetupAncestorsMatch(
+  homeRoot: string,
+  expected: VerifiedSkillDestination,
+): Promise<VerifiedSkillDestination> {
+  const destination = await resolveSkillAncestors(homeRoot, {
+    createMissing: true,
+    allowMissing: false,
+    refusal: NOT_A_FOLDER_REFUSAL,
+    commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
+  })
+  assertResolvedDestinationMatches(
+    expected,
+    destination,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+  return destination
+}
+
+/** Re-verifies an opted-in symlink destination right before moving or publishing during setup, restoring any displaced previous skill and cleaning up staging if the ancestor link was repointed mid-operation. */
 async function assertSetupDestinationUnchanged(
   homeRoot: string,
   destination: VerifiedSkillDestination,
   next: PendingSkill,
   pendingPath: string,
+  displaced: boolean,
 ): Promise<void> {
   if (destination.resolvedTargetPath === undefined) return
   const current = await resolveSkillAncestors(homeRoot, {
@@ -830,6 +868,13 @@ async function assertSetupDestinationUnchanged(
     commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
   }).catch(() => undefined)
   if (current?.resolvedTargetPath === destination.resolvedTargetPath) return
+  if (displaced && next.displacedPath && next.previous)
+    await restorePreviousSkill(
+      next,
+      next.displacedPath,
+      destination.workingTargetPath,
+      pendingPath,
+    )
   await removeOwnedStage(next)
   await unlink(pendingPath).catch(() => undefined)
   throw new Error(
@@ -2199,6 +2244,7 @@ function refusalOfReference(
  * @example await inspectManagedSkill('/private/cursor-skill/receipt.json', '/home/user/.cursor/skills/codebook/SKILL.md', packaged.sha256) // => { kind: 'current', receipt }
  */
 async function inspectManagedSkill(
+  homeRoot: string,
   receiptPath: string,
   destination: VerifiedSkillDestination,
   packagedSha256: string,
@@ -2216,6 +2262,15 @@ async function inspectManagedSkill(
     ['replaced'],
   )
   if (!isReceiptedSkillUnedited(receipt, current)) return { kind: 'changed' }
+  // Recheck opted-in ancestors after the file reads so an ancestor switch mid-verification never reports `current` for an inaccessible logical skill path.
+  if (destination.resolvedTargetPath !== undefined) {
+    const rechecked = await assertSkillParents(homeRoot, SET_UP_AI_CHAT_COMMAND)
+    assertResolvedDestinationMatches(
+      destination,
+      rechecked,
+      SET_UP_AI_CHAT_COMMAND,
+    )
+  }
   return receiptedSkillState(receipt, packagedSha256)
 }
 
@@ -2563,6 +2618,7 @@ async function deploySkill(
       )
       // What the reconnect saw before the lock may be another window's finished update by now, so it is read again here.
       const held = await inspectManagedSkill(
+        homeRoot,
         receiptPath,
         reconnectDestination,
         packaged.sha256,
@@ -2578,37 +2634,36 @@ async function deploySkill(
           version: held.receipt.skillVersion,
         }
     }
-    // A setup makes the ancestor folders above the skill folder where they are missing (allowing verified in-$HOME symlinks only when opted in) and anchors all subsequent I/O on the verified destination.
-    const destination = await resolveSkillAncestors(homeRoot, {
-      createMissing: true,
-      allowMissing: false,
+    // First resolve the verified destination without creating missing ancestors so a destination mismatch with an existing receipt never writes directories into another profile.
+    const initialDestination = await resolveSkillAncestors(homeRoot, {
+      createMissing: false,
+      allowMissing: true,
       refusal: NOT_A_FOLDER_REFUSAL,
       commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
     })
-    const { workingDirectory, workingTargetPath, workingParent } = destination
-    const resolvedField = recordedResolvedTarget(destination)
     await assertSkillFolderNotRedirected(
-      destination,
+      initialDestination,
       homeRoot,
       SET_UP_AI_CHAT_COMMAND,
     )
     await recoverRemoval(
       removalPath,
       receiptPath,
-      destination,
+      initialDestination,
       SET_UP_AI_CHAT_COMMAND,
     )
-    let receipt = await readReceipt(
-      receiptPath,
-      targetPath,
-      SET_UP_AI_CHAT_COMMAND,
+    let receipt = settleReceiptForSetupDestination(
+      await readReceipt(receiptPath, targetPath, SET_UP_AI_CHAT_COMMAND),
+      initialDestination,
     )
-    assertResolvedDestinationMatches(
-      receipt,
-      destination,
-      SET_UP_AI_CHAT_COMMAND,
+    const pending = await readPending(pendingPath, initialDestination)
+    // Only after receipt and pending ownership checks pass, create any missing ancestor folders on the verified destination.
+    const destination = await ensureSetupAncestorsMatch(
+      homeRoot,
+      initialDestination,
     )
-    const pending = await readPending(pendingPath, destination)
+    const { workingDirectory, workingTargetPath, workingParent } = destination
+    const resolvedField = recordedResolvedTarget(destination)
     if (pending) {
       // The staged file the record proves goes first (a published skill keeps its own name): no step below needs it, and a refusal below, whose way out deletes the record, then leaves no staged file without a name.
       await removeOwnedStage(pending)
@@ -2761,12 +2816,6 @@ async function deploySkill(
         : {}),
     }
     await recordSetup(pendingPath, next)
-    await assertSetupDestinationUnchanged(
-      homeRoot,
-      destination,
-      next,
-      pendingPath,
-    )
     // Also a change made while the copy above was kept is met here, before anything is moved.
     if (
       current &&
@@ -2778,6 +2827,13 @@ async function deploySkill(
         await sentenceOfSkillChangedDuringUpdate(workingTargetPath, receipt),
       )
     }
+    await assertSetupDestinationUnchanged(
+      homeRoot,
+      destination,
+      next,
+      pendingPath,
+      false,
+    )
     if (current && receipt && next.displacedPath) {
       await rename(workingTargetPath, next.displacedPath)
       if (!(await matchesOwnedFile(next.displacedPath, receipt))) {
@@ -2787,6 +2843,13 @@ async function deploySkill(
           await sentenceOfSkillChangedDuringUpdate(workingTargetPath, receipt),
         )
       }
+      await assertSetupDestinationUnchanged(
+        homeRoot,
+        destination,
+        next,
+        pendingPath,
+        true,
+      )
     }
     await publishStagedSkill(next, workingTargetPath, pendingPath)
     if (!(await matchesOwnedFile(workingTargetPath, next))) {
@@ -3018,6 +3081,7 @@ async function reconnectManagedSkill(
       SET_UP_AI_CHAT_COMMAND,
     )
     const seen = await inspectManagedSkill(
+      homeRoot,
       receiptPath,
       destination,
       packaged.sha256,

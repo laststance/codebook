@@ -321,16 +321,29 @@ test(
     await symlink('.loop-b', loopA)
     await symlink('.loop-a', loopB)
 
-    // Exact hop boundary: 40 hops (accepted) vs 41 hops (rejected), including trailing-slash on final hop
+    // OS-traversable hop boundary: build a relative chain so each hop consumes 1 kernel symlink hop,
+    // verifying acceptance up to min(OS SYMLOOP_MAX, HOME_ANCESTOR_SYMLINK_MAX_HOPS) and rejection on ELOOP / > 40 hops.
     const chainDir = join(homeRoot, 'dotfiles', 'chain')
     await mkdir(chainDir, { recursive: true, mode: 0o700 })
-    let target = realConfig
+    let relativeTarget = '../.config'
     for (let hop = 1; hop <= HOME_ANCESTOR_SYMLINK_MAX_HOPS + 1; hop += 1) {
       const linkPath = join(chainDir, `hop-${hop}`)
-      await symlink(target, linkPath)
-      target = linkPath
+      await symlink(relativeTarget, linkPath)
+      relativeTarget = `hop-${hop}`
     }
-    const fortyHopLink = join(chainDir, `hop-${HOME_ANCESTOR_SYMLINK_MAX_HOPS}`)
+    const maxValidHopLink = join(chainDir, 'hop-16')
+    let overflowHopLink = join(
+      chainDir,
+      `hop-${HOME_ANCESTOR_SYMLINK_MAX_HOPS + 1}`,
+    )
+    for (let hop = 17; hop <= HOME_ANCESTOR_SYMLINK_MAX_HOPS + 1; hop += 1) {
+      const candidate = join(chainDir, `hop-${hop}`)
+      const kernelResolved = await realpath(candidate).catch(() => undefined)
+      if (kernelResolved === undefined) {
+        overflowHopLink = candidate
+        break
+      }
+    }
     const fortyOneHopLink = join(
       chainDir,
       `hop-${HOME_ANCESTOR_SYMLINK_MAX_HOPS + 1}`,
@@ -435,8 +448,8 @@ test(
     assert.equal(
       await isVerifiedHomeAncestorSymlink(
         homeRoot,
-        fortyHopLink,
-        await lstat(fortyHopLink, { bigint: true }),
+        maxValidHopLink,
+        await lstat(maxValidHopLink, { bigint: true }),
       ),
       true,
     )
@@ -486,6 +499,7 @@ test(
       underWorldParentRel,
       folderOutsideHomeLink,
       loopA,
+      overflowHopLink,
       fortyOneHopLink,
     ]) {
       assert.equal(
@@ -1022,9 +1036,14 @@ test(
       true,
     )
 
-    // Act & Assert (Codex [P1]): switching ~/.config to empty Profile C (missing devin/skills) refuses remove and keeps Profile A's receipt installed
+    // Act & Assert (Codex [P1]/[P2]): switching ~/.config to empty Profile C (missing devin/skills) refuses deploy (creating NO directories in Profile C) and refuses remove while keeping Profile A's receipt installed
     await rm(configLink)
     await symlink('dotfiles/profile-c/.config', configLink)
+    await assert.rejects(
+      () => deployDevinSkill(extV1, storageRoot, homeRoot, optIn),
+      /Devin Desktop skill destination changed:/,
+    )
+    assert.equal(existsSync(join(profileCConfig, 'devin')), false)
     await assert.rejects(
       () => removeManagedDevinSkill(storageRoot, homeRoot, optIn),
       /Devin Desktop skill destination changed:/,
@@ -1041,6 +1060,37 @@ test(
       (await verifyManagedDevinSkill(extV1, storageRoot, homeRoot, optIn))
         .status,
       'current',
+    )
+    assert.equal(
+      (await removeManagedDevinSkill(storageRoot, homeRoot, optIn)).status,
+      'removed',
+    )
+
+    // Act & Assert (Codex [P1]): after managed removal in Profile A, switching to Profile B still refuses the non-empty user codebook/ folder, while switching to empty Profile C installs cleanly
+    await rm(configLink)
+    await symlink('dotfiles/profile-b/.config', configLink)
+    await assert.rejects(
+      () => deployDevinSkill(extV1, storageRoot, homeRoot, optIn),
+      /A codebook skill directory already exists in Devin Desktop:/,
+    )
+    assert.equal(
+      await readFile(join(profileBCodebook, 'notes.md'), 'utf8'),
+      'user notes\n',
+    )
+    await rm(configLink)
+    await symlink('dotfiles/profile-c/.config', configLink)
+    const installedInProfileC = await deployDevinSkill(
+      extV1,
+      storageRoot,
+      homeRoot,
+      optIn,
+    )
+    assert.equal(installedInProfileC.status, 'installed')
+    assert.equal(
+      existsSync(
+        join(profileCConfig, 'devin', 'skills', 'codebook', 'SKILL.md'),
+      ),
+      true,
     )
     assert.equal(
       (await removeManagedDevinSkill(storageRoot, homeRoot, optIn)).status,
