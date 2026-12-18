@@ -24,6 +24,9 @@ import { debuggerCapture } from './serverRunCapture'
 /** The entry file every script history test declares. */
 export const SCRIPT_ENTRY = 'scripts/seed.mjs'
 
+/** Start and seal bound for script history fixtures so parallel suite load never trips the 2 s production start bound. */
+const HISTORY_TEST_START_BOUND_MS = 60_000
+
 /** One step reference of a script history's learning material, as its schema defines it. */
 type ScriptStepReference =
   NodeScriptLearningMaterialContent['steps'][number]['reference'] & {}
@@ -121,6 +124,7 @@ export async function runScriptHistory(
     },
     hideRoots: script.hideRoots ?? ((text) => text),
     describeCause: String,
+    startBoundMs: HISTORY_TEST_START_BOUND_MS,
   })
   if (!('recorder' in begun)) throw new Error(begun.unavailable)
   const { recorder } = begun
@@ -146,6 +150,6 @@ export async function runScriptHistory(
   if (script.library?.observed)
     recorder.sink.libraryObserved((elapsedMs += 10), script.library.observed)
   if (script.end) recorder.sink.end((elapsedMs += 10), script.end)
-  await recorder.seal(undefined, 5_000)
+  await recorder.seal(undefined, HISTORY_TEST_START_BOUND_MS)
   return { repository, studyId: `${instanceId}_${runId}`, recorder }
 }

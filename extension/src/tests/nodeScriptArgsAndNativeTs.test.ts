@@ -67,6 +67,9 @@ import {
 
 const SOURCE_HASH = sha256(HANDLER_SOURCE_TEXT)
 
+/** Start bound for script history test runs so parallel suite load never trips the 2 s production start bound. */
+const HISTORY_TEST_START_BOUND_MS = 60_000
+
 /** Builds a `NodeScriptConfiguration` with optional `args`, `loader`, `entry`, and `sourcePath`. */
 function scriptConfig(
   overrides: Partial<NodeScriptConfiguration> = {},
@@ -1260,6 +1263,7 @@ test('startNodeScriptHistory passes hidePathRoots and preserves frame.source.nam
     args: ['s', '1', 'v'],
     hideRoots: (text) => text.replaceAll('/private/root', '<workspace>'),
     describeCause: String,
+    startBoundMs: HISTORY_TEST_START_BOUND_MS,
     run: {
       instanceId,
       runId,
@@ -1466,6 +1470,7 @@ test('short CLI args matching truncation marker keep every replay snapshot field
         args: configuration.args,
         hideRoots: (text) => text,
         describeCause: String,
+        startBoundMs: HISTORY_TEST_START_BOUND_MS,
         onFault: () => {
           onFaultCalls += 1
         },
@@ -1852,6 +1857,7 @@ test('unavailable inspection metadata stays unmasked in live view and events.jso
         args: configuration.args,
         hideRoots: (text) => text,
         describeCause: String,
+        startBoundMs: HISTORY_TEST_START_BOUND_MS,
         onFault: () => {
           onFaultCalls += 1
         },
@@ -2044,6 +2050,7 @@ async function runScriptStopAndReadHistory(options: {
         args: configuration.args,
         hideRoots: options.hideRoots ?? ((text) => text),
         describeCause: String,
+        startBoundMs: HISTORY_TEST_START_BOUND_MS,
         onFault: () => {
           onFaultCalls += 1
         },
