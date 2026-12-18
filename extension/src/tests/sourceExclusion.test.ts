@@ -41,6 +41,7 @@ test('sourceExclusion with includeComponents still enforces hidden, generated, C
     ['.svelte-kit/generated/root.svelte', 'hidden-path'],
     ['.nuxt/components/App.vue', 'hidden-path'],
     ['.astro/Layout.astro', 'hidden-path'],
+    ['.env.svelte', 'hidden-path'],
     ['src/.hidden.svelte', 'hidden-path'],
     ['node_modules/pkg/Button.vue', 'generated-or-dependency'],
     ['dist/App.svelte', 'generated-or-dependency'],
@@ -48,6 +49,7 @@ test('sourceExclusion with includeComponents still enforces hidden, generated, C
     ['config/secrets/Token.svelte', 'sensitive-name'],
     ['src/credentials.vue', 'sensitive-name'],
     ['src/private-key.astro', 'sensitive-name'],
+    ['src/id_rsa.svelte', 'sensitive-name'],
     ['src/app-lock.astro', 'lockfile'],
     ['assets/logo.png', 'unsupported-extension'],
   ]

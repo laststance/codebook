@@ -500,8 +500,8 @@ test('a route request lists Rust functions, structs, traits and macros declared 
   )
 })
 
-// Value: protects=route requests offering long `.svelte`, `.vue`, and `.astro` sources: real declarations from `<script module>`, `<script>`, `<script setup>`, and Astro frontmatter appear in `Declared in long sources:` while fake declarations in `<template>` and `<style>` are omitted; fails_when=`declaredNamesLineOf` omits `source.path` or scans SFC markup as code; why_new=Cycle 0183 Part 2; seam=a stub request function stands in for the editor model; no_claim=which symbol a real model picks
-test('a route request lists script/frontmatter declarations from long .svelte and .astro sources and omits fake template declarations', async () => {
+// Value: protects=route requests offering long `.svelte`, `.vue`, and `.astro` sources: real declarations from `<script module>`, `<script>`, `<script setup>`, and Astro frontmatter appear in `Declared in long sources:` while standalone fake declarations in bare Svelte markup, Vue `<template>`, and Astro `<main>` are omitted; fails_when=`declaredNamesLineOf` omits `source.path` or scans SFC markup as code; why_new=Cycle 0183 Part 2 + OCR review; seam=a stub request function stands in for the editor model; no_claim=which symbol a real model picks
+test('a route request lists script/frontmatter declarations from long .svelte, .vue, and .astro sources and omits fake template declarations', async () => {
   // Arrange
   const files = {
     ...SEVEN_SHORT,
@@ -516,10 +516,22 @@ test('a route request lists script/frontmatter declarations from long .svelte an
       '    return parsePanelState()',
       '  }',
       '</script>',
-      '<template>',
-      '  function fakeInSvelteTemplate() {}',
-      '</template>',
+      '<section>',
+      '  function fakeInBareSvelteMarkup() {}',
+      '</section>',
       ...Array.from({ length: 80 }, (_, index) => `<p>row ${index}</p>`),
+    ].join('\n'),
+    'src/components/Card.vue': [
+      '<script setup lang="ts">',
+      '  function renderCardHeader() {',
+      '    return "ok"',
+      '  }',
+      '  const toggleCard = () => renderCardHeader()',
+      '</script>',
+      '<template>',
+      '  function fakeInVueTemplate() {}',
+      '</template>',
+      ...Array.from({ length: 80 }, (_, index) => `<p>card ${index}</p>`),
     ].join('\n'),
     'src/pages/Guide.astro': [
       '---',
@@ -527,7 +539,9 @@ test('a route request lists script/frontmatter declarations from long .svelte an
       '  return []',
       '}',
       '---',
-      '<main>function fakeInAstroMarkup() {}</main>',
+      '<main>',
+      '  function fakeInAstroMarkup() {}',
+      '</main>',
       '<script>',
       '  function bindCopyButtons() {',
       '    return true',
@@ -539,9 +553,10 @@ test('a route request lists script/frontmatter declarations from long .svelte an
   const pageGuide = [
     {
       title: 'Components',
-      summary: 'Svelte and Astro components.',
+      summary: 'Svelte, Vue, and Astro components.',
       sources: [
         'src/components/Panel.svelte',
+        'src/components/Card.vue',
         'src/pages/Guide.astro',
         'alpha.ts',
       ],
@@ -558,7 +573,7 @@ test('a route request lists script/frontmatter declarations from long .svelte an
   // Assert
   assert.ok(
     prompt.endsWith(
-      '\nDeclared in long sources: {"src/components/Panel.svelte":["parsePanelState","commitPanelUpdate"],"src/pages/Guide.astro":["loadGuideData","bindCopyButtons"]}',
+      '\nDeclared in long sources: {"src/components/Panel.svelte":["parsePanelState","commitPanelUpdate"],"src/components/Card.vue":["renderCardHeader","toggleCard"],"src/pages/Guide.astro":["loadGuideData","bindCopyButtons"]}',
     ),
   )
 })

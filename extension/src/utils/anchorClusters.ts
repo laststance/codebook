@@ -163,6 +163,7 @@ function distinctRouteIdentifierCount(
  * @param lines - Complete verified source, indexed from zero.
  * @param anchors - The anchors that match a route identifier (every anchor when the reply named none), best first.
  * @param priorityTerms - The identifiers the route reply named, lowercased; empty when the question alone ranked the lines.
+ * @param componentScope - Optional SFC file path or pre-extracted script blocks scoping enclosing-function lookups to executable script/frontmatter blocks.
  * @returns One entry per long function holding at least one anchor, ranked.
  * @example
  * longFunctionWindowsOf(['function load() {', ...fortyOneStatements, '}'], [20, 25], ['step'])

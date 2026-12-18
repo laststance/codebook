@@ -520,13 +520,163 @@ async function wikiDepthShortfallsOf(manifest, indexedSources, citedTextsOf, tex
 }
 /** How many imported names, and how many of a package's pages, one sentence of {@link workspaceShortfallOf} names. */
 const WORKSPACE_MAX_NAMED = 3;
-/** A string literal (group 1, kept), a regular-expression literal or a comment (both blanked) of JavaScript or TypeScript text, so {@link moduleTextOf} drops comments without reading into strings or patterns: a commented-out import is no import, a comment inside an import's braces hides none of its names, and a pattern such as `/[/*]/` opens no comment. A regular-expression literal is recognised after an operator (an arrow's `=>` and a comparison's `>` included), a bracket, `return` or a line start. Every match always succeeds and moves on: an unclosed string runs to the end of its line, an unclosed template or block comment to the end of the text, so the scan is linear however many quotes a line holds. */
-const COMMENT_OR_STRING = /("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)|\/(?<=(?:^|[\r\n]|[=(,:;!&|?{}[>+*%^~-]|\b(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do))[ \t]*\/)(?![*/])(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\\r\n[])+\/[a-z]*|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
-/** A code file's text as {@link MODULE_STATEMENT}, {@link BOUND_LOAD} and {@link LOAD_EXPRESSION} read it: comments removed ({@link COMMENT_OR_STRING}), each string literal replaced by a numbered token `'N'` whose text `literals[N]` keeps, and every whitespace run one space. A statement written across lines reads as one line, a long run of spaces costs one step, and import text inside a string (a code sample, a generator's template) is no statement. Called by {@link moduleStatementsOf}. @example moduleTextOf("import {\n  a, // note\n  b\n} from 'x'") // => { code: "import { a, b } from '0'", literals: ['x'] } */
+/** Punctuation characters that directly allow a following `/` to open a JS regex literal (or `<` to open a JSX element inside `{...}`); `)` and `]` stay excluded so `fn() / 2` and `a[0] / 2` stay division, while `+`, `-`, and `!` are checked separately to reject postfix `++`/`--` and TypeScript postfix non-null `!`. */
+const JS_REGEX_PREFIX_PUNCT = new Set(['=', '(', ',', ':', ';', '&', '|', '?', '{', '}', '[', '>', '*', '%', '^', '~', '\n', '\r']);
+/** JS/TS keywords that directly allow a following `/` to open a regex literal (including `default` for `export default /re/`). */
+const JS_REGEX_PREFIX_KEYWORDS = new Set(['return', 'case', 'throw', 'yield', 'await', 'typeof', 'void', 'delete', 'in', 'of', 'instanceof', 'new', 'else', 'do', 'default']);
+/** Sticky single- or double-quoted JS string literal allowing LF and CRLF line continuations (`\\\n`, `\\\r\n`) while stopping before unescaped line breaks. */
+const JS_QUOTED_STRING = /"(?:\\(?:\r\n|[\s\S])|[^"\\\r\n])*"?|'(?:\\(?:\r\n|[\s\S])|[^'\\\r\n])*'?/y;
+/** Creates per-scan failure state for {@link scanSingleLineRegex} so repeated unclosed regexes such as `= /[` finish in O(n) time. */
+const createRegexScanCache = () => ({ lineEnd: -1, classes: [], classCursor: 0 });
+/** Whether a character terminates a single-line JS regex literal (`\n`, `\r`, or EOF). */
+const isJsLineEnd = ch => ch === undefined || ch === '\n' || ch === '\r';
+/** Walks backwards from `pos` over ASCII spaces and tabs. Called by {@link canStartJsRegexAt} and {@link isRegexPrefixKeywordAt}. */
+function skipHorizontalSpaceBack(text, pos) {
+  let back = pos;
+  while (back >= 0 && (text[back] === ' ' || text[back] === '\t')) back -= 1;
+  return back;
+}
+/** Whether an identifier ending at `back` is a standalone JS regex-prefix keyword, rejecting `$`-prefixed names (`$in`, `$new`) and member access (`metrics.in`, `stats.new`, `a?.of`) while still allowing spread (`...`). Called by {@link canStartJsRegexAt}. */
+function isRegexPrefixKeywordAt(text, back) {
+  if (!/[A-Za-z]/.test(text[back])) return false;
+  let start = back;
+  while (start > 0 && /[\w$]/.test(text[start - 1])) start -= 1;
+  if (!JS_REGEX_PREFIX_KEYWORDS.has(text.slice(start, back + 1))) return false;
+  const before = skipHorizontalSpaceBack(text, start - 1);
+  if (before < 0 || text[before] !== '.') return true;
+  // Allow spread `...` before a keyword, but reject single-dot member access (`metrics.in`, `a?.of`).
+  return text.slice(Math.max(0, before - 2), before + 1) === '...';
+}
+/** Whether `/` at `pos` sits in a token position that can open a JS regex literal rather than division: accepts start-of-file, line start, regex-prefix punctuation (excluding `)`/`]`, postfix `++`/`--`, and TypeScript postfix non-null `!`), and standalone regex-prefix keywords (including `default`, excluding `$in` and member access `obj.in`). Also used to recognise JSX opening tags inside `{...}` markup expressions. Called by {@link scanSingleLineRegex} and {@link stepSfcMarkupExpr}. */
+function canStartJsRegexAt(text, pos) {
+  const back = skipHorizontalSpaceBack(text, pos - 1);
+  if (back < 0) return true;
+  const prev = text[back];
+  if (JS_REGEX_PREFIX_PUNCT.has(prev)) return true;
+  if (prev === '+' || prev === '-') return text[back - 1] !== prev;
+  if (prev === '!') return back === 0 || !/[\w$)\]]/.test(text[back - 1]);
+  return isRegexPrefixKeywordAt(text, back);
+}
+/** Step width for one non-delimiter character in a single-line regex literal (2 for a valid `\` escape, 1 otherwise). Called by {@link findRegexClassClose}, {@link scanRegexInsideFailedClass}, and {@link scanRegexFreshLine}. */
+const regexStepWidth = (text, pos) => (text[pos] === '\\' && !isJsLineEnd(text[pos + 1]) ? 2 : 1);
+/** Advances past trailing ASCII lowercase regex flags after a closing `/`. Called by {@link scanRegexInsideFailedClass} and {@link scanRegexFreshLine}. */
+function consumeRegexFlags(text, pos) {
+  let end = pos;
+  while (end < text.length && text[end] >= 'a' && text[end] <= 'z') end += 1;
+  return end;
+}
+/** Saves failed-line `[...]` character-class bounds in `cache` so later `/` candidates on the same line finish in O(1). Called by {@link scanRegexFreshLine}. */
+function recordRegexFail(cache, lineEnd, classes) {
+  cache.lineEnd = lineEnd;
+  cache.classes = classes;
+  cache.classCursor = 0;
+  return -1;
+}
+/** Finds the closing `]` of a regex character class starting at `start` before line end, returning `{ close }` or `{ failedAt }`. Called by {@link scanRegexFreshLine}. */
+function findRegexClassClose(text, start) {
+  for (let i = start; i < text.length; ) {
+    const ch = text[i];
+    if (isJsLineEnd(ch)) return { failedAt: i };
+    if (ch === ']') return { close: i };
+    i += regexStepWidth(text, i);
+  }
+  return { failedAt: text.length };
+}
+/** Scans a candidate regex starting inside a `[...]` span from an earlier failed scan on the same line, stopping at the first `/`, `[`, or span end so every character is checked at most once. Called by {@link scanSingleLineRegex}. */
+function scanRegexInsideFailedClass(text, pos, classEnd) {
+  for (let i = pos + 1; i < classEnd; ) {
+    const ch = text[i];
+    if (ch === '[') return -1;
+    if (ch === '/') return consumeRegexFlags(text, i + 1);
+    i += regexStepWidth(text, i);
+  }
+  return -1;
+}
+/** Scans a single-line regex literal on a line with no recorded failure yet, caching visited `[...]` spans on failure for O(n) worst-case time. Called by {@link scanSingleLineRegex}. */
+function scanRegexFreshLine(text, pos, cache) {
+  const classes = [];
+  for (let i = pos + 1; i < text.length; ) {
+    const ch = text[i];
+    if (isJsLineEnd(ch)) return recordRegexFail(cache, i, classes);
+    if (ch === '/') return consumeRegexFlags(text, i + 1);
+    if (ch === '[') {
+      const span = findRegexClassClose(text, i + 1);
+      if (span.close === undefined) return recordRegexFail(cache, span.failedAt, [...classes, [i, span.failedAt]]);
+      classes.push([i, span.close]);
+      i = span.close + 1;
+      continue;
+    }
+    i += regexStepWidth(text, i);
+  }
+  return recordRegexFail(cache, text.length, classes);
+}
+/** Scans a single-line JS regex literal starting at `pos` in O(n) amortized time across a file, returning its end offset (after flags) or `-1`. Called by {@link advanceJsSlashToken}. */
+function scanSingleLineRegex(text, pos, cache) {
+  if (!canStartJsRegexAt(text, pos)) return -1;
+  if (pos >= cache.lineEnd) return scanRegexFreshLine(text, pos, cache);
+  while (cache.classCursor < cache.classes.length && cache.classes[cache.classCursor][1] <= pos) cache.classCursor += 1;
+  const active = cache.classes[cache.classCursor];
+  if (!active || pos <= active[0]) return -1;
+  return scanRegexInsideFailedClass(text, pos, active[1]);
+}
+/** Advances past a JS `//` line comment, `/* ... *\/` block comment, or single-line regex literal starting at `pos` (`text[pos] === '/'`), or returns `-1` when `/` is division. Called by {@link advanceNonTemplateJsToken} and {@link moduleTokenAt}. */
+function advanceJsSlashToken(text, pos, regexCache) {
+  const next = text[pos + 1];
+  if (next === '/') {
+    const nl = text.indexOf('\n', pos + 2);
+    return nl >= 0 ? nl : text.length;
+  }
+  if (next === '*') {
+    const close = text.indexOf('*/', pos + 2);
+    return close >= 0 ? close + 2 : text.length;
+  }
+  return scanSingleLineRegex(text, pos, regexCache);
+}
+/** Advances past a non-template JS token (single/double-quoted string with LF/CRLF line continuations, line/block comment, or regex literal) at `pos`, or returns `-1`. Called by {@link stepSfcTemplateExpr} and {@link advanceSfcJsToken}. */
+function advanceNonTemplateJsToken(text, pos, regexCache) {
+  const ch = text[pos];
+  if (ch === '"' || ch === "'") {
+    JS_QUOTED_STRING.lastIndex = pos;
+    return JS_QUOTED_STRING.exec(text) ? JS_QUOTED_STRING.lastIndex : pos + 1;
+  }
+  if (ch === '/') return advanceJsSlashToken(text, pos, regexCache);
+  return -1;
+}
+/** Records one quoted or substitution-free template literal in `literals` and returns its `'N'` placeholder. Called by {@link moduleTokenAt}. */
+function pushModuleLiteral(raw, literals) {
+  const inner = raw.slice(1, raw.length > 1 && raw.at(-1) === raw[0] ? -1 : undefined);
+  return `'${literals.push(inner) - 1}'`;
+}
+/** Consumes one JS string, template literal, comment, or regex literal starting at `pos` for {@link moduleTextOf}, returning `{ end, replacement }` or `undefined` when `/` is division. Keeps static quoted/no-substitution literals in `literals` and blanks comments, regexes, and interpolated templates (`${...}`) so nested backticks, quotes, or `/*` inside `${...}` never corrupt following imports. */
+function moduleTokenAt(text, pos, literals, regexCache) {
+  const ch = text[pos];
+  if (ch === '"' || ch === "'") {
+    JS_QUOTED_STRING.lastIndex = pos;
+    const end = JS_QUOTED_STRING.exec(text) ? JS_QUOTED_STRING.lastIndex : pos + 1;
+    return { end, replacement: pushModuleLiteral(text.slice(pos, end), literals) };
+  }
+  if (ch === '`') {
+    const end = advanceSfcTemplate(text, pos, regexCache);
+    const raw = text.slice(pos, end);
+    return { end, replacement: raw.includes('${') ? ' ' : pushModuleLiteral(raw, literals) };
+  }
+  const end = advanceJsSlashToken(text, pos, regexCache);
+  return end >= 0 ? { end, replacement: ' ' } : undefined;
+}
+/** A code file's text as {@link MODULE_STATEMENT}, {@link BOUND_LOAD} and {@link LOAD_EXPRESSION} read it: comments, regular-expression literals, and interpolated template literals removed ({@link moduleTokenAt}), each quoted or substitution-free template literal replaced by a numbered token `'N'` whose text `literals[N]` keeps, and every whitespace run one space. Single- and double-quoted strings allow LF and CRLF line continuations (`\\\n`, `\\\r\n`), template literals use {@link advanceSfcTemplate} so nested `${...}` expressions never terminate on inner backticks, and regex literals follow {@link canStartJsRegexAt} in linear O(n) time. Called by {@link moduleStatementsOf}. @example moduleTextOf("import {\n  a, // note\n  b\n} from 'x'") // => { code: "import { a, b } from '0'", literals: ['x'] } */
 function moduleTextOf(text) {
-  const literals = [];
-  const code = text.replace(COMMENT_OR_STRING, (comment, literal) => (literal === undefined ? ' ' : `'${literals.push(literal.slice(1, literal.length > 1 && literal.at(-1) === literal[0] ? -1 : undefined)) - 1}'`)).replace(/\s+/g, ' ');
-  return { code, literals };
+  const literals = [], parts = [], regexCache = createRegexScanCache();
+  const tokenStart = /["'`/]/g;
+  let cursor = 0;
+  for (let match = tokenStart.exec(text); match; match = tokenStart.exec(text)) {
+    const token = moduleTokenAt(text, match.index, literals, regexCache);
+    if (!token) continue;
+    parts.push(text.slice(cursor, match.index), token.replacement);
+    cursor = token.end;
+    tokenStart.lastIndex = cursor;
+  }
+  parts.push(text.slice(cursor));
+  return { code: parts.join('').replace(/\s+/g, ' '), literals };
 }
 /** A static `import` or `export … from` statement in {@link moduleTextOf} text: group 1 is `type ` for a type-only statement, group 2 the clause (default name, `{ … }` names, `* as` name), group 3 the string token of the module specifier. The clause holds only names, spaces, commas, braces and `*`, never another `import` or `export` keyword, and at most 2,000 characters: a declaration (`export function f() {…}`) or an `export { … }` without `from` never reaches a later statement's `from`, and a clause that never meets `from` stops after a bounded number of steps. A side-effect import (`import 'x'`) and a dynamic `import()` have no clause and do not match; {@link BOUND_LOAD} and {@link LOAD_EXPRESSION} read dynamic imports. */
 const MODULE_STATEMENT = /\b(?:import|export) ?(type )?((?:(?!\b(?:import|export)\b)[\w$ ,{}*]){1,2000}?) ?\bfrom ?'(\d+)'/g;
@@ -588,20 +738,33 @@ const RUST_TEST_OR_BENCH_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|__t
 const COMPONENT_FILE = /\.(?:vue|svelte|astro)$/i;
 /** An Astro component file, which may open with a leading `--- ... ---` frontmatter code block before its markup and `<script>` elements. */
 const ASTRO_FILE = /\.astro$/i;
+/** A Vue component file, whose markup interpolation uses `{{ ... }}` rather than single `{ ... }`. */
+const VUE_FILE = /\.vue$/i;
 /** Leading Astro frontmatter opening fence (`---`), allowing an optional UTF-8 BOM and leading blank lines. */
 const ASTRO_OPEN_FENCE = /^(?:\uFEFF)?(?:[ \t]*\r?\n)*[ \t]*---[ \t]*(?:\r?\n|$)/;
 /** Sticky Astro frontmatter closing fence (`---`) tested only at physical line starts outside JS strings, templates, regexes and comments. */
 const ASTRO_CLOSE_FENCE = /[ \t]*---[ \t]*(?=\r?\n|$)/y;
-/** Sticky non-template JS token inside SFC script/frontmatter blocks: single/double string, line/block comment, or regex literal (excluding `)` and `]` from regex prefixes so `a[0] / 2` stays division). */
-const SFC_JS_TOKEN = /"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|\/(?<=(?:^|[\r\n]|[=(,:;!&|?{}[>+*%^~-]|\b(?:return|case|throw|yield|await|typeof|void|delete|in|of|instanceof|new|else|do))[ \t]*\/)(?![*/])(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\\r\n[])+\/[a-z]*/y;
-/** Sticky ASCII HTML tag name followed by a legal tag-name boundary (`>`, `/` or whitespace). */
-const SFC_TAG_NAME = /([A-Za-z][A-Za-z0-9:_-]*)(?=[\s/>])/y;
-/** Sticky closing `</script>` or `</style>` tag matcher. */
+/** Sticky ASCII HTML or dotted component tag name (e.g. `Code.Example`) followed by a legal tag-name boundary (`>`, `/` or whitespace). */
+const SFC_TAG_NAME = /([A-Za-z][A-Za-z0-9:_-]*(?:\.[A-Za-z0-9_$-]+)*)(?=[\s/>])/y;
+/** Sticky HTML/JSX closing tag matcher (including dotted names and empty JSX fragments `</>`). */
+const SFC_CLOSE_TAG = /<\/(?:([A-Za-z][A-Za-z0-9:_-]*(?:\.[A-Za-z0-9_$-]+)*)\s*)?>/y;
+/** Sticky closing `</script>` tag matcher. */
 const SFC_CLOSE_SCRIPT = /<\/script\s*>/iy;
-const SFC_CLOSE_STYLE = /<\/style\s*>/gi;
+/** Raw-text and RCDATA elements (`<style>`, `<textarea>`, `<title>`) whose bodies cannot hold child HTML tags, mapped to their closing-tag matchers. */
+const SFC_RAW_CLOSE_TAGS = new Map([
+  ['style', /<\/style\s*>/gi],
+  ['textarea', /<\/textarea\s*>/gi],
+  ['title', /<\/title\s*>/gi],
+]);
+/** HTML void elements that never take a closing tag (so they do not open JSX children mode inside `{...}` expressions). */
+const SFC_VOID_ELEMENTS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+/** Sticky Svelte block closer (`{/if}`, `{/each}`, `{/await}`, `{/key}`, `{/snippet}`) so its leading `/` never opens a JS regex literal. */
+const SFC_SVELTE_CLOSE_BLOCK = /\{\s*\/[A-Za-z_][A-Za-z0-9_]*\s*\}/y;
+/** Sticky attribute separator (`whitespace` or `/`) and attribute name matchers for {@link readNextSfcAttr}. */
+const SFC_ATTR_SEP = /[\s/]*/y;
+const SFC_ATTR_NAME = /[^\s=/{'"]+/y;
 /** `<script type="…">` attribute values that hold executable JS/TS rather than JSON-LD, import maps or data. */
 const SFC_EXECUTABLE_SCRIPT_TYPES = new Set(['', 'module', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript', 'text/typescript', 'application/typescript']);
-const SFC_SCRIPT_TYPE_ATTR = /(?:^|[\s/])type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
 /** A Rust source file, scanned against Cargo workspace crates rather than npm packages. */
 const RUST_FILE = /\.rs$/i;
 /** A TOML table or array-of-tables header (`[package]`, `[lib]`, `[[bin]]`, `[dependencies]`) in a `Cargo.toml` file. */
@@ -1597,18 +1760,20 @@ async function cargoWorkspaceImportsOf(crates, workspaceScopes, codeFiles, textO
 }
 /** Replaces non-newline characters of a skipped SFC markup slice with nothing so every remaining script line keeps its exact 1-based physical line number. Called by {@link scriptTextOf}. */
 const keepLineBreaks = slice => slice.replace(/[^\n]/g, '');
-/** Advances one character inside template-text mode of an SFC JS template literal. Called by {@link advanceSfcTemplate}. */
+/** Width of a backslash escape in template text (`3` for `\\\r\n`, `2` otherwise). Called by {@link stepSfcTemplateBody}. */
+const templateEscapeWidth = (text, pos) => (text[pos + 1] === '\r' && text[pos + 2] === '\n' ? 3 : 2);
+/** Advances one character inside template-text mode of a JS template literal (handling LF/CRLF escapes, nested backticks, and `${` openings). Called by {@link advanceSfcTemplate}. */
 function stepSfcTemplateBody(text, pos, exprDepths) {
   const ch = text[pos];
-  if (ch === '\\') return { pos: pos + 2, inTemplate: true, done: false };
-  if (ch === '`') return exprDepths.length ? { pos: pos + 1, inTemplate: false, done: false } : { pos: pos + 1, inTemplate: true, done: true };
+  if (ch === '\\') return { pos: pos + templateEscapeWidth(text, pos), inTemplate: true, done: false };
+  if (ch === '`') return { pos: pos + 1, inTemplate: !exprDepths.length, done: !exprDepths.length };
   if (ch === '$' && text[pos + 1] === '{') { exprDepths.push(1); return { pos: pos + 2, inTemplate: false, done: false }; }
   return { pos: pos + 1, inTemplate: true, done: false };
 }
-/** Advances one step inside `${ ... }` expression mode of an SFC JS template literal. Called by {@link advanceSfcTemplate}. */
-function stepSfcTemplateExpr(text, pos, exprDepths) {
-  SFC_JS_TOKEN.lastIndex = pos;
-  if (SFC_JS_TOKEN.exec(text)) return { pos: SFC_JS_TOKEN.lastIndex, inTemplate: false };
+/** Advances one step inside `${ ... }` expression mode of a JS template literal, skipping nested strings, comments, regexes, and backticks in linear time. Called by {@link advanceSfcTemplate}. */
+function stepSfcTemplateExpr(text, pos, exprDepths, regexCache) {
+  const skipped = advanceNonTemplateJsToken(text, pos, regexCache);
+  if (skipped >= 0) return { pos: skipped, inTemplate: false };
   const ch = text[pos];
   if (ch === '`') return { pos: pos + 1, inTemplate: true };
   if (ch === '{') { exprDepths[exprDepths.length - 1] += 1; return { pos: pos + 1, inTemplate: false }; }
@@ -1618,33 +1783,27 @@ function stepSfcTemplateExpr(text, pos, exprDepths) {
   }
   return { pos: pos + 1, inTemplate: false };
 }
-/** Advances past a JS template literal starting at `start` (handling nested `${...}` expressions and nested backticks) in linear time. Called by {@link advanceSfcJsToken}. */
-function advanceSfcTemplate(text, start) {
+/** Advances past a JS template literal starting at `start` (handling nested `${...}` expressions and nested backticks) in linear time. Called by {@link moduleTokenAt} and {@link advanceSfcJsToken}. */
+function advanceSfcTemplate(text, start, regexCache = createRegexScanCache()) {
   const exprDepths = [];
   let inTemplate = true, pos = start + 1;
   while (pos < text.length) {
-    if (inTemplate) {
-      const step = stepSfcTemplateBody(text, pos, exprDepths);
-      if (step.done) return step.pos;
-      pos = step.pos; inTemplate = step.inTemplate;
-    } else {
-      const step = stepSfcTemplateExpr(text, pos, exprDepths);
-      pos = step.pos; inTemplate = step.inTemplate;
-    }
+    const step = inTemplate ? stepSfcTemplateBody(text, pos, exprDepths) : stepSfcTemplateExpr(text, pos, exprDepths, regexCache);
+    if (step.done) return step.pos;
+    pos = step.pos; inTemplate = step.inTemplate;
   }
   return text.length;
 }
-/** Advances past a JS string, template literal, comment or regex literal at `pos`, or returns `-1` when `pos` does not start one. Called by {@link sliceAstroFrontmatter}, {@link findSfcScriptClose} and {@link skipSfcBraces}. */
-function advanceSfcJsToken(text, pos) {
-  if (text[pos] === '`') return advanceSfcTemplate(text, pos);
-  SFC_JS_TOKEN.lastIndex = pos;
-  return SFC_JS_TOKEN.exec(text) ? SFC_JS_TOKEN.lastIndex : -1;
+/** Advances past a JS string, template literal, comment or regex literal at `pos`, or returns `-1` when `pos` does not start one. Called by {@link sliceAstroFrontmatter}, {@link findSfcScriptClose}, {@link skipSfcBraces}, and {@link stepSfcMarkupExpr}. */
+function advanceSfcJsToken(text, pos, regexCache) {
+  if (text[pos] === '`') return advanceSfcTemplate(text, pos, regexCache);
+  return advanceNonTemplateJsToken(text, pos, regexCache);
 }
-/** Advances past balanced `{ ... }` inside an opening SFC HTML tag attribute so `>` inside expressions never ends the tag early. Called by {@link scanSfcOpenTagEnd}. */
-function skipSfcBraces(text, start) {
+/** Advances past balanced `{ ... }` inside an opening SFC HTML tag attribute so `>` inside expressions never ends the tag early. Called by {@link advanceSfcTagAttr}, {@link readSfcAttrValue}, and {@link readNextSfcAttr}. */
+function skipSfcBraces(text, start, regexCache) {
   let depth = 1, pos = start + 1;
   while (pos < text.length) {
-    const next = advanceSfcJsToken(text, pos);
+    const next = advanceSfcJsToken(text, pos, regexCache);
     if (next >= 0) { pos = next; continue; }
     if (text[pos] === '{') depth += 1;
     else if (text[pos] === '}' && --depth === 0) return pos + 1;
@@ -1659,42 +1818,90 @@ function isSfcAttributeQuote(text, pos) {
   return back >= 0 && text[back] === '=';
 }
 /** Advances past a `=`-preceded quoted attribute value or balanced `{ ... }` expression inside an opening SFC tag; returns `-1` for an unclosed quote and `0` when `pos` opens neither. Called by {@link scanSfcOpenTagEnd}. */
-function advanceSfcTagAttr(text, pos) {
+function advanceSfcTagAttr(text, pos, regexCache) {
   const ch = text[pos];
-  if (ch === '{') return skipSfcBraces(text, pos);
+  if (ch === '{') return skipSfcBraces(text, pos, regexCache);
   if ((ch !== '"' && ch !== "'") || !isSfcAttributeQuote(text, pos)) return 0;
   const close = text.indexOf(ch, pos + 1);
   return close >= 0 ? close + 1 : -1;
 }
-/** Scans an opening SFC HTML tag after its tag name without backtracking: returns `{ end }` on `>`, `{ interrupted }` on an unquoted `<` or bare `}`, or `{ eof: true }`. Called by {@link stepSfcOpenTag}. */
-function scanSfcOpenTagEnd(text, start) {
+/** Returns the interrupt offset when `pos` inside an opening tag hits an unquoted `<`, bare `}`, or bare `&&`/`||`, or `-1` otherwise. Called by {@link scanSfcOpenTagEnd}. */
+function openTagInterruptAt(text, pos) {
+  const ch = text[pos];
+  if (ch === '<' || ch === '}') return pos;
+  if ((ch === '&' && text[pos + 1] === '&') || (ch === '|' && text[pos + 1] === '|')) return pos + 2;
+  return -1;
+}
+/** Scans an opening SFC HTML tag after its tag name without backtracking: returns `{ end }` on `>`, `{ interrupted }` on an unquoted `<`, bare `}`, or bare `&&`/`||`, or `{ eof: true }`. Called by {@link stepSfcOpenTag}. */
+function scanSfcOpenTagEnd(text, start, regexCache) {
   for (let pos = start; pos < text.length; ) {
-    const attrEnd = advanceSfcTagAttr(text, pos);
+    const attrEnd = advanceSfcTagAttr(text, pos, regexCache);
     if (attrEnd < 0) return { eof: true };
     if (attrEnd > 0) { pos = attrEnd; continue; }
-    const ch = text[pos];
-    if (ch === '>') return { end: pos + 1 };
-    if (ch === '<') return { interrupted: pos };
-    if (ch === '}') return { interrupted: pos + 1 };
+    if (text[pos] === '>') return { end: pos + 1 };
+    const interrupted = openTagInterruptAt(text, pos);
+    if (interrupted >= 0) return { interrupted };
     pos += 1;
   }
   return { eof: true };
 }
-/** Reports whether a `<script>` element's attributes hold executable JS/TS rather than data (`application/ld+json`, `importmap`, etc.). Called by {@link extractSfcScripts}. */
-function isExecutableSfcScript(attributes) {
-  const match = SFC_SCRIPT_TYPE_ATTR.exec(attributes);
-  if (!match) return true;
-  const raw = (match[1] ?? match[2] ?? match[3] ?? '').split(';')[0].trim().toLowerCase();
-  return SFC_EXECUTABLE_SCRIPT_TYPES.has(raw);
+/** Advances `pos` past ASCII whitespace. Called by {@link readSfcAttrValue} and {@link readNextSfcAttr}. */
+function skipAsciiSpace(text, pos) {
+  let cursor = pos;
+  while (cursor < text.length && /\s/.test(text[cursor])) cursor += 1;
+  return cursor;
 }
-/** Finds the closing `</script>` tag starting from `contentStart`, ignoring `</script>` inside JS strings, templates, regexes and comments. Called by {@link extractSfcScripts}. */
-function findSfcScriptClose(text, contentStart) {
+/** Reads one HTML/SFC attribute value starting after `=`, skipping quoted (`"..."`, `'...'`), braced (`{...}`, returned as `undefined` dynamic value), or unquoted text in linear time. Called by {@link readNextSfcAttr}. */
+function readSfcAttrValue(attributes, start, regexCache) {
+  const pos = skipAsciiSpace(attributes, start), ch = attributes[pos];
+  if (ch === '"' || ch === "'") {
+    const close = attributes.indexOf(ch, pos + 1);
+    return close < 0
+      ? { value: attributes.slice(pos + 1), nextPos: attributes.length }
+      : { value: attributes.slice(pos + 1, close), nextPos: close + 1 };
+  }
+  if (ch === '{') return { value: undefined, nextPos: skipSfcBraces(attributes, pos, regexCache) };
+  let end = pos;
+  while (end < attributes.length && !/\s/.test(attributes[end])) end += 1;
+  return { value: attributes.slice(pos, end), nextPos: end };
+}
+/** Reads one top-level HTML/SFC attribute (ASCII-lowercased name and optional value) from `attributes` starting at `start`, skipping whitespace, `/` separators, and bare `{...}` spreads. Called by {@link isExecutableSfcScript}. */
+function readNextSfcAttr(attributes, start, regexCache) {
+  SFC_ATTR_SEP.lastIndex = start;
+  SFC_ATTR_SEP.exec(attributes);
+  const pos = SFC_ATTR_SEP.lastIndex;
+  if (pos >= attributes.length) return undefined;
+  if (attributes[pos] === '{') return { name: '', value: undefined, nextPos: skipSfcBraces(attributes, pos, regexCache) };
+  SFC_ATTR_NAME.lastIndex = pos;
+  const nameMatch = SFC_ATTR_NAME.exec(attributes);
+  if (!nameMatch) return { name: '', value: undefined, nextPos: pos + 1 };
+  const name = wikiAsciiLowerCase(nameMatch[0]);
+  const afterName = skipAsciiSpace(attributes, SFC_ATTR_NAME.lastIndex);
+  if (attributes[afterName] !== '=') return { name, value: '', nextPos: afterName };
+  const parsed = readSfcAttrValue(attributes, afterName + 1, regexCache);
+  return { name, value: parsed.value, nextPos: parsed.nextPos };
+}
+/** Reports whether a `<script>` element's top-level attributes hold executable inline JS/TS: rejects any top-level `src` attribute and checks only the first static top-level `type` attribute (normalized before `;` and ASCII-lowercased), skipping quoted and `{...}` attribute values. Called by {@link sliceSfcScriptElement}. */
+function isExecutableSfcScript(attributes) {
+  const regexCache = createRegexScanCache();
+  let firstType;
+  for (let pos = 0; pos < attributes.length; ) {
+    const attr = readNextSfcAttr(attributes, pos, regexCache);
+    if (!attr) break;
+    pos = attr.nextPos;
+    if (attr.name === 'src') return false;
+    if (attr.name === 'type' && firstType === undefined && attr.value !== undefined) firstType = attr.value;
+  }
+  if (firstType === undefined) return true;
+  return SFC_EXECUTABLE_SCRIPT_TYPES.has(wikiAsciiLowerCase(firstType.split(';')[0].trim()));
+}
+/** Finds the closing `</script>` tag starting from `contentStart`, ignoring `</script>` inside JS strings, templates, regexes and comments. Called by {@link sliceSfcScriptElement}. */
+function findSfcScriptClose(text, contentStart, regexCache) {
   for (let pos = contentStart; pos < text.length; ) {
-    const next = advanceSfcJsToken(text, pos);
+    const next = advanceSfcJsToken(text, pos, regexCache);
     if (next >= 0) { pos = next; continue; }
     SFC_CLOSE_SCRIPT.lastIndex = pos;
-    const closed = SFC_CLOSE_SCRIPT.exec(text);
-    if (closed) return { contentEnd: pos, afterTag: SFC_CLOSE_SCRIPT.lastIndex };
+    if (SFC_CLOSE_SCRIPT.exec(text)) return { contentEnd: pos, afterTag: SFC_CLOSE_SCRIPT.lastIndex };
     pos += 1;
   }
   return { contentEnd: text.length, afterTag: text.length };
@@ -1711,84 +1918,223 @@ function astroCloseFenceEnd(text, pos) {
 function sliceAstroFrontmatter(text) {
   const open = ASTRO_OPEN_FENCE.exec(text);
   if (!open) return { chunk: '', nextPos: 0 };
-  const start = open[0].length;
+  const start = open[0].length, regexCache = createRegexScanCache();
   for (let pos = start; pos < text.length; ) {
     const afterFence = pos === start || text[pos - 1] === '\n' ? astroCloseFenceEnd(text, pos) : -1;
     if (afterFence >= 0) return { chunk: keepLineBreaks(open[0]) + text.slice(start, pos) + keepLineBreaks(text.slice(pos, afterFence)), nextPos: afterFence };
-    const next = advanceSfcJsToken(text, pos);
+    const next = advanceSfcJsToken(text, pos, regexCache);
     pos = next >= 0 ? next : pos + 1;
   }
   return { chunk: keepLineBreaks(open[0]) + text.slice(start), nextPos: text.length };
 }
-/** Slices one executable or non-JS `<script>` element for {@link dispatchSfcOpenTag}, emitting `;` when an executable block closes without a newline so same-line `<script>` blocks never glue tokens together. */
-function sliceSfcScriptElement(text, lt, afterName, openEnd, templateDepth) {
-  const { contentEnd, afterTag } = findSfcScriptClose(text, openEnd);
-  const executable = isExecutableSfcScript(text.slice(afterName, openEnd - 1));
+/** Slices one `<script>` element for {@link dispatchSfcOpenTag}: always advances past `</script>` (even inside `<template>` so inner `</template>` text never decrements `templateDepth`), collecting its body only when at top level (`templateDepth === 0`) with executable attributes and emitting `;` when an executable block closes without a newline. */
+function sliceSfcScriptElement(text, lt, afterName, openEnd, templateDepth, regexCache) {
+  const { contentEnd, afterTag } = findSfcScriptClose(text, openEnd, regexCache);
+  const executable = templateDepth === 0 && isExecutableSfcScript(text.slice(afterName, openEnd - 1));
   const body = executable ? text.slice(openEnd, contentEnd) : keepLineBreaks(text.slice(openEnd, contentEnd));
   const closeBreaks = keepLineBreaks(text.slice(contentEnd, afterTag));
   const closeSep = executable && !closeBreaks ? ';' : closeBreaks;
   return { chunk: keepLineBreaks(text.slice(lt, openEnd)) + body + closeSep, nextPos: afterTag, templateDepth };
 }
-/** Applies tag-specific handling (`<template>`, `<style>`, `<script>`, or ordinary element) once {@link stepSfcOpenTag} has found a complete opening tag. */
-function dispatchSfcOpenTag(text, lt, tagName, afterName, openEnd, templateDepth) {
+/** Applies tag-specific handling (`<script>`, raw RCDATA `<style>`/`<textarea>`/`<title>`, `<template>`, or ordinary element) once {@link stepSfcOpenTag} has found a complete opening tag. */
+function dispatchSfcOpenTag(text, lt, tagName, afterName, openEnd, templateDepth, regexCache) {
   const selfClosing = text.slice(afterName, openEnd - 1).trimEnd().endsWith('/');
   if (selfClosing) return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth };
-  if (tagName === 'template') return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth: templateDepth + 1 };
-  if (tagName === 'style') {
-    SFC_CLOSE_STYLE.lastIndex = openEnd;
-    const afterStyle = SFC_CLOSE_STYLE.exec(text) ? SFC_CLOSE_STYLE.lastIndex : text.length;
-    return { chunk: keepLineBreaks(text.slice(lt, afterStyle)), nextPos: afterStyle, templateDepth };
+  if (tagName === 'script') return sliceSfcScriptElement(text, lt, afterName, openEnd, templateDepth, regexCache);
+  const rawClose = SFC_RAW_CLOSE_TAGS.get(tagName);
+  if (rawClose) {
+    rawClose.lastIndex = openEnd;
+    const afterRaw = rawClose.exec(text) ? rawClose.lastIndex : text.length;
+    return { chunk: keepLineBreaks(text.slice(lt, afterRaw)), nextPos: afterRaw, templateDepth };
   }
-  if (tagName === 'script' && templateDepth === 0) return sliceSfcScriptElement(text, lt, afterName, openEnd, templateDepth);
-  return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth };
+  if (tagName === 'template') return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth: templateDepth + 1, openedTag: 'template' };
+  const openedTag = SFC_VOID_ELEMENTS.has(tagName) ? undefined : tagName;
+  return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth, openedTag };
 }
-/** Handles one opening tag encountered in {@link extractSfcScripts} and returns the line-preserving output chunk, next scan offset and updated `<template>` nesting depth. */
-function stepSfcOpenTag(text, lt, templateDepth) {
+/** Handles one opening tag (or empty JSX fragment `<>`) encountered in {@link stepSfcTag} and returns the line-preserving output chunk, next scan offset, updated `<template>` nesting depth, and optional opened tag name. */
+function stepSfcOpenTag(text, lt, templateDepth, regexCache) {
+  if (text[lt + 1] === '>') return { chunk: '', nextPos: lt + 2, templateDepth, openedTag: '' };
   SFC_TAG_NAME.lastIndex = lt + 1;
   const tagMatch = SFC_TAG_NAME.exec(text);
   if (!tagMatch) return { chunk: '', nextPos: lt + 1, templateDepth };
-  const tagName = tagMatch[1].toLowerCase(), afterName = SFC_TAG_NAME.lastIndex;
-  const open = scanSfcOpenTagEnd(text, afterName);
+  const tagName = wikiAsciiLowerCase(tagMatch[1]), afterName = SFC_TAG_NAME.lastIndex;
+  const open = scanSfcOpenTagEnd(text, afterName, regexCache);
   if (open.eof) return { chunk: keepLineBreaks(text.slice(lt)), nextPos: text.length, templateDepth };
   if (open.interrupted !== undefined) return { chunk: keepLineBreaks(text.slice(lt, open.interrupted)), nextPos: open.interrupted, templateDepth };
-  return dispatchSfcOpenTag(text, lt, tagName, afterName, open.end, templateDepth);
+  return dispatchSfcOpenTag(text, lt, tagName, afterName, open.end, templateDepth, regexCache);
 }
-/** Dispatches one `<…>` token at `lt` (HTML comment, closing tag or opening tag) for {@link extractSfcScripts}. */
-function stepSfcTag(text, lt, templateDepth) {
+/** Handles a sticky closing HTML/JSX tag at `lt` (`</name>` or `</>`), advancing only to `lt + 1` on non-match so `</b/.test(s)` or `</template+b}` never scans past a later `<script>`. Called by {@link stepSfcTag}. */
+function stepSfcCloseTag(text, lt, templateDepth) {
+  SFC_CLOSE_TAG.lastIndex = lt;
+  const closed = SFC_CLOSE_TAG.exec(text);
+  if (!closed) return { chunk: '', nextPos: lt + 1, templateDepth };
+  const closedTag = closed[1] === undefined ? '' : wikiAsciiLowerCase(closed[1]);
+  const nextDepth = closedTag === 'template' && templateDepth > 0 ? templateDepth - 1 : templateDepth;
+  return { chunk: keepLineBreaks(closed[0]), nextPos: SFC_CLOSE_TAG.lastIndex, templateDepth: nextDepth, closedTag };
+}
+/** Dispatches one `<…>` token at `lt` (HTML comment including abrupt `<!-->`/`<!--->`, SVG `<![CDATA[...]]>`, closing tag, or opening tag) for {@link applySfcTag}. */
+function stepSfcTag(text, lt, templateDepth, regexCache) {
   if (text.startsWith('<!--', lt)) {
-    const endComment = text.indexOf('-->', lt + 4);
+    const endComment = text.indexOf('-->', lt + 2);
     const nextPos = endComment >= 0 ? endComment + 3 : text.length;
     return { chunk: keepLineBreaks(text.slice(lt, nextPos)), nextPos, templateDepth };
   }
-  if (text[lt + 1] === '/') {
-    const gt = text.indexOf('>', lt + 2);
-    const nextPos = gt >= 0 ? gt + 1 : text.length;
-    SFC_TAG_NAME.lastIndex = lt + 2;
-    const isTemplate = SFC_TAG_NAME.exec(text)?.[1].toLowerCase() === 'template';
-    return { chunk: keepLineBreaks(text.slice(lt, nextPos)), nextPos, templateDepth: isTemplate && templateDepth > 0 ? templateDepth - 1 : templateDepth };
+  if (text.startsWith('<![CDATA[', lt)) {
+    const endCdata = text.indexOf(']]>', lt + 9);
+    const nextPos = endCdata >= 0 ? endCdata + 3 : text.length;
+    return { chunk: keepLineBreaks(text.slice(lt, nextPos)), nextPos, templateDepth };
   }
-  return stepSfcOpenTag(text, lt, templateDepth);
+  if (text[lt + 1] === '/') return stepSfcCloseTag(text, lt, templateDepth);
+  return stepSfcOpenTag(text, lt, templateDepth, regexCache);
 }
-/** Extracts executable `<script>` elements from `text` starting at `startPos`, preserving 1-based physical line numbers by keeping line breaks of skipped markup, comments, `<style>` and `<template>` sections. Called by {@link scriptTextOf}. */
-function extractSfcScripts(text, startPos) {
-  const parts = [];
-  let templateDepth = 0, pos = startPos;
-  while (pos < text.length) {
-    const lt = text.indexOf('<', pos);
-    if (lt < 0) { parts.push(keepLineBreaks(text.slice(pos))); break; }
-    parts.push(keepLineBreaks(text.slice(pos, lt)));
-    const step = stepSfcTag(text, lt, templateDepth);
-    parts.push(step.chunk);
-    pos = step.nextPos;
-    templateDepth = step.templateDepth;
+/** Whether `pos` sits on the closing `}}` of a Vue mustache interpolation at zero nested brace depth. Called by {@link skipVueMustache}. */
+const isVueMustacheEnd = (text, pos, depth) => depth === 0 && text[pos] === '}' && text[pos + 1] === '}';
+/** Skips a Vue `{{ ... }}` mustache interpolation inside `<template>`, respecting JS strings, templates, comments, regexes, and nested `{ ... }` object literals. Called by {@link stepSfcMarkupOpenBrace}. */
+function skipVueMustache(text, start, regexCache) {
+  let depth = 0;
+  for (let pos = start + 2; pos < text.length; ) {
+    const next = advanceSfcJsToken(text, pos, regexCache);
+    if (next >= 0) { pos = next; continue; }
+    if (isVueMustacheEnd(text, pos, depth)) return pos + 2;
+    if (text[pos] === '{') depth += 1;
+    else if (text[pos] === '}' && depth > 0) depth -= 1;
+    pos += 1;
   }
-  return parts.join('');
+  return text.length;
 }
-/** The executable script text of a code file, as {@link moduleStatementsOf} reads it: for a `.vue`, `.svelte` or `.astro` component ({@link COMPONENT_FILE}), Astro leading `--- ... ---` frontmatter plus executable `<script>` elements with non-script markup replaced by its line breaks alone so every script line stays at its exact 1-based physical line number; for any other file the whole text. The scan moves strictly forward in linear time. Called by {@link workspaceImportsOf}. @example scriptTextOf('Today.vue', '<template><code>import { a } from "x"</code></template>\n<script setup>import { b } from "y"</script>') // => '\nimport { b } from "y"' */
+/** Finds the nearest active `'jsx'` frame matching `tagName` above the innermost `'expr'` frame, or `-1`. Called by {@link updateJsxFrame}. */
+function findSfcJsxFrame(frames, tagName) {
+  for (let i = frames.length - 1; i >= 0; i -= 1) {
+    if (frames[i].kind === 'expr') return -1;
+    if (frames[i].tagName === tagName) return i;
+  }
+  return -1;
+}
+/** Pops unclosed `'jsx'` frames above `matchIndex` (releasing any leaked `<template>` depth) and then pops the matched frame itself. Called by {@link updateJsxFrame}. */
+function popJsxFramesTo(state, matchIndex) {
+  while (state.frames.length > matchIndex + 1) {
+    const skipped = state.frames.pop();
+    if (skipped.tagName === 'template' && state.templateDepth > 0) state.templateDepth -= 1;
+  }
+  state.frames.pop();
+}
+/** Updates active JSX frames in `state` when a complete opening or closing tag is consumed inside a `{...}` markup expression. Called by {@link applySfcTag}. */
+function updateJsxFrame(state, step) {
+  if (!state.frames.length) return;
+  if (step.openedTag !== undefined) { state.frames.push({ kind: 'jsx', tagName: step.openedTag }); return; }
+  if (step.closedTag === undefined || state.frames.at(-1).kind !== 'jsx') return;
+  const matchIndex = findSfcJsxFrame(state.frames, step.closedTag);
+  if (matchIndex >= 0) popJsxFramesTo(state, matchIndex);
+}
+/** Recovers from a bare `}` inside an unclosed JSX element within `{...}` by unwinding unclosed `'jsx'` frames back to the enclosing `'expr'` frame and closing that brace. Called by {@link stepSfcMarkupHtml}. */
+function unwindSfcJsxOnBrace(state, pos) {
+  while (state.frames.length > 0) {
+    const top = state.frames.at(-1);
+    if (top.kind === 'expr') {
+      top.braceDepth -= 1;
+      if (top.braceDepth === 0) state.frames.pop();
+      else top.lastTokenEnd = pos;
+      return;
+    }
+    state.frames.pop();
+    if (top.tagName === 'template' && state.templateDepth > 0) state.templateDepth -= 1;
+  }
+}
+/** Processes one `<…>` token at `lt` against `state`, appending its line-preserving chunk and updating `<template>` depth and JSX frames. Called by {@link stepSfcMarkupHtml} and {@link stepSfcExprLt}. */
+function applySfcTag(text, lt, state) {
+  const step = stepSfcTag(text, lt, state.templateDepth, state.regexCache);
+  state.parts.push(step.chunk);
+  state.templateDepth = step.templateDepth;
+  updateJsxFrame(state, step);
+  return step.nextPos;
+}
+/** Handles `{` in HTML/JSX markup mode: Vue `{{ ... }}` inside `<template>`, Svelte `{/block}` closers, and Svelte/Astro `{...}` expressions. Called by {@link stepSfcMarkupHtml}. */
+function stepSfcMarkupOpenBrace(text, hit, state) {
+  if (state.vueOnly) {
+    if (state.templateDepth === 0 || text[hit + 1] !== '{') return hit + 1;
+    const end = skipVueMustache(text, hit, state.regexCache);
+    state.parts.push(keepLineBreaks(text.slice(hit, end)));
+    return end;
+  }
+  SFC_SVELTE_CLOSE_BLOCK.lastIndex = hit;
+  const closeBlock = SFC_SVELTE_CLOSE_BLOCK.exec(text);
+  if (closeBlock) { state.parts.push(keepLineBreaks(closeBlock[0])); return SFC_SVELTE_CLOSE_BLOCK.lastIndex; }
+  state.frames.push({ kind: 'expr', braceDepth: 1, lastTokenEnd: hit });
+  return hit + 1;
+}
+/** Advances one step in HTML/JSX markup mode (outside `{...}` JS expressions), handling `<…>` tags, `{` expressions, and bare `}` recovery inside unclosed JSX frames. Called by {@link extractSfcScripts}. */
+function stepSfcMarkupHtml(text, pos, state) {
+  const delim = state.frames.length ? state.jsxDelim : state.htmlDelim;
+  delim.lastIndex = pos;
+  const match = delim.exec(text);
+  if (!match) { state.parts.push(keepLineBreaks(text.slice(pos))); return text.length; }
+  const hit = match.index, ch = text[hit];
+  state.parts.push(keepLineBreaks(text.slice(pos, hit)));
+  if (ch === '<') return applySfcTag(text, hit, state);
+  if (ch === '{') return stepSfcMarkupOpenBrace(text, hit, state);
+  unwindSfcJsxOnBrace(state, hit);
+  return hit + 1;
+}
+/** Returns the index of the last non-whitespace character in `text[from..to)`, or `-1` when the slice holds only whitespace. Called by {@link stepSfcMarkupExpr}. */
+function lastNonSpaceIndex(text, from, to) {
+  for (let i = to - 1; i >= from; i -= 1) {
+    if (!/\s/.test(text[i])) return i;
+  }
+  return -1;
+}
+/** Handles `<` inside an active `{...}` markup expression, treating it as a JSX tag/comment/CDATA only at an expression-start position (`canStartJsRegexAt`). Called by {@link stepSfcMarkupExpr}. */
+function stepSfcExprLt(text, hit, state, top) {
+  if (!canStartJsRegexAt(text, top.lastTokenEnd + 1) || text[hit + 1] === '/') { top.lastTokenEnd = hit; return hit + 1; }
+  const next = applySfcTag(text, hit, state);
+  if (state.frames.at(-1) === top && next > hit) top.lastTokenEnd = next - 1;
+  return next;
+}
+/** Handles a quote, backtick, or `/` token inside a `{...}` markup expression, updating `top.lastTokenEnd` for value literals (not comments). Called by {@link stepSfcMarkupExpr}. */
+function stepSfcExprToken(text, hit, state, top) {
+  const isComment = text[hit] === '/' && (text[hit + 1] === '/' || text[hit + 1] === '*');
+  const next = advanceSfcJsToken(text, hit, state.regexCache);
+  if (next < 0) { top.lastTokenEnd = hit; return hit + 1; }
+  if (!isComment) top.lastTokenEnd = next - 1;
+  state.parts.push(keepLineBreaks(text.slice(hit, next)));
+  return next;
+}
+/** Advances one step inside a Svelte/Astro `{...}` markup expression, skipping JS strings, templates, comments, and regex literals while recognizing JSX elements and `<script>` tags at expression-start positions. Called by {@link extractSfcScripts}. */
+function stepSfcMarkupExpr(text, pos, state) {
+  state.exprDelim.lastIndex = pos;
+  const match = state.exprDelim.exec(text);
+  if (!match) { state.parts.push(keepLineBreaks(text.slice(pos))); return text.length; }
+  const hit = match.index, ch = text[hit], top = state.frames.at(-1);
+  state.parts.push(keepLineBreaks(text.slice(pos, hit)));
+  const lastNonWs = lastNonSpaceIndex(text, pos, hit);
+  if (lastNonWs >= 0) top.lastTokenEnd = lastNonWs;
+  if (ch === '{') { top.braceDepth += 1; top.lastTokenEnd = hit; return hit + 1; }
+  if (ch === '}') { if (--top.braceDepth === 0) state.frames.pop(); else top.lastTokenEnd = hit; return hit + 1; }
+  if (ch === '<') return stepSfcExprLt(text, hit, state, top);
+  return stepSfcExprToken(text, hit, state, top);
+}
+/** Extracts executable `<script>` elements from `text` starting at `startPos`, preserving 1-based physical line numbers by keeping line breaks of skipped markup, expressions, comments, CDATA, `<style>`, `<textarea>`, `<title>`, and `<template>` sections. Called by {@link scriptTextOf}. */
+function extractSfcScripts(text, startPos, vueOnly = false) {
+  const state = {
+    parts: [],
+    frames: [],
+    templateDepth: 0,
+    vueOnly,
+    regexCache: createRegexScanCache(),
+    htmlDelim: vueOnly ? /<|\{\{/g : /[<{]/g,
+    jsxDelim: /[<{}]/g,
+    exprDelim: /["'`/{}<]/g,
+  };
+  for (let pos = startPos; pos < text.length; ) {
+    const inExpr = state.frames.at(-1)?.kind === 'expr';
+    pos = inExpr ? stepSfcMarkupExpr(text, pos, state) : stepSfcMarkupHtml(text, pos, state);
+  }
+  return state.parts.join('');
+}
+/** The executable script text of a code file, as {@link moduleStatementsOf} reads it: for a `.vue`, `.svelte` or `.astro` component ({@link COMPONENT_FILE}), Astro leading `--- ... ---` frontmatter plus executable `<script>` elements with non-script markup replaced by its line breaks alone so every script line stays at its exact 1-based physical line number; for any other file the whole text. The scan moves strictly forward in linear time. Called by {@link workspaceImportsOf}. @example scriptTextOf('Today.vue', '<template><code>import { a } from "x"</code></template>\n<script setup>import { b } from "y"</script>') // => '\nimport { b } from "y";' */
 function scriptTextOf(path, text) {
   if (!COMPONENT_FILE.test(path)) return text;
   const frontmatter = ASTRO_FILE.test(path) ? sliceAstroFrontmatter(text) : { chunk: '', nextPos: 0 };
-  return frontmatter.chunk + extractSfcScripts(text, frontmatter.nextPos);
+  return frontmatter.chunk + extractSfcScripts(text, frontmatter.nextPos, VUE_FILE.test(path));
 }
 /** Every value a workspace package's code imports from another workspace package, by name or by a relative path into its folder ({@link importedPackageOf}), read from each statement ({@link moduleStatementsOf}) of an explained code file: one `{ path, owner, target, name }` per imported name, and one with no `name` for a default or `* as` import of the whole module ({@link importedNamesOf}). A type-only statement imports nothing that runs, a package's own name points back into it, and tests and fixtures ({@link TEST_OR_FIXTURE_PATH}) are no part of what the package's code uses, so none of them counts. Called by {@link workspaceShortfallsOf}. @param codeFiles - The explained code files: included code files no coverage exception covers. @example await workspaceImportsOf(packages, ['apps/app/src/day.ts'], textOf) // => [{ path: 'apps/app/src/day.ts', owner: app, target: shared, name: 'localDay' }] */
 async function workspaceImportsOf(packages, codeFiles, textOf) {

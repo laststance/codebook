@@ -83,12 +83,11 @@ test('extracts Svelte module and instance script blocks with exact 1-based physi
   )
 })
 
-// Value: protects=Astro components with leading `--- ... ---` frontmatter (even with UTF-8 BOM, leading blank lines, and `---` inside strings/templates/comments) plus client `<script>` blocks preserving exact 1-based physical line numbers; fails_when=a `---` inside a template literal or comment ends frontmatter early, or client `<script>` lines lose their physical line offset; why_new=Cycle 0183 Part 2 (Codex plan review item 9); seam=none; no_claim=Astro compiler template expressions
+// Value: protects=Astro components with UTF-8 BOM directly on the opening `---` fence (`\uFEFF---`), `---` inside strings/templates/comments, plus client `<script>` blocks preserving exact 1-based physical line numbers; fails_when=BOM stripping is removed, a `---` inside a template literal or comment ends frontmatter early, or client `<script>` lines lose their physical line offset; why_new=Cycle 0183 Part 2 (Codex plan review item 9 + OCR BOM fix); seam=none; no_claim=Astro compiler template expressions
 test('extracts Astro frontmatter and client script blocks with exact physical lines and ignores inner --- delimiters', () => {
   // Arrange
   const lines = [
-    '\uFEFF',
-    '---',
+    '\uFEFF---',
     "import { loadDocs } from '../lib/docs'",
     'const divider = `',
     '---',
@@ -123,24 +122,24 @@ test('extracts Astro frontmatter and client script blocks with exact physical li
   // Assert
   assert.equal(blocks.length, 2)
   assert.equal(blocks[0]!.kind, 'frontmatter')
-  assert.equal(blocks[0]!.startLine, 2)
-  assert.equal(blocks[0]!.endLine, 11)
+  assert.equal(blocks[0]!.startLine, 1)
+  assert.equal(blocks[0]!.endLine, 10)
   assert.equal(blocks[1]!.kind, 'script')
-  assert.equal(blocks[1]!.startLine, 17)
-  assert.equal(blocks[1]!.endLine, 19)
+  assert.equal(blocks[1]!.startLine, 16)
+  assert.equal(blocks[1]!.endLine, 18)
   assert.deepEqual(
     scriptLines.find((entry) => entry.text.includes('fetchPage')),
     {
-      line: 10,
-      index: 9,
+      line: 9,
+      index: 8,
       text: 'export async function fetchPage(slug: string) {',
     },
   )
   assert.deepEqual(
     scriptLines.find((entry) => entry.text.includes('hydratePage')),
     {
-      line: 18,
-      index: 17,
+      line: 17,
+      index: 16,
       text: '  export function hydratePage() {',
     },
   )
@@ -150,7 +149,7 @@ test('extracts Astro frontmatter and client script blocks with exact physical li
   )
 })
 
-// Value: protects=negative template-only control and Vue nested `<template v-if>` isolation: markup containing `function fakeInTemplate() {}`, braces, or literal `<script>` tags inside `<template>` never yields executable script lines; fails_when=template text or nested `<template>` blocks leak into extracted script blocks; why_new=Cycle 0183 Part 2 (Codex plan review item 9 negative template-only control); seam=none; no_claim=Vue compiler directives
+// Value: protects=negative template-only control and Vue nested `<template v-if>` depth accounting: a fake `<script>` between inner `</template>` and outer `</template>` stays ignored while a real `<script>` after outer `</template>` is extracted; fails_when=template depth resets on the inner `</template>` or stays stuck positive after the outer `</template>`; why_new=Cycle 0183 Part 2 (Codex plan review item 9 + OCR nested template depth fix); seam=none; no_claim=Vue compiler directives
 test('ignores template-only Vue markup, nested templates, HTML comments, and non-JS data scripts', () => {
   // Arrange
   const templateOnly = [
@@ -159,24 +158,50 @@ test('ignores template-only Vue markup, nested templates, HTML comments, and non
     '    <pre>function fakeInTemplate() { return { ok: true } }</pre>',
     '    <script>function fakeNestedScript() {}</script>',
     '  </template>',
+    '  <script>function fakeBetweenTemplateClosers() {}</script>',
     '</template>',
     '<!-- <script>function fakeCommentedScript() {}</script> -->',
     '<script type="application/ld+json">',
     '{"function": "fakeJsonLd"}',
+    '</script>',
+    '<script type="importmap">',
+    '{"imports": {"a": "/a.js"}}',
     '</script>',
     '<script src="./external.js" />',
     '<style>',
     '  .card { border: 1px solid #ccc; }',
     '</style>',
   ]
+  const nestedTemplateWithRealScript = [
+    '<template>',
+    '  <template v-if="ready">',
+    '    <script>function fakeInsideInnerTemplate() {}</script>',
+    '  </template>',
+    '  <script>function fakeBetweenClosers() {}</script>',
+    '</template>',
+    '<script lang="ts">',
+    '  export function realAfterOuterTemplate() { return 1 }',
+    '</script>',
+  ]
 
   // Act
   const blocks = extractComponentScriptBlocks(templateOnly, 'src/Empty.vue')
   const scriptLines = componentScriptLines(templateOnly, 'src/Empty.vue')
+  const nestedLines = componentScriptLines(
+    nestedTemplateWithRealScript,
+    'src/Nested.vue',
+  )
 
   // Assert
   assert.deepEqual(blocks, [])
   assert.deepEqual(scriptLines, [])
+  assert.deepEqual(nestedLines, [
+    {
+      line: 8,
+      index: 7,
+      text: '  export function realAfterOuterTemplate() { return 1 }',
+    },
+  ])
 })
 
 // Value: protects=JS strings, nested template literals, regex literals (including `` /`/ ``), and comments containing `</script>` inside `<script>` blocks, plus unclosed tags and same-line dual `<script>` elements; fails_when=`</script>` inside a literal or comment ends the script block early, or an unclosed `<script>` / frontmatter crashes or drops code; why_new=Cycle 0183 Part 2; seam=none; no_claim=full JS AST parsing
@@ -261,7 +286,7 @@ test('scans pathological malformed SFC markup in linear time without backtrackin
     'export function afterNoise() { return 1 }',
     '</script>',
   ]
-  const unclosedQuote = ['<div title="unclosed '.repeat(1) + 'x'.repeat(20_000)]
+  const unclosedQuote = ['<div title="unclosed ' + 'x'.repeat(20_000)]
 
   // Act
   const startedAt = performance.now()
@@ -483,14 +508,15 @@ test('does not let <name comparisons followed by bare apostrophes swallow later 
   ])
 })
 
-// Value: protects=CRLF (`\r`-suffixed) lines passed into `extractComponentScriptBlocks` for Astro frontmatter and self-closing `<script>` tags; fails_when=`astroFrontmatterOpenLine`, `isAstroFenceLineAt`, or `isSelfClosingTag` rejects trailing `\r`; why_new=Cycle 0183 Part 2 verifier audit finding 5; seam=none; no_claim=CR-only files
+// Value: protects=CRLF (`\r`-suffixed) lines passed into `extractComponentScriptBlocks` for Astro frontmatter and multiline self-closing `<script>` tags; fails_when=`astroFrontmatterOpenLine`, `isAstroFenceLineAt`, or `isSelfClosingTag` rejects trailing `\r` across line boundaries; why_new=Cycle 0183 Part 2 verifier audit finding 5 + OCR CRLF test fix; seam=none; no_claim=CR-only files
 test('extracts Astro frontmatter and respects self-closing script tags when lines retain trailing CR characters', () => {
   // Arrange
   const lines = [
     '---\r',
     'export function crlfFrontmatter() { return 1 }\r',
     '---\r',
-    '<script src="./ext.js" /\r>',
+    '<script src="./ext.js" /\r',
+    '>\r',
     '<script lang="ts">\r',
     'export function crlfClient() { return 2 }\r',
     '</script>\r',
@@ -501,10 +527,432 @@ test('extracts Astro frontmatter and respects self-closing script tags when line
 
   // Assert
   assert.equal(blocks.length, 2)
-  assert.equal(blocks[0]!.kind, 'frontmatter')
+  assert.deepEqual(blocks[0], {
+    kind: 'frontmatter',
+    startLine: 1,
+    endLine: 1,
+    lines: ['export function crlfFrontmatter() { return 1 }\r'],
+  })
+  assert.deepEqual(blocks[1], {
+    kind: 'script',
+    startLine: 6,
+    endLine: 6,
+    lines: ['export function crlfClient() { return 2 }\r'],
+  })
+})
+
+// Value: protects=strictly linear O(n) scanning on pathological repeated unclosed regex candidates (`= /[` * 30,000) via per-line visited-failure bitmap; fails_when=repeated unclosed regex candidates degrade to O(n^2) quadratic scanning and stall for seconds; why_new=Cycle 0183 Part 2 OCR finding 1; seam=none; no_claim=exact wall-clock timing across all CPUs
+test('scans pathological repeated unclosed regex candidates in strictly linear time', () => {
+  // Arrange
+  const pathologicalRegex = ['<script>', '= /['.repeat(30_000), '</script>']
+
+  // Act
+  const startedAt = performance.now()
+  const blocks = extractComponentScriptBlocks(pathologicalRegex, 'Perf.svelte')
+  const elapsedMs = performance.now() - startedAt
+
+  // Assert
+  assert.equal(blocks.length, 1)
   assert.equal(blocks[0]!.startLine, 1)
   assert.equal(blocks[0]!.endLine, 1)
-  assert.equal(blocks[1]!.kind, 'script')
-  assert.equal(blocks[1]!.startLine, 5)
-  assert.equal(blocks[1]!.endLine, 5)
+  // gstack-timing-ok: separates strict O(n) bitmap scanning (under 50 ms) from O(n^2) quadratic backtracking (seconds).
+  assert.ok(
+    elapsedMs < 50,
+    `expected O(n) regex scan under 50 ms, took ${elapsedMs.toFixed(1)} ms`,
+  )
+})
+
+// Value: protects=linear top-level HTML attribute scanning for `<script>` tags so TypeScript `generics`/`generic`, Astro `define:vars`, positive JS `type` values, `data-type`, adjacent attributes without whitespace, duplicate `type`, and external `src` scripts are classified accurately; fails_when=regex attribute matching confuses `Type = string` inside `generics`, `type=json` inside `define:vars`, misses adjacent `lang="ts"type="application/ld+json"`, or extracts fallback bodies of `<script src=...>`; why_new=Cycle 0183 Part 2 OCR finding 2; seam=none; no_claim=runtime script loading
+test('classifies executable vs non-executable script tags using top-level HTML attributes only', () => {
+  // Arrange
+  const svelteGenerics = [
+    '<script lang="ts" generics="T extends Record<string, unknown>, Type = string">',
+    '  export function svelteGeneric(item: T) { return item }',
+    '</script>',
+  ]
+  const vueGeneric = [
+    '<script setup lang="ts" generic="T, Type = string">',
+    '  export function vueGeneric(item: T) { return item }',
+    '</script>',
+  ]
+  const astroDefineVars = [
+    '<script define:vars={{ path: "/type=json" }}>',
+    '  export function astroVars() { return path }',
+    '</script>',
+  ]
+  const positiveTypes = [
+    '<script type="module">',
+    '  export function moduleScript() { return 1 }',
+    '</script>',
+    '<script type="text/javascript; charset=utf-8">',
+    '  export function charsetScript() { return 2 }',
+    '</script>',
+    '<script data-type="application/ld+json">',
+    '  export function dataTypeAttrScript() { return 3 }',
+    '</script>',
+  ]
+  const rejectedScripts = [
+    '<script lang="ts"type="application/ld+json">',
+    '  export function fakeAdjacentType() { return 0 }',
+    '</script>',
+    '<script data-meta="foo type=module" type="application/ld+json">',
+    '  export function fakeDataMetaType() { return 0 }',
+    '</script>',
+    '<script src="/vendor/a.js">',
+    '  export function fakeExternalFallback() { return 0 }',
+    '</script>',
+    '<script src>',
+    '  export function fakeBooleanSrcFallback() { return 0 }',
+    '</script>',
+    '<script type="application/ld+json" type="module">',
+    '  export function fakeSecondTypeIgnored() { return 0 }',
+    '</script>',
+  ]
+
+  // Act
+  const svelteLines = componentScriptLines(svelteGenerics, 'src/Gen.svelte')
+  const vueLines = componentScriptLines(vueGeneric, 'src/Gen.vue')
+  const astroLines = componentScriptLines(astroDefineVars, 'src/Vars.astro')
+  const positiveLines = componentScriptLines(positiveTypes, 'src/Types.svelte')
+  const rejectedBlocks = extractComponentScriptBlocks(
+    rejectedScripts,
+    'src/Rejected.svelte',
+  )
+
+  // Assert
+  assert.deepEqual(svelteLines, [
+    {
+      line: 2,
+      index: 1,
+      text: '  export function svelteGeneric(item: T) { return item }',
+    },
+  ])
+  assert.deepEqual(vueLines, [
+    {
+      line: 2,
+      index: 1,
+      text: '  export function vueGeneric(item: T) { return item }',
+    },
+  ])
+  assert.deepEqual(astroLines, [
+    {
+      line: 2,
+      index: 1,
+      text: '  export function astroVars() { return path }',
+    },
+  ])
+  assert.deepEqual(
+    positiveLines.map((entry) => [entry.line, entry.text.trim()]),
+    [
+      [2, 'export function moduleScript() { return 1 }'],
+      [5, 'export function charsetScript() { return 2 }'],
+      [8, 'export function dataTypeAttrScript() { return 3 }'],
+    ],
+  )
+  assert.deepEqual(rejectedBlocks, [])
+})
+
+// Value: protects=raw-text/RCDATA `<textarea>` and `<title>` isolation plus `<script>` inside `<template>` containing `</template>` strings; fails_when=markup inside `<textarea>`/`<title>` leaks fake `<script>` blocks or `</template>` inside a template-nested `<script>` decrements `templateDepth` early; why_new=Cycle 0183 Part 2 OCR finding 3; seam=none; no_claim=HTML entity decoding
+test('skips raw-text textarea/title bodies and preserves template depth across script elements inside template', () => {
+  // Arrange
+  const lines = [
+    '<title><script>function fakeInTitle() {}</script></title>',
+    '<textarea><script>function fakeInTextarea() {}</script></textarea>',
+    '<template>',
+    '  <script>const closeTag = "</template>"</script>',
+    '  <script>function fakeAfterNestedScript() {}</script>',
+    '</template>',
+    '<script lang="ts">',
+    '  export function realAfterRawAndTemplate() { return 1 }',
+    '</script>',
+  ]
+
+  // Act
+  const scriptLines = componentScriptLines(lines, 'src/RawText.vue')
+
+  // Assert
+  assert.deepEqual(scriptLines, [
+    {
+      line: 8,
+      index: 7,
+      text: '  export function realAfterRawAndTemplate() { return 1 }',
+    },
+  ])
+})
+
+// Value: protects=dotted Svelte 5 / Astro component tags (`<Code.Example ...>`) skipping quoted and `{...}` attributes cleanly; fails_when=`HTML_TAG_NAME` stops at `.` so `<script>` inside a dotted component's attribute leaks as an executable script block; why_new=Cycle 0183 Part 2 OCR finding 4; seam=none; no_claim=Svelte compiler namespaces
+test('skips quoted and braced attributes on dotted component tags such as Code.Example', () => {
+  // Arrange
+  const lines = [
+    '<Code.Example title="<script>function fakeInDottedAttr() {}</script>" code={"<script>function fakeInDottedExpr() {}</script>"}>',
+    '  <p>demo</p>',
+    '</Code.Example>',
+    '<script lang="ts">',
+    '  export function realAfterDottedComponent() { return 1 }',
+    '</script>',
+  ]
+
+  // Act
+  const scriptLines = componentScriptLines(lines, 'src/Dotted.svelte')
+
+  // Assert
+  assert.deepEqual(scriptLines, [
+    {
+      line: 5,
+      index: 4,
+      text: '  export function realAfterDottedComponent() { return 1 }',
+    },
+  ])
+})
+
+// Value: protects=`canStartRegexAt` accuracy on `export default /`/g`, postfix `++`/`--`, TypeScript postfix non-null `!`, and member-access keywords (`obj.in / 2`, `obj?.default / 2`); fails_when=`/` after `++`/`--`/`!`/`obj.in` opens a fake regex literal or `export default /`/g` treats the backtick inside the regex as opening a template literal; why_new=Cycle 0183 Part 2 OCR finding 5; seam=none; no_claim=full JS/TS lexer
+test('distinguishes regex literals from division after default, postfix ++/--, TS non-null !, and member-access keywords', () => {
+  // Arrange
+  const defaultRegexLines = [
+    '<script lang="ts">',
+    '  export default /`/g',
+    '  const notRegex = !/`/g.test("a")',
+    '  function* gen() { return [...yield /`/g] }',
+    '  export function afterDefaultRegex() { return [notRegex, gen] }',
+    '</script>',
+    '<p>function fakeAfterDefaultRegex() {}</p>',
+  ]
+  const divisionEdgeLines = [
+    '<script lang="ts">',
+    '  const a = i++ / 2 // </script>',
+    '  const b = j-- / 2 // </script>',
+    '  const c = count! / 2 // </script>',
+    '  const d = obj.in / 2 // </script>',
+    '  const e = obj?.default / 2 // </script>',
+    '  export function afterDivisionEdges() { return a + b + c + d + e }',
+    '</script>',
+  ]
+
+  // Act
+  const defaultLines = componentScriptLines(
+    defaultRegexLines,
+    'src/DefaultRegex.svelte',
+  )
+  const divisionLines = componentScriptLines(
+    divisionEdgeLines,
+    'src/DivisionEdges.svelte',
+  )
+
+  // Assert
+  assert.deepEqual(
+    defaultLines.map((entry) => [entry.line, entry.text.trim()]),
+    [
+      [2, 'export default /`/g'],
+      [3, 'const notRegex = !/`/g.test("a")'],
+      [4, 'function* gen() { return [...yield /`/g] }'],
+      [5, 'export function afterDefaultRegex() { return [notRegex, gen] }'],
+    ],
+  )
+  assert.ok(
+    divisionLines.some(
+      (entry) =>
+        entry.line === 7 &&
+        entry.text.includes('export function afterDivisionEdges'),
+    ),
+  )
+})
+
+// Value: protects=markup `{...}` and Vue `{{...}}` expression skipping alongside Astro JSX elements inside `{...}` and non-attribute `&&`/`||` comparisons; fails_when=JS string literals in `{...}`/`{{...}}` trigger `<script>`/`<!--`/`<style>`/`</template>`, `{a<script && b>c}` opens a fake tag, or Astro `{show && <script>...</script>}` / `{ok && <p>It's fine</p>}` mishandles JSX elements or apostrophes; why_new=Cycle 0183 Part 2 OCR finding 6; seam=none; no_claim=arbitrary TSX generics
+test('skips JS literals inside markup expressions while preserving JSX elements and rejecting logical comparisons as tags', () => {
+  // Arrange
+  const svelteExprStrings = [
+    "<p>{ '<script>function fakeInExprString() {}</script>' }</p>",
+    "<p>{ '<!--' } { '<style>' }</p>",
+    '<p>{a<script && b>c} {count <template && total > 0}</p>',
+    '<p>a<script || b>c</p>',
+    '{#if ready}ok{/if} <script lang="ts">',
+    '  export function afterSvelteExpressions() { return 1 }',
+    '</script>',
+  ]
+  const vueMustache = [
+    '<template>',
+    '  <p>{{ "</template>" }}</p>',
+    '  <script>function fakeStillInVueTemplate() {}</script>',
+    '</template>',
+    '<script lang="ts">',
+    '  export function realVueAfterMustache() { return 2 }',
+    '</script>',
+  ]
+  const astroJsxExpr = [
+    '<section>',
+    "  {ok && <p>It's fine</p>}",
+    '  {show && <script is:inline>export function inAstroJsxExpr() { return 3 }</script>}',
+    '</section>',
+    '<script>',
+    '  export function afterAstroJsxExpr() { return 4 }',
+    '</script>',
+  ]
+
+  // Act
+  const svelteLines = componentScriptLines(svelteExprStrings, 'src/Expr.svelte')
+  const vueLines = componentScriptLines(vueMustache, 'src/Mustache.vue')
+  const astroLines = componentScriptLines(astroJsxExpr, 'src/JsxExpr.astro')
+
+  // Assert
+  assert.deepEqual(svelteLines, [
+    {
+      line: 6,
+      index: 5,
+      text: '  export function afterSvelteExpressions() { return 1 }',
+    },
+  ])
+  assert.deepEqual(vueLines, [
+    {
+      line: 6,
+      index: 5,
+      text: '  export function realVueAfterMustache() { return 2 }',
+    },
+  ])
+  assert.deepEqual(
+    astroLines.map((entry) => [entry.line, entry.text.trim()]),
+    [
+      [3, 'export function inAstroJsxExpr() { return 3 }'],
+      [6, 'export function afterAstroJsxExpr() { return 4 }'],
+    ],
+  )
+})
+
+// Value: protects=strict closing-tag validation (`</name>` / `</>`), CRLF `\\\r\n` string line continuations, abrupt HTML5 comments (`<!-->`, `<!--->`), SVG `<![CDATA[...]]>`, indented inline `<script>` indentation preservation, and `.astro` negative frontmatter controls; fails_when=malformed `</*` or `</template+b}` skips across `<script>` or decrements `templateDepth`, `\\\r\n` ends a JS string early, `<!-->` swallows later scripts, `<![CDATA[` leaks fake scripts, indented inline `<script>` drops leading indentation, or non-leading `---` in `.astro` opens frontmatter; why_new=Cycle 0183 Part 2 OCR findings 7, 8, 9, 10, and 11; seam=none; no_claim=non-HTML XML processing instructions
+test('handles malformed closing tags, CRLF string continuations, abrupt comments, CDATA, indented inline scripts, and Astro without leading frontmatter', () => {
+  // Arrange
+  const malformedClosers = [
+    '<p></* comment */ <script>export function afterSlashStar() { return 1 }</script>',
+    '<p></b/.test(s) <script>export function afterSlashRegex() { return 2 }</script>',
+  ]
+  const badTemplateCloseVue = [
+    '<template>',
+    '  {a</template+b}',
+    '  <script>function fakeAfterBadTemplateClose() {}</script>',
+    '</template>',
+    '<script lang="ts">',
+    '  export function realAfterBadTemplateClose() { return 3 }',
+    '</script>',
+  ]
+  const crlfContinuation = [
+    '<script lang="ts">\r',
+    '  const s = "\\\r',
+    '</script>"\r',
+    '  export function afterCrlfContinuation() { return s }\r',
+    '</script>\r',
+  ]
+  const abruptCommentsAndCdata = [
+    '<!--><!--->',
+    '<svg><![CDATA[<script>function fakeInCdata() {}</script>]]></svg>',
+    '<script lang="ts">',
+    '  export function afterAbruptAndCdata() { return 2 }',
+    '</script>',
+  ]
+  const indentedInlineScript = [
+    '  <script>export function indentedInline() {',
+    '    return 3',
+    '  }</script>',
+  ]
+  const astroWithoutLeadingFrontmatter = [
+    '<main>',
+    '---',
+    'export function fakeBetweenBodyDashes() { return 0 }',
+    '---',
+    '</main>',
+    '<script>',
+    '  export function realAstroBodyScript() { return 4 }',
+    '</script>',
+  ]
+  const astroNonAsciiBlankBeforeFence = [
+    '\u00A0',
+    '---',
+    'export function fakeAfterNbsp() { return 0 }',
+    '---',
+    '<script>',
+    '  export function realAfterNbsp() { return 5 }',
+    '</script>',
+  ]
+
+  // Act
+  const malformedLines = componentScriptLines(
+    malformedClosers,
+    'src/BadClose.svelte',
+  )
+  const badTemplateCloseLines = componentScriptLines(
+    badTemplateCloseVue,
+    'src/BadTemplateClose.vue',
+  )
+  const crlfLines = componentScriptLines(
+    crlfContinuation,
+    'src/CrlfEscape.svelte',
+  )
+  const commentCdataLines = componentScriptLines(
+    abruptCommentsAndCdata,
+    'src/CommentsCdata.svelte',
+  )
+  const indentedBlocks = extractComponentScriptBlocks(
+    indentedInlineScript,
+    'src/IndentedInline.svelte',
+  )
+  const astroNoFmBlocks = extractComponentScriptBlocks(
+    astroWithoutLeadingFrontmatter,
+    'src/NoFrontmatter.astro',
+  )
+  const astroNbspBlocks = extractComponentScriptBlocks(
+    astroNonAsciiBlankBeforeFence,
+    'src/Nbsp.astro',
+  )
+
+  // Assert
+  assert.deepEqual(
+    malformedLines.map((entry) => [entry.line, entry.text.trim()]),
+    [
+      [1, 'export function afterSlashStar() { return 1 }'],
+      [2, 'export function afterSlashRegex() { return 2 }'],
+    ],
+  )
+  assert.deepEqual(badTemplateCloseLines, [
+    {
+      line: 6,
+      index: 5,
+      text: '  export function realAfterBadTemplateClose() { return 3 }',
+    },
+  ])
+  assert.ok(
+    crlfLines.some(
+      (entry) =>
+        entry.line === 4 &&
+        entry.text.includes('export function afterCrlfContinuation'),
+    ),
+  )
+  assert.deepEqual(commentCdataLines, [
+    {
+      line: 4,
+      index: 3,
+      text: '  export function afterAbruptAndCdata() { return 2 }',
+    },
+  ])
+  assert.deepEqual(indentedBlocks, [
+    {
+      kind: 'script',
+      startLine: 0,
+      endLine: 2,
+      lines: ['  export function indentedInline() {', '    return 3', '  }'],
+    },
+  ])
+  assert.deepEqual(astroNoFmBlocks, [
+    {
+      kind: 'script',
+      startLine: 6,
+      endLine: 6,
+      lines: ['  export function realAstroBodyScript() { return 4 }'],
+    },
+  ])
+  assert.deepEqual(astroNbspBlocks, [
+    {
+      kind: 'script',
+      startLine: 5,
+      endLine: 5,
+      lines: ['  export function realAfterNbsp() { return 5 }'],
+    },
+  ])
 })

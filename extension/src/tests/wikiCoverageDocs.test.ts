@@ -577,7 +577,7 @@ test('the README says a workspace Wiki must say what each package takes from the
   )
   assert.ok(
     readme.includes(
-      'Imports are read from `import` and `export … from` statements, `require()` calls and awaited dynamic `import()` calls; in a Vue, Svelte or Astro component (`.svelte`, `.vue`, `.astro`), only its `<script>` elements (including `<script module>`, `<script setup>` and `<script lang="ts">`) and Astro\'s leading `--- ... ---` frontmatter are read, while `<template>` and `<style>` markup is ignored, and single-file components participate in repository source discovery and LLM Wiki freshness under the same hidden, sensitive, generated and lockfile exclusions.',
+      'Imports are read from `import` and `export … from` statements, `require()` calls and awaited dynamic `import()` calls; in a Vue, Svelte or Astro component (`.svelte`, `.vue`, `.astro`), only its executable `<script>` elements (including `<script module>`, `<script setup>` and `<script lang="ts">`) and Astro\'s leading `--- ... ---` frontmatter are read, while `<template>`, `<style>`, HTML comments and non-JavaScript `<script>` data blocks are ignored, and single-file components participate in repository source discovery and LLM Wiki freshness under the same hidden, sensitive, generated and lockfile exclusions.',
     ),
   )
   assert.ok(
@@ -686,17 +686,17 @@ test('the bundled skill and the README document .svelte, .vue, and .astro SFC so
   // Assert
   assert.ok(
     skill.includes(
-      'Single-file components (`.svelte`, `.vue`, `.astro`) are indexed as repository and Wiki code sources under the same hidden, sensitive, generated and lockfile exclusions: for workspace import verification and browser Q&A, Codebook scans `<script>` elements (including `<script module>`, `<script setup>` and `<script lang="ts">`) plus Astro leading `--- ... ---` frontmatter while ignoring `<template>` and `<style>` markup, and citations must use each symbol\'s exact 1-based physical file line number across frontmatter and multiple `<script>` blocks.',
+      'Single-file components (`.svelte`, `.vue`, `.astro`) are indexed as repository and Wiki code sources under the same hidden, sensitive, generated and lockfile exclusions: for workspace import verification and browser Q&A (declared names, declaration priority, code-unit extraction and local import resolution), Codebook scopes scanning to executable `<script>` elements (including `<script module>`, `<script setup>` and `<script lang="ts">`) plus Astro leading `--- ... ---` frontmatter while ignoring `<template>`, `<style>`, HTML comments and non-JavaScript `<script>` data blocks, and citations must use each symbol\'s exact 1-based physical file line number across frontmatter and multiple `<script>` blocks.',
     ),
   )
   assert.ok(
     readme.includes(
-      'in a Vue, Svelte or Astro component (`.svelte`, `.vue`, `.astro`), only its `<script>` elements (including `<script module>`, `<script setup>` and `<script lang="ts">`) and Astro\'s leading `--- ... ---` frontmatter are read, while `<template>` and `<style>` markup is ignored, and single-file components participate in repository source discovery and LLM Wiki freshness under the same hidden, sensitive, generated and lockfile exclusions.',
+      'in a Vue, Svelte or Astro component (`.svelte`, `.vue`, `.astro`), only its executable `<script>` elements (including `<script module>`, `<script setup>` and `<script lang="ts">`) and Astro\'s leading `--- ... ---` frontmatter are read, while `<template>`, `<style>`, HTML comments and non-JavaScript `<script>` data blocks are ignored, and single-file components participate in repository source discovery and LLM Wiki freshness under the same hidden, sensitive, generated and lockfile exclusions.',
     ),
   )
   assert.ok(
     readme.includes(
-      'In single-file components (`.svelte`, `.vue`, `.astro`), browser Q&A scans only Astro frontmatter and `<script>` blocks (ignoring `<template>` and `<style>` markup) while preserving exact 1-based physical file line numbers across frontmatter and multiple `<script>` blocks.',
+      'In single-file components (`.svelte`, `.vue`, `.astro`), browser Q&A scopes declared names, declaration priority, code-unit extraction and local import resolution to Astro frontmatter and executable `<script>` blocks (ignoring `<template>`, `<style>`, HTML comments and non-JavaScript `<script>` data blocks) while preserving exact 1-based physical file line numbers across frontmatter and multiple `<script>` blocks.',
     ),
   )
 })

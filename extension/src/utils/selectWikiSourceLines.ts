@@ -207,10 +207,11 @@ export function selectWikiSourceLines(
  * @param line - One source line.
  * @param terms - Normalized words from the repository question.
  * @param priorityTerms - The identifiers the route reply named, lowercased.
+ * @param declarationTexts - Executable script/frontmatter texts at this physical line checked for declaration bonuses (empty for SFC template/style lines).
  * @returns The line's score; 0 when nothing matches.
  * @example
- * scoreLine('function pasteItem() {', ['paste'], ['pasteitem']) // => 7
- * scoreLine('chrome.bookmarks.create(x)', [], ['chrome.bookmarks.create', 'create']) // => 2
+ * scoreLine('function pasteItem() {', ['paste'], ['pasteitem'], ['function pasteItem() {']) // => 7
+ * scoreLine('chrome.bookmarks.create(x)', [], ['chrome.bookmarks.create', 'create'], ['chrome.bookmarks.create(x)']) // => 2
  */
 function scoreLine(
   line: string,
@@ -467,12 +468,12 @@ function admitNamedHeads(
  * Gives a source line the place the route reply names the identifier it declares, so lines with equal scores rank the declaration of the earlier-named identifier first.
  * Why: Cycle 0125 `/ship` native checks (Cursor, 6F): the reply named `pasteItem` first, yet declarations of identifiers it named later (`handlePaneAction`; then `loadPaneContent` and `setupContextMenu`, whole units) tied with `pasteItem`'s, came first by line order and took the places its head or window needed, so the answer called what a paste creates unknown.
  * Called by {@link selectWikiSourceLines} for each matching line before the anchors are ranked.
- * @param line - One source line.
+ * @param declarationTexts - Executable script/frontmatter texts at this physical line (empty for SFC template/style lines).
  * @param priorityTerms - The route reply's identifiers, lowercased, in the reply's order.
  * @returns The index of the first identifier the line declares; `priorityTerms.length` for a line that declares none.
  * @example
- * replyPlaceOf('async function pasteItem(paneNum) {', ['handlecontextaction', 'pasteitem']) // => 1
- * replyPlaceOf('  pasteItem(paneNum)', ['pasteitem']) // => 1
+ * replyPlaceOf(['async function pasteItem(paneNum) {'], ['handlecontextaction', 'pasteitem']) // => 1
+ * replyPlaceOf(['  pasteItem(paneNum)'], ['pasteitem']) // => 1
  */
 function replyPlaceOf(
   declarationTexts: readonly string[],

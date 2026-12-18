@@ -127,6 +127,20 @@ function parseStructuredModelObject(response: string): unknown {
   return objects[0]
 }
 
+const JS_LOCAL_INDEX_FILES = [
+  'index.ts',
+  'index.tsx',
+  'index.mts',
+  'index.cts',
+  'index.js',
+  'index.jsx',
+  'index.mjs',
+  'index.cjs',
+  'index.svelte',
+  'index.vue',
+  'index.astro',
+] as const
+
 const JS_LOCAL_IMPORT_SUFFIXES = [
   '',
   '.ts',
@@ -138,26 +152,230 @@ const JS_LOCAL_IMPORT_SUFFIXES = [
   '.mjs',
   '.cjs',
   ...COMPONENT_SOURCE_EXTENSIONS,
-  '/index.ts',
-  '/index.tsx',
-  '/index.js',
-  '/index.jsx',
-  '/index.svelte',
-  '/index.vue',
-  '/index.astro',
+  ...JS_LOCAL_INDEX_FILES.map((file) => `/${file}`),
 ] as const
 
 const ESM_JS_TO_TS_FALLBACKS: Readonly<Record<string, readonly string[]>> = {
   '.js': ['.ts', '.tsx'],
+  '.jsx': ['.tsx'],
   '.mjs': ['.mts'],
   '.cjs': ['.cts'],
 }
 
 /**
- * Resolves one normalized local module path against indexed Wiki candidates, trying exact paths (such as `./Card.svelte` or `./Layout.astro`), extensionless JS/TS/SFC suffixes, and ESM `.js`/`.mjs`/`.cjs` -> `.ts`/`.tsx`/`.mts`/`.cts` mappings.
+ * Scans one single- or double-quoted JS string literal starting at `start`, honoring LF and CRLF line continuations.
+ * Called by {@link stripJsForImportScan}.
+ */
+function scanJsQuotedLiteral(
+  text: string,
+  start: number,
+  quote: string,
+): { end: number; value: string } {
+  let cursor = start + 1
+  while (cursor < text.length) {
+    const ch = text[cursor]!
+    if (ch === '\\') {
+      cursor += text[cursor + 1] === '\r' && text[cursor + 2] === '\n' ? 3 : 2
+      continue
+    }
+    if (ch === quote)
+      return { end: cursor + 1, value: text.slice(start + 1, cursor) }
+    if (ch === '\n' || ch === '\r') return { end: cursor, value: '' }
+    cursor += 1
+  }
+  return { end: cursor, value: '' }
+}
+
+/**
+ * Advances past one `${...}` expression inside a JS template literal, starting immediately after `${`, skipping nested quoted strings and nested template literals.
+ * Called by {@link skipJsTemplateLiteral}.
+ */
+function skipJsTemplateExpression(text: string, start: number): number {
+  let cursor = start
+  let braceDepth = 1
+  while (cursor < text.length && braceDepth > 0) {
+    const ch = text[cursor]!
+    if (ch === "'" || ch === '"') {
+      cursor = scanJsQuotedLiteral(text, cursor, ch).end
+      continue
+    }
+    if (ch === '`') {
+      cursor = skipJsTemplateLiteral(text, cursor)
+      continue
+    }
+    if (ch === '{') braceDepth += 1
+    else if (ch === '}') braceDepth -= 1
+    cursor += 1
+  }
+  return cursor
+}
+
+/**
+ * Skips one JS template literal (including nested `${...}` expressions with quoted strings) so template contents never look like static import specifiers.
+ * Called by {@link stripJsForImportScan}.
+ */
+function skipJsTemplateLiteral(text: string, start: number): number {
+  let cursor = start + 1
+  while (cursor < text.length) {
+    const ch = text[cursor]!
+    if (ch === '\\') {
+      cursor += 2
+      continue
+    }
+    if (ch === '`') return cursor + 1
+    if (ch === '$' && text[cursor + 1] === '{') {
+      cursor = skipJsTemplateExpression(text, cursor + 2)
+      continue
+    }
+    cursor += 1
+  }
+  return cursor
+}
+
+/**
+ * Skips a JS `//` or `/* ... *\/` comment starting at `start`, returning the next cursor position or `-1` when `start` is not a comment.
+ * Called by {@link stripJsForImportScan}.
+ */
+function skipJsComment(text: string, start: number): number {
+  const next = text[start + 1]
+  if (next === '/') {
+    const lineEnd = text.indexOf('\n', start + 2)
+    return lineEnd === -1 ? text.length : lineEnd
+  }
+  if (next === '*') {
+    const close = text.indexOf('*/', start + 2)
+    return close === -1 ? text.length : close + 2
+  }
+  return -1
+}
+
+/**
+ * Strips JS comments and template literals while replacing single/double-quoted string literals with indexed `__STR_N__` placeholders so leading `/* ... *\/ import` statements stay intact while commented or stringified fake `from '...'` snippets never match.
+ * Called by {@link extractJsImportSpecifiers}.
+ */
+function stripJsForImportScan(text: string): {
+  code: string
+  strings: string[]
+} {
+  const strings: string[] = []
+  let code = ''
+  let cursor = 0
+  while (cursor < text.length) {
+    const ch = text[cursor]!
+    if (ch === '/') {
+      const commentEnd = skipJsComment(text, cursor)
+      if (commentEnd !== -1) {
+        code += ' '
+        cursor = commentEnd
+        continue
+      }
+    }
+    if (ch === "'" || ch === '"') {
+      const literal = scanJsQuotedLiteral(text, cursor, ch)
+      const id = strings.length
+      strings.push(literal.value)
+      code += ` __STR_${id}__ `
+      cursor = literal.end
+      continue
+    }
+    if (ch === '`') {
+      code += ' '
+      cursor = skipJsTemplateLiteral(text, cursor)
+      continue
+    }
+    code += ch
+    cursor += 1
+  }
+  return { code, strings }
+}
+
+/**
+ * Extracts raw JS/TS import specifiers from static `import`/`export ... from`, side-effect `import`, and dynamic `import(...)` statements of one script block after stripping comments and string contents.
+ * Called by {@link jsImportTargetsOf}.
+ */
+function extractJsImportSpecifiers(scriptText: string): string[] {
+  const { code, strings } = stripJsForImportScan(scriptText)
+  const specifiers: string[] = []
+  const matches = code.matchAll(
+    /(?<!\.)\b(?:from\s+|import\s+(?:type\s+)?|import\s*\(\s*)__STR_(\d+)__/g,
+  )
+  for (const match of matches) {
+    const raw = strings[Number(match[1])]
+    if (raw) specifiers.push(raw)
+  }
+  return specifiers
+}
+
+/** Normalizes an `@/` root-alias import specifier into a repository-relative module path, rejecting empty or escaping paths. Called by {@link resolveLocalJsModulePath}. */
+function normalizeAliasImportPath(specifier: string): string | undefined {
+  const normalized = posix.normalize(specifier.slice(2)).replace(/\/+$/, '')
+  const invalid =
+    !normalized ||
+    normalized === '.' ||
+    normalized === '..' ||
+    normalized.startsWith('../')
+  return invalid ? undefined : normalized
+}
+
+/** Tells whether a stripped specifier is a local relative path (`.`, `..`, `./…`, `../…`). Called by {@link resolveLocalJsModulePath}. */
+const isRelativeImportSpecifier = (specifier: string): boolean =>
+  specifier === '.' ||
+  specifier === '..' ||
+  specifier.startsWith('./') ||
+  specifier.startsWith('../')
+
+/**
+ * Normalizes one local JS/TS/SFC import specifier (relative `.`, `..`, `./`, `../`, or `@/`, stripping `?query`/`#hash` suffixes) into a repository-relative module path without trailing slashes (`""` for the repository root directory).
+ * Called by {@link jsImportTargetsOf}.
+ */
+function resolveLocalJsModulePath(
+  sourcePath: string,
+  rawSpecifier: string,
+): string | undefined {
+  const specifier = rawSpecifier.replace(/[?#].*$/, '')
+  if (specifier.startsWith('@/')) return normalizeAliasImportPath(specifier)
+  if (!isRelativeImportSpecifier(specifier)) return undefined
+  const joined = posix
+    .normalize(posix.join(posix.dirname(sourcePath), specifier))
+    .replace(/\/+$/, '')
+  if (joined === '..' || joined.startsWith('../')) return undefined
+  return joined === '.' ? '' : joined
+}
+
+/** Finds the first indexed candidate matching any path in `paths`. Called by {@link resolveLocalJsCandidate} and {@link resolveEsmJsFallbackCandidate}. */
+function firstIndexedCandidate(
+  paths: readonly string[],
+  indexed: ReadonlyMap<string, SourceCandidate>,
+): SourceCandidate | undefined {
+  for (const path of paths) {
+    const candidate = indexed.get(path)
+    if (candidate) return candidate
+  }
+  return undefined
+}
+
+/** Resolves ESM TypeScript `.js`/`.jsx`/`.mjs`/`.cjs` import specifiers to their `.ts`/`.tsx`/`.mts`/`.cts` source files. Called by {@link resolveLocalJsCandidate}. */
+function resolveEsmJsFallbackCandidate(
+  modulePath: string,
+  indexed: ReadonlyMap<string, SourceCandidate>,
+): SourceCandidate | undefined {
+  const entry = Object.entries(ESM_JS_TO_TS_FALLBACKS).find(([jsExt]) =>
+    modulePath.endsWith(jsExt),
+  )
+  if (!entry) return undefined
+  const [jsExt, tsExts] = entry
+  const stem = modulePath.slice(0, -jsExt.length)
+  return firstIndexedCandidate(
+    tsExts.map((tsExt) => `${stem}${tsExt}`),
+    indexed,
+  )
+}
+
+/**
+ * Resolves one normalized local module path against indexed Wiki candidates, trying exact paths (such as `./Card.svelte` or `./Layout.astro`), extensionless JS/TS/SFC suffixes, root or directory index files, and ESM `.js`/`.jsx`/`.mjs`/`.cjs` -> `.ts`/`.tsx`/`.mts`/`.cts` mappings.
  * Called by {@link jsImportTargetsOf}.
  *
- * @param modulePath - Normalized repository-relative module path without leading `./`.
+ * @param modulePath - Normalized repository-relative module path without trailing slash (`""` for repository root).
  * @param indexed - Hash-verified Wiki candidates keyed by repository path.
  * @returns Matched indexed candidate, or `undefined` when absent.
  */
@@ -165,24 +383,17 @@ function resolveLocalJsCandidate(
   modulePath: string,
   indexed: ReadonlyMap<string, SourceCandidate>,
 ): SourceCandidate | undefined {
-  for (const suffix of JS_LOCAL_IMPORT_SUFFIXES) {
-    const candidate = indexed.get(`${modulePath}${suffix}`)
-    if (candidate) return candidate
-  }
-  // ESM TypeScript imports often spell `.js`/`.mjs`/`.cjs` for `.ts`/`.tsx`/`.mts`/`.cts` source files.
-  for (const [jsExt, tsExts] of Object.entries(ESM_JS_TO_TS_FALLBACKS)) {
-    if (!modulePath.endsWith(jsExt)) continue
-    const stem = modulePath.slice(0, -jsExt.length)
-    for (const tsExt of tsExts) {
-      const candidate = indexed.get(`${stem}${tsExt}`)
-      if (candidate) return candidate
-    }
-  }
-  return undefined
+  if (modulePath === '')
+    return firstIndexedCandidate(JS_LOCAL_INDEX_FILES, indexed)
+  const direct = firstIndexedCandidate(
+    JS_LOCAL_IMPORT_SUFFIXES.map((suffix) => `${modulePath}${suffix}`),
+    indexed,
+  )
+  return direct ?? resolveEsmJsFallbackCandidate(modulePath, indexed)
 }
 
 /**
- * Resolves JS/TS and SFC (`<script>` / Astro frontmatter) relative and `@/` import specifiers of one named source against indexed candidates.
+ * Resolves JS/TS and SFC (`<script>` / Astro frontmatter) relative and `@/` import specifiers of one named source against indexed candidates, scanning each SFC script block independently so tokens never join across separate `<script>` blocks.
  * Called by {@link importTargetsForNamedSources}.
  *
  * @param source - Directly named non-Rust source candidate.
@@ -197,28 +408,18 @@ function jsImportTargetsOf(
   indexed: ReadonlyMap<string, SourceCandidate>,
 ): SourceCandidate[] {
   const targets: SourceCandidate[] = []
-  const rawLines = isComponentSourcePath(source.path)
-    ? extractComponentScriptBlocks(source.lines, source.path).flatMap(
-        (block) => block.lines,
+  const blockTexts = isComponentSourcePath(source.path)
+    ? extractComponentScriptBlocks(source.lines, source.path).map((block) =>
+        block.lines.join('\n'),
       )
-    : source.lines
-  const scriptText = rawLines
-    .filter((line) => !/^\s*(?:\/\/|\/\*|\*)/.test(line))
-    .join('\n')
-  const imports = scriptText.matchAll(/\b(?:from|import)\s+['"]([^'"]+)['"]/g)
-  for (const imported of imports) {
-    const specifier = imported[1]
-    if (
-      !specifier?.startsWith('@/') &&
-      !specifier?.startsWith('./') &&
-      !specifier?.startsWith('../')
-    )
-      continue
-    const modulePath = specifier.startsWith('@/')
-      ? specifier.slice(2)
-      : posix.normalize(posix.join(posix.dirname(source.path), specifier))
-    const target = resolveLocalJsCandidate(modulePath, indexed)
-    if (target && !targets.includes(target)) targets.push(target)
+    : [source.lines.join('\n')]
+  for (const scriptText of blockTexts) {
+    for (const specifier of extractJsImportSpecifiers(scriptText)) {
+      const modulePath = resolveLocalJsModulePath(source.path, specifier)
+      if (modulePath === undefined) continue
+      const target = resolveLocalJsCandidate(modulePath, indexed)
+      if (target && !targets.includes(target)) targets.push(target)
+    }
   }
   return targets
 }

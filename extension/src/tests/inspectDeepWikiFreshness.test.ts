@@ -1255,14 +1255,25 @@ test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, a
     sha256: createHash('sha256').update(content).digest('hex'),
   }))
 
-  // Act 1: baseline + ignored generated `.svelte-kit/` and `dist/` component files stay current.
+  // Act 1: baseline + ignored generated/hidden/sensitive component files stay current.
   await mkdir(join(root, '.svelte-kit', 'generated'), { recursive: true })
   await writeFile(
     join(root, '.svelte-kit', 'generated', 'root.svelte'),
     '<div />',
   )
+  await mkdir(join(root, '.nuxt'), { recursive: true })
+  await writeFile(join(root, '.nuxt', 'App.vue'), '<template />')
   await mkdir(join(root, 'dist'), { recursive: true })
   await writeFile(join(root, 'dist', 'Bundle.vue'), '<template />')
+  await mkdir(join(root, 'config', 'secrets'), { recursive: true })
+  await writeFile(
+    join(root, 'config', 'secrets', 'Auth.astro'),
+    '---\nconst secret = "x"\n---\n',
+  )
+  await writeFile(
+    join(root, '.env.svelte'),
+    '<script>const secret = "x"</script>\n',
+  )
   const baseline = await inspectDeepWikiFreshness(root, included, revision, [])
 
   // Act 2: add new `.svelte`, `.vue`, and `.astro` files.
@@ -1296,6 +1307,7 @@ test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, a
       baselineStatus: baseline.status,
       baselineAdded: baseline.addedPaths,
       afterAddStatus: afterAdd.status,
+      afterAddChanged: afterAdd.changedPaths,
       afterAddPaths: afterAdd.addedPaths,
       afterEditStatus: afterEditAndDelete.status,
       afterEditChanged: afterEditAndDelete.changedPaths,
@@ -1305,6 +1317,7 @@ test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, a
       baselineStatus: 'current',
       baselineAdded: [],
       afterAddStatus: 'changed',
+      afterAddChanged: [],
       afterAddPaths: ['src/Added.astro', 'src/Added.svelte', 'src/Added.vue'],
       afterEditStatus: 'changed',
       afterEditChanged: ['src/Counter.svelte', 'src/Page.astro'],

@@ -39,28 +39,39 @@ test('codeUnitOfLine, longDeclarationHeadOfLine, and enclosingLongDeclarationOf 
   assert.equal(styleUnit, undefined)
 })
 
-// Value: protects=positive second-`<script>`-block and Astro frontmatter + `<script>` line-offset controls: returned 0-based indices match exact physical lines (1-based line = index + 1) across multiple script blocks without shifting offsets or crossing `</script>` boundaries; fails_when=blocks are concatenated so the second `<script>` shifts line indices, or an unclosed block in `<script module>` closes on a `}` in `<script>`; why_new=Cycle 0183 Part 2 (Codex plan review item 9); seam=none; no_claim=unformatted code
+// Value: protects=positive second-`<script>`-block and Astro frontmatter + `<script>` line-offset controls: returned 0-based indices match exact physical lines (1-based line = index + 1) across multiple script blocks without shifting offsets or crossing `</script>` boundaries; fails_when=blocks are concatenated so the second `<script>` shifts line indices, or an unclosed column-0 block in `<script module>` closes on a `}` in `<script>` or encloses lines in the second `<script>`; why_new=Cycle 0183 Part 2 (Codex plan review item 9 + OCR review); seam=none; no_claim=unformatted code
 test('codeUnitOfLine, longDeclarationHeadOfLine, and enclosingLongDeclarationOf preserve exact physical line offsets in second script blocks and Astro frontmatter', () => {
-  // Arrange: Svelte file with `<script module>` (lines 1-6) and second `<script>` (lines 8-60).
+  // Arrange: Svelte file with `<script module>` (lines 1-5) and second `<script>` (lines 7-58), both using column-0 declarations so block isolation is proved independently of indentation.
   const svelteLines = [
     '<script module lang="ts">',
-    '  // Unclosed opening brace in first script must not cross into second script.',
-    '  export function brokenModule() {',
-    '    return 1',
+    '// Unclosed column-0 opening brace in first script must not cross into second script.',
+    'export function brokenModule() {',
+    '  return 1',
     '</script>',
     '',
     '<script lang="ts">',
-    '  /** Formats the invoice subtotal. */',
-    '  export function formatSubtotal(cents: number) {',
-    '    return cents / 100',
-    '  }',
-    '  export function processLedger(items: number[]) {',
+    '/** Formats the invoice subtotal. */',
+    'export function formatSubtotal(cents: number) {',
+    '  return cents / 100',
+    '}',
+    'export function processLedger(items: number[]) {',
     ...Array.from(
       { length: 42 },
-      (_, index) => `    const step${index} = items[${index}] ?? 0`,
+      (_, index) => `  const step${index} = items[${index}] ?? 0`,
     ),
-    '    return step0',
-    '  }',
+    '  return step0',
+    '}',
+    '</script>',
+  ]
+  // Arrange: unclosed column-0 long declaration in `<script module>` above an indented line in the second `<script>`.
+  const unclosedLongModuleSvelte = [
+    '<script module lang="ts">',
+    'export function unclosedLongModule() {',
+    ...Array.from({ length: 42 }, (_, index) => `  const m${index} = ${index}`),
+    '</script>',
+    '<script lang="ts">',
+    '  const insideSecondScript = 1',
+    '}',
     '</script>',
   ]
   const astroLines = [
@@ -71,14 +82,19 @@ test('codeUnitOfLine, longDeclarationHeadOfLine, and enclosingLongDeclarationOf 
     '---',
     '<main><h1>Docs</h1></main>',
     '<script>',
-    '  export function attachCopyButton() {',
-    '    return true',
-    '  }',
+    'export function attachCopyButton() {',
+    '  return true',
+    '}',
     '</script>',
   ]
 
   // Act
   const brokenCrossBlock = codeUnitOfLine(svelteLines, 2, 'src/Ledger.svelte')
+  const crossBlockEnclosing = enclosingLongDeclarationOf(
+    unclosedLongModuleSvelte,
+    46,
+    'src/UnclosedModule.svelte',
+  )
   const secondScriptUnit = codeUnitOfLine(svelteLines, 7, 'src/Ledger.svelte')
   const secondScriptHead = longDeclarationHeadOfLine(
     svelteLines,
@@ -103,6 +119,7 @@ test('codeUnitOfLine, longDeclarationHeadOfLine, and enclosingLongDeclarationOf 
 
   // Assert
   assert.equal(brokenCrossBlock, undefined)
+  assert.equal(crossBlockEnclosing, undefined)
   // Physical 1-based lines 8..11 (0-based 7..10) in the second `<script>` block.
   assert.deepEqual(secondScriptUnit, [7, 8, 9, 10])
   // Physical 1-based line 12 (0-based 11) through 51 (0-based 50) for the 40-line head.
@@ -113,4 +130,35 @@ test('codeUnitOfLine, longDeclarationHeadOfLine, and enclosingLongDeclarationOf 
   assert.deepEqual(secondScriptEnclosing, { first: 11, last: 55 })
   assert.deepEqual(astroFrontmatterUnit, [1, 2, 3])
   assert.deepEqual(astroClientScriptUnit, [7, 8, 9])
+})
+
+// Value: protects=inline `<script>` blocks sharing one physical line and indented inline `<script>` tags: overlapping blocks combine/resolve rather than short-circuiting on the first block's `undefined` result; fails_when=`mapComponentBlocks` stops at the first matching block whose local lookup returns `undefined` or loses indentation on inline scripts; why_new=Cycle 0183 Part 2 OCR review; seam=none; no_claim=minified single-line multi-function bundles
+test('codeUnitOfLine handles multiple inline script blocks sharing one physical line and indented inline script tags', () => {
+  // Arrange: line 0 closes one inline `<script>` (a statement with no declaration) and opens a second `<script>` declaring a function across lines 0..2.
+  const overlappingLines = [
+    '<script>const x = 1</script><script>export function secondInline() {',
+    '  return x + 1',
+    '}</script>',
+  ]
+  const indentedInlineLines = [
+    '  <script lang="ts">export function indentedInline() {',
+    '    return 42',
+    '  }</script>',
+  ]
+
+  // Act
+  const overlappingUnit = codeUnitOfLine(
+    overlappingLines,
+    0,
+    'src/InlineOverlap.svelte',
+  )
+  const indentedUnit = codeUnitOfLine(
+    indentedInlineLines,
+    0,
+    'src/IndentedInline.svelte',
+  )
+
+  // Assert
+  assert.deepEqual(overlappingUnit, [0, 1, 2])
+  assert.deepEqual(indentedUnit, [0, 1, 2])
 })

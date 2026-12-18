@@ -23,17 +23,41 @@ const EXECUTABLE_SCRIPT_TYPES: ReadonlySet<string> = new Set([
   'application/typescript',
 ])
 
-const SCRIPT_TYPE_ATTRIBUTE =
-  /(?:^|[\s/])type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i
+/** HTML raw-text and RCDATA elements whose bodies never contain nested `<script>` or `<template>` markup tags. */
+const RAW_TEXT_TAGS: ReadonlySet<string> = new Set([
+  'style',
+  'textarea',
+  'title',
+])
 
-const HTML_TAG_NAME = /[A-Za-z][A-Za-z0-9:_-]*/y
-const SINGLE_LINE_REGEX_LITERAL =
-  /\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\\r\n[])+\//y
+/** HTML void elements that never require a matching closing tag inside JSX markup expressions. */
+const HTML_VOID_TAGS: ReadonlySet<string> = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+])
 
-/** Keywords that can directly precede a JavaScript regular expression literal (`return /'/`, `typeof /a/`). */
+const HTML_TAG_NAME = /[A-Za-z][A-Za-z0-9:_-]*(?:\.[A-Za-z0-9_$-]+)*/y
+const HTML_CLOSING_TAG =
+  /<\/(?:([A-Za-z][A-Za-z0-9:_-]*(?:\.[A-Za-z0-9_$-]+)*)\s*)?>/y
+const SVELTE_CLOSING_BLOCK = /\{\s*\/[A-Za-z_][A-Za-z0-9_]*\s*\}/y
+
+/** Keywords that can directly precede a JavaScript regular expression literal (`return /'/`, `export default /`/). */
 const REGEX_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
   'return',
   'case',
+  'default',
   'throw',
   'yield',
   'await',
@@ -98,10 +122,35 @@ interface ComponentScriptLine {
 /** Optional SFC scope accepted by line-unit parsers: either a file path to inspect once or pre-extracted script blocks shared across anchors. */
 export type ComponentScriptScope = string | readonly ComponentScriptBlock[]
 
+type ComponentFileKind = 'svelte' | 'vue' | 'astro'
+
 type OpeningTagScan =
   | { kind: 'tag'; end: number }
   | { kind: 'interrupted'; nextLt: number }
   | { kind: 'eof' }
+
+/** Lazily allocated per-line failure bitmap (bit 1 = outside `[...]`, bit 2 = inside `[...]`) preventing quadratic re-scans on lines with unclosed regex candidates. */
+interface RegexFailureCache {
+  lineStart: number
+  lineEnd: number
+  failed: Uint8Array | undefined
+}
+
+type MarkupFrame =
+  | { kind: 'expr'; braceDepth: number; lastTokenEnd: number }
+  | { kind: 'jsx'; tagName: string }
+
+/** Mutable scan state threaded across linear-time markup and `{...}` expression scanning. */
+interface MarkupScanState {
+  readonly text: string
+  readonly lineStarts: readonly number[]
+  readonly fileKind: ComponentFileKind
+  readonly regexCache: RegexFailureCache
+  readonly blocks: ComponentScriptBlock[]
+  readonly frames: MarkupFrame[]
+  cursor: number
+  templateDepth: number
+}
 
 /**
  * Reports whether `path` is a `.svelte`, `.vue`, or `.astro` single-file component source path.
@@ -118,6 +167,53 @@ type OpeningTagScan =
  */
 export function isComponentSourcePath(path: string): boolean {
   return COMPONENT_EXTENSION_SET.has(extname(path.toLowerCase()))
+}
+
+/**
+ * Allocates an empty per-line regex failure cache without creating a bitmap until a regex candidate actually fails to close on its line.
+ * Called by {@link extractComponentScriptBlocks} and {@link isExecutableScriptAttributes}.
+ *
+ * @returns Fresh {@link RegexFailureCache} with no allocated bitmap.
+ */
+function createRegexFailureCache(): RegexFailureCache {
+  return { lineStart: 0, lineEnd: 0, failed: undefined }
+}
+
+/**
+ * Reports whether `ch` ends a single-line JS token (`undefined` at EOF, `\n`, or `\r`).
+ * Called by {@link isRegexLineEnd} and {@link skipRegexLiteral}.
+ *
+ * @param ch - Character to inspect.
+ * @returns `true` at EOF, LF, or CR.
+ */
+function isLineBreakOrEnd(ch: string | undefined): boolean {
+  return ch === undefined || ch === '\n' || ch === '\r'
+}
+
+/**
+ * Reports whether `ch` is ASCII HTML whitespace (space, tab, LF, CR, or FF).
+ * Called by HTML tag, attribute, and expression helpers across this module.
+ *
+ * @param ch - Character to inspect.
+ * @returns `true` when `ch` is HTML ASCII whitespace.
+ */
+function isHtmlWhitespace(ch: string | undefined): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f'
+}
+
+/**
+ * Walks left across ASCII horizontal whitespace (`' '` and `'\t'`) starting at `start`.
+ * Called by {@link canStartRegexAt} and {@link isMemberAccessWord}.
+ *
+ * @param text - Joined source text.
+ * @param start - Starting offset to walk left from.
+ * @returns Offset of the first non-horizontal-whitespace character, or `-1`.
+ */
+function skipHorizontalWhitespaceBack(text: string, start: number): number {
+  let cursor = start
+  while (cursor >= 0 && (text[cursor] === ' ' || text[cursor] === '\t'))
+    cursor--
+  return cursor
 }
 
 /**
@@ -160,8 +256,8 @@ function lineIndexAtOffset(
 }
 
 /**
- * Skips a single- or double-quoted JS string literal starting at `start`, stopping at an unescaped newline so an unclosed quote cannot swallow later lines.
- * Called by {@link skipJsToken} and {@link stepTemplateExpression}.
+ * Skips a single- or double-quoted JS string literal starting at `start`, supporting `\\\r\n` and `\\\n` line continuations while stopping at an unescaped newline.
+ * Called by {@link skipJsLiteralOrRegex} and {@link stepTemplateExpression}.
  *
  * @param text - Joined source text.
  * @param start - Index of the opening `'` or `"`.
@@ -172,7 +268,8 @@ function skipQuotedString(text: string, start: number, quote: string): number {
   for (let index = start + 1; index < text.length; index++) {
     const ch = text[index]
     if (ch === '\\') {
-      index++
+      // CRLF line continuation `\\\r\n` escapes both CR and LF before the loop's own `index++`.
+      index += text[index + 1] === '\r' && text[index + 2] === '\n' ? 2 : 1
       continue
     }
     if (ch === quote) return index + 1
@@ -183,7 +280,7 @@ function skipQuotedString(text: string, start: number, quote: string): number {
 
 /**
  * Skips a `//` line comment or `/* ... *\/` block comment starting at `index`.
- * Called by {@link skipJsToken} and {@link stepTemplateExpression}.
+ * Called by {@link skipJsSlashToken}, {@link skipJsToken}, and {@link stepExprMode}.
  *
  * @param text - Joined source text.
  * @param index - Index of the leading `/`.
@@ -204,52 +301,269 @@ function skipJsComment(text: string, index: number): number | undefined {
 }
 
 /**
- * Tells whether the `/` at `index` sits in a token position that can open a JavaScript regular expression literal rather than division.
- * Called by {@link skipRegexLiteral}.
+ * Reports whether punctuation at `back` is a postfix operator (`++`, `--`, or TypeScript non-null `!` after an identifier/call/index) after which `/` is division rather than a regex literal.
+ * Called by {@link canStartRegexAt}.
+ *
+ * @param text - Joined source text.
+ * @param back - Index of the punctuation character preceding `/`.
+ * @returns `true` when `back` ends a postfix `++`, `--`, or TS `!`.
+ */
+function isPostfixOperatorBeforeSlash(text: string, back: number): boolean {
+  if (back <= 0) return false
+  const prev = text[back]!
+  const before = text[back - 1]!
+  if (prev === '!') return /[\w$)\]]/.test(before)
+  return (prev === '+' || prev === '-') && before === prev
+}
+
+/**
+ * Reports whether an identifier starting at `wordStart` is a member-access property name preceded by `.` or `?.` (ignoring horizontal whitespace), while still allowing `...` spread.
+ * Called by {@link canStartRegexAt}.
+ *
+ * @param text - Joined source text.
+ * @param wordStart - Index of the first character of the candidate keyword.
+ * @returns `true` when preceded by member access `.` or `?.` rather than `...`.
+ */
+function isMemberAccessWord(text: string, wordStart: number): boolean {
+  const cursor = skipHorizontalWhitespaceBack(text, wordStart - 1)
+  if (cursor < 0 || text[cursor] !== '.') return false
+  return !(cursor >= 2 && text.startsWith('...', cursor - 2))
+}
+
+/**
+ * Tells whether the `/` (or JSX `<`) at `index` sits in a token position that can open a JavaScript regular expression literal rather than division.
+ * Called by {@link skipRegexLiteral} and {@link stepExprChar}.
  *
  * @param text - Joined source text.
  * @param index - Index of the candidate `/`.
  * @returns `true` when the preceding token allows a regex literal.
  */
 function canStartRegexAt(text: string, index: number): boolean {
-  let back = index - 1
-  while (back >= 0 && (text[back] === ' ' || text[back] === '\t')) back--
+  const back = skipHorizontalWhitespaceBack(text, index - 1)
   if (back < 0) return true
   const prev = text[back]!
-  if (REGEX_PREFIX_PUNCTUATION.has(prev)) return true
+  if (REGEX_PREFIX_PUNCTUATION.has(prev))
+    return !isPostfixOperatorBeforeSlash(text, back)
   if (!/[A-Za-z_$]/.test(prev)) return false
   let wordStart = back
   while (wordStart > 0 && /[\w$]/.test(text[wordStart - 1]!)) wordStart--
+  if (isMemberAccessWord(text, wordStart)) return false
   return REGEX_PREFIX_KEYWORDS.has(text.slice(wordStart, back + 1))
 }
 
 /**
- * Skips a single-line JS regular expression literal starting at `index` so quotes or backticks inside `/.../` (such as `` /`/ ``) cannot start strings or templates.
- * Called by {@link skipJsToken}.
+ * Computes the next regex-body character-class state (`1` = outside `[...]`, `2` = inside `[...]`) after consuming one unescaped non-closing character.
+ * Called by {@link scanRegexBody} and {@link markRegexFailure}.
+ *
+ * @param state - Current state (`1` outside class, `2` inside class).
+ * @param ch - Consumed character.
+ * @returns Next state (`1` or `2`).
+ */
+function nextRegexState(state: 1 | 2, ch: string | undefined): 1 | 2 {
+  if (state === 2) return ch === ']' ? 1 : 2
+  return ch === '[' ? 2 : 1
+}
+
+/**
+ * Checks whether `(offset, state)` is already recorded in the per-line regex failure bitmap.
+ * Called by {@link scanRegexBody}.
+ *
+ * @param failed - Active line bitmap, or `undefined` if no failure occurred on this line yet.
+ * @param offset - Character offset relative to the line's start.
+ * @param state - Current state bit (`1` = outside class, `2` = inside class).
+ * @returns `true` when this state is known to fail before `\n`/EOF.
+ */
+function isRegexStateFailed(
+  failed: Uint8Array | undefined,
+  offset: number,
+  state: 1 | 2,
+): boolean {
+  return failed !== undefined && (failed[offset]! & state) !== 0
+}
+
+/**
+ * Reports whether `cursor` cannot continue a single-line regex literal (line break, EOF, or backslash directly before a line break or EOF).
+ * Called by {@link scanRegexBody}.
+ *
+ * @param text - Joined source text.
+ * @param cursor - Current regex-body index.
+ * @returns `true` when the candidate regex fails at `cursor`.
+ */
+function isRegexLineEnd(text: string, cursor: number): boolean {
+  const ch = text[cursor]
+  if (isLineBreakOrEnd(ch)) return true
+  return ch === '\\' && isLineBreakOrEnd(text[cursor + 1])
+}
+
+/**
+ * Returns the active per-line failure bitmap when `cache` already covers `index`.
+ * Called by {@link skipRegexLiteral}.
+ *
+ * @param cache - Per-line failure cache.
+ * @param index - Candidate regex opening index.
+ * @returns Existing `Uint8Array` for this line, or `undefined`.
+ */
+function activeRegexFailureBitmap(
+  cache: RegexFailureCache,
+  index: number,
+): Uint8Array | undefined {
+  if (cache.failed && index >= cache.lineStart && index < cache.lineEnd)
+    return cache.failed
+  return undefined
+}
+
+/**
+ * Ensures `cache` holds a `Uint8Array` bitmap sized to the physical line containing `offset` (allocated lazily only after a regex candidate fails on that line).
+ * Called by {@link markRegexFailure}.
+ *
+ * @param text - Joined source text.
+ * @param cache - Per-line failure cache.
+ * @param offset - Character offset on the failing line.
+ * @returns Line failure bitmap covering `offset`.
+ */
+function ensureRegexFailureBitmap(
+  text: string,
+  cache: RegexFailureCache,
+  offset: number,
+): Uint8Array {
+  const existing = activeRegexFailureBitmap(cache, offset)
+  if (existing) return existing
+  const prevNewline = text.lastIndexOf('\n', offset - 1)
+  const nextNewline = text.indexOf('\n', offset)
+  cache.lineStart = prevNewline + 1
+  cache.lineEnd = nextNewline >= 0 ? nextNewline : text.length
+  cache.failed = new Uint8Array(cache.lineEnd - cache.lineStart)
+  return cache.failed
+}
+
+/**
+ * Records every `(offset, state)` visited during a failed regex scan `[bodyStart, stopAt)` into the per-line failure bitmap so later `/` candidates on the same line stop in O(1).
+ * Called by {@link skipRegexLiteral}.
+ *
+ * @param text - Joined source text.
+ * @param cache - Per-line failure cache.
+ * @param bodyStart - First body character offset after the candidate `/`.
+ * @param stopAt - Offset where the failed scan stopped.
+ */
+function markRegexFailure(
+  text: string,
+  cache: RegexFailureCache,
+  bodyStart: number,
+  stopAt: number,
+): void {
+  const failed = ensureRegexFailureBitmap(text, cache, bodyStart)
+  const { lineStart } = cache
+  let state: 1 | 2 = 1
+  for (let cursor = bodyStart; cursor < stopAt;) {
+    failed[cursor - lineStart]! |= state
+    const ch = text[cursor]
+    if (ch === '\\') {
+      cursor += 2
+      continue
+    }
+    state = nextRegexState(state, ch)
+    cursor++
+  }
+}
+
+/**
+ * Scans a single-line regex body starting at `bodyStart`, consulting `failed` to short-circuit states already proven not to close before `\n`/EOF.
+ * Called by {@link skipRegexLiteral}.
+ *
+ * @param text - Joined source text.
+ * @param bodyStart - Index immediately after the opening `/`.
+ * @param failed - Active per-line failure bitmap, if allocated.
+ * @param lineStart - Physical line start offset corresponding to `failed`.
+ * @returns Closing index on success, or the offset where failure was detected.
+ */
+function scanRegexBody(
+  text: string,
+  bodyStart: number,
+  failed: Uint8Array | undefined,
+  lineStart: number,
+): { closed: true; end: number } | { closed: false; stopAt: number } {
+  let state: 1 | 2 = 1
+  let cursor = bodyStart
+  while (cursor < text.length) {
+    if (
+      isRegexStateFailed(failed, cursor - lineStart, state) ||
+      isRegexLineEnd(text, cursor)
+    )
+      return { closed: false, stopAt: cursor }
+    const ch = text[cursor]
+    if (ch === '\\') {
+      cursor += 2
+      continue
+    }
+    if (state === 1 && ch === '/') return { closed: true, end: cursor + 1 }
+    state = nextRegexState(state, ch)
+    cursor++
+  }
+  return { closed: false, stopAt: text.length }
+}
+
+/**
+ * Skips a single-line JS regular expression literal starting at `index` in amortized O(n) time using a lazily allocated per-line visited-failure bitmap so quotes or backticks inside `/.../` (such as `` /`/ ``) cannot start strings or templates.
+ * Called by {@link skipJsSlashToken} and {@link skipJsLiteralOrRegex}.
  *
  * @param text - Joined source text.
  * @param index - Index of the opening `/`.
+ * @param regexCache - Shared per-line failure cache.
  * @returns Index immediately after the closing `/`, or `undefined` when no regex literal closes on the same line.
  */
-function skipRegexLiteral(text: string, index: number): number | undefined {
+function skipRegexLiteral(
+  text: string,
+  index: number,
+  regexCache: RegexFailureCache,
+): number | undefined {
   if (text[index] !== '/' || !canStartRegexAt(text, index)) return undefined
-  SINGLE_LINE_REGEX_LITERAL.lastIndex = index
-  return SINGLE_LINE_REGEX_LITERAL.exec(text)
-    ? SINGLE_LINE_REGEX_LITERAL.lastIndex
-    : undefined
+  const first = text[index + 1]
+  if (isLineBreakOrEnd(first) || first === '/' || first === '*')
+    return undefined
+  const failed = activeRegexFailureBitmap(regexCache, index)
+  const result = scanRegexBody(text, index + 1, failed, regexCache.lineStart)
+  if (result.closed) return result.end
+  if (result.stopAt > index + 1)
+    markRegexFailure(text, regexCache, index + 1, result.stopAt)
+  return undefined
 }
 
 /**
  * Skips a JS line/block comment or single-line regex literal starting at `/`.
- * Called by {@link skipJsToken} and {@link stepTemplateExpression}.
+ * Called by {@link stepTemplateExpression}.
  *
  * @param text - Joined source text.
  * @param index - Index of `/`.
+ * @param regexCache - Shared per-line failure cache.
  * @returns Index after the comment or regex literal, or `undefined` when `/` is division.
  */
-function skipJsSlashToken(text: string, index: number): number | undefined {
+function skipJsSlashToken(
+  text: string,
+  index: number,
+  regexCache: RegexFailureCache,
+): number | undefined {
   if (text[index] !== '/') return undefined
-  return skipJsComment(text, index) ?? skipRegexLiteral(text, index)
+  return skipJsComment(text, index) ?? skipRegexLiteral(text, index, regexCache)
+}
+
+/**
+ * Skips a JS string literal, template literal, or single-line regex literal (excluding comments so callers can distinguish trivia from value tokens).
+ * Called by {@link skipJsToken} and {@link stepExprMode}.
+ *
+ * @param text - Joined source text.
+ * @param index - Current cursor position.
+ * @param regexCache - Shared per-line failure cache.
+ * @returns Index after the literal, or `undefined` when `text[index]` does not start one.
+ */
+function skipJsLiteralOrRegex(
+  text: string,
+  index: number,
+  regexCache: RegexFailureCache,
+): number | undefined {
+  const ch = text[index]
+  if (ch === "'" || ch === '"') return skipQuotedString(text, index, ch)
+  if (ch === '`') return skipTemplateLiteral(text, index, regexCache)
+  return skipRegexLiteral(text, index, regexCache)
 }
 
 /**
@@ -259,17 +573,19 @@ function skipJsSlashToken(text: string, index: number): number | undefined {
  * @param text - Joined source text.
  * @param index - Current cursor index inside `${ ... }`.
  * @param exprBraceDepths - Stack of active `${ ... }` brace depths.
+ * @param regexCache - Shared per-line failure cache.
  * @returns Next cursor index and whether execution returned to template-text mode.
  */
 function stepTemplateExpression(
   text: string,
   index: number,
   exprBraceDepths: number[],
+  regexCache: RegexFailureCache,
 ): { nextIndex: number; inTemplate: boolean } {
   const ch = text[index]!
   if (ch === "'" || ch === '"')
     return { nextIndex: skipQuotedString(text, index, ch), inTemplate: false }
-  const slashEnd = skipJsSlashToken(text, index)
+  const slashEnd = skipJsSlashToken(text, index, regexCache)
   if (slashEnd !== undefined) return { nextIndex: slashEnd, inTemplate: false }
   if (ch === '`') return { nextIndex: index + 1, inTemplate: true }
   if (ch === '{') {
@@ -289,64 +605,95 @@ function stepTemplateExpression(
 }
 
 /**
- * Skips a JS template literal starting at `start`, handling nested `${ ... }` expressions and nested backticks in linear time.
- * Called by {@link skipJsToken}.
+ * Scans one raw-text segment of a JS template literal up to its closing backtick, next `${` interpolation, or EOF.
+ * Called by {@link skipTemplateLiteral}.
  *
  * @param text - Joined source text.
- * @param start - Index of the opening backtick.
- * @returns Index immediately after the closing backtick, or EOF when unclosed.
+ * @param start - Starting index inside template text.
+ * @param exprBraceDepths - Stack of enclosing `${ ... }` brace depths.
+ * @returns Next cursor offset and whether the outermost template literal closed or hit EOF.
  */
-function skipTemplateLiteral(text: string, start: number): number {
-  const exprBraceDepths: number[] = []
-  let inTemplate = true
-  let index = start + 1
-  while (index < text.length) {
-    if (!inTemplate) {
-      const step = stepTemplateExpression(text, index, exprBraceDepths)
-      index = step.nextIndex
-      inTemplate = step.inTemplate
-      continue
-    }
+function skipTemplateTextSegment(
+  text: string,
+  start: number,
+  exprBraceDepths: number[],
+): { nextIndex: number; done: boolean } {
+  for (let index = start; index < text.length;) {
     const ch = text[index]
     if (ch === '\\') {
       index += 2
       continue
     }
-    if (ch === '`') {
-      if (exprBraceDepths.length === 0) return index + 1
-      inTemplate = false
-      index++
-      continue
-    }
+    if (ch === '`')
+      return { nextIndex: index + 1, done: exprBraceDepths.length === 0 }
     if (ch === '$' && text[index + 1] === '{') {
       exprBraceDepths.push(1)
-      inTemplate = false
-      index += 2
-      continue
+      return { nextIndex: index + 2, done: false }
     }
     index++
+  }
+  return { nextIndex: text.length, done: true }
+}
+
+/**
+ * Skips a JS template literal starting at `start`, handling nested `${ ... }` expressions and nested backticks in linear time.
+ * Called by {@link skipJsToken} and {@link skipJsLiteralOrRegex}.
+ *
+ * @param text - Joined source text.
+ * @param start - Index of the opening backtick.
+ * @param regexCache - Shared per-line failure cache.
+ * @returns Index immediately after the closing backtick, or EOF when unclosed.
+ */
+function skipTemplateLiteral(
+  text: string,
+  start: number,
+  regexCache: RegexFailureCache,
+): number {
+  const exprBraceDepths: number[] = []
+  let inTemplate = true
+  let index = start + 1
+  while (index < text.length) {
+    if (inTemplate) {
+      const seg = skipTemplateTextSegment(text, index, exprBraceDepths)
+      if (seg.done) return seg.nextIndex
+      index = seg.nextIndex
+      inTemplate = false
+      continue
+    }
+    const step = stepTemplateExpression(
+      text,
+      index,
+      exprBraceDepths,
+      regexCache,
+    )
+    index = step.nextIndex
+    inTemplate = step.inTemplate
   }
   return text.length
 }
 
 /**
  * Skips a JS string literal, template literal, line/block comment, or regex literal starting at `index`.
- * Called by {@link extractAstroFrontmatter}, {@link findScriptBlockClose}, and {@link skipBalancedBraces}.
+ * Called by {@link extractAstroFrontmatter}, {@link findScriptBlockClose}, {@link skipBalancedBraces}, and {@link skipVueMustache}.
  *
  * @param text - Joined source text.
  * @param index - Current cursor position.
+ * @param regexCache - Shared per-line failure cache.
  * @returns Index after the skipped token, or `undefined` when `text[index]` does not start one.
  */
-function skipJsToken(text: string, index: number): number | undefined {
-  const ch = text[index]
-  if (ch === "'" || ch === '"') return skipQuotedString(text, index, ch)
-  if (ch === '`') return skipTemplateLiteral(text, index)
-  return skipJsSlashToken(text, index)
+function skipJsToken(
+  text: string,
+  index: number,
+  regexCache: RegexFailureCache,
+): number | undefined {
+  return (
+    skipJsComment(text, index) ?? skipJsLiteralOrRegex(text, index, regexCache)
+  )
 }
 
 /**
  * Tells whether the line beginning at `lineStart` is a standalone Astro `---` frontmatter fence.
- * Called by {@link extractAstroFrontmatter}.
+ * Called by {@link isLineStartAstroFence}.
  *
  * @param text - Joined source text.
  * @param lineStart - Offset of the start of a line.
@@ -363,7 +710,27 @@ function isAstroFenceLineAt(text: string, lineStart: number): boolean {
 }
 
 /**
- * Finds the first non-blank physical line index in an Astro file, stripping an optional UTF-8 BOM on line 0.
+ * Tells whether `cursor` sits at the start of a physical line holding a standalone Astro `---` fence.
+ * Called by {@link extractAstroFrontmatter}.
+ *
+ * @param text - Joined source text.
+ * @param cursor - Current frontmatter scan cursor.
+ * @param contentStart - First character offset of the frontmatter body.
+ * @returns `true` when `cursor` opens the closing `---` line.
+ */
+function isLineStartAstroFence(
+  text: string,
+  cursor: number,
+  contentStart: number,
+): boolean {
+  return (
+    (cursor === contentStart || text[cursor - 1] === '\n') &&
+    isAstroFenceLineAt(text, cursor)
+  )
+}
+
+/**
+ * Finds the first non-blank physical line index in an Astro file, stripping an optional UTF-8 BOM on line 0 and skipping only ASCII horizontal-whitespace blank lines (matching `render-wiki.mjs`'s `ASTRO_OPEN_FENCE`).
  * Called by {@link extractAstroFrontmatter}.
  *
  * @param lines - Physical source lines.
@@ -374,7 +741,7 @@ function astroFrontmatterOpenLine(
 ): number | undefined {
   for (let index = 0; index < lines.length; index++) {
     const raw = index === 0 ? lines[0]!.replace(/^\uFEFF/, '') : lines[index]!
-    if (!raw.trim()) continue
+    if (/^[ \t]*\r?$/.test(raw)) continue
     return /^[ \t]*---[ \t]*\r?$/.test(raw) ? index : undefined
   }
   return undefined
@@ -407,12 +774,14 @@ function buildFrontmatterBlock(
  * @param lines - Complete physical source lines.
  * @param text - `lines.join('\n')`.
  * @param lineStarts - Starting character offsets from {@link buildLineStarts}.
+ * @param regexCache - Shared per-line failure cache.
  * @returns The extracted frontmatter block (if non-empty) and the character offset where template/`<script>` scanning begins.
  */
 function extractAstroFrontmatter(
   lines: readonly string[],
   text: string,
   lineStarts: readonly number[],
+  regexCache: RegexFailureCache,
 ): { block?: ComponentScriptBlock; scanStartOffset: number } {
   const openLine = astroFrontmatterOpenLine(lines)
   if (openLine === undefined) return { scanStartOffset: 0 }
@@ -420,10 +789,7 @@ function extractAstroFrontmatter(
   const contentStart = lineStarts[openLine + 1]!
   for (let cursor = contentStart; cursor < text.length;) {
     // Only a `---` at the start of a line outside strings, templates, regexes, and comments closes frontmatter.
-    if (
-      (cursor === contentStart || text[cursor - 1] === '\n') &&
-      isAstroFenceLineAt(text, cursor)
-    ) {
+    if (isLineStartAstroFence(text, cursor, contentStart)) {
       const closeLine = lineIndexAtOffset(lineStarts, cursor)
       const scanStartOffset =
         closeLine + 1 < lines.length ? lineStarts[closeLine + 1]! : text.length
@@ -432,7 +798,7 @@ function extractAstroFrontmatter(
         scanStartOffset,
       }
     }
-    cursor = skipJsToken(text, cursor) ?? cursor + 1
+    cursor = skipJsToken(text, cursor, regexCache) ?? cursor + 1
   }
   // An unclosed Astro frontmatter fence runs cleanly to EOF without double-scanning.
   return {
@@ -442,11 +808,11 @@ function extractAstroFrontmatter(
 }
 
 /**
- * Reads a lowercased ASCII HTML tag name immediately after `<` or `</`.
- * Called by {@link consumeClosingTag} and {@link consumeOpeningTag}.
+ * Reads a lowercased ASCII HTML or dotted component tag name (such as `Code.Example`) immediately after `<`.
+ * Called by {@link consumeOpeningTag}.
  *
  * @param text - Joined source text.
- * @param start - Index immediately after `<` or `</`.
+ * @param start - Index immediately after `<`.
  * @returns Tag name in lowercase, or `''` when `start` does not begin a tag name.
  */
 function readHtmlTagName(text: string, start: number): string {
@@ -456,35 +822,33 @@ function readHtmlTagName(text: string, start: number): string {
 }
 
 /**
- * Checks whether the character immediately following an HTML tag name is a legal delimiter (whitespace, `/`, or `>`).
+ * Checks whether the character immediately following an HTML tag name is a legal delimiter (HTML whitespace, `/`, or `>`).
  * Called by {@link consumeOpeningTag}.
  *
  * @param ch - Character right after the tag name, or `undefined` at EOF.
- * @returns `true` for whitespace, `/`, or `>`.
+ * @returns `true` for HTML whitespace, `/`, or `>`.
  */
 function isTagNameBoundary(ch: string | undefined): boolean {
-  return (
-    ch === '>' ||
-    ch === '/' ||
-    ch === ' ' ||
-    ch === '\t' ||
-    ch === '\n' ||
-    ch === '\r'
-  )
+  return ch === '>' || ch === '/' || isHtmlWhitespace(ch)
 }
 
 /**
- * Advances past a balanced `{ ... }` attribute expression inside an opening Svelte/Astro/Vue tag, respecting JS strings and comments inside the braces.
- * Called by {@link findOpeningTagEnd}.
+ * Advances past a balanced `{ ... }` attribute expression inside an opening Svelte/Astro/Vue tag, respecting JS strings, templates, regexes, and comments inside the braces.
+ * Called by {@link skipTagDelimitedValue}, {@link readHtmlAttributeValue}, and {@link readNextHtmlAttribute}.
  *
- * @param text - Joined source text.
+ * @param text - Source or attribute text.
  * @param start - Index of the opening `{`.
+ * @param regexCache - Per-line regex failure cache bound to `text`.
  * @returns Index immediately after the matching `}`, or EOF when unclosed.
  */
-function skipBalancedBraces(text: string, start: number): number {
+function skipBalancedBraces(
+  text: string,
+  start: number,
+  regexCache: RegexFailureCache,
+): number {
   let depth = 1
   for (let cursor = start + 1; cursor < text.length;) {
-    const skipped = skipJsToken(text, cursor)
+    const skipped = skipJsToken(text, cursor, regexCache)
     if (skipped !== undefined) {
       cursor = skipped
       continue
@@ -498,8 +862,8 @@ function skipBalancedBraces(text: string, start: number): number {
 }
 
 /**
- * Tells whether a quote at `quoteIndex` opens an HTML attribute value (preceded by `=`, ignoring ASCII whitespace) rather than prose punctuation such as an apostrophe in `It's`.
- * Called by {@link findOpeningTagEnd}.
+ * Tells whether a quote at `quoteIndex` opens an HTML attribute value (preceded by `=`, ignoring HTML whitespace) rather than prose punctuation such as an apostrophe in `It's`.
+ * Called by {@link skipTagDelimitedValue}.
  *
  * @param text - Joined source text.
  * @param quoteIndex - Index of `"` or `'`.
@@ -507,14 +871,7 @@ function skipBalancedBraces(text: string, start: number): number {
  */
 function isAttributeQuoteStart(text: string, quoteIndex: number): boolean {
   let back = quoteIndex - 1
-  while (
-    back >= 0 &&
-    (text[back] === ' ' ||
-      text[back] === '\t' ||
-      text[back] === '\n' ||
-      text[back] === '\r')
-  )
-    back--
+  while (back >= 0 && isHtmlWhitespace(text[back])) back--
   return back >= 0 && text[back] === '='
 }
 
@@ -525,14 +882,16 @@ function isAttributeQuoteStart(text: string, quoteIndex: number): boolean {
  *
  * @param text - Joined source text.
  * @param cursor - Candidate attribute value start index.
+ * @param regexCache - Shared per-line failure cache.
  * @returns Next offset after the value, `-1` on unclosed quote, or `undefined`.
  */
 function skipTagDelimitedValue(
   text: string,
   cursor: number,
+  regexCache: RegexFailureCache,
 ): number | undefined {
   const ch = text[cursor]
-  if (ch === '{') return skipBalancedBraces(text, cursor)
+  if (ch === '{') return skipBalancedBraces(text, cursor, regexCache)
   if ((ch === '"' || ch === "'") && isAttributeQuoteStart(text, cursor)) {
     const close = text.indexOf(ch, cursor + 1)
     return close >= 0 ? close + 1 : -1
@@ -541,26 +900,61 @@ function skipTagDelimitedValue(
 }
 
 /**
- * Finds the end of an HTML opening tag starting right after its tag name, skipping `=`-preceded quoted attributes (`"..."`, `'...'`) and braced expressions (`{...}`) so `generics="T extends Record<string, any>"` or `on:click={() => a > b}` never end the tag early, while a comparison like `{a<b && ok} It's` stops at bare `}` or unquoted `<` instead of swallowing later `<script>` blocks.
- * Never backtracks: an unquoted `<` or bare `}` stops and yields `nextLt` so scans remain strictly linear O(n).
+ * Reports whether `cursor` sits on a JS logical operator (`&&` or `||`) outside quotes/braces, which cannot appear directly inside an HTML opening tag attribute list.
+ * Called by {@link openingTagBoundaryAt}.
+ *
+ * @param text - Joined source text.
+ * @param cursor - Candidate operator offset.
+ * @returns `true` for `&&` or `||`.
+ */
+function isLogicalOperatorAt(text: string, cursor: number): boolean {
+  const ch = text[cursor]
+  return (ch === '&' || ch === '|') && text[cursor + 1] === ch
+}
+
+/**
+ * Checks whether `cursor` terminates or interrupts an opening HTML tag scan (`>`, `<`, bare `}`, or non-attribute `&&`/`||`).
+ * Called by {@link findOpeningTagEnd}.
+ *
+ * @param text - Joined source text.
+ * @param cursor - Current offset inside a candidate opening tag.
+ * @returns Completed or interrupted scan outcome, or `undefined` to continue scanning.
+ */
+function openingTagBoundaryAt(
+  text: string,
+  cursor: number,
+): OpeningTagScan | undefined {
+  const ch = text[cursor]
+  if (ch === '>') return { kind: 'tag', end: cursor + 1 }
+  if (ch === '<' || ch === '}') return { kind: 'interrupted', nextLt: cursor }
+  if (isLogicalOperatorAt(text, cursor))
+    return { kind: 'interrupted', nextLt: cursor + 2 }
+  return undefined
+}
+
+/**
+ * Finds the end of an HTML opening tag starting right after its tag name, skipping `=`-preceded quoted attributes (`"..."`, `'...'`) and braced expressions (`{...}`) while rejecting non-attribute `&&`/`||` operators, unquoted `<`, and bare `}` in strictly linear O(n) time.
  * Called by {@link consumeOpeningTag}.
  *
  * @param text - Joined source text.
  * @param start - Index immediately after the tag name.
+ * @param regexCache - Shared per-line failure cache.
  * @returns Tag end offset, interrupting offset, or EOF.
  */
-function findOpeningTagEnd(text: string, start: number): OpeningTagScan {
+function findOpeningTagEnd(
+  text: string,
+  start: number,
+  regexCache: RegexFailureCache,
+): OpeningTagScan {
   for (let cursor = start; cursor < text.length;) {
-    const skipped = skipTagDelimitedValue(text, cursor)
+    const skipped = skipTagDelimitedValue(text, cursor, regexCache)
     if (skipped === -1) return { kind: 'eof' }
     if (skipped !== undefined) {
       cursor = skipped
       continue
     }
-    const ch = text[cursor]
-    if (ch === '>') return { kind: 'tag', end: cursor + 1 }
-    if (ch === '<') return { kind: 'interrupted', nextLt: cursor }
-    if (ch === '}') return { kind: 'interrupted', nextLt: cursor + 1 }
+    const boundary = openingTagBoundaryAt(text, cursor)
+    if (boundary) return boundary
     cursor++
   }
   return { kind: 'eof' }
@@ -581,41 +975,163 @@ function isSelfClosingTag(
   openEnd: number,
 ): boolean {
   let cursor = openEnd - 2
-  while (
-    cursor > tagStart &&
-    (text[cursor] === ' ' ||
-      text[cursor] === '\t' ||
-      text[cursor] === '\n' ||
-      text[cursor] === '\r')
-  )
-    cursor--
+  while (cursor > tagStart && isHtmlWhitespace(text[cursor])) cursor--
   return text[cursor] === '/'
 }
 
 /**
- * Checks whether a `<script>` tag's attributes permit executable JS/TS (rejecting data scripts such as `type="application/ld+json"` or `type="importmap"`).
- * Called by {@link consumeScriptElement}.
+ * Advances past consecutive HTML ASCII whitespace starting at `start`.
+ * Called by {@link readNextHtmlAttribute}.
  *
- * @param attributes - Raw attribute slice between `<script` and `>`.
- * @returns `true` when the tag holds JS/TS script code.
+ * @param text - Attribute slice text.
+ * @param start - Starting offset.
+ * @returns First offset at or after `start` that is not HTML whitespace.
  */
-function isExecutableScriptAttributes(attributes: string): boolean {
-  const match = SCRIPT_TYPE_ATTRIBUTE.exec(attributes)
-  if (!match) return true
-  const rawType = (match[1] ?? match[2] ?? match[3] ?? '')
-    .split(';')[0]!
-    .trim()
-    .toLowerCase()
-  return EXECUTABLE_SCRIPT_TYPES.has(rawType)
+function skipHtmlWhitespace(text: string, start: number): number {
+  let cursor = start
+  while (cursor < text.length && isHtmlWhitespace(text[cursor])) cursor++
+  return cursor
 }
 
 /**
- * Checks whether `text` at `index` starts a closing tag `</<tagName>` followed by optional whitespace and `>`.
- * Called by {@link findScriptBlockClose} and {@link skipStyleElement}.
+ * Advances past HTML whitespace and stray `/` separators between attributes inside an opening tag.
+ * Called by {@link readNextHtmlAttribute}.
+ *
+ * @param text - Attribute slice text.
+ * @param start - Starting offset.
+ * @returns Offset of the next attribute start or `text.length`.
+ */
+function skipHtmlAttrSeparators(text: string, start: number): number {
+  let cursor = start
+  while (
+    cursor < text.length &&
+    (isHtmlWhitespace(text[cursor]) || text[cursor] === '/')
+  )
+    cursor++
+  return cursor
+}
+
+/**
+ * Reports whether `ch` ends an HTML attribute name.
+ * Called by {@link readNextHtmlAttribute}.
+ *
+ * @param ch - Candidate character.
+ * @returns `true` when `ch` cannot continue an attribute name.
+ */
+function isHtmlAttrNameStop(ch: string | undefined): boolean {
+  return (
+    ch === undefined ||
+    isHtmlWhitespace(ch) ||
+    ch === '=' ||
+    ch === '/' ||
+    ch === '{' ||
+    ch === '"' ||
+    ch === "'"
+  )
+}
+
+/**
+ * Reads one HTML attribute value (quoted `"..."`/`'...'`, braced `{...}`, or unquoted token) starting at `start`.
+ * Called by {@link readNextHtmlAttribute}.
+ *
+ * @param attributes - Raw attribute slice between `<script` and `>`.
+ * @param start - First character of the attribute value after `=`.
+ * @param regexCache - Per-line failure cache bound to `attributes`.
+ * @returns Extracted string value (`undefined` for dynamic `{...}` expressions) and next cursor offset.
+ */
+function readHtmlAttributeValue(
+  attributes: string,
+  start: number,
+  regexCache: RegexFailureCache,
+): { value: string | undefined; nextCursor: number } {
+  const ch = attributes[start]
+  if (ch === '"' || ch === "'") {
+    const close = attributes.indexOf(ch, start + 1)
+    return close >= 0
+      ? { value: attributes.slice(start + 1, close), nextCursor: close + 1 }
+      : { value: attributes.slice(start + 1), nextCursor: attributes.length }
+  }
+  if (ch === '{')
+    return {
+      value: undefined,
+      nextCursor: skipBalancedBraces(attributes, start, regexCache),
+    }
+  let end = start
+  while (end < attributes.length && !isHtmlWhitespace(attributes[end])) end++
+  return { value: attributes.slice(start, end), nextCursor: end }
+}
+
+/**
+ * Reads the next top-level attribute name and optional value from `attributes` in linear time, skipping `{...}` spread/shorthand attributes and delimited values.
+ * Called by {@link isExecutableScriptAttributes}.
+ *
+ * @param attributes - Raw attribute slice between `<script` and `>`.
+ * @param start - Current scan offset inside `attributes`.
+ * @param regexCache - Per-line failure cache bound to `attributes`.
+ * @returns Parsed attribute entry, or `undefined` at end of `attributes`.
+ */
+function readNextHtmlAttribute(
+  attributes: string,
+  start: number,
+  regexCache: RegexFailureCache,
+): { name: string; value: string | undefined; nextCursor: number } | undefined {
+  let cursor = skipHtmlAttrSeparators(attributes, start)
+  if (cursor >= attributes.length) return undefined
+  if (attributes[cursor] === '{')
+    return {
+      name: '',
+      value: undefined,
+      nextCursor: skipBalancedBraces(attributes, cursor, regexCache),
+    }
+  const nameStart = cursor
+  while (!isHtmlAttrNameStop(attributes[cursor])) cursor++
+  if (cursor === nameStart)
+    return { name: '', value: undefined, nextCursor: cursor + 1 }
+  const name = attributes.slice(nameStart, cursor).toLowerCase()
+  const afterName = skipHtmlWhitespace(attributes, cursor)
+  if (attributes[afterName] !== '=')
+    return { name, value: '', nextCursor: afterName }
+  const valueStart = skipHtmlWhitespace(attributes, afterName + 1)
+  const parsed = readHtmlAttributeValue(attributes, valueStart, regexCache)
+  return { name, value: parsed.value, nextCursor: parsed.nextCursor }
+}
+
+/**
+ * Checks whether a `<script>` tag's top-level attributes permit executable inline JS/TS, rejecting external `src` scripts and non-JS `type` values while ignoring `type=`/`src` text inside quoted or `{...}` attribute values.
+ * Called by {@link consumeScriptElement}.
+ *
+ * @param attributes - Raw attribute slice between `<script` and `>`.
+ * @returns `true` when the tag holds executable inline JS/TS code.
+ */
+function isExecutableScriptAttributes(attributes: string): boolean {
+  const attrRegexCache = createRegexFailureCache()
+  let firstType: string | undefined
+  let cursor = 0
+  while (cursor < attributes.length) {
+    const attr = readNextHtmlAttribute(attributes, cursor, attrRegexCache)
+    if (!attr) break
+    cursor = attr.nextCursor
+    // External `<script src="...">` never executes its inline fallback body.
+    if (attr.name === 'src') return false
+    if (
+      attr.name === 'type' &&
+      firstType === undefined &&
+      attr.value !== undefined
+    )
+      firstType = attr.value
+  }
+  if (firstType === undefined) return true
+  const normalized = firstType.split(';')[0]!.trim().toLowerCase()
+  return EXECUTABLE_SCRIPT_TYPES.has(normalized)
+}
+
+/**
+ * Checks whether `text` at `index` starts a closing tag `</<tagName>` followed by optional HTML whitespace and `>`.
+ * Called by {@link findScriptBlockClose} and {@link skipRawTextElement}.
  *
  * @param text - Joined source text.
  * @param index - Candidate index of `<`.
- * @param tagName - Lowercased tag name (`script` or `style`).
+ * @param tagName - Lowercased tag name (`script`, `style`, `textarea`, or `title`).
  * @returns Index immediately after `>`, or `undefined` when `index` does not hold that closing tag.
  */
 function closingTagEndAt(
@@ -627,13 +1143,7 @@ function closingTagEndAt(
   const endName = index + 2 + tagName.length
   if (text.slice(index + 2, endName).toLowerCase() !== tagName) return undefined
   let cursor = endName
-  while (
-    text[cursor] === ' ' ||
-    text[cursor] === '\t' ||
-    text[cursor] === '\n' ||
-    text[cursor] === '\r'
-  )
-    cursor++
+  while (isHtmlWhitespace(text[cursor])) cursor++
   return text[cursor] === '>' ? cursor + 1 : undefined
 }
 
@@ -643,14 +1153,16 @@ function closingTagEndAt(
  *
  * @param text - Joined source text.
  * @param contentStart - Index immediately after `<script ...>`.
+ * @param regexCache - Shared per-line failure cache.
  * @returns Exclusive end of script content and cursor offset after `</script>` (both `text.length` when unclosed).
  */
 function findScriptBlockClose(
   text: string,
   contentStart: number,
+  regexCache: RegexFailureCache,
 ): { contentEnd: number; afterTag: number } {
   for (let cursor = contentStart; cursor < text.length;) {
-    const skipped = skipJsToken(text, cursor)
+    const skipped = skipJsToken(text, cursor, regexCache)
     if (skipped !== undefined) {
       cursor = skipped
       continue
@@ -664,19 +1176,24 @@ function findScriptBlockClose(
 }
 
 /**
- * Skips a raw `<style>` element's body up to its matching `</style>` closing tag in linear time.
- * Called by {@link consumeOpeningTag}.
+ * Skips a raw-text or RCDATA element (`<style>`, `<textarea>`, `<title>`) up to its matching closing tag in linear time.
+ * Called by {@link dispatchOpeningTag}.
  *
  * @param text - Joined source text.
- * @param contentStart - Index immediately after `<style ...>`.
- * @returns Offset immediately after `</style>`, or `text.length` when unclosed.
+ * @param contentStart - Index immediately after `<tagName ...>`.
+ * @param tagName - Lowercased raw-text/RCDATA tag name.
+ * @returns Offset immediately after `</tagName>`, or `text.length` when unclosed.
  */
-function skipStyleElement(text: string, contentStart: number): number {
+function skipRawTextElement(
+  text: string,
+  contentStart: number,
+  tagName: string,
+): number {
   let cursor = contentStart
   while (cursor < text.length) {
     const nextLt = text.indexOf('</', cursor)
     if (nextLt < 0) return text.length
-    const closeEnd = closingTagEndAt(text, nextLt, 'style')
+    const closeEnd = closingTagEndAt(text, nextLt, tagName)
     if (closeEnd !== undefined) return closeEnd
     cursor = nextLt + 2
   }
@@ -684,7 +1201,21 @@ function skipStyleElement(text: string, contentStart: number): number {
 }
 
 /**
- * Converts a script content span `[contentStart, contentEnd)` in `lines.join('\n')` into a {@link ComponentScriptBlock} preserving exact 0-based physical line indices.
+ * Reads the leading ASCII horizontal indentation (`[ \t]*`) at the start of a physical line.
+ * Called by {@link buildScriptBlock}.
+ *
+ * @param text - Joined source text.
+ * @param lineStart - Character offset of the start of a physical line.
+ * @returns Leading spaces/tabs slice of that physical line.
+ */
+function leadingIndentAt(text: string, lineStart: number): string {
+  let end = lineStart
+  while (text[end] === ' ' || text[end] === '\t') end++
+  return text.slice(lineStart, end)
+}
+
+/**
+ * Converts a script content span `[contentStart, contentEnd)` in `lines.join('\n')` into a {@link ComponentScriptBlock} preserving exact 0-based physical line indices and physical leading indentation when code begins on `<script>`'s own line.
  * Called by {@link consumeScriptElement}.
  *
  * @param text - Joined source text.
@@ -701,10 +1232,12 @@ function buildScriptBlock(
 ): ComponentScriptBlock | undefined {
   let startLine = lineIndexAtOffset(lineStarts, contentStart)
   const rawLines = text.slice(contentStart, contentEnd).split('\n')
+  let startedOnTagLine = true
   // Strip the opening `<script>` tag's trailing empty segment while advancing `startLine` by 1 so every remaining line keeps its exact physical index.
   if (rawLines.length > 1 && !rawLines[0]!.trim()) {
     rawLines.shift()
     startLine += 1
+    startedOnTagLine = false
   }
   // Strip the closing `</script>` tag's leading indentation segment when the tag sits on its own line.
   if (
@@ -714,6 +1247,9 @@ function buildScriptBlock(
   )
     rawLines.pop()
   if (!rawLines.some((line) => line.trim())) return undefined
+  // Preserve the physical line's leading indentation when inline script code starts on the same line as `<script ...>`.
+  if (startedOnTagLine)
+    rawLines[0] = leadingIndentAt(text, lineStarts[startLine]!) + rawLines[0]!
   return {
     kind: 'script',
     startLine,
@@ -723,14 +1259,16 @@ function buildScriptBlock(
 }
 
 /**
- * Handles one `<script ...>` opening tag: skips to its JS-aware `</script>` closer and records its physical-line-aligned block when executable.
- * Called by {@link consumeOpeningTag}.
+ * Handles one `<script ...>` opening tag: always advances past its JS-aware `</script>` closer and records its physical-line-aligned block only when outside `<template>` and executable.
+ * Called by {@link dispatchOpeningTag}.
  *
  * @param text - Joined source text.
  * @param lineStarts - Starting character offsets from {@link buildLineStarts}.
  * @param attributes - Raw attribute text between `<script` and `>`.
  * @param openEnd - Index immediately after `<script ...>`.
+ * @param extract - Whether top-level extraction is active (`templateDepth === 0`).
  * @param blocks - Accumulator for extracted script blocks.
+ * @param regexCache - Shared per-line failure cache.
  * @returns Offset immediately after `</script>` (or EOF when unclosed).
  */
 function consumeScriptElement(
@@ -738,10 +1276,16 @@ function consumeScriptElement(
   lineStarts: readonly number[],
   attributes: string,
   openEnd: number,
+  extract: boolean,
   blocks: ComponentScriptBlock[],
+  regexCache: RegexFailureCache,
 ): number {
-  const { contentEnd, afterTag } = findScriptBlockClose(text, openEnd)
-  if (isExecutableScriptAttributes(attributes)) {
+  const { contentEnd, afterTag } = findScriptBlockClose(
+    text,
+    openEnd,
+    regexCache,
+  )
+  if (extract && isExecutableScriptAttributes(attributes)) {
     const block = buildScriptBlock(text, lineStarts, openEnd, contentEnd)
     if (block) blocks.push(block)
   }
@@ -749,150 +1293,466 @@ function consumeScriptElement(
 }
 
 /**
- * Advances past a closing HTML tag (`</name>`) and updates active `<template>` nesting depth.
- * Called by {@link extractScriptTagBlocks}.
+ * Skips an HTML comment (`<!-- ... -->`, including abrupt HTML5 `<!-->` and `<!--->`) or SVG `<![CDATA[...]]>` section starting at `lt`.
+ * Called by {@link stepMarkupLt} and {@link stepExprLt}.
  *
  * @param text - Joined source text.
- * @param lt - Index of `<` in `</...`.
- * @param templateDepth - Current `<template>` nesting depth.
- * @returns Updated cursor offset and `<template>` depth.
+ * @param lt - Index of `<`.
+ * @returns Offset immediately after the comment or CDATA section (or `text.length` when unclosed), or `undefined` when `lt` starts neither.
  */
-function consumeClosingTag(
+function skipMarkupCommentOrCdata(
   text: string,
   lt: number,
-  templateDepth: number,
-): { nextCursor: number; templateDepth: number } {
-  const tagName = readHtmlTagName(text, lt + 2)
-  const gt = text.indexOf('>', lt + 2)
-  const nextCursor = gt >= 0 ? gt + 1 : text.length
-  const nextDepth =
-    tagName === 'template' && templateDepth > 0
-      ? templateDepth - 1
-      : templateDepth
-  return { nextCursor, templateDepth: nextDepth }
+): number | undefined {
+  if (text.startsWith('<!--', lt)) {
+    if (text.startsWith('<!-->', lt)) return lt + 5
+    if (text.startsWith('<!--->', lt)) return lt + 6
+    const commentEnd = text.indexOf('-->', lt + 4)
+    return commentEnd >= 0 ? commentEnd + 3 : text.length
+  }
+  if (text.startsWith('<![CDATA[', lt)) {
+    const cdataEnd = text.indexOf(']]>', lt + 9)
+    return cdataEnd >= 0 ? cdataEnd + 3 : text.length
+  }
+  return undefined
 }
 
 /**
- * Applies tag-specific handling (`<template>`, `<style>`, `<script>`, or ordinary element) once {@link consumeOpeningTag} has located a complete opening tag.
- * Called by {@link consumeOpeningTag}.
+ * Checks whether `cursor` sits on the closing `}}` of a Vue mustache interpolation at zero nested brace depth.
+ * Called by {@link skipVueMustache}.
  *
  * @param text - Joined source text.
- * @param lineStarts - Starting character offsets from {@link buildLineStarts}.
+ * @param cursor - Current cursor offset.
+ * @param braceDepth - Current nested `{ ... }` object-literal depth inside `{{ ... }}`.
+ * @returns `true` when `cursor` closes the mustache interpolation.
+ */
+function isVueMustacheClose(
+  text: string,
+  cursor: number,
+  braceDepth: number,
+): boolean {
+  return braceDepth === 0 && text[cursor] === '}' && text[cursor + 1] === '}'
+}
+
+/**
+ * Skips a Vue `{{ ... }}` mustache interpolation inside `<template>`, respecting JS strings, template literals, comments, regexes, and nested `{ ... }` object literals.
+ * Called by {@link stepMarkupOpenBrace}.
+ *
+ * @param text - Joined source text.
+ * @param start - Index of the opening `{{`.
+ * @param regexCache - Shared per-line failure cache.
+ * @returns Offset immediately after `}}`, or `text.length` when unclosed.
+ */
+function skipVueMustache(
+  text: string,
+  start: number,
+  regexCache: RegexFailureCache,
+): number {
+  let braceDepth = 0
+  for (let cursor = start + 2; cursor < text.length;) {
+    const skipped = skipJsToken(text, cursor, regexCache)
+    if (skipped !== undefined) {
+      cursor = skipped
+      continue
+    }
+    if (isVueMustacheClose(text, cursor, braceDepth)) return cursor + 2
+    const ch = text[cursor]
+    if (ch === '{') braceDepth++
+    else if (ch === '}' && braceDepth > 0) braceDepth--
+    cursor++
+  }
+  return text.length
+}
+
+/**
+ * Finds the nearest enclosing `'jsx'` frame matching `tagName` above the innermost `'expr'` frame.
+ * Called by {@link popJsxFramesForCloseTag}.
+ *
+ * @param frames - Active markup/expression frame stack.
+ * @param tagName - Lowercased closing tag name (`''` for `</>`).
+ * @returns Stack index of the matching `'jsx'` frame, or `-1`.
+ */
+function findMatchingJsxFrame(
+  frames: readonly MarkupFrame[],
+  tagName: string,
+): number {
+  for (let index = frames.length - 1; index >= 0; index--) {
+    const frame = frames[index]!
+    if (frame.kind === 'expr') return -1
+    if (frame.tagName === tagName) return index
+  }
+  return -1
+}
+
+/**
+ * Pops active `'jsx'` frames up to the matching closing tag, releasing any leaked `<template>` depth from unclosed inner `<template>` tags.
+ * Called by {@link consumeClosingTag}.
+ *
+ * @param state - Active markup scan state.
+ * @param tagName - Lowercased closing tag name (`''` for `</>`).
+ */
+function popJsxFramesForCloseTag(
+  state: MarkupScanState,
+  tagName: string,
+): void {
+  const matchIndex = findMatchingJsxFrame(state.frames, tagName)
+  if (matchIndex < 0) return
+  while (state.frames.length > matchIndex + 1) {
+    const skipped = state.frames.pop()!
+    if (skipped.kind === 'jsx' && skipped.tagName === 'template')
+      state.templateDepth = Math.max(0, state.templateDepth - 1)
+  }
+  state.frames.pop()
+}
+
+/**
+ * Consumes one closing `}` inside an active `'expr'` frame, popping the frame when its brace depth returns to zero.
+ * Called by {@link stepExprChar} and {@link unwindJsxFramesOnCloseBrace}.
+ *
+ * @param state - Active markup scan state.
+ * @param frame - Innermost active `'expr'` frame.
+ */
+function closeExprBrace(
+  state: MarkupScanState,
+  frame: Extract<MarkupFrame, { kind: 'expr' }>,
+): void {
+  frame.braceDepth -= 1
+  if (frame.braceDepth === 0) state.frames.pop()
+  else frame.lastTokenEnd = state.cursor
+  state.cursor += 1
+}
+
+/**
+ * Recovers from a bare `}` encountered inside an unclosed JSX element within `{ ... }` by unwinding unclosed `'jsx'` frames back to the enclosing `'expr'` frame and closing that brace.
+ * Called by {@link stepMarkupMode}.
+ *
+ * @param state - Active markup scan state.
+ */
+function unwindJsxFramesOnCloseBrace(state: MarkupScanState): void {
+  while (state.frames.length > 0) {
+    const top = state.frames.at(-1)!
+    if (top.kind === 'expr') {
+      closeExprBrace(state, top)
+      return
+    }
+    state.frames.pop()
+    if (top.tagName === 'template')
+      state.templateDepth = Math.max(0, state.templateDepth - 1)
+  }
+  state.cursor += 1
+}
+
+/**
+ * Validates and advances past a closing HTML/JSX tag (`</name>` or `</>`), advancing only by 1 on non-closing sequences such as `</*` or `</template+b}`.
+ * Called by {@link stepMarkupLt}.
+ *
+ * @param state - Active markup scan state.
+ */
+function consumeClosingTag(state: MarkupScanState): void {
+  HTML_CLOSING_TAG.lastIndex = state.cursor
+  const match = HTML_CLOSING_TAG.exec(state.text)
+  if (!match) {
+    state.cursor += 1
+    return
+  }
+  const tagName = (match[1] ?? '').toLowerCase()
+  state.cursor = HTML_CLOSING_TAG.lastIndex
+  if (tagName === 'template' && state.templateDepth > 0)
+    state.templateDepth -= 1
+  if (state.frames.at(-1)?.kind === 'jsx')
+    popJsxFramesForCloseTag(state, tagName)
+}
+
+/**
+ * Applies tag-specific handling (`<style>`/`<textarea>`/`<title>`, `<script>`, `<template>`, or ordinary/JSX element) once {@link consumeOpeningTag} has located a complete opening tag.
+ * Called by {@link consumeOpeningTag}.
+ *
+ * @param state - Active markup scan state.
  * @param tagName - Lowercased tag name.
  * @param afterName - Offset immediately after the tag name.
  * @param openEnd - Offset immediately after `>`.
  * @param selfClosing - Whether the tag ends in `/>`.
- * @param templateDepth - Current `<template>` nesting depth.
- * @param blocks - Accumulator for extracted script blocks.
- * @returns Next cursor offset and updated `<template>` depth.
  */
 function dispatchOpeningTag(
-  text: string,
-  lineStarts: readonly number[],
+  state: MarkupScanState,
   tagName: string,
   afterName: number,
   openEnd: number,
   selfClosing: boolean,
-  templateDepth: number,
-  blocks: ComponentScriptBlock[],
-): { nextCursor: number; templateDepth: number } {
-  if (selfClosing) return { nextCursor: openEnd, templateDepth }
-  if (tagName === 'template')
-    return { nextCursor: openEnd, templateDepth: templateDepth + 1 }
-  if (tagName === 'style')
-    return { nextCursor: skipStyleElement(text, openEnd), templateDepth }
-  if (tagName === 'script' && templateDepth === 0)
-    return {
-      nextCursor: consumeScriptElement(
-        text,
-        lineStarts,
-        text.slice(afterName, openEnd - 1),
-        openEnd,
-        blocks,
-      ),
-      templateDepth,
-    }
-  return { nextCursor: openEnd, templateDepth }
+): void {
+  if (selfClosing) {
+    state.cursor = openEnd
+    return
+  }
+  if (RAW_TEXT_TAGS.has(tagName)) {
+    state.cursor = skipRawTextElement(state.text, openEnd, tagName)
+    return
+  }
+  if (tagName === 'script') {
+    state.cursor = consumeScriptElement(
+      state.text,
+      state.lineStarts,
+      state.text.slice(afterName, openEnd - 1),
+      openEnd,
+      state.templateDepth === 0,
+      state.blocks,
+      state.regexCache,
+    )
+    return
+  }
+  if (tagName === 'template') state.templateDepth += 1
+  if (state.frames.length > 0 && !HTML_VOID_TAGS.has(tagName))
+    state.frames.push({ kind: 'jsx', tagName })
+  state.cursor = openEnd
 }
 
 /**
- * Dispatches one opening HTML tag at `lt` (`<template>`, `<style>`, `<script>`, or ordinary element) and advances the cursor cleanly in linear time.
- * Called by {@link extractScriptTagBlocks}.
+ * Dispatches one opening HTML or JSX tag (including `<>` fragments) at `state.cursor` and advances the cursor cleanly in linear time.
+ * Called by {@link stepMarkupLt} and {@link stepExprLt}.
  *
- * @param text - Joined source text.
- * @param lineStarts - Starting character offsets from {@link buildLineStarts}.
- * @param lt - Index of `<`.
- * @param templateDepth - Current `<template>` nesting depth.
- * @param blocks - Accumulator for extracted script blocks.
- * @returns Next cursor offset and updated `<template>` depth.
+ * @param state - Active markup scan state.
  */
-function consumeOpeningTag(
-  text: string,
-  lineStarts: readonly number[],
-  lt: number,
-  templateDepth: number,
-  blocks: ComponentScriptBlock[],
-): { nextCursor: number; templateDepth: number } {
+function consumeOpeningTag(state: MarkupScanState): void {
+  const { text } = state
+  const lt = state.cursor
+  if (text[lt + 1] === '>') {
+    if (state.frames.length > 0) state.frames.push({ kind: 'jsx', tagName: '' })
+    state.cursor = lt + 2
+    return
+  }
   const tagName = readHtmlTagName(text, lt + 1)
   const afterName = lt + 1 + tagName.length
-  if (!tagName || !isTagNameBoundary(text[afterName]))
-    return { nextCursor: lt + 1, templateDepth }
-  const open = findOpeningTagEnd(text, afterName)
-  if (open.kind === 'eof') return { nextCursor: text.length, templateDepth }
-  if (open.kind === 'interrupted')
-    return { nextCursor: open.nextLt, templateDepth }
-  return dispatchOpeningTag(
-    text,
-    lineStarts,
+  if (!tagName || !isTagNameBoundary(text[afterName])) {
+    state.cursor = lt + 1
+    return
+  }
+  const open = findOpeningTagEnd(text, afterName, state.regexCache)
+  if (open.kind === 'eof') {
+    state.cursor = text.length
+    return
+  }
+  if (open.kind === 'interrupted') {
+    state.cursor = open.nextLt
+    return
+  }
+  dispatchOpeningTag(
+    state,
     tagName,
     afterName,
     open.end,
     isSelfClosingTag(text, lt, open.end),
-    templateDepth,
-    blocks,
   )
 }
 
 /**
- * Scans SFC markup from `scanStartOffset` for executable `<script>` blocks while skipping HTML comments, `<style>`, and `<template>` blocks in strictly linear O(n) time.
+ * Handles `<` in markup mode (HTML comment, `<![CDATA[...]]>`, closing tag, or opening tag).
+ * Called by {@link stepMarkupMode}.
+ *
+ * @param state - Active markup scan state.
+ */
+function stepMarkupLt(state: MarkupScanState): void {
+  const skipped = skipMarkupCommentOrCdata(state.text, state.cursor)
+  if (skipped !== undefined) {
+    state.cursor = skipped
+    return
+  }
+  if (state.text[state.cursor + 1] === '/') {
+    consumeClosingTag(state)
+    return
+  }
+  consumeOpeningTag(state)
+}
+
+/**
+ * Handles `{` in markup mode: Vue `{{ ... }}` inside `<template>`, Svelte `{/block}` closers, and Svelte/Astro `{ ... }` expressions.
+ * Called by {@link stepMarkupMode}.
+ *
+ * @param state - Active markup scan state.
+ */
+function stepMarkupOpenBrace(state: MarkupScanState): void {
+  const { text, cursor, fileKind } = state
+  if (fileKind === 'vue') {
+    state.cursor =
+      state.templateDepth > 0 && text[cursor + 1] === '{'
+        ? skipVueMustache(text, cursor, state.regexCache)
+        : cursor + 1
+    return
+  }
+  // Svelte closing blocks (`{/if}`, `{/each}`, `{/snippet}`) start with `{/` which is not a JS regex literal.
+  if (fileKind === 'svelte') {
+    SVELTE_CLOSING_BLOCK.lastIndex = cursor
+    if (SVELTE_CLOSING_BLOCK.exec(text)) {
+      state.cursor = SVELTE_CLOSING_BLOCK.lastIndex
+      return
+    }
+  }
+  state.frames.push({ kind: 'expr', braceDepth: 1, lastTokenEnd: cursor })
+  state.cursor = cursor + 1
+}
+
+/**
+ * Advances one step while scanning HTML or JSX child markup.
+ * Called by {@link extractScriptTagBlocks}.
+ *
+ * @param state - Active markup scan state.
+ */
+function stepMarkupMode(state: MarkupScanState): void {
+  const ch = state.text[state.cursor]
+  if (ch === '<') {
+    stepMarkupLt(state)
+    return
+  }
+  if (ch === '{') {
+    stepMarkupOpenBrace(state)
+    return
+  }
+  if (ch === '}' && state.frames.length > 0) {
+    unwindJsxFramesOnCloseBrace(state)
+    return
+  }
+  state.cursor += 1
+}
+
+/**
+ * Handles `<` in expression-start position inside `{ ... }` so Astro/JSX elements (including `<script is:inline>` and `<p>It's fine</p>`) enter markup mode without confusing JS comparisons.
+ * Called by {@link stepExprChar}.
+ *
+ * @param state - Active markup scan state.
+ * @param frame - Active `'expr'` frame.
+ */
+function stepExprLt(
+  state: MarkupScanState,
+  frame: Extract<MarkupFrame, { kind: 'expr' }>,
+): void {
+  const { text, cursor } = state
+  const skipped = skipMarkupCommentOrCdata(text, cursor)
+  if (skipped !== undefined) {
+    state.cursor = skipped
+    return
+  }
+  if (text[cursor + 1] === '/') {
+    frame.lastTokenEnd = cursor
+    state.cursor = cursor + 1
+    return
+  }
+  const start = cursor
+  consumeOpeningTag(state)
+  if (state.frames.at(-1) === frame && state.cursor > start)
+    frame.lastTokenEnd = state.cursor - 1
+}
+
+/**
+ * Handles one non-comment, non-literal character inside an active `{ ... }` expression frame.
+ * Called by {@link stepExprMode}.
+ *
+ * @param state - Active markup scan state.
+ * @param frame - Active `'expr'` frame.
+ */
+function stepExprChar(
+  state: MarkupScanState,
+  frame: Extract<MarkupFrame, { kind: 'expr' }>,
+): void {
+  const { text, cursor } = state
+  const ch = text[cursor]
+  if (ch === '{') {
+    frame.braceDepth += 1
+    frame.lastTokenEnd = cursor
+    state.cursor = cursor + 1
+    return
+  }
+  if (ch === '}') {
+    closeExprBrace(state, frame)
+    return
+  }
+  if (ch === '<' && canStartRegexAt(text, frame.lastTokenEnd + 1)) {
+    stepExprLt(state, frame)
+    return
+  }
+  if (!isHtmlWhitespace(ch)) frame.lastTokenEnd = cursor
+  state.cursor = cursor + 1
+}
+
+/**
+ * Advances one step while scanning a JS/JSX `{ ... }` expression embedded in Svelte or Astro markup.
+ * Called by {@link extractScriptTagBlocks}.
+ *
+ * @param state - Active markup scan state.
+ * @param frame - Active `'expr'` frame.
+ */
+function stepExprMode(
+  state: MarkupScanState,
+  frame: Extract<MarkupFrame, { kind: 'expr' }>,
+): void {
+  const { text, cursor } = state
+  const commentEnd = skipJsComment(text, cursor)
+  if (commentEnd !== undefined) {
+    state.cursor = commentEnd
+    return
+  }
+  const literalEnd = skipJsLiteralOrRegex(text, cursor, state.regexCache)
+  if (literalEnd !== undefined) {
+    frame.lastTokenEnd = literalEnd - 1
+    state.cursor = literalEnd
+    return
+  }
+  stepExprChar(state, frame)
+}
+
+/**
+ * Scans SFC markup from `scanStartOffset` for executable `<script>` blocks while skipping HTML comments, `<![CDATA[...]]>`, raw-text/RCDATA elements (`<style>`, `<textarea>`, `<title>`), `<template>` blocks, and JS literals inside `{...}`/`{{...}}` expressions in strictly linear O(n) time.
  * Called by {@link extractComponentScriptBlocks}.
  *
  * @param text - Joined source text.
  * @param lineStarts - Starting character offsets from {@link buildLineStarts}.
  * @param scanStartOffset - Offset after any Astro frontmatter fence (0 for `.svelte` and `.vue`).
+ * @param fileKind - Component dialect (`svelte`, `vue`, or `astro`).
+ * @param regexCache - Shared per-line failure cache.
  * @returns Executable `<script>` blocks in source order.
  */
 function extractScriptTagBlocks(
   text: string,
   lineStarts: readonly number[],
   scanStartOffset: number,
+  fileKind: ComponentFileKind,
+  regexCache: RegexFailureCache,
 ): ComponentScriptBlock[] {
-  const blocks: ComponentScriptBlock[] = []
-  let templateDepth = 0
-  let cursor = scanStartOffset
-  while (cursor < text.length) {
-    const lt = text.indexOf('<', cursor)
-    if (lt < 0) break
-    if (text.startsWith('<!--', lt)) {
-      const commentEnd = text.indexOf('-->', lt + 4)
-      cursor = commentEnd >= 0 ? commentEnd + 3 : text.length
-      continue
-    }
-    const step =
-      text[lt + 1] === '/'
-        ? consumeClosingTag(text, lt, templateDepth)
-        : consumeOpeningTag(text, lineStarts, lt, templateDepth, blocks)
-    cursor = step.nextCursor
-    templateDepth = step.templateDepth
+  const state: MarkupScanState = {
+    text,
+    lineStarts,
+    fileKind,
+    regexCache,
+    blocks: [],
+    frames: [],
+    cursor: scanStartOffset,
+    templateDepth: 0,
   }
-  return blocks
+  while (state.cursor < text.length) {
+    const top = state.frames.at(-1)
+    if (top?.kind === 'expr') stepExprMode(state, top)
+    else stepMarkupMode(state)
+  }
+  return state.blocks
+}
+
+/**
+ * Maps a validated SFC path extension to its component dialect.
+ * Called by {@link extractComponentScriptBlocks}.
+ *
+ * @param path - Component source path.
+ * @returns `'astro'`, `'vue'`, or `'svelte'`.
+ */
+function componentFileKind(path: string): ComponentFileKind {
+  const ext = extname(path.toLowerCase())
+  if (ext === '.astro') return 'astro'
+  if (ext === '.vue') return 'vue'
+  return 'svelte'
 }
 
 /**
  * Extracts executable script blocks from a `.svelte`, `.vue`, or `.astro` single-file component while strictly preserving original 0-based physical line indices (`startLine`..`endLine`).
  *
  * Supports Svelte `<script>` / `<script module>` / `<script context="module">` / `<script lang="ts">`, Vue `<script>` / `<script setup>` / `<script lang="ts">`, and Astro leading `--- ... ---` frontmatter plus `<script>` blocks.
- * Ignores HTML comments, `<style>`, `<template>` markup, and non-JS `<script type="application/ld+json">` data scripts.
+ * Ignores HTML comments, `<![CDATA[...]]>`, `<style>`, `<textarea>`, `<title>`, `<template>` markup, external `<script src="...">`, and non-JS `<script type="application/ld+json">` data scripts.
  * For non-component paths, returns one whole-file block covering every line unchanged.
  *
  * @param lines - Complete source lines of the file, indexed from zero.
@@ -925,14 +1785,29 @@ export function extractComponentScriptBlocks(
   }
   const text = lines.join('\n')
   const lineStarts = buildLineStarts(lines)
+  const fileKind = componentFileKind(path)
+  const regexCache = createRegexFailureCache()
   const blocks: ComponentScriptBlock[] = []
   let scanStartOffset = 0
-  if (extname(path.toLowerCase()) === '.astro') {
-    const frontmatter = extractAstroFrontmatter(lines, text, lineStarts)
+  if (fileKind === 'astro') {
+    const frontmatter = extractAstroFrontmatter(
+      lines,
+      text,
+      lineStarts,
+      regexCache,
+    )
     if (frontmatter.block) blocks.push(frontmatter.block)
     scanStartOffset = frontmatter.scanStartOffset
   }
-  blocks.push(...extractScriptTagBlocks(text, lineStarts, scanStartOffset))
+  blocks.push(
+    ...extractScriptTagBlocks(
+      text,
+      lineStarts,
+      scanStartOffset,
+      fileKind,
+      regexCache,
+    ),
+  )
   return blocks
 }
 
@@ -943,6 +1818,12 @@ export function extractComponentScriptBlocks(
  * @param lines - Complete physical source lines.
  * @param scope - Optional file path or pre-extracted blocks.
  * @returns Extracted script blocks for an SFC, or `undefined` for non-SFC sources.
+ *
+ * @example
+ * ```ts
+ * resolveComponentScriptBlocks(['<script>export const x = 1</script>'], 'App.svelte')
+ * // => [{ kind: 'script', startLine: 0, endLine: 0, lines: ['export const x = 1'] }]
+ * ```
  */
 export function resolveComponentScriptBlocks(
   lines: readonly string[],

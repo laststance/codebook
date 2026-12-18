@@ -389,7 +389,7 @@ function declarationLineOf(
 }
 
 /**
- * Runs a unit or declaration lookup inside the SFC script block enclosing `anchor`, translating local block indices back to exact 0-based physical file lines.
+ * Runs a unit or declaration lookup inside every SFC script block enclosing `anchor`, translating local block indices back to exact 0-based physical file lines and letting the caller combine results when multiple inline `<script>` blocks share one physical line.
  * Returns `{ handled: false }` for non-SFC sources so normal full-file parsing runs unchanged.
  * Called by {@link codeUnitOfLine}, {@link longDeclarationHeadOfLine}, and {@link enclosingLongDeclarationOf}.
  *
@@ -397,6 +397,7 @@ function declarationLineOf(
  * @param anchor - Zero-based physical anchor line index.
  * @param scope - Optional SFC file path or pre-extracted script blocks.
  * @param run - Callback executed against a matching script block and its block-local anchor index.
+ * @param combine - Combines results when multiple script blocks overlap `anchor` (defaults to picking the first result).
  * @returns Whether the lookup was scoped to SFC blocks and its mapped result (`undefined` for template/style lines).
  */
 function mapComponentBlocks<T>(
@@ -404,15 +405,42 @@ function mapComponentBlocks<T>(
   anchor: number,
   scope: ComponentScriptScope | undefined,
   run: (block: ComponentScriptBlock, localAnchor: number) => T | undefined,
+  combine?: (matches: readonly T[]) => T,
 ): { handled: true; result: T | undefined } | { handled: false } {
   const blocks = resolveComponentScriptBlocks(lines, scope)
   if (!blocks) return { handled: false }
+  const matches: T[] = []
   for (const block of blocks) {
     if (anchor < block.startLine || anchor > block.endLine) continue
     const result = run(block, anchor - block.startLine)
-    if (result !== undefined) return { handled: true, result }
+    if (result !== undefined) matches.push(result)
   }
-  return { handled: true, result: undefined }
+  if (matches.length === 0) return { handled: true, result: undefined }
+  return {
+    handled: true,
+    result: combine ? combine(matches) : matches[0],
+  }
+}
+
+/** Merges multiple code-unit line arrays from inline `<script>` blocks sharing one physical line, keeping the sorted union within {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} or falling back to the longest single unit. */
+function mergeOverlappingUnitLines(matches: readonly number[][]): number[] {
+  if (matches.length === 1) return matches[0]!
+  const merged = [...new Set(matches.flat())].sort(
+    (first, second) => first - second,
+  )
+  if (merged.length <= WIKI_CONTEXT_UNIT_LINE_LIMIT) return merged
+  return matches.reduce((best, candidate) =>
+    candidate.length > best.length ? candidate : best,
+  )
+}
+
+/** Picks the widest enclosing declaration range when multiple inline `<script>` blocks overlap one physical line. */
+function widestRangeOf(matches: readonly LineRange[]): LineRange {
+  return matches.reduce((best, candidate) =>
+    candidate.last - candidate.first > best.last - best.first
+      ? candidate
+      : best,
+  )
 }
 
 /**
@@ -445,6 +473,7 @@ export function codeUnitOfLine(
       codeUnitOfLine(block.lines, localAnchor)?.map(
         (index) => index + block.startLine,
       ),
+    mergeOverlappingUnitLines,
   )
   if (scoped.handled) return scoped.result
   const comment = commentAround(lines, anchor)
@@ -477,6 +506,7 @@ export function codeUnitOfLine(
  * Called by {@link selectWikiSourceLines} after every whole unit is placed, once per ranked anchor, through its head step.
  * @param lines - Complete verified source, indexed from zero.
  * @param anchor - A zero-based line that holds a question word or a route identifier.
+ * @param componentScope - Optional SFC file path or pre-extracted script blocks scoping the lookup to executable script/frontmatter blocks.
  * @returns
  * - The head's zero-based lines in order, the declaration line first (shorter only when the source ends first)
  * - `undefined` when the anchor is a comment line, begins no declaration, or its declaration closes within {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines or is malformed
@@ -497,6 +527,7 @@ export function longDeclarationHeadOfLine(
       longDeclarationHeadOfLine(block.lines, localAnchor)?.map(
         (index) => index + block.startLine,
       ),
+    mergeOverlappingUnitLines,
   )
   if (scoped.handled) return scoped.result
   if (commentAround(lines, anchor)) return undefined
@@ -603,6 +634,7 @@ function signatureStartOf(
  * Called by {@link longFunctionWindowsOf} for each route-identifier anchor.
  * @param lines - Complete verified source, indexed from zero; taken to be formatted, as for code units.
  * @param anchor - A zero-based anchor line.
+ * @param componentScope - Optional SFC file path or pre-extracted script blocks scoping the lookup to executable script/frontmatter blocks.
  * @returns
  * - The enclosing declaration's first line (where its signature begins, {@link signatureStartOf}) and closing line
  * - `undefined` when the anchor is at indentation 0, no long declaration lies above it within its blocks, or the first one found closes before the anchor or never closes
@@ -627,6 +659,7 @@ export function enclosingLongDeclarationOf(
           }
         : undefined
     },
+    widestRangeOf,
   )
   if (scoped.handled) return scoped.result
   let bound = indentationOf(lines[anchor]!)

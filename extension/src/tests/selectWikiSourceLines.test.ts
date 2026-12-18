@@ -2120,10 +2120,10 @@ test('declaresPriorityTerm and longFunctionWindowsOf recognize Rust declarations
   )
 })
 
-// Value: protects=SFC excerpt selection for `.svelte`, `.vue`, and `.astro` components: fake declarations inside `<template>` never win declaration bonus or form fake code units, while real declarations in a second `<script>` block or Astro frontmatter keep exact physical line indices; fails_when=selectWikiSourceLines treats template text as declarations or shifts line indices across script blocks; why_new=Cycle 0183 Part 2 (Codex plan review item 9); seam=none; no_claim=HTML/template AST parsing
-test('selectWikiSourceLines ignores fake declarations in SFC templates and preserves physical lines in second script blocks', () => {
-  // Arrange: 95-line Svelte component with `<script module>`, second `<script>`, and fake declaration in template markup.
-  const lines = [
+// Value: protects=SFC excerpt selection for `.svelte`, `.vue`, and `.astro` components: fake declarations placed after 85+ equal-scoring lines in `<template>` never win declaration bonus or form fake code units, while real declarations (both short units and >40-line long functions) in `<script setup>`, second `<script>`, or Astro frontmatter keep exact physical line indices; fails_when=selectWikiSourceLines treats template text as declarations (promoting the late fake declaration into the 80-line budget) or shifts line indices across script blocks; why_new=Cycle 0183 Part 2 (Codex plan review item 9 + OCR review); seam=none; no_claim=HTML/template AST parsing
+test('selectWikiSourceLines ignores fake declarations in SFC templates and preserves physical lines in second script blocks, Vue, and Astro', () => {
+  // Arrange: 109-line Svelte component where the fake `<template>` declaration sits past 85 equal-scoring lines so it only enters the 80-line budget if mistakenly awarded declaration priority.
+  const svelteLines = [
     '<script module lang="ts">',
     '  export const VERSION = 1',
     '</script>',
@@ -2136,31 +2136,137 @@ test('selectWikiSourceLines ignores fake declarations in SFC templates and prese
     '  }',
     '</script>',
     '',
+    ...Array.from(
+      { length: 90 },
+      (_, index) => `<p>discount note ${index} computeDiscount</p>`,
+    ),
     '<template>',
     '  function computeDiscount(fake: number) {',
     '    return fake',
     '  }',
     '</template>',
+  ]
+  const fakeDeclIndex = 103
+
+  // Arrange: >40-line Svelte function in a second `<script>` block alongside a fake >40-line declaration in `<template>`.
+  const longSvelteLines = [
+    '<script module lang="ts">',
+    '  export const SCALE = 100',
+    '</script>',
+    '<script lang="ts">',
+    '  export function reconcileLedger(entries: number[]) {',
     ...Array.from(
-      { length: 90 },
-      (_, index) => `<p>discount note ${index} computeDiscount</p>`,
+      { length: 42 },
+      (_, index) => `    const r${index} = entries[${index}] ?? 0`,
     ),
+    '    return r0',
+    '  }',
+    '</script>',
+    ...Array.from(
+      { length: 85 },
+      (_, index) => `<p>ledger filler ${index} reconcileLedger</p>`,
+    ),
+    '<template>',
+    '  function reconcileLedger(fake: number[]) {',
+    ...Array.from({ length: 42 }, (_, index) => `    fakeStep(${index})`),
+    '    return fake',
+    '  }',
+    '</template>',
+  ]
+  const fakeLongDeclIndex = 136
+
+  // Arrange: Vue `<script setup lang="ts">` and Astro frontmatter + client `<script>` components over 80 lines.
+  const vueLines = [
+    '<script setup lang="ts">',
+    '/** Formats invoice labels. */',
+    'function formatInvoiceLabel(code: string) {',
+    '  return code.toUpperCase()',
+    '}',
+    '</script>',
+    ...Array.from(
+      { length: 85 },
+      (_, index) => `<p>invoice row ${index} formatInvoiceLabel</p>`,
+    ),
+    '<template>',
+    '  function formatInvoiceLabel(fake: string) {',
+    '    return fake',
+    '  }',
+    '</template>',
+  ]
+  const astroLines = [
+    '---',
+    '/** Loads docs navigation. */',
+    'export function loadDocsNav() {',
+    '  return []',
+    '}',
+    '---',
+    ...Array.from(
+      { length: 85 },
+      (_, index) => `<p>docs nav ${index} loadDocsNav</p>`,
+    ),
+    '<main>',
+    '  function loadDocsNav() {',
+    '    return null',
+    '  }',
+    '</main>',
+    '<script>',
+    '  export function bindNavToggle() {',
+    '    return true',
+    '  }',
+    '</script>',
   ]
 
   // Act
-  const selected = selectWikiSourceLines(
-    lines,
+  const selectedSvelte = selectWikiSourceLines(
+    svelteLines,
     ['discount'],
     ['computediscount'],
     'src/Pricing.svelte',
   )
+  const selectedLongSvelte = selectWikiSourceLines(
+    longSvelteLines,
+    ['ledger'],
+    ['reconcileledger'],
+    'src/Ledger.svelte',
+  )
+  const selectedVue = selectWikiSourceLines(
+    vueLines,
+    ['invoice'],
+    ['formatinvoicelabel'],
+    'src/Invoice.vue',
+  )
+  const selectedAstro = selectWikiSourceLines(
+    astroLines,
+    ['docs'],
+    ['loaddocsnav', 'bindnavtoggle'],
+    'src/pages/Docs.astro',
+  )
 
-  // Assert: the real second-`<script>` unit (0-based 5..9 = physical 1-based lines 6..10) is selected whole, while fake template body lines (14, 15) are not pulled as a declaration unit.
+  // Assert: Svelte short unit selected whole at 0-based 5..9; late fake template declaration stays completely out of the 80-line budget.
   for (const physicalIndex of [5, 6, 7, 8, 9])
     assert.ok(
-      selected.includes(physicalIndex),
+      selectedSvelte.includes(physicalIndex),
       `expected second-<script> physical line ${physicalIndex + 1} to be selected`,
     )
-  assert.equal(selected.includes(14), false)
-  assert.equal(selected.includes(15), false)
+  assert.equal(selectedSvelte.includes(fakeDeclIndex), false)
+  assert.equal(selectedSvelte.includes(fakeDeclIndex + 1), false)
+  assert.equal(selectedSvelte.includes(fakeDeclIndex + 2), false)
+
+  // Assert: Svelte long function head (0-based 4..43) selected from second `<script>`; fake template long declaration excluded.
+  for (let physicalIndex = 4; physicalIndex < 44; physicalIndex++)
+    assert.ok(
+      selectedLongSvelte.includes(physicalIndex),
+      `expected long second-<script> physical line ${physicalIndex + 1} to be selected`,
+    )
+  assert.equal(selectedLongSvelte.includes(fakeLongDeclIndex), false)
+
+  // Assert: Vue `<script setup>` real unit (0-based 1..4) selected; late fake template declaration (0-based 92) excluded.
+  for (const physicalIndex of [1, 2, 3, 4])
+    assert.ok(selectedVue.includes(physicalIndex))
+  assert.equal(selectedVue.includes(92), false)
+
+  // Assert: Astro frontmatter unit (0-based 1..4) and client `<script>` unit (0-based 97..99) selected; fake `<main>` declaration (0-based 92) excluded.
+  for (const physicalIndex of [1, 2, 3, 4, 97, 98, 99])
+    assert.ok(selectedAstro.includes(physicalIndex))
+  assert.equal(selectedAstro.includes(92), false)
 })

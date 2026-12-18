@@ -2416,7 +2416,7 @@ test('Wiki question naming a multi-file Rust src/bin/<name>/main.rs resolves cra
   )
 })
 
-// Value: protects=browser Wiki Q&A over `.svelte`, `.vue`, and `.astro` components: admits SFC sources, preserves exact 1-based physical line numbers across `<script module>` + `<script>` and Astro `--- ... ---` frontmatter, resolves local relative imports from scripts/frontmatter (including explicit `.svelte`/`.astro` and ESM `.js` -> `.ts` specifiers), and ignores fake imports inside `<template>` markup; fails_when=`answerDeepWikiQuestionWithPrompt` rejects SFC extensions, shifts line numbers, misses explicit SFC/ESM local imports, or follows fake template imports; why_new=Cycle 0183 Part 2; seam=a stub request function stands in for the editor model; no_claim=real LLM answer accuracy
+// Value: protects=browser Wiki Q&A over `.svelte`, `.vue`, and `.astro` components: admits SFC sources, preserves exact 1-based physical line numbers across `<script module>` + `<script>`, Vue `<script setup>`, and Astro `--- ... ---` frontmatter, resolves local relative imports from scripts/frontmatter (including explicit `.svelte`/`.vue`/`.astro` and ESM `.js` -> `.ts` specifiers), and ignores fake imports inside bare Svelte markup, Vue `<template>`, and Astro markup; fails_when=`answerDeepWikiQuestionWithPrompt` rejects SFC extensions, shifts line numbers, misses explicit SFC/ESM local imports, or follows fake markup imports; why_new=Cycle 0183 Part 2 + OCR review; seam=a stub request function stands in for the editor model; no_claim=real LLM answer accuracy
 test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-script physical line numbers, and follows only script/frontmatter local imports', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-sfc-qa-'))
@@ -2443,13 +2443,25 @@ test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-scrip
       '    return displayPrice(total)',
       '  }',
       '</script>',
-      '<template>',
-      "  <code>import { fakeOnly } from '../utils/fake'</code>",
-      '  function fakeInTemplate() { return 0 }',
-      '</template>',
+      '<section>',
+      "  import { fakeOnly } from '../utils/fake'",
+      '  function fakeInBareMarkup() { return 0 }',
+      '</section>',
     ].join('\n'),
     'src/components/Badge.svelte':
       '<script lang="ts">\nexport const badgeKind = "paid"\n</script>\n',
+    'src/components/Card.vue': [
+      '<script setup lang="ts">',
+      "import { formatCents } from '../utils/format.js'",
+      'export function renderCard(cents: number) {',
+      '  return formatCents(cents)',
+      '}',
+      '</script>',
+      '<template>',
+      "  import { fakeOnly } from '../utils/fake'",
+      '  <div>{{ renderCard(100) }}</div>',
+      '</template>',
+    ].join('\n'),
     'src/utils/format.ts':
       'export function formatCents(cents: number) {\n  return `$${cents}`\n}\n',
     'src/utils/fake.ts': 'export const fakeOnly = true\n',
@@ -2461,7 +2473,7 @@ test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-scrip
       '}',
       '---',
       '<main>',
-      "  <pre>import { fakeOnly } from '../utils/fake'</pre>",
+      "  import { fakeOnly } from '../utils/fake'",
       '</main>',
       '<script>',
       '  export function hydrateGuide() {',
@@ -2492,7 +2504,7 @@ test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-scrip
     },
   )
 
-  // Act: ask about the Svelte component (citing line 10 in the second `<script>` block) and about the Astro page (citing line 11 in client `<script>`).
+  // Act: ask about Svelte (citing line 10 in second `<script>`), Vue (`<script setup>` line 3), and Astro (client `<script>` line 11).
   let sveltePrompt = ''
   const svelteAnswer = await boundary.answerDeepWikiQuestionWithPrompt(
     async (received) => {
@@ -2506,6 +2518,20 @@ test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-scrip
     root,
     sources,
     'Explain src/components/Order.svelte',
+    'vscode',
+  )
+  let vuePrompt = ''
+  const vueAnswer = await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      vuePrompt = received
+      return JSON.stringify({
+        answer: 'renderCard in src/components/Card.vue formats cents.',
+        citations: [{ id: 'S1', line: 3 }],
+      })
+    },
+    root,
+    sources,
+    'Explain src/components/Card.vue',
     'vscode',
   )
   let astroPrompt = ''
@@ -2540,10 +2566,25 @@ test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-scrip
   assert.equal(
     sveltePrompt.includes('src/utils/fake.ts'),
     false,
-    'fake import inside Svelte <template> markup is ignored',
+    'fake import inside bare Svelte markup is ignored',
   )
   assert.equal(svelteAnswer.citations[0]!.path, 'src/components/Order.svelte')
   assert.equal(svelteAnswer.citations[0]!.line, 10)
+  assert.ok(
+    vuePrompt.includes('3: export function renderCard(cents: number) {'),
+    'Vue <script setup> excerpt preserves exact 1-based physical line 3',
+  )
+  assert.ok(
+    vuePrompt.includes('src/utils/format.ts'),
+    'Vue <script setup> ESM .js import resolves to src/utils/format.ts',
+  )
+  assert.equal(
+    vuePrompt.includes('src/utils/fake.ts'),
+    false,
+    'fake import inside Vue <template> is ignored',
+  )
+  assert.equal(vueAnswer.citations[0]!.path, 'src/components/Card.vue')
+  assert.equal(vueAnswer.citations[0]!.line, 3)
   assert.ok(
     astroPrompt.includes('11:   export function hydrateGuide() {'),
     'Astro excerpt preserves exact 1-based physical line 11 in client <script>',
@@ -2559,4 +2600,111 @@ test('Wiki Q&A accepts .svelte, .vue, and .astro sources, preserves second-scrip
   )
   assert.equal(astroAnswer.citations[0]!.path, 'src/pages/Guide.astro')
   assert.equal(astroAnswer.citations[0]!.line, 11)
+})
+
+// Value: protects=JS/TS and SFC local import resolution edge cases in browser Q&A: leading `/* @ts-expect-error */ import`, dynamic `import('./Modal.vue')`, trailing-slash `../utils/`, `?raw` query suffixes, `.jsx -> .tsx` fallback, and strict rejection of commented, stringified, template-literal, method-call `obj.import(...)`, and cross-`<script>`-block concatenated fake imports; fails_when=`jsImportTargetsOf` uses line-anchored regexes, concatenates SFC blocks across `</script>`, double-slashes trailing-slash directories, or follows comments/strings; why_new=Cycle 0183 Part 2 OCR review; seam=a stub request function stands in for the editor model; no_claim=bundler alias maps outside `@/`
+test('Wiki Q&A local import scanning handles comments, strings, dynamic imports, query suffixes, trailing slashes, and separate SFC script blocks', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-import-edge-'))
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const files: Record<string, string> = {
+    'src/aaa_01.ts': 'export const pad1 = 1\n',
+    'src/aaa_02.ts': 'export const pad2 = 2\n',
+    'src/aaa_03.ts': 'export const pad3 = 3\n',
+    'src/aaa_04.ts': 'export const pad4 = 4\n',
+    'src/aaa_05.ts': 'export const pad5 = 5\n',
+    'src/aaa_06.ts': 'export const pad6 = 6\n',
+    'src/components/Widget.svelte': [
+      '<script module lang="ts">',
+      "  /* @ts-expect-error */ import { barrel } from '../utils/'",
+      "  import rawSpec from './Button.jsx?raw#section'",
+      '  const from = 1',
+      '</script>',
+      '<script lang="ts">',
+      "  '../utils/crossBlock'",
+      "  const modal = () => import('./Modal.vue')",
+      "  // import { lineCommented } from '../utils/fakeComment'",
+      "  /* import { blockCommented } from '../utils/fakeBlock' */",
+      '  const doc = "import { inString } from \'../utils/fakeString\'"',
+      "  const tmpl = `import { inTemplate } from '../utils/fakeTemplate'`",
+      "  const custom = loader.import('../utils/fakeMethod')",
+      '  export function runWidget() { return [barrel, rawSpec, modal, doc, tmpl, custom, from] }',
+      '</script>',
+    ].join('\n'),
+    'src/utils/index.mts': 'export const barrel = true\n',
+    'src/components/Button.tsx': 'export const Button = () => null\n',
+    'src/components/Modal.vue':
+      '<script setup lang="ts">\nexport const open = true\n</script>\n',
+    'src/utils/crossBlock.ts': 'export const crossBlock = false\n',
+    'src/utils/fakeComment.ts': 'export const lineCommented = false\n',
+    'src/utils/fakeBlock.ts': 'export const blockCommented = false\n',
+    'src/utils/fakeString.ts': 'export const inString = false\n',
+    'src/utils/fakeTemplate.ts': 'export const inTemplate = false\n',
+    'src/utils/fakeMethod.ts': 'export const inMethod = false\n',
+  }
+  await Promise.all(
+    Object.entries(files).map(async ([relativePath, content]) => {
+      const fullPath = join(root, relativePath)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, content)
+    }),
+  )
+  const sources = Object.entries(files).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+
+  // Act
+  let prompt = ''
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      prompt = received
+      return JSON.stringify({
+        answer:
+          'runWidget in src/components/Widget.svelte uses barrel and Modal.',
+        citations: [{ id: 'S1', line: 14 }],
+      })
+    },
+    root,
+    sources,
+    'Explain src/components/Widget.svelte',
+    'vscode',
+  )
+
+  // Assert
+  assert.ok(
+    prompt.includes('src/utils/index.mts'),
+    'leading block-commented import with trailing slash resolves to index.mts',
+  )
+  assert.ok(
+    prompt.includes('src/components/Button.tsx'),
+    '.jsx import with ?raw#section query/hash resolves to Button.tsx',
+  )
+  assert.ok(
+    prompt.includes('src/components/Modal.vue'),
+    'dynamic import("./Modal.vue") resolves to Modal.vue',
+  )
+  for (const fakePath of [
+    'src/utils/crossBlock.ts',
+    'src/utils/fakeComment.ts',
+    'src/utils/fakeBlock.ts',
+    'src/utils/fakeString.ts',
+    'src/utils/fakeTemplate.ts',
+    'src/utils/fakeMethod.ts',
+  ]) {
+    assert.equal(
+      prompt.includes(fakePath),
+      false,
+      `${fakePath} must not be followed as a local import`,
+    )
+  }
 })

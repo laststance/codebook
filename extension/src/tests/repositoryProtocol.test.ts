@@ -789,24 +789,12 @@ test('the source-only help and the repository-browser help tell an agent to take
     })
 
     // Assert
-    const repositoryData = z
-      .object({
-        data: z.object({
-          entry: z.string(),
-          boundaries: z.object({ extensions: z.array(z.string()) }),
-        }),
-      })
-      .parse(repositoryHelp.structuredContent).data
-    const repositoryEntry = repositoryData.entry
+    const repositoryEntry = z
+      .object({ data: z.object({ entry: z.string() }) })
+      .parse(repositoryHelp.structuredContent).data.entry
     const sourceBinding = z
       .object({ data: z.object({ sourceBinding: z.string() }) })
       .parse(browserHelp.structuredContent).data.sourceBinding
-    for (const extension of ['.svelte', '.vue', '.astro'])
-      assert.equal(
-        repositoryData.boundaries.extensions.includes(extension),
-        true,
-        `codebook://help/repository should advertise ${extension}`,
-      )
     assert.equal(
       repositoryEntry.startsWith(
         "Read codebook_status.repository, then codebook_sources and exact codebook_source paths. numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines. Since API 1.7 codebook_source, and codebook_read_resource for a book's cited source, answer the source's lines as numberedText and no longer as text; an MCP resources/read of a cited source's URI still answers its exact text. Author structured plain-text sections,",
@@ -1125,6 +1113,36 @@ test('a publish with an unknown key that is no member of the document is still r
     assert.equal(
       toolText(refused),
       'MCP error -32602: Input validation error: Invalid arguments for tool codebook_publish_book: Unrecognized key: "draft"',
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// Value: protects=MCP agents reading `codebook://help/repository` learning that `.svelte`, `.vue`, and `.astro` single-file components are eligible repository sources; fails_when=`resources.ts` omits `COMPONENT_SOURCE_EXTENSIONS` from `boundaries.extensions`; why_new=Cycle 0183 Part 2; seam=none; no_claim=Next Pages server-bundle citation gate (kept separate via `sourceExclusion` default)
+test('codebook://help/repository advertises .svelte, .vue, and .astro in boundaries.extensions', async () => {
+  // Arrange
+  const harness = await repositoryProtocolHarness()
+  try {
+    // Act
+    const repositoryHelp = await harness.client.callTool({
+      name: 'codebook_read_resource',
+      arguments: { uri: 'codebook://help/repository' },
+    })
+
+    // Assert
+    const extensions = z
+      .object({
+        data: z.object({
+          boundaries: z.object({ extensions: z.array(z.string()) }),
+        }),
+      })
+      .parse(repositoryHelp.structuredContent).data.boundaries.extensions
+    assert.deepEqual(
+      ['.svelte', '.vue', '.astro'].filter((extension) =>
+        extensions.includes(extension),
+      ),
+      ['.svelte', '.vue', '.astro'],
     )
   } finally {
     await harness.close()
