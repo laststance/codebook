@@ -2759,6 +2759,28 @@ test('Wiki Q&A import scanning handles regex literals, nested templates without 
       `const deep = ${'`${'.repeat(6000)}`,
       'export const survived = true',
     ].join('\n'),
+    'src/JsxSelfClose.tsx': [
+      'export function View(props: Record<string, unknown>) {',
+      '  const a = <Widget {...props} />; const loadA = () => import("./init")',
+      '  const b = <div>hi</div>; const loadB = () => import("./afterTmpl")',
+      '  const c = <>ok</>; const loadC = () => import("./modal.vue")',
+      '  return [a, b, c, loadA, loadB, loadC]',
+      '}',
+    ].join('\n'),
+    'src/Promote.astro': [
+      '---',
+      "import './style1.css'",
+      "import './init'",
+      "import { p1 } from './aaa_01'",
+      "import { p2 } from './aaa_02'",
+      "import { p3 } from './aaa_03'",
+      "import { p4 } from './aaa_04'",
+      '---',
+      '<script>',
+      "  import { bootstrap } from './init'",
+      '  export function runPromote() { return [p1, p2, p3, p4, bootstrap] }',
+      '</script>',
+    ].join('\n'),
   }
   await Promise.all(
     Object.entries(files).map(async ([relativePath, content]) => {
@@ -2809,6 +2831,35 @@ test('Wiki Q&A import scanning handles regex literals, nested templates without 
     'Explain src/Main.vue',
     'vscode',
   )
+  let jsxPrompt = ''
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      jsxPrompt = received
+      return JSON.stringify({
+        answer:
+          'src/JsxSelfClose.tsx dynamically imports init, afterTmpl, and modal.',
+        citations: [{ id: 'S1', line: 2 }],
+      })
+    },
+    root,
+    sources,
+    'Explain src/JsxSelfClose.tsx',
+    'vscode',
+  )
+  let promotePrompt = ''
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      promotePrompt = received
+      return JSON.stringify({
+        answer: 'src/Promote.astro imports bootstrap from src/init.ts.',
+        citations: [{ id: 'S1', line: 10 }],
+      })
+    },
+    root,
+    sources,
+    'Explain src/Promote.astro',
+    'vscode',
+  )
   const deepAnswer = await boundary.answerDeepWikiQuestionWithPrompt(
     async () =>
       JSON.stringify({
@@ -2847,6 +2898,22 @@ test('Wiki Q&A import scanning handles regex literals, nested templates without 
   assert.ok(
     vuePrompt.includes('src/modal.vue'),
     'complete dynamic import with import attributes resolves src/modal.vue',
+  )
+  assert.ok(
+    jsxPrompt.includes('src/init.ts'),
+    'JSX self-closing <Widget {...props} /> does not swallow following import("./init")',
+  )
+  assert.ok(
+    jsxPrompt.includes('src/afterTmpl.ts'),
+    'JSX closing </div> does not swallow following import("./afterTmpl")',
+  )
+  assert.ok(
+    jsxPrompt.includes('src/modal.vue'),
+    'JSX fragment closing </> does not swallow following import("./modal.vue")',
+  )
+  assert.ok(
+    promotePrompt.includes('src/init.ts'),
+    'later non-side-effect import promotes src/init.ts from secondary to primary',
   )
   assert.equal(deepAnswer.citations[0]!.path, 'src/deepTemplate.ts')
 })

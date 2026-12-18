@@ -53,9 +53,6 @@ const HTML_CLOSING_TAG =
   /<\/(?:([A-Za-z][A-Za-z0-9:_-]*(?:\.[A-Za-z0-9_$-]+)*)\s*)?>/y
 const SVELTE_CLOSING_BLOCK = /\{\s*\/[A-Za-z_][A-Za-z0-9_]*\s*\}/y
 
-/** Maximum nested Astro JSX prop recursion depth before falling back to flat brace scanning so pathological nesting never overflows the stack. */
-const MAX_JSX_PROP_DEPTH = 32
-
 /** Svelte `{#...` block directives whose following expression can start directly with a regex literal. */
 const SVELTE_HASH_DIRECTIVES: ReadonlySet<string> = new Set([
   'if',
@@ -144,6 +141,11 @@ type OpeningTagScan =
   | { kind: 'interrupted'; nextLt: number }
   | { kind: 'eof' }
 
+type AttrValueScan =
+  | { kind: 'value'; value: string; nextCursor: number }
+  | { kind: 'brace'; braceOffset: number }
+  | { kind: 'eof' }
+
 /** Lazily allocated per-line failure bitmap (bit 1 = outside `[...]`, bit 2 = inside `[...]`) preventing quadratic re-scans on lines with unclosed regex candidates. Shared with `answerDeepWikiQuestion.ts`. */
 export interface RegexFailureCache {
   lineStart: number
@@ -164,9 +166,18 @@ interface JsxFrame {
   expr: ExprFrame
 }
 
-type MarkupFrame = ExprFrame | JsxFrame
+/** Suspended opening-tag scan state pushed onto `state.frames` while scanning a `{ ... }` attribute expression iteratively (zero call-stack recursion) and classifying `<script>` attributes in a single pass. */
+interface TagFrame {
+  kind: 'tag'
+  readonly tagName: string
+  readonly tagStart: number
+  hasSrc: boolean
+  firstType: string | undefined
+}
 
-/** Mutable scan state threaded across linear-time markup and `{...}` expression scanning. */
+type MarkupFrame = ExprFrame | JsxFrame | TagFrame
+
+/** Mutable scan state threaded across linear-time markup, opening-tag attribute, and `{...}` expression scanning. */
 interface MarkupScanState {
   readonly text: string
   readonly lineStarts: readonly number[]
@@ -174,10 +185,9 @@ interface MarkupScanState {
   readonly regexCache: RegexFailureCache
   readonly blocks: ComponentScriptBlock[]
   readonly frames: MarkupFrame[]
-  readonly extractScripts: boolean
-  readonly jsxPropDepth: number
   cursor: number
   templateDepth: number
+  attrTagDepth: number
 }
 
 /**
@@ -199,7 +209,7 @@ export function isComponentSourcePath(path: string): boolean {
 
 /**
  * Allocates an empty per-line regex failure cache without creating a bitmap until a regex candidate actually fails to close on its line.
- * Called by {@link extractComponentScriptBlocks}, {@link isExecutableScriptAttributes}, and `answerDeepWikiQuestion.ts`.
+ * Called by {@link extractComponentScriptBlocks} and `answerDeepWikiQuestion.ts`.
  *
  * @returns Fresh {@link RegexFailureCache} with no allocated bitmap.
  *
@@ -766,7 +776,7 @@ export function skipTemplateLiteral(
 
 /**
  * Skips a JS string literal, template literal, line/block comment, or regex literal starting at `index`.
- * Called by {@link extractAstroFrontmatter}, {@link findScriptBlockClose}, {@link skipBalancedBraces}, and {@link skipVueMustache}.
+ * Called by {@link extractAstroFrontmatter}, {@link findScriptBlockClose}, and {@link skipVueMustache}.
  *
  * @param text - Joined source text.
  * @param index - Current cursor position.
@@ -925,80 +935,8 @@ function isTagNameBoundary(ch: string | undefined): boolean {
 }
 
 /**
- * Advances past a balanced `{ ... }` attribute expression inside an opening Svelte/Astro/Vue tag, respecting JS strings, templates, regexes, and comments inside the braces.
- * Called by {@link skipTagDelimitedValue}, {@link readHtmlAttributeValue}, and {@link readNextHtmlAttribute}.
- *
- * @param text - Source or attribute text.
- * @param start - Index of the opening `{`.
- * @param regexCache - Per-line regex failure cache bound to `text`.
- * @returns Index immediately after the matching `}`, or EOF when unclosed.
- */
-function skipBalancedBraces(
-  text: string,
-  start: number,
-  regexCache: RegexFailureCache,
-): number {
-  let depth = 1
-  for (let cursor = start + 1; cursor < text.length;) {
-    const skipped = skipJsToken(text, cursor, regexCache)
-    if (skipped !== undefined) {
-      cursor = skipped
-      continue
-    }
-    const ch = text[cursor]
-    if (ch === '{') depth++
-    else if (ch === '}' && --depth === 0) return cursor + 1
-    cursor++
-  }
-  return text.length
-}
-
-/**
- * Tells whether a quote at `quoteIndex` opens an HTML attribute value (preceded by `=`, ignoring HTML whitespace) rather than prose punctuation such as an apostrophe in `It's`.
- * Called by {@link skipTagDelimitedValue}.
- *
- * @param text - Joined source text.
- * @param quoteIndex - Index of `"` or `'`.
- * @returns `true` when `=` precedes the quote.
- */
-function isAttributeQuoteStart(text: string, quoteIndex: number): boolean {
-  let back = quoteIndex - 1
-  while (back >= 0 && isHtmlWhitespace(text[back])) back--
-  return back >= 0 && text[back] === '='
-}
-
-/**
- * Skips a `=`-preceded quoted attribute value or balanced `{ ... }` expression inside an opening HTML tag, delegating Astro JSX attribute expressions to {@link skipAstroBalancedBraces} when `nextJsxPropDepth >= 0`.
- * Returns `-1` for an unclosed attribute quote and `undefined` when `cursor` does not start a delimited attribute value.
- * Called by {@link findOpeningTagEnd}.
- *
- * @param text - Joined source text.
- * @param cursor - Candidate attribute value start index.
- * @param regexCache - Shared per-line failure cache.
- * @param nextJsxPropDepth - Non-negative nested Astro JSX prop depth, or `-1` for plain JS brace scanning.
- * @returns Next offset after the value, `-1` on unclosed quote, or `undefined`.
- */
-function skipTagDelimitedValue(
-  text: string,
-  cursor: number,
-  regexCache: RegexFailureCache,
-  nextJsxPropDepth: number,
-): number | undefined {
-  const ch = text[cursor]
-  if (ch === '{')
-    return nextJsxPropDepth >= 0
-      ? skipAstroBalancedBraces(text, cursor, regexCache, nextJsxPropDepth)
-      : skipBalancedBraces(text, cursor, regexCache)
-  if ((ch === '"' || ch === "'") && isAttributeQuoteStart(text, cursor)) {
-    const close = text.indexOf(ch, cursor + 1)
-    return close >= 0 ? close + 1 : -1
-  }
-  return undefined
-}
-
-/**
  * Reports whether `cursor` sits on a JS logical operator (`&&` or `||`) outside quotes/braces, which cannot appear directly inside an HTML opening tag attribute list.
- * Called by {@link openingTagBoundaryAt}.
+ * Called by {@link openingTagBoundaryAt}, {@link isOpeningTagAttrNameStop}, and {@link isOpeningTagValueStop}.
  *
  * @param text - Joined source text.
  * @param cursor - Candidate operator offset.
@@ -1010,18 +948,19 @@ function isLogicalOperatorAt(text: string, cursor: number): boolean {
 }
 
 /**
- * Checks whether `cursor` terminates or interrupts an opening HTML tag scan (`>`, `<`, bare `}`, or non-attribute `&&`/`||`).
- * Called by {@link findOpeningTagEnd}.
+ * Checks whether `cursor` terminates or interrupts an opening HTML tag scan (EOF, `>`, `<`, bare `}`, or non-attribute `&&`/`||`).
+ * Called by {@link scanOpeningTag}.
  *
  * @param text - Joined source text.
  * @param cursor - Current offset inside a candidate opening tag.
- * @returns Completed or interrupted scan outcome, or `undefined` to continue scanning.
+ * @returns Completed, interrupted, or EOF scan outcome, or `undefined` to continue scanning.
  */
 function openingTagBoundaryAt(
   text: string,
   cursor: number,
 ): OpeningTagScan | undefined {
   const ch = text[cursor]
+  if (ch === undefined) return { kind: 'eof' }
   if (ch === '>') return { kind: 'tag', end: cursor + 1 }
   if (ch === '<' || ch === '}') return { kind: 'interrupted', nextLt: cursor }
   if (isLogicalOperatorAt(text, cursor))
@@ -1030,43 +969,8 @@ function openingTagBoundaryAt(
 }
 
 /**
- * Finds the end of an HTML opening tag starting right after its tag name, skipping `=`-preceded quoted attributes (`"..."`, `'...'`) and braced expressions (`{...}`) while rejecting non-attribute `&&`/`||` operators, unquoted `<`, and bare `}` in strictly linear O(n) time.
- * Called by {@link consumeOpeningTag}.
- *
- * @param text - Joined source text.
- * @param start - Index immediately after the tag name.
- * @param regexCache - Shared per-line failure cache.
- * @param nextJsxPropDepth - Non-negative nested Astro JSX prop depth, or `-1` for plain JS brace scanning.
- * @returns Tag end offset, interrupting offset, or EOF.
- */
-function findOpeningTagEnd(
-  text: string,
-  start: number,
-  regexCache: RegexFailureCache,
-  nextJsxPropDepth: number,
-): OpeningTagScan {
-  for (let cursor = start; cursor < text.length;) {
-    const skipped = skipTagDelimitedValue(
-      text,
-      cursor,
-      regexCache,
-      nextJsxPropDepth,
-    )
-    if (skipped === -1) return { kind: 'eof' }
-    if (skipped !== undefined) {
-      cursor = skipped
-      continue
-    }
-    const boundary = openingTagBoundaryAt(text, cursor)
-    if (boundary) return boundary
-    cursor++
-  }
-  return { kind: 'eof' }
-}
-
-/**
  * Tells whether an opening HTML tag ending at `openEnd` is self-closing (`<script src="…" />`).
- * Called by {@link consumeOpeningTag}.
+ * Called by {@link finishOpeningTagScan}.
  *
  * @param text - Joined source text.
  * @param tagStart - Index of `<`.
@@ -1085,9 +989,9 @@ function isSelfClosingTag(
 
 /**
  * Advances past consecutive HTML ASCII whitespace starting at `start`.
- * Called by {@link readNextHtmlAttribute}.
+ * Called by {@link stepOpeningTagAttribute}.
  *
- * @param text - Attribute slice text.
+ * @param text - Joined source text.
  * @param start - Starting offset.
  * @returns First offset at or after `start` that is not HTML whitespace.
  */
@@ -1099,11 +1003,11 @@ function skipHtmlWhitespace(text: string, start: number): number {
 
 /**
  * Advances past HTML whitespace and stray `/` separators between attributes inside an opening tag.
- * Called by {@link readNextHtmlAttribute}.
+ * Called by {@link scanOpeningTag}.
  *
- * @param text - Attribute slice text.
+ * @param text - Joined source text.
  * @param start - Starting offset.
- * @returns Offset of the next attribute start or `text.length`.
+ * @returns Offset of the next attribute or boundary, or `text.length`.
  */
 function skipHtmlAttrSeparators(text: string, start: number): number {
   let cursor = start
@@ -1117,7 +1021,7 @@ function skipHtmlAttrSeparators(text: string, start: number): number {
 
 /**
  * Reports whether `ch` ends an HTML attribute name.
- * Called by {@link readNextHtmlAttribute}.
+ * Called by {@link isOpeningTagAttrNameStop}.
  *
  * @param ch - Candidate character.
  * @returns `true` when `ch` cannot continue an attribute name.
@@ -1135,98 +1039,125 @@ function isHtmlAttrNameStop(ch: string | undefined): boolean {
 }
 
 /**
- * Reads one HTML attribute value (quoted `"..."`/`'...'`, braced `{...}`, or unquoted token) starting at `start`.
- * Called by {@link readNextHtmlAttribute}.
+ * Reports whether `cursor` ends an attribute name during single-pass opening-tag scanning (stopping before `>`, `<`, `}`, and `&&`/`||` as well as standard attribute delimiters).
+ * Called by {@link stepOpeningTagAttribute}.
  *
- * @param attributes - Raw attribute slice between `<script` and `>`.
- * @param start - First character of the attribute value after `=`.
- * @param regexCache - Per-line failure cache bound to `attributes`.
- * @returns Extracted string value (`undefined` for dynamic `{...}` expressions) and next cursor offset.
+ * @param text - Joined source text.
+ * @param cursor - Candidate character offset.
+ * @returns `true` when `cursor` cannot continue an attribute name.
  */
-function readHtmlAttributeValue(
-  attributes: string,
-  start: number,
-  regexCache: RegexFailureCache,
-): { value: string | undefined; nextCursor: number } {
-  const ch = attributes[start]
-  if (ch === '"' || ch === "'") {
-    const close = attributes.indexOf(ch, start + 1)
-    return close >= 0
-      ? { value: attributes.slice(start + 1, close), nextCursor: close + 1 }
-      : { value: attributes.slice(start + 1), nextCursor: attributes.length }
-  }
-  if (ch === '{')
-    return {
-      value: undefined,
-      nextCursor: skipBalancedBraces(attributes, start, regexCache),
-    }
-  let end = start
-  while (end < attributes.length && !isHtmlWhitespace(attributes[end])) end++
-  return { value: attributes.slice(start, end), nextCursor: end }
+function isOpeningTagAttrNameStop(text: string, cursor: number): boolean {
+  const ch = text[cursor]
+  return (
+    isHtmlAttrNameStop(ch) ||
+    ch === '>' ||
+    ch === '<' ||
+    ch === '}' ||
+    isLogicalOperatorAt(text, cursor)
+  )
 }
 
 /**
- * Reads the next top-level attribute name and optional value from `attributes` in linear time, skipping `{...}` spread/shorthand attributes and delimited values.
- * Called by {@link isExecutableScriptAttributes}.
+ * Reports whether `cursor` ends an unquoted attribute value during single-pass opening-tag scanning.
+ * Called by {@link readOpeningTagAttrValue}.
  *
- * @param attributes - Raw attribute slice between `<script` and `>`.
- * @param start - Current scan offset inside `attributes`.
- * @param regexCache - Per-line failure cache bound to `attributes`.
- * @returns Parsed attribute entry, or `undefined` at end of `attributes`.
+ * @param text - Joined source text.
+ * @param cursor - Candidate character offset.
+ * @returns `true` when `cursor` terminates an unquoted attribute value.
  */
-function readNextHtmlAttribute(
-  attributes: string,
-  start: number,
-  regexCache: RegexFailureCache,
-): { name: string; value: string | undefined; nextCursor: number } | undefined {
-  let cursor = skipHtmlAttrSeparators(attributes, start)
-  if (cursor >= attributes.length) return undefined
-  if (attributes[cursor] === '{')
-    return {
-      name: '',
-      value: undefined,
-      nextCursor: skipBalancedBraces(attributes, cursor, regexCache),
-    }
-  const nameStart = cursor
-  while (!isHtmlAttrNameStop(attributes[cursor])) cursor++
-  if (cursor === nameStart)
-    return { name: '', value: undefined, nextCursor: cursor + 1 }
-  const name = attributes.slice(nameStart, cursor).toLowerCase()
-  const afterName = skipHtmlWhitespace(attributes, cursor)
-  if (attributes[afterName] !== '=')
-    return { name, value: '', nextCursor: afterName }
-  const valueStart = skipHtmlWhitespace(attributes, afterName + 1)
-  const parsed = readHtmlAttributeValue(attributes, valueStart, regexCache)
-  return { name, value: parsed.value, nextCursor: parsed.nextCursor }
+function isOpeningTagValueStop(text: string, cursor: number): boolean {
+  const ch = text[cursor]
+  return (
+    ch === undefined ||
+    isHtmlWhitespace(ch) ||
+    ch === '>' ||
+    ch === '<' ||
+    ch === '}' ||
+    isLogicalOperatorAt(text, cursor)
+  )
 }
 
 /**
- * Checks whether a `<script>` tag's top-level attributes permit executable inline JS/TS, rejecting external `src` scripts and non-JS `type` values while ignoring `type=`/`src` text inside quoted or `{...}` attribute values.
- * Called by {@link consumeScriptElement}.
+ * Trims leading and trailing HTML ASCII whitespace using O(n) inward pointer scanning (no backtracking trailing regex).
+ * Called by {@link isExecutableScriptMeta}.
  *
- * @param attributes - Raw attribute slice between `<script` and `>`.
+ * @param value - Raw string to trim.
+ * @returns Substring without leading or trailing HTML ASCII whitespace.
+ */
+function trimHtmlAscii(value: string): string {
+  let start = 0
+  let end = value.length
+  while (start < end && isHtmlWhitespace(value[start])) start++
+  while (end > start && isHtmlWhitespace(value[end - 1])) end--
+  return value.slice(start, end)
+}
+
+/**
+ * Determines whether a `<script>` tag classified in one pass holds executable inline JS/TS (rejecting any top-level `src` attribute and requiring the first top-level `type` value, if any, to match {@link EXECUTABLE_SCRIPT_TYPES}).
+ * Called by {@link dispatchOpeningTag}.
+ *
+ * @param hasSrc - Whether a top-level `src` attribute appeared on the tag.
+ * @param firstType - Value of the first static top-level `type` attribute, if any.
  * @returns `true` when the tag holds executable inline JS/TS code.
  */
-function isExecutableScriptAttributes(attributes: string): boolean {
-  const attrRegexCache = createRegexFailureCache()
-  let firstType: string | undefined
-  let cursor = 0
-  while (cursor < attributes.length) {
-    const attr = readNextHtmlAttribute(attributes, cursor, attrRegexCache)
-    if (!attr) break
-    cursor = attr.nextCursor
-    // External `<script src="...">` never executes its inline fallback body.
-    if (attr.name === 'src') return false
-    if (
-      attr.name === 'type' &&
-      firstType === undefined &&
-      attr.value !== undefined
-    )
-      firstType = attr.value
-  }
+function isExecutableScriptMeta(
+  hasSrc: boolean,
+  firstType: string | undefined,
+): boolean {
+  if (hasSrc) return false
   if (firstType === undefined) return true
-  const normalized = firstType.split(';')[0]!.trim().toLowerCase()
-  return EXECUTABLE_SCRIPT_TYPES.has(normalized)
+  const semi = firstType.indexOf(';')
+  const base = semi >= 0 ? firstType.slice(0, semi) : firstType
+  return EXECUTABLE_SCRIPT_TYPES.has(trimHtmlAscii(base).toLowerCase())
+}
+
+/**
+ * Records top-level `src` and first `type` attributes on a `<script>` {@link TagFrame} during single-pass opening-tag scanning.
+ * Called by {@link stepOpeningTagAttribute}.
+ *
+ * @param tag - Active opening-tag frame.
+ * @param name - Lowercased top-level attribute name.
+ * @param value - Parsed attribute value, or `undefined` for dynamic `{...}` expressions.
+ */
+function recordScriptAttribute(
+  tag: TagFrame,
+  name: string,
+  value: string | undefined,
+): void {
+  if (tag.tagName !== 'script') return
+  if (name === 'src') tag.hasSrc = true
+  else if (
+    name === 'type' &&
+    tag.firstType === undefined &&
+    value !== undefined
+  )
+    tag.firstType = value
+}
+
+/**
+ * Reads one attribute value (`{...}` brace start, quoted `"..."`/`'...'`, or unquoted token) right after `=` during single-pass opening-tag scanning.
+ * Called by {@link stepOpeningTagAttribute}.
+ *
+ * @param text - Joined source text.
+ * @param start - First character of the attribute value.
+ * @returns Parsed static value, brace-suspension signal, or EOF on unclosed quote.
+ */
+function readOpeningTagAttrValue(text: string, start: number): AttrValueScan {
+  const ch = text[start]
+  if (ch === '{') return { kind: 'brace', braceOffset: start }
+  if (ch === '"' || ch === "'") {
+    const close = text.indexOf(ch, start + 1)
+    return close >= 0
+      ? {
+          kind: 'value',
+          value: text.slice(start + 1, close),
+          nextCursor: close + 1,
+        }
+      : { kind: 'eof' }
+  }
+  let end = start
+  while (!isOpeningTagValueStop(text, end)) end++
+  return { kind: 'value', value: text.slice(start, end), nextCursor: end }
 }
 
 /**
@@ -1363,14 +1294,14 @@ function buildScriptBlock(
 }
 
 /**
- * Handles one `<script ...>` opening tag: classifies attributes first so non-JS data/external scripts advance via HTML raw-text `</script>` scanning (ignoring `//` in URLs), while executable scripts advance via JS-aware scanning and emit blocks only when outside `<template>`.
+ * Handles one `<script ...>` opening tag using its single-pass `executable` verdict: non-JS data/external scripts advance via HTML raw-text `</script>` scanning (ignoring `//` in URLs), while executable scripts advance via JS-aware scanning and emit blocks only when outside `<template>` and outside attribute expressions.
  * Called by {@link dispatchOpeningTag}.
  *
  * @param text - Joined source text.
  * @param lineStarts - Starting character offsets from {@link buildLineStarts}.
- * @param attributes - Raw attribute text between `<script` and `>`.
+ * @param executable - Single-pass attribute verdict from {@link isExecutableScriptMeta}.
  * @param openEnd - Index immediately after `<script ...>`.
- * @param extract - Whether top-level extraction is active (`extractScripts && templateDepth === 0`).
+ * @param extract - Whether top-level extraction is active (`attrTagDepth === 0 && templateDepth === 0`).
  * @param blocks - Accumulator for extracted script blocks.
  * @param regexCache - Shared per-line failure cache.
  * @returns Offset immediately after `</script>` (or EOF when unclosed).
@@ -1378,15 +1309,14 @@ function buildScriptBlock(
 function consumeScriptElement(
   text: string,
   lineStarts: readonly number[],
-  attributes: string,
+  executable: boolean,
   openEnd: number,
   extract: boolean,
   blocks: ComponentScriptBlock[],
   regexCache: RegexFailureCache,
 ): number {
   // Non-JS data scripts (`type="text/plain"`, `type="application/ld+json"`, `src=...`) use raw-text closing detection so `//` in URLs never swallows `</script>`.
-  if (!isExecutableScriptAttributes(attributes))
-    return skipRawTextElement(text, openEnd, 'script')
+  if (!executable) return skipRawTextElement(text, openEnd, 'script')
   const { contentEnd, afterTag } = findScriptBlockClose(
     text,
     openEnd,
@@ -1473,7 +1403,7 @@ function skipVueMustache(
 
 /**
  * Allocates a fresh `'expr'` frame anchored at the opening `{` offset.
- * Called by {@link stepMarkupOpenBrace} and {@link skipAstroBalancedBraces}.
+ * Called by {@link stepMarkupOpenBrace} and {@link suspendTagOnBrace}.
  *
  * @param braceOffset - Index of the opening `{`.
  * @returns New {@link ExprFrame} with empty JSX tag counts.
@@ -1488,6 +1418,18 @@ function createExprFrame(braceOffset: number): ExprFrame {
 }
 
 /**
+ * Refreshes an exposed `'expr'` frame's `lastTokenEnd` to `state.cursor - 1` so subsequent `<` JSX checks stay O(1).
+ * Called by {@link popJsxFramesForCloseTag}, {@link finishOpeningTagScan}, and {@link dispatchOpeningTag}.
+ *
+ * @param state - Active markup scan state.
+ */
+function refreshExposedExprToken(state: MarkupScanState): void {
+  const exposed = state.frames.at(-1)
+  if (exposed?.kind === 'expr' && state.cursor > 0)
+    exposed.lastTokenEnd = state.cursor - 1
+}
+
+/**
  * Pushes a `'jsx'` frame onto `state.frames` when inside an active expression/JSX context and increments its enclosing `'expr'` frame's O(1) tag counter.
  * Called by {@link dispatchOpeningTag} and {@link consumeOpeningTag}.
  *
@@ -1496,7 +1438,7 @@ function createExprFrame(braceOffset: number): ExprFrame {
  */
 function pushJsxFrame(state: MarkupScanState, tagName: string): void {
   const top = state.frames.at(-1)
-  if (!top) return
+  if (!top || top.kind === 'tag') return
   const expr = top.kind === 'expr' ? top : top.expr
   expr.jsxTagCounts.set(tagName, (expr.jsxTagCounts.get(tagName) ?? 0) + 1)
   state.frames.push({ kind: 'jsx', tagName, expr })
@@ -1536,7 +1478,7 @@ function findMatchingJsxFrame(
   if ((top.expr.jsxTagCounts.get(tagName) ?? 0) === 0) return -1
   for (let index = frames.length - 1; index >= 0; index--) {
     const frame = frames[index]!
-    if (frame.kind === 'expr') return -1
+    if (frame.kind !== 'jsx') return -1
     if (frame.tagName === tagName) return index
   }
   return -1
@@ -1561,8 +1503,7 @@ function popJsxFramesForCloseTag(
       state.templateDepth = Math.max(0, state.templateDepth - 1)
   }
   popJsxFrame(state)
-  const exposed = state.frames.at(-1)
-  if (exposed?.kind === 'expr') exposed.lastTokenEnd = state.cursor - 1
+  refreshExposedExprToken(state)
 }
 
 /**
@@ -1592,6 +1533,7 @@ function unwindJsxFramesOnCloseBrace(state: MarkupScanState): void {
       closeExprBrace(state, top)
       return
     }
+    if (top.kind === 'tag') break
     popJsxFrame(state)
     if (top.tagName === 'template')
       state.templateDepth = Math.max(0, state.templateDepth - 1)
@@ -1621,63 +1563,168 @@ function consumeClosingTag(state: MarkupScanState): void {
 }
 
 /**
- * Computes the next nested Astro JSX attribute-expression depth, or `-1` when JSX prop scanning does not apply or hits {@link MAX_JSX_PROP_DEPTH}.
- * Called by {@link consumeOpeningTag}.
+ * Suspends an active opening-tag scan on `{` by pushing the {@link TagFrame} and a fresh {@link ExprFrame} onto `state.frames` iteratively (avoiding call-stack recursion on arbitrarily deep nested props).
+ * Called by {@link scanOpeningTag} and {@link stepOpeningTagAttribute}.
  *
  * @param state - Active markup scan state.
- * @returns Next JSX prop depth, or `-1`.
+ * @param tag - Suspended opening-tag frame.
+ * @param braceOffset - Index of the opening `{`.
  */
-function nextAstroPropDepth(state: MarkupScanState): number {
-  return state.fileKind === 'astro' && state.jsxPropDepth < MAX_JSX_PROP_DEPTH
-    ? state.jsxPropDepth + 1
-    : -1
+function suspendTagOnBrace(
+  state: MarkupScanState,
+  tag: TagFrame,
+  braceOffset: number,
+): void {
+  state.frames.push(tag, createExprFrame(braceOffset))
+  state.attrTagDepth += 1
+  state.cursor = braceOffset + 1
 }
 
 /**
- * Applies tag-specific handling (`<style>`/`<textarea>`/`<title>`, `<script>`, `<template>`, or ordinary/JSX element) once {@link consumeOpeningTag} has located a complete opening tag.
- * Called by {@link consumeOpeningTag}.
+ * Applies tag-specific handling (`<style>`/`<textarea>`/`<title>`, `<script>`, `<template>`, or ordinary/JSX element) once {@link scanOpeningTag} completes an opening tag.
+ * Called by {@link finishOpeningTagScan}.
  *
  * @param state - Active markup scan state.
- * @param tagName - Lowercased tag name.
- * @param afterName - Offset immediately after the tag name.
+ * @param tag - Completed opening-tag frame with single-pass `<script>` metadata.
  * @param openEnd - Offset immediately after `>`.
  * @param selfClosing - Whether the tag ends in `/>`.
  */
 function dispatchOpeningTag(
   state: MarkupScanState,
-  tagName: string,
-  afterName: number,
+  tag: TagFrame,
   openEnd: number,
   selfClosing: boolean,
 ): void {
   if (selfClosing) {
     state.cursor = openEnd
+    refreshExposedExprToken(state)
     return
   }
-  if (RAW_TEXT_TAGS.has(tagName)) {
-    state.cursor = skipRawTextElement(state.text, openEnd, tagName)
+  if (RAW_TEXT_TAGS.has(tag.tagName)) {
+    state.cursor = skipRawTextElement(state.text, openEnd, tag.tagName)
+    refreshExposedExprToken(state)
     return
   }
-  if (tagName === 'script') {
+  if (tag.tagName === 'script') {
     state.cursor = consumeScriptElement(
       state.text,
       state.lineStarts,
-      state.text.slice(afterName, openEnd - 1),
+      isExecutableScriptMeta(tag.hasSrc, tag.firstType),
       openEnd,
-      state.extractScripts && state.templateDepth === 0,
+      state.attrTagDepth === 0 && state.templateDepth === 0,
       state.blocks,
       state.regexCache,
     )
+    refreshExposedExprToken(state)
     return
   }
-  if (tagName === 'template') state.templateDepth += 1
-  if (state.frames.length > 0 && !HTML_VOID_TAGS.has(tagName))
-    pushJsxFrame(state, tagName)
+  if (tag.tagName === 'template') state.templateDepth += 1
+  if (state.frames.length > 0 && !HTML_VOID_TAGS.has(tag.tagName))
+    pushJsxFrame(state, tag.tagName)
   state.cursor = openEnd
 }
 
 /**
- * Dispatches one opening HTML or JSX tag (including `<>` fragments) at `state.cursor` and advances the cursor cleanly in linear time.
+ * Resolves a completed, interrupted, or EOF opening-tag scan produced by {@link scanOpeningTag}.
+ * Called by {@link scanOpeningTag}.
+ *
+ * @param state - Active markup scan state.
+ * @param tag - Active opening-tag frame.
+ * @param scan - Boundary scan result.
+ */
+function finishOpeningTagScan(
+  state: MarkupScanState,
+  tag: TagFrame,
+  scan: OpeningTagScan,
+): void {
+  if (scan.kind === 'eof') {
+    state.cursor = state.text.length
+    return
+  }
+  if (scan.kind === 'interrupted') {
+    state.cursor = scan.nextLt
+    refreshExposedExprToken(state)
+    return
+  }
+  dispatchOpeningTag(
+    state,
+    tag,
+    scan.end,
+    isSelfClosingTag(state.text, tag.tagStart, scan.end),
+  )
+}
+
+/**
+ * Parses one top-level attribute inside an opening tag, recording `<script>` `src`/`type` metadata in-place and suspending on `{ ... }` attribute values.
+ * Called by {@link scanOpeningTag}.
+ *
+ * @param state - Active markup scan state.
+ * @param tag - Active opening-tag frame.
+ * @param start - Offset of the attribute's first character.
+ * @returns Next cursor offset, `'suspended'` after pushing `TagFrame` + `ExprFrame`, or `'eof'` on unclosed quote.
+ */
+function stepOpeningTagAttribute(
+  state: MarkupScanState,
+  tag: TagFrame,
+  start: number,
+): number | 'suspended' | 'eof' {
+  const { text } = state
+  let cursor = start
+  while (!isOpeningTagAttrNameStop(text, cursor)) cursor++
+  if (cursor === start) return start + 1
+  const name = text.slice(start, cursor).toLowerCase()
+  const afterName = skipHtmlWhitespace(text, cursor)
+  if (text[afterName] !== '=') {
+    recordScriptAttribute(tag, name, '')
+    return afterName
+  }
+  const parsed = readOpeningTagAttrValue(
+    text,
+    skipHtmlWhitespace(text, afterName + 1),
+  )
+  if (parsed.kind === 'eof') return 'eof'
+  if (parsed.kind === 'brace') {
+    recordScriptAttribute(tag, name, undefined)
+    suspendTagOnBrace(state, tag, parsed.braceOffset)
+    return 'suspended'
+  }
+  recordScriptAttribute(tag, name, parsed.value)
+  return parsed.nextCursor
+}
+
+/**
+ * Scans an opening HTML/JSX tag's attributes in a single strictly linear pass, classifying `<script>` `src`/`type` attributes directly and suspending iteratively on `{ ... }` attribute expressions.
+ * Called by {@link consumeOpeningTag} and {@link stepMarkupScan}.
+ *
+ * @param state - Active markup scan state.
+ * @param tag - New or resumed opening-tag frame.
+ */
+function scanOpeningTag(state: MarkupScanState, tag: TagFrame): void {
+  const { text } = state
+  let cursor = state.cursor
+  while (cursor < text.length) {
+    cursor = skipHtmlAttrSeparators(text, cursor)
+    const boundary = openingTagBoundaryAt(text, cursor)
+    if (boundary) {
+      finishOpeningTagScan(state, tag, boundary)
+      return
+    }
+    if (text[cursor] === '{') {
+      suspendTagOnBrace(state, tag, cursor)
+      return
+    }
+    const next = stepOpeningTagAttribute(state, tag, cursor)
+    if (typeof next !== 'number') {
+      if (next === 'eof') state.cursor = text.length
+      return
+    }
+    cursor = next
+  }
+  state.cursor = text.length
+}
+
+/**
+ * Dispatches one opening HTML or JSX tag (including `<>` fragments) at `state.cursor` and advances the cursor cleanly in a single linear pass.
  * Called by {@link stepMarkupLt} and {@link stepExprLt}.
  *
  * @param state - Active markup scan state.
@@ -1696,27 +1743,14 @@ function consumeOpeningTag(state: MarkupScanState): void {
     state.cursor = lt + 1
     return
   }
-  const open = findOpeningTagEnd(
-    text,
-    afterName,
-    state.regexCache,
-    nextAstroPropDepth(state),
-  )
-  if (open.kind === 'eof') {
-    state.cursor = text.length
-    return
-  }
-  if (open.kind === 'interrupted') {
-    state.cursor = open.nextLt
-    return
-  }
-  dispatchOpeningTag(
-    state,
+  state.cursor = afterName
+  scanOpeningTag(state, {
+    kind: 'tag',
     tagName,
-    afterName,
-    open.end,
-    isSelfClosingTag(text, lt, open.end),
-  )
+    tagStart: lt,
+    hasSrc: false,
+    firstType: undefined,
+  })
 }
 
 /**
@@ -1871,52 +1905,28 @@ function stepExprMode(state: MarkupScanState, frame: ExprFrame): void {
 }
 
 /**
- * Advances one markup or `{ ... }` expression step on `state`.
- * Called by {@link extractScriptTagBlocks} and {@link skipAstroBalancedBraces}.
+ * Advances one markup, suspended opening-tag, or `{ ... }` expression step on `state`.
+ * Called by {@link extractScriptTagBlocks}.
  *
  * @param state - Active markup scan state.
  */
 function stepMarkupScan(state: MarkupScanState): void {
   const top = state.frames.at(-1)
-  if (top?.kind === 'expr') stepExprMode(state, top)
-  else stepMarkupMode(state)
-}
-
-/**
- * Advances past a balanced `{ ... }` Astro attribute expression while honoring embedded JSX elements and fragments (such as `header={<div>It's fine</div>}` or `text={<span>api/*</span>}`) so child text apostrophes or globs do not swallow `}` and following `<script>` blocks.
- * Called by {@link skipTagDelimitedValue}.
- *
- * @param text - Joined source text.
- * @param start - Index of the opening `{`.
- * @param regexCache - Shared per-line failure cache.
- * @param jsxPropDepth - Current nested JSX prop recursion depth.
- * @returns Offset immediately after the matching `}`, or `text.length` when unclosed.
- */
-function skipAstroBalancedBraces(
-  text: string,
-  start: number,
-  regexCache: RegexFailureCache,
-  jsxPropDepth: number,
-): number {
-  const state: MarkupScanState = {
-    text,
-    lineStarts: [],
-    fileKind: 'astro',
-    regexCache,
-    blocks: [],
-    frames: [createExprFrame(start)],
-    extractScripts: false,
-    jsxPropDepth,
-    cursor: start + 1,
-    templateDepth: 0,
+  if (top?.kind === 'expr') {
+    stepExprMode(state, top)
+    return
   }
-  while (state.cursor < text.length && state.frames.length > 0)
-    stepMarkupScan(state)
-  return state.cursor
+  if (top?.kind === 'tag') {
+    state.frames.pop()
+    state.attrTagDepth -= 1
+    scanOpeningTag(state, top)
+    return
+  }
+  stepMarkupMode(state)
 }
 
 /**
- * Scans SFC markup from `scanStartOffset` for executable `<script>` blocks while skipping HTML comments, `<![CDATA[...]]>`, raw-text/RCDATA elements (`<style>`, `<textarea>`, `<title>`), `<template>` blocks, and JS literals inside `{...}`/`{{...}}` expressions in strictly linear O(n) time.
+ * Scans SFC markup from `scanStartOffset` for executable `<script>` blocks while skipping HTML comments, `<![CDATA[...]]>`, raw-text/RCDATA elements (`<style>`, `<textarea>`, `<title>`), `<template>` blocks, and JS literals inside `{...}`/`{{...}}` expressions in strictly linear O(n) time without call-stack recursion.
  * Called by {@link extractComponentScriptBlocks}.
  *
  * @param text - Joined source text.
@@ -1940,10 +1950,9 @@ function extractScriptTagBlocks(
     regexCache,
     blocks: [],
     frames: [],
-    extractScripts: true,
-    jsxPropDepth: 0,
     cursor: scanStartOffset,
     templateDepth: 0,
+    attrTagDepth: 0,
   }
   while (state.cursor < text.length) stepMarkupScan(state)
   return state.blocks

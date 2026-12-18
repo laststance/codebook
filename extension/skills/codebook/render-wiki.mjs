@@ -776,9 +776,11 @@ const SFC_RAW_CLOSE_TAGS = new Map([
 const SFC_VOID_ELEMENTS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 /** Sticky Svelte block closer (`{/if}`, `{/each}`, `{/await}`, `{/key}`, `{/snippet}`) so its leading `/` never opens a JS regex literal. */
 const SFC_SVELTE_CLOSE_BLOCK = /\{[ \t\n\r\f]*\/[A-Za-z_][A-Za-z0-9_]*[ \t\n\r\f]*\}/y;
-/** Sticky attribute separator (HTML5 ASCII whitespace or `/`) and attribute name matchers for {@link readNextSfcAttr}. */
+/** Sticky attribute separator (HTML5 ASCII whitespace or `/`) and `<script>` attribute name matchers for {@link scanSfcScriptOpenTag}. */
 const SFC_ATTR_SEP = /[ \t\n\r\f/]*/y;
-const SFC_ATTR_NAME = /[^ \t\n\r\f=/{'"]+/y;
+const SFC_SCRIPT_ATTR_NAME = /[^ \t\n\r\f=/{'">}<&|]+/y;
+/** Maximum JSX-aware Astro attribute `{ ... }` recursion depth before falling back to iterative non-JSX brace skipping, preventing stack overflow on deeply nested `<Foo child={<Foo ... />} />`. */
+const MAX_JSX_PROP_DEPTH = 32;
 /** `<script type="…">` attribute values that hold executable JS/TS rather than JSON-LD, import maps or data. */
 const SFC_EXECUTABLE_SCRIPT_TYPES = new Set(['', 'module', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript', 'text/typescript', 'application/typescript']);
 /** A Rust source file, scanned against Cargo workspace crates rather than npm packages. */
@@ -1820,12 +1822,13 @@ const isHtmlAsciiSpace = ch => ch !== undefined && HTML_ASCII_SPACE.test(ch);
 /** Creates an `'expr'` frame with an O(1) open-JSX-tag count map. Called by {@link stepSfcMarkupOpenBrace} and {@link skipAstroAttrBraces}. */
 const createExprFrame = lastTokenEnd => ({ kind: 'expr', braceDepth: 1, lastTokenEnd, jsxTagCounts: new Map() });
 /** Advances past a balanced Astro `{ ... }` opening-tag attribute expression, allowing nested JSX markup (such as `header={<div>It's fine</div>}` or `text={<span>api/*</span>}`) without letting JSX text apostrophes or `/*` eat the closing `}`. Called by {@link skipSfcBraces}. */
-function skipAstroAttrBraces(text, start, regexCache) {
+function skipAstroAttrBraces(text, start, regexCache, propDepth) {
   const state = {
     parts: [],
     frames: [createExprFrame(start)],
     templateDepth: 1,
     fileKind: 'astro',
+    propDepth,
     regexCache,
     htmlDelim: /[<{]/g,
     jsxDelim: /[<{}]/g,
@@ -1837,18 +1840,27 @@ function skipAstroAttrBraces(text, start, regexCache) {
   }
   return pos;
 }
-/** Advances past balanced `{ ... }` inside an opening SFC HTML tag attribute so `>` inside expressions never ends the tag early (with JSX-aware prop scanning for `.astro`). Called by {@link advanceSfcTagAttr}, {@link readSfcAttrValue}, and {@link readNextSfcAttr}. */
-function skipSfcBraces(text, start, regexCache, fileKind) {
-  if (fileKind === 'astro') return skipAstroAttrBraces(text, start, regexCache);
+/** Advances past one JS token (or JSX `/>` closer in deep-prop fallback) inside {@link skipPlainSfcBraces}. */
+function advancePlainBraceToken(text, pos, regexCache, skipJsxSelfClose) {
+  if (skipJsxSelfClose && text[pos] === '/' && text[pos + 1] === '>') return pos + 2;
+  return advanceSfcJsToken(text, pos, regexCache);
+}
+/** Advances past balanced `{ ... }` iteratively using JS token skipping (ignoring JSX `/>` closers when falling back past {@link MAX_JSX_PROP_DEPTH}). Called by {@link skipSfcBraces}. */
+function skipPlainSfcBraces(text, start, regexCache, skipJsxSelfClose = false) {
   let depth = 1, pos = start + 1;
   while (pos < text.length) {
-    const next = advanceSfcJsToken(text, pos, regexCache);
+    const next = advancePlainBraceToken(text, pos, regexCache, skipJsxSelfClose);
     if (next >= 0) { pos = next; continue; }
     if (text[pos] === '{') depth += 1;
     else if (text[pos] === '}' && --depth === 0) return pos + 1;
     pos += 1;
   }
   return text.length;
+}
+/** Advances past balanced `{ ... }` inside an opening SFC HTML tag attribute so `>` inside expressions never ends the tag early (with bounded JSX-aware prop scanning for `.astro`). Called by {@link advanceSfcTagAttr}, {@link readSfcScriptAttrValue}, and {@link stepSfcScriptAttr}. */
+function skipSfcBraces(text, start, regexCache, fileKind, propDepth = 0) {
+  if (fileKind === 'astro' && propDepth < MAX_JSX_PROP_DEPTH) return skipAstroAttrBraces(text, start, regexCache, propDepth + 1);
+  return skipPlainSfcBraces(text, start, regexCache, fileKind === 'astro');
 }
 /** Tells whether a quote at `pos` opens an HTML attribute value (preceded by `=`, ignoring HTML5 ASCII whitespace) rather than prose punctuation such as an apostrophe in `It's`. Called by {@link advanceSfcTagAttr}. */
 function isSfcAttributeQuote(text, pos) {
@@ -1857,24 +1869,24 @@ function isSfcAttributeQuote(text, pos) {
   return back >= 0 && text[back] === '=';
 }
 /** Advances past a `=`-preceded quoted attribute value or balanced `{ ... }` expression inside an opening SFC tag; returns `-1` for an unclosed quote and `0` when `pos` opens neither. Called by {@link scanSfcOpenTagEnd}. */
-function advanceSfcTagAttr(text, pos, regexCache, fileKind) {
+function advanceSfcTagAttr(text, pos, regexCache, fileKind, propDepth) {
   const ch = text[pos];
-  if (ch === '{') return skipSfcBraces(text, pos, regexCache, fileKind);
+  if (ch === '{') return skipSfcBraces(text, pos, regexCache, fileKind, propDepth);
   if ((ch !== '"' && ch !== "'") || !isSfcAttributeQuote(text, pos)) return 0;
   const close = text.indexOf(ch, pos + 1);
   return close >= 0 ? close + 1 : -1;
 }
-/** Returns the interrupt offset when `pos` inside an opening tag hits an unquoted `<`, bare `}`, or bare `&&`/`||`, or `-1` otherwise. Called by {@link scanSfcOpenTagEnd}. */
+/** Returns the interrupt offset when `pos` inside an opening tag hits an unquoted `<`, bare `}`, or bare `&&`/`||`, or `-1` otherwise. Called by {@link scanSfcOpenTagEnd}, {@link scanSfcScriptOpenTag}, and {@link isUnquotedAttrChar}. */
 function openTagInterruptAt(text, pos) {
   const ch = text[pos];
   if (ch === '<' || ch === '}') return pos;
   if ((ch === '&' && text[pos + 1] === '&') || (ch === '|' && text[pos + 1] === '|')) return pos + 2;
   return -1;
 }
-/** Scans an opening SFC HTML tag after its tag name without backtracking: returns `{ end }` on `>`, `{ interrupted }` on an unquoted `<`, bare `}`, or bare `&&`/`||`, or `{ eof: true }`. Called by {@link stepSfcOpenTag}. */
-function scanSfcOpenTagEnd(text, start, regexCache, fileKind) {
+/** Scans a non-`<script>` opening SFC HTML tag after its tag name without backtracking: returns `{ end }` on `>`, `{ interrupted }` on an unquoted `<`, bare `}`, or bare `&&`/`||`, or `{ eof: true }`. Called by {@link stepSfcOpenTag}. */
+function scanSfcOpenTagEnd(text, start, regexCache, fileKind, propDepth) {
   for (let pos = start; pos < text.length; ) {
-    const attrEnd = advanceSfcTagAttr(text, pos, regexCache, fileKind);
+    const attrEnd = advanceSfcTagAttr(text, pos, regexCache, fileKind, propDepth);
     if (attrEnd < 0) return { eof: true };
     if (attrEnd > 0) { pos = attrEnd; continue; }
     if (text[pos] === '>') return { end: pos + 1 };
@@ -1884,55 +1896,74 @@ function scanSfcOpenTagEnd(text, start, regexCache, fileKind) {
   }
   return { eof: true };
 }
-/** Advances `pos` past HTML5 ASCII whitespace. Called by {@link readSfcAttrValue} and {@link readNextSfcAttr}. */
+/** Advances `pos` past HTML5 ASCII whitespace. Called by {@link readSfcScriptAttrValue} and {@link stepSfcScriptAttr}. */
 function skipAsciiSpace(text, pos) {
   let cursor = pos;
   while (cursor < text.length && isHtmlAsciiSpace(text[cursor])) cursor += 1;
   return cursor;
 }
-/** Reads one HTML/SFC attribute value starting after `=`, skipping quoted (`"..."`, `'...'`), braced (`{...}`, returned as `undefined` dynamic value), or unquoted text in linear time. Called by {@link readNextSfcAttr}. */
-function readSfcAttrValue(attributes, start, regexCache, fileKind) {
-  const pos = skipAsciiSpace(attributes, start), ch = attributes[pos];
-  if (ch === '"' || ch === "'") {
-    const close = attributes.indexOf(ch, pos + 1);
-    return close < 0
-      ? { value: attributes.slice(pos + 1), nextPos: attributes.length }
-      : { value: attributes.slice(pos + 1, close), nextPos: close + 1 };
-  }
-  if (ch === '{') return { value: undefined, nextPos: skipSfcBraces(attributes, pos, regexCache, fileKind) };
-  let end = pos;
-  while (end < attributes.length && !isHtmlAsciiSpace(attributes[end])) end += 1;
-  return { value: attributes.slice(pos, end), nextPos: end };
+/** Trims leading and trailing HTML5 ASCII whitespace (space, tab, LF, CR, FF) in O(n) linear time without regex backtracking. Called by {@link isExecutableScriptType}. */
+function trimHtmlAsciiSpace(value) {
+  let start = 0, end = value.length;
+  while (start < end && isHtmlAsciiSpace(value[start])) start += 1;
+  while (end > start && isHtmlAsciiSpace(value[end - 1])) end -= 1;
+  return value.slice(start, end);
 }
-/** Reads one top-level HTML/SFC attribute (ASCII-lowercased name and optional value) from `attributes` starting at `start`, skipping HTML5 ASCII whitespace, `/` separators, and bare `{...}` spreads. Called by {@link isExecutableSfcScript}. */
-function readNextSfcAttr(attributes, start, regexCache, fileKind) {
-  SFC_ATTR_SEP.lastIndex = start;
-  SFC_ATTR_SEP.exec(attributes);
-  const pos = SFC_ATTR_SEP.lastIndex;
-  if (pos >= attributes.length) return undefined;
-  if (attributes[pos] === '{') return { name: '', value: undefined, nextPos: skipSfcBraces(attributes, pos, regexCache, fileKind) };
-  SFC_ATTR_NAME.lastIndex = pos;
-  const nameMatch = SFC_ATTR_NAME.exec(attributes);
+/** Reports whether a captured first static top-level `type` attribute value denotes executable JS/TS. Called by {@link scanSfcScriptOpenTag}. */
+function isExecutableScriptType(firstType) {
+  if (firstType === undefined) return true;
+  const semi = firstType.indexOf(';');
+  const mime = semi >= 0 ? firstType.slice(0, semi) : firstType;
+  return SFC_EXECUTABLE_SCRIPT_TYPES.has(wikiAsciiLowerCase(trimHtmlAsciiSpace(mime)));
+}
+/** Whether `text[pos]` continues an unquoted HTML attribute value inside an opening tag. Called by {@link readSfcScriptAttrValue}. */
+const isUnquotedAttrChar = (text, pos) => !isHtmlAsciiSpace(text[pos]) && text[pos] !== '>' && openTagInterruptAt(text, pos) < 0;
+/** Reads one attribute value after `=` inside a `<script>` opening tag in a single pass, returning `{ value, nextPos }` or `{ eof: true }` on an unclosed quote. Called by {@link stepSfcScriptAttr}. */
+function readSfcScriptAttrValue(text, start, regexCache, fileKind, propDepth) {
+  const pos = skipAsciiSpace(text, start), ch = text[pos];
+  if (ch === '"' || ch === "'") {
+    const close = text.indexOf(ch, pos + 1);
+    return close < 0 ? { eof: true } : { value: text.slice(pos + 1, close), nextPos: close + 1 };
+  }
+  if (ch === '{') return { value: undefined, nextPos: skipSfcBraces(text, pos, regexCache, fileKind, propDepth) };
+  let end = pos;
+  while (end < text.length && isUnquotedAttrChar(text, end)) end += 1;
+  return { value: text.slice(pos, end), nextPos: end };
+}
+/** Reads one top-level attribute (or `{...}` spread) at `pos` inside a `<script>` opening tag. Called by {@link scanSfcScriptOpenTag}. */
+function stepSfcScriptAttr(text, pos, regexCache, fileKind, propDepth) {
+  if (text[pos] === '{') return { name: '', value: undefined, nextPos: skipSfcBraces(text, pos, regexCache, fileKind, propDepth) };
+  SFC_SCRIPT_ATTR_NAME.lastIndex = pos;
+  const nameMatch = SFC_SCRIPT_ATTR_NAME.exec(text);
   if (!nameMatch) return { name: '', value: undefined, nextPos: pos + 1 };
   const name = wikiAsciiLowerCase(nameMatch[0]);
-  const afterName = skipAsciiSpace(attributes, SFC_ATTR_NAME.lastIndex);
-  if (attributes[afterName] !== '=') return { name, value: '', nextPos: afterName };
-  const parsed = readSfcAttrValue(attributes, afterName + 1, regexCache, fileKind);
-  return { name, value: parsed.value, nextPos: parsed.nextPos };
+  const afterName = skipAsciiSpace(text, SFC_SCRIPT_ATTR_NAME.lastIndex);
+  if (text[afterName] !== '=') return { name, value: '', nextPos: afterName };
+  const parsed = readSfcScriptAttrValue(text, afterName + 1, regexCache, fileKind, propDepth);
+  return parsed.eof ? { eof: true } : { name, value: parsed.value, nextPos: parsed.nextPos };
 }
-/** Reports whether a `<script>` element's top-level attributes hold executable inline JS/TS: rejects any top-level `src` attribute and checks only the first static top-level `type` attribute (normalized before `;`, trimmed of HTML5 ASCII whitespace, and ASCII-lowercased), skipping quoted and `{...}` attribute values. Called by {@link sliceSfcScriptElement}. */
-function isExecutableSfcScript(attributes, fileKind) {
-  const regexCache = createRegexScanCache();
-  let firstType;
-  for (let pos = 0; pos < attributes.length; ) {
-    const attr = readNextSfcAttr(attributes, pos, regexCache, fileKind);
-    if (!attr) break;
+/** Updates single-pass `<script>` attribute classification (`hasSrc` and first static `type`). Called by {@link scanSfcScriptOpenTag}. */
+function recordScriptAttr(flags, attr) {
+  if (attr.name === 'src') flags.hasSrc = true;
+  else if (attr.name === 'type' && flags.firstType === undefined && attr.value !== undefined) flags.firstType = attr.value;
+}
+/** Scans a `<script ...>` opening tag and classifies its top-level `src` and first static `type` attributes in a single O(n) pass without reparsing braced attributes. Called by {@link stepSfcOpenTag}. */
+function scanSfcScriptOpenTag(text, start, regexCache, fileKind, propDepth) {
+  const flags = { hasSrc: false, firstType: undefined };
+  for (let pos = start; pos < text.length; ) {
+    SFC_ATTR_SEP.lastIndex = pos;
+    SFC_ATTR_SEP.exec(text);
+    pos = SFC_ATTR_SEP.lastIndex;
+    if (pos >= text.length) return { eof: true };
+    if (text[pos] === '>') return { end: pos + 1, executable: !flags.hasSrc && isExecutableScriptType(flags.firstType) };
+    const interrupted = openTagInterruptAt(text, pos);
+    if (interrupted >= 0) return { interrupted };
+    const attr = stepSfcScriptAttr(text, pos, regexCache, fileKind, propDepth);
+    if (attr.eof) return { eof: true };
+    recordScriptAttr(flags, attr);
     pos = attr.nextPos;
-    if (attr.name === 'src') return false;
-    if (attr.name === 'type' && firstType === undefined && attr.value !== undefined) firstType = attr.value;
   }
-  if (firstType === undefined) return true;
-  return SFC_EXECUTABLE_SCRIPT_TYPES.has(wikiAsciiLowerCase(firstType.split(';')[0].replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, '')));
+  return { eof: true };
 }
 /** Finds the closing `</script>` tag starting from `contentStart`, ignoring `</script>` inside JS strings, templates, regexes and comments. Called by {@link sliceSfcScriptElement}. */
 function findSfcScriptClose(text, contentStart, regexCache) {
@@ -1973,8 +2004,8 @@ function advanceRawTagClose(text, openEnd, tagName) {
   return matcher.exec(text) ? matcher.lastIndex : text.length;
 }
 /** Slices one `<script>` element for {@link dispatchSfcOpenTag}: non-JS or `src` data blocks advance via raw-text `</script>` matching (so `//` in `text/plain` or JSON URLs never hides `</script>`), while executable JS/TS blocks scan via {@link findSfcScriptClose} (even inside `<template>`) and emit their body only when `templateDepth === 0`. */
-function sliceSfcScriptElement(text, lt, afterName, openEnd, templateDepth, regexCache, fileKind) {
-  if (!isExecutableSfcScript(text.slice(afterName, openEnd - 1), fileKind)) {
+function sliceSfcScriptElement(text, lt, openEnd, executable, templateDepth, regexCache) {
+  if (!executable) {
     const afterRaw = advanceRawTagClose(text, openEnd, 'script');
     return { chunk: keepLineBreaks(text.slice(lt, afterRaw)), nextPos: afterRaw, templateDepth };
   }
@@ -1992,28 +2023,30 @@ function isSelfClosingAttrSlice(text, afterName, openEnd) {
   return back >= afterName && text[back] === '/';
 }
 /** Applies tag-specific handling (`<script>`, raw RCDATA `<style>`/`<textarea>`/`<title>`, `<template>`, or ordinary element) once {@link stepSfcOpenTag} has found a complete opening tag. */
-function dispatchSfcOpenTag(text, lt, tagName, afterName, openEnd, templateDepth, regexCache, fileKind) {
-  if (isSelfClosingAttrSlice(text, afterName, openEnd)) return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth };
-  if (tagName === 'script') return sliceSfcScriptElement(text, lt, afterName, openEnd, templateDepth, regexCache, fileKind);
+function dispatchSfcOpenTag(text, lt, tagName, afterName, open, templateDepth, regexCache) {
+  if (isSelfClosingAttrSlice(text, afterName, open.end)) return { chunk: keepLineBreaks(text.slice(lt, open.end)), nextPos: open.end, templateDepth };
+  if (tagName === 'script') return sliceSfcScriptElement(text, lt, open.end, open.executable, templateDepth, regexCache);
   if (SFC_RAW_CLOSE_TAGS.has(tagName)) {
-    const afterRaw = advanceRawTagClose(text, openEnd, tagName);
+    const afterRaw = advanceRawTagClose(text, open.end, tagName);
     return { chunk: keepLineBreaks(text.slice(lt, afterRaw)), nextPos: afterRaw, templateDepth };
   }
-  if (tagName === 'template') return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth: templateDepth + 1, openedTag: 'template' };
+  if (tagName === 'template') return { chunk: keepLineBreaks(text.slice(lt, open.end)), nextPos: open.end, templateDepth: templateDepth + 1, openedTag: 'template' };
   const openedTag = SFC_VOID_ELEMENTS.has(tagName) ? undefined : tagName;
-  return { chunk: keepLineBreaks(text.slice(lt, openEnd)), nextPos: openEnd, templateDepth, openedTag };
+  return { chunk: keepLineBreaks(text.slice(lt, open.end)), nextPos: open.end, templateDepth, openedTag };
 }
 /** Handles one opening tag (or empty JSX fragment `<>`) encountered in {@link stepSfcTag} and returns the line-preserving output chunk, next scan offset, updated `<template>` nesting depth, and optional opened tag name. */
-function stepSfcOpenTag(text, lt, templateDepth, regexCache, fileKind) {
+function stepSfcOpenTag(text, lt, templateDepth, regexCache, fileKind, propDepth) {
   if (text[lt + 1] === '>') return { chunk: '', nextPos: lt + 2, templateDepth, openedTag: '' };
   SFC_TAG_NAME.lastIndex = lt + 1;
   const tagMatch = SFC_TAG_NAME.exec(text);
   if (!tagMatch) return { chunk: '', nextPos: lt + 1, templateDepth };
   const tagName = wikiAsciiLowerCase(tagMatch[1]), afterName = SFC_TAG_NAME.lastIndex;
-  const open = scanSfcOpenTagEnd(text, afterName, regexCache, fileKind);
+  const open = tagName === 'script'
+    ? scanSfcScriptOpenTag(text, afterName, regexCache, fileKind, propDepth)
+    : scanSfcOpenTagEnd(text, afterName, regexCache, fileKind, propDepth);
   if (open.eof) return { chunk: keepLineBreaks(text.slice(lt)), nextPos: text.length, templateDepth };
   if (open.interrupted !== undefined) return { chunk: keepLineBreaks(text.slice(lt, open.interrupted)), nextPos: open.interrupted, templateDepth };
-  return dispatchSfcOpenTag(text, lt, tagName, afterName, open.end, templateDepth, regexCache, fileKind);
+  return dispatchSfcOpenTag(text, lt, tagName, afterName, open, templateDepth, regexCache);
 }
 /** Handles a sticky closing HTML/JSX tag at `lt` (`</name>` or `</>`), advancing only to `lt + 1` on non-match so `</b/.test(s)` or `</template+b}` never scans past a later `<script>`. Called by {@link stepSfcTag}. */
 function stepSfcCloseTag(text, lt, templateDepth) {
@@ -2025,7 +2058,7 @@ function stepSfcCloseTag(text, lt, templateDepth) {
   return { chunk: keepLineBreaks(closed[0]), nextPos: SFC_CLOSE_TAG.lastIndex, templateDepth: nextDepth, closedTag };
 }
 /** Dispatches one `<…>` token at `lt` (HTML comment including abrupt `<!-->`/`<!--->`, SVG `<![CDATA[...]]>`, closing tag, or opening tag) for {@link applySfcTag}. */
-function stepSfcTag(text, lt, templateDepth, regexCache, fileKind) {
+function stepSfcTag(text, lt, templateDepth, regexCache, fileKind, propDepth) {
   if (text.startsWith('<!--', lt)) {
     const endComment = text.indexOf('-->', lt + 2);
     const nextPos = endComment >= 0 ? endComment + 3 : text.length;
@@ -2037,7 +2070,7 @@ function stepSfcTag(text, lt, templateDepth, regexCache, fileKind) {
     return { chunk: keepLineBreaks(text.slice(lt, nextPos)), nextPos, templateDepth };
   }
   if (text[lt + 1] === '/') return stepSfcCloseTag(text, lt, templateDepth);
-  return stepSfcOpenTag(text, lt, templateDepth, regexCache, fileKind);
+  return stepSfcOpenTag(text, lt, templateDepth, regexCache, fileKind, propDepth);
 }
 /** Whether `pos` sits on the closing `}}` of a Vue mustache interpolation at zero nested brace depth. Called by {@link skipVueMustache}. */
 const isVueMustacheEnd = (text, pos, depth) => depth === 0 && text[pos] === '}' && text[pos + 1] === '}';
@@ -2111,7 +2144,7 @@ function unwindSfcJsxOnBrace(state, pos) {
 }
 /** Processes one `<…>` token at `lt` against `state`, appending its line-preserving chunk and updating `<template>` depth and JSX frames. Called by {@link stepSfcMarkupHtml} and {@link stepSfcExprLt}. */
 function applySfcTag(text, lt, state) {
-  const step = stepSfcTag(text, lt, state.templateDepth, state.regexCache, state.fileKind);
+  const step = stepSfcTag(text, lt, state.templateDepth, state.regexCache, state.fileKind, state.propDepth);
   state.parts.push(step.chunk);
   state.templateDepth = step.templateDepth;
   updateJsxFrame(state, step);
@@ -2196,6 +2229,7 @@ function extractSfcScripts(text, startPos, fileKind = 'svelte') {
     frames: [],
     templateDepth: 0,
     fileKind,
+    propDepth: 0,
     regexCache: createRegexScanCache(),
     htmlDelim: fileKind === 'vue' ? /<|\{\{/g : /[<{]/g,
     jsxDelim: /[<{}]/g,

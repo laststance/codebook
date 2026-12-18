@@ -3674,3 +3674,75 @@ test('adversarial regex classes, repeated JSX fragments, and unmatched JSX close
     assert.ok(elapsedMs < 1000, `expected < 1000 ms, got ${elapsedMs} ms`)
   })
 })
+
+// Value: protects=single-pass `<script>` attribute classification (`<script data-preview={<span>It's ready</span>} type="text/plain">`), elimination of `2^depth` exponential reparsing on nested `<script data-a={<script ... />} />` / non-self-closing nested `<script>`, bounded Astro JSX prop recursion (`MAX_JSX_PROP_DEPTH = 32` preventing RangeError on 1,000-level `<Foo child={<Foo ... />} />`), and linear-time ASCII trimming of `type` attributes with 20,000 internal spaces; fails_when=second-pass `<script>` reparsing stalls exponentially, deep JSX prop nesting overflows the stack, or regex trimming backtracks on internal spaces; why_new=Cycle 0183 Part 2 Codex final-range findings P2 #1, P2 #3, P3 #6; seam=none (the real renderer); no_claim=tight microbenchmark bounds on loaded CI
+test('single-pass script attributes, bounded JSX prop recursion, and linear MIME trimming stay fast and stack-safe in Astro', async () => {
+  await inProject(async (root) => {
+    // Arrange
+    const wrapNested = (depth, open, leaf, close) =>
+      `${open.repeat(depth)}${leaf}${close.repeat(depth)}`
+    const nestedSelfClosingScripts = wrapNested(
+      12,
+      '<script data-a={',
+      '<span />',
+      '} />',
+    )
+    const nestedOpenScripts = wrapNested(
+      12,
+      '<script data-a={',
+      '<span />',
+      '}></script>',
+    )
+    const deepJsxProps = wrapNested(1000, '<Foo child={', '<Bar />', '} />')
+    const wideMimeType = `text/plain${' '.repeat(20000)}x`
+    const manifest = await manifestOf(
+      root,
+      {
+        ...WORKSPACE,
+        'apps/app/src/today.ts':
+          'export const today = (now: string): string => now.slice(0, 10)\n',
+        'apps/app/src/PreviewScript.astro': [
+          "<script data-preview={<span>It's ready</span>} type=\"text/plain\">import { fakePreview } from '@acme/shared'</script>",
+          '<script>import { afterPreviewScript } from "@acme/shared"; afterPreviewScript()</script>',
+        ].join('\n'),
+        'apps/app/src/NestedScripts.astro': [
+          nestedSelfClosingScripts,
+          nestedOpenScripts,
+          `<script type="${wideMimeType}">import { fakeWideMime } from "@acme/shared"</script>`,
+          '<script>import { afterNestedScripts } from "@acme/shared"; afterNestedScripts()</script>',
+        ].join('\n'),
+        'apps/app/src/DeepProps.astro': [
+          deepJsxProps,
+          '<script>import { afterDeepProps } from "@acme/shared"; afterDeepProps()</script>',
+        ].join('\n'),
+      },
+      [
+        SHARED_PAGE,
+        {
+          path: 'app.html',
+          text: 'The app renders preview and deeply nested Astro components.',
+          cites: [
+            'apps/app/src/today.ts',
+            'apps/app/src/PreviewScript.astro',
+            'apps/app/src/NestedScripts.astro',
+            'apps/app/src/DeepProps.astro',
+          ],
+        },
+        API_PAGE,
+      ],
+    )
+    const started = performance.now()
+
+    // Act
+    const outcome = await outcomeOf(manifest, root)
+    const elapsedMs = performance.now() - started
+
+    // Assert
+    assert.equal(
+      outcome,
+      'apps/app imports @acme/shared (afterPreviewScript, afterNestedScripts, afterDeepProps), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
+    )
+    // gstack-timing-ok: separates single-pass linear scanning + two-pointer trim (tens of ms) from 2^12 exponential reparsing and regex backtracking; 1,000 ms leaves ample margin.
+    assert.ok(elapsedMs < 1000, `expected < 1000 ms, got ${elapsedMs} ms`)
+  })
+})

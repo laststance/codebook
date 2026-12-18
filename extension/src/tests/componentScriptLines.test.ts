@@ -1204,3 +1204,70 @@ test('handles Svelte TS casts, Astro JSX attribute props, Svelte directive regex
   assert.equal(regexEnd, 10)
   assert.equal(templateEnd, 8)
 })
+
+// Value: protects=single-pass `<script>` attribute classification during opening-tag scanning, non-recursive iterative `{...}` prop suspension at arbitrary nesting depth, and O(n) HTML ASCII whitespace trimming; fails_when=a second attribute pass misses `type="text/plain"` after JSX apostrophes (`It's`), nested `<script data-a={<script ...>}>` rescans exponentially, 1,000-level nested `<Foo child={...} />` overflows the call stack, or a `type` value with 20,000 spaces stalls; why_new=Cycle 0183 Part 2 Codex final-range P2 #1 & #4; seam=none; no_claim=exact wall-clock timing across all CPUs
+test('classifies Astro script attributes in one non-recursive pass across JSX props, deep nesting, and huge MIME whitespace', () => {
+  // Arrange
+  const jsxPropBeforeNonJsType = [
+    '<script data-preview={<span>It\'s ready</span>} type="text/plain">export function fakeNonJs() {}</script>',
+  ]
+  const nestedSelfClosingScripts =
+    '<script data-a={'.repeat(12) + '<script />' + '} />'.repeat(12)
+  const nestedOpenScripts =
+    '<script data-a={'.repeat(12) +
+    '<script></script>' +
+    '}></script>'.repeat(12)
+  const deepNestedFoo = [
+    '<Foo child={'.repeat(1_000) + '<Foo />' + '} />'.repeat(1_000),
+    '<script>export function afterDeep() { return 1 }</script>',
+  ]
+  const hugeTypeWhitespace = [
+    `<script type="text/plain${' '.repeat(20_000)}x">export function fakeHugeType() {}</script>`,
+  ]
+
+  // Act
+  const jsxNonJsBlocks = extractComponentScriptBlocks(
+    jsxPropBeforeNonJsType,
+    'src/JsxScriptAttr.astro',
+  )
+  const nestedStart = performance.now()
+  const nestedSelfClosingBlocks = extractComponentScriptBlocks(
+    [nestedSelfClosingScripts],
+    'src/NestedSelfClosingScripts.astro',
+  )
+  const nestedOpenBlocks = extractComponentScriptBlocks(
+    [nestedOpenScripts],
+    'src/NestedOpenScripts.astro',
+  )
+  const nestedMs = performance.now() - nestedStart
+  const deepLines = componentScriptLines(deepNestedFoo, 'src/DeepNested.astro')
+  const hugeTypeStart = performance.now()
+  const hugeTypeBlocks = extractComponentScriptBlocks(
+    hugeTypeWhitespace,
+    'src/HugeType.svelte',
+  )
+  const hugeTypeMs = performance.now() - hugeTypeStart
+
+  // Assert
+  assert.deepEqual(jsxNonJsBlocks, [])
+  assert.deepEqual(nestedSelfClosingBlocks, [])
+  assert.deepEqual(nestedOpenBlocks, [])
+  // gstack-timing-ok: separates strict O(n) single-pass attribute scanning (< 5 ms locally, < 100 ms budget) from O(2^n) exponential rescanning.
+  assert.ok(
+    nestedMs < 100,
+    `expected linear nested script scan under 100 ms, took ${nestedMs.toFixed(1)} ms`,
+  )
+  assert.deepEqual(deepLines, [
+    {
+      line: 2,
+      index: 1,
+      text: 'export function afterDeep() { return 1 }',
+    },
+  ])
+  assert.deepEqual(hugeTypeBlocks, [])
+  // gstack-timing-ok: separates O(n) inward pointer trimming (< 5 ms locally, < 200 ms budget) from backtracking regex trimming.
+  assert.ok(
+    hugeTypeMs < 200,
+    `expected O(n) MIME type trim under 200 ms, took ${hugeTypeMs.toFixed(1)} ms`,
+  )
+})

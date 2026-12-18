@@ -204,8 +204,13 @@ const JS_CODE_IMPORT_EXTENSIONS = new Set<string>([
   ...COMPONENT_SOURCE_EXTENSIONS,
 ])
 
+/** Tells whether `/` at `cursor` belongs to a JSX closing (`</`) or self-closing (`/>`, excluding a `/>/` regex literal) tag rather than starting a JS regex literal. Called by {@link skipJsNonStringAt}. */
+const isJsxTagSlash = (text: string, cursor: number): boolean =>
+  text[cursor - 1] === '<' ||
+  (text[cursor + 1] === '>' && text[cursor + 2] !== '/')
+
 /**
- * Skips one JS comment, single-line regex literal, or iterative template literal at `cursor` using {@link componentScriptLines}, returning the next index or `undefined` for ordinary code/string characters.
+ * Skips one JS comment, single-line regex literal (excluding JSX `</` and `/>` tag slashes), or iterative template literal at `cursor` using {@link componentScriptLines}, returning the next index or `undefined` for ordinary code/string characters.
  * Called by {@link stripJsForImportScan}.
  */
 function skipJsNonStringAt(
@@ -214,10 +219,13 @@ function skipJsNonStringAt(
   regexCache: RegexFailureCache,
 ): number | undefined {
   const ch = text[cursor]!
-  if (ch === '/')
-    return (
-      skipJsComment(text, cursor) ?? skipRegexLiteral(text, cursor, regexCache)
-    )
+  if (ch === '/') {
+    const commentEnd = skipJsComment(text, cursor)
+    if (commentEnd !== undefined) return commentEnd
+    return isJsxTagSlash(text, cursor)
+      ? undefined
+      : skipRegexLiteral(text, cursor, regexCache)
+  }
   if (ch === '`') return skipTemplateLiteral(text, cursor, regexCache)
   return undefined
 }
@@ -404,17 +412,22 @@ function resolveLocalJsCandidate(
 const isImplementationJsCandidate = (candidate: SourceCandidate): boolean =>
   JS_CODE_IMPORT_EXTENSIONS.has(posix.extname(candidate.path).toLowerCase())
 
-/** Appends a unique resolved import target into `primary` (non-side-effect code imports) or `secondary` (side-effect or non-code assets). Called by {@link jsImportTargetsOf}. */
+/** Appends a unique resolved import target into `primary` (non-side-effect code imports) or `secondary` (side-effect or non-code assets), promoting an existing secondary target when a later non-side-effect implementation import resolves to it. Called by {@link jsImportTargetsOf}. */
 function pushPrioritizedJsCandidate(
   primary: SourceCandidate[],
   secondary: SourceCandidate[],
   target: SourceCandidate,
   sideEffect: boolean,
 ): void {
-  if (primary.includes(target) || secondary.includes(target)) return
-  const bucket =
-    !sideEffect && isImplementationJsCandidate(target) ? primary : secondary
-  bucket.push(target)
+  if (primary.includes(target)) return
+  const isPrimary = !sideEffect && isImplementationJsCandidate(target)
+  const secondaryIndex = secondary.indexOf(target)
+  if (isPrimary) {
+    if (secondaryIndex !== -1) secondary.splice(secondaryIndex, 1)
+    primary.push(target)
+    return
+  }
+  if (secondaryIndex === -1) secondary.push(target)
 }
 
 /**
