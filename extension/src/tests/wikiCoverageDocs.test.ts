@@ -577,7 +577,7 @@ test('the README says a workspace Wiki must say what each package takes from the
   )
   assert.ok(
     readme.includes(
-      'Imports are read from `import` and `export … from` statements, `require()` calls and awaited dynamic `import()` calls; in a Vue or Svelte component, only its `<script>` elements are read.',
+      'Imports are read from `import` and `export … from` statements, `require()` calls and awaited dynamic `import()` calls; in a Vue, Svelte or Astro component (`.svelte`, `.vue`, `.astro`), only its `<script>` elements (including `<script module>`, `<script setup>` and `<script lang="ts">`) and Astro\'s leading `--- ... ---` frontmatter are read, while `<template>` and `<style>` markup is ignored, and single-file components participate in repository source discovery and LLM Wiki freshness under the same hidden, sensitive, generated and lockfile exclusions.',
     ),
   )
   assert.ok(
@@ -673,6 +673,30 @@ test('the README documents Rust-aware browser Q&A declarations, attributes, rout
   assert.ok(
     readme.includes(
       'Direct file matching is case-insensitive on path boundaries (so a shorter path such as `src/lib.rs` does not match inside `crates/a/src/lib.rs`), top-level grouped `use {crate::…}` imports are scanned while raw identifiers `r#use` and `r#mod` are ignored, and multi-file `src/bin/<name>/main.rs` binaries resolve `crate::` imports inside their own binary folder.',
+    ),
+  )
+})
+
+// Value: protects=the bundled DeepWiki reference and README documenting .svelte/.vue/.astro SFC source discovery, Astro frontmatter + <script> workspace import scanning, and physical-line-preserving browser Q&A; fails_when=references/deepwiki.md or extension/README.md drops the SFC guidance; why_new=Cycle 0183 Part 2; seam=none (packaged docs); no_claim=runtime SFC parsing (covered by componentScriptLines and renderWikiWorkspaceImports tests)
+test('the bundled skill and the README document .svelte, .vue, and .astro SFC source indexing, Astro frontmatter, and physical-line browser Q&A', async () => {
+  // Arrange / Act
+  const skill = await readBundledSkillFile('references/deepwiki.md')
+  const readme = await readPackagedReadme()
+
+  // Assert
+  assert.ok(
+    skill.includes(
+      'Single-file components (`.svelte`, `.vue`, `.astro`) are indexed as repository and Wiki code sources under the same hidden, sensitive, generated and lockfile exclusions: for workspace import verification and browser Q&A, Codebook scans `<script>` elements (including `<script module>`, `<script setup>` and `<script lang="ts">`) plus Astro leading `--- ... ---` frontmatter while ignoring `<template>` and `<style>` markup, and citations must use each symbol\'s exact 1-based physical file line number across frontmatter and multiple `<script>` blocks.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'in a Vue, Svelte or Astro component (`.svelte`, `.vue`, `.astro`), only its `<script>` elements (including `<script module>`, `<script setup>` and `<script lang="ts">`) and Astro\'s leading `--- ... ---` frontmatter are read, while `<template>` and `<style>` markup is ignored, and single-file components participate in repository source discovery and LLM Wiki freshness under the same hidden, sensitive, generated and lockfile exclusions.',
+    ),
+  )
+  assert.ok(
+    readme.includes(
+      'In single-file components (`.svelte`, `.vue`, `.astro`), browser Q&A scans only Astro frontmatter and `<script>` blocks (ignoring `<template>` and `<style>` markup) while preserving exact 1-based physical file line numbers across frontmatter and multiple `<script>` blocks.',
     ),
   )
 })

@@ -71,6 +71,7 @@ import { serverRenderHelp } from './serverRenderHelp'
 import type { StudyService } from './service'
 import { DEFAULT_SOURCE_MAP_LIMITS } from './sourceMapLimits'
 import { staticPageHelp } from './staticPageHelp'
+import { COMPONENT_SOURCE_EXTENSIONS } from './utils/componentScriptLines'
 import { declaredStopOfSnapshot } from './utils/declaredStopOfSnapshot'
 import { describeStudy } from './utils/describeStudy'
 import { hasUnmaskedLearnerSecret } from './utils/hasNewlyKnownSecretInObservation'
@@ -530,7 +531,10 @@ export async function readResource(
         sourceBytes: REPOSITORY_SOURCE_LIMIT_BYTES,
         documentBytes: BOOK_INPUT_LIMIT_BYTES,
         httpEnvelopeBytes: HTTP_BODY_LIMIT_BYTES,
-        extensions: REPOSITORY_SOURCE_EXTENSIONS,
+        extensions: [
+          ...REPOSITORY_SOURCE_EXTENSIONS,
+          ...COMPONENT_SOURCE_EXTENSIONS,
+        ],
         excludedDirectories: REPOSITORY_EXCLUDED_DIRECTORIES,
         rules:
           'Trusted local selected Git root. Tracked regular UTF-8 files; no symlinks, hidden paths, secret/key names or lockfiles. This is not a secret-content detector. Nothing runs and no remote repository is fetched.',

@@ -789,12 +789,24 @@ test('the source-only help and the repository-browser help tell an agent to take
     })
 
     // Assert
-    const repositoryEntry = z
-      .object({ data: z.object({ entry: z.string() }) })
-      .parse(repositoryHelp.structuredContent).data.entry
+    const repositoryData = z
+      .object({
+        data: z.object({
+          entry: z.string(),
+          boundaries: z.object({ extensions: z.array(z.string()) }),
+        }),
+      })
+      .parse(repositoryHelp.structuredContent).data
+    const repositoryEntry = repositoryData.entry
     const sourceBinding = z
       .object({ data: z.object({ sourceBinding: z.string() }) })
       .parse(browserHelp.structuredContent).data.sourceBinding
+    for (const extension of ['.svelte', '.vue', '.astro'])
+      assert.equal(
+        repositoryData.boundaries.extensions.includes(extension),
+        true,
+        `codebook://help/repository should advertise ${extension}`,
+      )
     assert.equal(
       repositoryEntry.startsWith(
         "Read codebook_status.repository, then codebook_sources and exact codebook_source paths. numberedText gives the source's lines once, each after its one-based number and a tab: take the line of every citation and every stop from it instead of counting lines. Since API 1.7 codebook_source, and codebook_read_resource for a book's cited source, answer the source's lines as numberedText and no longer as text; an MCP resources/read of a cited source's URI still answers its exact text. Author structured plain-text sections,",
