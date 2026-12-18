@@ -369,7 +369,7 @@ async function refreshInOrder(
       input.extensionPath,
       input.storageRoot,
       homeRoot,
-      { allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks },
+      { allowHomeDirectorySymlinks: false },
     )
     return 'refreshed'
   }

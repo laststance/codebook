@@ -1,6 +1,6 @@
 import type { BigIntStats } from 'node:fs'
 import { lstat, readlink, realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import {
   HOME_ANCESTOR_SYMLINK_MAX_HOPS,
@@ -17,13 +17,66 @@ type HomeAncestorSymlinkCheckOptions = {
   getuid?: (() => number) | undefined
 }
 
+/** Shared context threaded through component-by-component POSIX path resolution. */
+type ContainedWalkContext = {
+  /** Canonical `$HOME` directory path. */
+  realHome: string
+  /** Leading POSIX path segments of `realHome`. */
+  realHomeSegments: readonly string[]
+  /** Leading POSIX path segments of `resolve(homeRoot)`. */
+  logicalHomeSegments: readonly string[]
+  /** Current POSIX effective user id as `bigint`. */
+  expectedUid: bigint
+  /** Cumulative symlink hops followed during this verification call. */
+  hops: number
+}
+
+const WORLD_WRITABLE_BIT = BigInt(POSIX_WORLD_WRITABLE_MODE_BIT)
+
+/** Splits a POSIX path into non-empty path segments, stripping redundant and trailing slashes. */
+function splitPosixSegments(posixPath: string): string[] {
+  return posixPath.split('/').filter(Boolean)
+}
+
+/** Returns trailing segments when `segments` starts with `prefix`, else `undefined`. */
+function remainderAfterPrefix(
+  segments: readonly string[],
+  prefix: readonly string[],
+): string[] | undefined {
+  if (segments.length < prefix.length) return undefined
+  for (let i = 0; i < prefix.length; i += 1)
+    if (segments[i] !== prefix[i]) return undefined
+  return segments.slice(prefix.length)
+}
+
 /**
- * Checks whether one existing real directory is non-symlink, owned by `expectedUid`, and not world-writable.
- *
- * @param directoryPath - Canonical directory path to verify.
- * @param expectedUid - Current POSIX effective user id as `bigint` (matching `BigIntStats.uid`).
- * @returns `true` only for a real non-symlink directory owned by `expectedUid` without the `o+w` bit.
+ * Strips either the canonical or logical `$HOME` prefix from a POSIX absolute path.
+ * Any absolute path outside `$HOME` (such as `/tmp/...` or another user's home) returns `undefined`.
  */
+function stripHomePrefix(
+  absPath: string,
+  realHomeSegments: readonly string[],
+  logicalHomeSegments: readonly string[],
+): string[] | undefined {
+  if (!absPath.startsWith('/')) return undefined
+  const segments = splitPosixSegments(absPath)
+  return (
+    remainderAfterPrefix(segments, realHomeSegments) ??
+    remainderAfterPrefix(segments, logicalHomeSegments)
+  )
+}
+
+/** Checks whether pre-read `BigIntStats` describe a real non-symlink directory owned by `expectedUid` without `o+w`. */
+function isOwnedSafeDirectoryStats(
+  stats: Pick<BigIntStats, 'isSymbolicLink' | 'isDirectory' | 'uid' | 'mode'>,
+  expectedUid: bigint,
+): boolean {
+  if (stats.isSymbolicLink() || !stats.isDirectory()) return false
+  if (stats.uid !== expectedUid) return false
+  return (stats.mode & WORLD_WRITABLE_BIT) === 0n
+}
+
+/** Checks whether one real directory path is non-symlink, owned by `expectedUid`, and not world-writable. */
 async function isOwnedSafeDirectory(
   directoryPath: string,
   expectedUid: bigint,
@@ -31,114 +84,155 @@ async function isOwnedSafeDirectory(
   const stats = await lstat(directoryPath, { bigint: true }).catch(
     () => undefined,
   )
-  if (!stats || stats.isSymbolicLink() || !stats.isDirectory()) return false
-  if (stats.uid !== expectedUid) return false
-  return (Number(stats.mode) & POSIX_WORLD_WRITABLE_MODE_BIT) === 0
+  return stats !== undefined && isOwnedSafeDirectoryStats(stats, expectedUid)
 }
 
-/**
- * Verifies that every real directory from `realHome` down to `directoryPath` (inclusive) is owned by `expectedUid` and not world-writable.
- *
- * @param realHome - Canonical `$HOME` directory path.
- * @param directoryPath - Canonical directory path equal to or strictly inside `realHome`.
- * @param expectedUid - Current POSIX effective user id as `bigint`.
- * @returns `true` only when `realHome` and every component down to `directoryPath` pass {@link isOwnedSafeDirectory}.
- */
-async function areDirectoriesOwnedAndSafe(
-  realHome: string,
-  directoryPath: string,
-  expectedUid: bigint,
-): Promise<boolean> {
-  if (!(await isOwnedSafeDirectory(realHome, expectedUid))) return false
-  const segments = relative(realHome, directoryPath).split(sep).filter(Boolean)
-  let current = realHome
-  for (const segment of segments) {
-    current = join(current, segment)
-    if (!(await isOwnedSafeDirectory(current, expectedUid))) return false
-  }
-  return true
+/** Validates POSIX platform, caller symlink stats, and current effective UID; returns `expectedUid` or `undefined`. */
+function resolveExpectedUid(
+  linkStats: Pick<BigIntStats, 'isSymbolicLink' | 'uid'>,
+  options?: HomeAncestorSymlinkCheckOptions,
+): bigint | undefined {
+  const platform = options?.platform ?? process.platform
+  if (platform === 'win32' || !linkStats.isSymbolicLink()) return undefined
+  const getuid =
+    options && 'getuid' in options
+      ? options.getuid
+      : (process.geteuid ?? process.getuid)
+  const uid = getuid?.()
+  if (uid === undefined) return undefined
+  const expectedUid = BigInt(uid)
+  // Check caller-supplied lstat uid upfront (never inspect mode bits on symlink inodes).
+  return linkStats.uid === expectedUid ? expectedUid : undefined
 }
 
-/**
- * Resolves one symlink hop's next path relative to the real parent directory (matching POSIX kernel resolution) and ensures its parent remains inside `realHome` with safe ownership/permissions.
- *
- * @param currentPath - Current symlink path being followed.
- * @param realHome - Canonical `$HOME` directory path.
- * @param expectedUid - Current POSIX effective user id as `bigint`.
- * @returns The next path to inspect, or `undefined` if the link cannot be read or bounces outside `realHome` or through unsafe directories.
- */
-async function resolveContainedHop(
-  currentPath: string,
-  realHome: string,
+/** Resolves `realHome`, validates `$HOME` ownership/mode, and decomposes `folderPath` into safe parent and leaf segments. */
+async function prepareContainedWalk(
+  homeRoot: string,
+  folderPath: string,
   expectedUid: bigint,
-): Promise<string | undefined> {
-  const linkTarget = await readlink(currentPath).catch(() => undefined)
-  if (linkTarget === undefined) return undefined
-  let nextPath: string
-  if (isAbsolute(linkTarget)) {
-    nextPath = linkTarget
-  } else {
-    const currentRealParent = await realpath(dirname(currentPath)).catch(
-      () => undefined,
-    )
-    if (currentRealParent === undefined) return undefined
-    nextPath = resolve(currentRealParent, linkTarget)
-  }
-  const nextRealParent = await realpath(dirname(nextPath)).catch(
-    () => undefined,
+): Promise<
+  | {
+      context: ContainedWalkContext
+      parentSegments: string[]
+      leafName: string
+    }
+  | undefined
+> {
+  if (!isAbsolute(homeRoot) || !isAbsolute(folderPath)) return undefined
+  const logicalHome = resolve(homeRoot)
+  const realHome = await realpath(logicalHome).catch(() => undefined)
+  if (realHome === undefined) return undefined
+  if (!(await isOwnedSafeDirectory(realHome, expectedUid))) return undefined
+  const realHomeSegments = splitPosixSegments(realHome)
+  const logicalHomeSegments = splitPosixSegments(logicalHome)
+  const folderSegments = stripHomePrefix(
+    folderPath,
+    realHomeSegments,
+    logicalHomeSegments,
   )
+  const leafName = folderSegments?.[folderSegments.length - 1]
   if (
-    nextRealParent === undefined ||
-    (nextRealParent !== realHome && !isInsideFolder(realHome, nextRealParent))
+    !folderSegments ||
+    leafName === undefined ||
+    folderSegments.some((segment) => segment === '.' || segment === '..')
   )
     return undefined
-  if (
-    !(await areDirectoriesOwnedAndSafe(realHome, nextRealParent, expectedUid))
-  )
-    return undefined
-  return nextPath
-}
-
-/**
- * Verifies ownership and `$HOME` containment of every symlink hop starting from `startPath` without checking symlink mode bits (Linux ordinary symlinks always report `0o777`).
- *
- * @param startPath - Symlink path to follow step by step.
- * @param firstStats - `BigIntStats` already read for `startPath`.
- * @param realHome - Canonical `$HOME` directory path.
- * @param expectedUid - Current POSIX effective user id as `bigint`.
- * @returns `true` only when every symlink hop is owned by `expectedUid`, stays inside `realHome`, and terminates within {@link HOME_ANCESTOR_SYMLINK_MAX_HOPS}.
- */
-async function areSymlinkHopsOwnedAndContained(
-  startPath: string,
-  firstStats: Pick<BigIntStats, 'isSymbolicLink' | 'uid'>,
-  realHome: string,
-  expectedUid: bigint,
-): Promise<boolean> {
-  let currentPath = startPath
-  let currentStats: Pick<BigIntStats, 'isSymbolicLink' | 'uid'> | undefined =
-    firstStats
-  for (let hop = 0; hop < HOME_ANCESTOR_SYMLINK_MAX_HOPS; hop += 1) {
-    if (!currentStats?.isSymbolicLink()) return currentStats !== undefined
-    // Compare BigInt uid against BigInt(expectedUid); never test world-writable bits on symlink inodes.
-    if (currentStats.uid !== expectedUid) return false
-    const nextPath = await resolveContainedHop(
-      currentPath,
+  return {
+    context: {
       realHome,
+      realHomeSegments,
+      logicalHomeSegments,
       expectedUid,
-    )
-    if (nextPath === undefined) return false
-    currentPath = nextPath
-    currentStats = await lstat(currentPath, { bigint: true }).catch(
-      () => undefined,
-    )
+      hops: 0,
+    },
+    parentSegments: folderSegments.slice(0, -1),
+    leafName,
   }
-  return false
+}
+
+/**
+ * Validates one symlink hop and computes its replacement base directory and prepended raw segments
+ * without lexical `path.resolve`, preserving exact POSIX kernel traversal order for `..` and nested symlinks.
+ */
+async function expandContainedSymlinkHop(
+  candidate: string,
+  stats: Pick<BigIntStats, 'uid'>,
+  currentDir: string,
+  context: ContainedWalkContext,
+): Promise<{ nextDir: string; prependedSegments: string[] } | undefined> {
+  context.hops += 1
+  if (context.hops > HOME_ANCESTOR_SYMLINK_MAX_HOPS) return undefined
+  // Compare BigInt uid against BigInt(expectedUid); never test world-writable bits on symlink inodes (Linux reports 0o777).
+  if (stats.uid !== context.expectedUid) return undefined
+  const linkTarget = await readlink(candidate).catch(() => undefined)
+  if (!linkTarget) return undefined
+  if (linkTarget.startsWith('/')) {
+    const prependedSegments = stripHomePrefix(
+      linkTarget,
+      context.realHomeSegments,
+      context.logicalHomeSegments,
+    )
+    if (!prependedSegments) return undefined
+    return { nextDir: context.realHome, prependedSegments }
+  }
+  const prependedSegments = splitPosixSegments(linkTarget)
+  if (prependedSegments.length === 0) return undefined
+  return { nextDir: currentDir, prependedSegments }
+}
+
+/** Advances one raw POSIX path segment from `currentDir`, mutating `queue` when a verified symlink expands. */
+async function stepContainedSegment(
+  currentDir: string,
+  segment: string,
+  queue: string[],
+  context: ContainedWalkContext,
+): Promise<string | undefined> {
+  if (segment === '.') return currentDir
+  if (segment === '..')
+    return currentDir === context.realHome ? undefined : dirname(currentDir)
+  const candidate = join(currentDir, segment)
+  const stats = await lstat(candidate, { bigint: true }).catch(() => undefined)
+  if (!stats) return undefined
+  if (stats.isSymbolicLink()) {
+    const expanded = await expandContainedSymlinkHop(
+      candidate,
+      stats,
+      currentDir,
+      context,
+    )
+    if (!expanded) return undefined
+    queue.unshift(...expanded.prependedSegments)
+    return expanded.nextDir
+  }
+  return isOwnedSafeDirectoryStats(stats, context.expectedUid)
+    ? candidate
+    : undefined
+}
+
+/**
+ * Walks raw POSIX segments component by component from `startDir`, enforcing:
+ * - every real directory traversed is owned by `expectedUid` and not world-writable;
+ * - every symlink hop is owned by `expectedUid`, counts toward `HOME_ANCESTOR_SYMLINK_MAX_HOPS`, and stays inside `$HOME`;
+ * - `..` never steps above `realHome`, even transiently.
+ */
+async function walkContainedSegments(
+  startDir: string,
+  initialSegments: readonly string[],
+  context: ContainedWalkContext,
+): Promise<string | undefined> {
+  let currentDir: string | undefined = startDir
+  const queue = [...initialSegments]
+  while (queue.length > 0 && currentDir !== undefined) {
+    const segment = queue.shift()!
+    currentDir = await stepContainedSegment(currentDir, segment, queue, context)
+  }
+  return currentDir
 }
 
 /**
  * Verifies whether a symlinked ancestor folder strictly above Codebook's managed skill folder may be traversed under `codebook.skill.allowHomeDirectorySymlinks`.
  *
- * Why it exists: dotfiles managers commonly symlink `~/.config`, `~/.cursor`, `~/.claude`, or `~/.gemini` to a dotfiles folder inside `$HOME` (Issue #460). This guard accepts only POSIX user-owned symlinks whose hop chain and canonical target stay inside `$HOME` with owned, non-world-writable directories.
+ * Why it exists: dotfiles managers commonly symlink `~/.config`, `~/.cursor`, `~/.claude`, or `~/.gemini` to a dotfiles folder inside `$HOME` (Issue #460). This guard performs component-by-component POSIX resolution anchored at `realpath(homeRoot)` so every parent directory, symlink hop, intermediate directory, and canonical target stays strictly inside `$HOME`, owned by the current user, with non-world-writable real directories.
  * Called by `cursorSkillDeployment` ancestor checks only when opt-in `allowHomeDirectorySymlinks` is enabled; never called for the leaf `codebook` skill folder, `SKILL.md`, `references/*`, receipts, or VSIX paths.
  *
  * @param homeRoot - Logical home directory path.
@@ -146,8 +240,8 @@ async function areSymlinkHopsOwnedAndContained(
  * @param linkStats - `lstat(..., { bigint: true })` status of `folderPath`.
  * @param options - Optional platform / UID overrides for deterministic unit tests.
  * @returns
- * - `true`: POSIX host, every symlink hop is owned by the current user and stays inside `realpath(homeRoot)`, and canonical target resolves strictly inside `realpath(homeRoot)` with every directory from `realHome` to target owned by the current user and not world-writable
- * - `false`: Windows (`win32`), missing UID, non-symlink, unowned symlink/directory, world-writable directory, bounce outside `$HOME`, dangling/looping symlink, non-directory target, `$HOME` itself, or target leaving `$HOME`
+ * - `true`: POSIX host, `folderPath` sits inside `homeRoot` with safe owned parent directories, every symlink hop is owned by the current user and stays inside `$HOME` within {@link HOME_ANCESTOR_SYMLINK_MAX_HOPS}, and the resolved canonical target is a user-owned non-world-writable directory strictly inside `realpath(homeRoot)`
+ * - `false`: Windows (`win32`), missing UID, non-symlink, unowned symlink/directory, world-writable directory (including `$HOME` or any parent of `folderPath`), bounce outside `$HOME`, dangling/looping symlink, non-directory target, `$HOME` itself, or target leaving `$HOME`
  * @example
  * ```ts
  * await isVerifiedHomeAncestorSymlink('/Users/dev', '/Users/dev/.config', await lstat('/Users/dev/.config', { bigint: true }))
@@ -160,28 +254,25 @@ export async function isVerifiedHomeAncestorSymlink(
   linkStats: Pick<BigIntStats, 'isSymbolicLink' | 'uid'>,
   options?: HomeAncestorSymlinkCheckOptions,
 ): Promise<boolean> {
-  const platform = options?.platform ?? process.platform
-  if (platform === 'win32' || !linkStats.isSymbolicLink()) return false
-  const getuid =
-    options && 'getuid' in options
-      ? options.getuid
-      : (process.geteuid ?? process.getuid)
-  const uid = getuid?.()
-  if (uid === undefined) return false
-  const expectedUid = BigInt(uid)
-  const realHome = await realpath(homeRoot).catch(() => undefined)
-  if (realHome === undefined) return false
-  if (
-    !(await areSymlinkHopsOwnedAndContained(
-      folderPath,
-      linkStats,
-      realHome,
-      expectedUid,
-    ))
+  const expectedUid = resolveExpectedUid(linkStats, options)
+  if (expectedUid === undefined) return false
+  const prepared = await prepareContainedWalk(homeRoot, folderPath, expectedUid)
+  if (!prepared) return false
+  const { context, parentSegments, leafName } = prepared
+  // Verify the entire parent directory chain of folderPath (realHome down to dirname(folderPath)) first.
+  const resolvedParent = await walkContainedSegments(
+    context.realHome,
+    parentSegments,
+    context,
   )
+  if (resolvedParent === undefined) return false
+  const hopsBeforeLeaf = context.hops
+  const resolvedTarget = await walkContainedSegments(
+    resolvedParent,
+    [leafName],
+    context,
+  )
+  if (resolvedTarget === undefined || context.hops === hopsBeforeLeaf)
     return false
-  const resolvedTarget = await realpath(folderPath).catch(() => undefined)
-  if (resolvedTarget === undefined) return false
-  if (!isInsideFolder(realHome, resolvedTarget)) return false
-  return areDirectoriesOwnedAndSafe(realHome, resolvedTarget, expectedUid)
+  return isInsideFolder(context.realHome, resolvedTarget)
 }

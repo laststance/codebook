@@ -559,7 +559,14 @@ async function ensureAncestorDirectory(
   folder: SkillPathFolder,
 ): Promise<void> {
   const existing = await inspectedPath(folder.path)
-  if (!existing) await mkdir(folder.path, { mode: PRIVATE_DIRECTORY_MODE })
+  if (!existing) {
+    // Another window or process may create this shared ancestor concurrently; fall through to verify what stands there.
+    await mkdir(folder.path, { mode: PRIVATE_DIRECTORY_MODE }).catch(
+      (error: unknown) => {
+        if (systemErrorCode(error) !== 'EEXIST') throw error
+      },
+    )
+  }
   await assertAncestorFolder(
     homeRoot,
     folder,
