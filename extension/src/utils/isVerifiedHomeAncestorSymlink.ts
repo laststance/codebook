@@ -87,18 +87,23 @@ async function isOwnedSafeDirectory(
   return stats !== undefined && isOwnedSafeDirectoryStats(stats, expectedUid)
 }
 
+/** Reads the effective POSIX UID from overrides or `process.geteuid ?? process.getuid`. */
+function readEffectiveUid(
+  options?: HomeAncestorSymlinkCheckOptions,
+): number | undefined {
+  if (options && 'getuid' in options) return options.getuid?.()
+  const lookup = process.geteuid ?? process.getuid
+  return lookup?.()
+}
+
 /** Validates POSIX platform, caller symlink stats, and current effective UID; returns `expectedUid` or `undefined`. */
 function resolveExpectedUid(
   linkStats: Pick<BigIntStats, 'isSymbolicLink' | 'uid'>,
   options?: HomeAncestorSymlinkCheckOptions,
 ): bigint | undefined {
-  const platform = options?.platform ?? process.platform
-  if (platform === 'win32' || !linkStats.isSymbolicLink()) return undefined
-  const getuid =
-    options && 'getuid' in options
-      ? options.getuid
-      : (process.geteuid ?? process.getuid)
-  const uid = getuid?.()
+  if ((options?.platform ?? process.platform) === 'win32') return undefined
+  if (!linkStats.isSymbolicLink()) return undefined
+  const uid = readEffectiveUid(options)
   if (uid === undefined) return undefined
   const expectedUid = BigInt(uid)
   // Check caller-supplied lstat uid upfront (never inspect mode bits on symlink inodes).
