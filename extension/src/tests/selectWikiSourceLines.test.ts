@@ -2122,7 +2122,7 @@ test('declaresPriorityTerm and longFunctionWindowsOf recognize Rust declarations
 
 // Value: protects=SFC excerpt selection for `.svelte`, `.vue`, and `.astro` components: fake declarations placed after 85+ equal-scoring lines in `<template>` never win declaration bonus or form fake code units, while real declarations (both short units and >40-line long functions) in `<script setup>`, second `<script>`, or Astro frontmatter keep exact physical line indices; fails_when=selectWikiSourceLines treats template text as declarations (promoting the late fake declaration into the 80-line budget) or shifts line indices across script blocks; why_new=Cycle 0183 Part 2 (Codex plan review item 9 + OCR review); seam=none; no_claim=HTML/template AST parsing
 test('selectWikiSourceLines ignores fake declarations in SFC templates and preserves physical lines in second script blocks, Vue, and Astro', () => {
-  // Arrange: 109-line Svelte component where the fake `<template>` declaration sits past 85 equal-scoring lines so it only enters the 80-line budget if mistakenly awarded declaration priority.
+  // Arrange: 107-line Svelte component where the fake `<template>` declaration sits past 85 equal-scoring lines so it only enters the 80-line budget if mistakenly awarded declaration priority.
   const svelteLines = [
     '<script module lang="ts">',
     '  export const VERSION = 1',

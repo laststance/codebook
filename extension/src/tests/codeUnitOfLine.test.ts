@@ -140,6 +140,11 @@ test('codeUnitOfLine handles multiple inline script blocks sharing one physical 
     '  return x + 1',
     '}</script>',
   ]
+  const dualInlineFunctionLines = [
+    '<script>export function firstInline() { return 1 }</script><script>export function mergedSecondInline() {',
+    '  return 2',
+    '}</script>',
+  ]
   const indentedInlineLines = [
     '  <script lang="ts">export function indentedInline() {',
     '    return 42',
@@ -152,6 +157,11 @@ test('codeUnitOfLine handles multiple inline script blocks sharing one physical 
     0,
     'src/InlineOverlap.svelte',
   )
+  const mergedBothUnits = codeUnitOfLine(
+    dualInlineFunctionLines,
+    0,
+    'src/DualInline.svelte',
+  )
   const indentedUnit = codeUnitOfLine(
     indentedInlineLines,
     0,
@@ -160,5 +170,6 @@ test('codeUnitOfLine handles multiple inline script blocks sharing one physical 
 
   // Assert
   assert.deepEqual(overlappingUnit, [0, 1, 2])
+  assert.deepEqual(mergedBothUnits, [0, 1, 2])
   assert.deepEqual(indentedUnit, [0, 1, 2])
 })

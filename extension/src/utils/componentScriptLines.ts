@@ -53,11 +53,26 @@ const HTML_CLOSING_TAG =
   /<\/(?:([A-Za-z][A-Za-z0-9:_-]*(?:\.[A-Za-z0-9_$-]+)*)\s*)?>/y
 const SVELTE_CLOSING_BLOCK = /\{\s*\/[A-Za-z_][A-Za-z0-9_]*\s*\}/y
 
-/** Keywords that can directly precede a JavaScript regular expression literal (`return /'/`, `export default /`/). */
+/** Maximum nested Astro JSX prop recursion depth before falling back to flat brace scanning so pathological nesting never overflows the stack. */
+const MAX_JSX_PROP_DEPTH = 32
+
+/** Svelte `{#...` block directives whose following expression can start directly with a regex literal. */
+const SVELTE_HASH_DIRECTIVES: ReadonlySet<string> = new Set([
+  'if',
+  'each',
+  'await',
+  'key',
+])
+
+/** Svelte `{@...` tag directives whose following expression can start directly with a regex literal. */
+const SVELTE_AT_DIRECTIVES: ReadonlySet<string> = new Set(['html', 'render'])
+
+/** Keywords that can directly precede a JavaScript regular expression literal (`return /'/`, `export default /`/`, `{:else if /`/}`). */
 const REGEX_PREFIX_KEYWORDS: ReadonlySet<string> = new Set([
   'return',
   'case',
   'default',
+  'if',
   'throw',
   'yield',
   'await',
@@ -129,16 +144,27 @@ type OpeningTagScan =
   | { kind: 'interrupted'; nextLt: number }
   | { kind: 'eof' }
 
-/** Lazily allocated per-line failure bitmap (bit 1 = outside `[...]`, bit 2 = inside `[...]`) preventing quadratic re-scans on lines with unclosed regex candidates. */
-interface RegexFailureCache {
+/** Lazily allocated per-line failure bitmap (bit 1 = outside `[...]`, bit 2 = inside `[...]`) preventing quadratic re-scans on lines with unclosed regex candidates. Shared with `answerDeepWikiQuestion.ts`. */
+export interface RegexFailureCache {
   lineStart: number
   lineEnd: number
   failed: Uint8Array | undefined
 }
 
-type MarkupFrame =
-  | { kind: 'expr'; braceDepth: number; lastTokenEnd: number }
-  | { kind: 'jsx'; tagName: string }
+interface ExprFrame {
+  kind: 'expr'
+  braceDepth: number
+  lastTokenEnd: number
+  jsxTagCounts: Map<string, number>
+}
+
+interface JsxFrame {
+  kind: 'jsx'
+  tagName: string
+  expr: ExprFrame
+}
+
+type MarkupFrame = ExprFrame | JsxFrame
 
 /** Mutable scan state threaded across linear-time markup and `{...}` expression scanning. */
 interface MarkupScanState {
@@ -148,6 +174,8 @@ interface MarkupScanState {
   readonly regexCache: RegexFailureCache
   readonly blocks: ComponentScriptBlock[]
   readonly frames: MarkupFrame[]
+  readonly extractScripts: boolean
+  readonly jsxPropDepth: number
   cursor: number
   templateDepth: number
 }
@@ -171,11 +199,17 @@ export function isComponentSourcePath(path: string): boolean {
 
 /**
  * Allocates an empty per-line regex failure cache without creating a bitmap until a regex candidate actually fails to close on its line.
- * Called by {@link extractComponentScriptBlocks} and {@link isExecutableScriptAttributes}.
+ * Called by {@link extractComponentScriptBlocks}, {@link isExecutableScriptAttributes}, and `answerDeepWikiQuestion.ts`.
  *
  * @returns Fresh {@link RegexFailureCache} with no allocated bitmap.
+ *
+ * @example
+ * ```ts
+ * const cache = createRegexFailureCache()
+ * skipRegexLiteral('const re = /a/', 11, cache) // => 14
+ * ```
  */
-function createRegexFailureCache(): RegexFailureCache {
+export function createRegexFailureCache(): RegexFailureCache {
   return { lineStart: 0, lineEnd: 0, failed: undefined }
 }
 
@@ -280,13 +314,19 @@ function skipQuotedString(text: string, start: number, quote: string): number {
 
 /**
  * Skips a `//` line comment or `/* ... *\/` block comment starting at `index`.
- * Called by {@link skipJsSlashToken}, {@link skipJsToken}, and {@link stepExprMode}.
+ * Called by {@link skipJsSlashToken}, {@link skipJsToken}, {@link stepExprMode}, and `answerDeepWikiQuestion.ts`.
  *
  * @param text - Joined source text.
  * @param index - Index of the leading `/`.
  * @returns Index immediately after the comment, or `undefined` when `index` does not begin a comment.
+ *
+ * @example
+ * ```ts
+ * skipJsComment('// note\nx', 0) // => 7
+ * skipJsComment('/* note *\/x', 0) // => 10
+ * ```
  */
-function skipJsComment(text: string, index: number): number | undefined {
+export function skipJsComment(text: string, index: number): number | undefined {
   if (text[index] !== '/') return undefined
   const next = text[index + 1]
   if (next === '/') {
@@ -331,6 +371,49 @@ function isMemberAccessWord(text: string, wordStart: number): boolean {
 }
 
 /**
+ * Checks whether a word preceded by `#` or `@` is a Svelte `{#if`/`{#each`/`{#await`/`{#key`/`{@html`/`{@render` directive directly after `{` (ignoring horizontal whitespace), rather than a JS private field such as `this.#if`.
+ * Called by {@link canWordPrecedeRegex}.
+ *
+ * @param text - Joined source text.
+ * @param wordStart - Index of the first character of `word` (immediately after `#` or `@`).
+ * @param word - Candidate directive keyword.
+ * @returns `true` only for recognized Svelte block/tag directives directly after `{`.
+ */
+function isSvelteDirectiveBeforeRegex(
+  text: string,
+  wordStart: number,
+  word: string,
+): boolean {
+  const sigil = text[wordStart - 1]
+  const beforeSigil = skipHorizontalWhitespaceBack(text, wordStart - 2)
+  if (beforeSigil < 0 || text[beforeSigil] !== '{') return false
+  return sigil === '#'
+    ? SVELTE_HASH_DIRECTIVES.has(word)
+    : SVELTE_AT_DIRECTIVES.has(word)
+}
+
+/**
+ * Checks whether the identifier `word` at `wordStart` permits a following `/` to open a regex literal, handling Svelte `{#...`/`{@...` directives, JS private fields (`this.#if`), member access (`obj.if`), and prefix keywords.
+ * Called by {@link canStartRegexAt}.
+ *
+ * @param text - Joined source text.
+ * @param wordStart - Index of the first character of `word`.
+ * @param word - Identifier immediately preceding `/`.
+ * @returns `true` when `word` allows a following regex literal.
+ */
+function canWordPrecedeRegex(
+  text: string,
+  wordStart: number,
+  word: string,
+): boolean {
+  const before = wordStart > 0 ? text[wordStart - 1] : undefined
+  if (before === '#' || before === '@')
+    return isSvelteDirectiveBeforeRegex(text, wordStart, word)
+  if (isMemberAccessWord(text, wordStart)) return false
+  return REGEX_PREFIX_KEYWORDS.has(word)
+}
+
+/**
  * Tells whether the `/` (or JSX `<`) at `index` sits in a token position that can open a JavaScript regular expression literal rather than division.
  * Called by {@link skipRegexLiteral} and {@link stepExprChar}.
  *
@@ -347,8 +430,7 @@ function canStartRegexAt(text: string, index: number): boolean {
   if (!/[A-Za-z_$]/.test(prev)) return false
   let wordStart = back
   while (wordStart > 0 && /[\w$]/.test(text[wordStart - 1]!)) wordStart--
-  if (isMemberAccessWord(text, wordStart)) return false
-  return REGEX_PREFIX_KEYWORDS.has(text.slice(wordStart, back + 1))
+  return canWordPrecedeRegex(text, wordStart, text.slice(wordStart, back + 1))
 }
 
 /**
@@ -504,14 +586,19 @@ function scanRegexBody(
 
 /**
  * Skips a single-line JS regular expression literal starting at `index` in amortized O(n) time using a lazily allocated per-line visited-failure bitmap so quotes or backticks inside `/.../` (such as `` /`/ ``) cannot start strings or templates.
- * Called by {@link skipJsSlashToken} and {@link skipJsLiteralOrRegex}.
+ * Called by {@link skipJsSlashToken}, {@link skipJsLiteralOrRegex}, and `answerDeepWikiQuestion.ts`.
  *
  * @param text - Joined source text.
  * @param index - Index of the opening `/`.
  * @param regexCache - Shared per-line failure cache.
  * @returns Index immediately after the closing `/`, or `undefined` when no regex literal closes on the same line.
+ *
+ * @example
+ * ```ts
+ * skipRegexLiteral('return /`/g', 7, createRegexFailureCache()) // => 10
+ * ```
  */
-function skipRegexLiteral(
+export function skipRegexLiteral(
   text: string,
   index: number,
   regexCache: RegexFailureCache,
@@ -637,14 +724,19 @@ function skipTemplateTextSegment(
 
 /**
  * Skips a JS template literal starting at `start`, handling nested `${ ... }` expressions and nested backticks in linear time.
- * Called by {@link skipJsToken} and {@link skipJsLiteralOrRegex}.
+ * Called by {@link skipJsLiteralOrRegex} and `answerDeepWikiQuestion.ts`.
  *
  * @param text - Joined source text.
  * @param start - Index of the opening backtick.
  * @param regexCache - Shared per-line failure cache.
  * @returns Index immediately after the closing backtick, or EOF when unclosed.
+ *
+ * @example
+ * ```ts
+ * skipTemplateLiteral('`a ${1}` + x', 0, createRegexFailureCache()) // => 8
+ * ```
  */
-function skipTemplateLiteral(
+export function skipTemplateLiteral(
   text: string,
   start: number,
   regexCache: RegexFailureCache,
@@ -876,22 +968,27 @@ function isAttributeQuoteStart(text: string, quoteIndex: number): boolean {
 }
 
 /**
- * Skips a `=`-preceded quoted attribute value or balanced `{ ... }` expression inside an opening HTML tag.
+ * Skips a `=`-preceded quoted attribute value or balanced `{ ... }` expression inside an opening HTML tag, delegating Astro JSX attribute expressions to {@link skipAstroBalancedBraces} when `nextJsxPropDepth >= 0`.
  * Returns `-1` for an unclosed attribute quote and `undefined` when `cursor` does not start a delimited attribute value.
  * Called by {@link findOpeningTagEnd}.
  *
  * @param text - Joined source text.
  * @param cursor - Candidate attribute value start index.
  * @param regexCache - Shared per-line failure cache.
+ * @param nextJsxPropDepth - Non-negative nested Astro JSX prop depth, or `-1` for plain JS brace scanning.
  * @returns Next offset after the value, `-1` on unclosed quote, or `undefined`.
  */
 function skipTagDelimitedValue(
   text: string,
   cursor: number,
   regexCache: RegexFailureCache,
+  nextJsxPropDepth: number,
 ): number | undefined {
   const ch = text[cursor]
-  if (ch === '{') return skipBalancedBraces(text, cursor, regexCache)
+  if (ch === '{')
+    return nextJsxPropDepth >= 0
+      ? skipAstroBalancedBraces(text, cursor, regexCache, nextJsxPropDepth)
+      : skipBalancedBraces(text, cursor, regexCache)
   if ((ch === '"' || ch === "'") && isAttributeQuoteStart(text, cursor)) {
     const close = text.indexOf(ch, cursor + 1)
     return close >= 0 ? close + 1 : -1
@@ -939,15 +1036,22 @@ function openingTagBoundaryAt(
  * @param text - Joined source text.
  * @param start - Index immediately after the tag name.
  * @param regexCache - Shared per-line failure cache.
+ * @param nextJsxPropDepth - Non-negative nested Astro JSX prop depth, or `-1` for plain JS brace scanning.
  * @returns Tag end offset, interrupting offset, or EOF.
  */
 function findOpeningTagEnd(
   text: string,
   start: number,
   regexCache: RegexFailureCache,
+  nextJsxPropDepth: number,
 ): OpeningTagScan {
   for (let cursor = start; cursor < text.length;) {
-    const skipped = skipTagDelimitedValue(text, cursor, regexCache)
+    const skipped = skipTagDelimitedValue(
+      text,
+      cursor,
+      regexCache,
+      nextJsxPropDepth,
+    )
     if (skipped === -1) return { kind: 'eof' }
     if (skipped !== undefined) {
       cursor = skipped
@@ -1259,14 +1363,14 @@ function buildScriptBlock(
 }
 
 /**
- * Handles one `<script ...>` opening tag: always advances past its JS-aware `</script>` closer and records its physical-line-aligned block only when outside `<template>` and executable.
+ * Handles one `<script ...>` opening tag: classifies attributes first so non-JS data/external scripts advance via HTML raw-text `</script>` scanning (ignoring `//` in URLs), while executable scripts advance via JS-aware scanning and emit blocks only when outside `<template>`.
  * Called by {@link dispatchOpeningTag}.
  *
  * @param text - Joined source text.
  * @param lineStarts - Starting character offsets from {@link buildLineStarts}.
  * @param attributes - Raw attribute text between `<script` and `>`.
  * @param openEnd - Index immediately after `<script ...>`.
- * @param extract - Whether top-level extraction is active (`templateDepth === 0`).
+ * @param extract - Whether top-level extraction is active (`extractScripts && templateDepth === 0`).
  * @param blocks - Accumulator for extracted script blocks.
  * @param regexCache - Shared per-line failure cache.
  * @returns Offset immediately after `</script>` (or EOF when unclosed).
@@ -1280,12 +1384,15 @@ function consumeScriptElement(
   blocks: ComponentScriptBlock[],
   regexCache: RegexFailureCache,
 ): number {
+  // Non-JS data scripts (`type="text/plain"`, `type="application/ld+json"`, `src=...`) use raw-text closing detection so `//` in URLs never swallows `</script>`.
+  if (!isExecutableScriptAttributes(attributes))
+    return skipRawTextElement(text, openEnd, 'script')
   const { contentEnd, afterTag } = findScriptBlockClose(
     text,
     openEnd,
     regexCache,
   )
-  if (extract && isExecutableScriptAttributes(attributes)) {
+  if (extract) {
     const block = buildScriptBlock(text, lineStarts, openEnd, contentEnd)
     if (block) blocks.push(block)
   }
@@ -1365,7 +1472,55 @@ function skipVueMustache(
 }
 
 /**
- * Finds the nearest enclosing `'jsx'` frame matching `tagName` above the innermost `'expr'` frame.
+ * Allocates a fresh `'expr'` frame anchored at the opening `{` offset.
+ * Called by {@link stepMarkupOpenBrace} and {@link skipAstroBalancedBraces}.
+ *
+ * @param braceOffset - Index of the opening `{`.
+ * @returns New {@link ExprFrame} with empty JSX tag counts.
+ */
+function createExprFrame(braceOffset: number): ExprFrame {
+  return {
+    kind: 'expr',
+    braceDepth: 1,
+    lastTokenEnd: braceOffset,
+    jsxTagCounts: new Map(),
+  }
+}
+
+/**
+ * Pushes a `'jsx'` frame onto `state.frames` when inside an active expression/JSX context and increments its enclosing `'expr'` frame's O(1) tag counter.
+ * Called by {@link dispatchOpeningTag} and {@link consumeOpeningTag}.
+ *
+ * @param state - Active markup scan state.
+ * @param tagName - Lowercased opening tag name (`''` for `<>`).
+ */
+function pushJsxFrame(state: MarkupScanState, tagName: string): void {
+  const top = state.frames.at(-1)
+  if (!top) return
+  const expr = top.kind === 'expr' ? top : top.expr
+  expr.jsxTagCounts.set(tagName, (expr.jsxTagCounts.get(tagName) ?? 0) + 1)
+  state.frames.push({ kind: 'jsx', tagName, expr })
+}
+
+/**
+ * Pops the top `'jsx'` frame from `state.frames` and decrements its enclosing `'expr'` frame's O(1) tag counter.
+ * Called by {@link popJsxFramesForCloseTag} and {@link unwindJsxFramesOnCloseBrace}.
+ *
+ * @param state - Active markup scan state.
+ * @returns Popped {@link JsxFrame}, or `undefined` if the top frame was not `'jsx'`.
+ */
+function popJsxFrame(state: MarkupScanState): JsxFrame | undefined {
+  const popped = state.frames.pop()
+  if (popped?.kind !== 'jsx') return undefined
+  const counts = popped.expr.jsxTagCounts
+  const remaining = (counts.get(popped.tagName) ?? 1) - 1
+  if (remaining <= 0) counts.delete(popped.tagName)
+  else counts.set(popped.tagName, remaining)
+  return popped
+}
+
+/**
+ * Finds the nearest enclosing `'jsx'` frame matching `tagName` above the innermost `'expr'` frame, returning `-1` in O(1) when the enclosing `'expr'` frame tracks zero open instances of `tagName`.
  * Called by {@link popJsxFramesForCloseTag}.
  *
  * @param frames - Active markup/expression frame stack.
@@ -1376,6 +1531,9 @@ function findMatchingJsxFrame(
   frames: readonly MarkupFrame[],
   tagName: string,
 ): number {
+  const top = frames.at(-1)
+  if (top?.kind !== 'jsx') return -1
+  if ((top.expr.jsxTagCounts.get(tagName) ?? 0) === 0) return -1
   for (let index = frames.length - 1; index >= 0; index--) {
     const frame = frames[index]!
     if (frame.kind === 'expr') return -1
@@ -1385,7 +1543,7 @@ function findMatchingJsxFrame(
 }
 
 /**
- * Pops active `'jsx'` frames up to the matching closing tag, releasing any leaked `<template>` depth from unclosed inner `<template>` tags.
+ * Pops active `'jsx'` frames up to the matching closing tag, releasing any leaked `<template>` depth and refreshing an exposed `'expr'` frame's `lastTokenEnd` to the closing `>` offset so later JSX checks stay O(1).
  * Called by {@link consumeClosingTag}.
  *
  * @param state - Active markup scan state.
@@ -1398,11 +1556,13 @@ function popJsxFramesForCloseTag(
   const matchIndex = findMatchingJsxFrame(state.frames, tagName)
   if (matchIndex < 0) return
   while (state.frames.length > matchIndex + 1) {
-    const skipped = state.frames.pop()!
-    if (skipped.kind === 'jsx' && skipped.tagName === 'template')
+    const skipped = popJsxFrame(state)
+    if (skipped?.tagName === 'template')
       state.templateDepth = Math.max(0, state.templateDepth - 1)
   }
-  state.frames.pop()
+  popJsxFrame(state)
+  const exposed = state.frames.at(-1)
+  if (exposed?.kind === 'expr') exposed.lastTokenEnd = state.cursor - 1
 }
 
 /**
@@ -1412,10 +1572,7 @@ function popJsxFramesForCloseTag(
  * @param state - Active markup scan state.
  * @param frame - Innermost active `'expr'` frame.
  */
-function closeExprBrace(
-  state: MarkupScanState,
-  frame: Extract<MarkupFrame, { kind: 'expr' }>,
-): void {
+function closeExprBrace(state: MarkupScanState, frame: ExprFrame): void {
   frame.braceDepth -= 1
   if (frame.braceDepth === 0) state.frames.pop()
   else frame.lastTokenEnd = state.cursor
@@ -1435,7 +1592,7 @@ function unwindJsxFramesOnCloseBrace(state: MarkupScanState): void {
       closeExprBrace(state, top)
       return
     }
-    state.frames.pop()
+    popJsxFrame(state)
     if (top.tagName === 'template')
       state.templateDepth = Math.max(0, state.templateDepth - 1)
   }
@@ -1461,6 +1618,19 @@ function consumeClosingTag(state: MarkupScanState): void {
     state.templateDepth -= 1
   if (state.frames.at(-1)?.kind === 'jsx')
     popJsxFramesForCloseTag(state, tagName)
+}
+
+/**
+ * Computes the next nested Astro JSX attribute-expression depth, or `-1` when JSX prop scanning does not apply or hits {@link MAX_JSX_PROP_DEPTH}.
+ * Called by {@link consumeOpeningTag}.
+ *
+ * @param state - Active markup scan state.
+ * @returns Next JSX prop depth, or `-1`.
+ */
+function nextAstroPropDepth(state: MarkupScanState): number {
+  return state.fileKind === 'astro' && state.jsxPropDepth < MAX_JSX_PROP_DEPTH
+    ? state.jsxPropDepth + 1
+    : -1
 }
 
 /**
@@ -1494,7 +1664,7 @@ function dispatchOpeningTag(
       state.lineStarts,
       state.text.slice(afterName, openEnd - 1),
       openEnd,
-      state.templateDepth === 0,
+      state.extractScripts && state.templateDepth === 0,
       state.blocks,
       state.regexCache,
     )
@@ -1502,7 +1672,7 @@ function dispatchOpeningTag(
   }
   if (tagName === 'template') state.templateDepth += 1
   if (state.frames.length > 0 && !HTML_VOID_TAGS.has(tagName))
-    state.frames.push({ kind: 'jsx', tagName })
+    pushJsxFrame(state, tagName)
   state.cursor = openEnd
 }
 
@@ -1516,7 +1686,7 @@ function consumeOpeningTag(state: MarkupScanState): void {
   const { text } = state
   const lt = state.cursor
   if (text[lt + 1] === '>') {
-    if (state.frames.length > 0) state.frames.push({ kind: 'jsx', tagName: '' })
+    pushJsxFrame(state, '')
     state.cursor = lt + 2
     return
   }
@@ -1526,7 +1696,12 @@ function consumeOpeningTag(state: MarkupScanState): void {
     state.cursor = lt + 1
     return
   }
-  const open = findOpeningTagEnd(text, afterName, state.regexCache)
+  const open = findOpeningTagEnd(
+    text,
+    afterName,
+    state.regexCache,
+    nextAstroPropDepth(state),
+  )
   if (open.kind === 'eof') {
     state.cursor = text.length
     return
@@ -1586,13 +1761,13 @@ function stepMarkupOpenBrace(state: MarkupScanState): void {
       return
     }
   }
-  state.frames.push({ kind: 'expr', braceDepth: 1, lastTokenEnd: cursor })
+  state.frames.push(createExprFrame(cursor))
   state.cursor = cursor + 1
 }
 
 /**
  * Advances one step while scanning HTML or JSX child markup.
- * Called by {@link extractScriptTagBlocks}.
+ * Called by {@link stepMarkupScan}.
  *
  * @param state - Active markup scan state.
  */
@@ -1614,19 +1789,17 @@ function stepMarkupMode(state: MarkupScanState): void {
 }
 
 /**
- * Handles `<` in expression-start position inside `{ ... }` so Astro/JSX elements (including `<script is:inline>` and `<p>It's fine</p>`) enter markup mode without confusing JS comparisons.
+ * Handles `<` in expression-start position inside Astro `{ ... }` expressions so JSX elements (including `<script is:inline>` and `<p>It's fine</p>`) enter markup mode without confusing JS comparisons.
  * Called by {@link stepExprChar}.
  *
  * @param state - Active markup scan state.
  * @param frame - Active `'expr'` frame.
  */
-function stepExprLt(
-  state: MarkupScanState,
-  frame: Extract<MarkupFrame, { kind: 'expr' }>,
-): void {
+function stepExprLt(state: MarkupScanState, frame: ExprFrame): void {
   const { text, cursor } = state
   const skipped = skipMarkupCommentOrCdata(text, cursor)
   if (skipped !== undefined) {
+    frame.lastTokenEnd = skipped - 1
     state.cursor = skipped
     return
   }
@@ -1643,15 +1816,13 @@ function stepExprLt(
 
 /**
  * Handles one non-comment, non-literal character inside an active `{ ... }` expression frame.
+ * Only Astro expressions enter JSX tag mode on `<`; Svelte expressions keep `<string>` angle-bracket TypeScript casts in JS expression mode.
  * Called by {@link stepExprMode}.
  *
  * @param state - Active markup scan state.
  * @param frame - Active `'expr'` frame.
  */
-function stepExprChar(
-  state: MarkupScanState,
-  frame: Extract<MarkupFrame, { kind: 'expr' }>,
-): void {
+function stepExprChar(state: MarkupScanState, frame: ExprFrame): void {
   const { text, cursor } = state
   const ch = text[cursor]
   if (ch === '{') {
@@ -1664,7 +1835,11 @@ function stepExprChar(
     closeExprBrace(state, frame)
     return
   }
-  if (ch === '<' && canStartRegexAt(text, frame.lastTokenEnd + 1)) {
+  if (
+    ch === '<' &&
+    state.fileKind === 'astro' &&
+    canStartRegexAt(text, frame.lastTokenEnd + 1)
+  ) {
     stepExprLt(state, frame)
     return
   }
@@ -1674,15 +1849,12 @@ function stepExprChar(
 
 /**
  * Advances one step while scanning a JS/JSX `{ ... }` expression embedded in Svelte or Astro markup.
- * Called by {@link extractScriptTagBlocks}.
+ * Called by {@link stepMarkupScan}.
  *
  * @param state - Active markup scan state.
  * @param frame - Active `'expr'` frame.
  */
-function stepExprMode(
-  state: MarkupScanState,
-  frame: Extract<MarkupFrame, { kind: 'expr' }>,
-): void {
+function stepExprMode(state: MarkupScanState, frame: ExprFrame): void {
   const { text, cursor } = state
   const commentEnd = skipJsComment(text, cursor)
   if (commentEnd !== undefined) {
@@ -1696,6 +1868,51 @@ function stepExprMode(
     return
   }
   stepExprChar(state, frame)
+}
+
+/**
+ * Advances one markup or `{ ... }` expression step on `state`.
+ * Called by {@link extractScriptTagBlocks} and {@link skipAstroBalancedBraces}.
+ *
+ * @param state - Active markup scan state.
+ */
+function stepMarkupScan(state: MarkupScanState): void {
+  const top = state.frames.at(-1)
+  if (top?.kind === 'expr') stepExprMode(state, top)
+  else stepMarkupMode(state)
+}
+
+/**
+ * Advances past a balanced `{ ... }` Astro attribute expression while honoring embedded JSX elements and fragments (such as `header={<div>It's fine</div>}` or `text={<span>api/*</span>}`) so child text apostrophes or globs do not swallow `}` and following `<script>` blocks.
+ * Called by {@link skipTagDelimitedValue}.
+ *
+ * @param text - Joined source text.
+ * @param start - Index of the opening `{`.
+ * @param regexCache - Shared per-line failure cache.
+ * @param jsxPropDepth - Current nested JSX prop recursion depth.
+ * @returns Offset immediately after the matching `}`, or `text.length` when unclosed.
+ */
+function skipAstroBalancedBraces(
+  text: string,
+  start: number,
+  regexCache: RegexFailureCache,
+  jsxPropDepth: number,
+): number {
+  const state: MarkupScanState = {
+    text,
+    lineStarts: [],
+    fileKind: 'astro',
+    regexCache,
+    blocks: [],
+    frames: [createExprFrame(start)],
+    extractScripts: false,
+    jsxPropDepth,
+    cursor: start + 1,
+    templateDepth: 0,
+  }
+  while (state.cursor < text.length && state.frames.length > 0)
+    stepMarkupScan(state)
+  return state.cursor
 }
 
 /**
@@ -1723,14 +1940,12 @@ function extractScriptTagBlocks(
     regexCache,
     blocks: [],
     frames: [],
+    extractScripts: true,
+    jsxPropDepth: 0,
     cursor: scanStartOffset,
     templateDepth: 0,
   }
-  while (state.cursor < text.length) {
-    const top = state.frames.at(-1)
-    if (top?.kind === 'expr') stepExprMode(state, top)
-    else stepMarkupMode(state)
-  }
+  while (state.cursor < text.length) stepMarkupScan(state)
   return state.blocks
 }
 

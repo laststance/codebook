@@ -2975,10 +2975,40 @@ test('SFC workspace import checking handles bracket division, operator/keyword r
   })
 })
 
-// Value: protects=plain JS/TS and Astro files against flat backtick scanning in `moduleTextOf` (`${s.replace(/`/, "")}`, `${"`"}`, `${`/*`}`, nested template URLs), regex-prefix regressions (`++`, `--`, TS `!`, `.in`, `.new`, `?.of`, `.return`, `$in`, `export default /`/g`), and LF/CRLF string line continuations (`\\\n`, `\\\r\n`); fails_when=a nested template literal or division-preceding token corrupts following imports or a multiline string leaks a fake import; why_new=Cycle 0183 Part 2 OCR review findings 1, 2, 4; seam=none (the real renderer); no_claim=full ECMAScript parser conformance
+// Value: protects=plain JS/TS and Astro files against flat backtick scanning in `moduleTextOf` (`${s.replace(/`/, "")}`, `${"`"}`, `${`/*`}`, nested template URLs), regex-prefix regressions (`++`, `--`, TS `!`, `.in`, `.new`, `?.of`, `.return`, `.if`, `?.if`, `this.#if`, `$in`, `$new`, `export default /`/g`), and LF/CRLF string line continuations (`\\\n`, `\\\r\n`); fails_when=a nested template literal or division-preceding token corrupts following imports or a multiline string leaks a fake import; why_new=Cycle 0183 Part 2 OCR review findings 1, 2, 4 + Pass 1 tautology fixes; seam=none (the real renderer); no_claim=full ECMAScript parser conformance
 test('moduleTextOf handles nested template literals, regex-prefix edge cases, and LF/CRLF string continuations in plain TS and Astro files', async () => {
   const refusalFor = (names) =>
     `apps/app imports @acme/shared (${names}), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.`
+
+  const isolatedTsGroup = (filesByName) =>
+    inProject(async (root) => {
+      const files = {
+        ...WORKSPACE,
+        'apps/app/src/today.ts':
+          'export const today = (now: string): string => now.slice(0, 10)\n',
+        ...Object.fromEntries(
+          Object.entries(filesByName).map(([name, body]) => [
+            `apps/app/src/${name}`,
+            body,
+          ]),
+        ),
+      }
+      return outcomeOf(
+        await manifestOf(root, files, [
+          SHARED_PAGE,
+          {
+            path: 'app.html',
+            text: 'The app runs calculations.',
+            cites: [
+              'apps/app/src/today.ts',
+              ...Object.keys(filesByName).map((name) => `apps/app/src/${name}`),
+            ],
+          },
+          API_PAGE,
+        ]),
+        root,
+      )
+    })
 
   // Arrange & Act
   const nestedTemplates = await inProject(async (root) =>
@@ -3021,96 +3051,51 @@ test('moduleTextOf handles nested template literals, regex-prefix edge cases, an
     ),
   )
 
-  const postfixOps = await inProject(async (root) =>
-    outcomeOf(
-      await manifestOf(
-        root,
-        {
-          ...WORKSPACE,
-          'apps/app/src/today.ts': [
-            'const a = count++ / 2 // /*',
-            "import { afterInc } from '@acme/shared'",
-            'const b = x-- / 2 // `',
-            "import { afterDec } from '@acme/shared'",
-            'const c = count! / 2 // `',
-            'const d = arr[0]! / 2 // /*',
-            'const e = fn()! / 2 // `',
-            "import { afterNonNull } from '@acme/shared'",
-            'export const run = () => [a, b, c, d, e, afterInc, afterDec, afterNonNull]',
-          ].join('\n'),
-        },
-        [
-          SHARED_PAGE,
-          {
-            path: 'app.html',
-            text: 'The app computes counters.',
-            cites: ['apps/app/src/today.ts'],
-          },
-          API_PAGE,
-        ],
-      ),
-      root,
-    ),
-  )
+  // Each division/regex-prefix case lives in its own file with a single unpaired backtick or `/*` so two bugs cannot cancel across cases.
+  const postfixOps = await isolatedTsGroup({
+    'inc.ts':
+      "const a = count++ / 2 // /*\nimport { afterInc } from '@acme/shared'\nexport const run = () => afterInc(a)\n",
+    'dec.ts':
+      "const b = x-- / 2 // `\nimport { afterDec } from '@acme/shared'\nexport const run = () => afterDec(b)\n",
+    'nonNullIdent.ts':
+      "const c = count! / 2 // `\nimport { afterNonNullIdent } from '@acme/shared'\nexport const run = () => afterNonNullIdent(c)\n",
+  })
 
-  const memberAndDollarKeywords = await inProject(async (root) =>
-    outcomeOf(
-      await manifestOf(
-        root,
-        {
-          ...WORKSPACE,
-          'apps/app/src/today.ts': [
-            'const a = metrics.in / total // `',
-            "import { afterDotIn } from '@acme/shared'",
-            'const b = stats.new / total // /*',
-            "import { afterDotNew } from '@acme/shared'",
-            'const c = $in / 2 // `',
-            'const d = $new / 2 // /*',
-            "import { afterDollarIn } from '@acme/shared'",
-            'export const run = () => [a, b, c, d, afterDotIn, afterDotNew, afterDollarIn]',
-          ].join('\n'),
-        },
-        [
-          SHARED_PAGE,
-          {
-            path: 'app.html',
-            text: 'The app aggregates metrics.',
-            cites: ['apps/app/src/today.ts'],
-          },
-          API_PAGE,
-        ],
-      ),
-      root,
-    ),
-  )
+  const nonNullIndexAndCall = await isolatedTsGroup({
+    'nonNullIndex.ts':
+      "const d = arr[0]! / 2 // /*\nimport { afterNonNullIndex } from '@acme/shared'\nexport const run = () => afterNonNullIndex(d)\n",
+    'nonNullCall.ts':
+      "const e = fn()! / 2 // `\nimport { afterNonNullCall } from '@acme/shared'\nexport const run = () => afterNonNullCall(e)\n",
+    'defaultRegex.ts':
+      "export default /`/g\nimport { afterDefaultRegex } from '@acme/shared'\nexport const run = () => afterDefaultRegex()\n",
+  })
 
-  const defaultAndOptionalMember = await inProject(async (root) =>
-    outcomeOf(
-      await manifestOf(
-        root,
-        {
-          ...WORKSPACE,
-          'apps/app/src/today.ts': [
-            'const a = res.return / 2 // `',
-            'const b = a?.of / 2 // /*',
-            'export default /`/g',
-            "import { afterDefaultRegex } from '@acme/shared'",
-            'export const run = () => [a, b, afterDefaultRegex]',
-          ].join('\n'),
-        },
-        [
-          SHARED_PAGE,
-          {
-            path: 'app.html',
-            text: 'The app exports a pattern.',
-            cites: ['apps/app/src/today.ts'],
-          },
-          API_PAGE,
-        ],
-      ),
-      root,
-    ),
-  )
+  const memberAndDollarKeywords = await isolatedTsGroup({
+    'dotIn.ts':
+      "const a = metrics.in / total // `\nimport { afterDotIn } from '@acme/shared'\nexport const run = () => afterDotIn(a)\n",
+    'dotNew.ts':
+      "const b = stats.new / total // /*\nimport { afterDotNew } from '@acme/shared'\nexport const run = () => afterDotNew(b)\n",
+    'dollarIn.ts':
+      "const c = $in / 2 // `\nimport { afterDollarIn } from '@acme/shared'\nexport const run = () => afterDollarIn(c)\n",
+  })
+
+  const optionalAndDollarNew = await isolatedTsGroup({
+    'dollarNew.ts':
+      "const d = $new / 2 // /*\nimport { afterDollarNew } from '@acme/shared'\nexport const run = () => afterDollarNew(d)\n",
+    'dotReturn.ts':
+      "const a = res.return / 2 // `\nimport { afterDotReturn } from '@acme/shared'\nexport const run = () => afterDotReturn(a)\n",
+    'optOf.ts':
+      "const b = a?.of / 2 // /*\nimport { afterOptOf } from '@acme/shared'\nexport const run = () => afterOptOf(b)\n",
+  })
+
+  const ifMemberAndPrivateField = await isolatedTsGroup({
+    'dotIf.ts':
+      "const a = obj.if / 2 // `\nimport { afterDotIf } from '@acme/shared'\nexport const run = () => afterDotIf(a)\n",
+    'optIf.ts':
+      "const b = obj?.if / 2 // /*\nimport { afterOptIf } from '@acme/shared'\nexport const run = () => afterOptIf(b)\n",
+    'privateIf.ts':
+      "class C { #if = 1; m() { return this.#if / 2 // `\n} }\nimport { afterPrivateIf } from '@acme/shared'\nexport const run = () => afterPrivateIf(new C())\n",
+  })
 
   const multilineStringContinuations = await inProject(async (root) =>
     outcomeOf(
@@ -3140,26 +3125,36 @@ test('moduleTextOf handles nested template literals, regex-prefix edge cases, an
     {
       nestedTemplates,
       postfixOps,
+      nonNullIndexAndCall,
       memberAndDollarKeywords,
-      defaultAndOptionalMember,
+      optionalAndDollarNew,
+      ifMemberAndPrivateField,
       multilineStringContinuations,
     },
     {
       nestedTemplates: refusalFor(
         'afterNestedTemplate, staticTpl, astroNestedTemplate',
       ),
-      postfixOps: refusalFor('afterInc, afterDec, afterNonNull'),
+      postfixOps: refusalFor('afterInc, afterDec, afterNonNullIdent'),
+      nonNullIndexAndCall: refusalFor(
+        'afterNonNullIndex, afterNonNullCall, afterDefaultRegex',
+      ),
       memberAndDollarKeywords: refusalFor(
         'afterDotIn, afterDotNew, afterDollarIn',
       ),
-      defaultAndOptionalMember: refusalFor('afterDefaultRegex'),
+      optionalAndDollarNew: refusalFor(
+        'afterDollarNew, afterDotReturn, afterOptOf',
+      ),
+      ifMemberAndPrivateField: refusalFor(
+        'afterDotIf, afterOptIf, afterPrivateIf',
+      ),
       multilineStringContinuations: 'rendered',
     },
   )
 })
 
-// Value: protects=SFC `<script>` and Astro frontmatter closing-delimiter scans against `$in / 2 // </script>`, `obj.in / 2 // </script>`, `count++ / 2 // </script>`, `count! / 2 // </script>`, `export default /`/g`, and LF/CRLF string line continuations (`\\\n`, `\\\r\n`); fails_when=a false regex or broken string continuation terminates `<script>` or frontmatter early and hides a real workspace import; why_new=Cycle 0183 Part 2 OCR review findings 2, 4; seam=none (the real renderer); no_claim=HTML parser error recovery
-test('SFC script and Astro frontmatter scanning handles regex-prefix edge cases and LF/CRLF string continuations', async () => {
+// Value: protects=SFC `<script>` and Astro frontmatter closing-delimiter scans against `$in / 2 // </script>`, `obj.in / 2 // </script>`, `count++ / 2 // </script>`, `count! / 2 // </script>`, `export default /`/g`, LF/CRLF string line continuations (`\\\n`, `\\\r\n`), and trailing-CR Astro closing fences (`---\r`); fails_when=a false regex or broken string continuation terminates `<script>` or frontmatter early and hides a real workspace import; why_new=Cycle 0183 Part 2 OCR review findings 2, 4 + Pass 1 trailing-CR fence; seam=none (the real renderer); no_claim=HTML parser error recovery
+test('SFC script and Astro frontmatter scanning handles regex-prefix edge cases, LF/CRLF string continuations, and trailing-CR fences', async () => {
   await inProject(async (root) => {
     // Arrange
     const manifest = await manifestOf(
@@ -3184,6 +3179,8 @@ test('SFC script and Astro frontmatter scanning handles regex-prefix edge cases 
         ].join('\n'),
         'apps/app/src/Cont.astro':
           '---\r\nconst lf = "keep \\\n---"\r\nconst crlf = "keep \\\r\n---"\r\nconst ratio = $in / 2 // ---\r\nimport { afterAstroCont } from "@acme/shared"\r\nconst out = afterAstroCont(lf, crlf, ratio)\r\n---\r\n<p>{out}</p>\r\n',
+        'apps/app/src/TrailingCr.astro':
+          '---\nimport { afterTrailingCr } from "@acme/shared"\nconst out = afterTrailingCr("ok")\n---\r',
       },
       [
         SHARED_PAGE,
@@ -3194,6 +3191,7 @@ test('SFC script and Astro frontmatter scanning handles regex-prefix edge cases 
             'apps/app/src/today.ts',
             'apps/app/src/RegexEdge.svelte',
             'apps/app/src/Cont.astro',
+            'apps/app/src/TrailingCr.astro',
           ],
         },
         API_PAGE,
@@ -3206,13 +3204,16 @@ test('SFC script and Astro frontmatter scanning handles regex-prefix edge cases 
     // Assert
     assert.equal(
       outcome,
-      'apps/app imports @acme/shared (afterSfcEdges, afterAstroCont), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
+      'apps/app imports @acme/shared (afterSfcEdges, afterAstroCont, afterTrailingCr), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
     )
   })
 })
 
-// Value: protects=linear top-level `<script>` attribute inspection in `isExecutableSfcScript`: Astro `define:vars={{ path: "/type=json" }}`, Svelte 5 `generics="T, Type = string"`, and Vue 3.3+ `generic="T, Type = string"` stay executable, while `<script data-note="set type=module" type="application/ld+json">`, adjacent attributes without space (`lang="ts"type="application/ld+json"`), duplicate `type` attributes where the first is non-JS, and external `<script src="/v.js">` fallback bodies are ignored; fails_when=a raw regex matches `type=` inside quotes or `{...}` or reads inline fallback inside `<script src>`; why_new=Cycle 0183 Part 2 OCR review finding 3; seam=none (the real renderer); no_claim=runtime MIME sniffing
-test('SFC script attribute scanning ignores quoted or braced type= text and rejects non-JS first type or src scripts', async () => {
+// Value: protects=linear top-level `<script>` attribute inspection in `isExecutableSfcScript` and raw-text closing of non-JS `<script>` data blocks: Astro `define:vars={{ path: "/type=json" }}`, Svelte 5 `generics="T, Type = string"`, and Vue 3.3+ `generic="T, Type = string"` stay executable, while `<script data-note="set type=module" type="application/ld+json">`, adjacent attributes without space (`lang="ts"type="application/ld+json"`), duplicate `type` attributes where the first is non-JS, external `<script src="/v.js">` fallback bodies, and non-JS `<script type="text/plain">https://example.com</script>` blocks close via raw-text matching so `//` URLs never hide following executable `<script>` blocks; fails_when=a raw regex matches `type=` inside quotes/`{...}`, reads inline fallback inside `<script src>`, or runs the JS lexer on non-JS `<script>` data; why_new=Cycle 0183 Part 2 OCR review finding 3 + Pass 1 Codex P2; seam=none (the real renderer); no_claim=runtime MIME sniffing
+test('SFC script attribute scanning ignores quoted or braced type= text, rejects non-JS first type or src scripts, and closes non-JS scripts as raw text', async () => {
+  const refusalFor = (names) =>
+    `apps/app imports @acme/shared (${names}), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.`
+
   // Arrange & Act
   const executableOutcome = await inProject(async (root) =>
     outcomeOf(
@@ -3300,18 +3301,96 @@ test('SFC script attribute scanning ignores quoted or braced type= text and reje
     ),
   )
 
+  const nonJsDataFollowedByRealScript = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...WORKSPACE,
+          'apps/app/src/today.ts':
+            'export const today = (now: string): string => now.slice(0, 10)\n',
+          'apps/app/src/PlainUrl.astro': [
+            '<script type="text/plain">https://example.com</script>',
+            '<script>import { afterPlainUrl } from "@acme/shared"; afterPlainUrl()</script>',
+          ].join('\n'),
+          'apps/app/src/JsonUrl.astro': [
+            '<script type="application/ld+json">{"url":"https://example.com"}</script>',
+            '<script>import { afterJsonUrl } from "@acme/shared"; afterJsonUrl()</script>',
+          ].join('\n'),
+          'apps/app/src/SrcRaw.astro': [
+            '<script src="/v.js">https://example.com // unclosed</script>',
+            '<script>import { afterSrcRaw } from "@acme/shared"; afterSrcRaw()</script>',
+          ].join('\n'),
+        },
+        [
+          SHARED_PAGE,
+          {
+            path: 'app.html',
+            text: 'The app includes non-JS data blocks before client scripts.',
+            cites: [
+              'apps/app/src/today.ts',
+              'apps/app/src/PlainUrl.astro',
+              'apps/app/src/JsonUrl.astro',
+              'apps/app/src/SrcRaw.astro',
+            ],
+          },
+          API_PAGE,
+        ],
+      ),
+      root,
+    ),
+  )
+
+  const nbspWhitespaceOutcome = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...WORKSPACE,
+          'apps/app/src/today.ts':
+            'export const today = (now: string): string => now.slice(0, 10)\n',
+          'apps/app/src/Nbsp.astro': [
+            '<script\u00A0>import { fakeNbspTag } from "@acme/shared"</script>',
+            '<script type="text/javascript\u00A0">import { fakeNbspMime } from "@acme/shared"</script>',
+            '<script data-x="1"\u00A0type="application/ld+json">import { realNbspAttr } from "@acme/shared"; realNbspAttr()</script>',
+          ].join('\n'),
+        },
+        [
+          SHARED_PAGE,
+          {
+            path: 'app.html',
+            text: 'The app tests HTML5 ASCII whitespace rules.',
+            cites: ['apps/app/src/today.ts', 'apps/app/src/Nbsp.astro'],
+          },
+          API_PAGE,
+        ],
+      ),
+      root,
+    ),
+  )
+
   // Assert
   assert.deepEqual(
-    { executableOutcome, ignoredOutcome },
     {
-      executableOutcome:
-        'apps/app imports @acme/shared (astroVarsImport, svelteGenericsImport, vueGenericImport), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
+      executableOutcome,
+      ignoredOutcome,
+      nonJsDataFollowedByRealScript,
+      nbspWhitespaceOutcome,
+    },
+    {
+      executableOutcome: refusalFor(
+        'astroVarsImport, svelteGenericsImport, vueGenericImport',
+      ),
       ignoredOutcome: 'rendered',
+      nonJsDataFollowedByRealScript: refusalFor(
+        'afterPlainUrl, afterJsonUrl, afterSrcRaw',
+      ),
+      nbspWhitespaceOutcome: refusalFor('realNbspAttr'),
     },
   )
 })
 
-// Value: protects=full SFC HTML scanner parity with `componentScriptLines.ts`: RCDATA `<textarea>`/`<title>`, dotted component tags (`<Code.Example html="<script>...">`), sticky closing tags (`</b/.test(s)`, `</template+b}`), abrupt HTML5 comments (`<!-->`, `<!--->`), SVG `<![CDATA[...]]>`, `<script>` inside `<template>` holding `"</template>"`, bare `&&`/`||` in opening tags (`{a<script && b>c}`), JS literals in Svelte/Astro `{...}` and Vue `{{...}}`, Svelte `{/if}` closers, and JSX `<script>` plus apostrophes (`{ok && <p>It's fine</p>}`); fails_when=markup text produces false imports or swallows a real `<script>` block; why_new=Cycle 0183 Part 2 OCR review finding 5; seam=none (the real renderer); no_claim=arbitrary malformed HTML
+// Value: protects=full SFC HTML scanner parity with `componentScriptLines.ts`: RCDATA `<textarea>`/`<title>`, dotted component tags (`<Code.Example html="<script>...">`), sticky closing tags (`</b/.test(s)` right before `<script>`, `</template+b}` inside `<template>`), standalone abrupt HTML5 comments (`<!-->`, `<!--->`), SVG `<![CDATA[...]]>`, `<script>` inside `<template>` holding `"</template>"`, bare `&&`/`||` in opening tags (`{a<script && b>c}`), JS literals in Svelte/Astro `{...}` and Vue `{{...}}`, Astro `{/foo}/` regex expressions, Svelte `{/if}` closers + `{<string>"..."}` casts + `{#if /`/g}`/`{@html /`/g}` directives, Astro JSX props (`<Layout header={<div>It's fine</div>}>`, `<Badge text={<span>api/*</span>} />`), and JSX `<script>` plus apostrophes (`{ok && <p>It's fine</p>}`); fails_when=markup text produces false imports or swallows a real `<script>` block; why_new=Cycle 0183 Part 2 OCR review finding 5 + Pass 1 fixes; seam=none (the real renderer); no_claim=arbitrary malformed HTML
 test('SFC HTML scanning matches componentScriptLines parity across RCDATA, dotted tags, sticky closes, comments, CDATA, and markup expressions', async () => {
   const refusalFor = (names) =>
     `apps/app imports @acme/shared (${names}), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.`
@@ -3333,11 +3412,14 @@ test('SFC HTML scanning matches componentScriptLines parity across RCDATA, dotte
             '<p>{ \'<script>import { fakeExprStr } from "@acme/shared"</script>\' }</p>',
             '<p>{ `<script>import { fakeExprTpl } from "@acme/shared"</script>` }</p>',
             '<p>{ /* <script>import { fakeExprComment } from "@acme/shared"</script> */ "ok" }</p>',
-            '<p>{ /<script>/.test(x) }</p>',
+            '<p>{/foo}/.test(s) ? "<script>import { fakeAstroSlash } from \'@acme/shared\'</script>" : ""}</p>',
           ].join('\n'),
+          'apps/app/src/Cast.svelte':
+            '<p>{<string>"<script>import { fakeSvelteCast } from \'@acme/shared\'</script>"}</p>\n',
           'apps/app/src/Mustache.vue': [
             '<template>',
             '  <p>{{ "</template>" }}</p>',
+            '  <p>x</template+b}</p>',
             '  <script>const close = "</template>"</script>',
             '  <script>import { fakeInTemplate } from "@acme/shared"</script>',
             '</template>',
@@ -3351,6 +3433,7 @@ test('SFC HTML scanning matches componentScriptLines parity across RCDATA, dotte
             cites: [
               'apps/app/src/today.ts',
               'apps/app/src/Markup.astro',
+              'apps/app/src/Cast.svelte',
               'apps/app/src/Mustache.vue',
             ],
           },
@@ -3370,16 +3453,13 @@ test('SFC HTML scanning matches componentScriptLines parity across RCDATA, dotte
           'apps/app/src/today.ts':
             'export const today = (now: string): string => now.slice(0, 10)\n',
           'apps/app/src/PseudoClose.svelte': [
-            '<p>a</b/.test(s) and </template+b}</p>',
+            'a</b/.test(s)',
             '<script>import { afterPseudoClose } from "@acme/shared"; afterPseudoClose()</script>',
           ].join('\n'),
-          'apps/app/src/Abrupt.astro': [
-            '<!--><!---><script>import { afterAbruptComment } from "@acme/shared"; afterAbruptComment()</script>',
-          ].join('\n'),
-          'apps/app/src/Logical.vue': [
-            '<template><p>{a<script && b>c}</p><p>a<script || b>c</p></template>',
-            '<script setup>import { afterLogicalLt } from "@acme/shared"; afterLogicalLt()</script>',
-          ].join('\n'),
+          'apps/app/src/AbruptShort.astro':
+            '<!--><script>import { afterAbruptShort } from "@acme/shared"; afterAbruptShort()</script>\n',
+          'apps/app/src/AbruptDash.astro':
+            '<!---><script>import { afterAbruptDash } from "@acme/shared"; afterAbruptDash()</script>\n',
         },
         [
           SHARED_PAGE,
@@ -3389,8 +3469,48 @@ test('SFC HTML scanning matches componentScriptLines parity across RCDATA, dotte
             cites: [
               'apps/app/src/today.ts',
               'apps/app/src/PseudoClose.svelte',
-              'apps/app/src/Abrupt.astro',
+              'apps/app/src/AbruptShort.astro',
+              'apps/app/src/AbruptDash.astro',
+            ],
+          },
+          API_PAGE,
+        ],
+      ),
+      root,
+    ),
+  )
+
+  const logicalRegexAndAstroSlash = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...WORKSPACE,
+          'apps/app/src/today.ts':
+            'export const today = (now: string): string => now.slice(0, 10)\n',
+          'apps/app/src/Logical.vue': [
+            '<template><p>{a<script && b>c}</p><p>a<script || b>c</p></template>',
+            '<script setup>import { afterLogicalLt } from "@acme/shared"; afterLogicalLt()</script>',
+          ].join('\n'),
+          'apps/app/src/MarkupRegex.astro': [
+            '<p>{ /<script>/.test(x) }</p>',
+            '<script>import { afterMarkupRegex } from "@acme/shared"; afterMarkupRegex()</script>',
+          ].join('\n'),
+          'apps/app/src/AstroSlash.astro': [
+            '<p>{/foo}/.test("<!--")}</p>',
+            '<script>import { afterAstroSlash } from "@acme/shared"; afterAstroSlash()</script>',
+          ].join('\n'),
+        },
+        [
+          SHARED_PAGE,
+          {
+            path: 'app.html',
+            text: 'The app renders regex and logical expressions.',
+            cites: [
+              'apps/app/src/today.ts',
               'apps/app/src/Logical.vue',
+              'apps/app/src/MarkupRegex.astro',
+              'apps/app/src/AstroSlash.astro',
             ],
           },
           API_PAGE,
@@ -3418,7 +3538,7 @@ test('SFC HTML scanning matches componentScriptLines parity across RCDATA, dotte
             '<script>import { afterJsxText } from "@acme/shared"; afterJsxText()</script>',
           ].join('\n'),
           'apps/app/src/Block.svelte': [
-            '{#if ok}<p>a</p>{/if}<p>b</p>',
+            '{#if ok}<p>a</p>{/if}<p>a/b</p> done',
             '<script>import { afterSvelteClose } from "@acme/shared"; afterSvelteClose()</script>',
           ].join('\n'),
         },
@@ -3440,39 +3560,96 @@ test('SFC HTML scanning matches componentScriptLines parity across RCDATA, dotte
     ),
   )
 
+  const astroJsxPropsAndSvelteDirectives = await inProject(async (root) =>
+    outcomeOf(
+      await manifestOf(
+        root,
+        {
+          ...WORKSPACE,
+          'apps/app/src/today.ts':
+            'export const today = (now: string): string => now.slice(0, 10)\n',
+          'apps/app/src/Layout.astro': [
+            "<Layout header={<div>It's fine</div>}>",
+            '  <p>body</p>',
+            '</Layout>',
+            '<Badge text={<span>api/*</span>} />',
+            '<script>import { afterAstroJsxProps } from "@acme/shared"; afterAstroJsxProps()</script>',
+          ].join('\n'),
+          'apps/app/src/SvelteIfRegex.svelte': [
+            '{#if /`/g.test(s)}ok{:else if /`/g.test(t)}alt{/if}',
+            '<script>import { afterSvelteIfRegex } from "@acme/shared"; afterSvelteIfRegex()</script>',
+          ].join('\n'),
+          'apps/app/src/SvelteHtmlRegex.svelte': [
+            '{@html /`/g.source}',
+            '<script>import { afterSvelteHtmlRegex } from "@acme/shared"; afterSvelteHtmlRegex()</script>',
+          ].join('\n'),
+        },
+        [
+          SHARED_PAGE,
+          {
+            path: 'app.html',
+            text: 'The app renders Astro JSX props and Svelte regex directives.',
+            cites: [
+              'apps/app/src/today.ts',
+              'apps/app/src/Layout.astro',
+              'apps/app/src/SvelteIfRegex.svelte',
+              'apps/app/src/SvelteHtmlRegex.svelte',
+            ],
+          },
+          API_PAGE,
+        ],
+      ),
+      root,
+    ),
+  )
+
   // Assert
   assert.deepEqual(
-    { ignoredFalsePositives, realScriptsPreserved, jsxAndSvelteBlocks },
+    {
+      ignoredFalsePositives,
+      realScriptsPreserved,
+      logicalRegexAndAstroSlash,
+      jsxAndSvelteBlocks,
+      astroJsxPropsAndSvelteDirectives,
+    },
     {
       ignoredFalsePositives: 'rendered',
       realScriptsPreserved: refusalFor(
-        'afterPseudoClose, afterAbruptComment, afterLogicalLt',
+        'afterPseudoClose, afterAbruptShort, afterAbruptDash',
+      ),
+      logicalRegexAndAstroSlash: refusalFor(
+        'afterLogicalLt, afterMarkupRegex, afterAstroSlash',
       ),
       jsxAndSvelteBlocks: refusalFor(
         'jsxInlineScript, afterJsxText, afterSvelteClose',
+      ),
+      astroJsxPropsAndSvelteDirectives: refusalFor(
+        'afterAstroJsxProps, afterSvelteIfRegex, afterSvelteHtmlRegex',
       ),
     },
   )
 })
 
-// Value: protects=publishing repositories containing adversarial lines with repeated unclosed regex character classes (`= /[` repeated to 120 KB): both `moduleTextOf` and SFC script/frontmatter scanning finish in O(n) linear time without stalling; fails_when=repeated `= /[` triggers quadratic O(n^2) re-scanning to end-of-line; why_new=Cycle 0183 Part 2 OCR review finding 2 (O(n^2) regex scan DoS); seam=none (the real renderer); no_claim=a tight latency bound on heavily loaded CI runners
-test('repeated unclosed regex character classes (= /[) across 120 KB stay O(n) in plain TS and SFC files', async () => {
+// Value: protects=publishing repositories containing adversarial lines with repeated unclosed regex character classes (`= /[` repeated to 120 KB), padded keyword + repeated `<></>` JSX fragments, and deep unmatched JSX closing tags (`<a>` x 15,000 + `</b>` x 15,000): `moduleTextOf` and SFC script/markup scanning finish in O(n) linear time without stalling; fails_when=repeated `= /[`, stale `lastTokenEnd` after `</>`, or linear `state.frames` scans trigger quadratic O(n^2) stalls; why_new=Cycle 0183 Part 2 OCR review finding 2 + Pass 1 Red Team Majors #2 and #3; seam=none (the real renderer); no_claim=a tight latency bound on heavily loaded CI runners
+test('adversarial regex classes, repeated JSX fragments, and unmatched JSX close tags stay O(n) in plain TS and SFC files', async () => {
   await inProject(async (root) => {
     // Arrange
-    const payload = '= /['.repeat(30000)
+    const regexPayload = '= /['.repeat(30000)
+    const repeatedFragments = `{a + ${' '.repeat(50000)}return ${'<></>'.repeat(10000)}}`
+    const unmatchedCloses = `{${'<a>'.repeat(15000)}${'</b>'.repeat(15000)}}`
     const manifest = await manifestOf(
       root,
       {
         ...WORKSPACE,
-        'apps/app/src/today.ts': `const a ${payload}\nimport { afterTsStress } from '@acme/shared'\nexport const run = () => afterTsStress('a')\n`,
-        'apps/app/src/Stress.svelte': `<script>\nconst b ${payload}\nimport { afterSfcStress } from '@acme/shared'\nexport const run = () => afterSfcStress('b')\n</script>\n`,
-        'apps/app/src/Stress.astro': `---\nconst c ${payload}\nimport { afterAstroStress } from '@acme/shared'\nconst r = afterAstroStress('c')\n---\n<p>{r}</p>\n`,
+        'apps/app/src/today.ts': `const a ${regexPayload}\nimport { afterTsStress } from '@acme/shared'\nexport const run = () => afterTsStress('a')\n`,
+        'apps/app/src/Stress.svelte': `<script>\nconst b ${regexPayload}\nimport { afterSfcStress } from '@acme/shared'\nexport const run = () => afterSfcStress('b')\n</script>\n`,
+        'apps/app/src/Stress.astro': `---\nconst c ${regexPayload}\n---\n${repeatedFragments}\n${unmatchedCloses}\n<script>import { afterAstroStress } from '@acme/shared'; afterAstroStress('c')</script>\n`,
       },
       [
         SHARED_PAGE,
         {
           path: 'app.html',
-          text: 'The app scans large regex stress inputs.',
+          text: 'The app scans large adversarial stress inputs.',
           cites: [
             'apps/app/src/today.ts',
             'apps/app/src/Stress.svelte',
@@ -3493,7 +3670,7 @@ test('repeated unclosed regex character classes (= /[) across 120 KB stay O(n) i
       outcome,
       'apps/app imports @acme/shared (afterTsStress, afterSfcStress, afterAstroStress), but none of its pages (app.html) names @acme/shared or packages/shared together with a function or schema that a file the page cites imports from it: on one of those pages, say what apps/app uses from @acme/shared and for what, naming that function or schema and citing a file that imports it.',
     )
-    // gstack-timing-ok: separates linear O(n) per-line failure memoization (tens of milliseconds for 3 x 120 KB) from quadratic O(n^2) re-scanning (tens of seconds); 2,000 ms leaves ample headroom on loaded runners.
-    assert.ok(elapsedMs < 2000, `expected < 2000 ms, got ${elapsedMs} ms`)
+    // gstack-timing-ok: separates linear O(n) scanning (tens of milliseconds across all three adversarial payloads) from quadratic O(n^2) stalls (tens of seconds); 1,000 ms leaves ample headroom on loaded runners.
+    assert.ok(elapsedMs < 1000, `expected < 1000 ms, got ${elapsedMs} ms`)
   })
 })

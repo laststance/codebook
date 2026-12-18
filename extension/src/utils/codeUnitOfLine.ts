@@ -434,15 +434,6 @@ function mergeOverlappingUnitLines(matches: readonly number[][]): number[] {
   )
 }
 
-/** Picks the widest enclosing declaration range when multiple inline `<script>` blocks overlap one physical line. */
-function widestRangeOf(matches: readonly LineRange[]): LineRange {
-  return matches.reduce((best, candidate) =>
-    candidate.last - candidate.first > best.last - best.first
-      ? candidate
-      : best,
-  )
-}
-
 /**
  * Finds the lines of the code unit a line of a long source belongs to, so a Wiki question's excerpt carries a whole function, class or object instead of one line of it.
  * A line inside a comment brings the declaration the comment documents, with its brace block; a code line that begins a declaration, or opens a brace block other than a control-flow statement, brings that declaration and its block. The comment directly above the declaration (past one-line decorators) comes too when both fit in {@link WIKI_CONTEXT_UNIT_LINE_LIMIT} lines; otherwise the anchor line comes with the declaration alone.
@@ -659,7 +650,6 @@ export function enclosingLongDeclarationOf(
           }
         : undefined
     },
-    widestRangeOf,
   )
   if (scoped.handled) return scoped.result
   let bound = indentationOf(lines[anchor]!)

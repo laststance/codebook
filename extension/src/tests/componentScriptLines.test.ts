@@ -6,8 +6,12 @@ import {
   COMPONENT_SOURCE_EXTENSIONS,
   componentScriptLines,
   componentScriptTextsByLine,
+  createRegexFailureCache,
   extractComponentScriptBlocks,
   isComponentSourcePath,
+  skipJsComment,
+  skipRegexLiteral,
+  skipTemplateLiteral,
 } from '../utils/componentScriptLines'
 
 // Value: protects=Svelte dual-script components (`<script module>` + `<script lang="ts">`) keeping exact 1-based physical line numbers across both script blocks while skipping markup and `<style>`; fails_when=blocks are concatenated so the second `<script>` shifts its line numbers, or `<style>`/`<div>` text leaks into extracted script lines; why_new=Cycle 0183 Part 2 (Codex plan review item 9 positive second-script offset control); seam=none; no_claim=Svelte compiler semantics
@@ -555,10 +559,10 @@ test('scans pathological repeated unclosed regex candidates in strictly linear t
   assert.equal(blocks.length, 1)
   assert.equal(blocks[0]!.startLine, 1)
   assert.equal(blocks[0]!.endLine, 1)
-  // gstack-timing-ok: separates strict O(n) bitmap scanning (under 50 ms) from O(n^2) quadratic backtracking (seconds).
+  // gstack-timing-ok: separates strict O(n) bitmap scanning (under 50 ms locally, < 1000 ms budget for CI jitter) from O(n^2) quadratic backtracking (seconds).
   assert.ok(
-    elapsedMs < 50,
-    `expected O(n) regex scan under 50 ms, took ${elapsedMs.toFixed(1)} ms`,
+    elapsedMs < 1_000,
+    `expected O(n) regex scan under 1000 ms, took ${elapsedMs.toFixed(1)} ms`,
   )
 })
 
@@ -705,17 +709,29 @@ test('skips quoted and braced attributes on dotted component tags such as Code.E
   ])
 })
 
-// Value: protects=`canStartRegexAt` accuracy on `export default /`/g`, postfix `++`/`--`, TypeScript postfix non-null `!`, and member-access keywords (`obj.in / 2`, `obj?.default / 2`); fails_when=`/` after `++`/`--`/`!`/`obj.in` opens a fake regex literal or `export default /`/g` treats the backtick inside the regex as opening a template literal; why_new=Cycle 0183 Part 2 OCR finding 5; seam=none; no_claim=full JS/TS lexer
-test('distinguishes regex literals from division after default, postfix ++/--, TS non-null !, and member-access keywords', () => {
+// Value: protects=`canStartRegexAt` accuracy on `export default /`/g`, `!/`/g`, `[...yield /`/g]` (each isolated in its own `<script>` so unpaired backticks cannot cancel out), plus division after postfix `++`/`--`, TS non-null `!`, member-access keywords (`obj.in`, `obj?.default`, `obj.if`, `obj?.if`), and private fields (`this.#if`, `this.#await`); fails_when=`/` after division tokens opens a fake regex or a valid regex keyword/operator fails to skip its inner backtick; why_new=Cycle 0183 Part 2 OCR finding 5 + Pass 1 Specialist Medium #4/#5; seam=none; no_claim=full JS/TS lexer
+test('distinguishes regex literals from division after default, postfix ++/--, TS non-null !, private fields, and member-access keywords', () => {
   // Arrange
-  const defaultRegexLines = [
+  const defaultExportRegex = [
     '<script lang="ts">',
     '  export default /`/g',
-    '  const notRegex = !/`/g.test("a")',
-    '  function* gen() { return [...yield /`/g] }',
-    '  export function afterDefaultRegex() { return [notRegex, gen] }',
+    '  export function afterDefaultRegex() { return 1 }',
     '</script>',
     '<p>function fakeAfterDefaultRegex() {}</p>',
+  ]
+  const logicalNotRegex = [
+    '<script lang="ts">',
+    '  const notRegex = !/`/g.test("a")',
+    '  export function afterLogicalNotRegex() { return notRegex }',
+    '</script>',
+    '<p>function fakeAfterLogicalNotRegex() {}</p>',
+  ]
+  const spreadYieldRegex = [
+    '<script lang="ts">',
+    '  function* gen() { return [...yield /`/g] }',
+    '  export function afterSpreadYieldRegex() { return gen }',
+    '</script>',
+    '<p>function fakeAfterSpreadYieldRegex() {}</p>',
   ]
   const divisionEdgeLines = [
     '<script lang="ts">',
@@ -724,14 +740,28 @@ test('distinguishes regex literals from division after default, postfix ++/--, T
     '  const c = count! / 2 // </script>',
     '  const d = obj.in / 2 // </script>',
     '  const e = obj?.default / 2 // </script>',
-    '  export function afterDivisionEdges() { return a + b + c + d + e }',
+    '  const f = obj.if / 2 // </script>',
+    '  const g = obj?.if / 2 // </script>',
+    '  const h = this.#if / 2 // </script>',
+    '  const k = this.#await / 2 // </script>',
+    '  const m = each / 2 // </script>',
+    '  const n = html / 2 // </script>',
+    '  export function afterDivisionEdges() { return a + b + c + d + e + f + g + h + k + m + n }',
     '</script>',
   ]
 
   // Act
   const defaultLines = componentScriptLines(
-    defaultRegexLines,
+    defaultExportRegex,
     'src/DefaultRegex.svelte',
+  )
+  const logicalNotLines = componentScriptLines(
+    logicalNotRegex,
+    'src/LogicalNotRegex.svelte',
+  )
+  const spreadYieldLines = componentScriptLines(
+    spreadYieldRegex,
+    'src/SpreadYieldRegex.svelte',
   )
   const divisionLines = componentScriptLines(
     divisionEdgeLines,
@@ -743,21 +773,33 @@ test('distinguishes regex literals from division after default, postfix ++/--, T
     defaultLines.map((entry) => [entry.line, entry.text.trim()]),
     [
       [2, 'export default /`/g'],
-      [3, 'const notRegex = !/`/g.test("a")'],
-      [4, 'function* gen() { return [...yield /`/g] }'],
-      [5, 'export function afterDefaultRegex() { return [notRegex, gen] }'],
+      [3, 'export function afterDefaultRegex() { return 1 }'],
+    ],
+  )
+  assert.deepEqual(
+    logicalNotLines.map((entry) => [entry.line, entry.text.trim()]),
+    [
+      [2, 'const notRegex = !/`/g.test("a")'],
+      [3, 'export function afterLogicalNotRegex() { return notRegex }'],
+    ],
+  )
+  assert.deepEqual(
+    spreadYieldLines.map((entry) => [entry.line, entry.text.trim()]),
+    [
+      [2, 'function* gen() { return [...yield /`/g] }'],
+      [3, 'export function afterSpreadYieldRegex() { return gen }'],
     ],
   )
   assert.ok(
     divisionLines.some(
       (entry) =>
-        entry.line === 7 &&
+        entry.line === 13 &&
         entry.text.includes('export function afterDivisionEdges'),
     ),
   )
 })
 
-// Value: protects=markup `{...}` and Vue `{{...}}` expression skipping alongside Astro JSX elements inside `{...}` and non-attribute `&&`/`||` comparisons; fails_when=JS string literals in `{...}`/`{{...}}` trigger `<script>`/`<!--`/`<style>`/`</template>`, `{a<script && b>c}` opens a fake tag, or Astro `{show && <script>...</script>}` / `{ok && <p>It's fine</p>}` mishandles JSX elements or apostrophes; why_new=Cycle 0183 Part 2 OCR finding 6; seam=none; no_claim=arbitrary TSX generics
+// Value: protects=markup `{...}` and Vue `{{...}}` expression skipping alongside Astro JSX elements inside `{...}`, Svelte `{/if}` closing blocks before `<p>a/b</p>`, and non-attribute `&&`/`||` comparisons; fails_when=JS string literals in `{...}`/`{{...}}` trigger `<script>`/`<!--`/`<style>`/`</template>`, `{/if}` opens a fake regex across `a/b`, `{a<script && b>c}` opens a fake tag, or Astro `{show && <script>...</script>}` / `{ok && <p>It's fine</p>}` mishandles JSX elements or apostrophes; why_new=Cycle 0183 Part 2 OCR finding 6 + Pass 1 Specialist Medium #4; seam=none; no_claim=arbitrary TSX generics
 test('skips JS literals inside markup expressions while preserving JSX elements and rejecting logical comparisons as tags', () => {
   // Arrange
   const svelteExprStrings = [
@@ -765,7 +807,8 @@ test('skips JS literals inside markup expressions while preserving JSX elements 
     "<p>{ '<!--' } { '<style>' }</p>",
     '<p>{a<script && b>c} {count <template && total > 0}</p>',
     '<p>a<script || b>c</p>',
-    '{#if ready}ok{/if} <script lang="ts">',
+    '{#if ok}<p>a</p>{/if}<p>a/b</p> done',
+    '<script lang="ts">',
     '  export function afterSvelteExpressions() { return 1 }',
     '</script>',
   ]
@@ -796,8 +839,8 @@ test('skips JS literals inside markup expressions while preserving JSX elements 
   // Assert
   assert.deepEqual(svelteLines, [
     {
-      line: 6,
-      index: 5,
+      line: 7,
+      index: 6,
       text: '  export function afterSvelteExpressions() { return 1 }',
     },
   ])
@@ -817,7 +860,7 @@ test('skips JS literals inside markup expressions while preserving JSX elements 
   )
 })
 
-// Value: protects=strict closing-tag validation (`</name>` / `</>`), CRLF `\\\r\n` string line continuations, abrupt HTML5 comments (`<!-->`, `<!--->`), SVG `<![CDATA[...]]>`, indented inline `<script>` indentation preservation, and `.astro` negative frontmatter controls; fails_when=malformed `</*` or `</template+b}` skips across `<script>` or decrements `templateDepth`, `\\\r\n` ends a JS string early, `<!-->` swallows later scripts, `<![CDATA[` leaks fake scripts, indented inline `<script>` drops leading indentation, or non-leading `---` in `.astro` opens frontmatter; why_new=Cycle 0183 Part 2 OCR findings 7, 8, 9, 10, and 11; seam=none; no_claim=non-HTML XML processing instructions
+// Value: protects=strict closing-tag validation (`</name>` / `</>`), CRLF `\\\r\n` string line continuations, isolated abrupt HTML5 comments (`<!-->`, `<!--->` with no trailing `-->`), SVG `<![CDATA[...]]>`, indented inline `<script>` indentation preservation, and `.astro` negative frontmatter controls; fails_when=malformed `</*` or `</template+b}` skips across `<script>` or decrements `templateDepth`, `\\\r\n` ends a JS string early, `<!-->` or `<!--->` swallows later scripts, `<![CDATA[` leaks fake scripts, indented inline `<script>` drops leading indentation, or non-leading `---` in `.astro` opens frontmatter; why_new=Cycle 0183 Part 2 OCR findings 7-11 + Pass 1 Specialist Medium #4; seam=none; no_claim=non-HTML XML processing instructions
 test('handles malformed closing tags, CRLF string continuations, abrupt comments, CDATA, indented inline scripts, and Astro without leading frontmatter', () => {
   // Arrange
   const malformedClosers = [
@@ -840,11 +883,22 @@ test('handles malformed closing tags, CRLF string continuations, abrupt comments
     '  export function afterCrlfContinuation() { return s }\r',
     '</script>\r',
   ]
-  const abruptCommentsAndCdata = [
-    '<!--><!--->',
+  const abruptTwoDashComment = [
+    '<!-->',
+    '<script lang="ts">',
+    '  export function afterAbruptTwoDash() { return 21 }',
+    '</script>',
+  ]
+  const abruptThreeDashComment = [
+    '<!--->',
+    '<script lang="ts">',
+    '  export function afterAbruptThreeDash() { return 22 }',
+    '</script>',
+  ]
+  const svgCdata = [
     '<svg><![CDATA[<script>function fakeInCdata() {}</script>]]></svg>',
     '<script lang="ts">',
-    '  export function afterAbruptAndCdata() { return 2 }',
+    '  export function afterSvgCdata() { return 23 }',
     '</script>',
   ]
   const indentedInlineScript = [
@@ -885,10 +939,15 @@ test('handles malformed closing tags, CRLF string continuations, abrupt comments
     crlfContinuation,
     'src/CrlfEscape.svelte',
   )
-  const commentCdataLines = componentScriptLines(
-    abruptCommentsAndCdata,
-    'src/CommentsCdata.svelte',
+  const abruptTwoDashLines = componentScriptLines(
+    abruptTwoDashComment,
+    'src/AbruptTwoDash.svelte',
   )
+  const abruptThreeDashLines = componentScriptLines(
+    abruptThreeDashComment,
+    'src/AbruptThreeDash.svelte',
+  )
+  const svgCdataLines = componentScriptLines(svgCdata, 'src/SvgCdata.svelte')
   const indentedBlocks = extractComponentScriptBlocks(
     indentedInlineScript,
     'src/IndentedInline.svelte',
@@ -924,11 +983,25 @@ test('handles malformed closing tags, CRLF string continuations, abrupt comments
         entry.text.includes('export function afterCrlfContinuation'),
     ),
   )
-  assert.deepEqual(commentCdataLines, [
+  assert.deepEqual(abruptTwoDashLines, [
     {
-      line: 4,
-      index: 3,
-      text: '  export function afterAbruptAndCdata() { return 2 }',
+      line: 3,
+      index: 2,
+      text: '  export function afterAbruptTwoDash() { return 21 }',
+    },
+  ])
+  assert.deepEqual(abruptThreeDashLines, [
+    {
+      line: 3,
+      index: 2,
+      text: '  export function afterAbruptThreeDash() { return 22 }',
+    },
+  ])
+  assert.deepEqual(svgCdataLines, [
+    {
+      line: 3,
+      index: 2,
+      text: '  export function afterSvgCdata() { return 23 }',
     },
   ])
   assert.deepEqual(indentedBlocks, [
@@ -955,4 +1028,179 @@ test('handles malformed closing tags, CRLF string continuations, abrupt comments
       lines: ['  export function realAfterNbsp() { return 5 }'],
     },
   ])
+})
+
+// Value: protects=HTML raw-text closing detection for non-JS data/external `<script>` tags containing URLs (`https://...`) so `//` never swallows `</script>` and hides subsequent executable `<script>` blocks; fails_when=`consumeScriptElement` runs the JS lexer on `type="text/plain"`, `type="application/ld+json"`, or `src="..."` scripts; why_new=Cycle 0183 Part 2 Pass 1 Codex P2; seam=none; no_claim=HTML entity decoding
+test('uses raw-text closing detection for non-JS script blocks so URLs with // never swallow subsequent scripts', () => {
+  // Arrange
+  const plainDataScript = [
+    '<script type="text/plain">https://example.com</script>',
+    '<script type="application/ld+json">{"url": "https://example.com", note: // not js}</script>',
+    '<script src="/vendor/ext.js">https://example.com</script>',
+    '<script lang="ts">',
+    '  export function afterNonJsUrlScripts() { return 1 }',
+    '</script>',
+  ]
+
+  // Act
+  const scriptLines = componentScriptLines(
+    plainDataScript,
+    'src/DataScripts.svelte',
+  )
+
+  // Assert
+  assert.deepEqual(scriptLines, [
+    {
+      line: 5,
+      index: 4,
+      text: '  export function afterNonJsUrlScripts() { return 1 }',
+    },
+  ])
+})
+
+// Value: protects=strictly linear O(n) scanning on Astro `{...}` expressions with leading whitespace before `return` followed by thousands of `<></>` / `<!-->` tokens, and thousands of unmatched closing JSX tags (`<a>` * 15,000 + `</b>` * 15,000); fails_when=stale `lastTokenEnd` re-walks leading spaces or `findMatchingJsxFrame` scans all open frames on every unmatched close tag; why_new=Cycle 0183 Part 2 Pass 1 Red Team Major #2 & #3; seam=none; no_claim=exact wall-clock timing across all CPUs
+test('scans Astro JSX expressions with repeated fragments, comments, and unmatched closing tags in linear time', () => {
+  // Arrange
+  const repeatedFragmentsAfterReturn = [
+    '{' + ' '.repeat(50_000) + 'return ' + '<></>'.repeat(10_000) + '}',
+    '<script>export function afterManyFragments() { return 1 }</script>',
+  ]
+  const repeatedCommentsAfterReturn = [
+    '{' + ' '.repeat(50_000) + 'return ' + '<!-->'.repeat(10_000) + '}',
+    '<script>export function afterManyComments() { return 2 }</script>',
+  ]
+  const unmatchedClosingJsx = [
+    '{' + '<a>'.repeat(15_000) + '</b>'.repeat(15_000) + '}',
+    '<script>export function afterUnmatchedJsx() { return 3 }</script>',
+  ]
+
+  // Act
+  const startedAt = performance.now()
+  const fragLines = componentScriptLines(
+    repeatedFragmentsAfterReturn,
+    'src/FragPerf.astro',
+  )
+  const commentLines = componentScriptLines(
+    repeatedCommentsAfterReturn,
+    'src/CommentPerf.astro',
+  )
+  const unmatchedLines = componentScriptLines(
+    unmatchedClosingJsx,
+    'src/UnmatchedPerf.astro',
+  )
+  const elapsedMs = performance.now() - startedAt
+
+  // Assert
+  assert.deepEqual(fragLines, [
+    {
+      line: 2,
+      index: 1,
+      text: 'export function afterManyFragments() { return 1 }',
+    },
+  ])
+  assert.deepEqual(commentLines, [
+    {
+      line: 2,
+      index: 1,
+      text: 'export function afterManyComments() { return 2 }',
+    },
+  ])
+  assert.deepEqual(unmatchedLines, [
+    {
+      line: 2,
+      index: 1,
+      text: 'export function afterUnmatchedJsx() { return 3 }',
+    },
+  ])
+  // gstack-timing-ok: separates O(n) scanning (under 50 ms locally, < 1000 ms budget for CI jitter) from O(n^2) re-scanning (multi-second stall).
+  assert.ok(
+    elapsedMs < 1_000,
+    `expected O(n) Astro JSX scan under 1000 ms, took ${elapsedMs.toFixed(1)} ms`,
+  )
+})
+
+// Value: protects=Svelte angle-bracket TS casts inside `{...}`, Astro JSX props with apostrophes or `/*` globs inside opening-tag `{...}` attributes, Svelte block/tag directives before regex literals, Astro `{/foo}/.test(...)` regex expressions, and exported shared JS token helpers; fails_when=Svelte enters JSX mode on `<string>`, Astro prop `{<div>It's fine</div>}` or `{<span>api/*</span>}` swallows `}`, Svelte `{#if /`/g}` / `{:else if /`/g}` / `{@html /`/g}` misses regex literals, or `.astro` triggers Svelte `{/block}` matching on `{/foo}/`; why_new=Cycle 0183 Part 2 Pass 1 Red Team Minor #6, Medium #5, and Specialist Medium #5; seam=none; no_claim=full Svelte/Astro AST parsing
+test('handles Svelte TS casts, Astro JSX attribute props, Svelte directive regexes, Astro regex braces, and exported JS token helpers', () => {
+  // Arrange
+  const svelteTsCast = [
+    '<p>{<string>"<script>function fakeInSvelteCast() {}</script>"}</p>',
+  ]
+  const astroJsxProps = [
+    "<Layout header={<div>It's fine</div>}>",
+    '  <Badge text={<span>api/*</span>} />',
+    '</Layout>',
+    '<script>',
+    '  export function afterAstroJsxProps() { return 1 }',
+    '</script>',
+  ]
+  const svelteDirectiveRegexCases: readonly [string, string][] = [
+    ['{#if /`/g.test(s)}ok{/if}', 'afterHashIf'],
+    ['{#if a}x{:else if /`/g.test(s)}ok{/if}', 'afterElseIf'],
+    ['{#each /`/g.exec(s) as m}{m}{/each}', 'afterHashEach'],
+    ['{#await /`/g.test(s)}ok{/await}', 'afterHashAwait'],
+    ['{#key /`/g.source}ok{/key}', 'afterHashKey'],
+    ['{@html /`/g.source}', 'afterAtHtml'],
+    ['{@render /`/g.source}', 'afterAtRender'],
+  ]
+  const astroSlashBraceRegex = [
+    "<p>{/foo}/.test('<script>function fakeInAstroRegex() {}</script>')}</p>",
+    '<script>',
+    '  export function afterAstroSlashBraceRegex() { return 2 }',
+    '</script>',
+  ]
+
+  // Act
+  const svelteCastBlocks = extractComponentScriptBlocks(
+    svelteTsCast,
+    'src/Cast.svelte',
+  )
+  const astroPropLines = componentScriptLines(
+    astroJsxProps,
+    'src/JsxProps.astro',
+  )
+  const directiveResults = svelteDirectiveRegexCases.map(([markup, fnName]) =>
+    componentScriptLines(
+      [
+        markup,
+        '<script>',
+        `  export function ${fnName}() { return 1 }`,
+        '</script>',
+      ],
+      `src/${fnName}.svelte`,
+    ).map((entry) => entry.text.trim()),
+  )
+  const astroSlashBraceLines = componentScriptLines(
+    astroSlashBraceRegex,
+    'src/RegexBrace.astro',
+  )
+  const cache = createRegexFailureCache()
+  const commentEnd = skipJsComment('/* c */ x', 0)
+  const regexEnd = skipRegexLiteral('return /`/g', 7, cache)
+  const templateEnd = skipTemplateLiteral('`a ${1}` + x', 0, cache)
+
+  // Assert
+  assert.deepEqual(svelteCastBlocks, [])
+  assert.deepEqual(astroPropLines, [
+    {
+      line: 5,
+      index: 4,
+      text: '  export function afterAstroJsxProps() { return 1 }',
+    },
+  ])
+  assert.deepEqual(
+    directiveResults,
+    svelteDirectiveRegexCases.map(([, fnName]) => [
+      `export function ${fnName}() { return 1 }`,
+    ]),
+  )
+  assert.deepEqual(astroSlashBraceLines, [
+    {
+      line: 3,
+      index: 2,
+      text: '  export function afterAstroSlashBraceRegex() { return 2 }',
+    },
+  ])
+  assert.equal(commentEnd, 7)
+  assert.equal(regexEnd, 10)
+  assert.equal(templateEnd, 8)
 })

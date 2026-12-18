@@ -2708,3 +2708,145 @@ test('Wiki Q&A local import scanning handles comments, strings, dynamic imports,
     )
   }
 })
+
+// Value: protects=browser Q&A import scanning against Pass 1 Codex/Red Team/Specialist findings: regex literals (`/[/*]/`, `` /`/ ``, `/'/`), template `${...}` comments/regexes, deeply nested iterative templates (no stack overflow), complete-literal-only dynamic `import()`, directory-only `./account/` vs `account.ts`, `@//...` leading-slash rejection, and prioritizing implementation imports ahead of side-effect `.css` imports within the 6-source cap; fails_when=any of these regresses plain TS or SFC Q&A evidence selection; why_new=Cycle 0183 Part 2 /gstack-ship Pass 1; seam=a stub request function stands in for the editor model; no_claim=bundler alias maps outside `@/`
+test('Wiki Q&A import scanning handles regex literals, nested templates without stack overflow, directory-only imports, partial dynamic imports, and implementation import priority', async (context) => {
+  // Arrange
+  const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-pass1-imp-'))
+  context.after(() => removeTestFolder(directory))
+  const root = await realpath(directory)
+  const files: Record<string, string> = {
+    'src/aaa_01.ts': 'export const pad1 = 1\n',
+    'src/aaa_02.ts': 'export const pad2 = 2\n',
+    'src/aaa_03.ts': 'export const pad3 = 3\n',
+    'src/aaa_04.ts': 'export const pad4 = 4\n',
+    'src/aaa_05.ts': 'export const pad5 = 5\n',
+    'src/aaa_06.ts': 'export const pad6 = 6\n',
+    'src/main.ts': [
+      "import './style1.css'",
+      "import './style2.css'",
+      "import './style3.css'",
+      "import './style4.css'",
+      "import './style5.css'",
+      'const pattern = /[/*]/',
+      'const strip = (s: string) => s.replace(/`/g, "")',
+      "const quoteRe = /'/; export { bootstrap } from './init'",
+      'const tmpl = `${/* { */ x}${x.replace(/`/, "")}${x.replace(/{/, "")}`',
+      "export { afterTmpl } from './afterTmpl'",
+      "const lazyPage = (name: string) => import('./pages/' + name + '.vue')",
+      "import { denied } from '@//etc/passwd'",
+      'export function start() { return [pattern, strip, quoteRe, tmpl, afterTmpl, lazyPage, denied] }',
+    ].join('\n'),
+    'src/style1.css': '.a { color: red; }\n',
+    'src/style2.css': '.b { color: red; }\n',
+    'src/style3.css': '.c { color: red; }\n',
+    'src/style4.css': '.d { color: red; }\n',
+    'src/style5.css': '.e { color: red; }\n',
+    'src/init.ts': 'export function bootstrap() { return "booted" }\n',
+    'src/afterTmpl.ts': 'export const afterTmpl = true\n',
+    'src/pages/index.ts': 'export const unrelatedIndex = true\n',
+    'src/Main.vue': [
+      '<script setup lang="ts">',
+      "import { login } from './account/'",
+      "const dynamicOk = () => import('./modal.vue', { with: { type: 'vue' } })",
+      'export function runMain() { return [login, dynamicOk] }',
+      '</script>',
+    ].join('\n'),
+    'src/account.ts': 'export const wrongSiblingFile = true\n',
+    'src/account/index.ts': 'export function login() { return "dir-index" }\n',
+    'src/modal.vue': '<script setup>export const modal = true</script>\n',
+    'src/deepTemplate.ts': [
+      `const deep = ${'`${'.repeat(6000)}`,
+      'export const survived = true',
+    ].join('\n'),
+  }
+  await Promise.all(
+    Object.entries(files).map(async ([relativePath, content]) => {
+      const fullPath = join(root, relativePath)
+      await mkdir(join(fullPath, '..'), { recursive: true })
+      await writeFile(fullPath, content)
+    }),
+  )
+  const sources = Object.entries(files).map(([path, content]) => ({
+    path,
+    sha256: createHash('sha256').update(content).digest('hex'),
+  }))
+  const boundary = await loadModule<typeof AnswerDeepWikiQuestionModule>(
+    resolve(__dirname, '../utils/answerDeepWikiQuestion.js'),
+    {
+      vscode: {
+        LanguageModelChatMessage: { User: (text: string) => ({ text }) },
+      },
+    },
+  )
+
+  // Act
+  let mainPrompt = ''
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      mainPrompt = received
+      return JSON.stringify({
+        answer: 'src/main.ts delegates startup to bootstrap in src/init.ts.',
+        citations: [{ id: 'S1', line: 8 }],
+      })
+    },
+    root,
+    sources,
+    'How does src/main.ts bootstrap?',
+    'vscode',
+  )
+  let vuePrompt = ''
+  await boundary.answerDeepWikiQuestionWithPrompt(
+    async (received) => {
+      vuePrompt = received
+      return JSON.stringify({
+        answer: 'src/Main.vue calls login from src/account/index.ts.',
+        citations: [{ id: 'S1', line: 2 }],
+      })
+    },
+    root,
+    sources,
+    'Explain src/Main.vue',
+    'vscode',
+  )
+  const deepAnswer = await boundary.answerDeepWikiQuestionWithPrompt(
+    async () =>
+      JSON.stringify({
+        answer: 'src/deepTemplate.ts scanned iteratively.',
+        citations: [{ id: 'S1', line: 2 }],
+      }),
+    root,
+    sources,
+    'Explain src/deepTemplate.ts',
+    'vscode',
+  )
+
+  // Assert
+  assert.ok(
+    mainPrompt.includes('src/init.ts'),
+    'implementation import ./init survives after 5 side-effect CSS imports and regex literals',
+  )
+  assert.ok(
+    mainPrompt.includes('src/afterTmpl.ts'),
+    'implementation import ./afterTmpl survives after template ${...} comments and regex literals',
+  )
+  assert.equal(
+    mainPrompt.includes('src/pages/index.ts'),
+    false,
+    'partial dynamic import("./pages/" + name + ".vue") must not resolve src/pages/index.ts',
+  )
+  assert.ok(
+    vuePrompt.includes('src/account/index.ts'),
+    'trailing-slash import ./account/ resolves directory index file',
+  )
+  assert.equal(
+    vuePrompt.includes('src/account.ts'),
+    false,
+    'trailing-slash import ./account/ must not select sibling src/account.ts',
+  )
+  assert.ok(
+    vuePrompt.includes('src/modal.vue'),
+    'complete dynamic import with import attributes resolves src/modal.vue',
+  )
+  assert.equal(deepAnswer.citations[0]!.path, 'src/deepTemplate.ts')
+})
