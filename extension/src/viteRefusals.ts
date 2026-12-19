@@ -92,7 +92,7 @@ export function viteRecoveryOf(code: ViteRefusalCode): string {
  * @param cause - The redacted cause, when the message does not carry it.
  * @returns The error to throw.
  * @example
- * throw viteRefusal('VITE_UNSUPPORTED', 'Vite 7.1.0 is installed; Codebook supports Vite 8.')
+ * throw viteRefusal('VITE_UNSUPPORTED', 'Vite 5.4.0 is installed; Codebook supports Vite 6, 7, 8 only.')
  */
 export function viteRefusal(
   code: ViteRefusalCode,

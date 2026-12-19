@@ -64,12 +64,12 @@ export async function readRootIsApp(workspace: string): Promise<boolean> {
 }
 
 /**
- * Says whether the opened root is itself the Vite app by decision D5: its `package.json` declares `vite` and the root holds an `index.html` or an accepted `dev` script.
+ * Says whether the opened root is itself the Vite app by decision D5 (widened for Vite+ in API 1.58): its `package.json` declares `vite` with `index.html` or an accepted `dev` script, or declares `vite-plus` with both `index.html` and a Vite/`vp` dev script.
  *
- * A hoisted root `node_modules/vite` alone never makes the root the choice. Called by {@link readStatusAdapterReadiness}.
+ * A hoisted root `node_modules/vite` or `node_modules/vite-plus` alone never makes the root the choice. Called by {@link readStatusAdapterReadiness}.
  *
  * @param workspace - The opened repository's root.
- * @returns `true` for a root Vite app; `false` for an unreadable manifest, no `vite` declaration, or neither `index.html` nor an accepted `dev` script (a Vitest-only root).
+ * @returns `true` for a root Vite app; `false` for an unreadable manifest, no `vite`/`vite-plus` app declaration, or a Vitest-/tooling-only root.
  * @example await readRootIsViteApp('/repo') // => false for a monorepo root that only hoists Vite
  */
 async function readRootIsViteApp(workspace: string): Promise<boolean> {

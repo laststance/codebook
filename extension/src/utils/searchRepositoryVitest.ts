@@ -182,16 +182,24 @@ async function installationIn(
  */
 function unusableWords(
   installation: Exclude<VitestInstallation, { state: 'usable' }>,
+  source: OwnedVitestSource = 'vitest',
 ): string {
+  const fromVitePlus = source === 'vite-plus'
   switch (installation.state) {
     case 'too-old':
-      return `is ${installation.version}`
+      return fromVitePlus
+        ? `bundles Vitest ${installation.version}`
+        : `is ${installation.version}`
     case 'unreadable-version':
-      return 'is an unreadable version'
+      return fromVitePlus
+        ? 'has an unreadable vite-plus or Vitest version'
+        : 'is an unreadable version'
     case 'links-outside':
       return 'links outside the repository'
     case 'program-missing':
-      return 'is missing its program vitest.mjs'
+      return fromVitePlus
+        ? 'is missing its bundled Vitest program vitest.mjs'
+        : 'is missing its program vitest.mjs'
   }
 }
 
@@ -229,7 +237,7 @@ function unfinishedSearchAnswer(ending: {
         : VITEST_PACKAGE_DIRECTORY
     return {
       vitestSearch: 'unusable',
-      missing: `node-test needs Vitest ${NODE_TEST_MINIMUM_VITEST_MAJOR} or later at the repository root or in a package one or two levels below it; the first one found, ${ending.firstFound.path}/${entryDir}, ${unusableWords(ending.firstFound.installation)}. Ask the learner to install or upgrade it, then call codebook_status again. ${DEEPER_PACKAGE_NOTE}`,
+      missing: `node-test needs Vitest ${NODE_TEST_MINIMUM_VITEST_MAJOR} or later at the repository root or in a package one or two levels below it; the first one found, ${ending.firstFound.path}/${entryDir}, ${unusableWords(ending.firstFound.installation, ending.firstFound.source)}. Ask the learner to install or upgrade it, then call codebook_status again. ${DEEPER_PACKAGE_NOTE}`,
     }
   }
   return {

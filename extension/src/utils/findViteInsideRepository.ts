@@ -10,7 +10,7 @@ import { resolveVitePlusBundledPackage } from './resolveVitePlusBundledPackage'
 
 /** What the bounded walk found: the real path of the nearest `vite/package.json` (direct or bundled through `vite-plus`), or why there is none. */
 type ViteInsideRepositoryLookup =
-  | { found: true; packagePath: string }
+  | { found: true; packagePath: string; viaDirectFallback?: true }
   | { found: false; reason: ViteNotFoundReason }
 
 /**
@@ -26,7 +26,7 @@ export type ViteNotFoundReason = PackageNotFoundReason | 'not-vite'
  * @returns
  * - `undefined` when `node_modules/vite-plus` does not exist there.
  * - `{ found: true, packagePath }` when bundled Vite resolves inside `canonicalRoot`.
- * - `{ found: false, reason }` when `vite-plus` or its bundled Vite leaves `canonicalRoot` or is invalid.
+ * - `{ found: false, reason }` when `vite-plus` or its bundled Vite leaves `canonicalRoot`, is broken, or is invalid.
  * @example
  * await checkVitePlusAt('/repo', '/repo/apps/spa') // => { found: true, packagePath: '/repo/node_modules/.pnpm/@voidzero-dev+vite-plus-core@8.4.4000/node_modules/@voidzero-dev/vite-plus-core/package.json' }
  */
@@ -42,7 +42,7 @@ async function checkVitePlusAt(
   if (bundled.state === 'not-installed') return undefined
   if (bundled.state === 'found')
     return { found: true, packagePath: join(bundled.directory, 'package.json') }
-  if (bundled.state === 'outside-repository')
+  if (bundled.state === 'outside-repository' || bundled.state === 'broken-link')
     return { found: false, reason: 'outside-repository' }
   return { found: false, reason: 'not-vite' }
 }
@@ -62,12 +62,14 @@ async function walkVitePlusSource(
 }
 
 /**
- * Finds the nearest Vite installation from an app folder up to the repository root, checking the command-preferred source (`vite-plus` for `vp dev`, direct `vite` otherwise) across the whole upward walk before falling back to the other source, accepted only when its real path lies inside the repository (decision D7).
+ * Finds the nearest Vite installation from an app folder up to the repository root, accepted only when its real path lies inside the repository (decision D7).
+ * - When `preferVitePlus` is `true` (`scripts.dev` invokes `vp`), walks `node_modules/vite-plus` up to `repositoryRoot` first, and falls back to direct `node_modules/vite` (marked `viaDirectFallback: true` so the caller requires `@voidzero-dev/vite-plus-core`) only when `vite-plus` is not installed anywhere in the walk.
+ * - When `preferVitePlus` is `false`, resolves direct `node_modules/vite` only (covering both upstream `vite` and direct `vite: npm:@voidzero-dev/vite-plus-core@...` aliases) so a tooling-only `vite-plus` installation never masquerades as a Vite web app.
  * Called by {@link resolveViteInstallation} for a nested app.
  *
  * @param appFolder - The app's real path, inside the repository.
  * @param repositoryRoot - The opened repository's root.
- * @param preferVitePlus - When `true` (`scripts.dev` uses `vp dev`), walk `appFolder` up to `repositoryRoot` for `node_modules/vite-plus` first so an unrelated local or hoisted `vite` cannot shadow Vite+'s bundled core.
+ * @param preferVitePlus - `true` when `scripts.dev` invokes `vp`.
  * @returns The real `package.json` path of the nearest Vite, or `not-installed` / `yarn-pnp` / `outside-repository` / `not-vite`.
  * @example
  * await findViteInsideRepository('/repo/examples/basic', '/repo') // => { found: true, packagePath: '/repo/node_modules/.pnpm/vite@8.3.5/node_modules/vite/package.json' }
@@ -86,17 +88,15 @@ export async function findViteInsideRepository(
   )
     return { found: false, reason: 'outside-repository' }
 
-  if (preferVitePlus) {
-    const viaVitePlus = await walkVitePlusSource(canonicalRoot, canonicalApp)
-    if (viaVitePlus !== undefined) return viaVitePlus
+  if (!preferVitePlus)
     return findPackageInsideRepository(canonicalApp, canonicalRoot, 'vite')
-  }
 
+  const viaVitePlus = await walkVitePlusSource(canonicalRoot, canonicalApp)
+  if (viaVitePlus !== undefined) return viaVitePlus
   const direct = await findPackageInsideRepository(
     canonicalApp,
     canonicalRoot,
     'vite',
   )
-  if (direct.found || direct.reason === 'outside-repository') return direct
-  return (await walkVitePlusSource(canonicalRoot, canonicalApp)) ?? direct
+  return direct.found ? { ...direct, viaDirectFallback: true } : direct
 }

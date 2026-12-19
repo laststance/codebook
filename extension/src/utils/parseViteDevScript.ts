@@ -237,11 +237,55 @@ function readOptions(reading: Reading): void {
  * parseViteDevScript('vp dev --port 3010') // => { accepted: true, script: { assignments: {}, subcommand: 'dev', port: 3010, …, viaVitePlus: true } }
  * parseViteDevScript('cross-env A=b vite && echo') // => { accepted: false, refused: ['the command word cross-env', 'the operator &&'] }
  */
+/**
+ * Checks whether a `dev` script starts with `vp` after any leading `NAME=value` assignments, regardless of whether trailing flags or subcommands pass full grammar validation.
+ * Called by {@link readViteWorkspaceGaps} and {@link refuseViteMisroute} so `vp` scripts still resolve `vite-plus` before any unrelated `node_modules/vite`.
+ * @param script - Raw `scripts.dev` text.
+ * @returns `true` when the command word after leading assignments is `vp`.
+ * @example isVitePlusDevCommand('FOO=1 vp dev --strictPort') // => true
+ * @example isVitePlusDevCommand('vite --port 4173') // => false
+ */
+export function isVitePlusDevCommand(script: string): boolean {
+  if (/[\r\n]/.test(script)) return false
+  const words = script.split(/[ \t]+/).filter(Boolean)
+  let index = 0
+  while (index < words.length && ASSIGNMENT.test(words[index]!)) index += 1
+  return words[index] === 'vp'
+}
+
+/**
+ * Checks whether a `dev` script invokes Vite or Vite+ as a dev server (`vite`, bare `vp`, `vp dev`, or `vp serve`, optionally after leading assignments or `cross-env`/`env`), while excluding non-dev `vp` commands such as `vp test`, `vp lint`, `vp fmt`, or `vp run`.
+ * Called by {@link isViteAppManifest} so `vite-plus` SPAs with refused `vp dev` flags stay listed under `vite-dev` (as not ready) and do not leak into `static-page`, while tooling-only `vite-plus` repos stay eligible for `static-page`.
+ * @param script - Raw `scripts.dev` text.
+ * @returns `true` when the script invokes a Vite or `vp` dev command.
+ * @example hasViteOrVpDevCommand('vp dev --strictPort') // => true
+ * @example hasViteOrVpDevCommand('vp test run') // => false
+ */
+export function hasViteOrVpDevCommand(script: string): boolean {
+  const words = script.split(/\s+/).filter(Boolean)
+  let index = 0
+  while (index < words.length) {
+    const word = words[index]!
+    if (ASSIGNMENT.test(word) || word === 'cross-env' || word === 'env') {
+      index += 1
+      continue
+    }
+    break
+  }
+  const command = words[index]
+  if (command === 'vite') return true
+  if (command !== 'vp') return false
+  const sub = words[index + 1]
+  return sub === undefined || sub === 'dev' || sub === 'serve'
+}
+
 export function parseViteDevScript(
   script: string,
   packageRoot?: string,
 ): ViteDevScriptReading {
-  const words = script.split(/\s+/).filter(Boolean)
+  if (/[\r\n]/.test(script))
+    return { accepted: false, refused: ['a line break'] }
+  const words = script.split(/[ \t]+/).filter(Boolean)
   const assignments: Record<string, string> = {}
   const reading: Reading = { words, index: 0, refused: [], forwarded: {} }
   reading.index = readAssignments(words, assignments, reading.refused)

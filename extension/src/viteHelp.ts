@@ -257,7 +257,7 @@ const VITE_PACKAGE_ROOT_REFUSALS = {
   'not-a-vite-app': {
     code: 'INVALID_CONFIGURATION',
     meaning:
-      'The folder has no package.json that declares vite or vite-plus in dependencies or devDependencies, or it declares vite without index.html and without an accepted dev script, or it declares only vite-plus without both index.html and an accepted dev script (a library package or tooling-only vite-plus repo is not a Vite app).',
+      'The folder has no package.json that declares vite or vite-plus in dependencies or devDependencies, or it declares vite without index.html and without an accepted dev script, or it declares only vite-plus without both index.html and a Vite/vp dev script (a library package or tooling-only vite-plus repo is not a Vite app).',
     fix: 'Declare the folder whose package.json declares vite or vite-plus and runs the app (a packages entry of the vite-dev readiness), or tell the learner this folder is not a Vite app. Nothing started.',
   },
   'outside-package': {
@@ -370,7 +370,7 @@ function vitePackageRoot() {
       "Open the repository root, never the app's folder: with a folder below the repository root open, source authoring is refused with PREREQUISITE_MISSING and the message names the packageRoot to declare once the learner has opened the root.",
     status: {
       rootIsApp:
-        'vite-dev readiness: true when the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and an accepted dev script. Only then is the root a candidate; the root ready keeps its meaning.',
+        'vite-dev readiness: true when the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and a Vite/vp dev script. Only then is the root a candidate; the root ready keeps its meaning.',
       packages: `Array of the Vite apps below the root that tracked package.json files declare (depth ${NEXT_PACKAGE_DISCOVERY_MAX_DEPTH} or less, at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}): { packageRoot, installed, ready, version?, missing[] }. packageRoot is the exact value to declare; ready and missing are what a start with that packageRoot checks (the dev script form, the Vite installation, Vite's engines.node). Untracked apps are not listed.`,
       packagesTruncated: `true when the list is incomplete; packagesTruncatedReason says why: limit (more than ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT} apps), manifest-cap (more than ${NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT} manifests), deadline (the ${REPOSITORY_GIT_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s discovery bound), skipped-path (a path was skipped) or git-failed.`,
       whenTruncated: `When packagesTruncated is true and the app the question names is not in packages, declare its repository-relative packageRoot from the repository's files (the folder that holds its package.json); the start checks it and, if it is not an app, refuses with the reason and suggestions.`,

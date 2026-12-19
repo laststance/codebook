@@ -8,7 +8,11 @@ import type { ErrorCode } from '../errors'
 
 import type { ViteNotFoundReason } from './findViteInsideRepository'
 import { hasNextExecutable } from './hasNextExecutable'
-import { parseViteDevScript, type ViteDevScript } from './parseViteDevScript'
+import {
+  isVitePlusDevCommand,
+  parseViteDevScript,
+  type ViteDevScript,
+} from './parseViteDevScript'
 import {
   resolveViteInstallation,
   type ViteInstallation,
@@ -310,21 +314,18 @@ function readScriptGaps(
 }
 
 /**
- * Checks whether the package's `dev` script invokes `vp dev`, so Vite resolution checks `node_modules/vite-plus` before any unrelated direct or hoisted `node_modules/vite`.
+ * Checks whether the package's `dev` script invokes `vp`, so Vite resolution checks `node_modules/vite-plus` before any unrelated direct or hoisted `node_modules/vite` even when trailing flags or subcommands fail script grammar validation.
  * Called by {@link readViteWorkspaceGaps}.
- * @param workspace - The package root.
  * @param manifest - Parsed scripts from {@link readPackageScripts}.
- * @returns `true` when `scripts.dev` is an accepted `vp dev` command.
- * @example prefersVitePlusFromManifest('/repo', { scripts: { dev: 'vp dev' } }) // => true
+ * @returns `true` when `scripts.dev` invokes `vp` after any leading assignments.
+ * @example prefersVitePlusFromManifest({ scripts: { dev: 'vp dev --strictPort' } }) // => true
  */
 function prefersVitePlusFromManifest(
-  workspace: string,
   manifest: PackageManifestReading,
 ): boolean {
   if ('problem' in manifest || typeof manifest.scripts.dev !== 'string')
     return false
-  const parsed = parseViteDevScript(manifest.scripts.dev, workspace)
-  return parsed.accepted && Boolean(parsed.script.viaVitePlus)
+  return isVitePlusDevCommand(manifest.scripts.dev)
 }
 
 /**
@@ -421,7 +422,7 @@ export async function readViteWorkspaceGaps(
   repositoryRoot?: string,
 ): Promise<ViteWorkspaceReading> {
   const manifest = await readPackageScripts(workspace)
-  const preferVitePlus = prefersVitePlusFromManifest(workspace, manifest)
+  const preferVitePlus = prefersVitePlusFromManifest(manifest)
   const lookup = await resolveViteInstallation(
     workspace,
     repositoryRoot,

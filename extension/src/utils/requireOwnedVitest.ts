@@ -1,12 +1,11 @@
 import { lstat, readFile, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 
 import {
   NODE_TEST_MINIMUM_VITEST_MAJOR,
   VITE_PLUS_PACKAGE_DIRECTORY,
   VITE_PLUS_PACKAGE_NAME,
   VITEST_PACKAGE_DIRECTORY,
-  VITEST_PACKAGE_JSON_LIMIT_BYTES,
 } from '../constants'
 import { StudyError } from '../errors'
 
@@ -17,7 +16,12 @@ import {
   readVitestViaVitePlusPrerequisite,
 } from './readVitestPrerequisite'
 import { repositoryPosixPath } from './repositoryPosixPath'
+import { isFolderOrInside } from './resolveNextPackage'
+import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 import { unreadableFolderRefusal } from './unreadableFolderRefusal'
+
+/** Same 1 MiB manifest cap used by repository package manifest readers so large monorepo root manifests are not skipped. */
+const MANIFEST_PREFERENCE_LIMIT_BYTES = 1_048_576
 
 /** How an owned Vitest installation was reached inside the repository. */
 export type OwnedVitestSource = 'vitest' | 'vite-plus'
@@ -43,6 +47,29 @@ type FoundVitestEntry = {
   source: OwnedVitestSource
 }
 
+/** Reads one contained `package.json` and reports whether it declares `vitest` (`'vitest'`), `vite-plus` alone (`'vite-plus'`), or neither (`undefined`). */
+async function manifestVitestPreference(
+  root: string,
+  directory: string,
+): Promise<OwnedVitestSource | undefined> {
+  const manifestPath = join(directory, 'package.json')
+  const manifestFile = await resolveOwnedRepositoryFile(
+    root,
+    relative(root, manifestPath),
+  )
+  if (manifestFile === undefined) return undefined
+  const entry = await stat(manifestFile).catch(() => undefined)
+  if (!entry?.isFile() || entry.size > MANIFEST_PREFERENCE_LIMIT_BYTES)
+    return undefined
+  const parsed = await readFile(manifestFile, 'utf8')
+    .then((text): unknown => JSON.parse(text))
+    .catch(() => undefined)
+  if (manifestDeclaresPackage(parsed, 'vitest')) return 'vitest'
+  if (manifestDeclaresPackage(parsed, VITE_PLUS_PACKAGE_NAME))
+    return 'vite-plus'
+  return undefined
+}
+
 /**
  * Checks whether the nearest declaring `package.json` from `vitestRoot` up to `root` declares `vite-plus` without declaring `vitest`, so `vp test` resolves Vite+'s bundled Vitest before any unrelated hoisted `node_modules/vitest`.
  * Called by {@link requireOwnedVitest}.
@@ -57,20 +84,9 @@ async function prefersVitePlusAt(
   vitestRoot: string,
 ): Promise<boolean> {
   for (let current = vitestRoot; ; current = dirname(current)) {
-    const manifestPath = join(current, 'package.json')
-    const entry = await stat(manifestPath).catch(() => undefined)
-    if (entry?.isFile() && entry.size <= VITEST_PACKAGE_JSON_LIMIT_BYTES) {
-      const parsed = await readFile(manifestPath, 'utf8')
-        .then((text): unknown => JSON.parse(text))
-        .catch(() => undefined)
-      const declaresVitest = manifestDeclaresPackage(parsed, 'vitest')
-      const declaresVitePlus = manifestDeclaresPackage(
-        parsed,
-        VITE_PLUS_PACKAGE_NAME,
-      )
-      if (declaresVitest) return false
-      if (declaresVitePlus) return true
-    }
+    if (!isFolderOrInside(root, current)) return false
+    const preference = await manifestVitestPreference(root, current)
+    if (preference !== undefined) return preference === 'vite-plus'
     if (current === root) return false
     const parent = dirname(current)
     if (parent === current) return false

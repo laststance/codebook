@@ -170,7 +170,7 @@ export async function invalidPackageRoot(
     'not-a-next-app':
       'has no package.json that names next in dependencies, devDependencies or peerDependencies',
     'not-a-vite-app':
-      'has no package.json that declares vite in dependencies or devDependencies together with an index.html or a dev script Codebook accepts',
+      'has no package.json that declares vite (with an index.html or an accepted dev script) or vite-plus (with both an index.html and a Vite/vp dev script) in dependencies or devDependencies',
     'not-a-react-scripts-app':
       'has no package.json that declares react-scripts in dependencies or devDependencies',
     'not-an-expo-app':

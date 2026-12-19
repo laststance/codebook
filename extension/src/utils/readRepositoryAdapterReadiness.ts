@@ -109,7 +109,7 @@ export type ViteAdapterReadiness = {
   devScript?: ViteDevScriptReadiness
   yarnPnp: boolean
   missing: string[]
-  /** Status only: whether the root is itself the Vite app (its `package.json` declares `vite` and the root holds an `index.html` or an accepted `dev` script, decision D5). */
+  /** Status only: whether the root is itself the Vite app (its `package.json` declares `vite` with `index.html` or an accepted `dev` script, or declares `vite-plus` with both `index.html` and a Vite/`vp` dev script, decision D5 + API 1.58). */
   rootIsApp?: boolean
   /** Status only: the Vite apps below the root from tracked `package.json` files, each with the readiness a start with its `packageRoot` decides. Empty below the Git root. */
   packages?: VitePackageReadiness[]

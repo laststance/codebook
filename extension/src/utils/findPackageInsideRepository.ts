@@ -1,6 +1,7 @@
 import { access, lstat, realpath } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
+import { isMissingEntryError } from './isMissingEntryError'
 import { isFolderOrInside } from './resolveNextPackage'
 
 /** What the bounded walk found: the real path of the nearest `<package>/package.json`, or why there is none. */
@@ -43,14 +44,12 @@ export async function findPackageInsideRepository(
     folder = dirname(folder)
   ) {
     const candidate = join(folder, 'node_modules', packageName)
-    // lstat, not access: a broken link is still the nearest entry and ends the walk.
-    if (
-      await lstat(candidate).then(
-        () => true,
-        () => false,
-      )
+    // lstat, not access: a broken link or unreadable parent is still the nearest entry and ends the walk.
+    const existsOrUnreadable = await lstat(candidate).then(
+      () => true,
+      (error: unknown) => !isMissingEntryError(error),
     )
-      nearest = candidate
+    if (existsOrUnreadable) nearest = candidate
     else if (folder === repositoryRoot || folder === canonicalRoot) break
     else if (dirname(folder) === folder) break
   }

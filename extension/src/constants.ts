@@ -430,10 +430,10 @@ export const VITE_LIBRARY_STOP_MINIMUM_API = '1.21'
 /**
  * The selection rule for a Vite question, shared word for word by the repository-browser help (`startHere`, `vitePackageRoot`) and the MCP initial instructions; the bundled skill paraphrases it for every app kind and a test pins the paraphrase.
  *
- * Why it exists: a hoisted `node_modules/vite` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready".
+ * Why it exists: a hoisted `node_modules/vite` or `node_modules/vite-plus` at the root makes the root look usable although the question is about an app below it, so the chat must choose the app the question is about, never "the one that is ready".
  */
 export const VITE_APP_SELECTION_RULE =
-  "Choose the Vite app the question is about: the repository root only when the vite-dev readiness reports rootIsApp true (the root package.json declares vite and the root holds an index.html or a dev script Codebook accepts), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.20 or later); a node_modules/vite at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
+  "Choose the Vite app the question is about: the repository root only when the vite-dev readiness reports rootIsApp true (the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and a Vite/vp dev script), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.20 or later); a node_modules/vite or node_modules/vite-plus at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
 
 /** The API that first serves the `node-script` profile (skill 1.0.75). */
 export const NODE_SCRIPT_MINIMUM_API = '1.26'

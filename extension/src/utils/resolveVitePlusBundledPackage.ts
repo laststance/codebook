@@ -23,6 +23,7 @@ type VitePlusBundledLookup =
       state:
         | 'not-installed'
         | 'outside-repository'
+        | 'broken-link'
         | 'invalid-vite-plus'
         | 'unreadable'
         | 'target-missing'
@@ -97,7 +98,7 @@ async function inspectTargetCandidate(
 ): Promise<
   | { state: 'found'; directory: string }
   | { state: 'missing' }
-  | { state: 'outside-repository' | 'unreadable' }
+  | { state: 'outside-repository' | 'broken-link' | 'unreadable' }
 > {
   const listed = await lstat(candidate).then(
     () => 'present' as const,
@@ -108,17 +109,33 @@ async function inspectTargetCandidate(
   )
   if (listed !== 'present') return { state: listed }
   const realTarget = await realpath(candidate).catch(() => undefined)
-  if (realTarget === undefined || !isFolderOrInside(canonicalRoot, realTarget))
+  if (realTarget === undefined) return { state: 'broken-link' }
+  if (!isFolderOrInside(canonicalRoot, realTarget))
     return { state: 'outside-repository' }
   return { state: 'found', directory: realTarget }
 }
 
-/** Collects candidate `node_modules/<targetPackage>` paths inside `canonicalRoot`, walking upward from `realVitePlus` just as Node module resolution does. */
+/** Finds the enclosing `.pnpm` virtual-store folder inside `canonicalRoot`, if `realVitePlus` lives inside pnpm's store, so upward lookup never escapes `.pnpm` into unrelated top-level `node_modules`. */
+function pnpmStoreBoundary(
+  canonicalRoot: string,
+  realVitePlus: string,
+): string | undefined {
+  for (let current = realVitePlus; ; current = dirname(current)) {
+    if (!isFolderOrInside(canonicalRoot, current)) return undefined
+    if (basename(current) === '.pnpm') return current
+    if (current === canonicalRoot) return undefined
+    const parent = dirname(current)
+    if (parent === current) return undefined
+  }
+}
+
+/** Collects candidate `node_modules/<targetPackage>` paths inside `canonicalRoot`, stopping at the enclosing `.pnpm` store boundary for pnpm installs and at `canonicalRoot` for npm/yarn installs. */
 function candidateBundledPaths(
   canonicalRoot: string,
   realVitePlus: string,
   targetPackage: 'vite' | 'vitest',
 ): string[] {
+  const stopAt = pnpmStoreBoundary(canonicalRoot, realVitePlus) ?? canonicalRoot
   const candidates: string[] = []
   const seen = new Set<string>()
   const push = (candidate: string): void => {
@@ -127,13 +144,13 @@ function candidateBundledPaths(
       candidates.push(candidate)
     }
   }
-  // Check nested node_modules inside vite-plus first, then sibling and ancestor node_modules up to canonicalRoot.
+  // Check nested node_modules inside vite-plus first, then sibling and ancestor node_modules up to stopAt.
   for (let current = realVitePlus; ; current = dirname(current)) {
     if (!isFolderOrInside(canonicalRoot, current)) break
     if (basename(current) === NODE_MODULES_DIRECTORY_NAME)
       push(join(current, targetPackage))
     else push(join(current, NODE_MODULES_DIRECTORY_NAME, targetPackage))
-    if (current === canonicalRoot) break
+    if (current === stopAt) break
     const parent = dirname(current)
     if (parent === current) break
   }
@@ -170,10 +187,8 @@ export async function resolveVitePlusBundledPackage(
   if (present === 'unreadable') return { state: 'unreadable' }
 
   const realVitePlus = await realpath(vitePlusEntry).catch(() => undefined)
-  if (
-    realVitePlus === undefined ||
-    !isFolderOrInside(canonicalRoot, realVitePlus)
-  )
+  if (realVitePlus === undefined) return { state: 'broken-link' }
+  if (!isFolderOrInside(canonicalRoot, realVitePlus))
     return { state: 'outside-repository' }
 
   const verified = await verifyPackageNameInside(

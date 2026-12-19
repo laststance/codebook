@@ -7,6 +7,7 @@ import {
   VITE_LIBRARY_CACHE_FOLDER_NAME,
   VITE_MODE_ENV_NAMES,
   VITE_SETUP_STEPS,
+  VITE_VERSION_MAX_CHARS,
 } from '../constants'
 import type {
   DevelopmentApp,
@@ -25,6 +26,7 @@ import type { ViteWorkspace } from './assessViteWorkspace'
 import { createLibraryBuildError } from './createLibraryBuildError'
 import { buildDevelopmentServerEnvironment } from './developmentServerEnvironment'
 import { isPortInUseFailure } from './isPortInUseFailure'
+import { isSemverLikeVersion } from './isSemverLikeVersion'
 import { launchDevelopmentServer } from './launchDevelopmentServer'
 import {
   longestMaskedLength,
@@ -38,6 +40,24 @@ import {
 } from './viteConfigTimestampFiles'
 import { vitePortRefusal } from './vitePortRefusal'
 import { withParsedUrlSpellings } from './withParsedUrlSpellings'
+
+/** Reconciles the runtime launcher's `viteVersion` against the validated installation version so saved studies and `@voidzero-dev/vite-plus-core` `bundledVersions.vite` stay bounded and consistent. */
+function resolveReportedViteVersion(
+  reported: string,
+  installation: ViteWorkspace['installation'],
+  mask: (text: string) => string,
+): string {
+  if (
+    (installation.packageVersion !== undefined &&
+      reported === installation.packageVersion) ||
+    !isSemverLikeVersion(reported, VITE_VERSION_MAX_CHARS)
+  )
+    return installation.version
+  const masked = mask(reported)
+  return masked.length > 0 && masked.length <= VITE_VERSION_MAX_CHARS
+    ? masked
+    : installation.version
+}
 
 /** The environment variables of the Next launch that mean nothing to Vite and are left out of its process. */
 const NEXT_ONLY_ENVIRONMENT = [
@@ -499,7 +519,11 @@ export async function launchViteDevelopmentServer(
   return {
     app,
     port: facts.port,
-    viteVersion: mask(facts.viteVersion),
+    viteVersion: resolveReportedViteVersion(
+      facts.viteVersion,
+      installation,
+      mask,
+    ),
     maskText: mask,
     maskModuleText: (text) => maskEnvValues(text, maskedValues),
   }

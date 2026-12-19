@@ -393,7 +393,7 @@ async function run(): Promise<void> {
         ? { libraryBlockers: readLibraryBlockers(config, library.packageName) }
         : {}),
       facts: {
-        viteVersion: vite.version,
+        viteVersion: typeof vite.version === 'string' ? vite.version : '',
         root: config.root,
         base: config.base,
         cacheDir: config.cacheDir,
