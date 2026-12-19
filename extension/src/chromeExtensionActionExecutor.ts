@@ -84,7 +84,7 @@ export type ExtensionExecutorInput = {
   /** Called right before `Page.reload` is sent on the wire so pauses racing ahead of `Page.frameNavigated` carry the post-reload generation. */
   onDocumentReloadStarted?: () => void
   /** Called once a main-frame navigation commits a new loader at the expected host URL so the run advances its replay document generation. */
-  onDocumentReloadCommitted?: () => void
+  onDocumentReloadCommitted?: (loaderId?: string) => void
   /** Called when a `reload` action finishes (committed or aborted) so any speculative reload generation clears. */
   onDocumentReloadEnded?: () => void
   pauseState: ExtensionPauseState
@@ -973,7 +973,7 @@ class HostDocumentTracker {
     this.mainFrameId ??= frameId
     if (this.lastLoaderId === loaderId) return
     this.lastLoaderId = loaderId
-    this.input.onDocumentReloadCommitted?.()
+    this.input.onDocumentReloadCommitted?.(loaderId)
   }
 
   registerCancel(cancel: () => void): () => void {

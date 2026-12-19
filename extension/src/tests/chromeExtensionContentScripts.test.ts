@@ -2403,16 +2403,25 @@ test('queryExtensionSurface helpers and locateClickCentre slot projection cover 
       'input-not-editable',
     )
 
-    // 6. locateClickCentre accepts a shadow <button> whose visible label is a light-DOM node projected through a <slot>
-    const innerSlot = { assignedSlot: null }
-    const lightLabel = { assignedSlot: innerSlot, shadowRoot: null }
+    // 6. locateClickCentre accepts a shadow <button> whose visible label is a nested light-DOM descendant (<span><b>Label</b></span>) projected through a <slot>
+    const innerSlot = { assignedSlot: null, parentNode: null }
+    const lightSpan = {
+      assignedSlot: innerSlot,
+      parentNode: null,
+      shadowRoot: null,
+    }
+    const nestedBold = {
+      assignedSlot: null,
+      parentNode: lightSpan,
+      shadowRoot: null,
+    }
     const shadowButton: Record<string, unknown> = {
       isConnected: true,
       scrollIntoView: () => undefined,
       getClientRects: () => [{ x: 20, y: 30, width: 100, height: 40 }],
       contains: (node: unknown) => node === shadowButton || node === innerSlot,
     }
-    g.document = { elementFromPoint: () => lightLabel }
+    g.document = { elementFromPoint: () => nestedBold }
     assert.deepEqual(
       locateClickCentre.call(shadowButton as unknown as Element),
       { ready: true, x: 70, y: 50 },
@@ -2559,6 +2568,42 @@ test('resolveChromeExtensionRun accepts root pagePath, refuses shared-script MAI
     false,
   )
 
+  // 3b. An optional dev-only entry matching one probe port (56789) does NOT block binding another ephemeral port (60885) when declared stops are in the unconditional entry
+  const devPortGlobRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Dev Port Glob Ext',
+      version: '1.0.0',
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['content.js'] },
+        {
+          matches: ['http://127.0.0.1/*'],
+          include_globs: ['http://127.0.0.1:56789/*'],
+          js: ['dev.js'],
+        },
+      ],
+    },
+    {
+      'ext/content.js': 'const x = 1\nconsole.log(x)\n',
+      'ext/dev.js': 'console.log("dev")\n',
+    },
+  )
+  const devPortResolved = await resolveChromeExtensionRun({
+    repositoryRoot: devPortGlobRepo,
+    configuration: parseChromeExtensionConfiguration(
+      baseContentScriptConfig({
+        acknowledgedPermissions: ['http://127.0.0.1/*'],
+      }),
+    ),
+  })
+  assert.equal(
+    devPortResolved.hostPage?.matchesBoundUrl?.(
+      new URL('http://127.0.0.1:60885/index.html'),
+    ),
+    true,
+  )
+
   // 4. Candidate error priority: localhost WXT details.reason='sources-content-differs' wins over 127.0.0.1 'not-listed'
   const wxtRepo = await realpath(
     await mkdtemp(join(tmpdir(), 'codebook-wxt-priority-')),
@@ -2661,8 +2706,8 @@ test('resolveChromeExtensionRun accepts root pagePath, refuses shared-script MAI
   )
 })
 
-// protects=debugger content-script isolation: rebinding an unrelated file never clears a withdrawn content-script stop, primary content-script attach omits webRoot, and host-page HTTP console output is filtered out; fails_when=unrelated setBreakpoints clears withdrawal, webRoot aliases host scripts, or host-page logs leak into extension output; no_claim=real js-debug
-test('VscodeChromeExtensionDebugger scopes withdrawal clearing by request_seq, omits webRoot on content-script attach, and drops host-page HTTP output', async (context) => {
+// protects=debugger content-script isolation: rebinding an unrelated file never clears a withdrawn content-script stop, primary content-script attach keeps webRoot for unpacked path resolution while pathMapping isolates the HTTP host origin, and host-page output using js-debug's native U+A789 colon spelling is filtered out; fails_when=unrelated setBreakpoints clears withdrawal, webRoot is missing for unpacked scripts, or host-page logs/stops leak into extension output; no_claim=real js-debug
+test('VscodeChromeExtensionDebugger scopes withdrawal clearing by request_seq, maps host origin away while keeping webRoot, and drops native-spelled host-page output', async (context) => {
   // Arrange
   const editor = await extensionEditorHarness({
     constants: { EXTENSION_WAKE_BOUND_MS: 80 },
@@ -2685,12 +2730,16 @@ test('VscodeChromeExtensionDebugger scopes withdrawal clearing by request_seq, o
   const attaching = created.debug.attach(signal)
   await until(() => editor.started.length === 1)
   const primaryConfig = editor.started[0]?.configuration
-  assert.equal(primaryConfig?.webRoot, undefined)
+  assert.equal(primaryConfig?.webRoot, editor.folder)
+  const pathMapping = primaryConfig?.pathMapping as
+    Record<string, string> | undefined
   assert.equal(
-    (primaryConfig?.pathMapping as Record<string, string> | undefined)?.[
-      `chrome-extension://${EXTENSION_ID}/`
-    ],
+    pathMapping?.[`chrome-extension://${EXTENSION_ID}/`],
     `${editor.folder}/`,
+  )
+  assert.equal(
+    pathMapping?.['http://127.0.0.1:41234/'],
+    '/__codebook_host_page_unmapped__/',
   )
   const contentSession = await editor.addChild({ kind: 'page', id: 'cs-iso' })
   await attaching
@@ -2710,12 +2759,17 @@ test('VscodeChromeExtensionDebugger scopes withdrawal clearing by request_seq, o
   editor.adapter.rebindFile(contentSession, 'content.js')
   await created.debug.ensureWorkerReady(signal)
 
-  // Output from host-page HTTP source is filtered out; extension-origin output is kept
-  editor.adapter.output(contentSession, 'host noise\n', 'console', {
+  // Output from host-page HTTP URL and js-debug's native U+A789 colon display name (even with a workspace path) is filtered out; extension-origin output is kept
+  editor.adapter.output(contentSession, 'host noise url\n', 'console', {
     path: 'http://127.0.0.1:41234/app.js',
   })
+  editor.adapter.output(contentSession, 'host noise native\n', 'console', {
+    name: '127.0.0.1\uA78941234/host.js',
+    path: '/repo/host/host.js',
+  })
   editor.adapter.output(contentSession, 'extension log\n', 'console', {
-    path: `chrome-extension://${EXTENSION_ID}/content.js`,
+    name: `${EXTENSION_ID}/content.js`,
+    path: editor.path('content.js'),
   })
   const outputs = created.events.filter(
     (e) => e.type === 'chrome-extension.output',
@@ -2826,7 +2880,7 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
   assert.equal(performance.now() - startedAt < 2_000, true)
 
   // 3. watchSurface ignores initial pre-commit "" and "about:blank" targetInfoChanged events during attach,
-  //    and content-script-only runs skip recording stop-all-workers intervention
+  //    and records stop-all-workers truthfully when the launch actually stopped workers (while omitting it when stoppedWorkersCount === 0)
   const attachGateBlank = defer<void>()
   const contentOnlyResolved = {
     ...resolvedHarnessRun({
@@ -2861,6 +2915,7 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
   }
   const blankHarness = createRunHarness({
     resolved: contentOnlyResolved,
+    stoppedWorkersCount: 1,
     attachGate: attachGateBlank.promise,
     startHostPageServer: async () => ({
       origin: 'http://127.0.0.1:41234',
@@ -2888,11 +2943,45 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
   attachGateBlank.resolve()
   await blankPrep
   assert.equal(blankHarness.run.view().phase, 'ready')
-  assert.equal(
-    blankHarness.log.includes('intervention:stop-all-workers'),
-    false,
-  )
+  // Pre-seed launch worker stop is disclosed truthfully even on content-script-only runs when the manifest had a worker
+  assert.equal(blankHarness.log.includes('intervention:stop-all-workers'), true)
   await blankHarness.run.stop()
+
+  // 3b. When a content-script run also declares a service-worker stop, browser.stopWorkers runs AFTER initial host load and BEFORE debugger.attach (TZ3)
+  const dualStopResolved = {
+    ...contentOnlyResolved,
+    stops: [
+      ...contentOnlyResolved.stops,
+      {
+        index: 2,
+        path: 'worker.js',
+        absolutePath: '/repo/extension/worker.js',
+        line: 5,
+        context: 'service-worker' as const,
+        sha256: 'bb',
+      },
+    ],
+  }
+  const dualHarness = createRunHarness({
+    resolved: dualStopResolved,
+    workerHostTargetId: 'helper-dual',
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  await dualHarness.run.prepare()
+  assert.ok(
+    dualHarness.log.indexOf('browser.attachSurface') <
+      dualHarness.log.indexOf('browser.stopWorkers') &&
+      dualHarness.log.indexOf('browser.stopWorkers') <
+        dualHarness.log.indexOf('debugger.attach'),
+    `expected attachSurface -> stopWorkers -> debugger.attach, got ${dualHarness.log.join(', ')}`,
+  )
+  await dualHarness.run.stop()
 
   // 4. waitInitialDocumentComplete fails with RUNTIME_FAILED if document.readyState never reaches 'complete'
   const stalledHarness = createRunHarness({
@@ -2920,16 +3009,25 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
       /did not finish loading/.test(error.message),
   )
 
-  // 5. Case 4: Cross-socket reload pause arriving before Page.frameNavigated carries documentGeneration 2,
-  //    and continuing before Page.captureScreenshot answers seals EXTENSION_HISTORY_PINNED_FRAME_MISSING
+  // 5. Case 4: Reload loader verification — a pre-commit beforeunload pause stays in documentGeneration 1 (preserving gen-1 frames if reload cancels),
+  //    while a post-commit cross-socket pause arriving before Page.frameNavigated advances to documentGeneration 2 and seals EXTENSION_HISTORY_PINNED_FRAME_MISSING on early continue
   const { store } = await openExtensionStore(context)
   const shotGate = defer<Record<string, unknown>>()
+  let activeLoaderId = 'loader-1'
   let recorderStudyId = ''
   let activeRecorder: ChromeExtensionHistoryRecorder | undefined
   const earlyContinueHarness = createRunHarness({
     resolved: contentOnlyResolved,
     surfaceAnswers: {
-      'Page.captureScreenshot': () => shotGate.promise,
+      'Page.getFrameTree': () => ({
+        frameTree: {
+          frame: { id: 'main-frame', loaderId: activeLoaderId, url: HOST_URL },
+        },
+      }),
+      'Page.captureScreenshot': () =>
+        activeLoaderId === 'loader-2'
+          ? shotGate.promise
+          : { data: pngOf(320, 200, 'gen1-shot').toString('base64') },
     },
     startHostPageServer: async () => ({
       origin: 'http://127.0.0.1:41234',
@@ -2958,33 +3056,79 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
     },
   })
   await earlyContinueHarness.run.prepare()
-  // Trigger cross-socket reload start WITHOUT onDocumentReloadCommitted yet
+
+  // 5a. Pre-commit beforeunload pause while loaderId is STILL loader-1 stays documentGeneration 1
   earlyContinueHarness.executorInput.current?.onDocumentReloadStarted?.()
-  const openedPause = earlyContinueHarness.openDeclaredPause(
+  const preCommitPause = earlyContinueHarness.openDeclaredPause(
     1,
     'content-script',
   )
   await waitUntil(
     () =>
-      earlyContinueHarness.surface.methods().includes('Page.captureScreenshot'),
-    'pin capture started for post-reload pause',
+      earlyContinueHarness.surface
+        .methods()
+        .filter((m) => m === 'Page.captureScreenshot').length === 1,
+    'beforeunload pause pinned in gen 1',
   )
-  // Resume pause BEFORE screenshot resolves, then resolve screenshot and commit reload
-  earlyContinueHarness.pauses.close(openedPause.sessionId, openedPause.threadId)
+  earlyContinueHarness.pauses.close(
+    preCommitPause.sessionId,
+    preCommitPause.threadId,
+  )
+  // Reload canceled before commit: onDocumentReloadEnded leaves documentGeneration at 1
+  earlyContinueHarness.executorInput.current?.onDocumentReloadEnded?.()
+
+  // 5b. Next reload commits loader-2 in Chrome ahead of Page.frameNavigated: cross-socket pause resolves loader-2 -> docGen 2
+  earlyContinueHarness.executorInput.current?.onDocumentReloadStarted?.()
+  activeLoaderId = 'loader-2'
+  const postCommitPause = earlyContinueHarness.openDeclaredPause(
+    1,
+    'content-script',
+  )
+  await waitUntil(
+    () =>
+      earlyContinueHarness.surface
+        .methods()
+        .filter((m) => m === 'Page.captureScreenshot').length === 2,
+    'post-commit pin capture started for docGen 2 pause',
+  )
+  // Resume pause BEFORE screenshot resolves, then resolve screenshot and deliver late Page.frameNavigated(loader-2)
+  earlyContinueHarness.pauses.close(
+    postCommitPause.sessionId,
+    postCommitPause.threadId,
+  )
   shotGate.resolve({ data: pngOf(320, 200, 'late-shot').toString('base64') })
-  earlyContinueHarness.executorInput.current?.onDocumentReloadCommitted?.()
+  earlyContinueHarness.executorInput.current?.onDocumentReloadCommitted?.(
+    'loader-2',
+  )
   earlyContinueHarness.executorInput.current?.onDocumentReloadEnded?.()
   await earlyContinueHarness.run.stop()
   assert.ok(activeRecorder)
   await activeRecorder.seal({}, 5_000)
 
   const sealedHistory = await store.read(recorderStudyId)
-  const pauseOpenEntry = sealedHistory.entries.find(
+  const pauseOpens = sealedHistory.entries.filter(
     (entry) => entry.type === 'pause-open',
   )
+  assert.equal(pauseOpens.length, 2)
   assert.equal(
-    pauseOpenEntry?.type === 'pause-open'
-      ? pauseOpenEntry.documentGeneration
+    pauseOpens[0]?.type === 'pause-open'
+      ? pauseOpens[0].documentGeneration
+      : undefined,
+    1,
+  )
+  assert.equal(
+    pauseOpens[1]?.type === 'pause-open'
+      ? pauseOpens[1].documentGeneration
+      : undefined,
+    2,
+  )
+  // Duplicate onDocumentReloadCommitted('loader-2') did NOT advance past gen 2
+  const sealedResult = sealedHistory.entries.find(
+    (entry) => entry.type === 'result',
+  )
+  assert.equal(
+    sealedResult?.type === 'result'
+      ? sealedResult.documentGeneration
       : undefined,
     2,
   )

@@ -20,8 +20,8 @@ const DEFAULT_PORT_BY_PROTOCOL: Record<string, string> = {
 }
 const EXPLICIT_PATTERN = /^([a-z*]+):\/\/([^/]*)(\/.*)$/i
 const IPV4_LITERAL = /^\d{1,3}(?:\.\d{1,3}){3}$/
-/** Disjoint realistic ephemeral port probes so `include_globs`/`exclude_globs` cannot pass or fail accidentally on a dummy `:1` port. */
-const EPHEMERAL_GLOB_PROBE_PORTS = ['4321', '56789'] as const
+/** Disjoint realistic 5-digit ephemeral port probes so `include_globs`/`exclude_globs` do not collide with common dev ports (e.g. 4321) or a dummy `:1` port. */
+const EPHEMERAL_GLOB_PROBE_PORTS = ['56789', '64159'] as const
 
 /** Matches one non-`*` glob character (`?` matches any single character when allowed). */
 function matchesGlobChar(

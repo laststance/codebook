@@ -52,12 +52,8 @@ export interface ChromeExtensionHistorySink {
   resultObserved(observed: ChromeExtensionObserved): void
   /** The surface or the test browser ended while the run lived. */
   surfaceEnded(): void
-  /** A host-page `reload` action is about to send `Page.reload` (format 3): pauses arriving ahead of `Page.frameNavigated` carry the post-reload generation. */
-  documentReloadStarted?(): void
   /** A host-page reload committed a new document (format 3): flushes pending pre-reload frames and advances documentGeneration. */
   documentCommitted?(): void
-  /** A host-page `reload` action finished (committed or aborted), clearing any uncommitted speculative generation. */
-  documentReloadEnded?(): void
   /** A pause's screenshot capture failed (e.g. post-reload `document_start` before first paint), marking that pause's pin lost for capture completeness. */
   pinCaptureFailed?(pauseId: string): void
 }

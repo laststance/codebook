@@ -438,6 +438,8 @@ type Session = {
   controlSessionId: string
   /** Whether the extension declares a service worker (`background.service_worker`); a popup-only extension has none to start or wait for. */
   hasWorker: boolean
+  /** Counts how many times `stopExtensionWorkers` ran during this launch so the run discloses `stop-all-workers` truthfully. */
+  stoppedWorkersCount: number
   dependencies: OwnedBrowserDependencies
   signal: AbortSignal | undefined
 }
@@ -598,6 +600,7 @@ async function stopExtensionWorkers(
   session: Session,
   boundMs: number,
 ): Promise<void> {
+  session.stoppedWorkersCount += 1
   const budget = new PollBudget(boundMs)
   // Chrome may leave a stop unanswered while a worker that cannot start is being registered; the target list below decides, so a stop that times out is not an error.
   const stop = () =>
@@ -1020,6 +1023,12 @@ function createExtensionStorageLeaseFactory(
     }
     const createLeft = remaining(deadlineAt)
     if (createLeft <= 0) throw new Error('storage read timed out')
+    // Snapshot existing manifest.json targets before createTarget so a failed/timed-out creation only cleans up a tab this lease actually opened (never an unrelated extension tab).
+    const existingIds = new Set(
+      (await pagesAtUrl(cdp, manifestUrl).catch(() => [])).map(
+        (page) => page.targetId,
+      ),
+    )
     let created: Record<string, unknown>
     try {
       created = await cdp.request(
@@ -1029,12 +1038,14 @@ function createExtensionStorageLeaseFactory(
         createLeft,
       )
     } catch (error) {
-      // Best-effort sweep if Chrome processed createTarget right after our local timeout expired.
-      void closeDuplicateSurfacePages(
-        cdp,
-        manifestUrl,
-        workerHostTargetId ?? '',
-      ).catch(() => undefined)
+      void pagesAtUrl(cdp, manifestUrl)
+        .then(async (pages) => {
+          for (const page of pages) {
+            if (!existingIds.has(page.targetId))
+              await closeTempTarget(page.targetId, timeoutMs)
+          }
+        })
+        .catch(() => undefined)
       throw error
     }
     const targetId = readCdpString(created, 'targetId')
@@ -1281,8 +1292,6 @@ async function openRunSurfaceTargets(
         manifestUrl,
         workerHostTargetId,
       )
-      // Finish worker shutdown BEFORE opening the host page so content-script startup messages are not aborted mid-flight.
-      await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
     }
     const surfaceTargetId = readCdpString(
       await cdp.request('Target.createTarget', { url: run.surfaceUrl }),
@@ -1397,6 +1406,7 @@ export async function launchOwnedExtensionBrowser(
       extensionId,
       controlSessionId,
       hasWorker: options.run.workerPath !== undefined,
+      stoppedWorkersCount: 0,
       dependencies,
       signal: options.signal,
     }
@@ -1423,6 +1433,7 @@ export async function launchOwnedExtensionBrowser(
       surfaceTargetId,
       ...(workerHostTargetId === undefined ? {} : { workerHostTargetId }),
       closedDuplicateSurfacePages,
+      stoppedWorkersCount: session.stoppedWorkersCount,
       controlSessionId,
       profile,
       startWorker: (deadlineAt, signal) =>

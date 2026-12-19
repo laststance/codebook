@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises'
+import { URL } from 'node:url'
 
 import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
@@ -644,6 +645,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       const frame = stack.stackFrames[0]
       return (
         frame !== undefined &&
+        !this.isHostPageSource(frame.source) &&
         (await isFrameInStopSource(frame.source?.path, stopAbsolutePath))
       )
     } catch {
@@ -827,18 +829,31 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     this.holdTimers.delete(pause.generation)
   }
 
-  /** True when an output event's reported source points to an HTTP host page script rather than the extension's isolated-world content script. */
-  private isHostPageOutput(
+  /** Matches HTTP/HTTPS URLs or js-debug's native loopback source display spelling (`127.0.0.1꞉<port>/...` with U+A789 or ASCII `:`). */
+  private isHostPageSourceRef(value: string | undefined): boolean {
+    if (!value) return false
+    return (
+      /^https?:\/\//i.test(value) ||
+      /^(?:127\.0\.0\.1|localhost)[:\uA789]\d+(?:\/|$)/i.test(value)
+    )
+  }
+
+  /** True when a DAP source identity belongs to the HTTP host page rather than the extension's isolated-world content script. */
+  private isHostPageSource(
     source: DebugProtocol.OutputEvent['body']['source'],
   ): boolean {
     if (!source) return false
-    const ref = source.path ?? source.name
-    if (!ref) return false
-    if (/^https?:\/\//i.test(ref)) return true
     if (
-      this.input.run.surface.kind === 'content-script' &&
-      this.input.run.surface.path &&
-      ref.endsWith(this.input.run.surface.path)
+      this.isHostPageSourceRef(source.name) ||
+      this.isHostPageSourceRef(source.path)
+    )
+      return true
+    const surface = this.input.run.surface
+    if (
+      surface.kind === 'content-script' &&
+      surface.path &&
+      (source.path?.endsWith(surface.path) ||
+        source.name?.endsWith(surface.path))
     )
       return true
     return false
@@ -851,7 +866,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     if (this.releaseBegun) return
     if (!isStoppableKind(entry.kind)) return
     if (body.category === 'telemetry') return
-    if (entry.kind === 'content-script' && this.isHostPageOutput(body.source))
+    if (entry.kind === 'content-script' && this.isHostPageSource(body.source))
       return
     this.output.add(CONTEXT_OF_KIND[entry.kind], body.output)
   }
@@ -1091,12 +1106,17 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
           port: this.input.port,
           // The owned Chrome listens on 127.0.0.1 only; js-debug 1.93 (Cursor 3.29) races `localhost` over ::1 and 127.0.0.1 and never connected, so the address is named.
           address: LOOPBACK_ADDRESS,
-          // Omit webRoot on the primary content-script attach so HTTP host-page scripts never map into run.root and spoof chrome-extension:// stops.
-          ...(run.surface.kind === 'content-script' && sessionName === this.name
-            ? {}
-            : { webRoot: run.root }),
+          // Keep webRoot: run.root so js-debug resolves unpacked extension scripts (including extensions below workspace root) to absolute paths; map the content-script HTTP host origin away from run.root so colliding host scripts (e.g. /content.js) cannot alias extension scripts.
+          webRoot: run.root,
           urlFilter,
           pathMapping: {
+            ...(run.surface.kind === 'content-script' &&
+            sessionName === this.name
+              ? {
+                  [`${new URL(run.surfaceUrl).origin}/`]:
+                    '/__codebook_host_page_unmapped__/',
+                }
+              : {}),
             [`chrome-extension://${run.extensionId}/`]: `${run.root}/`,
           },
           targetSelection: 'automatic',

@@ -1672,7 +1672,8 @@ test('content-script launch creates a background worker helper before the host p
   assert.ok(browser.workerHostTargetId)
   assert.ok(browser.acquireExtensionStorageSession)
 
-  // Verify launch ordering: background manifest.json helper -> stopAllWorkers -> foreground host page (no post-load worker stop)
+  assert.equal(browser.stoppedWorkersCount, 1)
+  // Verify launch ordering: background manifest.json helper + foreground host page (no post-load worker stop during launch so startup messages finish before OwnedChromeExtensionRun stops workers ahead of js-debug attach)
   const createTargets = chrome.commands.filter(
     (c) => c.method === 'Target.createTarget',
   )
@@ -1771,4 +1772,43 @@ test('content-script launch creates a background worker helper before the host p
     .slice(hostCreate2 + 1)
     .some((c) => c.method === 'ServiceWorker.stopAllWorkers')
   assert.equal(stopAfterHost2, false)
+
+  // Act 5: Failed Target.createTarget in storage lease fallback never closes a pre-existing unrelated manifest.json tab
+  const manifestUrl = `chrome-extension://${EXTENSION_ID}/manifest.json`
+  const chrome3 = fakeOwnedChrome(
+    healthy({
+      extensionOwnPages: [manifestUrl],
+      onCommand: ({ method, params }) => {
+        if (
+          method === 'Target.createTarget' &&
+          params.url === manifestUrl &&
+          params.background === true
+        )
+          throw new Error('simulated Target.createTarget timeout')
+      },
+    }),
+  )
+  const browser3 = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      surface: {
+        kind: 'content-script',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+      },
+      surfaceUrl: 'http://127.0.0.1:41234/index.html',
+      needsWorkerHost: false,
+      seed: { bookmarks: [], storage: {} },
+    }),
+    chrome3.dependencies,
+  )
+  context.after(() => browser3.close())
+  chrome3.commands.length = 0
+  await assert.rejects(
+    () => browser3.acquireExtensionStorageSession!(2_000),
+    /simulated Target\.createTarget timeout/,
+  )
+  await new Promise((resolve) => setTimeout(resolve, 20)) // gstack-timing-ok: allow best-effort cleanup microtasks to drain before asserting own-1 stayed open
+  const closedIds = chrome3.commands
+    .filter((c) => c.method === 'Target.closeTarget')
+    .map((c) => c.params.targetId)
+  assert.equal(closedIds.includes('own-1'), false)
 })

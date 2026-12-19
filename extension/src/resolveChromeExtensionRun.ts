@@ -327,11 +327,56 @@ function isSpecificCandidateError(error: unknown): boolean {
   return reason !== undefined && reason !== 'not-listed'
 }
 
+/** Checks whether every declared stop resolves against `entries` without mutating state. */
+async function stopsResolveWithEntries(options: {
+  configuration: ChromeExtensionConfiguration
+  source: ExtensionSource
+  manifest: ExtensionManifest
+  extensionId: string
+  entries: readonly ExtensionContentScriptEntry[]
+}): Promise<boolean> {
+  if (options.entries.length === 0) return false
+  const environment: ExtensionStopEnvironment = {
+    extensionId: options.extensionId,
+    manifest: options.manifest,
+    contentScriptPaths: [...new Set(options.entries.flatMap((e) => e.js))],
+  }
+  try {
+    for (const [position, stop] of options.configuration.stops.entries())
+      await options.source.resolveStop(stop, position, environment)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Identifies the subset of preflight-matched entries required so a port-specific optional entry (e.g. `include_globs` on one dev port) does not block binding another ephemeral port. */
+async function findRequiredContentScriptEntries(options: {
+  configuration: ChromeExtensionConfiguration
+  source: ExtensionSource
+  manifest: ExtensionManifest
+  extensionId: string
+  entries: readonly ExtensionContentScriptEntry[]
+}): Promise<ExtensionContentScriptEntry[]> {
+  if (options.entries.length <= 1) return [...options.entries]
+  const required: ExtensionContentScriptEntry[] = []
+  for (const entry of options.entries) {
+    // Entries without globs match every ephemeral port of the selected host unconditionally.
+    if (entry.includeGlobs.length === 0 && entry.excludeGlobs.length === 0)
+      continue
+    const without = options.entries.filter((candidate) => candidate !== entry)
+    if (!(await stopsResolveWithEntries({ ...options, entries: without })))
+      required.push(entry)
+  }
+  return required
+}
+
 /** Builds the resolved host page descriptor and extra pinned hashes for one selected loopback candidate. */
 function buildContentScriptHostResult(
   hostname: '127.0.0.1' | 'localhost',
   pathname: string,
   entries: readonly ExtensionContentScriptEntry[],
+  requiredEntries: readonly ExtensionContentScriptEntry[],
   allEntries: readonly ExtensionContentScriptEntry[],
   custom: Awaited<ReturnType<typeof resolveCustomHostPage>> | undefined,
   stops: ResolvedExtensionStop[],
@@ -341,12 +386,14 @@ function buildContentScriptHostResult(
   stops: ResolvedExtensionStop[]
   extraPinnedHashes: Record<string, string>
 } {
-  // Require the actual OS-assigned bound URL to match the EXACT preflight-verified entry set (no dropped entries and no extra unverified MAIN/all_frames/JS entries).
+  const verifiedSet = new Set(entries)
+  // Validate the actual bound URL against preflight-verified supported entries and required stop entries, without requiring optional port-specific dev entries to match.
   const matchesBoundUrl = (url: URL): boolean => {
     const matched = matchingContentScriptEntries(allEntries, url, 'exact')
     return (
-      matched.length === entries.length &&
-      matched.every((entry, idx) => entry === entries[idx])
+      matched.length > 0 &&
+      matched.every((entry) => verifiedSet.has(entry)) &&
+      requiredEntries.every((entry) => matched.includes(entry))
     )
   }
   if (!custom) {
@@ -409,10 +456,18 @@ async function resolveLoopbackCandidates(options: {
         extensionId: options.extensionId,
         entries: candidate.entries,
       })
+      const requiredEntries = await findRequiredContentScriptEntries({
+        configuration: options.configuration,
+        source: options.source,
+        manifest: options.manifest,
+        extensionId: options.extensionId,
+        entries: candidate.entries,
+      })
       return buildContentScriptHostResult(
         candidate.hostname,
         options.pathname,
         candidate.entries,
+        requiredEntries,
         options.manifest.contentScripts,
         options.custom,
         stops,

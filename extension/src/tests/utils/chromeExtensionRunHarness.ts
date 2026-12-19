@@ -119,6 +119,8 @@ export type HarnessBehaviour = {
   startHostPageServer?: ChromeExtensionRunDependencies['startHostPageServer']
   /** Optional workerHostTargetId exposed on the fake browser. */
   workerHostTargetId?: string
+  /** How many times the fake browser reports stopping extension workers during launch. */
+  stoppedWorkersCount?: number
   /** Holds the debugger's attach until released, and ignores the run's abort meanwhile (a preparation step that never settles). */
   attachGate?: Promise<void>
   /** Holds the viewport factory until released, and ignores the run's abort meanwhile (the first preparation step never settles). */
@@ -230,10 +232,15 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
       ? {}
       : { workerHostTargetId: behaviour.workerHostTargetId }),
     closedDuplicateSurfacePages: behaviour.closedDuplicateSurfacePages ?? 0,
+    ...(behaviour.stoppedWorkersCount === undefined
+      ? {}
+      : { stoppedWorkersCount: behaviour.stoppedWorkersCount }),
     controlSessionId: 'control-session',
     profile: '/tmp/codebook-browser-fake',
     startWorker: async () => ({ listed: true, sends: 1 }),
-    stopWorkers: async () => undefined,
+    stopWorkers: async () => {
+      log.push('browser.stopWorkers')
+    },
     attachSurface: async () => {
       log.push('browser.attachSurface')
       return 'surface-session'

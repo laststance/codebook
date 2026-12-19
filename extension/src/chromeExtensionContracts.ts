@@ -195,6 +195,8 @@ export interface OwnedExtensionBrowser {
   workerHostTargetId?: string
   /** How many other pages at the surface url the launch closed after it opened the surface (the extension's own copies, for example an install handler's tab); the run lists a close as the `close-duplicate-surface-page` intervention. */
   closedDuplicateSurfacePages: number
+  /** How many times the launch actually stopped extension service workers (`ServiceWorker.stopAllWorkers`); used by the run to disclose `stop-all-workers` truthfully. */
+  stoppedWorkersCount?: number
   /** A session of the run's own about:blank page, used for `ServiceWorker.*` commands. */
   controlSessionId: string
   /** Owner-marked profile folder. */

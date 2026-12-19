@@ -96,8 +96,6 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly failedPinCaptures = new Set<string>()
   /** Current document generation on a `content-script` surface; incremented on each reload commit. */
   private documentGeneration = 1
-  /** Speculative document generation active while a `reload` action is in flight so cross-socket pauses carry the post-reload generation. */
-  private pendingReloadGeneration?: number
   private didWriteResult = false
   private didSurfaceEnd = false
   private didReportFault = false
@@ -185,27 +183,12 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     return this.writer.header.surface.kind === 'content-script'
   }
 
-  documentReloadStarted(): void {
-    this.safely(() => {
-      if (!this.tracksDocumentGeneration()) return
-      this.pendingReloadGeneration = this.documentGeneration + 1
-    })
-  }
-
   documentCommitted(): void {
     this.safely(() => {
       if (!this.tracksDocumentGeneration()) return
       // Record any pending pre-reload trailing frame under the old generation before advancing.
       this.frames.flushPendingStream()
-      this.documentGeneration =
-        this.pendingReloadGeneration ?? this.documentGeneration + 1
-      this.pendingReloadGeneration = undefined
-    })
-  }
-
-  documentReloadEnded(): void {
-    this.safely(() => {
-      this.pendingReloadGeneration = undefined
+      this.documentGeneration += 1
     })
   }
 
@@ -242,9 +225,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     this.knownPauseIds.add(pause.pauseId)
     this.openPauses.set(pause.pauseId, pause)
     const documentGeneration = this.tracksDocumentGeneration()
-      ? (pause.documentGeneration ??
-        this.pendingReloadGeneration ??
-        this.documentGeneration)
+      ? (pause.documentGeneration ?? this.documentGeneration)
       : undefined
     if (documentGeneration !== undefined)
       this.pauseDocumentGenerations.set(pause.pauseId, documentGeneration)

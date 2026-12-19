@@ -24,13 +24,13 @@ export function locateClickCentre(
   )
   if (boxes.length === 0) return { ready: false, reason: 'element-has-no-size' }
   const matchesNodeOrSlot = (hit: Element): boolean => {
-    if (hit === this || this.contains(hit)) return true
-    for (
-      let slot = hit.assignedSlot;
-      slot !== null && slot !== undefined;
-      slot = slot.assignedSlot
-    ) {
-      if (slot === this || this.contains(slot)) return true
+    // Walk composed ancestry (assignedSlot -> parentNode -> shadow host) so nested light-DOM descendants inside a <slot> (e.g. <button><slot></slot></button> with <span><b>Label</b></span>) still match.
+    for (let cur: Node | null = hit; cur !== null;) {
+      if (cur === this || this.contains(cur)) return true
+      cur =
+        (cur as Element).assignedSlot ??
+        cur.parentNode ??
+        ('host' in cur ? (cur as ShadowRoot).host : null)
     }
     return false
   }
