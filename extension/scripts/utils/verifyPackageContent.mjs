@@ -17,6 +17,7 @@ export const REQUIRED_PACKAGE_FILES = [
   'dist/wikiPageWorker.js',
   'dist/viteLauncher.js',
   'dist/bunInspectorBootstrap.js',
+  'dist/bunScriptBootstrap.mjs',
   'dist/bunTestBootstrap.js',
   'dist/nodeNativeTestBootstrap.js',
   'dist/nodeNativeTestReporter.js',

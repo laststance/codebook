@@ -217,6 +217,7 @@ async function resolveLoader(
   packageRoot: string,
   configuration: Pick<NodeServerConfiguration, 'packageRoot' | 'loader'>,
   resolveBun: () => Promise<ResolvedBunRuntime>,
+  bunBootstrap: string,
 ): Promise<NodeServerLoader> {
   if (configuration.loader === 'tsx')
     return resolveTsxLoader(workspace, packageRoot, configuration.packageRoot)
@@ -224,7 +225,7 @@ async function resolveLoader(
   if (configuration.loader === 'bun')
     return {
       kind: 'bun',
-      bootstrap: BUN_INSPECTOR_BOOTSTRAP,
+      bootstrap: bunBootstrap,
       ...(await resolveBun()),
     }
   return { kind: 'node' }
@@ -248,6 +249,7 @@ export async function resolveNodeServerLaunch(
     'packageRoot' | 'entry' | 'loader'
   >,
   resolveBun: () => Promise<ResolvedBunRuntime> = () => resolveBunRuntime(),
+  bunBootstrap: string = BUN_INSPECTOR_BOOTSTRAP,
 ): Promise<ResolvedNodeServerLaunch> {
   const packageRoot = await realPathOrNothing(
     join(workspace, configuration.packageRoot),
@@ -277,6 +279,7 @@ export async function resolveNodeServerLaunch(
       packageRoot,
       configuration,
       resolveBun,
+      bunBootstrap,
     ),
   }
 }

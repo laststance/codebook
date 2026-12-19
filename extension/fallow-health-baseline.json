@@ -182,7 +182,7 @@
     },
     "src/utils/answerDeepWikiQuestion.ts": {
       "complexity_moderate": {
-        "count": 3
+        "count": 2
       }
     },
     "src/utils/assertDevelopmentWorkspace.ts": {
@@ -641,11 +641,6 @@
       }
     },
     "src/utils/answerDeepWikiQuestion.ts\u0000answerDeepWikiQuestionWithPrompt": {
-      "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/utils/answerDeepWikiQuestion.ts\u0000importTargetsForNamedSources": {
       "complexity_moderate": {
         "count": 1
       }

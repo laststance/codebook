@@ -107,10 +107,11 @@ export const nodeScriptStorageDescriptor: HistoryStorageDescriptor<NodeScriptHis
       nodeScriptLearningMaterialSchema,
       nodeScriptLearningMaterialContentSchema,
     ),
-    // A header with positive `argCount` uses format 3 (optionally with `library`); a run with `library` and no args uses format 2; every other run keeps format 1, which older versions read.
+    // A Bun script header uses format 4; a Node/tsx header with positive `argCount` uses format 3 (optionally with `library`); a run with `library` and no args uses format 2; every other run keeps format 1, which older versions read.
     stampHeader: (input) => ({
       ...input,
       formatVersion: nodeScriptHistoryHeaderFormatOf({
+        loader: input.loader,
         library: 'library' in input ? input.library : undefined,
         argCount: 'argCount' in input ? input.argCount : undefined,
       }),

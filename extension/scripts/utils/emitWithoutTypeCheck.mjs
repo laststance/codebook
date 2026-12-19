@@ -30,9 +30,11 @@ export async function emitWithoutTypeCheck(extensionDirectory) {
   const { rootDir, outDir } = configuration.options
   const outputs = new Map()
   for (const source of configuration.fileNames) {
-    // A declaration file has no output.
-    if (source.endsWith('.d.ts')) continue
-    const output = relative(rootDir, source).replace(/\.ts$/, '.js')
+    // A declaration file has no output; explicit ESM `.mts` files emit `.mjs` matching `tsc`.
+    if (source.endsWith('.d.ts') || source.endsWith('.d.mts')) continue
+    const output = relative(rootDir, source)
+      .replace(/\.mts$/, '.mjs')
+      .replace(/\.ts$/, '.js')
     const emitted = ts.transpileModule(await readFile(source, 'utf8'), {
       compilerOptions: configuration.options,
       fileName: source,

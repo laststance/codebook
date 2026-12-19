@@ -207,8 +207,8 @@ importers:
         specifier: 12.0.0
         version: 12.0.0
       devtools-protocol:
-        specifier: 0.0.1775685
-        version: 0.0.1775685
+        specifier: 0.0.1777173
+        version: 0.0.1777173
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -219,8 +219,8 @@ importers:
         specifier: 5.1.0
         version: 5.1.0(@typescript-eslint/utils@8.71.0(eslint@10.17.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3))(eslint@10.17.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)
       fallow:
-        specifier: 3.58.0
-        version: 3.58.0
+        specifier: 3.59.0
+        version: 3.59.0
       lint-staged:
         specifier: 17.7.0
         version: 17.7.0
@@ -228,8 +228,8 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       webpack:
-        specifier: 5.113.0
-        version: 5.113.0(esbuild@0.28.2)
+        specifier: 5.114.0
+        version: 5.114.0(esbuild@0.28.2)
       xml2js:
         specifier: 0.6.2
         version: 0.6.2
@@ -499,47 +499,47 @@ packages:
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@fallow-cli/darwin-arm64@3.58.0':
-    resolution: {integrity: sha512-a4HKoPGBUKqrLRLeUUR7SErPDVk01V7FMobn/q4MMEZ262p2t3PBkXKHb2gFWxBs0T5Y0emUvLBhep3rR0xXEA==}
+  '@fallow-cli/darwin-arm64@3.59.0':
+    resolution: {integrity: sha512-QwWVKNKhsjPCSCSY7GuVuldT8sfClEhyWD2azAubhH2YORl3ytpBf1gw61YmgcOYzyDAv8XtAtR9CXqaI/oPqg==}
     cpu: [arm64]
     os: [darwin]
 
-  '@fallow-cli/darwin-x64@3.58.0':
-    resolution: {integrity: sha512-u7JYUVDeM1OKlS2jCgbQNUWqmRNehhB+Q7zuzeVG6S20eKV1WST1JXa7LoKk3NMXpW/NA9B6P2dbyqBVMG7Vdw==}
+  '@fallow-cli/darwin-x64@3.59.0':
+    resolution: {integrity: sha512-9Q1b/RPaVYT2qt5D+Pdpev1i3woVxBdMTjvCSP2qshLVfLPgHTqVZBsNbkk0HP7Os/GQBDAUyn+MuToESsruWA==}
     cpu: [x64]
     os: [darwin]
 
-  '@fallow-cli/linux-arm64-gnu@3.58.0':
-    resolution: {integrity: sha512-X1VuT/drnasRbvXcASI64zViGSUw0OW8XqZHh/v8dAlRicGLkGRYXZHyD7wXCw7grIGVSiiwV4Gyagq9Y8DYvw==}
+  '@fallow-cli/linux-arm64-gnu@3.59.0':
+    resolution: {integrity: sha512-PQVtofzg3gjodTl1AcmMzb1LpfqE1Npk8B66Z+7ksFwHwnczUUEr1bUbTW6a+9woCvfZQnX2oA2zFLkFo5tQJw==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@fallow-cli/linux-arm64-musl@3.58.0':
-    resolution: {integrity: sha512-coZ8peMUC0GTzJOdd71wCjw5hxrBnK6wxjYRg7Dr+VVgZ5Mr6MJEuPjp/P1RRVyaNCl1qEiiUpru1eK5bqs5hQ==}
+  '@fallow-cli/linux-arm64-musl@3.59.0':
+    resolution: {integrity: sha512-dOdjLdVWsKi1dMdNIHkZzfOyASYnXXNqhbFRpiAhST0Y5PTyiyN2nCKto4ks+CCEqyVCeUQ86Rgzga9ihXHGIA==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@fallow-cli/linux-x64-gnu@3.58.0':
-    resolution: {integrity: sha512-Wq5KetzYIIx3ssZmZ9VzUJloqSi7ZXY1hu30rYtU3shi6CJqOCU7o2d4Uj89Vz/F5FEcXckjQXt3lrpjEbE68w==}
+  '@fallow-cli/linux-x64-gnu@3.59.0':
+    resolution: {integrity: sha512-s5ip+o5m3CFjckjUWxk2fzeAAr4EMeIiLIQctytkMzSXAYImW5kh6bMkOZBf/ap1mRsxpwQMsbqgN7gX/XwTjw==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@fallow-cli/linux-x64-musl@3.58.0':
-    resolution: {integrity: sha512-oHaQKrdU8PRLbWt/Z1G4tJ3vGALWiUu/JpfOBng96Ixg+AXDstCXCf2sk1KMXlIf/O7fDrY94UitlrzAN6TdJg==}
+  '@fallow-cli/linux-x64-musl@3.59.0':
+    resolution: {integrity: sha512-k0gPLJcC5wHJDgtPhseRowSelYyV0uSMadiTtF+cfpgIUTOwcNC3a579xxVxw5tUXHChlFPDLjRCKLE3WEZKGg==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@fallow-cli/win32-arm64-msvc@3.58.0':
-    resolution: {integrity: sha512-W4GGmhq+aXGOHHWXrU+Ytamhm9mL20ZunA/G1R4Pa9agXnE12ZjP3eZ9scDoppHwnaFNVd7qqUInyEOH38llIA==}
+  '@fallow-cli/win32-arm64-msvc@3.59.0':
+    resolution: {integrity: sha512-JlTIneu944DLsid6iOHLy77ZSQL9lX8tVD+kmDkR41hwU9TwleGab8Em5CF36RnLs9jHjIGngYYz3oteFLGGsw==}
     cpu: [arm64]
     os: [win32]
 
-  '@fallow-cli/win32-x64-msvc@3.58.0':
-    resolution: {integrity: sha512-64mR7/+5R+wwhBj8ddVvIBXGFzXvH8bY558YxW1eVF1ISRLiqqBbkdw4oCJMpwYi0b+HaN9hBGoUHKLSxCKanA==}
+  '@fallow-cli/win32-x64-msvc@3.59.0':
+    resolution: {integrity: sha512-PQ+hdUqmktmKrM9mvD73gRfdl14zpzTjUh2ffd+mIqQQgRPIj94SOYh7YC3OwM7yZyOFkqrWR9623Gh5dBlS4A==}
     cpu: [x64]
     os: [win32]
 
@@ -1257,8 +1257,8 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
-  devtools-protocol@0.0.1775685:
-    resolution: {integrity: sha512-vp2b9znT4wsT8y4lTs4coDl/VDpSBS9SyTAdFbQmFeG1E4NK1AHlqqORE8fRyG2O8UR9JgEs8bTiYTNHXm+r9w==}
+  devtools-protocol@0.0.1777173:
+    resolution: {integrity: sha512-+06wc4oPXdR2gXlv+GKj5AHUIvzB54FCNUx7X433RE62tSNMu+YyJep9gI/yFUdrvICRuCFszIL/yLiLrT8Mww==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -1284,8 +1284,8 @@ packages:
     resolution: {integrity: sha512-Q0n9HRi4m6JuGIV1eFlmvJB7ZEVxu93IrMyiMsGC0lrMJMWzRgx6WGquyfQgZVb31vhGgXnfmPNNXmxnOkRBrg==}
     engines: {node: '>= 0.8'}
 
-  enhanced-resolve@5.27.0:
-    resolution: {integrity: sha512-Do6BB2xzlcc/odFg+XEYyneAx4T/WfywO71yw9ePS2tVfRsf7JVR4mUeELadIeHzixkzbG5DpluiEFPi2WGfYQ==}
+  enhanced-resolve@5.27.3:
+    resolution: {integrity: sha512-2NjfiEb9rnQdwYRribMsOKy+XV7pCs4tMw3Irqmdfw6re4dHxGdTkrbdXH54kdkOy2SOPN191ORPDpWN4K9zQQ==}
     engines: {node: '>=10.13.0'}
 
   entities@9.0.0:
@@ -1432,8 +1432,8 @@ packages:
     resolution: {integrity: sha512-hIS4idWWai69NezIdRt2xFVofaF4j+6INOpJlVOLDO8zXGpUVEVzIYk12UUi2JzjEzWL3IOAxcTubgz9Po0yXw==}
     engines: {node: '>= 18'}
 
-  fallow@3.58.0:
-    resolution: {integrity: sha512-vj1MjBVLC1wq2BYsxTMTV48JSvhgeWg7/0G9mk62YM3gXYquqXIm6kXiRFucKDhbA0bIMDN9iN8IK20Sj2zxlQ==}
+  fallow@3.59.0:
+    resolution: {integrity: sha512-bg3yOaE84YSopT3zHvxwQposeGoN6qBxcynF1PCe7/OO0ercmIh0XfRlR4JVMbSdpkt8lxkwqLhrx2Ems9lFBA==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -1773,8 +1773,8 @@ packages:
     resolution: {integrity: sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig==}
     engines: {node: 20 || >=22}
 
-  minimizer-webpack-plugin@5.14.0:
-    resolution: {integrity: sha512-PnvQXCJxhgH2ZVVO7Lj0sM6q8L1XGxnUvd8wVQIRwi8khMCLq5wg0Ngxe44bcuZL2FSN81RdVE7YHEVzTKsQDQ==}
+  minimizer-webpack-plugin@5.16.2:
+    resolution: {integrity: sha512-qmfj7mgZ5d70MBx5pzX9kFuOo2CKJl5Vsg+deZsVWtnAhNcxCEjhfVIDJlyNotDOcxFVdgaHjhAvjDG1/TuHSQ==}
     engines: {node: '>= 10.13.0'}
     peerDependencies:
       '@minify-html/node': '*'
@@ -1989,8 +1989,8 @@ packages:
     resolution: {integrity: sha512-42tBVwLWnaQvW5zc4HbZrTuWccECCZfBi92FDuwtqxasH+JbPB3/FOKb1m222K42R4WxuxzzMsTswfzgtSu64Q==}
     engines: {node: '>=11.0.0'}
 
-  schema-utils@4.8.3:
-    resolution: {integrity: sha512-qIfo3f+lRNqnMPgpXSKvUhsT3pY5U+ppmgGr4j8LanFP3W/Ze+xj8DY/dPb5qVu3m6qFIMyMWKVRLNKxrNhxWg==}
+  schema-utils@4.8.7:
+    resolution: {integrity: sha512-TL0+BLZQMYoG5cSl7jn7SnQKYXMZPrffVBvvQHI47awo/mYo708xdEepGvK6LZ+Y1in9lo7EfcrO7R//OQifZQ==}
     engines: {node: '>= 10.13.0'}
     hasBin: true
     peerDependencies:
@@ -2092,12 +2092,12 @@ packages:
     resolution: {integrity: sha512-MpUEN2OodtUzxvKQl72cUF7RQ5EiHsGvSsVG0ia9c5RbWGL2CI4C7EpPS8UTBIplnlzZiNuV56w+FuNxy3ty2Q==}
     engines: {node: '>=10'}
 
-  tapable@2.3.3:
-    resolution: {integrity: sha512-uxc/zpqFg6x7C8vOE7lh6Lbda8eEL9zmVm/PLeTPBRhh1xCgdWaQ+J1CUieGpIfm2HdtsUpRv+HshiasBMcc6A==}
-    engines: {node: '>=6'}
-
   tapable@2.3.4:
     resolution: {integrity: sha512-NHFiWnAbMJxNNpBwiO7jJVGDuqMxT9/oV8v57RR+fgBQShkJil5inGD8/xWy0hjLyHQyX1tu27QANhlz3KBqCg==}
+    engines: {node: '>=6'}
+
+  tapable@2.3.6:
+    resolution: {integrity: sha512-PLvwBVHOkT+I3o03s88ZTNf9xid1+7kS5qGKxIXUsC8iEfpmvRYCzptLiajDcpbS8tVmMUlAFQk9NdgF1UUQWA==}
     engines: {node: '>=6'}
 
   terser@5.51.4:
@@ -2202,12 +2202,12 @@ packages:
     resolution: {integrity: sha512-5H3Tce2GfzWbcr9VnSqyak2whFaONw4BdmI5BDnMXold4qSlCFd64XaMQESRh2vkDKmdUkv6rUo17UvZ9f9nXw==}
     engines: {node: '>=10.13.0'}
 
-  webpack-sources@3.7.1:
-    resolution: {integrity: sha512-mcxs7A2LsEdwsNqQburqS4QHPR2Ca3NGplUakn6J5GPQvnVZ4oD4IM4FJcT3f8AVN2e2EsjuIVxKj4rorHvyuQ==}
+  webpack-sources@3.8.0:
+    resolution: {integrity: sha512-b4GEBcvmxmkU8v5be9hcdtEKgV7TvtToOhCR/RZN2yqA5M02lAH00v1f7JzUhhmgcsrXFQXOYIeyHzdhHzItvQ==}
     engines: {node: '>=10.13.0'}
 
-  webpack@5.113.0:
-    resolution: {integrity: sha512-q54iF0LNaAAdLEt3al9qMXC2zARvcx7LVKjHp+ExjCRkGx0M8TmawGHAXykXwofWzxhNzPTAh3kLVXvNg0El4A==}
+  webpack@5.114.0:
+    resolution: {integrity: sha512-/fWEe5yZabAGtXE7JotwVt5X4x3pLs+RWhJspA3yStf1MrNWuh0VSPdUjPuhzBweyCXxitm1yl0aG9aiN68ZQw==}
     engines: {node: '>=10.13.0'}
     hasBin: true
     peerDependencies:
@@ -2533,28 +2533,28 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@fallow-cli/darwin-arm64@3.58.0':
+  '@fallow-cli/darwin-arm64@3.59.0':
     optional: true
 
-  '@fallow-cli/darwin-x64@3.58.0':
+  '@fallow-cli/darwin-x64@3.59.0':
     optional: true
 
-  '@fallow-cli/linux-arm64-gnu@3.58.0':
+  '@fallow-cli/linux-arm64-gnu@3.59.0':
     optional: true
 
-  '@fallow-cli/linux-arm64-musl@3.58.0':
+  '@fallow-cli/linux-arm64-musl@3.59.0':
     optional: true
 
-  '@fallow-cli/linux-x64-gnu@3.58.0':
+  '@fallow-cli/linux-x64-gnu@3.59.0':
     optional: true
 
-  '@fallow-cli/linux-x64-musl@3.58.0':
+  '@fallow-cli/linux-x64-musl@3.59.0':
     optional: true
 
-  '@fallow-cli/win32-arm64-msvc@3.58.0':
+  '@fallow-cli/win32-arm64-msvc@3.59.0':
     optional: true
 
-  '@fallow-cli/win32-x64-msvc@3.58.0':
+  '@fallow-cli/win32-x64-msvc@3.59.0':
     optional: true
 
   '@hono/node-server@2.1.11(hono@4.13.16)':
@@ -3250,7 +3250,7 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  devtools-protocol@0.0.1775685: {}
+  devtools-protocol@0.0.1777173: {}
 
   dunder-proto@1.0.1:
     dependencies:
@@ -3274,10 +3274,10 @@ snapshots:
 
   encodeurl@2.0.0: {}
 
-  enhanced-resolve@5.27.0:
+  enhanced-resolve@5.27.3:
     dependencies:
       graceful-fs: 4.2.11
-      tapable: 2.3.3
+      tapable: 2.3.4
 
   entities@9.0.0: {}
 
@@ -3497,18 +3497,18 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  fallow@3.58.0:
+  fallow@3.59.0:
     dependencies:
       detect-libc: 2.1.2
     optionalDependencies:
-      '@fallow-cli/darwin-arm64': 3.58.0
-      '@fallow-cli/darwin-x64': 3.58.0
-      '@fallow-cli/linux-arm64-gnu': 3.58.0
-      '@fallow-cli/linux-arm64-musl': 3.58.0
-      '@fallow-cli/linux-x64-gnu': 3.58.0
-      '@fallow-cli/linux-x64-musl': 3.58.0
-      '@fallow-cli/win32-arm64-msvc': 3.58.0
-      '@fallow-cli/win32-x64-msvc': 3.58.0
+      '@fallow-cli/darwin-arm64': 3.59.0
+      '@fallow-cli/darwin-x64': 3.59.0
+      '@fallow-cli/linux-arm64-gnu': 3.59.0
+      '@fallow-cli/linux-arm64-musl': 3.59.0
+      '@fallow-cli/linux-x64-gnu': 3.59.0
+      '@fallow-cli/linux-x64-musl': 3.59.0
+      '@fallow-cli/win32-arm64-msvc': 3.59.0
+      '@fallow-cli/win32-x64-msvc': 3.59.0
 
   fast-deep-equal@3.1.3: {}
 
@@ -3824,12 +3824,12 @@ snapshots:
       '@isaacs/nonrecursive-glob-match': 1.1.0
       brace-expansion: 5.0.12
 
-  minimizer-webpack-plugin@5.14.0(esbuild@0.28.2)(webpack@5.113.0(esbuild@0.28.2)):
+  minimizer-webpack-plugin@5.16.2(esbuild@0.28.2)(webpack@5.114.0(esbuild@0.28.2)):
     dependencies:
       jest-worker: 27.5.1
-      schema-utils: 4.8.3(webpack@5.113.0(esbuild@0.28.2))
+      schema-utils: 4.8.7(webpack@5.114.0(esbuild@0.28.2))
       terser: 5.51.4
-      webpack: 5.113.0(esbuild@0.28.2)
+      webpack: 5.114.0(esbuild@0.28.2)
     optionalDependencies:
       esbuild: 0.28.2
 
@@ -3975,14 +3975,14 @@ snapshots:
 
   sax@1.6.1: {}
 
-  schema-utils@4.8.3(webpack@5.113.0(esbuild@0.28.2)):
+  schema-utils@4.8.7(webpack@5.114.0(esbuild@0.28.2)):
     dependencies:
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       ajv-keywords: 5.1.0(ajv@8.20.0)
     optionalDependencies:
-      webpack: 5.113.0(esbuild@0.28.2)
+      webpack: 5.114.0(esbuild@0.28.2)
 
   semver@7.8.5: {}
 
@@ -4093,9 +4093,9 @@ snapshots:
     dependencies:
       has-flag: 4.0.0
 
-  tapable@2.3.3: {}
-
   tapable@2.3.4: {}
+
+  tapable@2.3.6: {}
 
   terser@5.51.4:
     dependencies:
@@ -4219,9 +4219,9 @@ snapshots:
     dependencies:
       graceful-fs: 4.2.11
 
-  webpack-sources@3.7.1: {}
+  webpack-sources@3.8.0: {}
 
-  webpack@5.113.0(esbuild@0.28.2):
+  webpack@5.114.0(esbuild@0.28.2):
     dependencies:
       '@types/estree': 1.0.9
       '@types/json-schema': 7.0.15
@@ -4230,15 +4230,15 @@ snapshots:
       '@webassemblyjs/wasm-parser': 1.14.1
       browserslist: 4.29.5
       chrome-trace-event: 1.0.4
-      enhanced-resolve: 5.27.0
+      enhanced-resolve: 5.27.3
       events: 3.3.0
       graceful-fs: 4.2.11
       mime-db: 1.54.0
-      minimizer-webpack-plugin: 5.14.0(esbuild@0.28.2)(webpack@5.113.0(esbuild@0.28.2))
-      schema-utils: 4.8.3(webpack@5.113.0(esbuild@0.28.2))
-      tapable: 2.3.4
+      minimizer-webpack-plugin: 5.16.2(esbuild@0.28.2)(webpack@5.114.0(esbuild@0.28.2))
+      schema-utils: 4.8.7(webpack@5.114.0(esbuild@0.28.2))
+      tapable: 2.3.6
       watchpack: 2.6.4
-      webpack-sources: 3.7.1
+      webpack-sources: 3.8.0
     transitivePeerDependencies:
       - '@minify-html/node'
       - '@napi-rs/image'

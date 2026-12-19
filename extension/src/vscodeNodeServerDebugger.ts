@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { readFile, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -6,7 +7,9 @@ import type { DebugProtocol } from '@vscode/debugprotocol'
 import * as vscode from 'vscode'
 
 import { BUN_INSPECTOR_BOOTSTRAP } from './bunInspectorBootstrapPath'
+import { BUN_SCRIPT_BOOTSTRAP } from './bunScriptBootstrapPath'
 import {
+  BUN_SCRIPT_CDP_PAUSE_SETTLE_MS,
   NODE_REPLAY_DEBUG_CAPTURE_TIMEOUT_MS,
   NODE_REPLAY_DEBUG_MAX_DEPTH,
   NODE_REPLAY_DEBUG_MAX_FRAMES,
@@ -18,6 +21,7 @@ import {
 } from './constants'
 import { StudyError } from './errors'
 import type {
+  BunScriptGateOutcome,
   NodeServerArmedStop,
   NodeServerDebugger,
   NodeServerDebuggerHandlers,
@@ -31,6 +35,10 @@ import {
   OwnedBreakpointMovedError,
   OwnedRepositoryBreakpoint,
 } from './ownedRepositoryBreakpoint'
+import {
+  bunScriptHoldReachedExpression,
+  bunScriptHoldReleaseExpression,
+} from './runtimeSupport/bunScriptHold'
 import { codebookStopLedger } from './runtimeSupport/codebookStopLedger'
 import { NODE_REQUEST_CONTEXT_PRELOAD } from './runtimeSupport/nodeRequestContextPath'
 import { awaitResponse } from './runtimeSupport/utils/awaitResponse'
@@ -39,6 +47,15 @@ import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import { bindOwnedNodeTestDebugSession } from './utils/bindOwnedNodeTestDebugSession'
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
+import {
+  bunScriptGateUrls,
+  installBunScriptGateBreakpoints,
+  isPositiveBunScriptGateHit,
+  matchPromotedGateDeclaredStop,
+  removeBunScriptGateBreakpoints,
+  type BunScriptGateCdp,
+} from './utils/bunScriptEntryGate'
+import { canonicalFsPath } from './utils/canonicalFsPath'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
 import { inspectNodeTestVariables } from './utils/inspectNodeTestVariables'
 import { isArmingDeadline } from './utils/isArmingDeadline'
@@ -107,6 +124,7 @@ type OwnedStopPlace = {
   file: string
   line: number
   column?: number
+  declaredColumn?: number
 }
 
 /** One `pause` request of the editor (the learner's Pause), until the first stop after its acceptance settles it. */
@@ -119,6 +137,16 @@ type LearnerPauseRequest = {
   /** The token of the stop that arrived while the request was unanswered and is taken as the one the request asked for: the adapter's answer, accepted or refused, then ends the request, and the stop stays held until it runs on. */
   settledByStopToken?: number
 }
+
+/** One paused state held at the Bun script temporary CDP entry gate between `prepareBunScriptGate` and `releaseBunScriptGate`. */
+type PendingBunScriptGate = {
+  stop: NativeStop
+  trace: StackBody
+  gateOwned: boolean
+}
+
+/** Evaluated on the bound Bun process once its pre-entry hold reports reached, to confirm `process.cwd()` before releasing. */
+const BUN_SCRIPT_WORKING_FOLDER_EXPRESSION = 'process.cwd()'
 
 /** A declared stop with the owned breakpoint that arms it. */
 type ArmedStop = {
@@ -167,11 +195,21 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private entryToken?: number
   /** The runtime the attach named: a Bun launch maps Bun's source-map paths and copies its function scopes, which arrive as closures, into history. */
   private runtime: 'node' | 'bun' = 'node'
+  /** True only for a `node-script` `loader: "bun"` attach; keeps `node-server` `loader: "bun"` attach options unchanged. */
+  private bunScriptMode = false
+  /** Prepared Bun script gate pause held while declared stops are armed and verified before release. */
+  private pendingBunScriptGate?: PendingBunScriptGate
+  /** Captures the exact first DAP `stopped` event on the bound session after `dispatchBunScriptHoldRelease`, immune to `sessionStops` splicing. */
+  private bunScriptGateCapture?: { sessionId: string; firstStop?: NativeStop }
   private nextToken = 0
   private classification: Promise<void> = Promise.resolve()
   /** The classifications that wait for the answer to a learner Continue their window verdict rests on; each is woken by every answer ({@link reconcileProvisionalWindows}). */
   private readonly resumeAnswerWaiters = new Set<() => void>()
   private releaseBegun = false
+  /** True while `vscode.debug.startDebugging(...)` is awaiting VS Code session creation; keeps tracker/termination alive until `attach()` finishes its abort cleanup. */
+  private attachInFlight = false
+  private trackersDisposed = false
+  private primaryReleaseCompleted = false
   private readonly releaser = new SharedAttempt(() => this.releaseOwned())
   /** The one retirement of the owned breakpoints that every caller joins: the response and the capture budget may both end the request's stops, and the adapter confirms each removal once. */
   private readonly retirer = new SharedAttempt(() => this.retireOwnedStops())
@@ -183,6 +221,17 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     this.tracker = vscode.debug.registerDebugAdapterTrackerFactory('*', {
       createDebugAdapterTracker: (session) => {
         if (!this.owns(session)) return
+        // If release already started while `startDebugging` was in flight, track the late session until stopDebugging succeeds or termination fires so failed stops remain retryable by cleanup.
+        if (this.releaseBegun) {
+          this.active.set(session.id, session)
+          void Promise.resolve(vscode.debug.stopDebugging(session)).then(
+            () => {
+              this.active.delete(session.id)
+            },
+            () => undefined,
+          )
+          return
+        }
         this.active.set(session.id, session)
         this.input.record('node-server.session-started', {
           sessionId: session.id,
@@ -335,26 +384,13 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     }
   }
 
-  /** The adapter reports a stop: it is remembered, and reported to the run once the entry pause is released. */
-  private onStopped(
+  /** Snapshots the arrival-time facts of one DAP `stopped` event into a {@link NativeStop}. */
+  private buildNativeStop(
     session: vscode.DebugSession,
+    sequence: number,
     body: DebugProtocol.StoppedEvent['body'],
-  ): void {
-    // A stop that names no thread cannot be read or told from the learner's: the whole session stays the learner's.
-    if (!Number.isInteger(body.threadId)) {
-      this.holdStopOfUnknownThread(session, body)
-      return
-    }
-    // Each stop gets the next number, so a classification never answers a later stop.
-    const sequence = ++this.nextToken
-    const threads =
-      this.pausedThreads.get(session.id) ?? new Map<number, number>()
-    // A thread that stops again ran on in between: its earlier stop is no pause any more, whatever its stack read or capture was about to say.
-    this.supersedeEarlierStop(body.threadId!, threads)
-    // The thread's newest stop is the only pause a resume may still name.
-    threads.set(body.threadId!, sequence)
-    this.pausedThreads.set(session.id, threads)
-    const stop: NativeStop = {
+  ): NativeStop {
+    return {
       token: sequence,
       sessionId: session.id,
       threadId: body.threadId!,
@@ -375,6 +411,28 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         : {}),
       ownedHits: this.ownedHitsNow(session, body.hitBreakpointIds),
     }
+  }
+
+  /** The adapter reports a stop: it is remembered, and reported to the run once the entry pause is released. */
+  private onStopped(
+    session: vscode.DebugSession,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): void {
+    // A stop that names no thread cannot be read or told from the learner's: the whole session stays the learner's.
+    if (!Number.isInteger(body.threadId)) {
+      this.holdStopOfUnknownThread(session, body)
+      return
+    }
+    // Each stop gets the next number, so a classification never answers a later stop.
+    const sequence = ++this.nextToken
+    const threads =
+      this.pausedThreads.get(session.id) ?? new Map<number, number>()
+    // A thread that stops again ran on in between: its earlier stop is no pause any more, whatever its stack read or capture was about to say.
+    this.supersedeEarlierStop(body.threadId!, threads)
+    // The thread's newest stop is the only pause a resume may still name.
+    threads.set(body.threadId!, sequence)
+    this.pausedThreads.set(session.id, threads)
+    const stop = this.buildNativeStop(session, sequence, body)
     // The first stop after an accepted learner `pause` request is the learner's, whatever its reason; its run-on reopens the request window.
     // A stop that arrives while a Pause is still unanswered stays the learner's too, and settles that request: when the adapter then refuses the Pause (the thread was already stopped) or accepts it, the stop is the one held, so it keeps the window closed until it runs on and no second stop is awaited.
     if (
@@ -385,6 +443,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       this.learnerPauseStops.set(stop.token, stop)
     }
     this.sessionStops.push(stop)
+    this.recordBunScriptGateArrival(stop)
     this.input.record('node-server.dap-stopped', {
       sessionId: session.id,
       threadId: stop.threadId,
@@ -397,6 +456,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       return
     }
     this.enqueueClassification(stop)
+  }
+
+  /** Records the exact first post-release stop on the bound session for `prepareBunScriptGate`, independent of `sessionStops` splicing. */
+  private recordBunScriptGateArrival(stop: NativeStop): void {
+    if (
+      this.bunScriptGateCapture &&
+      this.bunScriptGateCapture.firstStop === undefined &&
+      stop.sessionId === this.bunScriptGateCapture.sessionId
+    )
+      this.bunScriptGateCapture.firstStop = stop
   }
 
   /**
@@ -924,6 +993,26 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
 
   // ---------------------------------------------------------------- attach
 
+  /** Builds the `skipFiles` list for `attach`, adding `bunScriptBootstrap.mjs` only for Bun script mode so `node-server` attach options stay unchanged. */
+  private attachSkipFiles(): string[] {
+    return this.bunScriptMode
+      ? [...SKIPPED_FILES, BUN_SCRIPT_BOOTSTRAP]
+      : SKIPPED_FILES
+  }
+
+  /** Builds Bun `sourceMapPathOverrides` for `attach`, adding the workspace override only for Bun script mode so `node-server` attach options stay unchanged. */
+  private attachSourceMapPathOverrides(
+    packageRoot: string,
+    workspace: string,
+  ): Record<string, string> | undefined {
+    if (this.runtime !== 'bun') return undefined
+    if (!this.bunScriptMode) return { '/*': `${packageRoot}/*` }
+    return {
+      '/*': `${packageRoot}/*`,
+      [`${workspace}/*`]: `${workspace}/./*`,
+    }
+  }
+
   async attach(input: {
     endpoint: string
     packageRoot: string
@@ -931,49 +1020,84 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     processGroup: number
     signal: AbortSignal
     runtime?: 'node' | 'bun'
+    bunScriptMode?: boolean
   }): Promise<void> {
     const { workspace, runId } = this.input
-    this.runtime = input.runtime ?? 'node'
-    const started = await vscode.debug.startDebugging(
-      vscode.workspace.getWorkspaceFolder(vscode.Uri.file(workspace)),
-      {
-        name: this.name,
-        type: 'pwa-node',
-        request: 'attach',
-        websocketAddress: input.endpoint,
-        cwd: workspace,
-        restart: false,
-        autoAttachChildProcesses: false,
-        continueOnAttach: false,
-        sourceMaps: true,
-        // Codebook's preload and bootstrap frames sit between the learner's frames as Node's internals do: skipped alike.
-        skipFiles: SKIPPED_FILES,
-        // Bun's inline source maps name each file from the folder Bun started in (`/src/index.ts`), which is the package root's real path.
-        ...(this.runtime === 'bun'
-          ? { sourceMapPathOverrides: { '/*': `${input.packageRoot}/*` } }
-          : {}),
-        internalConsoleOptions: 'neverOpen',
-        timeout: NODE_TEST_ATTACH_TIMEOUT_MS,
-      },
-      // The editor would save the learner's modified documents as the session starts; a learner's document is saved by the learner alone.
-      { suppressSaveBeforeStart: true },
-    )
+    if (this.releaseBegun)
+      throw new Error(
+        'The debugger release already began, so attach was aborted.',
+      )
     input.signal.throwIfAborted()
+    this.runtime = input.runtime ?? 'node'
+    this.bunScriptMode = this.runtime === 'bun' && input.bunScriptMode === true
+    const sourceMapPathOverrides = this.attachSourceMapPathOverrides(
+      input.packageRoot,
+      workspace,
+    )
+    let started = false
+    this.attachInFlight = true
+    try {
+      started = await vscode.debug.startDebugging(
+        vscode.workspace.getWorkspaceFolder(vscode.Uri.file(workspace)),
+        {
+          name: this.name,
+          type: 'pwa-node',
+          request: 'attach',
+          websocketAddress: input.endpoint,
+          cwd: workspace,
+          restart: false,
+          autoAttachChildProcesses: false,
+          continueOnAttach: false,
+          sourceMaps: true,
+          // Codebook's preload and bootstrap frames sit between the learner's frames as Node's internals do: skipped alike.
+          skipFiles: this.attachSkipFiles(),
+          // Bun's inline source maps name each file from the folder Bun started in (`/src/index.ts`), which is the package root's real path.
+          ...(sourceMapPathOverrides ? { sourceMapPathOverrides } : {}),
+          internalConsoleOptions: 'neverOpen',
+          timeout: NODE_TEST_ATTACH_TIMEOUT_MS,
+        },
+        // The editor would save the learner's modified documents as the session starts; a learner's document is saved by the learner alone.
+        { suppressSaveBeforeStart: true },
+      )
+    } finally {
+      this.attachInFlight = false
+    }
+    if (this.releaseBegun || input.signal.aborted) {
+      await this.cleanupAbortedAttach(input.signal)
+      throw new Error(
+        'The debugger release already began, so attach was aborted.',
+      )
+    }
     if (!started)
       throw new Error('The native Node debugger refused the owned attach.')
+    const attachSignal = AbortSignal.any([this.abort.signal, input.signal])
     this.bound = await waitUntil(
-      () => this.bindFirstOwnedSession(input, runId),
+      () =>
+        this.bindFirstOwnedSession({ ...input, signal: attachSignal }, runId),
       'owned native Node server debugger',
       NODE_TEST_ATTACH_TIMEOUT_MS,
-      input.signal,
+      attachSignal,
     )
+    if (this.releaseBegun) {
+      this.bound.cdp.close()
+      throw new Error(
+        'The debugger release already began, so attach was aborted.',
+      )
+    }
     if (this.bound.identity.pid !== input.pid)
       throw new Error(
         'The debugger attached to another process than the launched server.',
       )
   }
 
-  /** Binds the first session of this run whose inspector belongs to the launched server; a session that does not match yet is tried again. */
+  /** Stops any sessions created while `startDebugging` was in flight and disposes deferred trackers if `release()` already ran. */
+  private async cleanupAbortedAttach(signal: AbortSignal): Promise<void> {
+    await this.stopActiveSessions(true)
+    if (this.releaseBegun) this.disposeTrackers()
+    signal.throwIfAborted()
+  }
+
+  /** Binds the first session of this run whose inspector belongs to the launched server; closes CDP immediately if aborted during bind. */
   private async bindFirstOwnedSession(
     input: { packageRoot: string; processGroup: number; signal: AbortSignal },
     runId: string,
@@ -982,7 +1106,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       // A session without a parent is taken as js-debug's target-less attach root and never asked (its requestCDPProxy never answers).
       if (!isDebugTargetSession(session)) continue
       try {
-        return await bindOwnedNodeTestDebugSession(
+        const bound = await bindOwnedNodeTestDebugSession(
           session,
           runId,
           input.packageRoot,
@@ -991,8 +1115,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
           (sessionId) => this.assertActive(sessionId),
           this.name,
         )
+        if (this.releaseBegun || input.signal.aborted) {
+          bound.cdp.close()
+          input.signal.throwIfAborted()
+          throw new Error(
+            'The debugger release already began, so bind was aborted.',
+          )
+        }
+        return bound
       } catch (error) {
-        if (input.signal.aborted) throw error
+        if (input.signal.aborted || this.releaseBegun) throw error
       }
     }
     return undefined
@@ -1004,6 +1136,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     stops: NodeServerStopTarget[],
     signal: AbortSignal,
   ): Promise<NodeServerArmedStop[]> {
+    signal.throwIfAborted()
+    if (this.releaseBegun)
+      throw new Error(
+        'The debugger release already began, so declared stops were not armed.',
+      )
     const session = this.boundSession()
     // Every stop is requested before any acknowledgement is awaited.
     this.armed = stops.map((target) => ({
@@ -1195,6 +1332,512 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         'the entry continuation',
         signal,
       )
+  }
+
+  /** Evaluates one expression quietly over the bound CDP proxy, returning its primitive value or `undefined` when it threw. */
+  private async evaluateQuietlyOnBoundCdp(
+    cdp: BunScriptGateCdp,
+    expression: string,
+    signal: AbortSignal,
+  ): Promise<unknown> {
+    const answer = await untilAborted(
+      cdp.requestQuietly('Runtime.evaluate', {
+        expression,
+        returnByValue: true,
+      }),
+      signal,
+    )
+    return answer && !answer.exceptionDetails ? answer.result.value : undefined
+  }
+
+  /** Waits for `bunScriptBootstrap.mjs` to install its hold global and confirms `process.cwd()` still matches the verified `packageRoot`. */
+  private async waitForBunScriptHoldAndFolder(
+    bound: NonNullable<VscodeNodeServerDebugger['bound']>,
+    holdToken: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const reachedExpression = bunScriptHoldReachedExpression(holdToken)
+    await waitUntil(
+      async () => {
+        this.assertActive(bound.session.id)
+        return (await this.evaluateQuietlyOnBoundCdp(
+          bound.cdp,
+          reachedExpression,
+          signal,
+        )) === true
+          ? true
+          : undefined
+      },
+      'the Bun script pre-entry hold',
+      NODE_TEST_ATTACH_TIMEOUT_MS,
+      signal,
+    )
+    const folder = await this.evaluateQuietlyOnBoundCdp(
+      bound.cdp,
+      BUN_SCRIPT_WORKING_FOLDER_EXPRESSION,
+      signal,
+    )
+    if (typeof folder !== 'string')
+      throw new Error(
+        'The Bun script process named no working folder at its pre-entry hold, so Codebook did not run the script.',
+      )
+    const canonicalFolder = await realpath(folder).catch(() => resolve(folder))
+    if (canonicalFolder !== bound.identity.workspace)
+      throw new Error(
+        'The Bun script process changed its working folder before release, so Codebook did not run the script.',
+      )
+    return folder
+  }
+
+  /** Waits for the exact first DAP `stopped` event captured after releasing the pre-entry hold, or for the bound session to terminate (never treating `releaseBegun` as natural exit). */
+  private awaitFirstGateStopOrEnd(
+    capture: { sessionId: string; firstStop?: NativeStop },
+    signal: AbortSignal,
+  ): Promise<{ kind: 'stopped'; stop: NativeStop } | { kind: 'ended' }> {
+    return waitUntil(
+      () => {
+        if (capture.firstStop)
+          return { kind: 'stopped' as const, stop: capture.firstStop }
+        if (this.releaseBegun) return undefined
+        if (this.boundSessionEnded()) return { kind: 'ended' as const }
+        return undefined
+      },
+      'the entry gate of the Bun script',
+      NODE_TEST_ATTACH_TIMEOUT_MS,
+      signal,
+    )
+  }
+
+  /** Reads the paused stack during Bun script gate preparation under both the debugger abort and preparation signal. */
+  private async readStackForGate(
+    session: vscode.DebugSession,
+    stop: NativeStop,
+    signal: AbortSignal,
+  ): Promise<StackBody> {
+    const combinedSignal = AbortSignal.any([this.abort.signal, signal])
+    try {
+      return (await awaitResponse(
+        session.customRequest('stackTrace', {
+          threadId: stop.threadId,
+          startFrame: 0,
+          levels: NODE_REPLAY_DEBUG_MAX_FRAMES,
+        }),
+        'the Bun script entry gate stack',
+        combinedSignal,
+      )) as StackBody
+    } catch (error) {
+      if (combinedSignal.aborted) throw error
+      this.input.record('node-server.debugger-error', {
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return { stackFrames: [] }
+    }
+  }
+
+  /** Tells whether a DAP stop and its post-release CDP pause evidence come exclusively from Codebook's temporary gate breakpoints with no CDP resume or learner Pause pending. */
+  private hasExclusiveGateEvidence(
+    sessionId: string,
+    stop: NativeStop,
+    cdpPauses: readonly { hitBreakpoints?: string[] }[],
+    cdpResumed: boolean,
+    installedGateIds: ReadonlySet<string>,
+  ): boolean {
+    if (
+      cdpResumed ||
+      stop.reason !== 'breakpoint' ||
+      Boolean(stop.hitBreakpointIds?.length) ||
+      Boolean(stop.learnerRequested) ||
+      this.learnerHoldsPause(sessionId)
+    )
+      return false
+    return (
+      cdpPauses.length === 1 &&
+      isPositiveBunScriptGateHit(cdpPauses[0]?.hitBreakpoints, installedGateIds)
+    )
+  }
+
+  /** Positively verifies that the gate pause came exclusively from Codebook's temporary CDP `0:0` breakpoints with a readable top frame and no learner pause or breakpoint at that place. */
+  private isVerifiedBunScriptGatePause(
+    sessionId: string,
+    stop: NativeStop,
+    trace: StackBody,
+    cdpPauses: readonly { hitBreakpoints?: string[] }[],
+    cdpResumed: boolean,
+    installedGateIds: ReadonlySet<string>,
+  ): boolean {
+    if (
+      !this.hasExclusiveGateEvidence(
+        sessionId,
+        stop,
+        cdpPauses,
+        cdpResumed,
+        installedGateIds,
+      )
+    )
+      return false
+    const topFrame = trace.stackFrames[0]
+    if (!topFrame?.source?.path) return false
+    return !this.learnerHeldBreakpointAt(
+      stop,
+      topFrame.source.path,
+      topFrame.line,
+    )
+  }
+
+  /** Releases the pre-entry hold atomically after validating `process.cwd()`; returns `'ended'` if the target disconnected/ended cleanly after dispatch, and invokes `onHoldReleaseNotExecuted` on explicit non-release. */
+  private async dispatchBunScriptHoldRelease(
+    bound: NonNullable<VscodeNodeServerDebugger['bound']>,
+    holdToken: string,
+    confirmedFolder: string,
+    signal: AbortSignal,
+    onHoldReleaseDispatched: () => void,
+    onHoldReleaseNotExecuted?: () => void,
+  ): Promise<'released' | 'ended'> {
+    signal.throwIfAborted()
+    this.assertActive(bound.session.id)
+    this.assertSourcesUnchanged()
+    onHoldReleaseDispatched()
+    let releaseResult: unknown
+    try {
+      releaseResult = await this.evaluateQuietlyOnBoundCdp(
+        bound.cdp,
+        bunScriptHoldReleaseExpression(holdToken, confirmedFolder),
+        signal,
+      )
+    } catch (error) {
+      if (
+        !signal.aborted &&
+        !this.releaseBegun &&
+        (this.boundSessionEnded() || bound.cdp.closed === true)
+      )
+        return 'ended'
+      throw error
+    }
+    if (typeof releaseResult === 'string') {
+      onHoldReleaseNotExecuted?.()
+      throw new Error(
+        'The Bun script process changed its working folder before release, so Codebook did not run the script.',
+      )
+    }
+    if (releaseResult !== true) {
+      onHoldReleaseNotExecuted?.()
+      throw new Error(
+        'The Bun script bootstrap held no active pre-entry hold for this run, so Codebook did not run the script.',
+      )
+    }
+    return 'released'
+  }
+
+  /** Waits briefly for an in-flight CDP `Debugger.paused` event when DAP `stopped` arrived first, then removes every temporary gate breakpoint, checks the pause is still current, and reads its stack. */
+  private async inspectBunScriptGatePause(
+    bound: NonNullable<VscodeNodeServerDebugger['bound']>,
+    stop: NativeStop,
+    cdpState: {
+      pauses: readonly { hitBreakpoints?: string[] }[]
+      resumed: boolean
+    },
+    installedGateIds: readonly string[],
+    signal: AbortSignal,
+  ): Promise<PendingBunScriptGate> {
+    if (cdpState.pauses.length === 0)
+      await this.waitForInFlightCdpPause(cdpState.pauses, stop, signal)
+    await removeBunScriptGateBreakpoints(bound.cdp, installedGateIds, signal)
+    bound.cdp.close()
+    this.assertGatePauseCurrent(bound.session.id, stop, signal)
+    const trace = await this.readStackForGate(bound.session, stop, signal)
+    this.assertGatePauseCurrent(bound.session.id, stop, signal)
+    const gateOwned = this.isVerifiedBunScriptGatePause(
+      bound.session.id,
+      stop,
+      trace,
+      cdpState.pauses,
+      cdpState.resumed,
+      new Set(installedGateIds),
+    )
+    return { stop, trace, gateOwned }
+  }
+
+  /** Waits up to {@link BUN_SCRIPT_CDP_PAUSE_SETTLE_MS} for an in-flight CDP `Debugger.paused` event; swallows only its own settle timeout while propagating cancellation. */
+  private async waitForInFlightCdpPause(
+    cdpPauses: readonly { hitBreakpoints?: string[] }[],
+    stop: NativeStop,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await waitUntil(
+      () =>
+        cdpPauses.length > 0 ||
+        this.boundSessionEnded() ||
+        !this.isGatePauseStillCurrent(stop)
+          ? true
+          : undefined,
+      'the Bun script CDP gate pause',
+      BUN_SCRIPT_CDP_PAUSE_SETTLE_MS,
+      signal,
+    ).catch((error: unknown) => {
+      if (signal.aborted) throw error
+    })
+  }
+
+  /** Tells whether a gate pause is still its thread's newest pause with no in-flight learner continue/step covering it. */
+  private isGatePauseStillCurrent(stop: NativeStop): boolean {
+    return (
+      this.isNewestPausedStop(stop) &&
+      this.pendingResumes.coveringRequestSeqs(stop.sessionId, stop).length === 0
+    )
+  }
+
+  /** Verifies cancellation, session liveness (including DAP `terminated`), and that the captured gate pause is still current with no learner resume/step in flight. */
+  private assertGatePauseCurrent(
+    sessionId: string,
+    stop: NativeStop,
+    signal: AbortSignal,
+  ): void {
+    signal.throwIfAborted()
+    this.assertActive(sessionId)
+    if (this.boundSessionEnded())
+      throw new Error(
+        'The Bun script debug session already ended, so the entry pause is no longer current.',
+      )
+    if (!this.isGatePauseStillCurrent(stop))
+      throw new Error(
+        'The Bun script entry pause is no longer current, so preparation cannot continue.',
+      )
+  }
+
+  async prepareBunScriptGate(input: {
+    holdToken: string
+    entryFile: string
+    stopFiles: string[]
+    signal: AbortSignal
+    beforeHoldRelease?: (signal: AbortSignal) => Promise<void>
+    onHoldReleaseDispatched: () => void
+    onHoldReleaseNotExecuted?: () => void
+    onGatePaused?: () => void
+  }): Promise<BunScriptGateOutcome> {
+    const bound = this.bound
+    if (!bound) throw new Error('The debugger is not attached yet.')
+    this.pendingBunScriptGate = undefined
+    const gateSignal = AbortSignal.any([this.abort.signal, input.signal])
+    // Close the bound CDP proxy immediately on abort so in-flight requests reject promptly instead of stalling Stop.
+    const closeOnAbort = (): void => {
+      bound.cdp.close()
+    }
+    if (gateSignal.aborted) {
+      closeOnAbort()
+      gateSignal.throwIfAborted()
+    }
+    gateSignal.addEventListener('abort', closeOnAbort, { once: true })
+    const cdpState = {
+      collecting: false,
+      pauses: [] as Array<{ hitBreakpoints?: string[] }>,
+      resumed: false,
+    }
+    bound.cdp.on('Debugger.paused', (params) => {
+      if (cdpState.collecting)
+        cdpState.pauses.push({ hitBreakpoints: params.hitBreakpoints })
+    })
+    bound.cdp.on('Debugger.resumed', () => {
+      if (cdpState.collecting) cdpState.resumed = true
+    })
+    try {
+      const confirmedFolder = await this.waitForBunScriptHoldAndFolder(
+        bound,
+        input.holdToken,
+        gateSignal,
+      )
+      await untilAborted(
+        bound.cdp.subscribe(['Debugger.paused', 'Debugger.resumed']),
+        gateSignal,
+      )
+      const installedGateIds = await installBunScriptGateBreakpoints(
+        bound.cdp,
+        bunScriptGateUrls(input.entryFile, input.stopFiles),
+        gateSignal,
+      )
+      await input.beforeHoldRelease?.(gateSignal)
+      gateSignal.throwIfAborted()
+      const capture: { sessionId: string; firstStop?: NativeStop } = {
+        sessionId: bound.session.id,
+      }
+      this.bunScriptGateCapture = capture
+      cdpState.collecting = true
+      const releaseStatus = await this.dispatchBunScriptHoldRelease(
+        bound,
+        input.holdToken,
+        confirmedFolder,
+        gateSignal,
+        input.onHoldReleaseDispatched,
+        input.onHoldReleaseNotExecuted,
+      )
+      if (releaseStatus === 'ended') {
+        if (capture.firstStop) {
+          // A gate stop was already captured before the session/CDP ended: exit natural-exit mode and fail preparation rather than dropping the pause.
+          input.onGatePaused?.()
+          throw new Error(
+            'The debug session or CDP connection ended just as the Bun script entry gate paused.',
+          )
+        }
+        return { outcome: 'ended' }
+      }
+      const awaited = await this.awaitFirstGateStopOrEnd(capture, gateSignal)
+      if (awaited.kind === 'ended') return { outcome: 'ended' }
+      // Notify immediately on gate capture (before stack/remove awaits) so the owner suspends runningTime and exits natural-exit mode.
+      input.onGatePaused?.()
+      this.pendingBunScriptGate = await this.inspectBunScriptGatePause(
+        bound,
+        awaited.stop,
+        cdpState,
+        installedGateIds,
+        gateSignal,
+      )
+      return { outcome: 'paused' }
+    } finally {
+      cdpState.collecting = false
+      this.bunScriptGateCapture = undefined
+      gateSignal.removeEventListener('abort', closeOnAbort)
+      bound.cdp.close()
+    }
+  }
+
+  /** Continues a proven Bun script entry-gate pause with the same stale-stop, session-ended, pending-learner-resume, and other-thread protections as {@link resume}. */
+  private async continueGateStop(
+    session: vscode.DebugSession,
+    stop: NativeStop,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (this.boundSessionEnded() || !this.isGatePauseStillCurrent(stop))
+      throw new Error(
+        'The Bun script entry pause is no longer current, so Codebook did not continue it.',
+      )
+    const isAnotherThreadPaused = this.isAnotherThreadPaused(stop)
+    if (isAnotherThreadPaused && !this.singleThreadSessions.has(session.id)) {
+      this.enqueueClassification(stop)
+      return
+    }
+    await awaitResponse(
+      session.customRequest('continue', {
+        threadId: stop.threadId,
+        ...(isAnotherThreadPaused ? { singleThread: true } : {}),
+      }),
+      'the entry gate continuation',
+      AbortSignal.any([this.abort.signal, signal]),
+    )
+  }
+
+  /** Hands any other still-paused stops collected during Bun script preparation to ordinary classification. */
+  private enqueueOtherPausedStops(excludeToken: number): void {
+    for (const candidate of this.sessionStops)
+      if (
+        candidate.token !== excludeToken &&
+        this.isNewestPausedStop(candidate)
+      )
+        this.enqueueClassification(candidate)
+  }
+
+  /** Promotes, holds, or continues a positively owned Bun script entry-gate pause against the freshly verified declared stops. */
+  private async settleOwnedBunScriptGate(
+    session: vscode.DebugSession,
+    stop: NativeStop,
+    trace: StackBody,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const topFrame = trace.stackFrames[0]
+    const promotion = topFrame
+      ? matchPromotedGateDeclaredStop(topFrame, this.ownedPlacesNow(session))
+      : { kind: 'none' as const }
+    if (promotion.kind === 'unique') {
+      this.enqueuePromotedGateStop(stop, trace, promotion.declaredStopIndex)
+      return
+    }
+    if (promotion.kind === 'ambiguous') {
+      this.enqueueClassification(stop)
+      return
+    }
+    this.entryToken = stop.token
+    await this.continueGateStop(session, stop, signal)
+  }
+
+  async releaseBunScriptGate(
+    signal: AbortSignal,
+    options?: { onBeforeRelease?: () => void },
+  ): Promise<void> {
+    const pending = this.pendingBunScriptGate
+    this.pendingBunScriptGate = undefined
+    if (!pending)
+      throw new Error(
+        'The Bun script debugger has no prepared entry gate to release.',
+      )
+    const gateSignal = AbortSignal.any([this.abort.signal, signal])
+    const session = this.boundSession()
+    this.assertGatePauseCurrent(session.id, pending.stop, gateSignal)
+    this.assertSourcesUnchanged()
+    // Run final binding recheck and open the run window only after gate liveness and source checks pass.
+    options?.onBeforeRelease?.()
+    this.entryReleased = true
+    this.enqueueOtherPausedStops(pending.stop.token)
+    if (!pending.gateOwned || this.learnerHoldsPause(session.id)) {
+      this.enqueueClassification(pending.stop)
+      return
+    }
+    await this.settleOwnedBunScriptGate(
+      session,
+      pending.stop,
+      pending.trace,
+      gateSignal,
+    )
+  }
+
+  /**
+   * Explicitly promotes a positively identified Bun script entry-gate pause to its single matching freshly verified declared stop through `onArrival`, `codebookStopLedger`, `livePauses`, and `onPause`, leaving ordinary arrival-time classification unchanged.
+   */
+  private enqueuePromotedGateStop(
+    stop: NativeStop,
+    trace: StackBody,
+    declaredStopIndex: number,
+  ): void {
+    const session = this.active.get(stop.sessionId)
+    if (!session || session.id !== this.bound?.session.id) return
+    this.unreportedStops.set(stop.token, stop)
+    this.handlers?.onArrival?.(stop.token)
+    this.classification = this.classification
+      .then(() =>
+        this.reportPromotedGateStop(session, stop, trace, declaredStopIndex),
+      )
+      .catch((error: unknown) => {
+        this.input.record('node-server.debugger-error', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+  }
+
+  /** Publishes one promoted Bun script entry-gate stop once its turn in the classification queue arrives, dropping it if the thread already ran on. */
+  private reportPromotedGateStop(
+    session: vscode.DebugSession,
+    stop: NativeStop,
+    trace: StackBody,
+    declaredStopIndex: number,
+  ): void {
+    if (!this.unreportedStops.has(stop.token)) return
+    const frame = trace.stackFrames[0]
+    const reportedIndex = this.releaseBegun ? undefined : declaredStopIndex
+    // A promoted gate pause arrived before the script's run window opened, so ownership checks the open window at promotion time rather than stale arrival-time window state.
+    const isCodebooksHit =
+      reportedIndex !== undefined && codebookStopLedger.isWindowOpen(session.id)
+    codebookStopLedger.recordStop(session.id, isCodebooksHit)
+    this.livePauses.set(stop.token, {
+      stop,
+      trace: this.releaseBegun ? { stackFrames: [] } : trace,
+      isCodebooksHit,
+    })
+    this.unreportedStops.delete(stop.token)
+    this.handlers?.onPause({
+      token: stop.token,
+      sessionId: stop.sessionId,
+      threadId: stop.threadId,
+      reason: stop.reason,
+      declaredStopIndex: reportedIndex,
+      location: this.releaseBegun ? undefined : this.locationOf(frame),
+    })
   }
 
   // ---------------------------------------------------------------- classification of pauses
@@ -1474,6 +2117,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
               file: target.file,
               line: place.line,
               column: place.column,
+              declaredColumn: target.column,
             },
           ]
         : []
@@ -1494,24 +2138,31 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     file: string,
     line: number,
   ): boolean {
+    const canonicalFile = canonicalFsPath(file)
     return (stop.learnerBreakpoints ?? []).some(
-      (place) => place.file === resolve(file) && place.line === line,
+      (place) =>
+        place.line === line && canonicalFsPath(place.file) === canonicalFile,
     )
   }
 
-  /** Names the top frame for an event: the repository-relative path inside the repository, the file name alone outside it. */
+  /** Names the top frame for an event: the repository-relative path when backed by an existing workspace file (keeping uncited repository files verbatim under 1-char CLI args), else the masked file name marked `synthetic: true`. */
   private locationOf(
     frame: DebugProtocol.StackFrame | undefined,
-  ): { path: string; line: number } | undefined {
-    const path = frame?.source?.path
-    if (!frame || path === undefined) return undefined
-    const inside = relative(this.input.workspace, path)
+  ): { path: string; line: number; synthetic?: boolean } | undefined {
+    const filePath = frame?.source?.path
+    if (!frame || filePath === undefined) return undefined
+    const inside = relative(this.input.workspace, filePath)
+    const inWorkspace = Boolean(
+      inside && !inside.startsWith('..') && !isAbsolute(inside),
+    )
+    const backedByRepositoryFile =
+      inWorkspace && (!existsSync(this.input.workspace) || existsSync(filePath))
+    if (backedByRepositoryFile) return { path: inside, line: frame.line }
+    const rawName = basename(filePath)
     return {
-      path:
-        inside && !inside.startsWith('..') && !isAbsolute(inside)
-          ? inside
-          : basename(path),
+      path: this.input.maskKnownText?.(rawName) ?? rawName,
       line: frame.line,
+      synthetic: true,
     }
   }
 
@@ -1764,22 +2415,58 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   // ---------------------------------------------------------------- release
 
   release(): Promise<void> {
-    // A failed release is dropped, so the next stop runs it again.
-    return this.releaser.run()
+    const alreadyReleased = this.primaryReleaseCompleted
+    // Run the primary release once; if a late sweep calls again after release already completed, stop any newly arrived sessions/breakpoints.
+    return this.releaser.run().then(async () => {
+      if (!alreadyReleased) return
+      if (this.active.size > 0 || this.armed.length > 0) {
+        this.clearArmedBreakpoints()
+        await this.stopActiveSessions(true)
+      }
+      if (!this.attachInFlight) this.disposeTrackers()
+    })
   }
 
-  /** Removes the breakpoints, ends the sessions this run started and stops listening; run again after a failure, so each step can repeat. */
+  /** Removes every currently tracked owned breakpoint from VS Code and empties the armed list. */
+  private clearArmedBreakpoints(): void {
+    for (const { breakpoint } of this.armed) breakpoint.remove()
+    this.armed = []
+  }
+
+  /** Stops all currently active sessions of this run and removes ONLY sessions whose `stopDebugging` succeeded so failed sessions stay retryable on later `release()` calls. */
+  private async stopActiveSessions(ignoreErrors: boolean): Promise<void> {
+    const sessionsToStop = [...this.active.values()]
+    const stoppedIds = new Set<string>()
+    try {
+      await stopRunDebugSessions(sessionsToStop, async (session) => {
+        await vscode.debug.stopDebugging(session)
+        stoppedIds.add(session.id)
+      })
+    } catch (error) {
+      for (const id of stoppedIds) this.active.delete(id)
+      if (!ignoreErrors) throw error
+      return
+    }
+    for (const id of stoppedIds) this.active.delete(id)
+  }
+
+  /** Disposes VS Code debug tracker and termination listeners once. */
+  private disposeTrackers(): void {
+    if (this.trackersDisposed) return
+    this.trackersDisposed = true
+    this.tracker.dispose()
+    this.termination.dispose()
+  }
+
+  /** Removes the breakpoints, ends the sessions this run started and stops listening; keeps trackers alive while `startDebugging` is still pending so late sessions are stopped immediately. */
   private async releaseOwned(): Promise<void> {
     this.releaseBegun = true
     this.abort.abort()
     this.bound?.cdp.close()
-    for (const { breakpoint } of this.armed) breakpoint.remove()
-    await stopRunDebugSessions([...this.active.values()], (session) =>
-      vscode.debug.stopDebugging(session),
-    )
-    // Only a release that succeeded stops hearing of sessions.
-    this.tracker.dispose()
-    this.termination.dispose()
+    this.clearArmedBreakpoints()
+    await this.stopActiveSessions(false)
+    this.primaryReleaseCompleted = true
+    if (!this.attachInFlight) this.disposeTrackers()
   }
 }
 

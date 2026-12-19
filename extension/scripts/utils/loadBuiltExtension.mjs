@@ -101,13 +101,13 @@ function runPackagedNode(nodeArguments, directory, env = {}) {
 }
 
 /**
- * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload and the baseline switch in a fresh Node each (the switch behind a recorder of the V8 flags it sets, before a probe of the trace it leaves), the syntax of the Bun inspector bootstrap and of the Bun test bootstrap, then the extension's bundle and the Wiki page worker, which it runs on one page.
+ * Loads this build's byte-verified VSIX entries outside the checkout, as a learner's server and an installed editor would: the node request-context preload and the baseline switch in a fresh Node each (the switch behind a recorder of the V8 flags it sets, before a probe of the trace it leaves), the syntax of the Bun inspector bootstrap, the Bun script ESM bootstrap and the Bun test bootstrap, then the extension's bundle and the Wiki page worker, which it runs on one page.
  * Why it exists: the VSIX ships esbuild bundles that no test imports (the tests import the compiler's output), so a bundle that throws at load would otherwise reach only native QA. Called by {@link buildPackage} once the archive's content is verified; never by the standalone checker, which runs no code of the archive it checks.
  * @param entries - The VSIX entries by archive path (`extension/dist/extension.js`, …), as {@link readVsixEntries} returns them.
  * @returns The receipt's isolated-load fields, each `true`.
  * @throws The first check that fails: an `AssertionError` naming the file (for the preload and the bootstrap its diff shows what their process printed), or the error the extension's bundle threw while it loaded.
  * @example
- * await loadBuiltExtension(verifiedEntries) // => { isolatedModuleLoad: true, isolatedWikiPageWorker: true, isolatedNodeRequestContextPreload: true, isolatedBaselineTierOffPreload: true, bunInspectorBootstrapParses: true, bunTestBootstrapParses: true }
+ * await loadBuiltExtension(verifiedEntries) // => { isolatedModuleLoad: true, isolatedWikiPageWorker: true, isolatedNodeRequestContextPreload: true, isolatedBaselineTierOffPreload: true, bunInspectorBootstrapParses: true, bunScriptBootstrapParses: true, bunTestBootstrapParses: true }
  */
 export async function loadBuiltExtension(entries) {
   const directory = await mkdtemp(join(tmpdir(), 'codebook-installed-load-')),
@@ -170,6 +170,16 @@ export async function loadBuiltExtension(entries) {
       bootstrap,
       { code: 0, stdout: '', stderr: '' },
       'The packaged Bun inspector bootstrap does not parse.',
+    )
+    // A `loader: "bun"` script run preloads the shipped ESM bootstrap into the learner's Bun (`bun --preload`); the package job installs no Bun, so the bundle is only parsed here.
+    const scriptBootstrap = await runPackagedNode(
+      ['--check', join(directory, 'dist/bunScriptBootstrap.mjs')],
+      directory,
+    )
+    assert.deepEqual(
+      scriptBootstrap,
+      { code: 0, stdout: '', stderr: '' },
+      'The packaged Bun script bootstrap does not parse.',
     )
     // An `adapter: "bun-test"` test run preloads the shipped test bootstrap into the learner's `bun test`; it is only parsed here, for the same reason.
     const testBootstrap = await runPackagedNode(
@@ -262,6 +272,7 @@ export async function loadBuiltExtension(entries) {
       isolatedNodeRequestContextPreload: true,
       isolatedBaselineTierOffPreload: true,
       bunInspectorBootstrapParses: true,
+      bunScriptBootstrapParses: true,
       bunTestBootstrapParses: true,
       isolatedNodeNativeTestBootstrap: true,
       isolatedNodeNativeTestReporter: true,

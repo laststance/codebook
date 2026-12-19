@@ -108,9 +108,7 @@ function openV3ScriptStore(learningDirectory: string, workspaceKey: string) {
       ...nodeScriptStorageDescriptor,
       stampHeader: (input) => ({
         ...input,
-        formatVersion: nodeScriptHistoryHeaderFormatOf(
-          input as Parameters<typeof nodeScriptHistoryHeaderFormatOf>[0],
-        ),
+        formatVersion: nodeScriptHistoryHeaderFormatOf(input),
       }),
     },
     learningDirectory,
@@ -741,17 +739,22 @@ test('pre-release crash error masks sentinel CLI arguments in prepare rejection 
   } = {
     output: `Error: invalid input ${sentinel}\n`,
   }
+  const inspectorEntered = defer<void>()
   const baseServer = fakeServer(
     order,
     {
-      inspectorEndpoint: (signal) =>
-        new Promise((_resolve, reject) => {
+      inspectorEndpoint: (signal) => {
+        inspectorEntered.resolve()
+        if (signal?.aborted)
+          return Promise.reject(new Error('inspector aborted'))
+        return new Promise((_resolve, reject) => {
           signal?.addEventListener(
             'abort',
             () => reject(new Error('inspector aborted')),
             { once: true },
           )
-        }),
+        })
+      },
     },
     state,
   )
@@ -810,7 +813,7 @@ test('pre-release crash error masks sentinel CLI arguments in prepare rejection 
 
   // Act
   const preparing = run.prepare().catch((error: unknown) => error)
-  await settle()
+  await inspectorEntered.promise
   state.exit = { exitCode: 1, signal: null }
   exitEvent.resolve(state.exit)
   baseServer.exitNow(state.exit)
@@ -1830,7 +1833,7 @@ test('ERROR_RECOVERY.NODE_SCRIPT_SOURCE_REFUSED and nodeScriptHelp align on load
     false,
   )
   assert.ok(help.walkthrough[0]?.includes('loader "node"'))
-  assert.equal(Object.keys(help.samples).length, 4)
+  assert.equal(Object.keys(help.samples).length, 5)
 })
 
 test('unavailable inspection metadata stays unmasked in live view and events.jsonl under 1-char CLI args', async (t) => {

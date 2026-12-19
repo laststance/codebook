@@ -214,7 +214,7 @@ test(
       "const spy = spyOn(globalThis, 'setTimeout')",
       'jest.useRealTimers()',
       'spy.mockRestore()',
-      "expect(Object.hasOwn(setTimeout, 'clock')).toBe(true)",
+      'expect(jest.isFakeTimers()).toBe(false)',
       'function pollUntilTheTestRuns(): void {',
       '  if (!citedTestRuns()) {',
       '    nodeTimers.setTimeout(pollUntilTheTestRuns, 5)',

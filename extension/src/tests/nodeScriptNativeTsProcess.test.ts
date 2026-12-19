@@ -263,9 +263,7 @@ test('real Node 24 subprocess runs .mts with loader node (no tsx), passes traili
       ...nodeScriptStorageDescriptor,
       stampHeader: (input) => ({
         ...input,
-        formatVersion: nodeScriptHistoryHeaderFormatOf(
-          input as Parameters<typeof nodeScriptHistoryHeaderFormatOf>[0],
-        ),
+        formatVersion: nodeScriptHistoryHeaderFormatOf(input),
       }),
     },
     learningDirectory,

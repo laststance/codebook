@@ -64,11 +64,22 @@ function argsUtf8ByteLength(args: readonly string[] | undefined): number {
 function addNodeScriptConfigurationIssues(
   configuration: Parameters<typeof addStopInspectionIssues>[0] & {
     args?: readonly string[]
+    loader?: 'tsx' | 'node' | 'bun'
+    library?: unknown
   },
   context: z.RefinementCtx,
 ): void {
   // Every requested stop needs a concrete value; type-only output cannot prove runtime state.
   addStopInspectionIssues(configuration, context)
+  // `library` redirects imports via Node's `--import` `module.registerHooks`, which Bun does not support.
+  if (configuration.loader === 'bun' && configuration.library !== undefined) {
+    context.addIssue({
+      code: 'custom',
+      path: ['library'],
+      message:
+        'library cannot be combined with loader "bun": the library route uses Node module hooks; omit library for Bun workspace scripts.',
+    })
+  }
   if (argsUtf8ByteLength(configuration.args) > NODE_SCRIPT_ARGS_MAX_BYTES) {
     context.addIssue({
       code: 'custom',
@@ -88,9 +99,9 @@ function addNodeScriptConfigurationIssues(
 }
 
 /**
- * Bounds one Node script run before anything is spawned: the repository's own script entry (run once by Node 24+, either through the repository's `tsx` or natively with `loader: "node"`), optional bounded script CLI `args`, optional checked-out `library`, and the stops with their inspections.
- * No port, request, environment or node option can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` in `packageRoot` with `shell: false`.
- * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); explicit `loader: "node"` is accepted on `.ts`/`.mts`/`.cts` (Node 24+ native erasable TypeScript), while entries beginning with `-` stay refused.
+ * Bounds one Node or Bun script run before anything is spawned: the repository's own script entry (run once by Node 24+ through `tsx` or native `loader: "node"`, or on Bun 1.5.0+ with explicit `loader: "bun"`), optional bounded script CLI `args`, optional checked-out `library` (Node/tsx only; refused with `loader: "bun"`), and the stops with their inspections.
+ * No port, request, environment or runtime option can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` or `bun --no-install --preload <script-bootstrap> <entry> [args...]` in `packageRoot` with `shell: false`.
+ * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); explicit `loader: "node"` is accepted on `.ts`/`.mts`/`.cts` (Node 24+ native erasable TypeScript), explicit `loader: "bun"` is accepted on JS/TS entries without `library`, and entries beginning with `-` stay refused.
  * Parsed by the node-script start.
  *
  * @example
@@ -106,7 +117,7 @@ export const nodeScriptConfigSchema = z
     book: repositoryBookSelectionSchema,
     packageRoot: nodePackageRootSchema,
     entry: nodeEntrySchema.describe(
-      'The script file node runs once, relative to packageRoot, exactly as its package runs it (for example "test-esm.mjs").',
+      'The script file node or bun runs once, relative to packageRoot, exactly as its package runs it (for example "test-esm.mjs").',
     ),
     loader: nodeScriptLoaderSchema,
     args: z

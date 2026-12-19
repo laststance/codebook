@@ -45,8 +45,8 @@ test('a node-server declaration runs its TypeScript or JavaScript entry on Bun w
   assert.equal(javascript.loader, 'bun')
 })
 
-// Value: protects=Bun stays a node-server choice only: the node-script declaration and the apiServer declaration of a browser run still accept tsx and node alone; fails_when=bun leaks into a route that launches node unconditionally; seam=the two shared schemas; no_claim=future Bun support of those routes
-test('the node-script and apiServer declarations still refuse loader bun', () => {
+// Value: protects=apiServer of a browser run still refuses loader bun (and node-script accepts loader bun while refusing library + bun); fails_when=bun leaks into apiServer or node-script loses bun or allows library + bun; seam=the two shared schemas; no_claim=future Bun support of apiServer
+test('apiServer still refuses loader bun while node-script accepts loader bun without library', () => {
   // Arrange
   const script = {
     version: 1,
@@ -57,6 +57,10 @@ test('the node-script and apiServer declarations still refuse loader bun', () =>
     source: minimalGetDeclaration().source,
     inspections: minimalGetDeclaration().inspections,
   }
+  const scriptWithLibrary = {
+    ...script,
+    library: { packageRoot: 'packages/lib' },
+  }
   const apiServer = {
     packageRoot: 'server',
     entry: 'src/index.ts',
@@ -65,14 +69,13 @@ test('the node-script and apiServer declarations still refuse loader bun', () =>
   }
   // Act
   const scriptResult = nodeScriptConfigSchema.safeParse(script)
+  const scriptWithLibraryResult =
+    nodeScriptConfigSchema.safeParse(scriptWithLibrary)
   const apiServerResult = apiServerDeclarationSchema.safeParse(apiServer)
   // Assert
-  assert.equal(scriptResult.success, false)
-  assert.ok(
-    scriptResult.error?.issues.some(
-      (issue) => issue.path.join('.') === 'loader',
-    ),
-  )
+  assert.equal(scriptResult.success, true)
+  if (scriptResult.success) assert.equal(scriptResult.data.loader, 'bun')
+  assert.equal(scriptWithLibraryResult.success, false)
   assert.equal(apiServerResult.success, false)
   assert.ok(
     apiServerResult.error?.issues.some(

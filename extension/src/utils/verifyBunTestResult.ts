@@ -64,7 +64,14 @@ type JunitReading = {
   suiteCounts: JunitSuiteCount[]
   casesRead: JunitCaseCounts
   testcase:
-    | { title: string; hasLine: boolean; skipped: boolean; failed: boolean }
+    | {
+        title: string
+        hasLine: boolean
+        skipped: boolean
+        failed: boolean
+        hasFlakyFailure: boolean
+        hasRerunFailure: boolean
+      }
     | undefined
   documentEnded: boolean
   files: Set<string>
@@ -79,7 +86,7 @@ const DOCUMENT = '#document'
  */
 const BUN_HOOK_CASE_NAME = '(unnamed)'
 /**
- * The elements Bun's JUnit reporter writes (Bun 1.4.4 and 1.4.5: `testsuites`; a `testsuite` for the file and one for each describe block; `properties` of `ci` and `commit` when it runs in CI; `testcase` with `failure` or `skipped`), and JUnit's `error`, each with the children it may hold.
+ * The elements Bun's JUnit reporter writes (Bun 1.4.4, 1.4.5 and 1.5.0: `testsuites`; a `testsuite` for the file and one for each describe block; `properties` of `ci` and `commit` when it runs in CI; `testcase` with `failure`, `skipped`, and since Bun 1.5.0 `flakyFailure` on a retried pass and `rerunFailure` beside `failure` on a retried fail), and JUnit's `error`, each with the children it may hold.
  * An element anywhere else makes the report unreadable, so no element the reader does not know can carry a result, a title or a test.
  */
 const JUNIT_CHILDREN: Readonly<Record<string, readonly string[]>> = {
@@ -87,16 +94,18 @@ const JUNIT_CHILDREN: Readonly<Record<string, readonly string[]>> = {
   testsuites: ['testsuite'],
   testsuite: ['properties', 'testsuite', 'testcase'],
   properties: ['property'],
-  testcase: ['failure', 'error', 'skipped'],
+  testcase: ['failure', 'error', 'skipped', 'flakyFailure', 'rerunFailure'],
 }
 /**
- * The elements whose text is a reporter's payload: the message and stack of a `<failure>` or of JUnit's `<error>`, the reason of a `<skipped>`.
+ * The elements whose text is a reporter's payload: the message and stack of a `<failure>`, `<flakyFailure>`, `<rerunFailure>` or JUnit's `<error>`, and the reason of a `<skipped>`.
  * Anywhere else Bun writes only line ends and indentation, so text there makes the report unreadable: the bytes of a tag that lost its `<` cannot pass as text the reader skips.
  */
 const JUNIT_TEXT_ELEMENTS: ReadonlySet<string> = new Set([
   'failure',
   'error',
   'skipped',
+  'flakyFailure',
+  'rerunFailure',
 ])
 /**
  * The counts Bun writes on the report's root and on every suite (Bun 1.4.4 and 1.4.5), each over the test cases inside it, its describe blocks' included: `tests` counts them all, `failures` those that hold a `<failure>` (or JUnit's `<error>`), `skipped` those that hold a `<skipped>`.
@@ -564,6 +573,17 @@ function readClosingTag(text: string, tagStart: number): JunitTagRead {
   return { tags: [{ kind: 'close', element }], end: CLOSING_TAG.lastIndex }
 }
 
+/** Records child outcome markers (`skipped`, `failure`, `error`, `flakyFailure`, `rerunFailure`) on the currently open `<testcase>`. */
+function recordTestcaseOutcomeElement(
+  testcase: NonNullable<JunitReading['testcase']>,
+  element: string,
+): void {
+  if (element === 'skipped') testcase.skipped = true
+  else if (element === 'failure' || element === 'error') testcase.failed = true
+  else if (element === 'flakyFailure') testcase.hasFlakyFailure = true
+  else if (element === 'rerunFailure') testcase.hasRerunFailure = true
+}
+
 /**
  * Takes in an opened element: checks that Bun writes it inside its parent, then begins the root's count, a suite or a test case (which every open suite counts), or marks the test case being read as skipped or failed; called by {@link readBunTestReport}.
  * @param reading - The reading so far; changed in place.
@@ -595,13 +615,13 @@ function openJunitElement(
       hasLine: attributes.has('line'),
       skipped: false,
       failed: false,
+      hasFlakyFailure: false,
+      hasRerunFailure: false,
     }
   }
-  // Bun writes <skipped> for a test it filtered out or did not run (test.skip, test.todo), and <failure> for one that failed.
-  else if (reading.testcase && element === 'skipped')
-    reading.testcase.skipped = true
-  else if (reading.testcase && (element === 'failure' || element === 'error'))
-    reading.testcase.failed = true
+  // Bun writes <skipped> for a test it filtered out or did not run (test.skip, test.todo), <failure> for one that failed, and <flakyFailure>/<rerunFailure> on retries (Bun 1.5.0+).
+  else if (reading.testcase)
+    recordTestcaseOutcomeElement(reading.testcase, element)
 }
 
 /**
@@ -740,6 +760,21 @@ function endDescribe(reading: JunitReading): void {
   else reading.describeTitles.pop()
 }
 
+/** Rejects contradictory JUnit outcome combinations on one `<testcase>` element (failure/flaky/rerun alongside `<skipped>`, or orphaned `<rerunFailure>` without `<failure>`/`<error>`). */
+function assertConsistentTestcaseOutcomes(
+  testcase: NonNullable<JunitReading['testcase']>,
+): void {
+  const hasAnyFailureOutcome =
+    testcase.failed || testcase.hasFlakyFailure || testcase.hasRerunFailure
+  if (testcase.skipped && hasAnyFailureOutcome)
+    throw new Error('A test case holds both a failure and a skipped element.')
+  // A <rerunFailure> belongs only to a retried failure alongside <failure> or <error>, never a passing test case.
+  if (testcase.hasRerunFailure && !testcase.failed)
+    throw new Error(
+      'A test case holds a rerunFailure element without a failure.',
+    )
+}
+
 /**
  * Ends a test case: refuses one that holds both a `<failure>` (or `<error>`) and a `<skipped>`, counts it as failed or skipped for the open suites' counts ({@link endSuiteCount}), keeps one without `<skipped>` as executed and marks one that stands for a failed hook ({@link BUN_HOOK_CASE_NAME}); called by {@link closeJunitElement}.
  * @param reading - The reading so far; changed in place.
@@ -753,9 +788,7 @@ function endTestCase(reading: JunitReading): void {
   const { testcase } = reading
   reading.testcase = undefined
   if (!testcase) return
-  // Refused before it is counted: counted among both its suites' failures and their skipped, every count would agree while it left the executed tests, so the cited test would stand alone beside a test case that failed.
-  if (testcase.failed && testcase.skipped)
-    throw new Error('A test case holds both a failure and a skipped element.')
+  assertConsistentTestcaseOutcomes(testcase)
   // Bun's failures and skipped count the test cases that hold a <failure> (or an <error>) and a <skipped>, filtered-out tests included.
   if (testcase.failed) reading.casesRead.failures += 1
   if (testcase.skipped) {

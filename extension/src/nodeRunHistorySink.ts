@@ -1,9 +1,11 @@
 import {
+  BUN_SCOPES_NOT_SAVED_LIMITATION,
   NODE_SERVER_HISTORY_FRAME_NAME_LIMIT_CHARS,
   NODE_SERVER_HISTORY_UNAVAILABLE_PATH_LIMIT_CHARS,
   NODE_SERVER_OUTPUT_COALESCE_MS,
   NODE_SERVER_OUTPUT_TEXT_LIMIT_CHARS,
   REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+  REPLAY_SCOPE_NOT_CAPTURED_TEXT,
 } from './constants'
 import type { NodeRunWriterStop } from './nodeRunHistoryEvidence'
 import type {
@@ -108,7 +110,13 @@ function maskSnapshot(
         name: hide(scope.name),
         ...(scope.unavailable === undefined
           ? {}
-          : { unavailable: hide(scope.unavailable) }),
+          : {
+              // Preserve Codebook's static policy sentinel verbatim so CLI args never break `isPresentableServerStop`.
+              unavailable:
+                scope.unavailable === REPLAY_SCOPE_NOT_CAPTURED_TEXT
+                  ? scope.unavailable
+                  : hide(scope.unavailable),
+            }),
       })),
     })),
     variables: snapshot.variables.map((variable) => ({
@@ -120,7 +128,11 @@ function maskSnapshot(
         ? {}
         : { unavailable: hide(variable.unavailable) }),
     })),
-    limitations: snapshot.limitations.map(hide),
+    limitations: snapshot.limitations.map((limitation) =>
+      limitation === BUN_SCOPES_NOT_SAVED_LIMITATION
+        ? limitation
+        : hide(limitation),
+    ),
   }
 }
 

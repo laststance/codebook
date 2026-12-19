@@ -65,7 +65,12 @@ test('the confirmation question names the entry, the package root and the run', 
 
   // Assert
   assert.deepEqual(harness.questions, [
-    { runId: 'script-run-1', entry: 'script.mjs', packageRoot: '.' },
+    {
+      runId: 'script-run-1',
+      entry: 'script.mjs',
+      packageRoot: '.',
+      loader: 'node',
+    },
   ])
   assert.equal(harness.run.view().confirmation, 'confirmed')
 })

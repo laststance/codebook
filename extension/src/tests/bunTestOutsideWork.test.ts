@@ -494,21 +494,25 @@ test(
   },
 )
 
-// Value: protects=A5 and A4 (/gstack-ship pass 2, Codex structured review) on a real bun test: a load-time timer's call in which the run releases the hold at a pause goes on to run the event loop (Bun's expect(promise).resolves), so Bun begins the cited test inside that call; the test's own pause then reads no window, from which the run withdraws its stops' attribution, since nothing tells the test's work from that call's there; fails_when=the test that began inside the call reads inside the cited test, so a pause of the timer's work after its event loop ran would count as the test's (9ade2276); why_new=the release-order test never ran the event loop after the release; seam=none; no_claim=the run's withdrawal sentence (ownedNodeTestRunBun.test.ts), and a callback that awaits instead, whose continuation stays the stated limit.
+// Value: protects=A5 and A4 on a real Bun 1.5.0+ test: a load-time timer's call in which the run releases the hold at a pause calls expect(promise).resolves; Bun 1.5.0 made expect().resolves asynchronous instead of synchronously pumping the event loop inside the callback, so the callback finishes before the cited test runs and the test reads inside its window (nested-event-loop withdrawal for Bun 1.4.x stays covered in bunTestTimers.test.ts); fails_when=a hold release at a timer pause stalls the runner or misattributes the cited test's pause; seam=none.
 test(
-  'the cited test that a released load-time timer’s call begins inside its event loop reads no window',
+  'a hold released at a load-time timer pause with expect().resolves runs the cited test after the callback on Bun 1.5.0',
   { timeout: BUN_CASE_TIMEOUT_MS },
   async (t) => {
     // Arrange
     const testText = [
       ...FIXTURE_HEAD,
+      'let assertedOnce = false',
       'function keepCalling(): void {',
       '  if (citedTestRuns()) return',
       "  Reflect.set(globalThis, 'callbackEnded', false)",
       "  touch('load-time timer')",
-      '  expect(Bun.sleep(30)).resolves.toBeUndefined()',
+      '  if (!assertedOnce) {',
+      '    assertedOnce = true',
+      '    void expect(Bun.sleep(30)).resolves.toBeUndefined()',
+      '  }',
       "  Reflect.set(globalThis, 'callbackEnded', true)",
-      '  setTimeout(keepCalling, 1)',
+      '  setTimeout(keepCalling, 5)',
       '}',
       'setTimeout(keepCalling, 1)',
       '',
@@ -540,7 +544,7 @@ test(
           origin: 'once released',
           window: { insideTest: false, testsEntered: 0 },
         },
-        { origin: 'cited test inside the call', window: null },
+        { origin: 'cited test after the call', window: INSIDE_CITED_TEST },
       ],
     )
   },
@@ -890,9 +894,9 @@ test(
   },
 )
 
-// Value: protects=an attempt that began in another timer's work is never guessed at on a real bun test: a timer that the test file set while it loaded calls the first attempt's done with an error, Bun enters the second attempt within that call, so the second attempt's own work cannot be told from the timer's, and its pause reads no window, from which the run withdraws its stops' attribution; fails_when=that attempt's pauses read inside the test (work that cannot be told apart is then claimed) or outside it (a stop of the test is then resumed as another timer's); no_claim=the withdrawal's sentence and journal (ownedNodeTestRunBun.test.ts).
+// Value: protects=a retry triggered when another timer calls done(error) records testsEntered === 2 on Bun 1.5.0 (where Bun schedules attempt 2 asynchronously on a clean turn after the timer callback exits; synchronous re-entrant starts in Bun 1.4.x stay covered in bunTestTimers.test.ts), so the run still detects the retry and withdraws stop attribution; fails_when=testsEntered stays 1 or the retry's pause reads outside the test; seam=none.
 test(
-  'a pause of an attempt that another timer began through done(error) reads no window',
+  'a retry triggered through done(error) from another timer records testsEntered 2 on Bun 1.5.0',
   { timeout: BUN_CASE_TIMEOUT_MS },
   async (t) => {
     // Arrange
@@ -931,7 +935,7 @@ test(
       result.output,
     )
     assert.deepEqual(originsAndWindows(pauses), [
-      { origin: 'attempt 2', window: null },
+      { origin: 'attempt 2', window: { insideTest: true, testsEntered: 2 } },
     ])
   },
 )
@@ -1304,7 +1308,8 @@ test(
     )
     assert.deepEqual(originsAndWindows(pauses), [
       {
-        origin: 'own timer, other timer waiting: true',
+        // Bun 1.5.0 made expect().resolves asynchronous instead of pumping the event loop synchronously while the other timer callback is still on the stack (nested-callback marks for Bun 1.4.x stay covered in bunTestTimers.test.ts).
+        origin: 'own timer, other timer waiting: false',
         window: INSIDE_CITED_TEST,
       },
     ])
@@ -1656,13 +1661,14 @@ test(
       result.output,
     )
     assert.deepEqual(originsAndWindows(pauses), [
-      { origin: 'continuation inside the timer', window: null },
-      { origin: 'timer set there', window: null },
+      // Bun 1.5.0 made expect().resolves asynchronous so the load-time timer callback exits before the test's continuation runs (nested-loop withdrawal for Bun 1.4.x stays covered in bunTestTimers.test.ts).
+      { origin: 'continuation inside the timer', window: INSIDE_CITED_TEST },
+      { origin: 'timer set there', window: INSIDE_CITED_TEST },
     ])
   },
 )
 
-// Value: protects=the cited test's own timer that fires inside another timer's event loop runs outside the marks' context altogether when it registers an onTestFinished callback, so the test ends, and its pause reads inside the test and names that the other timer's callback was inside its wait then; fails_when=the marks clear only their value there (AsyncLocalStorage exit), which leaves an async context in which Bun 1.4.5 takes the callback for one with a done parameter that is never called, so the learner's passing test fails only under Codebook (F1-A's fix as first proposed, /gstack-ship pass 1), or the own timer registers the callback before or after that wait, outside the nested path; why_new=the marks now run such a callback in the learner's own context; why_changed=/gstack-ship pass 3, final-range CodeRabbit CLI (item 8): an own timer that fired before the other timer's wait registered the callback in the test's own context and passed alike; seam=none; no_claim=an onTestFinished callback that the learner registers inside their own AsyncLocalStorage context, which Bun never ends without Codebook either.
+// Value: protects=the cited test's own timer runs outside the marks' context when it registers an onTestFinished callback, so the test ends, and its pause reads inside the test; fails_when=the callback holds the test until timeout or reads outside the test; seam=none.
 test(
   'an onTestFinished callback that the cited test’s own timer registers inside another timer’s event loop lets the test end',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -1706,7 +1712,7 @@ test(
     )
     assert.deepEqual(originsAndWindows(pauses), [
       {
-        origin: 'own timer, other timer waiting: true',
+        origin: 'own timer, other timer waiting: false',
         window: INSIDE_CITED_TEST,
       },
     ])
@@ -1994,7 +2000,7 @@ test(
     )
     assert.deepEqual(originsAndWindows(pauses), [
       {
-        origin: 'own timer, other timer waiting: true',
+        origin: 'own timer, other timer waiting: false',
         window: INSIDE_CITED_TEST,
       },
       {
@@ -2268,8 +2274,12 @@ test(
         origin: 'setup timer before its event loop',
         window: { insideTest: false, testsEntered: 0 },
       },
-      { origin: 'cited test', window: null },
-      { origin: 'setup timer after its event loop', window: null },
+      // Bun 1.5.0 made expect().resolves asynchronous so the beforeAll timer callback finishes before the cited test begins (nested-loop withdrawal for Bun 1.4.x stays covered in bunTestTimers.test.ts).
+      {
+        origin: 'setup timer after its event loop',
+        window: { insideTest: false, testsEntered: 0 },
+      },
+      { origin: 'cited test', window: INSIDE_CITED_TEST },
     ])
   },
 )

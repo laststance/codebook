@@ -162,7 +162,7 @@ test('the run kinds of SKILL.md send each of seven kinds of question to its prof
       '`references/test-extension-script-runs.md`',
     ],
     [
-      "What a repository's own Node script does when it runs",
+      "What a repository's own Node or Bun script does when it runs",
       '`node-script`',
       '`references/test-extension-script-runs.md`',
     ],

@@ -1,10 +1,10 @@
 {
   "mode": "measured-istanbul",
   "description": "Budget of the measured health gate (scripts/checkHealth.mjs): the Fallow health findings of the source at sourceRevision, scored with that source's own complete c8 coverage. The checker never writes it; retake it only as AGENTS.md describes.",
-  "sourceRevision": "039065ef0e1f6c88dc92499ca99d1310ca48b702",
+  "sourceRevision": "6aa7fc77fec31e7f3ee85f89463cad8b33435034",
   "baseline": {
     "file": "fallow-health-measured-baseline.json",
-    "sha256": "4908885ef80d338db87af2d53de07912369275db51c2e3a47677267c38cc9f63"
+    "sha256": "ed5feee885e4173f3e1e513c3389670db3185450e400720522d4fc11459703e3"
   },
   "limits": {
     "maxCyclomatic": 20,
@@ -15,25 +15,25 @@
     "node": "24.23.0",
     "c8": "12.0.0",
     "v8ToIstanbul": "9.3.0",
-    "fallow": "3.58.0"
+    "fallow": "3.59.0"
   },
   "settings": {
     ".node-version": "e0a62e13470199467d2410d16633b0a3438dd08104b6718461419482e280b331",
-    "extension/.c8rc.json": "3b45447f2b721137e6f863dc3136c5aef26a14710dd6bdfb09756fcc5077ea6a",
+    "extension/.c8rc.json": "87d2f590037f32bb0e8b281eceeac6116fd22abf372cca1e58166c9a425ad150",
     "extension/.fallowrc.json": "9f2e10b51da9ac9b3350608af53719c4bfb7ab7b3c6aac7bd024f0c34edc69c0"
   },
   "referenceRun": {
-    "recordedOn": "2026-12-15",
-    "tests": 18431,
-    "passed": 18404,
+    "recordedOn": "2026-12-19",
+    "tests": 18800,
+    "passed": 18773,
     "failed": 0,
     "cancelled": 0,
     "skipped": 13,
     "todo": 14,
-    "coverageFiles": 1688,
-    "coverageSha256": "c65d16054912f6f9d4312e01acbaa58a15f7fc0f78809ab467a8b6d3782df1dc",
-    "suiteLogSha256": "4cc893f3c8214bd0715aa462ae59189a1bbb9f517fa93d8f264d2bcc2e97aae8",
-    "baselineEntries": 199
+    "coverageFiles": 1749,
+    "coverageSha256": "a772d6ca7986342f73d673920d3730329e96f1c8555f4afadbb1c0055e8ba6c8",
+    "suiteLogSha256": "406bfbc64e6a02091ad85e9686cc2594458eb5e8ce42a492724c0b2c2cf8f4d1",
+    "baselineEntries": 197
   },
   "droppedFixedFindings": [
     {
@@ -385,6 +385,50 @@
         }
       },
       "reason": "The retake for Fallow 3.58.0 on 039065ef0 finds handleUri in src/extension.ts tightened from high to moderate complexity (complexity_high 1 -> 0, complexity_moderate 1 -> 2, static baseline updated identically) after Cycle 0175 (v0.2.171.0, d94ad9618) refactored URI handling. Baseline entries move from 201 to 199 and refactoring targets from 36 to 35 (src/extension.ts:complexity dropped, 0 added targets)."
+    },
+    {
+      "on": "2026-12-19",
+      "cycle": "0185",
+      "file": "src/extension.ts",
+      "before": {
+        "complexity_moderate": {
+          "count": 2
+        },
+        "crap_moderate": {
+          "count": 2
+        }
+      },
+      "after": {
+        "complexity_moderate": {
+          "count": 2
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "reason": "The retake for Fallow 3.59.0 on 6aa7fc77f finds one moderate CRAP finding of src/extension.ts fixed after Cycle 0184 Part 1 (v0.2.182.0, a2a923903) refactored and tested extension activation and managed skill wiring. Scoring against the prior 3.58.0 baseline exited 0 with 0 regressions."
+    },
+    {
+      "on": "2026-12-19",
+      "cycle": "0185",
+      "file": "src/utils/answerDeepWikiQuestion.ts",
+      "before": {
+        "complexity_moderate": {
+          "count": 3
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "after": {
+        "complexity_moderate": {
+          "count": 2
+        },
+        "crap_moderate": {
+          "count": 1
+        }
+      },
+      "reason": "The retake for Fallow 3.59.0 on 6aa7fc77f finds importTargetsForNamedSources in src/utils/answerDeepWikiQuestion.ts no longer above the moderate complexity limit (complexity_moderate 3 -> 2, static baseline updated identically) after Cycle 0183 Part 2 (v0.2.181.0, bd9d6e42b) extracted SFC import helpers. Baseline entries move from 199 to 197 and the 35 refactoring targets stay unchanged (0 added, 0 removed)."
     }
   ]
 }

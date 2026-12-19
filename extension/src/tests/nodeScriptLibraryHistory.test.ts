@@ -181,8 +181,8 @@ test('a run without library keeps the format 1 header with no library key', asyn
   assert.equal('library' in header, false)
 })
 
-// protects=the header schemas are strict per format: format 1 refuses library/argCount, format 2 requires library and refuses argCount, format 3 requires argCount (with optional library) and refuses raw args, and format 4 is refused; fails_when=any format loosens its fields or admits raw args or format 4; no_claim=how the store words the refusal
-test('header format 1, 2, and 3 enforce strict fields, omit raw args, and refuse format 4', () => {
+// protects=the header schemas are strict per format: format 1 refuses library/argCount, format 2 requires library and refuses argCount, format 3 requires argCount (with optional library) and refuses raw args, format 4 requires loader bun (optional argCount, no library), and format 5 is refused; fails_when=any format loosens its fields or admits raw args or unknown format; no_claim=how the store words the refusal
+test('header formats 1, 2, 3, and 4 enforce strict fields, omit raw args, and refuse format 5', () => {
   // Arrange
   const stored = {
     ...headerFor('a'.repeat(64), false),
@@ -235,6 +235,21 @@ test('header format 1, 2, and 3 enforce strict fields, omit raw args, and refuse
   )
   assert.throws(() =>
     nodeScriptHistoryHeaderSchema.parse({ ...format3Plain, formatVersion: 4 }),
+  )
+  assert.doesNotThrow(() =>
+    nodeScriptHistoryHeaderSchema.parse({
+      ...stored,
+      loader: 'bun',
+      formatVersion: 4,
+      argCount: 2,
+    }),
+  )
+  assert.throws(() =>
+    nodeScriptHistoryHeaderSchema.parse({
+      ...stored,
+      loader: 'bun',
+      formatVersion: 5,
+    }),
   )
 })
 

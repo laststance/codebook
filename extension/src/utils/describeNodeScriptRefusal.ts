@@ -2,9 +2,10 @@ import { StudyError } from '../errors'
 
 import { isInsideFolder } from './isInsideFolder'
 import { repositoryPosixPath } from './repositoryPosixPath'
+import type { BunScriptRefusalReason } from './resolveBunRuntime'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
 
-/** The `details.reason` values of a `NODE_SCRIPT_SOURCE_REFUSED` refusal (including `args-preview-too-long` raised by {@link formatCliArgsForModal}). */
+/** The `details.reason` values of a `NODE_SCRIPT_SOURCE_REFUSED` refusal (including `args-preview-too-long` raised by {@link formatCliArgsForModal} and Bun runtime refusals from {@link resolveBunScriptRuntime}). */
 type NodeScriptRefusalReason =
   | 'package-root'
   | 'entry'
@@ -14,23 +15,26 @@ type NodeScriptRefusalReason =
   | 'node-modules'
   | 'args-preview-too-long'
   | 'source-refused'
+  | BunScriptRefusalReason
 
 /**
  * Builds the refusal of a script's source: the code, the reason an agent branches on, and `sideEffects: none` because nothing was spawned.
  * @param reason - Why the source is refused.
  * @param message - What is wrong, naming the field as the declaration wrote it.
+ * @param recoveryOverride - Optional recovery text carried from the underlying refusal (such as Bun install/upgrade steps).
  * @returns The `NODE_SCRIPT_SOURCE_REFUSED` {@link StudyError}.
  * @example refuseNodeScriptSource('entry', "node-script's entry run.mjs is not a file inside packageRoot .")
  */
 function refuseNodeScriptSource(
   reason: NodeScriptRefusalReason,
   message: string,
+  recoveryOverride?: string,
 ): StudyError {
   return new StudyError(
     'NODE_SCRIPT_SOURCE_REFUSED',
     message,
     undefined,
-    undefined,
+    recoveryOverride,
     undefined,
     { reason, sideEffects: 'none' },
   )
@@ -52,6 +56,14 @@ function reasonOfNodeServerRefusal(message: string): NodeScriptRefusalReason {
     return 'outside-package'
   if (/exports no loader file inside the repository/.test(message))
     return 'tsx-missing'
+  if (/no bun was found/i.test(message)) return 'bun-missing'
+  if (/and the Bun found .* is /.test(message)) return 'bun-too-old'
+  if (
+    /found a Bun .* that|could not read the release of the Bun|is not a release number/.test(
+      message,
+    )
+  )
+    return 'bun-unusable'
   // A sentence this mapping does not know is never guessed as a missing tsx.
   return 'source-refused'
 }
@@ -73,6 +85,7 @@ export function describeNodeScriptRefusal(error: unknown): unknown {
     reasonOfNodeServerRefusal(error.message),
     // Only the profile prefix is renamed, so a declared path such as packages/node-server/run.mjs is echoed unchanged.
     error.message.replace(/^node-server(?='s )/, 'node-script'),
+    error.recoveryOverride,
   )
 }
 

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { basename } from 'node:path'
 
 import {
   NODE_SERVER_DEBUGGER_DETACH_TIMEOUT_MS,
@@ -10,10 +11,17 @@ import {
   NODE_TEST_ATTACH_TIMEOUT_MS,
 } from '../constants'
 import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
+import {
+  BUN_SCRIPT_BOOTSTRAP_FILE_NAME,
+  BUN_SCRIPT_HOLD_TOKEN_VARIABLE,
+  BUN_SCRIPT_PARENT_PID_VARIABLE,
+  isBunScriptHoldToken,
+} from '../runtimeSupport/bunScriptHold'
 import { NANOSECONDS_PER_MILLISECOND } from '../runtimeSupport/constants'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
+import { bootstrapMaskForms } from './bootstrapMaskForms'
 import { buildNodeServerEnvironment } from './buildNodeServerEnvironment'
 import type {
   KnownValueMask,
@@ -47,6 +55,10 @@ type NodeServerLaunchRequest = ResolvedNodeServerLaunch & {
   knownValues?: KnownValueMask
   /** Sees the server's raw decoded output per channel before hiding and masking, to read the runtime's own fixed notices ({@link ProcessOutputOptions.onRawText}). */
   onRawText?: ProcessOutputOptions['onRawText']
+  /** `node-script` with `loader: "bun"` only: 32-lowercase-hex per-run pre-entry hold token passed privately in the spawn environment (never listed in `inheritedVariables` and always masked in output). */
+  bunScriptHoldToken?: string
+  /** When `true`, filters inspector announcement banners from recorded output events while still allowing `inspectorEndpoint()` to read the raw announcement. */
+  dropInspectorLines?: boolean
 }
 
 /** How an owned server process ended. */
@@ -214,17 +226,60 @@ async function endGroupBySignals(input: {
  * const server = await launchNodeServer({ workspace: '/repo', packageRoot: '/repo/apps/api', entry: '/repo/apps/api/src/server.ts', loader, node: { executable: '/usr/local/bin/node', version: '26.10.0' } }, record)
  * const endpoint = await server.inspectorEndpoint(signal) // => 'ws://127.0.0.1:58209/543bb4f3-…'
  */
+/** Validates that `bunScriptHoldToken` is present and well-formed iff launching the Bun script bootstrap, and absent on non-Bun or server-bootstrap launches. */
+function assertValidBunScriptHoldToken(launch: NodeServerLaunchRequest): void {
+  const isScriptBootstrap =
+    launch.loader.kind === 'bun' &&
+    basename(launch.loader.bootstrap) === BUN_SCRIPT_BOOTSTRAP_FILE_NAME
+  if (launch.bunScriptHoldToken !== undefined) {
+    if (!isScriptBootstrap)
+      throw new Error(
+        'Bun script hold token is valid only for Bun script bootstrap launches.',
+      )
+    if (!isBunScriptHoldToken(launch.bunScriptHoldToken))
+      throw new Error('Malformed Bun script hold token.')
+    return
+  }
+  if (isScriptBootstrap)
+    throw new Error('Bun script bootstrap launch requires a valid hold token.')
+}
+
+/** Builds fixed preload/bootstrap paths (raw, realpath, `file://`, relative, and escaped forms) and hold token values masked across streaming output. */
+function launchFixedMaskValues(launch: NodeServerLaunchRequest): string[] {
+  if (launch.loader.kind !== 'bun') return [BASELINE_TIER_OFF_PRELOAD]
+  return [
+    ...new Set([
+      ...bootstrapMaskForms(
+        launch.loader.bootstrap,
+        launch.workspace,
+        launch.packageRoot,
+      ),
+      ...(launch.bunScriptHoldToken ? [launch.bunScriptHoldToken] : []),
+    ]),
+  ]
+}
+
 export async function launchNodeServer(
   launch: NodeServerLaunchRequest,
   record: (type: string, detail?: unknown) => unknown,
   onOutput?: (event: ProcessOutputEvent) => void | Promise<void>,
 ) {
   const startedAt = process.hrtime.bigint()
+  assertValidBunScriptHoldToken(launch)
   const { program, args } = launchCommandOf(launch)
-  const environment = buildNodeServerEnvironment()
+  // Keep the inherited environment list separate from private per-run control variables so `node-server.started` never publishes them.
+  const inheritedEnvironment = buildNodeServerEnvironment()
+  const spawnEnvironment =
+    launch.bunScriptHoldToken === undefined
+      ? inheritedEnvironment
+      : {
+          ...inheritedEnvironment,
+          [BUN_SCRIPT_HOLD_TOKEN_VARIABLE]: launch.bunScriptHoldToken,
+          [BUN_SCRIPT_PARENT_PID_VARIABLE]: String(process.pid),
+        }
   const child = spawn(program, args, {
     cwd: launch.packageRoot,
-    env: environment,
+    env: spawnEnvironment,
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -234,6 +289,8 @@ export async function launchNodeServer(
   const launchedStart = child.pid
     ? readProcessStart(child.pid).catch(() => undefined)
     : undefined
+  // Mask extension preload/bootstrap paths (including `file://` URL form for spaces/Windows paths) and the per-run Bun hold token across every output stream.
+  const fixedValues = launchFixedMaskValues(launch)
   const { exit, exitEvent, exitFact, hasExited, failure, capture } =
     watchOwnedProcess(child, {
       startedAt,
@@ -245,10 +302,8 @@ export async function launchNodeServer(
       ...(launch.privateRoots ? { privateRoots: launch.privateRoots } : {}),
       ...(launch.knownValues ? { knownValues: launch.knownValues } : {}),
       ...(launch.onRawText ? { onRawText: launch.onRawText } : {}),
-      // A node or tsx launch's command line names the baseline switch's path, and the process's command line keeps it after the switch erased it from `process.execArgv` (`process.report.getReport().header.commandLine` prints it): every channel masks it, so no event, kept tail, journal entry or saved replay names the extension's folder. A Bun launch names no switch.
-      ...(launch.loader.kind === 'bun'
-        ? {}
-        : { fixedValues: [BASELINE_TIER_OFF_PRELOAD] }),
+      ...(launch.dropInspectorLines ? { dropInspectorLines: true } : {}),
+      fixedValues,
     })
   const exitOf = (): NodeServerExit => ({
     exitCode: child.exitCode,
@@ -257,7 +312,7 @@ export async function launchNodeServer(
   record('node-server.started', {
     pid: child.pid,
     ...journaledLaunchOf(launch),
-    inheritedVariables: Object.keys(environment).sort(),
+    inheritedVariables: Object.keys(inheritedEnvironment).sort(),
     secretEnvironmentInherited: false,
   })
   return {

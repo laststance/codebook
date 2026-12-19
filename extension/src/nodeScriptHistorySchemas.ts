@@ -5,6 +5,7 @@ import {
   NODE_SCRIPT_END_KINDS,
   NODE_SCRIPT_END_LIMITS,
   NODE_SCRIPT_EXIT_UNKNOWN_LIMIT_CHARS,
+  NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION,
   NODE_SCRIPT_HISTORY_FORMAT_VERSION,
   NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION,
   NODE_SCRIPT_HISTORY_SEAL_VERSION,
@@ -49,8 +50,8 @@ const declaredStopIndexList = z
   )
   .max(NODE_SERVER_HISTORY_MAX_STOPS)
 
-/** The fields every header format carries; `formatVersion` and the format 2 `library` identity are added per format. */
-const nodeScriptHistoryHeaderShape = {
+/** The fields every header format carries regardless of loader; `formatVersion` and `loader` are added per format so formats 1–3 remain strictly `tsx`/`node`. */
+const nodeScriptHistoryHeaderBaseShape = {
   profile: z.literal(NODE_SCRIPT_PROFILE),
   workspaceKey: repositoryHashSchema,
   studyId: studyIdSchema,
@@ -62,11 +63,16 @@ const nodeScriptHistoryHeaderShape = {
   packageRoot: z.string().min(1).max(REPOSITORY_PATH_LIMIT_CHARS),
   /** The script's entry file, repository-relative. */
   entry: repositoryPath,
-  /** How the entry is loaded: `node`, or `tsx` for TypeScript, as the configuration's loader. */
-  loader: z.enum(NODE_SCRIPT_LOADERS),
   declaredStops: nodeRunDeclaredStopsSchema,
   repositoryRevision: nodeRunRepositoryRevisionSchema,
   sourceHashes: nodeRunSourceHashesSchema,
+}
+
+/** The fields legacy header formats 1–3 carry: strictly `node` or `tsx` loader. */
+const nodeScriptHistoryHeaderShape = {
+  ...nodeScriptHistoryHeaderBaseShape,
+  /** How the entry is loaded: `node`, or `tsx` for TypeScript, as the configuration's loader. */
+  loader: z.enum(NODE_SCRIPT_LOADERS),
 }
 
 /** The library a format 2 header declares: its package name and folder only. What the build made and what the script loaded are journal events, because the header is written before the build. */
@@ -77,7 +83,7 @@ const nodeScriptHistoryLibrarySchema = z.strictObject({
 
 /**
  * The header of a node-script history: the run's identity, its question, the script it ran (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision and the hashes of the declared sources. It has no request and never stores raw CLI `args`.
- * Format 1 (a run without `library` or `args`) has neither `library` nor `argCount`; format 2 (a run with `library` and no `args`) requires `library`; format 3 (a run with bounded `args`, optionally also `library`) stores `argCount` only and omits raw argument values. A header above 3 fails, so an older reader of a newer history neither lists nor deletes it.
+ * Format 1 (Node/tsx without `library` or `args`) has neither `library` nor `argCount`; format 2 (Node/tsx with `library` and no `args`) requires `library`; format 3 (Node/tsx with bounded `args`, optionally also `library`) stores `argCount` only; format 4 (`loader: "bun"`, optionally with `argCount`, never `library`) keeps formats 1–3 strictly `tsx`/`node` so older Codebook versions never misread or delete Bun script histories.
  * @example nodeScriptHistoryHeaderSchema.parse({ formatVersion: 1, profile: 'node-script', … })
  */
 export const nodeScriptHistoryHeaderSchema = z
@@ -98,6 +104,14 @@ export const nodeScriptHistoryHeaderSchema = z
       argCount: z.number().int().min(1).max(NODE_SCRIPT_MAX_ARGS),
       /** Optional declared library identity when a script run declares both `library` and `args`. */
       library: nodeScriptHistoryLibrarySchema.optional(),
+    }),
+    z.strictObject({
+      formatVersion: z.literal(NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION),
+      ...nodeScriptHistoryHeaderBaseShape,
+      /** Bun runtime loader (`bun` scripts live exclusively in format 4). */
+      loader: z.literal('bun'),
+      /** Optional count of bounded CLI arguments passed to the Bun script; raw values stay in memory only and are never written to disk. */
+      argCount: z.number().int().min(1).max(NODE_SCRIPT_MAX_ARGS).optional(),
     }),
   ])
   .refine(
@@ -224,35 +238,40 @@ export type NodeScriptHistoryEntry = z.infer<
 export type NodeScriptHistoryLibrary = z.infer<
   typeof nodeScriptHistoryLibrarySchema
 >
-/** A header before the store stamps its `formatVersion`: with `argCount > 0` the store writes format 3, else with `library` format 2, else format 1. */
+/** A header before the store stamps its `formatVersion`: `loader: "bun"` stamps format 4; else with `argCount > 0` format 3; else with `library` format 2; else format 1. */
 export type NodeScriptHistoryHeaderDraft = Omit<
   Extract<NodeScriptHistoryHeader, { formatVersion: 1 }>,
-  'formatVersion'
+  'formatVersion' | 'loader'
 > & {
+  loader: NodeScriptHistoryHeader['loader']
   library?: NodeScriptHistoryLibrary
   argCount?: number
 }
 
 /**
- * Selects the persisted `formatVersion` for a `node-script` history header draft: format 3 when `argCount > 0`, else format 2 when `library` is present, else format 1 (keeping older Codebook builds able to read plain and library-only histories).
+ * Selects the persisted `formatVersion` for a `node-script` history header draft: format 4 when `loader === "bun"`, else format 3 when `argCount > 0`, else format 2 when `library` is present, else format 1 (keeping older Codebook builds able to read plain and library-only Node/tsx histories without misreading Bun histories).
  *
  * Why it exists: keeps format-version selection single-sourced for `nodeScriptStorageDescriptor.stampHeader` and header tests.
  * Called by `nodeScriptStorageDescriptor.stampHeader`.
  *
- * @param input - Header draft with optional `argCount` and `library`.
- * @returns `1`, `2`, or `3`.
+ * @param input - Header draft with `loader`, optional `argCount`, and optional `library`.
+ * @returns `1`, `2`, `3`, or `4`.
  * @example
  * ```ts
- * nodeScriptHistoryHeaderFormatOf({ argCount: 2 }) // => 3
+ * nodeScriptHistoryHeaderFormatOf({ loader: 'bun', argCount: 2 }) // => 4
  * ```
  */
 export function nodeScriptHistoryHeaderFormatOf(input: {
+  loader?: unknown
   library?: unknown
   argCount?: unknown
 }):
   | typeof NODE_SCRIPT_HISTORY_FORMAT_VERSION
   | typeof NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION
-  | typeof NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION {
+  | typeof NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION
+  | typeof NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION {
+  // Bun script histories always use format 4 regardless of `argCount` so formats 1–3 stay strictly `tsx`/`node`.
+  if (input.loader === 'bun') return NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION
   if (typeof input.argCount === 'number' && input.argCount > 0)
     return NODE_SCRIPT_HISTORY_ARGS_FORMAT_VERSION
   if (input.library !== undefined)

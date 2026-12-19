@@ -78,7 +78,30 @@ export async function buildPackage(
         },
         'Compiled metadata does not match package inputs.',
       )
-      const capturedInputs = new Map()
+      const createCapturePlugin = (captured) => ({
+        name: 'capture-bundle-inputs',
+        setup(builder) {
+          builder.onLoad(
+            { filter: /\.(?:[cm]?js|json)$/, namespace: 'file' },
+            async ({ path }) => {
+              const canonical = await realpath(path),
+                contents = await readFile(canonical)
+              const existing = captured.get(canonical)
+              if (existing && !existing.equals(contents))
+                throw new Error(
+                  `Bundle input changed between reads during packaging: ${canonical}`,
+                )
+              captured.set(canonical, contents)
+              return {
+                contents,
+                loader: path.endsWith('.json') ? 'json' : 'js',
+              }
+            },
+          )
+        },
+      })
+      const cjsCapturedInputs = new Map(),
+        esmCapturedInputs = new Map()
       // The options object is kept so the manifest records the target esbuild really received, not a second copy of the constant.
       const bundleOptions = {
         absWorkingDir: repository,
@@ -113,25 +136,7 @@ export async function buildPackage(
         metafile: true,
         write: false,
         logLevel: 'silent',
-        plugins: [
-          {
-            name: 'capture-bundle-inputs',
-            setup(builder) {
-              builder.onLoad(
-                { filter: /\.(?:[cm]?js|json)$/, namespace: 'file' },
-                async ({ path }) => {
-                  const canonical = await realpath(path),
-                    contents = await readFile(canonical)
-                  capturedInputs.set(canonical, contents)
-                  return {
-                    contents,
-                    loader: path.endsWith('.json') ? 'json' : 'js',
-                  }
-                },
-              )
-            },
-          },
-        ],
+        plugins: [createCapturePlugin(cjsCapturedInputs)],
         define: {
           'process.env.WS_NO_BUFFER_UTIL': '"1"',
           'process.env.WS_NO_UTF_8_VALIDATE': '"1"',
@@ -143,11 +148,38 @@ export async function buildPackage(
         0,
         `Bundler warnings: ${JSON.stringify(result.warnings)}`,
       )
-      const inventory = await inspectBundle(
-          result.metafile,
-          repository,
-          capturedInputs,
-        ),
+      // `bunScriptBootstrap.mjs` requires ESM output for top-level `await` so Bun holds `<entry>` unparsed while `node:inspector` attaches; it stays isolated from the CJS entries.
+      const esmResult = await bundle({
+        absWorkingDir: repository,
+        entryPoints: {
+          bunScriptBootstrap: 'extension/dist/bunScriptBootstrap.mjs',
+        },
+        outdir: join(stage, 'dist'),
+        outExtension: { '.js': '.mjs' },
+        bundle: true,
+        platform: 'node',
+        target: BUNDLE_NODE_TARGET,
+        format: 'esm',
+        external: ['vscode'],
+        metafile: true,
+        write: false,
+        logLevel: 'silent',
+        plugins: [createCapturePlugin(esmCapturedInputs)],
+        define: bundleOptions.define,
+      })
+      assert.equal(
+        esmResult.warnings.length,
+        0,
+        `ESM bundler warnings: ${JSON.stringify(esmResult.warnings)}`,
+      )
+      const combinedMetafile = {
+        inputs: { ...result.metafile.inputs, ...esmResult.metafile.inputs },
+        outputs: { ...result.metafile.outputs, ...esmResult.metafile.outputs },
+      }
+      const inventory = await inspectBundle(combinedMetafile, repository, [
+          cjsCapturedInputs,
+          esmCapturedInputs,
+        ]),
         files = new Map()
       const installedManifest = { ...developmentManifest }
       for (const key of [
@@ -182,6 +214,15 @@ export async function buildPackage(
         if (!output) throw new Error(`Missing bundled entry: ${name}`)
         files.set(`dist/${name}.js`, Buffer.from(output.contents))
       }
+      const bunScriptOutput = esmResult.outputFiles.find(
+        (file) => file.path === join(stage, 'dist', 'bunScriptBootstrap.mjs'),
+      )
+      if (!bunScriptOutput)
+        throw new Error('Missing bundled entry: bunScriptBootstrap.mjs')
+      files.set(
+        'dist/bunScriptBootstrap.mjs',
+        Buffer.from(bunScriptOutput.contents),
+      )
       files.set(
         'THIRD_PARTY_NOTICES.md',
         Buffer.from(

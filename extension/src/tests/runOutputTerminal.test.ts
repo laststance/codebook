@@ -1082,6 +1082,10 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
       // Arrange: non-stop script prepare() failure (armFails) with blocked placement.release() must reject at NODE_SERVER_STOP_DEADLINE_MS
       const { editor: failPrepEditor } = createFakeEditor()
       let unblockFailPrepRelease!: () => void
+      let failPrepReleaseStarted!: () => void
+      const failPrepReleaseEntered = new Promise<void>((resolve) => {
+        failPrepReleaseStarted = resolve
+      })
       let failPrepReleased = false
       const failPrepHarness = createScriptHarness({
         runId: 'bd654322-script-armfail',
@@ -1090,6 +1094,7 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
           viewColumn: 1,
           finalizeAfterOpen: async () => undefined,
           release: async (): Promise<void> => {
+            failPrepReleaseStarted()
             await new Promise<void>((resolve) => {
               unblockFailPrepRelease = resolve
             })
@@ -1106,7 +1111,8 @@ test('OwnedNodeServerRun, OwnedNodeScriptRun, ProcessOutputTerminalSlot, and ope
           return error
         },
       )
-      await settle(8)
+      await failPrepReleaseEntered
+      await settle(2)
       assert.equal(failPrepSettled, false)
       failPrepHarness.clock.advance(10_000)
       await settle(6)

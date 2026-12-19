@@ -2,7 +2,7 @@
 name: codebook
 description: Explain live code paths, save or replay learning, or generate and update a DeepWiki for the current editor workspace.
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
 ---
 
 # Codebook
@@ -30,7 +30,7 @@ Follow the public Codebook help/resources and the returned current state to sele
 | An Example app in a library repository, run on the checked-out library (an Example of a bundler with `library.packageRoot`) | `repository-browser` | `references/browser-and-server-runs.md` and `references/test-extension-script-runs.md` |
 | A JavaScript or TypeScript test, or library behavior such a test exercises | `node-test` | `references/test-extension-script-runs.md` |
 | The repository's own Chrome extension | `chrome-extension` | `references/test-extension-script-runs.md` |
-| What a repository's own Node script does when it runs | `node-script` | `references/test-extension-script-runs.md` |
+| What a repository's own Node or Bun script does when it runs | `node-script` | `references/test-extension-script-runs.md` |
 | A Rust test of a Cargo workspace, or what Rust code does when a test calls it | `rust-test` | `references/test-extension-script-runs.md` |
 | A Rust binary of a Cargo workspace (`cargo run`), or what a Cargo CLI does with arguments | `rust-bin` | `references/test-extension-script-runs.md` |
 

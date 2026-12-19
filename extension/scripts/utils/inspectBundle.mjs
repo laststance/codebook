@@ -5,11 +5,28 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 
 import { COMPILED_DIRECTORIES } from './packageConstants.mjs'
 
+/** Combines per-bundle captured input ledgers and fails if any shared input changed bytes between bundle passes. */
+function mergeCapturedInputs(capturedInputs) {
+  if (!Array.isArray(capturedInputs)) return capturedInputs
+  const merged = new Map()
+  for (const ledger of capturedInputs)
+    for (const [canonical, bytes] of ledger) {
+      const existing = merged.get(canonical)
+      if (existing && !existing.equals(bytes))
+        throw new Error(
+          `Bundle input changed between bundle passes: ${canonical}`,
+        )
+      merged.set(canonical, bytes)
+    }
+  return merged
+}
+
 /** Inventories actual emitted inputs, bundled dependency notices and native externals before a VSIX can be staged. @example await inspectBundle(metafile, repository, capturedInputs) */
 export async function inspectBundle(metafile, repository, capturedInputs) {
+  const verifiedInputs = mergeCapturedInputs(capturedInputs)
   const outputs = Object.values(metafile.outputs)
-  // Twelve entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the node request-context preload and the baseline switch.
-  if (outputs.length < 1 || outputs.length > 12)
+  // Thirteen entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun script ESM bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the node request-context preload and the baseline switch.
+  if (outputs.length < 1 || outputs.length > 13)
     throw new Error('Unexpected JavaScript bundle count.')
   const imports = outputs.flatMap((output) => output.imports)
   const externals = [...new Set(imports.map((value) => value.path))].sort()
@@ -62,6 +79,16 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       output.imports.some((value) => !isBuiltin(value.path))
     )
       throw new Error('Bun inspector bootstrap contains a non-built-in import.')
+  // The Bun script ESM bootstrap runs inside the learner's Bun (`bun --preload`) as pure static ESM with Node built-in imports only (no CJS `require-call` shims).
+  for (const [path, output] of Object.entries(metafile.outputs))
+    if (basename(path) === 'bunScriptBootstrap.mjs') {
+      if (output.imports.some((value) => !isBuiltin(value.path)))
+        throw new Error('Bun script bootstrap contains a non-built-in import.')
+      if (output.imports.some((value) => value.kind === 'require-call'))
+        throw new Error(
+          'Bun script bootstrap contains a CommonJS require shim instead of static ESM imports.',
+        )
+    }
   // The Bun test bootstrap runs inside the learner's `bun test` (`--preload`), where only Node's built-in modules exist; it reads `bun:test` with `process.getBuiltinModule`, and its one `import()` of it, which only compares the test file's functions, names the module through a constant that the bundle leaves unresolved.
   for (const [path, output] of Object.entries(metafile.outputs))
     if (
@@ -109,7 +136,7 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
     noticeFiles = new Map()
   for (const input of Object.keys(metafile.inputs).sort()) {
     const absolute = await realpath(resolve(root, input)),
-      bytes = capturedInputs.get(absolute)
+      bytes = verifiedInputs.get(absolute)
     if (
       !bytes ||
       bytes.length !== metafile.inputs[input].bytes ||

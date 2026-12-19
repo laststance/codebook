@@ -1,4 +1,7 @@
+import { basename } from 'node:path'
+
 import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
+import { BUN_SCRIPT_BOOTSTRAP_FILE_NAME } from '../runtimeSupport/bunScriptHold'
 
 import { repositoryPosixPath } from './repositoryPosixPath'
 import type { ResolvedNodeServerLaunch } from './resolveNodeServerLaunch'
@@ -53,6 +56,8 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
         '--preload',
         launch.loader.bootstrap,
         launch.entry,
+        // Bounded script CLI arguments always follow the verified `<entry>` so Bun treats every token verbatim as script argv (`shell: false`).
+        ...(launch.scriptArgs ?? []),
       ],
     }
   return {
@@ -85,20 +90,21 @@ export function launchCommandOf(launch: NodeServerLaunchCommandInput): {
 export function journaledLaunchOf(launch: NodeServerLaunchCommandInput) {
   const cwd = journalPath(launch.workspace, launch.packageRoot)
   const entry = journalPath(launch.workspace, launch.entry)
-  // Bun's executable and the bootstrap lie outside the workspace; the journal names the bootstrap by its role only.
-  if (launch.loader.kind === 'bun')
+  const scriptArgCount = launch.scriptArgs?.length ?? 0
+  // Bun's executable and the bootstrap lie outside the workspace; the journal names the bootstrap by its role only and omits raw `scriptArgs`.
+  if (launch.loader.kind === 'bun') {
+    const bootstrapRole =
+      basename(launch.loader.bootstrap) === BUN_SCRIPT_BOOTSTRAP_FILE_NAME
+        ? '<script-bootstrap>'
+        : '<inspector-bootstrap>'
     return {
-      args: [
-        BUN_NO_INSTALL_OPTION,
-        '--preload',
-        '<inspector-bootstrap>',
-        entry,
-      ],
+      args: [BUN_NO_INSTALL_OPTION, '--preload', bootstrapRole, entry],
+      ...(scriptArgCount > 0 ? { scriptArgCount } : {}),
       cwd,
       loader: 'bun',
       bunVersion: launch.loader.version,
     }
-  const scriptArgCount = launch.scriptArgs?.length ?? 0
+  }
   return {
     args: [
       INSPECTOR_OPTION,

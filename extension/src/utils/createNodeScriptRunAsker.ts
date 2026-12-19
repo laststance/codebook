@@ -29,6 +29,9 @@ export function createNodeScriptRunAsker(
   ): Promise<boolean> => {
     const shortRunId = question.runId.slice(0, NODE_SERVER_MODAL_RUN_ID_CHARS)
     const argsClause = question.argsPreview ?? ''
+    const isBun = question.loader === 'bun'
+    const runtimeTitleSuffix = isBun ? ' on Bun' : ''
+    const runtimeDetailPhrase = isBun ? ' on Bun' : ''
     // A run with `library` builds before it runs: the build executes the project's own scripts, so the learner is told here, before anything builds.
     const libraryNotice = question.library
       ? ` Before it, Codebook builds ${question.library.package} with ${question.library.packageManager} run build in ${question.library.packageRoot} and packs it; the build runs the project's own build scripts and rewrites its ignored build output.`
@@ -37,8 +40,8 @@ export function createNodeScriptRunAsker(
       show,
       notifyEnded,
       {
-        title: `Run ${question.entry} once?`,
-        detail: `Codebook will run the repository's script ${question.entry} (package folder ${question.packageRoot}${argsClause}) once, under the debugger, for run ${shortRunId}.${libraryNotice} The script does whatever it does: it may change files, databases or remote services. Run it only if that is safe here. If this question stays after Codebook gave up waiting, Cancel it: an answer to it starts nothing.`,
+        title: `Run ${question.entry} once${runtimeTitleSuffix}?`,
+        detail: `Codebook will run the repository's script ${question.entry} (package folder ${question.packageRoot}${argsClause}) once${runtimeDetailPhrase}, under the debugger, for run ${shortRunId}.${libraryNotice} The script does whatever it does: it may change files, databases or remote services. Run it only if that is safe here. If this question stays after Codebook gave up waiting, Cancel it: an answer to it starts nothing.`,
         label: RUN_SCRIPT_LABEL,
         shortRunId,
       },

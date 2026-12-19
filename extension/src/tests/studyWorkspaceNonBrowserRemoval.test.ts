@@ -1411,7 +1411,7 @@ test('WSL hand-removal retires open replay and MCP run-resource projections even
     assert.equal(viewAfter.nodeHistory, undefined)
     assert.deepEqual(structuredClone(viewAfter.errors), [])
   } finally {
-    recordingWriter?.abandon()
+    await recordingWriter?.abandon()
     await recordingNeighbourHarness.close()
   }
 })
