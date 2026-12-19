@@ -185,6 +185,10 @@ export type NodeProcessPreparation = {
   afterLaunch?(process: OwnedNodeProcess): void
   /** Bun `node-script` only: runs right before the pre-entry hold release is dispatched so the owner starts executable-time accounting and treats subsequent exits as post-release execution. */
   onHoldReleaseDispatched?(): void
+  /** Bun `node-script` only: runs once `prepareBunScriptGate` pauses at the gate and before stop arming begins, so a concurrent exit during arming is never mistaken for a clean natural exit. */
+  onGatePaused?(): void
+  /** Bun `node-script` only: runs if the pre-entry hold release explicitly returned non-release (cwd drift or missing hold) so the owner clears post-release execution state. */
+  onHoldReleaseNotExecuted?(): void
   /** Bun `node-script` only: revalidates disk source containment, hashes, and open editor documents before releasing the pre-entry hold and again before continuing or promoting the gate pause. */
   revalidateBeforeRelease?(signal: AbortSignal): Promise<void>
   /** Runs after every stop is armed and right before the entry release (the server starts its readiness clock). */
@@ -344,6 +348,14 @@ export class NodeProcessRun {
   private released = false
   /** Bun `node-script` only: set when the pre-entry hold release was dispatched, tracked separately from {@link released} and {@link prepared}. */
   private holdReleased = false
+  /** In-flight `rememberProcess` write, awaited before `forgetProcess` so concurrent stop cannot let a late write resurrect an orphan record. */
+  private rememberingProcess?: Promise<void>
+  /** Set when `releaseAfterPreparation` already sent `SIGKILL` to the owned group before awaiting preparation unwind. */
+  private preKilledBeforeUnwind = false
+  /** Set once `releaseOwned()` finishes teardown so a late-settling stalled preparation re-sweeps debugger/orphan cleanup. */
+  private teardownCompleted = false
+  /** Preserves explicit Bun post-hold arming/gate/hold-verification `RUNTIME_FAILED` errors instead of overwriting them with `SERVER_EXITED`. */
+  private preserveBunPreparationError = false
   /** Set when a preparation failed: whatever it started is ended without letting the process run. */
   private preparationFailed = false
   /** Why the last signal after the leader's own exit was withheld, if one was. */
@@ -506,7 +518,7 @@ export class NodeProcessRun {
    * @example await this.endPreparationWith(new Error('refused')) // => RUNTIME_FAILED 'The node-server run failed while preparing: refused.'
    */
   private async endPreparationWith(error: unknown): Promise<StudyError> {
-    if (this.currentLifecycle !== 'live')
+    if (this.currentLifecycle !== 'live' && !this.preserveBunPreparationError)
       return new StudyError(
         'RUNTIME_FAILED',
         'The run was stopped while it was preparing.',
@@ -533,6 +545,11 @@ export class NodeProcessRun {
     if (this.currentRunFailure) return this.currentRunFailure
     if (error instanceof StudyError && error.code !== 'RUNTIME_FAILED')
       return error
+    // Keep explicit Bun post-hold arming, gate-release, or hold/cwd verification failures instead of hiding them behind SERVER_EXITED.
+    if (this.preserveBunPreparationError)
+      return error instanceof StudyError
+        ? error
+        : this.stepFailed('preparing', error)
     const server = this.server
     const exit = server && (server.exited() ?? (await this.settledExit()))
     if (server && exit)
@@ -654,62 +671,94 @@ export class NodeProcessRun {
           stopFiles: stops.map((stop) => stop.file),
           signal: attachSignal,
           onHoldReleaseDispatched: () => {
+            if (server.exitedEvent?.() ?? server.exited())
+              throw new Error(
+                'The Bun script exited before its pre-entry hold was released.',
+              )
             this.holdReleased = true
             preparation.onHoldReleaseDispatched?.()
+          },
+          onHoldReleaseNotExecuted: () => {
+            this.holdReleased = false
+            this.preserveBunPreparationError = true
+            preparation.onHoldReleaseNotExecuted?.()
           },
         }),
     )
     if (gateOutcome.outcome === 'ended') {
-      await this.finishBunScriptNaturalExitAfterHold(server, preparation)
+      await this.finishBunScriptNaturalExitAfterHold(
+        server,
+        preparation,
+        signal,
+      )
       return
     }
+    preparation.onGatePaused?.()
+    signal.throwIfAborted()
     await this.armStopsAtBunScriptGate(server, stops, attachSignal)
     await preparation.revalidateBeforeRelease?.(signal)
     signal.throwIfAborted()
     preparation.beforeRelease?.()
-    await this.step(`releasing the ${this.words.noun}`, () =>
-      debug.releaseBunScriptGate!(signal),
-    )
+    try {
+      await this.step(`releasing the ${this.words.noun}`, () =>
+        debug.releaseBunScriptGate!(signal),
+      )
+    } catch (error) {
+      this.preserveBunPreparationError = true
+      throw error
+    }
     this.released = true
     await preparation.afterRelease()
   }
 
-  /** Confirms a Bun script actually exited naturally after its pre-entry hold released; fails preparation if the debug session ended while the process is still running. */
+  /** Confirms a Bun script actually exited naturally after its pre-entry hold released; fails preparation if aborted or if the debug session ended while the process is still running. */
   private async finishBunScriptNaturalExitAfterHold(
     server: OwnedNodeProcess,
     preparation: NodeProcessPreparation,
+    signal: AbortSignal,
   ): Promise<void> {
-    const naturalExit = await this.confirmNaturalExitAfterHold(server)
-    if (!naturalExit)
+    const naturalExit = await this.confirmNaturalExitAfterHold(server, signal)
+    signal.throwIfAborted()
+    if (this.currentLifecycle !== 'live')
+      throw new Error(
+        'The run was stopped while waiting for the Bun script exit.',
+      )
+    if (!naturalExit) {
+      this.preserveBunPreparationError = true
       throw this.stepFailed(
         'waiting for the Bun script entry gate',
         new Error(
           'The debug session ended before the Bun script reached its entry gate.',
         ),
       )
+    }
     this.released = true
     this.prepared = true
     await preparation.afterRelease()
   }
 
-  /** Reads an already-observed exit event or waits up to {@link NODE_SERVER_EXIT_SETTLE_MS} on the run's clock for the process exit event after hold release. */
+  /** Reads an already-observed exit event or waits up to {@link NODE_SERVER_EXIT_SETTLE_MS} on the run's clock (aborted promptly on `signal`) for the process exit event after hold release. */
   private async confirmNaturalExitAfterHold(
     server: OwnedNodeProcess,
+    signal: AbortSignal,
   ): Promise<NodeServerExit | undefined> {
+    signal.throwIfAborted()
     const immediate = server.exitedEvent?.() ?? server.exited()
     if (immediate) return immediate
     const exitPromise = server.whenExitEvent?.() ?? server.whenExited()
     let cancelTimer = (): void => undefined
-    const timeout = new Promise<undefined>((resolve) => {
-      cancelTimer = this.clock.set(
-        () => resolve(undefined),
-        NODE_SERVER_EXIT_SETTLE_MS,
-      )
+    let onAbort = (): void => undefined
+    const timeoutOrAbort = new Promise<undefined>((resolve) => {
+      const done = (): void => resolve(undefined)
+      cancelTimer = this.clock.set(done, NODE_SERVER_EXIT_SETTLE_MS)
+      onAbort = done
+      signal.addEventListener('abort', onAbort, { once: true })
     })
     try {
-      return await Promise.race([exitPromise, timeout])
+      return await Promise.race([exitPromise, timeoutOrAbort])
     } finally {
       cancelTimer()
+      signal.removeEventListener('abort', onAbort)
     }
   }
 
@@ -719,23 +768,30 @@ export class NodeProcessRun {
     stops: NodeServerStopTarget[],
     signal: AbortSignal,
   ): Promise<void> {
+    signal.throwIfAborted()
     const debug = this.requireDebugger()
-    const armed = await this.step('arming the declared stops', async () => {
-      if (server.exitedEvent?.() ?? server.exited())
-        throw new Error(
-          'The Bun script exited while Codebook was arming declared stops.',
-        )
-      const answered = await debug.armStops(stops, signal)
-      this.assertEveryStopBound(stops, answered, 'script')
-      const current = debug.currentlyBoundStops?.()
-      if (current) this.assertEveryStopBound(stops, current, 'script')
-      if (server.exitedEvent?.() ?? server.exited())
-        throw new Error(
-          'The Bun script exited while Codebook was arming declared stops.',
-        )
-      return answered
-    })
-    this.applyBoundLines(armed)
+    try {
+      const armed = await this.step('arming the declared stops', async () => {
+        signal.throwIfAborted()
+        if (server.exitedEvent?.() ?? server.exited())
+          throw new Error(
+            'The Bun script exited while Codebook was arming declared stops.',
+          )
+        const answered = await debug.armStops(stops, signal)
+        this.assertEveryStopBound(stops, answered, 'script')
+        const current = debug.currentlyBoundStops?.()
+        if (current) this.assertEveryStopBound(stops, current, 'script')
+        if (server.exitedEvent?.() ?? server.exited())
+          throw new Error(
+            'The Bun script exited while Codebook was arming declared stops.',
+          )
+        return answered
+      })
+      this.applyBoundLines(armed)
+    } catch (error) {
+      this.preserveBunPreparationError = true
+      throw error
+    }
   }
 
   /**
@@ -1043,6 +1099,7 @@ export class NodeProcessRun {
       return
     }
     // Every declared stop is armed before the server is released (D7).
+    signal.throwIfAborted()
     const armed = await this.step('arming the declared stops', () =>
       debug.armStops(stops, signal),
     )
@@ -1069,7 +1126,7 @@ export class NodeProcessRun {
     if (leaderStartedAt === undefined) return
     // Do not write an orphan record after a stop has already aborted preparation and cleared the store.
     this.abort.signal.throwIfAborted()
-    await this.step('recording the launched process', () =>
+    const write = this.step('recording the launched process', () =>
       this.dependencies.rememberProcess({
         runId: this.input.runId,
         pid,
@@ -1080,6 +1137,16 @@ export class NodeProcessRun {
         declaredPort: this.input.declaredPort,
       }),
     )
+    this.rememberingProcess = write
+    try {
+      await write
+    } finally {
+      if (this.rememberingProcess === write) this.rememberingProcess = undefined
+    }
+    if (this.abort.signal.aborted)
+      await this.dependencies
+        .forgetProcess(this.input.runId)
+        .catch(() => undefined)
   }
 
   // ---------------------------------------------------------------- failures
@@ -1754,16 +1821,44 @@ export class NodeProcessRun {
     void this.hooks.onStopped?.().catch(() => undefined)
   }
 
-  /** Lets a preparation under way unwind (it was aborted at admission), then releases what it started; once a kill-first process exists, proceeds straight to group termination without waiting indefinitely on a stalled preparation. */
+  /** Sends kill-first SIGKILL immediately when needed, waits briefly for preparation to unwind, releases owned resources, and re-sweeps if a stalled preparation settles later. */
   private async releaseAfterPreparation(
     afterPreparation: boolean,
   ): Promise<void> {
-    if (
-      afterPreparation &&
-      !(this.killFirst && this.server?.processGroup !== undefined)
-    )
-      await this.preparation?.catch(() => undefined)
+    if (afterPreparation && this.preparation) {
+      const preparation = this.preparation
+      if (this.killFirst && this.server?.processGroup !== undefined) {
+        const isRetry = this.releaseAttempts > 0
+        if (await this.maySignal(this.server, isRetry)) {
+          this.dependencies.signalGroup(this.server.processGroup, 'SIGKILL')
+          this.preKilledBeforeUnwind = true
+        }
+      }
+      // Race preparation unwind against a short settle when already kill-first or after hold release so a stalled gate never blocks Stop.
+      if (this.preKilledBeforeUnwind || this.holdReleased) {
+        await Promise.race([
+          preparation.catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, 25)),
+        ])
+        // Use two-arg `.then` (never `.finally`) so a rejected preparation never creates an unhandled rejection chain.
+        void preparation.then(
+          () => this.sweepLatePreparation(),
+          () => this.sweepLatePreparation(),
+        )
+      } else {
+        await preparation.catch(() => undefined)
+      }
+    }
     await this.releaseOwned()
+  }
+
+  /** Re-runs idempotent debugger release and orphan cleanup if a stalled preparation finishes after `releaseOwned()` already returned. */
+  private sweepLatePreparation(): void {
+    if (!this.teardownCompleted) return
+    void this.debug?.release().catch(() => undefined)
+    void this.dependencies
+      .forgetProcess(this.input.runId)
+      .catch(() => undefined)
   }
 
   /** The error of a stop that ran out of time: it names the owned pid that remains, or the port when only the debug session does. */
@@ -1796,8 +1891,13 @@ export class NodeProcessRun {
       // A stop the editor reported after the admission and is still reading may be inside the request too.
       if (this.debug?.hasUnreportedPause()) this.killFirst = true
       // The paused code must not run on: the group dies before the debugger lets go of it.
-      if (this.killFirst && (await this.maySignal(server, isRetry)))
+      if (
+        this.killFirst &&
+        !this.preKilledBeforeUnwind &&
+        (await this.maySignal(server, isRetry))
+      )
         this.dependencies.signalGroup(server.processGroup, 'SIGKILL')
+      this.preKilledBeforeUnwind = false
       // The detach is under way from here until the close returns: a pause reported meanwhile is killed.
       const confirmFirst = isRetry || this.exitedByItself(server)
       if (!this.killFirst)
@@ -1819,6 +1919,7 @@ export class NodeProcessRun {
       }
     }
     await this.debug?.release()
+    await this.rememberingProcess?.catch(() => undefined)
     await this.dependencies
       .forgetProcess(this.input.runId)
       .catch((error: unknown) =>
@@ -1826,6 +1927,7 @@ export class NodeProcessRun {
           cause: sanitizeRunCause(error, this.input.workspace),
         }),
       )
+    this.teardownCompleted = true
     this.hooks.onReleased?.()
   }
 

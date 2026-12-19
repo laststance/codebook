@@ -62,13 +62,16 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       output.imports.some((value) => !isBuiltin(value.path))
     )
       throw new Error('Bun inspector bootstrap contains a non-built-in import.')
-  // The Bun script ESM bootstrap runs inside the learner's Bun (`bun --preload`), where only Node's built-in modules exist.
+  // The Bun script ESM bootstrap runs inside the learner's Bun (`bun --preload`) as pure static ESM with Node built-in imports only (no CJS `require-call` shims).
   for (const [path, output] of Object.entries(metafile.outputs))
-    if (
-      basename(path) === 'bunScriptBootstrap.mjs' &&
-      output.imports.some((value) => !isBuiltin(value.path))
-    )
-      throw new Error('Bun script bootstrap contains a non-built-in import.')
+    if (basename(path) === 'bunScriptBootstrap.mjs') {
+      if (output.imports.some((value) => !isBuiltin(value.path)))
+        throw new Error('Bun script bootstrap contains a non-built-in import.')
+      if (output.imports.some((value) => value.kind === 'require-call'))
+        throw new Error(
+          'Bun script bootstrap contains a CommonJS require shim instead of static ESM imports.',
+        )
+    }
   // The Bun test bootstrap runs inside the learner's `bun test` (`--preload`), where only Node's built-in modules exist; it reads `bun:test` with `process.getBuiltinModule`, and its one `import()` of it, which only compares the test file's functions, names the module through a constant that the bundle leaves unresolved.
   for (const [path, output] of Object.entries(metafile.outputs))
     if (

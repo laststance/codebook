@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 
 import { BUN_SCRIPT_BOOTSTRAP } from './bunScriptBootstrapPath'
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
@@ -497,6 +498,8 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   private readonly bunScriptHoldToken?: string
   /** True once a `loader: "bun"` pre-entry hold release has been dispatched, tracked separately from `core.snapshot().prepared`. */
   private holdReleased = false
+  /** True only while a post-hold / post-release natural process exit may end the run cleanly rather than failing preparation. */
+  private naturalExitEligible = false
   /** Guards against starting `runningTime` twice when Bun starts it on hold release and `beforeRelease` runs later at the gate. */
   private runningTimeStarted = false
   /** Post-confirmation resolved stops kept for combined package containment and pre-release revalidation. */
@@ -565,7 +568,14 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       : undefined
     // Establish the fail-closed CLI argument and Bun private-token/bootstrap mask BEFORE preparation or spawn so streaming stdout/stderr, debugger captures, events, views, and errors never leak raw sensitive values (even when no CLI args are declared).
     const extraSensitiveValues = this.bunScriptHoldToken
-      ? [this.bunScriptHoldToken, BUN_SCRIPT_BOOTSTRAP]
+      ? [
+          ...new Set([
+            this.bunScriptHoldToken,
+            BUN_SCRIPT_BOOTSTRAP,
+            pathToFileURL(BUN_SCRIPT_BOOTSTRAP).href,
+            pathToFileURL(BUN_SCRIPT_BOOTSTRAP).pathname,
+          ]),
+        ]
       : []
     this.argMask = createCliArgKnownValueMask(
       this.privateRootHider,
@@ -756,7 +766,9 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     if (!failure) return undefined
     // A process that exited before execution started never started the run: that is a failure, not an end.
     if (
-      (failure.code === CORE_EXIT_CODE && this.executionStarted) ||
+      (failure.code === CORE_EXIT_CODE &&
+        this.executionStarted &&
+        this.naturalExitEligible) ||
       failure.code === CORE_PAUSE_HOLD_CODE
     )
       return undefined
@@ -765,7 +777,12 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
 
   /** A failure after the spawn: side effects are unknown, and the chat is pointed to the trace to reconcile from. */
   private withUnknownSideEffects(failure: StudyError): StudyError {
-    if (failure.details?.sideEffects) return failure
+    // Never keep `sideEffects: 'none'` on a failure after the child process was spawned.
+    if (
+      failure.details?.sideEffects &&
+      (!this.core.launched || failure.details.sideEffects !== 'none')
+    )
+      return failure
     return new StudyError(
       failure.code,
       failure.message,
@@ -890,7 +907,16 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         afterLaunch: (process) => this.watchExit(process),
         onHoldReleaseDispatched: () => {
           this.holdReleased = true
+          this.naturalExitEligible = true
           this.startRunningTimeOnce()
+        },
+        onGatePaused: () => {
+          // Once paused at the entry gate, any exit before `beforeRelease()` is an arming/gate failure, never a clean natural exit.
+          this.naturalExitEligible = false
+        },
+        onHoldReleaseNotExecuted: () => {
+          this.holdReleased = false
+          this.naturalExitEligible = false
         },
         revalidateBeforeRelease: async (signal) => {
           signal.throwIfAborted()
@@ -898,6 +924,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         },
         // A stop on the entry's first statement is captured, not taken as a start hit.
         beforeRelease: () => {
+          this.naturalExitEligible = true
           this.core.markPrepared()
           this.startRunningTimeOnce()
           // Everything the script does from here on is chat-driven: a declared stop is Codebook's, so the chat keeps its focus.
@@ -906,10 +933,12 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         afterRelease: async () => undefined,
       })
     } catch (error) {
-      // A script that finished while it was being released (or after Bun hold release) ended by itself; that is its end, not a failed start. A crash before execution started stays a failure.
+      // A script that finished by itself while releasing (or after Bun hold release) ended naturally; an explicit stop, limit, or preparation failure stays a rejection.
       if (
         this.executionStarted &&
+        this.naturalExitEligible &&
         this.exit !== undefined &&
+        this.cause === undefined &&
         !this.visibleFailure()
       )
         return
@@ -987,13 +1016,44 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       : error
   }
 
-  /** Revalidates disk source hashes, realpath identity, package containment, and open editor documents before Bun hold or gate release. */
+  /** Revalidates package root, entry, disk source hashes, realpath identity, package containment, and open editor documents before Bun hold or gate release. */
   private async revalidatePreparedSources(): Promise<void> {
     const launch = this.preparedLaunch
     const initialStops = this.preparedStops
     if (!launch || !initialStops) return
+    // Re-check `packageRoot` and `entry` realpath containment without re-probing the external Bun binary.
+    const bunLoader = launch.loader.kind === 'bun' ? launch.loader : undefined
+    const reuseBun = bunLoader
+      ? async () => ({
+          executable: bunLoader.executable,
+          version: bunLoader.version,
+        })
+      : undefined
+    let latestLaunch: ResolvedNodeServerLaunch
+    try {
+      latestLaunch = await this.dependencies.resolveLaunch(
+        this.input.workspace,
+        this.input.configuration,
+        reuseBun,
+        BUN_SCRIPT_BOOTSTRAP,
+      )
+    } catch (error) {
+      throw describeNodeScriptRefusal(error)
+    }
+    if (
+      latestLaunch.packageRoot !== launch.packageRoot ||
+      latestLaunch.entry !== launch.entry
+    )
+      throw new StudyError(
+        'SOURCE_CHANGED',
+        'The script entry or package folder changed on disk while preparing the run. Read the source again, publish the article again and start a new run.',
+      )
     const latestStops = await this.resolveStops()
-    assertNodeScriptStopsInPackage(this.input.workspace, launch, latestStops)
+    assertNodeScriptStopsInPackage(
+      this.input.workspace,
+      latestLaunch,
+      latestStops,
+    )
     const filesUnchanged =
       latestStops.length === initialStops.length &&
       latestStops.every(
@@ -1298,9 +1358,10 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
 
   // ---------------------------------------------------------------- the script's run
 
-  /** Follows the process's own exit event: the end fact, then output until both pipes close or the settle passes. */
+  /** Follows the process's own exit event (falling back to `whenExited()` when an adapter omits `whenExitEvent`): the end fact, then output until both pipes close or the settle passes. */
   private watchExit(process: OwnedNodeProcess): void {
-    void process.whenExitEvent?.().then((fact) => {
+    const exitFact = process.whenExitEvent?.() ?? process.whenExited()
+    void exitFact.then((fact) => {
       this.exit = fact
       this.cancelExitDeadline?.()
       this.cancelTimers()
@@ -1340,6 +1401,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
    * @returns `false` before the release, so the core fails the run (kill first, with the session's reason); `true` once the deadline is set.
    */
   private boundExitAfterSession(): boolean {
+    if (this.executionStarted && this.exit !== undefined) return true
     if (!this.released) return false
     if (this.exit !== undefined || this.cancelExitDeadline) return true
     this.cancelExitDeadline = this.dependencies.clock.set(

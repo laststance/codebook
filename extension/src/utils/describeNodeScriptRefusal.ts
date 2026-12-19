@@ -56,6 +56,14 @@ function reasonOfNodeServerRefusal(message: string): NodeScriptRefusalReason {
     return 'outside-package'
   if (/exports no loader file inside the repository/.test(message))
     return 'tsx-missing'
+  if (/no bun was found/i.test(message)) return 'bun-missing'
+  if (/and the Bun found .* is /.test(message)) return 'bun-too-old'
+  if (
+    /found a Bun .* that|could not read the release of the Bun|is not a release number/.test(
+      message,
+    )
+  )
+    return 'bun-unusable'
   // A sentence this mapping does not know is never guessed as a missing tsx.
   return 'source-refused'
 }

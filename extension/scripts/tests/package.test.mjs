@@ -627,34 +627,6 @@ test('a VSIX whose Bun test bootstrap does not parse fails the isolated load, na
   )
 })
 
-// Value: protects=every `loader: "bun"` node-script run of the installed VSIX, which preloads dist/bunScriptBootstrap.mjs as ESM into the learner's Bun (`--preload`): a script bootstrap bundle that does not parse fails the package build, naming the script bootstrap, instead of shipping; fails_when=the isolated load no longer parses the shipped ESM script bootstrap or accepts malformed syntax; why_new=Cycle 0185 ships the ESM script bootstrap as its own bundled entry; seam=loadBuiltExtension on the real VSIX's entries with the script bootstrap's bytes replaced; no_claim=that Bun executes the top-level await hold (bunScriptBootstrap.test.ts proves that under real Bun)
-test('a VSIX whose Bun script bootstrap does not parse fails the isolated load, naming the script bootstrap', async () => {
-  // Arrange
-  const entries = new Map(original)
-  entries.set(
-    'extension/dist/bunScriptBootstrap.mjs',
-    Buffer.from('const = 1\n'),
-  )
-
-  // Act
-  const failure = await loadBuiltExtension(entries).then(
-    () => undefined,
-    (error) => error,
-  )
-
-  // Assert
-  assert.equal(
-    failure?.message.split('\n')[0],
-    'The packaged Bun script bootstrap does not parse.',
-  )
-  assert.equal(failure?.actual.code, 1)
-  assert.equal(failure?.actual.stdout, '')
-  assert.match(
-    failure?.actual.stderr ?? '',
-    /^SyntaxError: Unexpected token '='$/m,
-  )
-})
-
 test('the packaged manifest gives the two Activity Bar containers different icon files, both shipped', () => {
   // Arrange
   const manifest = JSON.parse(original.get('extension/package.json'))

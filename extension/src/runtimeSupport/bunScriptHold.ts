@@ -90,5 +90,5 @@ export function bunScriptHoldReleaseExpression(
     expectedWorkingFolder === undefined
       ? ''
       : ` const cwd = process.cwd(); if (cwd !== ${JSON.stringify(expectedWorkingFolder)}) return cwd;`
-  return `(() => { const hold = globalThis[${globalKey}]; if (hold === undefined || typeof hold.release !== 'function') return false;${folderCheck} const released = hold.release() === true; Reflect.deleteProperty(globalThis, ${globalKey}); return released })()`
+  return `(() => { if (!Object.hasOwn(globalThis, ${globalKey})) return false; const hold = globalThis[${globalKey}]; if (hold === null || typeof hold !== 'object' || typeof hold.release !== 'function') return false;${folderCheck} const released = hold.release() === true; Reflect.deleteProperty(globalThis, ${globalKey}); return released })()`
 }

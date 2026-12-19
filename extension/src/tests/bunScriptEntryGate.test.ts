@@ -4,6 +4,7 @@ import { mkdtemp, readFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 import {
   NODE_SCRIPT_BUN_MINIMUM_VERSION,
@@ -17,6 +18,10 @@ import {
 } from '../nodeScriptHistorySchemas'
 import { nodeScriptStorageDescriptor } from '../nodeScriptStorageDescriptor'
 import { NodeHistoryStore } from '../nodeTestHistoryStore'
+import {
+  bunScriptHoldGlobalName,
+  bunScriptHoldReleaseExpression,
+} from '../runtimeSupport/bunScriptHold'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { buildNodeScriptHistoryHeader } from '../utils/buildNodeScriptHistoryHeader'
 import {
@@ -225,6 +230,53 @@ test('matchPromotedGateDeclaredStop distinguishes unique, none, and ambiguous ve
     ),
     { kind: 'ambiguous' },
   )
+  // Missing/0 frame column on a matching line fails closed (ambiguous) instead of continuing past or mis-promoting.
+  assert.deepEqual(
+    matchPromotedGateDeclaredStop(
+      { source: { path: '/repo/run.ts' }, line: 4, column: 0 },
+      places,
+    ),
+    { kind: 'ambiguous' },
+  )
+  // When adapter omits verified column, a line-1 column-1 gate pause must NOT mis-promote to a later declaredColumn (e.g. col 22).
+  assert.deepEqual(
+    matchPromotedGateDeclaredStop(
+      { source: { path: '/repo/run.ts' }, line: 1, column: 1 },
+      [
+        {
+          declaredStopIndex: 0,
+          file: '/repo/run.ts',
+          line: 1,
+          declaredColumn: 22,
+        },
+      ],
+    ),
+    { kind: 'none' },
+  )
+  // Normalized path segments match canonical declared place.
+  assert.deepEqual(
+    matchPromotedGateDeclaredStop(
+      { source: { path: '/repo/./run.ts' }, line: 4, column: 15 },
+      places,
+    ),
+    { kind: 'unique', declaredStopIndex: 1 },
+  )
+})
+
+// Value: protects=[P3] bunScriptHoldReleaseExpression returns false cleanly when globalThis[key] is null instead of throwing TypeError; fails_when=null global triggers property access throw; seam=bunScriptHoldReleaseExpression; no_claim=CDP evaluation
+test('bunScriptHoldReleaseExpression handles null or missing hold global without throwing', () => {
+  // Arrange
+  const token = '0123456789abcdef0123456789abcdef'
+  const key = bunScriptHoldGlobalName(token)
+  const expression = bunScriptHoldReleaseExpression(token, '/repo')
+  const sandbox: Record<string, unknown> = {
+    process: { cwd: () => '/repo' },
+  }
+  sandbox.globalThis = sandbox
+  sandbox[key] = null
+
+  // Act / Assert
+  assert.equal(runInNewContext(expression, sandbox), false)
 })
 
 // Value: protects=[P1] script orphan records with declaredPort: 0 survive readNodeServerOrphanRecords so held Bun scripts are reaped after extension-host crashes; fails_when=declaredPort: 0 is silently discarded; seam=rememberNodeServerProcess + readNodeServerOrphanRecords; no_claim=OS process reaping
@@ -323,18 +375,80 @@ test('format 4 Bun script headers stamp correctly, keep formats 1-3 strict, surv
   assert.equal(
     nodeScriptHistoryHeaderSchema.safeParse({
       ...baseDraft,
+      formatVersion: 2,
+      library: { package: '@scope/lib', packageRoot: 'packages/lib' },
+    }).success,
+    false,
+  )
+  assert.equal(
+    nodeScriptHistoryHeaderSchema.safeParse({
+      ...baseDraft,
+      formatVersion: 4,
+      loader: 'node',
+    }).success,
+    false,
+  )
+  assert.equal(
+    nodeScriptHistoryHeaderSchema.safeParse({
+      ...baseDraft,
+      formatVersion: 4,
+      argCount: 0,
+    }).success,
+    false,
+  )
+  assert.equal(
+    nodeScriptHistoryHeaderSchema.safeParse({
+      ...baseDraft,
       formatVersion: 4,
       library: { package: '@scope/lib', packageRoot: 'packages/lib' },
     }).success,
     false,
   )
 
-  // Real NodeHistoryStore write -> verify formatVersion: 4 on disk -> older-reader preservation -> delete
+  // Real NodeHistoryStore write -> verify formatVersion: 4 rejects library entries on a separate writer, persists cleanly, survives older-reader scans, and deletes cleanly.
   const store = new NodeHistoryStore(
     nodeScriptStorageDescriptor,
     directory,
     WORKSPACE_KEY,
   )
+  const rejectedLibraryRunId = randomUUID()
+  const rejectedLibraryWriter = await store.start(
+    buildNodeScriptHistoryHeader({
+      workspaceKey: WORKSPACE_KEY,
+      instanceId,
+      runId: rejectedLibraryRunId,
+      createdAtMs: Date.parse('2026-12-19T07:00:00.000Z'),
+      question: 'Verify format 4 refuses library entries.',
+      packageRoot: '.',
+      entry: 'scripts/check.ts',
+      loader: 'bun',
+      declaredStops: [{ path: 'scripts/check.ts', line: 5 }],
+      sourceHashes: [{ path: 'scripts/check.ts', hash: VALID_SHA256 }],
+      repositoryRevision: { revision: 'abc1234', dirty: false },
+    }),
+  )
+  await assert.rejects(
+    rejectedLibraryWriter.appendLibraryPrepared({
+      elapsedMs: 1,
+      package: '@scope/lib',
+      version: '1.0.0',
+      packageRoot: 'packages/lib',
+      revision: 'abc1234',
+      dirty: false,
+      packageManager: 'pnpm',
+      buildMs: 10,
+      packMs: 5,
+      tarballSha256: VALID_SHA256,
+      installedVersion: null,
+    }),
+    /without a format 2 or format 3 library header/,
+  )
+  await rejectedLibraryWriter.seal()
+  await store.removeHistory(
+    `${instanceId}_${rejectedLibraryRunId}`,
+    () => false,
+  )
+
   const writer = await store.start(
     buildNodeScriptHistoryHeader({
       workspaceKey: WORKSPACE_KEY,
@@ -469,11 +583,63 @@ test('evaluateNodeScriptCapture accepts Bun savesNoScopeValues snapshots while r
     },
   ]
 
-  // Act
+  // Act — valid Bun capture vs Node capture vs Bun negative failure cases
   const bunReasons = evaluateNodeScriptCapture(header, bunEntries, {})
   const nodeReasons = evaluateNodeScriptCapture(
     { ...header, loader: 'node' },
     bunEntries,
+    {},
+  )
+  const baseStop = bunEntries[1]
+  assert.ok(baseStop && baseStop.type === 'stop')
+  const bunEmptyFrames = evaluateNodeScriptCapture(
+    header,
+    [
+      bunEntries[0]!,
+      {
+        ...baseStop,
+        debuggerSnapshot: { ...baseStop.debuggerSnapshot, frames: [] },
+      },
+      bunEntries[2]!,
+    ],
+    {},
+  )
+  const bunFailedScope = evaluateNodeScriptCapture(
+    header,
+    [
+      bunEntries[0]!,
+      {
+        ...baseStop,
+        debuggerSnapshot: {
+          ...baseStop.debuggerSnapshot,
+          frames: [
+            {
+              ...baseStop.debuggerSnapshot.frames[0]!,
+              scopes: [
+                {
+                  name: 'Closure',
+                  variables: [],
+                  unavailable: 'Timed out reading scope',
+                },
+              ],
+            },
+          ],
+        },
+      },
+      bunEntries[2]!,
+    ],
+    {},
+  )
+  const bunUnavailableValue = evaluateNodeScriptCapture(
+    header,
+    [
+      bunEntries[0]!,
+      {
+        ...baseStop,
+        unavailable: [{ path: 'result', reason: 'not readable' }],
+      },
+      bunEntries[2]!,
+    ],
     {},
   )
 
@@ -481,6 +647,21 @@ test('evaluateNodeScriptCapture accepts Bun savesNoScopeValues snapshots while r
   assert.deepEqual(bunReasons, [])
   assert.ok(
     nodeReasons.some((item) => item.code === 'SCRIPT_HISTORY_SNAPSHOT_MISSING'),
+  )
+  assert.ok(
+    bunEmptyFrames.some(
+      (item) => item.code === 'SCRIPT_HISTORY_SNAPSHOT_MISSING',
+    ),
+  )
+  assert.ok(
+    bunFailedScope.some(
+      (item) => item.code === 'SCRIPT_HISTORY_SNAPSHOT_MISSING',
+    ),
+  )
+  assert.ok(
+    bunUnavailableValue.some(
+      (item) => item.code === 'SCRIPT_HISTORY_VALUE_UNAVAILABLE',
+    ),
   )
 })
 

@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { basename } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import {
   NODE_SERVER_DEBUGGER_DETACH_TIMEOUT_MS,
@@ -11,6 +13,7 @@ import {
 } from '../constants'
 import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath'
 import {
+  BUN_SCRIPT_BOOTSTRAP_FILE_NAME,
   BUN_SCRIPT_HOLD_TOKEN_VARIABLE,
   isBunScriptHoldToken,
 } from '../runtimeSupport/bunScriptHold'
@@ -222,17 +225,43 @@ async function endGroupBySignals(input: {
  * const server = await launchNodeServer({ workspace: '/repo', packageRoot: '/repo/apps/api', entry: '/repo/apps/api/src/server.ts', loader, node: { executable: '/usr/local/bin/node', version: '26.10.0' } }, record)
  * const endpoint = await server.inspectorEndpoint(signal) // => 'ws://127.0.0.1:58209/543bb4f3-…'
  */
+/** Validates that `bunScriptHoldToken` is present and well-formed iff launching the Bun script bootstrap, and absent on non-Bun launches. */
+function assertValidBunScriptHoldToken(launch: NodeServerLaunchRequest): void {
+  if (launch.bunScriptHoldToken !== undefined) {
+    if (launch.loader.kind !== 'bun')
+      throw new Error('Bun script hold token is valid only for Bun launches.')
+    if (!isBunScriptHoldToken(launch.bunScriptHoldToken))
+      throw new Error('Malformed Bun script hold token.')
+    return
+  }
+  if (
+    launch.loader.kind === 'bun' &&
+    basename(launch.loader.bootstrap) === BUN_SCRIPT_BOOTSTRAP_FILE_NAME
+  )
+    throw new Error('Bun script bootstrap launch requires a valid hold token.')
+}
+
+/** Builds fixed preload/bootstrap paths (including `file://` URL forms) and hold token values masked across output streams. */
+function launchFixedMaskValues(launch: NodeServerLaunchRequest): string[] {
+  if (launch.loader.kind !== 'bun') return [BASELINE_TIER_OFF_PRELOAD]
+  const bootstrapUrl = pathToFileURL(launch.loader.bootstrap)
+  return [
+    ...new Set([
+      launch.loader.bootstrap,
+      bootstrapUrl.href,
+      bootstrapUrl.pathname,
+      ...(launch.bunScriptHoldToken ? [launch.bunScriptHoldToken] : []),
+    ]),
+  ]
+}
+
 export async function launchNodeServer(
   launch: NodeServerLaunchRequest,
   record: (type: string, detail?: unknown) => unknown,
   onOutput?: (event: ProcessOutputEvent) => void | Promise<void>,
 ) {
   const startedAt = process.hrtime.bigint()
-  if (
-    launch.bunScriptHoldToken !== undefined &&
-    !isBunScriptHoldToken(launch.bunScriptHoldToken)
-  )
-    throw new Error('Malformed Bun script hold token.')
+  assertValidBunScriptHoldToken(launch)
   const { program, args } = launchCommandOf(launch)
   // Keep the inherited environment list separate from the per-run hold token so `node-server.started` never publishes private control variable names.
   const inheritedEnvironment = buildNodeServerEnvironment()
@@ -255,14 +284,8 @@ export async function launchNodeServer(
   const launchedStart = child.pid
     ? readProcessStart(child.pid).catch(() => undefined)
     : undefined
-  // Mask extension preload/bootstrap paths and the per-run Bun hold token across every output stream.
-  const fixedValues =
-    launch.loader.kind === 'bun'
-      ? [
-          launch.loader.bootstrap,
-          ...(launch.bunScriptHoldToken ? [launch.bunScriptHoldToken] : []),
-        ]
-      : [BASELINE_TIER_OFF_PRELOAD]
+  // Mask extension preload/bootstrap paths (including `file://` URL form for spaces/Windows paths) and the per-run Bun hold token across every output stream.
+  const fixedValues = launchFixedMaskValues(launch)
   const { exit, exitEvent, exitFact, hasExited, failure, capture } =
     watchOwnedProcess(child, {
       startedAt,

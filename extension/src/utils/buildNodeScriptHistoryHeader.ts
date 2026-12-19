@@ -30,7 +30,7 @@ export type NodeScriptHistoryHeaderInput = {
  * Builds the header a node-script history starts with: the run's identity, the script (`packageRoot`, `entry`, `loader`), the declared stops, the repository revision, the hashes of the declared sources, and optionally `library` and/or positive `argCount` (never raw CLI `args`). It has no request.
  * Called by {@link startNodeScriptHistory} just before the history starts.
  * @param input - The run's identity and prepared script.
- * @returns The header without its `formatVersion`, which the store stamps: format 3 when `argCount > 0`, else format 2 when `library` is declared, else format 1.
+ * @returns The header without its `formatVersion`, which the store stamps: format 4 when `loader === 'bun'`, else format 3 when `argCount > 0`, else format 2 when `library` is declared, else format 1.
  * @example buildNodeScriptHistoryHeader(input).entry // => 'scripts/seed.mjs'
  */
 export function buildNodeScriptHistoryHeader(

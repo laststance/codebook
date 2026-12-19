@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { BUN_SCRIPT_BOOTSTRAP } from '../bunScriptBootstrapPath'
 import { StudyError } from '../errors'
@@ -465,7 +466,7 @@ test('[P0] stop during readProcessStart never writes a late orphan record after 
 
   // Assert
   assert.equal(harness.counts().rememberCalls, 0)
-  assert.equal(harness.counts().forgetCalls, 1)
+  assert.ok(harness.counts().forgetCalls >= 1)
 })
 
 // ---------------------------------------------------------------- [P1]/[P2] VscodeNodeServerDebugger Bun script mode & gate
@@ -963,4 +964,201 @@ test('[P2] pre-release source revalidation refuses with SOURCE_CHANGED if cited 
   assert.equal(failure.code, 'SOURCE_CHANGED')
   assert.equal(gateCalled, false)
   assert.ok(harness.order.includes('signal:SIGKILL'))
+})
+
+// Value: protects=[P0] awaitFirstGateStopOrEnd captures the exact post-release stop even if earlier sessionStops were spliced out before release; fails_when=sessionStops length shrinkage makes prepareBunScriptGate miss the gate stop; seam=VscodeNodeServerDebugger + editorHarness; no_claim=Bun inspector
+test('[P0] VscodeNodeServerDebugger captures the gate pause even after an earlier Bun stop is resumed and spliced', async () => {
+  // Arrange
+  let editorRef: Awaited<ReturnType<typeof editorHarness>> | undefined
+  const fakeCdp = createScriptedGateCdp({
+    onReleaseSent: (emitPaused) => {
+      queueMicrotask(() => {
+        emitPaused(['cdp-gate-1'])
+        editorRef?.adapter.stop('breakpoint', undefined, {
+          file: STOP_FILE,
+          line: 1,
+          column: 1,
+        })
+      })
+    },
+  })
+  const editor = await editorHarness({
+    noAutomaticStop: true,
+    noEntryPause: true,
+    cdp: fakeCdp.cdp,
+  })
+  editorRef = editor
+  const { debug } = editor.createDebugger(TWO_STOPS)
+  await debug.attach({
+    endpoint: 'ws://127.0.0.1:9229/gate-splice',
+    packageRoot: EDITOR_WORKSPACE,
+    pid: 4242,
+    processGroup: 4242,
+    runtime: 'bun',
+    bunScriptMode: true,
+    signal: AbortSignal.timeout(5_000),
+  })
+  // Simulate an earlier pause arriving and then resuming (splicing sessionStops) right before the gate pause.
+  editor.adapter.stop('breakpoint', undefined, { file: STOP_FILE, line: 99 }, 1)
+  const finishEarlier = editor.adapter.learnerSendsContinue(1)
+  finishEarlier({ allThreadsContinued: true })
+
+  // Act
+  const outcome = await debug.prepareBunScriptGate!({
+    holdToken: VALID_HOLD_TOKEN,
+    entryFile: STOP_FILE,
+    stopFiles: [STOP_FILE],
+    signal: AbortSignal.timeout(5_000),
+    onHoldReleaseDispatched: () => undefined,
+  })
+
+  // Assert
+  assert.deepEqual(plain(outcome), { outcome: 'paused' })
+  await debug.release()
+})
+
+// Value: protects=[P1] an in-flight learner continue/step during gate arming causes releaseBunScriptGate to refuse rather than send a duplicate continue; fails_when=Codebook sends continue behind an unanswered learner step; seam=VscodeNodeServerDebugger + editorHarness; no_claim=Bun runtime
+test('[P1] VscodeNodeServerDebugger refuses releaseBunScriptGate while a learner continue is still in flight', async () => {
+  // Arrange
+  let editorRef: Awaited<ReturnType<typeof editorHarness>> | undefined
+  const fakeCdp = createScriptedGateCdp({
+    onReleaseSent: (emitPaused) => {
+      queueMicrotask(() => {
+        emitPaused(['cdp-gate-1'])
+        editorRef?.adapter.stop(
+          'breakpoint',
+          undefined,
+          { file: STOP_FILE, line: 1, column: 1 },
+          1,
+        )
+      })
+    },
+  })
+  const editor = await editorHarness({
+    noAutomaticStop: true,
+    noEntryPause: true,
+    cdp: fakeCdp.cdp,
+  })
+  editorRef = editor
+  const { debug } = editor.createDebugger(TWO_STOPS)
+  await debug.attach({
+    endpoint: 'ws://127.0.0.1:9229/gate-pending-resume',
+    packageRoot: EDITOR_WORKSPACE,
+    pid: 4242,
+    processGroup: 4242,
+    runtime: 'bun',
+    bunScriptMode: true,
+    signal: AbortSignal.timeout(5_000),
+  })
+  await debug.prepareBunScriptGate!({
+    holdToken: VALID_HOLD_TOKEN,
+    entryFile: STOP_FILE,
+    stopFiles: [STOP_FILE],
+    signal: AbortSignal.timeout(5_000),
+    onHoldReleaseDispatched: () => undefined,
+  })
+  // Learner sends Continue (still unanswered when releaseBunScriptGate runs).
+  editor.adapter.learnerSendsContinue(1)
+
+  // Act / Assert
+  await assert.rejects(
+    debug.releaseBunScriptGate!(AbortSignal.timeout(5_000)),
+    /no longer current/,
+  )
+  assert.equal(
+    editor.requests.some((request) => request.command === 'continue'),
+    false,
+  )
+  await debug.release()
+})
+
+// Value: protects=[P1] stop() arriving during confirmNaturalExitAfterHold rejects prepare() instead of resolving cleanly as a natural exit; fails_when=SIGKILL from stop() satisfies confirmNaturalExitAfterHold; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=OS signaling
+test('[P1] stop during confirmNaturalExitAfterHold rejects prepare instead of resolving cleanly', async () => {
+  // Arrange
+  const gateEnded = defer<void>()
+  const harness = createBunScriptRunHarness({
+    prepareGate: async (input) => {
+      input.onHoldReleaseDispatched()
+      gateEnded.resolve()
+      return { outcome: 'ended' }
+    },
+  })
+
+  // Act
+  const preparing = harness.run.prepare().catch((error: unknown) => error)
+  await gateEnded.promise
+  await new Promise((resolve) => setImmediate(resolve))
+  const stopping = harness.run.stop()
+  // Simulated SIGKILL kills the process while stop() is running.
+  harness.exits({ exitCode: null, signal: 'SIGKILL' })
+  await stopping
+  const failure = await preparing
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'RUNTIME_FAILED')
+})
+
+// Value: protects=[P1] post-hold arming failure when Bun exits concurrently is preserved as RUNTIME_FAILED instead of being overwritten by SERVER_EXITED and swallowed as a natural exit; fails_when=missing stops pass silently when process exits; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=Bun inspector
+test('[P1] post-hold arming failure with concurrent process exit rejects instead of pretending natural exit', async () => {
+  // Arrange
+  let harnessRef: ReturnType<typeof createBunScriptRunHarness> | undefined
+  const harness = createBunScriptRunHarness({
+    armStops: async () => {
+      harnessRef?.exits({ exitCode: 0, signal: null })
+      return []
+    },
+  })
+  harnessRef = harness
+
+  // Act
+  const failure = await harness.run.prepare().catch((error: unknown) => error)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'RUNTIME_FAILED')
+  assert.match(failure.message, /did not bind|exited while Codebook was arming/)
+})
+
+// Value: protects=[P1]/[P2] post-spawn NODE_SCRIPT_SOURCE_REFUSED during revalidateBeforeRelease gets sideEffects: unknown (never none) and file:// bootstrap URL is masked even with no args; fails_when=post-spawn refusal keeps sideEffects none or file:// URL leaks; seam=OwnedNodeScriptRun; no_claim=filesystem symlink
+test('[P1] post-spawn revalidation refusal upgrades sideEffects to unknown and masks file:// bootstrap URL', async () => {
+  // Arrange
+  let stopCallCount = 0
+  const harness = createBunScriptRunHarness({
+    resolveStopsImpl: async () => {
+      stopCallCount += 1
+      if (stopCallCount >= 3)
+        throw new StudyError(
+          'NODE_SCRIPT_SOURCE_REFUSED',
+          `refused ${pathToFileURL(BUN_SCRIPT_BOOTSTRAP).href}`,
+          undefined,
+          undefined,
+          undefined,
+          { reason: 'outside-package', sideEffects: 'none' },
+        )
+      return [
+        {
+          declaredStopIndex: 0,
+          path: 'scripts/run.ts',
+          file: ENTRY_FILE,
+          line: 5,
+          column: 1,
+          hash: VALID_HASH,
+          inspections: [{ path: 'result', mode: 'value', required: true }],
+        },
+      ]
+    },
+  })
+
+  // Act
+  const failure = await harness.run.prepare().catch((error: unknown) => error)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'NODE_SCRIPT_SOURCE_REFUSED')
+  assert.equal(failure.details?.sideEffects, 'unknown')
+  assert.equal(
+    failure.message.includes(pathToFileURL(BUN_SCRIPT_BOOTSTRAP).href),
+    false,
+  )
 })

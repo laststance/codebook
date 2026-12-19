@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { promisify } from 'node:util'
 
 import { build as esbuild } from 'esbuild'
 
@@ -141,7 +143,7 @@ async function verifyBootstrapArtifactUnderRealBun(
   const cdp = await Cdp.connect(endpoint, () => undefined)
   context.after(() => cdp.close())
 
-  // Mirror js-debug attach: release Bun's `inspector.waitForDebugger()` so the ESM bootstrap advances into `await preEntryGate`.
+  // Mirror js-debug attach: Runtime.enable + Runtime.runIfWaitingForDebugger succeed cleanly while top-level await keeps <entry> unparsed.
   await cdp.requestQuietly('Runtime.enable', undefined)
   await cdp.requestQuietly('Runtime.runIfWaitingForDebugger', undefined)
 
@@ -250,7 +252,7 @@ test(
   },
 )
 
-// Value: protects=[P1] real Bun 1.5.0 executing an esbuild-packaged standalone ESM dist/bunScriptBootstrap.mjs outside the checkout (matching buildPackage.mjs); fails_when=bundled ESM output breaks top-level await or built-in imports outside the repository; seam=esbuild ESM bundle -> real Bun 1.5.0; no_claim=VSIX zip packaging (package.test.mjs covers that)
+// Value: protects=[P1]/[P2] real Bun 1.5.0 executing an esbuild-packaged standalone ESM dist/bunScriptBootstrap.mjs outside the checkout (matching buildPackage.mjs target node20.19) uses pure static ESM imports with zero CommonJS __require shims; fails_when=bundled ESM emits Dynamic require shims or breaks top-level await outside the repository; seam=esbuild ESM bundle -> real Bun 1.5.0; no_claim=VSIX zip packaging (package.test.mjs covers that)
 test(
   'real Bun executes a standalone esbuild-packaged ESM bunScriptBootstrap.mjs outside the checkout',
   { timeout: BUN_CASE_TIMEOUT_MS },
@@ -266,12 +268,95 @@ test(
       outfile: packagedBootstrap,
       bundle: true,
       platform: 'node',
-      target: 'node24',
+      target: 'node20.19',
       format: 'esm',
       logLevel: 'silent',
     })
+    const bundledSource = await readFile(packagedBootstrap, 'utf8')
+    assert.equal(bundledSource.includes('Dynamic require of'), false)
+    assert.match(
+      bundledSource,
+      /import\s+\*\s+as\s+\w+\s+from\s+["']node:inspector["']/,
+    )
 
     // Act / Assert
     await verifyBootstrapArtifactUnderRealBun(context, packagedBootstrap)
+  },
+)
+
+// Value: protects=[P1] bunScriptBootstrap.mjs fails closed immediately (exit 1, zero entry execution) when CODEBOOK_BUN_SCRIPT_HOLD is absent or malformed, and launchNodeServer refuses invalid token/loader combinations before spawn; fails_when=missing hold token executes <entry> unheld or non-Bun launch inherits hold token; seam=real Bun 1.5.0 + launchNodeServer; no_claim=js-debug
+test(
+  'bunScriptBootstrap fails closed when hold token is missing and launchNodeServer refuses invalid token combinations',
+  { timeout: BUN_CASE_TIMEOUT_MS },
+  async (context) => {
+    // Arrange
+    const bun = await requireRealBunForTest()
+    const directory = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bun-script-failclosed-')),
+    )
+    context.after(() => removeTestFolder(directory))
+    const entryPath = join(directory, 'entry.ts')
+    await writeFile(entryPath, 'console.log("UNHELD_RAN")\n')
+
+    // Act — run real Bun with bunScriptBootstrap.mjs without CODEBOOK_BUN_SCRIPT_HOLD
+    const missingTokenError = await promisify(execFile)(
+      bun.executable,
+      ['--no-install', '--preload', BUN_SCRIPT_BOOTSTRAP, entryPath],
+      { cwd: directory, timeout: BUN_STEP_TIMEOUT_MS },
+    ).catch((error: unknown) => error)
+
+    // Assert — fail closed with exit 1 and never execute <entry>
+    assert.ok(missingTokenError instanceof Error)
+    assert.equal(
+      (missingTokenError as { code?: unknown }).code,
+      1,
+      'missing hold token must exit 1',
+    )
+    assert.equal(
+      String((missingTokenError as { stdout?: unknown }).stdout ?? '').includes(
+        'UNHELD_RAN',
+      ),
+      false,
+    )
+
+    // launchNodeServer rejects Bun script bootstrap without token and non-Bun launch with token
+    await assert.rejects(
+      launchNodeServer(
+        {
+          workspace: directory,
+          packageRoot: directory,
+          entry: entryPath,
+          loader: {
+            kind: 'bun',
+            executable: bun.executable,
+            version: bun.version,
+            bootstrap: BUN_SCRIPT_BOOTSTRAP,
+          },
+          node: {
+            executable: process.execPath,
+            version: process.versions.node,
+          },
+        },
+        () => undefined,
+      ),
+      /requires a valid hold token/,
+    )
+    await assert.rejects(
+      launchNodeServer(
+        {
+          workspace: directory,
+          packageRoot: directory,
+          entry: entryPath,
+          loader: { kind: 'node' },
+          node: {
+            executable: process.execPath,
+            version: process.versions.node,
+          },
+          bunScriptHoldToken: randomBytes(16).toString('hex'),
+        },
+        () => undefined,
+      ),
+      /valid only for Bun launches/,
+    )
   },
 )

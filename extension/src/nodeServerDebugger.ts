@@ -152,6 +152,7 @@ export interface NodeServerDebugger {
     stopFiles: string[]
     signal: AbortSignal
     onHoldReleaseDispatched: () => void
+    onHoldReleaseNotExecuted?: () => void
   }): Promise<BunScriptGateOutcome>
   /**
    * Bun `node-script` entry gate (phase 2): runs after `armStops()` verified every declared stop at the gate and `beforeRelease()` opened the run's window. Rechecks cancellation, session liveness, source documents, and `isNewestPausedStop`, then holds non-gate/ambiguous pauses, promotes a unique declared-stop match through normal stop accounting and capture, or continues a pure owned gate pause safely.

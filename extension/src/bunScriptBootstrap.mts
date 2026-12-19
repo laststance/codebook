@@ -1,9 +1,10 @@
 // Preloaded as ESM by Bun for a `loader: "bun"` `node-script` run (`bun --no-install --preload <this file> <entry> [args...]`, launched by `launchNodeServer`).
-// Zero extension or third-party imports: Bun loads this bundle directly into the learner's script process before `<entry>` is parsed. Uses explicit `.mts` -> `.mjs` ESM output so top-level `await` holds `<entry>` unparsed while `node:inspector` services debugger attachment, hold verification, and temporary CDP gate installation.
-import {
-  claimLaunchedProcess,
-  openInspectorAndWait,
-} from './runtimeSupport/bunInspectorPreload.js'
+// Pure static ESM imports of Node built-ins plus zero-import `bunScriptHold.js`: esbuild emits clean static `import` statements with zero CommonJS `__require` shims.
+// Uses explicit `.mts` -> `.mjs` ESM output so top-level `await` holds `<entry>` unparsed while `node:inspector` serves CDP without blocking the watchdog timer.
+import * as inspector from 'node:inspector'
+import { basename } from 'node:path'
+import { isMainThread } from 'node:worker_threads'
+
 import {
   BUN_SCRIPT_BOOTSTRAP_FILE_NAME,
   BUN_SCRIPT_HOLD_TOKEN_VARIABLE,
@@ -20,8 +21,46 @@ const INSPECTOR_OWNER_ENV = 'CODEBOOK_BUN_SCRIPT_INSPECTOR_PID'
 const KEEP_ALIVE_INTERVAL_MS = 60_000
 
 /**
- * Reads and deletes the per-run hold token from `process.env` before opening the inspector, returning it only when it matches the strict 32-lowercase-hex format.
- * Called once at preload in the launched process.
+ * Claims bootstrap ownership for the launched main process and records its PID so forked children skip inspector/hold setup.
+ *
+ * @returns `true` in the launched main process, `false` in forked children.
+ */
+function claimScriptProcess(): boolean {
+  const existingOwner = process.env[INSPECTOR_OWNER_ENV]
+  if (existingOwner !== undefined && existingOwner !== String(process.pid))
+    return false
+  process.env[INSPECTOR_OWNER_ENV] = String(process.pid)
+  return true
+}
+
+/** Removes this bootstrap's `--preload` entry from `process.execArgv` so learner code and forked children never see or re-run it. */
+function stripBootstrapPreloadFromExecArgv(): void {
+  const argv = process.execArgv
+  const kept: string[] = []
+  for (let index = 0; index < argv.length; index += 1) {
+    const entry = argv[index]!
+    if (entry.startsWith('--preload=')) {
+      if (
+        basename(entry.slice('--preload='.length)) ===
+        BUN_SCRIPT_BOOTSTRAP_FILE_NAME
+      )
+        continue
+    } else if (
+      entry === '--preload' &&
+      argv[index + 1] !== undefined &&
+      basename(argv[index + 1]!) === BUN_SCRIPT_BOOTSTRAP_FILE_NAME
+    ) {
+      index += 1
+      continue
+    }
+    kept.push(entry)
+  }
+  argv.splice(0, argv.length, ...kept)
+}
+
+/**
+ * Reads and deletes the per-run hold token from `process.env` unconditionally, returning it only when it matches the strict 32-lowercase-hex format.
+ * Called once at preload before any ownership branch so children and Workers never observe the token either.
  *
  * @returns Valid 32-hex hold token, or `undefined` when missing or malformed.
  */
@@ -32,8 +71,8 @@ function takeHoldToken(): string | undefined {
 }
 
 /**
- * Installs a single-use pre-entry hold on `globalThis` with a ref'd keep-alive timer and bounded watchdog, returning the promise awaited at module top level before Bun parses `<entry>`.
- * Called once at preload in the launched process after `openInspectorAndWait` returns.
+ * Installs a single-use pre-entry hold on `globalThis` with a ref'd keep-alive timer and an active watchdog timer, returning the promise awaited at module top level before Bun parses `<entry>`.
+ * Because `inspector.open(0, '127.0.0.1', false)` is non-blocking (unlike `inspector.waitForDebugger()`), the watchdog stays live even if the editor dies before attaching.
  *
  * @param token - Validated 32-lowercase-hex per-run hold token.
  * @returns Promise resolved exactly once when the debugger invokes `hold.release()`.
@@ -47,7 +86,7 @@ function installPreEntryHold(token: string): Promise<void> {
   })
   // Bun exits an unsettled top-level await with zero active handles unless a ref'd handle holds the loop open until release.
   const keepAlive = setInterval(() => undefined, KEEP_ALIVE_INTERVAL_MS)
-  // Bounded fallback so an orphaned process exits if the editor dies before attaching or persisting the orphan record.
+  // Bounded fallback so an orphaned process exits if the editor dies before attaching, persisting the orphan record, or releasing the hold.
   const watchdog = setTimeout(() => {
     if (didRelease) return
     didRelease = true
@@ -75,11 +114,17 @@ function installPreEntryHold(token: string): Promise<void> {
   return gate
 }
 
-// Only the launched script process claims ownership, strips the env token before opening the inspector, and holds before `<entry>` parses.
+// Always strip the hold token from `process.env` immediately across every process and thread.
+const token = takeHoldToken()
 let preEntryGate: Promise<void> | undefined
-if (claimLaunchedProcess(INSPECTOR_OWNER_ENV)) {
-  const token = takeHoldToken()
-  openInspectorAndWait(BUN_SCRIPT_BOOTSTRAP_FILE_NAME)
-  if (token !== undefined) preEntryGate = installPreEntryHold(token)
+if (isMainThread && claimScriptProcess()) {
+  // Fail closed when the per-run hold token is missing or malformed so `<entry>` never executes unheld.
+  if (token === undefined) process.exit(1)
+  stripBootstrapPreloadFromExecArgv()
+  inspector.open(0, '127.0.0.1', false)
+  const endpointUrl = inspector.url()
+  if (!endpointUrl) process.exit(1)
+  process.stderr.write(`Debugger listening on ${endpointUrl}\n`)
+  preEntryGate = installPreEntryHold(token)
 }
 if (preEntryGate !== undefined) await preEntryGate

@@ -2541,3 +2541,55 @@ test('verifyBunTestResult accepts Bun 1.5.0 flakyFailure on retried pass and rer
     await removeTestFolder(retriedFail.directory)
   }
 })
+
+// Value: protects=Bun 1.5.0 JUnit retry elements never turn an orphaned <rerunFailure> into a pass or accept contradictory <skipped> + <flakyFailure>/<rerunFailure>; fails_when=malformed retry XML reports passed or skipped silently; seam=verifyBunTestResult; no_claim=Bun reporter emission
+test('verifyBunTestResult rejects orphaned rerunFailure without failure and skipped combined with flakyFailure or rerunFailure', async () => {
+  // Arrange
+  const orphanRerun = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.002">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.002">
+    <testcase name="formats an empty invoice" classname="" time="0.0001" file="test/invoice.test.ts" line="3" assertions="1">
+      <rerunFailure type="AssertionError" message="Expected: 2">AssertionError: Expected: 2&#10;</rerunFailure>
+    </testcase>
+  </testsuite>
+</testsuites>
+`)
+  const skippedFlaky = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="0" failures="0" skipped="1" time="0.002">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="0" failures="0" skipped="1" time="0.002">
+    <testcase name="formats an empty invoice" classname="" time="0.0001" file="test/invoice.test.ts" line="3" assertions="0">
+      <skipped />
+      <flakyFailure type="AssertionError" message="Expected: 2">AssertionError: Expected: 2&#10;</flakyFailure>
+    </testcase>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act / Assert
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: orphanRerun.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['formats an empty invoice'],
+        output: ' 1 pass\n 0 fail\n',
+      }),
+      { message: 'Bun wrote an unreadable test report.' },
+    )
+    await assert.rejects(
+      verifyBunTestResult({
+        reportFile: skippedFlaky.file,
+        workingFolder,
+        testFile,
+        citedFile,
+        testTitles: ['formats an empty invoice'],
+        output: ' 0 pass\n 0 fail\n 1 skip\n',
+      }),
+      { message: 'Bun wrote an unreadable test report.' },
+    )
+  } finally {
+    await removeTestFolder(orphanRerun.directory)
+    await removeTestFolder(skippedFlaky.directory)
+  }
+})

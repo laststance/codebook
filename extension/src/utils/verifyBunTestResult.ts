@@ -64,7 +64,14 @@ type JunitReading = {
   suiteCounts: JunitSuiteCount[]
   casesRead: JunitCaseCounts
   testcase:
-    | { title: string; hasLine: boolean; skipped: boolean; failed: boolean }
+    | {
+        title: string
+        hasLine: boolean
+        skipped: boolean
+        failed: boolean
+        hasFlakyFailure: boolean
+        hasRerunFailure: boolean
+      }
     | undefined
   documentEnded: boolean
   files: Set<string>
@@ -576,6 +583,17 @@ function readClosingTag(text: string, tagStart: number): JunitTagRead {
  * @example
  * openJunitElement(reading, 'skipped', new Map()) // the test case being read counts as not run
  */
+/** Records child outcome markers (`skipped`, `failure`, `error`, `flakyFailure`, `rerunFailure`) on the currently open `<testcase>`. */
+function recordTestcaseOutcomeElement(
+  testcase: NonNullable<JunitReading['testcase']>,
+  element: string,
+): void {
+  if (element === 'skipped') testcase.skipped = true
+  else if (element === 'failure' || element === 'error') testcase.failed = true
+  else if (element === 'flakyFailure') testcase.hasFlakyFailure = true
+  else if (element === 'rerunFailure') testcase.hasRerunFailure = true
+}
+
 function openJunitElement(
   reading: JunitReading,
   element: string,
@@ -597,13 +615,13 @@ function openJunitElement(
       hasLine: attributes.has('line'),
       skipped: false,
       failed: false,
+      hasFlakyFailure: false,
+      hasRerunFailure: false,
     }
   }
-  // Bun writes <skipped> for a test it filtered out or did not run (test.skip, test.todo), and <failure> for one that failed.
-  else if (reading.testcase && element === 'skipped')
-    reading.testcase.skipped = true
-  else if (reading.testcase && (element === 'failure' || element === 'error'))
-    reading.testcase.failed = true
+  // Bun writes <skipped> for a test it filtered out or did not run (test.skip, test.todo), <failure> for one that failed, and <flakyFailure>/<rerunFailure> on retries (Bun 1.5.0+).
+  else if (reading.testcase)
+    recordTestcaseOutcomeElement(reading.testcase, element)
 }
 
 /**
@@ -756,8 +774,16 @@ function endTestCase(reading: JunitReading): void {
   reading.testcase = undefined
   if (!testcase) return
   // Refused before it is counted: counted among both its suites' failures and their skipped, every count would agree while it left the executed tests, so the cited test would stand alone beside a test case that failed.
-  if (testcase.failed && testcase.skipped)
+  if (
+    testcase.skipped &&
+    (testcase.failed || testcase.hasFlakyFailure || testcase.hasRerunFailure)
+  )
     throw new Error('A test case holds both a failure and a skipped element.')
+  // A <rerunFailure> belongs only to a retried failure alongside <failure> or <error>, never a passing test case.
+  if (testcase.hasRerunFailure && !testcase.failed)
+    throw new Error(
+      'A test case holds a rerunFailure element without a failure.',
+    )
   // Bun's failures and skipped count the test cases that hold a <failure> (or an <error>) and a <skipped>, filtered-out tests included.
   if (testcase.failed) reading.casesRead.failures += 1
   if (testcase.skipped) {

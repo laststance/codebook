@@ -112,7 +112,7 @@ test('node-server and apiServer continue refusing loader node on .ts, .mts, and 
   assert.equal(serverBunResult.success, true)
 })
 
-test('node-script refuses loader bun and validates args count, per-arg length, total UTF-8 byte cap, and control characters', () => {
+test('node-script accepts loader bun (refusing library + bun) and validates args count, per-arg length, total UTF-8 byte cap, and control characters', () => {
   // Arrange
   const base = { ...SCRIPT_BASE, entry: 'scripts/check.mts', loader: 'node' }
   const max32Args = Array.from({ length: 32 }, (_, index) => `flag-${index}`)
@@ -136,6 +136,14 @@ test('node-script refuses loader bun and validates args count, per-arg length, t
   // Act / Assert
   assert.equal(
     nodeScriptConfigSchema.safeParse({ ...base, loader: 'bun' }).success,
+    true,
+  )
+  assert.equal(
+    nodeScriptConfigSchema.safeParse({
+      ...base,
+      loader: 'bun',
+      library: { packageRoot: 'packages/lib' },
+    }).success,
     false,
   )
   assert.equal(

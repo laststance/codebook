@@ -2,13 +2,14 @@ import { pathToFileURL } from 'node:url'
 
 import type { Cdp } from '../runtimeSupport/cdp'
 
+import { canonicalFsPath } from './canonicalFsPath'
 import { untilAborted } from './untilAborted'
 
 /** Minimal CDP surface the Bun script entry gate requires, narrowing {@link Cdp} so unit tests can inject fakes. */
 export type BunScriptGateCdp = Pick<
   Cdp,
   'requestQuietly' | 'subscribe' | 'on' | 'close'
->
+> & { readonly closed?: boolean }
 
 /** One verified declared stop location read from `OwnedRepositoryBreakpoint.boundPlace()` right after arming at the Bun script entry gate. */
 type PromotedGateStopPlace = {
@@ -16,6 +17,7 @@ type PromotedGateStopPlace = {
   file: string
   line: number
   column?: number
+  declaredColumn?: number
 }
 
 /** Whether a positively owned Bun script entry-gate pause stands on zero, one, or multiple verified declared stops. */
@@ -172,18 +174,47 @@ export function isPositiveBunScriptGateHit(
  * ) // => { kind: 'unique', declaredStopIndex: 0 }
  * ```
  */
+/** Classifies how a gate pause column matches one same-file, same-line verified declared stop. */
+function classifyPromotedColumn(
+  frameColumn: number,
+  place: PromotedGateStopPlace,
+): 'match' | 'none' | 'ambiguous' {
+  if (place.column !== undefined)
+    return frameColumn === place.column ? 'match' : 'none'
+  // Adapter omitted verified column: match line-start stops or exact declared column, continue past strictly earlier columns, and fail closed otherwise.
+  if (
+    place.declaredColumn === undefined ||
+    place.declaredColumn === 1 ||
+    frameColumn === place.declaredColumn
+  )
+    return 'match'
+  if (place.declaredColumn > 1 && frameColumn < place.declaredColumn)
+    return 'none'
+  return 'ambiguous'
+}
+
 export function matchPromotedGateDeclaredStop(
   frame: { source?: { path?: string }; line: number; column?: number },
   verifiedPlaces: readonly PromotedGateStopPlace[],
 ): GateDeclaredStopMatch {
   const framePath = frame.source?.path
   if (!framePath) return { kind: 'none' }
-  const matches = verifiedPlaces.filter(
+  const canonicalFramePath = canonicalFsPath(framePath)
+  const sameLine = verifiedPlaces.filter(
     (place) =>
-      framePath === place.file &&
-      frame.line === place.line &&
-      (place.column === undefined || frame.column === place.column),
+      canonicalFsPath(place.file) === canonicalFramePath &&
+      frame.line === place.line,
   )
+  if (sameLine.length === 0) return { kind: 'none' }
+  // Without a valid 1-based paused column on a line holding declared stops, fail closed instead of mis-promoting or continuing past.
+  if (frame.column === undefined || frame.column <= 0)
+    return { kind: 'ambiguous' }
+  const matches: PromotedGateStopPlace[] = []
+  for (const place of sameLine) {
+    const verdict = classifyPromotedColumn(frame.column, place)
+    if (verdict === 'ambiguous') return { kind: 'ambiguous' }
+    if (verdict === 'match') matches.push(place)
+  }
   if (matches.length === 0) return { kind: 'none' }
   if (matches.length === 1)
     return { kind: 'unique', declaredStopIndex: matches[0]!.declaredStopIndex }

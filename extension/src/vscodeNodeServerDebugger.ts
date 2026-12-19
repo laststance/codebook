@@ -54,6 +54,7 @@ import {
   removeBunScriptGateBreakpoints,
   type BunScriptGateCdp,
 } from './utils/bunScriptEntryGate'
+import { canonicalFsPath } from './utils/canonicalFsPath'
 import { captureReplayDebugSnapshot } from './utils/captureReplayDebugSnapshot'
 import { inspectNodeTestVariables } from './utils/inspectNodeTestVariables'
 import { isArmingDeadline } from './utils/isArmingDeadline'
@@ -122,6 +123,7 @@ type OwnedStopPlace = {
   file: string
   line: number
   column?: number
+  declaredColumn?: number
 }
 
 /** One `pause` request of the editor (the learner's Pause), until the first stop after its acceptance settles it. */
@@ -196,6 +198,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private bunScriptMode = false
   /** Prepared Bun script gate pause held while declared stops are armed and verified before release. */
   private pendingBunScriptGate?: PendingBunScriptGate
+  /** Captures the exact first DAP `stopped` event on the bound session after `dispatchBunScriptHoldRelease`, immune to `sessionStops` splicing. */
+  private bunScriptGateCapture?: { sessionId: string; firstStop?: NativeStop }
   private nextToken = 0
   private classification: Promise<void> = Promise.resolve()
   /** The classifications that wait for the answer to a learner Continue their window verdict rests on; each is woken by every answer ({@link reconcileProvisionalWindows}). */
@@ -212,6 +216,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     this.tracker = vscode.debug.registerDebugAdapterTrackerFactory('*', {
       createDebugAdapterTracker: (session) => {
         if (!this.owns(session)) return
+        // If release already started while `startDebugging` was in flight, stop the late session immediately instead of leaking it.
+        if (this.releaseBegun) {
+          void vscode.debug.stopDebugging(session)
+          return
+        }
         this.active.set(session.id, session)
         this.input.record('node-server.session-started', {
           sessionId: session.id,
@@ -414,6 +423,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       this.learnerPauseStops.set(stop.token, stop)
     }
     this.sessionStops.push(stop)
+    this.recordBunScriptGateArrival(stop)
     this.input.record('node-server.dap-stopped', {
       sessionId: session.id,
       threadId: stop.threadId,
@@ -426,6 +436,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       return
     }
     this.enqueueClassification(stop)
+  }
+
+  /** Records the exact first post-release stop on the bound session for `prepareBunScriptGate`, independent of `sessionStops` splicing. */
+  private recordBunScriptGateArrival(stop: NativeStop): void {
+    if (
+      this.bunScriptGateCapture &&
+      this.bunScriptGateCapture.firstStop === undefined &&
+      stop.sessionId === this.bunScriptGateCapture.sessionId
+    )
+      this.bunScriptGateCapture.firstStop = stop
   }
 
   /**
@@ -983,6 +1003,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     bunScriptMode?: boolean
   }): Promise<void> {
     const { workspace, runId } = this.input
+    if (this.releaseBegun)
+      throw new Error(
+        'The debugger release already began, so attach was aborted.',
+      )
+    input.signal.throwIfAborted()
     this.runtime = input.runtime ?? 'node'
     this.bunScriptMode = this.runtime === 'bun' && input.bunScriptMode === true
     const sourceMapPathOverrides = this.attachSourceMapPathOverrides(
@@ -1011,15 +1036,31 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       // The editor would save the learner's modified documents as the session starts; a learner's document is saved by the learner alone.
       { suppressSaveBeforeStart: true },
     )
-    input.signal.throwIfAborted()
+    if (this.releaseBegun || input.signal.aborted) {
+      await stopRunDebugSessions([...this.active.values()], (session) =>
+        vscode.debug.stopDebugging(session),
+      ).catch(() => undefined)
+      input.signal.throwIfAborted()
+      throw new Error(
+        'The debugger release already began, so attach was aborted.',
+      )
+    }
     if (!started)
       throw new Error('The native Node debugger refused the owned attach.')
+    const attachSignal = AbortSignal.any([this.abort.signal, input.signal])
     this.bound = await waitUntil(
-      () => this.bindFirstOwnedSession(input, runId),
+      () =>
+        this.bindFirstOwnedSession({ ...input, signal: attachSignal }, runId),
       'owned native Node server debugger',
       NODE_TEST_ATTACH_TIMEOUT_MS,
-      input.signal,
+      attachSignal,
     )
+    if (this.releaseBegun) {
+      this.bound.cdp.close()
+      throw new Error(
+        'The debugger release already began, so attach was aborted.',
+      )
+    }
     if (this.bound.identity.pid !== input.pid)
       throw new Error(
         'The debugger attached to another process than the launched server.',
@@ -1057,6 +1098,11 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     stops: NodeServerStopTarget[],
     signal: AbortSignal,
   ): Promise<NodeServerArmedStop[]> {
+    signal.throwIfAborted()
+    if (this.releaseBegun)
+      throw new Error(
+        'The debugger release already began, so declared stops were not armed.',
+      )
     const session = this.boundSession()
     // Every stop is requested before any acknowledgement is awaited.
     this.armed = stops.map((target) => ({
@@ -1305,18 +1351,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     return folder
   }
 
-  /** Waits for the first DAP `stopped` event after releasing the pre-entry hold, or for the bound session to end first. */
+  /** Waits for the exact first DAP `stopped` event captured after releasing the pre-entry hold, or for the bound session to terminate (never treating `releaseBegun` as natural exit). */
   private awaitFirstGateStopOrEnd(
-    sessionId: string,
-    stopsBeforeRelease: number,
+    capture: { sessionId: string; firstStop?: NativeStop },
     signal: AbortSignal,
   ): Promise<{ kind: 'stopped'; stop: NativeStop } | { kind: 'ended' }> {
     return waitUntil(
       () => {
-        const stop = this.sessionStops
-          .slice(stopsBeforeRelease)
-          .find((candidate) => candidate.sessionId === sessionId)
-        if (stop) return { kind: 'stopped' as const, stop }
+        if (capture.firstStop)
+          return { kind: 'stopped' as const, stop: capture.firstStop }
+        if (this.releaseBegun) return undefined
         if (this.boundSessionEnded()) return { kind: 'ended' as const }
         return undefined
       },
@@ -1344,7 +1388,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         combinedSignal,
       )) as StackBody
     } catch (error) {
-      if (signal.aborted) throw error
+      if (combinedSignal.aborted) throw error
       this.input.record('node-server.debugger-error', {
         message: error instanceof Error ? error.message : String(error),
       })
@@ -1352,14 +1396,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     }
   }
 
-  /** Tells whether a DAP stop and its CDP pause evidence come exclusively from Codebook's temporary gate breakpoints with no learner Pause pending. */
+  /** Tells whether a DAP stop and its post-release CDP pause evidence come exclusively from Codebook's temporary gate breakpoints with no CDP resume or learner Pause pending. */
   private hasExclusiveGateEvidence(
     sessionId: string,
     stop: NativeStop,
     cdpPauses: readonly { hitBreakpoints?: string[] }[],
+    cdpResumed: boolean,
     installedGateIds: ReadonlySet<string>,
   ): boolean {
     if (
+      cdpResumed ||
       stop.reason !== 'breakpoint' ||
       Boolean(stop.hitBreakpointIds?.length) ||
       Boolean(stop.learnerRequested) ||
@@ -1378,6 +1424,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     stop: NativeStop,
     trace: StackBody,
     cdpPauses: readonly { hitBreakpoints?: string[] }[],
+    cdpResumed: boolean,
     installedGateIds: ReadonlySet<string>,
   ): boolean {
     if (
@@ -1385,6 +1432,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         sessionId,
         stop,
         cdpPauses,
+        cdpResumed,
         installedGateIds,
       )
     )
@@ -1398,13 +1446,14 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     )
   }
 
-  /** Releases the pre-entry hold atomically after validating `process.cwd()`; returns `'ended'` only if the bound session ended immediately after dispatch. */
+  /** Releases the pre-entry hold atomically after validating `process.cwd()`; returns `'ended'` if the target disconnected/ended cleanly after dispatch, and invokes `onHoldReleaseNotExecuted` on explicit non-release. */
   private async dispatchBunScriptHoldRelease(
     bound: NonNullable<VscodeNodeServerDebugger['bound']>,
     holdToken: string,
     confirmedFolder: string,
     signal: AbortSignal,
     onHoldReleaseDispatched: () => void,
+    onHoldReleaseNotExecuted?: () => void,
   ): Promise<'released' | 'ended'> {
     signal.throwIfAborted()
     this.assertActive(bound.session.id)
@@ -1418,17 +1467,26 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         signal,
       )
     } catch (error) {
-      if (!signal.aborted && this.boundSessionEnded()) return 'ended'
+      if (
+        !signal.aborted &&
+        !this.releaseBegun &&
+        (this.boundSessionEnded() || bound.cdp.closed === true)
+      )
+        return 'ended'
       throw error
     }
-    if (typeof releaseResult === 'string')
+    if (typeof releaseResult === 'string') {
+      onHoldReleaseNotExecuted?.()
       throw new Error(
         'The Bun script process changed its working folder before release, so Codebook did not run the script.',
       )
-    if (releaseResult !== true)
+    }
+    if (releaseResult !== true) {
+      onHoldReleaseNotExecuted?.()
       throw new Error(
         'The Bun script bootstrap held no active pre-entry hold for this run, so Codebook did not run the script.',
       )
+    }
     return 'released'
   }
 
@@ -1436,12 +1494,15 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   private async inspectBunScriptGatePause(
     bound: NonNullable<VscodeNodeServerDebugger['bound']>,
     stop: NativeStop,
-    cdpPauses: readonly { hitBreakpoints?: string[] }[],
+    cdpState: {
+      pauses: readonly { hitBreakpoints?: string[] }[]
+      resumed: boolean
+    },
     installedGateIds: readonly string[],
     signal: AbortSignal,
   ): Promise<PendingBunScriptGate> {
-    if (cdpPauses.length === 0)
-      await this.waitForInFlightCdpPause(cdpPauses, stop, signal)
+    if (cdpState.pauses.length === 0)
+      await this.waitForInFlightCdpPause(cdpState.pauses, stop, signal)
     await removeBunScriptGateBreakpoints(bound.cdp, installedGateIds, signal)
     bound.cdp.close()
     this.assertGatePauseCurrent(bound.session.id, stop, signal)
@@ -1451,7 +1512,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       bound.session.id,
       stop,
       trace,
-      cdpPauses,
+      cdpState.pauses,
+      cdpState.resumed,
       new Set(installedGateIds),
     )
     return { stop, trace, gateOwned }
@@ -1467,7 +1529,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       () =>
         cdpPauses.length > 0 ||
         this.boundSessionEnded() ||
-        !this.isNewestPausedStop(stop)
+        !this.isGatePauseStillCurrent(stop)
           ? true
           : undefined,
       'the Bun script CDP gate pause',
@@ -1478,7 +1540,15 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     })
   }
 
-  /** Verifies cancellation, session liveness, and that the captured gate pause is still its thread's newest pause. */
+  /** Tells whether a gate pause is still its thread's newest pause with no in-flight learner continue/step covering it. */
+  private isGatePauseStillCurrent(stop: NativeStop): boolean {
+    return (
+      this.isNewestPausedStop(stop) &&
+      this.pendingResumes.coveringRequestSeqs(stop.sessionId, stop).length === 0
+    )
+  }
+
+  /** Verifies cancellation, session liveness, and that the captured gate pause is still current with no learner resume/step in flight. */
   private assertGatePauseCurrent(
     sessionId: string,
     stop: NativeStop,
@@ -1486,7 +1556,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   ): void {
     signal.throwIfAborted()
     this.assertActive(sessionId)
-    if (!this.isNewestPausedStop(stop))
+    if (!this.isGatePauseStillCurrent(stop))
       throw new Error(
         'The Bun script entry pause is no longer current, so preparation cannot continue.',
       )
@@ -1498,74 +1568,87 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     stopFiles: string[]
     signal: AbortSignal
     onHoldReleaseDispatched: () => void
+    onHoldReleaseNotExecuted?: () => void
   }): Promise<BunScriptGateOutcome> {
     const bound = this.bound
     if (!bound) throw new Error('The debugger is not attached yet.')
     this.pendingBunScriptGate = undefined
-    const { signal } = input
+    const gateSignal = AbortSignal.any([this.abort.signal, input.signal])
     // Close the bound CDP proxy immediately on abort so in-flight requests reject promptly instead of stalling Stop.
     const closeOnAbort = (): void => {
       bound.cdp.close()
     }
-    if (signal.aborted) {
+    if (gateSignal.aborted) {
       closeOnAbort()
-      signal.throwIfAborted()
+      gateSignal.throwIfAborted()
     }
-    signal.addEventListener('abort', closeOnAbort, { once: true })
-    const cdpPauses: Array<{ hitBreakpoints?: string[] }> = []
-    let listening = true
+    gateSignal.addEventListener('abort', closeOnAbort, { once: true })
+    const cdpState = {
+      collecting: false,
+      pauses: [] as Array<{ hitBreakpoints?: string[] }>,
+      resumed: false,
+    }
     bound.cdp.on('Debugger.paused', (params) => {
-      if (listening) cdpPauses.push({ hitBreakpoints: params.hitBreakpoints })
+      if (cdpState.collecting)
+        cdpState.pauses.push({ hitBreakpoints: params.hitBreakpoints })
+    })
+    bound.cdp.on('Debugger.resumed', () => {
+      if (cdpState.collecting) cdpState.resumed = true
     })
     try {
       const confirmedFolder = await this.waitForBunScriptHoldAndFolder(
         bound,
         input.holdToken,
-        signal,
+        gateSignal,
       )
-      await untilAborted(bound.cdp.subscribe(['Debugger.paused']), signal)
+      await untilAborted(
+        bound.cdp.subscribe(['Debugger.paused', 'Debugger.resumed']),
+        gateSignal,
+      )
       const installedGateIds = await installBunScriptGateBreakpoints(
         bound.cdp,
         bunScriptGateUrls(input.entryFile, input.stopFiles),
-        signal,
+        gateSignal,
       )
-      const stopsBeforeRelease = this.sessionStops.length
+      const capture: { sessionId: string; firstStop?: NativeStop } = {
+        sessionId: bound.session.id,
+      }
+      this.bunScriptGateCapture = capture
+      cdpState.collecting = true
       const releaseStatus = await this.dispatchBunScriptHoldRelease(
         bound,
         input.holdToken,
         confirmedFolder,
-        signal,
+        gateSignal,
         input.onHoldReleaseDispatched,
+        input.onHoldReleaseNotExecuted,
       )
       if (releaseStatus === 'ended') return { outcome: 'ended' }
-      const awaited = await this.awaitFirstGateStopOrEnd(
-        bound.session.id,
-        stopsBeforeRelease,
-        signal,
-      )
+      const awaited = await this.awaitFirstGateStopOrEnd(capture, gateSignal)
       if (awaited.kind === 'ended') return { outcome: 'ended' }
       this.pendingBunScriptGate = await this.inspectBunScriptGatePause(
         bound,
         awaited.stop,
-        cdpPauses,
+        cdpState,
         installedGateIds,
-        signal,
+        gateSignal,
       )
       return { outcome: 'paused' }
     } finally {
-      listening = false
-      signal.removeEventListener('abort', closeOnAbort)
+      cdpState.collecting = false
+      this.bunScriptGateCapture = undefined
+      gateSignal.removeEventListener('abort', closeOnAbort)
       bound.cdp.close()
     }
   }
 
-  /** Continues a proven Bun script entry-gate pause with the same stale-stop and other-thread protections as {@link resume}. */
+  /** Continues a proven Bun script entry-gate pause with the same stale-stop, pending-learner-resume, and other-thread protections as {@link resume}. */
   private async continueGateStop(
     session: vscode.DebugSession,
     stop: NativeStop,
     signal: AbortSignal,
   ): Promise<void> {
-    if (!this.isNewestPausedStop(stop))
+    if (!this.isGatePauseStillCurrent(stop))
       throw new Error(
         'The Bun script entry pause is no longer current, so Codebook did not continue it.',
       )
@@ -1580,7 +1663,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         ...(isAnotherThreadPaused ? { singleThread: true } : {}),
       }),
       'the entry gate continuation',
-      signal,
+      AbortSignal.any([this.abort.signal, signal]),
     )
   }
 
@@ -1624,8 +1707,9 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       throw new Error(
         'The Bun script debugger has no prepared entry gate to release.',
       )
+    const gateSignal = AbortSignal.any([this.abort.signal, signal])
     const session = this.boundSession()
-    this.assertGatePauseCurrent(session.id, pending.stop, signal)
+    this.assertGatePauseCurrent(session.id, pending.stop, gateSignal)
     this.assertSourcesUnchanged()
     this.entryReleased = true
     this.enqueueOtherPausedStops(pending.stop.token)
@@ -1637,7 +1721,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       session,
       pending.stop,
       pending.trace,
-      signal,
+      gateSignal,
     )
   }
 
@@ -1971,6 +2055,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
               file: target.file,
               line: place.line,
               column: place.column,
+              declaredColumn: target.column,
             },
           ]
         : []
@@ -1991,8 +2076,10 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     file: string,
     line: number,
   ): boolean {
+    const canonicalFile = canonicalFsPath(file)
     return (stop.learnerBreakpoints ?? []).some(
-      (place) => place.file === resolve(file) && place.line === line,
+      (place) =>
+        place.line === line && canonicalFsPath(place.file) === canonicalFile,
     )
   }
 

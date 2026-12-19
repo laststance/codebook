@@ -99,9 +99,9 @@ function addNodeScriptConfigurationIssues(
 }
 
 /**
- * Bounds one Node script run before anything is spawned: the repository's own script entry (run once by Node 24+, either through the repository's `tsx` or natively with `loader: "node"`), optional bounded script CLI `args`, optional checked-out `library`, and the stops with their inspections.
- * No port, request, environment or node option can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` in `packageRoot` with `shell: false`.
- * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); explicit `loader: "node"` is accepted on `.ts`/`.mts`/`.cts` (Node 24+ native erasable TypeScript), while entries beginning with `-` stay refused.
+ * Bounds one Node or Bun script run before anything is spawned: the repository's own script entry (run once by Node 24+ through `tsx` or native `loader: "node"`, or on Bun 1.5.0+ with explicit `loader: "bun"`), optional bounded script CLI `args`, optional checked-out `library` (Node/tsx only; refused with `loader: "bun"`), and the stops with their inspections.
+ * No port, request, environment or runtime option can be declared, so the strict schema refuses them: Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` or `bun --no-install --preload <script-bootstrap> <entry> [args...]` in `packageRoot` with `shell: false`.
+ * The loader defaults from the entry's extension (TypeScript → `tsx`, JavaScript → `node`); explicit `loader: "node"` is accepted on `.ts`/`.mts`/`.cts` (Node 24+ native erasable TypeScript), explicit `loader: "bun"` is accepted on JS/TS entries without `library`, and entries beginning with `-` stay refused.
  * Parsed by the node-script start.
  *
  * @example
