@@ -1390,3 +1390,303 @@ test('WSL hand-removal retires open replay and MCP run-resource projections even
     await recordingNeighbourHarness.close()
   }
 })
+
+test('deleting a completed node-test replay downgrades recording/study outcomes while preserving runtime finalOutcome, and interrupted neighbours stay openable', async () => {
+  // Arrange (1): completed passing node-test run whose replay is deleted from Saved studies
+  const harness = await workspaceHarness()
+  try {
+    const workspaceKey = harness.service.nodeHistoryStore!.workspaceKey
+    const baseHeader = nodeTestHistoryHeader(workspaceKey)
+    const header = {
+      ...baseHeader,
+      instanceId: harness.service.instanceId,
+      studyId: `${harness.service.instanceId}_${baseHeader.runId}`,
+    }
+    const writer = await harness.service.nodeHistoryStore!.start(header)
+    await writer.appendStop({
+      index: 0,
+      runId: header.runId,
+      sessionId: 'test-session',
+      threadId: 1,
+      elapsedMs: 100,
+      worker: { pid: 1, processGroup: 1, workspace: '/private/test' },
+      source: header.configuration.source,
+      frame: { id: 1, name: 'notifyManager', line: 1, column: 1 },
+      variables: [],
+      facts: [],
+      debuggerSnapshot: {
+        version: 1,
+        frames: [],
+        variables: [],
+        limitations: [],
+      },
+    })
+    await writer.appendResult(
+      { exitCode: 0, signal: null, output: 'Tests 1 passed' },
+      200,
+    )
+    const hash = await writer.finish('complete')
+    const runId = header.runId
+    const record: Parameters<typeof harness.service.state>[0] = {
+      id: runId,
+      profile: 'node-test',
+      key: 'run',
+      instanceId: harness.service.instanceId,
+      configuration: header.configuration,
+      signature: 'sig',
+      createdAt: 1,
+      deadlineAt: 999_999,
+      cancellation: new AbortController(),
+      prepared: true,
+      preparation: Promise.resolve(),
+      stopping: false,
+      stopped: true,
+      nodePhase: 'completed',
+      nodeResult: {
+        exitCode: 0,
+        signal: null,
+        output: 'pass',
+        elapsedMs: 10,
+      },
+      nodeHistoryWriter: writer,
+      nodeHistoryStatus: 'complete',
+      nodeHistoryHash: hash,
+      nodeHistoryEntryCount: 1,
+      actions: new Map(),
+      explanations: new Map(),
+      explanationKeys: new Map(),
+      sourceReveals: new Set(),
+      placeGuards: new Map(),
+    }
+    harness.service.records.set(runId, record)
+    const beforeState = harness.service.state(record)
+    await harness.reader.open()
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 1: delete the completed node-test replay
+    await requestRemoval(harness, header.studyId, 'node-test')
+    const afterState = harness.service.state(record)
+
+    // Assert 1: finalOutcome stays demonstrated while recording and study outcomes reflect removal
+    assert.equal(beforeState.finalOutcome, 'demonstrated')
+    assert.equal(beforeState.recording.status, 'finalized')
+    assert.equal(beforeState.recording.contextStatus, 'saved')
+    assert.equal(beforeState.recordedStudyOutcome, 'demonstrated')
+    assert.equal(afterState.finalOutcome, 'demonstrated')
+    assert.equal(afterState.recording.status, 'unavailable')
+    assert.equal(afterState.recording.contextStatus, 'unavailable')
+    assert.equal(afterState.recording.contextHash, undefined)
+    assert.match(afterState.recording.reason ?? '', /Trash/)
+    assert.equal(afterState.studyOutcome, 'partial')
+    assert.equal(afterState.recordedStudyOutcome, 'partial')
+    assert.equal(afterState.nodeTest?.historyStatus, 'unavailable')
+    assert.equal(afterState.nodeTest?.replayAvailable, false)
+  } finally {
+    await harness.close()
+  }
+
+  // Arrange (2): deleting an open node-test replay beside a readable interrupted node-server replay selects that interrupted neighbour; a second-read failure still completes empty cleanup
+  const neighbourHarness = await workspaceHarness()
+  try {
+    const workspaceKey = neighbourHarness.service.nodeHistoryStore!.workspaceKey
+    const interruptedHeader = {
+      ...nodeServerHistoryHeader(workspaceKey),
+      createdAt: '2026-10-01T00:00:01.000Z',
+    }
+    const interruptedWriter =
+      await repositoryOf(neighbourHarness).serverHistories.start(
+        interruptedHeader,
+      )
+    await interruptedWriter.appendRequest({
+      elapsedMs: 1,
+      attempt: 1,
+      method: 'GET',
+      path: '/health',
+      bodyBytes: 0,
+    })
+    // Abandon writer without sealing and remove writer.json so it becomes an interrupted readable prefix.
+    interruptedWriter.abandon()
+    await rm(
+      join(
+        repositoryOf(neighbourHarness).serverHistories.historyDirectory(
+          interruptedHeader.studyId,
+        ),
+        'writer.json',
+      ),
+      { force: true },
+    )
+    const testHistory = await saveOneStopNodeHistory(
+      neighbourHarness.service.nodeHistoryStore!,
+    )
+    await openServerReplay(neighbourHarness, testHistory.studyId)
+    neighbourHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 2: delete the open test replay
+    await requestRemoval(neighbourHarness, testHistory.studyId, 'node-test')
+    const viewAfter = neighbourHarness.reader.inspect().view!
+
+    // Assert 2: interrupted readable server replay opened automatically as neighbour
+    assert.equal(viewAfter.studyRemoval?.status, 'moved')
+    assert.equal(
+      viewAfter.nodeHistory?.header.studyId,
+      interruptedHeader.studyId,
+    )
+    assert.equal(viewAfter.nodeReplayProfile, 'node-server')
+  } finally {
+    await neighbourHarness.close()
+  }
+
+  // Arrange (3): a neighbour whose second read fails during openNodeHistory still lets removal finish empty cleanup
+  const failedNeighbourHarness = await workspaceHarness()
+  try {
+    const workspaceKey =
+      failedNeighbourHarness.service.nodeHistoryStore!.workspaceKey
+    const olderHeader = {
+      ...nodeServerHistoryHeader(workspaceKey),
+      createdAt: '2026-10-01T00:00:01.000Z',
+    }
+    const serverStore = repositoryOf(failedNeighbourHarness).serverHistories
+    const olderWriter = await serverStore.start(olderHeader)
+    await olderWriter.appendRequest({
+      elapsedMs: 1,
+      attempt: 1,
+      method: 'GET',
+      path: '/items',
+      bodyBytes: 0,
+    })
+    await olderWriter.finish('complete')
+    const newerTest = await saveOneStopNodeHistory(
+      failedNeighbourHarness.service.nodeHistoryStore!,
+    )
+    await openServerReplay(failedNeighbourHarness, newerTest.studyId)
+    const originalRead = serverStore.read.bind(serverStore)
+    let readCount = 0
+    serverStore.read = async (studyId) => {
+      readCount++
+      if (studyId === olderHeader.studyId && readCount >= 2)
+        throw new Error('Injected second-read failure')
+      return originalRead(studyId)
+    }
+    failedNeighbourHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 3: delete the open test replay while the neighbour fails its second read
+    await requestRemoval(failedNeighbourHarness, newerTest.studyId, 'node-test')
+    const stateAfter = failedNeighbourHarness.reader.inspect()
+
+    // Assert 3: cleanup still retired summary composition and debugger instead of stranding the reader
+    assert.equal(stateAfter.view?.studyRemoval?.status, 'moved')
+    assert.equal(stateAfter.view?.nodeHistory, undefined)
+    assert.equal(failedNeighbourHarness.reader['summaryComposition'], false)
+    assert.equal(
+      failedNeighbourHarness.reader['replayDebuggers'].current,
+      undefined,
+    )
+  } finally {
+    await failedNeighbourHarness.close()
+  }
+})
+
+test('cross-profile colliding studyIds isolate learning material refreshes and empty recordings are not marked hand-removed', async (context) => {
+  // Arrange (1): colliding studyId in node-test and node-server; open node-server replay, emit node-test material refresh
+  const harness = await workspaceHarness()
+  try {
+    const workspaceKey = harness.service.nodeHistoryStore!.workspaceKey
+    const testHeader = {
+      ...nodeTestHistoryHeader(workspaceKey),
+      createdAt: '2026-10-01T00:00:01.000Z',
+    }
+    const sharedId = testHeader.studyId
+    const testWriter = await harness.service.nodeHistoryStore!.start(testHeader)
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    const serverHeader = {
+      ...nodeServerHistoryHeader(workspaceKey),
+      instanceId: testHeader.instanceId,
+      runId: testHeader.runId,
+      studyId: sharedId,
+      createdAt: '2026-10-29T00:00:01.000Z',
+    }
+    const serverWriter =
+      await repositoryOf(harness).serverHistories.start(serverHeader)
+    await serverWriter.appendRequest({
+      elapsedMs: 1,
+      attempt: 1,
+      method: 'GET',
+      path: '/items',
+      bodyBytes: 0,
+    })
+    await serverWriter.finish('complete')
+    await harness.reader.open()
+    await harness.reader.openNodeHistoryFromHost(
+      sharedId,
+      undefined,
+      'node-server',
+    )
+
+    // Act 1: notify material saved for node-test with the colliding studyId
+    harness.reader.nodeHistoryLearningMaterialSaved(
+      sharedId,
+      {
+        version: 1,
+        revision: 1,
+        updatedAt: '2026-10-29T00:00:05.000Z',
+        studyId: sharedId,
+        content: {
+          question: 'Explain this test',
+          title: 'Wrong profile material',
+          summary: 'Belongs to node-test, not node-server.',
+          participants: [{ id: 'server', label: 'Server' }],
+          steps: [
+            {
+              id: 's1',
+              from: 'server',
+              to: 'server',
+              label: 'Step 1',
+              explanation: 'Only for node-test.',
+              evidence: 'observed',
+            },
+          ],
+        },
+      },
+      'node-test',
+    )
+    const viewAfter = harness.reader.inspect().view!
+
+    // Assert 1: open node-server replay did not receive the node-test learning material
+    assert.equal(viewAfter.nodeReplayProfile, 'node-server')
+    assert.equal(viewAfter.nodeHistoryLearningSummary, undefined)
+  } finally {
+    await harness.close()
+  }
+
+  // Arrange (2): a zero-entry recording listed while active that seals empty and deletes its own folder must not be marked archive-removed on Retry
+  const emptyHarness = await workspaceHarness()
+  try {
+    const { record } = await startHistoryServerRun(emptyHarness, context, {
+      repository: repositoryOf(emptyHarness),
+    })
+    await emptyHarness.reader.open()
+    // Refresh catalog while the server run is still recording with zero requests.
+    await emptyHarness.reader['listNodeHistoryCatalog'](
+      repositoryOf(emptyHarness),
+    )
+    // Stop before any request arrives: the zero-entry seal intentionally deletes its own folder.
+    await emptyHarness.service.stop({
+      instanceId: emptyHarness.service.instanceId,
+      runId: record.id,
+    })
+
+    // Act 2: press Retry storage / refresh
+    await emptyHarness.reader.action('retry')
+
+    // Assert 2: never misclassified as archive-removed
+    assert.equal(record.historyExcluded, undefined)
+  } finally {
+    await emptyHarness.close()
+  }
+})

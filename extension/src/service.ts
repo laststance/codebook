@@ -3926,6 +3926,7 @@ export class StudyService {
         this.presentationController?.nodeHistoryLearningMaterialSaved(
           identity.studyId,
           extensionMaterial,
+          'chrome-extension',
         )
         return extensionMaterial
       }
@@ -3946,6 +3947,7 @@ export class StudyService {
         this.presentationController?.nodeHistoryLearningMaterialSaved(
           identity.studyId,
           serverMaterial,
+          'node-server',
         )
         return serverMaterial
       }
@@ -3966,6 +3968,7 @@ export class StudyService {
       this.presentationController?.nodeHistoryLearningMaterialSaved(
         identity.studyId,
         material,
+        'node-test',
       )
       return material
     } catch (error) {
@@ -4005,6 +4008,7 @@ export class StudyService {
     this.presentationController?.nodeHistoryLearningMaterialSaved(
       identity.studyId,
       material,
+      resolved.profile,
     )
     return material
   }
@@ -5255,18 +5259,7 @@ export class StudyService {
         }
       : undefined
     // A test run's outcomes come from its run and history facts (plan version 7, Design 1); a browser run's from its runtime and saved study.
-    const nodeOutcome =
-      record.profile === NODE_TEST_PROFILE
-        ? projectNodeTestOutcome({
-            history: this.nodeHistoryState(record),
-            entryCount: record.nodeHistoryEntryCount ?? 0,
-            completed: record.nodePhase === 'completed',
-            result: record.nodeResult,
-            hasError: Boolean(record.error),
-            stopped: record.stopped,
-            stopsUnattributed: this.nodeStopsUnattributed(record),
-          })
-        : undefined
+    const nodeOutcome = this.projectNodeOutcome(record)
     const participantView = (name: 'server' | 'browser') => {
       const participant = runtime?.participants[name],
         snapshot = participant?.snapshot
@@ -6072,6 +6065,36 @@ export class StudyService {
   }
 
   /**
+   * Projects a node-test run's outcome, downgrading recording and study durability once its saved replay has been removed from Saved studies while preserving its runtime {@link NodeTestOutcome.finalOutcome}.
+   * @param record - The study record projected by {@link StudyService.state}.
+   * @returns The projected node-test outcome, or `undefined` for non-`node-test` profiles.
+   * @example this.projectNodeOutcome(record)
+   */
+  private projectNodeOutcome(record: StudyRecord) {
+    if (record.profile !== NODE_TEST_PROFILE) return undefined
+    const outcome = projectNodeTestOutcome({
+      history: this.nodeHistoryState(record),
+      entryCount: record.nodeHistoryEntryCount ?? 0,
+      completed: record.nodePhase === 'completed',
+      result: record.nodeResult,
+      hasError: Boolean(record.error),
+      stopped: record.stopped,
+      stopsUnattributed: this.nodeStopsUnattributed(record),
+    })
+    if (!isStudyRemovalExclusion(record.historyExcluded)) return outcome
+    const downgraded =
+      outcome.finalOutcome === 'demonstrated' ? 'partial' : outcome.finalOutcome
+    const recordingStatus: typeof outcome.recordingStatus = 'unavailable'
+    return {
+      ...outcome,
+      recordingStatus,
+      studyOutcome: downgraded,
+      recordedStudyOutcome: downgraded,
+      replayAvailable: false,
+    }
+  }
+
+  /**
    * Says where a test run's history stands for {@link projectNodeTestOutcome}; read by {@link StudyService.state}.
    * @param record - The test run.
    * @returns `none` before the history began, else the history's own status.
@@ -6109,7 +6132,9 @@ export class StudyService {
       contextReason:
         status === 'failed'
           ? cutCauseForDisplay(record.nodeHistoryFailure)
-          : undefined,
+          : status === 'unavailable'
+            ? historyExclusionReason(record.historyExcluded)
+            : undefined,
     }
   }
 

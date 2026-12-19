@@ -939,7 +939,7 @@ type NodeHistoryPositionWriter = {
 type NonBrowserRemovalTransitionGuard = {
   readonly lifetime: number
   readonly choiceGeneration: number
-  readonly historyRequest: number
+  historyRequest: number
   readonly retiredDebugger: StudyWorkspace['replayDebuggers']['current']
 }
 
@@ -6749,14 +6749,20 @@ export class StudyWorkspace {
   /** Refreshes the matching open Node reader after MCP commits learning, preserving its history cursor and learner decision.
    * @param studyId - The exact saved journal whose learning material changed.
    * @param material - The newly committed, journal-validated agent explanation.
-   * @returns No value; an unrelated or closed reader is left untouched.
-   * @example workspace.nodeHistoryLearningMaterialSaved(studyId, material)
+   * @param profile - When provided, applies the refresh only if the currently open replay belongs to that exact profile.
+   * @returns No value; an unrelated, different-profile, or closed reader is left untouched.
+   * @example workspace.nodeHistoryLearningMaterialSaved(studyId, material, 'node-test')
    */
   nodeHistoryLearningMaterialSaved(
     studyId: string,
     material: NodeLearningMaterialOfHistory,
+    profile?: NodeHistoryProfile,
   ): void {
-    if (this.selectedNodeHistory?.header.studyId !== studyId || this.closing)
+    if (
+      this.selectedNodeHistory?.header.studyId !== studyId ||
+      (profile && this.selectedNodeHistoryProfile() !== profile) ||
+      this.closing
+    )
       return
     this.selectedNodeHistoryLearningMaterial = material
     this.publish()
@@ -28078,7 +28084,11 @@ export class StudyWorkspace {
         this.selectedNodeHistory.header.studyId !== message.studyId
       )
         throw new Error(this.replayRefusal('selectBeforeUnderstanding'))
-      const decisionStore = this.nodeHistoryStoreOf(message.studyId)
+      const selectedProfile = this.selectedNodeHistoryProfile()
+      const decisionStore = this.nodeHistoryStoreOf(
+        message.studyId,
+        selectedProfile,
+      )
       if (!decisionStore) throw new Error('No Node history has this study id.')
       const decision = await decisionStore.saveLearningDecision(
         message.studyId,
@@ -28086,6 +28096,7 @@ export class StudyWorkspace {
       )
       if (
         this.selectedNodeHistory?.header.studyId === message.studyId &&
+        this.selectedNodeHistoryProfile() === selectedProfile &&
         !this.closing
       ) {
         this.selectedNodeHistoryLearningDecision = decision
@@ -28102,6 +28113,7 @@ export class StudyWorkspace {
         this.selectedNodeHistory.header.studyId !== message.studyId
       )
         throw new Error(this.replayRefusal('selectBeforeLearningMaterial'))
+      const selectedProfile = this.selectedNodeHistoryProfile()
       const material = await this.service?.explainNodeHistory({
         studyId: message.studyId,
         expectedRevision: message.expectedRevision,
@@ -28113,6 +28125,7 @@ export class StudyWorkspace {
         )
       if (
         this.selectedNodeHistory?.header.studyId === message.studyId &&
+        this.selectedNodeHistoryProfile() === selectedProfile &&
         !this.closing
       ) {
         this.selectedNodeHistoryLearningMaterial = material
@@ -29307,12 +29320,14 @@ export class StudyWorkspace {
     this.publishLearningSave()
   }
 
-  /** Collects every `profile:studyId` key currently listed across all six non-browser history catalogs before a refresh. */
+  /** Collects every durable (non-recording) `profile:studyId` key currently listed across all six non-browser history catalogs so zero-entry runs removed at seal are never misclassified as hand-removed. */
   private listedNodeHistoryKeys(): Set<string> {
     const keys = new Set<string>()
     for (const profile of NODE_HISTORY_PROFILES) {
-      for (const summary of this.nodeHistoryCatalogFor(profile))
-        keys.add(this.studyFilesKey(summary.studyId, profile))
+      for (const summary of this.nodeHistoryCatalogFor(profile)) {
+        if (summary.status !== 'recording')
+          keys.add(this.studyFilesKey(summary.studyId, profile))
+      }
     }
     return keys
   }
@@ -29351,7 +29366,24 @@ export class StudyWorkspace {
     }
   }
 
-  /** Retires the currently open non-browser replay (and its historical debugger) when Retry storage / refresh finds its folder was removed on disk by hand (for example in WSL). */
+  /** Reports whether no close, lifetime change, learner selection, or recording has superseded an in-flight hand-removal retirement. */
+  private isHandRemovalRetirementCurrent(
+    lifetime: number,
+    choiceGeneration: number,
+    historyRequest: number,
+  ): boolean {
+    return (
+      !this.closing &&
+      !this.disposed &&
+      this.lifetime === lifetime &&
+      this.studyChoices === choiceGeneration &&
+      this.historyRequest === historyRequest &&
+      !this.selectedNodeHistory &&
+      !this.recordingActive
+    )
+  }
+
+  /** Retires the currently open non-browser replay (and its historical debugger) when Retry storage / refresh finds its folder was removed on disk by hand (for example in WSL), preserving any newer replay opened while awaiting cleanup. */
   private async retireHandRemovedOpenNodeHistory(
     repository: NodeHistoryRepository,
   ): Promise<void> {
@@ -29364,11 +29396,28 @@ export class StudyWorkspace {
         .store.holdsHistoryFolder(selected.header.studyId)
     )
       return
+    const { lifetime, studyChoices, historyRequest } = this
     const activeDebugger = this.replayDebuggers.current
     await this.retireNodeHistorySelection()
+    if (
+      !this.isHandRemovalRetirementCurrent(
+        lifetime,
+        studyChoices,
+        historyRequest,
+      )
+    )
+      return
     if (activeDebugger && this.replayDebuggers.current === activeDebugger)
       await this.replayDebuggers.retire(activeDebugger)
-    if (this.opened && !this.closing) await this.leaveEmptySummaryComposition()
+    if (
+      !this.isHandRemovalRetirementCurrent(
+        lifetime,
+        studyChoices,
+        historyRequest,
+      )
+    )
+      return
+    if (this.opened) await this.leaveEmptySummaryComposition()
     this.publish()
   }
 
@@ -29442,7 +29491,7 @@ export class StudyWorkspace {
     )
   }
 
-  /** Cancels any queued follow-up reader-position write for a replay about to be removed and awaits both the workspace's in-flight write loop and the store's position-write queue. */
+  /** Awaits any queued or in-flight reader-position writes for a replay about to be removed without dropping the learner's latest position so a refused deletion still preserves saved playhead state. */
   private async drainNodeHistoryPositionWriteFor(
     studyId: string,
     profile: NodeHistoryProfile,
@@ -29452,7 +29501,6 @@ export class StudyWorkspace {
       this.studyFilesKey(studyId, profile),
     )
     if (writer) {
-      writer.latest = undefined
       while (writer.running) await writer.running.catch(() => undefined)
     }
     await store.settleReaderPositionWrites()
@@ -29735,7 +29783,7 @@ export class StudyWorkspace {
     return this.tryOpenBrowserRemovalNeighbour(neighbour.studyId, guard)
   }
 
-  /** Opens one readable sealed non-browser neighbour for its exact profile without advancing `studyChoices` on failure, ensuring the Learning summary document stays live. */
+  /** Opens one readable non-recording non-browser neighbour (sealed or readable interrupted prefix) for its exact profile without advancing `studyChoices` on failure, ensuring the Learning summary document stays live. */
   private async tryOpenNodeRemovalNeighbour(
     repository: NodeHistoryRepository,
     profile: NodeHistoryProfile,
@@ -29746,7 +29794,7 @@ export class StudyWorkspace {
       .storeFor(profile)
       .store.read(studyId)
       .then(
-        (index) => index.seal !== undefined,
+        (index) => index.status !== 'recording',
         () => false,
       )
     if (!readable) return false
@@ -29755,11 +29803,18 @@ export class StudyWorkspace {
       this.giveSummaryItsDocument()
       this.lastPublished = undefined
     }
+    const requestBeforeOpen = this.historyRequest
     // Internal neighbour transitions pass the exact profile and do not advance `studyChoices` so failed opens fall through cleanly to later neighbours or empty cleanup.
     const outcome = await this.openNodeHistory(studyId, this.revision, {
       profile,
       countChoice: false,
     })
+    if (outcome.status === 'failed') {
+      // Advance guard past this internal failed open only when no newer learner request happened meanwhile.
+      if (this.historyRequest === requestBeforeOpen + 1)
+        guard.historyRequest = this.historyRequest
+      return false
+    }
     return outcome.status === 'opened' || outcome.status === 'superseded'
   }
 
@@ -29792,24 +29847,34 @@ export class StudyWorkspace {
     )
       await this.replayDebuggers.retire(guard.retiredDebugger)
     if (!this.canContinueNonBrowserRemovalTransition(guard)) return
-    const hasReadableSelection =
+    if (this.selection.studyId && !this.hasReadableSelectedBrowserStudy()) {
+      this.selectNoStudy()
+      this.selectedArchive = undefined
+      await this.saveSelection()
+      if (!this.canContinueNonBrowserRemovalTransition(guard)) return
+    }
+    await this.leaveEmptySummaryComposition()
+    // If leaving summary composition failed (e.g. layout guard) while no newer replay took over, still clear the Learning summary and refresh Application pane so deleted replay frames/output never stay on screen.
+    if (
+      this.summaryComposition &&
+      !this.selectedNodeHistory &&
+      this.canContinueNonBrowserRemovalTransition(guard)
+    ) {
+      this.clearLearningSummary()
+      this.presentApplication(this.message())
+    }
+    this.publish()
+  }
+
+  /** Reports whether the current browser study selection still matches a validated entry in the browser catalog. */
+  private hasReadableSelectedBrowserStudy(): boolean {
+    return (
       this.selection.studyId !== undefined &&
       this.catalog.some(
         (entry) =>
           entry.id === this.selection.studyId && entry.metadata === 'validated',
       )
-    if (this.selection.studyId && !hasReadableSelection) {
-      this.selectNoStudy()
-      this.selectedArchive = undefined
-      await this.saveSelection()
-    }
-    await this.leaveEmptySummaryComposition()
-    // If leaving summary composition failed (e.g. layout guard), still clear the Learning summary and refresh Application pane so deleted replay frames/output never stay on screen.
-    if (this.summaryComposition && !this.recordingActive) {
-      this.clearLearningSummary()
-      this.presentApplication(this.message())
-    }
-    this.publish()
+    )
   }
 
   /** Reads the catalog and the ledger again after a removal that moved no file, so the reader shows what the library holds now; a failed read is reported in its own line. @example await this.rereadLibraryAfterUnmovedRemoval() */
