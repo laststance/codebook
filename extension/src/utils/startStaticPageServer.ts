@@ -149,17 +149,6 @@ export type StaticPageServer = {
   close(): Promise<void>
 }
 
-/**
- * Starts the loopback static file server of a `static-page` run on a port the operating system picks.
- *
- * Why it exists: the page is served by Codebook's own server, never by the Example's tooling, so nothing the Example ships runs and nothing is installed. Called by the `static-page` adapter's `start`; it closes with the run.
- * @param root - The page folder's real path; only files below it are served.
- * @returns The running server.
- * @throws `STATIC_PAGE_SERVER_FAILED` (`listen-failed`) when the server cannot listen.
- * @example
- * const server = await startStaticPageServer('/repo/examples/page')
- * await fetch(`${server.origin}/`) // => 200 with index.html
- */
 /** Binds an HTTP server to an ephemeral port on `127.0.0.1` and resolves when listening. */
 export function listenLoopbackServer(server: Server): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -171,6 +160,17 @@ export function listenLoopbackServer(server: Server): Promise<void> {
   })
 }
 
+/**
+ * Starts the loopback static file server of a `static-page` run on a port the operating system picks.
+ *
+ * Why it exists: the page is served by Codebook's own server, never by the Example's tooling, so nothing the Example ships runs and nothing is installed. Called by the `static-page` adapter's `start`; it closes with the run.
+ * @param root - The page folder's real path; only files below it are served.
+ * @returns The running server.
+ * @throws `STATIC_PAGE_SERVER_FAILED` (`listen-failed`) when the server cannot listen.
+ * @example
+ * const server = await startStaticPageServer('/repo/examples/page')
+ * await fetch(`${server.origin}/`) // => 200 with index.html
+ */
 export async function startStaticPageServer(
   root: string,
 ): Promise<StaticPageServer> {

@@ -7,59 +7,106 @@ type ParsedMatchPattern =
       kind: 'pattern'
       scheme: string
       host: string
-      /** Optional explicit port from the pattern (`*` or digits); absent means any port. */
+      /** Optional explicit port from the pattern (`*` or `0`..`65535`); absent means any port. */
       port?: string
       path: string
     }
 
 const ALLOWED_SCHEMES = new Set(['*', 'http', 'https', 'file', 'ftp'])
+const DEFAULT_PORT_BY_PROTOCOL: Record<string, string> = {
+  'http:': '80',
+  'https:': '443',
+  'ftp:': '21',
+}
 const EXPLICIT_PATTERN = /^([a-z*]+):\/\/([^/]*)(\/.*)$/i
-const REGEX_META = /[.+^${}()|[\]\\]/g
+const IPV4_LITERAL = /^\d{1,3}(?:\.\d{1,3}){3}$/
+/** Disjoint realistic ephemeral port probes so `include_globs`/`exclude_globs` cannot pass or fail accidentally on a dummy `:1` port. */
+const EPHEMERAL_GLOB_PROBE_PORTS = ['4321', '56789'] as const
 
-/**
- * Compiles a Chrome MV3 glob (`*` = any characters, `?` = single character when enabled) into a full-string RegExp.
- * @param glob - The glob pattern from a match pattern path or `include_globs` / `exclude_globs`.
- * @param allowQuestionMark - `true` for Chrome glob fields (`?` matches one char); `false` for match-pattern paths (`?` is literal).
- * @returns Anchored regular expression matching the entire input.
- * @example compileGlob('/docs/*', false).test('/docs/a.html') // => true
- */
-function compileGlob(glob: string, allowQuestionMark: boolean): RegExp {
-  const escaped = glob.replace(REGEX_META, '\\$&')
-  const withWildcards = allowQuestionMark
-    ? escaped.replace(/\*/g, '.*').replace(/\?/g, '.')
-    : escaped.replace(/\*/g, '.*').replace(/\?/g, '\\?')
-  return new RegExp(`^${withWildcards}$`)
+/** Matches one non-`*` glob character (`?` matches any single character when allowed). */
+function matchesGlobChar(
+  patternChar: string | undefined,
+  textChar: string | undefined,
+  allowQuestionMark: boolean,
+): boolean {
+  return (
+    patternChar !== undefined &&
+    (patternChar === textChar || (allowQuestionMark && patternChar === '?'))
+  )
 }
 
 /**
- * Splits a pattern's authority (`host` or `host:port`) while respecting bracketed IPv6 literals.
- * @param authority - The host (and optional `:port`) segment of a match pattern.
- * @returns `{ host, port }` or `undefined` when the port token is malformed.
+ * Deterministic wildcard matcher (`*` = 0+ chars, optional `?` = 1 char) with zero regex compilation and bounded two-pointer backtracking.
+ * Prevents ReDoS on untrusted `manifest.json` patterns such as `/*a*a*a*a*b`.
+ */
+function matchGlob(
+  pattern: string,
+  text: string,
+  allowQuestionMark: boolean,
+): boolean {
+  let p = 0
+  let t = 0
+  let starIdx = -1
+  let matchIdx = 0
+  while (t < text.length) {
+    const ch = pattern[p]
+    if (matchesGlobChar(ch, text[t], allowQuestionMark)) {
+      p += 1
+      t += 1
+    } else if (ch === '*') {
+      starIdx = p
+      matchIdx = t
+      p += 1
+    } else if (starIdx !== -1) {
+      p = starIdx + 1
+      matchIdx += 1
+      t = matchIdx
+    } else {
+      return false
+    }
+  }
+  while (pattern[p] === '*') p += 1
+  return p === pattern.length
+}
+
+/** Validates a match-pattern port token: `*` or an integer in `0..65535`. */
+function isValidPatternPort(port: string): boolean {
+  if (port === '*') return true
+  if (!/^\d{1,5}$/.test(port)) return false
+  const numeric = Number(port)
+  return numeric >= 0 && numeric <= 65_535
+}
+
+/**
+ * Splits a pattern's authority (`host` or `host:port`) while respecting bracketed IPv6 literals and rejecting malformed colons or out-of-range ports.
  */
 function splitAuthority(
   authority: string,
 ): { host: string; port?: string } | undefined {
   if (authority.startsWith('[')) {
     const close = authority.indexOf(']')
-    if (close < 0) return undefined
+    if (close <= 1) return undefined
     const host = authority.slice(0, close + 1).toLowerCase()
     const rest = authority.slice(close + 1)
     if (rest === '') return { host }
-    if (!/^:(?:\d+|\*)$/.test(rest)) return undefined
-    return { host, port: rest.slice(1) }
+    if (!rest.startsWith(':')) return undefined
+    const port = rest.slice(1)
+    return isValidPatternPort(port) ? { host, port } : undefined
   }
-  const colon = authority.lastIndexOf(':')
+  const colon = authority.indexOf(':')
   if (colon < 0) return { host: authority.toLowerCase() }
   const port = authority.slice(colon + 1)
-  if (!/^(?:\d+|\*)$/.test(port)) return undefined
+  if (!isValidPatternPort(port)) return undefined
   return { host: authority.slice(0, colon).toLowerCase(), port }
 }
 
-/** Checks that a Chrome MV3 host pattern is `*`, an exact hostname, or a single leading `*.` subdomain wildcard. */
+/** Checks that a Chrome MV3 host pattern is `*`, an exact hostname, or a non-empty leading `*.` subdomain wildcard. */
 function isValidHostPattern(host: string): boolean {
   if (host === '') return false
   if (host === '*' || !host.includes('*')) return true
-  return host.startsWith('*.') && !host.slice(2).includes('*')
+  return (
+    host.startsWith('*.') && host.length > 2 && !host.slice(2).includes('*')
+  )
 }
 
 /**
@@ -92,11 +139,17 @@ function matchesScheme(patternScheme: string, urlProtocol: string): boolean {
   return patternScheme === scheme
 }
 
+/** True when a hostname is an IPv4 or bracketed IPv6 literal (Chromium forbids subdomain matching on IP hosts). */
+function isIpLiteral(hostname: string): boolean {
+  return hostname.startsWith('[') || IPV4_LITERAL.test(hostname)
+}
+
 /** Checks whether a URL hostname matches a Chrome MV3 host pattern (`*`, `*.example.com`, or exact host). */
 function matchesHost(patternHost: string, urlHostname: string): boolean {
   const hostname = urlHostname.toLowerCase()
   if (patternHost === '*') return true
   if (patternHost.startsWith('*.')) {
+    if (isIpLiteral(hostname)) return false
     const bare = patternHost.slice(2)
     return hostname === bare || hostname.endsWith(`.${bare}`)
   }
@@ -105,16 +158,19 @@ function matchesHost(patternHost: string, urlHostname: string): boolean {
 
 /**
  * Checks whether a pattern's port constraint matches a target URL or an ephemeral-port loopback server.
- * When `portMode` is `'ephemeral'`, an explicit numeric port in the pattern (e.g. `:4000`) returns `false` because Codebook's OS-assigned port is not fixed to it; omitted port or `:*` matches.
+ * When `portMode` is `'ephemeral'`, an explicit numeric port in the pattern (e.g. `:4000`) returns `false`; omitted port or `:*` matches.
+ * In `'exact'` mode, an omitted `url.port` resolves to its scheme's default port (`80` / `443` / `21`).
  */
 function matchesPort(
   patternPort: string | undefined,
-  urlPort: string,
+  url: URL,
   portMode: 'exact' | 'ephemeral',
 ): boolean {
   if (patternPort === undefined || patternPort === '*') return true
   if (portMode === 'ephemeral') return false
-  return patternPort === urlPort
+  const effectivePort =
+    url.port !== '' ? url.port : (DEFAULT_PORT_BY_PROTOCOL[url.protocol] ?? '')
+  return patternPort === effectivePort
 }
 
 /**
@@ -144,9 +200,9 @@ export function matchesChromePattern(
   if (!matchesScheme(parsed.scheme, url.protocol)) return false
   if (parsed.scheme !== 'file' && !matchesHost(parsed.host, url.hostname))
     return false
-  if (!matchesPort(parsed.port, url.port, portMode)) return false
+  if (!matchesPort(parsed.port, url, portMode)) return false
   const pathAndQuery = `${url.pathname}${url.search}`
-  return compileGlob(parsed.path, false).test(pathAndQuery)
+  return matchGlob(parsed.path, pathAndQuery, false)
 }
 
 /**
@@ -157,7 +213,17 @@ export function matchesChromePattern(
  */
 export function matchesChromeGlob(glob: string, url: URL): boolean {
   const withoutHash = `${url.protocol}//${url.host}${url.pathname}${url.search}`
-  return compileGlob(glob, true).test(withoutHash)
+  return matchGlob(glob, withoutHash, true)
+}
+
+/** Builds URL probes for `include_globs` / `exclude_globs`: exact URL in `'exact'` mode, or two disjoint ephemeral-port URLs in `'ephemeral'` mode. */
+function globProbeUrls(url: URL, portMode: 'exact' | 'ephemeral'): URL[] {
+  if (portMode === 'exact') return [url]
+  return EPHEMERAL_GLOB_PROBE_PORTS.map((port) => {
+    const probe = new URL(url.href)
+    probe.port = port
+    return probe
+  })
 }
 
 /**
@@ -178,19 +244,25 @@ export function matchesContentScriptEntry(
     )
   )
     return false
-  // For exclusions during ephemeral selection, an explicit-port exclusion cannot be guaranteed not to match, so evaluate exclusions strictly on exact port; wildcard/portless exclusions always exclude.
   if (
     entry.excludeMatches.some((pattern) =>
       matchesChromePattern(pattern, url, portMode),
     )
   )
     return false
+  const probes = globProbeUrls(url, portMode)
   if (
     entry.includeGlobs.length > 0 &&
-    !entry.includeGlobs.some((glob) => matchesChromeGlob(glob, url))
+    !probes.every((probe) =>
+      entry.includeGlobs.some((glob) => matchesChromeGlob(glob, probe)),
+    )
   )
     return false
-  if (entry.excludeGlobs.some((glob) => matchesChromeGlob(glob, url)))
+  if (
+    probes.every((probe) =>
+      entry.excludeGlobs.some((glob) => matchesChromeGlob(glob, probe)),
+    )
+  )
     return false
   return true
 }

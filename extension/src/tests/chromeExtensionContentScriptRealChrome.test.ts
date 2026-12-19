@@ -83,7 +83,19 @@ test(
     const workspace = await realpath(
       await mkdtemp(join(tmpdir(), 'codebook-cs-real-chrome-')),
     )
-    context.after(() => removeTestFolder(workspace))
+    let hostServer:
+      Awaited<ReturnType<typeof startContentScriptHostServer>> | undefined
+    let browser:
+      Awaited<ReturnType<typeof launchOwnedExtensionBrowser>> | undefined
+    let executor:
+      ReturnType<typeof createChromeExtensionActionExecutor> | undefined
+    // node:test runs context.after hooks in FIFO order; tear down in strict reverse order inside one hook.
+    context.after(async () => {
+      executor?.dispose()
+      if (browser !== undefined) await browser.close()
+      if (hostServer !== undefined) await hostServer.close()
+      await removeTestFolder(workspace)
+    })
     const extRoot = join(workspace, 'ext')
     const profileRoot = join(workspace, 'profiles')
     await mkdir(extRoot, { recursive: true })
@@ -145,6 +157,14 @@ test(
         'const input = shadow.querySelector("#note")',
         'const button = shadow.querySelector("#save")',
         'const status = shadow.querySelector("#status")',
+        'const hostBtn = document.createElement("div")',
+        'hostBtn.id = "host-trigger"',
+        'hostBtn.setAttribute("role", "button")',
+        'hostBtn.style.display = "inline-block"',
+        'const hostBtnShadow = hostBtn.attachShadow({ mode: "open" })',
+        'hostBtnShadow.innerHTML = `<span style="display:inline-block;padding:4px 8px">Host Trigger</span>`',
+        'document.body.appendChild(hostBtn)',
+        'hostBtn.addEventListener("click", () => { status.textContent = "host-clicked" })',
         'chrome.runtime.sendMessage({ type: "bump-load" }, (res) => {',
         '  if (res && typeof res.loads === "number") status.textContent = `loaded:${res.loads}`',
         '})',
@@ -157,12 +177,11 @@ test(
       ].join('\n'),
     )
 
-    const hostServer = await startContentScriptHostServer({
+    hostServer = await startContentScriptHostServer({
       kind: 'built-in',
       hostname: '127.0.0.1',
       pathname: '/index.html',
     })
-    context.after(() => hostServer.close())
 
     const extensionId = idOfPath(extRoot)
     const run: ResolvedExtensionRun = {
@@ -206,6 +225,13 @@ test(
         },
         {
           index: 2,
+          title: 'Click shadow host element',
+          selector: '#host-trigger',
+          kind: 'click',
+          inputs: [],
+        },
+        {
+          index: 3,
           title: 'Reload host',
           kind: 'reload',
           inputs: [],
@@ -216,13 +242,12 @@ test(
       pinnedHashes: {},
     }
 
-    const browser = await launchOwnedExtensionBrowser({
+    browser = await launchOwnedExtensionBrowser({
       chromeExecutable: chrome.executable,
       profileRoot,
       owner: { hostname: 'real-chrome-cs-test' },
       run: { ...run, needsWorkerHost: true },
     })
-    context.after(() => browser.close())
 
     assert.ok(
       browser.workerHostTargetId,
@@ -266,7 +291,7 @@ test(
     )
 
     let reloadCommits = 0
-    const executor = createChromeExtensionActionExecutor({
+    executor = createChromeExtensionActionExecutor({
       cdp: browser.cdp,
       surfaceSessionId,
       extensionId,
@@ -284,7 +309,6 @@ test(
       returnBoundMs: 10_000,
       settleMs: 150,
     })
-    context.after(() => executor.dispose())
 
     // Act 1: Real coordinate mouse click + input inside open Shadow DOM
     const clickReceipt = await executor.run(run.clicks[0]!)
@@ -303,8 +327,21 @@ test(
     const savedNote = await noteStorageReader.read()
     assert.deepEqual(savedNote, { value: 'hello-shadow' })
 
-    // Act 2: Real Page.reload via executor
-    const reloadReceipt = await executor.run(run.clicks[1]!)
+    // Act 2: Clicking a Shadow Host element itself succeeds without false element-obscured
+    const hostClickReceipt = await executor.run(run.clicks[1]!)
+    await hostClickReceipt.completed
+    assert.equal(hostClickReceipt.outcome, 'settled')
+    await waitUntil(
+      async () => {
+        const read = await textReader.read()
+        return 'value' in read && read.value === 'host-clicked'
+      },
+      'Shadow Host click handler ran',
+      10_000,
+    )
+
+    // Act 3: Real Page.reload via executor
+    const reloadReceipt = await executor.run(run.clicks[2]!)
     await reloadReceipt.completed
     assert.equal(reloadReceipt.outcome, 'settled')
     assert.equal(reloadCommits, 1)

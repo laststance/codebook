@@ -23,7 +23,7 @@ function sentence(message: string): string {
 
 /**
  * Expands a Zod `invalid_union` issue into the matching branch's inner issues so `INVALID_CONFIGURATION` names exact fields such as `configuration.clicks[0].title`.
- * Prefers a union branch that did not fail on `kind`, falling back to the branch with the fewest issues.
+ * Prefers a union branch that did not fail on `kind`; when every branch failed on `kind`, reports all allowed action kinds together.
  */
 function flattenIssues(
   issues: readonly z.core.$ZodIssue[],
@@ -38,14 +38,17 @@ function flattenIssues(
       (branch) =>
         !branch.some((sub) => sub.path.length === 1 && sub.path[0] === 'kind'),
     )
-    const chosen =
-      matchingKind ??
-      issue.errors.reduce((best, branch) =>
-        branch.length < best.length ? branch : best,
-      )
+    if (!matchingKind) {
+      flat.push({
+        code: 'custom',
+        path: [...issue.path, 'kind'],
+        message: 'Invalid option: expected one of "click"|"dblclick"|"reload"',
+      })
+      continue
+    }
     flat.push(
       ...flattenIssues(
-        chosen.map((sub) => ({
+        matchingKind.map((sub) => ({
           ...sub,
           path: [...issue.path, ...sub.path],
         })),

@@ -166,3 +166,103 @@ test('matchingContentScriptEntries skips CSS-only entries and preserves manifest
     [['first.js'], ['second.js']],
   )
 })
+
+// protects=chromeMatchPattern prevents catastrophic ReDoS on repeated wildcard globs, rejects subdomain wildcards on IP literals, normalizes default ports in exact mode, rejects malformed hosts/ports and non-web schemes in <all_urls>, and evaluates ephemeral globs across two distinct probe ports; fails_when=pathological globs hang, *.0.0.1 matches 127.0.0.1, or single-digit port globs falsely match/exclude; no_claim=Chrome C++ URLPattern
+test('chromeMatchPattern handles ReDoS globs, IP literals, default ports, malformed patterns, and two-port ephemeral globs', () => {
+  // Arrange & Act: pathological wildcard glob completes in bounded linear/quadratic time
+  const startedAt = performance.now()
+  const redosUrl = new URL(`http://127.0.0.1:41234/${'a'.repeat(40)}`)
+  assert.equal(
+    matchesChromePattern(
+      'http://127.0.0.1/*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b',
+      redosUrl,
+      'ephemeral',
+    ),
+    false,
+  )
+  assert.equal(
+    performance.now() - startedAt < 500,
+    true,
+    'wildcard matching stayed fast without ReDoS backtracking',
+  )
+
+  // IP literal cannot match subdomain wildcards
+  const loopback = new URL('http://127.0.0.1:41234/index.html')
+  assert.equal(
+    matchesChromePattern('http://*.0.0.1/*', loopback, 'ephemeral'),
+    false,
+  )
+  assert.equal(
+    matchesChromePattern('http://*.127.0.0.1/*', loopback, 'ephemeral'),
+    false,
+  )
+
+  // Default ports normalize in exact mode (:80 for http, :443 for https)
+  assert.equal(
+    matchesChromePattern(
+      'http://example.com:80/app/*',
+      new URL('http://example.com/app/index.html'),
+      'exact',
+    ),
+    true,
+  )
+  assert.equal(
+    matchesChromePattern(
+      'https://example.com:443/app/*',
+      new URL('https://example.com/app/index.html'),
+      'exact',
+    ),
+    true,
+  )
+  assert.equal(
+    matchesChromePattern(
+      'http://example.com:8080/app/*',
+      new URL('http://example.com/app/index.html'),
+      'exact',
+    ),
+    false,
+  )
+
+  // Malformed host/port patterns and chrome:// under <all_urls> are rejected
+  assert.equal(matchesChromePattern('http://*./*', loopback, 'exact'), false)
+  assert.equal(
+    matchesChromePattern('http://localhost:99999/*', loopback, 'exact'),
+    false,
+  )
+  assert.equal(matchesChromePattern('http://[]/*', loopback, 'exact'), false)
+  assert.equal(matchesChromePattern('http:///*', loopback, 'exact'), false)
+  assert.equal(
+    matchesChromePattern(
+      '<all_urls>',
+      new URL('chrome://extensions/'),
+      'exact',
+    ),
+    false,
+  )
+
+  // Ephemeral two-port glob checks: exclude_globs `*1*` does not falsely drop the entry
+  // because probe port 56789 has no `1`, while include_globs `http://localhost:1/*` is rejected
+  const localhostUrl = new URL('http://localhost:1/index.html')
+  assert.equal(
+    matchesContentScriptEntry(
+      entryOf({
+        matches: ['http://localhost/*'],
+        excludeGlobs: ['*1*'],
+      }),
+      localhostUrl,
+      'ephemeral',
+    ),
+    true,
+  )
+  assert.equal(
+    matchesContentScriptEntry(
+      entryOf({
+        matches: ['http://localhost/*'],
+        includeGlobs: ['http://localhost:1/*'],
+      }),
+      localhostUrl,
+      'ephemeral',
+    ),
+    false,
+  )
+})

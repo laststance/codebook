@@ -108,7 +108,7 @@ export const CHROME_EXTENSION_EVENT_TYPES: readonly string[] = Object.keys(
  * @param type - A `chrome-extension.*` event type.
  * @returns The row's field names in order; empty for a type without a row.
  * @example
- * chromeExtensionEventFieldNames('chrome-extension.click') // => ['clickIndex', 'selector']
+ * chromeExtensionEventFieldNames('chrome-extension.click') // => ['clickIndex', 'kind', 'selector']
  * chromeExtensionEventFieldNames('chrome-extension.surprise') // => []
  */
 export function chromeExtensionEventFieldNames(type: string): string[] {
@@ -124,8 +124,8 @@ export function chromeExtensionEventFieldNames(type: string): string[] {
  * @param sanitize - Replaces the private roots of a text; applied to every text field before it is masked and cut. Identity when left out.
  * @returns The event's whitelisted fields (text masked, root-hidden and bounded); `{ omitted: true }` for a type without a row.
  * @example
- * chromeExtensionEventDetail('chrome-extension.click', { clickIndex: 1, selector: '#go', cwd: '/Users/ada' })
- * // => { clickIndex: 1, selector: '#go' }
+ * chromeExtensionEventDetail('chrome-extension.click', { clickIndex: 1, kind: 'click', selector: '#go', cwd: '/Users/ada' })
+ * // => { clickIndex: 1, kind: 'click', selector: '#go' }
  * chromeExtensionEventDetail('chrome-extension.surprise', { secret: 'x' }) // => { omitted: true }
  */
 export function chromeExtensionEventDetail(

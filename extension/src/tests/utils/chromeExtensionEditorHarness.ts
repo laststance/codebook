@@ -105,6 +105,7 @@ export async function extensionEditorHarness(
   let stopDebuggingFailure: Error | undefined
   let stopGate: Promise<void> | undefined
   let startGate: Promise<void> | undefined
+  let stackTraceGate: Promise<void> | undefined
   let startListener: ((session: vscode.DebugSession) => void) | undefined
   let skipTracker = false
   let stopFailuresLeft = Number.POSITIVE_INFINITY
@@ -230,6 +231,7 @@ export async function extensionEditorHarness(
           nextStop?.()
         }
         if (command === 'stackTrace') {
+          if (stackTraceGate !== undefined) await stackTraceGate
           const frame = frames.get(id)
           return {
             stackFrames: frame
@@ -448,18 +450,19 @@ export async function extensionEditorHarness(
         body: { allThreadsContinued: false },
       })
     },
-    /** The adapter reports a breakpoint verified or unverified again (a restarted worker). */
+    /** The adapter reports a breakpoint verified or unverified again (a restarted worker or reloaded content script). */
     breakpointNews(
       session: FakeSession,
       adapterId: number,
       verified: boolean,
       line = 3,
+      reason = 'changed',
     ): void {
       trackers.get(session.id)?.onDidSendMessage?.({
         type: 'event',
         event: 'breakpoint',
         body: {
-          reason: 'changed',
+          reason,
           breakpoint: {
             id: adapterId,
             verified,
@@ -467,6 +470,36 @@ export async function extensionEditorHarness(
             column: 1,
             source: { path: join(folder, 'service-worker.js') },
           },
+        },
+      })
+    },
+    /** Re-sends `setBreakpoints` for `file` to `session` and answers with current verification state. */
+    rebindFile(session: FakeSession, file: string): void {
+      const tracker = trackers.get(session.id)
+      if (!tracker) return
+      const inFile = editorBreakpoints.filter(
+        (entry) => entry.location.uri.fsPath === join(folder, file),
+      )
+      const seq = ++requestSequence
+      tracker.onWillReceiveMessage?.({
+        type: 'request',
+        seq,
+        command: 'setBreakpoints',
+        arguments: {
+          source: { path: join(folder, file) },
+          breakpoints: inFile.map((entry) =>
+            sourceBreakpointRequest(entry.location.range.start),
+          ),
+        },
+      })
+      tracker.onDidSendMessage?.({
+        type: 'response',
+        seq: seq + 1_000,
+        request_seq: seq,
+        command: 'setBreakpoints',
+        success: true,
+        body: {
+          breakpoints: inFile.map((entry) => replyFor(session.id, entry)),
         },
       })
     },
@@ -516,6 +549,10 @@ export async function extensionEditorHarness(
     /** Holds every `startDebugging` call (before its session exists) until the test settles `gate`. */
     holdStartDebugging(gate: Promise<void>): void {
       startGate = gate
+    },
+    /** Holds `stackTrace` responses until `gate` settles (or clears when `undefined`). */
+    holdStackTrace(gate: Promise<void> | undefined): void {
+      stackTraceGate = gate
     },
     /** Makes the editor's `stopDebugging` reject with this error from now on. */
     failStopDebugging(error: Error, times = Number.POSITIVE_INFINITY): void {

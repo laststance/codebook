@@ -23,18 +23,21 @@ export function locateClickCentre(
     (box) => box.width > 0 && box.height > 0,
   )
   if (boxes.length === 0) return { ready: false, reason: 'element-has-no-size' }
+  const reachesTarget = (x: number, y: number): boolean => {
+    let hit: Element | null = document.elementFromPoint(x, y)
+    // Check match before descending open shadow roots so clicking a shadow host element (<my-button>) succeeds, while still reaching controls inside open Shadow DOM.
+    while (hit) {
+      if (hit === this || this.contains(hit)) return true
+      const inner = hit.shadowRoot?.elementFromPoint(x, y) ?? null
+      hit = inner === hit ? null : inner
+    }
+    return false
+  }
   // The first box whose centre hits the element (or one of its children) takes the click.
   for (const box of boxes) {
     const x = box.x + box.width / 2
     const y = box.y + box.height / 2
-    let hit: Element | null = document.elementFromPoint(x, y)
-    // Descend open shadow roots so controls inside Shadow DOM (e.g. WXT createShadowRootUi) hit-test cleanly.
-    while (hit?.shadowRoot) {
-      const inner = hit.shadowRoot.elementFromPoint(x, y)
-      if (!inner || inner === hit) break
-      hit = inner
-    }
-    if (hit === this || this.contains(hit)) return { ready: true, x, y }
+    if (reachesTarget(x, y)) return { ready: true, x, y }
   }
   return { ready: false, reason: 'element-obscured' }
 }

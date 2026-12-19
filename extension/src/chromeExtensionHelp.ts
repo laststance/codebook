@@ -127,7 +127,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
     sentence: 'Stops <a> and <b> are the same.',
   },
   STOP_FILE_NOT_LOADED: {
-    when: 'start: a stop file the surface or the worker does not load statically, an unfollowed specifier form, or an inline script',
+    when: 'start: a stop file the surface, matching content_scripts entry, or worker does not load statically, an unfollowed specifier form, or an inline script',
     sentence:
       'Stop <n> is in a file the <context> does not load. / Stop <n> is in an inline script; declare it in a script file.',
   },
@@ -177,8 +177,9 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       "The extension's service worker did not start while <surface> was open.",
   },
   SERVICE_WORKER_LOST: {
-    when: 'run: the worker ended while it was paused',
-    sentence: "The extension's service worker stopped while it was paused.",
+    when: 'run: the service worker ended while paused, or the hidden worker helper closed or left the extension after ready',
+    sentence:
+      "The extension's service worker stopped while it was paused. / The extension's service worker helper closed or left the extension.",
   },
   SERVICE_WORKER_RESTARTED: {
     when: 'click: the worker restarted during a click',
@@ -210,8 +211,9 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
       'Input <i> of click <n> failed after earlier inputs were typed; the extension may have reacted.',
   },
   CLICK_OUTCOME_UNKNOWN: {
-    when: 'click: the answer was lost after the mouse press',
-    sentence: "The click's outcome is unknown; the extension may have reacted.",
+    when: 'click or reload: the answer was lost or timed out after the mouse press or Page.reload was sent',
+    sentence:
+      "The click's outcome is unknown; the extension may have reacted. / The host-page reload did not finish cleanly; the content script may have already run.",
   },
   OBSERVATION_UNAVAILABLE: {
     when: 'run: the observed result could not be read; the run is completed and claimable is false',
@@ -222,7 +224,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
     sentence: "The extension's browser stopped unexpectedly.",
   },
   SURFACE_LOST: {
-    when: 'run: the popup or page closed or left the extension',
+    when: 'run: the popup, extension page, or content-script host page closed or navigated away',
     sentence: 'The extension surface closed or left the extension.',
   },
   POPUP_NOT_OPENED: {
@@ -441,7 +443,7 @@ const WXT_BUILD_HELP = {
   phase:
     'While WXT builds, the run resource reads chromeExtension.phase building and the status bar reads Building the extension (WXT <version>)…; a start still building after 40 s answers that phase, so read the run resource until it is ready. Once built, the start answer and the run resource carry build { tool: "wxt", version, durationMs }.',
   stopRules: [
-    "The stop rules of this help apply unchanged to the build folder: a page stop must be in a file the surface page loads with a static <script src> (or that file loads with a static import), and a service-worker stop in the manifest's background.service_worker file or a file it loads statically. A source reached only through a dynamic import() is refused with STOP_FILE_NOT_LOADED naming that form.",
+    "The stop rules of this help apply unchanged to the build folder: a page stop must be in a file the surface page loads with a static <script src> (or that file loads with a static import), a content-script stop in a matching manifest content_scripts[].js chunk (or a file it loads statically), and a service-worker stop in the manifest's background.service_worker file or a file it loads statically. A source reached only through a dynamic import() is refused with STOP_FILE_NOT_LOADED naming that form.",
     `A stop matches when a loaded chunk's source map (a flat version 3 map of at most ${EXTENSION_SOURCE_MAP_LIMIT_BYTES / (1024 * 1024)} MiB) lists the source and its sourcesContent equals the file on disk; otherwise the stop is refused with STOP_FILE_NOT_LOADED and no Chrome starts.`,
     'The stop rules about startup code apply too: a stop on top-level code that runs before the run is ready is reported in stopsNotReached.',
   ],
@@ -678,7 +680,7 @@ export function chromeExtensionHelp() {
       'A stop in an inline <script> is refused with STOP_FILE_NOT_LOADED; declare it in a script file.',
       'No worker startup code: a worker stop on a top-level line never pauses after ready and is reported in stopsNotReached. Codebook stops and starts the worker before the clicks, so startup code runs before the run is ready.',
       'No page startup code: a page stop on a top-level or DOMContentLoaded line runs before the debugger attaches and is reported in stopsNotReached.',
-      'A worker stop works only while an extension page is open, so the worker is reachable: the popup or page surface of the run keeps it open.',
+      'A worker stop works only while an extension page is open, so the worker is reachable: the popup or page surface of the run keeps it open, and on a content-script surface Codebook opens a hidden extension-origin manifest.json helper tab automatically.',
       `For adapter chrome-mv3-unpacked, a bundled file is refused with BUNDLED_EXTENSION_UNSUPPORTED: a stop file with a sourceMappingURL comment, or whose stop line is over ${EXTENSION_BUNDLED_LINE_LIMIT_CHARS} characters. A long line elsewhere in the file does not refuse it.`,
       'A content-script stop (API 1.57, on surface.kind "content-script") must lie in a script listed by a matching manifest.content_scripts[].js entry (or, for wxt-build, a project source mapped by that chunk). Entry-time content-script code can be paused after ready using a { kind: "reload" } action.',
       'No content scripts with world "MAIN" or all_frames: true, no stop in a page of another origin, and no stop in code another extension runs.',
@@ -690,7 +692,7 @@ export function chromeExtensionHelp() {
       `seed.storage: up to ${EXTENSION_SEED_STORAGE_KEY_LIMIT} keys and ${EXTENSION_SEED_STORAGE_LIMIT_BYTES} bytes as JSON, written to the extension's local storage before the surface opens and read back (SEED_NOT_APPLIED when the extension overwrote it).`,
     ],
     limits: [
-      `At most ${EXTENSION_CLICK_LIMIT} clicks (each with a title of 1 to 80 characters, a selector, an optional kind click or dblclick, an optional dialog accept or dismiss and optional inputs) and ${EXTENSION_STOP_LIMIT} stops.`,
+      `At most ${EXTENSION_CLICK_LIMIT} actions (each with a title of 1 to 80 characters: either a pointer click/dblclick with a selector, optional dialog accept or dismiss and optional inputs, or on a content-script surface a host-page reload { title, kind: "reload", dialog? } without selector or inputs) and ${EXTENSION_STOP_LIMIT} stops.`,
       `The run deadline is ${REPOSITORY_RUN_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s; a pause longer than ${PAUSE_HOLD_SECONDS} s ends the run (${EXTENSION_WORKER_PAUSE_HOLD_MS / MILLISECONDS_PER_SECOND} s for a service-worker stop); a continuation answer waits about ${(ACTIVE_TIMEOUT_MS / MILLISECONDS_PER_SECOND).toFixed(0)} s and then reports the latest state without next.`,
       `The service worker is awaited ${EXTENSION_WAKE_BOUND_MS / MILLISECONDS_PER_SECOND} s before each click; Codebook sends the worker start again every second within that bound, because Chrome can drop one start without an error.`,
       `At the start, Codebook waits until Chrome has finished installing the extension's service worker, for up to ${EXTENSION_WORKER_INSTALL_BOUND_MS / MILLISECONDS_PER_SECOND} s, before it stops the worker, so that stop does not make the install fail and leave the run without a worker. If the install has not finished after ${EXTENSION_WORKER_INSTALL_BOUND_MS / MILLISECONDS_PER_SECOND} s, the run ends with RUNTIME_FAILED, whose message names the worker's last reported state, rather than stopping a worker Chrome is still installing.`,

@@ -96,7 +96,7 @@ const observeSchema = z.discriminatedUnion('kind', [
 ])
 
 /**
- * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` where `extensionRoot` is a WXT project folder and each stop path a source file under it, never in `node_modules`), the extension folder, the surface (popup or one extension page), 1 to 3 declared clicks, an optional seed, 1 to 4 stops in the page or the service worker, and what to observe.
+ * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` where `extensionRoot` is a WXT project folder and each stop path a source file under it, never in `node_modules`), the extension folder, the surface (popup, one extension page, or a local `content-script` host page), 1 to 3 declared actions (pointer clicks or host-page `reload` actions), an optional seed, 1 to 4 stops (`page`, `content-script`, or `service-worker`), and what to observe.
  * Unknown keys are refused, so an `inspections` key fails (SR11). Path confinement and file checks are made later by {@link resolveChromeExtensionRun}.
  * Parsed by {@link parseChromeExtensionConfiguration}; its issues are worded by {@link describeChromeExtensionConfigurationIssues}.
  * @example

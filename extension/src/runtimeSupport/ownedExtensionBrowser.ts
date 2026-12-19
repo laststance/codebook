@@ -934,8 +934,11 @@ function isConnectionLost(error: unknown): boolean {
   )
 }
 
+/** Bounded cleanup timeout for closing a temporary storage target even after the read deadline expired. */
+const TEMP_STORAGE_TARGET_CLOSE_TIMEOUT_MS = 1_000
+
 /**
- * Creates a bounded extension-origin CDP session lease for TZ2 storage reads: reuses the persistent worker helper target when open (sharing one serialized attach promise), or opens and closes a temporary `chrome-extension://<id>/manifest.json` target by its own target id within one overall deadline.
+ * Creates a bounded extension-origin CDP session lease for TZ2 storage reads: reuses the persistent worker helper target when open (invalidating if it closes or detaches), or opens and closes a temporary `chrome-extension://<id>/manifest.json` target by its own target id within one overall deadline.
  */
 function createExtensionStorageLeaseFactory(
   cdp: FlatCdpConnection,
@@ -943,73 +946,103 @@ function createExtensionStorageLeaseFactory(
   workerHostTargetId: string | undefined,
 ): (timeoutMs: number) => Promise<ExtensionStorageSessionLease> {
   let persistentSession: Promise<string> | undefined
+  let persistentSessionId: string | undefined
+  let helperClosed = false
   const manifestUrl = `chrome-extension://${extensionId}/manifest.json`
   const remaining = (deadlineAt: number): number =>
-    Math.max(1, Math.ceil(deadlineAt - performance.now()))
+    Math.ceil(deadlineAt - performance.now())
+  const closeTempTarget = (
+    targetId: string,
+    timeoutMs: number,
+  ): Promise<void> =>
+    cdp
+      .request(
+        'Target.closeTarget',
+        { targetId },
+        undefined,
+        Math.min(timeoutMs, TEMP_STORAGE_TARGET_CLOSE_TIMEOUT_MS),
+      )
+      .then(() => undefined)
+      .catch(() => undefined)
+  if (workerHostTargetId !== undefined) {
+    const offDestroyed = cdp.on('Target.targetDestroyed', (params) => {
+      if (Reflect.get(params, 'targetId') !== workerHostTargetId) return
+      helperClosed = true
+      persistentSession = undefined
+      persistentSessionId = undefined
+    })
+    const offDetached = cdp.on('Target.detachedFromTarget', (params) => {
+      if (
+        persistentSessionId !== undefined &&
+        Reflect.get(params, 'sessionId') === persistentSessionId
+      ) {
+        persistentSession = undefined
+        persistentSessionId = undefined
+      }
+    })
+    cdp.onClose(() => {
+      offDestroyed()
+      offDetached()
+    })
+  }
   const attachPersistent = (deadlineAt: number): Promise<string> => {
     if (persistentSession !== undefined) return persistentSession
+    const left = remaining(deadlineAt)
+    if (left <= 0) return Promise.reject(new Error('storage read timed out'))
     const pending = cdp
       .request(
         'Target.attachToTarget',
         { targetId: workerHostTargetId, flatten: true },
         undefined,
-        remaining(deadlineAt),
+        left,
       )
-      .then((attached) => readCdpString(attached, 'sessionId'))
+      .then((attached) => {
+        const sid = readCdpString(attached, 'sessionId')
+        persistentSessionId = sid
+        return sid
+      })
     persistentSession = pending.catch((error: unknown) => {
-      // Clear cached promise on failure so a later read can fall back cleanly.
       persistentSession = undefined
+      persistentSessionId = undefined
       throw error
     })
     return persistentSession
   }
   return async (timeoutMs: number): Promise<ExtensionStorageSessionLease> => {
     const deadlineAt = performance.now() + timeoutMs
-    if (workerHostTargetId !== undefined) {
+    if (workerHostTargetId !== undefined && !helperClosed) {
       try {
         const sessionId = await attachPersistent(deadlineAt)
         return { sessionId, close: async () => undefined }
       } catch {
-        // Persistent helper may have closed; fall through to a temporary target if time remains.
+        // Persistent helper may have closed or timed out; fall through only while time remains.
       }
     }
+    const createLeft = remaining(deadlineAt)
+    if (createLeft <= 0) throw new Error('storage read timed out')
     const created = await cdp.request(
       'Target.createTarget',
       { url: manifestUrl },
       undefined,
-      remaining(deadlineAt),
+      createLeft,
     )
     const targetId = readCdpString(created, 'targetId')
     try {
+      const attachLeft = remaining(deadlineAt)
+      if (attachLeft <= 0) throw new Error('storage read timed out')
       const attached = await cdp.request(
         'Target.attachToTarget',
         { targetId, flatten: true },
         undefined,
-        remaining(deadlineAt),
+        attachLeft,
       )
       const sessionId = readCdpString(attached, 'sessionId')
       return {
         sessionId,
-        close: async (): Promise<void> => {
-          await cdp
-            .request(
-              'Target.closeTarget',
-              { targetId },
-              undefined,
-              remaining(deadlineAt),
-            )
-            .catch(() => undefined)
-        },
+        close: (): Promise<void> => closeTempTarget(targetId, timeoutMs),
       }
     } catch (error) {
-      await cdp
-        .request(
-          'Target.closeTarget',
-          { targetId },
-          undefined,
-          remaining(deadlineAt),
-        )
-        .catch(() => undefined)
+      await closeTempTarget(targetId, timeoutMs)
       throw error
     }
   }
@@ -1312,7 +1345,7 @@ export async function launchOwnedExtensionBrowser(
             'targetId',
           )
     // The run keeps one surface: the page it opened after the seed, not a copy the extension opened itself before it (N62-2).
-    const closedDuplicateSurfacePages = await closeDuplicateSurfacePages(
+    let closedDuplicateSurfacePages = await closeDuplicateSurfacePages(
       cdp,
       options.run.surfaceUrl,
       surfaceTargetId,
@@ -1327,7 +1360,11 @@ export async function launchOwnedExtensionBrowser(
         await cdp.request('Target.createTarget', { url: manifestUrl }),
         'targetId',
       )
-      await closeDuplicateSurfacePages(cdp, manifestUrl, workerHostTargetId)
+      closedDuplicateSurfacePages += await closeDuplicateSurfacePages(
+        cdp,
+        manifestUrl,
+        workerHostTargetId,
+      )
     }
     // The debugger attaches to a surface whose worker is stopped (TZ3).
     await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)

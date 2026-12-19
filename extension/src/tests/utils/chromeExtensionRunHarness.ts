@@ -193,11 +193,15 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
   /** The recording states the run told the view, in order; kept apart from {@link viewportCalls} so the sequence tests of the view's other calls stay as they are. */
   const recordingStates: ExtensionRecordingState[] = []
   const surface = fakeExtensionSurface({
-    'Runtime.evaluate': () => ({
-      result: {
-        value: behaviour.readText?.() ?? { text: 'value' },
-      },
-    }),
+    'Runtime.evaluate': (params) => {
+      if (params.expression === 'document.readyState')
+        return { result: { value: 'complete' } }
+      return {
+        result: {
+          value: behaviour.readText?.() ?? { text: 'value' },
+        },
+      }
+    },
     ...behaviour.surfaceAnswers,
   })
   const resolveInputs: unknown[] = []

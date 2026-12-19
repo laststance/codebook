@@ -606,13 +606,14 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     if (declaration.hostPage === undefined) {
       return { ...declaration, surfaceUrl: declaration.surfaceUrl ?? '' }
     }
+    this.assertAccepting()
     const startServer =
       this.input.dependencies.startHostPageServer ??
       startContentScriptHostServer
     const server = await startServer(declaration.hostPage)
     this.hostServer = server
     // A stop or deadline accepted while binding closes the listener right away so it never leaks.
-    if (this.ending !== undefined) await this.safelyAsync(() => server.close())
+    if (this.ending !== undefined) await this.closeHostServer()
     this.assertAccepting()
     return { ...declaration, surfaceUrl: server.url }
   }
@@ -1028,30 +1029,47 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   /** The surface is gone before the observation completed: journal it, read what can still be read, fail the run (SR26). */
   private async onSurfaceLost(resolved: ResolvedExtensionRun): Promise<void> {
     if (this.ending !== undefined || this.surfaceGone) return
-    if (this.stage !== 'ready' && this.stage !== 'observing') return
     this.surfaceGone = true
     this.history?.surfaceEnded()
     this.showRecordingState()
     this.observationAbort.abort()
+    const isLive = this.stage === 'ready' || this.stage === 'observing'
+    if (isLive && (await this.recordAndReadAfterSurfaceLoss(resolved))) return
+    this.fail(this.surfaceLostError(isLive))
+  }
+
+  /** Journals live surface loss and attempts a final read after the last click; returns true if the run ended while reading. */
+  private async recordAndReadAfterSurfaceLoss(
+    resolved: ResolvedExtensionRun,
+  ): Promise<boolean> {
     this.record('chrome-extension.surface-lost', {
       surface: resolved.surface.kind,
     })
     // Only a run whose last click was performed has an observation to read: a text or popup read finds no context, a storage read still completes.
     if (
-      this.reader !== undefined &&
-      this.beforeRead !== undefined &&
-      this.clicksPerformed >= resolved.clicks.length
-    ) {
-      const observedAfterLoss = await this.reader.read()
-      // A stop accepted during the read already ended the run and kept its own observed result.
-      if (this.ending !== undefined) return
-      this.setObserved(observedAfterLoss)
+      this.reader === undefined ||
+      this.beforeRead === undefined ||
+      this.clicksPerformed < resolved.clicks.length
+    )
+      return false
+    const observedAfterLoss = await this.reader.read()
+    // A stop accepted during the read already ended the run and kept its own observed result.
+    if (this.ending !== undefined) return true
+    this.setObserved(observedAfterLoss)
+    return false
+  }
+
+  /** Returns `SURFACE_NOT_ATTACHED` if the surface disappeared before attachment completed, else `SURFACE_LOST`. */
+  private surfaceLostError(isLive: boolean): StudyError {
+    if (!isLive && this.surfaceSessionId === undefined) {
+      return new StudyError(
+        'SURFACE_NOT_ATTACHED',
+        'The extension surface closed or left the expected URL before attachment completed.',
+      )
     }
-    this.fail(
-      new StudyError(
-        'SURFACE_LOST',
-        'The extension surface closed or left the extension.',
-      ),
+    return new StudyError(
+      'SURFACE_LOST',
+      'The extension surface closed or left the extension.',
     )
   }
 
@@ -1178,17 +1196,15 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   }
 
   /** Records a post-reload pin capture failure on format-3 content-script pauses so replay completeness reflects it truthfully. */
-  private notePostReloadPinFailure(generation: number): void {
-    if (
-      this.resolved?.surface.kind !== 'content-script' ||
-      this.documentGeneration <= 1
-    )
-      return
-    const pauseId = this.historyPauses?.pauseIdOf(generation)
-    if (pauseId !== undefined) this.history?.pinCaptureFailed?.(pauseId)
+  private notePostReloadPinFailure(
+    pauseId: string | undefined,
+    isPostReloadContentPause: boolean,
+  ): void {
+    if (!isPostReloadContentPause || pauseId === undefined) return
+    this.history?.pinCaptureFailed?.(pauseId)
   }
 
-  /** Records a captured pause frame in history, pins it in the viewport, and resumes live video if the pause already continued. */
+  /** Pins a captured pause frame in the viewport, and resumes live video if the pause already continued. */
   private async deliverPinnedFrame(
     viewport: ChromeExtensionViewport,
     generation: number,
@@ -1196,8 +1212,6 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     context: ExtensionStopContext,
     pngBase64: string,
   ): Promise<void> {
-    const pauseId = this.historyPauses?.pauseIdOf(generation)
-    if (pauseId !== undefined) this.history?.pinned(pauseId, pngBase64)
     const text = `Paused at stop ${stopIndex ?? '?'} of ${this.view().stopsDeclared} · ${formatExtensionContextLabel(context)}`
     await viewport.pinPause(pngBase64, text)
     if (
@@ -1213,6 +1227,10 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     stopIndex: number | undefined,
     context: ExtensionStopContext,
   ): Promise<void> {
+    const pauseId = this.historyPauses?.pauseIdOf(generation)
+    const isPostReloadContentPause =
+      this.resolved?.surface.kind === 'content-script' &&
+      this.documentGeneration > 1
     const sessionId = this.surfaceSessionId
     const browser = this.browser
     const viewport = this.viewport
@@ -1220,11 +1238,21 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       viewport === undefined ||
       sessionId === undefined ||
       browser === undefined
-    )
+    ) {
+      this.notePostReloadPinFailure(pauseId, isPostReloadContentPause)
       return
+    }
+    let recordedPin = false
     try {
       const pngBase64 = await this.capturePauseScreenshot(browser, sessionId)
-      if (this.ending !== undefined || !this.isPauseOpen(generation)) return
+      if (this.ending !== undefined || !this.isPauseOpen(generation)) {
+        this.notePostReloadPinFailure(pauseId, isPostReloadContentPause)
+        return
+      }
+      if (pauseId !== undefined) {
+        this.history?.pinned(pauseId, pngBase64)
+        recordedPin = true
+      }
       await this.deliverPinnedFrame(
         viewport,
         generation,
@@ -1233,7 +1261,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         pngBase64,
       )
     } catch {
-      this.notePostReloadPinFailure(generation)
+      if (!recordedPin)
+        this.notePostReloadPinFailure(pauseId, isPostReloadContentPause)
     }
   }
 

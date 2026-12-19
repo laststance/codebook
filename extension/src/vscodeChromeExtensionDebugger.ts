@@ -67,8 +67,9 @@ type StackBody = DebugProtocol.StackTraceResponse['body']
 /** The reason a `wxt-build` pause is kept without a capture: its top frame is not in the stop's own source. */
 const FRAME_SOURCE_MISMATCH = 'frame-source-mismatch'
 
-/** The adapter's later news about one of its breakpoints: its id and whether it is verified in the session. */
+/** The adapter's later news about one of its breakpoints: its id, optional reason, and whether it is verified in the session. */
 const breakpointNewsSchema = z.object({
+  reason: z.string().optional(),
   breakpoint: z.object({ id: z.number().int(), verified: z.boolean() }),
 })
 
@@ -360,12 +361,14 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     endedPauses: number,
   ): void {
     if (this.releaseBegun || this.browserIsClosing) return
-    if (kind === 'worker-host' && this.ready) {
+    if (kind === 'worker-host') {
       this.fail(
-        new StudyError(
-          'SERVICE_WORKER_LOST',
-          "The extension's service worker helper session ended unexpectedly.",
-        ),
+        this.ready
+          ? new StudyError(
+              'SERVICE_WORKER_LOST',
+              "The extension's service worker helper session ended unexpectedly.",
+            )
+          : this.workerNotAttached(),
       )
       return
     }
@@ -414,6 +417,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     if (message.type === 'response') {
       const response = message as DebugProtocol.Response
       this.registry.onResponse(entry.session, response)
+      this.reconcileSetBreakpoints(entry, response)
       // An accepted resume lets its thread, or every thread, run on; a refused one leaves the pause.
       const ranOn = this.pendingResumes.takeAnswered(entry.session.id, response)
       if (ranOn) this.resumeThreads(entry.session.id, ranOn.threadId)
@@ -435,6 +439,37 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       void this.onStopped(entry, (event as DebugProtocol.StoppedEvent).body)
     if (event.event === 'output')
       void this.onOutput(entry, (event as DebugProtocol.OutputEvent).body)
+  }
+
+  /** Clears stale withdrawal flags once a successful `setBreakpoints` response re-verifies unretired stops in this session. */
+  private reconcileSetBreakpoints(
+    entry: SessionEntry,
+    response: DebugProtocol.Response,
+  ): void {
+    if (response.command !== 'setBreakpoints' || !response.success) return
+    if (entry.kind === 'content-script') {
+      this.clearBoundUnverifiedStops(entry.session, 'content-script', (index) =>
+        this.unverifiedContentStops.delete(index),
+      )
+    } else if (entry.kind === 'worker') {
+      this.clearBoundUnverifiedStops(entry.session, 'service-worker', (index) =>
+        this.trackWorkerBreakpoint(index, true),
+      )
+    }
+  }
+
+  /** Invokes `onBound` for every unretired stop of `context` currently bound in `session`. */
+  private clearBoundUnverifiedStops(
+    session: vscode.DebugSession,
+    context: ExtensionStopContext,
+    onBound: (stopIndex: number) => void,
+  ): void {
+    const sessions = [session]
+    for (const logical of this.registry.logical) {
+      if (logical.retired || logical.stop.context !== context) continue
+      if (this.registry.bindingOf(logical, sessions) === 'bound')
+        onBound(logical.stop.index)
+    }
   }
 
   /** Updates worker-stop verification bookkeeping on a `breakpoint` event, bumping generation on withdrawal and recording `re-arm` once all recover. */
@@ -471,28 +506,32 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     )
     if (logical?.stop.context !== expectedContext) return
     const index = logical.stop.index
+    const verified =
+      news.data.reason !== 'removed' && news.data.breakpoint.verified
     if (entry.kind === 'content-script') {
-      if (news.data.breakpoint.verified)
-        this.unverifiedContentStops.delete(index)
+      if (verified) this.unverifiedContentStops.delete(index)
       else this.unverifiedContentStops.add(index)
       return
     }
-    this.trackWorkerBreakpoint(index, news.data.breakpoint.verified)
+    this.trackWorkerBreakpoint(index, verified)
   }
 
-  /** Whether every unretired content-script stop is verified in a content-script session and none is withdrawn after a reload. */
+  /** Whether every unretired content-script stop is verified in a content-script session and none is withdrawn after a reload; fails fast if refused. */
   private contentStopsBound(): boolean {
     const sessions = this.sessionsOf('content-script')
     if (sessions.length === 0) return false
-    return this.registry.logical
-      .filter(
-        (entry) => !entry.retired && entry.stop.context === 'content-script',
+    let allBound = true
+    for (const entry of this.registry.logical) {
+      if (entry.retired || entry.stop.context !== 'content-script') continue
+      const state = this.registry.bindingOf(entry, sessions)
+      if (state === 'refused') throw this.notBound(entry)
+      if (
+        state !== 'bound' ||
+        this.unverifiedContentStops.has(entry.stop.index)
       )
-      .every(
-        (entry) =>
-          this.registry.bindingOf(entry, sessions) === 'bound' &&
-          !this.unverifiedContentStops.has(entry.stop.index),
-      )
+        allBound = false
+    }
+    return allBound
   }
 
   /** Whether every unretired worker stop is verified in a worker session and none was lost to a restart; vacuously true without worker stops or worker. */
@@ -600,6 +639,50 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     }
   }
 
+  /** Journals a repeat hit on an already-retired logical stop. */
+  private recordRepeatHit(stop: LogicalExtensionStop['stop']): void {
+    this.input.record('chrome-extension.repeat-hit', {
+      stopIndex: stop.index,
+      path: stop.path,
+      line: stop.line,
+    })
+  }
+
+  /** Verifies top-frame source attribution for a content-script stop before retiring it; returns false when already handled or resumed. */
+  private async verifyContentScriptHit(
+    entry: SessionEntry,
+    threadId: number,
+    logical: LogicalExtensionStop,
+    epochAtStop: number,
+  ): Promise<boolean> {
+    const matched = await this.confirmContentScriptStopSource(
+      entry,
+      threadId,
+      logical.stop.absolutePath,
+    )
+    if (
+      this.releaseBegun ||
+      this.entries.get(entry.session.id) !== entry ||
+      this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop
+    )
+      return false
+    if (!matched) {
+      this.input.record('chrome-extension.context-mismatch', {
+        stopIndex: logical.stop.index,
+        context: 'content-script',
+      })
+      await this.autoResume(entry, threadId)
+      return false
+    }
+    // Guard against a concurrent hit retiring the same logical stop while stackTrace was awaited.
+    if (logical.retired) {
+      this.recordRepeatHit(logical.stop)
+      await this.autoResume(entry, threadId)
+      return false
+    }
+    return true
+  }
+
   private async actOnVerdict(
     entry: SessionEntry,
     threadId: number,
@@ -611,11 +694,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     if (!isStoppableKind(entry.kind)) return
     const context = CONTEXT_OF_KIND[entry.kind]
     if (verdict.kind === 'repeat') {
-      this.input.record('chrome-extension.repeat-hit', {
-        stopIndex: stop.index,
-        path: stop.path,
-        line: stop.line,
-      })
+      this.recordRepeatHit(stop)
       return this.autoResume(entry, threadId)
     }
     if (verdict.kind === 'mismatch') {
@@ -636,27 +715,16 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       return this.autoResume(entry, threadId)
     }
     // Verify top-frame source identity before retiring a content-script stop so an unintended frame/source hit leaves the stop armed.
-    if (context === 'content-script') {
-      const matched = await this.confirmContentScriptStopSource(
+    if (
+      context === 'content-script' &&
+      !(await this.verifyContentScriptHit(
         entry,
         threadId,
-        stop.absolutePath,
-      )
-      if (
-        this.releaseBegun ||
-        this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop
-      )
-        return
-      if (!matched) {
-        this.input.record('chrome-extension.context-mismatch', {
-          stopIndex: stop.index,
-          context,
-        })
-        return this.autoResume(entry, threadId)
-      }
-      // Guard against a concurrent hit retiring the same logical stop while stackTrace was awaited.
-      if (verdict.logical.retired) return this.autoResume(entry, threadId)
-    }
+        verdict.logical,
+        epochAtStop,
+      ))
+    )
+      return
     this.keepDeclaredPause(entry, threadId, reason, verdict.logical)
   }
 
@@ -1041,6 +1109,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       run.surfaceUrl,
       this.input.surfaceTargetId,
       refusal,
+      'surface',
     )
     if (
       this.workerHostName !== undefined &&
@@ -1066,6 +1135,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         manifestUrl,
         this.input.workerHostTargetId,
         workerRefusal,
+        'worker helper',
       )
     }
   }
@@ -1078,6 +1148,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     expectedUrl: string,
     expectedTargetId: string,
     refusal: () => StudyError,
+    label: 'surface' | 'worker helper',
   ): Promise<void> {
     const targets = await this.input.readTargets()
     const matchingPageIds = targets
@@ -1093,8 +1164,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     this.input.record('chrome-extension.debugger-error', {
       message:
         matchingPageIds.length === 0
-          ? 'The attached page could not be tied to the surface target; no page is open at the surface URL.'
-          : 'The attached page could not be tied to the surface target; another page matches the surface URL.',
+          ? `The attached page could not be tied to the ${label} target; no page is open at the ${label} URL.`
+          : `The attached page could not be tied to the ${label} target; another page matches the ${label} URL.`,
     })
     throw refusal()
   }
@@ -1259,18 +1330,28 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     )
   }
 
-  /** The refusal for the first stop that is still not verified when the bound ends. */
-  private firstUnboundRefusal(): StudyError {
+  /** Whether a logical stop is currently unbound or withdrawn after a restart or reload. */
+  private isStopUnbound(entry: LogicalExtensionStop): boolean {
+    if (
+      this.registry.bindingOf(entry, this.sessionsOf(entry.stop.context)) !==
+      'bound'
+    )
+      return true
+    if (entry.stop.context === 'service-worker')
+      return this.unverifiedWorkerStops.has(entry.stop.index)
+    return (
+      entry.stop.context === 'content-script' &&
+      this.unverifiedContentStops.has(entry.stop.index)
+    )
+  }
+
+  /** The refusal for the first stop (optionally restricted to one context) that is still not verified when the bound ends. */
+  private firstUnboundRefusal(context?: ExtensionStopContext): StudyError {
     const logical = this.registry.logical.find(
       (entry) =>
         !entry.retired &&
-        (this.registry.bindingOf(entry, this.sessionsOf(entry.stop.context)) !==
-          'bound' ||
-          // A restarted worker or reloaded content script whose stop was not verified again still reads `bound`.
-          (entry.stop.context === 'service-worker' &&
-            this.unverifiedWorkerStops.has(entry.stop.index)) ||
-          (entry.stop.context === 'content-script' &&
-            this.unverifiedContentStops.has(entry.stop.index))),
+        (context === undefined || entry.stop.context === context) &&
+        this.isStopUnbound(entry),
     )
     if (!logical) return this.workerNotAttached()
     const hasWorker = this.entriesOf('worker').length > 0
@@ -1293,7 +1374,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         'the content-script stops to be verified',
         EXTENSION_WAKE_BOUND_MS,
         signal,
-        () => this.firstUnboundRefusal(),
+        () => this.firstUnboundRefusal('content-script'),
       )
     }
     if (!this.needsWorkerDebugger()) return
@@ -1304,7 +1385,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       'the worker stops to be verified',
       EXTENSION_WAKE_BOUND_MS,
       signal,
-      () => this.firstUnboundRefusal(),
+      () => this.firstUnboundRefusal('service-worker'),
     )
   }
 

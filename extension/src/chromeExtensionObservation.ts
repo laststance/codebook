@@ -163,22 +163,40 @@ export function createExtensionObservationReader(
       return readField(answer, 'data')
     }
     const deadlineAt = performance.now() + timeoutMs
-    const remaining = (): number =>
-      Math.max(1, Math.ceil(deadlineAt - performance.now()))
+    const remaining = (): number => Math.ceil(deadlineAt - performance.now())
+    const requireRemaining = (): number => {
+      const left = remaining()
+      if (left <= 0) throw new Error('the observation read timed out')
+      return left
+    }
+    const closeTimeoutMs = Math.min(timeoutMs, 1_000)
     if (input.acquireExtensionStorageSession !== undefined) {
-      const lease = await withinReadTimeout(
-        input.acquireExtensionStorageSession(remaining()),
-        remaining(),
+      let timedOut = false
+      const acquireLeft = requireRemaining()
+      const leasePromise = input.acquireExtensionStorageSession(acquireLeft)
+      // If `withinReadTimeout` rejects before the lease arrives, close any late-resolving lease cleanly.
+      void leasePromise.then(
+        (lateLease) => {
+          if (timedOut) void lateLease.close().catch(() => undefined)
+        },
+        () => undefined,
+      )
+      const lease = await withinReadTimeout(leasePromise, acquireLeft).catch(
+        (error: unknown) => {
+          timedOut = true
+          throw error
+        },
       )
       try {
+        const getLeft = requireRemaining()
         const answer = await withinReadTimeout(
           cdp.request(
             'Extensions.getStorageItems',
             params,
             lease.sessionId,
-            remaining(),
+            getLeft,
           ),
-          remaining(),
+          getLeft,
         )
         return readField(answer, 'data')
       } finally {
@@ -186,40 +204,67 @@ export function createExtensionObservationReader(
       }
     }
     // Storage commands answer only on an extension-origin page session (TZ2): open one for the read and close it again by its own target id, sharing one overall deadline.
-    const created = await withinReadTimeout(
-      cdp.request(
-        'Target.createTarget',
-        { url: `chrome-extension://${input.extensionId}/manifest.json` },
-        undefined,
-        remaining(),
-      ),
-      remaining(),
+    let createTimedOut = false
+    const createLeft = requireRemaining()
+    const createPromise = cdp.request(
+      'Target.createTarget',
+      { url: `chrome-extension://${input.extensionId}/manifest.json` },
+      undefined,
+      createLeft,
+    )
+    void createPromise.then(
+      (lateCreated) => {
+        if (!createTimedOut) return
+        const lateId = readCdpString(lateCreated, 'targetId')
+        void cdp
+          .request(
+            'Target.closeTarget',
+            { targetId: lateId },
+            undefined,
+            closeTimeoutMs,
+          )
+          .catch(() => undefined)
+      },
+      () => undefined,
+    )
+    const created = await withinReadTimeout(createPromise, createLeft).catch(
+      (error: unknown) => {
+        createTimedOut = true
+        throw error
+      },
     )
     const targetId = readCdpString(created, 'targetId')
     try {
+      const attachLeft = requireRemaining()
       const attached = await withinReadTimeout(
         cdp.request(
           'Target.attachToTarget',
           { targetId, flatten: true },
           undefined,
-          remaining(),
+          attachLeft,
         ),
-        remaining(),
+        attachLeft,
       )
+      const getLeft = requireRemaining()
       const answer = await withinReadTimeout(
         cdp.request(
           'Extensions.getStorageItems',
           params,
           readCdpString(attached, 'sessionId'),
-          remaining(),
+          getLeft,
         ),
-        remaining(),
+        getLeft,
       )
       return readField(answer, 'data')
     } finally {
       await withinReadTimeout(
-        cdp.request('Target.closeTarget', { targetId }, undefined, remaining()),
-        remaining(),
+        cdp.request(
+          'Target.closeTarget',
+          { targetId },
+          undefined,
+          closeTimeoutMs,
+        ),
+        closeTimeoutMs,
       ).catch(() => undefined)
     }
   }

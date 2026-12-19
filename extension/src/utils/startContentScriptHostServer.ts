@@ -30,6 +30,7 @@ const BUILTIN_HOST_HTML = Buffer.from(
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Codebook content script host</title></head><body><main id="codebook-host"><h1>Codebook content script host</h1></main></body></html>\n',
   'utf8',
 )
+const MAX_EPHEMERAL_BIND_ATTEMPTS = 5
 
 /** Handle of a running loopback host page server for a `content-script` run. */
 export interface ContentScriptHostServer {
@@ -74,14 +75,12 @@ function sendBufferHtml(
   response.end(bytes)
 }
 
-/** Parses and decodes a request URL pathname, rejecting malformed encoding or NUL bytes. */
-function decodeRequestPaths(
-  url: string | undefined,
-): { raw: string; decoded: string } | undefined {
+/** Parses and decodes a request URL pathname once, rejecting malformed encoding or NUL bytes. */
+function decodeRequestPathname(url: string | undefined): string | undefined {
   try {
     const raw = new URL(url ?? '/', 'http://127.0.0.1').pathname
     const decoded = decodeURIComponent(raw)
-    return decoded.includes('\0') ? undefined : { raw, decoded }
+    return decoded.includes('\0') ? undefined : decoded
   } catch {
     return undefined
   }
@@ -89,14 +88,14 @@ function decodeRequestPaths(
 
 /** Resolves a sibling asset path confined within `canonicalPageRoot`, returning an HTTP status on refusal. */
 async function resolveSiblingAsset(
-  hostPage: Extract<ResolvedExtensionHostPage, { kind: 'file' }>,
+  decodedHostPathname: string,
   canonicalPageRoot: string,
   pathname: string,
 ): Promise<
   { status: 403 | 404; message: string } | { path: string; size: number }
 > {
   if (hasDotSegment(pathname)) return { status: 403, message: 'Forbidden' }
-  const urlDir = posix.dirname(decodeURIComponent(hostPage.pathname))
+  const urlDir = posix.dirname(decodedHostPathname)
   const prefix = urlDir === '/' ? '/' : `${urlDir}/`
   if (!pathname.startsWith(prefix)) return { status: 404, message: 'Not found' }
   const relRequest = pathname.slice(prefix.length)
@@ -116,21 +115,26 @@ async function resolveSiblingAsset(
   return { path: real, size: info.size }
 }
 
-/** Streams a confined sibling static asset for `GET` or `HEAD`. */
+/** Streams a confined sibling static asset for `GET` or `HEAD`, serving pinned bytes if the resolved file is the host page itself. */
 async function answerSiblingAsset(
   hostPage: Extract<ResolvedExtensionHostPage, { kind: 'file' }>,
+  decodedHostPathname: string,
   canonicalPageRoot: string,
+  canonicalHostFile: string,
   pathname: string,
   request: IncomingMessage,
   response: ServerResponse,
 ): Promise<void> {
   const resolved = await resolveSiblingAsset(
-    hostPage,
+    decodedHostPathname,
     canonicalPageRoot,
     pathname,
   )
   if ('status' in resolved)
     return sendPlain(response, resolved.status, resolved.message)
+  // Case variants or symlink target basenames pointing at the host page still serve the pinned bytes rather than live disk contents.
+  if (resolved.path === canonicalHostFile)
+    return sendBufferHtml(request, response, hostPage.bytes)
   response.writeHead(200, {
     'Content-Type': contentTypeOfPath(resolved.path),
     'Content-Length': resolved.size,
@@ -146,7 +150,9 @@ async function answerSiblingAsset(
 /** Answers one HTTP request for either the built-in host page or a pinned repository host page. */
 async function answerHostRequest(
   hostPage: ResolvedExtensionHostPage,
+  decodedHostPathname: string,
   canonicalPageRoot: string | undefined,
+  canonicalHostFile: string | undefined,
   port: number,
   request: IncomingMessage,
   response: ServerResponse,
@@ -155,22 +161,28 @@ async function answerHostRequest(
     return sendPlain(response, 405, 'Method not allowed')
   if (!isLoopbackHost(request.headers.host, port))
     return sendPlain(response, 403, 'Forbidden')
-  const paths = decodeRequestPaths(request.url)
-  if (!paths) return sendPlain(response, 400, 'Bad request')
-  // Exact host pathname always serves the exact pinned bytes (built-in or repository file) so symlink/alias basenames cannot diverge from ER20 hashes.
-  if (paths.raw === hostPage.pathname || paths.decoded === hostPage.pathname) {
+  const decoded = decodeRequestPathname(request.url)
+  if (decoded === undefined) return sendPlain(response, 400, 'Bad request')
+  // Exact decoded host pathname serves the exact pinned bytes (built-in or repository file) without double-decoding or disk reads.
+  if (decoded === decodedHostPathname) {
     return sendBufferHtml(
       request,
       response,
       hostPage.kind === 'built-in' ? BUILTIN_HOST_HTML : hostPage.bytes,
     )
   }
-  if (hostPage.kind === 'built-in' || canonicalPageRoot === undefined)
+  if (
+    hostPage.kind === 'built-in' ||
+    canonicalPageRoot === undefined ||
+    canonicalHostFile === undefined
+  )
     return sendPlain(response, 404, 'Not found')
   return answerSiblingAsset(
     hostPage,
+    decodedHostPathname,
     canonicalPageRoot,
-    paths.decoded,
+    canonicalHostFile,
+    decoded,
     request,
     response,
   )
@@ -184,28 +196,43 @@ function closeHttpServer(server: Server): Promise<void> {
   })
 }
 
-/**
- * Starts the ephemeral loopback HTTP server serving the host page for a `content-script` chrome-extension run.
- * Why it exists: Chrome only injects `content_scripts` into web URLs matching `manifest.content_scripts[].matches`, never `chrome-extension://` or `about:blank`.
- * Called by {@link OwnedChromeExtensionRun} after configuration resolution and before launch; rolls back the IPv4 listener immediately if the optional `localhost` IPv6 forwarder fails, and returns one idempotent `close()` handle owning both listeners.
- * @param hostPage - The resolved built-in or pinned repository host page.
- * @param startForwarder - Optional IPv6 forwarder factory (defaults to {@link startIpv6LoopbackForwarder}; tests inject failures).
- * @returns The running loopback server with its bound `url` and idempotent `close()`.
- * @throws `StudyError` `RUNTIME_FAILED` when the server or its `localhost` IPv6 forwarder cannot bind.
- */
-export async function startContentScriptHostServer(
-  hostPage: ResolvedExtensionHostPage,
-  startForwarder: typeof startIpv6LoopbackForwarder = startIpv6LoopbackForwarder,
-): Promise<ContentScriptHostServer> {
-  const canonicalPageRoot =
-    hostPage.kind === 'file'
-      ? await realpath(hostPage.pageRoot).catch(() => hostPage.pageRoot)
+/** True when a localhost IPv6 forwarder failure indicates an ephemeral `[::1]` port collision worth retrying on a fresh port. */
+function isPortCollisionError(error: unknown): boolean {
+  if (error instanceof StudyError) {
+    return /EADDRINUSE|already uses/i.test(
+      `${error.message} ${error.causeDetail ?? ''}`,
+    )
+  }
+  const code =
+    typeof error === 'object' && error !== null
+      ? Reflect.get(error, 'code')
       : undefined
+  return code === 'EADDRINUSE'
+}
+
+/** Attempts once to bind an IPv4 HTTP listener, verify any bound-URL predicate, and attach an IPv6 forwarder for `localhost`. */
+async function bindOnce(
+  hostPage: ResolvedExtensionHostPage,
+  decodedHostPathname: string,
+  canonicalPageRoot: string | undefined,
+  canonicalHostFile: string | undefined,
+  startForwarder: typeof startIpv6LoopbackForwarder,
+): Promise<
+  | { retry: true; reason: string }
+  | {
+      retry: false
+      server: Server
+      port: number
+      ipv6Forwarder: Ipv6LoopbackForwarder | undefined
+    }
+> {
   let listeningPort = 0
   const server: Server = createServer((request, response) => {
     answerHostRequest(
       hostPage,
+      decodedHostPathname,
       canonicalPageRoot,
+      canonicalHostFile,
       listeningPort,
       request,
       response,
@@ -233,37 +260,97 @@ export async function startContentScriptHostServer(
   }
   const { port } = address
   listeningPort = port
+  const candidateUrl = new URL(
+    `http://${hostPage.hostname}:${port}${hostPage.pathname}`,
+  )
+  if (hostPage.matchesBoundUrl && !hostPage.matchesBoundUrl(candidateUrl)) {
+    await closeHttpServer(server)
+    return {
+      retry: true,
+      reason: `Bound port ${port} was excluded by manifest content_scripts rules.`,
+    }
+  }
   let ipv6Forwarder: Ipv6LoopbackForwarder | undefined
   if (hostPage.hostname === 'localhost') {
     try {
       ipv6Forwarder = await startForwarder(port)
     } catch (error) {
-      // Roll back the IPv4 listener immediately so partial startup leaks no socket.
       await closeHttpServer(server)
+      if (isPortCollisionError(error)) {
+        return {
+          retry: true,
+          reason: `IPv6 loopback port ${port} was already in use.`,
+        }
+      }
       throw new StudyError(
         'RUNTIME_FAILED',
         'The content-script localhost IPv6 forwarder could not start.',
-        error instanceof Error ? error.message : String(error),
+        'Could not bind the localhost IPv6 loopback forwarder on [::1].',
       )
     }
   }
-  let closed = false
-  let closing: Promise<void> | undefined
-  const origin = `http://${hostPage.hostname}:${port}`
-  return {
-    origin,
-    url: `${origin}${hostPage.pathname}`,
-    port,
-    isRunning: () => !closed && server.listening,
-    close(): Promise<void> {
-      closing ??= (async () => {
-        closed = true
-        await Promise.allSettled([
-          closeHttpServer(server),
-          ipv6Forwarder?.close() ?? Promise.resolve(),
-        ])
-      })()
-      return closing
-    },
+  return { retry: false, server, port, ipv6Forwarder }
+}
+
+/**
+ * Starts the ephemeral loopback HTTP server serving the host page for a `content-script` chrome-extension run.
+ * Why it exists: Chrome only injects `content_scripts` into web URLs matching `manifest.content_scripts[].matches`, never `chrome-extension://` or `about:blank`.
+ * Called by {@link OwnedChromeExtensionRun} after configuration resolution and before launch; rolls back the IPv4 listener immediately if the optional `localhost` IPv6 forwarder fails, retries bounded ephemeral collisions, and returns one idempotent `close()` handle owning both listeners.
+ * @param hostPage - The resolved built-in or pinned repository host page.
+ * @param startForwarder - Optional IPv6 forwarder factory (defaults to {@link startIpv6LoopbackForwarder}; tests inject failures).
+ * @returns The running loopback server with its bound `url` and idempotent `close()`.
+ * @throws `StudyError` `RUNTIME_FAILED` when the server or its `localhost` IPv6 forwarder cannot bind.
+ */
+export async function startContentScriptHostServer(
+  hostPage: ResolvedExtensionHostPage,
+  startForwarder: typeof startIpv6LoopbackForwarder = startIpv6LoopbackForwarder,
+): Promise<ContentScriptHostServer> {
+  const decodedHostPathname = decodeURIComponent(hostPage.pathname)
+  const canonicalPageRoot =
+    hostPage.kind === 'file'
+      ? await realpath(hostPage.pageRoot).catch(() => hostPage.pageRoot)
+      : undefined
+  const canonicalHostFile =
+    hostPage.kind === 'file'
+      ? await realpath(hostPage.absolutePath).catch(() => hostPage.absolutePath)
+      : undefined
+  let lastRetryReason = 'No usable ephemeral loopback port could be bound.'
+  for (let attempt = 0; attempt < MAX_EPHEMERAL_BIND_ATTEMPTS; attempt += 1) {
+    const bound = await bindOnce(
+      hostPage,
+      decodedHostPathname,
+      canonicalPageRoot,
+      canonicalHostFile,
+      startForwarder,
+    )
+    if (bound.retry) {
+      lastRetryReason = bound.reason
+      continue
+    }
+    const { server, port, ipv6Forwarder } = bound
+    let closed = false
+    let closing: Promise<void> | undefined
+    const origin = `http://${hostPage.hostname}:${port}`
+    return {
+      origin,
+      url: `${origin}${hostPage.pathname}`,
+      port,
+      isRunning: () => !closed && server.listening,
+      close(): Promise<void> {
+        closing ??= (async () => {
+          closed = true
+          await Promise.allSettled([
+            closeHttpServer(server),
+            ipv6Forwarder?.close() ?? Promise.resolve(),
+          ])
+        })()
+        return closing
+      },
+    }
   }
+  throw new StudyError(
+    'RUNTIME_FAILED',
+    'The content-script host page server could not bind an eligible loopback port.',
+    lastRetryReason,
+  )
 }

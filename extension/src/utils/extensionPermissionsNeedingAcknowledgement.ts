@@ -13,9 +13,12 @@ function reachesOutsideTestProfile(hostPattern: string): boolean {
   if (hostPattern === '<all_urls>') return true
   const host = MATCH_PATTERN_HOST.exec(hostPattern)?.[1]
   if (host === undefined) return false
-  // A port is no part of a match pattern's host but may be written (digits or `*`); ignore it.
-  const hostWithoutPort = host.replace(/:(?:\d+|\*)$/, '')
-  return hostWithoutPort === '*' || PRIVATE_HOST.test(hostWithoutPort)
+  // Strip optional `:port`, leading `*.` subdomain wildcard (Chrome matches `*.127.0.0.1` against `127.0.0.1`), and trailing FQDN dot.
+  const normalizedHost = host
+    .replace(/:(?:\d+|\*)$/, '')
+    .replace(/^\*\./, '')
+    .replace(/\.$/, '')
+  return normalizedHost === '*' || PRIVATE_HOST.test(normalizedHost)
 }
 
 /**

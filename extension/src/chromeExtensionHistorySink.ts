@@ -14,7 +14,7 @@ export type ExtensionHistoryPause = {
   context: ExtensionStopContext
   /** 1-based index of the declared stop. */
   stopIndex: number
-  /** The surface URL for a page stop; `chrome-extension://<id>/<workerPath>` for a worker stop. */
+  /** The surface URL for a page or content-script stop; `chrome-extension://<id>/<workerPath>` for a worker stop. */
   targetUrl: string
   /** Incremented for each new worker child session; 0 for page and content-script stops. */
   workerGeneration: number
@@ -70,6 +70,6 @@ export type ExtensionHistoryIdentity = {
   }[]
   /** The Chrome that runs the extension, as `--version` reports it. */
   chromeVersion: string
-  /** What a `wxt-build` run built; the header is then written in format 2. Absent for an unpacked run. */
+  /** What a `wxt-build` run built; popup/page headers write format 2 and content-script headers write format 3. Absent for an unpacked run. */
   build?: { tool: 'wxt'; version: string }
 }

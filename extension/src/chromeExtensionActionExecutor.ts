@@ -554,7 +554,7 @@ class ClickExecution {
 
   /**
    * Reloads the loopback host page so entry-time (`document_idle` / `document_end` / `document_start`) content scripts re-execute.
-   * Uses `Page.frameNavigated` and `Page.lifecycleEvent` (`load`) keyed by main-frame `frameId` and a new `loaderId` rather than a bare `Page.loadEventFired` so stale events from prior navigations cannot settle the reload.
+   * Authorizes new loaders only from main-frame `Page.frameNavigated` (after verifying `expectedUrl`), holds `effectfulInFlight` across both `Page.reload` and the `load` wait so dialogs attribute to this reload, and settles `reloadSettled` in `finally` so `withPausableDeadline` never leaks timers.
    */
   private async reloadPage(waiter: ClickOutcomeWaiter): Promise<void> {
     await this.assertSourcesCurrent('click')
@@ -563,6 +563,7 @@ class ClickExecution {
     const expectedUrl = this.input.surfaceUrl
       ? withoutFragment(this.input.surfaceUrl)
       : undefined
+    let mainFrameId: string | undefined = initialDoc?.frameId
     let newLoaderId: string | undefined
     let loadFired = false
     let committedNotified = false
@@ -573,8 +574,11 @@ class ClickExecution {
       resolveReload = resolve
       rejectReload = reject
     })
-    const acceptNewLoader = (loaderId: string): void => {
-      if (newLoaderId === undefined) newLoaderId = loaderId
+    // Pre-attach rejection handler so a `SURFACE_LOST` rejection before `Promise.race` never triggers unhandledRejection.
+    reloadSettled.catch(() => {})
+    const acceptNewLoader = (frameId: string, loaderId: string): void => {
+      mainFrameId ??= frameId
+      newLoaderId = loaderId
       if (!committedNotified) {
         committedNotified = true
         this.input.onDocumentReloadCommitted?.()
@@ -603,17 +607,15 @@ class ClickExecution {
           )
           return
         }
-        acceptNewLoader(nav.loaderId)
+        acceptNewLoader(nav.frameId, nav.loaderId)
       },
     )
     const stopLifecycle = this.input.cdp.on(
       'Page.lifecycleEvent',
       (params, sessionId) => {
         if (sessionId !== this.input.surfaceSessionId) return
-        const event = parseMainFrameLifecycle(params, initialDoc)
-        if (!event) return
-        if (event.name === 'commit') acceptNewLoader(event.loaderId)
-        if (event.name !== 'load') return
+        const event = parseMainFrameLifecycle(params, initialDoc, mainFrameId)
+        if (!event || event.name !== 'load') return
         pendingLoads.add(event.loaderId)
         if (newLoaderId === event.loaderId && !loadFired) {
           loadFired = true
@@ -621,11 +623,12 @@ class ClickExecution {
         }
       },
     )
-    // Mark effectful dispatch before Page.reload so any post-dispatch timeout/error becomes CLICK_OUTCOME_UNKNOWN and dialogs attribute cleanly.
+    // Hold effectfulInFlight across both Page.reload and reloadSettled so dialogs opened during reload attribute to this action rather than becoming ambiguous.
     this.progressState.clickEffect = 'unknown'
     waiter.clickSent()
+    this.effectfulInFlight += 1
     try {
-      await this.sendEffectful('Page.reload', { ignoreCache: true })
+      await this.send('Page.reload', { ignoreCache: true })
       await Promise.race([
         withPausableDeadline(
           reloadSettled,
@@ -643,8 +646,11 @@ class ClickExecution {
         "The reload's outcome is unknown; the extension may have reacted.",
       )
     } finally {
+      this.effectfulInFlight -= 1
       stopNavigated()
       stopLifecycle()
+      // Always settle reloadSettled on early exit (e.g. dialogFailed) so withPausableDeadline disposes its timer and pause listener.
+      resolveReload()
     }
     this.progressState.clickEffect = 'confirmed'
     this.progressState.clickDispatched = true
@@ -945,7 +951,7 @@ function isNewReloadLoader(
 function parseMainFrameNavigation(
   params: Record<string, unknown>,
   initialDoc: ReturnType<typeof frameDocumentOf>,
-): { loaderId: string; url?: string } | undefined {
+): { frameId: string; loaderId: string; url?: string } | undefined {
   const frame = Reflect.get(params, 'frame')
   if (typeof frame !== 'object' || frame === null) return undefined
   if (Reflect.get(frame, 'parentId') !== undefined) return undefined
@@ -955,13 +961,14 @@ function parseMainFrameNavigation(
     return undefined
   if (!isNewReloadLoader(frameId, loaderId, initialDoc)) return undefined
   const url = Reflect.get(frame, 'url')
-  return { loaderId, ...(typeof url === 'string' ? { url } : {}) }
+  return { frameId, loaderId, ...(typeof url === 'string' ? { url } : {}) }
 }
 
-/** Extracts a new main-frame lifecycle event (`commit` / `load`) from `Page.lifecycleEvent`. */
+/** Extracts a new main-frame lifecycle event (`load`) from `Page.lifecycleEvent`, ignoring subframes once `mainFrameId` is known. */
 function parseMainFrameLifecycle(
   params: Record<string, unknown>,
   initialDoc: ReturnType<typeof frameDocumentOf>,
+  mainFrameId: string | undefined,
 ): { loaderId: string; name: string } | undefined {
   const frameId = Reflect.get(params, 'frameId')
   const loaderId = Reflect.get(params, 'loaderId')
@@ -972,6 +979,7 @@ function parseMainFrameLifecycle(
     typeof name !== 'string'
   )
     return undefined
+  if (mainFrameId !== undefined && frameId !== mainFrameId) return undefined
   if (!isNewReloadLoader(frameId, loaderId, initialDoc)) return undefined
   return { loaderId, name }
 }

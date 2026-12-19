@@ -68,6 +68,8 @@ export type ResolvedExtensionHostPage =
       hostname: '127.0.0.1' | 'localhost'
       /** Root-anchored encoded request path, e.g. `/index.html`. */
       pathname: string
+      /** Optional exact-port predicate re-verified once the OS binds an ephemeral port. */
+      matchesBoundUrl?: (url: URL) => boolean
     }
   | {
       kind: 'file'
@@ -80,6 +82,8 @@ export type ResolvedExtensionHostPage =
       absolutePath: string
       /** Exact pinned bytes served verbatim at `pathname` so symlink/alias basenames cannot diverge from ER20 pinned hashes. */
       bytes: Buffer
+      /** Optional exact-port predicate re-verified once the OS binds an ephemeral port. */
+      matchesBoundUrl?: (url: URL) => boolean
     }
 
 /** One node of the seeded bookmark tree (written under "Other bookmarks"). */

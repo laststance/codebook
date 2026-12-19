@@ -1650,3 +1650,72 @@ test('launch fails with RUNTIME_FAILED, closes the browser and removes the profi
   assert.equal(chrome.signals.includes('SIGTERM'), true)
   assert.deepEqual(await readdir(root), [])
 })
+
+// Value: protects=content-script storage leases reuse the persistent worker helper session, invalidate on Target.targetDestroyed, fall back to a temporary extension target closed on release, and refuse an expired deadline; fails_when=a dead persistent session keeps returning or temporary targets leak; no_claim=real Chrome Target events
+test('content-script launch creates a persistent worker helper, reuses its storage lease, invalidates on destruction, and falls back cleanly', async (context) => {
+  // Arrange
+  const root = await profileRoot(context)
+  const chrome = fakeOwnedChrome(healthy())
+  const browser = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      surface: {
+        kind: 'content-script',
+        path: 'codebook://content-script-host',
+      },
+      surfaceUrl: 'http://127.0.0.1:41234/index.html',
+      needsWorkerHost: true,
+    }),
+    chrome.dependencies,
+  )
+  context.after(() => browser.close())
+  assert.ok(browser.workerHostTargetId)
+  assert.ok(browser.acquireExtensionStorageSession)
+
+  // Act 1: Two consecutive leases reuse one persistent Target.attachToTarget on workerHostTargetId
+  chrome.commands.length = 0
+  const lease1 = await browser.acquireExtensionStorageSession(2_000)
+  const lease2 = await browser.acquireExtensionStorageSession(2_000)
+  await lease1.close()
+  await lease2.close()
+
+  // Assert 1
+  assert.equal(lease1.sessionId, lease2.sessionId)
+  assert.equal(
+    chrome.commands.filter((c) => c.method === 'Target.attachToTarget').length,
+    1,
+  )
+  assert.equal(
+    chrome.commands.filter((c) => c.method === 'Target.createTarget').length,
+    0,
+  )
+
+  // Act 2: Destroying the persistent worker helper invalidates cache and falls back to a temp target closed on release
+  chrome.commands.length = 0
+  chrome.emitEvent('Target.targetDestroyed', {
+    targetId: browser.workerHostTargetId,
+  })
+  const fallbackLease = await browser.acquireExtensionStorageSession(2_000)
+  assert.notEqual(fallbackLease.sessionId, lease1.sessionId)
+  await fallbackLease.close()
+
+  // Assert 2: Temp target was created, attached, and closed
+  assert.equal(
+    chrome.commands.filter((c) => c.method === 'Target.createTarget').length,
+    1,
+  )
+  assert.equal(
+    chrome.commands.filter((c) => c.method === 'Target.closeTarget').length,
+    1,
+  )
+
+  // Act 3: Non-positive deadline refuses without creating a temp target
+  chrome.commands.length = 0
+  await assert.rejects(
+    () => browser.acquireExtensionStorageSession!(0),
+    /timed out/,
+  )
+  assert.equal(
+    chrome.commands.filter((c) => c.method === 'Target.createTarget').length,
+    0,
+  )
+})

@@ -22,16 +22,18 @@ export async function resolveExtensionFile(options: {
   relativePath: string
   field: string
   code?: ErrorCode
+  rootLabel?: string
 }): Promise<string> {
   const {
     extensionRoot,
     relativePath,
     field,
     code = 'INVALID_CONFIGURATION',
+    rootLabel = 'extension root',
   } = options
   const outside = new StudyError(
     code,
-    `${field} must stay inside the extension root.`,
+    `${field} must stay inside the ${rootLabel}.`,
   )
   // An absolute path is no extension-relative path, even when it points inside the root.
   if (isAbsolute(relativePath)) throw outside

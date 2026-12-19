@@ -90,6 +90,8 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly openPauses = new Map<string, ExtensionHistoryPause>()
   /** Every pause the history was told of, open or closed: a pin names one of them. */
   private readonly knownPauseIds = new Set<string>()
+  /** Document generation recorded for each format-3 pause at open time so late pins keep their pause's generation. */
+  private readonly pauseDocumentGenerations = new Map<string, number>()
   /** Pauses whose screenshot capture failed in the live run (e.g. before a reloaded document painted). */
   private readonly failedPinCaptures = new Set<string>()
   /** Current document generation on a `content-script` surface; incremented on each reload commit. */
@@ -207,20 +209,26 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private pinnedNow(pauseId: string, pngBase64: string): void {
     // A pin for a pause the history never opened would break the journal's order and names no stop. A pin after the seal began finds the frame writer closed: it is dropped, and the writer remembers the captured pin as lost.
     if (!this.knownPauseIds.has(pauseId)) return
+    const documentGeneration = this.tracksDocumentGeneration()
+      ? (this.pauseDocumentGenerations.get(pauseId) ?? this.documentGeneration)
+      : undefined
     this.frames.offer({
       data: pngBase64,
       kind: 'pin',
       pauseId,
       capturedAtMs: this.writer.nowMs(),
-      ...(this.tracksDocumentGeneration()
-        ? { documentGeneration: this.documentGeneration }
-        : {}),
+      ...(documentGeneration === undefined ? {} : { documentGeneration }),
     })
   }
 
   private pauseOpenedNow(pause: ExtensionHistoryPause): void {
     this.knownPauseIds.add(pause.pauseId)
     this.openPauses.set(pause.pauseId, pause)
+    const documentGeneration = this.tracksDocumentGeneration()
+      ? (pause.documentGeneration ?? this.documentGeneration)
+      : undefined
+    if (documentGeneration !== undefined)
+      this.pauseDocumentGenerations.set(pause.pauseId, documentGeneration)
     this.write(
       this.writer.appendPauseOpen({
         pauseId: pause.pauseId,
@@ -229,12 +237,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
         stopIndex: pause.stopIndex,
         targetUrl: pause.targetUrl,
         workerGeneration: pause.workerGeneration,
-        ...(this.tracksDocumentGeneration()
-          ? {
-              documentGeneration:
-                pause.documentGeneration ?? this.documentGeneration,
-            }
-          : {}),
+        ...(documentGeneration === undefined ? {} : { documentGeneration }),
       }),
     )
   }

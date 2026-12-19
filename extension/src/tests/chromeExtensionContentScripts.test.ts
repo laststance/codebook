@@ -8,6 +8,7 @@ import { z } from 'zod'
 
 import { createChromeExtensionActionExecutor } from '../chromeExtensionActionExecutor'
 import { chromeExtensionConfigSchema } from '../chromeExtensionConfigSchemas'
+import { chromeExtensionHelp } from '../chromeExtensionHelp'
 import { ChromeExtensionHistoryRecorder } from '../chromeExtensionHistoryRecorder'
 import {
   parseExtensionHistoryEntry,
@@ -16,7 +17,9 @@ import {
 import { createExtensionObservationReader } from '../chromeExtensionObservation'
 import { ExtensionPauseSet } from '../chromeExtensionPauseSet'
 import { createExtensionStorageDescriptor } from '../chromeExtensionStorageDescriptor'
+import { CONTENT_SCRIPT_MINIMUM_API } from '../constants'
 import { StudyError } from '../errors'
+import { prepareExtensionSource } from '../extensionSource'
 import { NodeHistoryStore } from '../nodeTestHistoryStore'
 import { resolveChromeExtensionRun } from '../resolveChromeExtensionRun'
 import { sha256 } from '../runtimeSupport/utils/sha256'
@@ -24,7 +27,13 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { assertNodeLearningCitations } from '../utils/assertNodeLearningCitations'
 import { buildExtensionReplayModel } from '../utils/buildExtensionReplayModel'
 import { describeExtensionThread } from '../utils/describeExtensionReplay'
+import {
+  acceptExtensionHistoryEntry,
+  newExtensionJournalProgress,
+} from '../utils/extensionHistoryJournalRules'
+import { extensionPermissionsNeedingAcknowledgement } from '../utils/extensionPermissionsNeedingAcknowledgement'
 import { listMappedSources } from '../utils/listMappedSources'
+import { locateClickCentre } from '../utils/locateClickCentre'
 import { parseChromeExtensionConfiguration } from '../utils/parseChromeExtensionConfiguration'
 import type { CitableEvent } from '../utils/recordingJournalScan'
 
@@ -561,7 +570,7 @@ test('listMappedSources tracks multi-chunk provenance and detects conflicting so
 // ---------------------------------------------------------------------------
 
 // protects=content-script-only runs skip worker attachment and wake even when manifest declares background.service_worker; fails_when=content-only runs attach or wake the service worker; no_claim=real Chrome worker lifecycle
-test('VscodeChromeExtensionDebugger skips worker attach and wake on a content-script-only run', async () => {
+test('VscodeChromeExtensionDebugger skips worker attach and wake on a content-script-only run', async (context) => {
   // Arrange
   const editor = await extensionEditorHarness()
   const created = editor.createDebugger(
@@ -575,6 +584,10 @@ test('VscodeChromeExtensionDebugger skips worker attach and wake on a content-sc
       workerPath: 'service-worker.js',
     },
   )
+  context.after(async () => {
+    await created.debug.release()
+    await editor.dispose()
+  })
   const signal = new AbortController().signal
 
   // Act
@@ -589,15 +602,13 @@ test('VscodeChromeExtensionDebugger skips worker attach and wake on a content-sc
   // Assert
   assert.equal(editor.started.length, 1)
   assert.deepEqual(created.startWorkerCalls, [])
-  await created.debug.release()
-  await editor.dispose()
 })
 
 // protects=dual attach verifies content-script top-frame source before retiring the stop, handles reload breakpoint withdrawal without auto-reloading, and stops late children under both roots; fails_when=wrong-source hit retires the stop, reload leaves unverified stop unblocked, or worker-host children escape release; no_claim=real js-debug
-test('VscodeChromeExtensionDebugger enforces pre-retire content-script source check, reload breakpoint withdrawal, and dual-root cleanup', async () => {
+test('VscodeChromeExtensionDebugger enforces pre-retire content-script source check, reload breakpoint withdrawal, and dual-root cleanup', async (context) => {
   // Arrange
   const editor = await extensionEditorHarness({
-    constants: { EXTENSION_WAKE_BOUND_MS: 200 },
+    constants: { EXTENSION_WAKE_BOUND_MS: 1_000 },
   })
   const created = editor.createDebugger(
     [
@@ -613,6 +624,10 @@ test('VscodeChromeExtensionDebugger enforces pre-retire content-script source ch
       workerHostTargetId: 'helper-target',
     },
   )
+  context.after(async () => {
+    await created.debug.release()
+    await editor.dispose()
+  })
   const signal = new AbortController().signal
 
   // Act 1: Dual attach (primary host page + secondary worker-host)
@@ -662,6 +677,7 @@ test('VscodeChromeExtensionDebugger enforces pre-retire content-script source ch
   const waitingReady = created.debug.ensureWorkerReady(signal).then(() => {
     readyDone = true
   })
+  // gstack-timing-ok: intentional negative check that ensureWorkerReady remains blocked while breakpoint stays unverified
   await new Promise((r) => setTimeout(r, 30))
   assert.equal(readyDone, false)
   editor.adapter.breakpointNews(contentSession, contentBpId, true)
@@ -688,7 +704,6 @@ test('VscodeChromeExtensionDebugger enforces pre-retire content-script source ch
   ]) {
     assert.equal(editor.stopped.includes(id), true, `expected ${id} to stop`)
   }
-  await editor.dispose()
 })
 
 // ---------------------------------------------------------------------------
@@ -696,7 +711,7 @@ test('VscodeChromeExtensionDebugger enforces pre-retire content-script source ch
 // ---------------------------------------------------------------------------
 
 // protects=reload action waits for main-frame frameNavigated + lifecycleEvent load on a new loaderId, invokes onDocumentReloadCommitted, and disposes listeners; fails_when=stale loaderId completes early or listeners leak; no_claim=real Chrome Page.reload
-test('chromeExtensionActionExecutor reload confirms a new main-frame loaderId load and calls onDocumentReloadCommitted', async () => {
+test('chromeExtensionActionExecutor reload confirms a new main-frame loaderId load and calls onDocumentReloadCommitted', async (context) => {
   // Arrange
   let reloadCommitted = 0
   const reloadGate = defer<Record<string, unknown>>()
@@ -728,6 +743,7 @@ test('chromeExtensionActionExecutor reload confirms a new main-frame loaderId lo
     returnBoundMs: 2_000,
     settleMs: 10,
   })
+  context.after(() => executor.dispose())
 
   // Act
   const running = executor.run({
@@ -773,11 +789,10 @@ test('chromeExtensionActionExecutor reload confirms a new main-frame loaderId lo
     surface.methods().filter((method) => method === 'Page.reload').length,
     1,
   )
-  executor.dispose()
 })
 
 // protects=a lost or failed Page.reload response after dispatch is classified as CLICK_OUTCOME_UNKNOWN and sends Page.reload exactly once; fails_when=a post-dispatch reload failure becomes RUNTIME_FAILED inviting duplicate retries; no_claim=real CDP disconnect
-test('chromeExtensionActionExecutor classifies post-dispatch Page.reload failure as CLICK_OUTCOME_UNKNOWN', async () => {
+test('chromeExtensionActionExecutor classifies post-dispatch Page.reload failure as CLICK_OUTCOME_UNKNOWN', async (context) => {
   // Arrange
   const surface = fakeExtensionSurface({
     'Page.getFrameTree': () => ({
@@ -805,6 +820,7 @@ test('chromeExtensionActionExecutor classifies post-dispatch Page.reload failure
     returnBoundMs: 500,
     settleMs: 10,
   })
+  context.after(() => executor.dispose())
 
   // Act & Assert
   await assert.rejects(
@@ -822,7 +838,6 @@ test('chromeExtensionActionExecutor classifies post-dispatch Page.reload failure
     surface.methods().filter((method) => method === 'Page.reload').length,
     1,
   )
-  executor.dispose()
 })
 
 // ---------------------------------------------------------------------------
@@ -1204,6 +1219,1015 @@ test('format 3 content-script history isolates pre-reload frames by documentGene
     (error: unknown) =>
       error instanceof StudyError && error.code === 'INVALID_REFERENCE',
   )
+})
+
+// ---------------------------------------------------------------------------
+// 8. OCR Regression Coverage: ER5, Resolver Hardening, WXT Content-Script,
+//    Reload Edge Cases, Debugger Edge Cases, Run Lifecycle, Replay & Help
+// ---------------------------------------------------------------------------
+
+// protects=ER5 acknowledgement catches wildcard-prefixed private IPs and trailing-dot localhost so private hosts cannot bypass permission checks; fails_when=*.127.0.0.1, *.169.254.169.254, or localhost. escapes acknowledgement; no_claim=Chrome DNS resolution
+test('extensionPermissionsNeedingAcknowledgement flags wildcard private IPs and trailing-dot localhost', () => {
+  // Act
+  const needed = extensionPermissionsNeedingAcknowledgement(
+    [],
+    [
+      'http://*.127.0.0.1/*',
+      'http://*.169.254.169.254/*',
+      'http://localhost./*',
+    ],
+    ['http://*.10.0.0.1/*'],
+  )
+
+  // Assert
+  assert.deepEqual(needed, [
+    'http://*.127.0.0.1/*',
+    'http://*.169.254.169.254/*',
+    'http://localhost./*',
+    'http://*.10.0.0.1/*',
+  ])
+})
+
+// protects=resolver refuses symlink pagePath escaping to dotfiles or parent directories, verifies matched content_scripts[].js exist even for worker-only stops, and preserves specific refusals (world MAIN) over unrelated STOP_FILE_NOT_LOADED across candidate hosts; fails_when=symlink escapes pass, missing scripts reach Chrome, or localhost world MAIN is masked by 127.0.0.1 STOP_FILE_NOT_LOADED; no_claim=real Chrome load
+test('resolveChromeExtensionRun hardens symlink pagePath, missing content_scripts[].js, and multi-candidate error priority', async (context) => {
+  // Arrange 1: symlink pagePath pointing to a dotfile is refused with repository rootLabel
+  const symlinkRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Symlink Host Ext',
+      version: '1.0.0',
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['content.js'] },
+      ],
+    },
+    {
+      'ext/content.js': 'const x = 1\nconsole.log(x)\n',
+      '.secret/page.html': '<!doctype html><body>secret</body>',
+    },
+  )
+  await mkdir(join(symlinkRepo, 'fixtures'), { recursive: true })
+  await symlink(
+    join(symlinkRepo, '.secret/page.html'),
+    join(symlinkRepo, 'fixtures/clean.html'),
+  )
+  const symlinkConfig = parseChromeExtensionConfiguration(
+    baseContentScriptConfig({
+      surface: { kind: 'content-script', pagePath: 'fixtures/clean.html' },
+      acknowledgedPermissions: ['http://127.0.0.1/*'],
+    }),
+  )
+  await assert.rejects(
+    () =>
+      resolveChromeExtensionRun({
+        repositoryRoot: symlinkRepo,
+        configuration: symlinkConfig,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'INVALID_CONFIGURATION' &&
+      /dot-folder|hidden|directory/i.test(error.message),
+  )
+
+  // Arrange 2: missing content_scripts[].js file refused pre-launch even when only a service-worker stop is declared
+  const missingJsRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Missing JS Ext',
+      version: '1.0.0',
+      background: { service_worker: 'worker.js' },
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['does-not-exist.js'] },
+      ],
+    },
+    { 'ext/worker.js': 'const w = 1\nconsole.log(w)\n' },
+  )
+  const workerOnlyConfig = parseChromeExtensionConfiguration(
+    baseContentScriptConfig({
+      stops: [{ path: 'worker.js', line: 2, context: 'service-worker' }],
+      acknowledgedPermissions: ['http://127.0.0.1/*'],
+    }),
+  )
+  await assert.rejects(
+    () =>
+      resolveChromeExtensionRun({
+        repositoryRoot: missingJsRepo,
+        configuration: workerOnlyConfig,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'MANIFEST_SURFACE_MISSING',
+  )
+
+  // Arrange 3: 127.0.0.1 has STOP_FILE_NOT_LOADED while localhost matches the stop with world: MAIN;
+  // specific INVALID_CONFIGURATION (world MAIN) must win over 127.0.0.1's STOP_FILE_NOT_LOADED
+  const multiCandidateRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Multi Candidate Ext',
+      version: '1.0.0',
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['other.js'] },
+        {
+          matches: ['http://localhost/*'],
+          js: ['target.js'],
+          world: 'MAIN',
+        },
+      ],
+    },
+    {
+      'ext/other.js': 'const a = 1\nconsole.log(a)\n',
+      'ext/target.js': 'const b = 2\nconsole.log(b)\n',
+    },
+  )
+  const multiConfig = parseChromeExtensionConfiguration(
+    baseContentScriptConfig({
+      stops: [{ path: 'target.js', line: 2, context: 'content-script' }],
+      acknowledgedPermissions: ['http://127.0.0.1/*', 'http://localhost/*'],
+    }),
+  )
+  await assert.rejects(
+    () =>
+      resolveChromeExtensionRun({
+        repositoryRoot: multiCandidateRepo,
+        configuration: multiConfig,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'INVALID_CONFIGURATION' &&
+      /MAIN/.test(error.message),
+  )
+})
+
+// protects=wxt-build + content-script end-to-end resolution maps TS stops through content-script sourcemaps, reports details.contextSources on miss, and refuses conflicting sourcesContent across chunks; fails_when=wxt-build content-script stops fail to resolve or conflicting maps silently pass; no_claim=real WXT Vite CLI
+test('resolveChromeExtensionRun resolves wxt-build content-script stops, lists contextSources on miss, and refuses conflicting chunk maps', async (context) => {
+  // Arrange
+  const repo = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wxt-cs-e2e-')),
+  )
+  const buildRoot = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wxt-cs-out-')),
+  )
+  context.after(async () => {
+    await removeTestFolder(repo)
+    await removeTestFolder(buildRoot)
+  })
+  const projectRoot = join(repo, 'ext')
+  const contentSrc =
+    'export function mount() {\n  const count = 1\n  return count\n}\n'
+  const unusedSrc = 'export const unused = 2\n'
+  await mkdir(join(projectRoot, 'src/entrypoints'), { recursive: true })
+  await mkdir(join(buildRoot, 'content-scripts'), { recursive: true })
+  await writeFile(join(projectRoot, 'wxt.config.ts'), 'export default {}\n')
+  await writeFile(join(projectRoot, 'src/entrypoints/content.ts'), contentSrc)
+  await writeFile(join(projectRoot, 'src/entrypoints/unused.ts'), unusedSrc)
+  await writeFile(
+    join(buildRoot, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'WXT Content Ext',
+      version: '1.0.0',
+      content_scripts: [
+        {
+          matches: ['http://127.0.0.1/*'],
+          js: ['content-scripts/content.js'],
+        },
+      ],
+    }),
+  )
+  await writeFile(
+    join(buildRoot, 'content-scripts/content.js'),
+    'console.log(1)\n//# sourceMappingURL=content.js.map\n',
+  )
+  await writeFile(
+    join(buildRoot, 'content-scripts/content.js.map'),
+    JSON.stringify({
+      version: 3,
+      sources: [join(projectRoot, 'src/entrypoints/content.ts')],
+      sourcesContent: [contentSrc],
+      mappings: 'AAAA',
+    }),
+  )
+
+  const makeWxtSource = (
+    configuration: ReturnType<typeof parseChromeExtensionConfiguration>,
+  ) =>
+    prepareExtensionSource({
+      repositoryRoot: repo,
+      configuration,
+      privateFolder: buildRoot,
+      buildExtension: async () => ({
+        kind: 'built',
+        loadRoot: buildRoot,
+        wxtVersion: '0.21.5',
+        durationMs: 10,
+      }),
+    })
+
+  // Act 1: Valid TS stop resolves against WXT content-script sourcemap
+  const okConfig = parseChromeExtensionConfiguration({
+    version: 1,
+    adapter: 'wxt-build',
+    book: BOOK,
+    extensionRoot: 'ext',
+    surface: { kind: 'content-script' },
+    clicks: [{ title: 'Reload', kind: 'reload' }],
+    stops: [
+      {
+        path: 'src/entrypoints/content.ts',
+        line: 2,
+        context: 'content-script',
+      },
+    ],
+    observe: { kind: 'text', selector: '#status' },
+    acknowledgedPermissions: ['http://127.0.0.1/*'],
+  })
+  const resolved = await resolveChromeExtensionRun({
+    repositoryRoot: repo,
+    configuration: okConfig,
+    source: await makeWxtSource(okConfig),
+  })
+  assert.equal(resolved.surface.kind, 'content-script')
+  assert.equal(resolved.stops[0]?.path, 'ext/src/entrypoints/content.ts')
+  assert.equal(resolved.build?.tool, 'wxt')
+
+  // Act 2: Unloaded TS file fails with STOP_FILE_NOT_LOADED carrying details.contextSources
+  const missConfig = parseChromeExtensionConfiguration({
+    ...okConfig,
+    stops: [
+      { path: 'src/entrypoints/unused.ts', line: 1, context: 'content-script' },
+    ],
+  })
+  const missSource = await makeWxtSource(missConfig)
+  await assert.rejects(
+    () =>
+      resolveChromeExtensionRun({
+        repositoryRoot: repo,
+        configuration: missConfig,
+        source: missSource,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'STOP_FILE_NOT_LOADED' &&
+      Array.isArray(error.details?.contextSources) &&
+      (error.details.contextSources as string[]).includes(
+        'src/entrypoints/content.ts',
+      ),
+  )
+
+  // Act 3: Second chunk with conflicting sourcesContent is refused
+  await writeFile(
+    join(buildRoot, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'WXT Content Ext',
+      version: '1.0.0',
+      content_scripts: [
+        {
+          matches: ['http://127.0.0.1/*'],
+          js: ['content-scripts/content.js', 'content-scripts/extra.js'],
+        },
+      ],
+    }),
+  )
+  await writeFile(
+    join(buildRoot, 'content-scripts/extra.js'),
+    'console.log(2)\n//# sourceMappingURL=extra.js.map\n',
+  )
+  await writeFile(
+    join(buildRoot, 'content-scripts/extra.js.map'),
+    JSON.stringify({
+      version: 3,
+      sources: [join(projectRoot, 'src/entrypoints/content.ts')],
+      sourcesContent: ['export function mount() { return 999 }\n'],
+      mappings: 'AAAA',
+    }),
+  )
+  const conflictSource = await makeWxtSource(okConfig)
+  await assert.rejects(
+    () =>
+      resolveChromeExtensionRun({
+        repositoryRoot: repo,
+        configuration: okConfig,
+        source: conflictSource,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'STOP_FILE_NOT_LOADED',
+  )
+})
+
+// protects=locateClickCentre treats clicking a Shadow Host element itself as unobstructed instead of descending into its shadowRoot and reporting element-obscured; fails_when=descending into shadowRoot before checking hit === this rejects Shadow Host clicks; no_claim=real Chrome layout geometry
+test('locateClickCentre accepts a Shadow Host element whose shadowRoot contains a child at the hit point', () => {
+  // Arrange: simulate a Shadow Host element where document.elementFromPoint returns the host
+  // and host.shadowRoot.elementFromPoint returns an inner <span>
+  const innerSpan = {
+    shadowRoot: null,
+    contains: () => false,
+  }
+  const shadowHost: Record<string, unknown> = {
+    isConnected: true,
+    scrollIntoView: () => undefined,
+    getClientRects: () => [{ x: 10, y: 10, width: 80, height: 30 }],
+    contains: (node: unknown) => node === shadowHost,
+    shadowRoot: {
+      elementFromPoint: () => innerSpan,
+    },
+  }
+  const previousDocument = (globalThis as Record<string, unknown>).document
+  ;(globalThis as Record<string, unknown>).document = {
+    elementFromPoint: () => shadowHost,
+  }
+  try {
+    // Act
+    const result = locateClickCentre.call(shadowHost as unknown as Element)
+
+    // Assert
+    assert.deepEqual(result, { ready: true, x: 50, y: 25 })
+  } finally {
+    if (previousDocument === undefined)
+      delete (globalThis as Record<string, unknown>).document
+    else (globalThis as Record<string, unknown>).document = previousDocument
+  }
+})
+
+// protects=reload action handles early pause (suspending deadline), load before frameNavigated, navigation away (SURFACE_LOST), and declared/undeclared dialogs after a prior pointer click; fails_when=early pause times out, reversed event order hangs, navigation away passes, or reload inherits a previous click's dialog setting; no_claim=real Chrome dialog rendering
+test('chromeExtensionActionExecutor reload handles early pause, load-before-frameNavigated, navigation away, and dialog rules', async (context) => {
+  // Case 1: Early pause before Page.reload returns + load arriving before frameNavigated
+  const reloadGate1 = defer<Record<string, unknown>>()
+  let commits1 = 0
+  const surface1 = fakeExtensionSurface({
+    'Page.getFrameTree': () => ({
+      frameTree: {
+        frame: { id: 'main-frame', loaderId: 'loader-1', url: HOST_URL },
+      },
+    }),
+    'Page.setLifecycleEventsEnabled': () => ({}),
+    'Page.reload': () => reloadGate1.promise,
+  })
+  const pauses1 = new ExtensionPauseSet()
+  const executor1 = createChromeExtensionActionExecutor({
+    cdp: surface1.connection,
+    surfaceSessionId: 'surface-session',
+    extensionId: EXTENSION_ID,
+    surfaceOrigin: 'http://127.0.0.1:41234',
+    surfaceUrl: HOST_URL,
+    allowShadowDom: true,
+    onDocumentReloadCommitted: () => {
+      commits1 += 1
+    },
+    pauseState: pauses1,
+    assertActionCurrent: () => {},
+    record: () => {},
+    roots: { storage: [], workspace: '/repo' },
+    stepTimeoutMs: 1_500,
+    returnBoundMs: 1_500,
+    settleMs: 10,
+  })
+  context.after(() => executor1.dispose())
+
+  const running1 = executor1.run({
+    index: 1,
+    title: 'Reload early pause',
+    kind: 'reload',
+    inputs: [],
+  })
+  await waitUntil(
+    () => surface1.methods().includes('Page.reload'),
+    'Page.reload dispatched',
+  )
+  // Open declared pause while Page.reload is still pending -> returns outcome 'paused'
+  pauses1.open({
+    sessionId: 'content-session',
+    threadId: 1,
+    context: 'content-script',
+    reason: 'breakpoint',
+    kind: 'declared',
+    stopIndex: 1,
+    status: 'captured',
+    pausedAtMs: 0,
+  })
+  const receipt1 = await running1
+  assert.equal(receipt1.outcome, 'paused')
+  // Resume pause, answer Page.reload, emit load BEFORE frameNavigated
+  pauses1.close('content-session', 1)
+  reloadGate1.resolve({})
+  surface1.emit(
+    'Page.lifecycleEvent',
+    { frameId: 'main-frame', loaderId: 'loader-2', name: 'load' },
+    'surface-session',
+  )
+  surface1.emit(
+    'Page.frameNavigated',
+    { frame: { id: 'main-frame', loaderId: 'loader-2', url: HOST_URL } },
+    'surface-session',
+  )
+  await receipt1.completed
+  assert.equal(commits1, 1)
+
+  // Case 2: Reload navigating away from host URL fails with SURFACE_LOST
+  const surface2 = fakeExtensionSurface({
+    'Page.getFrameTree': () => ({
+      frameTree: {
+        frame: { id: 'main-frame', loaderId: 'loader-1', url: HOST_URL },
+      },
+    }),
+    'Page.setLifecycleEventsEnabled': () => ({}),
+    'Page.reload': () => ({}),
+  })
+  const executor2 = createChromeExtensionActionExecutor({
+    cdp: surface2.connection,
+    surfaceSessionId: 'surface-session',
+    extensionId: EXTENSION_ID,
+    surfaceOrigin: 'http://127.0.0.1:41234',
+    surfaceUrl: HOST_URL,
+    allowShadowDom: true,
+    pauseState: new ExtensionPauseSet(),
+    assertActionCurrent: () => {},
+    record: () => {},
+    roots: { storage: [], workspace: '/repo' },
+    stepTimeoutMs: 1_500,
+    returnBoundMs: 1_500,
+    settleMs: 10,
+  })
+  context.after(() => executor2.dispose())
+
+  const running2 = executor2.run({
+    index: 1,
+    title: 'Reload navigates away',
+    kind: 'reload',
+    inputs: [],
+  })
+  await waitUntil(
+    () => surface2.methods().includes('Page.reload'),
+    'Page.reload sent for nav-away',
+  )
+  surface2.emit(
+    'Page.frameNavigated',
+    {
+      frame: {
+        id: 'main-frame',
+        loaderId: 'loader-2',
+        url: 'https://other.example/redirect',
+      },
+    },
+    'surface-session',
+  )
+  await assert.rejects(
+    async () => {
+      const r = await running2
+      await r.completed
+    },
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'SURFACE_LOST',
+  )
+
+  // Case 3: Declared dialog on reload is answered; undeclared dialog on next reload fails with DIALOG_UNDECLARED
+  const dialogHandled: Array<Record<string, unknown>> = []
+  const surface3 = fakeExtensionSurface({
+    'Page.getFrameTree': () => ({
+      frameTree: {
+        frame: { id: 'main-frame', loaderId: 'loader-1', url: HOST_URL },
+      },
+    }),
+    'Page.setLifecycleEventsEnabled': () => ({}),
+    'Page.handleJavaScriptDialog': (params) => {
+      dialogHandled.push(params)
+      return {}
+    },
+    'Page.reload': () => ({}),
+  })
+  const executor3 = createChromeExtensionActionExecutor({
+    cdp: surface3.connection,
+    surfaceSessionId: 'surface-session',
+    extensionId: EXTENSION_ID,
+    surfaceOrigin: 'http://127.0.0.1:41234',
+    surfaceUrl: HOST_URL,
+    allowShadowDom: true,
+    pauseState: new ExtensionPauseSet(),
+    assertActionCurrent: () => {},
+    record: () => {},
+    roots: { storage: [], workspace: '/repo' },
+    stepTimeoutMs: 1_500,
+    returnBoundMs: 1_500,
+    settleMs: 10,
+  })
+  context.after(() => executor3.dispose())
+
+  const declaredReload = executor3.run({
+    index: 1,
+    title: 'Reload with accept dialog',
+    kind: 'reload',
+    dialog: 'accept',
+    inputs: [],
+  })
+  await waitUntil(
+    () => surface3.methods().includes('Page.reload'),
+    'first reload sent',
+  )
+  surface3.emit(
+    'Page.javascriptDialogOpening',
+    { type: 'beforeunload', message: 'Leave?' },
+    'surface-session',
+  )
+  await waitUntil(() => dialogHandled.length === 1, 'dialog answered')
+  assert.equal(dialogHandled[0]?.accept, true)
+  surface3.emit(
+    'Page.frameNavigated',
+    { frame: { id: 'main-frame', loaderId: 'loader-2', url: HOST_URL } },
+    'surface-session',
+  )
+  surface3.emit(
+    'Page.lifecycleEvent',
+    { frameId: 'main-frame', loaderId: 'loader-2', name: 'load' },
+    'surface-session',
+  )
+  const declaredReceipt = await declaredReload
+  await declaredReceipt.completed
+
+  // Second reload omits dialog: an opening dialog must fail with DIALOG_UNDECLARED (never inherit click 1's accept)
+  const undeclaredReload = executor3.run({
+    index: 2,
+    title: 'Reload without dialog',
+    kind: 'reload',
+    inputs: [],
+  })
+  await waitUntil(
+    () => surface3.methods().filter((m) => m === 'Page.reload').length === 2,
+    'second reload sent',
+  )
+  surface3.emit(
+    'Page.javascriptDialogOpening',
+    { type: 'alert', message: 'Surprise' },
+    'surface-session',
+  )
+  await assert.rejects(
+    async () => {
+      const r = await undeclaredReload
+      await r.completed
+    },
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'DIALOG_UNDECLARED',
+  )
+})
+
+// protects=debugger edge cases: breakpoint reason 'removed' withdraws stop, setBreakpoints response clears withdrawal, firstUnboundRefusal scopes by context even with idle worker, worker-host end reports SERVICE_WORKER_NOT_ATTACHED before ready and SERVICE_WORKER_LOST after ready, terminated session mid-stackTrace opens no ghost pause, and release during secondary attach stops late worker-host children; fails_when=any of these edge cases leaks sessions or reports the wrong code; no_claim=real js-debug
+test('VscodeChromeExtensionDebugger handles removed breakpoints, setBreakpoints recovery, scoped refusals, worker-host loss, mid-stackTrace end, and late secondary attach', async (context) => {
+  // Sub-case A: reason 'removed' withdraws content-script stop; short wake bound fails with STOP_NOT_BOUND (even when worker is absent); setBreakpoints response clears withdrawal
+  const editorA = await extensionEditorHarness({
+    constants: { EXTENSION_WAKE_BOUND_MS: 80 },
+  })
+  const createdA = editorA.createDebugger(
+    [
+      { file: 'content.js', line: 2, context: 'content-script' },
+      { file: 'service-worker.js', line: 3, context: 'service-worker' },
+    ],
+    {
+      surface: {
+        kind: 'content-script',
+        path: 'codebook://content-script-host',
+      },
+      surfaceUrl: HOST_URL,
+      workerHostTargetId: 'helper-target',
+    },
+  )
+  context.after(async () => {
+    await createdA.debug.release()
+    await editorA.dispose()
+  })
+  const signalA = new AbortController().signal
+  const attachingA = createdA.debug.attach(signalA)
+  await until(() => editorA.started.length === 1)
+  const contentA = await editorA.addChild({ kind: 'page', id: 'cs-a' })
+  await until(() => editorA.started.length === 2)
+  const helperA = await editorA.addChild({
+    kind: 'page',
+    id: 'helper-a',
+    parent: editorA.session('worker-root-session'),
+  })
+  await attachingA
+  const workerA = await editorA.addChild({
+    kind: 'service_worker',
+    id: 'worker-a',
+    parent: helperA,
+  })
+  await createdA.debug.waitForWorker(signalA)
+  await createdA.debug.armStops(signalA)
+  createdA.debug.markReady()
+
+  // Idle out worker so entriesOf('worker').length === 0, then withdraw content-script stop via reason: 'removed'
+  editorA.adapter.end(workerA)
+  const contentBpIdA = editorA.adapterIdAt(contentA, 'content.js', 2)
+  editorA.adapter.breakpointNews(contentA, contentBpIdA, true, 2, 'removed')
+  await assert.rejects(
+    () => createdA.debug.ensureWorkerReady(signalA),
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'STOP_NOT_BOUND',
+  )
+
+  // Replacement setBreakpoints response re-verifies content-script stop without needing a breakpoint event
+  editorA.adapter.rebindFile(contentA, 'content.js')
+  const workerA2 = await editorA.addChild({
+    kind: 'service_worker',
+    id: 'worker-a2',
+    parent: helperA,
+  })
+  await createdA.debug.ensureWorkerReady(signalA)
+
+  // Terminating session while stackTrace is in flight must NOT open a ghost pause
+  const stGate = defer<void>()
+  editorA.holdStackTrace(stGate.promise)
+  editorA.adapter.stop(contentA, 'breakpoint', [contentBpIdA], {
+    file: editorA.path('content.js'),
+    line: 2,
+  })
+  await until(() =>
+    editorA.requests.some(
+      (r) => r.sessionId === contentA.id && r.command === 'stackTrace',
+    ),
+  )
+  editorA.adapter.end(contentA)
+  stGate.resolve()
+  await new Promise((r) => setTimeout(r, 20)) // gstack-timing-ok: allow in-flight stackTrace continuation microtasks to drain before asserting zero ghost pauses
+  assert.equal(createdA.debug.pauses().length, 0)
+  editorA.holdStackTrace(undefined)
+
+  // Ending worker-host AFTER ready fails with SERVICE_WORKER_LOST
+  editorA.adapter.end(helperA)
+  assert.equal(
+    createdA.failures.some((f) => f.code === 'SERVICE_WORKER_LOST'),
+    true,
+  )
+  void workerA2
+
+  // Sub-case B: Ending worker-host BEFORE ready fails with SERVICE_WORKER_NOT_ATTACHED
+  const editorB = await extensionEditorHarness()
+  const createdB = editorB.createDebugger(
+    [
+      { file: 'content.js', line: 2, context: 'content-script' },
+      { file: 'service-worker.js', line: 3, context: 'service-worker' },
+    ],
+    {
+      surface: {
+        kind: 'content-script',
+        path: 'codebook://content-script-host',
+      },
+      surfaceUrl: HOST_URL,
+      workerHostTargetId: 'helper-target',
+    },
+  )
+  context.after(async () => {
+    await createdB.debug.release()
+    await editorB.dispose()
+  })
+  const signalB = new AbortController().signal
+  const attachingB = createdB.debug.attach(signalB)
+  await until(() => editorB.started.length === 1)
+  await editorB.addChild({ kind: 'page', id: 'cs-b' })
+  await until(() => editorB.started.length === 2)
+  const helperB = await editorB.addChild({
+    kind: 'page',
+    id: 'helper-b',
+    parent: editorB.session('worker-root-session'),
+  })
+  await attachingB
+  editorB.adapter.end(helperB)
+  assert.equal(
+    createdB.failures.some((f) => f.code === 'SERVICE_WORKER_NOT_ATTACHED'),
+    true,
+  )
+
+  // Sub-case C: Release while secondary worker-host attach is pending still stops late worker-root & children
+  const editorC = await extensionEditorHarness()
+  const createdC = editorC.createDebugger(
+    [
+      { file: 'content.js', line: 2, context: 'content-script' },
+      { file: 'service-worker.js', line: 3, context: 'service-worker' },
+    ],
+    {
+      surface: {
+        kind: 'content-script',
+        path: 'codebook://content-script-host',
+      },
+      surfaceUrl: HOST_URL,
+      workerHostTargetId: 'helper-target',
+    },
+  )
+  context.after(async () => {
+    await createdC.debug.release()
+    await editorC.dispose()
+  })
+  const acC = new AbortController()
+  const attachingC = createdC.debug.attach(acC.signal)
+  await until(() => editorC.started.length === 1)
+  const secondAttachGate = defer<void>()
+  editorC.holdStartDebugging(secondAttachGate.promise)
+  await editorC.addChild({ kind: 'page', id: 'cs-c' })
+  await until(() => editorC.started.length === 2)
+  acC.abort()
+  const releasingC = createdC.debug.release()
+  await releasingC
+  secondAttachGate.resolve()
+  await attachingC.catch(() => undefined)
+  await until(() => editorC.stopped.includes('worker-root-session'))
+  assert.equal(editorC.stopped.includes('worker-root-session'), true)
+})
+
+// protects=OwnedChromeExtensionRun fails fast on setup-time surface/worker-host disappearance and records post-reload pinCaptureFailed even when a pause continues before capture returns; fails_when=setup loss hangs until timeout or continued post-reload pause omits EXTENSION_HISTORY_PINNED_FRAME_MISSING; no_claim=real Chrome
+test('OwnedChromeExtensionRun handles setup surface/helper loss and post-reload early-continue pin failure', async () => {
+  const makeContentResolved = () => ({
+    ...resolvedHarnessRun({
+      surface: {
+        kind: 'content-script' as const,
+        path: 'codebook://content-script-host',
+      },
+      stops: [
+        {
+          index: 1,
+          path: 'content.js',
+          absolutePath: '/repo/extension/content.js',
+          line: 2,
+          context: 'content-script' as const,
+          sha256: 'aa',
+        },
+        {
+          index: 2,
+          path: 'worker.js',
+          absolutePath: '/repo/extension/worker.js',
+          line: 5,
+          context: 'service-worker' as const,
+          sha256: 'bb',
+        },
+      ],
+      clicks: [
+        {
+          index: 1,
+          title: 'Reload',
+          kind: 'reload' as const,
+          inputs: [],
+        },
+      ],
+    }),
+    hostPage: {
+      kind: 'built-in' as const,
+      hostname: '127.0.0.1' as const,
+      pathname: '/index.html',
+    },
+  })
+
+  // Case 1: workerHostTargetId destroyed during attach -> SERVICE_WORKER_NOT_ATTACHED
+  const attachGate1 = defer<void>()
+  const harness1 = createRunHarness({
+    resolved: makeContentResolved(),
+    workerHostTargetId: 'helper-target-1',
+    attachGate: attachGate1.promise,
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  const prep1 = harness1.run.prepare()
+  await waitUntil(
+    () => harness1.log.includes('debugger.attach'),
+    'attach began',
+  )
+  harness1.surface.emit('Target.targetDestroyed', {
+    targetId: 'helper-target-1',
+  })
+  attachGate1.resolve()
+  await prep1.catch(() => undefined)
+  assert.equal(
+    harness1.run.view().runFailure?.code,
+    'SERVICE_WORKER_NOT_ATTACHED',
+  )
+
+  // Case 2: surface destroyed during attach -> SURFACE_NOT_ATTACHED
+  const attachGate2 = defer<void>()
+  const harness2 = createRunHarness({
+    resolved: makeContentResolved(),
+    attachGate: attachGate2.promise,
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  const prep2 = harness2.run.prepare()
+  await waitUntil(
+    () => harness2.log.includes('debugger.attach'),
+    'attach 2 began',
+  )
+  harness2.surface.emit('Target.targetDestroyed', {
+    targetId: 'surface-target',
+  })
+  attachGate2.resolve()
+  await prep2.catch(() => undefined)
+  assert.equal(harness2.run.view().runFailure?.code, 'SURFACE_NOT_ATTACHED')
+
+  // Case 3: workerHostTargetId destroyed AFTER ready -> SERVICE_WORKER_LOST
+  const harness3 = createRunHarness({
+    resolved: makeContentResolved(),
+    workerHostTargetId: 'helper-target-3',
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  await harness3.run.prepare()
+  harness3.surface.emit('Target.targetDestroyed', {
+    targetId: 'helper-target-3',
+  })
+  await waitUntil(
+    () => harness3.run.view().phase === 'failed',
+    'run fails on live helper loss',
+  )
+  assert.equal(harness3.run.view().runFailure?.code, 'SERVICE_WORKER_LOST')
+})
+
+// protects=format 3 replay never leaks gen-1 stream frames onto post-reload pause-open, pause-close, or result (including equal-timeMs tie-break and late gen-1 frames), format 2/3 surface cross-checks reject mismatches, journal rules reject pause-open context mismatch, and help exposes contentScript + CONTENT_SCRIPT_MINIMUM_API; fails_when=pre-reload pixels appear on post-reload moments or invalid headers/journals pass; no_claim=webview pixel rendering
+test('format 3 replay tie-breaking, late gen-1 isolation, strict schema/journal rules, and chromeExtensionHelp.contentScript', async (context) => {
+  // 1. Format 2 rejects content-script and format 3 rejects popup
+  const base = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  assert.throws(() =>
+    parseExtensionHistoryHeader({
+      ...base,
+      formatVersion: 2,
+      build: { tool: 'wxt', version: '0.21.5' },
+      surface: {
+        kind: 'content-script',
+        path: 'codebook://content-script-host',
+      },
+      declaredStops: [
+        { index: 1, path: 'content.js', line: 2, context: 'content-script' },
+      ],
+    }),
+  )
+  assert.throws(() =>
+    parseExtensionHistoryHeader({
+      ...base,
+      formatVersion: 3,
+      surface: { kind: 'popup', path: 'popup.html' },
+    }),
+  )
+
+  // 2. Journal rules reject pause-open whose context disagrees with header.declaredStops
+  const format3Header = parseExtensionHistoryHeader({
+    ...base,
+    formatVersion: 3,
+    surface: { kind: 'content-script', path: 'codebook://content-script-host' },
+    declaredStops: [
+      { index: 1, path: 'content.js', line: 2, context: 'content-script' },
+    ],
+  })
+  const progress = newExtensionJournalProgress()
+  assert.throws(
+    () =>
+      acceptExtensionHistoryEntry(
+        progress,
+        {
+          type: 'pause-open',
+          sequence: 1,
+          elapsedMs: 10,
+          pauseId: 'p1',
+          generation: 1,
+          context: 'service-worker',
+          stopIndex: 1,
+          targetUrl: HOST_URL,
+          workerGeneration: 1,
+          documentGeneration: 1,
+        },
+        format3Header,
+      ),
+    /context/i,
+  )
+
+  // 3. Equal-timeMs tie-break (gen-1 frame sequence > gen-2 pause-open sequence) and late gen-1 frame:
+  //    neither pause-open, pause-close, nor result may show the gen-1 frame
+  const model = buildExtensionReplayModel({
+    header: format3Header,
+    status: 'partial',
+    entries: [
+      {
+        type: 'pause-open',
+        sequence: 1,
+        elapsedMs: 100,
+        pauseId: 'p-gen2',
+        generation: 1,
+        context: 'content-script',
+        stopIndex: 1,
+        targetUrl: HOST_URL,
+        workerGeneration: 0,
+        documentGeneration: 2,
+      },
+      {
+        type: 'frame',
+        sequence: 2,
+        elapsedMs: 100,
+        kind: 'stream',
+        hash: '1'.repeat(64),
+        byteLength: 24,
+        width: 320,
+        height: 200,
+        capturedAtMs: 100,
+        documentGeneration: 1,
+      },
+      {
+        type: 'frame',
+        sequence: 3,
+        elapsedMs: 105,
+        kind: 'stream',
+        hash: '2'.repeat(64),
+        byteLength: 24,
+        width: 320,
+        height: 200,
+        capturedAtMs: 105,
+        documentGeneration: 1,
+      },
+      {
+        type: 'pause-close',
+        sequence: 4,
+        elapsedMs: 110,
+        pauseId: 'p-gen2',
+        reason: 'continue',
+      },
+      {
+        type: 'result',
+        sequence: 5,
+        elapsedMs: 120,
+        outcome: 'changed',
+        before: { value: 'a' },
+        after: { value: 'b' },
+      },
+    ],
+  })
+  const pauseOpenMoment = model.moments.find(
+    (m) => m.event.type === 'pause-open',
+  )
+  const pauseCloseMoment = model.moments.find(
+    (m) => m.event.type === 'pause-close',
+  )
+  const resultMoment = model.moments.find((m) => m.event.type === 'result')
+  assert.deepEqual(pauseOpenMoment?.frame, { state: 'none' })
+  assert.deepEqual(pauseCloseMoment?.frame, { state: 'none' })
+  assert.deepEqual(resultMoment?.frame, { state: 'none' })
+
+  // 4. Recorder keeps a pause's original documentGeneration on a late pin after documentCommitted()
+  const { store } = await openExtensionStore(context)
+  const pinInput = {
+    ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
+    surface: {
+      kind: 'content-script' as const,
+      path: 'codebook://content-script-host',
+    },
+    declaredStops: [
+      { index: 1, path: 'content.js', line: 2, context: 'content-script' },
+    ],
+  }
+  const begun = await ChromeExtensionHistoryRecorder.begin({
+    start: () => store.start(pinInput),
+    describeCause: String,
+    summarize: async () => undefined,
+  })
+  assert.ok('recorder' in begun)
+  begun.recorder.pauseOpened({
+    pauseId: 'p-late-pin',
+    generation: 1,
+    context: 'content-script',
+    stopIndex: 1,
+    targetUrl: HOST_URL,
+    workerGeneration: 0,
+  })
+  begun.recorder.documentCommitted()
+  begun.recorder.pinned(
+    'p-late-pin',
+    pngOf(320, 200, 'gen1-pin').toString('base64'),
+  )
+  begun.recorder.pauseClosed('p-late-pin', 'continue')
+  await begun.recorder.seal({}, 5_000)
+  const readBack = await store.read(pinInput.studyId)
+  const pinEntry = readBack.entries.find(
+    (e) => e.type === 'frame' && e.kind === 'pin',
+  )
+  assert.equal(
+    pinEntry?.type === 'frame' ? pinEntry.documentGeneration : undefined,
+    1,
+  )
+
+  // 5. Help surface exposes contentScript section and CONTENT_SCRIPT_MINIMUM_API
+  const help = chromeExtensionHelp()
+  assert.equal(CONTENT_SCRIPT_MINIMUM_API, '1.57')
+  assert.ok(help.contentScript.when.includes('1.57'))
+  assert.ok(help.contentScript.hostPage.length >= 4)
+  assert.ok(help.contentScript.actionsAndObservation.length >= 3)
+  assert.ok(help.contentScript.serviceWorker.includes('manifest.json'))
 })
 
 async function until(check: () => boolean): Promise<void> {

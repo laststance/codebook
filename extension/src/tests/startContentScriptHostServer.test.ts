@@ -99,7 +99,12 @@ test('startContentScriptHostServer serves built-in HTML, enforces Host header, a
 test('startContentScriptHostServer serves pinned custom HTML bytes and confines sibling assets', async (context) => {
   // Arrange
   const root = await mkdtemp(join(tmpdir(), 'codebook-cs-host-'))
-  context.after(() => removeTestFolder(root))
+  let server:
+    Awaited<ReturnType<typeof startContentScriptHostServer>> | undefined
+  context.after(async () => {
+    if (server !== undefined) await server.close()
+    await removeTestFolder(root)
+  })
   const fixturesDir = join(root, 'fixtures')
   await mkdir(fixturesDir, { recursive: true })
   const pageFile = join(fixturesDir, 'host.html')
@@ -108,33 +113,54 @@ test('startContentScriptHostServer serves pinned custom HTML bytes and confines 
     'utf8',
   )
   await writeFile(pageFile, pinnedBytes)
+  await symlink(pageFile, join(fixturesDir, 'alias-host.html'))
   await writeFile(join(fixturesDir, 'style.css'), 'body { color: green; }')
   await writeFile(join(fixturesDir, '.env'), 'SECRET=1')
   await writeFile(join(root, 'secret.txt'), 'OUTSIDE')
   await symlink(join(root, 'secret.txt'), join(fixturesDir, 'escape.txt'))
 
-  const server = await startContentScriptHostServer({
+  server = await startContentScriptHostServer({
     kind: 'file',
     hostname: '127.0.0.1',
-    pathname: '/fixtures/host.html',
+    pathname: '/fixtures/alias%20host.html',
     pageRoot: fixturesDir,
     absolutePath: pageFile,
     bytes: pinnedBytes,
   })
-  context.after(() => server.close())
 
-  // Mutate the file on disk after startup to prove pinned bytes are served verbatim.
+  // Mutate the file on disk after startup to prove pinned bytes are served verbatim (even via alias).
   await writeFile(pageFile, '<!doctype html><html><body>Mutated</body></html>')
 
   // Act
   const pageRes = await rawGet(
     server.port,
-    '/fixtures/host.html',
+    '/fixtures/alias%20host.html',
+    `127.0.0.1:${server.port}`,
+  )
+  const symlinkAliasRes = await rawGet(
+    server.port,
+    '/fixtures/alias-host.html',
     `127.0.0.1:${server.port}`,
   )
   const cssRes = await rawGet(
     server.port,
     '/fixtures/style.css',
+    `127.0.0.1:${server.port}`,
+  )
+  const cssHeadRes = await rawGet(
+    server.port,
+    '/fixtures/style.css',
+    `127.0.0.1:${server.port}`,
+    'HEAD',
+  )
+  const badPercentRes = await rawGet(
+    server.port,
+    '/fixtures/%ZZ',
+    `127.0.0.1:${server.port}`,
+  )
+  const nulByteRes = await rawGet(
+    server.port,
+    '/fixtures/style.css%00.html',
     `127.0.0.1:${server.port}`,
   )
   const dotfileRes = await rawGet(
@@ -160,9 +186,17 @@ test('startContentScriptHostServer serves pinned custom HTML bytes and confines 
 
   // Assert
   assert.equal(pageRes.status, 200)
+  assert.match(pageRes.contentType ?? '', /text\/html/)
   assert.equal(pageRes.body, pinnedBytes.toString('utf8'))
+  assert.equal(symlinkAliasRes.status, 200)
+  assert.equal(symlinkAliasRes.body, pinnedBytes.toString('utf8'))
   assert.equal(cssRes.status, 200)
+  assert.match(cssRes.contentType ?? '', /text\/css/)
   assert.equal(cssRes.body, 'body { color: green; }')
+  assert.equal(cssHeadRes.status, 200)
+  assert.equal(cssHeadRes.body, '')
+  assert.equal(badPercentRes.status, 400)
+  assert.equal(nulByteRes.status, 400)
   assert.equal(dotfileRes.status, 403)
   assert.equal(traversalRes.status, 403)
   assert.equal(symlinkEscapeRes.status, 403)
@@ -204,7 +238,7 @@ test('startContentScriptHostServer rolls back the IPv4 listener when the localho
 })
 
 // protects=closing a localhost host server closes both IPv4 and IPv6 forwarder handles; fails_when=the forwarder close hook is skipped; no_claim=real ::1 forwarding
-test('startContentScriptHostServer closes the localhost IPv6 forwarder alongside the IPv4 server', async () => {
+test('startContentScriptHostServer closes the localhost IPv6 forwarder alongside the IPv4 server', async (context) => {
   // Arrange
   let forwarderClosed = 0
   let forwardedPort = 0
@@ -223,6 +257,7 @@ test('startContentScriptHostServer closes the localhost IPv6 forwarder alongside
       }
     },
   )
+  context.after(() => server.close())
 
   // Act
   const res = await rawGet(
@@ -239,4 +274,62 @@ test('startContentScriptHostServer closes the localhost IPv6 forwarder alongside
   assert.equal(res.status, 200)
   assert.equal(forwarderClosed, 1)
   assert.equal(server.isRunning(), false)
+})
+
+// protects=bounded ephemeral port retry recovers from transient ::1 EADDRINUSE collisions and bound-URL mismatches without leaking previous IPv4 ports, and emits non-Next.js cause wording on final failure; fails_when=a single ::1 collision fails start or an earlier port stays open; no_claim=real OS IPv6 collision timing
+test('startContentScriptHostServer retries bounded ephemeral ports on ::1 EADDRINUSE and matchesBoundUrl exclusion', async (context) => {
+  // Arrange
+  const triedPorts: number[] = []
+  let boundChecks = 0
+  let attempts = 0
+  const server = await startContentScriptHostServer(
+    {
+      kind: 'built-in',
+      hostname: 'localhost',
+      pathname: '/index.html',
+      matchesBoundUrl: () => {
+        boundChecks += 1
+        // Reject the first bound port to verify matchesBoundUrl retry before forwarder starts
+        return boundChecks > 1
+      },
+    },
+    async (port) => {
+      attempts += 1
+      triedPorts.push(port)
+      if (attempts === 1) {
+        const collision = new Error(
+          'listen EADDRINUSE ::1',
+        ) as NodeJS.ErrnoException
+        collision.code = 'EADDRINUSE'
+        throw collision
+      }
+      return { close: async () => undefined }
+    },
+  )
+  context.after(() => server.close())
+
+  // Assert: boundChecks ran 3 times (1 matchesBoundUrl reject + 1 ::1 EADDRINUSE + 1 success)
+  assert.equal(boundChecks, 3)
+  assert.equal(attempts, 2)
+  assert.equal(server.isRunning(), true)
+  await assert.rejects(
+    () => rawGet(triedPorts[0]!, '/index.html', `127.0.0.1:${triedPorts[0]}`),
+    /ECONNREFUSED/,
+  )
+
+  // Persistent matchesBoundUrl rejection refuses cleanly without Next.js wording
+  await assert.rejects(
+    () =>
+      startContentScriptHostServer({
+        kind: 'built-in',
+        hostname: '127.0.0.1',
+        pathname: '/index.html',
+        matchesBoundUrl: () => false,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUNTIME_FAILED' &&
+      !/Next\.js/i.test(error.message) &&
+      !/Next\.js/i.test(error.causeDetail ?? ''),
+  )
 })
