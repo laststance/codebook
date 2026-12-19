@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +24,12 @@ function rawGet(
   path: string,
   hostHeader: string,
   method = 'GET',
-): Promise<{ status: number; body: string; contentType: string | undefined }> {
+): Promise<{
+  status: number
+  body: string
+  contentType: string | undefined
+  contentLength: string | undefined
+}> {
   return new Promise((resolve, reject) => {
     const req = httpRequest(
       {
@@ -34,6 +47,7 @@ function rawGet(
             status: res.statusCode ?? 0,
             body: Buffer.concat(chunks).toString('utf8'),
             contentType: res.headers['content-type'],
+            contentLength: res.headers['content-length'],
           })
         })
       },
@@ -98,7 +112,9 @@ test('startContentScriptHostServer serves built-in HTML, enforces Host header, a
 // protects=custom pagePath serves exact pinned bytes even if the disk file changes later, serves confined sibling assets under the page directory, and blocks dotfiles and parent/symlink escapes; fails_when=unpinned disk bytes leak, sibling assets 404, or dotfiles/escaped files are served; no_claim=Chrome CSS loading
 test('startContentScriptHostServer serves pinned custom HTML bytes and confines sibling assets', async (context) => {
   // Arrange
-  const root = await mkdtemp(join(tmpdir(), 'codebook-cs-host-'))
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-cs-host-')),
+  )
   let server:
     Awaited<ReturnType<typeof startContentScriptHostServer>> | undefined
   context.after(async () => {
@@ -333,4 +349,92 @@ test('startContentScriptHostServer retries bounded ephemeral ports on ::1 EADDRI
       !/Next\.js/i.test(error.message) &&
       !/Next\.js/i.test(error.causeDetail ?? ''),
   )
+})
+
+// protects=sibling GET streams omit fixed Content-Length while HEAD and pinned HTML keep it, and replacing pageRoot with an outside symlink aborts startup and blocks live sibling reads; fails_when=sibling GET declares stale Content-Length or swapped pageRoot serves outside files; no_claim=kernel openat2
+test('startContentScriptHostServer streams sibling GET without fixed Content-Length and rejects swapped pageRoot symlinks', async (context) => {
+  // Arrange
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-cs-root-guard-')),
+  )
+  const outside = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-cs-outside-')),
+  )
+  let server:
+    Awaited<ReturnType<typeof startContentScriptHostServer>> | undefined
+  context.after(async () => {
+    if (server !== undefined) await server.close()
+    await removeTestFolder(root)
+    await removeTestFolder(outside)
+  })
+  const fixturesDir = join(root, 'fixtures')
+  await mkdir(fixturesDir, { recursive: true })
+  const pageFile = join(fixturesDir, 'host.html')
+  const pinnedBytes = Buffer.from('<!doctype html><body>Pinned</body>', 'utf8')
+  await writeFile(pageFile, pinnedBytes)
+  await writeFile(join(fixturesDir, 'style.css'), 'body { color: red; }\n')
+  await writeFile(join(outside, 'secret.txt'), 'OUTSIDE_SECRET')
+
+  // Act 1: Startup with live sibling GET vs HEAD headers
+  server = await startContentScriptHostServer({
+    kind: 'file',
+    hostname: '127.0.0.1',
+    pathname: '/fixtures/host.html',
+    pageRoot: fixturesDir,
+    absolutePath: pageFile,
+    bytes: pinnedBytes,
+  })
+  const hostGet = await rawGet(
+    server.port,
+    '/fixtures/host.html',
+    `127.0.0.1:${server.port}`,
+  )
+  const cssGet = await rawGet(
+    server.port,
+    '/fixtures/style.css',
+    `127.0.0.1:${server.port}`,
+  )
+  const cssHead = await rawGet(
+    server.port,
+    '/fixtures/style.css',
+    `127.0.0.1:${server.port}`,
+    'HEAD',
+  )
+
+  // Assert 1: Pinned HTML and sibling HEAD keep Content-Length; sibling GET streams without fixed Content-Length
+  assert.equal(hostGet.contentLength, String(pinnedBytes.byteLength))
+  assert.equal(cssGet.status, 200)
+  assert.equal(cssGet.body, 'body { color: red; }\n')
+  assert.equal(cssGet.contentLength, undefined)
+  assert.equal(cssHead.status, 200)
+  assert.equal(
+    cssHead.contentLength,
+    String(Buffer.byteLength('body { color: red; }\n')),
+  )
+
+  // Act 2: Replace fixturesDir with a symlink pointing outside the repository -> live request returns 403 and new startup aborts
+  const movedDir = join(root, 'fixtures-moved')
+  await rename(fixturesDir, movedDir)
+  await symlink(outside, fixturesDir)
+  const escaped = await rawGet(
+    server.port,
+    '/fixtures/secret.txt',
+    `127.0.0.1:${server.port}`,
+  )
+  assert.equal(escaped.status, 403)
+  await assert.rejects(
+    () =>
+      startContentScriptHostServer({
+        kind: 'file',
+        hostname: '127.0.0.1',
+        pathname: '/fixtures/host.html',
+        pageRoot: fixturesDir,
+        absolutePath: pageFile,
+        bytes: pinnedBytes,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'RUNTIME_FAILED',
+  )
+  await rm(fixturesDir, { force: true })
+  await rename(movedDir, fixturesDir)
 })

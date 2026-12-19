@@ -51,12 +51,14 @@ export function contentTypeOfPath(path: string): string {
 }
 
 /**
- * Tells whether a `Host` header names the loopback server itself.
- * Called by {@link answerStaticPageRequest} to refuse a request a rebinding page sent under another name.
+ * Tells whether a `Host` header names the loopback server itself (defending against DNS rebinding).
+ * Triggered on every incoming HTTP request; called by {@link answerStaticPageRequest} and {@link startContentScriptHostServer}.
  * @param host - The request's `Host` header.
  * @param port - The port the server listens on.
  * @returns `true` only for `127.0.0.1:<port>` or `localhost:<port>`.
- * @example isLoopbackHost('localhost:4310', 4310) // => true
+ * @example
+ * isLoopbackHost('localhost:4310', 4310) // => true
+ * isLoopbackHost('evil.example:4310', 4310) // => false
  */
 export function isLoopbackHost(
   host: string | undefined,
@@ -68,11 +70,13 @@ export function isLoopbackHost(
 }
 
 /**
- * Tells whether a path has a segment starting with a dot, splitting on `/` and `\`.
- * Called by {@link answerStaticPageRequest} on the requested path and on the resolved real path.
+ * Tells whether a path has a segment starting with a dot, splitting on `/` and `\` so hidden files like `.git` or `.env` stay unreachable.
+ * Triggered on every request path and resolved relative path; called by {@link answerStaticPageRequest} and {@link startContentScriptHostServer}.
  * @param path - A decoded request path or a folder-relative real path.
  * @returns `true` when any segment starts with `.`.
- * @example hasDotSegment('/sub\\.env') // => true
+ * @example
+ * hasDotSegment('/sub\\.env') // => true
+ * hasDotSegment('/fixtures/host.html') // => false
  */
 export function hasDotSegment(path: string): boolean {
   return path.split(/[\\/]/).some((segment) => segment.startsWith('.'))
@@ -149,7 +153,16 @@ export type StaticPageServer = {
   close(): Promise<void>
 }
 
-/** Binds an HTTP server to an ephemeral port on `127.0.0.1` and resolves when listening. */
+/**
+ * Binds an HTTP server to an ephemeral port on `127.0.0.1` and resolves once listening.
+ * Triggered at server startup; called by {@link startStaticPageServer} and {@link startContentScriptHostServer}. The caller reads the bound port from `server.address()` and owns closing the server.
+ * @param server - An unbound Node HTTP server.
+ * @returns Resolves when the server is listening; rejects on bind error.
+ * @example
+ * const server = createServer(handler)
+ * await listenLoopbackServer(server)
+ * const addr = server.address() // read bound port, then call server.close() on teardown
+ */
 export function listenLoopbackServer(server: Server): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     server.once('error', reject)

@@ -60,6 +60,7 @@ import {
 } from './utils/chromeExtensionHistoryFixture'
 import {
   createRunHarness,
+  manualClock,
   resolvedHarnessRun,
 } from './utils/chromeExtensionRunHarness'
 import { defer } from './utils/defer'
@@ -963,8 +964,9 @@ test('OwnedChromeExtensionRun closes the content-script host server even when br
     timings: { boundMs: 80, readTimeoutMs: 80, settleMs: 10 },
     surfaceAnswers: {
       'Runtime.evaluate': (params) =>
-        params.expression === 'document.readyState'
-          ? { result: { value: 'complete' } }
+        params.expression ===
+        '({ readyState: document.readyState, href: location.href })'
+          ? { result: { value: { readyState: 'complete', href: HOST_URL } } }
           : { result: { value: { text: 'ready' } } },
     },
     startHostPageServer: async () => ({
@@ -1988,10 +1990,12 @@ test('OwnedChromeExtensionRun handles setup surface/helper loss and post-reload 
 
   // Case 1: workerHostTargetId destroyed during attach -> SERVICE_WORKER_NOT_ATTACHED
   const attachGate1 = defer<void>()
+  const timers1 = manualClock()
   const harness1 = createRunHarness({
     resolved: makeContentResolved(),
     workerHostTargetId: 'helper-target-1',
     attachGate: attachGate1.promise,
+    clock: timers1.clock,
     startHostPageServer: async () => ({
       origin: 'http://127.0.0.1:41234',
       url: HOST_URL,
@@ -2000,26 +2004,41 @@ test('OwnedChromeExtensionRun handles setup surface/helper loss and post-reload 
       close: async () => undefined,
     }),
   })
-  const prep1 = harness1.run.prepare()
-  await waitUntil(
-    () => harness1.log.includes('debugger.attach'),
-    'attach began',
-  )
-  harness1.surface.emit('Target.targetDestroyed', {
-    targetId: 'helper-target-1',
-  })
-  attachGate1.resolve()
-  await prep1.catch(() => undefined)
-  assert.equal(
-    harness1.run.view().runFailure?.code,
-    'SERVICE_WORKER_NOT_ATTACHED',
-  )
+  const prep1 = harness1.run.prepare().catch(() => undefined)
+  try {
+    await waitUntil(
+      () => harness1.log.includes('debugger.attach'),
+      'attach began',
+    )
+    harness1.surface.emit('Target.targetDestroyed', {
+      targetId: 'helper-target-1',
+    })
+    // Fire the stop bound while attach is still pending so deferred loss handling cannot pass.
+    await waitUntil(
+      () => timers1.pendingDelays().includes(10_000),
+      'stop bound armed on helper loss while attach pending',
+    )
+    timers1.fire(10_000)
+    await waitUntil(
+      () => harness1.run.view().phase === 'failed',
+      'run fails before attach settles',
+    )
+    assert.equal(
+      harness1.run.view().runFailure?.code,
+      'SERVICE_WORKER_NOT_ATTACHED',
+    )
+  } finally {
+    attachGate1.resolve()
+    await prep1
+  }
 
   // Case 2: surface destroyed during attach -> SURFACE_NOT_ATTACHED
   const attachGate2 = defer<void>()
+  const timers2 = manualClock()
   const harness2 = createRunHarness({
     resolved: makeContentResolved(),
     attachGate: attachGate2.promise,
+    clock: timers2.clock,
     startHostPageServer: async () => ({
       origin: 'http://127.0.0.1:41234',
       url: HOST_URL,
@@ -2028,17 +2047,29 @@ test('OwnedChromeExtensionRun handles setup surface/helper loss and post-reload 
       close: async () => undefined,
     }),
   })
-  const prep2 = harness2.run.prepare()
-  await waitUntil(
-    () => harness2.log.includes('debugger.attach'),
-    'attach 2 began',
-  )
-  harness2.surface.emit('Target.targetDestroyed', {
-    targetId: 'surface-target',
-  })
-  attachGate2.resolve()
-  await prep2.catch(() => undefined)
-  assert.equal(harness2.run.view().runFailure?.code, 'SURFACE_NOT_ATTACHED')
+  const prep2 = harness2.run.prepare().catch(() => undefined)
+  try {
+    await waitUntil(
+      () => harness2.log.includes('debugger.attach'),
+      'attach 2 began',
+    )
+    harness2.surface.emit('Target.targetDestroyed', {
+      targetId: 'surface-target',
+    })
+    await waitUntil(
+      () => timers2.pendingDelays().includes(10_000),
+      'stop bound armed on surface loss while attach pending',
+    )
+    timers2.fire(10_000)
+    await waitUntil(
+      () => harness2.run.view().phase === 'failed',
+      'run 2 fails before attach settles',
+    )
+    assert.equal(harness2.run.view().runFailure?.code, 'SURFACE_NOT_ATTACHED')
+  } finally {
+    attachGate2.resolve()
+    await prep2
+  }
 
   // Case 3: workerHostTargetId destroyed AFTER ready -> SERVICE_WORKER_LOST
   const harness3 = createRunHarness({
@@ -2989,8 +3020,9 @@ test('content-script executor and OwnedChromeExtensionRun handle pointer reload 
     timings: { boundMs: 120, pollMs: 15, readTimeoutMs: 80, settleMs: 10 },
     surfaceAnswers: {
       'Runtime.evaluate': (params) =>
-        params.expression === 'document.readyState'
-          ? { result: { value: 'loading' } }
+        params.expression ===
+        '({ readyState: document.readyState, href: location.href })'
+          ? { result: { value: { readyState: 'loading', href: HOST_URL } } }
           : { result: { value: true } },
     },
     startHostPageServer: async () => ({
@@ -3349,6 +3381,665 @@ test('format-3 replay clears gen-1 frames on gen-2 result, keeps equal-timeMs co
       ),
     /documentGeneration/,
   )
+})
+
+// protects=CodeRabbit PR #471 regression guard covering reload failure guidance, non-blank initial load wait, multi-provider bound-URL validation, loopback host fallback on bind failure, non-regular pagePath refusal, pinned-hash conflict detection, fieldset-disabled input refusal, reload pause-sync race/timeout/stop bounds, and cross-generation replay eviction; fails_when=any of these edge races, security guards, or replay isolation invariants regress; no_claim=real Chrome CDP transport
+test('CodeRabbit PR #471 regressions: resolver, host fallback, reload sync, replay eviction, and fieldset-disabled checks', async (context) => {
+  // 1. Reload pre-dispatch failure advises starting a new run while keeping Side effects: none
+  const reloadFailSurface = fakeExtensionSurface({
+    'Page.setLifecycleEventsEnabled': () => {
+      throw new Error('lifecycle unavailable')
+    },
+  })
+  const reloadFailExecutor = createChromeExtensionActionExecutor({
+    cdp: reloadFailSurface.connection,
+    surfaceSessionId: 'surface-session',
+    extensionId: EXTENSION_ID,
+    surfaceOrigin: 'http://127.0.0.1:41234',
+    surfaceUrl: HOST_URL,
+    allowShadowDom: true,
+    pauseState: new ExtensionPauseSet(),
+    assertActionCurrent: () => undefined,
+    record: () => undefined,
+    roots: { storage: [], workspace: '/repo' },
+    stepTimeoutMs: 1_000,
+    returnBoundMs: 1_000,
+    settleMs: 10,
+  })
+  await assert.rejects(
+    () =>
+      reloadFailExecutor.run({
+        index: 1,
+        title: 'Reload host',
+        kind: 'reload',
+        inputs: [],
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUNTIME_FAILED' &&
+      /Start a new run/.test(error.recoveryOverride ?? '') &&
+      /Side effects: none\./.test(error.recoveryOverride ?? ''),
+  )
+  reloadFailExecutor.dispose()
+
+  // 2. matchesBoundUrl rejects a port matching only an unrelated all-ports entry when declared stops live in port-scoped provider entries
+  const multiProviderRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Multi Provider Ext',
+      version: '1.0.0',
+      content_scripts: [
+        {
+          matches: ['http://127.0.0.1/*'],
+          include_globs: ['http://127.0.0.1:5????/*'],
+          js: ['content.js'],
+        },
+        {
+          matches: ['http://127.0.0.1/*'],
+          include_globs: ['http://127.0.0.1:6????/*'],
+          js: ['content.js'],
+        },
+        {
+          matches: ['http://127.0.0.1/*'],
+          js: ['other.js'],
+        },
+      ],
+    },
+    {
+      'ext/content.js': 'const x = 1\nconsole.log(x)\n',
+      'ext/other.js': 'console.log("other")\n',
+    },
+  )
+  const multiProviderResolved = await resolveChromeExtensionRun({
+    repositoryRoot: multiProviderRepo,
+    configuration: parseChromeExtensionConfiguration(
+      baseContentScriptConfig({
+        acknowledgedPermissions: ['http://127.0.0.1/*'],
+      }),
+    ),
+  })
+  assert.equal(
+    multiProviderResolved.hostPage?.matchesBoundUrl?.(
+      new URL('http://127.0.0.1:49152/index.html'),
+    ),
+    false,
+  )
+  assert.equal(
+    multiProviderResolved.hostPage?.matchesBoundUrl?.(
+      new URL('http://127.0.0.1:55000/index.html'),
+    ),
+    true,
+  )
+  assert.equal(
+    multiProviderResolved.hostPage?.matchesBoundUrl?.(
+      new URL('http://127.0.0.1:61234/index.html'),
+    ),
+    true,
+  )
+
+  // 3. Loopback host fallback tries localhost when 127.0.0.1 cannot bind an eligible port, adopting localhost's hostPage/stops/pinnedHashes
+  const fallbackRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Fallback Host Ext',
+      version: '1.0.0',
+      content_scripts: [
+        {
+          matches: ['http://127.0.0.1/*'],
+          include_globs: ['http://127.0.0.1:49999/*'],
+          js: ['content.js'],
+        },
+        {
+          matches: ['http://localhost/*'],
+          js: ['content.js'],
+        },
+      ],
+    },
+    {
+      'ext/content.js': 'const x = 1\nconsole.log(x)\n',
+    },
+  )
+  const fallbackDecl = await resolveChromeExtensionRun({
+    repositoryRoot: fallbackRepo,
+    configuration: parseChromeExtensionConfiguration(
+      baseContentScriptConfig({
+        acknowledgedPermissions: ['http://127.0.0.1/*', 'http://localhost/*'],
+      }),
+    ),
+  })
+  assert.equal(fallbackDecl.hostCandidates?.length, 2)
+  const triedHosts: string[] = []
+  const fallbackHarness = createRunHarness({
+    resolved: {
+      ...fallbackDecl,
+      surfaceUrl: 'http://localhost:41234/index.html',
+    },
+    startHostPageServer: async (hostPage) => {
+      triedHosts.push(hostPage.hostname)
+      if (hostPage.hostname === '127.0.0.1') {
+        throw new StudyError(
+          'RUNTIME_FAILED',
+          'Could not bind eligible 127.0.0.1 port.',
+        )
+      }
+      return {
+        origin: 'http://localhost:41234',
+        url: 'http://localhost:41234/index.html',
+        port: 41234,
+        isRunning: () => true,
+        close: async () => undefined,
+      }
+    },
+  })
+  await fallbackHarness.run.prepare()
+  assert.deepEqual(triedHosts, ['127.0.0.1', 'localhost'])
+  assert.equal(fallbackHarness.run.view().phase, 'ready')
+  await fallbackHarness.run.stop()
+
+  // 4. Non-regular custom pagePath (directory named .html) is refused before read with INVALID_CONFIGURATION
+  const dirPageRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Dir Page Ext',
+      version: '1.0.0',
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['content.js'] },
+      ],
+    },
+    { 'ext/content.js': 'const x = 1\nconsole.log(x)\n' },
+  )
+  await mkdir(join(dirPageRepo, 'fixtures', 'host.html'), { recursive: true })
+  await assert.rejects(
+    () =>
+      resolveChromeExtensionRun({
+        repositoryRoot: dirPageRepo,
+        configuration: parseChromeExtensionConfiguration(
+          baseContentScriptConfig({
+            surface: { kind: 'content-script', pagePath: 'fixtures/host.html' },
+            acknowledgedPermissions: ['http://127.0.0.1/*'],
+          }),
+        ),
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'INVALID_CONFIGURATION' &&
+      /regular HTML file/.test(error.message),
+  )
+
+  // 5. Overlapping custom pagePath and stop file that changes mid-resolve is refused with SOURCE_CHANGED
+  const raceRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Overlap Pin Ext',
+      version: '1.0.0',
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['shared.html'] },
+      ],
+    },
+    {
+      'ext/shared.html': 'const v = 1\nconsole.log(v)\n',
+    },
+  )
+  const raceSource = await prepareExtensionSource({
+    repositoryRoot: raceRepo,
+    configuration: parseChromeExtensionConfiguration(
+      baseContentScriptConfig({
+        surface: { kind: 'content-script', pagePath: 'ext/shared.html' },
+        stops: [{ path: 'shared.html', line: 2, context: 'content-script' }],
+        acknowledgedPermissions: ['http://127.0.0.1/*'],
+      }),
+    ),
+  })
+  let mutatedOnce = false
+  const mutatingSource = {
+    ...raceSource,
+    async resolveStop(
+      stop: Parameters<typeof raceSource.resolveStop>[0],
+      position: number,
+      environment: Parameters<typeof raceSource.resolveStop>[2],
+    ) {
+      if (!mutatedOnce) {
+        mutatedOnce = true
+        await writeFile(
+          join(raceRepo, 'ext/shared.html'),
+          'const v = 2\nconsole.log(v)\n',
+        )
+      }
+      return raceSource.resolveStop(stop, position, environment)
+    },
+  }
+  await assert.rejects(
+    () =>
+      resolveChromeExtensionRun({
+        repositoryRoot: raceRepo,
+        source: mutatingSource,
+        configuration: parseChromeExtensionConfiguration(
+          baseContentScriptConfig({
+            surface: { kind: 'content-script', pagePath: 'ext/shared.html' },
+            stops: [
+              { path: 'shared.html', line: 2, context: 'content-script' },
+            ],
+            acknowledgedPermissions: ['http://127.0.0.1/*'],
+          }),
+        ),
+      }),
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'SOURCE_CHANGED',
+  )
+
+  // 6. waitInitialDocumentComplete does not finish on pre-commit about:blank / empty URL even when readyState is 'complete'
+  let readyPolls = 0
+  const reloadRaceResolved = {
+    ...resolvedHarnessRun({
+      surface: {
+        kind: 'content-script',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+      },
+      surfaceUrl: HOST_URL,
+      stops: [
+        {
+          index: 1,
+          path: 'ext/content.js',
+          absolutePath: '/repo/ext/content.js',
+          line: 2,
+          sha256: sha256('const x = 1\nconsole.log(x)\n'),
+          context: 'content-script',
+        },
+      ],
+      clicks: [{ index: 1, title: 'Reload', kind: 'reload', inputs: [] }],
+    }),
+    hostPage: {
+      kind: 'built-in' as const,
+      hostname: '127.0.0.1' as const,
+      pathname: '/index.html',
+    },
+  }
+  const blankFirstHarness = createRunHarness({
+    resolved: reloadRaceResolved,
+    timings: { boundMs: 500, pollMs: 10, readTimeoutMs: 100, settleMs: 10 },
+    surfaceAnswers: {
+      'Runtime.evaluate': (params) => {
+        if (
+          params.expression ===
+          '({ readyState: document.readyState, href: location.href })'
+        ) {
+          readyPolls += 1
+          if (readyPolls === 1)
+            return { result: { value: { readyState: 'complete', href: '' } } }
+          if (readyPolls === 2)
+            return {
+              result: {
+                value: { readyState: 'complete', href: 'about:blank' },
+              },
+            }
+          return {
+            result: { value: { readyState: 'complete', href: HOST_URL } },
+          }
+        }
+        return { result: { value: true } }
+      },
+    },
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  await blankFirstHarness.run.prepare()
+  assert.equal(readyPolls, 3)
+  await blankFirstHarness.run.stop()
+
+  // 7. Pause opened and continued while Page.getFrameTree is pending during reload is still recorded (opened + closed), and a stale reply after commit does not double-advance generation
+  const { store } = await openExtensionStore(context)
+  const frameTreeGate = defer<Record<string, unknown>>()
+  let frameTreeCalls = 0
+  let studyId1 = ''
+  let raceRecorder: ChromeExtensionHistoryRecorder | undefined
+  const reloadRaceHarness = createRunHarness({
+    resolved: reloadRaceResolved,
+    timings: { boundMs: 500, pollMs: 10, readTimeoutMs: 100, settleMs: 10 },
+    beginHistory: async (input) => {
+      const headerInput = {
+        ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
+        surface: input.surface,
+        declaredStops: [...input.declaredStops],
+      }
+      studyId1 = headerInput.studyId
+      const begun = await ChromeExtensionHistoryRecorder.begin({
+        start: () => store.start(headerInput),
+        describeCause: String,
+        summarize: async () => undefined,
+        startBoundMs: 30_000,
+      })
+      if (!('recorder' in begun)) throw new Error('history begin failed')
+      raceRecorder = begun.recorder
+      return begun.recorder
+    },
+    surfaceAnswers: {
+      'Page.getFrameTree': () => {
+        frameTreeCalls += 1
+        // Call 1 (prepare) returns loader-1; Call 2 (verifyReloadCommitBeforePause) waits on gate
+        if (frameTreeCalls === 1) {
+          return {
+            frameTree: {
+              frame: { id: 'main-frame', loaderId: 'loader-1', url: HOST_URL },
+            },
+          }
+        }
+        return frameTreeGate.promise
+      },
+    },
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  await reloadRaceHarness.run.prepare()
+  reloadRaceHarness.executorInput.current?.onDocumentReloadStarted?.()
+  // Open declared pause during reload and continue it BEFORE Page.getFrameTree replies
+  const racePause = reloadRaceHarness.openDeclaredPause(1, 'content-script')
+  await waitUntil(
+    () => frameTreeCalls >= 2,
+    'verifyReloadCommitBeforePause sent',
+  )
+  reloadRaceHarness.pauses.close(racePause.sessionId, racePause.threadId)
+  // Commit reload (loader-2) BEFORE the stale Page.getFrameTree(loader-1) reply resolves
+  reloadRaceHarness.executorInput.current?.onDocumentReloadCommitted?.(
+    'loader-2',
+  )
+  frameTreeGate.resolve({
+    frameTree: {
+      frame: { id: 'main-frame', loaderId: 'loader-1', url: HOST_URL },
+    },
+  })
+  reloadRaceHarness.executorInput.current?.onDocumentReloadEnded?.()
+  await reloadRaceHarness.run.stop()
+  assert.ok(raceRecorder)
+  await raceRecorder.seal({}, 5_000)
+  const raceHistory = await store.read(studyId1)
+  const pauseOpens = raceHistory.entries.filter((e) => e.type === 'pause-open')
+  const pauseCloses = raceHistory.entries.filter(
+    (e) => e.type === 'pause-close',
+  )
+  assert.equal(pauseOpens.length, 1)
+  assert.equal(pauseOpens[0]?.generation, racePause.generation)
+  // Stale loader-1 reply must NOT advance generation past 2
+  assert.equal(pauseOpens[0]?.documentGeneration, 2)
+  assert.equal(pauseCloses.length, 1)
+  assert.equal(pauseCloses[0]?.reason, 'continue')
+
+  // 8a. Unconfirmed reload pause (Page.getFrameTree fails) advances generation so a gen-1 stream frame never pairs onto it
+  let unconfirmedCalls = 0
+  let studyId2 = ''
+  let unconfirmedRecorder: ChromeExtensionHistoryRecorder | undefined
+  const unconfirmedHarness = createRunHarness({
+    resolved: reloadRaceResolved,
+    timings: { boundMs: 500, pollMs: 10, readTimeoutMs: 100, settleMs: 10 },
+    beginHistory: async (input) => {
+      const headerInput = {
+        ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
+        surface: input.surface,
+        declaredStops: [...input.declaredStops],
+      }
+      studyId2 = headerInput.studyId
+      const begun = await ChromeExtensionHistoryRecorder.begin({
+        start: () => store.start(headerInput),
+        describeCause: String,
+        summarize: async () => undefined,
+        startBoundMs: 30_000,
+      })
+      if (!('recorder' in begun)) throw new Error('history begin failed')
+      unconfirmedRecorder = begun.recorder
+      // Record a gen-1 stream frame before the unconfirmed reload pause
+      begun.recorder.frameObserver.frame({
+        data: pngOf(320, 200, 'gen1-before-unconfirmed').toString('base64'),
+        elapsedMs: begun.recorder.frameObserver.elapsedMs(),
+        kind: 'stream',
+      })
+      return begun.recorder
+    },
+    surfaceAnswers: {
+      'Page.getFrameTree': () => {
+        unconfirmedCalls += 1
+        if (unconfirmedCalls === 1) {
+          return {
+            frameTree: {
+              frame: { id: 'main-frame', loaderId: 'loader-1', url: HOST_URL },
+            },
+          }
+        }
+        throw new Error('Page.getFrameTree timed out')
+      },
+      'Page.captureScreenshot': () => {
+        throw new Error('screenshot unavailable')
+      },
+    },
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  await unconfirmedHarness.run.prepare()
+  unconfirmedHarness.executorInput.current?.onDocumentReloadStarted?.()
+  const unconfirmedPause = unconfirmedHarness.openDeclaredPause(
+    1,
+    'content-script',
+  )
+  await waitUntil(
+    () => unconfirmedCalls >= 2,
+    'unconfirmed verifyReloadCommitBeforePause sent',
+  )
+  unconfirmedHarness.pauses.close(
+    unconfirmedPause.sessionId,
+    unconfirmedPause.threadId,
+  )
+  unconfirmedHarness.executorInput.current?.onDocumentReloadEnded?.()
+  await unconfirmedHarness.run.stop()
+  assert.ok(unconfirmedRecorder)
+  await unconfirmedRecorder.seal({}, 5_000)
+  const unconfirmedHistory = await store.read(studyId2)
+  const unconfirmedModel = buildExtensionReplayModel(unconfirmedHistory)
+  const unconfirmedPauseMoment = unconfirmedModel.moments.find(
+    (m) => m.event.type === 'pause-open',
+  )
+  assert.equal(unconfirmedPauseMoment?.stop?.documentGeneration, 2)
+  // Gen-1 stream frame must NEVER be substituted onto the unconfirmed pause
+  assert.equal(unconfirmedPauseMoment?.frame.state, 'none')
+
+  // 8b. stop() arms the 10 s stop bound before pauseSyncChain settles and detaches late CDP replies so documentGeneration and history stay untouched
+  let hungCalls = 0
+  const hungGate = defer<Record<string, unknown>>()
+  const hungTimers = manualClock()
+  let detachedPauseOpens = 0
+  let detachedDocCommits = 0
+  const hungHarness = createRunHarness({
+    resolved: reloadRaceResolved,
+    clock: hungTimers.clock,
+    beginHistory: async (input) => {
+      const headerInput = {
+        ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
+        surface: input.surface,
+        declaredStops: [...input.declaredStops],
+      }
+      const begun = await ChromeExtensionHistoryRecorder.begin({
+        start: () => store.start(headerInput),
+        describeCause: String,
+        summarize: async () => undefined,
+        startBoundMs: 30_000,
+      })
+      if (!('recorder' in begun)) throw new Error('history begin failed')
+      const base = begun.recorder
+      return {
+        frameObserver: base.frameObserver,
+        nowMs: () => base.nowMs(),
+        pauseOpened: (pause): void => {
+          detachedPauseOpens += 1
+          base.pauseOpened(pause)
+        },
+        captured: (pauseId, capture): void => base.captured(pauseId, capture),
+        pinned: (pauseId, pngBase64): void => base.pinned(pauseId, pngBase64),
+        pinCaptureFailed: (pauseId): void => base.pinCaptureFailed(pauseId),
+        documentCommitted: (): void => {
+          detachedDocCommits += 1
+          base.documentCommitted()
+        },
+        pauseClosed: (pauseId, reason, endedAtMs): void =>
+          base.pauseClosed(pauseId, reason, endedAtMs),
+        resultObserved: (observed): void => base.resultObserved(observed),
+        surfaceEnded: (): void => base.surfaceEnded(),
+        get livePartialCode() {
+          return base.livePartialCode
+        },
+      }
+    },
+    surfaceAnswers: {
+      'Page.getFrameTree': () => {
+        hungCalls += 1
+        if (hungCalls === 1) {
+          return {
+            frameTree: {
+              frame: { id: 'main-frame', loaderId: 'loader-1', url: HOST_URL },
+            },
+          }
+        }
+        return hungGate.promise
+      },
+    },
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  await hungHarness.run.prepare()
+  hungHarness.executorInput.current?.onDocumentReloadStarted?.()
+  hungHarness.openDeclaredPause(1, 'content-script')
+  await waitUntil(
+    () => hungCalls >= 2,
+    'hung verifyReloadCommitBeforePause sent',
+  )
+  const stopping = hungHarness.run.stop()
+  // The 10 s stop bound must be armed immediately even while pauseSyncChain is still waiting on hungGate
+  await waitUntil(
+    () => hungTimers.pendingDelays().includes(10_000),
+    'stop bound armed while pauseSyncChain pending',
+  )
+  hungTimers.fire(10_000)
+  await stopping
+  // Resolving hungGate after stop detached pauseSyncChain must NOT update documentGeneration or history
+  hungGate.resolve({
+    frameTree: {
+      frame: { id: 'main-frame', loaderId: 'loader-2', url: HOST_URL },
+    },
+  })
+  await new Promise((resolve) => setTimeout(resolve, 20)) // gstack-timing-ok: allow any detached microtask to settle before asserting zero mutations
+  assert.equal(detachedPauseOpens, 0)
+  assert.equal(detachedDocCommits, 0)
+
+  // 9. Format-3 replay model evicts an unclosed gen-1 pause once a gen-2 stream frame arrives
+  const format3ReplayHeader = parseExtensionHistoryHeader({
+    ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
+    formatVersion: 3,
+    surface: { kind: 'content-script', path: CONTENT_SCRIPT_BUILTIN_HOST_PATH },
+    declaredStops: [
+      {
+        index: 1,
+        context: 'content-script',
+        path: 'ext/content.js',
+        line: 2,
+      },
+    ],
+  })
+  const evictionModel = buildExtensionReplayModel({
+    header: format3ReplayHeader,
+    status: 'partial',
+    entries: [
+      {
+        type: 'frame',
+        sequence: 1,
+        elapsedMs: 10,
+        kind: 'stream',
+        hash: '1'.repeat(64),
+        byteLength: 10,
+        width: 100,
+        height: 100,
+        capturedAtMs: 10,
+        documentGeneration: 1,
+      },
+      {
+        type: 'pause-open',
+        sequence: 2,
+        elapsedMs: 20,
+        pauseId: 'run:1:content-script:1',
+        generation: 1,
+        context: 'content-script',
+        stopIndex: 1,
+        targetUrl: HOST_URL,
+        workerGeneration: 0,
+        documentGeneration: 1,
+      },
+      {
+        type: 'frame',
+        sequence: 3,
+        elapsedMs: 30,
+        kind: 'stream',
+        hash: '2'.repeat(64),
+        byteLength: 10,
+        width: 100,
+        height: 100,
+        capturedAtMs: 30,
+        documentGeneration: 2,
+      },
+    ],
+  })
+  assert.equal(
+    evictionModel.moments[1]?.stop?.pauseId,
+    'run:1:content-script:1',
+  )
+  assert.equal(evictionModel.moments[2]?.stop, undefined)
+  assert.equal(evictionModel.moments[2]?.frame.state, 'stream')
+  if (evictionModel.moments[2]?.frame.state === 'stream') {
+    assert.equal(evictionModel.moments[2].frame.frame.hash, '2'.repeat(64))
+  }
+
+  // 10. isEditableTextControlVisible rejects an input inside a disabled fieldset (:disabled) even when element.disabled is false
+  const prevGetComputedStyle = globalThis.getComputedStyle
+  try {
+    globalThis.getComputedStyle = (() => ({
+      display: 'block',
+      visibility: 'visible',
+      opacity: '1',
+    })) as unknown as typeof globalThis.getComputedStyle
+    const fieldsetDisabledInput = {
+      isConnected: true,
+      disabled: false,
+      readOnly: false,
+      matches: (selector: string) => selector === ':disabled',
+    } as unknown as HTMLInputElement
+    assert.equal(
+      isEditableTextControlVisible(fieldsetDisabledInput, {
+        width: 120,
+        height: 30,
+      } as DOMRect),
+      false,
+    )
+  } finally {
+    globalThis.getComputedStyle = prevGetComputedStyle
+  }
 })
 
 async function until(check: () => boolean): Promise<void> {

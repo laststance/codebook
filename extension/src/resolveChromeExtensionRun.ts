@@ -1,10 +1,11 @@
-import { realpath } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { dirname, join, posix, relative, resolve } from 'node:path'
 
 import type { ChromeExtensionConfiguration } from './chromeExtensionConfigSchemas'
 import type {
   ResolvedExtensionClick,
   ResolvedExtensionDeclaration,
+  ResolvedExtensionHostCandidate,
   ResolvedExtensionHostPage,
   ResolvedExtensionStop,
 } from './chromeExtensionContracts'
@@ -21,7 +22,10 @@ import {
   chromeExtensionIdFromKey,
   chromeExtensionIdFromPath,
 } from './utils/chromeExtensionId'
-import { matchingContentScriptEntries } from './utils/chromeMatchPattern'
+import {
+  matchesEveryEphemeralPort,
+  matchingContentScriptEntries,
+} from './utils/chromeMatchPattern'
 import { extensionFileUrl } from './utils/extensionFileUrl'
 import { extensionPermissionsNeedingAcknowledgement } from './utils/extensionPermissionsNeedingAcknowledgement'
 import { isInsideFolder } from './utils/isInsideFolder'
@@ -248,6 +252,14 @@ async function resolveCustomHostPage(
       'configuration.surface.pagePath must resolve inside its declared repository directory without hidden dot segments.',
     )
   }
+  // Refuse non-regular files (such as FIFOs or devices) before reading so preparation can never hang.
+  const pageInfo = await stat(absolutePath).catch(() => undefined)
+  if (!pageInfo?.isFile()) {
+    throw new StudyError(
+      'INVALID_CONFIGURATION',
+      'configuration.surface.pagePath must name a regular HTML file.',
+    )
+  }
   const bytes = await readFileOrRefuse(
     absolutePath,
     normalized,
@@ -260,6 +272,23 @@ async function resolveCustomHostPage(
     absolutePath,
     bytes,
   }
+}
+
+/** Splits matched entries into preflight-checked entries: keeps all supported entries plus any unsupported entry that matches every ephemeral port (or when no supported entries exist); port-scoped unsupported entries stay out of `verifiedSet` so `matchesBoundUrl` refuses only ports that activate them. */
+function selectPreflightEntries(
+  entries: readonly ExtensionContentScriptEntry[],
+  url: URL,
+): ExtensionContentScriptEntry[] {
+  const supported = entries.filter(
+    (entry) => entry.world !== 'MAIN' && !entry.allFrames,
+  )
+  if (supported.length === 0) return [...entries]
+  const alwaysActiveUnsupported = entries.filter(
+    (entry) =>
+      (entry.world === 'MAIN' || entry.allFrames) &&
+      matchesEveryEphemeralPort(entry, url),
+  )
+  return [...supported, ...alwaysActiveUnsupported]
 }
 
 /** Finds loopback hosts (`127.0.0.1`, then `localhost`) whose matching content-script entries inject into `pathname`. */
@@ -275,12 +304,17 @@ function matchingLoopbackCandidates(
     entries: ExtensionContentScriptEntry[]
   }[] = []
   for (const hostname of ['127.0.0.1', 'localhost'] as const) {
-    const entries = matchingContentScriptEntries(
+    const probeUrl = new URL(`http://${hostname}:1${pathname}`)
+    const matched = matchingContentScriptEntries(
       manifest.contentScripts,
-      new URL(`http://${hostname}:1${pathname}`),
+      probeUrl,
       'ephemeral',
     )
-    if (entries.length > 0) candidates.push({ hostname, entries })
+    if (matched.length > 0)
+      candidates.push({
+        hostname,
+        entries: selectPreflightEntries(matched, probeUrl),
+      })
   }
   return candidates
 }
@@ -327,96 +361,136 @@ function isSpecificCandidateError(error: unknown): boolean {
   return reason !== undefined && reason !== 'not-listed'
 }
 
-/** Checks whether every declared stop resolves against `entries` without mutating state. */
-async function stopsResolveWithEntries(options: {
-  configuration: ChromeExtensionConfiguration
+/** Checks whether one declared stop resolves against a single content-script entry's `js` files. */
+async function stopResolvesWithEntry(options: {
+  stop: ChromeExtensionConfiguration['stops'][number]
+  position: number
   source: ExtensionSource
   manifest: ExtensionManifest
   extensionId: string
-  entries: readonly ExtensionContentScriptEntry[]
+  entry: ExtensionContentScriptEntry
 }): Promise<boolean> {
-  if (options.entries.length === 0) return false
   const environment: ExtensionStopEnvironment = {
     extensionId: options.extensionId,
     manifest: options.manifest,
-    contentScriptPaths: [...new Set(options.entries.flatMap((e) => e.js))],
+    contentScriptPaths: [...options.entry.js],
   }
   try {
-    for (const [position, stop] of options.configuration.stops.entries())
-      await options.source.resolveStop(stop, position, environment)
+    await options.source.resolveStop(
+      options.stop,
+      options.position,
+      environment,
+    )
     return true
   } catch {
     return false
   }
 }
 
-/** Identifies the subset of preflight-matched entries required so a port-specific optional entry (e.g. `include_globs` on one dev port) does not block binding another ephemeral port. */
-async function findRequiredContentScriptEntries(options: {
+/** For every declared `content-script` stop, lists the candidate entries that load its file so `matchesBoundUrl` requires at least one provider per stop on the bound port. */
+async function findStopProviderEntries(options: {
   configuration: ChromeExtensionConfiguration
   source: ExtensionSource
   manifest: ExtensionManifest
   extensionId: string
   entries: readonly ExtensionContentScriptEntry[]
-}): Promise<ExtensionContentScriptEntry[]> {
-  if (options.entries.length <= 1) return [...options.entries]
-  const required: ExtensionContentScriptEntry[] = []
-  for (const entry of options.entries) {
-    // Entries without globs match every ephemeral port of the selected host unconditionally.
-    if (entry.includeGlobs.length === 0 && entry.excludeGlobs.length === 0)
-      continue
-    const without = options.entries.filter((candidate) => candidate !== entry)
-    if (!(await stopsResolveWithEntries({ ...options, entries: without })))
-      required.push(entry)
+}): Promise<ExtensionContentScriptEntry[][]> {
+  const groups: ExtensionContentScriptEntry[][] = []
+  for (const [position, stop] of options.configuration.stops.entries()) {
+    if (stop.context !== 'content-script') continue
+    const providers: ExtensionContentScriptEntry[] = []
+    for (const entry of options.entries) {
+      if (
+        await stopResolvesWithEntry({
+          stop,
+          position,
+          source: options.source,
+          manifest: options.manifest,
+          extensionId: options.extensionId,
+          entry,
+        })
+      )
+        providers.push(entry)
+    }
+    groups.push(providers.length > 0 ? providers : [...options.entries])
   }
-  return required
+  return groups
 }
 
-/** Builds the resolved host page descriptor and extra pinned hashes for one selected loopback candidate. */
-function buildContentScriptHostResult(
+/** Builds the `pinnedHashes` map for a resolved candidate, refusing if a custom host page changed between reading its bytes and hashing an overlapping stop file. */
+function buildCandidatePinnedHashes(
+  root: string,
+  manifestSha256: string,
+  extraPinnedHashes: Readonly<Record<string, string>>,
+  stops: readonly ResolvedExtensionStop[],
+): Record<string, string> {
+  const pinned: Record<string, string> = {
+    [join(root, 'manifest.json')]: manifestSha256,
+    ...extraPinnedHashes,
+  }
+  for (const stop of stops) {
+    const existing = pinned[stop.absolutePath]
+    if (existing !== undefined && existing !== stop.sha256) {
+      throw new StudyError(
+        'SOURCE_CHANGED',
+        'A file changed while preparing the extension run; start a new run so every pinned hash matches what is served.',
+      )
+    }
+    pinned[stop.absolutePath] = stop.sha256
+  }
+  return pinned
+}
+
+/** Builds one resolved loopback host candidate (`hostPage`, `stops`, and `pinnedHashes`) for a validated loopback host. */
+function buildContentScriptHostCandidate(
   hostname: '127.0.0.1' | 'localhost',
   pathname: string,
   entries: readonly ExtensionContentScriptEntry[],
-  requiredEntries: readonly ExtensionContentScriptEntry[],
+  stopProviderGroups: readonly (readonly ExtensionContentScriptEntry[])[],
   allEntries: readonly ExtensionContentScriptEntry[],
   custom: Awaited<ReturnType<typeof resolveCustomHostPage>> | undefined,
   stops: ResolvedExtensionStop[],
+  root: string,
+  manifestSha256: string,
 ): {
   surfacePath: string
-  hostPage: ResolvedExtensionHostPage
-  stops: ResolvedExtensionStop[]
-  extraPinnedHashes: Record<string, string>
+  candidate: ResolvedExtensionHostCandidate
 } {
   const verifiedSet = new Set(entries)
-  // Validate the actual bound URL against preflight-verified supported entries and required stop entries, without requiring optional port-specific dev entries to match.
+  // Validate the actual bound URL against preflight-verified supported entries and require at least one matched provider entry for every declared content-script stop.
   const matchesBoundUrl = (url: URL): boolean => {
     const matched = matchingContentScriptEntries(allEntries, url, 'exact')
     return (
       matched.length > 0 &&
       matched.every((entry) => verifiedSet.has(entry)) &&
-      requiredEntries.every((entry) => matched.includes(entry))
+      stopProviderGroups.every((providers) =>
+        providers.some((entry) => matched.includes(entry)),
+      )
     )
   }
-  if (!custom) {
-    return {
-      surfacePath: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
-      hostPage: { kind: 'built-in', hostname, pathname, matchesBoundUrl },
-      stops,
-      extraPinnedHashes: {},
-    }
-  }
-  return {
-    surfacePath: custom.surfacePath,
-    hostPage: {
-      kind: 'file',
-      hostname,
-      pathname,
-      pageRoot: custom.pageRoot,
-      absolutePath: custom.absolutePath,
-      bytes: custom.bytes,
-      matchesBoundUrl,
-    },
+  const extraPinnedHashes: Record<string, string> = custom
+    ? { [custom.absolutePath]: sha256(custom.bytes) }
+    : {}
+  const pinnedHashes = buildCandidatePinnedHashes(
+    root,
+    manifestSha256,
+    extraPinnedHashes,
     stops,
-    extraPinnedHashes: { [custom.absolutePath]: sha256(custom.bytes) },
+  )
+  const hostPage: ResolvedExtensionHostPage = custom
+    ? {
+        kind: 'file',
+        hostname,
+        pathname,
+        pageRoot: custom.pageRoot,
+        absolutePath: custom.absolutePath,
+        bytes: custom.bytes,
+        matchesBoundUrl,
+      }
+    : { kind: 'built-in', hostname, pathname, matchesBoundUrl }
+  return {
+    surfacePath: custom?.surfacePath ?? CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+    candidate: { hostPage, stops, pinnedHashes },
   }
 }
 
@@ -428,7 +502,7 @@ function pickCandidateError(current: unknown, next: unknown): unknown {
   return current
 }
 
-/** Tries each matching loopback candidate in order and returns the first that resolves every declared stop. */
+/** Tries each matching loopback candidate in order and returns every candidate that resolves all declared stops so binding can fall back to the next host if a candidate cannot bind an eligible port. */
 async function resolveLoopbackCandidates(options: {
   candidates: readonly {
     hostname: '127.0.0.1' | 'localhost'
@@ -442,11 +516,12 @@ async function resolveLoopbackCandidates(options: {
   extensionId: string
 }): Promise<{
   surfacePath: string
-  hostPage: ResolvedExtensionHostPage
-  stops: ResolvedExtensionStop[]
-  extraPinnedHashes: Record<string, string>
+  candidates: ResolvedExtensionHostCandidate[]
 }> {
   let bestError: unknown
+  let surfacePath =
+    options.custom?.surfacePath ?? CONTENT_SCRIPT_BUILTIN_HOST_PATH
+  const resolvedCandidates: ResolvedExtensionHostCandidate[] = []
   for (const candidate of options.candidates) {
     try {
       const stops = await resolveCandidateStops({
@@ -456,30 +531,37 @@ async function resolveLoopbackCandidates(options: {
         extensionId: options.extensionId,
         entries: candidate.entries,
       })
-      const requiredEntries = await findRequiredContentScriptEntries({
+      assertNoDuplicateResolvedStops(stops)
+      const stopProviderGroups = await findStopProviderEntries({
         configuration: options.configuration,
         source: options.source,
         manifest: options.manifest,
         extensionId: options.extensionId,
         entries: candidate.entries,
       })
-      return buildContentScriptHostResult(
+      const built = buildContentScriptHostCandidate(
         candidate.hostname,
         options.pathname,
         candidate.entries,
-        requiredEntries,
+        stopProviderGroups,
         options.manifest.contentScripts,
         options.custom,
         stops,
+        options.source.loadRoot,
+        options.manifest.sha256,
       )
+      surfacePath = built.surfacePath
+      resolvedCandidates.push(built.candidate)
     } catch (error) {
       bestError = pickCandidateError(bestError, error)
     }
   }
+  if (resolvedCandidates.length > 0)
+    return { surfacePath, candidates: resolvedCandidates }
   throw bestError
 }
 
-/** Evaluates `127.0.0.1` then `localhost` against the full stop list, picking the first loopback host whose matching content-script entries resolve every declared stop. */
+/** Evaluates `127.0.0.1` then `localhost` against the full stop list, keeping every valid loopback candidate in priority order so bind-time fallback can advance to the next host if needed. */
 async function resolveContentScriptSurfaceAndStops(options: {
   repositoryRoot: string
   configuration: ChromeExtensionConfiguration
@@ -488,9 +570,7 @@ async function resolveContentScriptSurfaceAndStops(options: {
   extensionId: string
 }): Promise<{
   surfacePath: string
-  hostPage: ResolvedExtensionHostPage
-  stops: ResolvedExtensionStop[]
-  extraPinnedHashes: Record<string, string>
+  candidates: ResolvedExtensionHostCandidate[]
 }> {
   const { repositoryRoot, configuration, source, manifest, extensionId } =
     options
@@ -539,6 +619,44 @@ async function resolveContentScriptSurfaceAndStops(options: {
  * const run = await resolveChromeExtensionRun({ repositoryRoot: '/repo', configuration })
  * run.surfaceUrl // => 'chrome-extension://kgdak…/popup/popup.html'
  */
+/** Builds the finalized declaration for a `content-script` surface from its resolved loopback candidates. */
+async function resolveContentScriptDeclaration(options: {
+  repositoryRoot: string
+  configuration: ChromeExtensionConfiguration
+  source: ExtensionSource
+  manifest: ExtensionManifest
+  extensionId: string
+}): Promise<ResolvedExtensionDeclaration> {
+  const { configuration, source, manifest, extensionId } = options
+  const resolved = await resolveContentScriptSurfaceAndStops(options)
+  const primary = resolved.candidates[0]!
+  return {
+    root: source.loadRoot,
+    ...(source.build === undefined ? {} : { build: source.build }),
+    extensionId,
+    manifestName: manifest.name,
+    manifestVersion: manifest.version,
+    permissions: manifest.permissions,
+    hostPermissions: manifest.hostPermissions,
+    surface: { kind: 'content-script', path: resolved.surfacePath },
+    hostPage: primary.hostPage,
+    ...(resolved.candidates.length > 1
+      ? { hostCandidates: resolved.candidates }
+      : {}),
+    ...(manifest.workerPath === undefined
+      ? {}
+      : { workerPath: manifest.workerPath }),
+    stops: primary.stops,
+    clicks: resolveClicks(configuration),
+    seed: {
+      bookmarks: configuration.seed.bookmarks ?? [],
+      storage: configuration.seed.storage ?? {},
+    },
+    observe: configuration.observe,
+    pinnedHashes: primary.pinnedHashes,
+  }
+}
+
 export async function resolveChromeExtensionRun(options: {
   repositoryRoot: string
   configuration: ChromeExtensionConfiguration
@@ -563,42 +681,13 @@ export async function resolveChromeExtensionRun(options: {
       ? chromeExtensionIdFromPath(root)
       : chromeExtensionIdFromKey(manifest.key)
   if (configuration.surface.kind === 'content-script') {
-    const resolved = await resolveContentScriptSurfaceAndStops({
+    return resolveContentScriptDeclaration({
       repositoryRoot,
       configuration,
       source,
       manifest,
       extensionId,
     })
-    assertNoDuplicateResolvedStops(resolved.stops)
-    return {
-      root,
-      ...(source.build === undefined ? {} : { build: source.build }),
-      extensionId,
-      manifestName: manifest.name,
-      manifestVersion: manifest.version,
-      permissions: manifest.permissions,
-      hostPermissions: manifest.hostPermissions,
-      surface: { kind: 'content-script', path: resolved.surfacePath },
-      hostPage: resolved.hostPage,
-      ...(manifest.workerPath === undefined
-        ? {}
-        : { workerPath: manifest.workerPath }),
-      stops: resolved.stops,
-      clicks: resolveClicks(configuration),
-      seed: {
-        bookmarks: configuration.seed.bookmarks ?? [],
-        storage: configuration.seed.storage ?? {},
-      },
-      observe: configuration.observe,
-      pinnedHashes: {
-        [join(root, 'manifest.json')]: manifest.sha256,
-        ...resolved.extraPinnedHashes,
-        ...Object.fromEntries(
-          resolved.stops.map((stop) => [stop.absolutePath, stop.sha256]),
-        ),
-      },
-    }
   }
   const surface = await resolveSurfacePage(configuration, manifest, root)
   const environment: ExtensionStopEnvironment = {

@@ -58,7 +58,13 @@ export function isEditableTextControlVisible(
   element: HTMLInputElement | HTMLTextAreaElement,
   rect: DOMRect,
 ): boolean {
-  if (!element.isConnected || element.disabled || element.readOnly) return false
+  if (
+    !element.isConnected ||
+    element.disabled ||
+    (typeof element.matches === 'function' && element.matches(':disabled')) ||
+    element.readOnly
+  )
+    return false
   if (rect.width <= 0 || rect.height <= 0) return false
   const style = getComputedStyle(element)
   return (
@@ -92,10 +98,14 @@ export function checkEditableTextControl(
 }
 
 /**
- * Builds a self-contained `Runtime.evaluate` expression that resolves a single unique element across light DOM and open shadow roots when `location.origin` matches `origins`.
+ * Builds a self-contained `Runtime.evaluate` expression (not a function declaration) that resolves a single unique element across light DOM and open shadow roots when `location.origin` matches `origins`.
+ * Called by {@link ChromeExtensionActionExecutor} before clicking or typing into a `content-script` surface.
  * @param selector - Browser-native CSS selector.
  * @param origins - Allowed surface origins.
- * @returns JS expression evaluating to the matched `Element` or `undefined`.
+ * @returns JS expression evaluating to the matched `Element` (only when exactly one element matches) or `undefined`.
+ * @example
+ * const expression = buildSelectExtensionElementExpression('#save', ['http://127.0.0.1:41234'])
+ * // Pass to CDP Runtime.evaluate({ expression, returnByValue: false }) -> RemoteObject (subtype 'node') or undefined
  */
 export function buildSelectExtensionElementExpression(
   selector: string,
@@ -105,11 +115,14 @@ export function buildSelectExtensionElementExpression(
 }
 
 /**
- * Builds a self-contained `Runtime.evaluate` expression reading `textContent` of a uniquely matched element across light DOM and open shadow roots.
- * Distinguishes `wrongOrigin`, `missing`, `ambiguous`, and unique `text`.
+ * Builds a self-contained `Runtime.evaluate` expression (not a function declaration) reading `textContent` of a uniquely matched element across light DOM and open shadow roots.
+ * Distinguishes `wrongOrigin`, `missing`, `ambiguous`, and unique `text`. Called by {@link ChromeExtensionObservation} for `observe: { kind: 'text' }`.
  * @param selector - Browser-native CSS selector.
  * @param origins - Allowed surface origins.
- * @returns JS expression returning a plain status object.
+ * @returns JS expression returning a plain status object (`{ text }`, `{ missing: true }`, `{ ambiguous: true, count }`, or `{ wrongOrigin: true }`).
+ * @example
+ * const expression = buildReadExtensionTextExpression('#status', ['http://127.0.0.1:41234'])
+ * // Pass to CDP Runtime.evaluate({ expression, returnByValue: true }) -> { result: { value: { text: 'Saved' } } }
  */
 export function buildReadExtensionTextExpression(
   selector: string,
@@ -120,7 +133,11 @@ export function buildReadExtensionTextExpression(
 
 /**
  * Builds a self-contained `Runtime.callFunctionOn` `functionDeclaration` inspecting a retained text control in light DOM or an open shadow root.
- * @returns Function declaration string accepting `{ selector, text, origins, phase }`.
+ * Called by {@link ChromeExtensionActionExecutor} during pre-typing and post-typing verification.
+ * @returns Function declaration string accepting `{ selector, text, origins, phase }` and returning `{ ready: boolean, reason?: string }`.
+ * @example
+ * const functionDeclaration = buildInspectExtensionInputDeclaration()
+ * // Pass to CDP Runtime.callFunctionOn({ objectId, functionDeclaration, arguments: [{ value: { selector: '#note', text: 'hi', origins: ['http://127.0.0.1:41234'], phase: 'before' } }], returnByValue: true }) -> { result: { value: { ready: true } } }
  */
 export function buildInspectExtensionInputDeclaration(): string {
   return `function(input) {

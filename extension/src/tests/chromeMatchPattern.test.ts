@@ -265,7 +265,7 @@ test('chromeMatchPattern handles ReDoS globs, IP literals, default ports, malfor
     ),
     false,
   )
-  // Five-digit ephemeral port include_globs (e.g. :?????) passes preflight via probes.some (bound-port exact check runs once bound)
+  // Five-digit ephemeral port include_globs (e.g. :?????) passes preflight via ephemeral range check
   assert.equal(
     matchesContentScriptEntry(
       entryOf({
@@ -277,4 +277,36 @@ test('chromeMatchPattern handles ReDoS globs, IP literals, default ports, malfor
     ),
     true,
   )
+  // Excluding any two specific ephemeral ports never falsely drops a valid host candidate
+  assert.equal(
+    matchesContentScriptEntry(
+      entryOf({
+        matches: ['http://127.0.0.1/*'],
+        excludeGlobs: ['http://127.0.0.1:56789/*', 'http://127.0.0.1:64159/*'],
+      }),
+      loopback,
+      'ephemeral',
+    ),
+    true,
+  )
+  // Identical include_globs and exclude_globs leave zero matching ephemeral ports and return false
+  assert.equal(
+    matchesContentScriptEntry(
+      entryOf({
+        matches: ['http://127.0.0.1/*'],
+        includeGlobs: ['http://127.0.0.1:5????/index.html'],
+        excludeGlobs: ['http://127.0.0.1:5????/index.html'],
+      }),
+      loopback,
+      'ephemeral',
+    ),
+    false,
+  )
+  // Literal `*` in a URL path still matches wildcard `*` patterns and globs
+  const starUrl = new URL('http://127.0.0.1:51234/*demo.html')
+  assert.equal(
+    matchesChromePattern('http://127.0.0.1/*', starUrl, 'exact'),
+    true,
+  )
+  assert.equal(matchesChromeGlob('http://127.0.0.1:*/*', starUrl), true)
 })

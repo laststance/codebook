@@ -133,14 +133,22 @@ export interface ResolvedExtensionRun {
   pinnedHashes: Readonly<Record<string, string>>
 }
 
+/** One resolved loopback host candidate (`127.0.0.1` or `localhost`) with its own stops and pinned hashes, tried in order until one binds an eligible port. */
+export interface ResolvedExtensionHostCandidate {
+  hostPage: ResolvedExtensionHostPage
+  stops: readonly ResolvedExtensionStop[]
+  pinnedHashes: Readonly<Record<string, string>>
+}
+
 /**
- * What {@link resolveChromeExtensionRun} returns before an ephemeral `content-script` host server binds its port: `popup` and `page` carry `surfaceUrl` directly; `content-script` carries `hostPage` with `surfaceUrl` unset until the host listener binds.
+ * What {@link resolveChromeExtensionRun} returns before an ephemeral `content-script` host server binds its port: `popup` and `page` carry `surfaceUrl` directly; `content-script` carries `hostPage` (plus optional fallback `hostCandidates` when multiple loopback hosts resolve) with `surfaceUrl` unset until the host listener binds.
  */
 export type ResolvedExtensionDeclaration = Omit<
   ResolvedExtensionRun,
   'surfaceUrl'
 > & {
   surfaceUrl?: string
+  hostCandidates?: readonly ResolvedExtensionHostCandidate[]
 }
 
 /** A borrowed or temporary flat CDP session on an extension-origin page, used for TZ2 storage reads on non-extension surfaces. */

@@ -194,10 +194,18 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
   const viewportCalls: [string, ...unknown[]][] = []
   /** The recording states the run told the view, in order; kept apart from {@link viewportCalls} so the sequence tests of the view's other calls stay as they are. */
   const recordingStates: ExtensionRecordingState[] = []
+  const resolved = behaviour.resolved ?? resolvedHarnessRun()
   const surface = fakeExtensionSurface({
     'Runtime.evaluate': (params) => {
-      if (params.expression === 'document.readyState')
-        return { result: { value: 'complete' } }
+      if (
+        params.expression ===
+        '({ readyState: document.readyState, href: location.href })'
+      )
+        return {
+          result: {
+            value: { readyState: 'complete', href: resolved.surfaceUrl },
+          },
+        }
       return {
         result: {
           value: behaviour.readText?.() ?? { text: 'value' },
@@ -216,7 +224,6 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
   } = { notReached: [1, 2], released: 0 }
   let loseBrowser: () => void = () => undefined
   let endDebugSession: () => void = () => undefined
-  const resolved = behaviour.resolved ?? resolvedHarnessRun()
   const sourceCheckCalls = { count: 0 }
   /** The frame observer the run gave its Application view. */
   const viewportObserver: { current?: ViewportRecordingObserver } = {}

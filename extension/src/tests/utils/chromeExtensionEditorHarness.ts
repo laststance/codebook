@@ -131,10 +131,19 @@ export async function extensionEditorHarness(
   }
   const editorBreakpoints: SourceBreakpoint[] = []
 
+  const adapterBindings = new Map<number, { path: string; line: number }>()
+
   /** The adapter id one session gives one editor breakpoint; stable for the session. */
   const adapterIdOf = (sessionId: string, breakpoint: SourceBreakpoint) => {
     const key = `${sessionId}:${breakpoint.id}`
-    if (!adapterIds.has(key)) adapterIds.set(key, nextAdapterId++)
+    if (!adapterIds.has(key)) {
+      const id = nextAdapterId++
+      adapterIds.set(key, id)
+      adapterBindings.set(id, {
+        path: breakpoint.location.uri.fsPath,
+        line: breakpoint.location.range.start.line + 1,
+      })
+    }
     return adapterIds.get(key)!
   }
 
@@ -455,9 +464,11 @@ export async function extensionEditorHarness(
       session: FakeSession,
       adapterId: number,
       verified: boolean,
-      line = 3,
+      line?: number,
       reason = 'changed',
+      sourcePath?: string,
     ): void {
+      const binding = adapterBindings.get(adapterId)
       trackers.get(session.id)?.onDidSendMessage?.({
         type: 'event',
         event: 'breakpoint',
@@ -466,9 +477,14 @@ export async function extensionEditorHarness(
           breakpoint: {
             id: adapterId,
             verified,
-            line,
+            line: line ?? binding?.line ?? 3,
             column: 1,
-            source: { path: join(folder, 'service-worker.js') },
+            source: {
+              path:
+                sourcePath ??
+                binding?.path ??
+                join(folder, 'service-worker.js'),
+            },
           },
         },
       })

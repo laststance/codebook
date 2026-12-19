@@ -1,5 +1,5 @@
-import { createReadStream } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
+import { constants as fsConstants } from 'node:fs'
+import { open, realpath, type FileHandle } from 'node:fs/promises'
 import {
   createServer,
   type IncomingMessage,
@@ -86,36 +86,73 @@ function decodeRequestPathname(url: string | undefined): string | undefined {
   }
 }
 
-/** Resolves a sibling asset path confined within `canonicalPageRoot`, returning an HTTP status on refusal. */
+/** Extracts the repository-relative sibling path under `decodedHostPathname`'s folder, or returns an HTTP error status. */
+function relativeSiblingPath(
+  decodedHostPathname: string,
+  pathname: string,
+): { kind: 'error'; status: 403 | 404; message: string } | string {
+  if (hasDotSegment(pathname))
+    return { kind: 'error', status: 403, message: 'Forbidden' }
+  const urlDir = posix.dirname(decodedHostPathname)
+  const prefix = urlDir === '/' ? '/' : `${urlDir}/`
+  if (!pathname.startsWith(prefix))
+    return { kind: 'error', status: 404, message: 'Not found' }
+  const relRequest = pathname.slice(prefix.length)
+  if (relRequest.length === 0 || hasDotSegment(relRequest))
+    return { kind: 'error', status: 403, message: 'Forbidden' }
+  return relRequest
+}
+
+/** Opens a verified real sibling file path with `O_NOFOLLOW` and checks `isFile()` on the open descriptor. */
+async function openRegularSiblingFile(
+  real: string,
+): Promise<
+  | { kind: 'error'; status: 404; message: string }
+  | { kind: 'file'; path: string; size: number; handle: FileHandle }
+> {
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+  const handle = await open(real, openFlags).catch(() => undefined)
+  if (!handle) return { kind: 'error', status: 404, message: 'Not found' }
+  const info = await handle.stat().catch(() => undefined)
+  if (!info?.isFile()) {
+    await handle.close().catch(() => undefined)
+    return { kind: 'error', status: 404, message: 'Not found' }
+  }
+  return { kind: 'file', path: real, size: info.size, handle }
+}
+
+/** Resolves and opens a confined sibling asset under the verified `canonicalPageRoot` (re-verifying root confinement and refusing symlink swaps via `O_NOFOLLOW`), returning either an HTTP error status, a host-page hit, or an open file handle. */
 async function resolveSiblingAsset(
   decodedHostPathname: string,
   canonicalPageRoot: string,
+  canonicalHostFile: string,
   pathname: string,
 ): Promise<
-  { status: 403 | 404; message: string } | { path: string; size: number }
+  | { kind: 'error'; status: 403 | 404; message: string }
+  | { kind: 'host-page' }
+  | { kind: 'file'; path: string; size: number; handle: FileHandle }
 > {
-  if (hasDotSegment(pathname)) return { status: 403, message: 'Forbidden' }
-  const urlDir = posix.dirname(decodedHostPathname)
-  const prefix = urlDir === '/' ? '/' : `${urlDir}/`
-  if (!pathname.startsWith(prefix)) return { status: 404, message: 'Not found' }
-  const relRequest = pathname.slice(prefix.length)
-  if (relRequest.length === 0 || hasDotSegment(relRequest))
-    return { status: 403, message: 'Forbidden' }
+  const relRequest = relativeSiblingPath(decodedHostPathname, pathname)
+  if (typeof relRequest !== 'string') return relRequest
+  // Confirm the verified serving root itself was not replaced by a symlink pointing outside the repository.
+  const currentRoot = await realpath(canonicalPageRoot).catch(() => undefined)
+  if (currentRoot !== canonicalPageRoot)
+    return { kind: 'error', status: 403, message: 'Forbidden' }
   const real = await realpath(join(canonicalPageRoot, relRequest)).catch(
     () => undefined,
   )
-  if (!real) return { status: 404, message: 'Not found' }
+  if (!real) return { kind: 'error', status: 404, message: 'Not found' }
   if (
     !isInsideFolder(canonicalPageRoot, real) ||
     hasDotSegment(relative(canonicalPageRoot, real))
   )
-    return { status: 403, message: 'Forbidden' }
-  const info = await stat(real).catch(() => undefined)
-  if (!info?.isFile()) return { status: 404, message: 'Not found' }
-  return { path: real, size: info.size }
+    return { kind: 'error', status: 403, message: 'Forbidden' }
+  // Case variants or symlink target basenames pointing at the host page still serve the pinned bytes rather than live disk contents.
+  if (real === canonicalHostFile) return { kind: 'host-page' }
+  return openRegularSiblingFile(real)
 }
 
-/** Streams a confined sibling static asset for `GET` or `HEAD`, serving pinned bytes if the resolved file is the host page itself. */
+/** Streams a confined sibling static asset for `GET` or `HEAD` from its already-opened handle, serving pinned bytes if the resolved file is the host page itself. */
 async function answerSiblingAsset(
   hostPage: Extract<ResolvedExtensionHostPage, { kind: 'file' }>,
   decodedHostPathname: string,
@@ -128,23 +165,35 @@ async function answerSiblingAsset(
   const resolved = await resolveSiblingAsset(
     decodedHostPathname,
     canonicalPageRoot,
+    canonicalHostFile,
     pathname,
   )
-  if ('status' in resolved)
+  if (resolved.kind === 'error')
     return sendPlain(response, resolved.status, resolved.message)
-  // Case variants or symlink target basenames pointing at the host page still serve the pinned bytes rather than live disk contents.
-  if (resolved.path === canonicalHostFile)
+  if (resolved.kind === 'host-page')
     return sendBufferHtml(request, response, hostPage.bytes)
-  response.writeHead(200, {
-    'Content-Type': contentTypeOfPath(resolved.path),
-    'Content-Length': resolved.size,
-    'Cache-Control': STATIC_PAGE_CACHE_CONTROL,
-  })
   if (request.method === 'HEAD') {
+    await resolved.handle.close().catch(() => undefined)
+    response.writeHead(200, {
+      'Content-Type': contentTypeOfPath(resolved.path),
+      'Content-Length': resolved.size,
+      'Cache-Control': STATIC_PAGE_CACHE_CONTROL,
+    })
     response.end()
     return
   }
-  pipeline(createReadStream(resolved.path), response, () => undefined)
+  // Omit fixed Content-Length on GET streams so live edits between stat() and streaming never truncate responses.
+  response.writeHead(200, {
+    'Content-Type': contentTypeOfPath(resolved.path),
+    'Cache-Control': STATIC_PAGE_CACHE_CONTROL,
+  })
+  pipeline(
+    resolved.handle.createReadStream({ autoClose: true }),
+    response,
+    () => {
+      void resolved.handle.close().catch(() => undefined)
+    },
+  )
 }
 
 /** Answers one HTTP request for either the built-in host page or a pinned repository host page. */
@@ -301,19 +350,34 @@ async function bindOnce(
  * @returns The running loopback server with its bound `url` and idempotent `close()`.
  * @throws `StudyError` `RUNTIME_FAILED` when the server or its `localhost` IPv6 forwarder cannot bind.
  */
+/** Verifies that a file host page's preflight-validated `pageRoot` still resolves to the exact same canonical directory before binding. */
+async function verifyCanonicalHostRoot(
+  hostPage: Extract<ResolvedExtensionHostPage, { kind: 'file' }>,
+): Promise<{ canonicalPageRoot: string; canonicalHostFile: string }> {
+  const actualRoot = await realpath(hostPage.pageRoot).catch(() => undefined)
+  if (actualRoot !== hostPage.pageRoot) {
+    throw new StudyError(
+      'RUNTIME_FAILED',
+      'The verified custom host page directory changed before the host server started.',
+    )
+  }
+  return {
+    canonicalPageRoot: hostPage.pageRoot,
+    canonicalHostFile: hostPage.absolutePath,
+  }
+}
+
 export async function startContentScriptHostServer(
   hostPage: ResolvedExtensionHostPage,
   startForwarder: typeof startIpv6LoopbackForwarder = startIpv6LoopbackForwarder,
 ): Promise<ContentScriptHostServer> {
   const decodedHostPathname = decodeURIComponent(hostPage.pathname)
-  const canonicalPageRoot =
+  const verified =
     hostPage.kind === 'file'
-      ? await realpath(hostPage.pageRoot).catch(() => hostPage.pageRoot)
+      ? await verifyCanonicalHostRoot(hostPage)
       : undefined
-  const canonicalHostFile =
-    hostPage.kind === 'file'
-      ? await realpath(hostPage.absolutePath).catch(() => hostPage.absolutePath)
-      : undefined
+  const canonicalPageRoot = verified?.canonicalPageRoot
+  const canonicalHostFile = verified?.canonicalHostFile
   let lastRetryReason = 'No usable ephemeral loopback port could be bound.'
   for (let attempt = 0; attempt < MAX_EPHEMERAL_BIND_ATTEMPTS; attempt += 1) {
     const bound = await bindOnce(

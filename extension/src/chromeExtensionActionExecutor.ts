@@ -374,7 +374,7 @@ class ClickExecution {
         : `Click ${this.click.index} could not start; nothing was typed or pressed.`,
       sanitizeCause(error, this.input.roots),
       isReload
-        ? 'The host page was not reloaded. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.'
+        ? 'The host page was not reloaded. Start a new run and retry once with a new key; if it fails again, tell the learner. Side effects: none.'
         : 'Nothing was typed or pressed. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.',
     )
   }

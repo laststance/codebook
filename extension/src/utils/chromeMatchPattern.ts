@@ -20,8 +20,9 @@ const DEFAULT_PORT_BY_PROTOCOL: Record<string, string> = {
 }
 const EXPLICIT_PATTERN = /^([a-z*]+):\/\/([^/]*)(\/.*)$/i
 const IPV4_LITERAL = /^\d{1,3}(?:\.\d{1,3}){3}$/
-/** Disjoint realistic 5-digit ephemeral port probes so `include_globs`/`exclude_globs` do not collide with common dev ports (e.g. 4321) or a dummy `:1` port. */
-const EPHEMERAL_GLOB_PROBE_PORTS = ['56789', '64159'] as const
+/** Ephemeral TCP port range across Linux (`32768..60999`) and macOS/Windows (`49152..65535`). */
+const EPHEMERAL_PORT_MIN = 32_768
+const EPHEMERAL_PORT_MAX = 65_535
 
 /** Matches one non-`*` glob character (`?` matches any single character when allowed). */
 function matchesGlobChar(
@@ -50,13 +51,14 @@ function matchGlob(
   let matchIdx = 0
   while (t < text.length) {
     const ch = pattern[p]
-    if (matchesGlobChar(ch, text[t], allowQuestionMark)) {
-      p += 1
-      t += 1
-    } else if (ch === '*') {
+    // Handle wildcard `*` before ordinary-character matching so a literal `*` in the URL path never disables wildcard backtracking.
+    if (ch === '*') {
       starIdx = p
       matchIdx = t
       p += 1
+    } else if (matchesGlobChar(ch, text[t], allowQuestionMark)) {
+      p += 1
+      t += 1
     } else if (starIdx !== -1) {
       p = starIdx + 1
       matchIdx += 1
@@ -218,14 +220,71 @@ export function matchesChromeGlob(glob: string, url: URL): boolean {
   return matchGlob(glob, withoutHash, true)
 }
 
-/** Builds URL probes for `include_globs` / `exclude_globs`: exact URL in `'exact'` mode, or two disjoint ephemeral-port URLs in `'ephemeral'` mode. */
-function globProbeUrls(url: URL, portMode: 'exact' | 'ephemeral'): URL[] {
-  if (portMode === 'exact') return [url]
-  return EPHEMERAL_GLOB_PROBE_PORTS.map((port) => {
-    const probe = new URL(url.href)
-    probe.port = port
-    return probe
-  })
+/** Evaluates `include_globs` and `exclude_globs` against one full URL string (without fragment). */
+function matchesEntryGlobsText(
+  entry: ExtensionContentScriptEntry,
+  urlWithoutHash: string,
+): boolean {
+  if (
+    entry.includeGlobs.length > 0 &&
+    !entry.includeGlobs.some((glob) => matchGlob(glob, urlWithoutHash, true))
+  )
+    return false
+  return !entry.excludeGlobs.some((glob) =>
+    matchGlob(glob, urlWithoutHash, true),
+  )
+}
+
+/** Evaluates an entry's `matches` and `exclude_matches` patterns against `url`. */
+function matchesEntryBasePatterns(
+  entry: ExtensionContentScriptEntry,
+  url: URL,
+  portMode: 'exact' | 'ephemeral',
+): boolean {
+  return (
+    entry.matches.some((pattern) =>
+      matchesChromePattern(pattern, url, portMode),
+    ) &&
+    !entry.excludeMatches.some((pattern) =>
+      matchesChromePattern(pattern, url, portMode),
+    )
+  )
+}
+
+/** Evaluates `entry`'s globs across the OS ephemeral port range (`32768..65535`), returning as soon as `'some'` finds a match or `'every'` finds a mismatch. */
+function matchesEphemeralPortGlobs(
+  entry: ExtensionContentScriptEntry,
+  url: URL,
+  quantifier: 'some' | 'every',
+): boolean {
+  if (entry.includeGlobs.length === 0 && entry.excludeGlobs.length === 0)
+    return true
+  const prefix = `${url.protocol}//${url.hostname}:`
+  const suffix = `${url.pathname}${url.search}`
+  const wantMatch = quantifier === 'some'
+  for (let port = EPHEMERAL_PORT_MIN; port <= EPHEMERAL_PORT_MAX; port += 1) {
+    if (matchesEntryGlobsText(entry, `${prefix}${port}${suffix}`) === wantMatch)
+      return wantMatch
+  }
+  return !wantMatch
+}
+
+/**
+ * Tells whether one `manifest.content_scripts` entry injects on every port in the OS ephemeral range (`32768..65535`) for `url`'s host and path.
+ * Used during preflight to distinguish always-active unsupported entries (`world: "MAIN"`, `all_frames: true`) from port-scoped ones that `matchesBoundUrl` can avoid.
+ * @param entry - Parsed manifest content script entry.
+ * @param url - Candidate loopback host page URL.
+ * @returns `true` when every ephemeral port satisfies `matches`, `!exclude_matches`, `include_globs`, and `!exclude_globs`.
+ * @example matchesEveryEphemeralPort(entry, new URL('http://127.0.0.1:1/index.html'))
+ */
+export function matchesEveryEphemeralPort(
+  entry: ExtensionContentScriptEntry,
+  url: URL,
+): boolean {
+  return (
+    matchesEntryBasePatterns(entry, url, 'ephemeral') &&
+    matchesEphemeralPortGlobs(entry, url, 'every')
+  )
 }
 
 /**
@@ -240,33 +299,12 @@ export function matchesContentScriptEntry(
   url: URL,
   portMode: 'exact' | 'ephemeral' = 'exact',
 ): boolean {
-  if (
-    !entry.matches.some((pattern) =>
-      matchesChromePattern(pattern, url, portMode),
-    )
-  )
-    return false
-  if (
-    entry.excludeMatches.some((pattern) =>
-      matchesChromePattern(pattern, url, portMode),
-    )
-  )
-    return false
-  const probes = globProbeUrls(url, portMode)
-  if (
-    entry.includeGlobs.length > 0 &&
-    !probes.some((probe) =>
-      entry.includeGlobs.some((glob) => matchesChromeGlob(glob, probe)),
-    )
-  )
-    return false
-  if (
-    probes.every((probe) =>
-      entry.excludeGlobs.some((glob) => matchesChromeGlob(glob, probe)),
-    )
-  )
-    return false
-  return true
+  if (!matchesEntryBasePatterns(entry, url, portMode)) return false
+  if (portMode === 'exact') {
+    const withoutHash = `${url.protocol}//${url.host}${url.pathname}${url.search}`
+    return matchesEntryGlobsText(entry, withoutHash)
+  }
+  return matchesEphemeralPortGlobs(entry, url, 'some')
 }
 
 /**

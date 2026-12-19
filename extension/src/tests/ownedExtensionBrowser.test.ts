@@ -1685,10 +1685,19 @@ test('content-script launch creates a background worker helper before the host p
   )
   assert.equal(helperCreate?.params.background, true)
   assert.equal(hostCreate?.params.background, undefined)
+  const helperCreateIndex = chrome.commands.findLastIndex(
+    (c) =>
+      c.method === 'Target.createTarget' &&
+      String(c.params.url ?? '').endsWith('/manifest.json'),
+  )
   const hostCreateIndex = chrome.commands.findIndex(
     (c) =>
       c.method === 'Target.createTarget' &&
       c.params.url === 'http://127.0.0.1:41234/index.html',
+  )
+  assert.ok(
+    helperCreateIndex >= 0 && helperCreateIndex < hostCreateIndex,
+    'expected background manifest.json helper target to be created before the content-script host page',
   )
   const lastStopIndex = chrome.commands.findLastIndex(
     (c) => c.method === 'ServiceWorker.stopAllWorkers',
@@ -1811,4 +1820,129 @@ test('content-script launch creates a background worker helper before the host p
     .filter((c) => c.method === 'Target.closeTarget')
     .map((c) => c.params.targetId)
   assert.equal(closedIds.includes('own-1'), false)
+
+  // Act 6: Target.targetDestroyed before Target.attachToTarget resolves never returns the destroyed helper session, and failed initial Target.getTargets never closes workerHostTargetId
+  let helperAttachFired = false
+  let failGetTargetsAfterAttach = false
+  let failTempCreate = false
+  let helperTargetId = ''
+  const chrome4 = fakeOwnedChrome(
+    healthy({
+      onCommand: ({ method, params }) => {
+        if (
+          method === 'Target.attachToTarget' &&
+          params.targetId === helperTargetId &&
+          !helperAttachFired
+        ) {
+          helperAttachFired = true
+          // Simulate Chrome sending Target.targetDestroyed before the attach reply resolves
+          chrome4.emitEvent('Target.targetDestroyed', {
+            targetId: helperTargetId,
+          })
+          return
+        }
+        if (method === 'Target.getTargets' && failGetTargetsAfterAttach) {
+          throw new Error('Target.getTargets failed')
+        }
+        if (
+          method === 'Target.createTarget' &&
+          failTempCreate &&
+          params.url === manifestUrl &&
+          params.background === true
+        ) {
+          throw new Error('temp create failed')
+        }
+      },
+    }),
+  )
+  const browser4 = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      surface: {
+        kind: 'content-script',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+      },
+      surfaceUrl: 'http://127.0.0.1:41234/index.html',
+      needsWorkerHost: true,
+      seed: { bookmarks: [], storage: {} },
+    }),
+    chrome4.dependencies,
+  )
+  context.after(() => browser4.close())
+  helperTargetId = browser4.workerHostTargetId ?? ''
+  assert.ok(helperTargetId)
+  // First lease hits the destroyed-during-attach race and falls back cleanly to a temporary target (creating a temp tab instead of returning the destroyed helper session)
+  chrome4.commands.length = 0
+  const raceLease = await browser4.acquireExtensionStorageSession!(2_000)
+  assert.equal(
+    chrome4.commands.filter((c) => c.method === 'Target.createTarget').length,
+    1,
+  )
+  await raceLease.close()
+
+  // Second lease fails both initial Target.getTargets and Target.createTarget: recovery must NOT close helperTargetId
+  chrome4.commands.length = 0
+  failGetTargetsAfterAttach = true
+  failTempCreate = true
+  await assert.rejects(
+    () => browser4.acquireExtensionStorageSession!(2_000),
+    /temp create failed/,
+  )
+  await new Promise((resolve) => setTimeout(resolve, 20)) // gstack-timing-ok: let any spurious recovery microtask settle
+  const closedAfterListFail = chrome4.commands
+    .filter((c) => c.method === 'Target.closeTarget')
+    .map((c) => c.params.targetId)
+  assert.equal(closedAfterListFail.includes(helperTargetId), false)
+
+  // Act 7: Temporary lease bounds Target.getTargets and recomputes remaining time before Target.createTarget
+  let slowGetTargets = false
+  let getTargetsTimeout: number | undefined
+  const chrome5 = fakeOwnedChrome(healthy())
+  const wrappedDeps5 = {
+    ...chrome5.dependencies,
+    connect: async (url: string, connectTimeoutMs: number) => {
+      const conn = await chrome5.dependencies.connect(url, connectTimeoutMs)
+      return {
+        ...conn,
+        request: async (
+          method: string,
+          params: Record<string, unknown>,
+          sessionId?: string,
+          timeoutMs?: number,
+        ) => {
+          if (method === 'Target.getTargets' && slowGetTargets) {
+            getTargetsTimeout = timeoutMs
+            await new Promise((resolve) => setTimeout(resolve, 70)) // gstack-timing-ok: exceed the 40 ms lease budget during listing
+          }
+          return conn.request(method, params, sessionId, timeoutMs)
+        },
+      }
+    },
+  }
+  const browser5 = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      surface: {
+        kind: 'content-script',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+      },
+      surfaceUrl: 'http://127.0.0.1:41234/index.html',
+      needsWorkerHost: false,
+      seed: { bookmarks: [], storage: {} },
+    }),
+    wrappedDeps5,
+  )
+  context.after(() => browser5.close())
+  chrome5.commands.length = 0
+  slowGetTargets = true
+  await assert.rejects(
+    () => browser5.acquireExtensionStorageSession!(40),
+    /timed out/,
+  )
+  assert.ok(
+    getTargetsTimeout !== undefined && getTargetsTimeout <= 40,
+    `expected bounded Target.getTargets timeout, got ${getTargetsTimeout}`,
+  )
+  assert.equal(
+    chrome5.commands.filter((c) => c.method === 'Target.createTarget').length,
+    0,
+  )
 })

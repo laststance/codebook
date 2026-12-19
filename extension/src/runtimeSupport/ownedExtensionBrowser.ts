@@ -814,8 +814,11 @@ async function openPopup(
 async function pagesAtUrl(
   cdp: FlatCdpConnection,
   url: string,
+  timeoutMs?: number,
 ): Promise<CdpTargetInfo[]> {
-  return readCdpTargets(await cdp.request('Target.getTargets', {})).filter(
+  return readCdpTargets(
+    await cdp.request('Target.getTargets', {}, undefined, timeoutMs),
+  ).filter(
     (target) =>
       target.type === 'page' &&
       withoutFragment(target.url) === withoutFragment(url),
@@ -940,6 +943,28 @@ function isConnectionLost(error: unknown): boolean {
 /** Bounded cleanup timeout for closing a temporary storage target even after the read deadline expired. */
 const TEMP_STORAGE_TARGET_CLOSE_TIMEOUT_MS = 1_000
 
+/** Races a shared promise against a caller-specific remaining timeout (ms), cancelling the timer once settled. */
+function waitWithinDeadline<T>(
+  promise: Promise<T>,
+  leftMs: number,
+  timeoutMessage: string,
+): Promise<T> {
+  if (leftMs <= 0) return Promise.reject(new Error(timeoutMessage))
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(timeoutMessage)), leftMs)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
 /**
  * Creates a bounded extension-origin CDP session lease for TZ2 storage reads: reuses the persistent worker helper target when open (invalidating if it closes or detaches), or opens and closes a temporary `chrome-extension://<id>/manifest.json` target by its own target id within one overall deadline.
  */
@@ -989,8 +1014,16 @@ function createExtensionStorageLeaseFactory(
     })
   }
   const attachPersistent = (deadlineAt: number): Promise<string> => {
-    if (persistentSession !== undefined) return persistentSession
+    // Already-cached session returns immediately even with a 0 ms budget.
+    if (persistentSessionId !== undefined && !helperClosed)
+      return Promise.resolve(persistentSessionId)
     const left = remaining(deadlineAt)
+    if (persistentSession !== undefined)
+      return waitWithinDeadline(
+        persistentSession,
+        left,
+        'storage read timed out',
+      )
     if (left <= 0) return Promise.reject(new Error('storage read timed out'))
     const pending = cdp
       .request(
@@ -1000,35 +1033,33 @@ function createExtensionStorageLeaseFactory(
         left,
       )
       .then((attached) => {
+        // Guard against Target.targetDestroyed arriving before the attach response settles.
+        if (helperClosed) throw new Error('storage helper closed')
         const sid = readCdpString(attached, 'sessionId')
         persistentSessionId = sid
         return sid
       })
-    persistentSession = pending.catch((error: unknown) => {
-      persistentSession = undefined
+    const tracked = pending.catch((error: unknown) => {
+      if (persistentSession === tracked) persistentSession = undefined
       persistentSessionId = undefined
       throw error
     })
-    return persistentSession
+    persistentSession = tracked
+    return tracked
   }
-  return async (timeoutMs: number): Promise<ExtensionStorageSessionLease> => {
-    const deadlineAt = performance.now() + timeoutMs
-    if (workerHostTargetId !== undefined && !helperClosed) {
-      try {
-        const sessionId = await attachPersistent(deadlineAt)
-        return { sessionId, close: async () => undefined }
-      } catch {
-        // Persistent helper may have closed or timed out; fall through only while time remains.
-      }
-    }
+  const openTemporaryLease = async (
+    deadlineAt: number,
+    timeoutMs: number,
+  ): Promise<ExtensionStorageSessionLease> => {
+    const listLeft = remaining(deadlineAt)
+    if (listLeft <= 0) throw new Error('storage read timed out')
+    // Snapshot existing manifest.json targets before createTarget; if listing fails, leave undefined so error recovery never closes unrelated or persistent helper targets.
+    const existingIds = await pagesAtUrl(cdp, manifestUrl, listLeft).then(
+      (pages) => new Set(pages.map((page) => page.targetId)),
+      () => undefined,
+    )
     const createLeft = remaining(deadlineAt)
     if (createLeft <= 0) throw new Error('storage read timed out')
-    // Snapshot existing manifest.json targets before createTarget so a failed/timed-out creation only cleans up a tab this lease actually opened (never an unrelated extension tab).
-    const existingIds = new Set(
-      (await pagesAtUrl(cdp, manifestUrl).catch(() => [])).map(
-        (page) => page.targetId,
-      ),
-    )
     let created: Record<string, unknown>
     try {
       created = await cdp.request(
@@ -1038,14 +1069,23 @@ function createExtensionStorageLeaseFactory(
         createLeft,
       )
     } catch (error) {
-      void pagesAtUrl(cdp, manifestUrl)
-        .then(async (pages) => {
-          for (const page of pages) {
-            if (!existingIds.has(page.targetId))
-              await closeTempTarget(page.targetId, timeoutMs)
-          }
-        })
-        .catch(() => undefined)
+      if (existingIds !== undefined) {
+        void pagesAtUrl(
+          cdp,
+          manifestUrl,
+          Math.min(timeoutMs, TEMP_STORAGE_TARGET_CLOSE_TIMEOUT_MS),
+        )
+          .then(async (pages) => {
+            for (const page of pages) {
+              if (
+                !existingIds.has(page.targetId) &&
+                page.targetId !== workerHostTargetId
+              )
+                await closeTempTarget(page.targetId, timeoutMs)
+            }
+          })
+          .catch(() => undefined)
+      }
       throw error
     }
     const targetId = readCdpString(created, 'targetId')
@@ -1067,6 +1107,18 @@ function createExtensionStorageLeaseFactory(
       await closeTempTarget(targetId, timeoutMs)
       throw error
     }
+  }
+  return async (timeoutMs: number): Promise<ExtensionStorageSessionLease> => {
+    const deadlineAt = performance.now() + timeoutMs
+    if (workerHostTargetId !== undefined && !helperClosed) {
+      try {
+        const sessionId = await attachPersistent(deadlineAt)
+        return { sessionId, close: async () => undefined }
+      } catch {
+        // Persistent helper may have closed or timed out; fall through only while time remains.
+      }
+    }
+    return openTemporaryLease(deadlineAt, timeoutMs)
   }
 }
 

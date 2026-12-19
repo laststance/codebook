@@ -326,6 +326,18 @@ function advanceDocumentStream(
  * @returns One moment per event.
  * @example deriveExtensionMoments(events, pauses)[0]?.frame.state // => 'none' before any frame
  */
+/** Evicts any open pauses belonging to an earlier document generation so post-reload events never inherit a pre-reload stop or frame. */
+function evictPreviousDocumentPauses(
+  open: ExtensionReplayPause[],
+  currentDocumentGeneration: number | undefined,
+): void {
+  if (currentDocumentGeneration === undefined) return
+  for (let i = open.length - 1; i >= 0; i -= 1) {
+    const gen = open[i]?.documentGeneration
+    if (gen !== undefined && gen < currentDocumentGeneration) open.splice(i, 1)
+  }
+}
+
 function deriveExtensionMoments(
   events: readonly ExtensionReplayEvent[],
   pauses: ReadonlyMap<string, ExtensionReplayPause>,
@@ -335,6 +347,7 @@ function deriveExtensionMoments(
   return events.map((event): ExtensionReplayMoment => {
     const pause = event.pauseId ? pauses.get(event.pauseId) : undefined
     advanceDocumentStream(streamState, event, pause)
+    evictPreviousDocumentPauses(open, streamState.currentDocumentGeneration)
     trackOpenPause(event.type, pause, open, streamState.lastStream)
     const stop = open.at(-1)
     return {
