@@ -11,7 +11,10 @@ import {
   BUN_SCRIPT_HOLD_WATCHDOG_MS,
   BUN_SCRIPT_PARENT_PID_VARIABLE,
   bunScriptHoldGlobalName,
+  classifyBootstrapCallerPid,
   isBunScriptHoldToken,
+  isPermissionDeniedError,
+  stripPreloadEntriesFromExecArgv,
   type BunScriptHold,
 } from './runtimeSupport/bunScriptHold.js'
 
@@ -20,9 +23,6 @@ const INSPECTOR_OWNER_ENV = 'CODEBOOK_BUN_SCRIPT_INSPECTOR_PID'
 
 /** Ref'd keep-alive interval period in ms so Bun keeps the event loop alive while awaiting the top-level hold promise. */
 const KEEP_ALIVE_INTERVAL_MS = 60_000
-
-/** Preload flags whose entries naming this bootstrap are unconditionally stripped from `process.execArgv`. */
-const PRELOAD_FLAGS = new Set(['--preload', '--require', '-r', '--import'])
 
 // Snapshot built-ins at load so later user or preload mutations cannot disable the hold or watchdog.
 const defineGlobalProperty = Object.defineProperty
@@ -47,28 +47,6 @@ function claimScriptProcess(): boolean {
     return false
   process.env[INSPECTOR_OWNER_ENV] = String(process.pid)
   return true
-}
-
-/** Unconditionally removes this bootstrap's preload flag entries from `process.execArgv` across main processes and children. */
-function stripBootstrapPreloadFromExecArgv(): void {
-  const argv = process.execArgv
-  const kept: string[] = []
-  for (let index = 0; index < argv.length; index += 1) {
-    const entry = argv[index]!
-    const [flag, inlineValue] = entry.split(/=(.*)/s, 2)
-    const isPreloadFlag = PRELOAD_FLAGS.has(flag!)
-    const value = inlineValue ?? (isPreloadFlag ? argv[index + 1] : undefined)
-    if (
-      isPreloadFlag &&
-      value !== undefined &&
-      basename(value) === BUN_SCRIPT_BOOTSTRAP_FILE_NAME
-    ) {
-      if (inlineValue === undefined) index += 1
-      continue
-    }
-    kept.push(entry)
-  }
-  argv.splice(0, argv.length, ...kept)
 }
 
 /**
@@ -133,41 +111,20 @@ function isPidAlive(pid: number): boolean {
     killProcess(pid, 0)
     return true
   } catch (error) {
-    return (
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      error.code === 'EPERM'
-    )
+    return isPermissionDeniedError(error)
   }
-}
-
-/**
- * Distinguishes the direct launched Bun process from an orphaned initial launch (launching extension host exited before preload ran) and from a descendant forked by a Web Worker while the extension host is still alive.
- *
- * @param expectedParentPid - Raw `CODEBOOK_BUN_SCRIPT_PARENT_PID` value injected by `launchNodeServer`.
- * @returns `'launch'` for the direct launched child, `'descendant'` for a Web Worker forked child, or `'orphaned'` when the launching host exited or the marker is malformed.
- */
-function classifyBootstrapCaller(
-  expectedParentPid: string | undefined,
-): 'launch' | 'descendant' | 'orphaned' {
-  if (expectedParentPid === undefined) return 'launch'
-  if (!/^[1-9]\d*$/.test(expectedParentPid)) return 'orphaned'
-  const expectedPid = Number(expectedParentPid)
-  if (!Number.isSafeInteger(expectedPid)) return 'orphaned'
-  if (process.ppid === expectedPid) return 'launch'
-  // Reparented to init/PID 1 or launching host already dead: an orphaned initial launch must never execute `<entry>` unheld.
-  if (process.ppid <= 1 || !isPidAlive(expectedPid)) return 'orphaned'
-  // Launching host is still alive while `process.ppid !== expectedPid`: only a grandchild (such as a Web Worker fork) observes this.
-  return 'descendant'
 }
 
 // Always strip private control env variables and `--preload` execArgv entries across every process and thread before checking ownership.
 const rawToken = takePrivateEnv(BUN_SCRIPT_HOLD_TOKEN_VARIABLE)
 const expectedParentPid = takePrivateEnv(BUN_SCRIPT_PARENT_PID_VARIABLE)
-stripBootstrapPreloadFromExecArgv()
+stripPreloadEntriesFromExecArgv(
+  process.execArgv,
+  BUN_SCRIPT_BOOTSTRAP_FILE_NAME,
+  basename,
+)
 const callerKind = isMainThread
-  ? classifyBootstrapCaller(expectedParentPid)
+  ? classifyBootstrapCallerPid(expectedParentPid, process.ppid, isPidAlive)
   : 'descendant'
 // Fail closed when the launching extension host already exited before preload ran so an orphaned launch never runs `<entry>` unheld.
 if (callerKind === 'orphaned') exitProcess(1)

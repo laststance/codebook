@@ -21,6 +21,110 @@ export type BunScriptHold = {
   release: () => boolean
 }
 
+/** Classification of a process executing the Bun script bootstrap against the launching extension host PID. */
+type BootstrapCallerKind = 'launch' | 'descendant' | 'orphaned'
+
+/** Preload flags whose entries naming the Bun script bootstrap are stripped from `process.execArgv`. */
+const BOOTSTRAP_PRELOAD_FLAGS = new Set([
+  '--preload',
+  '--require',
+  '-r',
+  '--import',
+])
+
+/**
+ * Removes every preload entry naming `bootstrapFileName` from `argv` in place across both `--flag value` and `--flag=value` forms.
+ * Called by `bunScriptBootstrap.mts` unconditionally across main processes and children.
+ *
+ * @param argv - Mutable `process.execArgv` array to sanitize in place.
+ * @param bootstrapFileName - Basename of the bootstrap file to strip.
+ * @param basenameOf - Path basename helper supplied by the caller so this module stays import-free.
+ * @example
+ * ```ts
+ * const argv = ['--preload', '/ext/dist/bunScriptBootstrap.mjs', '--smol']
+ * stripPreloadEntriesFromExecArgv(argv, 'bunScriptBootstrap.mjs', (entry) => entry.split('/').pop() ?? entry)
+ * // argv is now ['--smol']
+ * ```
+ */
+export function stripPreloadEntriesFromExecArgv(
+  argv: string[],
+  bootstrapFileName: string,
+  basenameOf: (entryPath: string) => string,
+): void {
+  const kept: string[] = []
+  for (let index = 0; index < argv.length; index += 1) {
+    const entry = argv[index]!
+    const [flag, inlineValue] = entry.split(/=(.*)/s, 2)
+    const isPreloadFlag = BOOTSTRAP_PRELOAD_FLAGS.has(flag!)
+    const value = inlineValue ?? (isPreloadFlag ? argv[index + 1] : undefined)
+    if (
+      isPreloadFlag &&
+      value !== undefined &&
+      basenameOf(value) === bootstrapFileName
+    ) {
+      if (inlineValue === undefined) index += 1
+      continue
+    }
+    kept.push(entry)
+  }
+  argv.splice(0, argv.length, ...kept)
+}
+
+/**
+ * Reports whether an error thrown by `process.kill(pid, 0)` indicates the process exists under another owner (`EPERM`).
+ * Called by `bunScriptBootstrap.mts` when verifying whether the launching extension host is still alive.
+ *
+ * @param error - Unknown thrown error object.
+ * @returns `true` only when `error` is a non-null object with `code === 'EPERM'`.
+ * @example
+ * ```ts
+ * isPermissionDeniedError({ code: 'EPERM' }) // => true
+ * isPermissionDeniedError({ code: 'ESRCH' }) // => false
+ * ```
+ */
+export function isPermissionDeniedError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'EPERM'
+  )
+}
+
+/**
+ * Distinguishes the direct launched Bun process from an orphaned initial launch (launching extension host exited before preload ran) and from a descendant forked by a Web Worker while the extension host is still alive.
+ * Called by `bunScriptBootstrap.mts` on the main thread before opening the inspector or installing the pre-entry hold.
+ *
+ * @param expectedParentPid - Raw `CODEBOOK_BUN_SCRIPT_PARENT_PID` value injected by `launchNodeServer`.
+ * @param currentPpid - Current process's `process.ppid`.
+ * @param isAlive - Liveness probe (`process.kill(pid, 0)` wrapper) for the expected launching host PID.
+ * @returns
+ * - `'launch'` for the direct launched child (or isolated preload runs without the parent-PID marker)
+ * - `'descendant'` for a Web Worker forked child while the launching host is still alive
+ * - `'orphaned'` when the launching host exited or the marker is malformed
+ * @example
+ * ```ts
+ * classifyBootstrapCallerPid('42', 42, () => true) // => 'launch'
+ * classifyBootstrapCallerPid('42', 99, () => true) // => 'descendant'
+ * classifyBootstrapCallerPid('42', 1, () => false) // => 'orphaned'
+ * ```
+ */
+export function classifyBootstrapCallerPid(
+  expectedParentPid: string | undefined,
+  currentPpid: number,
+  isAlive: (pid: number) => boolean,
+): BootstrapCallerKind {
+  if (expectedParentPid === undefined) return 'launch'
+  if (!/^[1-9]\d*$/.test(expectedParentPid)) return 'orphaned'
+  const expectedPid = Number(expectedParentPid)
+  if (!Number.isSafeInteger(expectedPid)) return 'orphaned'
+  if (currentPpid === expectedPid) return 'launch'
+  // Reparented to init/PID 1 or launching host already dead: an orphaned initial launch must never execute `<entry>` unheld.
+  if (currentPpid <= 1 || !isAlive(expectedPid)) return 'orphaned'
+  // Launching host is still alive while `currentPpid !== expectedPid`: only a grandchild (such as a Web Worker fork) observes this.
+  return 'descendant'
+}
+
 /**
  * Checks whether a value is a valid 32-lowercase-hex per-run Bun script hold token.
  * Called by `bunScriptBootstrap.mts` before installing the hold and by `launchNodeServer` before spawning.

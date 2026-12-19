@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 
@@ -12,11 +12,15 @@ import { build as esbuild } from 'esbuild'
 import { BUN_INSPECTOR_BOOTSTRAP } from '../bunInspectorBootstrapPath'
 import { BUN_SCRIPT_BOOTSTRAP } from '../bunScriptBootstrapPath'
 import {
+  BUN_SCRIPT_BOOTSTRAP_FILE_NAME,
   BUN_SCRIPT_HOLD_TOKEN_VARIABLE,
   BUN_SCRIPT_PARENT_PID_VARIABLE,
   bunScriptHoldGlobalName,
   bunScriptHoldReachedExpression,
   bunScriptHoldReleaseExpression,
+  classifyBootstrapCallerPid,
+  isPermissionDeniedError,
+  stripPreloadEntriesFromExecArgv,
 } from '../runtimeSupport/bunScriptHold'
 import { Cdp } from '../runtimeSupport/cdp'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
@@ -67,7 +71,7 @@ async function verifyBootstrapArtifactUnderRealBun(
     [
       "import { fork } from 'node:child_process'",
       "import { url } from 'node:inspector'",
-      "import { join } from 'node:path'",
+      "import { basename, join } from 'node:path'",
       '// Exercise Bun 1.5.0 Web Worker forking a child while inheriting original C++ execArgv/environ: child must NOT open an inspector or hang on the hold.',
       'const workerChild = fork(join(import.meta.dir, "helper.ts"))',
       'const workerChildReply = await new Promise((resolve) => {',
@@ -82,7 +86,7 @@ async function verifyBootstrapArtifactUnderRealBun(
     entryPath,
     [
       "import { fork } from 'node:child_process'",
-      "import { join } from 'node:path'",
+      "import { basename, join } from 'node:path'",
       'const child = fork(join(import.meta.dir, "helper.ts"))',
       'const childReply = await new Promise((resolve) => {',
       '  child.once("message", resolve)',
@@ -496,3 +500,72 @@ test(
     )
   },
 )
+
+// Value: protects=Bun script bootstrap execArgv sanitization, caller PID classification (direct launch vs Web Worker grandchild vs orphaned launch), and EPERM liveness check across every branch under Node coverage; fails_when=inline or space-separated preload flags survive, unrelated flags are dropped, orphaned/malformed parent PIDs are treated as descendants, or EPERM/ESRCH errors are misclassified; seam=bunScriptHold pure helpers; no_claim=Bun process spawning (covered by real-Bun tests above)
+test('bunScriptHold sanitizes bootstrap execArgv entries and classifies direct, descendant, and orphaned callers', () => {
+  // Arrange
+  const argv = [
+    '--smol',
+    '--preload',
+    '/ext/dist/bunScriptBootstrap.mjs',
+    '--preload=/other/dir/bunScriptBootstrap.mjs',
+    '-r',
+    '/ext/dist/bunScriptBootstrap.mjs',
+    '--import=/ext/dist/otherPreload.mjs',
+    '--require',
+    '/ext/dist/userPreload.js',
+    '--preload',
+  ]
+
+  // Act
+  stripPreloadEntriesFromExecArgv(
+    argv,
+    BUN_SCRIPT_BOOTSTRAP_FILE_NAME,
+    basename,
+  )
+
+  // Assert
+  assert.deepEqual(argv, [
+    '--smol',
+    '--import=/ext/dist/otherPreload.mjs',
+    '--require',
+    '/ext/dist/userPreload.js',
+    '--preload',
+  ])
+  assert.equal(
+    classifyBootstrapCallerPid(undefined, 42, () => false),
+    'launch',
+  )
+  assert.equal(
+    classifyBootstrapCallerPid('42', 42, () => false),
+    'launch',
+  )
+  assert.equal(
+    classifyBootstrapCallerPid('42', 99, () => true),
+    'descendant',
+  )
+  assert.equal(
+    classifyBootstrapCallerPid('42', 1, () => true),
+    'orphaned',
+  )
+  assert.equal(
+    classifyBootstrapCallerPid('42', 99, () => false),
+    'orphaned',
+  )
+  assert.equal(
+    classifyBootstrapCallerPid('0', 42, () => true),
+    'orphaned',
+  )
+  assert.equal(
+    classifyBootstrapCallerPid('abc', 42, () => true),
+    'orphaned',
+  )
+  assert.equal(
+    classifyBootstrapCallerPid('99999999999999999999', 42, () => true),
+    'orphaned',
+  )
+  assert.equal(isPermissionDeniedError({ code: 'EPERM' }), true)
+  assert.equal(isPermissionDeniedError({ code: 'ESRCH' }), false)
+  assert.equal(isPermissionDeniedError(null), false)
+  assert.equal(isPermissionDeniedError('EPERM'), false)
+})

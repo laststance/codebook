@@ -1,6 +1,7 @@
 {
   "include": ["src/**"],
   "exclude": ["src/tests/**"],
+  "extension": [".js", ".cjs", ".mjs", ".ts", ".tsx", ".jsx", ".mts", ".cts"],
   "excludeAfterRemap": true,
   "reporter": ["lcov", "text-summary"],
   "reportsDirectory": "coverage"

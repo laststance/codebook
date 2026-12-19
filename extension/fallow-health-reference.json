@@ -19,7 +19,7 @@
   },
   "settings": {
     ".node-version": "e0a62e13470199467d2410d16633b0a3438dd08104b6718461419482e280b331",
-    "extension/.c8rc.json": "3b45447f2b721137e6f863dc3136c5aef26a14710dd6bdfb09756fcc5077ea6a",
+    "extension/.c8rc.json": "87d2f590037f32bb0e8b281eceeac6116fd22abf372cca1e58166c9a425ad150",
     "extension/.fallowrc.json": "9f2e10b51da9ac9b3350608af53719c4bfb7ab7b3c6aac7bd024f0c34edc69c0"
   },
   "referenceRun": {
@@ -31,8 +31,8 @@
     "skipped": 13,
     "todo": 14,
     "coverageFiles": 1749,
-    "coverageSha256": "4cb047a15fc2d464419ae8338245d88f821c2bc32e8795d6b90fedc6bac8175a",
-    "suiteLogSha256": "2d5397e33cf7caf88a648fe167f421b6b118e38372c409dac29667091a3df5b3",
+    "coverageSha256": "a772d6ca7986342f73d673920d3730329e96f1c8555f4afadbb1c0055e8ba6c8",
+    "suiteLogSha256": "406bfbc64e6a02091ad85e9686cc2594458eb5e8ce42a492724c0b2c2cf8f4d1",
     "baselineEntries": 197
   },
   "droppedFixedFindings": [
