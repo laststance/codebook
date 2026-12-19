@@ -1565,12 +1565,12 @@ test('a report that is damaged or not the JUnit XML Bun writes fails the run as 
 `,
     },
     {
-      name: "a test case holding the flakyFailure of Maven's reports",
+      name: 'a test case holding a non-Bun system-out element',
       report: `<?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.015391">
   <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.000538" hostname="host.invalid">
     <testcase name="formats an empty invoice" classname="" time="0.000043" file="test/invoice.test.ts" line="3" assertions="1">
-      <flakyFailure type="AssertionError" message="failed on the first try" />
+      <system-out>unexpected console payload</system-out>
     </testcase>
   </testsuite>
 </testsuites>
@@ -2489,5 +2489,55 @@ test("every refusal of Bun's report reads as the node-test help quotes it", asyn
     assert.deepEqual(refusals, quotedRefusals)
   } finally {
     await removeTestFolder(directory)
+  }
+})
+
+// Value: protects=Bun 1.5.0 JUnit reports for retried tests: a retried pass emits <flakyFailure> inside <testcase> with failures="0" and a retried failure emits <failure> plus <rerunFailure> with failures="1"; fails_when=verifyBunTestResult rejects <flakyFailure> or <rerunFailure> as unreadable or treats <flakyFailure> as a failed test; seam=verifyBunTestResult with real Bun 1.5.0 JUnit XML shapes; no_claim=Bun's own retry execution (bunTestBootstrap.test.ts).
+test('verifyBunTestResult accepts Bun 1.5.0 flakyFailure on retried pass and rerunFailure beside failure on retried failure', async () => {
+  // Arrange
+  const retriedPass = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="0" skipped="0" time="0.006">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.002">
+    <testcase name="formats an empty invoice" classname="" time="0.0001" file="test/invoice.test.ts" line="3" assertions="1">
+      <flakyFailure type="AssertionError" message="Expected: 2">AssertionError: Expected: 2&#10;</flakyFailure>
+    </testcase>
+  </testsuite>
+</testsuites>
+`)
+  const retriedFail = await writeReport(`<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="1" assertions="1" failures="1" skipped="0" time="0.006">
+  <testsuite name="test/invoice.test.ts" file="test/invoice.test.ts" tests="1" assertions="1" failures="1" skipped="0" time="0.002">
+    <testcase name="formats an empty invoice" classname="" time="0.0001" file="test/invoice.test.ts" line="3" assertions="1">
+      <failure type="AssertionError" message="Expected: 2">AssertionError: Expected: 2&#10;</failure>
+      <rerunFailure type="AssertionError" message="Expected: 2">AssertionError: Expected: 2&#10;</rerunFailure>
+    </testcase>
+  </testsuite>
+</testsuites>
+`)
+  try {
+    // Act
+    const passResult = await verifyBunTestResult({
+      reportFile: retriedPass.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['formats an empty invoice'],
+      output: ' 1 pass\n 0 fail\n',
+    })
+    const failResult = await verifyBunTestResult({
+      reportFile: retriedFail.file,
+      workingFolder,
+      testFile,
+      citedFile,
+      testTitles: ['formats an empty invoice'],
+      output: ' 0 pass\n 1 fail\n',
+    })
+
+    // Assert
+    assert.equal(passResult, 'passed')
+    assert.equal(failResult, 'failed')
+  } finally {
+    await removeTestFolder(retriedPass.directory)
+    await removeTestFolder(retriedFail.directory)
   }
 })

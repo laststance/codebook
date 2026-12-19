@@ -79,7 +79,7 @@ const DOCUMENT = '#document'
  */
 const BUN_HOOK_CASE_NAME = '(unnamed)'
 /**
- * The elements Bun's JUnit reporter writes (Bun 1.4.4 and 1.4.5: `testsuites`; a `testsuite` for the file and one for each describe block; `properties` of `ci` and `commit` when it runs in CI; `testcase` with `failure` or `skipped`), and JUnit's `error`, each with the children it may hold.
+ * The elements Bun's JUnit reporter writes (Bun 1.4.4, 1.4.5 and 1.5.0: `testsuites`; a `testsuite` for the file and one for each describe block; `properties` of `ci` and `commit` when it runs in CI; `testcase` with `failure`, `skipped`, and since Bun 1.5.0 `flakyFailure` on a retried pass and `rerunFailure` beside `failure` on a retried fail), and JUnit's `error`, each with the children it may hold.
  * An element anywhere else makes the report unreadable, so no element the reader does not know can carry a result, a title or a test.
  */
 const JUNIT_CHILDREN: Readonly<Record<string, readonly string[]>> = {
@@ -87,16 +87,18 @@ const JUNIT_CHILDREN: Readonly<Record<string, readonly string[]>> = {
   testsuites: ['testsuite'],
   testsuite: ['properties', 'testsuite', 'testcase'],
   properties: ['property'],
-  testcase: ['failure', 'error', 'skipped'],
+  testcase: ['failure', 'error', 'skipped', 'flakyFailure', 'rerunFailure'],
 }
 /**
- * The elements whose text is a reporter's payload: the message and stack of a `<failure>` or of JUnit's `<error>`, the reason of a `<skipped>`.
+ * The elements whose text is a reporter's payload: the message and stack of a `<failure>`, `<flakyFailure>`, `<rerunFailure>` or JUnit's `<error>`, and the reason of a `<skipped>`.
  * Anywhere else Bun writes only line ends and indentation, so text there makes the report unreadable: the bytes of a tag that lost its `<` cannot pass as text the reader skips.
  */
 const JUNIT_TEXT_ELEMENTS: ReadonlySet<string> = new Set([
   'failure',
   'error',
   'skipped',
+  'flakyFailure',
+  'rerunFailure',
 ])
 /**
  * The counts Bun writes on the report's root and on every suite (Bun 1.4.4 and 1.4.5), each over the test cases inside it, its describe blocks' included: `tests` counts them all, `failures` those that hold a `<failure>` (or JUnit's `<error>`), `skipped` those that hold a `<skipped>`.
