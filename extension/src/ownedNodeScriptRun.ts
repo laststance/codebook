@@ -448,14 +448,13 @@ function maskErrorDetails(
   )
 }
 
-/** Masks only free-text runtime fields of a `node-server.*` journal event after hiding private roots so macOS symlink aliases normalize before CLI arg matching while structured protocol fields stay verbatim; verified cited repository paths keep their spelling while synthetic `sourceURL` paths are masked. */
+/** Masks only free-text runtime fields of a `node-server.*` journal event after hiding private roots so macOS symlink aliases normalize before CLI arg matching while structured protocol fields stay verbatim; repository-backed `path` fields keep their spelling against 1-char CLI args (synthetic `sourceURL` paths are already masked by the debugger) while still stripping fixed Bun secrets. */
 function maskEventDetailWithArgs(
   type: string,
   detail: unknown,
   argMask: CliArgKnownValueMask,
   hideRoots: (text: string) => string,
   fixedMask: (text: string) => string,
-  knownRepositoryPaths: ReadonlySet<string>,
 ): unknown {
   const fields = MASKED_EVENT_FIELDS[type]
   if (!fields || typeof detail !== 'object' || detail === null) return detail
@@ -466,7 +465,7 @@ function maskEventDetailWithArgs(
     const value = next[field]
     if (typeof value === 'string') {
       next[field] =
-        field === 'path' && knownRepositoryPaths.has(value)
+        field === 'path'
           ? fixedMask(hideRoots(value))
           : argMask.maskText(hideRoots(value))
     } else if (value !== undefined) {
@@ -518,10 +517,8 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   private readonly argMask?: CliArgKnownValueMask
   /** Synchronous text masker covering both CLI `args` (when present) and fixed Bun secret forms (`bunScriptHoldToken` + all `BUN_SCRIPT_BOOTSTRAP` spellings) for views, captures, errors, and events. */
   private readonly textMask?: CliArgKnownValueMask
-  /** Fixed Bun secret forms masked even on known repository paths (`heldPause.path` / `node-server.learner-paused.path`). */
+  /** Fixed Bun secret forms masked even on repository-backed paths (`heldPause.path` / `node-server.learner-paused.path`). */
   private readonly fixedSecretValues: ReadonlySet<string>
-  /** Repository-relative cited source paths kept readable on `heldPause.path` even on 1-char CLI args. */
-  private readonly knownRepositoryPaths: ReadonlySet<string>
   /** Per-run 32-lowercase-hex hold token for `loader: "bun"` runs; undefined for Node/tsx runs. */
   private readonly bunScriptHoldToken?: string
   /** True once a `loader: "bun"` pre-entry hold release has been dispatched, tracked separately from `core.snapshot().prepared`. */
@@ -600,9 +597,6 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     this.bunScriptHoldToken = isBunScript
       ? randomBytes(16).toString('hex')
       : undefined
-    this.knownRepositoryPaths = new Set(
-      input.citedSources.map((source) => source.path),
-    )
     // Keep `argMask` (which enables `knownValues` 1-second output buffering) strictly for runs with CLI `args`, so zero-arg Bun runs preserve immediate output ordering across pauses while `launchNodeServer`'s streaming `fixedValues` and `textMask` still mask the hold token and all bootstrap forms everywhere.
     this.argMask = createCliArgKnownValueMask(
       this.privateRootHider,
@@ -614,7 +608,12 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       this.bunScriptHoldToken
         ? [
             this.bunScriptHoldToken,
-            ...bootstrapMaskForms(BUN_SCRIPT_BOOTSTRAP, input.workspace),
+            ...bootstrapMaskForms(
+              BUN_SCRIPT_BOOTSTRAP,
+              input.workspace,
+              undefined,
+              this.privateRootHider,
+            ),
           ]
         : [],
     )
@@ -750,7 +749,6 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       this.textMask,
       this.privateRootHider,
       (text) => this.maskFixedText(text),
-      this.knownRepositoryPaths,
     )
   }
 
@@ -902,11 +900,10 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
             ...(snapshot.heldPause.path === undefined
               ? {}
               : {
-                  path: this.knownRepositoryPaths.has(snapshot.heldPause.path)
-                    ? this.maskFixedText(
-                        this.privateRootHider(snapshot.heldPause.path),
-                      )
-                    : this.maskArgText(snapshot.heldPause.path),
+                  // Synthetic `sourceURL` paths are already masked by the debugger; preserve workspace-backed repository paths (cited or uncited) against 1-char CLI args while stripping fixed Bun secrets.
+                  path: this.maskFixedText(
+                    this.privateRootHider(snapshot.heldPause.path),
+                  ),
                 }),
           }
         : snapshot.heldPause

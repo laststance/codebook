@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -2129,19 +2130,24 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     )
   }
 
-  /** Names the top frame for an event: the repository-relative path inside the repository, the file name alone outside it. */
+  /** Names the top frame for an event: the repository-relative path when backed by an existing workspace file (keeping uncited repository files verbatim under 1-char CLI args), else the masked file name marked `synthetic: true`. */
   private locationOf(
     frame: DebugProtocol.StackFrame | undefined,
-  ): { path: string; line: number } | undefined {
-    const path = frame?.source?.path
-    if (!frame || path === undefined) return undefined
-    const inside = relative(this.input.workspace, path)
+  ): { path: string; line: number; synthetic?: boolean } | undefined {
+    const filePath = frame?.source?.path
+    if (!frame || filePath === undefined) return undefined
+    const inside = relative(this.input.workspace, filePath)
+    const inWorkspace = Boolean(
+      inside && !inside.startsWith('..') && !isAbsolute(inside),
+    )
+    const backedByRepositoryFile =
+      inWorkspace && (!existsSync(this.input.workspace) || existsSync(filePath))
+    if (backedByRepositoryFile) return { path: inside, line: frame.line }
+    const rawName = basename(filePath)
     return {
-      path:
-        inside && !inside.startsWith('..') && !isAbsolute(inside)
-          ? inside
-          : basename(path),
+      path: this.input.maskKnownText?.(rawName) ?? rawName,
       line: frame.line,
+      synthetic: true,
     }
   }
 
@@ -2412,15 +2418,21 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     this.armed = []
   }
 
-  /** Stops all currently active sessions of this run and removes them from {@link active} once stopped. */
+  /** Stops all currently active sessions of this run and removes ONLY sessions whose `stopDebugging` succeeded so failed sessions stay retryable on later `release()` calls. */
   private async stopActiveSessions(ignoreErrors: boolean): Promise<void> {
     const sessionsToStop = [...this.active.values()]
-    const stopping = stopRunDebugSessions(sessionsToStop, (session) =>
-      vscode.debug.stopDebugging(session),
-    )
-    if (ignoreErrors) await stopping.catch(() => undefined)
-    else await stopping
-    for (const session of sessionsToStop) this.active.delete(session.id)
+    const stoppedIds = new Set<string>()
+    try {
+      await stopRunDebugSessions(sessionsToStop, async (session) => {
+        await vscode.debug.stopDebugging(session)
+        stoppedIds.add(session.id)
+      })
+    } catch (error) {
+      for (const id of stoppedIds) this.active.delete(id)
+      if (!ignoreErrors) throw error
+      return
+    }
+    for (const id of stoppedIds) this.active.delete(id)
   }
 
   /** Disposes VS Code debug tracker and termination listeners once. */

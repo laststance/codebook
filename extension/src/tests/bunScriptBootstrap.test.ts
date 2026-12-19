@@ -364,6 +364,51 @@ test(
       false,
     )
 
+    // Act — orphaned initial launch (launching extension host exited before preload ran, so expected parent PID is dead) must exit 1 without running `<entry>`.
+    const orphanedLauncher = join(directory, 'spawn-orphaned.mjs')
+    const orphanMarker = join(directory, 'orphan-ran.txt')
+    await writeFile(
+      entryPath,
+      `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(orphanMarker)}, 'RAN')\nconsole.log('UNHELD_RAN')\n`,
+    )
+    const orphanHoldId = randomBytes(16).toString('hex')
+    await writeFile(
+      orphanedLauncher,
+      [
+        "import { spawn } from 'node:child_process'",
+        `const child = spawn(${JSON.stringify(bun.executable)}, ['--no-install', '--preload', ${JSON.stringify(BUN_SCRIPT_BOOTSTRAP)}, ${JSON.stringify(entryPath)}], {`,
+        `  cwd: ${JSON.stringify(directory)},`,
+        '  detached: true,',
+        "  stdio: 'ignore',",
+        '  env: {',
+        '    ...process.env,',
+        `    ${BUN_SCRIPT_HOLD_TOKEN_VARIABLE}: ${JSON.stringify(orphanHoldId)},`,
+        `    ${BUN_SCRIPT_PARENT_PID_VARIABLE}: String(process.pid),`,
+        '  },',
+        '})',
+        'child.unref()',
+        'process.exit(0)',
+        '',
+      ].join('\n'),
+    )
+    await promisify(execFile)(process.execPath, [orphanedLauncher], {
+      cwd: directory,
+      timeout: BUN_STEP_TIMEOUT_MS,
+    })
+    // Wait briefly for the detached orphaned Bun process to reach the preload and fail closed.
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const markerExists = await readFile(orphanMarker, 'utf8')
+      .then(() => true)
+      .catch(() => false)
+    assert.equal(
+      markerExists,
+      false,
+      'orphaned Bun launch whose parent exited must fail closed without executing entry',
+    )
+
+    // Restore simple entry for malformed-token checks below.
+    await writeFile(entryPath, 'console.log("UNHELD_RAN")\n')
+
     // Act — run real Bun with bunScriptBootstrap.mjs with malformed tokens (short and uppercase hex)
     for (const malformedToken of ['short', 'A'.repeat(32)]) {
       const malformedError = await promisify(execFile)(

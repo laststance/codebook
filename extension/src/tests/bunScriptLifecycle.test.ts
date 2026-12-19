@@ -37,7 +37,7 @@ import { removeTestFolder } from './utils/removeTestFolder'
 const WORKSPACE = '/repo-bun-script-test'
 const ENTRY_FILE = `${WORKSPACE}/scripts/run.ts`
 const VALID_HASH = 'b'.repeat(64)
-const VALID_HOLD_TOKEN = '0123456789abcdef0123456789abcdef'
+const SAMPLE_HOLD_ID = '0'.repeat(32)
 
 const TWO_STOPS = [
   { line: 14, column: 3 },
@@ -640,7 +640,7 @@ test('[P1] VscodeNodeServerDebugger promotes a positively owned gate pause on a 
   // Act
   let dispatched = false
   const outcome = await debug.prepareBunScriptGate!({
-    holdToken: VALID_HOLD_TOKEN,
+    holdToken: SAMPLE_HOLD_ID,
     entryFile: STOP_FILE,
     stopFiles: [STOP_FILE],
     signal: AbortSignal.timeout(5_000),
@@ -715,7 +715,7 @@ test('[P1] VscodeNodeServerDebugger keeps a non-gate pause (empty CDP hitBreakpo
 
   // Act
   await debug.prepareBunScriptGate!({
-    holdToken: VALID_HOLD_TOKEN,
+    holdToken: SAMPLE_HOLD_ID,
     entryFile: STOP_FILE,
     stopFiles: [STOP_FILE],
     signal: AbortSignal.timeout(5_000),
@@ -779,7 +779,7 @@ test('[P1] VscodeNodeServerDebugger refuses releaseBunScriptGate when the learne
     signal: AbortSignal.timeout(5_000),
   })
   await debug.prepareBunScriptGate!({
-    holdToken: VALID_HOLD_TOKEN,
+    holdToken: SAMPLE_HOLD_ID,
     entryFile: STOP_FILE,
     stopFiles: [STOP_FILE],
     signal: AbortSignal.timeout(5_000),
@@ -841,7 +841,7 @@ test('[P1] VscodeNodeServerDebugger continues a pure owned gate pause with singl
     signal: AbortSignal.timeout(5_000),
   })
   await debug.prepareBunScriptGate!({
-    holdToken: VALID_HOLD_TOKEN,
+    holdToken: SAMPLE_HOLD_ID,
     entryFile: STOP_FILE,
     stopFiles: [STOP_FILE],
     signal: AbortSignal.timeout(5_000),
@@ -1082,7 +1082,7 @@ test('[P0] VscodeNodeServerDebugger captures the gate pause even after an earlie
 
   // Act
   const outcome = await debug.prepareBunScriptGate!({
-    holdToken: VALID_HOLD_TOKEN,
+    holdToken: SAMPLE_HOLD_ID,
     entryFile: STOP_FILE,
     stopFiles: [STOP_FILE],
     signal: AbortSignal.timeout(5_000),
@@ -1128,7 +1128,7 @@ test('[P1] VscodeNodeServerDebugger refuses releaseBunScriptGate while a learner
     signal: AbortSignal.timeout(5_000),
   })
   await debug.prepareBunScriptGate!({
-    holdToken: VALID_HOLD_TOKEN,
+    holdToken: SAMPLE_HOLD_ID,
     entryFile: STOP_FILE,
     stopFiles: [STOP_FILE],
     signal: AbortSignal.timeout(5_000),
@@ -1396,7 +1396,7 @@ test('[P1] VscodeNodeServerDebugger refuses releaseBunScriptGate after DAP termi
     signal: AbortSignal.timeout(5_000),
   })
   await debug.prepareBunScriptGate!({
-    holdToken: VALID_HOLD_TOKEN,
+    holdToken: SAMPLE_HOLD_ID,
     entryFile: STOP_FILE,
     stopFiles: [STOP_FILE],
     signal: AbortSignal.timeout(5_000),
@@ -1549,13 +1549,17 @@ test('[P1] heldPause.path and learner-paused event mask synthetic sourceURL secr
   await harness.run.prepare()
   const holdToken = String(harness.launchRequest()?.bunScriptHoldToken ?? '')
 
-  // Act — emit a learner pause on a synthetic sourceURL carrying both secretArg and holdToken, then one on a cited path.
+  // Act — emit a synthetic sourceURL pause carrying both secretArg and holdToken, then an uncited repository path under 1-char CLI arg.
   harness.handlers()?.onPause({
     token: 10,
     sessionId: 's1',
     threadId: 1,
     reason: 'debugger statement',
-    location: { path: `eval-${secretArg}-${holdToken}.js`, line: 1 },
+    location: {
+      path: `eval-${secretArg}-${holdToken}.js`,
+      line: 1,
+      synthetic: true,
+    },
   })
   const leakedView = harness.run.view()
   harness.handlers()?.onResume(10)
@@ -1564,15 +1568,15 @@ test('[P1] heldPause.path and learner-paused event mask synthetic sourceURL secr
     sessionId: 's1',
     threadId: 1,
     reason: 'breakpoint',
-    location: { path: 'scripts/run.ts', line: 5 },
+    location: { path: 'src/other.ts', line: 5 },
   })
-  const citedView = harness.run.view()
+  const uncitedRepoView = harness.run.view()
   await harness.run.stop()
 
   // Assert
   assert.equal(leakedView.heldPause?.path?.includes(secretArg), false)
   assert.equal(leakedView.heldPause?.path?.includes(holdToken), false)
-  assert.equal(citedView.heldPause?.path, 'scripts/run.ts')
+  assert.equal(uncitedRepoView.heldPause?.path, 'src/other.ts')
   const learnerEvents = harness.events.filter(
     (event) => event.type === 'node-server.learner-paused',
   )
@@ -1714,7 +1718,7 @@ test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect
       signal: AbortSignal.timeout(5_000),
     })
     await debug.prepareBunScriptGate!({
-      holdToken: VALID_HOLD_TOKEN,
+      holdToken: SAMPLE_HOLD_ID,
       entryFile: STOP_FILE,
       stopFiles: [STOP_FILE],
       signal: AbortSignal.timeout(5_000),
@@ -1747,7 +1751,7 @@ test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect
       signal: AbortSignal.timeout(5_000),
     })
     const outcome = await debug.prepareBunScriptGate!({
-      holdToken: VALID_HOLD_TOKEN,
+      holdToken: SAMPLE_HOLD_ID,
       entryFile: STOP_FILE,
       stopFiles: [STOP_FILE],
       signal: AbortSignal.timeout(5_000),
@@ -1791,7 +1795,7 @@ test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect
       signal: AbortSignal.timeout(5_000),
     })
     await debug.prepareBunScriptGate!({
-      holdToken: VALID_HOLD_TOKEN,
+      holdToken: SAMPLE_HOLD_ID,
       entryFile: STOP_FILE,
       stopFiles: [STOP_FILE],
       signal: AbortSignal.timeout(5_000),
@@ -1919,4 +1923,91 @@ test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect
       await removeTestFolder(tempWs)
     }
   }
+})
+
+// Value: protects=[P2] aborted attach cleanup retains sessions whose stopDebugging failed so a subsequent release() retries stopping them; fails_when=stopActiveSessions(true) deletes failed sessions from active; seam=VscodeNodeServerDebugger + editorHarness(startDebuggingGate, stopFailures: 1); no_claim=VS Code internal session cleanup
+test('[P2] aborted attach cleanup retains failed debug sessions so subsequent release retries stopping them', async () => {
+  // Arrange
+  const startGate = defer<void>()
+  const editor = await editorHarness({
+    noAutomaticStop: true,
+    noEntryPause: true,
+    startDebuggingGate: startGate.promise,
+    stopFailures: 1,
+  })
+  const { debug } = editor.createDebugger(TWO_STOPS)
+  const attachAbort = new AbortController()
+  const attaching = debug
+    .attach({
+      endpoint: 'ws://127.0.0.1:9229/retry-aborted-attach',
+      packageRoot: EDITOR_WORKSPACE,
+      pid: 4242,
+      processGroup: 4242,
+      runtime: 'bun',
+      bunScriptMode: true,
+      signal: attachAbort.signal,
+    })
+    .catch((error: unknown) => error)
+
+  // Act — abort attach (not release yet), let startDebugging resolve so cleanupAbortedAttach hits stopFailures: 1, then call release().
+  attachAbort.abort()
+  startGate.resolve()
+  const attachError = await attaching
+  assert.ok(attachError instanceof Error)
+  const targetStopsBeforeRelease = editor.stoppedSessionIds.filter(
+    (id) => id === editor.session.id,
+  ).length
+  await debug.release()
+  const targetStopsAfterRelease = editor.stoppedSessionIds.filter(
+    (id) => id === editor.session.id,
+  ).length
+
+  // Assert — failed stopDebugging during aborted attach was retried by release().
+  assert.equal(targetStopsBeforeRelease, 1)
+  assert.equal(targetStopsAfterRelease, 2)
+})
+
+// Value: protects=[P2] non-StudyError filesystem failure (e.g. EISDIR) during post-exit revalidation in finishBunScriptNaturalExitAfterHold rejects prepare as RUNTIME_FAILED instead of being overwritten by SERVER_EXITED and swallowed as a clean natural exit; fails_when=EISDIR becomes clean exitCode 0; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=OS filesystem races
+test('[P2] filesystem error during post-exit Bun source revalidation rejects prepare instead of reporting a clean exit', async () => {
+  // Arrange
+  let stopResolves = 0
+  let harnessRef: ReturnType<typeof createBunScriptRunHarness> | undefined
+  const harness = createBunScriptRunHarness({
+    resolveStopsImpl: async () => {
+      stopResolves += 1
+      if (stopResolves >= 5) {
+        const fsError = Object.assign(
+          new Error('EISDIR: illegal operation on a directory'),
+          { code: 'EISDIR' },
+        )
+        throw fsError
+      }
+      return [
+        {
+          declaredStopIndex: 0,
+          path: 'scripts/run.ts',
+          file: ENTRY_FILE,
+          line: 5,
+          column: 1,
+          hash: VALID_HASH,
+          inspections: [{ path: 'result', mode: 'value', required: true }],
+        },
+      ]
+    },
+    prepareGate: async (input) => {
+      await input.beforeHoldRelease?.(input.signal)
+      input.onHoldReleaseDispatched()
+      harnessRef?.exits({ exitCode: 0, signal: null })
+      return { outcome: 'ended' }
+    },
+  })
+  harnessRef = harness
+
+  // Act
+  const failure = await harness.run.prepare().catch((error: unknown) => error)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'RUNTIME_FAILED')
+  assert.match(failure.message, /EISDIR/)
 })

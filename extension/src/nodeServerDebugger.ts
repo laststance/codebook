@@ -48,8 +48,8 @@ export type NodeServerDebuggerPause = {
   reason: string
   /** Set for an owned hit: the declared stop the pause is. */
   declaredStopIndex?: number
-  /** The top frame, repository-relative when inside the repository, else the file name alone. */
-  location?: { path: string; line: number }
+  /** The top frame, repository-relative when backed by a workspace file, else the file name alone (`synthetic: true` for external or synthetic `sourceURL` frames). */
+  location?: { path: string; line: number; synthetic?: boolean }
   /**
    * Whether the request-attribution window was open when the adapter's `stopped` arrived. The run takes it as the pause's attribution and never re-derives it from the request state at classification time, so a pause that arrived before the request's bytes (the learner's Pause) is never read as a hit the request caused, on every runtime. Absent when the debugger reports no arrival evidence (a run that does not set {@link NodeServerDebuggerInput.stopsJudgedByArrivalWindow}).
    */

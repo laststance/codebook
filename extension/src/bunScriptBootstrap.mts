@@ -34,6 +34,7 @@ const stopInterval = clearInterval
 const startTimeout = setTimeout
 const stopTimeout = clearTimeout
 const exitProcess: (code?: number) => never = process.exit.bind(process)
+const killProcess = process.kill.bind(process)
 
 /**
  * Claims bootstrap ownership for the launched main process and records its PID so forked children skip inspector/hold setup.
@@ -126,14 +127,52 @@ function installPreEntryHold(token: string): Promise<void> {
   return gate
 }
 
+/** Checks whether a positive integer PID is still alive (or exists under another owner via `EPERM`). */
+function isPidAlive(pid: number): boolean {
+  try {
+    killProcess(pid, 0)
+    return true
+  } catch (error) {
+    return (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'EPERM'
+    )
+  }
+}
+
+/**
+ * Distinguishes the direct launched Bun process from an orphaned initial launch (launching extension host exited before preload ran) and from a descendant forked by a Web Worker while the extension host is still alive.
+ *
+ * @param expectedParentPid - Raw `CODEBOOK_BUN_SCRIPT_PARENT_PID` value injected by `launchNodeServer`.
+ * @returns `'launch'` for the direct launched child, `'descendant'` for a Web Worker forked child, or `'orphaned'` when the launching host exited or the marker is malformed.
+ */
+function classifyBootstrapCaller(
+  expectedParentPid: string | undefined,
+): 'launch' | 'descendant' | 'orphaned' {
+  if (expectedParentPid === undefined) return 'launch'
+  if (!/^[1-9]\d*$/.test(expectedParentPid)) return 'orphaned'
+  const expectedPid = Number(expectedParentPid)
+  if (!Number.isSafeInteger(expectedPid)) return 'orphaned'
+  if (process.ppid === expectedPid) return 'launch'
+  // Reparented to init/PID 1 or launching host already dead: an orphaned initial launch must never execute `<entry>` unheld.
+  if (process.ppid <= 1 || !isPidAlive(expectedPid)) return 'orphaned'
+  // Launching host is still alive while `process.ppid !== expectedPid`: only a grandchild (such as a Web Worker fork) observes this.
+  return 'descendant'
+}
+
 // Always strip private control env variables and `--preload` execArgv entries across every process and thread before checking ownership.
 const rawToken = takePrivateEnv(BUN_SCRIPT_HOLD_TOKEN_VARIABLE)
 const expectedParentPid = takePrivateEnv(BUN_SCRIPT_PARENT_PID_VARIABLE)
 stripBootstrapPreloadFromExecArgv()
-const isDirectLaunchedChild =
-  expectedParentPid === undefined || expectedParentPid === String(process.ppid)
+const callerKind = isMainThread
+  ? classifyBootstrapCaller(expectedParentPid)
+  : 'descendant'
+// Fail closed when the launching extension host already exited before preload ran so an orphaned launch never runs `<entry>` unheld.
+if (callerKind === 'orphaned') exitProcess(1)
 let preEntryGate: Promise<void> | undefined
-if (isMainThread && isDirectLaunchedChild && claimScriptProcess()) {
+if (callerKind === 'launch' && claimScriptProcess()) {
   const token = isBunScriptHoldToken(rawToken) ? rawToken : undefined
   // Fail closed when the per-run hold token is missing or malformed so `<entry>` never executes unheld.
   if (token === undefined) exitProcess(1)

@@ -277,9 +277,9 @@ test('matchPromotedGateDeclaredStop distinguishes unique, none, and ambiguous ve
 // Value: protects=[P3] bunScriptHoldReleaseExpression returns false cleanly when globalThis[key] is null instead of throwing TypeError; fails_when=null global triggers property access throw; seam=bunScriptHoldReleaseExpression; no_claim=CDP evaluation
 test('bunScriptHoldReleaseExpression handles null or missing hold global without throwing', () => {
   // Arrange
-  const token = '0123456789abcdef0123456789abcdef'
-  const key = bunScriptHoldGlobalName(token)
-  const expression = bunScriptHoldReleaseExpression(token, '/repo')
+  const sampleHoldId = '0'.repeat(32)
+  const key = bunScriptHoldGlobalName(sampleHoldId)
+  const expression = bunScriptHoldReleaseExpression(sampleHoldId, '/repo')
   const sandbox: Record<string, unknown> = {
     process: { cwd: () => '/repo' },
   }
@@ -1018,8 +1018,10 @@ test('[P1] hold expressions reject prototype pollution, NaN frame column fails c
   )
   assert.deepEqual(nanPromotion, { kind: 'ambiguous' })
 
-  // bootstrapMaskForms includes raw, macOS /private alias, uppercase+lowercase percent escapes, and relative paths.
+  // bootstrapMaskForms includes raw, macOS /private alias, uppercase+lowercase percent escapes, relative paths, and root-hidden (~/) variants.
   const nonAsciiPath = '/var/folders/村上/ext/dist/bunScriptBootstrap.mjs'
+  const homeBootstrapPath =
+    '/Users/alice/.vscode/extensions/codebook/dist/bunScriptBootstrap.mjs'
   const forms = bootstrapMaskForms(
     nonAsciiPath,
     '/var/folders/workspace',
@@ -1038,4 +1040,17 @@ test('[P1] hold expressions reject prototype pollution, NaN frame column fails c
     forms.includes('../../村上/ext/dist/bunScriptBootstrap.mjs'),
     'must include packageRoot-relative form',
   )
+  const rootHiddenForms = bootstrapMaskForms(
+    homeBootstrapPath,
+    '/Users/alice/repo',
+    undefined,
+    (text) => text.replaceAll('/Users/alice', '~'),
+  )
+  assert.ok(
+    rootHiddenForms.includes(
+      '~/.vscode/extensions/codebook/dist/bunScriptBootstrap.mjs',
+    ),
+    'must include root-hidden ~/ bootstrap form',
+  )
+  assert.equal(rootHiddenForms.includes('~'), false)
 })

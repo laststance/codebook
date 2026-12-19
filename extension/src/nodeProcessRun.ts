@@ -700,7 +700,12 @@ export class NodeProcessRun {
       'bun',
       true,
     )
-    await preparation.revalidateBeforeRelease?.(signal)
+    try {
+      await preparation.revalidateBeforeRelease?.(signal)
+    } catch (error) {
+      this.markBunPreparationErrorIfLive()
+      throw error
+    }
     signal.throwIfAborted()
     const gateOutcome = await this.runBunScriptGatePhase(
       debug,
@@ -721,7 +726,12 @@ export class NodeProcessRun {
     }
     signal.throwIfAborted()
     await this.armStopsAtBunScriptGate(server, stops, attachSignal)
-    await preparation.revalidateBeforeRelease?.(signal)
+    try {
+      await preparation.revalidateBeforeRelease?.(signal)
+    } catch (error) {
+      this.markBunPreparationErrorIfLive()
+      throw error
+    }
     signal.throwIfAborted()
     await this.releaseVerifiedBunScriptGate(debug, stops, signal, preparation)
     this.released = true
@@ -885,7 +895,12 @@ export class NodeProcessRun {
         ),
       )
     }
-    await preparation.revalidateBeforeRelease?.(signal)
+    try {
+      await preparation.revalidateBeforeRelease?.(signal)
+    } catch (error) {
+      this.markBunPreparationErrorIfLive()
+      throw error
+    }
     signal.throwIfAborted()
     this.released = true
     this.prepared = true
@@ -1600,23 +1615,28 @@ export class NodeProcessRun {
     this.holdPause('learner', pause)
   }
 
-  /** A pause that is the learner's, or an owned hit outside the request: held, never resumed. */
+  /** A pause that is the learner's, or an owned hit outside the request: held, never resumed. Synthetic/external `sourceURL` paths are masked before storage and journaling, while workspace-backed repository paths stay verbatim. */
   private holdPause(
     kind: 'learner' | 'unattributed',
     pause: NodeServerDebuggerPause,
   ): void {
+    const rawPath = pause.location?.path
+    const safePath =
+      rawPath !== undefined && pause.location?.synthetic
+        ? (this.input.maskKnownText?.(rawPath) ?? rawPath)
+        : rawPath
     this.heldPauses.set(pause.token, {
       kind,
       reason: pause.reason,
       sessionId: pause.sessionId,
       threadId: pause.threadId,
-      path: pause.location?.path,
+      path: safePath,
       line: pause.location?.line,
     })
     this.record('node-server.learner-paused', {
       kind,
       reason: pause.reason,
-      path: pause.location?.path,
+      path: safePath,
       line: pause.location?.line,
       declaredStopIndex: pause.declaredStopIndex,
     })
