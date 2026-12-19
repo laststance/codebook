@@ -5112,6 +5112,22 @@ export class StudyService {
     }
   }
 
+  /** Resolves a node-test run's projected `historyStatus` and `historyReason`, reflecting learner/hand removal when excluded. */
+  private nodeTestHistoryStatusAndReason(record: StudyRecord) {
+    if (isStudyRemovalExclusion(record.historyExcluded)) {
+      return {
+        historyStatus: 'unavailable' as const,
+        historyReason: historyExclusionReason(record.historyExcluded),
+      }
+    }
+    return {
+      historyStatus:
+        record.nodeHistoryStatus ??
+        (record.nodeHistoryWriter ? 'recording' : 'unavailable'),
+      historyReason: cutCauseForDisplay(record.nodeHistoryFailure),
+    }
+  }
+
   /**
    * Projects the history-availability, learning-coverage, and replay flags for a node-test run, clearing every sealed-history link once the replay has been removed from Saved studies.
    * @param record - The node-test study record being projected by {@link StudyService.state}.
@@ -5125,14 +5141,8 @@ export class StudyService {
     holdsHistory: boolean,
     replayAvailable: boolean,
   ) {
-    const removed = isStudyRemovalExclusion(record.historyExcluded)
-    const writer = record.nodeHistoryWriter
-    const historyStatus = removed
-      ? 'unavailable'
-      : (record.nodeHistoryStatus ?? (writer ? 'recording' : 'unavailable'))
-    const historyReason = removed
-      ? historyExclusionReason(record.historyExcluded)
-      : cutCauseForDisplay(record.nodeHistoryFailure)
+    const { historyStatus, historyReason } =
+      this.nodeTestHistoryStatusAndReason(record)
     if (!holdsHistory) {
       return {
         historyUri: undefined,
@@ -5145,6 +5155,7 @@ export class StudyService {
         replayAvailable: false,
       }
     }
+    const writer = record.nodeHistoryWriter
     const learning = record.nodeLearning
     return {
       historyUri: writer

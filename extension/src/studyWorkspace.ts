@@ -29341,29 +29341,33 @@ export class StudyWorkspace {
     repository: NodeHistoryRepository,
   ): void {
     if (!this.service) return
-    for (const record of this.service.records.values()) {
-      if (
-        !record.stopped ||
-        record.historyExcluded !== undefined ||
-        !isNodeHistoryProfile(record.profile)
-      )
-        continue
-      const studyId = `${this.service.instanceId}_${record.id}`
-      const key = this.studyFilesKey(studyId, record.profile)
-      const saveEntry = this.profileSaves.get(record.profile)
-      const hadReceipt =
-        saveEntry?.item(record)?.command?.command ===
-        OPEN_LEARNING_REPLAY_COMMAND
-      const wasEverListed = this.seenNodeHistoryKeys.has(key)
-      if (!wasEverListed && !hadReceipt) continue
-      if (
-        !repository.storeFor(record.profile).store.holdsHistoryFolder(studyId)
-      ) {
-        this.seenNodeHistoryKeys.delete(key)
-        this.service.excludeHistory(record, 'archive-removed')
-        saveEntry?.owner.invalidate(studyId)
-      }
-    }
+    for (const record of this.service.records.values())
+      this.invalidateHandRemovedNodeRecord(this.service, repository, record)
+  }
+
+  /** Invalidates one stopped non-browser run record when its previously saved replay folder is gone from disk. */
+  private invalidateHandRemovedNodeRecord(
+    service: StudyService,
+    repository: NodeHistoryRepository,
+    record: StudyRecord,
+  ): void {
+    if (
+      !record.stopped ||
+      record.historyExcluded !== undefined ||
+      !isNodeHistoryProfile(record.profile)
+    )
+      return
+    const studyId = `${service.instanceId}_${record.id}`
+    const key = this.studyFilesKey(studyId, record.profile)
+    const saveEntry = this.profileSaves.get(record.profile)
+    const hadReceipt =
+      saveEntry?.item(record)?.command?.command === OPEN_LEARNING_REPLAY_COMMAND
+    if (!this.seenNodeHistoryKeys.has(key) && !hadReceipt) return
+    if (repository.storeFor(record.profile).store.holdsHistoryFolder(studyId))
+      return
+    this.seenNodeHistoryKeys.delete(key)
+    service.excludeHistory(record, 'archive-removed')
+    saveEntry?.owner.invalidate(studyId)
   }
 
   /** Reports whether no close, lifetime change, learner selection, or recording has superseded an in-flight hand-removal retirement. */
@@ -29837,8 +29841,8 @@ export class StudyWorkspace {
     return true
   }
 
-  /** Finishes leaving an open non-browser replay when no readable neighbour remains: retires only its own historical debugger, clears unreadable selection and persisted archive state, and leaves the empty summary composition. */
-  private async leaveRemovedNonBrowserReplay(
+  /** Retires only the historical debugger captured by `guard` when it is still the active debugger. */
+  private async retireGuardDebugger(
     guard: NonBrowserRemovalTransitionGuard,
   ): Promise<void> {
     if (
@@ -29846,6 +29850,13 @@ export class StudyWorkspace {
       this.replayDebuggers.current === guard.retiredDebugger
     )
       await this.replayDebuggers.retire(guard.retiredDebugger)
+  }
+
+  /** Finishes leaving an open non-browser replay when no readable neighbour remains: retires only its own historical debugger, clears unreadable selection and persisted archive state, and leaves the empty summary composition. */
+  private async leaveRemovedNonBrowserReplay(
+    guard: NonBrowserRemovalTransitionGuard,
+  ): Promise<void> {
+    await this.retireGuardDebugger(guard)
     if (!this.canContinueNonBrowserRemovalTransition(guard)) return
     if (this.selection.studyId && !this.hasReadableSelectedBrowserStudy()) {
       this.selectNoStudy()
@@ -30209,6 +30220,30 @@ export class StudyWorkspace {
       : undefined
   }
 
+  /** Evaluates node-test admission for a capacity-refused run so recording-only slots stay aligned with the reported library count. */
+  private async evaluateNodeTestRefusedRunRoom(
+    refused: { id: string },
+    usage: { count: number; limit?: number },
+    store: NodeTestHistoryStore,
+  ): Promise<{
+    answeredRun?: { id: string }
+    reportedUsage: { count: number; limit?: number }
+  }> {
+    const admission = await store.admission().catch(() => undefined)
+    if (admission?.admits) {
+      this.answeredRunRefusalId = refused.id
+      return { answeredRun: refused, reportedUsage: usage }
+    }
+    const reportedUsage =
+      admission && !admission.admits && 'taken' in admission
+        ? {
+            count: Math.max(usage.count, admission.taken),
+            limit: admission.limit,
+          }
+        : usage
+    return { reportedUsage }
+  }
+
   /**
    * Evaluates whether a capacity-refused run now has room and returns both any answered run and the usage count to display in the moved status line (aligning `node-test` admission counts when recording-only folders still hold slots).
    * @param usage - Combined saved-study count and limit.
@@ -30222,23 +30257,12 @@ export class StudyWorkspace {
   }> {
     const refused = this.refusedRunAwaitingRoom()
     if (!refused) return { reportedUsage: usage }
-    if (refused.profile === NODE_TEST_PROFILE && this.nodeHistoryStore) {
-      const admission = await this.nodeHistoryStore
-        .admission()
-        .catch(() => undefined)
-      if (admission?.admits) {
-        this.answeredRunRefusalId = refused.id
-        return { answeredRun: refused, reportedUsage: usage }
-      }
-      const reportedUsage =
-        admission && !admission.admits && 'taken' in admission
-          ? {
-              count: Math.max(usage.count, admission.taken),
-              limit: admission.limit,
-            }
-          : usage
-      return { reportedUsage }
-    }
+    if (refused.profile === NODE_TEST_PROFILE && this.nodeHistoryStore)
+      return this.evaluateNodeTestRefusedRunRoom(
+        refused,
+        usage,
+        this.nodeHistoryStore,
+      )
     if (!libraryHasRoom(usage)) return { reportedUsage: usage }
     this.answeredRunRefusalId = refused.id
     return { answeredRun: refused, reportedUsage: usage }
@@ -31034,6 +31058,43 @@ export class StudyWorkspace {
     this.runNodeHistoryPositionWrites(key, studyId, writer)
   }
 
+  /** Reports a reader-position write error only when the workspace is still open on the same selected replay. */
+  private reportNodeHistoryPositionError(
+    studyId: string,
+    error: unknown,
+  ): void {
+    if (!this.closing && this.selectedNodeHistory?.header.studyId === studyId)
+      this.report('history-position', error)
+  }
+
+  /** Flushes queued reader-position writes for one replay until none remain. */
+  private async flushNodeHistoryPositionWrites(
+    studyId: string,
+    writer: NodeHistoryPositionWriter,
+  ): Promise<void> {
+    while (writer.latest) {
+      const next = writer.latest
+      writer.latest = undefined
+      // A reader that closed meanwhile has no store to write to and nobody to tell.
+      const store =
+        this.nodeHistoryStore && this.nodeHistoryStoreOf(studyId, next.profile)
+      if (!store) {
+        // A history whose folder vanished while the reader is open has no store to write to; a closed or already-retired replay has nobody to tell.
+        if (this.nodeHistoryStore)
+          this.reportNodeHistoryPositionError(
+            studyId,
+            new Error('No Node history has this study id.'),
+          )
+        break
+      }
+      try {
+        await store.saveReaderPosition(studyId, next.sequence, next.history)
+      } catch (error) {
+        this.reportNodeHistoryPositionError(studyId, error)
+      }
+    }
+  }
+
   /**
    * Starts the write loop of one replay's reader positions: it writes the latest queued position until none is left; called by {@link queueNodeHistoryPositionWrite} and, once, by its own end.
    * A position queued in the instant between the loop's last check and the end of its run (the run is cleared one microtask later) sees a running writer and returns, so the end of the run starts the loop again when a position is waiting (F366).
@@ -31047,38 +31108,10 @@ export class StudyWorkspace {
     studyId: string,
     writer: NodeHistoryPositionWriter,
   ): void {
-    writer.running = (async () => {
-      while (writer.latest) {
-        const next = writer.latest
-        writer.latest = undefined
-        // A reader that closed meanwhile has no store to write to and nobody to tell.
-        const store =
-          this.nodeHistoryStore &&
-          this.nodeHistoryStoreOf(studyId, next.profile)
-        if (!store) {
-          // A history whose folder vanished while the reader is open has no store to write to; a closed or already-retired replay has nobody to tell.
-          if (
-            this.nodeHistoryStore &&
-            !this.closing &&
-            this.selectedNodeHistory?.header.studyId === studyId
-          )
-            this.report(
-              'history-position',
-              new Error('No Node history has this study id.'),
-            )
-          break
-        }
-        try {
-          await store.saveReaderPosition(studyId, next.sequence, next.history)
-        } catch (error) {
-          if (
-            !this.closing &&
-            this.selectedNodeHistory?.header.studyId === studyId
-          )
-            this.report('history-position', error)
-        }
-      }
-    })().finally(() => {
+    writer.running = this.flushNodeHistoryPositionWrites(
+      studyId,
+      writer,
+    ).finally(() => {
       writer.running = undefined
       if (writer.latest) this.runNodeHistoryPositionWrites(key, studyId, writer)
       else this.nodeHistoryPositionWrites.delete(key)
