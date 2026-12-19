@@ -38,13 +38,19 @@ import { isFullPath } from './utils/isFullPath'
 import { isNewerExtensionVersion } from './utils/isNewerExtensionVersion'
 import { isRecordedFileId } from './utils/isRecordedFileId'
 import { isSameFileId } from './utils/isSameFileId'
+import {
+  isVerifiedOwnedSafeDirectory,
+  resolveVerifiedHomeAncestorSymlink,
+} from './utils/isVerifiedHomeAncestorSymlink'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { passIfMissing } from './utils/passIfMissing'
 import { readUpToLimit } from './utils/readUpToLimit'
 import { recordedFileId, type RecordedFileId } from './utils/recordedFileId'
 import {
+  allowHomeSkillDirectorySymlinks,
   currentSkillHost,
   runForSkillHost,
+  type SkillDeploymentOptions,
   type SkillHost,
 } from './utils/skillHost'
 import { SET_UP_AI_CHAT_COMMAND, startOverBy } from './utils/startOverBy'
@@ -58,7 +64,7 @@ import { systemErrorCode } from './utils/systemErrorCode'
 import { unopenedFileCode } from './utils/unopenedFileCode'
 import { withStorageLock } from './utils/withStorageLock'
 
-export type { SkillHost }
+export type { SkillDeploymentOptions, SkillHost }
 
 /** The host the running command is for, named as every sentence names it. @returns "Cursor" or "Devin Desktop". @example hostLabel() // => "Cursor" */
 const hostLabel = (): string => currentSkillHost().label
@@ -163,6 +169,25 @@ type RecordedReferences = {
 /** What a receipt records of the installation that deployed the skill, so a window of another version can judge that installation by what it holds, not by its own layout ({@link isRecordedInstallationUnusable}). */
 type RecordedInstallation = RecordedPublisher & RecordedReferences
 
+/** Canonical skill destination recorded on ownership receipts and journals whenever an opted-in home ancestor symlink was traversed. */
+type RecordedResolvedTarget = {
+  resolvedTargetPath?: string
+}
+
+/** Verified logical and physical coordinates for one managed skill operation. */
+type VerifiedSkillDestination = {
+  /** Logical user-facing path (`~/.config/devin/skills/codebook/SKILL.md`), kept in user messages and receipts. */
+  targetPath: string
+  /** Verified `.../skills/codebook` directory actually read/written on disk (canonical when an opted-in symlink was traversed; logical otherwise). */
+  workingDirectory: string
+  /** Verified `.../skills/codebook/SKILL.md` path actually read/written on disk. */
+  workingTargetPath: string
+  /** Verified `.../skills` parent directory where staged temporary files are written. */
+  workingParent: string
+  /** Canonical `SKILL.md` path when an opted-in ancestor symlink was traversed; `undefined` when all ancestors are real directories. */
+  resolvedTargetPath: string | undefined
+}
+
 type SkillReceipt = {
   schemaVersion: 1
   targetPath: string
@@ -172,7 +197,8 @@ type SkillReceipt = {
   installed: boolean
   device: RecordedFileId
   inode: RecordedFileId
-} & RecordedInstallation
+} & RecordedInstallation &
+  RecordedResolvedTarget
 
 type PendingSkill = {
   schemaVersion: 1
@@ -186,7 +212,8 @@ type PendingSkill = {
   previous?: SkillReceipt
   displacedPath?: string
   retiredPath?: string
-} & RecordedInstallation
+} & RecordedInstallation &
+  RecordedResolvedTarget
 
 type PendingRemoval = {
   schemaVersion: 1
@@ -194,7 +221,7 @@ type PendingRemoval = {
   displacedPath: string
   retiredPath: string
   owner: SkillReceipt
-}
+} & RecordedResolvedTarget
 
 /** What a reconnect finds when it compares the receipt, the deployed file and this installation's packaged skill. */
 type ManagedSkillState =
@@ -522,55 +549,357 @@ function refuseUnlessRealFolder(
   if (step) throw new Error(`${refusal}: ${folder.path}. ${step}`)
 }
 
-/** Creates or verifies a folder of the skill's path when {@link deploySkill} prepares its owned paths. @param folder - The folder to make or to verify, and how a link at it is taken out of the way. @returns After a real folder exists. @throws For a link and for anything that is no folder, with the step after which a setup finishes ({@link refuseUnlessRealFolder}). @example await ensureDirectory(skillFolderOf('/home/user')) // => resolves */
-async function ensureDirectory(folder: SkillPathFolder): Promise<void> {
-  const existing = await inspectedPath(folder.path)
-  if (!existing) await mkdir(folder.path, { mode: PRIVATE_DIRECTORY_MODE })
+/**
+ * Refuses a real directory below an opted-in ancestor symlink when its POSIX ownership or world-writable permissions fail {@link isVerifiedOwnedSafeDirectory}.
+ *
+ * @param physicalPath - Canonical real directory path on disk.
+ * @param logicalPath - Logical home-relative path shown in the refusal message.
+ * @param refusal - Leading refusal sentence ({@link NOT_A_FOLDER_REFUSAL} or {@link MISSING_OR_REDIRECTED_REFUSAL}).
+ * @param commandToRunAgain - Command title named in the refusal sentence.
+ */
+async function assertOwnedSafeDescendantDirectory(
+  physicalPath: string,
+  logicalPath: string,
+  refusal: string,
+  commandToRunAgain: string,
+): Promise<void> {
+  if (await isVerifiedOwnedSafeDirectory(physicalPath)) return
+  throw new Error(
+    `${refusal}: ${logicalPath}. That folder is world-writable or owned by another user, and Codebook leaves it as it is. Fix its permissions or ownership, then run ${commandToRunAgain} again.`,
+  )
+}
+
+/** Builds a {@link VerifiedSkillDestination} for either an unlinked logical path or a canonical path anchored at an opted-in ancestor symlink. */
+function buildSkillDestination(
+  homeRoot: string,
+  canonicalParent: string | undefined,
+): VerifiedSkillDestination {
+  const logicalDirectory = skillFolderPath(homeRoot)
+  const targetPath = join(logicalDirectory, 'SKILL.md')
+  if (canonicalParent === undefined) {
+    return {
+      targetPath,
+      workingDirectory: logicalDirectory,
+      workingTargetPath: targetPath,
+      workingParent: dirname(logicalDirectory),
+      resolvedTargetPath: undefined,
+    }
+  }
+  const workingDirectory = join(canonicalParent, basename(logicalDirectory))
+  const workingTargetPath = join(workingDirectory, 'SKILL.md')
+  return {
+    targetPath,
+    workingDirectory,
+    workingTargetPath,
+    workingParent: canonicalParent,
+    resolvedTargetPath: workingTargetPath,
+  }
+}
+
+/** Ensures a single physical ancestor folder exists when `createMissing` is set, ignoring `EEXIST` from concurrent creators. */
+async function createMissingAncestorIfNeeded(
+  physicalPath: string,
+  createMissing: boolean,
+): Promise<void> {
+  if (!createMissing || (await inspectedPath(physicalPath))) return
+  // Another window or process may create this shared ancestor concurrently; fall through to verify what stands there.
+  await mkdir(physicalPath, { mode: PRIVATE_DIRECTORY_MODE }).catch(
+    (error: unknown) => {
+      if (systemErrorCode(error) !== 'EEXIST') throw error
+    },
+  )
+}
+
+/** Verifies one ancestor folder step inside {@link resolveSkillAncestors}, returning the updated canonical directory once an opted-in symlink has been traversed. */
+async function verifyAncestorStep(
+  homeRoot: string,
+  folder: SkillPathFolder,
+  physicalPath: string,
+  traversedSymlink: boolean,
+  refusal: string,
+  commandToRunAgain: string,
+): Promise<{
+  traversedSymlink: boolean
+  nextCanonicalDir: string | undefined
+}> {
+  const inspected = await inspectedPath(physicalPath)
+  if (inspected?.isSymbolicLink() && allowHomeSkillDirectorySymlinks()) {
+    const resolved = await resolveVerifiedHomeAncestorSymlink(
+      homeRoot,
+      folder.path,
+      inspected,
+    )
+    if (resolved !== undefined)
+      return { traversedSymlink: true, nextCanonicalDir: resolved }
+  }
+  refuseUnlessRealFolder(inspected, folder, refusal, commandToRunAgain)
+  if (!traversedSymlink)
+    return { traversedSymlink: false, nextCanonicalDir: undefined }
+  await assertOwnedSafeDescendantDirectory(
+    physicalPath,
+    folder.path,
+    refusal,
+    commandToRunAgain,
+  )
+  return { traversedSymlink: true, nextCanonicalDir: physicalPath }
+}
+
+/**
+ * Walks all ancestor folders strictly above `.../skills/codebook`, accepting verified opted-in in-`$HOME` symlinks and enforcing ownership/non-world-writable permissions on every real directory below an accepted symlink.
+ * Once any opted-in symlink is accepted, all downstream paths stay anchored on its verified canonical directory rather than re-resolving the symlink.
+ */
+async function resolveSkillAncestors(
+  homeRoot: string,
+  options: {
+    createMissing: boolean
+    allowMissing: boolean
+    refusal: string
+    commandToRunAgain: string
+  },
+): Promise<VerifiedSkillDestination> {
+  const folders = foldersAboveSkillFolder(homeRoot)
+  let traversedSymlink = false
+  let canonicalDir: string | undefined
+  for (let index = 0; index < folders.length; index += 1) {
+    const folder = folders[index]!
+    const physicalPath =
+      canonicalDir === undefined
+        ? folder.path
+        : join(canonicalDir, basename(folder.path))
+    await createMissingAncestorIfNeeded(physicalPath, options.createMissing)
+    if (options.allowMissing && !(await inspectedPath(physicalPath))) {
+      // Nothing stands below a missing ancestor, but preserve the verified canonical target prefix if an upper symlink was already traversed so receipt destination mismatches are still detected.
+      const remainingParent =
+        canonicalDir === undefined
+          ? undefined
+          : join(
+              canonicalDir,
+              ...folders.slice(index).map((entry) => basename(entry.path)),
+            )
+      return buildSkillDestination(homeRoot, remainingParent)
+    }
+    const step = await verifyAncestorStep(
+      homeRoot,
+      folder,
+      physicalPath,
+      traversedSymlink,
+      options.refusal,
+      options.commandToRunAgain,
+    )
+    traversedSymlink = step.traversedSymlink
+    canonicalDir = step.nextCanonicalDir
+  }
+  return buildSkillDestination(homeRoot, canonicalDir)
+}
+
+/** Creates or verifies the real leaf `.../skills/codebook` folder on the verified destination when {@link deploySkill} prepares its owned paths. */
+async function ensureLeafSkillDirectory(
+  destination: VerifiedSkillDestination,
+  homeRoot: string,
+): Promise<void> {
+  const folder = skillFolderOf(homeRoot)
+  if (!(await inspectedPath(destination.workingDirectory))) {
+    await mkdir(destination.workingDirectory, {
+      mode: PRIVATE_DIRECTORY_MODE,
+    }).catch((error: unknown) => {
+      if (systemErrorCode(error) !== 'EEXIST') throw error
+    })
+  }
   refuseUnlessRealFolder(
-    await lstat(folder.path),
+    await lstat(destination.workingDirectory),
     folder,
     NOT_A_FOLDER_REFUSAL,
     SET_UP_AI_CHAT_COMMAND,
   )
-}
-
-/** Rejects a missing or redirected folder of the skill's path before a reconnect ({@link verifyManagedCursorSkill}) or a removal ({@link removeManagedCursorSkill}) reads the skill. @param homeRoot - Cursor user home. @param commandToRunAgain - The command the refusal names as the one to run again: the setup for a reconnect, the removal for a removal. @returns After `.cursor`, `.cursor/skills` and the skill folder are real folders. @throws For the first of them that is gone, a link or no folder ({@link refuseUnlessRealFolder}). @example await assertSkillParents('/home/user', 'Codebook: Set Up AI Chat') // => resolves */
-async function assertSkillParents(
-  homeRoot: string,
-  commandToRunAgain: string,
-): Promise<void> {
-  for (const folder of [
-    ...foldersAboveSkillFolder(homeRoot),
-    skillFolderOf(homeRoot),
-  ])
-    refuseUnlessRealFolder(
-      await inspectedPath(folder.path),
-      folder,
-      MISSING_OR_REDIRECTED_REFUSAL,
-      commandToRunAgain,
+  if (destination.resolvedTargetPath !== undefined)
+    await assertOwnedSafeDescendantDirectory(
+      destination.workingDirectory,
+      folder.path,
+      NOT_A_FOLDER_REFUSAL,
+      SET_UP_AI_CHAT_COMMAND,
     )
 }
 
+/** Rejects a missing or redirected folder of the skill's path before a reconnect ({@link verifyManagedCursorSkill}) or a removal ({@link removeManagedCursorSkill}) reads the skill, returning the verified destination coordinates. */
+async function assertSkillParents(
+  homeRoot: string,
+  commandToRunAgain: string,
+): Promise<VerifiedSkillDestination> {
+  const destination = await resolveSkillAncestors(homeRoot, {
+    createMissing: false,
+    allowMissing: false,
+    refusal: MISSING_OR_REDIRECTED_REFUSAL,
+    commandToRunAgain,
+  })
+  const leafFolder = skillFolderOf(homeRoot)
+  refuseUnlessRealFolder(
+    await inspectedPath(destination.workingDirectory),
+    leafFolder,
+    MISSING_OR_REDIRECTED_REFUSAL,
+    commandToRunAgain,
+  )
+  if (destination.resolvedTargetPath !== undefined)
+    await assertOwnedSafeDescendantDirectory(
+      destination.workingDirectory,
+      leafFolder.path,
+      MISSING_OR_REDIRECTED_REFUSAL,
+      commandToRunAgain,
+    )
+  return destination
+}
+
 /**
- * Refuses a skill folder that is a link or no folder, for {@link deploySkill} and {@link removeManagedCursorSkill} before either reads below it; a folder that is not there is no refusal (a setup makes it, a removal has nothing to remove).
- * @param homeRoot - The home folder whose `.cursor/skills` holds the skill folder.
- * @param commandToRunAgain - The command the learner ran, which the refusal names as the one to run again.
- * @throws For a link and for anything that is no folder, with the step that frees the path ({@link refuseUnlessRealFolder}).
- * @example await assertSkillFolderNotRedirected('/home/user', 'Codebook: Remove Managed Cursor Skill') // resolves, also without /home/user/.cursor/skills/codebook
+ * Refuses a skill folder that is a link, no folder, or (below an opted-in symlink) an unsafe real directory, before {@link deploySkill} or {@link removeManagedCursorSkill} reads below it; an absent leaf folder is allowed.
  */
 async function assertSkillFolderNotRedirected(
+  destination: VerifiedSkillDestination,
   homeRoot: string,
   commandToRunAgain: string,
 ): Promise<void> {
   const folder = skillFolderOf(homeRoot)
-  const status = await inspectedPath(folder.path)
-  if (status)
-    refuseUnlessRealFolder(
-      status,
-      folder,
+  const status = await inspectedPath(destination.workingDirectory)
+  if (!status) return
+  refuseUnlessRealFolder(
+    status,
+    folder,
+    NOT_A_FOLDER_REFUSAL,
+    commandToRunAgain,
+  )
+  if (destination.resolvedTargetPath !== undefined)
+    await assertOwnedSafeDescendantDirectory(
+      destination.workingDirectory,
+      folder.path,
       NOT_A_FOLDER_REFUSAL,
       commandToRunAgain,
     )
+}
+
+/** Extracts an optional canonical `resolvedTargetPath` from a receipt or recovery journal. */
+function recordedResolvedTarget(record: object): RecordedResolvedTarget {
+  return 'resolvedTargetPath' in record &&
+    typeof record.resolvedTargetPath === 'string' &&
+    isFullPath(record.resolvedTargetPath)
+    ? { resolvedTargetPath: record.resolvedTargetPath }
+    : {}
+}
+
+/** Validates that an optional `resolvedTargetPath` field, when present in a receipt or journal, is a full path string. */
+function assertValidOptionalResolvedTarget(
+  value: object,
+  subject: string,
+  recordPath: string,
+  targetPath: string,
+  commandToRunAgain: string,
+): void {
+  if (!('resolvedTargetPath' in value)) return
+  if (
+    typeof value.resolvedTargetPath === 'string' &&
+    isFullPath(value.resolvedTargetPath)
+  )
+    return
+  throw invalidSkillRecord(subject, recordPath, targetPath, commandToRunAgain)
+}
+
+/** Throws when a recorded ownership receipt or journal belongs to a different resolved destination than `destination` (for example after a dotfiles profile switch). */
+function assertResolvedDestinationMatches(
+  recorded: RecordedResolvedTarget | undefined,
+  destination: VerifiedSkillDestination,
+  commandToRunAgain: string,
+): void {
+  if (!recorded) return
+  if (recorded.resolvedTargetPath === destination.resolvedTargetPath) return
+  const recordedLabel = recorded.resolvedTargetPath ?? destination.targetPath
+  const currentLabel = destination.resolvedTargetPath ?? destination.targetPath
+  throw new Error(
+    `${hostLabel()} skill destination changed: ${destination.targetPath} now points to ${currentLabel}, while Codebook's ownership receipt belongs to ${recordedLabel}. Codebook left both locations untouched. Point ${destination.targetPath} back to ${recordedLabel}, or remove the earlier setup first, then run ${commandToRunAgain} again.`,
+  )
+}
+
+/**
+ * Settles a receipt read during {@link deploySkill} against `destination`:
+ * - matching destination -> returns `receipt` unchanged;
+ * - removed receipt (`installed: false`) for a different destination -> returns `undefined` so setup can install cleanly in a new dotfiles profile under normal collision checks;
+ * - installed receipt (`installed: true`) for a different destination -> throws destination-changed refusal before any directory is created.
+ */
+function settleReceiptForSetupDestination(
+  receipt: SkillReceipt | undefined,
+  destination: VerifiedSkillDestination,
+): SkillReceipt | undefined {
+  if (!receipt) return undefined
+  if (receipt.resolvedTargetPath === destination.resolvedTargetPath)
+    return receipt
+  if (!receipt.installed) return undefined
+  assertResolvedDestinationMatches(receipt, destination, SET_UP_AI_CHAT_COMMAND)
+  return receipt
+}
+
+/** Creates missing ancestor directories for {@link deploySkill} only after receipt and pending ownership checks succeeded, confirming the destination did not change. */
+async function ensureSetupAncestorsMatch(
+  homeRoot: string,
+  expected: VerifiedSkillDestination,
+): Promise<VerifiedSkillDestination> {
+  const destination = await resolveSkillAncestors(homeRoot, {
+    createMissing: true,
+    allowMissing: false,
+    refusal: NOT_A_FOLDER_REFUSAL,
+    commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
+  })
+  assertResolvedDestinationMatches(
+    expected,
+    destination,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+  return destination
+}
+
+/** Re-verifies an opted-in symlink destination right before moving or publishing during setup, restoring any displaced previous skill and cleaning up staging if the ancestor link was repointed mid-operation. */
+async function assertSetupDestinationUnchanged(
+  homeRoot: string,
+  destination: VerifiedSkillDestination,
+  next: PendingSkill,
+  pendingPath: string,
+  displaced: boolean,
+): Promise<void> {
+  if (destination.resolvedTargetPath === undefined) return
+  const current = await resolveSkillAncestors(homeRoot, {
+    createMissing: false,
+    allowMissing: false,
+    refusal: MISSING_OR_REDIRECTED_REFUSAL,
+    commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
+  }).catch(() => undefined)
+  if (current?.resolvedTargetPath === destination.resolvedTargetPath) return
+  if (displaced && next.displacedPath && next.previous)
+    await restorePreviousSkill(
+      next,
+      next.displacedPath,
+      destination.workingTargetPath,
+      pendingPath,
+    )
+  await removeOwnedStage(next)
+  await unlink(pendingPath).catch(() => undefined)
+  throw new Error(
+    `${hostLabel()} skill destination changed during setup: ${destination.targetPath} no longer points to ${destination.resolvedTargetPath}. Codebook changed no file. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
+  )
+}
+
+/** Re-verifies an opted-in symlink destination right before moving the skill aside during removal, dropping `removal.json` if the ancestor link was repointed mid-operation. */
+async function assertRemovalDestinationUnchanged(
+  homeRoot: string,
+  destination: VerifiedSkillDestination,
+  removalPath: string,
+): Promise<void> {
+  if (destination.resolvedTargetPath === undefined) return
+  const current = await resolveSkillAncestors(homeRoot, {
+    createMissing: false,
+    allowMissing: false,
+    refusal: MISSING_OR_REDIRECTED_REFUSAL,
+    commandToRunAgain: removalCommand(),
+  }).catch(() => undefined)
+  if (current?.resolvedTargetPath === destination.resolvedTargetPath) return
+  await unlink(removalPath).catch(() => undefined)
+  throw new Error(
+    `${hostLabel()} skill destination changed during removal: ${destination.targetPath} no longer points to ${destination.resolvedTargetPath}. Codebook did not remove it and left it in place. Run ${removalCommand()} again.`,
+  )
 }
 
 /**
@@ -677,6 +1006,13 @@ function parseReceipt(
       commandToRunAgain,
     )
   }
+  assertValidOptionalResolvedTarget(
+    value,
+    `${hostLabel()} skill ownership receipt`,
+    recordPath,
+    targetPath,
+    commandToRunAgain,
+  )
   return {
     schemaVersion: 1,
     targetPath,
@@ -688,6 +1024,7 @@ function parseReceipt(
     inode: value.inode,
     ...recordedPublisher(value),
     ...recordedReferences(value),
+    ...recordedResolvedTarget(value),
   }
 }
 
@@ -808,11 +1145,12 @@ function isRetiredPath(
   )
 }
 
-/** Validates interrupted setup coordinates before {@link deployCursorSkill} resumes publication. @param path - Pending setup journal. @param targetPath - Expected skill path. @returns A validated pending setup, or undefined. @example await readPending('/private/pending.json', '/home/user/.cursor/skills/codebook/SKILL.md') // => undefined when absent */
+/** Validates interrupted setup coordinates before {@link deployCursorSkill} resumes publication. @param path - Pending setup journal. @param destination - Verified skill destination. @returns A validated pending setup, or undefined. @example await readPending('/private/pending.json', destination) // => undefined when absent */
 async function readPending(
   path: string,
-  targetPath: string,
+  destination: VerifiedSkillDestination,
 ): Promise<PendingSkill | undefined> {
+  const { targetPath, workingTargetPath } = destination
   const bytes = await readRecordBytes(
     path,
     `${hostLabel()} skill pending ownership record`,
@@ -827,7 +1165,21 @@ async function readPending(
     targetPath,
     SET_UP_AI_CHAT_COMMAND,
   )
-  const stagedDirectory = dirname(dirname(targetPath))
+  if (typeof value === 'object' && value !== null) {
+    assertValidOptionalResolvedTarget(
+      value,
+      `${hostLabel()} skill pending ownership record`,
+      path,
+      targetPath,
+      SET_UP_AI_CHAT_COMMAND,
+    )
+    assertResolvedDestinationMatches(
+      recordedResolvedTarget(value),
+      destination,
+      SET_UP_AI_CHAT_COMMAND,
+    )
+  }
+  const stagedDirectory = dirname(dirname(workingTargetPath))
   if (
     typeof value !== 'object' ||
     value === null ||
@@ -861,7 +1213,7 @@ async function readPending(
   if (
     'displacedPath' in value &&
     (typeof value.displacedPath !== 'string' ||
-      dirname(value.displacedPath) !== dirname(targetPath) ||
+      dirname(value.displacedPath) !== dirname(workingTargetPath) ||
       !/^\.codebook-displaced-[a-f0-9-]+\.tmp$/.test(
         basename(value.displacedPath),
       ))
@@ -875,7 +1227,7 @@ async function readPending(
   }
   if (
     'retiredPath' in value &&
-    !isRetiredPath(value.retiredPath, path, targetPath)
+    !isRetiredPath(value.retiredPath, path, workingTargetPath)
   ) {
     throw invalidSkillRecord(
       `${hostLabel()} skill pending private retention path`,
@@ -884,17 +1236,29 @@ async function readPending(
       SET_UP_AI_CHAT_COMMAND,
     )
   }
-  if ('previous' in value && value.previous !== undefined)
-    parseReceipt(value.previous, targetPath, path, SET_UP_AI_CHAT_COMMAND)
+  if ('previous' in value && value.previous !== undefined) {
+    const previous = parseReceipt(
+      value.previous,
+      targetPath,
+      path,
+      SET_UP_AI_CHAT_COMMAND,
+    )
+    assertResolvedDestinationMatches(
+      previous,
+      destination,
+      SET_UP_AI_CHAT_COMMAND,
+    )
+  }
   return value as PendingSkill
 }
 
-/** Validates interrupted removal coordinates before {@link deployCursorSkill} or cleanup recovers. @param path - Pending removal journal. @param targetPath - Expected skill path. @param commandToRunAgain - The command the learner ran (a setup recovers a removal too), which a refusal of the record names as the one to run again. @returns A validated pending removal, or undefined. @example await readPendingRemoval('/private/removal.json', '/home/user/.cursor/skills/codebook/SKILL.md', 'Codebook: Remove Managed Cursor Skill') // => undefined when absent */
+/** Validates interrupted removal coordinates before {@link deployCursorSkill} or cleanup recovers. @param path - Pending removal journal. @param destination - Verified skill destination. @param commandToRunAgain - The command the learner ran (a setup recovers a removal too), which a refusal of the record names as the one to run again. @returns A validated pending removal, or undefined. @example await readPendingRemoval('/private/removal.json', destination, 'Codebook: Remove Managed Cursor Skill') // => undefined when absent */
 async function readPendingRemoval(
   path: string,
-  targetPath: string,
+  destination: VerifiedSkillDestination,
   commandToRunAgain: string,
 ): Promise<PendingRemoval | undefined> {
+  const { targetPath, workingTargetPath } = destination
   const bytes = await readRecordBytes(
     path,
     `${hostLabel()} skill pending removal record`,
@@ -909,6 +1273,20 @@ async function readPendingRemoval(
     targetPath,
     commandToRunAgain,
   )
+  if (typeof value === 'object' && value !== null) {
+    assertValidOptionalResolvedTarget(
+      value,
+      `${hostLabel()} skill pending removal record`,
+      path,
+      targetPath,
+      commandToRunAgain,
+    )
+    assertResolvedDestinationMatches(
+      recordedResolvedTarget(value),
+      destination,
+      commandToRunAgain,
+    )
+  }
   if (
     typeof value !== 'object' ||
     value === null ||
@@ -918,12 +1296,12 @@ async function readPendingRemoval(
     value.targetPath !== targetPath ||
     !('displacedPath' in value) ||
     typeof value.displacedPath !== 'string' ||
-    dirname(value.displacedPath) !== dirname(targetPath) ||
+    dirname(value.displacedPath) !== dirname(workingTargetPath) ||
     !/^\.codebook-displaced-[a-f0-9-]+\.tmp$/.test(
       basename(value.displacedPath),
     ) ||
     !('retiredPath' in value) ||
-    !isRetiredPath(value.retiredPath, path, targetPath) ||
+    !isRetiredPath(value.retiredPath, path, workingTargetPath) ||
     !('owner' in value)
   )
     throw invalidSkillRecord(
@@ -932,7 +1310,8 @@ async function readPendingRemoval(
       targetPath,
       commandToRunAgain,
     )
-  parseReceipt(value.owner, targetPath, path, commandToRunAgain)
+  const owner = parseReceipt(value.owner, targetPath, path, commandToRunAgain)
+  assertResolvedDestinationMatches(owner, destination, commandToRunAgain)
   return value as PendingRemoval
 }
 
@@ -1455,21 +1834,26 @@ async function holdsSkillOfRemoval(
 async function recoverRemoval(
   path: string,
   receiptPath: string,
-  targetPath: string,
+  destination: VerifiedSkillDestination,
   commandToRunAgain: string,
 ): Promise<{ owner: SkillReceipt; completed: boolean } | undefined> {
-  const pending = await readPendingRemoval(path, targetPath, commandToRunAgain)
+  const { targetPath, workingTargetPath } = destination
+  const pending = await readPendingRemoval(path, destination, commandToRunAgain)
   if (!pending) return undefined
   // A skill file that changed under the removal is the learner's: it stays in place, and the record is dropped.
   if (
-    await isRemovalOfChangedSkillUndone(pending, targetPath, commandToRunAgain)
+    await isRemovalOfChangedSkillUndone(
+      pending,
+      workingTargetPath,
+      commandToRunAgain,
+    )
   ) {
     await unlink(path)
     return undefined
   }
-  const target = await inspectedPath(targetPath),
+  const target = await inspectedPath(workingTargetPath),
     displaced = await inspectedPath(pending.displacedPath)
-  if (target && !(await matchesOwnedFile(targetPath, pending.owner)))
+  if (target && !(await matchesOwnedFile(workingTargetPath, pending.owner)))
     throw new Error(
       `${hostLabel()} skill changed during interrupted removal: ${targetPath}. Codebook preserved it and the displaced file (${pending.displacedPath}).${startOverBy(path, commandToRunAgain)}`,
     )
@@ -1860,22 +2244,33 @@ function refusalOfReference(
  * @example await inspectManagedSkill('/private/cursor-skill/receipt.json', '/home/user/.cursor/skills/codebook/SKILL.md', packaged.sha256) // => { kind: 'current', receipt }
  */
 async function inspectManagedSkill(
+  homeRoot: string,
   receiptPath: string,
-  targetPath: string,
+  destination: VerifiedSkillDestination,
   packagedSha256: string,
 ): Promise<ManagedSkillState> {
   const receipt = await readReceipt(
     receiptPath,
-    targetPath,
+    destination.targetPath,
     SET_UP_AI_CHAT_COMMAND,
   )
+  assertResolvedDestinationMatches(receipt, destination, SET_UP_AI_CHAT_COMMAND)
   // A file another window replaces right now can be gone, or be another file between the look at its path and its open; neither is a failed read. Both count as changed here and are decided under the lock.
   const current = await readRegularFile(
-    targetPath,
+    destination.workingTargetPath,
     UNREAD_SKILL_SENTENCES_OF_SETUP,
     ['replaced'],
   )
   if (!isReceiptedSkillUnedited(receipt, current)) return { kind: 'changed' }
+  // Recheck opted-in ancestors after the file reads so an ancestor switch mid-verification never reports `current` for an inaccessible logical skill path.
+  if (destination.resolvedTargetPath !== undefined) {
+    const rechecked = await assertSkillParents(homeRoot, SET_UP_AI_CHAT_COMMAND)
+    assertResolvedDestinationMatches(
+      destination,
+      rechecked,
+      SET_UP_AI_CHAT_COMMAND,
+    )
+  }
   return receiptedSkillState(receipt, packagedSha256)
 }
 
@@ -2095,8 +2490,9 @@ export async function deployCursorSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return deployForHost('cursor', extensionPath, storageRoot, homeRoot)
+  return deployForHost('cursor', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2104,6 +2500,7 @@ export async function deployCursorSkill(
  * @param extensionPath - The running installation, whose bundled skill is deployed.
  * @param storageRoot - Codebook's private storage, which holds the receipt (`devin-skill`) and the storage lock.
  * @param homeRoot - The home folder whose `.config/devin/skills/codebook/SKILL.md` is managed; tests pass a temporary one.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns What was done ({@link CursorSkillResult}): `installed`, `updated`, `restored` or `current`.
  * @throws As {@link deployCursorSkill}, with sentences that name Devin Desktop.
  * @example await deployDevinSkill('/ext', '/private', '/home') // => { status: 'installed', path, sha256, version }
@@ -2112,8 +2509,9 @@ export async function deployDevinSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return deployForHost('devin', extensionPath, storageRoot, homeRoot)
+  return deployForHost('devin', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2122,6 +2520,7 @@ export async function deployDevinSkill(
  * @param extensionPath - The running installation, whose bundled skill is deployed.
  * @param storageRoot - Codebook's private storage, which holds the receipt (`claude-skill`) and the storage lock.
  * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed; tests pass a temporary one.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns What was done ({@link CursorSkillResult}): `installed`, `updated`, `restored` or `current`.
  * @throws As {@link deployCursorSkill}, with sentences that name Claude Code.
  * @example await deployClaudeSkill('/ext', '/private', '/home') // => { status: 'installed', path, sha256, version }
@@ -2130,8 +2529,9 @@ export async function deployClaudeSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return deployForHost('claude', extensionPath, storageRoot, homeRoot)
+  return deployForHost('claude', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2140,6 +2540,7 @@ export async function deployClaudeSkill(
  * @param extensionPath - The running installation, whose bundled skill is deployed.
  * @param storageRoot - Codebook's private storage, which holds the receipt (`antigravity-skill`) and the storage lock.
  * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed; tests pass a temporary one.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns What was done ({@link CursorSkillResult}): `installed`, `updated`, `restored` or `current`.
  * @throws As {@link deployCursorSkill}, with sentences that name Antigravity.
  * @example await deployAntigravitySkill('/ext', '/private', '/home') // => { status: 'installed', path, sha256, version }
@@ -2148,8 +2549,15 @@ export async function deployAntigravitySkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return deployForHost('antigravity', extensionPath, storageRoot, homeRoot)
+  return deployForHost(
+    'antigravity',
+    extensionPath,
+    storageRoot,
+    homeRoot,
+    options,
+  )
 }
 
 /**
@@ -2163,11 +2571,15 @@ function deployForHost(
   extensionPath: string,
   storageRoot: string,
   homeRoot: string,
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return runForSkillHost(host, () =>
-    wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, () =>
-      deploySkill(extensionPath, storageRoot, homeRoot, 'setup'),
-    ),
+  return runForSkillHost(
+    host,
+    () =>
+      wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, () =>
+        deploySkill(extensionPath, storageRoot, homeRoot, 'setup'),
+      ),
+    options,
   )
 }
 
@@ -2189,7 +2601,6 @@ async function deploySkill(
 ): Promise<CursorSkillResult> {
   const targetDirectory = skillFolderPath(homeRoot)
   const targetPath = join(targetDirectory, 'SKILL.md')
-  const skillParent = dirname(targetDirectory)
   const receiptDirectory = join(
     storageRoot,
     currentSkillHost().receiptFolderName,
@@ -2200,10 +2611,16 @@ async function deploySkill(
   const packaged = await packageSkill(extensionPath)
   return withStorageLock(receiptDirectory, async () => {
     if (entry === 'reconnect') {
+      // Re-verify ancestors under the lock before accepting another window's finished update.
+      const reconnectDestination = await assertSkillParents(
+        homeRoot,
+        SET_UP_AI_CHAT_COMMAND,
+      )
       // What the reconnect saw before the lock may be another window's finished update by now, so it is read again here.
       const held = await inspectManagedSkill(
+        homeRoot,
         receiptPath,
-        targetPath,
+        reconnectDestination,
         packaged.sha256,
       )
       if (held.kind === 'changed')
@@ -2217,26 +2634,40 @@ async function deploySkill(
           version: held.receipt.skillVersion,
         }
     }
-    // A setup makes the two folders above the skill folder where they are missing.
-    for (const folder of foldersAboveSkillFolder(homeRoot))
-      await ensureDirectory(folder)
-    await assertSkillFolderNotRedirected(homeRoot, SET_UP_AI_CHAT_COMMAND)
+    // First resolve the verified destination without creating missing ancestors so a destination mismatch with an existing receipt never writes directories into another profile.
+    const initialDestination = await resolveSkillAncestors(homeRoot, {
+      createMissing: false,
+      allowMissing: true,
+      refusal: NOT_A_FOLDER_REFUSAL,
+      commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
+    })
+    await assertSkillFolderNotRedirected(
+      initialDestination,
+      homeRoot,
+      SET_UP_AI_CHAT_COMMAND,
+    )
     await recoverRemoval(
       removalPath,
       receiptPath,
-      targetPath,
+      initialDestination,
       SET_UP_AI_CHAT_COMMAND,
     )
-    let receipt = await readReceipt(
-      receiptPath,
-      targetPath,
-      SET_UP_AI_CHAT_COMMAND,
+    let receipt = settleReceiptForSetupDestination(
+      await readReceipt(receiptPath, targetPath, SET_UP_AI_CHAT_COMMAND),
+      initialDestination,
     )
-    const pending = await readPending(pendingPath, targetPath)
+    const pending = await readPending(pendingPath, initialDestination)
+    // Only after receipt and pending ownership checks pass, create any missing ancestor folders on the verified destination.
+    const destination = await ensureSetupAncestorsMatch(
+      homeRoot,
+      initialDestination,
+    )
+    const { workingDirectory, workingTargetPath, workingParent } = destination
+    const resolvedField = recordedResolvedTarget(destination)
     if (pending) {
       // The staged file the record proves goes first (a published skill keeps its own name): no step below needs it, and a refusal below, whose way out deletes the record, then leaves no staged file without a name.
       await removeOwnedStage(pending)
-      if (await matchesOwnedFile(targetPath, pending)) {
+      if (await matchesOwnedFile(workingTargetPath, pending)) {
         // A prior publication succeeded before its receipt; adopt only its recorded bytes and inode.
         receipt = {
           schemaVersion: 1,
@@ -2249,6 +2680,7 @@ async function deploySkill(
           inode: pending.inode,
           ...recordedPublisher(pending),
           ...recordedReferences(pending),
+          ...recordedResolvedTarget(pending),
         }
         await atomicPrivateWrite(
           receiptPath,
@@ -2258,13 +2690,14 @@ async function deploySkill(
         await removeOwnedDisplacement(pending, pendingPath)
       } else if (
         (pending.previous &&
-          (await matchesOwnedFile(targetPath, pending.previous))) ||
-        (receipt?.installed && (await matchesOwnedFile(targetPath, receipt)))
+          (await matchesOwnedFile(workingTargetPath, pending.previous))) ||
+        (receipt?.installed &&
+          (await matchesOwnedFile(workingTargetPath, receipt)))
       ) {
         // Publication never happened; retain the previous exact owner or the absent first-install target.
         await removeOwnedDisplacement(pending, pendingPath)
       } else if (
-        !(await inspectedPath(targetPath)) &&
+        !(await inspectedPath(workingTargetPath)) &&
         pending.previous &&
         pending.displacedPath &&
         (await matchesOwnedFile(pending.displacedPath, pending.previous))
@@ -2273,23 +2706,27 @@ async function deploySkill(
         await restorePreviousSkill(
           pending,
           pending.displacedPath,
-          targetPath,
+          workingTargetPath,
           pendingPath,
         )
       } else {
         // The skill file is not Codebook's (it changed while a setup ran) or is gone: what the setup's move left is settled, and this setup answers for the file as it stands.
-        await settleChangedSkill(pending, targetPath, pendingPath)
+        await settleChangedSkill(pending, workingTargetPath, pendingPath)
       }
       await unlink(pendingPath)
     }
     // No record names a staged file now: one an earlier setup left (a crash before its record, a record the learner deleted) goes when it is provably Codebook's.
-    await removeUnrecordedStages(skillParent, targetPath, packaged.sha256)
-    const existingDirectory = await inspectedPath(targetDirectory)
+    await removeUnrecordedStages(
+      workingParent,
+      workingTargetPath,
+      packaged.sha256,
+    )
+    const existingDirectory = await inspectedPath(workingDirectory)
     if (!receipt && existingDirectory) {
       if (
         !existingDirectory.isDirectory() ||
         existingDirectory.isSymbolicLink() ||
-        (await readdir(targetDirectory)).length !== 0
+        (await readdir(workingDirectory)).length !== 0
       )
         throw new Error(
           `A codebook skill directory already exists in ${hostLabel()}: ${targetDirectory}. Codebook left it untouched: it has no record of having installed that folder, so it treats what is in it as yours. ${makeRoomForCodebooksSkill('that folder')}`,
@@ -2297,7 +2734,7 @@ async function deploySkill(
     }
     // The bytes and the inode number that are compared with the receipt are of one open file.
     const current = await readRegularFile(
-      targetPath,
+      workingTargetPath,
       UNREAD_SKILL_SENTENCES_OF_SETUP,
     )
     if (!receipt && current)
@@ -2342,13 +2779,13 @@ async function deploySkill(
         }
       }
     }
-    await ensureDirectory(skillFolderOf(homeRoot))
+    await ensureLeafSkillDirectory(destination, homeRoot)
     const retiredDirectory =
       (await lstat(receiptDirectory, { bigint: true })).dev ===
-      (await lstat(targetDirectory, { bigint: true })).dev
+      (await lstat(workingDirectory, { bigint: true })).dev
         ? receiptDirectory
-        : targetDirectory
-    const stagedPath = await writeStagedBytes(skillParent, packaged.bytes),
+        : workingDirectory
+    const stagedPath = await writeStagedBytes(workingParent, packaged.bytes),
       stagedStatus = await lstat(stagedPath, { bigint: true })
     const next: PendingSkill = {
       schemaVersion: 1,
@@ -2360,18 +2797,19 @@ async function deploySkill(
       device: recordedFileId(stagedStatus.dev),
       inode: recordedFileId(stagedStatus.ino),
       ...packaged.recorded,
+      ...resolvedField,
       ...(current && receipt
         ? {
             previous: receipt,
             displacedPath: join(
-              targetDirectory,
+              workingDirectory,
               `.codebook-displaced-${randomUUID()}.tmp`,
             ),
             retiredPath:
               retiredDirectory === receiptDirectory
                 ? join(receiptDirectory, `retired-${randomUUID()}.SKILL.md`)
                 : join(
-                    targetDirectory,
+                    workingDirectory,
                     `.codebook-retired-${randomUUID()}.tmp`,
                   ),
           }
@@ -2379,25 +2817,43 @@ async function deploySkill(
     }
     await recordSetup(pendingPath, next)
     // Also a change made while the copy above was kept is met here, before anything is moved.
-    if (current && receipt && !(await matchesOwnedFile(targetPath, receipt))) {
-      await abandonSetupOfChangedSkill(next, targetPath, pendingPath)
+    if (
+      current &&
+      receipt &&
+      !(await matchesOwnedFile(workingTargetPath, receipt))
+    ) {
+      await abandonSetupOfChangedSkill(next, workingTargetPath, pendingPath)
       throw new Error(
-        await sentenceOfSkillChangedDuringUpdate(targetPath, receipt),
+        await sentenceOfSkillChangedDuringUpdate(workingTargetPath, receipt),
       )
     }
+    await assertSetupDestinationUnchanged(
+      homeRoot,
+      destination,
+      next,
+      pendingPath,
+      false,
+    )
     if (current && receipt && next.displacedPath) {
-      await rename(targetPath, next.displacedPath)
+      await rename(workingTargetPath, next.displacedPath)
       if (!(await matchesOwnedFile(next.displacedPath, receipt))) {
         // The file changed between the check and the move: it goes back to its place and stays the learner's.
-        await abandonSetupOfChangedSkill(next, targetPath, pendingPath)
+        await abandonSetupOfChangedSkill(next, workingTargetPath, pendingPath)
         throw new Error(
-          await sentenceOfSkillChangedDuringUpdate(targetPath, receipt),
+          await sentenceOfSkillChangedDuringUpdate(workingTargetPath, receipt),
         )
       }
+      await assertSetupDestinationUnchanged(
+        homeRoot,
+        destination,
+        next,
+        pendingPath,
+        true,
+      )
     }
-    await publishStagedSkill(next, targetPath, pendingPath)
-    if (!(await matchesOwnedFile(targetPath, next))) {
-      await abandonSetupOfChangedSkill(next, targetPath, pendingPath)
+    await publishStagedSkill(next, workingTargetPath, pendingPath)
+    if (!(await matchesOwnedFile(workingTargetPath, next))) {
+      await abandonSetupOfChangedSkill(next, workingTargetPath, pendingPath)
       throw new Error(PUBLISHED_SKILL_CHANGED_DURING_SETUP(targetPath))
     }
     await atomicPrivateWrite(
@@ -2412,6 +2868,7 @@ async function deploySkill(
         device: next.device,
         inode: next.inode,
         ...packaged.recorded,
+        ...resolvedField,
       },
       CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
     )
@@ -2440,8 +2897,9 @@ export async function verifyManagedCursorSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return verifyForHost('cursor', extensionPath, storageRoot, homeRoot)
+  return verifyForHost('cursor', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2449,6 +2907,7 @@ export async function verifyManagedCursorSkill(
  * @param extensionPath - The running installation.
  * @param storageRoot - Codebook's private storage.
  * @param homeRoot - The home folder whose `.config/devin/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns `current` for this installation's or a newer window's skill, `updated` after the implicit update.
  * @throws As {@link verifyManagedCursorSkill}, with sentences that name Devin Desktop.
  * @example await verifyManagedDevinSkill('/ext', '/private', '/home')
@@ -2457,8 +2916,9 @@ export async function verifyManagedDevinSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return verifyForHost('devin', extensionPath, storageRoot, homeRoot)
+  return verifyForHost('devin', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2466,6 +2926,7 @@ export async function verifyManagedDevinSkill(
  * @param extensionPath - The running installation.
  * @param storageRoot - Codebook's private storage.
  * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns `current` for this installation's or a newer window's skill, `updated` after the implicit update.
  * @throws As {@link verifyManagedCursorSkill}, with sentences that name Claude Code.
  * @example await verifyManagedClaudeSkill('/ext', '/private', '/home')
@@ -2474,8 +2935,9 @@ export async function verifyManagedClaudeSkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return verifyForHost('claude', extensionPath, storageRoot, homeRoot)
+  return verifyForHost('claude', extensionPath, storageRoot, homeRoot, options)
 }
 
 /**
@@ -2483,6 +2945,7 @@ export async function verifyManagedClaudeSkill(
  * @param extensionPath - The running installation.
  * @param storageRoot - Codebook's private storage.
  * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns `current` for this installation's or a newer window's skill, `updated` after the implicit update.
  * @throws As {@link verifyManagedCursorSkill}, with sentences that name Antigravity.
  * @example await verifyManagedAntigravitySkill('/ext', '/private', '/home')
@@ -2491,8 +2954,15 @@ export async function verifyManagedAntigravitySkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return verifyForHost('antigravity', extensionPath, storageRoot, homeRoot)
+  return verifyForHost(
+    'antigravity',
+    extensionPath,
+    storageRoot,
+    homeRoot,
+    options,
+  )
 }
 
 /**
@@ -2574,11 +3044,15 @@ function verifyForHost(
   extensionPath: string,
   storageRoot: string,
   homeRoot: string,
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillResult> {
-  return runForSkillHost(host, () =>
-    wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, () =>
-      reconnectManagedSkill(extensionPath, storageRoot, homeRoot),
-    ),
+  return runForSkillHost(
+    host,
+    () =>
+      wordingUnopenedFiles(SET_UP_AI_CHAT_COMMAND, () =>
+        reconnectManagedSkill(extensionPath, storageRoot, homeRoot),
+      ),
+    options,
   )
 }
 
@@ -2594,7 +3068,6 @@ async function reconnectManagedSkill(
   homeRoot: string,
 ): Promise<CursorSkillResult> {
   const targetPath = join(skillFolderPath(homeRoot), 'SKILL.md')
-  await assertSkillParents(homeRoot, SET_UP_AI_CHAT_COMMAND)
   const receiptPath = join(
     storageRoot,
     currentSkillHost().receiptFolderName,
@@ -2602,9 +3075,15 @@ async function reconnectManagedSkill(
   )
   const packaged = await packageSkill(extensionPath)
   for (let attempt = 1; ; attempt += 1) {
+    // Re-verify ancestor directories and symlink containment on every retry attempt before accepting without the lock.
+    const destination = await assertSkillParents(
+      homeRoot,
+      SET_UP_AI_CHAT_COMMAND,
+    )
     const seen = await inspectManagedSkill(
+      homeRoot,
       receiptPath,
-      targetPath,
+      destination,
       packaged.sha256,
     )
     const accepted = skillAcceptedWithoutLock(seen, targetPath, packaged)
@@ -2719,21 +3198,17 @@ async function finishRemovalOfMissingSkill(
 /**
  * Refuses a removal whose way to the skill folder is redirected, for {@link removeManagedCursorSkill}; a folder that is not there is no refusal: nothing of the skill can stand under it, as for a learner who never set Cursor chat up.
  * @param homeRoot - The home folder whose `.cursor/skills` holds the skill folder.
- * @throws When `.cursor` or `.cursor/skills` is a link or no folder, with the step after which the removal finishes ({@link refuseUnlessRealFolder}).
- * @example await assertSkillParentsOfRemoval('/home/user') // resolves, also without /home/user/.cursor/skills
+ * @returns The verified destination coordinates (preserving canonical prefix if an upper opted-in symlink was traversed).
  */
-async function assertSkillParentsOfRemoval(homeRoot: string): Promise<void> {
-  for (const folder of foldersAboveSkillFolder(homeRoot)) {
-    const status = await inspectedPath(folder.path)
-    // Nothing is below a folder that is not there.
-    if (!status) return
-    refuseUnlessRealFolder(
-      status,
-      folder,
-      MISSING_OR_REDIRECTED_REFUSAL,
-      removalCommand(),
-    )
-  }
+async function assertSkillParentsOfRemoval(
+  homeRoot: string,
+): Promise<VerifiedSkillDestination> {
+  return resolveSkillAncestors(homeRoot, {
+    createMissing: false,
+    allowMissing: true,
+    refusal: MISSING_OR_REDIRECTED_REFUSAL,
+    commandToRunAgain: removalCommand(),
+  })
 }
 
 /**
@@ -2751,14 +3226,16 @@ async function assertSkillParentsOfRemoval(homeRoot: string): Promise<void> {
 export async function removeManagedCursorSkill(
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return removeForHost('cursor', storageRoot, homeRoot)
+  return removeForHost('cursor', storageRoot, homeRoot, options)
 }
 
 /**
  * Removes only the exact receipted Devin Desktop skill after an explicit user command; the same work as {@link removeManagedCursorSkill}, for the Devin skill and its `devin-skill` receipt. Called by the Devin removal command of {@link activate}.
  * @param storageRoot - Codebook's private storage, which holds the receipt and the storage lock.
  * @param homeRoot - The home folder whose `.config/devin/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns How the removal ended ({@link CursorSkillRemoval}): `removed`, `already-removed` or `not-installed`.
  * @throws As {@link removeManagedCursorSkill}, with sentences that name Devin Desktop.
  * @example await removeManagedDevinSkill('/private', '/home') // => { status: 'removed', path, sha256, version }
@@ -2766,14 +3243,16 @@ export async function removeManagedCursorSkill(
 export async function removeManagedDevinSkill(
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return removeForHost('devin', storageRoot, homeRoot)
+  return removeForHost('devin', storageRoot, homeRoot, options)
 }
 
 /**
  * Removes only the exact receipted Claude Code skill after an explicit user command; the same work as {@link removeManagedCursorSkill}, for the Claude Code skill and its `claude-skill` receipt. Called by **Codebook: Remove Managed Claude Code Setup**.
  * @param storageRoot - Codebook's private storage, which holds the receipt and the storage lock.
  * @param homeRoot - The home folder whose `.claude/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns How the removal ended ({@link CursorSkillRemoval}): `removed`, `already-removed` or `not-installed`.
  * @throws As {@link removeManagedCursorSkill}, with sentences that name Claude Code.
  * @example await removeManagedClaudeSkill('/private', '/home') // => { status: 'removed', path, sha256, version }
@@ -2781,14 +3260,16 @@ export async function removeManagedDevinSkill(
 export async function removeManagedClaudeSkill(
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return removeForHost('claude', storageRoot, homeRoot)
+  return removeForHost('claude', storageRoot, homeRoot, options)
 }
 
 /**
  * Removes only the exact receipted Antigravity skill after an explicit user command; the same work as {@link removeManagedCursorSkill}, for the Antigravity skill and its `antigravity-skill` receipt. Called by **Codebook: Remove Antigravity Setup**.
  * @param storageRoot - Codebook's private storage, which holds the receipt and the storage lock.
  * @param homeRoot - The home folder whose `.gemini/config/skills/codebook/SKILL.md` is managed.
+ * @param options - Optional per-call policy flags (`allowHomeDirectorySymlinks`).
  * @returns How the removal ended ({@link CursorSkillRemoval}): `removed`, `already-removed` or `not-installed`.
  * @throws As {@link removeManagedCursorSkill}, with sentences that name Antigravity.
  * @example await removeManagedAntigravitySkill('/private', '/home') // => { status: 'removed', path, sha256, version }
@@ -2796,8 +3277,9 @@ export async function removeManagedClaudeSkill(
 export async function removeManagedAntigravitySkill(
   storageRoot: string,
   homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return removeForHost('antigravity', storageRoot, homeRoot)
+  return removeForHost('antigravity', storageRoot, homeRoot, options)
 }
 
 /**
@@ -2810,11 +3292,15 @@ function removeForHost(
   host: SkillHost,
   storageRoot: string,
   homeRoot: string,
+  options?: SkillDeploymentOptions,
 ): Promise<CursorSkillRemoval> {
-  return runForSkillHost(host, () =>
-    wordingUnopenedFiles(removalCommand(), () =>
-      removeManagedSkillUnderLock(storageRoot, homeRoot),
-    ),
+  return runForSkillHost(
+    host,
+    () =>
+      wordingUnopenedFiles(removalCommand(), () =>
+        removeManagedSkillUnderLock(storageRoot, homeRoot),
+      ),
+    options,
   )
 }
 
@@ -2836,15 +3322,20 @@ async function removeManagedSkillUnderLock(
     receiptPath = join(receiptDirectory, 'receipt.json'),
     removalPath = join(receiptDirectory, 'removal.json')
   return withStorageLock(receiptDirectory, async () => {
-    const directory = skillFolderPath(homeRoot)
-    await assertSkillParentsOfRemoval(homeRoot)
-    await assertSkillFolderNotRedirected(homeRoot, removalCommand())
+    const destination = await assertSkillParentsOfRemoval(homeRoot)
+    const { workingDirectory, workingTargetPath } = destination
+    const resolvedField = recordedResolvedTarget(destination)
+    await assertSkillFolderNotRedirected(
+      destination,
+      homeRoot,
+      removalCommand(),
+    )
     if (await inspectedPath(join(receiptDirectory, 'pending.json')))
       throw new Error(SETUP_INTERRUPTED_BEFORE_REMOVAL())
     const recovered = await recoverRemoval(
       removalPath,
       receiptPath,
-      targetPath,
+      destination,
       removalCommand(),
     )
     if (recovered?.completed)
@@ -2865,35 +3356,44 @@ async function removeManagedSkillUnderLock(
         sha256: receipt.skillSha256,
         version: receipt.skillVersion,
       }
+    assertResolvedDestinationMatches(receipt, destination, removalCommand())
     // The skill's folder is gone (the learner took it away): nothing is left to remove, and the receipt says so.
-    if (!(await inspectedPath(directory)))
-      return finishRemovalOfMissingSkill(receipt, receiptPath, directory)
-    await assertSkillParents(homeRoot, removalCommand())
+    if (!(await inspectedPath(workingDirectory)))
+      return finishRemovalOfMissingSkill(receipt, receiptPath, workingDirectory)
+    const confirmedDestination = await assertSkillParents(
+      homeRoot,
+      removalCommand(),
+    )
+    assertResolvedDestinationMatches(
+      receipt,
+      confirmedDestination,
+      removalCommand(),
+    )
     // The bytes and the inode number that are compared with the receipt are of one open file.
     const current = await readRegularFile(
-      targetPath,
+      workingTargetPath,
       UNREAD_SKILL_SENTENCES_OF_REMOVAL,
     )
     // The same for the skill file alone.
     if (!current)
-      return finishRemovalOfMissingSkill(receipt, receiptPath, directory)
+      return finishRemovalOfMissingSkill(receipt, receiptPath, workingDirectory)
     if (!isSameFileId(receipt.inode, current.status.ino))
       throw new Error(SKILL_REPLACED_BEFORE_REMOVAL(targetPath))
     if (sha256(current.bytes) !== receipt.skillSha256)
       throw new Error(SKILL_EDITED_BEFORE_REMOVAL(targetPath))
     const retiredDirectory =
       (await lstat(receiptDirectory, { bigint: true })).dev ===
-      (await lstat(directory, { bigint: true })).dev
+      (await lstat(workingDirectory, { bigint: true })).dev
         ? receiptDirectory
-        : directory
+        : workingDirectory
     const displacedPath = join(
-      directory,
+      workingDirectory,
       `.codebook-displaced-${randomUUID()}.tmp`,
     )
     const retiredPath =
       retiredDirectory === receiptDirectory
         ? join(receiptDirectory, `retired-${randomUUID()}.SKILL.md`)
-        : join(directory, `.codebook-retired-${randomUUID()}.tmp`)
+        : join(workingDirectory, `.codebook-retired-${randomUUID()}.tmp`)
     await atomicPrivateWrite(
       removalPath,
       {
@@ -2902,15 +3402,17 @@ async function removeManagedSkillUnderLock(
         displacedPath,
         retiredPath,
         owner: receipt,
+        ...resolvedField,
       },
       CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
     )
-    await rename(targetPath, displacedPath)
+    await assertRemovalDestinationUnchanged(homeRoot, destination, removalPath)
+    await rename(workingTargetPath, displacedPath)
     if (!(await matchesOwnedFile(displacedPath, receipt))) {
       // The file changed between the check and the move: it goes back to its place and stays the learner's.
       if (
         (await undoMoveOfChangedSkill(
-          targetPath,
+          workingTargetPath,
           displacedPath,
           removalCommand(),
         )) === 'kept'
@@ -2932,7 +3434,7 @@ async function removeManagedSkillUnderLock(
       receipt,
       startOverBy(removalPath, removalCommand()),
     )
-    await removeEmptySkillFolder(directory)
+    await removeEmptySkillFolder(workingDirectory)
     await unlink(removalPath)
     return {
       status: 'removed',

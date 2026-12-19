@@ -163,15 +163,15 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@modelcontextprotocol/sdk@1.32.2': e0fa4c81096fc6c2afc69c3ab8047491c74dbf2b52e86e8154031ac607650b65
+  '@modelcontextprotocol/sdk@1.32.3': e0fa4c81096fc6c2afc69c3ab8047491c74dbf2b52e86e8154031ac607650b65
 
 importers:
 
   .:
     dependencies:
       '@modelcontextprotocol/sdk':
-        specifier: 1.32.2
-        version: 1.32.2(patch_hash=e0fa4c81096fc6c2afc69c3ab8047491c74dbf2b52e86e8154031ac607650b65)(supports-color@7.2.0)(zod@4.6.7)
+        specifier: 1.32.3
+        version: 1.32.3(patch_hash=e0fa4c81096fc6c2afc69c3ab8047491c74dbf2b52e86e8154031ac607650b65)(supports-color@7.2.0)(zod@4.6.7)
       entities:
         specifier: 9.0.0
         version: 9.0.0
@@ -207,8 +207,8 @@ importers:
         specifier: 12.0.0
         version: 12.0.0
       devtools-protocol:
-        specifier: 0.0.1774225
-        version: 0.0.1774225
+        specifier: 0.0.1775685
+        version: 0.0.1775685
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -617,8 +617,8 @@ packages:
   '@keyv/serialize@1.1.1':
     resolution: {integrity: sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA==}
 
-  '@modelcontextprotocol/sdk@1.32.2':
-    resolution: {integrity: sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==}
+  '@modelcontextprotocol/sdk@1.32.3':
+    resolution: {integrity: sha512-S6tReHTa9RR8WYYnofFPnLG4nqKWAQV6Oso4565HRMaPf0UwwMnfjM1SM+7wwVWhnleXTxuf0C1C6CAqUjE90w==}
     engines: {node: '>=18'}
     peerDependencies:
       '@cfworker/json-schema': ^4.1.1
@@ -1257,8 +1257,8 @@ packages:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
 
-  devtools-protocol@0.0.1774225:
-    resolution: {integrity: sha512-X9D9Ybd8RllQV7V4xiCr8zFTIZ9whUGBMLY1W9BzuYyXutuega2dItwDu3ArxMz6h7yyiOVh3FIQVPEDJ32DSw==}
+  devtools-protocol@0.0.1775685:
+    resolution: {integrity: sha512-vp2b9znT4wsT8y4lTs4coDl/VDpSBS9SyTAdFbQmFeG1E4NK1AHlqqORE8fRyG2O8UR9JgEs8bTiYTNHXm+r9w==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -2615,7 +2615,7 @@ snapshots:
 
   '@keyv/serialize@1.1.1': {}
 
-  '@modelcontextprotocol/sdk@1.32.2(patch_hash=e0fa4c81096fc6c2afc69c3ab8047491c74dbf2b52e86e8154031ac607650b65)(supports-color@7.2.0)(zod@4.6.7)':
+  '@modelcontextprotocol/sdk@1.32.3(patch_hash=e0fa4c81096fc6c2afc69c3ab8047491c74dbf2b52e86e8154031ac607650b65)(supports-color@7.2.0)(zod@4.6.7)':
     dependencies:
       '@hono/node-server': 2.1.11(hono@4.13.16)
       ajv: 8.20.0
@@ -3250,7 +3250,7 @@ snapshots:
 
   detect-libc@2.1.2: {}
 
-  devtools-protocol@0.0.1774225: {}
+  devtools-protocol@0.0.1775685: {}
 
   dunder-proto@1.0.1:
     dependencies:

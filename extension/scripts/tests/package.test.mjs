@@ -105,7 +105,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.bunTestBootstrapParses, true)
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
-  assert.equal(checked.extension.version, '0.2.181')
+  assert.equal(checked.extension.version, '0.2.182')
   assert.equal(checked.extension.apiVersion, '1.55')
   assert.equal(checked.entries, 46)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
@@ -228,13 +228,13 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   )
   assert.ok(
     inventory.inputs.some((input) =>
-      input.path.startsWith('dependency:@modelcontextprotocol/sdk@1.32.2/'),
+      input.path.startsWith('dependency:@modelcontextprotocol/sdk@1.32.3/'),
     ),
   )
   assert.ok(
     checked.build.sourceHashes.some((input) =>
       input.startsWith(
-        'extension/patches/@modelcontextprotocol__sdk@1.32.2.patch:',
+        'extension/patches/@modelcontextprotocol__sdk@1.32.3.patch:',
       ),
     ),
   )

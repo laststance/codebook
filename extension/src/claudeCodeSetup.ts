@@ -24,6 +24,7 @@ import {
   removeManagedClaudeSkill,
   verifyManagedClaudeSkill,
 } from './cursorSkillDeployment'
+import { captureSkillRemoval } from './utils/captureSkillRemoval'
 import { createStepOrder } from './utils/createStepOrder'
 import { declaresProjectMcpServer } from './utils/declaresProjectMcpServer'
 import { isCommandStartable } from './utils/isCommandStartable'
@@ -48,6 +49,8 @@ export interface ClaudeCodeSetupInput {
   managedFolder?: string
   /** The operating system; tests pass their own. */
   platform?: NodeJS.Platform
+  /** Opt-in flag from `codebook.skill.allowHomeDirectorySymlinks` (machine-local user setting only) allowing verified in-`$HOME` ancestor directory symlinks for managed skill operations. */
+  allowHomeDirectorySymlinks?: boolean
 }
 
 /** What the learner reads on Windows, before anything is placed: the bridge names its window from the process listing, which Windows lacks. */
@@ -162,6 +165,7 @@ async function setUpInOrder(
       input.extensionPath,
       input.storageRoot,
       input.homeRoot,
+      { allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks },
     )
     // Placed also without a program: the command the learner runs by hand names this launcher.
     await placeClaudeLauncher(
@@ -238,6 +242,7 @@ function refreshInOrder(
           input.extensionPath,
           input.storageRoot,
           input.homeRoot,
+          { allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks },
         ),
     },
   })
@@ -268,17 +273,13 @@ export function removeClaudeCodeSetup(
 async function removeUnderLock(
   input: ClaudeCodeSetupInput,
 ): Promise<ClaudeCodeRemoval> {
-  let skillFailure: Error | undefined, entryFailure: Error | undefined
-  const skill = await removeManagedClaudeSkill(
-    input.storageRoot,
-    input.homeRoot,
-  ).then(
-    (removal) => removal.status,
-    (error: Error) => {
-      skillFailure = error
-      return 'not-installed' as const
-    },
+  const { status: skill, failure: skillFailure } = await captureSkillRemoval(
+    () =>
+      removeManagedClaudeSkill(input.storageRoot, input.homeRoot, {
+        allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks,
+      }),
   )
+  let entryFailure: Error | undefined
   const removal = await removeClaudeMcpEntry(
     input.storageRoot,
     input.homeRoot,

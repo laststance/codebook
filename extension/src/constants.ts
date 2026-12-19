@@ -464,7 +464,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.181'
+export const EXTENSION_VERSION = '0.2.182'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -2878,6 +2878,13 @@ export const REVIEW_SAVED_SESSION_OPERATIONS_COMMAND =
 /** The user setting (under `codebook.`) that turns the saved-session operations confirmation off; only a user value counts. */
 export const CONFIRM_SAVED_SESSION_OPERATIONS_SETTING =
   'confirmSavedSessionOperations'
+/** The machine-local user setting (under `codebook.`) that opts POSIX managed skill operations into following verified user-owned ancestor directory symlinks strictly inside `$HOME`. */
+export const ALLOW_HOME_SKILL_DIRECTORY_SYMLINKS_SETTING =
+  'skill.allowHomeDirectorySymlinks'
+/** POSIX mode bit indicating world-writable permissions (`o+w`); refused on real directories along a verified home ancestor symlink target. */
+export const POSIX_WORLD_WRITABLE_MODE_BIT = 0o002
+/** Maximum symlink resolution hops checked when verifying a POSIX user-owned home ancestor symlink chain. */
+export const HOME_ANCESTOR_SYMLINK_MAX_HOPS = 40
 /** The most characters of one operation title or value the saved-session confirmation shows. */
 export const SAVED_SESSION_CONFIRMATION_VALUE_LIMIT_CHARS = 80
 /** How long the read of the page's controls for the saved-session confirmation may take. */

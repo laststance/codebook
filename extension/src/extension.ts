@@ -128,6 +128,7 @@ import {
   removeManagedDevinSkill,
   verifyManagedCursorSkill,
   verifyManagedDevinSkill,
+  type SkillDeploymentOptions,
 } from './cursorSkillDeployment'
 import {
   readDeepWikiManifest,
@@ -190,6 +191,7 @@ import {
   aiChatReadyMessage,
   devinEntryRefreshedMessage,
 } from './utils/aiChatReadyMessage'
+import { readAllowHomeSkillDirectorySymlinks } from './utils/allowHomeSkillDirectorySymlinksSetting'
 import {
   answerDeepWikiQuestion,
   answerDeepWikiQuestionWithPrompt,
@@ -1385,6 +1387,14 @@ export function activate(
         `Codebook server or Cursor setup changed before MCP registration. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
       )
   }
+  /** Reads the machine-local user opt-in for following verified user-owned ancestor directory symlinks strictly inside `$HOME` during managed skill operations (local windows only; remote extension hosts ignore desktop consent). */
+  const skillDeploymentOptions = (): SkillDeploymentOptions => ({
+    allowHomeDirectorySymlinks:
+      !vscode.env?.remoteName &&
+      readAllowHomeSkillDirectorySymlinks(
+        vscode.workspace.getConfiguration?.('codebook'),
+      ),
+  })
   /**
    * Registers this server's stdio bridge in Cursor under the server's instance name, replacing this window's earlier registration.
    *
@@ -1414,6 +1424,8 @@ export function activate(
     await verifyManagedCursorSkill(
       context.extensionPath,
       context.globalStorageUri.fsPath,
+      undefined,
+      skillDeploymentOptions(),
     )
     assertCursorRegistrationCurrent(server)
     if (registeredCursorServer)
@@ -1458,6 +1470,8 @@ export function activate(
       await verifyManagedCursorSkill(
         context.extensionPath,
         context.globalStorageUri.fsPath,
+        undefined,
+        skillDeploymentOptions(),
       )
     } catch {
       // A newer setup changes the receipt generation, so only this failed refresh may be retired.
@@ -1504,23 +1518,38 @@ export function activate(
       await verifyManagedCursorSkill(
         context.extensionPath,
         context.globalStorageUri.fsPath,
+        undefined,
+        skillDeploymentOptions(),
       )
       assertCursorRegistrationCurrent(server)
       const name = `codebook-${server.service.instanceId}`
-      if (registeredCursorServer !== name)
+      const newlyRegistered = registeredCursorServer !== name
+      if (newlyRegistered)
         await registerCursorBridge(
           cursorMcp,
           server,
           name,
           validatedNodeExecutable,
         )
-      const refreshId = await refreshCursorMcpCatalog(
-        context.globalStorageUri.fsPath,
-      )
+      let refreshId: string | undefined
+      try {
+        refreshId = await refreshCursorMcpCatalog(
+          context.globalStorageUri.fsPath,
+        )
+      } catch (error) {
+        // Unregister a freshly registered bridge when catalog refresh fails (for example on a symlinked ~/.cursor) so setup leaves no dangling Cursor MCP server.
+        if (newlyRegistered && registeredCursorServer === name) {
+          registeredCursorServer = undefined
+          cursorMcp.unregisterServer?.(name)
+        }
+        throw error
+      }
       try {
         await verifyManagedCursorSkill(
           context.extensionPath,
           context.globalStorageUri.fsPath,
+          undefined,
+          skillDeploymentOptions(),
         )
       } catch (error) {
         await retireFailedCursorRefresh(cursorMcp, name, refreshId)
@@ -1568,6 +1597,8 @@ export function activate(
       await deployCursorSkill(
         context.extensionPath,
         context.globalStorageUri.fsPath,
+        undefined,
+        skillDeploymentOptions(),
       )
       assertCursorSetupAvailable()
     } else if (!vscode.lm?.registerMcpServerDefinitionProvider)
@@ -1596,6 +1627,8 @@ export function activate(
         await verifyManagedCursorSkill(
           context.extensionPath,
           context.globalStorageUri.fsPath,
+          undefined,
+          skillDeploymentOptions(),
         )
         assertCursorSetupAvailable()
       } catch (error) {
@@ -2392,6 +2425,8 @@ export function activate(
         deployDevinSkill(
           context.extensionPath,
           context.globalStorageUri.fsPath,
+          undefined,
+          skillDeploymentOptions(),
         ),
       onLapse,
     )
@@ -2440,6 +2475,8 @@ export function activate(
           verifyManagedDevinSkill(
             context.extensionPath,
             context.globalStorageUri.fsPath,
+            undefined,
+            skillDeploymentOptions(),
           ),
         onLapse,
       )
@@ -2754,6 +2791,8 @@ export function activate(
     const skillFailure = await verifyManagedDevinSkill(
       context.extensionPath,
       storageRoot,
+      undefined,
+      skillDeploymentOptions(),
     ).then(
       (): string | undefined => undefined,
       (error: unknown) => thrownMessage(error),
@@ -2814,7 +2853,13 @@ export function activate(
         {
           name: 'skill',
           run: async (): Promise<void> => {
-            skillRemoval = (await removeManagedDevinSkill(storageRoot)).status
+            skillRemoval = (
+              await removeManagedDevinSkill(
+                storageRoot,
+                undefined,
+                skillDeploymentOptions(),
+              )
+            ).status
             progress.skill = skillRemoval
           },
         },
@@ -2944,10 +2989,20 @@ export function activate(
     await underDevinLock(async () => {
       if (isAborted()) throw new Error('Devin Desktop skill step aborted.')
       try {
-        await verifyManagedDevinSkill(context.extensionPath, storageRoot)
+        await verifyManagedDevinSkill(
+          context.extensionPath,
+          storageRoot,
+          undefined,
+          skillDeploymentOptions(),
+        )
       } catch (verifyError) {
         if (isAborted()) throw verifyError
-        await deployDevinSkill(context.extensionPath, storageRoot)
+        await deployDevinSkill(
+          context.extensionPath,
+          storageRoot,
+          undefined,
+          skillDeploymentOptions(),
+        )
       }
     })
   }
@@ -2976,7 +3031,12 @@ export function activate(
           !(await hasInstalledDevinSkill(storageRoot))
         )
           return
-        await verifyManagedDevinSkill(context.extensionPath, storageRoot)
+        await verifyManagedDevinSkill(
+          context.extensionPath,
+          storageRoot,
+          undefined,
+          skillDeploymentOptions(),
+        )
       }, DEVIN_REFRESH_LOCK_BOUND)
     } catch (error) {
       diagnostics.info(
@@ -3011,6 +3071,8 @@ export function activate(
       (folder) => folder.uri.fsPath,
     ),
     resolveNode: resolveConfiguredNode,
+    allowHomeDirectorySymlinks:
+      skillDeploymentOptions().allowHomeDirectorySymlinks,
   })
   /** Sets the Claude Code extension up beside Copilot Chat when this VS Code window has it installed; a refusal is one warning, never a failure of the Copilot setup that ran before. A project that declares its own `codebook` server gets one more warning after the ready message. @example await setUpClaudeIfInstalled() */
   const setUpClaudeIfInstalled = async (): Promise<void> => {
@@ -3076,6 +3138,8 @@ export function activate(
       (folder) => folder.uri.fsPath,
     ),
     remoteName: vscode.env.remoteName,
+    allowHomeDirectorySymlinks:
+      skillDeploymentOptions().allowHomeDirectorySymlinks,
   })
   /**
    * Says whether a paste notice still belongs to this window's Antigravity setup: the window changed no folder and the learner confirmed no removal since it was shown; read by the notice's Check Again ({@link offerAntigravityPaste}), whose check would otherwise save the setup of the folder open now, or bring a removed setup back.
@@ -5414,6 +5478,8 @@ export function activate(
         storageRoot: context.globalStorageUri.fsPath,
         remoteName: vscode.env.remoteName,
         isAborted: () => signal.aborted,
+        allowHomeDirectorySymlinks:
+          skillDeploymentOptions().allowHomeDirectorySymlinks,
       })
       return
     }
@@ -5425,6 +5491,8 @@ export function activate(
       await verifyManagedCursorSkill(
         context.extensionPath,
         context.globalStorageUri.fsPath,
+        undefined,
+        skillDeploymentOptions(),
       )
     } catch (verifyError) {
       // A verify that fails after the abort must not go on to write a skill nobody waits for.
@@ -5433,6 +5501,8 @@ export function activate(
       await deployCursorSkill(
         context.extensionPath,
         context.globalStorageUri.fsPath,
+        undefined,
+        skillDeploymentOptions(),
       )
     }
   }
@@ -5991,7 +6061,11 @@ export function activate(
           ).catch((refusal: unknown) => ({ refusal }))
           // A skill an earlier removal took away, or none that Codebook knows as its own, is no refusal: this removal goes on to the config.
           const skillRemoval = (
-            await removeManagedCursorSkill(context.globalStorageUri.fsPath)
+            await removeManagedCursorSkill(
+              context.globalStorageUri.fsPath,
+              undefined,
+              skillDeploymentOptions(),
+            )
           ).status
           await writeSavedSetup(() => undefined)
           if (registeredCursorServer) {
@@ -6555,6 +6629,8 @@ export function activate(
         await verifyManagedCursorSkill(
           context.extensionPath,
           context.globalStorageUri.fsPath,
+          undefined,
+          skillDeploymentOptions(),
         )
       // A removed setup reconnects nothing: Devin Local starts the bridge its config names when the window loads, and an Antigravity removal's clear may not have landed before a reload. A stop, a folder change or a removal during the check ends the reconnect too.
       const savedSetupCheck = savedChatSetupCheckAtLoad(

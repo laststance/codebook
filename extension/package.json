@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.181",
+  "version": "0.2.182",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -345,6 +345,13 @@
           "maximum": 256,
           "scope": "resource",
           "description": "Maximum new saved studies and recordings per workspace. When the library is full, increase this or delete a saved study from Saved studies in the Study workspace. Lowering it keeps existing history readable; no recordings are automatically deleted. Each recording consumes disk space. Changes apply to the next admission without restarting."
+        },
+        "codebook.skill.allowHomeDirectorySymlinks": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "ignoreSync": true,
+          "description": "Allow Codebook on local macOS and Linux windows to follow user-owned parent directory symlinks inside your home directory (such as a dotfiles-managed ~/.config, ~/.cursor, ~/.claude or ~/.gemini) when installing, refreshing, verifying or removing its managed skill. Remote windows (SSH, WSL, containers), symlinks leaving your home directory, world-writable directories, Windows symlinks/junctions, symlinks at the managed codebook skill folder or files, and independent MCP config symlink checks remain refused. Only your machine-local user setting counts; workspace settings and Settings Sync are ignored."
         }
       }
     },
@@ -711,7 +718,7 @@
     "../**/*": "bun fmt --ignore-unknown --ignore-path ../.gitignore --ignore-path ../.prettierignore"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "entities": "9.0.0",
     "parse5": "8.1.1",
     "smol-toml": "1.9.1",
@@ -725,7 +732,7 @@
     "@vscode/debugprotocol": "1.68.0",
     "@vscode/vsce": "4.0.0",
     "c8": "12.0.0",
-    "devtools-protocol": "0.0.1774225",
+    "devtools-protocol": "0.0.1775685",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "eslint-config-ts-prefixer": "5.1.0",
