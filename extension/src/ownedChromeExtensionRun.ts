@@ -1230,31 +1230,34 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private queueReloadAwarePauseSync(checkLoader: boolean): void {
     this.pauseSyncPending += 1
     this.pauseSyncChain = this.pauseSyncChain
-      .then(async () => {
-        if (
-          checkLoader &&
-          this.reloadInFlight &&
-          !this.reloadCommittedInFlight &&
-          this.browser !== undefined &&
-          this.surfaceSessionId !== undefined
-        ) {
-          const loaderId = await readMainFrameLoaderId(
-            this.browser.cdp,
-            this.surfaceSessionId,
-          )
-          if (
-            loaderId !== undefined &&
-            this.lastCommittedLoaderId !== undefined &&
-            loaderId !== this.lastCommittedLoaderId
-          )
-            this.onDocumentReloadCommitted(loaderId)
-        }
-        if (this.ending === undefined) this.applyDebuggerChange()
-      })
+      .then(() => this.runReloadAwarePauseSync(checkLoader))
       .catch(() => undefined)
       .finally(() => {
         this.pauseSyncPending -= 1
       })
+  }
+
+  /** Checks whether a reload committed a new loader id before applying the pending debugger pause change. */
+  private async runReloadAwarePauseSync(checkLoader: boolean): Promise<void> {
+    if (checkLoader) await this.verifyReloadCommitBeforePause()
+    if (this.ending === undefined) this.applyDebuggerChange()
+  }
+
+  /** Queries `Page.getFrameTree` while a reload is in flight and advances `documentGeneration` only when Chrome already committed a new loader id. */
+  private async verifyReloadCommitBeforePause(): Promise<void> {
+    if (!this.reloadInFlight || this.reloadCommittedInFlight) return
+    if (this.browser === undefined || this.surfaceSessionId === undefined)
+      return
+    const loaderId = await readMainFrameLoaderId(
+      this.browser.cdp,
+      this.surfaceSessionId,
+    )
+    if (
+      loaderId !== undefined &&
+      this.lastCommittedLoaderId !== undefined &&
+      loaderId !== this.lastCommittedLoaderId
+    )
+      this.onDocumentReloadCommitted(loaderId)
   }
 
   /** Records the current pause state to history, updates captures, pins new pauses, and updates the view. */
