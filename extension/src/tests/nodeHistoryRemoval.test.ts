@@ -657,6 +657,7 @@ test('removeHistory refuses symlinked store or staging directories and sidecar w
     JSON.stringify({ ...firstHeader, formatVersion: 1 }),
   )
   const storeRoot = join(first.learningDirectory, 'node-tests.v1')
+  // not cleanup: replace the store root directory with a symlink to test parent-symlink refusal
   await rm(storeRoot, { recursive: true, force: true })
   await symlink(outsideStore, storeRoot, symlinkType)
 
@@ -725,6 +726,7 @@ test('removeHistory refuses symlinked store or staging directories and sidecar w
         (error: Error) => error.message,
       )
     await readCompleted
+    // not cleanup: simulate another window removing the history folder while saveLearningMaterial waits for the lock
     await rm(thirdFolder, { recursive: true, force: true })
   })
   third.store.read = originalRead

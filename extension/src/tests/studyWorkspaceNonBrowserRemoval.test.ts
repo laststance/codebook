@@ -474,7 +474,7 @@ test('deleting a saved non-browser replay immediately clears its Open replay sta
     const serverDir =
       repositoryOf(wslHarness).serverHistories.historyDirectory(studyId)
 
-    // Act: learner removes folder by hand, then presses Retry storage / refresh
+    // not cleanup: simulate learner removing the history folder by hand in WSL before pressing Retry storage / refresh
     await rm(serverDir, { recursive: true, force: true })
     await wslHarness.reader.action('retry')
     const afterRetry = wslHarness.reader['nodeServerLearningSave'].item(record)
@@ -961,6 +961,7 @@ test('a non-browser replay removed while confirmation is waiting settles to refu
     )
     await harness.reader.action('retry')
     harness.answerWarningDialogs(async ([confirm]) => {
+      // not cleanup: simulate another window removing the history folder while the confirmation modal is open
       await rm(historyDirectory, { recursive: true, force: true })
       await harness.reader.action('retry')
       return confirm
@@ -1307,7 +1308,7 @@ test('WSL hand-removal retires open replay and MCP run-resource projections even
     const serverDir =
       repositoryOf(wslHarness).serverHistories.historyDirectory(studyId)
 
-    // Act 1: remove folder by hand, simulate 250 ms polling catalog refresh, then press Retry storage / refresh
+    // not cleanup: simulate learner removing the history folder by hand before polling refresh and Retry storage / refresh
     await rm(serverDir, { recursive: true, force: true })
     await wslHarness.reader['listNodeHistoryCatalog'](repositoryOf(wslHarness))
     await wslHarness.reader.action('retry')

@@ -285,8 +285,8 @@ test('a material save racing a Trash move leaves no folder behind', async (conte
     }),
   )
 
-  // Assert
-  await assert.rejects(refused, /ENOENT/)
+  // Assert: concurrent Trash move normalizes ENOENT to NodeHistoryNotFoundError without resurrecting the folder
+  await assert.rejects(refused, /No Node history has this study id\./)
   context.mock.restoreAll()
   assert.equal(existsSync(folder), false)
   assert.deepEqual(

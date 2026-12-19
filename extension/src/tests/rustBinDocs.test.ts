@@ -66,7 +66,7 @@ test('the README documents Run a Rust binary, Rust binary replay, API 1.54, and 
     '300-second build limit',
     'Codebook · Binary output',
     'Raw positional CLI arguments stay in memory',
-    'A Rust binary replay cannot be deleted from Saved studies yet.',
+    '**Delete saved study…** moves a Rust binary replay to the system Trash (Recycle Bin on Windows), including while it is open',
   ].filter((phrase) => !readme.includes(phrase))
   const missingCodes = codes.filter((code) => !readme.includes(`| \`${code}\``))
 
