@@ -10,9 +10,9 @@ export const VITE_PNP_MESSAGE =
 export const VITE_NOT_INSTALLED_MESSAGE =
   'Install the workspace dependencies, including vite, before using vite-dev (the vite package does not resolve from the package root).'
 
-/** The sentence for a `vp dev` workspace that has no resolvable `vite-plus` or `@voidzero-dev/vite-plus-core` package and no Next. */
+/** The sentence for a `vp dev` workspace that has no resolvable `vite-plus` or `vite`-aliased `@voidzero-dev/vite-plus-core` package and no Next. */
 export const VITE_PLUS_NOT_INSTALLED_MESSAGE =
-  'Install the workspace dependencies, including vite-plus (or @voidzero-dev/vite-plus-core), before using vite-dev with vp dev.'
+  'Install the workspace dependencies, including vite-plus (or vite aliased to @voidzero-dev/vite-plus-core), before using vite-dev with vp dev.'
 
 /** The sentence for a `vite-plus`-only repository root whose `dev` script runs `vp dev` without a root `index.html`. */
 export const VITE_PLUS_ROOT_NEEDS_INDEX_HTML_MESSAGE =

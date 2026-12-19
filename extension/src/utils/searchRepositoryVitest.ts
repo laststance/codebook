@@ -1,6 +1,6 @@
 import type { Dirent } from 'node:fs'
 import { lstat, opendir, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   NODE_MODULES_DIRECTORY_NAME,
@@ -159,8 +159,24 @@ async function probeVitestEntryAt(
   return { source, installation }
 }
 
+/** Probes `source` in ancestor folders from `dirname(absolute)` up to `root`, stopping at the first entry found. */
+async function probeAncestorVitestEntry(
+  root: string,
+  absolute: string,
+  source: OwnedVitestSource,
+): Promise<DirectoryVitestProbe | undefined> {
+  if (absolute === root) return undefined
+  for (let current = dirname(absolute); ; current = dirname(current)) {
+    const probe = await probeVitestEntryAt(root, current, source)
+    if (probe !== undefined) return probe
+    if (current === root) return undefined
+    const parent = dirname(current)
+    if (parent === current) return undefined
+  }
+}
+
 /**
- * Looks at one folder's `node_modules/vitest` and `node_modules/vite-plus` following the same manifest preference as {@link requireOwnedVitest}, so `codebook_status` and `codebook_start` agree when a package commits to `vite-plus` or direct `vitest`.
+ * Looks at one folder's `node_modules/vitest` and `node_modules/vite-plus` following the same manifest preference as {@link requireOwnedVitest} (including hoisted ancestor `vite-plus` when a nested package prefers `vite-plus`), so `codebook_status` and `codebook_start` agree.
  * Called by {@link searchRepositoryVitest} for every folder it looks at.
  * @param root - The repository's real root.
  * @param absolute - The folder's absolute path.
@@ -175,6 +191,14 @@ async function installationIn(
   if (preference !== undefined) {
     const primary = await probeVitestEntryAt(root, absolute, preference)
     if (primary !== undefined) return primary
+    if (preference === 'vite-plus') {
+      const hoisted = await probeAncestorVitestEntry(
+        root,
+        absolute,
+        'vite-plus',
+      )
+      if (hoisted?.installation.state === 'usable') return hoisted
+    }
     const fallback: OwnedVitestSource =
       preference === 'vite-plus' ? 'vitest' : 'vite-plus'
     return probeVitestEntryAt(root, absolute, fallback)

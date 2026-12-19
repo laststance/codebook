@@ -407,6 +407,8 @@ test('parseViteDevScript accepts vp dev and refuses bare vp, vp serve, and line 
   assert.equal(isVitePlusDevCommand('vp serve'), true)
   assert.equal(isVitePlusDevCommand('vp --port 3000'), true)
   assert.equal(isVitePlusDevCommand('vp\ndev'), true)
+  assert.equal(isVitePlusDevCommand('LABEL=two\u00a0words vp dev'), true)
+  assert.equal(isVitePlusDevCommand('vp -C packages/ui test watch'), false)
   assert.equal(isVitePlusDevCommand('vp test run'), false)
   assert.equal(isVitePlusDevCommand('vite --port 4173'), false)
   assert.equal(isVitePlusTestCommand('NODE_ENV=test vp test run'), true)
@@ -417,6 +419,7 @@ test('parseViteDevScript accepts vp dev and refuses bare vp, vp serve, and line 
     true,
   )
   assert.equal(hasViteOrVpDevCommand('vp --port 3000'), true)
+  assert.equal(hasViteOrVpDevCommand('vp -C packages/ui test watch'), false)
   assert.equal(hasViteOrVpDevCommand('vp serve'), true)
   assert.equal(hasViteOrVpDevCommand('vp test run'), false)
   assert.equal(hasViteOrVpDevCommand('node server.js'), false)
@@ -1589,7 +1592,41 @@ test('vp test precedence, searchRepositoryVitest alignment, configless nested pa
   const subTestFile = join(subPkg, 'src/x.test.ts')
   await put(subTestFile, testText)
 
+  // Arrange 5: root declares old vitest@3.2.4 AND hosts vite-plus (5.1.2); nested configless package declares vitest@3.2.4 + scripts.test="vp test run" -> both searchRepositoryVitest and planNodeTestExecution select hoisted vite-plus 5.1.2
+  const hoistedVpRepo = await makeFolder(context)
+  await put(
+    join(hoistedVpRepo, 'package.json'),
+    JSON.stringify({
+      name: 'hoisted-vp-root',
+      devDependencies: { vitest: '3.2.4', 'vite-plus': '1.11.0' },
+    }),
+  )
+  await installVitestPackage(join(hoistedVpRepo, 'node_modules/vitest'), {
+    version: '3.2.4',
+  })
+  await installPnpmVitePlus(hoistedVpRepo, hoistedVpRepo, {
+    vitestVersion: '5.1.2',
+  })
+  const hoistedNestedPkg = join(hoistedVpRepo, 'packages/ui')
+  await put(
+    join(hoistedNestedPkg, 'package.json'),
+    JSON.stringify({
+      name: '@mono/ui',
+      devDependencies: { vitest: '3.2.4' },
+      scripts: { test: 'vp test run' },
+    }),
+  )
+  const hoistedNestedTest = join(hoistedNestedPkg, 'src/btn.test.ts')
+  await put(hoistedNestedTest, testText)
+
   // Act
+  const hoistedVpSearch = await searchRepositoryVitest(hoistedVpRepo)
+  const hoistedVpPlan = await planNodeTestExecution({
+    root: hoistedVpRepo,
+    testFile: hoistedNestedTest,
+    declaredTestFile: 'packages/ui/src/btn.test.ts',
+    listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+  })
   const dualSearch = await searchRepositoryVitest(dualRepo)
   const dualOwned = await requireOwnedVitest(dualRepo, dualRepo, dualTest)
   const mismatchSearch = await searchRepositoryVitest(mismatchRepo)
@@ -1655,6 +1692,10 @@ test('vp test precedence, searchRepositoryVitest alignment, configless nested pa
   )
 
   // Assert
+  assert.deepEqual(hoistedVpSearch, { vitestSearch: 'usable' })
+  assert.equal(hoistedVpPlan.vitest.source, 'vite-plus')
+  assert.equal(hoistedVpPlan.vitest.version, '5.1.2')
+  assert.equal(hoistedVpPlan.vitest.directory, hoistedVpRepo)
   assert.deepEqual(dualSearch, { vitestSearch: 'usable' })
   assert.equal(dualOwned.source, 'vite-plus')
   assert.equal(dualOwned.version, '5.1.2')

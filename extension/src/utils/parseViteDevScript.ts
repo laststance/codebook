@@ -233,12 +233,26 @@ function readOptions(reading: Reading): void {
   }
 }
 
-/** Extracts the leading command and subcommand of a script after skipping leading `NAME=value` assignments, `cross-env`, and `env`. */
+/** Dev-server option names recognized after bare `vp` (such as `vp --port 3000`) without misclassifying global CLI flags like `vp -C packages/ui test watch` as dev scripts. */
+const VP_DEV_FLAG_NAMES = new Set([
+  '--port',
+  '--host',
+  '--open',
+  '--mode',
+  '--config',
+  '-c',
+  '--strictPort',
+  '--force',
+  '--clearScreen',
+  '--base',
+])
+
+/** Extracts the leading command and subcommand of a script after skipping leading `NAME=value` assignments, `cross-env`, and `env`, using ASCII space/tab/line-break boundaries aligned with {@link parseViteDevScript}. */
 function scanCommandHead(script: string): {
   command: string | undefined
   subcommand: string | undefined
 } {
-  const words = script.split(/\s+/).filter(Boolean)
+  const words = script.split(/[ \t\r\n]+/).filter(Boolean)
   let index = 0
   while (index < words.length) {
     const word = words[index]!
@@ -251,14 +265,17 @@ function scanCommandHead(script: string): {
   return { command: words[index], subcommand: words[index + 1] }
 }
 
-/** Whether a `vp` subcommand word belongs to a dev-server invocation (bare `vp`, `vp dev`, `vp serve`, or a flag such as `vp --port 3000`) rather than a non-dev tooling subcommand (`vp test`, `vp lint`, `vp fmt`, `vp run`, `vp build`). */
+/** Whether a `vp` subcommand word belongs to a dev-server invocation (bare `vp`, `vp dev`, `vp serve`, or a dev-server flag such as `vp --port 3000`) rather than a non-dev tooling subcommand (`vp test`, `vp -C packages/ui test watch`, `vp lint`, `vp fmt`, `vp run`). */
 function isVpDevSubcommand(subcommand: string | undefined): boolean {
-  return (
+  if (
     subcommand === undefined ||
     subcommand === 'dev' ||
-    subcommand === 'serve' ||
-    subcommand.startsWith('-')
+    subcommand === 'serve'
   )
+    return true
+  const equals = subcommand.indexOf('=')
+  const flagName = equals === -1 ? subcommand : subcommand.slice(0, equals)
+  return VP_DEV_FLAG_NAMES.has(flagName)
 }
 
 /**

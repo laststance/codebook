@@ -55,23 +55,18 @@ type FoundVitestEntry = {
   source: OwnedVitestSource
 }
 
-/** Classifies a parsed `package.json` into `'vite-plus'`, `'vitest'`, or `undefined`. */
+/** Classifies a parsed `package.json` into `'vite-plus'`, `'vitest'`, or `undefined`, honoring explicit `vp test` in `scripts.test` even when `vite-plus` is hoisted at the workspace root. */
 function classifyManifestVitestPreference(
   parsed: unknown,
 ): OwnedVitestSource | undefined {
-  const declaresVitest = manifestDeclaresPackage(parsed, 'vitest')
-  const declaresVitePlus = manifestDeclaresPackage(
-    parsed,
-    VITE_PLUS_PACKAGE_NAME,
-  )
-  if (!declaresVitest && !declaresVitePlus) return undefined
-  if (!declaresVitest) return 'vite-plus'
-  if (!declaresVitePlus) return 'vitest'
   const scripts = testScriptSchema.safeParse(parsed)
   const testScript = scripts.success ? scripts.data.scripts?.test : undefined
-  return typeof testScript === 'string' && isVitePlusTestCommand(testScript)
-    ? 'vite-plus'
-    : 'vitest'
+  if (typeof testScript === 'string' && isVitePlusTestCommand(testScript))
+    return 'vite-plus'
+  if (manifestDeclaresPackage(parsed, 'vitest')) return 'vitest'
+  if (manifestDeclaresPackage(parsed, VITE_PLUS_PACKAGE_NAME))
+    return 'vite-plus'
+  return undefined
 }
 
 /**
