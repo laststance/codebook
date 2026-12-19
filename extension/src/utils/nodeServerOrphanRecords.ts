@@ -12,7 +12,8 @@ const nodeServerOrphanRecordSchema = z.strictObject({
   /** The working folder's realpath at the launch. No identity input since 0.2.53.0 (a server may change its folder, and the start time decides); still written and required so a record parses in every version: the schema is strict and drops a malformed entry, which would lose the only trace of a running server. */
   cwd: z.string().min(1),
   inspectorPort: z.number().int().positive(),
-  declaredPort: z.number().int().positive(),
+  /** Declared server port (> 0), or `0` sentinel for port-less `node-script` processes so orphaned script groups recover across extension-host crashes. */
+  declaredPort: z.number().int().nonnegative(),
 })
 
 /** A recorded server group. */

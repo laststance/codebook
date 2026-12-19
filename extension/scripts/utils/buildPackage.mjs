@@ -143,8 +143,36 @@ export async function buildPackage(
         0,
         `Bundler warnings: ${JSON.stringify(result.warnings)}`,
       )
+      // `bunScriptBootstrap.mjs` requires ESM output for top-level `await` so Bun holds `<entry>` unparsed while `node:inspector` attaches; it stays isolated from the CJS entries.
+      const esmResult = await bundle({
+        absWorkingDir: repository,
+        entryPoints: {
+          bunScriptBootstrap: 'extension/dist/bunScriptBootstrap.mjs',
+        },
+        outdir: join(stage, 'dist'),
+        outExtension: { '.js': '.mjs' },
+        bundle: true,
+        platform: 'node',
+        target: BUNDLE_NODE_TARGET,
+        format: 'esm',
+        external: ['vscode'],
+        metafile: true,
+        write: false,
+        logLevel: 'silent',
+        plugins: bundleOptions.plugins,
+        define: bundleOptions.define,
+      })
+      assert.equal(
+        esmResult.warnings.length,
+        0,
+        `ESM bundler warnings: ${JSON.stringify(esmResult.warnings)}`,
+      )
+      const combinedMetafile = {
+        inputs: { ...result.metafile.inputs, ...esmResult.metafile.inputs },
+        outputs: { ...result.metafile.outputs, ...esmResult.metafile.outputs },
+      }
       const inventory = await inspectBundle(
-          result.metafile,
+          combinedMetafile,
           repository,
           capturedInputs,
         ),
@@ -182,6 +210,15 @@ export async function buildPackage(
         if (!output) throw new Error(`Missing bundled entry: ${name}`)
         files.set(`dist/${name}.js`, Buffer.from(output.contents))
       }
+      const bunScriptOutput = esmResult.outputFiles.find(
+        (file) => file.path === join(stage, 'dist', 'bunScriptBootstrap.mjs'),
+      )
+      if (!bunScriptOutput)
+        throw new Error('Missing bundled entry: bunScriptBootstrap.mjs')
+      files.set(
+        'dist/bunScriptBootstrap.mjs',
+        Buffer.from(bunScriptOutput.contents),
+      )
       files.set(
         'THIRD_PARTY_NOTICES.md',
         Buffer.from(

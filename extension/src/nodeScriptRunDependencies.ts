@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { BUN_SCRIPT_BOOTSTRAP } from './bunScriptBootstrapPath'
 import { LIBRARY_RUN_FOLDER_PREFIX } from './constants'
 import { prepareLibraryPackage } from './libraryPackage'
 import type { NodeScriptRunDependencies } from './ownedNodeScriptRun'
@@ -17,6 +18,7 @@ import { readProcessStart } from './utils/readProcessStart'
 import { readRepositoryOrigin } from './utils/readRepositoryOrigin'
 import { rememberNodeServerProcess } from './utils/rememberNodeServerProcess'
 import { removeFolderUnlessCleanupPending } from './utils/removeFolderUnlessCleanupPending'
+import { resolveBunScriptRuntime } from './utils/resolveBunRuntime'
 import { resolveNodeServerLaunch } from './utils/resolveNodeServerLaunch'
 import { resolveNodeServerStops } from './utils/resolveNodeServerStops'
 import { signalProcessGroup } from './utils/signalProcessGroup'
@@ -44,7 +46,13 @@ export function createProductNodeScriptRunDependencies(input: {
     },
     node: input.node,
     createDebugger: createVscodeNodeServerDebugger,
-    resolveLaunch: resolveNodeServerLaunch,
+    resolveLaunch: (workspace, configuration, resolveBun, bunBootstrap) =>
+      resolveNodeServerLaunch(
+        workspace,
+        configuration,
+        resolveBun ?? resolveBunScriptRuntime,
+        bunBootstrap ?? BUN_SCRIPT_BOOTSTRAP,
+      ),
     resolveStops: resolveNodeServerStops,
     launch: launchNodeServer,
     signalGroup: signalProcessGroup,

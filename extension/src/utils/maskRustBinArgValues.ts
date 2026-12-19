@@ -318,11 +318,14 @@ function expandCliArgMaskValues(
   hideRoots: (text: string) => string,
   args: readonly string[],
   workspace?: string,
+  extraValues: readonly string[] = [],
 ): ReadonlySet<string> {
   const sensitiveValues = extractSensitiveCliArgValues(args, workspace)
-  if (sensitiveValues.size === 0) return sensitiveValues
-  const expanded = new Set(sensitiveValues)
-  for (const value of sensitiveValues) {
+  const combined = new Set(sensitiveValues)
+  for (const extra of extraValues) if (extra) combined.add(extra)
+  if (combined.size === 0) return combined
+  const expanded = new Set(combined)
+  for (const value of combined) {
     const hidden = hideRoots(value)
     // Add root-hidden variants (e.g. `/repo/secret` -> `<workspace>/secret`) without ever masking bare root placeholders themselves.
     if (hidden && hidden !== value && !ROOT_PLACEHOLDERS.has(hidden))
@@ -363,8 +366,9 @@ export function createCliArgKnownValueMask(
   args: readonly string[],
   workspace: string | undefined,
   onWithheld: (bytes: number) => void,
+  extraValues: readonly string[] = [],
 ): CliArgKnownValueMask | undefined {
-  const values = expandCliArgMaskValues(hideRoots, args, workspace)
+  const values = expandCliArgMaskValues(hideRoots, args, workspace, extraValues)
   if (values.size === 0) return undefined
   const forms = expandLearnerSecretForms(values, true)
   const formList = [...forms]

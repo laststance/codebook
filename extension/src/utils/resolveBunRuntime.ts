@@ -11,6 +11,7 @@ import {
   BUN_VERSION_MAX_CHARS,
   BUN_VERSION_READ_MAX_OUTPUT_BYTES,
   BUN_VERSION_READ_TIMEOUT_MS,
+  NODE_SCRIPT_BUN_MINIMUM_VERSION,
 } from '../constants'
 import { StudyError } from '../errors'
 
@@ -265,7 +266,10 @@ async function askBunIdentity(
  * identityFindingOf('sfw: wrapped bun\n')                                      // => { state: 'unreadable-identity' }
  * identityFindingOf(`{"version":"1.4.5-${'a'.repeat(59)}","executable":"/usr/local/bin/bun"}\n`) // => { state: 'unreadable-identity' }
  */
-function identityFindingOf(output: string): BunRuntimeFinding {
+function identityFindingOf(
+  output: string,
+  minimumVersion: string = BUN_MINIMUM_VERSION,
+): BunRuntimeFinding {
   let identity: unknown
   // The identity is the last line Bun printed; text that is no JSON leaves it unknown, which the schema refuses.
   try {
@@ -282,9 +286,9 @@ function identityFindingOf(output: string): BunRuntimeFinding {
   const [, numbers = '', preRelease] = release
   // SemVer precedence: a pre-release of the minimum is below it, a pre-release of a later release is above it.
   const belowMinimum =
-    isNewerExtensionVersion(BUN_MINIMUM_VERSION, numbers) ||
+    isNewerExtensionVersion(minimumVersion, numbers) ||
     (preRelease !== undefined &&
-      !isNewerExtensionVersion(numbers, BUN_MINIMUM_VERSION))
+      !isNewerExtensionVersion(numbers, minimumVersion))
   return belowMinimum
     ? { state: 'too-old', version }
     : { state: 'usable', executable, version }
@@ -293,18 +297,20 @@ function identityFindingOf(output: string): BunRuntimeFinding {
 /**
  * Finds the learner's Bun and reads its release, refusing nothing, so that each caller words what it found for its own profile.
  *
- * Why it exists: a `loader: "bun"` node-server start refuses a Bun it cannot use ({@link resolveBunRuntime}), while `codebook_status` only names it for a node-test run with `adapter: "bun-test"` ({@link createBunTestReadinessCheck}); both look in the same places, in the same order.
+ * Why it exists: a `loader: "bun"` node-server or node-script start refuses a Bun it cannot use ({@link resolveBunRuntime}, {@link resolveBunScriptRuntime}), while `codebook_status` only names it for a node-test run with `adapter: "bun-test"` ({@link createBunTestReadinessCheck}); all look in the same places, in the same order.
  * When it runs: at each of those calls; it asks at most one candidate that exists (a later candidate only when the earlier one does not exist).
  *
  * @param runProgram - Runs a candidate Bun ({@link RunBunProgram}); tests pass a fake.
  * @param home - The learner's home folder, where `~/.bun/bin/bun` lives.
+ * @param minimumVersion - Minimum accepted Bun release ({@link BUN_MINIMUM_VERSION} by default; {@link NODE_SCRIPT_BUN_MINIMUM_VERSION} for `node-script`).
  * @returns What was found ({@link BunRuntimeFinding}); it never rejects, since a candidate that fails to answer is itself a finding.
  * @example
- * await findBunRuntime(runBunProgram, '/Users/learner') // => { state: 'usable', executable: '/Users/learner/.bun/bin/bun', version: '1.4.5' }
+ * await findBunRuntime(runBunProgram, '/Users/learner') // => { state: 'usable', executable: '/Users/learner/.bun/bin/bun', version: '1.5.0' }
  */
 export async function findBunRuntime(
   runProgram: RunBunProgram = runBunProgram,
   home: string = homedir(),
+  minimumVersion: string = BUN_MINIMUM_VERSION,
 ): Promise<BunRuntimeFinding> {
   const candidates = ['bun', join(home, '.bun', 'bin', 'bun')]
   let answer: Awaited<ReturnType<typeof askBunIdentity>> = undefined
@@ -316,7 +322,59 @@ export async function findBunRuntime(
   if (answer === undefined) return { state: 'none' }
   if ('failure' in answer)
     return { state: 'not-answering', failure: answer.failure }
-  return identityFindingOf(answer.output)
+  return identityFindingOf(answer.output, minimumVersion)
+}
+
+/** The typed refusal reason a `node-script` Bun lookup attaches to `NODE_SCRIPT_SOURCE_REFUSED`. */
+export type BunScriptRefusalReason =
+  'bun-missing' | 'bun-too-old' | 'bun-unusable'
+
+/**
+ * Formats the refusal message, recovery instruction, and script refusal reason for any non-usable {@link BunRuntimeFinding}.
+ * Called by {@link nodeServerBunRefusal} and {@link nodeScriptBunRefusal}.
+ *
+ * @param profile - Profile name prefix (`node-server` or `node-script`).
+ * @param finding - Non-usable finding from {@link findBunRuntime}.
+ * @param minimumVersion - Minimum required Bun version for the profile.
+ * @returns Message, recovery text, and typed script refusal reason.
+ */
+function bunRefusalCopy(
+  profile: 'node-server' | 'node-script',
+  finding: Exclude<BunRuntimeFinding, { state: 'usable' }>,
+  minimumVersion: string,
+): { message: string; recovery: string; reason: BunScriptRefusalReason } {
+  switch (finding.state) {
+    case 'none':
+      return {
+        reason: 'bun-missing',
+        message: `${profile}'s loader "bun" needs Bun ${minimumVersion} or later, and no bun was found (${BUN_LOOKUP_DESCRIPTION}), so nothing was launched.`,
+        recovery: `Install Bun ${minimumVersion} or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin, reload the editor window, then start a new run.`,
+      }
+    case 'not-answering':
+      return {
+        reason: 'bun-unusable',
+        message: `${profile}'s loader "bun" found a Bun (${BUN_LOOKUP_DESCRIPTION}) that ${finding.failure}, so nothing was launched.`,
+        recovery: `Check that \`bun --version\` works in a terminal, reinstall Bun ${minimumVersion} or later if it does not, then start a new run.`,
+      }
+    case 'unreadable-identity':
+      return {
+        reason: 'bun-unusable',
+        message: `${profile}'s loader "bun" could not read the release of the Bun it found (${BUN_LOOKUP_DESCRIPTION}), so nothing was launched.`,
+        recovery: `Check that \`bun --version\` prints a release in a terminal, reinstall Bun ${minimumVersion} or later if it does not, then start a new run.`,
+      }
+    case 'not-a-release':
+      return {
+        reason: 'bun-unusable',
+        message: `${profile}'s loader "bun" found a Bun whose release (${finding.version}) is not a release number, so nothing was launched.`,
+        recovery: `Install a released Bun ${minimumVersion} or later (https://bun.sh), then start a new run.`,
+      }
+    case 'too-old':
+      return {
+        reason: 'bun-too-old',
+        message: `${profile}'s loader "bun" needs Bun ${minimumVersion} or later, and the Bun found (${BUN_LOOKUP_DESCRIPTION}) is ${finding.version}, so nothing was launched.`,
+        recovery: `Update Bun to ${minimumVersion} or later (\`bun upgrade\`), then start a new run.`,
+      }
+  }
 }
 
 /**
@@ -328,54 +386,87 @@ export async function findBunRuntime(
 function nodeServerBunRefusal(
   finding: Exclude<BunRuntimeFinding, { state: 'usable' }>,
 ): StudyError {
-  switch (finding.state) {
-    case 'none':
-      return bunRefusal(
-        `node-server's loader "bun" needs Bun ${BUN_MINIMUM_VERSION} or later, and no bun was found (${BUN_LOOKUP_DESCRIPTION}), so nothing was launched.`,
-        `Install Bun ${BUN_MINIMUM_VERSION} or later (https://bun.sh) so that \`bun\` is on the editor's PATH or in ~/.bun/bin, reload the editor window, then start a new run.`,
-      )
-    case 'not-answering':
-      return bunRefusal(
-        `node-server's loader "bun" found a Bun (${BUN_LOOKUP_DESCRIPTION}) that ${finding.failure}, so nothing was launched.`,
-        `Check that \`bun --version\` works in a terminal, reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, then start a new run.`,
-      )
-    case 'unreadable-identity':
-      return bunRefusal(
-        `node-server's loader "bun" could not read the release of the Bun it found (${BUN_LOOKUP_DESCRIPTION}), so nothing was launched.`,
-        `Check that \`bun --version\` prints a release in a terminal, reinstall Bun ${BUN_MINIMUM_VERSION} or later if it does not, then start a new run.`,
-      )
-    case 'not-a-release':
-      return bunRefusal(
-        `node-server's loader "bun" found a Bun whose release (${finding.version}) is not a release number, so nothing was launched.`,
-        `Install a released Bun ${BUN_MINIMUM_VERSION} or later (https://bun.sh), then start a new run.`,
-      )
-    case 'too-old':
-      return bunRefusal(
-        `node-server's loader "bun" needs Bun ${BUN_MINIMUM_VERSION} or later, and the Bun found (${BUN_LOOKUP_DESCRIPTION}) is ${finding.version}, so nothing was launched.`,
-        `Update Bun to ${BUN_MINIMUM_VERSION} or later (\`bun upgrade\`), then start a new run.`,
-      )
-  }
+  const { message, recovery } = bunRefusalCopy(
+    'node-server',
+    finding,
+    BUN_MINIMUM_VERSION,
+  )
+  return bunRefusal(message, recovery)
+}
+
+/**
+ * Words what {@link findBunRuntime} found as a typed `NODE_SCRIPT_SOURCE_REFUSED` refusal carrying `details.reason` (`bun-missing`, `bun-too-old`, or `bun-unusable`), `sideEffects: 'none'`, and the profile's recovery instruction.
+ * Called by {@link resolveBunScriptRuntime}.
+ *
+ * @param finding - Non-usable Bun finding.
+ * @returns Typed `NODE_SCRIPT_SOURCE_REFUSED` {@link StudyError} with recovery override preserved.
+ */
+function nodeScriptBunRefusal(
+  finding: Exclude<BunRuntimeFinding, { state: 'usable' }>,
+): StudyError {
+  const { message, recovery, reason } = bunRefusalCopy(
+    'node-script',
+    finding,
+    NODE_SCRIPT_BUN_MINIMUM_VERSION,
+  )
+  return new StudyError(
+    'NODE_SCRIPT_SOURCE_REFUSED',
+    message,
+    message,
+    recovery,
+    undefined,
+    { reason, sideEffects: 'none' },
+  )
 }
 
 /**
  * Finds the Bun a `loader: "bun"` node-server runs on and checks its release before anything is launched.
  *
  * Why it exists: Bun is the learner's own installation, outside the repository and the extension; a missing or too old Bun must be named before the server starts, never discovered as a crash.
- * When it runs: once per `loader: "bun"` start, from `resolveNodeServerLaunch`, before the port check and the launch.
+ * When it runs: once per `loader: "bun"` server start, from `resolveNodeServerLaunch`, before the port check and the launch.
  *
  * @param runProgram - Runs a candidate Bun ({@link RunBunProgram}); tests pass a fake.
  * @param home - The learner's home folder, where `~/.bun/bin/bun` lives.
  * @returns The absolute path of the Bun that answered and its release exactly as it reported it (a pre-release such as `1.4.5-canary.1+local` keeps its suffix).
  * @throws `NODE_SERVER_SOURCE_REFUSED` when no Bun is found ({@link BUN_LOOKUP_DESCRIPTION}), when one does not answer or answers unreadably, or when its release is older than {@link BUN_MINIMUM_VERSION} (a pre-release of the minimum is older than it).
  * @example
- * await resolveBunRuntime() // => { executable: '/Users/learner/.bun/bin/bun', version: '1.4.5' }
+ * await resolveBunRuntime() // => { executable: '/Users/learner/.bun/bin/bun', version: '1.5.0' }
  */
 export async function resolveBunRuntime(
   runProgram: RunBunProgram = runBunProgram,
   home: string = homedir(),
 ): Promise<ResolvedBunRuntime> {
-  const finding = await findBunRuntime(runProgram, home)
+  const finding = await findBunRuntime(runProgram, home, BUN_MINIMUM_VERSION)
   if (finding.state === 'usable')
     return { executable: finding.executable, version: finding.version }
   throw nodeServerBunRefusal(finding)
+}
+
+/**
+ * Finds the Bun a `loader: "bun"` `node-script` runs on and verifies it meets {@link NODE_SCRIPT_BUN_MINIMUM_VERSION} before confirmation or spawn.
+ *
+ * Why separate from {@link resolveBunRuntime}: `node-script` requires Bun 1.5.0+ (matching E1 CDP entry-gate evidence) and throws typed `NODE_SCRIPT_SOURCE_REFUSED` with `details.reason` (`bun-missing`, `bun-too-old`, `bun-unusable`), `sideEffects: 'none'`, and preserved recovery instructions.
+ * Called by `resolveNodeScriptLaunch` / `nodeScriptRunDependencies`.
+ *
+ * @param runProgram - Runs a candidate Bun ({@link RunBunProgram}); tests pass a fake.
+ * @param home - The learner's home folder, where `~/.bun/bin/bun` lives.
+ * @returns Verified Bun executable and release string.
+ * @throws `NODE_SCRIPT_SOURCE_REFUSED` when Bun is missing, unreadable, or below {@link NODE_SCRIPT_BUN_MINIMUM_VERSION}.
+ * @example
+ * ```ts
+ * await resolveBunScriptRuntime() // => { executable: '/Users/learner/.bun/bin/bun', version: '1.5.0' }
+ * ```
+ */
+export async function resolveBunScriptRuntime(
+  runProgram: RunBunProgram = runBunProgram,
+  home: string = homedir(),
+): Promise<ResolvedBunRuntime> {
+  const finding = await findBunRuntime(
+    runProgram,
+    home,
+    NODE_SCRIPT_BUN_MINIMUM_VERSION,
+  )
+  if (finding.state === 'usable')
+    return { executable: finding.executable, version: finding.version }
+  throw nodeScriptBunRefusal(finding)
 }

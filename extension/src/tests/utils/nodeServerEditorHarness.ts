@@ -84,6 +84,13 @@ export async function editorHarness(
     evaluateAnswer?: (arguments_: unknown) => unknown
     /** Runs the real {@link bindOwnedNodeTestDebugSession} in place of the binding stand-in, with the bound of one attempt's wait for a proxy answer shortened to `boundMs`, while the target answers each `requestCDPProxy` `answerDelayMs` after it was asked, as a busy js-debug does; each answer names its request's number in its path (`/proxy-1` first). The CDP connection and the inspector's identity read stay stand-ins, and the address of each connection is kept in `proxyConnections`. */
     lateProxyAnswers?: { boundMs: number; answerDelayMs: number }
+    /** Optional fake CDP proxy connection returned by the binding stand-in so Bun script entry-gate tests can drive CDP requests and `Debugger.paused` events directly against `VscodeNodeServerDebugger`. */
+    cdp?: {
+      requestQuietly(method: string, params?: unknown): Promise<unknown>
+      subscribe(events: string[]): Promise<void>
+      on(method: string, listener: (params: unknown) => void): void
+      close(): void
+    }
   } = {},
 ) {
   const calls: string[] = []
@@ -470,7 +477,7 @@ export async function editorHarness(
               processGroup,
               workspace: workingDirectory,
             },
-            cdp: { close(): void {} },
+            cdp: options.cdp ?? { close(): void {} },
           }
         },
       },

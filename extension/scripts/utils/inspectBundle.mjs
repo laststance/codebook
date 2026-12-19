@@ -8,8 +8,8 @@ import { COMPILED_DIRECTORIES } from './packageConstants.mjs'
 /** Inventories actual emitted inputs, bundled dependency notices and native externals before a VSIX can be staged. @example await inspectBundle(metafile, repository, capturedInputs) */
 export async function inspectBundle(metafile, repository, capturedInputs) {
   const outputs = Object.values(metafile.outputs)
-  // Twelve entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the node request-context preload and the baseline switch.
-  if (outputs.length < 1 || outputs.length > 12)
+  // Thirteen entries: the extension host bundle, the Cursor, Devin and Claude Code MCP bridges, the Wiki page worker, the Vite launcher, the Bun inspector bootstrap, the Bun script ESM bootstrap, the Bun test bootstrap, the Node-native test bootstrap and NDJSON reporter, the node request-context preload and the baseline switch.
+  if (outputs.length < 1 || outputs.length > 13)
     throw new Error('Unexpected JavaScript bundle count.')
   const imports = outputs.flatMap((output) => output.imports)
   const externals = [...new Set(imports.map((value) => value.path))].sort()
@@ -62,6 +62,13 @@ export async function inspectBundle(metafile, repository, capturedInputs) {
       output.imports.some((value) => !isBuiltin(value.path))
     )
       throw new Error('Bun inspector bootstrap contains a non-built-in import.')
+  // The Bun script ESM bootstrap runs inside the learner's Bun (`bun --preload`), where only Node's built-in modules exist.
+  for (const [path, output] of Object.entries(metafile.outputs))
+    if (
+      basename(path) === 'bunScriptBootstrap.mjs' &&
+      output.imports.some((value) => !isBuiltin(value.path))
+    )
+      throw new Error('Bun script bootstrap contains a non-built-in import.')
   // The Bun test bootstrap runs inside the learner's `bun test` (`--preload`), where only Node's built-in modules exist; it reads `bun:test` with `process.getBuiltinModule`, and its one `import()` of it, which only compares the test file's functions, names the module through a constant that the bundle leaves unresolved.
   for (const [path, output] of Object.entries(metafile.outputs))
     if (

@@ -102,17 +102,24 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.isolatedNodeRequestContextPreload, true)
   assert.equal(receipt.isolatedBaselineTierOffPreload, true)
   assert.equal(receipt.bunInspectorBootstrapParses, true)
+  assert.equal(receipt.bunScriptBootstrapParses, true)
   assert.equal(receipt.bunTestBootstrapParses, true)
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
   assert.equal(checked.extension.version, '0.2.183')
-  assert.equal(checked.extension.apiVersion, '1.55')
-  assert.equal(checked.entries, 46)
+  assert.equal(checked.extension.apiVersion, '1.56')
+  assert.equal(checked.entries, 47)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
     /\(__dirname, "bunInspectorBootstrap\.js"\)/,
   )
+  // A `loader: "bun"` `node-script` launch finds its isolated ESM bootstrap beside dist/extension.js, and it ships as its own ESM bundle there.
+  assert.match(
+    original.get('extension/dist/extension.js').toString('utf8'),
+    /\(__dirname, "bunScriptBootstrap\.mjs"\)/,
+  )
+  assert.ok(original.has('extension/dist/bunScriptBootstrap.mjs'))
   // An `adapter: "bun-test"` launch finds its test bootstrap the same way, beside dist/extension.js, and it ships as its own bundle there.
   assert.match(
     original.get('extension/dist/extension.js').toString('utf8'),
@@ -523,6 +530,34 @@ test('a VSIX whose Bun inspector bootstrap does not parse fails the isolated loa
   )
 })
 
+// Value: protects=every `loader: "bun"` node-script run of the installed VSIX, which preloads dist/bunScriptBootstrap.mjs as ESM into the learner's Bun (`--preload`): a script bootstrap bundle that does not parse fails the package build, naming the script bootstrap, instead of shipping; fails_when=the isolated load no longer parses the shipped ESM script bootstrap or accepts malformed syntax; why_new=Cycle 0185 ships the ESM script bootstrap as its own bundled entry; seam=loadBuiltExtension on the real VSIX's entries with the script bootstrap's bytes replaced; no_claim=that Bun executes the top-level await hold (bunScriptBootstrap.test.ts proves that under real Bun)
+test('a VSIX whose Bun script bootstrap does not parse fails the isolated load, naming the script bootstrap', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/bunScriptBootstrap.mjs',
+    Buffer.from('const = 1\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Bun script bootstrap does not parse.',
+  )
+  assert.equal(failure?.actual.code, 1)
+  assert.equal(failure?.actual.stdout, '')
+  assert.match(
+    failure?.actual.stderr ?? '',
+    /^SyntaxError: Unexpected token '='$/m,
+  )
+})
+
 test('a VSIX whose Node-native test bootstrap does not load fails the isolated load, naming the bootstrap', async () => {
   // Arrange
   const entries = new Map(original)
@@ -583,6 +618,34 @@ test('a VSIX whose Bun test bootstrap does not parse fails the isolated load, na
   assert.equal(
     failure?.message.split('\n')[0],
     'The packaged Bun test bootstrap does not parse.',
+  )
+  assert.equal(failure?.actual.code, 1)
+  assert.equal(failure?.actual.stdout, '')
+  assert.match(
+    failure?.actual.stderr ?? '',
+    /^SyntaxError: Unexpected token '='$/m,
+  )
+})
+
+// Value: protects=every `loader: "bun"` node-script run of the installed VSIX, which preloads dist/bunScriptBootstrap.mjs as ESM into the learner's Bun (`--preload`): a script bootstrap bundle that does not parse fails the package build, naming the script bootstrap, instead of shipping; fails_when=the isolated load no longer parses the shipped ESM script bootstrap or accepts malformed syntax; why_new=Cycle 0185 ships the ESM script bootstrap as its own bundled entry; seam=loadBuiltExtension on the real VSIX's entries with the script bootstrap's bytes replaced; no_claim=that Bun executes the top-level await hold (bunScriptBootstrap.test.ts proves that under real Bun)
+test('a VSIX whose Bun script bootstrap does not parse fails the isolated load, naming the script bootstrap', async () => {
+  // Arrange
+  const entries = new Map(original)
+  entries.set(
+    'extension/dist/bunScriptBootstrap.mjs',
+    Buffer.from('const = 1\n'),
+  )
+
+  // Act
+  const failure = await loadBuiltExtension(entries).then(
+    () => undefined,
+    (error) => error,
+  )
+
+  // Assert
+  assert.equal(
+    failure?.message.split('\n')[0],
+    'The packaged Bun script bootstrap does not parse.',
   )
   assert.equal(failure?.actual.code, 1)
   assert.equal(failure?.actual.stdout, '')

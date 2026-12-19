@@ -55,12 +55,33 @@ import {
  * 1.14 adds configuration version 3 to the `repository-browser` profile (up to 8 ordered `operations` of kind `text`, `choose` or `click`, each stop declaring `afterOperation`), the `repository-operation` action (one `codebook_action` per operation, answering an acceptance receipt with `operationIndex` and `accepted`), the run resource's `operations` records (`state`, `ack`, `valueCheck`, `effect`), a secret `text` operation declared as `secret: "ask-learner"` (the learner types it in the editor), and the codes `OPERATIONS_NOT_CONFIRMED`, `OPTION_NOT_AVAILABLE`, `INPUT_NOT_ACCEPTED`, `CONTROL_KIND_NOT_SUPPORTED`, `SECRET_INPUT_FROM_CHAT`, `SECRET_INPUT_VISIBLE`, `NAVIGATION_BEFORE_LAST_OPERATION`, `NAVIGATION_NOT_SETTLED`, `OPERATION_AFTER_NOT_MET` and `RUN_FAILED_UNEXPECTEDLY`; `BUSY` gains `reason`, `expected`, `sent` and a retry rule. It also changes two behaviours of version 1 and 2 runs: a prepared secret text reads `[masked]` (an unresolved one `[pending]`) in the run resource, the saved study and the configuration hash, and a failed `repository-browser` run answers `isError: true` with the run state, as node-server and chrome-extension runs do.
  * 1.13 is additive: a chrome-extension run is saved as an Extension replay. `codebook_explain_node_history` accepts a chrome-extension history's material (steps citing a captured stop with its sourceHash and context, a pause or the result), the run resource gains `chromeExtension.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing`, `materialRevision` and `captureMissing`, `nextActions` offers `save-node-learning`, and a save while the history records is refused with `HISTORY_STILL_RECORDING`.
  * 1.12 is additive: Next Pages Router pages on the `next-dev-webpack` adapter (the `next-dev-webpack` readiness gains `routerKind`, `preparation` and `notes`, the repository-browser profile names its `nextRouters`, the resource of a Next run in a workspace with a Pages folder names its `nextRoute` (not a Next run in a workspace without one), the `NEXT_*` refusal codes and `SOURCE_CHANGED` for a Pages module replaced during the run, and `codebook://help/repository-browser` gains `startHere`, the Next quick start, the Pages support table and the Next refusal anchors). It also changes the click of every `repository-browser` run, App Router and Vite runs included: a click target whose centre lies outside the viewport is first scrolled to the middle of the viewport, where 1.11 read it as obscured (`click-target-obscured`); App Router and Vite runs are otherwise unchanged.
+ * 1.56 is additive: `node-script` accepts `loader: "bun"` (with optional bounded CLI `args`, Bun 1.5.0+, refusing `library` + `bun`) and saves Bun script runs in `node-script` history format 4 while keeping legacy formats 1–3 strictly `tsx`/`node`; `node-server.started` exposes `scriptArgCount` when non-empty.
  * 1.11 is additive: the `vite-dev` adapter of the `repository-browser` profile (the adapter enum of the configuration, `codebook_status` adapter readiness under `profiles[].prerequisites.adapters`, the optional `viteVersion` of a Vite run manifest and resource, the `ADAPTER_MISROUTE` and `VITE_*` refusal codes, the Vite quick start and refusal anchors of `codebook://help/repository-browser`); a Vite study is saved in study format 5.
+ * 1.56 is additive: `node-script` accepts explicit `loader: "bun"` (requiring Bun 1.5.0+, using a temporary CDP `0:0` entry gate with an isolated ESM preload `bunScriptBootstrap.mjs`, `on Bun` confirmation dialog, optional bounded CLI `args`, explicit refusal of combining `library` with `loader: "bun"`, and history header format 4).
+ * 1.55 is additive: `node-test` adds `adapter: "node-native"` for Node's built-in test runner (`node --test` on Node 24+, header version 4) and explicit Vitest `config`/`project`/`packageRoot` + `test.ts`/`test-ssr.ts` filenames; `node-script` adds explicit Node 24 native TypeScript (`loader: "node"` on `.ts`/`.mts`/`.cts`) and optional bounded CLI `args` (header version 3).
+ * 1.54 is additive: the `rust-bin` profile (`adapter: "cargo-bin"`), confirming package/bin/cwd/args before compiling and running a workspace Cargo binary under `codebook-lldb` and saving offline replays (`rust-bins.v1/`).
+ * 1.53 is additive: a `rust-test` run is saved as a Rust test replay through `codebook_explain_node_history`; `rustTest` gains `history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing`, `captureMissing` and `materialRevision`, and `nextActions` offers `save-node-learning`.
+ * 1.52 is additive: the `rust-test` profile (`adapter: "cargo-test"`, `codebook://help/rust-test`) and `.rs`/`.toml` repository source discovery.
+ * 1.51 is additive: `codebook_explain` accepts snapshot-scoped `inspection:<index>` keys and `captureHashRedacted: true`, and studies holding redacted secret citations/keys save as format 28.
+ * 1.50 is additive: a server stop paused before the page drew anything reads its image as `absent`, owes no image, and saves as format 27.
+ * 1.49 is additive: a study saved from a browser run with operations keeps `pageRequests` as format 26.
+ * 1.48 is additive: each pause of a browser run with operations carries `pageRequests`.
+ * 1.47 is additive: `node-test` accepts `adapter: "bun-test"` (history header version 3).
+ * 1.46 is additive: `node-server` accepts `loader: "bun"`.
  * 1.10 is additive: the `chrome-extension` profile (the `extension-click` action, the `extension` participant of `codebook_continue`, the `chromeExtension` block and `claimable` of the run resource, `codebook://help/chrome-extension`); a chrome-extension run is live only at 1.10 (API 1.13 saves it).
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.55'
+export const API_VERSION = '1.56'
+
+/** The API that first accepts `loader: "bun"` in a `node-script` configuration (Cycle 0185). */
+export const NODE_SCRIPT_BUN_MINIMUM_API = '1.56'
+
+/** The oldest Bun release a `loader: "bun"` `node-script` run accepts, matching the Cycle 0185 CDP entry-gate E1 evidence; `node-server` and `bun-test` keep {@link BUN_MINIMUM_VERSION}. */
+export const NODE_SCRIPT_BUN_MINIMUM_VERSION = '1.5.0'
+
+/** Maximum milliseconds `VscodeNodeServerDebugger.prepareBunScriptGate` waits after the first DAP `stopped` event for a corresponding CDP `Debugger.paused` event already in flight over the proxy WebSocket before failing closed. */
+export const BUN_SCRIPT_CDP_PAUSE_SETTLE_MS = 250
 
 /** The API that first serves the `rust-bin` profile (`adapter: "cargo-bin"`, Cycle 0180). */
 export const RUST_BIN_API = '1.54'
@@ -2377,6 +2398,8 @@ export const NODE_SCRIPT_HISTORY_DIRECTORY = 'node-scripts.v1'
 export const NODE_SCRIPT_HISTORY_FORMAT_VERSION = 1
 /** The `formatVersion` of a node-script history header for a run with `library`: it adds the declared `library` identity and allows the `library.prepared` and `library.observed` events. Older versions neither list nor delete such a history. */
 export const NODE_SCRIPT_HISTORY_LIBRARY_FORMAT_VERSION = 2
+/** The `formatVersion` of a node-script history header for a `loader: "bun"` run (optionally with `argCount`, never `library`): older versions neither list nor delete such a history. */
+export const NODE_SCRIPT_HISTORY_BUN_FORMAT_VERSION = 4
 /** The `version` of a node-script history's seal, separate from the header format so a header change never rejects existing seals. */
 export const NODE_SCRIPT_HISTORY_SEAL_VERSION = 1
 /** The package managers a `library.prepared` entry names: the ones the library route supports. */

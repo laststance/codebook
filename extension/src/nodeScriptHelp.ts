@@ -8,6 +8,8 @@ import {
   NODE_SCRIPT_LIBRARY_UNSUPPORTED_REASONS,
   LIBRARY_PACK_ERROR_STEPS,
   MILLISECONDS_PER_SECOND,
+  NODE_SCRIPT_BUN_MINIMUM_API,
+  NODE_SCRIPT_BUN_MINIMUM_VERSION,
   NODE_SCRIPT_LIBRARY_MINIMUM_API,
   NODE_SCRIPT_MINIMUM_API,
   NODE_SCRIPT_MINIMUM_EXTENSION_VERSION,
@@ -33,7 +35,7 @@ import { nodeSampleStart } from './nodeServerHelp'
 const secondsOf = (milliseconds: number) =>
   milliseconds / MILLISECONDS_PER_SECOND
 
-/** The four declarations the help shows: an ES module entry, a CommonJS entry with a second stop in a file it requires, a script in a package below the root, and a Node 24 native TypeScript entry with bounded CLI args. None names a repository's own code; each is a shape to adapt. */
+/** The five declarations the help shows: an ES module entry, a CommonJS entry with a second stop in a file it requires, a script in a package below the root, a Node 24 native TypeScript entry with bounded CLI args, and a Bun TypeScript entry with bounded CLI args. None names a repository's own code; each is a shape to adapt. */
 const NODE_SCRIPT_HELP_SAMPLES = {
   esModuleEntry: nodeSampleStart(NODE_SCRIPT_PROFILE, {
     entry: 'scripts/check.mjs',
@@ -88,17 +90,29 @@ const NODE_SCRIPT_HELP_SAMPLES = {
     },
     inspections: [{ path: 'summary', mode: 'value', required: true }],
   }),
+  bunTypeScriptWithArgs: nodeSampleStart(NODE_SCRIPT_PROFILE, {
+    entry: 'scripts/check.ts',
+    loader: 'bun',
+    args: ['--format', 'json'],
+    source: {
+      path: 'scripts/check.ts',
+      hash: '<hash from codebook_source of scripts/check.ts>',
+      line: 10,
+      column: 3,
+    },
+    inspections: [{ path: 'result', mode: 'value', required: true }],
+  }),
 } as const
 
 /** The codes a node-script run can answer with their own anchor in this help, and when each arises; the recovery of each is {@link ERROR_RECOVERY}'s, so the table cannot drift from `codebook://help/errors`. */
 const NODE_SCRIPT_CODES: readonly { code: ErrorCode; when: string }[] = [
   {
     code: 'NODE_SCRIPT_SOURCE_REFUSED',
-    when: `start: packageRoot, entry or a stop's file is missing or not a real path inside the opened repository (package-root, entry, stop-file), a TypeScript entry using loader tsx has no usable repository tsx (tsx-missing; declare loader "node" explicitly for erasable TypeScript on Node 24+ without tsx), a stop lies outside the package or the tsx resolves outside the repository (outside-package), a stop lies in node_modules (node-modules), the complete redacted CLI args preview exceeds ${NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS} characters (args-preview-too-long), or a sentence is not classified (source-refused)`,
+    when: `start: packageRoot, entry or a stop's file is missing or not a real path inside the opened repository (package-root, entry, stop-file), a TypeScript entry using loader tsx has no usable repository tsx (tsx-missing; declare loader "node" explicitly for erasable TypeScript on Node 24+ without tsx, or loader "bun" for Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION}+), a Bun run lacks a usable Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION}+ executable (bun-missing, bun-too-old, bun-unusable), a stop lies outside the package or the tsx resolves outside the repository (outside-package), a stop lies in node_modules (node-modules), the complete redacted CLI args preview exceeds ${NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS} characters (args-preview-too-long), or a sentence is not classified (source-refused)`,
   },
   {
     code: 'INVALID_CONFIGURATION',
-    when: `start: the strict schema refuses the declaration, for a port, request, environment or node option, an unsupported loader, or args exceeding ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} characters per arg, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total or containing NUL/ASCII control characters`,
+    when: `start: the strict schema refuses the declaration, for a port, request, environment or node option, an unsupported loader, combining library with loader "bun", or args exceeding ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} characters per arg, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total or containing NUL/ASCII control characters`,
   },
   {
     code: 'BUSY',
@@ -205,7 +219,7 @@ function nodeScriptLibraryHelp() {
       "Worker threads: a worker thread the script starts is neither redirected to the packed copy nor observed, so what a worker loads is not part of the run's library facts.",
       'Child processes: a child the script starts that inherits the hook (for example with child_process.fork) is observed too; the observation reads incomplete when any observed process does not end normally or cannot write its record.',
       "Stops stay in the Example's own source; a stop in the library's source or in node_modules is refused. Content scripts do not apply to this profile.",
-      'Yarn and Bun repositories are refused (package-manager-unsupported); the Example runs its installed copy.',
+      'Yarn and Bun repositories are refused (package-manager-unsupported), and declaring library together with loader: "bun" is refused with INVALID_CONFIGURATION; run the Bun script without library.',
     ],
     sample: nodeSampleStart(NODE_SCRIPT_PROFILE, {
       packageRoot: 'examples/publish-ci/node',
@@ -235,14 +249,16 @@ export function nodeScriptHelp() {
     minimumApi: NODE_SCRIPT_MINIMUM_API,
     minimumExtension: NODE_SCRIPT_MINIMUM_EXTENSION_VERSION,
     entry:
-      "Use codebook_start with profile node-script and one stable key to run the repository's own Node script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` in packageRoot with `shell: false`: no port, request, command, environment or node option can be declared. Optional bounded script `args` (since API " +
+      "Use codebook_start with profile node-script and one stable key to run the repository's own Node or Bun script once and stop in its own source. Select the exact retained book revision/node that cites every stop and the script's entry file. Codebook starts only `node --require <Codebook's baseline switch> [--import <the repository's tsx>] [--import <library hook>] <entry> [args...]` (or, with explicit `loader: \"bun\"` since API " +
+      NODE_SCRIPT_BUN_MINIMUM_API +
+      ', `bun --no-install --preload <script-bootstrap> <entry> [args...]`) in packageRoot with `shell: false`: no port, request, command, environment or runtime option can be declared. Optional bounded script `args` (since API ' +
       NODE_SCRIPT_ARGS_MINIMUM_API +
-      ') follow the verified entry verbatim; the script performs its real effects (files, databases, network) and the learner confirms each run (including redacted args) in the editor before anything is spawned.',
+      ') follow the verified entry verbatim; the script performs its real effects (files, databases, network) and the learner confirms each run (including redacted args and, for Bun, "on Bun") in the editor before anything is spawned.',
     configurationSchema: z.toJSONSchema(nodeScriptConfigSchema, {
       io: 'input',
     }),
     walkthrough: [
-      'codebook_status: copy instanceId; the node-script profile is ready when Node, ps and a supported system (not native Windows) are present, and each missing item is named. It needs no listener tool. The repository\'s tsx is checked at start when loader is tsx (the default for TypeScript entries); declaring loader "node" explicitly runs erasable TypeScript on Node 24+ without tsx.',
+      `codebook_status: copy instanceId; the node-script profile is ready when Node, ps and a supported system (not native Windows) are present, and each missing item is named. It needs no listener tool. The repository's tsx is checked at start when loader is tsx (the default for TypeScript entries); declaring loader "node" explicitly runs erasable TypeScript on Node 24+ without tsx; declaring loader "bun" explicitly (since API ${NODE_SCRIPT_BUN_MINIMUM_API}) checks Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION}+ at start.`,
       'codebook://help/node-script (this resource): the configuration schema, the samples and these steps.',
       "codebook_sources, then codebook_source for the entry and the files to stop in: copy each path and its hash, and choose the stop lines from numberedText. Each stop is a line the script runs, in the package's own source.",
       'codebook_publish_book: publish the article whose node cites the stop sources; copy bookId, revision and the node id.',
@@ -263,13 +279,16 @@ export function nodeScriptHelp() {
       'Under explicit `loader: "node"` on TypeScript, Node 24 strip-only mode rejects non-erasable TypeScript syntax (`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`, such as `enum` or parameter properties) and extensionless ESM relative imports with a non-zero exit: read the sanitized output tail and report Node\'s restriction truthfully without blaming Codebook (use `loader: "tsx"` when the repository installs `tsx`).',
       `Since API ${NODE_SCRIPT_ARGS_MINIMUM_API}, optional bounded CLI \`args\` (at most ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} characters each, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total, no NUL or ASCII control characters) are appended verbatim after the verified \`<entry>\` with \`shell: false\` so trailing flag-like arguments never inject Node options. Every argument is shown redacted in the native **Run once?** confirmation modal (refused with \`NODE_SCRIPT_SOURCE_REFUSED\` reason \`args-preview-too-long\` if the complete redacted preview exceeds ${NODE_SCRIPT_MODAL_ARGS_PREVIEW_MAX_CHARS} characters).`,
       "Pre-spawn argument privacy: raw `args` are omitted from the start journal, public manifest, `configurationHash`, and persisted `node-scripts.v1/` headers (header format version 3 stores `argCount` only); sensitive and opaque positional argument values are masked before spawn across live stdout/stderr, `eventsUri`, `view()`, errors, debugger captures, and `events.jsonl`. Honesty limit: while paused in the live editor, the editor's native Variables view still shows runtime `process.argv`.",
+      `Since API ${NODE_SCRIPT_BUN_MINIMUM_API}, declaring \`loader: "bun"\` explicitly runs \`.ts\`, \`.mts\`, \`.cts\`, \`.js\`, \`.mjs\` or \`.cjs\` entries on the learner's Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION}+ via \`bun --no-install --preload <script-bootstrap> <entry> [args...]\` with \`shell: false\` (never the default; requires external Node as a profile prerequisite like \`node-server\`, and refuses combining \`library\` with \`loader: "bun"\`). The confirmation dialog explicitly says **on Bun**. Codebook pauses the entry and declared stop files at a temporary CDP \`0:0\` entry gate before arming declared stops on the parsed modules, so stops must lie in statically imported package source (not lazily loaded dynamic imports or the first statement of a function-only module where js-debug keeps its module-entry breakpoint). Bun script replays save as history header format 4 (with optional \`argCount\`) and follow Bun's privacy policy (\`savesNoScopeValues: true\`: declared inspections appear under **Recorded inspections** in replay while live native Variables views stay full).`,
       "The script's environment is Codebook's allowlist (PATH, HOME, locale and certificate variables); the restricted environment passes no secrets, and nothing is read from or written to a .env file by Codebook.",
       'Stops arm in the main process only; a child process the script starts is not debugged, and stopping the run ends the whole process group.',
     ],
     scriptSelection:
-      "The entry is the file a package.json script runs as exactly `node <file>` (or `tsx <file>` through the repository's own tsx), optionally followed by literal script arguments (`args`, API " +
+      'The entry is the file a package.json script runs as exactly `node <file>`, `tsx <file>` (through the repository\'s own tsx), or `bun <file>` / `bun run <file>` (with explicit `loader: "bun"`, API ' +
+      NODE_SCRIPT_BUN_MINIMUM_API +
+      '), optionally followed by literal script arguments (`args`, API ' +
       NODE_SCRIPT_ARGS_MINIMUM_API +
-      '), or a file the learner names. A script with node options before `<file>`, environment assignments or several commands (`&&`, `;`) cannot run as declared: say which single plain part can run, if any, and never invent a node option or unrequested argument.',
+      '), or a file the learner names. A script with runtime options before `<file>`, environment assignments or several commands (`&&`, `;`) cannot run as declared: say which single plain part can run, if any, and never invent a runtime option or unrequested argument.',
     end: {
       field:
         'nodeScript.end: { kind: "exited" | "signal" | "stopped" | "limit", exitCode?, signal?, exitUnknown?, limit?, stopsReached, stopsNeverReached, captureBudgetExhausted?, stopsNotObserved?, groupNotSignalled?, output: { tail, truncated } }',

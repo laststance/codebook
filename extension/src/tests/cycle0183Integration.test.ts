@@ -166,7 +166,7 @@ test('codebook://help/node-test exposes nodeNative help and Vitest explicit conf
   assert.match(help.nodeNative.titlePattern, /t\.test\(\)/)
   assert.match(help.limits.vitest, /explicit config/)
   assert.match(help.limits.vitest, /test\.ts/)
-  assert.equal(API_VERSION, '1.55')
+  assert.equal(API_VERSION, '1.56')
   assert.equal(NODE_NATIVE_TEST_API, '1.55')
   assert.equal(NODE_SCRIPT_ARGS_MINIMUM_API, '1.55')
 })
@@ -390,7 +390,7 @@ test('extension README and bundled skill reference document API 1.55 node-native
 
   // Act
   const missingReadme = [
-    'with **MCP API 1.55** (`codebook_status` reports the installed build). API 1.55 is additive:',
+    'with **MCP API 1.56** (`codebook_status` reports the installed build). API 1.56 is additive:',
     "#### Tests on Node's built-in test runner (MCP API 1.55)",
     'Explicit Vitest `config`, `project`, and `packageRoot`, and `test.ts` filenames (MCP API 1.55)',
     'including Node 24 native TypeScript and bounded CLI `args`, MCP API 1.55',
@@ -689,7 +689,7 @@ test('McpServer instructions reflect API 1.55 node-script bounded CLI args and e
   // Assert
   assert.equal(
     instructions.includes(
-      'with no port, request, environment or Node option (optional bounded CLI args and explicit loader "node" on .ts/.mts/.cts since API 1.55)',
+      'with no port, request, environment or runtime option (optional bounded CLI args and explicit loader "node" on .ts/.mts/.cts since API 1.55; explicit loader "bun" on Bun 1.5.0+ since API 1.56, incompatible with library)',
     ),
     true,
   )

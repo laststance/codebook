@@ -138,6 +138,8 @@ export type NodeProcessRunOptions = {
   killFirstUnlessReleased?: boolean
   /** The debugger reports each declared stop with the request window as it stood when the stop arrived, and the run judges the stop by it ({@link NodeServerDebuggerInput.stopsJudgedByArrivalWindow}): the server's HTTP exchange. A script run leaves it off, so its stops are judged by its own lifecycle. */
   stopsJudgedByArrivalWindow?: boolean
+  /** Bun `node-script` only: uses the temporary CDP `0:0` entry-gate preparation sequence instead of `node-server`'s post-listen deferred arming. */
+  bunScriptEntryGate?: boolean
 }
 
 /** What a run's owner fixes when it creates the core. */
@@ -165,6 +167,10 @@ type NodeProcessRunInput = {
   maskKnownText?: (text: string) => string
   /** The nouns the run's error and refusal sentences use; the server's when absent. */
   words?: NodeRunWords
+  /** Bun `node-script` only: 32-lowercase-hex per-run pre-entry hold token passed privately to {@link launchNodeServer} and the debugger gate. */
+  bunScriptHoldToken?: string
+  /** When `true`, filters inspector announcement banners from recorded output events while still allowing endpoint discovery. */
+  dropInspectorLines?: boolean
 }
 
 /** What one preparation does that depends on what is run. */
@@ -177,6 +183,10 @@ export type NodeProcessPreparation = {
   beforeLaunch?(signal: AbortSignal): Promise<void>
   /** Runs once the process exists (the server claims its port). */
   afterLaunch?(process: OwnedNodeProcess): void
+  /** Bun `node-script` only: runs right before the pre-entry hold release is dispatched so the owner starts executable-time accounting and treats subsequent exits as post-release execution. */
+  onHoldReleaseDispatched?(): void
+  /** Bun `node-script` only: revalidates disk source containment, hashes, and open editor documents before releasing the pre-entry hold and again before continuing or promoting the gate pause. */
+  revalidateBeforeRelease?(signal: AbortSignal): Promise<void>
   /** Runs after every stop is armed and right before the entry release (the server starts its readiness clock). */
   beforeRelease?(): void
   /** Runs after the entry release, inside the same guarded preparation (the server's readiness and listener check). */
@@ -332,6 +342,8 @@ export class NodeProcessRun {
   private frozenPrivateRoots?: CauseRoots
   /** Set once the entry release returned: from then on the process may run on. */
   private released = false
+  /** Bun `node-script` only: set when the pre-entry hold release was dispatched, tracked separately from {@link released} and {@link prepared}. */
+  private holdReleased = false
   /** Set when a preparation failed: whatever it started is ended without letting the process run. */
   private preparationFailed = false
   /** Why the last signal after the leader's own exit was withheld, if one was. */
@@ -575,6 +587,17 @@ export class NodeProcessRun {
     ])
     const debug = this.requireDebugger()
     const runtime = launched.loader.kind === 'bun' ? 'bun' : 'node'
+    if (runtime === 'bun' && this.input.options?.bunScriptEntryGate) {
+      await this.prepareBunScript(
+        server,
+        launched,
+        stops,
+        attachSignal,
+        signal,
+        preparation,
+      )
+      return
+    }
     await this.attachAndArm(
       server,
       launched.packageRoot,
@@ -589,6 +612,130 @@ export class NodeProcessRun {
     )
     this.released = true
     await preparation.afterRelease()
+  }
+
+  /**
+   * Bun `node-script` preparation sequence: attaches in Bun script mode, revalidates sources, runs the temporary CDP `0:0` entry gate, arms and verifies every declared stop on the parsed modules while paused at the gate, revalidates sources again, opens the run window, and releases/promotes the gate.
+   * Natural process exit after hold release (empty script, syntax error, earlier import calling `process.exit`) returns cleanly so the owner records the observed exit and preserves durable history.
+   */
+  private async prepareBunScript(
+    server: OwnedNodeProcess,
+    launched: ResolvedNodeServerLaunch,
+    stops: NodeServerStopTarget[],
+    attachSignal: AbortSignal,
+    signal: AbortSignal,
+    preparation: NodeProcessPreparation,
+  ): Promise<void> {
+    const debug = this.requireDebugger()
+    const holdToken = this.input.bunScriptHoldToken
+    if (
+      !holdToken ||
+      !debug.prepareBunScriptGate ||
+      !debug.releaseBunScriptGate
+    )
+      throw new Error(
+        'The debugger or launch lacks Bun script entry-gate support.',
+      )
+    await this.attachInspectorAndSubscribe(
+      server,
+      launched.packageRoot,
+      attachSignal,
+      'bun',
+      true,
+    )
+    await preparation.revalidateBeforeRelease?.(signal)
+    signal.throwIfAborted()
+    const gateOutcome = await this.step(
+      'preparing the Bun script entry gate',
+      () =>
+        debug.prepareBunScriptGate!({
+          holdToken,
+          entryFile: launched.entry,
+          stopFiles: stops.map((stop) => stop.file),
+          signal: attachSignal,
+          onHoldReleaseDispatched: () => {
+            this.holdReleased = true
+            preparation.onHoldReleaseDispatched?.()
+          },
+        }),
+    )
+    if (gateOutcome.outcome === 'ended') {
+      await this.finishBunScriptNaturalExitAfterHold(server, preparation)
+      return
+    }
+    await this.armStopsAtBunScriptGate(server, stops, attachSignal)
+    await preparation.revalidateBeforeRelease?.(signal)
+    signal.throwIfAborted()
+    preparation.beforeRelease?.()
+    await this.step(`releasing the ${this.words.noun}`, () =>
+      debug.releaseBunScriptGate!(signal),
+    )
+    this.released = true
+    await preparation.afterRelease()
+  }
+
+  /** Confirms a Bun script actually exited naturally after its pre-entry hold released; fails preparation if the debug session ended while the process is still running. */
+  private async finishBunScriptNaturalExitAfterHold(
+    server: OwnedNodeProcess,
+    preparation: NodeProcessPreparation,
+  ): Promise<void> {
+    const naturalExit = await this.confirmNaturalExitAfterHold(server)
+    if (!naturalExit)
+      throw this.stepFailed(
+        'waiting for the Bun script entry gate',
+        new Error(
+          'The debug session ended before the Bun script reached its entry gate.',
+        ),
+      )
+    this.released = true
+    this.prepared = true
+    await preparation.afterRelease()
+  }
+
+  /** Reads an already-observed exit event or waits up to {@link NODE_SERVER_EXIT_SETTLE_MS} on the run's clock for the process exit event after hold release. */
+  private async confirmNaturalExitAfterHold(
+    server: OwnedNodeProcess,
+  ): Promise<NodeServerExit | undefined> {
+    const immediate = server.exitedEvent?.() ?? server.exited()
+    if (immediate) return immediate
+    const exitPromise = server.whenExitEvent?.() ?? server.whenExited()
+    let cancelTimer = (): void => undefined
+    const timeout = new Promise<undefined>((resolve) => {
+      cancelTimer = this.clock.set(
+        () => resolve(undefined),
+        NODE_SERVER_EXIT_SETTLE_MS,
+      )
+    })
+    try {
+      return await Promise.race([exitPromise, timeout])
+    } finally {
+      cancelTimer()
+    }
+  }
+
+  /** Arms and verifies every declared stop while Bun is paused at its entry gate, re-reading current bindings before returning. */
+  private async armStopsAtBunScriptGate(
+    server: OwnedNodeProcess,
+    stops: NodeServerStopTarget[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const debug = this.requireDebugger()
+    const armed = await this.step('arming the declared stops', async () => {
+      if (server.exitedEvent?.() ?? server.exited())
+        throw new Error(
+          'The Bun script exited while Codebook was arming declared stops.',
+        )
+      const answered = await debug.armStops(stops, signal)
+      this.assertEveryStopBound(stops, answered, 'script')
+      const current = debug.currentlyBoundStops?.()
+      if (current) this.assertEveryStopBound(stops, current, 'script')
+      if (server.exitedEvent?.() ?? server.exited())
+        throw new Error(
+          'The Bun script exited while Codebook was arming declared stops.',
+        )
+      return answered
+    })
+    this.applyBoundLines(armed)
   }
 
   /**
@@ -661,12 +808,13 @@ export class NodeProcessRun {
     const stops = this.lateArmedStops
     if (stops) {
       const current = debug.currentlyBoundStops?.() ?? []
-      const unbound = stops.find((stop) =>
-        current.some(
-          (arm) =>
-            arm.declaredStopIndex === stop.declaredStopIndex &&
-            arm.boundLine === undefined,
-        ),
+      const unbound = stops.find(
+        (stop) =>
+          !current.some(
+            (arm) =>
+              arm.declaredStopIndex === stop.declaredStopIndex &&
+              arm.boundLine === stop.line,
+          ),
       )
       if (unbound) return unboundBunStopText(unbound)
     }
@@ -676,24 +824,40 @@ export class NodeProcessRun {
   }
 
   /**
-   * Refuses a late-armed stop that has no bound line, with the sentence that names it; called by {@link armDeferredStops} for the arming's answer and again for the re-read.
+   * Refuses missing, duplicate, unexpected, unbound, or moved answers for late-armed Bun stops; called by {@link armDeferredStops} and {@link armStopsAtBunScriptGate} for both the arming answer and the binding re-read.
    * @param stops - The declared stops.
    * @param answered - The debugger's answer per stop.
-   * @throws The unbound-stop sentence ({@link unboundBunStopText}) for the first stop without a bound line.
+   * @param runKind - Whether wording names a server or script run.
+   * @throws The unbound-stop sentence ({@link unboundBunStopText}) or an arming mismatch error.
    * @example this.assertEveryStopBound(stops, [{ declaredStopIndex: 0, boundLine: 14 }])
    */
   private assertEveryStopBound(
     stops: NodeServerStopTarget[],
     answered: NodeServerArmedStop[],
+    runKind: 'server' | 'script' = 'server',
   ): void {
-    const unbound = stops.find((stop) =>
-      answered.some(
-        (arm) =>
-          arm.declaredStopIndex === stop.declaredStopIndex &&
-          arm.boundLine === undefined,
-      ),
-    )
-    if (unbound) throw new Error(unboundBunStopText(unbound))
+    const expectedIndices = new Set(stops.map((stop) => stop.declaredStopIndex))
+    const byIndex = new Map<number, NodeServerArmedStop>()
+    for (const answer of answered) {
+      if (!expectedIndices.has(answer.declaredStopIndex))
+        throw new Error(
+          `The debugger reported an unexpected stop index (${answer.declaredStopIndex}) while arming declared stops.`,
+        )
+      if (byIndex.has(answer.declaredStopIndex))
+        throw new Error(
+          `The debugger reported duplicate arming answers for declared stop ${answer.declaredStopIndex + 1}.`,
+        )
+      byIndex.set(answer.declaredStopIndex, answer)
+    }
+    for (const stop of stops) {
+      const answer = byIndex.get(stop.declaredStopIndex)
+      if (!answer || answer.boundLine === undefined)
+        throw new Error(unboundBunStopText(stop, runKind))
+      if (answer.boundLine !== stop.line)
+        throw new Error(
+          `Declared stop ${stop.declaredStopIndex + 1} at ${stop.path}:${stop.line} bound to line ${answer.boundLine} instead of its declared line.`,
+        )
+    }
   }
 
   /**
@@ -766,6 +930,10 @@ export class NodeProcessRun {
         ...(this.input.knownValues
           ? { knownValues: this.input.knownValues }
           : {}),
+        ...(this.input.bunScriptHoldToken
+          ? { bunScriptHoldToken: this.input.bunScriptHoldToken }
+          : {}),
+        ...(this.input.dropInspectorLines ? { dropInspectorLines: true } : {}),
       },
       (type, detail) => this.record(type, detail),
       (event) => this.hooks.onProcessOutput(event),
@@ -817,13 +985,13 @@ export class NodeProcessRun {
     await this.debug?.release().catch(() => undefined)
   }
 
-  /** Attaches the debugger, verifies the inspector, listens to its pauses and arms every declared stop; a Bun launch defers the arming to {@link armDeferredStops}. */
-  private async attachAndArm(
+  /** Waits for the inspector endpoint, records the orphan entry, attaches the debugger, and subscribes run handlers. */
+  private async attachInspectorAndSubscribe(
     server: OwnedNodeProcess,
     packageRoot: string,
-    stops: NodeServerStopTarget[],
     signal: AbortSignal,
     runtime: 'node' | 'bun',
+    bunScriptMode: boolean,
   ): Promise<void> {
     const debug = this.requireDebugger()
     const { pid, processGroup } = this.identityOf(server)
@@ -841,6 +1009,7 @@ export class NodeProcessRun {
         processGroup,
         signal,
         runtime,
+        ...(bunScriptMode ? { bunScriptMode: true } : {}),
       }),
     )
     this.record('node-server.attached', { pid })
@@ -850,6 +1019,24 @@ export class NodeProcessRun {
       onResume: (token) => this.onDebuggerResume(token),
       onEnd: (reason) => void this.onDebuggerEnd(reason),
     })
+  }
+
+  /** Attaches the debugger, verifies the inspector, listens to its pauses and arms every declared stop; a Bun server launch defers the arming to {@link armDeferredStops}. */
+  private async attachAndArm(
+    server: OwnedNodeProcess,
+    packageRoot: string,
+    stops: NodeServerStopTarget[],
+    signal: AbortSignal,
+    runtime: 'node' | 'bun',
+  ): Promise<void> {
+    const debug = this.requireDebugger()
+    await this.attachInspectorAndSubscribe(
+      server,
+      packageRoot,
+      signal,
+      runtime,
+      false,
+    )
     // A Bun launch arms its stops once the server listens, before any request (no entry pause holds it).
     if (runtime === 'bun') {
       this.deferredStops = stops
@@ -880,6 +1067,8 @@ export class NodeProcessRun {
       this.launchedStartedAt ?? (await this.dependencies.readProcessStart(pid))
     this.launchedStartedAt = leaderStartedAt
     if (leaderStartedAt === undefined) return
+    // Do not write an orphan record after a stop has already aborted preparation and cleared the store.
+    this.abort.signal.throwIfAborted()
     await this.step('recording the launched process', () =>
       this.dependencies.rememberProcess({
         runId: this.input.runId,
@@ -1565,11 +1754,15 @@ export class NodeProcessRun {
     void this.hooks.onStopped?.().catch(() => undefined)
   }
 
-  /** Lets a preparation under way unwind (it was aborted at admission), then releases what it started. */
+  /** Lets a preparation under way unwind (it was aborted at admission), then releases what it started; once a kill-first process exists, proceeds straight to group termination without waiting indefinitely on a stalled preparation. */
   private async releaseAfterPreparation(
     afterPreparation: boolean,
   ): Promise<void> {
-    if (afterPreparation) await this.preparation?.catch(() => undefined)
+    if (
+      afterPreparation &&
+      !(this.killFirst && this.server?.processGroup !== undefined)
+    )
+      await this.preparation?.catch(() => undefined)
     await this.releaseOwned()
   }
 
@@ -1769,17 +1962,22 @@ export class NodeProcessRun {
     }
   }
 
+  /** Whether a kill-first-unless-released run still requires killing the process group before detaching (failed preparation, or not yet released and not naturally exited after a Bun pre-entry hold release). */
+  private mustKillBeforeRelease(): boolean {
+    if (!this.input.options?.killFirstUnlessReleased) return false
+    if (this.preparationFailed) return true
+    if (this.released) return false
+    return !(
+      this.holdReleased &&
+      this.server !== undefined &&
+      this.leaderExited(this.server)
+    )
+  }
+
   /** D14 v3: a server paused in the debugger (a declared stop, the learner's own pause, or a stop the run has not classified yet), whose request is under way (paused or not: a stop it reaches during the detach would be resumed by it) or whose pause hold expired, is killed before its debugger lets go; a server that is not paused takes Stop v2. */
   private mustKillFirst(): boolean {
-    if (this.holdExpired) return true
-    // A script run never lets a process that failed to prepare, or was never released, run on: its entry pause is not always reported yet.
-    if (
-      this.input.options?.killFirstUnlessReleased &&
-      (!this.released || this.preparationFailed)
-    )
-      return true
-    if (this.hooks.inWindow()) return true
-    if (this.debug?.hasUnreportedPause()) return true
+    if (this.holdExpired || this.mustKillBeforeRelease()) return true
+    if (this.hooks.inWindow() || this.debug?.hasUnreportedPause()) return true
     // Every native pause the run holds (declared, learner's, unattributed) is code the detach would resume.
     return this.nativeHolds.size > 0 || this.heldPauses.size > 0
   }

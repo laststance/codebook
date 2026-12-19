@@ -52,7 +52,9 @@ function endReason(end: NodeScriptEndEntry): NodeServerSealReason | undefined {
  * @example evaluateNodeScriptCapture(header, entries, {}) // => []
  */
 export function evaluateNodeScriptCapture(
-  header: Pick<NodeScriptHistoryHeader, 'declaredStops'>,
+  header: Pick<NodeScriptHistoryHeader, 'declaredStops'> & {
+    loader?: NodeScriptHistoryHeader['loader']
+  },
   entries: readonly NodeScriptHistoryEntry[],
   facts: NodeServerCaptureFacts = {},
 ): NodeServerSealReason[] {
@@ -83,6 +85,8 @@ export function evaluateNodeScriptCapture(
       stops,
       entries.filter((entry) => entry.type === 'source'),
       CODES,
+      // A Bun run's policy saves no scope values, so its stops have no read scope by design.
+      header.loader === 'bun',
     ),
     ...closingReasons(
       {

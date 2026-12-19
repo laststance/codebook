@@ -100,9 +100,12 @@ export type NodeServerDebuggerHandlers = {
   onEnd(reason: string): void
 }
 
+/** What preparing a Bun `node-script` temporary CDP entry gate observed after dispatching the pre-entry hold release. */
+export type BunScriptGateOutcome = { outcome: 'paused' } | { outcome: 'ended' }
+
 /**
  * The debugger of a node-server run, behind a seam: the product binds the editor's `pwa-node` session ({@link createVscodeNodeServerDebugger}), real-process tests drive a direct inspector connection.
- * The run ({@link createOwnedNodeServerRun}) calls it in a fixed order: attach, subscribe, arm every stop, release the entry pause, then capture and resume pauses, retire the stops when the request ends, release at the stop. A Bun launch has no paused entry, so it attaches, subscribes and releases at once, and arms its stops once the server listens, before any request.
+ * The run ({@link createOwnedNodeServerRun}) calls it in a fixed order: attach, subscribe, arm every stop, release the entry pause, then capture and resume pauses, retire the stops when the request ends, release at the stop. A Bun server launch has no paused entry, so it attaches, subscribes and releases at once, and arms its stops once the server listens, before any request. A Bun script launch pauses at a temporary CDP `0:0` entry gate, removes every gate with acknowledgement, arms declared stops on the parsed modules, then promotes, holds, or continues the gate pause.
  */
 export interface NodeServerDebugger {
   /** Refuses (`SOURCE_CHANGED`) while the editor holds other text for a cited source than the article cites. */
@@ -110,6 +113,7 @@ export interface NodeServerDebugger {
   /**
    * Attaches to the announced inspector endpoint and verifies that the inspector belongs to the launched process (pid, group, working folder).
    * `runtime` is `bun` for a `loader: "bun"` launch: its scripts carry source maps whose paths start at the package root (`/src/index.ts`), and its function scopes arrive as closures, so the debugger maps the one and reads the other accordingly.
+   * `bunScriptMode` is `true` only for a `node-script` `loader: "bun"` launch, adding the workspace source-map override and `bunScriptBootstrap.mjs` to `skipFiles` while leaving `node-server` attach options unchanged.
    */
   attach(input: {
     endpoint: string
@@ -118,6 +122,7 @@ export interface NodeServerDebugger {
     processGroup: number
     signal: AbortSignal
     runtime?: 'node' | 'bun'
+    bunScriptMode?: boolean
   }): Promise<void>
   /** Starts the run's listening; called once after {@link attach}. */
   subscribe(handlers: NodeServerDebuggerHandlers): { dispose(): void }
@@ -132,12 +137,26 @@ export interface NodeServerDebugger {
   currentlyBoundStops?(): NodeServerArmedStop[]
   /**
    * Continues the entry pause exactly once; an owned hit that comes first is no entry pause and is reported as a pause instead.
-   * With `{ entryPause: false }` (a Bun launch, which has no paused entry) nothing is continued: the debugger only starts reporting stops.
+   * With `{ entryPause: false }` (a Bun server launch, which has no paused entry) nothing is continued: the debugger only starts reporting stops.
    */
   releaseEntry(
     signal: AbortSignal,
     options?: { entryPause: boolean },
   ): Promise<void>
+  /**
+   * Bun `node-script` entry gate (phase 1): waits for the pre-entry hold global, validates working folder, subscribes to CDP `Debugger.paused`, installs temporary `0:0` gate breakpoints, atomically releases the hold (`onHoldReleaseDispatched` fires right before dispatching), awaits the first pause or session end, removes every gate breakpoint with acknowledgement, and positively verifies gate ownership.
+   */
+  prepareBunScriptGate?(input: {
+    holdToken: string
+    entryFile: string
+    stopFiles: string[]
+    signal: AbortSignal
+    onHoldReleaseDispatched: () => void
+  }): Promise<BunScriptGateOutcome>
+  /**
+   * Bun `node-script` entry gate (phase 2): runs after `armStops()` verified every declared stop at the gate and `beforeRelease()` opened the run's window. Rechecks cancellation, session liveness, source documents, and `isNewestPausedStop`, then holds non-gate/ambiguous pauses, promotes a unique declared-stop match through normal stop accounting and capture, or continues a pure owned gate pause safely.
+   */
+  releaseBunScriptGate?(signal: AbortSignal): Promise<void>
   /**
    * Opens or closes the causal window of the declared request, so the editor tells a stop of the request from the learner's.
    * `signIn` marks a window that opens for the sign-in request: a stop that arrives in it is reported as arrived during the sign-in ({@link NodeServerDebuggerPause.inSignInAtStop}).

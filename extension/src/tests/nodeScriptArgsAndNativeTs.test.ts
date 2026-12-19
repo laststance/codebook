@@ -108,9 +108,7 @@ function openV3ScriptStore(learningDirectory: string, workspaceKey: string) {
       ...nodeScriptStorageDescriptor,
       stampHeader: (input) => ({
         ...input,
-        formatVersion: nodeScriptHistoryHeaderFormatOf(
-          input as Parameters<typeof nodeScriptHistoryHeaderFormatOf>[0],
-        ),
+        formatVersion: nodeScriptHistoryHeaderFormatOf(input),
       }),
     },
     learningDirectory,
@@ -1830,7 +1828,7 @@ test('ERROR_RECOVERY.NODE_SCRIPT_SOURCE_REFUSED and nodeScriptHelp align on load
     false,
   )
   assert.ok(help.walkthrough[0]?.includes('loader "node"'))
-  assert.equal(Object.keys(help.samples).length, 4)
+  assert.equal(Object.keys(help.samples).length, 5)
 })
 
 test('unavailable inspection metadata stays unmasked in live view and events.jsonl under 1-char CLI args', async (t) => {

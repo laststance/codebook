@@ -64,11 +64,22 @@ function argsUtf8ByteLength(args: readonly string[] | undefined): number {
 function addNodeScriptConfigurationIssues(
   configuration: Parameters<typeof addStopInspectionIssues>[0] & {
     args?: readonly string[]
+    loader?: 'tsx' | 'node' | 'bun'
+    library?: unknown
   },
   context: z.RefinementCtx,
 ): void {
   // Every requested stop needs a concrete value; type-only output cannot prove runtime state.
   addStopInspectionIssues(configuration, context)
+  // `library` redirects imports via Node's `--import` `module.registerHooks`, which Bun does not support.
+  if (configuration.loader === 'bun' && configuration.library !== undefined) {
+    context.addIssue({
+      code: 'custom',
+      path: ['library'],
+      message:
+        'library cannot be combined with loader "bun": the library route uses Node module hooks; omit library for Bun workspace scripts.',
+    })
+  }
   if (argsUtf8ByteLength(configuration.args) > NODE_SCRIPT_ARGS_MAX_BYTES) {
     context.addIssue({
       code: 'custom',

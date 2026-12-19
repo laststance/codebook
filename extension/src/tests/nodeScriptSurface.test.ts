@@ -147,8 +147,8 @@ test('the node-script configuration refuses port, request, environment and nodeO
   assert.deepEqual(validArgs.data?.args, ['--fast', '--inspect', '', 'a b'])
 })
 
-// protects=explicit loader "node" on TypeScript (.ts/.mts/.cts) is accepted in node-script while loader "bun" and a leading-dash entry stay refused; fails_when=explicit native TS is refused or bun/leading-dash entries are accepted; no_claim=node-server/apiServer (nodeLaunchSchemas.test.ts pins their refusal)
-test('the node-script configuration accepts explicit loader node on TypeScript entries and refuses loader bun and leading-dash entries', () => {
+// protects=explicit loader "node" and "bun" on TypeScript (.ts/.mts/.cts) are accepted in node-script while combining library with loader "bun" and leading-dash entries stay refused; fails_when=explicit native TS or Bun is refused or library+bun/leading-dash entries are accepted; no_claim=node-server/apiServer (nodeLaunchSchemas.test.ts pins their refusal)
+test('the node-script configuration accepts explicit loader node and bun on TypeScript entries and refuses library with bun and leading-dash entries', () => {
   // Arrange / Act
   const nativeTs = nodeScriptConfigSchema.safeParse({
     ...BASE_CONFIGURATION,
@@ -160,6 +160,12 @@ test('the node-script configuration accepts explicit loader node on TypeScript e
     entry: 'task.ts',
     loader: 'bun',
   })
+  const bunWithLibrary = nodeScriptConfigSchema.safeParse({
+    ...BASE_CONFIGURATION,
+    entry: 'task.ts',
+    loader: 'bun',
+    library: { packageRoot: 'packages/widgets' },
+  })
   const optionLikeEntry = nodeScriptConfigSchema.safeParse({
     ...BASE_CONFIGURATION,
     entry: '-r.js',
@@ -167,7 +173,13 @@ test('the node-script configuration accepts explicit loader node on TypeScript e
   // Assert
   assert.equal(nativeTs.success, true)
   assert.equal(nativeTs.data?.loader, 'node')
-  assert.equal(bunLoader.success, false)
+  assert.equal(bunLoader.success, true)
+  assert.equal(bunLoader.data?.loader, 'bun')
+  assert.equal(bunWithLibrary.success, false)
+  assert.match(
+    bunWithLibrary.error?.issues[0]?.message ?? '',
+    /cannot be combined with loader "bun"/,
+  )
   assert.equal(optionLikeEntry.success, false)
   assert.match(
     JSON.stringify(optionLikeEntry.error?.issues),
@@ -354,6 +366,14 @@ test('the node-script help samples parse with the live schema once their placeho
       packageRoot: undefined,
       additionalStops: 0,
     },
+    {
+      name: 'bunTypeScriptWithArgs',
+      profile: 'node-script',
+      success: true,
+      entry: 'scripts/check.ts',
+      packageRoot: undefined,
+      additionalStops: 0,
+    },
   ])
 })
 
@@ -398,7 +418,7 @@ test('the node-script help names the command a script run starts, with the basel
   // Assert
   assert.match(
     help.entry,
-    /Codebook starts only `node --require <Codebook's baseline switch> \[--import <the repository's tsx>\] \[--import <library hook>\] <entry> \[args\.\.\.\]` in packageRoot with `shell: false`:/,
+    /Codebook starts only `node --require <Codebook's baseline switch> \[--import <the repository's tsx>\] \[--import <library hook>\] <entry> \[args\.\.\.\]` \(or, with explicit `loader: "bun"` since API 1\.56, `bun --no-install --preload <script-bootstrap> <entry> \[args\.\.\.\]`\) in packageRoot with `shell: false`:/,
   )
 })
 
@@ -415,7 +435,7 @@ test('the node-script help states the end fields, their precedence and the scrip
     'A cause Codebook started (a stop, a limit) names the end over the signal it sent.',
     'A nonzero exit is an observed end, not an error',
     'the restricted environment passes no secrets',
-    'exactly `node <file>` (or `tsx <file>` through the repository',
+    'exactly `node <file>`, `tsx <file>` (through the repository',
     'several commands (`&&`, `;`) cannot run as declared',
   ])
     assert.ok(text.includes(phrase), phrase)
@@ -487,7 +507,7 @@ test('API 1.26 is served with a note for the additive node-script profile', asyn
       .split('\n')
       .find((line) => line.startsWith(' * 1.26 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.55')
+  assert.equal(API_VERSION, '1.56')
   assert.equal(NODE_SCRIPT_HISTORY_DIRECTORY, 'node-scripts.v1')
   for (const phrase of [
     '`node-script` profile',
@@ -529,7 +549,7 @@ test('the bundled skill 1.0.78 routes a Node script question to node-script with
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.0"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.1"\n'))
   for (const phrase of [
     '**Script runs (API 1.26).**',
     'uses the `node-script` profile, only when `codebook_status` lists it and reports API 1.26 or later',
@@ -563,9 +583,9 @@ test('the README documents the Node script run, its confirmation, its end and it
     "At stops the chat declares in the package's own source",
     'A nonzero exit is the script failing, not a Codebook error',
     'saved through `codebook_explain_node_history` as a Script replay',
-    'with **MCP API 1.55**',
+    'with **MCP API 1.56**',
     '`SCRIPT_NOT_CONFIRMED`',
-    "so Cursor's managed skill updates to **1.1.0**",
+    "so Cursor's managed skill updates to **1.1.1**",
   ])
     assert.ok(readme.includes(phrase), phrase)
 })

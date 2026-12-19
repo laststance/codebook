@@ -1,6 +1,8 @@
 import {
   ACTIVE_TIMEOUT_MS,
   CONFIGURED_OBSERVATION_LIMIT,
+  NODE_SCRIPT_BUN_MINIMUM_API,
+  NODE_SCRIPT_BUN_MINIMUM_VERSION,
   NODE_SCRIPT_MINIMUM_EXTENSION_VERSION,
   NODE_SCRIPT_PROFILE,
   NODE_SCRIPT_RUN_TIMEOUT_MS,
@@ -18,9 +20,8 @@ import {
 } from './nodeScriptArgsConstants'
 import type { RepositoryPackageManagerStatus } from './utils/describeRepositoryPackageManager'
 
-/** What `codebook_status` says about the repository's own tsx and native Node 24 TypeScript: checked at start when `loader` is `tsx`. */
-const NODE_SCRIPT_LOADER_NOTE =
-  'The repository\'s own tsx is checked at start when loader is tsx (the default for TypeScript entries): a missing tsx, or one without a loader file inside the repository, is refused with NODE_SCRIPT_SOURCE_REFUSED (reason tsx-missing), and a tsx that resolves outside the repository with reason outside-package. Declaring loader: "node" explicitly runs erasable TypeScript (.ts, .mts, .cts) natively on Node 24+ without tsx.'
+/** What `codebook_status` says about the repository's own tsx, native Node 24 TypeScript, and explicit Bun: checked at start when declared. */
+const NODE_SCRIPT_LOADER_NOTE = `The repository's own tsx is checked at start when loader is tsx (the default for TypeScript entries): a missing tsx, or one without a loader file inside the repository, is refused with NODE_SCRIPT_SOURCE_REFUSED (reason tsx-missing), and a tsx that resolves outside the repository with reason outside-package. Declaring loader: "node" explicitly runs erasable TypeScript (.ts, .mts, .cts) natively on Node 24+ without tsx. Since API ${NODE_SCRIPT_BUN_MINIMUM_API}, declaring loader: "bun" explicitly checks the learner's Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION}+ at start (refused with NODE_SCRIPT_SOURCE_REFUSED reason bun-missing, bun-too-old, or bun-unusable; external Node remains a profile prerequisite as in node-server, and library cannot combine with loader: "bun").`
 
 /**
  * Describes the node-script profile for `codebook_status`: its identity, its limits and its machine prerequisites, so an agent knows before a start whether a script run can happen here and what is missing.

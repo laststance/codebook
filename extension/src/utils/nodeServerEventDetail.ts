@@ -84,9 +84,12 @@ const NODE_SERVER_EVENT_FIELDS: Record<
     code: boundedText(input.code, NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS),
     cause: boundedText(input.cause, NODE_SERVER_FAILURE_CAUSE_LIMIT_CHARS),
   }),
-  // The launch journal's paths and variable names stay in the run; the chat reads what ran and with which release (`nodeVersion` for node and tsx, `bunVersion` for Bun).
-  'node-server.started': (input) =>
-    input.loader === 'bun'
+  // The launch journal's paths and variable names stay in the run; the chat reads what ran and with which release (`nodeVersion` for node and tsx, `bunVersion` for Bun), plus `scriptArgCount` when non-empty.
+  'node-server.started': (input) => {
+    const scriptArgCount = integerField(input.scriptArgCount)
+    const countField =
+      scriptArgCount !== null && scriptArgCount > 0 ? { scriptArgCount } : {}
+    return input.loader === 'bun'
       ? {
           pid: integerField(input.pid),
           loader: 'bun',
@@ -94,6 +97,7 @@ const NODE_SERVER_EVENT_FIELDS: Record<
             input.bunVersion,
             NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
           ),
+          ...countField,
         }
       : {
           pid: integerField(input.pid),
@@ -103,7 +107,9 @@ const NODE_SERVER_EVENT_FIELDS: Record<
             input.nodeVersion,
             NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
           ),
-        },
+          ...countField,
+        }
+  },
   'node-server.ready': (input) => ({
     host: input.host === '::1' ? '::1' : '127.0.0.1',
     port: integerField(input.port),

@@ -7,12 +7,12 @@ const MODULE_ENTRY_CAUSE =
 /** What a test run held back when a stop did not bind, the cause and the recovery: the part of a test's sentence after the moment it armed the stop. */
 const TEST_UNBOUND_REST = `so the test was not run on. ${MODULE_ENTRY_CAUSE} (a module the test loads later) cannot be armed. Declare the stop on another line of the same function, or in code the test file loads, then start the test again with a new key.`
 
-/** The kinds of Bun run whose stops are armed late: a server run, or a test run. */
-type LateArmedRun = 'server' | 'test'
+/** The kinds of Bun run whose stops are armed late: a server run, a test run, or a script run. */
+type LateArmedRun = 'server' | 'test' | 'script'
 
 /**
  * Words the moment a Bun run armed a declared stop, with what it held back and the recovery, for {@link unboundBunStopText}.
- * A server run arms every stop once the server listened. A test run arms its first stop once the test file had loaded (the test bootstrap's hold) and each later stop while the test was paused at the stop before it.
+ * A server run arms every stop once the server listened. A test run arms its first stop once the test file had loaded (the test bootstrap's hold) and each later stop while the test was paused at the stop before it. A script run arms every stop once its gated file loaded.
  * @param stop - The declared stop that did not bind.
  * @param run - The kind of run.
  * @returns The sentence's part from the moment on.
@@ -26,6 +26,8 @@ function unboundMomentOf(
 ): string {
   if (run === 'server')
     return `once the server listened, so the request was not sent. ${MODULE_ENTRY_CAUSE} cannot be armed. Declare the stop on another line of the same function, then start a new run.`
+  if (run === 'script')
+    return `once the gated file loaded, so the script was not continued past the gate. ${MODULE_ENTRY_CAUSE} (a module loaded later, such as a dynamic import or require) cannot be armed. Declare the stop on another line of the same function, or in statically imported source, then start a new run.`
   // A later stop is armed during the previous stop's pause, which its index names one-based.
   return stop.declaredStopIndex === 0
     ? `once the test file had loaded, ${TEST_UNBOUND_REST}`

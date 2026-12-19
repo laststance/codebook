@@ -3,6 +3,8 @@ import { z } from 'zod'
 import {
   BUN_LOADER_API,
   BUN_MINIMUM_VERSION,
+  NODE_SCRIPT_BUN_MINIMUM_API,
+  NODE_SCRIPT_BUN_MINIMUM_VERSION,
   NODE_SERVER_PORT_MAX,
   NODE_SERVER_PORT_MIN,
 } from './constants'
@@ -50,16 +52,16 @@ export const nodeLoaderSchema = z
   )
 
 /**
- * How a `node-script` run loads its entry: `"tsx"` through the repository's own tsx (default for `.ts`/`.mts`/`.cts`), or `"node"` (default for `.js`/`.mjs`/`.cjs`; explicitly runs erasable TypeScript `.ts`/`.mts`/`.cts` natively on Node 24+ without `tsx`).
+ * How a `node-script` run loads its entry: `"tsx"` through the repository's own tsx (default for `.ts`/`.mts`/`.cts`), `"node"` (default for `.js`/`.mjs`/`.cjs`; explicitly runs erasable TypeScript `.ts`/`.mts`/`.cts` natively on Node 24+ without `tsx`), or `"bun"` on the learner's Bun runtime (API 1.56, Bun 1.5.0+; never a default, only declared).
  *
- * Why separate from {@link nodeLoaderSchema}: explicit native TypeScript (`loader: "node"` on `.ts`/`.mts`/`.cts`) is scoped strictly to `node-script`, leaving `node-server` and `apiServer` unchanged.
+ * Why separate from {@link nodeLoaderSchema}: explicit native TypeScript (`loader: "node"` on `.ts`/`.mts`/`.cts`) and `"bun"` script runs are scoped to `node-script`, leaving `apiServer` unchanged.
  * Used by `nodeScriptConfigSchema`.
  */
 export const nodeScriptLoaderSchema = z
-  .enum(['tsx', 'node'])
+  .enum(['tsx', 'node', 'bun'])
   .optional()
   .describe(
-    'How node runs the script entry: "tsx" through the repository\'s own tsx (default for .ts/.mts/.cts), or "node" (default for .js/.mjs/.cjs; explicitly runs erasable TypeScript .ts/.mts/.cts natively on Node 24+ without tsx).',
+    `How the script runs its entry: "tsx" through the repository's own tsx (default for .ts/.mts/.cts), "node" (default for .js/.mjs/.cjs; explicitly runs erasable TypeScript .ts/.mts/.cts natively on Node 24+ without tsx), or "bun" on the Bun runtime (API ${NODE_SCRIPT_BUN_MINIMUM_API}; Bun ${NODE_SCRIPT_BUN_MINIMUM_VERSION} or later on the PATH or in ~/.bun/bin; never defaulted, only declared, cannot be combined with library).`,
   )
 
 /** Every loader a Node run's declaration can name: the shared `tsx` and `node`, and `bun`, which only a node-server declaration accepts ({@link nodeServerLoaderSchema}). */

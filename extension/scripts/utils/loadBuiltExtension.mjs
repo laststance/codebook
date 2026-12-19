@@ -171,6 +171,16 @@ export async function loadBuiltExtension(entries) {
       { code: 0, stdout: '', stderr: '' },
       'The packaged Bun inspector bootstrap does not parse.',
     )
+    // A `loader: "bun"` script run preloads the shipped ESM bootstrap into the learner's Bun (`bun --preload`); the package job installs no Bun, so the bundle is only parsed here.
+    const scriptBootstrap = await runPackagedNode(
+      ['--check', join(directory, 'dist/bunScriptBootstrap.mjs')],
+      directory,
+    )
+    assert.deepEqual(
+      scriptBootstrap,
+      { code: 0, stdout: '', stderr: '' },
+      'The packaged Bun script bootstrap does not parse.',
+    )
     // An `adapter: "bun-test"` test run preloads the shipped test bootstrap into the learner's `bun test`; it is only parsed here, for the same reason.
     const testBootstrap = await runPackagedNode(
       ['--check', join(directory, 'dist/bunTestBootstrap.js')],
@@ -262,6 +272,7 @@ export async function loadBuiltExtension(entries) {
       isolatedNodeRequestContextPreload: true,
       isolatedBaselineTierOffPreload: true,
       bunInspectorBootstrapParses: true,
+      bunScriptBootstrapParses: true,
       bunTestBootstrapParses: true,
       isolatedNodeNativeTestBootstrap: true,
       isolatedNodeNativeTestReporter: true,
