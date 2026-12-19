@@ -840,6 +840,7 @@ export class ReplayOpening {
   async openNodeHistoryFromHost(
     studyId: string,
     revision?: number,
+    profile?: NodeHistoryProfile,
   ): Promise<void> {
     const entry = this.host.supersedeNodeHistoryEntries(),
       overtaken = this.host.nodeHistoryEntryCancellation.signal
@@ -875,6 +876,7 @@ export class ReplayOpening {
       const outcome = await this.host.openNodeHistory(
         studyId,
         revision ?? this.host.revision,
+        profile ? { profile } : undefined,
       )
       if (outcome.status === 'superseded') {
         // A superseded open leaves the summary composition it entered when no newer replay stands in it, as a failed open does (Cycle 0052 task 13); an entry still under way fills or leaves that composition itself (task 35).
@@ -897,7 +899,7 @@ export class ReplayOpening {
         (await this.answerFailedTestReplayOpen(studyId, outcome.error)) ===
         'retry'
       )
-        return this.host.openNodeHistoryFromHost(studyId)
+        return this.host.openNodeHistoryFromHost(studyId, undefined, profile)
     } finally {
       // The closed reader's replay held back for the entries is drawn again, by the next Open Study Workspace if no entry replaced it; a newer entry still in progress keeps the hold, so the views never draw the retained replay while it loads (Cycle 0056 task 32).
       this.nodeHistoryEntriesInProgress--

@@ -135,15 +135,32 @@ test('deleting an open non-browser replay transitions cleanly to the nearest rea
     // Act 1: delete the open test replay -> transitions to the nearest older server replay
     await requestRemoval(harness, testHeader.studyId, 'node-test')
     const afterFirstDelete = harness.reader.inspect().view!
+    const summaryActiveAfterFirst = harness.reader['summaryDocumentActive']
+    const summaryHtmlAfterFirst =
+      harness.reader['summaryView']?.webview.html ?? ''
 
     // Act 2: delete the now-open server replay -> transitions to the browser study
     await requestRemoval(harness, serverReplay.header.studyId, 'node-server')
     const afterSecondDelete = harness.reader.inspect().view!
 
-    // Assert
+    // Assert: non-browser -> non-browser transition keeps Learning summary live (never blank placeholder) and modal names ID tail
+    const firstDialogOptions = harness.warningDialogs[0]?.options
+    assert.equal(
+      typeof firstDialogOptions === 'object' &&
+        firstDialogOptions !== null &&
+        'detail' in firstDialogOptions &&
+        typeof firstDialogOptions.detail === 'string' &&
+        firstDialogOptions.detail.includes(testHeader.studyId.slice(-8)),
+      true,
+    )
     assert.equal(
       afterFirstDelete.nodeHistory?.header.studyId,
       serverReplay.header.studyId,
+    )
+    assert.equal(summaryActiveAfterFirst, true)
+    assert.equal(
+      summaryHtmlAfterFirst.includes('Open saved learning from Codebook'),
+      false,
     )
     assert.deepEqual(structuredClone(afterFirstDelete.studyRemoval), {
       status: 'moved',
@@ -679,11 +696,8 @@ test('non-browser deletion recovers unified combined capacity for capacity refus
     await requestRemoval(nonCapacityHarness, nodeHistory.studyId, 'node-test')
     const viewAfterDelete = nonCapacityHarness.reader.inspect().view!
     nonCapacityHarness.setSavedStudyCapacity(128)
-    await waitUntil(
-      () => nonCapacityHarness.reader.inspect().view !== undefined,
-      'limit change settles',
-      READER_RESULT_BOUND_MS,
-    )
+    await nonCapacityHarness.reader['answerRefusedRunAfterLimitChange']()
+    const viewAfterLimitRaise = nonCapacityHarness.reader.inspect().view!
     await nonCapacityHarness.reader.action('retry')
     const viewAfterLimitAndRetry = nonCapacityHarness.reader.inspect().view!
 
@@ -692,6 +706,7 @@ test('non-browser deletion recovers unified combined capacity for capacity refus
     assert.equal(refusedRecord.refusedForCapacity, undefined)
     assert.ok(refusalBefore?.includes('followingCurrentRun is false'))
     assert.equal(viewAfterDelete.runRefusal, refusalBefore)
+    assert.equal(viewAfterLimitRaise.runRefusal, refusalBefore)
     assert.equal(
       viewAfterDelete.studyRemoval?.text,
       `Test replay moved to the ${TRASH}. The library now holds 1 of 64 saved studies.`,
@@ -1037,5 +1052,341 @@ test('deleting an Extension replay invalidates its ChromeExtensionLearningSave r
     assert.equal(record.historyExcluded, undefined)
   } finally {
     await emptyRunHarness.close()
+  }
+})
+
+// protects=when another writer holds writer.lock while deleting an open non-browser replay, moveNonBrowserReplay catches the StorageLockHeldError, settles studyRemoval as failed with Nothing was deleted, retires the historical debugger, and exits summary composition cleanly; fails_when=the throw escapes leaving studyRemoval cleared, summaryComposition stranded, or replayDebuggers active; no_claim=real multi-process locking
+test('a held storage lock while deleting an open non-browser replay settles studyRemoval as failed and cleans up summary composition and debugger', async () => {
+  // Arrange: open a sealed node-test replay, then hold writer.lock via another window's lock file
+  const harness = await workspaceHarness()
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await openServerReplay(harness, history.studyId)
+    const libraryDirectory = harness.reader.inspect().libraryDirectory!
+    // Write a foreign-host lock file so withStorageLock rejects immediately with StorageLockHeldError.
+    await writeFile(
+      join(libraryDirectory, 'writer.lock'),
+      JSON.stringify({
+        version: 1,
+        pid: process.pid,
+        hostname: 'another-machine.example',
+        startedAt: '2026-10-29T00:00:00.000Z',
+        machineId: 'f'.repeat(64),
+        bootId: 'e'.repeat(64),
+        processStart: '1',
+      }),
+    )
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act
+    await requestRemoval(harness, history.studyId, 'node-test')
+    const viewAfter = harness.reader.inspect().view!
+
+    // Assert
+    assert.equal(viewAfter.studyRemoval?.status, 'failed')
+    assert.equal(viewAfter.studyRemoval?.studyId, history.studyId)
+    assert.equal(viewAfter.studyRemoval?.profile, 'node-test')
+    assert.equal(
+      viewAfter.studyRemoval?.text?.includes('Nothing was deleted.'),
+      true,
+    )
+    assert.equal(harness.reader['summaryComposition'], false)
+    assert.equal(harness.reader['replayDebuggers'].current, undefined)
+    assert.equal(
+      existsSync(
+        harness.service.nodeHistoryStore!.historyDirectory(history.studyId),
+      ),
+      true,
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=deleting a previously-opened non-browser replay while the Study workspace is closed or when the learner returns to Live during Trash never opens a neighbour replay or spawns an orphan debugger; fails_when=a closed workspace opens a neighbour or Return to Live is overtaken by a neighbour; no_claim=the editor's real Trash
+test('closing the workspace or returning to Live cancels automatic neighbour selection after deleting an open non-browser replay', async () => {
+  // Arrange (1): open newest replay beside a neighbour, then close the Study workspace before deleting it
+  const closedHarness = await workspaceHarness()
+  try {
+    const serverReplay = await writeServerHistory(repositoryOf(closedHarness), {
+      workspaceKey: closedHarness.service.nodeHistoryStore!.workspaceKey,
+    })
+    const testHeader = {
+      ...nodeTestHistoryHeader(
+        closedHarness.service.nodeHistoryStore!.workspaceKey,
+      ),
+      createdAt: '2026-10-29T00:00:01.000Z',
+    }
+    const testWriter =
+      await closedHarness.service.nodeHistoryStore!.start(testHeader)
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    await openServerReplay(closedHarness, testHeader.studyId)
+    await closedHarness.reader.close()
+    const presentationsBefore =
+      closedHarness.historicalDebugPresentations.length
+    closedHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 1: delete the previously-opened replay while closed
+    await requestRemoval(closedHarness, testHeader.studyId, 'node-test')
+
+    // Assert 1: deleted cleanly, neighbour NOT opened, no orphan historical debugger launched
+    assert.equal(
+      closedHarness.reader.inspect().view?.studyRemoval?.status,
+      'moved',
+    )
+    assert.equal(closedHarness.reader.inspect().view?.nodeHistory, undefined)
+    assert.equal(
+      closedHarness.historicalDebugPresentations.length,
+      presentationsBefore,
+    )
+    assert.equal(
+      repositoryOf(closedHarness).serverHistories.holdsHistoryFolder(
+        serverReplay.header.studyId,
+      ),
+      true,
+    )
+  } finally {
+    await closedHarness.close()
+  }
+
+  // Arrange (2): learner clicks Return to Live while Trash move is still pending
+  const liveHarness = await workspaceHarness()
+  try {
+    await writeServerHistory(repositoryOf(liveHarness), {
+      workspaceKey: liveHarness.service.nodeHistoryStore!.workspaceKey,
+    })
+    const testHeader = {
+      ...nodeTestHistoryHeader(
+        liveHarness.service.nodeHistoryStore!.workspaceKey,
+      ),
+      createdAt: '2026-10-29T00:00:01.000Z',
+    }
+    const testWriter =
+      await liveHarness.service.nodeHistoryStore!.start(testHeader)
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    await openServerReplay(liveHarness, testHeader.studyId)
+    liveHarness.answerWarningDialogs(async ([confirm]) => confirm)
+    const originalTrash = liveHarness.reader['trashStagedHistory'].bind(
+      liveHarness.reader,
+    )
+    liveHarness.reader['trashStagedHistory'] = async (staged: string) => {
+      await liveHarness.reader.action('return-current')
+      return originalTrash(staged)
+    }
+
+    // Act 2
+    await requestRemoval(liveHarness, testHeader.studyId, 'node-test')
+    const viewAfter = liveHarness.reader.inspect().view!
+
+    // Assert 2: Live selection stays intact and server neighbour did NOT hijack it
+    assert.equal(viewAfter.nodeHistory, undefined)
+    assert.equal(viewAfter.model.selection.follow, true)
+  } finally {
+    await liveHarness.close()
+  }
+})
+
+// protects=choosing a colliding-id node-server replay in Saved studies sends profile through node-history, opens node-server instead of node-test, and writes reader-position and learning-decision into node-server's folder only; fails_when=node-history falls back to node-test or writes progress into the wrong profile's folder; no_claim=how duplicate ids arise
+test('opening a colliding-id non-browser replay with profile opens and persists progress strictly in that profile store', async () => {
+  // Arrange: node-test and node-server histories sharing the exact same studyId
+  const harness = await workspaceHarness()
+  try {
+    const workspaceKey = harness.service.nodeHistoryStore!.workspaceKey
+    const testHeader = nodeTestHistoryHeader(workspaceKey)
+    const serverHeader = {
+      ...nodeServerHistoryHeader(workspaceKey),
+      studyId: testHeader.studyId,
+      instanceId: testHeader.instanceId,
+      runId: testHeader.runId,
+    }
+    const testWriter =
+      await repositoryOf(harness).testHistories.start(testHeader)
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    const serverWriter =
+      await repositoryOf(harness).serverHistories.start(serverHeader)
+    await serverWriter.appendRequest({
+      elapsedMs: 1,
+      attempt: 1,
+      method: 'POST',
+      path: '/api/items',
+      bodyBytes: 14,
+    })
+    await serverWriter.appendOutput({
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await serverWriter.seal({ elapsedMs: 20, reason: 'stopped' })
+    await harness.reader.action('retry')
+
+    // Act: open node-server via webview node-history message with profile, then mark understood
+    await readerSeams(harness).receive(
+      {
+        type: 'node-history',
+        revision: harness.reader.inspect().view!.revision,
+        studyId: testHeader.studyId,
+        profile: 'node-server',
+        openRequest: 1,
+      },
+      'context',
+    )
+    await waitUntil(
+      () =>
+        harness.reader.inspect().view?.nodeReplayProfile === 'node-server' &&
+        !harness.reader.inspect().view?.loading,
+      'the colliding node-server replay opens',
+      READER_RESULT_BOUND_MS,
+    )
+    await readerSeams(harness).receive(
+      {
+        type: 'node-history-understanding',
+        revision: harness.reader.inspect().view!.revision,
+        studyId: testHeader.studyId,
+        understood: true,
+      },
+      'context',
+    )
+    await harness.reader['drainNodeHistoryPositionWrites']()
+
+    // Assert: node-server received the learning decision; node-test remained untouched
+    const serverDecision = await repositoryOf(
+      harness,
+    ).serverHistories.readLearningDecision(testHeader.studyId)
+    const testDecision = await repositoryOf(
+      harness,
+    ).testHistories.readLearningDecision(testHeader.studyId)
+    assert.equal(
+      harness.reader.inspect().view?.nodeReplayProfile,
+      'node-server',
+    )
+    assert.equal(serverDecision?.understood, true)
+    assert.equal(testDecision, undefined)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=WSL hand-removal retires an open replay and its Save status item on Retry even after a background catalog refresh already dropped it, stops advertising the deleted replay in MCP run resources, and open-replay deletion skips a live recording neighbour without raising an archive error; fails_when=polling hides hand-removal from Retry, deleted histories stay advertised in service.state(), or a recording neighbour posts a spurious error; no_claim=real WSL filesystem events
+test('WSL hand-removal retires open replay and MCP run-resource projections even after polling refresh, and open deletion skips recording neighbours', async (context) => {
+  // Arrange (1): server run stopped (NOT yet clicked Save -> still offers Save learning replay), opened as replay, then folder deleted on disk and background catalog poll runs BEFORE Retry
+  const wslHarness = await workspaceHarness(true, false, 'wsl')
+  try {
+    const { record, run } = await startHistoryServerRun(wslHarness, context, {
+      repository: repositoryOf(wslHarness),
+    })
+    await run.sendRequest('req-hand')
+    run.pauseAt(0, { id: '1' })
+    run.respond({ status: 201, body: '{}' })
+    await wslHarness.service.stop({
+      instanceId: wslHarness.service.instanceId,
+      runId: record.id,
+    })
+    const studyId = `${wslHarness.service.instanceId}_${record.id}`
+    await openServerReplay(wslHarness, studyId)
+    const stateBefore = wslHarness.service.state(record)
+    const serverDir =
+      repositoryOf(wslHarness).serverHistories.historyDirectory(studyId)
+
+    // Act 1: remove folder by hand, simulate 250 ms polling catalog refresh, then press Retry storage / refresh
+    await rm(serverDir, { recursive: true, force: true })
+    await wslHarness.reader['listNodeHistoryCatalog'](repositoryOf(wslHarness))
+    await wslHarness.reader.action('retry')
+    const stateAfter = wslHarness.service.state(record)
+
+    // Assert 1: open replay & debugger retired, Save item gone, and MCP run resource stops advertising deleted history
+    assert.equal(stateBefore.nodeServer?.history, 'sealed')
+    assert.ok(stateBefore.nodeServer?.historyUri)
+    assert.equal(stateBefore.nextActions.includes('save-node-learning'), true)
+    assert.equal(wslHarness.reader.inspect().view?.nodeHistory, undefined)
+    assert.equal(wslHarness.reader['replayDebuggers'].current, undefined)
+    assert.equal(
+      wslHarness.reader['nodeServerLearningSave'].item(record),
+      undefined,
+    )
+    assert.equal(record.historyExcluded, 'archive-removed')
+    assert.equal(stateAfter.nodeServer?.history, 'unavailable')
+    assert.equal(stateAfter.nodeServer?.historyUri, undefined)
+    assert.equal(stateAfter.nextActions.includes('save-node-learning'), false)
+  } finally {
+    await wslHarness.close()
+  }
+
+  // Arrange (2): deleting an open node-test replay beside a still-recording node-server history skips the recording neighbour cleanly without posting an archive error
+  const recordingNeighbourHarness = await workspaceHarness()
+  let recordingWriter:
+    | Awaited<
+        ReturnType<ReturnType<typeof repositoryOf>['serverHistories']['start']>
+      >
+    | undefined
+  try {
+    const workspaceKey =
+      recordingNeighbourHarness.service.nodeHistoryStore!.workspaceKey
+    const recordingHeader = {
+      ...nodeServerHistoryHeader(workspaceKey),
+      createdAt: '2026-10-01T00:00:01.000Z',
+    }
+    recordingWriter = await repositoryOf(
+      recordingNeighbourHarness,
+    ).serverHistories.start(recordingHeader)
+    await recordingWriter.appendRequest({
+      elapsedMs: 1,
+      attempt: 1,
+      method: 'POST',
+      path: '/api/items',
+      bodyBytes: 14,
+    })
+    const testHeader = {
+      ...nodeTestHistoryHeader(workspaceKey),
+      createdAt: '2026-10-29T00:00:01.000Z',
+    }
+    const testWriter =
+      await recordingNeighbourHarness.service.nodeHistoryStore!.start(
+        testHeader,
+      )
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    await openServerReplay(recordingNeighbourHarness, testHeader.studyId)
+    recordingNeighbourHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 2
+    await requestRemoval(
+      recordingNeighbourHarness,
+      testHeader.studyId,
+      'node-test',
+    )
+    const viewAfter = recordingNeighbourHarness.reader.inspect().view!
+
+    // Assert 2: recording neighbour was skipped cleanly, no archive error posted
+    assert.equal(viewAfter.studyRemoval?.status, 'moved')
+    assert.equal(viewAfter.nodeHistory, undefined)
+    assert.deepEqual(structuredClone(viewAfter.errors), [])
+  } finally {
+    recordingWriter?.abandon()
+    await recordingNeighbourHarness.close()
   }
 })

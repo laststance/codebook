@@ -10405,6 +10405,9 @@ async function check(page, options, collected) {
       nodeOpens: window.sent.filter(
         (message) => message.type === 'node-history',
       ).length,
+      lastNodeOpen: window.sent.findLast(
+        (message) => message.type === 'node-history',
+      ),
     }))
   await library([shownStudy, nodeHistory, brokenNodeHistory], undefined, {
     nodeHistory: { header: { studyId: nodeHistory.id }, entries: [] },
@@ -10483,6 +10486,18 @@ async function check(page, options, collected) {
         format: selected?.dataset.studyFormat,
       }
     })
+  await library([sharedTestEntry, sharedServerEntry], undefined, {
+    nodeHistory: { header: { studyId: sharedStudyId }, entries: [] },
+  })
+  await page.evaluate(() => {
+    const list = document.getElementById('studies')
+    const index = [...list.options].findIndex(
+      (option) => option.dataset.studyProfile === 'node-server',
+    )
+    list.selectedIndex = index
+    list.dispatchEvent(new Event('change'))
+  })
+  const sharedServerOpenSent = (await readSentProfileMessages()).lastNodeOpen
   await library([sharedTestEntry, sharedServerEntry], undefined, {
     nodeHistory: { header: { studyId: sharedStudyId }, entries: [] },
     nodeReplayProfile: 'node-server',
@@ -10566,6 +10581,7 @@ async function check(page, options, collected) {
       unavailableNodeCopy: unavailableNodeCopySent.copies.at(-1),
       catalogRecordingWithTrash: catalogRecordingWithTrash.reason,
       catalogRecordingNoTrash: catalogRecordingNoTrash.reason,
+      sharedServerOpenSent,
       sharedServerSelected,
       sharedServerDelete: sharedServerDeleteSent.deletes.at(-1),
       sharedBrowserSelected,
@@ -10613,6 +10629,8 @@ async function check(page, options, collected) {
         'Stop the run before deleting its server replay.' &&
       catalogRecordingNoTrash.reason ===
         "Stop the run before removing its server replay's files by hand." &&
+      sharedServerOpenSent?.studyId === sharedStudyId &&
+      sharedServerOpenSent?.profile === 'node-server' &&
       JSON.stringify(sharedServerSelected) ===
         JSON.stringify({
           value: sharedStudyId,

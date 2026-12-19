@@ -174,6 +174,28 @@ export class NodeLearningSave {
   }
 
   /**
+   * Asks the learner before ending an active test run early and reports whether Save should continue.
+   * @param record - The node-test run.
+   * @param studyId - Its study id.
+   * @returns `true` when Save should stop the run and seal its history; `false` when the learner declined or the replay was removed while waiting.
+   * @example if (asksBeforeEnding(record) && !(await this.confirmStopBeforeResult(record, studyId))) return
+   */
+  private async confirmStopBeforeResult(
+    record: StudyRecord,
+    studyId: string,
+  ): Promise<boolean> {
+    const question = describeNodeLearningSave({
+      kind: 'question',
+      reached: record.nodeStops?.length ?? 0,
+      declared: declaredStops(record),
+    })
+    const answer = await this.host.ask(question.text, question.actions ?? [])
+    return (
+      answer === NODE_LEARNING_SAVE_ACTION.saveNow && !this.removed.has(studyId)
+    )
+  }
+
+  /**
    * Runs one Save: the question before the result, the stop with its seal, then the read of the sealed history's summary.
    * @param service - The service that stops the run.
    * @param record - The node-test run.
@@ -187,15 +209,11 @@ export class NodeLearningSave {
     studyId: string,
   ): Promise<void> {
     // Before the result, Save ends a test run that could still reach it: the learner confirms it.
-    if (asksBeforeEnding(record)) {
-      const question = describeNodeLearningSave({
-        kind: 'question',
-        reached: record.nodeStops?.length ?? 0,
-        declared: declaredStops(record),
-      })
-      const answer = await this.host.ask(question.text, question.actions ?? [])
-      if (answer !== NODE_LEARNING_SAVE_ACTION.saveNow) return
-    }
+    if (
+      asksBeforeEnding(record) &&
+      !(await this.confirmStopBeforeResult(record, studyId))
+    )
+      return
     this.setState(studyId, { stage: 'saving' })
     try {
       await service.stop({ instanceId: service.instanceId, runId: record.id })
@@ -203,6 +221,7 @@ export class NodeLearningSave {
       this.fail(studyId, 'save:stop-rejected', 'stop-rejected', error)
       return
     }
+    if (this.removed.has(studyId)) return
     // The service reported a failed seal to the Output channel itself.
     if (record.nodeHistoryStatus === 'failed') {
       this.setState(studyId, {

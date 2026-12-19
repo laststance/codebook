@@ -201,6 +201,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
       studyId,
       history?.sealed?.summary,
     )
+    if (this.isRemoved(studyId)) return
     if ('nothing' in verified) {
       this.states.delete(studyId)
       this.tell({ kind: 'nothing-recorded' })

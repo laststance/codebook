@@ -443,7 +443,10 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
           ).toString('utf8'),
         ),
       )
-      return header.workspaceKey === this.workspaceKey ? header : undefined
+      return header.workspaceKey === this.workspaceKey &&
+        header.studyId === name
+        ? header
+        : undefined
     } catch {
       return undefined
     }

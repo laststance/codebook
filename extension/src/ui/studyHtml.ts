@@ -2157,6 +2157,7 @@ function studyClient(
     send({
       type: target.kind === 'node' ? 'node-history' : 'history',
       studyId: target.studyId,
+      ...(target.kind === 'node' ? { profile: target.profile } : {}),
       openRequest: requestId,
     })
     if (current) renderStudyRemoval(current)

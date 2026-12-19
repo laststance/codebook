@@ -545,6 +545,13 @@ test('removeHistory refuses symlink, missing header, foreign workspace or studyI
 
   // Assert
   assert.equal(listedUnavailable?.verification, 'unavailable')
+  // A folder whose header.studyId disagrees with its folder name must never be listed under another replay's studyId (Codex P1 #2).
+  assert.equal(
+    (await store.list()).some(
+      (entry) => entry.studyId === mismatchHeader.studyId,
+    ),
+    false,
+  )
   assert.deepEqual(symlinkResult, { outcome: 'refused', reason: 'unknown' })
   assert.deepEqual(missingResult, { outcome: 'refused', reason: 'unknown' })
   assert.deepEqual(foreignResult, { outcome: 'refused', reason: 'unknown' })
@@ -695,17 +702,32 @@ test('removeHistory refuses symlinked store or staging directories and sidecar w
       () => false,
     )
   let saveUnderLock!: Promise<string>
+  // Synchronize deterministically right after prepareLearningMaterial's read succeeds, without any sleep.
+  let resolveReadStarted!: () => void
+  const readCompleted = new Promise<void>((resolve) => {
+    resolveReadStarted = resolve
+  })
+  const originalRead = third.store.read.bind(third.store)
+  let intercepted = false
+  third.store.read = async (id) => {
+    const result = await originalRead(id)
+    if (!intercepted && id === third.studyId) {
+      intercepted = true
+      resolveReadStarted()
+    }
+    return result
+  }
   await withStorageLock(third.learningDirectory, async () => {
-    // Start saveLearningMaterial while lock is held so prepareLearningMaterial reads the live folder, then delete the folder before releasing the lock.
     saveUnderLock = third.store
       .saveLearningMaterial(third.studyId, 1, MATERIAL)
       .then(
         () => 'saved',
         (error: Error) => error.message,
       )
-    await new Promise((resolve) => setTimeout(resolve, 40))
+    await readCompleted
     await rm(thirdFolder, { recursive: true, force: true })
   })
+  third.store.read = originalRead
   const writeMaterialError = await saveUnderLock
   const savePositionError = await third.store
     .saveReaderPosition(third.studyId, 1)
