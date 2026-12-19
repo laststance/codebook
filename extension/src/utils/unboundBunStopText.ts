@@ -27,7 +27,7 @@ function unboundMomentOf(
   if (run === 'server')
     return `once the server listened, so the request was not sent. ${MODULE_ENTRY_CAUSE} cannot be armed. Declare the stop on another line of the same function, then start a new run.`
   if (run === 'script')
-    return `once the gated file loaded, so the script was not continued past the gate. ${MODULE_ENTRY_CAUSE} (a module loaded later, such as a dynamic import or require) cannot be armed. Declare the stop on another line of the same function, or in statically imported source, then start a new run.`
+    return `once the gated file loaded, so the script was not continued past the gate. ${MODULE_ENTRY_CAUSE} (a module loaded later, such as a dynamic import or require) cannot be armed. If the stop's file loads later, declare the stop in statically imported source; another line of the same function stays in that file and is refused again. Otherwise, declare the stop on another line of the same function. Then start a new run.`
   // A later stop is armed during the previous stop's pause, which its index names one-based.
   return stop.declaredStopIndex === 0
     ? `once the test file had loaded, ${TEST_UNBOUND_REST}`

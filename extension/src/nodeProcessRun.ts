@@ -896,7 +896,7 @@ export class NodeProcessRun {
       )
     }
     try {
-      await preparation.revalidateBeforeRelease?.(signal)
+      await this.revalidateBunNaturalExitWithinDeadline(preparation, signal)
     } catch (error) {
       this.markBunPreparationErrorIfLive()
       throw error
@@ -905,6 +905,41 @@ export class NodeProcessRun {
     this.released = true
     this.prepared = true
     await preparation.afterRelease()
+  }
+
+  /** Bounds post-exit Bun source revalidation on the run's clock with an abortable signal so a stalled filesystem check never hangs preparation or leaves history unclosed. */
+  private async revalidateBunNaturalExitWithinDeadline(
+    preparation: NodeProcessPreparation,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const revalidate = preparation.revalidateBeforeRelease
+    if (!revalidate) return
+    const revalidationAbort = new AbortController()
+    const abortFromParent = (): void => revalidationAbort.abort(signal.reason)
+    if (signal.aborted) revalidationAbort.abort(signal.reason)
+    else signal.addEventListener('abort', abortFromParent, { once: true })
+    let cancelTimer = (): void => undefined
+    const timeout = new Promise<never>((_, reject) => {
+      cancelTimer = this.clock.set(() => {
+        const error = this.stepFailed(
+          'revalidating script sources after the Bun script exited',
+          new Error(
+            `Revalidating the Bun script's sources did not finish within ${NODE_SERVER_STOP_DEADLINE_MS / 1000} s after the script exited.`,
+          ),
+        )
+        revalidationAbort.abort(error)
+        reject(error)
+      }, NODE_SERVER_STOP_DEADLINE_MS)
+    })
+    const work = revalidate(revalidationAbort.signal)
+    // Prevent an unhandled rejection if stalled revalidation settles after the deadline already lost the race.
+    work.catch(() => undefined)
+    try {
+      await Promise.race([work, timeout])
+    } finally {
+      cancelTimer()
+      signal.removeEventListener('abort', abortFromParent)
+    }
   }
 
   /** Reads an already-observed exit event or waits up to {@link NODE_SERVER_EXIT_SETTLE_MS} on the run's clock (aborted promptly on `signal`) for the process exit event after hold release. */
@@ -1221,6 +1256,8 @@ export class NodeProcessRun {
   ): Promise<void> {
     const debug = this.requireDebugger()
     const { pid, processGroup } = this.identityOf(server)
+    // Reject immediately if the run already aborted before awaiting the inspector endpoint.
+    signal.throwIfAborted()
     const endpoint = await this.step('waiting for the inspector endpoint', () =>
       server.inspectorEndpoint(signal),
     )
@@ -1962,25 +1999,29 @@ export class NodeProcessRun {
    * @throws The retryable `RUNTIME_FAILED` naming the owned pid or port that remains.
    */
   private async stopWithinDeadline(afterPreparation: boolean): Promise<void> {
+    let expired = false
+    const isExpired = (): boolean => expired
     let cancelDeadline = (): void => undefined
     const deadline = new Promise<never>((_, reject) => {
-      cancelDeadline = this.clock.set(
-        () => reject(this.remainingError()),
-        NODE_SERVER_STOP_DEADLINE_MS,
-      )
+      cancelDeadline = this.clock.set(() => {
+        expired = true
+        reject(this.remainingError())
+      }, NODE_SERVER_STOP_DEADLINE_MS)
     })
-    const work = this.releaseAfterPreparation(afterPreparation)
-    // The release goes on after a lost race; its later outcome is the next attempt's business.
+    const work = this.releaseAfterPreparation(afterPreparation, isExpired)
+    // The release goes on after a lost race; its later outcome is the next attempt's business, and `isExpired` prevents any expired attempt from sending a late signal.
     work.catch(() => undefined)
     try {
       await Promise.race([work, deadline])
     } catch (error) {
+      expired = true
       this.failedStops += 1
       this.notify()
       throw error instanceof StudyError
         ? error
         : this.stepFailed(`stopping the ${this.words.noun}`, error)
     } finally {
+      expired = true
       cancelDeadline()
     }
     this.currentLifecycle = 'stopped'
@@ -1995,21 +2036,22 @@ export class NodeProcessRun {
   /** Sends kill-first SIGKILL immediately when preparation is still in flight, waits briefly for preparation to unwind on the run's clock, releases owned resources, and re-sweeps if a stalled preparation settles later. */
   private async releaseAfterPreparation(
     afterPreparation: boolean,
+    isExpired: () => boolean,
   ): Promise<void> {
     let preKill = { countedAttempt: false, isRetry: false, preKilled: false }
     const inFlight = afterPreparation ? this.preparationInFlight : undefined
     if (inFlight) {
-      preKill = await this.preKillBeforeUnwind()
+      preKill = await this.preKillBeforeUnwind(isExpired)
       await this.waitForPreparationUnwind(inFlight, preKill.preKilled)
     } else if (afterPreparation && this.preparation) {
       // Preparation already settled: await the resolved promise to preserve the one-microtask turn boundary before reading late pause state in releaseOwned().
       await this.preparation.catch(() => undefined)
     }
-    await this.releaseOwned(preKill)
+    await this.releaseOwned(preKill, isExpired)
   }
 
   /** Sends kill-first `SIGKILL` ahead of preparation unwind, counting the release attempt beforehand so any failed kill or timeout marks the next stop a retry. */
-  private async preKillBeforeUnwind(): Promise<{
+  private async preKillBeforeUnwind(isExpired: () => boolean): Promise<{
     countedAttempt: boolean
     isRetry: boolean
     preKilled: boolean
@@ -2017,7 +2059,7 @@ export class NodeProcessRun {
     if (!this.killFirst || this.server?.processGroup === undefined)
       return { countedAttempt: false, isRetry: false, preKilled: false }
     const isRetry = this.releaseAttempts++ > 0 || this.groupSignalled
-    if (!(await this.maySignal(this.server, isRetry)))
+    if (!(await this.maySignalWithinAttempt(this.server, isRetry, isExpired)))
       return { countedAttempt: true, isRetry, preKilled: false }
     this.groupSignalled = true
     this.dependencies.signalGroup(this.server.processGroup, 'SIGKILL')
@@ -2088,11 +2130,14 @@ export class NodeProcessRun {
   /**
    * Releases everything the run owns: the process group (killed first while its request is under way or it is paused in the debugger, D14 v3; otherwise the debugger detaches, SIGTERM, SIGKILL by 5 s), the debug session, the orphan record and the owner's resources. A foreign listener on the port never keeps the run from stopping; the owner reports it apart.
    */
-  private async releaseOwned(options: {
-    countedAttempt: boolean
-    isRetry: boolean
-    preKilled: boolean
-  }): Promise<void> {
+  private async releaseOwned(
+    options: {
+      countedAttempt: boolean
+      isRetry: boolean
+      preKilled: boolean
+    },
+    isExpired: () => boolean,
+  ): Promise<void> {
     const server = this.server
     const wasSignalledBeforeThisRelease = this.groupSignalled
     const isRetry = options.countedAttempt
@@ -2105,6 +2150,7 @@ export class NodeProcessRun {
         isRetry,
         options.preKilled,
         wasSignalledBeforeThisRelease,
+        isExpired,
       )
     await this.debug?.release()
     await this.rememberingProcess?.catch(() => undefined)
@@ -2122,18 +2168,30 @@ export class NodeProcessRun {
     this.hooks.onReleased?.()
   }
 
+  /** Checks whether this stop attempt may signal the process group, withholding `SIGKILL` if an identity check resolves after the attempt's deadline expired. */
+  private async maySignalWithinAttempt(
+    server: OwnedNodeProcess,
+    checkRetry: boolean,
+    isExpired: () => boolean,
+  ): Promise<boolean> {
+    const needsIdentityCheck = checkRetry || this.exitedByItself(server)
+    if (needsIdentityCheck && isExpired()) return false
+    if (!(await this.maySignal(server, checkRetry))) return false
+    return !(needsIdentityCheck && isExpired())
+  }
+
   /** Kills the owned process group ahead of debugger detach when kill-first is active and the group was not already pre-killed during unwind. */
   private async killGroupBeforeDetach(
     server: OwnedNodeProcess,
     isRetry: boolean,
     preKilled: boolean,
     wasSignalledBeforeThisRelease: boolean,
+    isExpired: () => boolean,
   ): Promise<void> {
     if (this.debug?.hasUnreportedPause()) this.killFirst = true
     if (!this.killFirst || preKilled) return
-    if (
-      !(await this.maySignal(server, isRetry || wasSignalledBeforeThisRelease))
-    )
+    const checkRetry = isRetry || wasSignalledBeforeThisRelease
+    if (!(await this.maySignalWithinAttempt(server, checkRetry, isExpired)))
       return
     this.groupSignalled = true
     this.dependencies.signalGroup(server.processGroup!, 'SIGKILL')
@@ -2145,12 +2203,14 @@ export class NodeProcessRun {
     isRetry: boolean,
     preKilled: boolean,
     wasSignalledBeforeThisRelease: boolean,
+    isExpired: () => boolean,
   ): Promise<void> {
     await this.killGroupBeforeDetach(
       server,
       isRetry,
       preKilled,
       wasSignalledBeforeThisRelease,
+      isExpired,
     )
     const confirmFirst =
       isRetry ||

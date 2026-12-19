@@ -739,17 +739,22 @@ test('pre-release crash error masks sentinel CLI arguments in prepare rejection 
   } = {
     output: `Error: invalid input ${sentinel}\n`,
   }
+  const inspectorEntered = defer<void>()
   const baseServer = fakeServer(
     order,
     {
-      inspectorEndpoint: (signal) =>
-        new Promise((_resolve, reject) => {
+      inspectorEndpoint: (signal) => {
+        inspectorEntered.resolve()
+        if (signal?.aborted)
+          return Promise.reject(new Error('inspector aborted'))
+        return new Promise((_resolve, reject) => {
           signal?.addEventListener(
             'abort',
             () => reject(new Error('inspector aborted')),
             { once: true },
           )
-        }),
+        })
+      },
     },
     state,
   )
@@ -808,7 +813,7 @@ test('pre-release crash error masks sentinel CLI arguments in prepare rejection 
 
   // Act
   const preparing = run.prepare().catch((error: unknown) => error)
-  await settle()
+  await inspectorEntered.promise
   state.exit = { exitCode: 1, signal: null }
   exitEvent.resolve(state.exit)
   baseServer.exitNow(state.exit)

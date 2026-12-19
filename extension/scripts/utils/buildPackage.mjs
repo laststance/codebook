@@ -78,7 +78,30 @@ export async function buildPackage(
         },
         'Compiled metadata does not match package inputs.',
       )
-      const capturedInputs = new Map()
+      const createCapturePlugin = (captured) => ({
+        name: 'capture-bundle-inputs',
+        setup(builder) {
+          builder.onLoad(
+            { filter: /\.(?:[cm]?js|json)$/, namespace: 'file' },
+            async ({ path }) => {
+              const canonical = await realpath(path),
+                contents = await readFile(canonical)
+              const existing = captured.get(canonical)
+              if (existing && !existing.equals(contents))
+                throw new Error(
+                  `Bundle input changed between reads during packaging: ${canonical}`,
+                )
+              captured.set(canonical, contents)
+              return {
+                contents,
+                loader: path.endsWith('.json') ? 'json' : 'js',
+              }
+            },
+          )
+        },
+      })
+      const cjsCapturedInputs = new Map(),
+        esmCapturedInputs = new Map()
       // The options object is kept so the manifest records the target esbuild really received, not a second copy of the constant.
       const bundleOptions = {
         absWorkingDir: repository,
@@ -113,25 +136,7 @@ export async function buildPackage(
         metafile: true,
         write: false,
         logLevel: 'silent',
-        plugins: [
-          {
-            name: 'capture-bundle-inputs',
-            setup(builder) {
-              builder.onLoad(
-                { filter: /\.(?:[cm]?js|json)$/, namespace: 'file' },
-                async ({ path }) => {
-                  const canonical = await realpath(path),
-                    contents = await readFile(canonical)
-                  capturedInputs.set(canonical, contents)
-                  return {
-                    contents,
-                    loader: path.endsWith('.json') ? 'json' : 'js',
-                  }
-                },
-              )
-            },
-          },
-        ],
+        plugins: [createCapturePlugin(cjsCapturedInputs)],
         define: {
           'process.env.WS_NO_BUFFER_UTIL': '"1"',
           'process.env.WS_NO_UTF_8_VALIDATE': '"1"',
@@ -159,7 +164,7 @@ export async function buildPackage(
         metafile: true,
         write: false,
         logLevel: 'silent',
-        plugins: bundleOptions.plugins,
+        plugins: [createCapturePlugin(esmCapturedInputs)],
         define: bundleOptions.define,
       })
       assert.equal(
@@ -171,11 +176,10 @@ export async function buildPackage(
         inputs: { ...result.metafile.inputs, ...esmResult.metafile.inputs },
         outputs: { ...result.metafile.outputs, ...esmResult.metafile.outputs },
       }
-      const inventory = await inspectBundle(
-          combinedMetafile,
-          repository,
-          capturedInputs,
-        ),
+      const inventory = await inspectBundle(combinedMetafile, repository, [
+          cjsCapturedInputs,
+          esmCapturedInputs,
+        ]),
         files = new Map()
       const installedManifest = { ...developmentManifest }
       for (const key of [

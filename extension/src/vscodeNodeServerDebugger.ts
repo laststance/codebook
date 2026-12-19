@@ -221,9 +221,15 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     this.tracker = vscode.debug.registerDebugAdapterTrackerFactory('*', {
       createDebugAdapterTracker: (session) => {
         if (!this.owns(session)) return
-        // If release already started while `startDebugging` was in flight, stop the late session immediately instead of leaking it.
+        // If release already started while `startDebugging` was in flight, track the late session until stopDebugging succeeds or termination fires so failed stops remain retryable by cleanup.
         if (this.releaseBegun) {
-          void vscode.debug.stopDebugging(session)
+          this.active.set(session.id, session)
+          void Promise.resolve(vscode.debug.stopDebugging(session)).then(
+            () => {
+              this.active.delete(session.id)
+            },
+            () => undefined,
+          )
           return
         }
         this.active.set(session.id, session)
@@ -1663,7 +1669,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         input.onHoldReleaseDispatched,
         input.onHoldReleaseNotExecuted,
       )
-      if (releaseStatus === 'ended') return { outcome: 'ended' }
+      if (releaseStatus === 'ended') {
+        if (capture.firstStop) {
+          // A gate stop was already captured before the session/CDP ended: exit natural-exit mode and fail preparation rather than dropping the pause.
+          input.onGatePaused?.()
+          throw new Error(
+            'The debug session or CDP connection ended just as the Bun script entry gate paused.',
+          )
+        }
+        return { outcome: 'ended' }
+      }
       const awaited = await this.awaitFirstGateStopOrEnd(capture, gateSignal)
       if (awaited.kind === 'ended') return { outcome: 'ended' }
       // Notify immediately on gate capture (before stack/remove awaits) so the owner suspends runningTime and exits natural-exit mode.

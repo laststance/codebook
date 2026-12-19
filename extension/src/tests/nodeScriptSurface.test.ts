@@ -321,12 +321,15 @@ test('the node-script help samples parse with the live schema once their placeho
       configuration: Record<string, unknown>
     }
     const additionalStops = start.configuration['additionalStops']
+    const parsed = nodeScriptConfigSchema.safeParse(start.configuration)
     return {
       name,
       profile: start.profile,
-      success: nodeScriptConfigSchema.safeParse(start.configuration).success,
+      success: parsed.success,
       entry: start.configuration['entry'],
       packageRoot: start.configuration['packageRoot'],
+      loader: parsed.success ? parsed.data.loader : undefined,
+      args: parsed.success ? parsed.data.args : undefined,
       additionalStops: Array.isArray(additionalStops)
         ? additionalStops.length
         : 0,
@@ -340,6 +343,8 @@ test('the node-script help samples parse with the live schema once their placeho
       success: true,
       entry: 'scripts/check.mjs',
       packageRoot: undefined,
+      loader: 'node',
+      args: undefined,
       additionalStops: 0,
     },
     {
@@ -348,6 +353,8 @@ test('the node-script help samples parse with the live schema once their placeho
       success: true,
       entry: 'scripts/check.cjs',
       packageRoot: undefined,
+      loader: 'node',
+      args: undefined,
       additionalStops: 1,
     },
     {
@@ -356,6 +363,8 @@ test('the node-script help samples parse with the live schema once their placeho
       success: true,
       entry: 'run.mjs',
       packageRoot: 'examples/tool',
+      loader: 'node',
+      args: undefined,
       additionalStops: 0,
     },
     {
@@ -364,6 +373,8 @@ test('the node-script help samples parse with the live schema once their placeho
       success: true,
       entry: 'scripts/verify.mts',
       packageRoot: undefined,
+      loader: 'node',
+      args: ['--check'],
       additionalStops: 0,
     },
     {
@@ -372,6 +383,8 @@ test('the node-script help samples parse with the live schema once their placeho
       success: true,
       entry: 'scripts/check.ts',
       packageRoot: undefined,
+      loader: 'bun',
+      args: ['--format', 'json'],
       additionalStops: 0,
     },
   ])

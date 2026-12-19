@@ -785,6 +785,46 @@ test('package inspection rejects a CommonJS require-call import in the Bun scrip
   )
 })
 
+// Value: protects=per-bundle captured input ledgers so CJS and ESM bundle passes cannot silently record different bytes for a shared input file; fails_when=inspectBundle lets the second bundle pass overwrite an earlier bundle's captured bytes; why_new=Cycle 0185 CodeRabbit outside-diff finding on inspectBundle.mjs:122-128; seam=two per-bundle Maps passed to inspectBundle; no_claim=real esbuild file race
+test('package inspection rejects a shared input whose bytes differ between CJS and ESM bundle ledgers', async (context) => {
+  // Arrange
+  const fixture = await sourceFixture(context)
+  const sharedPath = join(
+    fixture.repository,
+    'extension/dist/runtimeSupport/bunScriptHold.js',
+  )
+  await mkdir(join(fixture.repository, 'extension/dist/runtimeSupport'), {
+    recursive: true,
+  })
+  const secondBytes = Buffer.from('export const version = 2;\n')
+  await writeFile(sharedPath, secondBytes)
+  const canonical = await realpath(sharedPath)
+  const cjsLedger = new Map([
+    [canonical, Buffer.from('export const version = 1;\n')],
+  ])
+  const esmLedger = new Map([[canonical, secondBytes]])
+  const metafile = {
+    inputs: {
+      'extension/dist/runtimeSupport/bunScriptHold.js': {
+        bytes: secondBytes.length,
+      },
+    },
+    outputs: {
+      'dist/extension.js': { imports: [{ path: 'vscode', external: true }] },
+      'dist/bunScriptBootstrap.mjs': {
+        imports: [
+          { path: 'node:inspector', kind: 'import-statement', external: true },
+        ],
+      },
+    },
+  }
+  // Act / Assert
+  await assert.rejects(
+    inspectBundle(metafile, fixture.repository, [cjsLedger, esmLedger]),
+    /Bundle input changed between bundle passes/,
+  )
+})
+
 // Value: protects=an `adapter: "bun-test"` test run, which preloads dist/bunTestBootstrap.js into the learner's `bun test`, where neither the editor's module nor the extension's dependencies exist; fails_when=the test bootstrap's bundle may import vscode or a package (or bun:test, which the bundle must read with process.getBuiltinModule), so every Bun test run fails before its inspector opens; why_new=Cycle 0156 Task 2 ships the test bootstrap as its own bundled entry; seam=a metafile written by the test; no_claim=that Bun runs the bootstrap (the real-Bun node-test tests do)
 test('package inspection rejects a non-built-in import in the Bun test bootstrap', async (context) => {
   // Arrange

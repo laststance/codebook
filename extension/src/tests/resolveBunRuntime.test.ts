@@ -15,6 +15,7 @@ import { StudyError } from '../errors'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import {
   resolveBunRuntime,
+  resolveBunScriptRuntime,
   runBunProgram,
   type RunBunProgram,
 } from '../utils/resolveBunRuntime'
@@ -187,6 +188,28 @@ test('a PATH bun that is not executable falls through to ~/.bun/bin', async () =
     version: '1.4.5',
   })
   assert.deepEqual(asked, ['bun', '/Users/learner/.bun/bin/bun'])
+})
+
+// Value: protects=a non-executable PATH bun with no ~/.bun/bin/bun fallback reports EACCES as bun-unusable instead of misclassifying it as bun-missing; fails_when=EACCES and ENOENT collapse into none/bun-missing; seam=scripted reader throwing EACCES on PATH and ENOENT on ~/.bun/bin/bun; no_claim=real OS file modes
+test('a PATH bun failing with EACCES and missing ~/.bun/bin/bun refuses as bun-unusable rather than bun-missing', async () => {
+  // Arrange
+  const asked: string[] = []
+  const runProgram: RunBunProgram = async (program) => {
+    asked.push(program)
+    if (program === 'bun')
+      throw Object.assign(new Error('spawn bun EACCES'), { code: 'EACCES' })
+    throw missingProgram()
+  }
+  // Act
+  const error = await refusalOf(
+    resolveBunScriptRuntime(runProgram, '/Users/learner'),
+  )
+  // Assert
+  assert.deepEqual(asked, ['bun', '/Users/learner/.bun/bin/bun'])
+  assert.equal(error.code, 'NODE_SCRIPT_SOURCE_REFUSED')
+  assert.equal(error.details?.reason, 'bun-unusable')
+  assert.match(error.message, /EACCES/)
+  assert.doesNotMatch(error.message, /no bun was found/)
 })
 
 // Value: protects=a Bun that exists but hangs or crashes is refused as not answering, and the lookup does not silently fall back to another Bun; fails_when=a timeout reads as missing and a different Bun runs, or the run launches on an unverified Bun; seam=a reader whose bun throws a timeout; no_claim=the real timeout length

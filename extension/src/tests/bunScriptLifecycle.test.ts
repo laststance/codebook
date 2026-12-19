@@ -21,6 +21,7 @@ import { createOwnedNodeScriptRun } from '../ownedNodeScriptRun'
 import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { BunScriptGateCdp } from '../utils/bunScriptEntryGate'
 import type { ProcessOutputEvent } from '../utils/captureProcessOutput'
 import type { NodeServerExit } from '../utils/launchNodeServer'
 
@@ -82,6 +83,7 @@ function createScriptedGateCdp(
     gateIds?: string[]
     failRemoveId?: string
     failReleaseWithDisconnect?: boolean
+    failReleaseAfterHook?: boolean
     onReleaseSent?: (
       emitPaused: (hitBreakpoints?: string[]) => void,
       emitResumed: () => void,
@@ -100,71 +102,76 @@ function createScriptedGateCdp(
   const emitResumed = (): void => {
     for (const listener of listeners.get('Debugger.resumed') ?? []) listener({})
   }
+  const cdp: BunScriptGateCdp = {
+    get closed(): boolean {
+      return closed
+    },
+    subscribe: async (events: string[]): Promise<void> => {
+      requests.push({ method: 'JsDebug.subscribe', params: { events } })
+    },
+    on: (method, listener): void => {
+      const set = listeners.get(method) ?? new Set()
+      set.add(listener as (params: unknown) => void)
+      listeners.set(method, set)
+    },
+    close: (): void => {
+      closed = true
+    },
+    requestQuietly: (async (method: string, params?: unknown) => {
+      requests.push({ method, params })
+      if (method === 'Debugger.setBreakpointByUrl') {
+        const breakpointId =
+          gateIds[nextGateIndex++] ?? `cdp-gate-${nextGateIndex}`
+        return { breakpointId, locations: [] }
+      }
+      if (method === 'Debugger.removeBreakpoint') {
+        const id = (params as { breakpointId?: string })?.breakpointId
+        if (options.failRemoveId && id === options.failRemoveId)
+          throw new Error('removeBreakpoint failed')
+        return {}
+      }
+      if (method === 'Runtime.evaluate') {
+        const expression = String(
+          (params as { expression?: string })?.expression ?? '',
+        )
+        if (
+          expression.includes("Object.hasOwn(hold, 'reached')") ||
+          expression.includes('?.reached === true')
+        )
+          return { result: { value: true } }
+        if (expression === 'process.cwd()')
+          return {
+            result: { value: options.workingFolder ?? EDITOR_WORKSPACE },
+          }
+        if (expression.includes('hold.release()')) {
+          if (options.failReleaseWithDisconnect) {
+            closed = true
+            throw new Error('CDP disconnected while releasing hold')
+          }
+          options.onReleaseSent?.(emitPaused, emitResumed)
+          if (options.failReleaseAfterHook) {
+            closed = true
+            throw new Error('CDP disconnected while releasing hold')
+          }
+          return {
+            result: {
+              value:
+                options.releaseResult === undefined
+                  ? true
+                  : options.releaseResult,
+            },
+          }
+        }
+      }
+      return {}
+    }) as BunScriptGateCdp['requestQuietly'],
+  }
   return {
     requests,
     emitPaused,
     emitResumed,
     isClosed: () => closed,
-    cdp: {
-      get closed(): boolean {
-        return closed
-      },
-      subscribe: async (events: string[]): Promise<void> => {
-        requests.push({ method: 'JsDebug.subscribe', params: { events } })
-      },
-      on: (method: string, listener: (params: unknown) => void): void => {
-        const set = listeners.get(method) ?? new Set()
-        set.add(listener)
-        listeners.set(method, set)
-      },
-      close: (): void => {
-        closed = true
-      },
-      requestQuietly: async (method: string, params?: unknown) => {
-        requests.push({ method, params })
-        if (method === 'Debugger.setBreakpointByUrl') {
-          const breakpointId =
-            gateIds[nextGateIndex++] ?? `cdp-gate-${nextGateIndex}`
-          return { breakpointId, locations: [] }
-        }
-        if (method === 'Debugger.removeBreakpoint') {
-          const id = (params as { breakpointId?: string })?.breakpointId
-          if (options.failRemoveId && id === options.failRemoveId)
-            throw new Error('removeBreakpoint failed')
-          return {}
-        }
-        if (method === 'Runtime.evaluate') {
-          const expression = String(
-            (params as { expression?: string })?.expression ?? '',
-          )
-          if (
-            expression.includes("Object.hasOwn(hold, 'reached')") ||
-            expression.includes('?.reached === true')
-          )
-            return { result: { value: true } }
-          if (expression === 'process.cwd()')
-            return {
-              result: { value: options.workingFolder ?? EDITOR_WORKSPACE },
-            }
-          if (expression.includes('hold.release()')) {
-            if (options.failReleaseWithDisconnect) {
-              closed = true
-              throw new Error('CDP disconnected while releasing hold')
-            }
-            options.onReleaseSent?.(emitPaused, emitResumed)
-            return {
-              result: {
-                value:
-                  options.releaseResult === undefined
-                    ? true
-                    : options.releaseResult,
-              },
-            }
-          }
-        }
-        return {}
-      },
-    },
+    cdp,
   }
 }
 
@@ -206,6 +213,7 @@ function createBunScriptRunHarness(
     ) => Promise<void>
     resolveStopsImpl?: () => Promise<NodeServerStopTarget[]>
     readProcessStartImpl?: () => Promise<string | undefined>
+    keepGroupAliveOnSigkill?: boolean
     readProcessCwdImpl?: () => Promise<string | undefined>
     rememberProcessImpl?: () => Promise<void>
     createDebuggerImpl?: (input: NodeServerDebuggerInput) => NodeServerDebugger
@@ -432,7 +440,8 @@ function createBunScriptRunHarness(
       },
       signalGroup: (_group, signal) => {
         order.push(`signal:${signal}`)
-        if (signal === 'SIGKILL') groupAlive = false
+        if (signal === 'SIGKILL' && !options.keepGroupAliveOnSigkill)
+          groupAlive = false
       },
       isGroupGone: () => !groupAlive,
       isProcessGone: () => !groupAlive,
@@ -1043,13 +1052,18 @@ test('[P2] pre-release source revalidation refuses with SOURCE_CHANGED if cited 
   assert.ok(harness.order.includes('signal:SIGKILL'))
 })
 
-// Value: protects=[P0] awaitFirstGateStopOrEnd captures the exact post-release stop even if earlier sessionStops were spliced out before release; fails_when=sessionStops length shrinkage makes prepareBunScriptGate miss the gate stop; seam=VscodeNodeServerDebugger + editorHarness; no_claim=Bun inspector
+// Value: protects=[P0] awaitFirstGateStopOrEnd captures the exact post-release stop even if an earlier stop present when prepareBunScriptGate captured its baseline is resumed and spliced out before the gate stop arrives; fails_when=sessionStops length shrinkage makes prepareBunScriptGate miss the gate stop; seam=VscodeNodeServerDebugger + editorHarness; no_claim=Bun inspector
 test('[P0] VscodeNodeServerDebugger captures the gate pause even after an earlier Bun stop is resumed and spliced', async () => {
   // Arrange
   let editorRef: Awaited<ReturnType<typeof editorHarness>> | undefined
+  let finishEarlier:
+    | ((answer?: { rejected?: boolean; allThreadsContinued?: boolean }) => void)
+    | undefined
   const fakeCdp = createScriptedGateCdp({
     onReleaseSent: (emitPaused) => {
       queueMicrotask(() => {
+        // Splice out the pre-existing stop AFTER prepareBunScriptGate captured its baseline and BEFORE emitting the gate stop.
+        finishEarlier?.({ allThreadsContinued: true })
         emitPaused(['cdp-gate-1'])
         editorRef?.adapter.stop('breakpoint', undefined, {
           file: STOP_FILE,
@@ -1075,10 +1089,9 @@ test('[P0] VscodeNodeServerDebugger captures the gate pause even after an earlie
     bunScriptMode: true,
     signal: AbortSignal.timeout(5_000),
   })
-  // Simulate an earlier pause arriving and then resuming (splicing sessionStops) right before the gate pause.
+  // Queue an earlier pause BEFORE prepareBunScriptGate so its baseline observes length 1, then splice it out inside onReleaseSent.
   editor.adapter.stop('breakpoint', undefined, { file: STOP_FILE, line: 99 }, 1)
-  const finishEarlier = editor.adapter.learnerSendsContinue(1)
-  finishEarlier({ allThreadsContinued: true })
+  finishEarlier = editor.adapter.learnerSendsContinue(1)
 
   // Act
   const outcome = await debug.prepareBunScriptGate!({
@@ -1305,8 +1318,8 @@ test('[P1] closed entry disk hash drift is refused with SOURCE_CHANGED before ho
   const helperText = 'export function compute() { return 1 }\n'
   await writeFile(entryPath, originalEntry)
   await writeFile(helperPath, helperText)
+  let gateEntered = false
   let holdDispatched = false
-  let revalidatedCount = 0
   const harness = createBunScriptRunHarness({
     workspace: tempWs,
     entryRelative: 'entry.ts',
@@ -1327,24 +1340,21 @@ test('[P1] closed entry disk hash drift is refused with SOURCE_CHANGED before ho
         lineCount: 1,
       },
     ],
-    resolveStopsImpl: async () => {
-      revalidatedCount += 1
-      // After initial launch resolution, overwrite closed entry.ts on disk before beforeHoldRelease revalidates.
-      if (revalidatedCount === 3)
-        await writeFile(entryPath, 'console.log("MODIFIED_ENTRY")\n')
-      return [
-        {
-          declaredStopIndex: 0,
-          path: 'helper.ts',
-          file: helperPath,
-          line: 1,
-          column: 1,
-          hash: VALID_HASH,
-          inspections: [{ path: 'result', mode: 'value', required: true }],
-        },
-      ]
-    },
+    resolveStopsImpl: async () => [
+      {
+        declaredStopIndex: 0,
+        path: 'helper.ts',
+        file: helperPath,
+        line: 1,
+        column: 1,
+        hash: VALID_HASH,
+        inspections: [{ path: 'result', mode: 'value', required: true }],
+      },
+    ],
     prepareGate: async (input) => {
+      gateEntered = true
+      // Overwrite closed entry.ts right before the final beforeHoldRelease revalidation inside prepareGate.
+      await writeFile(entryPath, 'console.log("MODIFIED_ENTRY")\n')
       await input.beforeHoldRelease?.(input.signal)
       holdDispatched = true
       input.onHoldReleaseDispatched()
@@ -1356,6 +1366,7 @@ test('[P1] closed entry disk hash drift is refused with SOURCE_CHANGED before ho
   const failure = await harness.run.prepare().catch((error: unknown) => error)
 
   // Assert
+  assert.equal(gateEntered, true)
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.code, 'SOURCE_CHANGED')
   assert.match(failure.message, /entry\.ts changed on disk/)
@@ -1418,14 +1429,15 @@ test('[P1] VscodeNodeServerDebugger refuses releaseBunScriptGate after DAP termi
   await debug.release()
 })
 
-// Value: protects=[P1] slow startDebugging (>25 ms) retains tracker until pending attach settles so stop() stops the late-created session cleanly; fails_when=releaseOwned disposes tracker early and leaks the late pwa-node session; seam=VscodeNodeServerDebugger + editorHarness; no_claim=VS Code internal startDebugging queue
+// Value: protects=[P1] slow startDebugging (>25 ms) retains tracker until pending attach settles, stops late-created target session by ID, and retries on subsequent release if stopDebugging rejects; fails_when=releaseOwned disposes tracker early, drops late target session, or leaks rejected stopDebugging; seam=VscodeNodeServerDebugger + editorHarness(startDebuggingGate, allowLateTargetAfterRootStop); no_claim=VS Code internal startDebugging queue
 test('[P1] VscodeNodeServerDebugger retains tracker while startDebugging is pending and stops late session on release', async () => {
-  // Arrange
+  // Arrange 1 — release() completes before startDebugging resolves; late target child session arrives and is stopped by ID.
   const startGate = defer<void>()
   const editor = await editorHarness({
     noAutomaticStop: true,
     noEntryPause: true,
     startDebuggingGate: startGate.promise,
+    allowLateTargetAfterRootStop: true,
   })
   const { debug } = editor.createDebugger(TWO_STOPS)
   const attachAbort = new AbortController()
@@ -1441,15 +1453,57 @@ test('[P1] VscodeNodeServerDebugger retains tracker while startDebugging is pend
     })
     .catch((error: unknown) => error)
 
-  // Act — release() completes while startDebugging is still pending, then startDebugging resolves and creates the late session.
+  // Act 1
   attachAbort.abort()
   await debug.release()
   startGate.resolve()
   const attachError = await attaching
 
-  // Assert — attach rejected cleanly and the late session was immediately stopped.
+  // Assert 1 — target child was created and stopped by its exact session ID (not only root session).
   assert.ok(attachError instanceof Error)
-  assert.ok(editor.stoppedSessionIds.length >= 1)
+  assert.ok(editor.childStartedAt !== undefined)
+  assert.ok(editor.stoppedSessionIds.includes(editor.session.id))
+
+  // Arrange 2 — late target session whose immediate stopDebugging and attach-cleanup stopDebugging both reject stays tracked so a follow-up release() retries it with no unhandled rejection.
+  const retryGate = defer<void>()
+  const retryEditor = await editorHarness({
+    noAutomaticStop: true,
+    noEntryPause: true,
+    startDebuggingGate: retryGate.promise,
+    allowLateTargetAfterRootStop: true,
+    stopFailures: 2,
+  })
+  const { debug: retryDebug } = retryEditor.createDebugger(TWO_STOPS)
+  const retryAbort = new AbortController()
+  const retryAttaching = retryDebug
+    .attach({
+      endpoint: 'ws://127.0.0.1:9229/slow-attach-retry',
+      packageRoot: EDITOR_WORKSPACE,
+      pid: 4242,
+      processGroup: 4242,
+      runtime: 'bun',
+      bunScriptMode: true,
+      signal: retryAbort.signal,
+    })
+    .catch((error: unknown) => error)
+
+  // Act 2
+  retryAbort.abort()
+  await retryDebug.release()
+  retryGate.resolve()
+  await retryAttaching
+  await new Promise((resolve) => setImmediate(resolve))
+  const stopsBeforeRetry = retryEditor.stoppedSessionIds.filter(
+    (id) => id === retryEditor.session.id,
+  ).length
+  await retryDebug.release()
+  const stopsAfterRetry = retryEditor.stoppedSessionIds.filter(
+    (id) => id === retryEditor.session.id,
+  ).length
+
+  // Assert 2 — tracked late session was attempted on arrival, retried on attach cleanup, and retried again by release().
+  assert.equal(stopsBeforeRetry, 2)
+  assert.equal(stopsAfterRetry, 3)
 })
 
 // Value: protects=[P1]/[P2] external stop() arriving during armStopsAtBunScriptGate or releaseBunScriptGate ends cleanly as state stopped with end.kind stopped and NO spurious RUNTIME_FAILED; fails_when=preserveBunPreparationError records abort as RUNTIME_FAILED; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=OS SIGKILL
@@ -1541,15 +1595,17 @@ test('[P2] zero-arg Bun runs omit knownValues output buffering while keeping bun
   assert.equal(request?.dropInspectorLines, true)
 })
 
-// Value: protects=[P1] heldPause.path and node-server.learner-paused.path mask synthetic sourceURL exfiltration of CLI args or bunScriptHoldToken while keeping cited repository paths intact; fails_when=raw arg or hold token leaks via sourceURL; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=V8 sourceURL parsing
+// Value: protects=[P1] heldPause.path and node-server.learner-paused.path mask synthetic sourceURL exfiltration of CLI args or bunScriptHoldToken while keeping repository paths intact even when a short CLI arg overlaps the path; fails_when=raw arg or hold token leaks via sourceURL, or short arg corrupts repo path; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=V8 sourceURL parsing
 test('[P1] heldPause.path and learner-paused event mask synthetic sourceURL secrets while preserving cited repository paths', async () => {
-  // Arrange
+  // Arrange — include both a secret arg and a 1-char arg (`s`) overlapping `src/other.ts`.
   const secretArg = 'top-secret-arg-val'
-  const harness = createBunScriptRunHarness({ args: ['--token', secretArg] })
+  const harness = createBunScriptRunHarness({
+    args: ['--token', secretArg, '--mode', 's'],
+  })
   await harness.run.prepare()
   const holdToken = String(harness.launchRequest()?.bunScriptHoldToken ?? '')
 
-  // Act — emit a synthetic sourceURL pause carrying both secretArg and holdToken, then an uncited repository path under 1-char CLI arg.
+  // Act — emit a synthetic sourceURL pause carrying both secretArg and holdToken, then a repository path overlapping the 1-char arg `s`.
   harness.handlers()?.onPause({
     token: 10,
     sessionId: 's1',
@@ -1576,12 +1632,25 @@ test('[P1] heldPause.path and learner-paused event mask synthetic sourceURL secr
   // Assert
   assert.equal(leakedView.heldPause?.path?.includes(secretArg), false)
   assert.equal(leakedView.heldPause?.path?.includes(holdToken), false)
+  assert.ok(leakedView.heldPause?.path?.includes('[masked]'))
   assert.equal(uncitedRepoView.heldPause?.path, 'src/other.ts')
   const learnerEvents = harness.events.filter(
     (event) => event.type === 'node-server.learner-paused',
   )
+  assert.equal(learnerEvents.length, 2)
+  const syntheticEventPath = (
+    learnerEvents[0]?.detail as { path?: string } | undefined
+  )?.path
+  assert.ok(
+    syntheticEventPath && syntheticEventPath.includes('[masked]'),
+    `expected masked synthetic path in learner-paused event, got ${String(syntheticEventPath)}`,
+  )
   assert.equal(JSON.stringify(learnerEvents).includes(secretArg), false)
   assert.equal(JSON.stringify(learnerEvents).includes(holdToken), false)
+  assert.equal(
+    (learnerEvents[1]?.detail as { path?: string } | undefined)?.path,
+    'src/other.ts',
+  )
 })
 
 // Value: protects=[P1] OS working-folder mismatch via readProcessCwd refuses Bun hold release even if JS process.cwd() is spoofed, and finishBunScriptNaturalExitAfterHold revalidates sources before accepting a clean exit; fails_when=spoofed process.cwd() or TOCTOU symlink swap completes cleanly; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=OS lsof/procfs
@@ -1815,20 +1884,32 @@ test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect
     await debug.release()
   }
 
-  // Case 4: Integrated OwnedNodeScriptRun + real VscodeNodeServerDebugger promotes gate pause at declared stop, captures it from real disk source, and continues it.
+  // Case 4: Integrated OwnedNodeScriptRun + real VscodeNodeServerDebugger promotes gate pause at declared stop 0 (observing already-initialized `input = 21` before line 14 runs), continues, and captures `result = 42` at stop 1 on line 15 after initialization.
   {
     codebookStopLedger.reset()
     const tempWs = await realpath(
       await mkdtemp(join(tmpdir(), 'codebook-bun-integrated-')),
     )
     const realEntry = join(tempWs, 'run.ts')
-    const realText = Array.from({ length: 20 }, (_, i) =>
-      i === 13 ? '  const result = 42' : `// line ${i + 1}`,
-    ).join('\n')
+    const realText = Array.from({ length: 20 }, (_, i) => {
+      if (i === 12) return '  const input = 21'
+      if (i === 13) return '  const result = input * 2'
+      if (i === 14) return '  return result'
+      return `// line ${i + 1}`
+    }).join('\n')
     const realHash = sha256(realText)
     await writeFile(realEntry, realText)
     try {
       let editorRef: Awaited<ReturnType<typeof editorHarness>> | undefined
+      let resultInitialized = false
+      const closureVariables = [
+        {
+          name: 'input',
+          value: '21',
+          type: 'number',
+          variablesReference: 0,
+        },
+      ]
       const fakeCdp = createScriptedGateCdp({
         workingFolder: tempWs,
         onReleaseSent: (emitPaused) => {
@@ -1853,21 +1934,20 @@ test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect
             { name: 'Closure', variablesReference: 10, expensive: false },
           ],
           variables: {
-            10: [
-              {
-                name: 'result',
-                value: '42',
-                type: 'number',
-                variablesReference: 0,
-              },
-            ],
+            10: closureVariables,
           },
         },
-        evaluateAnswer: () => ({
-          result: '42',
-          type: 'number',
-          variablesReference: 0,
-        }),
+        evaluateAnswer: (arguments_) => {
+          const expression = String(
+            (arguments_ as { expression?: unknown } | undefined)?.expression ??
+              '',
+          )
+          if (expression.includes('input'))
+            return { result: '21', type: 'number', variablesReference: 0 }
+          if (expression.includes('result') && resultInitialized)
+            return { result: '42', type: 'number', variablesReference: 0 }
+          throw new Error('ReferenceError: Cannot access before initialization')
+        },
       })
       editorRef = editor
       const harness = createBunScriptRunHarness({
@@ -1894,6 +1974,15 @@ test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect
             line: 14,
             column: 3,
             hash: realHash,
+            inspections: [{ path: 'input', mode: 'value', required: true }],
+          },
+          {
+            declaredStopIndex: 1,
+            path: 'run.ts',
+            file: realEntry,
+            line: 15,
+            column: 3,
+            hash: realHash,
             inspections: [{ path: 'result', mode: 'value', required: true }],
           },
         ],
@@ -1909,7 +1998,7 @@ test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect
       )
       const pause = harness.run.view().pause!
       assert.equal(pause.declaredStopIndex, 0)
-      assert.equal(harness.run.view().captures[0]?.facts['value:result'], '42')
+      assert.equal(harness.run.view().captures[0]?.facts['value:input'], '21')
       await harness.run.continue({
         sessionId: pause.sessionId,
         threadId: pause.threadId,
@@ -1918,6 +2007,31 @@ test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect
       assert.ok(
         editor.requests.some((request) => request.command === 'continue'),
       )
+      // After line 14 executes, `result` is initialized in scope before declared stop 1 on line 15 arrives.
+      resultInitialized = true
+      closureVariables.push({
+        name: 'result',
+        value: '42',
+        type: 'number',
+        variablesReference: 0,
+      })
+      editor.adapter.stop(
+        'breakpoint',
+        [8],
+        { file: realEntry, line: 15, column: 3 },
+        1,
+      )
+      await waitUntil(
+        () =>
+          harness.run.view().captures.length >= 2 && harness.run.view().pause
+            ? true
+            : undefined,
+        'post-initialization declared stop 1 captured',
+        2_000,
+        AbortSignal.timeout(2_000),
+      )
+      assert.equal(harness.run.view().pause?.declaredStopIndex, 1)
+      assert.equal(harness.run.view().captures[1]?.facts['value:result'], '42')
       await harness.run.stop()
     } finally {
       await removeTestFolder(tempWs)
@@ -2010,4 +2124,220 @@ test('[P2] filesystem error during post-exit Bun source revalidation rejects pre
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.code, 'RUNTIME_FAILED')
   assert.match(failure.message, /EISDIR/)
+})
+
+// Value: protects=an expired retried stop attempt whose process-identity read settles after NODE_SERVER_STOP_DEADLINE_MS never sends a late SIGKILL from preKillBeforeUnwind or killGroupBeforeDetach; fails_when=expired stop attempt still signals processGroup after returning failure; why_new=Cycle 0185 CodeRabbit Major on nodeProcessRun.ts:2023,2139; seam=OwnedNodeScriptRun + NodeProcessRun with gated readProcessStart; no_claim=real OS process signalling
+test('[P1] expired retried stop attempt never sends SIGKILL after its deadline fires', async () => {
+  // Case 1: `preKillBeforeUnwind` during wedged preparation.
+  {
+    let startReadCount = 0
+    let unblockRetriedStartRead:
+      ((value: string | undefined) => void) | undefined
+    const gateEntered = defer<void>()
+    const gateHeld = defer<void>()
+    const retriedStartReadEntered = defer<void>()
+    const harness = createBunScriptRunHarness({
+      failCloseOnce: true,
+      keepGroupAliveOnSigkill: true,
+      prepareGate: async () => {
+        gateEntered.resolve()
+        await gateHeld.promise
+        return { outcome: 'paused' }
+      },
+      readProcessStartImpl: async () => {
+        startReadCount += 1
+        if (startReadCount === 1) return 'start-1'
+        retriedStartReadEntered.resolve()
+        return await new Promise<string | undefined>((resolve) => {
+          unblockRetriedStartRead = resolve
+        })
+      },
+    })
+    const preparing = harness.run.prepare().catch(() => undefined)
+    await gateEntered.promise
+    // First stop sends pre-kill SIGKILL, unwinds in 25 ms, and fails in close() (`failCloseOnce`).
+    const firstStop = harness.run.stop().catch((error: unknown) => error)
+    await new Promise((resolve) => setImmediate(resolve))
+    harness.clock.advance(25)
+    const firstFailure = await firstStop
+    assert.ok(firstFailure instanceof StudyError)
+    const sigkillsBeforeRetry = harness.order.filter(
+      (entry) => entry === 'signal:SIGKILL',
+    ).length
+    assert.equal(sigkillsBeforeRetry, 1)
+
+    // Act — retried stop blocks in `preKillBeforeUnwind`'s `maySignal`, then expires at 10 s before `readProcessStart` settles.
+    const secondStop = harness.run.stop().catch((error: unknown) => error)
+    await retriedStartReadEntered.promise
+    harness.clock.advance(10_000)
+    const secondFailure = await secondStop
+    assert.ok(secondFailure instanceof StudyError)
+    unblockRetriedStartRead?.('start-1')
+    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setImmediate(resolve))
+
+    // Assert — expired attempt sends zero late SIGKILL.
+    assert.equal(
+      harness.order.filter((entry) => entry === 'signal:SIGKILL').length,
+      sigkillsBeforeRetry,
+    )
+    gateHeld.resolve()
+    await preparing
+  }
+
+  // Case 2: `killGroupBeforeDetach` on a prepared paused run.
+  {
+    let startReadCount = 0
+    let unblockRetriedStartRead:
+      ((value: string | undefined) => void) | undefined
+    const retriedStartReadEntered = defer<void>()
+    const harness = createBunScriptRunHarness({
+      failCloseOnce: true,
+      keepGroupAliveOnSigkill: true,
+      readProcessStartImpl: async () => {
+        startReadCount += 1
+        if (startReadCount === 1) return 'start-1'
+        retriedStartReadEntered.resolve()
+        return await new Promise<string | undefined>((resolve) => {
+          unblockRetriedStartRead = resolve
+        })
+      },
+    })
+    await harness.run.prepare()
+    // Pause the prepared run so `killFirst` is active on Stop.
+    harness.handlers()?.onPause({
+      token: 1,
+      sessionId: 's1',
+      threadId: 1,
+      reason: 'breakpoint',
+      location: { path: 'scripts/run.ts', line: 5 },
+    })
+    const firstFailure = await harness.run
+      .stop()
+      .catch((error: unknown) => error)
+    assert.ok(firstFailure instanceof StudyError)
+    const sigkillsBeforeRetry = harness.order.filter(
+      (entry) => entry === 'signal:SIGKILL',
+    ).length
+    assert.equal(sigkillsBeforeRetry, 1)
+
+    // Act — retried stop blocks in `killGroupBeforeDetach`'s `maySignal`, then expires at 10 s before `readProcessStart` settles.
+    const secondStop = harness.run.stop().catch((error: unknown) => error)
+    await retriedStartReadEntered.promise
+    harness.clock.advance(10_000)
+    const secondFailure = await secondStop
+    assert.ok(secondFailure instanceof StudyError)
+    unblockRetriedStartRead?.('start-1')
+    await new Promise((resolve) => setImmediate(resolve))
+    await new Promise((resolve) => setImmediate(resolve))
+
+    // Assert — expired attempt sends zero late SIGKILL.
+    assert.equal(
+      harness.order.filter((entry) => entry === 'signal:SIGKILL').length,
+      sigkillsBeforeRetry,
+    )
+  }
+})
+
+// Value: protects=post-natural-exit source revalidation in finishBunScriptNaturalExitAfterHold is bounded on the run's clock and aborts cleanly instead of hanging indefinitely after watchExit stops runningTime; fails_when=cancelTimers clears the only deadline and stalled revalidatePreparedSources never settles; why_new=Cycle 0185 CodeRabbit PRRT_kwDOUfzkCc7GfbSM; seam=OwnedNodeScriptRun + NodeProcessRun with stalled resolveStops on post-exit revalidation; no_claim=OS filesystem hangs
+test('[P1] stalled post-natural-exit Bun source revalidation aborts at its deadline and reports failure', async () => {
+  // Arrange
+  let stopResolves = 0
+  const postExitRevalidationEntered = defer<void>()
+  let harnessRef: ReturnType<typeof createBunScriptRunHarness> | undefined
+  const harness = createBunScriptRunHarness({
+    resolveStopsImpl: async () => {
+      stopResolves += 1
+      if (stopResolves >= 5) {
+        postExitRevalidationEntered.resolve()
+        return await new Promise(() => undefined)
+      }
+      return [
+        {
+          declaredStopIndex: 0,
+          path: 'scripts/run.ts',
+          file: ENTRY_FILE,
+          line: 5,
+          column: 1,
+          hash: VALID_HASH,
+          inspections: [{ path: 'result', mode: 'value', required: true }],
+        },
+      ]
+    },
+    prepareGate: async (input) => {
+      await input.beforeHoldRelease?.(input.signal)
+      input.onHoldReleaseDispatched()
+      harnessRef?.exits({ exitCode: 0, signal: null })
+      return { outcome: 'ended' }
+    },
+  })
+  harnessRef = harness
+
+  // Act
+  const preparing = harness.run.prepare().catch((error: unknown) => error)
+  await postExitRevalidationEntered.promise
+  harness.clock.advance(10_000)
+  const failure = await preparing
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'RUNTIME_FAILED')
+  assert.equal(failure.details?.sideEffects, 'unknown')
+  assert.match(
+    failure.message,
+    /Revalidating the Bun script's sources did not finish/,
+  )
+})
+
+// Value: protects=prepareBunScriptGate never drops an already-captured gate pause as natural exit when dispatchBunScriptHoldRelease returns ended due to concurrent CDP close/session end; fails_when=releaseStatus === 'ended' short-circuits before checking capture.firstStop; why_new=Cycle 0185 CodeRabbit TLA+ finding PRRT_kwDOUfzkCc7Gfay0; seam=VscodeNodeServerDebugger + editorHarness; no_claim=real Bun CDP disconnect race
+test('[P1] prepareBunScriptGate fails explicitly instead of returning ended when a gate stop was captured before CDP closed', async () => {
+  // Arrange
+  let editorRef: Awaited<ReturnType<typeof editorHarness>> | undefined
+  let gatePausedNotified = false
+  const racingCdp = createScriptedGateCdp({
+    failReleaseAfterHook: true,
+    onReleaseSent: (emitPaused) => {
+      // Deliver the DAP gate stop BEFORE the hold-release evaluate rejects with CDP disconnect.
+      emitPaused(['cdp-gate-1'])
+      editorRef?.adapter.stop(
+        'breakpoint',
+        undefined,
+        { file: STOP_FILE, line: 1, column: 1 },
+        1,
+      )
+    },
+  })
+  const editor = await editorHarness({
+    noAutomaticStop: true,
+    noEntryPause: true,
+    cdp: racingCdp.cdp,
+  })
+  editorRef = editor
+  const { debug } = editor.createDebugger(TWO_STOPS)
+  await debug.attach({
+    endpoint: 'ws://127.0.0.1:9229/gate-capture-ended-race',
+    packageRoot: EDITOR_WORKSPACE,
+    pid: 4242,
+    processGroup: 4242,
+    runtime: 'bun',
+    bunScriptMode: true,
+    signal: AbortSignal.timeout(5_000),
+  })
+
+  // Act / Assert — must NOT return `{ outcome: 'ended' }`; must mark gate paused and reject explicitly.
+  await assert.rejects(
+    debug.prepareBunScriptGate!({
+      holdToken: SAMPLE_HOLD_ID,
+      entryFile: STOP_FILE,
+      stopFiles: [STOP_FILE],
+      signal: AbortSignal.timeout(5_000),
+      onHoldReleaseDispatched: () => undefined,
+      onGatePaused: () => {
+        gatePausedNotified = true
+      },
+    }),
+    /ended just as the Bun script entry gate paused/,
+  )
+  assert.equal(gatePausedNotified, true)
+  await debug.release()
 })

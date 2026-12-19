@@ -5,6 +5,7 @@ import type * as vscode from 'vscode'
 
 import type { NodeServerDebuggerInput } from '../../nodeServerDebugger'
 import { awaitResponse } from '../../runtimeSupport/utils/awaitResponse'
+import type { BunScriptGateCdp } from '../../utils/bunScriptEntryGate'
 import type * as DebuggerModule from '../../vscodeNodeServerDebugger'
 
 import { bindingWithStandIns } from './bindingWithStandIns'
@@ -57,6 +58,8 @@ export async function editorHarness(
     readDeadlineMs?: number
     /** Holds `startDebugging` before root/target session creation until the test settles it, modelling a slow VS Code attach. */
     startDebuggingGate?: Promise<void>
+    /** Allows the target child session to arrive even after `stopDebugging(rootSession)` already ran, modelling a child spawned before VS Code processed the root stop. */
+    allowLateTargetAfterRootStop?: boolean
     /** Holds every `stopDebugging` call until the test settles it, so a release stays under way. */
     stopGate?: Promise<void>
     documents?: Array<{
@@ -87,12 +90,7 @@ export async function editorHarness(
     /** Runs the real {@link bindOwnedNodeTestDebugSession} in place of the binding stand-in, with the bound of one attempt's wait for a proxy answer shortened to `boundMs`, while the target answers each `requestCDPProxy` `answerDelayMs` after it was asked, as a busy js-debug does; each answer names its request's number in its path (`/proxy-1` first). The CDP connection and the inspector's identity read stay stand-ins, and the address of each connection is kept in `proxyConnections`. */
     lateProxyAnswers?: { boundMs: number; answerDelayMs: number }
     /** Optional fake CDP proxy connection returned by the binding stand-in so Bun script entry-gate tests can drive CDP requests and `Debugger.paused` events directly against `VscodeNodeServerDebugger`. */
-    cdp?: {
-      requestQuietly(method: string, params?: unknown): Promise<unknown>
-      subscribe(events: string[]): Promise<void>
-      on(method: string, listener: (params: unknown) => void): void
-      close(): void
-    }
+    cdp?: BunScriptGateCdp
   } = {},
 ) {
   const calls: string[] = []
@@ -383,8 +381,8 @@ export async function editorHarness(
         // js-debug announces its root first; the root has no target and its adapter is never read.
         await trackerFactory?.createDebugAdapterTracker(rootSession)
         const startTarget = async (): Promise<void> => {
-          // A stop that came first leaves nothing to start.
-          if (runStopped) return
+          // A stop that came first leaves nothing to start unless the test explicitly models a late target racing root stop.
+          if (runStopped && !options.allowLateTargetAfterRootStop) return
           childStartedAt = Date.now()
           tracker =
             (await trackerFactory?.createDebugAdapterTracker(session)) ??

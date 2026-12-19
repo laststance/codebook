@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -158,7 +158,14 @@ async function verifyBootstrapArtifactUnderRealBun(
   const cdp = await Cdp.connect(endpoint, () => undefined)
   context.after(() => cdp.close())
 
-  // Mirror js-debug attach: Runtime.enable + Runtime.runIfWaitingForDebugger succeed cleanly while top-level await keeps <entry> unparsed.
+  // Track Debugger.scriptParsed from before hold release so we prove `<entry>` is unparsed before release and parsed only after release.
+  const parsedScriptUrls: string[] = []
+  cdp.on('Debugger.scriptParsed', (event) => {
+    if (event.url) parsedScriptUrls.push(event.url)
+  })
+
+  // Mirror js-debug attach: Debugger.enable + Runtime.enable + Runtime.runIfWaitingForDebugger succeed cleanly while top-level await keeps <entry> unparsed.
+  await cdp.requestQuietly('Debugger.enable', undefined)
   await cdp.requestQuietly('Runtime.enable', undefined)
   await cdp.requestQuietly('Runtime.runIfWaitingForDebugger', undefined)
 
@@ -176,7 +183,12 @@ async function verifyBootstrapArtifactUnderRealBun(
     AbortSignal.timeout(BUN_STEP_TIMEOUT_MS),
   )
 
-  // Before release, `<entry>` must NOT have parsed or printed anything.
+  // Before release, `<entry>` must NOT have parsed (verified via CDP scriptParsed) or printed anything.
+  assert.equal(
+    parsedScriptUrls.some((url) => url.endsWith('/entry.ts')),
+    false,
+    `entry.ts must not be parsed before hold release: ${JSON.stringify(parsedScriptUrls)}`,
+  )
   assert.equal(launched.output().includes('OBSERVED:'), false)
 
   // Atomic cwd mismatch must refuse without releasing the hold.
@@ -185,6 +197,10 @@ async function verifyBootstrapArtifactUnderRealBun(
     returnByValue: true,
   })
   assert.equal(typeof mismatch.result.value, 'string')
+  assert.equal(
+    parsedScriptUrls.some((url) => url.endsWith('/entry.ts')),
+    false,
+  )
   assert.equal(launched.output().includes('OBSERVED:'), false)
 
   // Matching cwd releases the hold once and deletes the global; second call returns false.
@@ -218,6 +234,12 @@ async function verifyBootstrapArtifactUnderRealBun(
 
   const exit = await launched.whenExited()
   assert.equal(exit.exitCode, 0)
+  // After release, Debugger.scriptParsed must have received `<entry>`, ruling out silent event drops.
+  assert.equal(
+    parsedScriptUrls.some((url) => url.endsWith('/entry.ts')),
+    true,
+    `expected Debugger.scriptParsed for entry.ts after hold release: ${JSON.stringify(parsedScriptUrls)}`,
+  )
 
   // Inspect observed script output.
   const combinedOutput = outputEvents.map((event) => event.text).join('')
@@ -369,38 +391,64 @@ test(
     )
 
     // Act — orphaned initial launch (launching extension host exited before preload ran, so expected parent PID is dead) must exit 1 without running `<entry>`.
-    const orphanedLauncher = join(directory, 'spawn-orphaned.mjs')
     const orphanMarker = join(directory, 'orphan-ran.txt')
     await writeFile(
       entryPath,
       `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(orphanMarker)}, 'RAN')\nconsole.log('UNHELD_RAN')\n`,
     )
-    const orphanHoldId = randomBytes(16).toString('hex')
-    await writeFile(
-      orphanedLauncher,
-      [
-        "import { spawn } from 'node:child_process'",
-        `const child = spawn(${JSON.stringify(bun.executable)}, ['--no-install', '--preload', ${JSON.stringify(BUN_SCRIPT_BOOTSTRAP)}, ${JSON.stringify(entryPath)}], {`,
-        `  cwd: ${JSON.stringify(directory)},`,
-        '  detached: true,',
-        "  stdio: 'ignore',",
-        '  env: {',
-        '    ...process.env,',
-        `    ${BUN_SCRIPT_HOLD_TOKEN_VARIABLE}: ${JSON.stringify(orphanHoldId)},`,
-        `    ${BUN_SCRIPT_PARENT_PID_VARIABLE}: String(process.pid),`,
-        '  },',
-        '})',
-        'child.unref()',
-        'process.exit(0)',
-        '',
-      ].join('\n'),
-    )
-    await promisify(execFile)(process.execPath, [orphanedLauncher], {
+    const deadParent = spawn(process.execPath, ['-e', 'process.exit(0)'], {
       cwd: directory,
-      timeout: BUN_STEP_TIMEOUT_MS,
+      stdio: 'ignore',
     })
-    // Wait briefly for the detached orphaned Bun process to reach the preload and fail closed.
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    const deadParentPid = deadParent.pid
+    assert.ok(typeof deadParentPid === 'number' && deadParentPid > 1)
+    await new Promise<void>((resolve, reject) => {
+      deadParent.once('exit', () => resolve())
+      deadParent.once('error', reject)
+    })
+    const orphanHoldId = randomBytes(16).toString('hex')
+    const orphanedBun = spawn(
+      bun.executable,
+      ['--no-install', '--preload', BUN_SCRIPT_BOOTSTRAP, entryPath],
+      {
+        cwd: directory,
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          [BUN_SCRIPT_HOLD_TOKEN_VARIABLE]: orphanHoldId,
+          [BUN_SCRIPT_PARENT_PID_VARIABLE]: String(deadParentPid),
+        },
+      },
+    )
+    const orphanExit = new Promise<{
+      code: number | null
+      signal: NodeJS.Signals | null
+    }>((resolve, reject) => {
+      orphanedBun.once('exit', (code, signal) => resolve({ code, signal }))
+      orphanedBun.once('error', reject)
+    })
+    let orphanResult:
+      { code: number | null; signal: NodeJS.Signals | null } | undefined
+    let cancelOrphanTimeout: NodeJS.Timeout | undefined
+    try {
+      orphanResult = await Promise.race([
+        orphanExit,
+        new Promise<never>((_, reject) => {
+          cancelOrphanTimeout = setTimeout(
+            () => reject(new Error('orphaned Bun did not exit in time')),
+            BUN_STEP_TIMEOUT_MS,
+          )
+        }),
+      ])
+    } finally {
+      if (cancelOrphanTimeout) clearTimeout(cancelOrphanTimeout)
+      if (orphanedBun.exitCode === null && orphanedBun.signalCode === null) {
+        orphanedBun.kill('SIGKILL')
+        await orphanExit.catch(() => undefined)
+      }
+    }
+    assert.equal(orphanResult.code, 1)
+    assert.equal(orphanResult.signal, null)
     const markerExists = await readFile(orphanMarker, 'utf8')
       .then(() => true)
       .catch(() => false)

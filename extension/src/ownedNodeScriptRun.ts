@@ -982,9 +982,13 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         resolveLaunch: async () => {
           const launch = await this.resolveLaunch()
           this.preparedLaunch = launch
-          this.initialEntryDiskHash = await readFile(launch.entry)
-            .then(sha256)
-            .catch(() => undefined)
+          // Only Bun runs revalidate the entry file's disk hash across the entry-gate phase.
+          this.initialEntryDiskHash =
+            launch.loader.kind === 'bun'
+              ? await readFile(launch.entry)
+                  .then(sha256)
+                  .catch(() => undefined)
+              : undefined
           return launch
         },
         beforeLaunch: async (signal) => {
@@ -1018,7 +1022,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         },
         revalidateBeforeRelease: async (signal) => {
           signal.throwIfAborted()
-          await this.revalidatePreparedSources()
+          await this.revalidatePreparedSources(signal)
         },
         // A stop on the entry's first statement is captured, not taken as a start hit.
         beforeRelease: () => {
@@ -1118,11 +1122,39 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   }
 
   /** Revalidates package root, entry, disk source hashes, realpath identity, package containment, and open editor documents before Bun hold or gate release. */
-  private async revalidatePreparedSources(): Promise<void> {
+  private async revalidatePreparedSources(signal: AbortSignal): Promise<void> {
     const launch = this.preparedLaunch
     const initialStops = this.preparedStops
     if (!launch || !initialStops) return
-    // Re-check `packageRoot` and `entry` realpath containment without re-probing the external Bun binary.
+    signal.throwIfAborted()
+    const latestLaunch = await this.recheckLaunchIdentity(launch)
+    signal.throwIfAborted()
+    await this.verifyCitedEntryDiskHash(latestLaunch.entry, signal)
+    signal.throwIfAborted()
+    const latestStops = await this.resolveStops()
+    signal.throwIfAborted()
+    assertNodeScriptStopsInPackage(
+      this.input.workspace,
+      latestLaunch,
+      latestStops,
+    )
+    const filesUnchanged =
+      latestStops.length === initialStops.length &&
+      latestStops.every(
+        (stop, index) => stop.file === initialStops[index]?.file,
+      )
+    if (!filesUnchanged)
+      throw new StudyError(
+        'SOURCE_CHANGED',
+        'A cited stop path changed on disk while preparing the script. Read the source again, publish the article again and start a new run.',
+      )
+    this.core.requireDebugger().assertSourcesUnchanged()
+  }
+
+  /** Re-resolves `packageRoot` and `entry` containment without re-probing the external Bun binary and refuses if either canonical path changed. */
+  private async recheckLaunchIdentity(
+    launch: ResolvedNodeServerLaunch,
+  ): Promise<ResolvedNodeServerLaunch> {
     const bunLoader = launch.loader.kind === 'bun' ? launch.loader : undefined
     const reuseBun = bunLoader
       ? async () => ({
@@ -1149,45 +1181,45 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         'SOURCE_CHANGED',
         'The script entry or package folder changed on disk while preparing the run. Read the source again, publish the article again and start a new run.',
       )
-    await this.verifyCitedEntryDiskHash(latestLaunch.entry)
-    const latestStops = await this.resolveStops()
-    assertNodeScriptStopsInPackage(
-      this.input.workspace,
-      latestLaunch,
-      latestStops,
-    )
-    const filesUnchanged =
-      latestStops.length === initialStops.length &&
-      latestStops.every(
-        (stop, index) => stop.file === initialStops[index]?.file,
-      )
-    if (!filesUnchanged)
-      throw new StudyError(
-        'SOURCE_CHANGED',
-        'A cited stop path changed on disk while preparing the script. Read the source again, publish the article again and start a new run.',
-      )
-    this.core.requireDebugger().assertSourcesUnchanged()
+    return latestLaunch
   }
 
-  /** Re-hashes the closed entry file on disk against its cited hash (when cited in the book) and its initial launch-resolution hash so entry edits or post-confirmation swaps never execute undetected. */
-  private async verifyCitedEntryDiskHash(entryFile: string): Promise<void> {
-    const entryRelative = repositoryPosixPath(this.input.workspace, entryFile)
-    const citedEntry = this.input.citedSources.find(
-      (source) => source.path === entryRelative,
-    )
-    if (!citedEntry && this.initialEntryDiskHash === undefined) return
-    let bytes: Buffer
+  /** Reads the entry file bytes with abort support, failing with `SOURCE_CHANGED` if a previously-hashed entry disappeared while propagating aborts verbatim. */
+  private async readEntryBytesForHash(
+    entryFile: string,
+    entryRelative: string,
+    signal: AbortSignal,
+  ): Promise<Buffer | undefined> {
     try {
-      bytes = await readFile(entryFile)
-    } catch {
+      return await readFile(entryFile, { signal })
+    } catch (error) {
+      if (signal.aborted) throw error
       if (this.initialEntryDiskHash !== undefined)
         throw new StudyError(
           'SOURCE_CHANGED',
           `The script entry ${entryRelative} could not be read on disk while preparing the run. Read the source again, publish the article again and start a new run.`,
         )
       // Unit tests with virtual paths that never existed on disk leave entry checks to resolveStops/open buffers.
-      return
+      return undefined
     }
+  }
+
+  /** Re-hashes the closed entry file on disk against its cited hash (when cited in the book) and its initial launch-resolution hash so entry edits or post-confirmation swaps never execute undetected. */
+  private async verifyCitedEntryDiskHash(
+    entryFile: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const entryRelative = repositoryPosixPath(this.input.workspace, entryFile)
+    const citedEntry = this.input.citedSources.find(
+      (source) => source.path === entryRelative,
+    )
+    if (!citedEntry && this.initialEntryDiskHash === undefined) return
+    const bytes = await this.readEntryBytesForHash(
+      entryFile,
+      entryRelative,
+      signal,
+    )
+    if (!bytes) return
     const currentHash = sha256(bytes)
     if (citedEntry && currentHash !== citedEntry.hash)
       throw new StudyError(
@@ -1500,8 +1532,12 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     const exitFact = process.whenExitEvent?.() ?? process.whenExited()
     void exitFact.then((fact) => {
       this.exit = fact
+      // Stop running-time accounting immediately; keep `cancelRunDeadline` intact while unprepared so post-exit finalization stays bounded until stopped.
+      this.gateClockHeld = false
+      this.runningTime.stop()
       this.cancelExitDeadline?.()
-      this.cancelTimers()
+      this.cancelSettle?.()
+      if (this.released) this.cancelRunDeadline?.()
       // An exit before execution started (or while paused at the Bun entry gate) is a failure, not an end.
       if (!this.canExitNaturally)
         this.core.failRun(
@@ -1634,6 +1670,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
    */
   private finalizeIfStopped(): void {
     if (this.core.lifecycle !== 'stopped') return
+    this.cancelTimers()
     // The run is over: the debugger's ownership window closes so a later pause of the learner stays theirs.
     if (!this.didCloseWindow) {
       this.didCloseWindow = true

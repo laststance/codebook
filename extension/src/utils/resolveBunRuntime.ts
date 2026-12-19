@@ -231,24 +231,25 @@ function bunIdentityFailureOf(error: unknown): string {
  * @param runProgram - Runs it ({@link RunBunProgram}).
  * @returns
  * - `{ output }`: the identity output when the program ran
- * - `{ failure }`: how a Bun that exists did not answer (a timeout, a crash, a non-zero exit), worded by {@link bunIdentityFailureOf}
- * - `undefined` when no such program exists (`ENOENT`) or it cannot be executed (`EACCES`, so a stray non-executable `bun` earlier on the PATH does not hide a valid `~/.bun/bin/bun`)
+ * - `{ failure, continueSearch?: true }`: how a Bun that exists did not answer (a timeout, a crash, a non-zero exit, or `EACCES` permission error, worded by {@link bunIdentityFailureOf}); `EACCES` marks `continueSearch` so a stray non-executable `bun` earlier on the PATH still tries `~/.bun/bin/bun`, while remaining `bun-unusable` if no later candidate answers
+ * - `undefined` when no such program exists (`ENOENT`)
  * @example await askBunIdentity('bun', runBunProgram) // => { output: '{"version":"1.4.5","executable":"/Users/learner/.bun/bin/bun"}\n' }
  */
 async function askBunIdentity(
   program: string,
   runProgram: RunBunProgram,
-): Promise<{ output: string } | { failure: string } | undefined> {
+): Promise<
+  { output: string } | { failure: string; continueSearch?: boolean } | undefined
+> {
   try {
     return { output: await runProgram(program, ['-e', BUN_IDENTITY_SCRIPT]) }
   } catch (error) {
-    // A missing or non-executable candidate lets the lookup go on; any other failure is a Bun that exists and does not answer.
-    if (
-      error instanceof Error &&
-      'code' in error &&
-      (error.code === 'ENOENT' || error.code === 'EACCES')
-    )
+    // A missing candidate lets the lookup go on.
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
       return undefined
+    // A non-executable candidate still lets a fallback candidate answer, but stays `bun-unusable` (not `bun-missing`) if nothing later exists.
+    if (error instanceof Error && 'code' in error && error.code === 'EACCES')
+      return { failure: bunIdentityFailureOf(error), continueSearch: true }
     return { failure: bunIdentityFailureOf(error) }
   }
 }
@@ -314,15 +315,23 @@ export async function findBunRuntime(
 ): Promise<BunRuntimeFinding> {
   const candidates = ['bun', join(home, '.bun', 'bin', 'bun')]
   let answer: Awaited<ReturnType<typeof askBunIdentity>> = undefined
-  // The first candidate that exists answers; a later one is asked only when the earlier one does not exist.
+  let permissionFailure: { failure: string } | undefined
+  // The first candidate that answers (or fails other than ENOENT/EACCES) decides; EACCES still tries the fallback and reports `not-answering` (`bun-unusable`) if nothing else exists.
   for (const candidate of candidates) {
-    answer = await askBunIdentity(candidate, runProgram)
-    if (answer !== undefined) break
+    const candidateAnswer = await askBunIdentity(candidate, runProgram)
+    if (candidateAnswer === undefined) continue
+    if ('failure' in candidateAnswer && candidateAnswer.continueSearch) {
+      permissionFailure ??= { failure: candidateAnswer.failure }
+      continue
+    }
+    answer = candidateAnswer
+    break
   }
-  if (answer === undefined) return { state: 'none' }
-  if ('failure' in answer)
-    return { state: 'not-answering', failure: answer.failure }
-  return identityFindingOf(answer.output, minimumVersion)
+  const finalAnswer = answer ?? permissionFailure
+  if (finalAnswer === undefined) return { state: 'none' }
+  if ('failure' in finalAnswer)
+    return { state: 'not-answering', failure: finalAnswer.failure }
+  return identityFindingOf(finalAnswer.output, minimumVersion)
 }
 
 /** The typed refusal reason a `node-script` Bun lookup attaches to `NODE_SCRIPT_SOURCE_REFUSED`. */

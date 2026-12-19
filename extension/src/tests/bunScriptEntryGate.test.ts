@@ -514,10 +514,28 @@ test('format 4 Bun script headers stamp correctly, keep formats 1-3 strict, surv
   assert.equal(olderListed.length, 0)
   assert.equal((await stat(headerFile)).isFile(), true)
 
-  // Current reader lists format 4 cleanly and deletes it on explicit removal.
+  // Current reader lists format 4 cleanly, reads back its full journal and seal intact after the older scan, and deletes it on explicit removal.
   const currentListed = await store.list()
   assert.equal(currentListed.length, 1)
   assert.equal(currentListed[0]?.studyId, studyId)
+  const reread = await store.read(studyId)
+  assert.equal(reread.header.formatVersion, 4)
+  assert.equal(reread.header.loader, 'bun')
+  assert.ok(
+    reread.entries.some(
+      (entry) => entry.type === 'output' && entry.text === 'ok\n',
+    ),
+  )
+  assert.ok(
+    reread.entries.some(
+      (entry) =>
+        entry.type === 'end' && entry.kind === 'exited' && entry.exitCode === 0,
+    ),
+  )
+  assert.ok(
+    reread.seal,
+    'expected sealed format-4 Bun history after older scan',
+  )
   const removal = await store.removeHistory(studyId, () => false)
   assert.equal(removal.outcome, 'removed')
   await assert.rejects(stat(headerFile))
@@ -525,8 +543,17 @@ test('format 4 Bun script headers stamp correctly, keep formats 1-3 strict, surv
 
 // Value: protects=[P1] evaluateNodeScriptCapture accounts for Bun's savesNoScopeValues: true privacy policy without masking genuinely missing frames or inspections; fails_when=valid Bun captures get false SCRIPT_HISTORY_SNAPSHOT_MISSING; seam=evaluateNodeScriptCapture; no_claim=live snapshot capture
 test('evaluateNodeScriptCapture accepts Bun savesNoScopeValues snapshots while rejecting missing frames', () => {
-  // Arrange
-  const sourceText = 'const result = 42\n'
+  // Arrange — 5th line holds an actual statement matching declared stop and frame coordinates.
+  const sourceText = [
+    'function run() {',
+    '  const a = 1',
+    '  const b = 2',
+    '  const c = a + b',
+    '  const result = 42',
+    '  return result + c',
+    '}',
+    '',
+  ].join('\n')
   const sourceHash = sha256(sourceText)
   const header = {
     loader: 'bun' as const,
@@ -1033,8 +1060,10 @@ test('[P1] hold expressions reject prototype pollution, NaN frame column fails c
   )
   assert.ok(forms.includes(pathToFileURL(nonAsciiPath).href))
   assert.ok(
-    forms.some((form) => /%[0-9a-f]{2}/.test(form) && !/%[A-F]{2}/.test(form)),
-    'must include lowercase percent-encoded file:// form',
+    forms.includes(
+      'file:///var/folders/%e6%9d%91%e4%b8%8a/ext/dist/bunScriptBootstrap.mjs',
+    ),
+    'must include full lowercase percent-encoded file:// form',
   )
   assert.ok(
     forms.includes('../../村上/ext/dist/bunScriptBootstrap.mjs'),
