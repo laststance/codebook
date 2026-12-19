@@ -21,10 +21,7 @@ import {
   chromeExtensionIdFromKey,
   chromeExtensionIdFromPath,
 } from './utils/chromeExtensionId'
-import {
-  matchesContentScriptEntry,
-  matchingContentScriptEntries,
-} from './utils/chromeMatchPattern'
+import { matchingContentScriptEntries } from './utils/chromeMatchPattern'
 import { extensionFileUrl } from './utils/extensionFileUrl'
 import { extensionPermissionsNeedingAcknowledgement } from './utils/extensionPermissionsNeedingAcknowledgement'
 import { isInsideFolder } from './utils/isInsideFolder'
@@ -168,24 +165,49 @@ function encodeHostPathname(normalizedRelativePath: string): string {
   return `/${encoded}`
 }
 
-/** Refuses `all_frames: true` and `world: 'MAIN'` on matched content-script entries so every captured stop proves top-frame isolated-world attribution. */
+/** Refuses `all_frames: true` and `world: 'MAIN'` on matched content-script entries (or any other manifest entry sharing one of their scripts) so every captured stop proves top-frame isolated-world attribution. */
 function assertSupportedContentScriptEntries(
   entries: readonly ExtensionContentScriptEntry[],
+  allEntries: readonly ExtensionContentScriptEntry[],
 ): void {
-  const unsupportedMain = entries.find((entry) => entry.world === 'MAIN')
-  if (unsupportedMain) {
+  const matchedScripts = new Set(entries.flatMap((entry) => entry.js))
+  const relevant = [
+    ...entries,
+    ...allEntries.filter(
+      (entry) =>
+        !entries.includes(entry) &&
+        entry.js.some((script) => matchedScripts.has(script)),
+    ),
+  ]
+  if (relevant.some((entry) => entry.world === 'MAIN')) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
       'Content scripts with world "MAIN" are not supported in this version; only isolated-world ("ISOLATED") content scripts can be debugged.',
     )
   }
-  const unsupportedAllFrames = entries.find((entry) => entry.allFrames)
-  if (unsupportedAllFrames) {
+  if (relevant.some((entry) => entry.allFrames)) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
       'Content scripts with all_frames: true are not supported in this version because subframe executions cannot be attributed separately.',
     )
   }
+}
+
+/** Verifies that a custom host page and its declared directory stay inside `canonicalRepo` without hidden dot segments or symlink escapes. */
+function isConfinedCustomHostPage(
+  canonicalRepo: string,
+  declaredDir: string | undefined,
+  absolutePath: string,
+): declaredDir is string {
+  if (declaredDir === undefined) return false
+  const isRepoRoot = declaredDir === canonicalRepo
+  if (!isRepoRoot && !isInsideFolder(canonicalRepo, declaredDir)) return false
+  if (!isRepoRoot && hasDotSegment(relative(canonicalRepo, declaredDir)))
+    return false
+  return (
+    !hasDotSegment(relative(canonicalRepo, absolutePath)) &&
+    isInsideFolder(declaredDir, absolutePath)
+  )
 }
 
 /** Resolves an optional custom `pagePath` confined inside `repositoryRoot` (with canonical dotfile and parent-directory confinement) and pins its exact bytes. */
@@ -206,8 +228,11 @@ async function resolveCustomHostPage(
       'configuration.surface.pagePath must be a repository-relative path without dot segments.',
     )
   }
+  const canonicalRepo = await realpath(repositoryRoot).catch(
+    () => repositoryRoot,
+  )
   const absolutePath = await resolveExtensionFile({
-    extensionRoot: repositoryRoot,
+    extensionRoot: canonicalRepo,
     relativePath: normalized,
     field: 'configuration.surface.pagePath',
     code: 'INVALID_CONFIGURATION',
@@ -215,15 +240,9 @@ async function resolveCustomHostPage(
   })
   // Enforce dot-segment and parent-folder confinement after realpath so symlinks cannot expose `.git`, dotfiles, or parent directories.
   const declaredDir = await realpath(
-    dirname(resolve(repositoryRoot, normalized)),
+    dirname(resolve(canonicalRepo, normalized)),
   ).catch(() => undefined)
-  if (
-    declaredDir === undefined ||
-    !isInsideFolder(repositoryRoot, declaredDir) ||
-    hasDotSegment(relative(repositoryRoot, declaredDir)) ||
-    hasDotSegment(relative(repositoryRoot, absolutePath)) ||
-    !isInsideFolder(declaredDir, absolutePath)
-  ) {
+  if (!isConfinedCustomHostPage(canonicalRepo, declaredDir, absolutePath)) {
     throw new StudyError(
       'INVALID_CONFIGURATION',
       'configuration.surface.pagePath must resolve inside its declared repository directory without hidden dot segments.',
@@ -274,7 +293,10 @@ async function resolveCandidateStops(options: {
   extensionId: string
   entries: readonly ExtensionContentScriptEntry[]
 }): Promise<ResolvedExtensionStop[]> {
-  assertSupportedContentScriptEntries(options.entries)
+  assertSupportedContentScriptEntries(
+    options.entries,
+    options.manifest.contentScripts,
+  )
   const contentScriptPaths = [
     ...new Set(options.entries.flatMap((entry) => entry.js)),
   ]
@@ -301,8 +323,8 @@ async function resolveCandidateStops(options: {
 function isSpecificCandidateError(error: unknown): boolean {
   if (!(error instanceof StudyError)) return false
   if (error.code !== 'STOP_FILE_NOT_LOADED') return true
-  const cause = error.details?.cause
-  return cause !== undefined && cause !== 'not-listed'
+  const reason = error.details?.reason ?? error.details?.cause
+  return reason !== undefined && reason !== 'not-listed'
 }
 
 /** Builds the resolved host page descriptor and extra pinned hashes for one selected loopback candidate. */
@@ -310,6 +332,7 @@ function buildContentScriptHostResult(
   hostname: '127.0.0.1' | 'localhost',
   pathname: string,
   entries: readonly ExtensionContentScriptEntry[],
+  allEntries: readonly ExtensionContentScriptEntry[],
   custom: Awaited<ReturnType<typeof resolveCustomHostPage>> | undefined,
   stops: ResolvedExtensionStop[],
 ): {
@@ -318,8 +341,14 @@ function buildContentScriptHostResult(
   stops: ResolvedExtensionStop[]
   extraPinnedHashes: Record<string, string>
 } {
-  const matchesBoundUrl = (url: URL): boolean =>
-    entries.every((entry) => matchesContentScriptEntry(entry, url, 'exact'))
+  // Require the actual OS-assigned bound URL to match the EXACT preflight-verified entry set (no dropped entries and no extra unverified MAIN/all_frames/JS entries).
+  const matchesBoundUrl = (url: URL): boolean => {
+    const matched = matchingContentScriptEntries(allEntries, url, 'exact')
+    return (
+      matched.length === entries.length &&
+      matched.every((entry, idx) => entry === entries[idx])
+    )
+  }
   if (!custom) {
     return {
       surfacePath: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
@@ -384,6 +413,7 @@ async function resolveLoopbackCandidates(options: {
         candidate.hostname,
         options.pathname,
         candidate.entries,
+        options.manifest.contentScripts,
         options.custom,
         stops,
       )

@@ -13,6 +13,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import { CONTENT_SCRIPT_BUILTIN_HOST_PATH } from '../constants'
 import { StudyError } from '../errors'
 import { FlatCdpCommandError } from '../runtimeSupport/flatCdpConnection'
 import {
@@ -1651,8 +1652,8 @@ test('launch fails with RUNTIME_FAILED, closes the browser and removes the profi
   assert.deepEqual(await readdir(root), [])
 })
 
-// Value: protects=content-script storage leases reuse the persistent worker helper session, invalidate on Target.targetDestroyed, fall back to a temporary extension target closed on release, and refuse an expired deadline; fails_when=a dead persistent session keeps returning or temporary targets leak; no_claim=real Chrome Target events
-test('content-script launch creates a persistent worker helper, reuses its storage lease, invalidates on destruction, and falls back cleanly', async (context) => {
+// Value: protects=content-script storage leases reuse the persistent worker helper session opened in the background before the host page (so workers stop before the host page loads and the host page stays foreground-visible), invalidate on Target.targetDestroyed, fall back to a temporary background extension target closed on release, skip post-load worker stop on content-script-only runs, and refuse an expired deadline; fails_when=background:true is dropped, stopAllWorkers runs after opening the host page, a dead persistent session keeps returning, or temporary targets leak; no_claim=real Chrome Target events
+test('content-script launch creates a background worker helper before the host page, reuses its storage lease, invalidates on destruction, and falls back cleanly', async (context) => {
   // Arrange
   const root = await profileRoot(context)
   const chrome = fakeOwnedChrome(healthy())
@@ -1660,7 +1661,7 @@ test('content-script launch creates a persistent worker helper, reuses its stora
     launchOptions(root, {
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       surfaceUrl: 'http://127.0.0.1:41234/index.html',
       needsWorkerHost: true,
@@ -1670,6 +1671,31 @@ test('content-script launch creates a persistent worker helper, reuses its stora
   context.after(() => browser.close())
   assert.ok(browser.workerHostTargetId)
   assert.ok(browser.acquireExtensionStorageSession)
+
+  // Verify launch ordering: background manifest.json helper -> stopAllWorkers -> foreground host page (no post-load worker stop)
+  const createTargets = chrome.commands.filter(
+    (c) => c.method === 'Target.createTarget',
+  )
+  const helperCreate = createTargets.findLast((c) =>
+    String(c.params.url ?? '').endsWith('/manifest.json'),
+  )
+  const hostCreate = createTargets.find(
+    (c) => c.params.url === 'http://127.0.0.1:41234/index.html',
+  )
+  assert.equal(helperCreate?.params.background, true)
+  assert.equal(hostCreate?.params.background, undefined)
+  const hostCreateIndex = chrome.commands.findIndex(
+    (c) =>
+      c.method === 'Target.createTarget' &&
+      c.params.url === 'http://127.0.0.1:41234/index.html',
+  )
+  const lastStopIndex = chrome.commands.findLastIndex(
+    (c) => c.method === 'ServiceWorker.stopAllWorkers',
+  )
+  assert.ok(
+    lastStopIndex >= 0 && lastStopIndex < hostCreateIndex,
+    'expected stopAllWorkers before opening the content-script host page',
+  )
 
   // Act 1: Two consecutive leases reuse one persistent Target.attachToTarget on workerHostTargetId
   chrome.commands.length = 0
@@ -1689,7 +1715,7 @@ test('content-script launch creates a persistent worker helper, reuses its stora
     0,
   )
 
-  // Act 2: Destroying the persistent worker helper invalidates cache and falls back to a temp target closed on release
+  // Act 2: Destroying the persistent worker helper invalidates cache and falls back to a background temp target closed on release
   chrome.commands.length = 0
   chrome.emitEvent('Target.targetDestroyed', {
     targetId: browser.workerHostTargetId,
@@ -1698,11 +1724,12 @@ test('content-script launch creates a persistent worker helper, reuses its stora
   assert.notEqual(fallbackLease.sessionId, lease1.sessionId)
   await fallbackLease.close()
 
-  // Assert 2: Temp target was created, attached, and closed
-  assert.equal(
-    chrome.commands.filter((c) => c.method === 'Target.createTarget').length,
-    1,
+  // Assert 2: Temp target was created in background, attached, and closed
+  const tempCreates = chrome.commands.filter(
+    (c) => c.method === 'Target.createTarget',
   )
+  assert.equal(tempCreates.length, 1)
+  assert.equal(tempCreates[0]?.params.background, true)
   assert.equal(
     chrome.commands.filter((c) => c.method === 'Target.closeTarget').length,
     1,
@@ -1718,4 +1745,30 @@ test('content-script launch creates a persistent worker helper, reuses its stora
     chrome.commands.filter((c) => c.method === 'Target.createTarget').length,
     0,
   )
+
+  // Act 4: Content-script-only run (needsWorkerHost: false) opens no worker helper and runs no post-load stopAllWorkers
+  const chrome2 = fakeOwnedChrome(healthy())
+  const browser2 = await launchOwnedExtensionBrowser(
+    launchOptions(root, {
+      surface: {
+        kind: 'content-script',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+      },
+      surfaceUrl: 'http://127.0.0.1:41234/index.html',
+      needsWorkerHost: false,
+      seed: { bookmarks: [], storage: {} },
+    }),
+    chrome2.dependencies,
+  )
+  context.after(() => browser2.close())
+  assert.equal(browser2.workerHostTargetId, undefined)
+  const hostCreate2 = chrome2.commands.findIndex(
+    (c) =>
+      c.method === 'Target.createTarget' &&
+      c.params.url === 'http://127.0.0.1:41234/index.html',
+  )
+  const stopAfterHost2 = chrome2.commands
+    .slice(hostCreate2 + 1)
+    .some((c) => c.method === 'ServiceWorker.stopAllWorkers')
+  assert.equal(stopAfterHost2, false)
 })

@@ -213,7 +213,7 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
   CLICK_OUTCOME_UNKNOWN: {
     when: 'click or reload: the answer was lost or timed out after the mouse press or Page.reload was sent',
     sentence:
-      "The click's outcome is unknown; the extension may have reacted. / The host-page reload did not finish cleanly; the content script may have already run.",
+      "The click's outcome is unknown; the extension may have reacted. / The reload's outcome is unknown; the extension may have reacted.",
   },
   OBSERVATION_UNAVAILABLE: {
     when: 'run: the observed result could not be read; the run is completed and claimable is false',
@@ -225,15 +225,17 @@ const CODE_FACTS: Record<string, { when: string; sentence: string }> = {
   },
   SURFACE_LOST: {
     when: 'run: the popup, extension page, or content-script host page closed or navigated away',
-    sentence: 'The extension surface closed or left the extension.',
+    sentence:
+      'The extension surface closed or left the extension. / The content script host page closed or navigated away.',
   },
   POPUP_NOT_OPENED: {
     when: 'start: the extension action opened no popup within five seconds',
     sentence: "The extension's action opened no popup with the seeded state.",
   },
   SURFACE_NOT_ATTACHED: {
-    when: 'start: the debugger found no surface to attach to within five seconds',
-    sentence: 'The debugger could not attach to the extension <surface>.',
+    when: 'start: the debugger found no surface to attach to within five seconds, or the surface closed before attachment completed',
+    sentence:
+      'The debugger could not attach to the extension <surface>. / The debugger could not attach to the content script host page.',
   },
   DIALOG_UNDECLARED: {
     when: 'click: a click opened a JavaScript dialog without a declared dialog answer',
@@ -443,7 +445,7 @@ const WXT_BUILD_HELP = {
   phase:
     'While WXT builds, the run resource reads chromeExtension.phase building and the status bar reads Building the extension (WXT <version>)…; a start still building after 40 s answers that phase, so read the run resource until it is ready. Once built, the start answer and the run resource carry build { tool: "wxt", version, durationMs }.',
   stopRules: [
-    "The stop rules of this help apply unchanged to the build folder: a page stop must be in a file the surface page loads with a static <script src> (or that file loads with a static import), a content-script stop in a matching manifest content_scripts[].js chunk (or a file it loads statically), and a service-worker stop in the manifest's background.service_worker file or a file it loads statically. A source reached only through a dynamic import() is refused with STOP_FILE_NOT_LOADED naming that form.",
+    "The stop rules of this help apply unchanged to the build folder: a page stop must be in a file the surface page loads with a static <script src> (or that file loads with a static import), a content-script stop in a project source mapped by a matching manifest content_scripts[].js chunk, and a service-worker stop in the manifest's background.service_worker file or a file it loads statically. A source reached only through a dynamic import() is refused with STOP_FILE_NOT_LOADED naming that form.",
     `A stop matches when a loaded chunk's source map (a flat version 3 map of at most ${EXTENSION_SOURCE_MAP_LIMIT_BYTES / (1024 * 1024)} MiB) lists the source and its sourcesContent equals the file on disk; otherwise the stop is refused with STOP_FILE_NOT_LOADED and no Chrome starts.`,
     'The stop rules about startup code apply too: a stop on top-level code that runs before the run is ready is reported in stopsNotReached.',
   ],
@@ -453,6 +455,21 @@ const WXT_BUILD_HELP = {
   apiGate: `The adapter needs MCP API ${WXT_BUILD_MINIMUM_API} or later (codebook_status apiVersion); an older Codebook refuses the adapter value as INVALID_CONFIGURATION. A popup or page run saves as an Extension replay of history format 2, which a Codebook older than API ${WXT_BUILD_MINIMUM_API} does not list and keeps on disk; a content-script run needs MCP API ${CONTENT_SCRIPT_MINIMUM_API} or later and saves as history format 3.`,
   sample: WXT_BUILD_SAMPLE,
 } as const
+
+/** Minimal schema-valid declaration for a `content-script` surface (API 1.57). */
+const CONTENT_SCRIPT_SAMPLE = sampleStart({
+  extensionRoot: '<folder holding manifest.json, from codebook_sources>',
+  surface: { kind: 'content-script' },
+  clicks: [{ title: 'Reload host page', kind: 'reload' }],
+  stops: [
+    {
+      path: '<content script file, relative to extensionRoot>',
+      line: 12,
+      context: 'content-script',
+    },
+  ],
+  observe: { kind: 'text', selector: '#status' },
+})
 
 /** The `content-script` surface section of the help (API 1.57): loopback host page, reload trigger, open Shadow DOM, dual-attach service worker, permission acknowledgement, limits and history format 3. */
 const CONTENT_SCRIPT_HELP = {
@@ -465,14 +482,15 @@ const CONTENT_SCRIPT_HELP = {
   ],
   actionsAndObservation: [
     'clicks accepts pointer actions (kind click or dblclick with selector and optional inputs) and host-page reloads ({ title, kind: "reload", dialog? } without selector or inputs) so entry-time document_idle / document_end / document_start content scripts can be paused deterministically.',
-    'On a content-script surface, pointer selectors, inputs and observe { kind: "text" } traverse both the light DOM and open shadow roots (attachShadow({ mode: "open" }), such as WXT createShadowRootUi) and require one unique matching element.',
+    'On a content-script surface, pointer selectors, inputs and observe { kind: "text" } traverse both the light DOM and open shadow roots (attachShadow({ mode: "open" }), such as WXT createShadowRootUi) and require one unique matching element. Each selector runs inside one root at a time, so target the inner control directly (for example "#save" or "button[data-action=save]") rather than writing a descendant selector crossing a shadow host boundary (such as "my-wxt-ui button").',
     'observe { kind: "popup" } is unavailable on a content-script surface; use text or storage. Storage observation reads chrome.storage.local through an extension-origin helper session (TZ2) without leaving the loopback host page.',
   ],
   serviceWorker:
-    'When stops include both content-script and service-worker (or service-worker alone on a content-script surface), Codebook opens a hidden extension-origin manifest.json helper tab and attaches a second debugger session so Chrome auto-attaches the cross-origin service worker. Content-script-only runs skip service-worker debugger attachment even when the manifest declares background.service_worker.',
+    'When stops include both content-script and service-worker (or service-worker alone on a content-script surface), Codebook opens a background extension-origin manifest.json helper tab and attaches a second debugger session so Chrome auto-attaches the cross-origin service worker. Content-script-only runs skip service-worker debugger attachment even when the manifest declares background.service_worker.',
   permissions:
-    'Manifest content_scripts[].matches patterns reaching all hosts (<all_urls>, *) or private-network hosts count alongside host_permissions for acknowledgedPermissions (including CSS-only entries).',
+    'Manifest content_scripts[].matches patterns reaching all hosts (<all_urls>, *), file:///*, or private-network hosts count alongside host_permissions for acknowledgedPermissions (including CSS-only entries).',
   replay: `A content-script run saves as an Extension replay of history format 3 (with optional build for wxt-build and documentGeneration tracking across reloads so pre-reload frames never replay on post-reload pauses); older Codebook builds skip format 3 on disk without deleting it.`,
+  sample: CONTENT_SCRIPT_SAMPLE,
 } as const
 
 /** The three failure examples (DXR14): each with what the chat sent, the answer it got and the declaration that works. */

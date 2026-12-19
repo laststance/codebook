@@ -13,7 +13,10 @@ import { createChromeExtensionActionExecutor } from '../chromeExtensionActionExe
 import type { ResolvedExtensionRun } from '../chromeExtensionContracts'
 import { createExtensionObservationReader } from '../chromeExtensionObservation'
 import { ExtensionPauseSet } from '../chromeExtensionPauseSet'
-import { CHROME_EXTENSION_MIN_VERSION } from '../constants'
+import {
+  CHROME_EXTENSION_MIN_VERSION,
+  CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+} from '../constants'
 import { launchOwnedExtensionBrowser } from '../runtimeSupport/ownedExtensionBrowser'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { resolveChromeExecutable } from '../utils/resolveChromeExecutable'
@@ -89,12 +92,21 @@ test(
       Awaited<ReturnType<typeof launchOwnedExtensionBrowser>> | undefined
     let executor:
       ReturnType<typeof createChromeExtensionActionExecutor> | undefined
-    // node:test runs context.after hooks in FIFO order; tear down in strict reverse order inside one hook.
+    // node:test runs context.after hooks in FIFO order; tear down every resource in try/finally so one failure cannot leak the rest.
     context.after(async () => {
-      executor?.dispose()
-      if (browser !== undefined) await browser.close()
-      if (hostServer !== undefined) await hostServer.close()
-      await removeTestFolder(workspace)
+      try {
+        executor?.dispose()
+      } finally {
+        try {
+          if (browser !== undefined) await browser.close()
+        } finally {
+          try {
+            if (hostServer !== undefined) await hostServer.close()
+          } finally {
+            await removeTestFolder(workspace)
+          }
+        }
+      }
     })
     const extRoot = join(workspace, 'ext')
     const profileRoot = join(workspace, 'profiles')
@@ -193,7 +205,7 @@ test(
       hostPermissions: [],
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       surfaceUrl: hostServer.url,
       workerPath: 'background.js',
@@ -289,6 +301,52 @@ test(
       'initial Shadow DOM mount',
       15_000,
     )
+
+    // Verify the host page stays foreground-visible (not hidden behind background manifest.json helper) and produces live Page.startScreencast frames.
+    const visibilityEval = await browser.cdp.request(
+      'Runtime.evaluate',
+      { expression: 'document.visibilityState', returnByValue: true },
+      surfaceSessionId,
+      2_000,
+    )
+    assert.equal(
+      (visibilityEval.result as { value?: unknown } | undefined)?.value,
+      'visible',
+    )
+    let screencastFrames = 0
+    const offFrame = browser.cdp.on(
+      'Page.screencastFrame',
+      (params, sessionId) => {
+        if (sessionId !== surfaceSessionId) return
+        screencastFrames += 1
+        void browser?.cdp
+          .request(
+            'Page.screencastFrameAck',
+            { sessionId: params.sessionId },
+            surfaceSessionId,
+            1_000,
+          )
+          .catch(() => undefined)
+      },
+    )
+    try {
+      await browser.cdp.request(
+        'Page.startScreencast',
+        { format: 'png', maxWidth: 320, maxHeight: 240, everyNthFrame: 1 },
+        surfaceSessionId,
+        2_000,
+      )
+      await waitUntil(
+        () => screencastFrames >= 1,
+        'host page produces live screencast frame while background helper is open',
+        5_000,
+      )
+    } finally {
+      offFrame()
+      await browser.cdp
+        .request('Page.stopScreencast', {}, surfaceSessionId, 2_000)
+        .catch(() => undefined)
+    }
 
     let reloadCommits = 0
     executor = createChromeExtensionActionExecutor({

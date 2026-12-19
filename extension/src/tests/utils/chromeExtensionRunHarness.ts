@@ -218,6 +218,8 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
   const sourceCheckCalls = { count: 0 }
   /** The frame observer the run gave its Application view. */
   const viewportObserver: { current?: ViewportRecordingObserver } = {}
+  /** The latest executor input constructed by the run, so tests can trigger reload lifecycle callbacks. */
+  const executorInput: { current?: ExtensionExecutorInput } = {}
 
   const browser: OwnedExtensionBrowser = {
     port: 9222,
@@ -312,7 +314,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
   const executorFake = (
     input: ExtensionExecutorInput,
   ): ChromeExtensionActionExecutor => {
-    void input
+    executorInput.current = input
     return {
       run: async (click) => {
         log.push(`executor.run:${click.index}`)
@@ -434,6 +436,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     viewportCalls,
     recordingStates,
     viewportObserver,
+    executorInput,
     surface,
     pauses,
     browser,

@@ -13,6 +13,8 @@ type ExtensionJournalPause = {
   isOpen: boolean
   /** The run-clock time the pause opened: a close dated by `endedAtMs` is never earlier. */
   openedMs: number
+  /** Format-3 host-page document generation recorded when the pause opened. */
+  documentGeneration?: number
   isCaptured: boolean
   isPinned: boolean
 }
@@ -23,6 +25,8 @@ export type ExtensionJournalProgress = {
   lastElapsedMs: number
   /** The run-clock time of the latest `frame`; frames keep their order. */
   lastFrameCapturedMs: number
+  /** Highest `documentGeneration` seen on format-3 stream frames; never moves backward. */
+  lastStreamDocumentGeneration: number
   /** Each pause by id: the declared stop it opened, whether it is still open, and whether it has its capture and its pin. */
   pauses: Map<string, ExtensionJournalPause>
   hasResult: boolean
@@ -38,6 +42,7 @@ export function newExtensionJournalProgress(): ExtensionJournalProgress {
     entryCount: 0,
     lastElapsedMs: 0,
     lastFrameCapturedMs: 0,
+    lastStreamDocumentGeneration: 0,
     pauses: new Map(),
     hasResult: false,
   }
@@ -69,10 +74,34 @@ export function cloneExtensionJournalProgress(
  * @throws When the entry breaks an ordering rule; `progress` is left as it was.
  * @example acceptExtensionHistoryEntry(progress, pauseOpenEntry, header) // progress.pauses.size => 1
  */
+type ExtensionRuleHeader = Pick<ExtensionHistoryHeader, 'declaredStops'> &
+  Partial<Pick<ExtensionHistoryHeader, 'formatVersion'>>
+
+/** Validates `documentGeneration` presence against header format (forbidden on formats 1–2, required on format-3 pauses/frames). */
+function checkDocumentGeneration(
+  formatVersion: 1 | 2 | 3 | undefined,
+  documentGeneration: number | undefined,
+  requiredOnFormat3: boolean,
+): void {
+  if (formatVersion === undefined) return
+  if (formatVersion !== 3 && documentGeneration !== undefined)
+    throw new Error(
+      'Chrome extension history records documentGeneration outside format 3.',
+    )
+  if (
+    formatVersion === 3 &&
+    requiredOnFormat3 &&
+    documentGeneration === undefined
+  )
+    throw new Error(
+      'Chrome extension history format 3 requires documentGeneration.',
+    )
+}
+
 export function acceptExtensionHistoryEntry(
   progress: ExtensionJournalProgress,
   entry: ExtensionHistoryEntry,
-  header: Pick<ExtensionHistoryHeader, 'declaredStops'>,
+  header: ExtensionRuleHeader,
 ): void {
   if (entry.sequence !== progress.entryCount + 1)
     throw new Error('Chrome extension history sequence is not consecutive.')
@@ -98,8 +127,9 @@ function pauseOf(
 function applyPauseOpenRule(
   progress: ExtensionJournalProgress,
   entry: Extract<ExtensionHistoryEntry, { type: 'pause-open' }>,
-  header: Pick<ExtensionHistoryHeader, 'declaredStops'>,
+  header: ExtensionRuleHeader,
 ): void {
+  checkDocumentGeneration(header.formatVersion, entry.documentGeneration, true)
   if (progress.pauses.has(entry.pauseId))
     throw new Error('Chrome extension history opens a pause twice.')
   const declared = header.declaredStops.find(
@@ -118,6 +148,9 @@ function applyPauseOpenRule(
     workerGeneration: entry.workerGeneration,
     isOpen: true,
     openedMs: entry.elapsedMs,
+    ...(entry.documentGeneration === undefined
+      ? {}
+      : { documentGeneration: entry.documentGeneration }),
     isCaptured: false,
     isPinned: false,
   })
@@ -145,7 +178,7 @@ function applyPauseCloseRule(
 function applyEntryRule(
   progress: ExtensionJournalProgress,
   entry: ExtensionHistoryEntry,
-  header: Pick<ExtensionHistoryHeader, 'declaredStops'>,
+  header: ExtensionRuleHeader,
 ): void {
   switch (entry.type) {
     case 'pause-open':
@@ -162,33 +195,66 @@ function applyEntryRule(
       applyPauseCloseRule(progress, entry)
       return
     case 'frame':
-      applyFrameRule(progress, entry)
+      applyFrameRule(progress, entry, header)
       return
     case 'result':
+      checkDocumentGeneration(
+        header.formatVersion,
+        entry.documentGeneration,
+        false,
+      )
       if (progress.hasResult)
         throw new Error('Chrome extension history has two results.')
       progress.hasResult = true
   }
 }
 
+/** Validates pin-frame rules (names an opened pause once, matching its format-3 `documentGeneration`). */
+function applyPinFrameRule(
+  progress: ExtensionJournalProgress,
+  entry: Extract<ExtensionHistoryEntry, { type: 'frame' }>,
+  header: ExtensionRuleHeader,
+): void {
+  if (entry.pauseId === undefined)
+    throw new Error('Chrome extension history pin names no pause.')
+  const pause = pauseOf(progress, entry.pauseId)
+  // A second pin for one pause is a duplicate the writer drops before it reaches the journal.
+  if (pause.isPinned)
+    throw new Error('Chrome extension history pins a pause twice.')
+  if (
+    header.formatVersion === 3 &&
+    pause.documentGeneration !== undefined &&
+    entry.documentGeneration !== pause.documentGeneration
+  )
+    throw new Error(
+      'Chrome extension history pin documentGeneration does not match its pause.',
+    )
+  pause.isPinned = true
+}
+
 /** The frame rule: a pin names a pause and is that pause's only pin, and frames keep their capture order on the run clock. */
 function applyFrameRule(
   progress: ExtensionJournalProgress,
   entry: Extract<ExtensionHistoryEntry, { type: 'frame' }>,
+  header: ExtensionRuleHeader,
 ): void {
+  checkDocumentGeneration(header.formatVersion, entry.documentGeneration, true)
   if (entry.capturedAtMs > entry.elapsedMs)
     throw new Error('Chrome extension history frame is dated after its entry.')
   if (entry.capturedAtMs < progress.lastFrameCapturedMs)
     throw new Error('Chrome extension history frames moved backward.')
   if (entry.kind === 'pin') {
-    if (entry.pauseId === undefined)
-      throw new Error('Chrome extension history pin names no pause.')
-    const pause = pauseOf(progress, entry.pauseId)
-    // A second pin for one pause is a duplicate the writer drops before it reaches the journal.
-    if (pause.isPinned)
-      throw new Error('Chrome extension history pins a pause twice.')
-    pause.isPinned = true
-  } else if (entry.pauseId !== undefined)
-    throw new Error('Chrome extension history stream frame names a pause.')
+    applyPinFrameRule(progress, entry, header)
+  } else {
+    if (entry.pauseId !== undefined)
+      throw new Error('Chrome extension history stream frame names a pause.')
+    if (entry.documentGeneration !== undefined) {
+      if (entry.documentGeneration < progress.lastStreamDocumentGeneration)
+        throw new Error(
+          'Chrome extension history stream documentGeneration moved backward.',
+        )
+      progress.lastStreamDocumentGeneration = entry.documentGeneration
+    }
+  }
   progress.lastFrameCapturedMs = entry.capturedAtMs
 }

@@ -199,7 +199,7 @@ function closeHttpServer(server: Server): Promise<void> {
 /** True when a localhost IPv6 forwarder failure indicates an ephemeral `[::1]` port collision worth retrying on a fresh port. */
 function isPortCollisionError(error: unknown): boolean {
   if (error instanceof StudyError) {
-    return /EADDRINUSE|already uses/i.test(
+    return /\b(?:EADDRINUSE|is in use|already uses)\b/i.test(
       `${error.message} ${error.causeDetail ?? ''}`,
     )
   }

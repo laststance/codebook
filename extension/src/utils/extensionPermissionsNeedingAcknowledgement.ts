@@ -1,23 +1,34 @@
 import { EXTENSION_ACKNOWLEDGED_API_PERMISSIONS } from '../constants'
 
-/** The host part of a match pattern such as `https://printer.local:8080/*`, or `undefined` when the pattern has no scheme and host. */
-const MATCH_PATTERN_HOST = /^(?:\*|[a-z][a-z0-9+.-]*):\/\/([^/]*)/i
+/** The scheme and host parts of a match pattern such as `https://printer.local:8080/*`, or `undefined` when the pattern has no scheme and host. */
+const MATCH_PATTERN_SCHEME_HOST = /^(\*|[a-z][a-z0-9+.-]*):\/\/([^/]*)/i
 /**
  * Private-network, loopback, link-local and unspecified hosts: `localhost` and `*.localhost`, `*.local` names, IPv4 `0.*`, `10.*`, `100.64.0.0/10`, `127.*`, `169.254.*` (link-local, cloud metadata), `172.16-31.*`, `192.168.*`, and bracketed IPv6 loopback, unspecified, IPv4-mapped, unique-local (`fc00::/7`) and link-local (`fe80::/10`) addresses.
  */
 const PRIVATE_HOST =
   /^(?:(?:[^.]+\.)*localhost|(?:[^.]+\.)*local|(?:0|10|127)\.[\d.]*|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.[\d.]*|169\.254\.[\d.]*|172\.(?:1[6-9]|2\d|3[01])\.[\d.]*|192\.168\.[\d.]*|\[(?:::1?|(?:0{1,4}:)+0{0,3}[01]|::ffff:[0-9a-f.:]*|f[cd][0-9a-f]{2}:[0-9a-f:]*|fe[89ab][0-9a-f]:[0-9a-f:]*)\])$/i
 
-/** True when a host permission matches every host or a private-network host. */
-function reachesOutsideTestProfile(hostPattern: string): boolean {
-  if (hostPattern === '<all_urls>') return true
-  const host = MATCH_PATTERN_HOST.exec(hostPattern)?.[1]
-  if (host === undefined) return false
-  // Strip optional `:port`, leading `*.` subdomain wildcard (Chrome matches `*.127.0.0.1` against `127.0.0.1`), and trailing FQDN dot.
-  const normalizedHost = host
+/** Canonicalizes a stripped host token through WHATWG URL parsing (resolving octal/hex/decimal IPv4 and non-compressed IPv6 forms) and removes trailing FQDN dots. */
+function canonicalizePatternHost(rawHost: string): string {
+  const stripped = rawHost
     .replace(/:(?:\d+|\*)$/, '')
     .replace(/^\*\./, '')
-    .replace(/\.$/, '')
+    .replace(/\.+$/, '')
+  if (stripped === '' || stripped === '*') return stripped
+  try {
+    return new URL(`http://${stripped}`).hostname.replace(/\.+$/, '')
+  } catch {
+    return stripped
+  }
+}
+
+/** True when a host permission matches every host, local files (`file:///*`), or a private-network host. */
+function reachesOutsideTestProfile(hostPattern: string): boolean {
+  if (hostPattern === '<all_urls>') return true
+  const matched = MATCH_PATTERN_SCHEME_HOST.exec(hostPattern)
+  if (!matched) return false
+  if (matched[1]!.toLowerCase() === 'file') return true
+  const normalizedHost = canonicalizePatternHost(matched[2]!)
   return normalizedHost === '*' || PRIVATE_HOST.test(normalizedHost)
 }
 

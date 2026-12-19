@@ -23,11 +23,22 @@ export function locateClickCentre(
     (box) => box.width > 0 && box.height > 0,
   )
   if (boxes.length === 0) return { ready: false, reason: 'element-has-no-size' }
+  const matchesNodeOrSlot = (hit: Element): boolean => {
+    if (hit === this || this.contains(hit)) return true
+    for (
+      let slot = hit.assignedSlot;
+      slot !== null && slot !== undefined;
+      slot = slot.assignedSlot
+    ) {
+      if (slot === this || this.contains(slot)) return true
+    }
+    return false
+  }
   const reachesTarget = (x: number, y: number): boolean => {
     let hit: Element | null = document.elementFromPoint(x, y)
-    // Check match before descending open shadow roots so clicking a shadow host element (<my-button>) succeeds, while still reaching controls inside open Shadow DOM.
+    // Check match (including <slot>-projected light-DOM labels) before descending open shadow roots so clicking a shadow host (<my-button>) or slotted button succeeds.
     while (hit) {
-      if (hit === this || this.contains(hit)) return true
+      if (matchesNodeOrSlot(hit)) return true
       const inner = hit.shadowRoot?.elementFromPoint(x, y) ?? null
       hit = inner === hit ? null : inner
     }

@@ -7,7 +7,7 @@
  * Collects every distinct element matching `selector` across `document` and all open shadow roots in breadth-first order.
  * Serialized into browser evaluation payloads; must remain self-contained.
  */
-function collectShadowMatches(selector: string): Element[] {
+export function collectShadowMatches(selector: string): Element[] {
   const roots: (Document | ShadowRoot)[] = [document]
   const seenRoots = new Set<Document | ShadowRoot>(roots)
   const matches: Element[] = []
@@ -32,7 +32,7 @@ function collectShadowMatches(selector: string): Element[] {
 }
 
 /** Resolves the deepest hit element at `(cx, cy)` across open shadow roots. */
-function deepHitAtPoint(cx: number, cy: number): Element | null {
+export function deepHitAtPoint(cx: number, cy: number): Element | null {
   let hit: Element | null = document.elementFromPoint(cx, cy)
   while (hit?.shadowRoot) {
     const inner = hit.shadowRoot.elementFromPoint(cx, cy)
@@ -43,7 +43,7 @@ function deepHitAtPoint(cx: number, cy: number): Element | null {
 }
 
 /** Resolves the deepest active element across open shadow roots. */
-function deepActiveElement(): Element | null {
+export function deepActiveElement(): Element | null {
   let active: Element | null = document.activeElement
   while (active?.shadowRoot?.activeElement) {
     const inner = active.shadowRoot.activeElement
@@ -54,7 +54,7 @@ function deepActiveElement(): Element | null {
 }
 
 /** Checks whether a text control is connected, enabled, writable, and visible on screen. */
-function isEditableTextControlVisible(
+export function isEditableTextControlVisible(
   element: HTMLInputElement | HTMLTextAreaElement,
   rect: DOMRect,
 ): boolean {
@@ -68,8 +68,8 @@ function isEditableTextControlVisible(
   )
 }
 
-/** Validates whether an input or textarea is editable and unobscured at its centre. */
-function checkEditableTextControl(
+/** Validates whether an input or textarea is editable and unobscured at its centre (scrolling into view first so controls below the 720×640 viewport stay reachable). */
+export function checkEditableTextControl(
   element: HTMLInputElement | HTMLTextAreaElement,
   hitAtPoint: (cx: number, cy: number) => Element | null,
   isVisible: (
@@ -80,6 +80,11 @@ function checkEditableTextControl(
   const allowed = new Set(['text', 'search', 'email', 'password', 'tel', 'url'])
   if (element instanceof HTMLInputElement && !allowed.has(element.type))
     return 'unsupported-input-type'
+  element.scrollIntoView?.({
+    block: 'center',
+    inline: 'center',
+    behavior: 'instant',
+  })
   const rect = element.getBoundingClientRect()
   if (!isVisible(element, rect)) return 'input-not-editable'
   const hit = hitAtPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)

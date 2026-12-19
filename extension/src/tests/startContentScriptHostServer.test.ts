@@ -297,11 +297,12 @@ test('startContentScriptHostServer retries bounded ephemeral ports on ::1 EADDRI
       attempts += 1
       triedPorts.push(port)
       if (attempts === 1) {
-        const collision = new Error(
-          'listen EADDRINUSE ::1',
-        ) as NodeJS.ErrnoException
-        collision.code = 'EADDRINUSE'
-        throw collision
+        // Match the exact StudyError shape startIpv6LoopbackForwarder throws on ::1 EADDRINUSE.
+        throw new StudyError(
+          'PREREQUISITE_MISSING',
+          `Port ${port} is in use on this machine at [::1]; another process already uses it.`,
+          `listen EADDRINUSE on [::1]:${port}`,
+        )
       }
       return { close: async () => undefined }
     },

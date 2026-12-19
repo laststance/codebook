@@ -96,6 +96,8 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly failedPinCaptures = new Set<string>()
   /** Current document generation on a `content-script` surface; incremented on each reload commit. */
   private documentGeneration = 1
+  /** Speculative document generation active while a `reload` action is in flight so cross-socket pauses carry the post-reload generation. */
+  private pendingReloadGeneration?: number
   private didWriteResult = false
   private didSurfaceEnd = false
   private didReportFault = false
@@ -183,12 +185,27 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     return this.writer.header.surface.kind === 'content-script'
   }
 
+  documentReloadStarted(): void {
+    this.safely(() => {
+      if (!this.tracksDocumentGeneration()) return
+      this.pendingReloadGeneration = this.documentGeneration + 1
+    })
+  }
+
   documentCommitted(): void {
     this.safely(() => {
       if (!this.tracksDocumentGeneration()) return
       // Record any pending pre-reload trailing frame under the old generation before advancing.
       this.frames.flushPendingStream()
-      this.documentGeneration += 1
+      this.documentGeneration =
+        this.pendingReloadGeneration ?? this.documentGeneration + 1
+      this.pendingReloadGeneration = undefined
+    })
+  }
+
+  documentReloadEnded(): void {
+    this.safely(() => {
+      this.pendingReloadGeneration = undefined
     })
   }
 
@@ -225,7 +242,9 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     this.knownPauseIds.add(pause.pauseId)
     this.openPauses.set(pause.pauseId, pause)
     const documentGeneration = this.tracksDocumentGeneration()
-      ? (pause.documentGeneration ?? this.documentGeneration)
+      ? (pause.documentGeneration ??
+        this.pendingReloadGeneration ??
+        this.documentGeneration)
       : undefined
     if (documentGeneration !== undefined)
       this.pauseDocumentGenerations.set(pause.pauseId, documentGeneration)
@@ -294,6 +313,9 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
       ...('unavailable' in observed.after
         ? { cause: observed.after.cause }
         : {}),
+      ...(this.tracksDocumentGeneration()
+        ? { documentGeneration: this.documentGeneration }
+        : {}),
     })
     this.didWriteResult = true
     this.write(queued)
@@ -319,23 +341,30 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     return this.sealOperation
   }
 
+  /** Closes any pauses still open at seal time and writes the fallback unavailable result when none was observed. */
+  private appendPendingSealEntries(end: ExtensionHistoryEnd): void {
+    for (const pause of [...this.openPauses.values()])
+      this.closePause(pause.pauseId, this.closeReasonOf(pause, end))
+    if (!this.didWriteResult && end.observed) this.resultObserved(end.observed)
+    if (this.didWriteResult) return
+    this.didWriteResult = true
+    this.write(
+      this.writer.appendResult({
+        outcome: 'unavailable',
+        cause: EXTENSION_HISTORY_RESULT_UNREAD_CAUSE,
+        ...(this.tracksDocumentGeneration()
+          ? { documentGeneration: this.documentGeneration }
+          : {}),
+      }),
+    )
+  }
+
   /** Does the one seal: the open pauses and the result first, then the queued frames within their deadline, then the writer's seal, bounded. */
   private async runSeal(
     end: ExtensionHistoryEnd,
     boundMs: number,
   ): Promise<void> {
-    for (const pause of [...this.openPauses.values()])
-      this.closePause(pause.pauseId, this.closeReasonOf(pause, end))
-    if (!this.didWriteResult && end.observed) this.resultObserved(end.observed)
-    if (!this.didWriteResult) {
-      this.didWriteResult = true
-      this.write(
-        this.writer.appendResult({
-          outcome: 'unavailable',
-          cause: EXTENSION_HISTORY_RESULT_UNREAD_CAUSE,
-        }),
-      )
-    }
+    this.appendPendingSealEntries(end)
     await this.frames.drain(EXTENSION_HISTORY_DRAIN_TIMEOUT_MS)
     // The bound starts before the cleanup, so a hung directory read or removal cannot hold Stop, Save or the next run past it.
     const deadline = startSealDeadline(boundMs)

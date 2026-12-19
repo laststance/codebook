@@ -149,9 +149,11 @@ function matchesHost(patternHost: string, urlHostname: string): boolean {
   const hostname = urlHostname.toLowerCase()
   if (patternHost === '*') return true
   if (patternHost.startsWith('*.')) {
-    if (isIpLiteral(hostname)) return false
     const bare = patternHost.slice(2)
-    return hostname === bare || hostname.endsWith(`.${bare}`)
+    // Chrome matches `*.127.0.0.1` against exact `127.0.0.1`, while forbidding subdomain suffixes like `*.0.0.1` on IP literals.
+    if (hostname === bare) return true
+    if (isIpLiteral(hostname)) return false
+    return hostname.endsWith(`.${bare}`)
   }
   return hostname === patternHost
 }
@@ -253,7 +255,7 @@ export function matchesContentScriptEntry(
   const probes = globProbeUrls(url, portMode)
   if (
     entry.includeGlobs.length > 0 &&
-    !probes.every((probe) =>
+    !probes.some((probe) =>
       entry.includeGlobs.some((glob) => matchesChromeGlob(glob, probe)),
     )
   )

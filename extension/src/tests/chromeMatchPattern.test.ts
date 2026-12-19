@@ -186,7 +186,7 @@ test('chromeMatchPattern handles ReDoS globs, IP literals, default ports, malfor
     'wildcard matching stayed fast without ReDoS backtracking',
   )
 
-  // IP literal cannot match subdomain wildcards
+  // IP literal cannot match subdomain suffixes, while *.127.0.0.1 matches bare 127.0.0.1 (confirmed in real Chrome 159)
   const loopback = new URL('http://127.0.0.1:41234/index.html')
   assert.equal(
     matchesChromePattern('http://*.0.0.1/*', loopback, 'ephemeral'),
@@ -194,7 +194,7 @@ test('chromeMatchPattern handles ReDoS globs, IP literals, default ports, malfor
   )
   assert.equal(
     matchesChromePattern('http://*.127.0.0.1/*', loopback, 'ephemeral'),
-    false,
+    true,
   )
 
   // Default ports normalize in exact mode (:80 for http, :443 for https)
@@ -264,5 +264,17 @@ test('chromeMatchPattern handles ReDoS globs, IP literals, default ports, malfor
       'ephemeral',
     ),
     false,
+  )
+  // Five-digit ephemeral port include_globs (e.g. :?????) passes preflight via probes.some (bound-port exact check runs once bound)
+  assert.equal(
+    matchesContentScriptEntry(
+      entryOf({
+        matches: ['http://127.0.0.1/*'],
+        includeGlobs: ['http://127.0.0.1:?????/index.html'],
+      }),
+      loopback,
+      'ephemeral',
+    ),
+    true,
   )
 })

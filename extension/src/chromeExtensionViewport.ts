@@ -204,17 +204,23 @@ export class ChromeExtensionViewportView implements ChromeExtensionViewport {
       .catch(() => undefined)
   }
 
+  /** Formats the visible surface label for the pane header and image alt text. */
+  private surfaceLabelOf(
+    identity: ExtensionViewportIdentity | undefined,
+  ): string {
+    const kind = identity?.surface.kind ?? 'popup'
+    if (kind === 'popup') return 'Extension popup'
+    if (kind === 'content-script')
+      return `Content script host page${identity?.surface.path ? ` ${identity.surface.path}` : ''}`
+    return `Extension page ${identity?.surface.path ?? ''}`
+  }
+
   /** Sends the pane's complete text state to the renderer; called after every change above. @example this.publish() */
   private publish(): void {
     const identity = this.identity
     const name = identity?.manifestName ?? 'extension'
-    const kind = identity?.surface.kind ?? 'popup'
-    const isPopup = kind === 'popup'
-    const surfaceLabel = isPopup
-      ? 'Extension popup'
-      : kind === 'content-script'
-        ? `Content script host page${identity?.surface.path ? ` ${identity.surface.path}` : ''}`
-        : `Extension page ${identity?.surface.path ?? ''}`
+    const isPopup = (identity?.surface.kind ?? 'popup') === 'popup'
+    const surfaceLabel = this.surfaceLabelOf(identity)
     const clicks = identity?.clickTitles.length
       ? `Declared clicks: ${identity.clickTitles.join('; ')}.`
       : ''

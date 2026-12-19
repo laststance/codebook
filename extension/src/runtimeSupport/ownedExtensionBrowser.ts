@@ -1020,12 +1020,23 @@ function createExtensionStorageLeaseFactory(
     }
     const createLeft = remaining(deadlineAt)
     if (createLeft <= 0) throw new Error('storage read timed out')
-    const created = await cdp.request(
-      'Target.createTarget',
-      { url: manifestUrl },
-      undefined,
-      createLeft,
-    )
+    let created: Record<string, unknown>
+    try {
+      created = await cdp.request(
+        'Target.createTarget',
+        { url: manifestUrl, background: true },
+        undefined,
+        createLeft,
+      )
+    } catch (error) {
+      // Best-effort sweep if Chrome processed createTarget right after our local timeout expired.
+      void closeDuplicateSurfacePages(
+        cdp,
+        manifestUrl,
+        workerHostTargetId ?? '',
+      ).catch(() => undefined)
+      throw error
+    }
     const targetId = readCdpString(created, 'targetId')
     try {
       const attachLeft = remaining(deadlineAt)
@@ -1242,6 +1253,71 @@ async function recordBrowserPid(
 }
 
 /**
+ * Opens the run's surface target (and background `manifest.json` worker helper when needed) and ensures service workers are stopped before host-page injection (TZ3) so `content-script` startup messages are not killed mid-flight and the host page stays foreground-visible for screencast frames.
+ */
+async function openRunSurfaceTargets(
+  session: Session,
+  run: OwnedBrowserLaunchOptions['run'],
+): Promise<{
+  surfaceTargetId: string
+  workerHostTargetId: string | undefined
+  closedDuplicateSurfacePages: number
+}> {
+  const { cdp, extensionId } = session
+  if (run.surface.kind === 'content-script') {
+    let workerHostTargetId: string | undefined
+    let closedDuplicateSurfacePages = 0
+    if (run.needsWorkerHost === true) {
+      const manifestUrl = `chrome-extension://${extensionId}/manifest.json`
+      workerHostTargetId = readCdpString(
+        await cdp.request('Target.createTarget', {
+          url: manifestUrl,
+          background: true,
+        }),
+        'targetId',
+      )
+      closedDuplicateSurfacePages += await closeDuplicateSurfacePages(
+        cdp,
+        manifestUrl,
+        workerHostTargetId,
+      )
+      // Finish worker shutdown BEFORE opening the host page so content-script startup messages are not aborted mid-flight.
+      await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
+    }
+    const surfaceTargetId = readCdpString(
+      await cdp.request('Target.createTarget', { url: run.surfaceUrl }),
+      'targetId',
+    )
+    closedDuplicateSurfacePages += await closeDuplicateSurfacePages(
+      cdp,
+      run.surfaceUrl,
+      surfaceTargetId,
+    )
+    return { surfaceTargetId, workerHostTargetId, closedDuplicateSurfacePages }
+  }
+  const surfaceTargetId =
+    run.surface.kind === 'popup'
+      ? await openPopup(session, run.surfaceUrl)
+      : readCdpString(
+          await cdp.request('Target.createTarget', { url: run.surfaceUrl }),
+          'targetId',
+        )
+  // The run keeps one surface: the page it opened after the seed, not a copy the extension opened itself before it (N62-2).
+  const closedDuplicateSurfacePages = await closeDuplicateSurfacePages(
+    cdp,
+    run.surfaceUrl,
+    surfaceTargetId,
+  )
+  // The debugger attaches to a surface whose worker is stopped (TZ3).
+  await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
+  return {
+    surfaceTargetId,
+    workerHostTargetId: undefined,
+    closedDuplicateSurfacePages,
+  }
+}
+
+/**
  * Launches the browser a chrome-extension run owns, installs the extension, applies the seed and opens the surface, leaving every worker stopped for the debugger's attach (TZ1–TZ4).
  * Called when a chrome-extension run passes its pre-launch checks, in the phases `launching` to `attaching`; any failure closes what was started and removes the profile before it is thrown (CR12), and a stop accepted through `options.signal` ends the sequence before the next step (CR14).
  * @param options - The resolved run, the Chrome path, the profile root, the owner identity and an optional abort signal.
@@ -1335,39 +1411,9 @@ export async function launchOwnedExtensionBrowser(
     await seedStorage(session, options.run.seed.storage)
     assertNotStopped(options.signal)
     reportPhase('opening')
-    const surfaceTargetId =
-      options.run.surface.kind === 'popup'
-        ? await openPopup(session, options.run.surfaceUrl)
-        : readCdpString(
-            await cdp.request('Target.createTarget', {
-              url: options.run.surfaceUrl,
-            }),
-            'targetId',
-          )
-    // The run keeps one surface: the page it opened after the seed, not a copy the extension opened itself before it (N62-2).
-    let closedDuplicateSurfacePages = await closeDuplicateSurfacePages(
-      cdp,
-      options.run.surfaceUrl,
-      surfaceTargetId,
-    )
-    let workerHostTargetId: string | undefined
-    if (
-      options.run.surface.kind === 'content-script' &&
-      options.run.needsWorkerHost === true
-    ) {
-      const manifestUrl = `chrome-extension://${extensionId}/manifest.json`
-      workerHostTargetId = readCdpString(
-        await cdp.request('Target.createTarget', { url: manifestUrl }),
-        'targetId',
-      )
-      closedDuplicateSurfacePages += await closeDuplicateSurfacePages(
-        cdp,
-        manifestUrl,
-        workerHostTargetId,
-      )
-    }
-    // The debugger attaches to a surface whose worker is stopped (TZ3).
-    await stopExtensionWorkers(session, EXTENSION_STOP_WORKERS_BOUND_MS)
+    const opened = await openRunSurfaceTargets(session, options.run)
+    const { surfaceTargetId, workerHostTargetId, closedDuplicateSurfacePages } =
+      opened
     assertNotStopped(options.signal)
     const lost = watchForLoss(cdp, started.browser, () => closeBegan)
     return {

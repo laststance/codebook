@@ -201,6 +201,8 @@ const extensionHistoryEntrySchema = z.discriminatedUnion('type', [
     before: z.json().optional(),
     after: z.json().optional(),
     cause: z.string().max(EXTENSION_HISTORY_TEXT_LIMIT_CHARS).optional(),
+    /** Optional host-page document generation (format 3): clears pre-reload stream frames on the result moment even if no post-reload frame or pause was recorded. */
+    documentGeneration: z.number().int().positive().optional(),
   }),
 ])
 

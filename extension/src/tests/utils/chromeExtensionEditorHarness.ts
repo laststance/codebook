@@ -520,11 +520,20 @@ export async function extensionEditorHarness(
         },
       })
     },
-    output(session: FakeSession, text: string, category = 'console'): void {
+    output(
+      session: FakeSession,
+      text: string,
+      category = 'console',
+      source?: { path?: string; name?: string },
+    ): void {
       trackers.get(session.id)?.onDidSendMessage?.({
         type: 'event',
         event: 'output',
-        body: { category, output: text },
+        body: {
+          category,
+          output: text,
+          ...(source === undefined ? {} : { source }),
+        },
       })
     },
     end(session: FakeSession): void {

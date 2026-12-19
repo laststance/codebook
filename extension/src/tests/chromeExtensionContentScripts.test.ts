@@ -17,7 +17,10 @@ import {
 import { createExtensionObservationReader } from '../chromeExtensionObservation'
 import { ExtensionPauseSet } from '../chromeExtensionPauseSet'
 import { createExtensionStorageDescriptor } from '../chromeExtensionStorageDescriptor'
-import { CONTENT_SCRIPT_MINIMUM_API } from '../constants'
+import {
+  CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+  CONTENT_SCRIPT_MINIMUM_API,
+} from '../constants'
 import { StudyError } from '../errors'
 import { prepareExtensionSource } from '../extensionSource'
 import { NodeHistoryStore } from '../nodeTestHistoryStore'
@@ -35,6 +38,13 @@ import { extensionPermissionsNeedingAcknowledgement } from '../utils/extensionPe
 import { listMappedSources } from '../utils/listMappedSources'
 import { locateClickCentre } from '../utils/locateClickCentre'
 import { parseChromeExtensionConfiguration } from '../utils/parseChromeExtensionConfiguration'
+import {
+  checkEditableTextControl,
+  collectShadowMatches,
+  deepActiveElement,
+  deepHitAtPoint,
+  isEditableTextControlVisible,
+} from '../utils/queryExtensionSurface'
 import type { CitableEvent } from '../utils/recordingJournalScan'
 
 import {
@@ -578,7 +588,7 @@ test('VscodeChromeExtensionDebugger skips worker attach and wake on a content-sc
     {
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       surfaceUrl: HOST_URL,
       workerPath: 'service-worker.js',
@@ -618,7 +628,7 @@ test('VscodeChromeExtensionDebugger enforces pre-retire content-script source ch
     {
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       surfaceUrl: HOST_URL,
       workerHostTargetId: 'helper-target',
@@ -919,7 +929,7 @@ test('OwnedChromeExtensionRun closes the content-script host server even when br
     ...resolvedHarnessRun({
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       stops: [
         {
@@ -952,9 +962,10 @@ test('OwnedChromeExtensionRun closes the content-script host server even when br
     browserCloseGate: hungBrowserClose,
     timings: { boundMs: 80, readTimeoutMs: 80, settleMs: 10 },
     surfaceAnswers: {
-      'Runtime.evaluate': () => ({
-        result: { value: { text: 'ready' } },
-      }),
+      'Runtime.evaluate': (params) =>
+        params.expression === 'document.readyState'
+          ? { result: { value: 'complete' } }
+          : { result: { value: { text: 'ready' } } },
     },
     startHostPageServer: async () => ({
       origin: 'http://127.0.0.1:41234',
@@ -982,7 +993,7 @@ test('OwnedChromeExtensionRun treats navigation away from the content-script hos
     ...resolvedHarnessRun({
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       stops: [
         {
@@ -1043,7 +1054,7 @@ test('format 3 content-script history isolates pre-reload frames by documentGene
     ...baseHeader,
     surface: {
       kind: 'content-script' as const,
-      path: 'codebook://content-script-host',
+      path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
     },
     declaredStops: [
       { index: 1, path: 'content.js', line: 2, context: 'content-script' },
@@ -1785,7 +1796,7 @@ test('VscodeChromeExtensionDebugger handles removed breakpoints, setBreakpoints 
     {
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       surfaceUrl: HOST_URL,
       workerHostTargetId: 'helper-target',
@@ -1870,7 +1881,7 @@ test('VscodeChromeExtensionDebugger handles removed breakpoints, setBreakpoints 
     {
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       surfaceUrl: HOST_URL,
       workerHostTargetId: 'helper-target',
@@ -1907,7 +1918,7 @@ test('VscodeChromeExtensionDebugger handles removed breakpoints, setBreakpoints 
     {
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       surfaceUrl: HOST_URL,
       workerHostTargetId: 'helper-target',
@@ -1939,7 +1950,7 @@ test('OwnedChromeExtensionRun handles setup surface/helper loss and post-reload 
     ...resolvedHarnessRun({
       surface: {
         kind: 'content-script' as const,
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       stops: [
         {
@@ -2063,7 +2074,7 @@ test('format 3 replay tie-breaking, late gen-1 isolation, strict schema/journal 
       build: { tool: 'wxt', version: '0.21.5' },
       surface: {
         kind: 'content-script',
-        path: 'codebook://content-script-host',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
       },
       declaredStops: [
         { index: 1, path: 'content.js', line: 2, context: 'content-script' },
@@ -2082,7 +2093,7 @@ test('format 3 replay tie-breaking, late gen-1 isolation, strict schema/journal 
   const format3Header = parseExtensionHistoryHeader({
     ...base,
     formatVersion: 3,
-    surface: { kind: 'content-script', path: 'codebook://content-script-host' },
+    surface: { kind: 'content-script', path: CONTENT_SCRIPT_BUILTIN_HOST_PATH },
     declaredStops: [
       { index: 1, path: 'content.js', line: 2, context: 'content-script' },
     ],
@@ -2185,7 +2196,7 @@ test('format 3 replay tie-breaking, late gen-1 isolation, strict schema/journal 
     ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
     surface: {
       kind: 'content-script' as const,
-      path: 'codebook://content-script-host',
+      path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
     },
     declaredStops: [
       { index: 1, path: 'content.js', line: 2, context: 'content-script' },
@@ -2221,13 +2232,979 @@ test('format 3 replay tie-breaking, late gen-1 isolation, strict schema/journal 
     1,
   )
 
-  // 5. Help surface exposes contentScript section and CONTENT_SCRIPT_MINIMUM_API
+  // 5. Help surface exposes contentScript section, CONTENT_SCRIPT_MINIMUM_API, and a schema-valid sample
   const help = chromeExtensionHelp()
   assert.equal(CONTENT_SCRIPT_MINIMUM_API, '1.57')
   assert.ok(help.contentScript.when.includes('1.57'))
   assert.ok(help.contentScript.hostPage.length >= 4)
   assert.ok(help.contentScript.actionsAndObservation.length >= 3)
   assert.ok(help.contentScript.serviceWorker.includes('manifest.json'))
+  const parsedSample = chromeExtensionConfigSchema.parse({
+    ...help.contentScript.sample.configuration,
+    book: BOOK,
+  })
+  assert.equal(parsedSample.surface.kind, 'content-script')
+})
+
+// ---------------------------------------------------------------------------
+// 9. Ship Pass 1 Regression Coverage: queryExtensionSurface, Slot Projection,
+//    ER5 Canonicalization, Resolver Hardening, Debugger Isolation, Executor &
+//    Run Reload Races, Format-3 Journal & Replay Total Ordering
+// ---------------------------------------------------------------------------
+
+// protects=all exported queryExtensionSurface helpers (collectShadowMatches, deepHitAtPoint, deepActiveElement, isEditableTextControlVisible, checkEditableTextControl) and locateClickCentre <slot> projection handle light DOM, nested open Shadow DOM, scrollIntoView, visibility/editable refusals, and slotted light-DOM labels; fails_when=shadow traversal, editable checks, or slotted host clicks break; no_claim=real Chrome layout engine
+test('queryExtensionSurface helpers and locateClickCentre slot projection cover nested shadow DOM, visibility, editability, and slots', () => {
+  // Save and restore minimal browser globals in finally
+  const g = globalThis as Record<string, unknown>
+  const prevDocument = g.document
+  const prevGetComputedStyle = g.getComputedStyle
+  const prevHtmlInputElement = g.HTMLInputElement
+
+  class FakeInput {
+    type = 'text'
+    isConnected = true
+    disabled = false
+    readOnly = false
+    scrolled = false
+    rect = { x: 10, y: 20, width: 100, height: 30 }
+    scrollIntoView(): void {
+      this.scrolled = true
+    }
+    getBoundingClientRect(): DOMRect {
+      return this.rect as DOMRect
+    }
+    contains(node: unknown): boolean {
+      return node === this
+    }
+  }
+
+  let computedStyle = { display: 'block', visibility: 'visible', opacity: '1' }
+  g.HTMLInputElement = FakeInput
+  g.getComputedStyle = () => computedStyle
+
+  try {
+    // 1. collectShadowMatches traverses light DOM + nested open shadow roots, deduplicating roots and matches
+    const matchLight = { id: 'm1', shadowRoot: null }
+    const matchShadow = { id: 'm2', shadowRoot: null }
+    const nestedShadowRoot = {
+      querySelectorAll: (sel: string) =>
+        sel === '.hit' ? [matchShadow, matchLight] : [matchShadow],
+    }
+    const innerHost = { id: 'inner', shadowRoot: nestedShadowRoot }
+    const outerShadowRoot = {
+      querySelectorAll: (sel: string) =>
+        sel === '.hit' ? [matchLight] : [innerHost, innerHost],
+    }
+    const outerHost = { id: 'outer', shadowRoot: outerShadowRoot }
+    g.document = {
+      querySelectorAll: (sel: string) =>
+        sel === '.hit' ? [matchLight] : [outerHost],
+      elementFromPoint: () => outerHost,
+      activeElement: outerHost,
+    }
+    assert.deepEqual(collectShadowMatches('.hit'), [matchLight, matchShadow])
+
+    // 2. deepHitAtPoint descends through nested open shadow roots and stops on self/null
+    const deepLeaf = { id: 'leaf', shadowRoot: null }
+    const selfLoopHost: Record<string, unknown> = { id: 'loop' }
+    selfLoopHost.shadowRoot = { elementFromPoint: () => selfLoopHost }
+    const midHost = {
+      id: 'mid',
+      shadowRoot: { elementFromPoint: () => deepLeaf },
+    }
+    const topHost = {
+      id: 'top',
+      shadowRoot: { elementFromPoint: () => midHost },
+    }
+    g.document = {
+      elementFromPoint: (cx: number) =>
+        cx === 1 ? topHost : cx === 2 ? selfLoopHost : null,
+      activeElement: null,
+    }
+    assert.equal(deepHitAtPoint(1, 1), deepLeaf)
+    assert.equal(deepHitAtPoint(2, 2), selfLoopHost)
+    assert.equal(deepHitAtPoint(3, 3), null)
+
+    // 3. deepActiveElement descends through nested shadowRoot.activeElement and stops on self-loop
+    const activeLeaf = { id: 'active-leaf', shadowRoot: null }
+    const selfActive: Record<string, unknown> = { id: 'self-active' }
+    selfActive.shadowRoot = { activeElement: selfActive }
+    const activeOuter = {
+      shadowRoot: { activeElement: activeLeaf },
+    }
+    g.document = { activeElement: activeOuter }
+    assert.equal(deepActiveElement(), activeLeaf)
+    g.document = { activeElement: selfActive }
+    assert.equal(deepActiveElement(), selfActive)
+    g.document = { activeElement: null }
+    assert.equal(deepActiveElement(), null)
+
+    // 4. isEditableTextControlVisible checks connection, disabled, readOnly, rect size, display, visibility, opacity
+    const input = new FakeInput()
+    const el = input as unknown as HTMLInputElement
+    assert.equal(isEditableTextControlVisible(el, input.rect as DOMRect), true)
+    input.isConnected = false
+    assert.equal(isEditableTextControlVisible(el, input.rect as DOMRect), false)
+    input.isConnected = true
+    input.disabled = true
+    assert.equal(isEditableTextControlVisible(el, input.rect as DOMRect), false)
+    input.disabled = false
+    input.readOnly = true
+    assert.equal(isEditableTextControlVisible(el, input.rect as DOMRect), false)
+    input.readOnly = false
+    assert.equal(
+      isEditableTextControlVisible(el, { width: 0, height: 10 } as DOMRect),
+      false,
+    )
+    computedStyle = { display: 'none', visibility: 'visible', opacity: '1' }
+    assert.equal(isEditableTextControlVisible(el, input.rect as DOMRect), false)
+    computedStyle = { display: 'block', visibility: 'hidden', opacity: '1' }
+    assert.equal(isEditableTextControlVisible(el, input.rect as DOMRect), false)
+    computedStyle = { display: 'block', visibility: 'visible', opacity: '0' }
+    assert.equal(isEditableTextControlVisible(el, input.rect as DOMRect), false)
+    computedStyle = { display: 'block', visibility: 'visible', opacity: '1' }
+
+    // 5. checkEditableTextControl enforces allowed types, calls scrollIntoView, checks visibility & hit target
+    const checkbox = new FakeInput()
+    checkbox.type = 'checkbox'
+    assert.equal(
+      checkEditableTextControl(
+        checkbox as unknown as HTMLInputElement,
+        () => checkbox as unknown as Element,
+        isEditableTextControlVisible,
+      ),
+      'unsupported-input-type',
+    )
+    const editable = new FakeInput()
+    assert.equal(
+      checkEditableTextControl(
+        editable as unknown as HTMLInputElement,
+        () => editable as unknown as Element,
+        isEditableTextControlVisible,
+      ),
+      undefined,
+    )
+    assert.equal(editable.scrolled, true)
+    assert.equal(
+      checkEditableTextControl(
+        editable as unknown as HTMLInputElement,
+        () => ({ id: 'overlay' }) as unknown as Element,
+        isEditableTextControlVisible,
+      ),
+      'input-obscured',
+    )
+    editable.disabled = true
+    assert.equal(
+      checkEditableTextControl(
+        editable as unknown as HTMLInputElement,
+        () => editable as unknown as Element,
+        isEditableTextControlVisible,
+      ),
+      'input-not-editable',
+    )
+
+    // 6. locateClickCentre accepts a shadow <button> whose visible label is a light-DOM node projected through a <slot>
+    const innerSlot = { assignedSlot: null }
+    const lightLabel = { assignedSlot: innerSlot, shadowRoot: null }
+    const shadowButton: Record<string, unknown> = {
+      isConnected: true,
+      scrollIntoView: () => undefined,
+      getClientRects: () => [{ x: 20, y: 30, width: 100, height: 40 }],
+      contains: (node: unknown) => node === shadowButton || node === innerSlot,
+    }
+    g.document = { elementFromPoint: () => lightLabel }
+    assert.deepEqual(
+      locateClickCentre.call(shadowButton as unknown as Element),
+      { ready: true, x: 70, y: 50 },
+    )
+  } finally {
+    if (prevDocument === undefined) delete g.document
+    else g.document = prevDocument
+    if (prevGetComputedStyle === undefined) delete g.getComputedStyle
+    else g.getComputedStyle = prevGetComputedStyle
+    if (prevHtmlInputElement === undefined) delete g.HTMLInputElement
+    else g.HTMLInputElement = prevHtmlInputElement
+  }
+})
+
+// protects=ER5 acknowledgement flags file:///*, non-canonical IPv6 loopback, IPv4-mapped IPv6, integer/hex/octal loopback and link-local IPs, and multi-trailing-dot localhost; fails_when=any alternative loopback or file:///* notation skips PERMISSIONS_NEED_ACKNOWLEDGEMENT; no_claim=Chrome URL parser
+test('extensionPermissionsNeedingAcknowledgement flags file:///* and non-canonical loopback/link-local notations', () => {
+  // Arrange
+  const patterns = [
+    'file:///*',
+    'http://[0::1]/*',
+    'http://[::0:1]/*',
+    'http://[0:0:0:0:0:ffff:127.0.0.1]/*',
+    'http://0/*',
+    'http://0177.0.0.1/*',
+    'http://2130706433/*',
+    'http://0x7f000001/*',
+    'http://0xa9fea9fe/*',
+    'http://localhost../*',
+  ]
+
+  // Act
+  const needed = extensionPermissionsNeedingAcknowledgement([], [], patterns)
+
+  // Assert
+  assert.deepEqual(needed, patterns)
+})
+
+// protects=resolver accepts repository-root custom pagePath, refuses shared-script entries with all_frames/world:MAIN on another manifest entry, verifies matchesBoundUrl rejects bound ports activating extra MAIN/JS entries, and prioritizes WXT sources-content-differs across candidate hosts; fails_when=root host.html fails, shared-script iframe spoofing slips past, or bound-port glob divergence passes; no_claim=real Chrome injection
+test('resolveChromeExtensionRun accepts root pagePath, refuses shared-script MAIN/all_frames entries, verifies matchesBoundUrl, and prioritizes WXT details.reason', async (context) => {
+  // 1. Repository-root pagePath ('host.html') is accepted cleanly
+  const rootPageRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Root Host Ext',
+      version: '1.0.0',
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['content.js'] },
+      ],
+    },
+    {
+      'ext/content.js': 'const x = 1\nconsole.log(x)\n',
+      'host.html': '<!doctype html><body><button id="go">Go</button></body>',
+    },
+  )
+  const rootPageResolved = await resolveChromeExtensionRun({
+    repositoryRoot: rootPageRepo,
+    configuration: parseChromeExtensionConfiguration(
+      baseContentScriptConfig({
+        surface: { kind: 'content-script', pagePath: 'host.html' },
+        acknowledgedPermissions: ['http://127.0.0.1/*'],
+      }),
+    ),
+  })
+  assert.equal(rootPageResolved.surface.kind, 'content-script')
+  assert.equal(rootPageResolved.surface.path, 'host.html')
+  assert.equal(rootPageResolved.hostPage?.kind, 'file')
+  assert.equal(rootPageResolved.hostPage?.pathname, '/host.html')
+
+  // 2. Another manifest entry sharing content.js with all_frames: true or world: 'MAIN' is refused
+  const sharedScriptRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Shared Script Ext',
+      version: '1.0.0',
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['content.js'] },
+        {
+          matches: ['https://example.com/*'],
+          js: ['content.js'],
+          all_frames: true,
+        },
+      ],
+    },
+    { 'ext/content.js': 'const x = 1\nconsole.log(x)\n' },
+  )
+  await assert.rejects(
+    () =>
+      resolveChromeExtensionRun({
+        repositoryRoot: sharedScriptRepo,
+        configuration: parseChromeExtensionConfiguration(
+          baseContentScriptConfig({
+            acknowledgedPermissions: ['http://127.0.0.1/*'],
+          }),
+        ),
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'INVALID_CONFIGURATION' &&
+      /all_frames/.test(error.message),
+  )
+
+  // 3. matchesBoundUrl rejects a bound port that activates an extra world:MAIN entry not active during preflight
+  const portGlobRepo = await createUnpackedExtensionRepo(
+    context,
+    {
+      manifest_version: 3,
+      name: 'Port Glob Ext',
+      version: '1.0.0',
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['content.js'] },
+        {
+          matches: ['http://127.0.0.1/*'],
+          include_globs: ['http://127.0.0.1:49999/*'],
+          js: ['extra.js'],
+          world: 'MAIN',
+        },
+      ],
+    },
+    {
+      'ext/content.js': 'const x = 1\nconsole.log(x)\n',
+      'ext/extra.js': 'console.log("main")\n',
+    },
+  )
+  const portGlobResolved = await resolveChromeExtensionRun({
+    repositoryRoot: portGlobRepo,
+    configuration: parseChromeExtensionConfiguration(
+      baseContentScriptConfig({
+        acknowledgedPermissions: ['http://127.0.0.1/*'],
+      }),
+    ),
+  })
+  assert.equal(
+    portGlobResolved.hostPage?.matchesBoundUrl?.(
+      new URL('http://127.0.0.1:51234/index.html'),
+    ),
+    true,
+  )
+  assert.equal(
+    portGlobResolved.hostPage?.matchesBoundUrl?.(
+      new URL('http://127.0.0.1:49999/index.html'),
+    ),
+    false,
+  )
+
+  // 4. Candidate error priority: localhost WXT details.reason='sources-content-differs' wins over 127.0.0.1 'not-listed'
+  const wxtRepo = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wxt-priority-')),
+  )
+  const wxtBuild = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wxt-priority-out-')),
+  )
+  context.after(async () => {
+    await removeTestFolder(wxtRepo)
+    await removeTestFolder(wxtBuild)
+  })
+  const proj = join(wxtRepo, 'ext')
+  await mkdir(join(proj, 'src/entrypoints'), { recursive: true })
+  await mkdir(join(wxtBuild, 'content-scripts'), { recursive: true })
+  await writeFile(join(proj, 'wxt.config.ts'), 'export default {}\n')
+  await writeFile(
+    join(proj, 'src/entrypoints/content.ts'),
+    'export const value = 1\n',
+  )
+  await writeFile(
+    join(wxtBuild, 'manifest.json'),
+    JSON.stringify({
+      manifest_version: 3,
+      name: 'WXT Candidate Priority',
+      version: '1.0.0',
+      content_scripts: [
+        { matches: ['http://127.0.0.1/*'], js: ['content-scripts/other.js'] },
+        {
+          matches: ['http://localhost/*'],
+          js: ['content-scripts/content.js'],
+        },
+      ],
+    }),
+  )
+  await writeFile(
+    join(wxtBuild, 'content-scripts/other.js'),
+    'console.log(0)\n//# sourceMappingURL=other.js.map\n',
+  )
+  await writeFile(
+    join(wxtBuild, 'content-scripts/other.js.map'),
+    JSON.stringify({
+      version: 3,
+      sources: [join(proj, 'src/entrypoints/other.ts')],
+      sourcesContent: ['export const other = 0\n'],
+      mappings: 'AAAA',
+    }),
+  )
+  await writeFile(
+    join(wxtBuild, 'content-scripts/content.js'),
+    'console.log(1)\n//# sourceMappingURL=content.js.map\n',
+  )
+  await writeFile(
+    join(wxtBuild, 'content-scripts/content.js.map'),
+    JSON.stringify({
+      version: 3,
+      sources: [join(proj, 'src/entrypoints/content.ts')],
+      sourcesContent: ['export const value = 999\n'],
+      mappings: 'AAAA',
+    }),
+  )
+  const priorityConfig = parseChromeExtensionConfiguration({
+    version: 1,
+    adapter: 'wxt-build',
+    book: BOOK,
+    extensionRoot: 'ext',
+    surface: { kind: 'content-script' },
+    clicks: [{ title: 'Reload', kind: 'reload' }],
+    stops: [
+      {
+        path: 'src/entrypoints/content.ts',
+        line: 1,
+        context: 'content-script',
+      },
+    ],
+    observe: { kind: 'text', selector: '#status' },
+    acknowledgedPermissions: ['http://127.0.0.1/*', 'http://localhost/*'],
+  })
+  const prioritySource = await prepareExtensionSource({
+    repositoryRoot: wxtRepo,
+    configuration: priorityConfig,
+    privateFolder: wxtBuild,
+    buildExtension: async () => ({
+      kind: 'built',
+      loadRoot: wxtBuild,
+      wxtVersion: '0.21.5',
+      durationMs: 5,
+    }),
+  })
+  await assert.rejects(
+    () =>
+      resolveChromeExtensionRun({
+        repositoryRoot: wxtRepo,
+        configuration: priorityConfig,
+        source: prioritySource,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'STOP_FILE_NOT_LOADED' &&
+      error.details?.reason === 'sources-content-differs',
+  )
+})
+
+// protects=debugger content-script isolation: rebinding an unrelated file never clears a withdrawn content-script stop, primary content-script attach omits webRoot, and host-page HTTP console output is filtered out; fails_when=unrelated setBreakpoints clears withdrawal, webRoot aliases host scripts, or host-page logs leak into extension output; no_claim=real js-debug
+test('VscodeChromeExtensionDebugger scopes withdrawal clearing by request_seq, omits webRoot on content-script attach, and drops host-page HTTP output', async (context) => {
+  // Arrange
+  const editor = await extensionEditorHarness({
+    constants: { EXTENSION_WAKE_BOUND_MS: 80 },
+  })
+  const created = editor.createDebugger(
+    [{ file: 'content.js', line: 2, context: 'content-script' }],
+    {
+      surface: {
+        kind: 'content-script',
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+      },
+      surfaceUrl: HOST_URL,
+    },
+  )
+  context.after(async () => {
+    await created.debug.release()
+    await editor.dispose()
+  })
+  const signal = new AbortController().signal
+  const attaching = created.debug.attach(signal)
+  await until(() => editor.started.length === 1)
+  const primaryConfig = editor.started[0]?.configuration
+  assert.equal(primaryConfig?.webRoot, undefined)
+  assert.equal(
+    (primaryConfig?.pathMapping as Record<string, string> | undefined)?.[
+      `chrome-extension://${EXTENSION_ID}/`
+    ],
+    `${editor.folder}/`,
+  )
+  const contentSession = await editor.addChild({ kind: 'page', id: 'cs-iso' })
+  await attaching
+  await created.debug.armStops(signal)
+  created.debug.markReady()
+
+  // Withdraw content.js, then rebind unrelated popup.js -> content.js MUST stay unverified
+  const contentBpId = editor.adapterIdAt(contentSession, 'content.js', 2)
+  editor.adapter.breakpointNews(contentSession, contentBpId, false, 2)
+  editor.adapter.rebindFile(contentSession, 'popup.js')
+  await assert.rejects(
+    () => created.debug.ensureWorkerReady(signal),
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'STOP_NOT_BOUND',
+  )
+  // Rebinding content.js itself clears the withdrawal
+  editor.adapter.rebindFile(contentSession, 'content.js')
+  await created.debug.ensureWorkerReady(signal)
+
+  // Output from host-page HTTP source is filtered out; extension-origin output is kept
+  editor.adapter.output(contentSession, 'host noise\n', 'console', {
+    path: 'http://127.0.0.1:41234/app.js',
+  })
+  editor.adapter.output(contentSession, 'extension log\n', 'console', {
+    path: `chrome-extension://${EXTENSION_ID}/content.js`,
+  })
+  const outputs = created.events.filter(
+    (e) => e.type === 'chrome-extension.output',
+  )
+  assert.equal(outputs.length, 1)
+  assert.equal(
+    (outputs[0]?.detail as { text?: string } | undefined)?.text,
+    'extension log\n',
+  )
+})
+
+// protects=HostDocumentTracker advances documentGeneration on pointer-triggered location.reload(), executor dispose/cdp close immediately abort pending reload waits, watchSurface ignores initial pre-commit blank URLs, waitInitialDocumentComplete fails with RUNTIME_FAILED when host never finishes, content-script-only runs skip stop-all-workers intervention, and post-reload early-continue pauses carry docGen 2 and seal EXTENSION_HISTORY_PINNED_FRAME_MISSING; fails_when=any of these lifecycle invariants regresses; no_claim=real Chrome
+test('content-script executor and OwnedChromeExtensionRun handle pointer reload tracking, immediate dispose abort, pre-commit blank URLs, initial load failure, and post-reload early-continue pin failure', async (context) => {
+  // 1. HostDocumentTracker observes pointer-triggered reload and notifies onDocumentReloadCommitted
+  let trackedCommits = 0
+  const surfaceTrack = fakeExtensionSurface({
+    'Page.getFrameTree': () => ({
+      frameTree: {
+        frame: { id: 'main-frame', loaderId: 'loader-1', url: HOST_URL },
+      },
+    }),
+    'Page.setLifecycleEventsEnabled': () => ({}),
+  })
+  const trackerExecutor = createChromeExtensionActionExecutor({
+    cdp: surfaceTrack.connection,
+    surfaceSessionId: 'surface-session',
+    extensionId: EXTENSION_ID,
+    surfaceOrigin: 'http://127.0.0.1:41234',
+    surfaceUrl: HOST_URL,
+    allowShadowDom: true,
+    onDocumentReloadCommitted: () => {
+      trackedCommits += 1
+    },
+    pauseState: new ExtensionPauseSet(),
+    assertActionCurrent: () => {},
+    record: () => {},
+    roots: { storage: [], workspace: '/repo' },
+    stepTimeoutMs: 500,
+    returnBoundMs: 500,
+    settleMs: 10,
+  })
+  context.after(() => trackerExecutor.dispose())
+  surfaceTrack.emit(
+    'Page.frameNavigated',
+    { frame: { id: 'main-frame', loaderId: 'loader-2', url: HOST_URL } },
+    'surface-session',
+  )
+  // Duplicate loaderId is ignored; a new distinct loaderId increments again
+  surfaceTrack.emit(
+    'Page.frameNavigated',
+    { frame: { id: 'main-frame', loaderId: 'loader-2', url: HOST_URL } },
+    'surface-session',
+  )
+  assert.equal(trackedCommits, 1)
+  surfaceTrack.emit(
+    'Page.frameNavigated',
+    { frame: { id: 'main-frame', loaderId: 'loader-3', url: HOST_URL } },
+    'surface-session',
+  )
+  assert.equal(trackedCommits, 2)
+
+  // 2. executor.dispose() immediately rejects a pending reload wait without waiting for stepTimeoutMs
+  const surfaceDispose = fakeExtensionSurface({
+    'Page.getFrameTree': () => ({
+      frameTree: {
+        frame: { id: 'main-frame', loaderId: 'loader-1', url: HOST_URL },
+      },
+    }),
+    'Page.setLifecycleEventsEnabled': () => ({}),
+    'Page.reload': () => ({}),
+  })
+  const disposeExecutor = createChromeExtensionActionExecutor({
+    cdp: surfaceDispose.connection,
+    surfaceSessionId: 'surface-session',
+    extensionId: EXTENSION_ID,
+    surfaceOrigin: 'http://127.0.0.1:41234',
+    surfaceUrl: HOST_URL,
+    allowShadowDom: true,
+    pauseState: new ExtensionPauseSet(),
+    assertActionCurrent: () => {},
+    record: () => {},
+    roots: { storage: [], workspace: '/repo' },
+    stepTimeoutMs: 10_000,
+    returnBoundMs: 10_000,
+    settleMs: 10,
+  })
+  const startedAt = performance.now()
+  const pendingReload = disposeExecutor.run({
+    index: 1,
+    title: 'Reload aborted by dispose',
+    kind: 'reload',
+    inputs: [],
+  })
+  await waitUntil(
+    () => surfaceDispose.methods().includes('Page.reload'),
+    'reload sent before dispose',
+  )
+  disposeExecutor.dispose()
+  await assert.rejects(
+    async () => {
+      const r = await pendingReload
+      await r.completed
+    },
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'CLICK_OUTCOME_UNKNOWN',
+  )
+  // gstack-timing-ok: verifies dispose() aborts the pending reload wait immediately instead of waiting for the 10 s stepTimeoutMs bound
+  assert.equal(performance.now() - startedAt < 2_000, true)
+
+  // 3. watchSurface ignores initial pre-commit "" and "about:blank" targetInfoChanged events during attach,
+  //    and content-script-only runs skip recording stop-all-workers intervention
+  const attachGateBlank = defer<void>()
+  const contentOnlyResolved = {
+    ...resolvedHarnessRun({
+      surface: {
+        kind: 'content-script' as const,
+        path: CONTENT_SCRIPT_BUILTIN_HOST_PATH,
+      },
+      stops: [
+        {
+          index: 1,
+          path: 'content.js',
+          absolutePath: '/repo/extension/content.js',
+          line: 2,
+          context: 'content-script' as const,
+          sha256: 'aa',
+        },
+      ],
+      clicks: [
+        {
+          index: 1,
+          title: 'Reload',
+          kind: 'reload' as const,
+          inputs: [],
+        },
+      ],
+    }),
+    hostPage: {
+      kind: 'built-in' as const,
+      hostname: '127.0.0.1' as const,
+      pathname: '/index.html',
+    },
+  }
+  const blankHarness = createRunHarness({
+    resolved: contentOnlyResolved,
+    attachGate: attachGateBlank.promise,
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  const blankPrep = blankHarness.run.prepare()
+  await waitUntil(
+    () => blankHarness.log.includes('debugger.attach'),
+    'blank attach began',
+  )
+  blankHarness.surface.emit('Target.targetInfoChanged', {
+    targetInfo: { targetId: 'surface-target', type: 'page', url: '' },
+  })
+  blankHarness.surface.emit('Target.targetInfoChanged', {
+    targetInfo: {
+      targetId: 'surface-target',
+      type: 'page',
+      url: 'about:blank',
+    },
+  })
+  attachGateBlank.resolve()
+  await blankPrep
+  assert.equal(blankHarness.run.view().phase, 'ready')
+  assert.equal(
+    blankHarness.log.includes('intervention:stop-all-workers'),
+    false,
+  )
+  await blankHarness.run.stop()
+
+  // 4. waitInitialDocumentComplete fails with RUNTIME_FAILED if document.readyState never reaches 'complete'
+  const stalledHarness = createRunHarness({
+    resolved: contentOnlyResolved,
+    timings: { boundMs: 120, pollMs: 15, readTimeoutMs: 80, settleMs: 10 },
+    surfaceAnswers: {
+      'Runtime.evaluate': (params) =>
+        params.expression === 'document.readyState'
+          ? { result: { value: 'loading' } }
+          : { result: { value: true } },
+    },
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+  })
+  await assert.rejects(
+    () => stalledHarness.run.prepare(),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'RUNTIME_FAILED' &&
+      /did not finish loading/.test(error.message),
+  )
+
+  // 5. Case 4: Cross-socket reload pause arriving before Page.frameNavigated carries documentGeneration 2,
+  //    and continuing before Page.captureScreenshot answers seals EXTENSION_HISTORY_PINNED_FRAME_MISSING
+  const { store } = await openExtensionStore(context)
+  const shotGate = defer<Record<string, unknown>>()
+  let recorderStudyId = ''
+  let activeRecorder: ChromeExtensionHistoryRecorder | undefined
+  const earlyContinueHarness = createRunHarness({
+    resolved: contentOnlyResolved,
+    surfaceAnswers: {
+      'Page.captureScreenshot': () => shotGate.promise,
+    },
+    startHostPageServer: async () => ({
+      origin: 'http://127.0.0.1:41234',
+      url: HOST_URL,
+      port: 41234,
+      isRunning: () => true,
+      close: async () => undefined,
+    }),
+    beginHistory: async (input) => {
+      const headerInput = {
+        ...extensionHistoryHeader(EXTENSION_WORKSPACE_KEY),
+        surface: input.surface,
+        declaredStops: [...input.declaredStops],
+      }
+      recorderStudyId = headerInput.studyId
+      const begun = await ChromeExtensionHistoryRecorder.begin({
+        start: () => store.start(headerInput),
+        describeCause: String,
+        summarize: async () => undefined,
+      })
+      if ('recorder' in begun) {
+        activeRecorder = begun.recorder
+        return begun.recorder
+      }
+      return undefined
+    },
+  })
+  await earlyContinueHarness.run.prepare()
+  // Trigger cross-socket reload start WITHOUT onDocumentReloadCommitted yet
+  earlyContinueHarness.executorInput.current?.onDocumentReloadStarted?.()
+  const openedPause = earlyContinueHarness.openDeclaredPause(
+    1,
+    'content-script',
+  )
+  await waitUntil(
+    () =>
+      earlyContinueHarness.surface.methods().includes('Page.captureScreenshot'),
+    'pin capture started for post-reload pause',
+  )
+  // Resume pause BEFORE screenshot resolves, then resolve screenshot and commit reload
+  earlyContinueHarness.pauses.close(openedPause.sessionId, openedPause.threadId)
+  shotGate.resolve({ data: pngOf(320, 200, 'late-shot').toString('base64') })
+  earlyContinueHarness.executorInput.current?.onDocumentReloadCommitted?.()
+  earlyContinueHarness.executorInput.current?.onDocumentReloadEnded?.()
+  await earlyContinueHarness.run.stop()
+  assert.ok(activeRecorder)
+  await activeRecorder.seal({}, 5_000)
+
+  const sealedHistory = await store.read(recorderStudyId)
+  const pauseOpenEntry = sealedHistory.entries.find(
+    (entry) => entry.type === 'pause-open',
+  )
+  assert.equal(
+    pauseOpenEntry?.type === 'pause-open'
+      ? pauseOpenEntry.documentGeneration
+      : undefined,
+    2,
+  )
+  assert.equal(
+    sealedHistory.seal?.reasons.some(
+      (reason) => reason.code === 'EXTENSION_HISTORY_PINNED_FRAME_MISSING',
+    ),
+    true,
+  )
+})
+
+// protects=format-3 result.documentGeneration clears stale pre-reload stream frames even with no gen-2 frame/pause, buildExtensionReplayModel sort comparator stays transitive at equal timeMs, and journal rules enforce format-specific documentGeneration invariants; fails_when=gen-1 pixels survive on gen-2 result, comparator breaks transitivity, or format 1/2 accepts documentGeneration; no_claim=webview rendering
+test('format-3 replay clears gen-1 frames on gen-2 result, keeps equal-timeMs comparator transitive, and enforces journal documentGeneration rules', () => {
+  // 1. Format-3 result carrying documentGeneration=2 clears gen-1 stream frame even with zero gen-2 frames or pauses
+  const base = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const format3Header = parseExtensionHistoryHeader({
+    ...base,
+    formatVersion: 3,
+    surface: { kind: 'content-script', path: CONTENT_SCRIPT_BUILTIN_HOST_PATH },
+    declaredStops: [
+      { index: 1, path: 'content.js', line: 2, context: 'content-script' },
+    ],
+  })
+  const resultOnlyModel = buildExtensionReplayModel({
+    header: format3Header,
+    status: 'complete',
+    entries: [
+      {
+        type: 'frame',
+        sequence: 1,
+        elapsedMs: 10,
+        kind: 'stream',
+        hash: '1'.repeat(64),
+        byteLength: 24,
+        width: 320,
+        height: 200,
+        capturedAtMs: 10,
+        documentGeneration: 1,
+      },
+      {
+        type: 'result',
+        sequence: 2,
+        elapsedMs: 50,
+        outcome: 'changed',
+        before: { value: '1' },
+        after: { value: '2' },
+        documentGeneration: 2,
+      },
+    ],
+  })
+  const resultOnlyMoment = resultOnlyModel.moments.find(
+    (m) => m.event.type === 'result',
+  )
+  assert.deepEqual(resultOnlyMoment?.frame, { state: 'none' })
+
+  // 2. Equal-timeMs total ordering: gen-1 frame (seq 3) sorts BEFORE gen-2 pause-open (seq 1) and result without docGen (seq 2) sorts AFTER both, keeping result frame cleared
+  const equalTimeModel = buildExtensionReplayModel({
+    header: format3Header,
+    status: 'partial',
+    entries: [
+      {
+        type: 'pause-open',
+        sequence: 1,
+        elapsedMs: 100,
+        pauseId: 'p-eq',
+        generation: 1,
+        context: 'content-script',
+        stopIndex: 1,
+        targetUrl: HOST_URL,
+        workerGeneration: 0,
+        documentGeneration: 2,
+      },
+      {
+        type: 'result',
+        sequence: 2,
+        elapsedMs: 100,
+        outcome: 'changed',
+        before: { value: 'a' },
+        after: { value: 'b' },
+      },
+      {
+        type: 'frame',
+        sequence: 3,
+        elapsedMs: 100,
+        kind: 'stream',
+        hash: '3'.repeat(64),
+        byteLength: 24,
+        width: 320,
+        height: 200,
+        capturedAtMs: 100,
+        documentGeneration: 1,
+      },
+    ],
+  })
+  assert.deepEqual(
+    equalTimeModel.moments.map((m) => m.event.type),
+    ['frame', 'pause-open', 'result'],
+  )
+  assert.deepEqual(equalTimeModel.moments[1]?.frame, { state: 'none' })
+  assert.deepEqual(equalTimeModel.moments[2]?.frame, { state: 'none' })
+
+  // 3. Journal rules: format 1 rejects documentGeneration; format 3 requires it on pause-open & frame, enforces monotonic stream docGen, and rejects mismatched pin docGen
+  const format1Header = parseExtensionHistoryHeader({
+    ...base,
+    formatVersion: 1,
+  })
+  assert.throws(
+    () =>
+      acceptExtensionHistoryEntry(
+        newExtensionJournalProgress(),
+        {
+          type: 'frame',
+          sequence: 1,
+          elapsedMs: 10,
+          kind: 'stream',
+          hash: 'a'.repeat(64),
+          byteLength: 20,
+          width: 320,
+          height: 200,
+          capturedAtMs: 10,
+          documentGeneration: 1,
+        },
+        format1Header,
+      ),
+    /documentGeneration/,
+  )
+  assert.throws(
+    () =>
+      acceptExtensionHistoryEntry(
+        newExtensionJournalProgress(),
+        {
+          type: 'pause-open',
+          sequence: 1,
+          elapsedMs: 10,
+          pauseId: 'p-missing-gen',
+          generation: 1,
+          context: 'content-script',
+          stopIndex: 1,
+          targetUrl: HOST_URL,
+          workerGeneration: 0,
+        },
+        format3Header,
+      ),
+    /documentGeneration/,
+  )
+  const monoProgress = newExtensionJournalProgress()
+  acceptExtensionHistoryEntry(
+    monoProgress,
+    {
+      type: 'frame',
+      sequence: 1,
+      elapsedMs: 10,
+      kind: 'stream',
+      hash: 'a'.repeat(64),
+      byteLength: 20,
+      width: 320,
+      height: 200,
+      capturedAtMs: 10,
+      documentGeneration: 2,
+    },
+    format3Header,
+  )
+  assert.throws(
+    () =>
+      acceptExtensionHistoryEntry(
+        monoProgress,
+        {
+          type: 'frame',
+          sequence: 2,
+          elapsedMs: 20,
+          kind: 'stream',
+          hash: 'b'.repeat(64),
+          byteLength: 20,
+          width: 320,
+          height: 200,
+          capturedAtMs: 20,
+          documentGeneration: 1,
+        },
+        format3Header,
+      ),
+    /documentGeneration/,
+  )
+  const pinProgress = newExtensionJournalProgress()
+  acceptExtensionHistoryEntry(
+    pinProgress,
+    {
+      type: 'pause-open',
+      sequence: 1,
+      elapsedMs: 10,
+      pauseId: 'p-pin-mismatch',
+      generation: 1,
+      context: 'content-script',
+      stopIndex: 1,
+      targetUrl: HOST_URL,
+      workerGeneration: 0,
+      documentGeneration: 2,
+    },
+    format3Header,
+  )
+  assert.throws(
+    () =>
+      acceptExtensionHistoryEntry(
+        pinProgress,
+        {
+          type: 'frame',
+          sequence: 2,
+          elapsedMs: 15,
+          kind: 'pin',
+          pauseId: 'p-pin-mismatch',
+          hash: 'c'.repeat(64),
+          byteLength: 20,
+          width: 320,
+          height: 200,
+          capturedAtMs: 15,
+          documentGeneration: 1,
+        },
+        format3Header,
+      ),
+    /documentGeneration/,
+  )
 })
 
 async function until(check: () => boolean): Promise<void> {

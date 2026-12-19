@@ -441,33 +441,45 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       void this.onOutput(entry, (event as DebugProtocol.OutputEvent).body)
   }
 
-  /** Clears stale withdrawal flags once a successful `setBreakpoints` response re-verifies unretired stops in this session. */
+  /** Clears stale withdrawal flags only for stops whose latest bound receipt was acknowledged by this `setBreakpoints` response. */
   private reconcileSetBreakpoints(
     entry: SessionEntry,
     response: DebugProtocol.Response,
   ): void {
     if (response.command !== 'setBreakpoints' || !response.success) return
     if (entry.kind === 'content-script') {
-      this.clearBoundUnverifiedStops(entry.session, 'content-script', (index) =>
-        this.unverifiedContentStops.delete(index),
+      this.clearBoundUnverifiedStops(
+        entry.session,
+        response.request_seq,
+        'content-script',
+        (index) => this.unverifiedContentStops.delete(index),
       )
     } else if (entry.kind === 'worker') {
-      this.clearBoundUnverifiedStops(entry.session, 'service-worker', (index) =>
-        this.trackWorkerBreakpoint(index, true),
+      this.clearBoundUnverifiedStops(
+        entry.session,
+        response.request_seq,
+        'service-worker',
+        (index) => this.trackWorkerBreakpoint(index, true),
       )
     }
   }
 
-  /** Invokes `onBound` for every unretired stop of `context` currently bound in `session`. */
+  /** Invokes `onBound` for every unretired stop of `context` verified by `requestSeq` in `session`. */
   private clearBoundUnverifiedStops(
     session: vscode.DebugSession,
+    requestSeq: number,
     context: ExtensionStopContext,
     onBound: (stopIndex: number) => void,
   ): void {
-    const sessions = [session]
     for (const logical of this.registry.logical) {
       if (logical.retired || logical.stop.context !== context) continue
-      if (this.registry.bindingOf(logical, sessions) === 'bound')
+      let receipt
+      try {
+        receipt = logical.physical.registration(session)
+      } catch {
+        continue
+      }
+      if (receipt?.status === 'bound' && receipt.requestSequence === requestSeq)
         onBound(logical.stop.index)
     }
   }
@@ -815,6 +827,23 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     this.holdTimers.delete(pause.generation)
   }
 
+  /** True when an output event's reported source points to an HTTP host page script rather than the extension's isolated-world content script. */
+  private isHostPageOutput(
+    source: DebugProtocol.OutputEvent['body']['source'],
+  ): boolean {
+    if (!source) return false
+    const ref = source.path ?? source.name
+    if (!ref) return false
+    if (/^https?:\/\//i.test(ref)) return true
+    if (
+      this.input.run.surface.kind === 'content-script' &&
+      this.input.run.surface.path &&
+      ref.endsWith(this.input.run.surface.path)
+    )
+      return true
+    return false
+  }
+
   private async onOutput(
     entry: SessionEntry,
     body: DebugProtocol.OutputEvent['body'],
@@ -822,6 +851,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     if (this.releaseBegun) return
     if (!isStoppableKind(entry.kind)) return
     if (body.category === 'telemetry') return
+    if (entry.kind === 'content-script' && this.isHostPageOutput(body.source))
+      return
     this.output.add(CONTEXT_OF_KIND[entry.kind], body.output)
   }
 
@@ -1060,7 +1091,10 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
           port: this.input.port,
           // The owned Chrome listens on 127.0.0.1 only; js-debug 1.93 (Cursor 3.29) races `localhost` over ::1 and 127.0.0.1 and never connected, so the address is named.
           address: LOOPBACK_ADDRESS,
-          webRoot: run.root,
+          // Omit webRoot on the primary content-script attach so HTTP host-page scripts never map into run.root and spoof chrome-extension:// stops.
+          ...(run.surface.kind === 'content-script' && sessionName === this.name
+            ? {}
+            : { webRoot: run.root }),
           urlFilter,
           pathMapping: {
             [`chrome-extension://${run.extensionId}/`]: `${run.root}/`,

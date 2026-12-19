@@ -208,7 +208,10 @@ export function createExtensionObservationReader(
     const createLeft = requireRemaining()
     const createPromise = cdp.request(
       'Target.createTarget',
-      { url: `chrome-extension://${input.extensionId}/manifest.json` },
+      {
+        url: `chrome-extension://${input.extensionId}/manifest.json`,
+        background: true,
+      },
       undefined,
       createLeft,
     )

@@ -81,8 +81,12 @@ export type ExtensionExecutorInput = {
   surfaceUrl?: string
   /** When true (`content-script` surface), element selection and input inspection traverse open shadow roots. */
   allowShadowDom?: boolean
-  /** Called once a `reload` commits a new main-frame loader so the run advances its replay document generation. */
+  /** Called right before `Page.reload` is sent on the wire so pauses racing ahead of `Page.frameNavigated` carry the post-reload generation. */
+  onDocumentReloadStarted?: () => void
+  /** Called once a main-frame navigation commits a new loader at the expected host URL so the run advances its replay document generation. */
   onDocumentReloadCommitted?: () => void
+  /** Called when a `reload` action finishes (committed or aborted) so any speculative reload generation clears. */
+  onDocumentReloadEnded?: () => void
   pauseState: ExtensionPauseState
   /** Called before and after each step; throws when the run's worker restarted (ER17) or ended. */
   assertActionCurrent(): void
@@ -201,6 +205,7 @@ class ClickExecution {
   constructor(
     private readonly input: ExtensionExecutorInput,
     private readonly click: ResolvedExtensionClick,
+    private readonly documentTracker: HostDocumentTracker,
   ) {
     this.origins = [
       input.surfaceOrigin ?? `chrome-extension://${input.extensionId}`,
@@ -361,11 +366,16 @@ class ClickExecution {
       )
     }
     if (this.hadEffect()) return this.partialAt(step)
+    const isReload = this.click.kind === 'reload'
     return new StudyError(
       'RUNTIME_FAILED',
-      `Click ${this.click.index} could not start; nothing was typed or pressed.`,
+      isReload
+        ? `Reload ${this.click.index} could not start; the host page was not reloaded.`
+        : `Click ${this.click.index} could not start; nothing was typed or pressed.`,
       sanitizeCause(error, this.input.roots),
-      'Nothing was typed or pressed. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.',
+      isReload
+        ? 'The host page was not reloaded. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.'
+        : 'Nothing was typed or pressed. Retry once with a new key; if it fails again, stop the run and tell the learner. Side effects: none.',
     )
   }
 
@@ -554,36 +564,73 @@ class ClickExecution {
 
   /**
    * Reloads the loopback host page so entry-time (`document_idle` / `document_end` / `document_start`) content scripts re-execute.
-   * Authorizes new loaders only from main-frame `Page.frameNavigated` (after verifying `expectedUrl`), holds `effectfulInFlight` across both `Page.reload` and the `load` wait so dialogs attribute to this reload, and settles `reloadSettled` in `finally` so `withPausableDeadline` never leaks timers.
+   * Coordinates with {@link HostDocumentTracker} for main-frame loader verification and cancels immediately on `executor.dispose()` or CDP disconnect.
    */
   private async reloadPage(waiter: ClickOutcomeWaiter): Promise<void> {
     await this.assertSourcesCurrent('click')
     const initialDoc = await this.readMainFrameDocument()
+    if (initialDoc) this.documentTracker.seed(initialDoc)
     await this.send('Page.setLifecycleEventsEnabled', { enabled: true })
+    const reloadWatch = this.startReloadWatch(initialDoc)
+    // Hold effectfulInFlight across both Page.reload and reloadSettled so dialogs opened during reload attribute to this action rather than becoming ambiguous.
+    this.progressState.clickEffect = 'unknown'
+    waiter.clickSent()
+    this.effectfulInFlight += 1
+    this.input.onDocumentReloadStarted?.()
+    try {
+      await this.send('Page.reload', { ignoreCache: true })
+      await Promise.race([
+        withPausableDeadline(
+          reloadWatch.settled,
+          this.input.pauseState,
+          this.input.stepTimeoutMs ?? EXTENSION_STEP_REQUEST_TIMEOUT_MS,
+          'Page.reload',
+        ),
+        this.dialogFailed,
+      ])
+      this.input.assertActionCurrent()
+    } catch (error) {
+      if (error instanceof StudyError) throw error
+      throw new StudyError(
+        'CLICK_OUTCOME_UNKNOWN',
+        "The reload's outcome is unknown; the extension may have reacted.",
+      )
+    } finally {
+      this.effectfulInFlight -= 1
+      reloadWatch.dispose()
+      this.input.onDocumentReloadEnded?.()
+    }
+    this.progressState.clickEffect = 'confirmed'
+    this.progressState.clickDispatched = true
+    waiter.clickAnswered()
+  }
+
+  /** Tracks one reload's new main-frame loader commit and `load` lifecycle event, wired into executor disposal and CDP disconnect. */
+  private startReloadWatch(initialDoc: ReturnType<typeof frameDocumentOf>): {
+    settled: Promise<void>
+    dispose: () => void
+  } {
     const expectedUrl = this.input.surfaceUrl
       ? withoutFragment(this.input.surfaceUrl)
       : undefined
     let mainFrameId: string | undefined = initialDoc?.frameId
     let newLoaderId: string | undefined
     let loadFired = false
-    let committedNotified = false
     const pendingLoads = new Set<string>()
     let resolveReload!: () => void
     let rejectReload!: (error: unknown) => void
-    const reloadSettled = new Promise<void>((resolve, reject) => {
+    const settled = new Promise<void>((resolve, reject) => {
       resolveReload = resolve
       rejectReload = reject
     })
-    // Pre-attach rejection handler so a `SURFACE_LOST` rejection before `Promise.race` never triggers unhandledRejection.
-    reloadSettled.catch(() => {})
-    const acceptNewLoader = (frameId: string, loaderId: string): void => {
-      mainFrameId ??= frameId
-      newLoaderId = loaderId
-      if (!committedNotified) {
-        committedNotified = true
-        this.input.onDocumentReloadCommitted?.()
-      }
-      if (pendingLoads.has(loaderId) && !loadFired) {
+    // Pre-attach rejection handler so an early `SURFACE_LOST` or dispose rejection never triggers unhandledRejection.
+    settled.catch(() => {})
+    const finishIfLoaded = (loaderId: string): void => {
+      if (
+        newLoaderId === loaderId &&
+        pendingLoads.has(loaderId) &&
+        !loadFired
+      ) {
         loadFired = true
         resolveReload()
       }
@@ -607,7 +654,10 @@ class ClickExecution {
           )
           return
         }
-        acceptNewLoader(nav.frameId, nav.loaderId)
+        mainFrameId ??= nav.frameId
+        newLoaderId = nav.loaderId
+        this.documentTracker.noteCommitted(nav.frameId, nav.loaderId)
+        finishIfLoaded(nav.loaderId)
       },
     )
     const stopLifecycle = this.input.cdp.on(
@@ -617,44 +667,27 @@ class ClickExecution {
         const event = parseMainFrameLifecycle(params, initialDoc, mainFrameId)
         if (!event || event.name !== 'load') return
         pendingLoads.add(event.loaderId)
-        if (newLoaderId === event.loaderId && !loadFired) {
-          loadFired = true
-          resolveReload()
-        }
+        finishIfLoaded(event.loaderId)
       },
     )
-    // Hold effectfulInFlight across both Page.reload and reloadSettled so dialogs opened during reload attribute to this action rather than becoming ambiguous.
-    this.progressState.clickEffect = 'unknown'
-    waiter.clickSent()
-    this.effectfulInFlight += 1
-    try {
-      await this.send('Page.reload', { ignoreCache: true })
-      await Promise.race([
-        withPausableDeadline(
-          reloadSettled,
-          this.input.pauseState,
-          this.input.stepTimeoutMs ?? EXTENSION_STEP_REQUEST_TIMEOUT_MS,
-          'Page.reload',
+    const unregisterCancel = this.documentTracker.registerCancel(() =>
+      rejectReload(
+        new StudyError(
+          'CLICK_OUTCOME_UNKNOWN',
+          "The reload's outcome is unknown; the extension may have reacted.",
         ),
-        this.dialogFailed,
-      ])
-      this.input.assertActionCurrent()
-    } catch (error) {
-      if (error instanceof StudyError) throw error
-      throw new StudyError(
-        'CLICK_OUTCOME_UNKNOWN',
-        "The reload's outcome is unknown; the extension may have reacted.",
-      )
-    } finally {
-      this.effectfulInFlight -= 1
-      stopNavigated()
-      stopLifecycle()
-      // Always settle reloadSettled on early exit (e.g. dialogFailed) so withPausableDeadline disposes its timer and pause listener.
-      resolveReload()
+      ),
+    )
+    return {
+      settled,
+      dispose: (): void => {
+        unregisterCancel()
+        stopNavigated()
+        stopLifecycle()
+        // Always settle on exit so withPausableDeadline disposes its timer and pause listener immediately.
+        resolveReload()
+      },
     }
-    this.progressState.clickEffect = 'confirmed'
-    this.progressState.clickDispatched = true
-    waiter.clickAnswered()
   }
 
   private async pressOnce(
@@ -895,17 +928,94 @@ class DialogResponder {
  * const executor = createChromeExtensionActionExecutor({ cdp, surfaceSessionId, extensionId, pauseState: debug.pauseState, assertActionCurrent: guard.assertCurrent, record })
  * const receipt = await executor.run(run.clicks[0]!) // => { clickIndex: 1, outcome: 'settled', ... }
  */
+/**
+ * Tracks distinct main-frame loader commits throughout a `content-script` surface session (including pointer clicks that call `location.reload()`) and cancels active reload waits on executor disposal or CDP disconnect.
+ */
+class HostDocumentTracker {
+  private mainFrameId?: string
+  private lastLoaderId?: string
+  private readonly cancels = new Set<() => void>()
+  private readonly stopNavigated?: () => void
+  private readonly stopClose: () => void
+  private disposed = false
+
+  constructor(private readonly input: ExtensionExecutorInput) {
+    this.stopClose = input.cdp.onClose(() => this.cancelActive())
+    if (!input.allowShadowDom || !input.onDocumentReloadCommitted) return
+    const expectedUrl = input.surfaceUrl
+      ? withoutFragment(input.surfaceUrl)
+      : undefined
+    this.stopNavigated = input.cdp.on(
+      'Page.frameNavigated',
+      (params, sessionId) => {
+        if (sessionId !== input.surfaceSessionId) return
+        const nav = parseMainFrameNavigation(params, undefined)
+        if (!nav) return
+        if (
+          expectedUrl !== undefined &&
+          nav.url !== undefined &&
+          withoutFragment(nav.url) !== expectedUrl
+        )
+          return
+        if (this.mainFrameId !== undefined && nav.frameId !== this.mainFrameId)
+          return
+        this.noteCommitted(nav.frameId, nav.loaderId)
+      },
+    )
+  }
+
+  seed(doc: { frameId: string; loaderId: string }): void {
+    this.mainFrameId ??= doc.frameId
+    this.lastLoaderId ??= doc.loaderId
+  }
+
+  noteCommitted(frameId: string, loaderId: string): void {
+    this.mainFrameId ??= frameId
+    if (this.lastLoaderId === loaderId) return
+    this.lastLoaderId = loaderId
+    this.input.onDocumentReloadCommitted?.()
+  }
+
+  registerCancel(cancel: () => void): () => void {
+    if (this.disposed) {
+      cancel()
+      return () => undefined
+    }
+    this.cancels.add(cancel)
+    return (): void => {
+      this.cancels.delete(cancel)
+    }
+  }
+
+  private cancelActive(): void {
+    for (const cancel of [...this.cancels]) {
+      this.cancels.delete(cancel)
+      cancel()
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.stopNavigated?.()
+    this.stopClose()
+    this.cancelActive()
+  }
+}
+
 export function createChromeExtensionActionExecutor(
   input: ExtensionExecutorInput,
 ): ChromeExtensionActionExecutor {
   const responder = new DialogResponder(input)
+  const documentTracker = new HostDocumentTracker(input)
   return {
     lateDialogRefusal: () => responder.firstRefusal(),
     dispose(): void {
+      documentTracker.dispose()
       responder.stop()
     },
     run(click) {
-      const execution = new ClickExecution(input, click)
+      const execution = new ClickExecution(input, click, documentTracker)
       responder.add(execution)
       return new Promise<ExtensionClickReceipt>((resolve, reject) => {
         let work: Promise<void> = Promise.resolve()

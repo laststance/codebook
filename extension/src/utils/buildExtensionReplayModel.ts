@@ -60,6 +60,8 @@ export type ExtensionReplayEvent = {
   frame?: ExtensionReplayFrame
   /** Why the pause closed, on a `pause-close` event. */
   closeReason?: ExtensionPauseCloseReason
+  /** Optional format-3 document generation recorded on a `result` event. */
+  documentGeneration?: number
 }
 
 /** What the Application pane shows of a moment: the pause's pinned frame, a stream frame (with how far before the stop it was received, at a stop), or nothing recorded. */
@@ -247,6 +249,9 @@ function collectExtensionReplay(
         sequence: entry.sequence,
         timeMs: entry.elapsedMs,
         type: 'result',
+        ...(entry.documentGeneration === undefined
+          ? {}
+          : { documentGeneration: entry.documentGeneration }),
       })
     }
   }
@@ -259,6 +264,7 @@ function eventDocumentGeneration(
   pauses: ReadonlyMap<string, ExtensionReplayPause>,
 ): number | undefined {
   if (event.type === 'frame') return event.frame?.documentGeneration
+  if (event.type === 'result') return event.documentGeneration
   if (event.type === 'pause-open' || event.type === 'pause-close')
     return event.pauseId
       ? pauses.get(event.pauseId)?.documentGeneration
@@ -285,14 +291,14 @@ function advancePauseDocumentGeneration(
     state.lastStream = undefined
 }
 
-/** Updates `lastStream` from a stream frame only when it is not older than the current document generation. */
+/** Updates `lastStream` from a stream frame only when it is not older than (or missing) the current document generation. */
 function advanceFrameDocumentGeneration(
   state: DocumentStreamState,
   frame: ExtensionReplayFrame,
 ): void {
   const frameGen = frame.documentGeneration
   const current = state.currentDocumentGeneration
-  if (current !== undefined && frameGen !== undefined && frameGen < current)
+  if (current !== undefined && (frameGen === undefined || frameGen < current))
     return
   if (frameGen !== undefined && (current === undefined || frameGen > current))
     state.currentDocumentGeneration = frameGen
@@ -307,6 +313,8 @@ function advanceDocumentStream(
 ): void {
   if (event.type === 'pause-open')
     return advancePauseDocumentGeneration(state, pause?.documentGeneration)
+  if (event.type === 'result')
+    return advancePauseDocumentGeneration(state, event.documentGeneration)
   if (event.type === 'frame' && event.frame)
     advanceFrameDocumentGeneration(state, event.frame)
 }
@@ -413,13 +421,15 @@ export function buildExtensionReplayModel(history: {
     history.header,
     history.entries,
   )
+  // Total-order key `(timeMs, docGen ?? +Infinity, sequence)` guarantees strict weak ordering (transitivity) even when dated events and undated results share a timestamp.
   const ordered = [...events].sort((left, right) => {
     const byTime = left.timeMs - right.timeMs
     if (byTime !== 0) return byTime
-    const leftGen = eventDocumentGeneration(left, pauses)
-    const rightGen = eventDocumentGeneration(right, pauses)
-    if (leftGen !== undefined && rightGen !== undefined && leftGen !== rightGen)
-      return leftGen - rightGen
+    const leftGen =
+      eventDocumentGeneration(left, pauses) ?? Number.POSITIVE_INFINITY
+    const rightGen =
+      eventDocumentGeneration(right, pauses) ?? Number.POSITIVE_INFINITY
+    if (leftGen !== rightGen) return leftGen - rightGen
     return left.sequence - right.sequence
   })
   return {
