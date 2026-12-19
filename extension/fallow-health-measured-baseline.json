@@ -80,7 +80,7 @@
         "count": 2
       },
       "crap_moderate": {
-        "count": 2
+        "count": 1
       }
     },
     "src/nativeRepositoryBootstrap.ts": {
@@ -323,7 +323,7 @@
     },
     "src/utils/answerDeepWikiQuestion.ts": {
       "complexity_moderate": {
-        "count": 3
+        "count": 2
       },
       "crap_moderate": {
         "count": 1
@@ -494,26 +494,26 @@
     "src/utils/assertStudyCheckpoint.ts:high impact",
     "src/utils/hasNewlyKnownSecretInObservation.ts:high impact",
     "src/service.ts:complexity",
-    "src/ui/studyHtml.ts:complexity",
-    "src/utils/decodeConfiguredStudy.ts:high impact",
-    "src/utils/validateRecordingContext.ts:high impact",
     "src/resources.ts:complexity",
-    "src/utils/projectConfiguredStudy.ts:complexity",
+    "src/utils/decodeConfiguredStudy.ts:high impact",
+    "src/ui/studyHtml.ts:complexity",
+    "src/utils/validateRecordingContext.ts:high impact",
     "src/recordingStore.ts:complexity",
+    "src/utils/projectConfiguredStudy.ts:complexity",
     "src/learningLibrary.ts:hidden coupling",
-    "src/studyWorkspace.ts:complexity",
-    "src/recordingSchemas.ts:dead code",
     "src/cursorSkillDeployment.ts:complexity",
-    "skills/codebook/render-wiki.mjs:high impact",
+    "src/recordingSchemas.ts:dead code",
+    "src/studyWorkspace.ts:complexity",
     "src/utils/projectRecording.ts:high impact",
-    "src/playbackController.ts:complexity",
+    "skills/codebook/render-wiki.mjs:high impact",
     "src/utils/projectLearningSummary.ts:high impact",
+    "src/playbackController.ts:complexity",
     "src/server.ts:complexity",
     "src/configuredBrowserRun.ts:complexity",
     "src/utils/configuredDomExpression.ts:complexity",
     "src/runtimeSupport/utils/installWebviewFocus.ts:high impact",
-    "src/ownedRepositoryBreakpoint.ts:complexity",
     "src/repositoryReader.ts:complexity",
+    "src/ownedRepositoryBreakpoint.ts:complexity",
     "skills/codebook/publish-wiki.mjs:high impact",
     "skills/codebook/render-wiki-diagrams.mjs:complexity",
     "src/utils/validateRepositoryBook.ts:complexity",
@@ -521,8 +521,8 @@
     "src/studyWorkspace/presentationGuards.ts:complexity",
     "src/ui/repositoryHtml.ts:complexity",
     "src/replayDebugAdapter.ts:complexity",
-    "src/replayDebugger.ts:hidden coupling",
     "src/studyWorkspace/replayOpening.ts:complexity",
+    "src/replayDebugger.ts:hidden coupling",
     "src/utils/readRecordingResource.ts:complexity"
   ],
   "file_lines_categories": true
