@@ -722,12 +722,19 @@ test('the study of this window’s own stopped run stays removed through refresh
 test('an unknown entry, a recording Node test history and the study of a run that has not stopped are each refused with their own sentence and nothing moves', async () => {
   // Arrange: a live recording Node test history and a live run whose study the reader has saved.
   const harness = await workspaceHarness()
-  const recordingHeader = nodeTestHistoryHeader(
-    harness.service.nodeHistoryStore!.workspaceKey,
-  )
-  const recordingWriter =
-    await harness.service.nodeHistoryStore!.start(recordingHeader)
+  let recordingWriter:
+    | Awaited<
+        ReturnType<
+          NonNullable<typeof harness.service.nodeHistoryStore>['start']
+        >
+      >
+    | undefined
   try {
+    const recordingHeader = nodeTestHistoryHeader(
+      harness.service.nodeHistoryStore!.workspaceKey,
+    )
+    recordingWriter =
+      await harness.service.nodeHistoryStore!.start(recordingHeader)
     harness.answerWarningDialogs(async ([confirm]) => confirm)
     const { record } = await startRun(harness)
     const liveStudyId = `${harness.service.instanceId}_${record.id}`
@@ -775,7 +782,7 @@ test('an unknown entry, a recording Node test history and the study of a run tha
       false,
     )
   } finally {
-    recordingWriter.abandon()
+    recordingWriter?.abandon()
     await harness.close()
   }
 })
@@ -823,12 +830,19 @@ for (const tab of ['overview', 'live'] as const)
 test('a refused delete request’s line stays when the learner changes between Overview and Live without having been in Recording', async () => {
   // Arrange: an open Study workspace on Overview, and a delete request for a recording Node test history, which is refused.
   const harness = await workspaceHarness()
-  const recordingHeader = nodeTestHistoryHeader(
-    harness.service.nodeHistoryStore!.workspaceKey,
-  )
-  const recordingWriter =
-    await harness.service.nodeHistoryStore!.start(recordingHeader)
+  let recordingWriter:
+    | Awaited<
+        ReturnType<
+          NonNullable<typeof harness.service.nodeHistoryStore>['start']
+        >
+      >
+    | undefined
   try {
+    const recordingHeader = nodeTestHistoryHeader(
+      harness.service.nodeHistoryStore!.workspaceKey,
+    )
+    recordingWriter =
+      await harness.service.nodeHistoryStore!.start(recordingHeader)
     await harness.reader.action('retry')
     await harness.reader.open()
     const tabTo = (tab: 'overview' | 'live'): Promise<void> =>
@@ -850,7 +864,7 @@ test('a refused delete request’s line stays when the learner changes between O
       text: 'Stop the run before deleting its test replay.',
     })
   } finally {
-    recordingWriter.abandon()
+    recordingWriter?.abandon()
     await harness.close()
   }
 })
@@ -6830,12 +6844,19 @@ test('in a window without a Trash a request for a study’s files whose listing 
 test('in a window without a Trash the reader answers a request for a study’s files, a refusal as well, and ends Retry storage / refresh with the Study workspace closed, all under the revision the request was sent with', async () => {
   // Arrange: a WSL remote window with a saved study an older Codebook left, a sealed Node test history and a recording Node test history; the Study workspace is not open.
   const harness = await workspaceHarness(true, false, 'wsl')
-  const recordingHeader = nodeTestHistoryHeader(
-    harness.service.nodeHistoryStore!.workspaceKey,
-  )
-  const recordingWriter =
-    await harness.service.nodeHistoryStore!.start(recordingHeader)
+  let recordingWriter:
+    | Awaited<
+        ReturnType<
+          NonNullable<typeof harness.service.nodeHistoryStore>['start']
+        >
+      >
+    | undefined
   try {
+    const recordingHeader = nodeTestHistoryHeader(
+      harness.service.nodeHistoryStore!.workspaceKey,
+    )
+    recordingWriter =
+      await harness.service.nodeHistoryStore!.start(recordingHeader)
     await harness.reader.learningStorage()
     const study = await writeHistoricalStudy(
       harness.reader.inspect().libraryDirectory!,
@@ -6914,7 +6935,7 @@ test('in a window without a Trash the reader answers a request for a study’s f
       studyFiles: {},
     })
   } finally {
-    recordingWriter.abandon()
+    recordingWriter?.abandon()
     await harness.close()
   }
 })
@@ -7114,12 +7135,19 @@ test('in a window without a Trash, Copy paths for a study whose files were never
 test('in a window without a Trash, a request for the files of a recording Node test history or of the study of a run that has not stopped is refused with a sentence about removing by hand, not about deleting', async () => {
   // Arrange: a WSL remote window with a recording Node test history, a sealed Node test history, and a live run whose study the reader has saved.
   const harness = await workspaceHarness(true, false, 'wsl')
-  const recordingHeader = nodeTestHistoryHeader(
-    harness.service.nodeHistoryStore!.workspaceKey,
-  )
-  const recordingWriter =
-    await harness.service.nodeHistoryStore!.start(recordingHeader)
+  let recordingWriter:
+    | Awaited<
+        ReturnType<
+          NonNullable<typeof harness.service.nodeHistoryStore>['start']
+        >
+      >
+    | undefined
   try {
+    const recordingHeader = nodeTestHistoryHeader(
+      harness.service.nodeHistoryStore!.workspaceKey,
+    )
+    recordingWriter =
+      await harness.service.nodeHistoryStore!.start(recordingHeader)
     const nodeHistory = await saveOneStopNodeHistory(
       harness.service.nodeHistoryStore!,
     )
@@ -7168,7 +7196,7 @@ test('in a window without a Trash, a request for the files of a recording Node t
     })
     assert.equal(harness.reader.inspect().view!.removalWithoutTrash, true)
   } finally {
-    recordingWriter.abandon()
+    recordingWriter?.abandon()
     await harness.close()
   }
 })

@@ -8345,6 +8345,7 @@ async function check(page, options, collected) {
       format: 'node-test-history',
       outcome: 'Node test partial',
       metadata: 'unavailable',
+      reason: 'Journal entry 1 is not valid JSON.',
     })
   let savedRevision = 100
   /** Builds one Study message for the Saved studies cases under the counter's revision; `chosen` is the study the reader shows. */
@@ -8557,8 +8558,10 @@ async function check(page, options, collected) {
       recordingStatus: 'finalized',
     },
   }
-  await library([shownStudy, nodeHistory], nodeHistory.id, {
+  await library([shownStudy, nodeHistory], undefined, {
+    nodeHistory: { header: { studyId: nodeHistory.id }, entries: [] },
     unstoppedStudyId: nodeHistory.id,
+    unstoppedStudyProfile: 'node-test',
     ...replaying,
   })
   const nodeReason = (await removalControl()).reason
@@ -10239,9 +10242,11 @@ async function check(page, options, collected) {
     }
   }
   // Act
-  await library([shownStudy, nodeHistory], nodeHistory.id, {
+  await library([shownStudy, nodeHistory], undefined, {
     ...withoutTrash,
+    nodeHistory: { header: { studyId: nodeHistory.id }, entries: [] },
     unstoppedStudyId: nodeHistory.id,
+    unstoppedStudyProfile: 'node-test',
     ...replaying,
   })
   const nodeWithoutTrash = await reasonWithoutTrash()
@@ -10380,7 +10385,7 @@ async function check(page, options, collected) {
       ),
   })
 
-  // Arrange: sealed and unavailable non-browser replays carry their profile on delete-study and copy-study-files, never offer browser-only Repair, and stay selectable without opening when unavailable (Cycle 0184 Part 2).
+  // Arrange: sealed and unavailable non-browser replays carry their profile and targetKind on delete-study and copy-study-files, never offer browser-only Repair, refuse recording entries via per-profile catalogs without unstoppedStudyId, and preserve exact selection across duplicate studyIds (Cycle 0184 Part 2).
   const readSentProfileMessages = () =>
     page.evaluate(() => ({
       deletes: window.sent
@@ -10388,18 +10393,22 @@ async function check(page, options, collected) {
         .map((message) => ({
           studyId: message.studyId,
           profile: message.profile,
+          targetKind: message.targetKind,
         })),
       copies: window.sent
         .filter((message) => message.type === 'copy-study-files')
         .map((message) => ({
           studyId: message.studyId,
           profile: message.profile,
+          targetKind: message.targetKind,
         })),
       nodeOpens: window.sent.filter(
         (message) => message.type === 'node-history',
       ).length,
     }))
-  await library([shownStudy, nodeHistory, brokenNodeHistory], nodeHistory.id)
+  await library([shownStudy, nodeHistory, brokenNodeHistory], undefined, {
+    nodeHistory: { header: { studyId: nodeHistory.id }, entries: [] },
+  })
   const sealedNodeBeforeDelete = await removalControl()
   await deleteButton.click()
   const sealedNodeSent = await readSentProfileMessages()
@@ -10421,8 +10430,130 @@ async function check(page, options, collected) {
   const unavailableNodeListed = await removalControl()
   await page.locator('#copy-study-files').click()
   const unavailableNodeCopySent = await readSentProfileMessages()
+  // Catalog-driven recording refusal (without unstoppedStudyId) for node-server in Trash and no-Trash modes.
+  const recordingServerEntry = savedStudy('window_run-srvrec07', {
+    profile: 'node-server',
+    format: 'node-test-history',
+    outcome: 'Server replay · Recording',
+  })
+  const recordingServerCatalog = [
+    {
+      studyId: recordingServerEntry.id,
+      status: 'recording',
+      question: 'How does POST /items work?',
+    },
+  ]
+  await library([shownStudy, recordingServerEntry], undefined, {
+    nodeHistory: { header: { studyId: recordingServerEntry.id }, entries: [] },
+    nodeReplayProfile: 'node-server',
+    nodeServerHistoryCatalog: recordingServerCatalog,
+  })
+  const catalogRecordingWithTrash = await removalControl()
+  await library([shownStudy, recordingServerEntry], undefined, {
+    ...withoutTrash,
+    nodeHistory: { header: { studyId: recordingServerEntry.id }, entries: [] },
+    nodeReplayProfile: 'node-server',
+    nodeServerHistoryCatalog: recordingServerCatalog,
+  })
+  const catalogRecordingNoTrash = await removalControl()
+  // Duplicate studyId across two non-browser profiles (node-test + node-server): 2nd option stays selected across re-renders, deletes exact profile, requests unpopulated Remove by hand files with profile/targetKind, and filters study-files-copied by profile.
+  const sharedStudyId = 'window_run-shared08'
+  const sharedTestEntry = savedStudy(sharedStudyId, {
+    profile: 'node-test',
+    format: 'node-test-history',
+    outcome: 'Test replay complete',
+  })
+  const sharedServerEntry = savedStudy(sharedStudyId, {
+    profile: 'node-server',
+    format: 'node-test-history',
+    outcome: 'Server replay complete',
+  })
+  const sharedBrowserUnavailable = savedStudy(sharedStudyId, {
+    profile: 'repository-browser',
+    format: 'archive-missing',
+    outcome: 'Archive missing; remaining files kept',
+    metadata: 'unavailable',
+  })
+  const selectedOptionMeta = () =>
+    page.evaluate(() => {
+      const selected = document.getElementById('studies').selectedOptions[0]
+      return {
+        value: selected?.value,
+        profile: selected?.dataset.studyProfile,
+        format: selected?.dataset.studyFormat,
+      }
+    })
+  await library([sharedTestEntry, sharedServerEntry], undefined, {
+    nodeHistory: { header: { studyId: sharedStudyId }, entries: [] },
+    nodeReplayProfile: 'node-server',
+  })
+  const sharedServerSelected = await selectedOptionMeta()
+  await deleteButton.click()
+  const sharedServerDeleteSent = await readSentProfileMessages()
+  // Duplicate studyId across non-browser + unavailable browser study: picking 2nd (unavailable browser) stays selected across re-renders and sends targetKind: 'browser' on delete.
+  await library([sharedTestEntry, sharedBrowserUnavailable], undefined, {
+    nodeHistory: { header: { studyId: sharedStudyId }, entries: [] },
+  })
+  await page.evaluate(() => {
+    const list = document.getElementById('studies')
+    const index = [...list.options].findIndex(
+      (option) => option.dataset.studyFormat === 'archive-missing',
+    )
+    list.selectedIndex = index
+    list.dispatchEvent(new Event('change'))
+  })
+  await libraryAnswer([sharedTestEntry, sharedBrowserUnavailable], undefined, {
+    nodeHistory: { header: { studyId: sharedStudyId }, entries: [] },
+  })
+  const sharedBrowserSelected = await selectedOptionMeta()
+  const sharedBrowserControl = await removalControl()
+  await deleteButton.click()
+  const sharedBrowserDeleteSent = await readSentProfileMessages()
+  // WSL Remove by hand without pre-populated studyFiles on 2nd duplicate-id option (node-server), plus study-files-copied profile matching/mismatching.
+  const sharedServerFolder = `/tmp/codebook-node-servers/${sharedStudyId}`
+  await library([sharedTestEntry, sharedServerEntry], undefined, {
+    ...withoutTrash,
+    nodeHistory: { header: { studyId: sharedStudyId }, entries: [] },
+    nodeReplayProfile: 'node-server',
+  })
+  await openRemoveByHandAndAwaitRequest()
+  const sharedServerFilesRequest = (await readSentProfileMessages()).deletes.at(
+    -1,
+  )
+  await libraryAnswer([sharedTestEntry, sharedServerEntry], undefined, {
+    ...withoutTrash,
+    nodeHistory: { header: { studyId: sharedStudyId }, entries: [] },
+    nodeReplayProfile: 'node-server',
+    studyRemoval: await answering({
+      status: 'refused',
+      studyId: sharedStudyId,
+      profile: 'node-server',
+      text: listedSentence,
+      files: [sharedServerFolder],
+    }),
+    studyFiles: { [`node-server:${sharedStudyId}`]: [sharedServerFolder] },
+  })
+  await page.locator('#copy-study-files').click()
+  const sharedServerCopySent = (await readSentProfileMessages()).copies.at(-1)
+  await publish({
+    type: 'study-files-copied',
+    studyId: sharedStudyId,
+    profile: 'node-test',
+    status: 'copied',
+    count: 1,
+  })
+  const copyStatusAfterMismatch = (await removalControl()).removeByHand
+    ?.copyStatus
+  await publish({
+    type: 'study-files-copied',
+    studyId: sharedStudyId,
+    profile: 'node-server',
+    status: 'copied',
+    count: 1,
+  })
+  const copyStatusAfterMatch = (await removalControl()).removeByHand?.copyStatus
   cases.push({
-    name: 'sealed and unavailable non-browser replays send profile on delete and WSL copy without opening unavailable entries or showing Repair',
+    name: 'sealed, recording, unavailable and duplicate-id non-browser replays send profile and targetKind on delete and WSL copy without opening unavailable entries, showing Repair, or snapping to the wrong duplicate option',
     actual: {
       sealedNodeBeforeDelete,
       sealedNodeDelete: sealedNodeSent.deletes.at(-1),
@@ -10433,12 +10564,27 @@ async function check(page, options, collected) {
       unavailableNodeNoTrash,
       unavailableNodeListed: unavailableNodeListed.removeByHand,
       unavailableNodeCopy: unavailableNodeCopySent.copies.at(-1),
+      catalogRecordingWithTrash: catalogRecordingWithTrash.reason,
+      catalogRecordingNoTrash: catalogRecordingNoTrash.reason,
+      sharedServerSelected,
+      sharedServerDelete: sharedServerDeleteSent.deletes.at(-1),
+      sharedBrowserSelected,
+      sharedBrowserNote: sharedBrowserControl.note,
+      sharedBrowserDelete: sharedBrowserDeleteSent.deletes.at(-1),
+      sharedServerFilesRequest,
+      sharedServerCopySent,
+      copyStatusAfterMismatch,
+      copyStatusAfterMatch,
     },
     passed:
       sealedNodeBeforeDelete.ariaDisabled === null &&
       sealedNodeBeforeDelete.reason === null &&
       JSON.stringify(sealedNodeSent.deletes.at(-1)) ===
-        JSON.stringify({ studyId: nodeHistory.id, profile: 'node-test' }) &&
+        JSON.stringify({
+          studyId: nodeHistory.id,
+          profile: 'node-test',
+          targetKind: 'node',
+        }) &&
       unavailableNodeTrashSent.nodeOpens === nodeOpensBeforeUnavailable &&
       unavailableNodeWithTrash.chosen === brokenNodeHistory.id &&
       unavailableNodeWithTrash.note ===
@@ -10449,6 +10595,7 @@ async function check(page, options, collected) {
         JSON.stringify({
           studyId: brokenNodeHistory.id,
           profile: 'node-test',
+          targetKind: 'node',
         }) &&
       unavailableNodeNoTrash.note ===
         'This saved study cannot be opened. This window has no Trash, so it can only be removed by hand.' &&
@@ -10460,7 +10607,51 @@ async function check(page, options, collected) {
         JSON.stringify({
           studyId: brokenNodeHistory.id,
           profile: 'node-test',
-        }),
+          targetKind: 'node',
+        }) &&
+      catalogRecordingWithTrash.reason ===
+        'Stop the run before deleting its server replay.' &&
+      catalogRecordingNoTrash.reason ===
+        "Stop the run before removing its server replay's files by hand." &&
+      JSON.stringify(sharedServerSelected) ===
+        JSON.stringify({
+          value: sharedStudyId,
+          profile: 'node-server',
+          format: 'node-test-history',
+        }) &&
+      JSON.stringify(sharedServerDeleteSent.deletes.at(-1)) ===
+        JSON.stringify({
+          studyId: sharedStudyId,
+          profile: 'node-server',
+          targetKind: 'node',
+        }) &&
+      JSON.stringify(sharedBrowserSelected) ===
+        JSON.stringify({
+          value: sharedStudyId,
+          profile: 'repository-browser',
+          format: 'archive-missing',
+        }) &&
+      sharedBrowserControl.note ===
+        'This saved study cannot be opened. It can still be deleted.' &&
+      JSON.stringify(sharedBrowserDeleteSent.deletes.at(-1)) ===
+        JSON.stringify({
+          studyId: sharedStudyId,
+          targetKind: 'browser',
+        }) &&
+      JSON.stringify(sharedServerFilesRequest) ===
+        JSON.stringify({
+          studyId: sharedStudyId,
+          profile: 'node-server',
+          targetKind: 'node',
+        }) &&
+      JSON.stringify(sharedServerCopySent) ===
+        JSON.stringify({
+          studyId: sharedStudyId,
+          profile: 'node-server',
+          targetKind: 'node',
+        }) &&
+      copyStatusAfterMismatch === '' &&
+      copyStatusAfterMatch === 'Copied 1 path.',
   })
 
   // Arrange: what is left of a study without its archive, as the library lists it since it lists such rests: an entry that cannot be opened and has no reason, because nothing Retry storage does brings the archive back (row 181).

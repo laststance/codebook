@@ -229,6 +229,7 @@ export class NodeLearningSave {
     let summary: Awaited<ReturnType<NodeTestHistoryStore['summarize']>>
     try {
       summary = await this.host.store()?.summarize(studyId)
+      if (this.removed.has(studyId)) return
       if (!summary || summary.verification !== 'verified')
         throw new Error(
           summary?.reason ?? 'The sealed test history is not in the store.',
@@ -283,6 +284,7 @@ export class NodeLearningSave {
     stage: 'stop-rejected' | 'read-failed',
     error: unknown,
   ): void {
+    if (this.removed.has(studyId)) return
     const cause = this.logFailure(studyId, surface, error)
     this.setState(studyId, { stage, cause })
   }

@@ -6,12 +6,14 @@ import { join } from 'node:path'
 import { before, test } from 'node:test'
 
 import {
+  CHROME_EXTENSION_PROFILE,
   NODE_TEST_PROFILE,
   REPOSITORY_BROWSER_PROFILE as PROFILE_ID,
 } from '../constants'
 import type { NodeHistoryProfile } from '../nodeHistoryRepository'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import { systemTrashName } from '../utils/systemTrashName'
 
 import {
   readerSeams,
@@ -32,11 +34,18 @@ import {
   repositoryOf,
   type ServerWorkspaceHarness as Harness,
 } from './utils/serverWorkspaceHarness'
+import { chromeExtensionConfigurationOf } from './utils/startFakeChromeExtensionRun'
 import { startHistoryServerRun } from './utils/startHistoryServerRun'
+import {
+  HistoryFakeExtensionRuntime,
+  recordTwoStops,
+} from './utils/startRecordedExtensionRun'
 
 before(async () => {
   await realProcessStart(process.pid)
 })
+
+const TRASH = systemTrashName()
 
 /** Saves one configured browser study into the harness's library with a given timestamp. */
 async function saveBrowserStudy(harness: Harness, savedAt: string) {
@@ -62,6 +71,7 @@ function requestRemoval(
   harness: Harness,
   studyId: string,
   profile?: NodeHistoryProfile,
+  targetKind?: 'browser' | 'node',
 ): Promise<void> {
   return readerSeams(harness).receive(
     {
@@ -69,6 +79,7 @@ function requestRemoval(
       revision: harness.reader.inspect().view!.revision,
       studyId,
       ...(profile ? { profile } : {}),
+      ...(targetKind ? { targetKind } : {}),
     },
     'context',
   )
@@ -79,6 +90,7 @@ function requestCopyFiles(
   harness: Harness,
   studyId: string,
   profile?: NodeHistoryProfile,
+  targetKind?: 'browser' | 'node',
 ): Promise<void> {
   return readerSeams(harness).receive(
     {
@@ -86,6 +98,7 @@ function requestCopyFiles(
       revision: harness.reader.inspect().view!.revision,
       studyId,
       ...(profile ? { profile } : {}),
+      ...(targetKind ? { targetKind } : {}),
     },
     'context',
   )
@@ -136,7 +149,7 @@ test('deleting an open non-browser replay transitions cleanly to the nearest rea
       status: 'moved',
       studyId: testHeader.studyId,
       profile: 'node-test',
-      text: 'Test replay moved to the Trash. The library now holds 2 of 64 saved studies.',
+      text: `Test replay moved to the ${TRASH}. The library now holds 2 of 64 saved studies.`,
     })
     assert.equal(afterSecondDelete.nodeHistory, undefined)
     assert.equal(afterSecondDelete.model.selection.studyId, browserStudy.id)
@@ -144,7 +157,7 @@ test('deleting an open non-browser replay transitions cleanly to the nearest rea
       status: 'moved',
       studyId: serverReplay.header.studyId,
       profile: 'node-server',
-      text: 'Server replay moved to the Trash. The library now holds 1 of 64 saved studies.',
+      text: `Server replay moved to the ${TRASH}. The library now holds 1 of 64 saved studies.`,
     })
     assert.equal(harness.trashMoves.length, 2)
   } finally {
@@ -186,7 +199,7 @@ test('an unavailable non-browser replay can be deleted with Trash and listed and
       status: 'moved',
       studyId: history.studyId,
       profile: 'node-test',
-      text: 'Test replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+      text: `Test replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
     })
     assert.equal(trashHarness.trashMoves.length, 1)
     assert.equal(
@@ -287,7 +300,7 @@ test('duplicate studyIds across two profiles refuse omitted-profile requests and
       status: 'moved',
       studyId: testHeader.studyId,
       profile: 'node-test',
-      text: 'Test replay moved to the Trash. The library now holds 1 of 64 saved studies.',
+      text: `Test replay moved to the ${TRASH}. The library now holds 1 of 64 saved studies.`,
     })
     assert.equal(
       repositoryOf(harness).testHistories.holdsHistoryFolder(
@@ -496,7 +509,7 @@ test('non-browser deletion recovers unified combined capacity for capacity refus
     assert.equal(viewAfter.runRefusal, undefined)
     assert.equal(
       viewAfter.studyRemoval?.text,
-      'Test replay moved to the Trash. The library now holds 1 of 2 saved studies. Ask your editor agent to start the run again.',
+      `Test replay moved to the ${TRASH}. The library now holds 1 of 2 saved studies. Ask your editor agent to start the run again.`,
     )
   } finally {
     await browserRefusalHarness.close()
@@ -578,7 +591,7 @@ test('non-browser deletion recovers unified combined capacity for capacity refus
     assert.equal(viewAfter.runRefusal, undefined)
     assert.equal(
       viewAfter.studyRemoval?.text,
-      'Script replay moved to the Trash. The library now holds 1 of 2 saved studies. Ask your editor agent to start the run again.',
+      `Script replay moved to the ${TRASH}. The library now holds 1 of 2 saved studies. Ask your editor agent to start the run again.`,
     )
   } finally {
     await nodeTestRefusalHarness.close()
@@ -623,7 +636,7 @@ test('non-browser deletion recovers unified combined capacity for capacity refus
     assert.ok(viewAfter.runRefusal?.includes('Study library is full.'))
     assert.equal(
       viewAfter.studyRemoval?.text,
-      'Script replay moved to the Trash. The library now holds 2 of 1 saved studies and is still full; delete 2 more before another study can be saved.',
+      `Script replay moved to the ${TRASH}. The library now holds 2 of 1 saved studies and is still full; delete 2 more before another study can be saved.`,
     )
   } finally {
     await overLimitHarness.close()
@@ -662,21 +675,89 @@ test('non-browser deletion recovers unified combined capacity for capacity refus
     const refusalBefore = nonCapacityHarness.reader.inspect().view?.runRefusal
     nonCapacityHarness.answerWarningDialogs(async ([confirm]) => confirm)
 
-    // Act
+    // Act: deleting a replay, raising savedStudyLimit, and Retry storage never dismiss PRESENTATION_UNAVAILABLE
     await requestRemoval(nonCapacityHarness, nodeHistory.studyId, 'node-test')
-    const viewAfter = nonCapacityHarness.reader.inspect().view!
+    const viewAfterDelete = nonCapacityHarness.reader.inspect().view!
+    nonCapacityHarness.setSavedStudyCapacity(128)
+    await waitUntil(
+      () => nonCapacityHarness.reader.inspect().view !== undefined,
+      'limit change settles',
+      READER_RESULT_BOUND_MS,
+    )
+    await nonCapacityHarness.reader.action('retry')
+    const viewAfterLimitAndRetry = nonCapacityHarness.reader.inspect().view!
 
     // Assert
     assert.equal(refusedRecord.error?.code, 'PRESENTATION_UNAVAILABLE')
     assert.equal(refusedRecord.refusedForCapacity, undefined)
     assert.ok(refusalBefore?.includes('followingCurrentRun is false'))
-    assert.equal(viewAfter.runRefusal, refusalBefore)
+    assert.equal(viewAfterDelete.runRefusal, refusalBefore)
     assert.equal(
-      viewAfter.studyRemoval?.text,
-      'Test replay moved to the Trash. The library now holds 1 of 64 saved studies.',
+      viewAfterDelete.studyRemoval?.text,
+      `Test replay moved to the ${TRASH}. The library now holds 1 of 64 saved studies.`,
     )
+    assert.equal(viewAfterLimitAndRetry.runRefusal, refusalBefore)
   } finally {
     await nonCapacityHarness.close()
+  }
+
+  // 4. Raising savedStudyLimit via setSavedStudyCapacity clears a capacity-refused node-test run
+  const limitRaiseHarness = await workspaceHarness()
+  try {
+    limitRaiseHarness.setSavedStudyCapacity(1)
+    await saveBrowserStudy(limitRaiseHarness, '2026-10-01T00:00:01.000Z')
+    const testFile = 'test("ok", () => {})\n'
+    await mkdir(join(limitRaiseHarness.directory, 'src'), { recursive: true })
+    await writeFile(
+      join(limitRaiseHarness.directory, 'src/item.test.ts'),
+      testFile,
+    )
+    limitRaiseHarness.service.environment.build.sourceHash = 'f'.repeat(64)
+    limitRaiseHarness.service.environment.checkNodeTestFiles = async () =>
+      ROOT_MODE_EXECUTION_PLAN
+    limitRaiseHarness.service.environment.createNodeTestRun = async () => {
+      throw new Error('must not launch when capacity is full')
+    }
+    await limitRaiseHarness.reader.action('retry')
+    const receipt = limitRaiseHarness.service.start({
+      instanceId: limitRaiseHarness.service.instanceId,
+      profile: NODE_TEST_PROFILE,
+      key: randomUUID(),
+      configuration: {
+        version: 1,
+        adapter: 'vitest-node',
+        book: limitRaiseHarness.configuration.book,
+        testFile: 'src/item.test.ts',
+        testTitles: ['ok'],
+        testHash: sha256(testFile),
+        source: limitRaiseHarness.configuration.source,
+        inspections: [{ path: 'value', mode: 'value', required: true }],
+      },
+    })
+    const refusedRecord = limitRaiseHarness.service.record(receipt)
+    await refusedRecord.preparation
+    await waitUntil(
+      () => refusedRecord.stopped,
+      'the capacity-refused node-test run settles for limit raise',
+      READER_RESULT_BOUND_MS,
+    )
+    await readerSeams(limitRaiseHarness).refresh()
+    const refusalBeforeRaise =
+      limitRaiseHarness.reader.inspect().view?.runRefusal
+
+    // Act: raise savedStudyLimit above combined count
+    limitRaiseHarness.setSavedStudyCapacity(3)
+    await waitUntil(
+      () => limitRaiseHarness.reader.inspect().view?.runRefusal === undefined,
+      'raising savedStudyLimit clears the node-test capacity refusal',
+      READER_RESULT_BOUND_MS,
+    )
+
+    // Assert
+    assert.ok(refusalBeforeRaise?.includes('Study library is full.'))
+    assert.equal(limitRaiseHarness.reader.inspect().view?.runRefusal, undefined)
+  } finally {
+    await limitRaiseHarness.close()
   }
 })
 
@@ -707,29 +788,254 @@ test('deleting a non-browser replay persists across reload and preserves unrelat
     await requestRemoval(harness, testHistory.studyId, 'node-test')
     await harness.reader.close()
     const reloaded = harness.createReader()
-    await reloaded.attach(harness.service)
-    await reloaded.action('retry')
-    const reloadedView = reloaded.inspect().view!
+    try {
+      await reloaded.attach(harness.service)
+      await reloaded.action('retry')
+      const reloadedView = reloaded.inspect().view!
+
+      // Assert
+      assert.equal(
+        reloadedView.studies.some((entry) => entry.id === testHistory.studyId),
+        false,
+      )
+      assert.equal(
+        reloadedView.studies.some((entry) => entry.id === browserStudy.id),
+        true,
+      )
+      assert.equal(
+        reloadedView.studies.some(
+          (entry) => entry.id === serverReplay.header.studyId,
+        ),
+        true,
+      )
+      assert.equal(existsSync(wikiIndexPath), true)
+      assert.equal(await readFile(wikiIndexPath, 'utf8'), wikiOriginal)
+    } finally {
+      await reloaded.retire(harness.service)
+      await reloaded.dispose()
+    }
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=when store.removeHistory refuses after an open non-browser replay was retired, the refusal status is preserved, nothing reaches Trash, the replay stays listed on disk, and the retired replay leaves cleanly; fails_when=retiring clears studyRemoval, unlists the replay, or leaves stale summary state; no_claim=the real OS Trash
+test('when store.removeHistory refuses after retiring an open non-browser replay, the refusal stays visible and the replay remains listed on disk', async () => {
+  // Arrange: open a sealed node-test replay, then place a regular file at removed-histories.v1 so rename fails
+  const harness = await workspaceHarness()
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    await harness.reader.action('retry')
+    await openServerReplay(harness, history.studyId)
+    const stagingPath = join(
+      harness.reader.inspect().libraryDirectory!,
+      'removed-histories.v1',
+    )
+    await writeFile(stagingPath, 'blocks-staging-dir')
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act
+    await requestRemoval(harness, history.studyId, 'node-test')
+    const viewAfter = harness.reader.inspect().view!
 
     // Assert
+    assert.deepEqual(structuredClone(viewAfter.studyRemoval), {
+      status: 'refused',
+      studyId: history.studyId,
+      profile: 'node-test',
+      text: 'The test replay could not be moved out of Saved studies. Nothing was deleted.',
+    })
+    assert.equal(viewAfter.nodeHistory, undefined)
+    assert.deepEqual(harness.trashMoves, [])
     assert.equal(
-      reloadedView.studies.some((entry) => entry.id === testHistory.studyId),
-      false,
-    )
-    assert.equal(
-      reloadedView.studies.some((entry) => entry.id === browserStudy.id),
+      viewAfter.studies.some((entry) => entry.id === history.studyId),
       true,
     )
     assert.equal(
-      reloadedView.studies.some(
-        (entry) => entry.id === serverReplay.header.studyId,
+      existsSync(
+        harness.service.nodeHistoryStore!.historyDirectory(history.studyId),
       ),
       true,
     )
-    assert.equal(existsSync(wikiIndexPath), true)
-    assert.equal(await readFile(wikiIndexPath, 'utf8'), wikiOriginal)
-    await reloaded.close()
   } finally {
     await harness.close()
+  }
+})
+
+// protects=browser studies sharing a studyId with a non-browser replay stay unambiguous when targetKind is browser, refuse ambiguous when both profile and targetKind are omitted, and never redirect to the non-browser replay if the browser study vanished; fails_when=deleting a browser study hits ambiguousStudyId or deletes the sibling non-browser replay; no_claim=how duplicate ids occur
+test('a browser study sharing a studyId with a non-browser replay respects targetKind browser and never redirects to the non-browser replay', async () => {
+  // Arrange: one browser study and one node-test replay sharing the exact same studyId
+  const harness = await workspaceHarness()
+  try {
+    const browserStudy = await saveBrowserStudy(
+      harness,
+      '2026-10-01T00:00:01.000Z',
+    )
+    const [instanceId, runId] = browserStudy.id.split('_')
+    const testHeader = {
+      ...nodeTestHistoryHeader(harness.service.nodeHistoryStore!.workspaceKey),
+      studyId: browserStudy.id,
+      instanceId: instanceId!,
+      runId: runId!,
+    }
+    const testWriter =
+      await repositoryOf(harness).testHistories.start(testHeader)
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    await harness.reader.action('retry')
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 1: omitted profile & targetKind -> refused ambiguous, nothing moves
+    await requestRemoval(harness, browserStudy.id)
+    const ambiguous = structuredClone(
+      harness.reader.inspect().view!.studyRemoval,
+    )
+
+    // Act 2: targetKind: 'browser' -> deletes ONLY the browser study
+    await requestRemoval(harness, browserStudy.id, undefined, 'browser')
+    const afterBrowserDelete = harness.reader.inspect().view!
+
+    // Act 3: targetKind: 'browser' again after browser study vanished -> refuses unavailable without touching node-test replay
+    await requestRemoval(harness, browserStudy.id, undefined, 'browser')
+    const afterVanishedBrowser = structuredClone(
+      harness.reader.inspect().view!.studyRemoval,
+    )
+
+    // Assert
+    assert.deepEqual(ambiguous, {
+      status: 'refused',
+      studyId: browserStudy.id,
+      text: 'More than one saved study shares this id; choose the exact entry to delete.',
+    })
+    assert.equal(afterBrowserDelete.studyRemoval?.status, 'moved')
+    assert.equal(
+      repositoryOf(harness).testHistories.holdsHistoryFolder(browserStudy.id),
+      true,
+    )
+    assert.deepEqual(afterVanishedBrowser, {
+      status: 'refused',
+      studyId: browserStudy.id,
+      text: 'Study archive is unavailable.',
+    })
+    assert.equal(
+      repositoryOf(harness).testHistories.holdsHistoryFolder(browserStudy.id),
+      true,
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=if a non-browser replay disappears while its confirmation dialog is open, recheckConfirmedRemoval settles cleanly to refused instead of leaving studyRemoval stuck in confirming; fails_when=studyRemoval stays confirming after a kind mismatch; no_claim=another window's UI
+test('a non-browser replay removed while confirmation is waiting settles to refused rather than deadlocking in confirming', async () => {
+  // Arrange: a sealed node-test replay whose folder is removed on disk while the warning dialog is open
+  const harness = await workspaceHarness()
+  try {
+    const history = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    const historyDirectory = harness.service.nodeHistoryStore!.historyDirectory(
+      history.studyId,
+    )
+    await harness.reader.action('retry')
+    harness.answerWarningDialogs(async ([confirm]) => {
+      await rm(historyDirectory, { recursive: true, force: true })
+      await harness.reader.action('retry')
+      return confirm
+    })
+
+    // Act
+    await requestRemoval(harness, history.studyId, 'node-test')
+    const afterConfirm = structuredClone(
+      harness.reader.inspect().view!.studyRemoval,
+    )
+
+    // Assert
+    assert.deepEqual(afterConfirm, {
+      status: 'refused',
+      studyId: history.studyId,
+      profile: 'node-test',
+      text: 'Study archive is unavailable.',
+    })
+    assert.deepEqual(harness.trashMoves, [])
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=deleting a ChromeExtensionLearningSave-backed replay invalidates its Open replay status item, and Retry storage never marks an unstarted or failed non-browser run as archive-removed; fails_when=a deleted Extension replay keeps Open replay or a failed run without a listed history is overwritten with archive-removed; no_claim=the real VS Code status bar
+test('deleting an Extension replay invalidates its ChromeExtensionLearningSave receipt and Retry never marks an unstarted non-browser run as archive-removed', async (context) => {
+  // Arrange (1): save a ChromeExtensionLearningSave replay in the workspace, then delete it
+  const extensionHarness = await workspaceHarness()
+  try {
+    const run = new HistoryFakeExtensionRuntime()
+    extensionHarness.service.environment.createChromeExtensionRun = async (
+      input,
+    ) => {
+      run.beginHistory = input.beginHistory
+      return run
+    }
+    const receipt = extensionHarness.service.start({
+      instanceId: extensionHarness.service.instanceId,
+      profile: CHROME_EXTENSION_PROFILE,
+      key: randomUUID(),
+      configuration: chromeExtensionConfigurationOf(extensionHarness),
+    })
+    const record = extensionHarness.service.record(receipt)
+    await record.preparation
+    recordTwoStops(run, record)
+    await extensionHarness.service.stop({
+      instanceId: extensionHarness.service.instanceId,
+      runId: record.id,
+    })
+    const studyId = `${extensionHarness.service.instanceId}_${record.id}`
+    await extensionHarness.reader.saveLearningReplay(studyId)
+    await extensionHarness.reader.action('retry')
+    const itemBefore = extensionHarness.reader[
+      'chromeExtensionLearningSave'
+    ].item(record, 'Run finished')
+    extensionHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 1
+    await requestRemoval(extensionHarness, studyId, 'chrome-extension')
+    const itemAfter = extensionHarness.reader[
+      'chromeExtensionLearningSave'
+    ].item(record, 'Run finished')
+
+    // Assert 1
+    assert.equal(itemBefore?.command?.command, 'codebook.openLearningReplay')
+    assert.equal(itemAfter, undefined)
+    assert.equal(extensionHarness.saveStatus.visible, false)
+  } finally {
+    await extensionHarness.close()
+  }
+
+  // Arrange (2): a stopped node-server run that never had a listed history or Open replay receipt (0-entry seal deletes empty folder)
+  const emptyRunHarness = await workspaceHarness()
+  try {
+    const { record } = await startHistoryServerRun(emptyRunHarness, context, {
+      repository: repositoryOf(emptyRunHarness),
+    })
+    await emptyRunHarness.service.stop({
+      instanceId: emptyRunHarness.service.instanceId,
+      runId: record.id,
+    })
+    const excludedBefore = record.historyExcluded
+
+    // Act 2: Retry storage / refresh must NOT mark this never-listed run as archive-removed
+    await emptyRunHarness.reader.action('retry')
+
+    // Assert 2
+    assert.equal(excludedBefore, undefined)
+    assert.equal(record.historyExcluded, undefined)
+  } finally {
+    await emptyRunHarness.close()
   }
 })

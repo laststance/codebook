@@ -83,9 +83,13 @@ export function nodeReplayRemovalRefusal(
     case 'recording':
       return nodeReplayRecordingRefusal(profile, withoutTrash)
     case 'open':
-      return `Choose Overview or Live to leave the ${label} before deleting it.`
+      return withoutTrash
+        ? `Choose Overview or Live to leave the ${label} before removing its files by hand.`
+        : `Choose Overview or Live to leave the ${label} before deleting it.`
     case 'saving':
-      return `Wait for the ${label} to finish saving before deleting it.`
+      return withoutTrash
+        ? `Wait for the ${label} to finish saving before removing its files by hand.`
+        : `Wait for the ${label} to finish saving before deleting it.`
     case 'unknown':
       return `This ${label} is no longer listed.`
     case 'unsupported':

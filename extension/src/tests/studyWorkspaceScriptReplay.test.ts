@@ -3,6 +3,7 @@ import { before, test } from 'node:test'
 
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { CodebookDiagnostic } from '../utils/formatCodebookDiagnostic'
+import { systemTrashName } from '../utils/systemTrashName'
 
 import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 import {
@@ -23,6 +24,8 @@ import { lastView } from './utils/twoStopNodeHistory'
 before(async () => {
   await realProcessStart(process.pid)
 })
+
+const TRASH = systemTrashName()
 
 /**
  * Reads the journal sequences of a saved script history by entry type, so a test cites the moments it opens.
@@ -328,7 +331,7 @@ test('a Script replay can be deleted from Saved studies and reports the move in 
       status: 'moved',
       studyId,
       profile: 'node-script',
-      text: 'Script replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+      text: `Script replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
     })
     assert.equal(harness.trashMoves.length, 1)
     assert.equal(

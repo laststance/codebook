@@ -14,6 +14,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { StudyViewMessage } from '../ui/studyHtml'
 import type { CodebookDiagnostic } from '../utils/formatCodebookDiagnostic'
+import { systemTrashName } from '../utils/systemTrashName'
 
 import {
   readerSeams,
@@ -29,6 +30,8 @@ import {
   openByOpenReplay,
 } from './utils/testReplayCompositionHarness'
 import { lastView, saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
+
+const TRASH = systemTrashName()
 
 type HistoryHeader = ReturnType<typeof nodeTestHistoryHeader>
 
@@ -1163,20 +1166,18 @@ test('a delete request for the shown test replay keeps its moment on cancel and 
 
     // Act: cancelling confirmation leaves the shown test replay at sequence 2
     harness.answerWarningDialogs(async () => undefined)
-    harness.receive({
-      type: 'delete-study',
-      revision: lastView(harness)!.revision,
-      studyId: history.studyId,
-      profile: 'node-test',
-      removalRequest: 1,
-    })
-    await waitUntil(
-      () =>
-        harness.warningDialogs.length === 1 &&
-        lastView(harness)?.studyRemoval === undefined,
-      'the cancelled delete dialog settles',
-      READER_RESULT_BOUND_MS,
+    await readerSeams(harness).receive(
+      {
+        type: 'delete-study',
+        revision: lastView(harness)!.revision,
+        studyId: history.studyId,
+        profile: 'node-test',
+        removalRequest: 1,
+      },
+      'context',
     )
+    assert.equal(harness.warningDialogs.length, 1)
+    assert.equal(lastView(harness)?.studyRemoval, undefined)
     assert.equal(
       lastView(harness)?.nodeHistory?.header.studyId,
       history.studyId,
@@ -1186,23 +1187,21 @@ test('a delete request for the shown test replay keeps its moment on cancel and 
 
     // Act: confirming retires the open test replay and moves it to the Trash
     harness.answerWarningDialogs(async ([confirm]) => confirm)
-    harness.receive({
-      type: 'delete-study',
-      revision: lastView(harness)!.revision,
-      studyId: history.studyId,
-      profile: 'node-test',
-      removalRequest: 2,
-    })
-    await waitUntil(
-      () => lastView(harness)?.studyRemoval?.status === 'moved',
-      'the confirmed delete completes',
-      READER_RESULT_BOUND_MS,
+    await readerSeams(harness).receive(
+      {
+        type: 'delete-study',
+        revision: lastView(harness)!.revision,
+        studyId: history.studyId,
+        profile: 'node-test',
+        removalRequest: 2,
+      },
+      'context',
     )
 
     // Assert
     assert.equal(
       lastView(harness)?.studyRemoval?.text,
-      'Test replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+      `Test replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
     )
     assert.equal(lastView(harness)?.nodeHistory, undefined)
     assert.equal(harness.trashMoves.length, 1)

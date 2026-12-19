@@ -207,6 +207,7 @@ export abstract class ProfileLearningSave<
     )
       return
     await this.stopAndSeal(context)
+    if (this.removed.has(studyId)) return
     await this.readSaved(record, studyId)
   }
 
@@ -249,6 +250,7 @@ export abstract class ProfileLearningSave<
       captureMissingCount?: number
     },
   ): void {
+    if (this.removed.has(studyId)) return
     const complete =
       summary.captureComplete && summary.learningCoverage === 'complete'
     this.setState(studyId, {
@@ -280,6 +282,7 @@ export abstract class ProfileLearningSave<
 
   /** Ends a Save whose history could not be sealed: the item returns to Save and the learner reads the cause. */
   protected failSeal(studyId: string, cause: string): void {
+    if (this.removed.has(studyId)) return
     this.states.delete(studyId)
     this.host.changed()
     this.tell(this.failedMessage(cause), 'warning')
@@ -287,6 +290,7 @@ export abstract class ProfileLearningSave<
 
   /** Ends a Save whose sealed history could not be read or verified: the cause goes to Output › Codebook and to the learner. */
   protected failRead(studyId: string, cause: string): void {
+    if (this.removed.has(studyId)) return
     this.states.delete(studyId)
     this.logFailure(studyId, 'save:read-failed', new Error(cause))
     this.tell(this.failedMessage(cause), 'warning')

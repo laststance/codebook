@@ -141,6 +141,8 @@ export interface StudyViewMessage {
   runRefusal?: string
   /** The saved study of this window's run that has not stopped, which cannot be deleted. */
   unstoppedStudyId?: string
+  /** Profile of this window's run that has not stopped, so a live run only blocks its own profile's entry when ids collide. */
+  unstoppedStudyProfile?: RetainedStudy['profile'] | NodeHistoryProfile
   nodeHistoryCatalog?: NodeTestHistorySummary[]
   /** The saved server replays, beside {@link nodeHistoryCatalog}. */
   nodeServerHistoryCatalog?: NodeServerHistorySummary[]
@@ -298,10 +300,9 @@ function studyClient(
   installFocus?.(api)
   let current: StudyViewMessage | undefined
   // A saved study that cannot be opened is chosen in this pane only; the host hears of it when the learner deletes it or opens Remove by hand.
-  let unopenableChoice:
-    { studyId: string; profile?: NodeHistoryProfile } | undefined
+  let unopenableChoice: ChoiceTarget | undefined
   // The entry this pane asked the host to open and that is not shown yet; the list keeps it chosen and the delete button waits for it. The host answers the request by its number when it ended without showing the entry.
-  let openingChoice: { studyId: string; requestId: number } | undefined
+  let openingChoice: { target: ChoiceTarget; requestId: number } | undefined
   // Counts this pane's open requests; each webview counts its own, and the host answers only the webview that asked. Each document starts from its load time, so a reply to a request of the document before it never names a request of this one.
   let openRequestCount = Date.now()
   // Counts this pane's delete requests the same way: the host echoes the number in every state of the removal, and two panes that each ask never share one.
@@ -1425,35 +1426,33 @@ function studyClient(
     chooseSavedStudy(event.target.value)
   })
   element('delete-study').addEventListener('click', () => {
-    const chosen = current ? chosenStudy(current) : undefined
-    const studyId = chosen?.id ?? chosenStudyId()
-    const profile = nodeProfileOf(chosen)
+    const target = removalTargetOf(current ? chosenStudy(current) : undefined)
+    const fields = removalMessageFields(target)
     // The button stays focusable while it cannot be used, so its reason can be read; it then sends nothing.
     if (
       element('delete-study').getAttribute('aria-disabled') === 'true' ||
-      !studyId
+      !fields
     )
       return
     const request = ++removalRequestCount
     removalRequest = { request, started: false }
     send({
       type: 'delete-study',
-      studyId,
-      ...(profile ? { profile } : {}),
+      ...fields,
       removalRequest: request,
     })
   })
   element('copy-study-files').addEventListener('click', () => {
-    const chosen = current ? chosenStudy(current) : undefined
-    const studyId = chosen?.id ?? chosenStudyId()
-    const profile = nodeProfileOf(chosen)
-    if (!studyId) return
+    const target =
+      filesDisclosureTarget ??
+      removalTargetOf(current ? chosenStudy(current) : undefined)
+    const fields = removalMessageFields(target)
+    if (!fields) return
     // Emptied at the press: the host's answer then changes the line also when it reads like the answer before, so a second copy is confirmed again.
     showCopyOutcome('', false)
     send({
       type: 'copy-study-files',
-      studyId,
-      ...(profile ? { profile } : {}),
+      ...fields,
     })
   })
   element('study-files').addEventListener('toggle', () => {
@@ -2022,22 +2021,92 @@ function studyClient(
   type SavedStudyEntry = StudyViewMessage['studies'][number]
   type StudyRemoval = StudyViewMessage['studyRemoval']
   type RemovalTarget = { studyId: string; profile?: NodeHistoryProfile }
-  /** Returns the non-browser history profile of a Saved studies entry, or `undefined` for browser studies. */
-  const nodeProfileOf = (
-    entry: SavedStudyEntry | undefined,
+  /** Discriminated selection target so duplicate `studyId` values across browser studies and non-browser profiles stay distinct across re-renders. */
+  type ChoiceTarget =
+    | { kind: 'browser'; studyId: string }
+    | { kind: 'node'; studyId: string; profile: NodeHistoryProfile }
+  /** Narrows a string to a non-browser history profile, or `undefined` for browser profiles. */
+  const toNodeProfile = (
+    value: string | undefined,
   ): NodeHistoryProfile | undefined => {
-    if (entry?.format !== 'node-test-history') return undefined
-    switch (entry.profile) {
+    switch (value) {
       case 'node-test':
       case 'node-server':
       case 'chrome-extension':
       case 'node-script':
       case 'rust-test':
       case 'rust-bin':
-        return entry.profile
+        return value
       default:
         return undefined
     }
+  }
+  /** Returns the non-browser history profile of a Saved studies entry, or `undefined` for browser studies. */
+  const nodeProfileOf = (
+    entry: SavedStudyEntry | undefined,
+  ): NodeHistoryProfile | undefined =>
+    entry?.format === 'node-test-history'
+      ? toNodeProfile(entry.profile)
+      : undefined
+  /** Builds a discriminated choice target from a Saved studies entry. */
+  const choiceTargetOfEntry = (entry: SavedStudyEntry): ChoiceTarget => {
+    const profile = nodeProfileOf(entry)
+    return profile
+      ? { kind: 'node', studyId: entry.id, profile }
+      : { kind: 'browser', studyId: entry.id }
+  }
+  /** Builds a removal target from a Saved studies entry. */
+  const removalTargetOf = (
+    entry: SavedStudyEntry | undefined,
+  ): RemovalTarget | undefined =>
+    entry ? { studyId: entry.id, profile: nodeProfileOf(entry) } : undefined
+  /** Builds the studyId, optional profile, and targetKind payload fields for delete-study and copy-study-files messages. */
+  const removalMessageFields = (
+    target: RemovalTarget | undefined,
+  ):
+    | {
+        studyId: string
+        profile?: NodeHistoryProfile
+        targetKind?: 'browser' | 'node'
+      }
+    | undefined => {
+    if (target)
+      return {
+        studyId: target.studyId,
+        ...(target.profile ? { profile: target.profile } : {}),
+        targetKind: target.profile ? 'node' : 'browser',
+      }
+    const fallbackId = chosenStudyId()
+    return fallbackId ? { studyId: fallbackId } : undefined
+  }
+  /** Checks whether two choice targets identify the exact same browser study or non-browser profile replay. */
+  const sameChoiceTarget = (
+    left: ChoiceTarget | undefined,
+    right: ChoiceTarget | undefined,
+  ): boolean => {
+    if (!left || !right || left.kind !== right.kind) return false
+    if (left.studyId !== right.studyId) return false
+    return (
+      left.kind === 'browser' ||
+      (right.kind === 'node' && left.profile === right.profile)
+    )
+  }
+  /** Checks whether a Saved studies catalog entry matches a choice target. */
+  const entryMatchesChoiceTarget = (
+    study: SavedStudyEntry,
+    target: ChoiceTarget,
+  ): boolean => sameChoiceTarget(choiceTargetOfEntry(study), target)
+  /** Reads the currently selected `<option>` as a discriminated choice target, or `undefined` when empty. */
+  const selectedOptionTarget = (
+    studies: HTMLSelectElement,
+  ): ChoiceTarget | undefined => {
+    if (!studies.value) return undefined
+    const selected = studies.selectedOptions[0]
+    if (selected?.dataset.studyFormat === 'node-test-history') {
+      const profile = toNodeProfile(selected.dataset.studyProfile)
+      if (profile) return { kind: 'node', studyId: studies.value, profile }
+    }
+    return { kind: 'browser', studyId: studies.value }
   }
   /** Builds the lookup key used in `message.studyFiles` for a removal target (profile-scoped for non-browser replays). */
   const studyFilesKey = (target: RemovalTarget): string =>
@@ -2057,13 +2126,13 @@ function studyClient(
     const selected = studies.selectedOptions[0]
     const format = selected?.dataset.studyFormat
     const profile = selected?.dataset.studyProfile
-    return (
-      message.studies.find(
-        (study) =>
-          study.id === studies.value &&
-          (!format || study.format === format) &&
-          (!profile || (study.profile ?? '') === profile),
-      ) ?? message.studies.find((study) => study.id === studies.value)
+    if (format === undefined && profile === undefined)
+      return message.studies.find((study) => study.id === studies.value)
+    return message.studies.find(
+      (study) =>
+        study.id === studies.value &&
+        (format === undefined || study.format === format) &&
+        (profile === undefined || (study.profile ?? '') === profile),
     )
   }
   /** Says whether an entry cannot be opened; both browser studies and unavailable non-browser replays can still be chosen for deletion or Remove by hand. @example cannotBeOpened(staleEntry) // => true */
@@ -2077,17 +2146,17 @@ function studyClient(
     entry?.format !== 'newer'
   /** Keeps an entry that cannot be opened as this pane's choice: nothing is loaded, the host is not asked, and the outcome of an earlier removal gives way. @example chooseUnopenable(staleEntry) */
   const chooseUnopenable = (entry: SavedStudyEntry): void => {
-    unopenableChoice = { studyId: entry.id, profile: nodeProfileOf(entry) }
+    unopenableChoice = choiceTargetOfEntry(entry)
     dismissedRemoval = JSON.stringify(current?.studyRemoval)
     if (current) renderStudyRemoval(current)
   }
-  /** Asks the host to open a chosen entry under a new request number and remembers the choice until the host shows it or answers that number; the delete button waits at once, because until then a delete would name the study shown before. @example askHostToOpen(entry.id, false) */
-  const askHostToOpen = (studyId: string, isNodeHistory: boolean): void => {
+  /** Asks the host to open a chosen entry under a new request number and remembers the choice until the host shows it or answers that number; the delete button waits at once, because until then a delete would name the study shown before. @example askHostToOpen(target) */
+  const askHostToOpen = (target: ChoiceTarget): void => {
     const requestId = ++openRequestCount
-    openingChoice = { studyId, requestId }
+    openingChoice = { target, requestId }
     send({
-      type: isNodeHistory ? 'node-history' : 'history',
-      studyId,
+      type: target.kind === 'node' ? 'node-history' : 'history',
+      studyId: target.studyId,
       openRequest: requestId,
     })
     if (current) renderStudyRemoval(current)
@@ -2101,76 +2170,93 @@ function studyClient(
       return
     }
     unopenableChoice = undefined
-    askHostToOpen(studyId, entry?.format === 'node-test-history')
+    askHostToOpen(
+      entry ? choiceTargetOfEntry(entry) : { kind: 'browser', studyId },
+    )
   }
-  /** Names the saved study or Node test history the host shows. @example shownStudyId(message) // => 'window_run' */
-  const shownStudyId = (message: StudyViewMessage): string | undefined =>
-    message.nodeHistory?.header.studyId ?? message.model.selection.studyId
-  /** Says whether a Study message ends the wait for the entry this pane asked for: the host shows it, or the entry left the list. An open that ended without showing the entry is answered by the host's reply instead, which {@link settleOpenRequest} follows. @example openingSettled(choice, message) */
+  /** Names the saved study or non-browser replay the host shows, preserving exact profile identity across duplicate ids. */
+  const shownTarget = (message: StudyViewMessage): ChoiceTarget | undefined => {
+    if (message.nodeHistory)
+      return {
+        kind: 'node',
+        studyId: message.nodeHistory.header.studyId,
+        profile: message.nodeReplayProfile ?? 'node-test',
+      }
+    const studyId = message.model.selection.studyId
+    return studyId ? { kind: 'browser', studyId } : undefined
+  }
+  /** Says whether a Study message ends the wait for the entry this pane asked for: the host shows that exact target, or it left the list. An open that ended without showing the entry is answered by the host's reply instead, which {@link settleOpenRequest} follows. */
   const openingSettled = (
     choice: NonNullable<typeof openingChoice>,
     message: StudyViewMessage,
   ): boolean =>
-    shownStudyId(message) === choice.studyId ||
-    !message.studies.some((study) => study.id === choice.studyId)
+    sameChoiceTarget(shownTarget(message), choice.target) ||
+    !message.studies.some((study) =>
+      entryMatchesChoiceTarget(study, choice.target),
+    )
   /** Keeps or forgets the entry this pane asked the host to open, on every Study message before the list's value is set. @example followOpeningChoice(message) */
   const followOpeningChoice = (message: StudyViewMessage): void => {
     const choice = openingChoice
     if (choice && openingSettled(choice, message)) openingChoice = undefined
   }
-  /** Names the entry this pane keeps chosen whatever the host shows: one that cannot be opened, else one the host is still opening, so the list never falls back to the study shown before. @example keptChoice() // => 'window_run' */
-  const keptChoice = (): string | undefined =>
-    unopenableChoice?.studyId ?? openingChoice?.studyId
-  /** Gives the list's value for an entry: its id while the list holds it, else the empty value, so an entry that left the list shows the placeholder (or no chosen entry) instead of a blank. @example listedOrNone(message, removedStudyId) // => '' */
-  const listedOrNone = (message: StudyViewMessage, studyId: string): string =>
-    message.studies.some((study) => study.id === studyId) ? studyId : ''
-  /** Selects the exact matching `<option>` when a kept choice carries a profile, falling back to value selection. */
+  /** Names the entry this pane keeps chosen whatever the host shows: one that cannot be opened, else one the host is still opening, so the list never falls back to the study shown before. */
+  const keptChoice = (): ChoiceTarget | undefined =>
+    unopenableChoice ?? openingChoice?.target
+  /** Returns `target` while the list holds that exact entry, else `undefined` so a removed entry selects the placeholder rather than a sibling profile sharing its id. */
+  const listedTargetOrNone = (
+    message: StudyViewMessage,
+    target: ChoiceTarget | undefined,
+  ): ChoiceTarget | undefined =>
+    target &&
+    message.studies.some((study) => entryMatchesChoiceTarget(study, target))
+      ? target
+      : undefined
+  /** Selects the exact matching `<option>` for `target` (never snapping across duplicate-id profiles or browser/non-browser families), or clears selection to `""` when absent. */
   const selectMatchingOption = (
     studies: HTMLSelectElement,
-    studyId: string,
-    profile?: NodeHistoryProfile,
+    target: ChoiceTarget | undefined,
   ): void => {
-    if (profile && studyId) {
-      const exact = Array.from(studies.options).find(
-        (opt) => opt.value === studyId && opt.dataset.studyProfile === profile,
-      )
-      if (exact) {
-        exact.selected = true
-        return
-      }
+    if (!target) {
+      studies.value = ''
+      return
     }
-    studies.value = studyId
+    const exact = Array.from(studies.options).find((opt) => {
+      if (opt.value !== target.studyId) return false
+      return target.kind === 'node'
+        ? opt.dataset.studyFormat === 'node-test-history' &&
+            opt.dataset.studyProfile === target.profile
+        : opt.dataset.studyFormat !== 'node-test-history'
+    })
+    if (exact) exact.selected = true
+    else studies.value = ''
   }
   /**
    * Puts the Saved studies list on the entry this pane keeps chosen, else on the entry the host shows (none while the reader is closed), and renders the delete control for it.
    * Called on every Study message after the list's options are set, and when the host answers this pane's open request.
    * @param message - The current Study message.
-   * @param fallback - The list's value to keep when neither this pane nor the host names an entry.
-   * @example showChosenEntry(message, studies.value)
+   * @param fallback - The list's prior choice target when neither this pane nor the host names an entry.
    */
   const showChosenEntry = (
     message: StudyViewMessage,
-    fallback: string,
+    fallback: ChoiceTarget | undefined,
   ): void => {
     const studies = element('studies')
     if (!(studies instanceof HTMLSelectElement)) return
     // A closed reader keeps its selection for the next Open Study Workspace but shows nothing: naming it would make choosing it again fire no `change`.
     const shownOrFallback = message.readerClosed
-      ? ''
-      : (shownStudyId(message) ?? fallback)
-    const targetId = listedOrNone(message, keptChoice() ?? shownOrFallback)
-    const targetProfile =
-      unopenableChoice?.studyId === targetId
-        ? unopenableChoice.profile
-        : undefined
-    selectMatchingOption(studies, targetId, targetProfile)
+      ? undefined
+      : (shownTarget(message) ?? fallback)
+    const target = listedTargetOrNone(message, keptChoice() ?? shownOrFallback)
+    selectMatchingOption(studies, target)
     renderStudyRemoval(message)
   }
   /** Follows the host's reply to an open request: when it names the request this pane still waits for, the open ended without showing the entry (refused, discarded or failed), so the list returns to the shown study and the delete button is released. A reply to an earlier request changes nothing. @example settleOpenRequest({ type: 'open-request-settled', openRequest: 3 }) */
   const settleOpenRequest = (reply: OpenRequestSettled): void => {
     if (openingChoice?.requestId !== reply.openRequest) return
     openingChoice = undefined
-    if (current) showChosenEntry(current, chosenStudyId())
+    const studies = element('studies')
+    if (current && studies instanceof HTMLSelectElement)
+      showChosenEntry(current, selectedOptionTarget(studies))
   }
   /** Names a Saved studies entry by its kind; an unloaded configured entry must not borrow the selected article's title through a shared profile ID. @example studyKindLabel(entry, message.profiles) // => 'Repository browser study' */
   const studyKindLabel = (
@@ -2226,7 +2312,10 @@ function studyClient(
           (entry) =>
             entry.studyId === chosen.id && entry.status === 'recording',
         ),
-      ) || message.unstoppedStudyId === chosen.id
+      ) ||
+      (message.unstoppedStudyId === chosen.id &&
+        (message.unstoppedStudyProfile === undefined ||
+          message.unstoppedStudyProfile === profile))
     )
   }
   /**
@@ -2251,6 +2340,11 @@ function studyClient(
     chosen: SavedStudyEntry,
   ): string => {
     const sentences = removalRefusals(message)
+    const browserLiveMatches =
+      chosen.format !== 'node-test-history' &&
+      message.unstoppedStudyId === chosen.id &&
+      (message.unstoppedStudyProfile === undefined ||
+        !toNodeProfile(message.unstoppedStudyProfile))
     const refusals: [applies: boolean, sentence: string | undefined][] = [
       // A non-browser replay refuses removal only while its run is still recording.
       [
@@ -2259,7 +2353,7 @@ function studyClient(
       ],
       // The host moves nothing of a study a newer Codebook saved: which files that format keeps is not known here.
       [chosen.format === 'newer', sentences.newerFormat],
-      [message.unstoppedStudyId === chosen.id, sentences.runNotStopped],
+      [browserLiveMatches, sentences.runNotStopped],
       [message.contentTab === 'recording', sentences.recordingOpen],
     ]
     return (
@@ -2504,6 +2598,7 @@ function studyClient(
       type: 'delete-study',
       studyId: target.studyId,
       ...(target.profile ? { profile: target.profile } : {}),
+      targetKind: target.profile ? 'node' : 'browser',
       removalRequest: filesRequest.request,
       ...(isAskedByLearner ? {} : { unprompted: true }),
     })
@@ -5507,7 +5602,7 @@ function studyClient(
       )
     const studies = element('studies')
     if (studies instanceof HTMLSelectElement) {
-      const previous = studies.value
+      const previous = selectedOptionTarget(studies)
       replace('studies', message.studies, () => {
         if (!message.studies.length) {
           const placeholder = document.createElement('option')
@@ -5539,10 +5634,8 @@ function studyClient(
       // An entry that cannot be opened stays chosen until the learner chooses another or it leaves the list.
       if (
         unopenableChoice &&
-        !message.studies.some(
-          (study) =>
-            study.id === unopenableChoice?.studyId &&
-            nodeProfileOf(study) === unopenableChoice?.profile,
+        !message.studies.some((study) =>
+          entryMatchesChoiceTarget(study, unopenableChoice!),
         )
       )
         unopenableChoice = undefined

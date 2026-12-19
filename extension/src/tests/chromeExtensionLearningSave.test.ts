@@ -217,3 +217,56 @@ test('the Save notices are worded for an Extension replay', () => {
     actions: ['Open replay'],
   })
 })
+
+// protects=ChromeExtensionLearningSave.invalidate hides the Open replay item immediately, refuses subsequent Save calls with "The saved replay was removed.", and suppresses stale notices when removal races with an in-flight Save; fails_when=item() still returns Open replay after invalidation, save() re-saves a removed replay, or a racing save pops Open replay; no_claim=the Trash move itself
+test('invalidating a removed ChromeExtensionLearningSave replay clears item, refuses later Save, and suppresses in-flight notices', async (context) => {
+  // Arrange: save one extension run so it holds an Open replay item, then invalidate it
+  const first = await saveOverRun(context)
+  recordTwoStops(first.run, first.record)
+  await first.service.stop({
+    instanceId: first.service.instanceId,
+    runId: first.record.id,
+  })
+  await first.save.save(first.record)
+  await new Promise((resolve) => setImmediate(resolve))
+  const itemBefore = first.save.item(first.record, 'Run finished')
+
+  // Act 1: invalidate -> item disappears, subsequent save warns "The saved replay was removed."
+  first.save.invalidate(first.studyId)
+  const itemAfter = first.save.item(first.record, 'Run finished')
+  const noticesBeforeRetry = first.notified.length
+  await first.save.save(first.record)
+  await new Promise((resolve) => setImmediate(resolve))
+
+  // Arrange 2: invalidate while an in-flight save is awaiting stop
+  let releaseStop: (() => void) | undefined
+  const second = await saveOverRun(context)
+  recordTwoStops(second.run, second.record)
+  const realStop = second.service.stop.bind(second.service)
+  second.service.stop = async (request) => {
+    await new Promise<void>((resolve) => {
+      releaseStop = resolve
+    })
+    return realStop(request)
+  }
+
+  // Act 2: start save, invalidate mid-stop, then release stop
+  const inFlight = second.save.save(second.record)
+  await new Promise((resolve) => setImmediate(resolve))
+  second.save.invalidate(second.studyId)
+  releaseStop?.()
+  await inFlight
+  await new Promise((resolve) => setImmediate(resolve))
+
+  // Assert
+  assert.equal(itemBefore?.command?.command, 'codebook.openLearningReplay')
+  assert.equal(itemAfter, undefined)
+  assert.equal(first.notified.length, noticesBeforeRetry + 1)
+  assert.equal(first.notified.at(-1)?.severity, 'warning')
+  assert.match(
+    first.notified.at(-1)?.text ?? '',
+    /The saved replay was removed\./,
+  )
+  assert.equal(second.save.item(second.record, 'Run finished'), undefined)
+  assert.deepEqual(second.notified, [])
+})

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
 
+import { systemTrashName } from '../utils/systemTrashName'
+
 import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 import { extensionHistoryHeader } from './utils/chromeExtensionHistoryFixture'
 import {
@@ -18,6 +20,8 @@ import {
 before(async () => {
   await realProcessStart(process.pid)
 })
+
+const TRASH = systemTrashName()
 
 /** One page stop and a result. */
 const RUN: ExtensionScriptStep[] = [
@@ -69,13 +73,13 @@ test('deleting an Extension replay from Saved studies moves it to the Trash, rep
     assert.equal(harness.warningDialogs.length, 1)
     assert.equal(
       harness.warningDialogs[0]?.title,
-      'Move this saved study to the Trash?',
+      `Move this saved study to the ${TRASH}?`,
     )
     assert.deepEqual(
       { status: view.studyRemoval?.status, text: view.studyRemoval?.text },
       {
         status: 'moved',
-        text: 'Extension replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+        text: `Extension replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
       },
     )
     assert.equal(harness.trashMoves.length, 1)
@@ -125,7 +129,7 @@ test('deleting the Extension replay that is open confirms, retires it and moves 
       },
       {
         status: 'moved',
-        text: 'Extension replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+        text: `Extension replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
       },
     )
     assert.equal(afterConfirm.nodeHistory, undefined)
@@ -179,7 +183,7 @@ test('when the Trash refuses an Extension replay’s folder the replay is unlist
     assert.equal(removal?.status, 'failed')
     assert.equal(
       removal?.text?.startsWith(
-        'The Extension replay left Saved studies, but the Trash refused its files. Delete this folder by hand: ',
+        `The Extension replay left Saved studies, but the ${TRASH} refused its files. Delete this folder by hand: `,
       ),
       true,
     )

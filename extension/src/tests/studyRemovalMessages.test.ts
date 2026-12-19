@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { savedStudyIdentityLine } from '../utils/savedStudyIdentityLine'
-import { studyRemovalMessages } from '../utils/studyRemovalMessages'
+import {
+  nodeReplayRecordingRefusal,
+  nodeReplayRemovalRefusal,
+  studyRemovalMessages,
+} from '../utils/studyRemovalMessages'
 
 // Value: protects=the dialog, the status line and the failures of a removal say what is true and what to do next; fails_when=a sentence drifts or promises a count the library cannot give; why_new=removal texts are new; seam=none
 test('a removal is worded with the Trash, the room it left and the next step when it made room for a refused run', () => {
@@ -319,4 +323,91 @@ test('the dialog about a recording whose files Codebook could not read says so a
         'Its recording was started on old-laptop.local at 10/1/2026, 10:00:00 AM. Codebook cannot tell from this computer whether an editor window still records it or still has to save it. Codebook could not read the files of its other recording now. A virus scanner may hold them, or another editor window may still record it or still have to save it. If a window still records one of them or still has to save it, on another computer or on this one, that recording is lost. If none does, nothing is lost. Cancel keeps the study and its recordings as they are.',
     },
   })
+})
+
+// Value: protects=all five non-browser replay removal helpers word recording refusals, store refusals (with and without Trash), confirm details (stops and frames vs stops and output), moved status lines and Trash/Recycle Bin refusals accurately across profiles; fails_when=a profile label, withoutTrash wording or platform Recycle Bin name drifts; why_new=Cycle 0184 Part 2; seam=none
+test('non-browser replay removal helpers word refusals, confirmation details and outcomes for Trash and Recycle Bin', () => {
+  // Arrange
+  const trash = studyRemovalMessages('Trash')
+  const recycleBin = studyRemovalMessages('Recycle Bin')
+
+  // Act / Assert: recording refusals with and without Trash
+  assert.equal(
+    nodeReplayRecordingRefusal('node-test', false),
+    'Stop the run before deleting its test replay.',
+  )
+  assert.equal(
+    nodeReplayRecordingRefusal('node-test', true),
+    "Stop the run before removing its test replay's files by hand.",
+  )
+  assert.equal(
+    nodeReplayRecordingRefusal('rust-bin', false),
+    'Stop the run before deleting its Rust binary replay.',
+  )
+  assert.equal(
+    nodeReplayRecordingRefusal('chrome-extension', true),
+    "Stop the run before removing its Extension replay's files by hand.",
+  )
+
+  // Act / Assert: store-level refusals with and without Trash
+  assert.equal(
+    nodeReplayRemovalRefusal('node-server', 'recording', false),
+    'Stop the run before deleting its server replay.',
+  )
+  assert.equal(
+    nodeReplayRemovalRefusal('node-server', 'open', false),
+    'Choose Overview or Live to leave the server replay before deleting it.',
+  )
+  assert.equal(
+    nodeReplayRemovalRefusal('node-server', 'open', true),
+    'Choose Overview or Live to leave the server replay before removing its files by hand.',
+  )
+  assert.equal(
+    nodeReplayRemovalRefusal('node-script', 'saving', false),
+    'Wait for the script replay to finish saving before deleting it.',
+  )
+  assert.equal(
+    nodeReplayRemovalRefusal('node-script', 'saving', true),
+    'Wait for the script replay to finish saving before removing its files by hand.',
+  )
+  assert.equal(
+    nodeReplayRemovalRefusal('rust-test', 'unknown'),
+    'This Rust test replay is no longer listed.',
+  )
+  assert.equal(
+    nodeReplayRemovalRefusal('rust-test', 'unsupported'),
+    'Codebook cannot delete this replay here yet.',
+  )
+  assert.equal(
+    nodeReplayRemovalRefusal('rust-bin', 'renameFailed'),
+    'The Rust binary replay could not be moved out of Saved studies. Nothing was deleted.',
+  )
+
+  // Act / Assert: confirmNodeReplayDetail distinguishes stops and frames vs stops and output
+  assert.equal(
+    trash.confirmNodeReplayDetail('chrome-extension', 'Extension replay · id'),
+    'Extension replay · id\n\nIts recorded stops and frames move with it. Learning saved with the replay moves with it too. Repository Wiki links to this replay will show as unavailable.',
+  )
+  assert.equal(
+    trash.confirmNodeReplayDetail('rust-bin', 'Rust binary replay · id'),
+    'Rust binary replay · id\n\nIts recorded stops and output move with it. Learning saved with the replay moves with it too. Repository Wiki links to this replay will show as unavailable.',
+  )
+
+  // Act / Assert: nodeReplayMoved and nodeReplayTrashRefused on both Trash and Recycle Bin
+  assert.equal(
+    trash.nodeReplayMoved('node-test', { count: 1, limit: 2 }, true),
+    'Test replay moved to the Trash. The library now holds 1 of 2 saved studies. Ask your editor agent to start the run again.',
+  )
+  assert.equal(
+    recycleBin.nodeReplayMoved('node-server', { count: 2, limit: 2 }, false),
+    'Server replay moved to the Recycle Bin. The library now holds 2 of 2 saved studies and is still full; delete 1 more before another study can be saved.',
+  )
+  assert.equal(
+    trash.nodeReplayTrashRefused('rust-test', '/staged/folder'),
+    'The Rust test replay left Saved studies, but the Trash refused its files. Delete this folder by hand: /staged/folder',
+  )
+  assert.equal(
+    recycleBin.nodeReplayTrashRefused('chrome-extension', 'C:\\staged\\folder'),
+    'The Extension replay left Saved studies, but the Recycle Bin refused its files. Delete this folder by hand: C:\\staged\\folder',
+  )
 })

@@ -6463,7 +6463,7 @@ export class StudyService {
           .catch((error: unknown) => {
             // A full storage is a typed refusal the learner can remedy, worded as the study library's is (D7, F93).
             if (error instanceof SavedStudyStorageFullError) {
-              record.refusedForCapacity = true
+              if (!record.stopping) record.refusedForCapacity = true
               throw new StudyError(
                 'PREREQUISITE_MISSING',
                 fullLibraryMessage(
@@ -6473,7 +6473,10 @@ export class StudyService {
                 ),
               )
             }
-            if (thrownMessage(error) === INVALID_SAVED_STUDY_LIMIT_MESSAGE)
+            if (
+              !record.stopping &&
+              thrownMessage(error) === INVALID_SAVED_STUDY_LIMIT_MESSAGE
+            )
               record.refusedForCapacity = true
             throw error
           })
@@ -6805,6 +6808,7 @@ export class StudyService {
         record.historyExcluded = await this.exclusionAfterEarlyFailure(record)
       // A stop cancelled this preparation: the run ends as stopped, with no error of its own and no refusal; a stop before the history began gives up its slot and keeps its start key (F97).
       if (record.profile === NODE_TEST_PROFILE && record.stopping) {
+        record.refusedForCapacity = undefined
         // An exclusion that already explains the run (a refusal at the admission) stays (F222).
         if (
           !record.nodeHistoryWriter &&
@@ -6982,7 +6986,6 @@ export class StudyService {
     const refusal = await this.studyRefusal(recordings, record).catch(
       () => undefined,
     )
-    if (refusal) record.refusedForCapacity = true
     return refusal ? 'refused-at-admission' : undefined
   }
 

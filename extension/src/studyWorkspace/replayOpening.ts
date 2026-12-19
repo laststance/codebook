@@ -19,7 +19,10 @@ import {
 import { StudyError, UnreportedEditorFocusError } from '../errors'
 import { ExtensionReplayFrameCache } from '../extensionReplayFrameCache'
 import type { HistoryIndexOf, HistoryTypes } from '../historyStorageDescriptor'
-import type { ResolvedNodeHistory } from '../nodeHistoryRepository'
+import type {
+  NodeHistoryProfile,
+  ResolvedNodeHistory,
+} from '../nodeHistoryRepository'
 import type { NodeScriptHistoryTypes } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryTypes } from '../nodeServerHistoryTypes'
 import {
@@ -1219,11 +1222,12 @@ export class ReplayOpening {
   async openNodeHistory(
     studyId: string,
     revision: number,
+    options?: { profile?: NodeHistoryProfile; countChoice?: boolean },
   ): Promise<
     { status: 'opened' | 'superseded' } | { status: 'failed'; error: unknown }
   > {
     const request = ++this.host.historyRequest
-    this.host.studyChoices++
+    if (options?.countChoice !== false) this.host.studyChoices++
     // A test replay that plays stops before another one opens: a failed open leaves it on its last committed moment with no timer running, and a shown replay never moves behind the opening (DS-A, DS-G).
     this.host.nodeHistoryPlaybackController?.pause()
     try {
@@ -1237,6 +1241,7 @@ export class ReplayOpening {
         studyId,
         request,
         revision,
+        options?.profile,
       )
       if (!opening) return { status: 'superseded' }
       const {
@@ -1382,8 +1387,11 @@ export class ReplayOpening {
     studyId: string,
     request: number,
     revision: number,
+    profile?: NodeHistoryProfile,
   ): Promise<NodeHistoryOpening | undefined> {
-    const resolved = this.host.nodeHistoryRepository?.resolve(studyId)
+    const resolved = profile
+      ? this.host.nodeHistoryRepository?.storeFor(profile)
+      : this.host.nodeHistoryRepository?.resolve(studyId)
     // A server, script, extension or Rust test replay opens through its own profile's path.
     const ownOpening =
       resolved === undefined

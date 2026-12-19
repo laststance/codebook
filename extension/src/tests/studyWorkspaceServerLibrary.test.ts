@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
 
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { systemTrashName } from '../utils/systemTrashName'
 
 import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 import { nodeServerHistoryHeader } from './utils/nodeServerHistoryFixture'
@@ -15,6 +16,8 @@ import {
 before(async () => {
   await realProcessStart(process.pid)
 })
+
+const TRASH = systemTrashName()
 
 /** The Saved studies rows of the reader's current view, by study id. */
 function rowOf(harness: Harness, studyId: string) {
@@ -183,7 +186,7 @@ test('deleting a server replay confirms in server words, moves it to the Trash a
     assert.equal(harness.warningDialogs.length, 1)
     assert.equal(
       harness.warningDialogs[0]?.title,
-      'Move this saved study to the Trash?',
+      `Move this saved study to the ${TRASH}?`,
     )
     const dialogOptions = harness.warningDialogs[0]?.options
     assert.equal(
@@ -198,7 +201,7 @@ test('deleting a server replay confirms in server words, moves it to the Trash a
       status: 'moved',
       studyId: header.studyId,
       profile: 'node-server',
-      text: 'Server replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+      text: `Server replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
     })
     assert.equal(harness.trashMoves.length, 1)
     assert.equal(

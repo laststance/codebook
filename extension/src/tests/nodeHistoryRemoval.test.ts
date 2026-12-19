@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { before, test, type TestContext } from 'node:test'
 
@@ -10,6 +10,7 @@ import { NodeHistoryStore } from '../nodeTestHistoryStore'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
 import { startRustBinHistory } from '../utils/startRustBinHistory'
+import { withStorageLock } from '../utils/withStorageLock'
 
 import {
   EXTENSION_WORKSPACE_KEY,
@@ -477,7 +478,11 @@ test('removeHistory refuses symlink, missing header, foreign workspace or studyI
   const symlinkStudyId =
     '11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222'
   await mkdir(join(learningDirectory, 'node-tests.v1'), { recursive: true })
-  await symlink(outsideTarget, store.historyDirectory(symlinkStudyId))
+  await symlink(
+    outsideTarget,
+    store.historyDirectory(symlinkStudyId),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  )
 
   // 2. Folder without header.json
   const missingHeaderId =
@@ -582,25 +587,32 @@ test('a removal and a learning-decision write racing leave either the decision o
   assert.equal(existsSync(folder), false)
 })
 
-// protects=a step-understanding write blocks removal while in flight and rejects without recreating the folder after removal; fails_when=saveStepUnderstanding runs across rename or recreates a deleted history directory; no_claim=a write of another window
-test('a removal and a step-understanding write racing never recreate a removed history folder', async (context) => {
+// protects=a step-understanding write blocks removal while in flight, releases its lock on completion, and rejects without recreating the folder after removal; fails_when=saveStepUnderstanding runs across rename, fails to block removal as saving, leaks its counter, or recreates a deleted history directory; no_claim=a write of another window
+test('a removal and a step-understanding write racing block while in flight and never recreate a removed history folder', async (context) => {
   // Arrange
   const { store, learningDirectory, studyId } =
     await openWithSealedHistory(context)
   const folder = join(learningDirectory, 'chrome-extensions.v1', studyId)
+  const stepRecord = {
+    stepId: 'result',
+    stepHash: sha256('result'),
+    understood: true,
+    at: '2026-10-28T00:00:00.000Z',
+  }
+  const stepList = [{ stepId: 'result', stepHash: sha256('result') }]
 
-  // Act: removal then late step-understanding write
+  // Act: queued step-understanding write blocks removal as saving
+  const queued = store.saveStepUnderstanding(studyId, stepRecord, stepList)
+  const refused = await store.removeHistory(studyId, () => false)
+  await queued
+
+  // Act: once queued write finishes, removal succeeds and a concurrent/late write fails cleanly
   const removing = store.removeHistory(studyId, () => false)
   const lateStep = await store
     .saveStepUnderstanding(
       studyId,
-      {
-        stepId: 'result',
-        stepHash: sha256('result'),
-        understood: true,
-        at: '2026-10-28T00:00:00.000Z',
-      },
-      [{ stepId: 'result', stepHash: sha256('result') }],
+      { ...stepRecord, understood: false },
+      stepList,
     )
     .then(
       () => 'saved',
@@ -609,9 +621,117 @@ test('a removal and a step-understanding write racing never recreate a removed h
   const removed = await removing
 
   // Assert
+  assert.deepEqual(refused, { outcome: 'refused', reason: 'saving' })
   assert.equal(removed.outcome, 'removed')
   assert.equal(lateStep, 'No Node history has this study id.')
   assert.equal(existsSync(folder), false)
+})
+
+// protects=ownsHistoryFolder refuses a symlinked store root and renameOutOfListing refuses a symlinked staging directory, while writeLearningMaterial and saveReaderPosition normalize cross-window deletions to No Node history has this study id; fails_when=a symlinked store or staging root is traversed or a deleted folder leaks NodeLearningRevisionChangedError or a raw filesystem path; no_claim=OS symlink permissions
+test('removeHistory refuses symlinked store or staging directories and sidecar writes normalize cross-window deletions', async (context) => {
+  // Arrange (1): store root itself replaced by a symlink -> ownsHistoryFolder refuses as unknown
+  const symlinkType = process.platform === 'win32' ? 'junction' : 'dir'
+  const first = await openServerRepository(context, {
+    workspaceKey: EXTENSION_WORKSPACE_KEY,
+  })
+  const firstHeader = nodeTestHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const firstWriter = await first.repository.testHistories.start(firstHeader)
+  await firstWriter.appendOutput({
+    sequence: 1,
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'ok\n',
+  })
+  await firstWriter.finish('partial')
+  const outsideStore = join(first.learningDirectory, 'outside-store')
+  await mkdir(join(outsideStore, firstHeader.studyId), { recursive: true })
+  await writeFile(
+    join(outsideStore, firstHeader.studyId, 'header.json'),
+    JSON.stringify({ ...firstHeader, formatVersion: 1 }),
+  )
+  const storeRoot = join(first.learningDirectory, 'node-tests.v1')
+  await rm(storeRoot, { recursive: true, force: true })
+  await symlink(outsideStore, storeRoot, symlinkType)
+
+  // Arrange (2): staging directory (removed-histories.v1) replaced by a symlink -> renameOutOfListing refuses as renameFailed
+  const second = await openServerRepository(context, {
+    workspaceKey: EXTENSION_WORKSPACE_KEY,
+  })
+  const secondHeader = nodeTestHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const secondWriter = await second.repository.testHistories.start(secondHeader)
+  await secondWriter.appendOutput({
+    sequence: 1,
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'ok\n',
+  })
+  await secondWriter.finish('partial')
+  const outsideStaging = join(second.learningDirectory, 'outside-staging')
+  await mkdir(outsideStaging, { recursive: true })
+  await symlink(
+    outsideStaging,
+    join(second.learningDirectory, REMOVAL_DIRECTORY),
+    symlinkType,
+  )
+
+  // Arrange (3): save revision 1, then another window deletes the folder while saveLearningMaterial waits for the storage lock (and before saveReaderPosition)
+  const third = await openWithSealedHistory(context)
+  await third.store.saveLearningMaterial(third.studyId, 0, MATERIAL)
+  const thirdFolder = join(
+    third.learningDirectory,
+    'chrome-extensions.v1',
+    third.studyId,
+  )
+
+  // Act
+  const parentSymlinkResult =
+    await first.repository.testHistories.removeHistory(
+      firstHeader.studyId,
+      () => false,
+    )
+  const stagingSymlinkResult =
+    await second.repository.testHistories.removeHistory(
+      secondHeader.studyId,
+      () => false,
+    )
+  let saveUnderLock!: Promise<string>
+  await withStorageLock(third.learningDirectory, async () => {
+    // Start saveLearningMaterial while lock is held so prepareLearningMaterial reads the live folder, then delete the folder before releasing the lock.
+    saveUnderLock = third.store
+      .saveLearningMaterial(third.studyId, 1, MATERIAL)
+      .then(
+        () => 'saved',
+        (error: Error) => error.message,
+      )
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    await rm(thirdFolder, { recursive: true, force: true })
+  })
+  const writeMaterialError = await saveUnderLock
+  const savePositionError = await third.store
+    .saveReaderPosition(third.studyId, 1)
+    .then(
+      () => 'saved',
+      (error: Error) => error.message,
+    )
+
+  // Assert
+  assert.deepEqual(parentSymlinkResult, {
+    outcome: 'refused',
+    reason: 'unknown',
+  })
+  assert.deepEqual(stagingSymlinkResult, {
+    outcome: 'refused',
+    reason: 'renameFailed',
+  })
+  assert.equal(
+    existsSync(
+      second.repository.testHistories.historyDirectory(secondHeader.studyId),
+    ),
+    true,
+  )
+  assert.equal(writeMaterialError, 'No Node history has this study id.')
+  assert.equal(savePositionError, 'No Node history has this study id.')
+  assert.equal(existsSync(thirdFolder), false)
 })
 
 // protects=NodeHistoryRepository.resolveUnique reports ambiguous when two profile stores hold the same studyId while storeFor(profile) resolves each exact profile store; fails_when=resolveUnique silently picks the first matching store; no_claim=the workspace UI message

@@ -5,6 +5,7 @@ import type { NodeHistoryRepository } from '../nodeHistoryRepository'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { NODE_RECORDED_SOURCE_TEXT } from '../utils/describeNodeRecordedSource'
+import { systemTrashName } from '../utils/systemTrashName'
 
 import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
@@ -29,6 +30,8 @@ import { lastView } from './utils/twoStopNodeHistory'
 before(async () => {
   await realProcessStart(process.pid)
 })
+
+const TRASH = systemTrashName()
 
 /** The run of the crate test that paused at both declared stops (lines 4 and 6) and passed: output at 0.01 s, stop 1 at 0.02 s, stop 2 at 0.03 s, end at 0.04 s. */
 const TWO_STOPS_PASSED: RustRunScript = {
@@ -480,7 +483,7 @@ test('a Rust test replay can be deleted from Saved studies and reports the move 
       status: 'moved',
       studyId,
       profile: 'rust-test',
-      text: 'Rust test replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+      text: `Rust test replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
     })
     assert.equal(harness.trashMoves.length, 1)
     assert.equal(

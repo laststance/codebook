@@ -1088,6 +1088,8 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     studyId: string,
     understood: boolean,
   ): Promise<NodeTestHistoryLearningDecision> {
+    // Validate studyId syntax before touching learningDirectory or writer.lock.
+    const folder = this.path(studyId)
     // A history being removed takes no learning decision: the write would race the rename.
     if (this.removing.has(studyId))
       throw new Error('No Node history has this study id.')
@@ -1098,7 +1100,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
       .then(() =>
         withStorageLock(this.learningDirectory, async () => {
           // A history removed while waiting for the lock is neither written into nor recreated.
-          if (this.removing.has(studyId) || !existsSync(this.path(studyId)))
+          if (this.removing.has(studyId) || !existsSync(folder))
             throw new Error('No Node history has this study id.')
           await this.read(studyId)
           const decision = nodeTestHistoryLearningDecisionSchema.parse({
@@ -1108,7 +1110,7 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
             at: new Date().toISOString(),
           })
           await atomicPrivateWrite(
-            join(this.path(studyId), LEARNING_DECISION_FILE),
+            join(folder, LEARNING_DECISION_FILE),
             decision,
             NODE_TEST_LEARNING_DECISION_LIMIT_BYTES,
           )
@@ -1429,6 +1431,9 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     preparing: ReturnType<typeof this.prepareLearningMaterial>,
   ): Promise<Types['Material']> {
     const prepared = await preparing
+    // A history removed by this window or another while waiting for the lock is never treated as revision 0.
+    if (this.removing.has(studyId) || !existsSync(this.path(studyId)))
+      throw new Error('No Node history has this study id.')
     // Under the lock the stored file is read for its revision; the stored material's own citations are not this save's concern.
     const current = await this.readLearningMaterialFile(studyId)
     const currentRevision = current?.revision ?? 0
@@ -1518,10 +1523,21 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     const operation = previous
       .catch(() => undefined)
       .then(async () => {
-        const history =
-          verified?.header.studyId === studyId
-            ? verified
-            : await this.read(studyId)
+        let history: {
+          header: Pick<Types['Header'], 'studyId'>
+          entries: readonly Pick<Types['Entry'], 'sequence'>[]
+        }
+        try {
+          history =
+            verified?.header.studyId === studyId
+              ? verified
+              : await this.read(studyId)
+        } catch (error) {
+          // A vanished removable folder answers the study-id refusal instead of leaking a host storage path.
+          if (systemErrorCode(error) === 'ENOENT')
+            throw new Error('No Node history has this study id.')
+          throw error
+        }
         if (!history.entries.some((entry) => entry.sequence === sequence))
           throw new Error(
             'The selected Node reader position is unavailable in verified history.',
@@ -1659,6 +1675,8 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    */
   private async ownsHistoryFolder(studyId: string): Promise<boolean> {
     try {
+      const rootStat = await lstat(this.directory)
+      if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return false
       const stat = await lstat(this.path(studyId))
       if (!stat.isDirectory() || stat.isSymbolicLink()) return false
       await this.readHeader(studyId)
@@ -1702,6 +1720,9 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
         recursive: true,
         mode: PRIVATE_DIRECTORY_MODE,
       })
+      const stagingStat = await lstat(stagingDirectory)
+      if (!stagingStat.isDirectory() || stagingStat.isSymbolicLink())
+        return { outcome: 'refused', reason: 'renameFailed' }
       // The one atomic step: before it the history is listed, after it nothing lists or counts it.
       await rename(folder, stagedDirectory)
     } catch {
