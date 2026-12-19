@@ -1969,25 +1969,13 @@ test('CodeRabbit review regressions: profile-scoped explainNodeHistory, strict t
     await reopenHarness.close()
   }
 
-  // Arrange (4): failed concurrent selection during open-replay removal still closes the orphaned empty Learning summary
+  // Arrange (4): failed concurrent browser-study selection during open-replay removal still closes the orphaned empty Learning summary
   const orphanHarness = await workspaceHarness()
   try {
-    const serverStore = repositoryOf(orphanHarness).serverHistories
-    const brokenHeader = {
-      ...nodeServerHistoryHeader(
-        orphanHarness.service.nodeHistoryStore!.workspaceKey,
-      ),
-      createdAt: '2026-10-01T00:00:01.000Z',
-    }
-    const brokenWriter = await serverStore.start(brokenHeader)
-    await brokenWriter.appendRequest({
-      elapsedMs: 1,
-      attempt: 1,
-      method: 'GET',
-      path: '/broken',
-      bodyBytes: 0,
-    })
-    await brokenWriter.finish('complete')
+    const browserStudy = await saveBrowserStudy(
+      orphanHarness,
+      '2026-10-01T00:00:01.000Z',
+    )
     const newerTest = await saveOneStopNodeHistory(
       orphanHarness.service.nodeHistoryStore!,
     )
@@ -2007,12 +1995,12 @@ test('CodeRabbit review regressions: profile-scoped explainNodeHistory, strict t
       })
       return originalRemove(studyId, isOpen)
     }
-    serverStore.read = async () => {
-      throw new Error('Injected concurrent selection failure')
+    orphanHarness.reader['readSavedArchive'] = async () => {
+      throw new Error('Injected browser study read failure')
     }
     orphanHarness.answerWarningDialogs(async ([confirm]) => confirm)
 
-    // Act 4: start deleting newerTest, select brokenHeader while removal awaits lock (selection fails), then release removal
+    // Act 4: start deleting newerTest, select browserStudy while removal awaits lock (selection fails leaving summaryComposition stranded), then release removal
     const deleting = requestRemoval(
       orphanHarness,
       newerTest.studyId,
@@ -2021,14 +2009,13 @@ test('CodeRabbit review regressions: profile-scoped explainNodeHistory, strict t
     await removeEntered
     await readerSeams(orphanHarness).receive(
       {
-        type: 'node-history',
+        type: 'history',
         revision: orphanHarness.reader.inspect().view!.revision,
-        studyId: brokenHeader.studyId,
-        profile: 'node-server',
-        openRequest: 99,
+        studyId: browserStudy.id,
       },
       'context',
     )
+    assert.equal(orphanHarness.reader['summaryComposition'], true)
     releaseRemove!()
     await deleting
 
@@ -2037,5 +2024,67 @@ test('CodeRabbit review regressions: profile-scoped explainNodeHistory, strict t
     assert.equal(orphanHarness.reader.inspect().view?.nodeHistory, undefined)
   } finally {
     await orphanHarness.close()
+  }
+
+  // Arrange (5): recheckConfirmedRemoval kind-mismatch refusal, missing-store flushNodeHistoryPositionWrites error scoping, and leaveRemovedNonBrowserReplay clearing an unreadable browser selection
+  const edgeHarness = await workspaceHarness()
+  try {
+    const testHeader = await saveOneStopNodeHistory(
+      edgeHarness.service.nodeHistoryStore!,
+    )
+    await edgeHarness.reader.open()
+    await edgeHarness.reader.action('retry')
+    await openServerReplay(edgeHarness, testHeader.studyId)
+
+    // Act 5a: recheckConfirmedRemoval refuses when target kind no longer matches expectedKind
+    const rechecked = edgeHarness.reader['recheckConfirmedRemoval'](
+      testHeader.studyId,
+      'browser',
+      'node-test',
+      'node',
+    )
+    assert.equal(rechecked, undefined)
+    assert.equal(
+      edgeHarness.reader.inspect().view?.studyRemoval?.status,
+      'refused',
+    )
+
+    // Act 5b: flushNodeHistoryPositionWrites reports missing-store error only for the matching active profile
+    const originalStoreOf = edgeHarness.reader['nodeHistoryStoreOf'].bind(
+      edgeHarness.reader,
+    )
+    edgeHarness.reader['nodeHistoryStoreOf'] = () => undefined
+    try {
+      await edgeHarness.reader['flushNodeHistoryPositionWrites'](
+        testHeader.studyId,
+        {
+          latest: {
+            sequence: 1,
+            history: edgeHarness.reader.inspect().view!.nodeHistory!,
+            profile: 'node-test',
+          },
+          running: undefined,
+        },
+      )
+    } finally {
+      edgeHarness.reader['nodeHistoryStoreOf'] = originalStoreOf
+    }
+    assert.equal(
+      edgeHarness.reader
+        .inspect()
+        .view!.errors.some((entry) =>
+          entry.includes('No Node history has this study id.'),
+        ),
+      true,
+    )
+
+    // Act 5c: deleting the sole open replay while selection.studyId references an unreadable browser study clears that stale browser selection
+    edgeHarness.reader['selection'].studyId = 'stale-unreadable-browser'
+    edgeHarness.answerWarningDialogs(async ([confirm]) => confirm)
+    await requestRemoval(edgeHarness, testHeader.studyId, 'node-test')
+    assert.equal(edgeHarness.reader['selection'].studyId, undefined)
+    assert.equal(edgeHarness.reader['summaryComposition'], false)
+  } finally {
+    await edgeHarness.close()
   }
 })

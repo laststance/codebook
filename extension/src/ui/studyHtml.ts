@@ -3571,67 +3571,41 @@ function studyClient(
     text('recording-save-state', '')
     element('evidence-details').hidden = true
   }
-  /** Formats a Chrome Extension replay catalog entry into its Study pane title string. */
-  const formatExtensionReplayCatalogTitle = (
-    entry: NonNullable<StudyViewMessage['nodeExtensionHistoryCatalog']>[number],
-  ): string => {
-    const captureLabel =
-      entry.status === 'recording' ? 'recording' : `capture ${entry.status}`
-    return `${entry.question} · ${entry.extensionName} ${entry.extensionVersion} · ${entry.surfaceKind} · ${captureLabel}`
-  }
-
-  const findCatalogEntryById = <T extends { studyId: string }>(
-    entries: readonly T[] | undefined,
+  const titleFromCatalog = (
+    entries:
+      | readonly { studyId: string; title?: string; question: string }[]
+      | undefined,
     studyId: string,
-  ): T | undefined =>
-    entries?.find((candidate) => candidate.studyId === studyId)
-
-  const titleFromCatalogEntry = (
-    entry: { title?: string; question: string } | undefined,
-  ): string | undefined => entry?.title ?? entry?.question
+  ): string | undefined => {
+    const entry = entries?.find((candidate) => candidate.studyId === studyId)
+    return entry?.title ?? entry?.question
+  }
 
   const catalogTitleByProfile: Record<
     NodeHistoryProfile,
     (message: StudyViewMessage, studyId: string) => string | undefined
   > = {
     'node-test': (message, studyId) => {
-      const entry = findCatalogEntryById(message.nodeHistoryCatalog, studyId)
+      const entry = message.nodeHistoryCatalog?.find(
+        (c) => c.studyId === studyId,
+      )
       return entry
         ? [entry.testFile, ...(entry.testTitles ?? [])].join(' › ')
         : undefined
     },
-    'node-server': (message, studyId) =>
-      titleFromCatalogEntry(
-        findCatalogEntryById(message.nodeServerHistoryCatalog, studyId),
-      ),
-    'node-script': (message, studyId) =>
-      titleFromCatalogEntry(
-        findCatalogEntryById(message.nodeScriptHistoryCatalog, studyId),
-      ),
-    'rust-test': (message, studyId) =>
-      titleFromCatalogEntry(
-        findCatalogEntryById(message.nodeRustTestHistoryCatalog, studyId),
-      ),
-    'rust-bin': (message, studyId) =>
-      titleFromCatalogEntry(
-        findCatalogEntryById(message.nodeRustBinHistoryCatalog, studyId),
-      ),
-    'chrome-extension': (message, studyId) => {
-      const entry = findCatalogEntryById(
-        message.nodeExtensionHistoryCatalog,
-        studyId,
-      )
-      return entry ? formatExtensionReplayCatalogTitle(entry) : undefined
+    'node-server': (m, id) => titleFromCatalog(m.nodeServerHistoryCatalog, id),
+    'node-script': (m, id) => titleFromCatalog(m.nodeScriptHistoryCatalog, id),
+    'rust-test': (m, id) => titleFromCatalog(m.nodeRustTestHistoryCatalog, id),
+    'rust-bin': (m, id) => titleFromCatalog(m.nodeRustBinHistoryCatalog, id),
+    'chrome-extension': (m, id) => {
+      const e = m.nodeExtensionHistoryCatalog?.find((c) => c.studyId === id)
+      return e
+        ? `${e.question} · ${e.extensionName} ${e.extensionVersion} · ${e.surfaceKind} · ${e.status === 'recording' ? 'recording' : `capture ${e.status}`}`
+        : undefined
     },
   }
 
-  /**
-   * Resolves the display title of a non-browser replay strictly from the catalog belonging to its active profile so colliding study ids across profiles never show another profile's title.
-   * @param message - Current Study message.
-   * @param profile - Active non-browser replay profile.
-   * @param studyId - Selected replay study id.
-   * @returns Profile-scoped heading, or `undefined` when absent from that profile's catalog.
-   */
+  /** Resolves the display title of a non-browser replay strictly from the catalog belonging to its active profile. */
   const profileReplayCatalogTitle = (
     message: StudyViewMessage,
     profile: NodeHistoryProfile,

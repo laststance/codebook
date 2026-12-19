@@ -28578,40 +28578,17 @@ export class StudyWorkspace {
       return browser ? { kind: 'browser', entry: browser } : { kind: 'missing' }
     }
     if (!profile)
-      return targetKind === 'node'
-        ? this.resolveOmittedNodeProfileTarget(studyId)
-        : this.resolveOmittedProfileTarget(studyId)
+      return this.resolveOmittedProfileTarget(studyId, targetKind !== 'node')
     const summary = this.nodeHistoryCatalogFor(profile).find(
       (candidate) => candidate.studyId === studyId,
     )
     return summary ? { kind: 'node', profile, summary } : { kind: 'missing' }
   }
 
-  /** Resolves an omitted-profile non-browser removal target strictly across non-browser stores without falling back to browser studies. */
-  private resolveOmittedNodeProfileTarget(
-    studyId: string,
-  ):
-    | { kind: 'node'; profile: NodeHistoryProfile; summary: NodeHistorySummary }
-    | { kind: 'ambiguous' }
-    | { kind: 'missing' } {
-    if (
-      this.nodeHistoryRepository?.resolveUnique(studyId).status === 'ambiguous'
-    )
-      return { kind: 'ambiguous' }
-    const nodeMatches = NODE_HISTORY_PROFILES.flatMap((candidateProfile) => {
-      const summary = this.nodeHistoryCatalogFor(candidateProfile).find(
-        (candidate) => candidate.studyId === studyId,
-      )
-      return summary ? [{ profile: candidateProfile, summary }] : []
-    })
-    if (nodeMatches.length === 0) return { kind: 'missing' }
-    if (nodeMatches.length > 1) return { kind: 'ambiguous' }
-    return { kind: 'node', ...nodeMatches[0]! }
-  }
-
-  /** Resolves a removal target when the caller omitted `profile`, refusing any `studyId` held by more than one catalog or store. */
+  /** Resolves a removal target when `profile` is omitted, excluding browser studies when `includeBrowser` is `false` (`targetKind: 'node'`), and refusing any `studyId` held by more than one catalog or store. */
   private resolveOmittedProfileTarget(
     studyId: string,
+    includeBrowser: boolean,
   ):
     | { kind: 'browser'; entry: StudyCatalogEntry }
     | { kind: 'node'; profile: NodeHistoryProfile; summary: NodeHistorySummary }
@@ -28621,7 +28598,9 @@ export class StudyWorkspace {
       this.nodeHistoryRepository?.resolveUnique(studyId).status === 'ambiguous'
     )
       return { kind: 'ambiguous' }
-    const browser = this.catalog.find((entry) => entry.id === studyId)
+    const browser = includeBrowser
+      ? this.catalog.find((entry) => entry.id === studyId)
+      : undefined
     const nodeMatches = NODE_HISTORY_PROFILES.flatMap((candidateProfile) => {
       const summary = this.nodeHistoryCatalogFor(candidateProfile).find(
         (candidate) => candidate.studyId === studyId,
