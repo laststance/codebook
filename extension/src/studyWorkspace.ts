@@ -28114,11 +28114,14 @@ export class StudyWorkspace {
       )
         throw new Error(this.replayRefusal('selectBeforeLearningMaterial'))
       const selectedProfile = this.selectedNodeHistoryProfile()
-      const material = await this.service?.explainNodeHistory({
-        studyId: message.studyId,
-        expectedRevision: message.expectedRevision,
-        content: message.content,
-      })
+      const material = await this.service?.explainNodeHistory(
+        {
+          studyId: message.studyId,
+          expectedRevision: message.expectedRevision,
+          content: message.content,
+        },
+        selectedProfile,
+      )
       if (!material)
         throw new Error(
           'Node learning material could not be saved because the Codebook service is unavailable.',
@@ -28569,15 +28572,41 @@ export class StudyWorkspace {
     | { kind: 'node'; profile: NodeHistoryProfile; summary: NodeHistorySummary }
     | { kind: 'ambiguous' }
     | { kind: 'missing' } {
-    if (targetKind === 'browser' && !profile) {
+    if (targetKind === 'browser') {
+      if (profile) return { kind: 'missing' }
       const browser = this.catalog.find((entry) => entry.id === studyId)
       return browser ? { kind: 'browser', entry: browser } : { kind: 'missing' }
     }
-    if (!profile) return this.resolveOmittedProfileTarget(studyId)
+    if (!profile)
+      return targetKind === 'node'
+        ? this.resolveOmittedNodeProfileTarget(studyId)
+        : this.resolveOmittedProfileTarget(studyId)
     const summary = this.nodeHistoryCatalogFor(profile).find(
       (candidate) => candidate.studyId === studyId,
     )
     return summary ? { kind: 'node', profile, summary } : { kind: 'missing' }
+  }
+
+  /** Resolves an omitted-profile non-browser removal target strictly across non-browser stores without falling back to browser studies. */
+  private resolveOmittedNodeProfileTarget(
+    studyId: string,
+  ):
+    | { kind: 'node'; profile: NodeHistoryProfile; summary: NodeHistorySummary }
+    | { kind: 'ambiguous' }
+    | { kind: 'missing' } {
+    if (
+      this.nodeHistoryRepository?.resolveUnique(studyId).status === 'ambiguous'
+    )
+      return { kind: 'ambiguous' }
+    const nodeMatches = NODE_HISTORY_PROFILES.flatMap((candidateProfile) => {
+      const summary = this.nodeHistoryCatalogFor(candidateProfile).find(
+        (candidate) => candidate.studyId === studyId,
+      )
+      return summary ? [{ profile: candidateProfile, summary }] : []
+    })
+    if (nodeMatches.length === 0) return { kind: 'missing' }
+    if (nodeMatches.length > 1) return { kind: 'ambiguous' }
+    return { kind: 'node', ...nodeMatches[0]! }
   }
 
   /** Resolves a removal target when the caller omitted `profile`, refusing any `studyId` held by more than one catalog or store. */
@@ -28867,12 +28896,14 @@ export class StudyWorkspace {
     profile?: NodeHistoryProfile,
     targetKind?: 'browser' | 'node',
   ): StudyRemovalView['files'] {
-    if (targetKind === 'browser' && !profile)
-      return this.listedStudyFiles.get(studyId)
+    if (targetKind === 'browser')
+      return profile ? undefined : this.listedStudyFiles.get(studyId)
     if (profile)
       return this.listedStudyFiles.get(this.studyFilesKey(studyId, profile))
-    const direct = this.listedStudyFiles.get(studyId)
-    if (direct) return direct
+    if (targetKind !== 'node') {
+      const direct = this.listedStudyFiles.get(studyId)
+      if (direct) return direct
+    }
     const suffix = `:${studyId}`
     const matches = [...this.listedStudyFiles.entries()].filter(([key]) =>
       key.endsWith(suffix),
@@ -29452,7 +29483,7 @@ export class StudyWorkspace {
       retiredDebugger: this.replayDebuggers.current,
     }
     const { retiredOpenReplay, neighbours } =
-      await this.retireOpenNonBrowserReplay(studyId, profile, store)
+      await this.retireOpenNonBrowserReplay(studyId, profile, store, guard)
     await this.drainNodeHistoryPositionWriteFor(studyId, profile, store)
     let removal: Awaited<ReturnType<typeof store.removeHistory>>
     try {
@@ -29510,11 +29541,12 @@ export class StudyWorkspace {
     await store.settleReaderPositionWrites()
   }
 
-  /** Pauses playback, drains position writes, and retires the open non-browser replay only if it is still selected after settling; keeps Learning summary's live webview document intact when open so neighbour transitions preserve aria-live status and focus return. */
+  /** Pauses playback, drains position writes, and retires the open non-browser replay only if it is still selected on the same workspace lifecycle and choice generation after settling; keeps Learning summary's live webview document intact when open so neighbour transitions preserve aria-live status and focus return. */
   private async retireOpenNonBrowserReplay(
     studyId: string,
     profile: NodeHistoryProfile,
     store: ReturnType<NodeHistoryRepository['storeFor']>['store'],
+    guard: NonBrowserRemovalTransitionGuard,
   ): Promise<{
     retiredOpenReplay: boolean
     neighbours: ReturnType<StudyWorkspace['nonBrowserRemovalNeighbours']>
@@ -29527,11 +29559,28 @@ export class StudyWorkspace {
       : []
     this.nodeHistoryPlaybackController?.pause()
     await this.drainNodeHistoryPositionWriteFor(studyId, profile, store)
-    // Re-check after awaiting position writes: another replay chosen meanwhile must not be torn down.
-    if (!this.isSelectedNodeHistory(profile, studyId))
+    // Re-check lifecycle, choice generation, and selection after awaiting position writes so closing/reopening or choosing another replay meanwhile is never torn down.
+    if (
+      !this.isNonBrowserRemovalGuardCurrent(guard, wasOpened) ||
+      !this.isSelectedNodeHistory(profile, studyId)
+    )
       return { retiredOpenReplay: false, neighbours }
     await this.retireNodeHistorySelection(false, wasOpened)
     return { retiredOpenReplay: wasOpened, neighbours }
+  }
+
+  /** Checks whether the workspace lifetime, choice generation, and history request still match `guard` for open-replay retirement. */
+  private isNonBrowserRemovalGuardCurrent(
+    guard: NonBrowserRemovalTransitionGuard,
+    wasOpened: boolean,
+  ): boolean {
+    if (wasOpened) return this.canContinueNonBrowserRemovalTransition(guard)
+    return (
+      !this.disposed &&
+      this.lifetime === guard.lifetime &&
+      this.studyChoices === guard.choiceGeneration &&
+      this.historyRequest === guard.historyRequest
+    )
   }
 
   /** Reports whether post-deletion neighbour transitions and cleanup may still proceed (workspace remains open on the same lifetime, choice, and history request without an active browser Recording or Return to Live). */
@@ -29565,8 +29614,11 @@ export class StudyWorkspace {
       profile,
       text: nodeReplayRemovalRefusal(profile, reason),
     })
-    if (retiredOpenReplay && this.canContinueNonBrowserRemovalTransition(guard))
-      await this.leaveSummaryAfterUnmovedNodeRemoval(guard)
+    await this.finalizeRetiredOpenNonBrowserRemoval(
+      retiredOpenReplay,
+      guard,
+      () => this.leaveSummaryAfterUnmovedNodeRemoval(guard),
+    )
   }
 
   /** Settles an unexpected storage failure (such as a held writer.lock) from `store.removeHistory` into `studyRemoval` and cleanly retires any open replay's summary composition and historical debugger. */
@@ -29584,8 +29636,49 @@ export class StudyWorkspace {
       profile,
       text: `${nodeReplayRemovalRefusal(profile, 'renameFailed')} ${cause}`,
     })
-    if (retiredOpenReplay && this.canContinueNonBrowserRemovalTransition(guard))
-      await this.leaveSummaryAfterUnmovedNodeRemoval(guard)
+    await this.finalizeRetiredOpenNonBrowserRemoval(
+      retiredOpenReplay,
+      guard,
+      () => this.leaveSummaryAfterUnmovedNodeRemoval(guard),
+    )
+  }
+
+  /** Completes post-removal UI cleanup for a retired open replay: runs neighbour/empty transition when the guard still holds, or closes an orphaned empty Learning summary if a newer learner choice failed to open anything. */
+  private async finalizeRetiredOpenNonBrowserRemoval(
+    retiredOpenReplay: boolean,
+    guard: NonBrowserRemovalTransitionGuard,
+    onContinue: () => Promise<void>,
+  ): Promise<void> {
+    if (!retiredOpenReplay) return
+    if (this.canContinueNonBrowserRemovalTransition(guard)) {
+      await onContinue()
+      return
+    }
+    if (!this.hasOrphanedSummaryAfterRemoval(guard)) return
+    await this.retireGuardDebugger(guard)
+    if (!this.hasOrphanedSummaryAfterRemoval(guard)) return
+    await this.leaveEmptySummaryComposition()
+    if (this.hasOrphanedSummaryAfterRemoval(guard)) {
+      this.clearLearningSummary()
+      this.presentApplication(this.message())
+    }
+    this.publish()
+  }
+
+  /** Reports whether an orphaned empty Learning summary remains open on the same workspace lifetime after a newer selection during deletion failed to open any replay or browser study. */
+  private hasOrphanedSummaryAfterRemoval(
+    guard: NonBrowserRemovalTransitionGuard,
+  ): boolean {
+    return (
+      !this.closing &&
+      !this.disposed &&
+      this.opened &&
+      this.lifetime === guard.lifetime &&
+      this.summaryComposition &&
+      !this.selectedNodeHistory &&
+      !this.pendingNodeHistory &&
+      !this.browserReplayShown()
+    )
   }
 
   /** Invalidates Save receipts, moves the staged history folder to Trash, refreshes combined library usage, publishes the outcome, and transitions cleanly if the removed replay was open. */
@@ -29626,12 +29719,12 @@ export class StudyWorkspace {
             text: messages.nodeReplayTrashRefused(profile, stagedDirectory),
           },
     )
-    if (retiredOpenReplay && this.canContinueNonBrowserRemovalTransition(guard))
-      await this.showAfterCompletedNonBrowserRemoval(
-        repository,
-        neighbours,
-        guard,
-      )
+    await this.finalizeRetiredOpenNonBrowserRemoval(
+      retiredOpenReplay,
+      guard,
+      () =>
+        this.showAfterCompletedNonBrowserRemoval(repository, neighbours, guard),
+    )
   }
 
   /** Moves a staged history folder into the system Trash and records whether the Trash accepted the move. */
@@ -31058,13 +31151,16 @@ export class StudyWorkspace {
     this.runNodeHistoryPositionWrites(key, studyId, writer)
   }
 
-  /** Reports a reader-position write error only when the workspace is still open on the same selected replay. */
+  /** Reports a reader-position write error only when the workspace is still open on the same selected profile and replay. */
   private reportNodeHistoryPositionError(
     studyId: string,
+    profile: NodeHistoryProfile | undefined,
     error: unknown,
   ): void {
-    if (!this.closing && this.selectedNodeHistory?.header.studyId === studyId)
-      this.report('history-position', error)
+    const matches = profile
+      ? this.isSelectedNodeHistory(profile, studyId)
+      : this.selectedNodeHistory?.header.studyId === studyId
+    if (!this.closing && matches) this.report('history-position', error)
   }
 
   /** Flushes queued reader-position writes for one replay until none remain. */
@@ -31083,6 +31179,7 @@ export class StudyWorkspace {
         if (this.nodeHistoryStore)
           this.reportNodeHistoryPositionError(
             studyId,
+            next.profile,
             new Error('No Node history has this study id.'),
           )
         break
@@ -31090,7 +31187,7 @@ export class StudyWorkspace {
       try {
         await store.saveReaderPosition(studyId, next.sequence, next.history)
       } catch (error) {
-        this.reportNodeHistoryPositionError(studyId, error)
+        this.reportNodeHistoryPositionError(studyId, next.profile, error)
       }
     }
   }

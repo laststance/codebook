@@ -3571,6 +3571,73 @@ function studyClient(
     text('recording-save-state', '')
     element('evidence-details').hidden = true
   }
+  /** Formats a Chrome Extension replay catalog entry into its Study pane title string. */
+  const formatExtensionReplayCatalogTitle = (
+    entry: NonNullable<StudyViewMessage['nodeExtensionHistoryCatalog']>[number],
+  ): string => {
+    const captureLabel =
+      entry.status === 'recording' ? 'recording' : `capture ${entry.status}`
+    return `${entry.question} · ${entry.extensionName} ${entry.extensionVersion} · ${entry.surfaceKind} · ${captureLabel}`
+  }
+
+  const findCatalogEntryById = <T extends { studyId: string }>(
+    entries: readonly T[] | undefined,
+    studyId: string,
+  ): T | undefined =>
+    entries?.find((candidate) => candidate.studyId === studyId)
+
+  const titleFromCatalogEntry = (
+    entry: { title?: string; question: string } | undefined,
+  ): string | undefined => entry?.title ?? entry?.question
+
+  const catalogTitleByProfile: Record<
+    NodeHistoryProfile,
+    (message: StudyViewMessage, studyId: string) => string | undefined
+  > = {
+    'node-test': (message, studyId) => {
+      const entry = findCatalogEntryById(message.nodeHistoryCatalog, studyId)
+      return entry
+        ? [entry.testFile, ...(entry.testTitles ?? [])].join(' › ')
+        : undefined
+    },
+    'node-server': (message, studyId) =>
+      titleFromCatalogEntry(
+        findCatalogEntryById(message.nodeServerHistoryCatalog, studyId),
+      ),
+    'node-script': (message, studyId) =>
+      titleFromCatalogEntry(
+        findCatalogEntryById(message.nodeScriptHistoryCatalog, studyId),
+      ),
+    'rust-test': (message, studyId) =>
+      titleFromCatalogEntry(
+        findCatalogEntryById(message.nodeRustTestHistoryCatalog, studyId),
+      ),
+    'rust-bin': (message, studyId) =>
+      titleFromCatalogEntry(
+        findCatalogEntryById(message.nodeRustBinHistoryCatalog, studyId),
+      ),
+    'chrome-extension': (message, studyId) => {
+      const entry = findCatalogEntryById(
+        message.nodeExtensionHistoryCatalog,
+        studyId,
+      )
+      return entry ? formatExtensionReplayCatalogTitle(entry) : undefined
+    },
+  }
+
+  /**
+   * Resolves the display title of a non-browser replay strictly from the catalog belonging to its active profile so colliding study ids across profiles never show another profile's title.
+   * @param message - Current Study message.
+   * @param profile - Active non-browser replay profile.
+   * @param studyId - Selected replay study id.
+   * @returns Profile-scoped heading, or `undefined` when absent from that profile's catalog.
+   */
+  const profileReplayCatalogTitle = (
+    message: StudyViewMessage,
+    profile: NodeHistoryProfile,
+    studyId: string | undefined,
+  ): string | undefined =>
+    studyId ? catalogTitleByProfile[profile](message, studyId) : undefined
   /**
    * Names the shown test replay by its test file and title path, as Saved studies and a failed open's notification do; read by {@link readerHeading} for the summary's heading (DS-B).
    * @param message - The current Study message.
@@ -3578,40 +3645,14 @@ function studyClient(
    * @example testReplayTitle(message) // => 'app/lib/data.test.ts › invoice data queries'
    */
   const testReplayTitle = (message: StudyViewMessage): string => {
-    const studyId = message.nodeHistory?.header.studyId
-    const serverSummary = message.nodeServerHistoryCatalog?.find(
-      (entry) => entry.studyId === studyId,
+    const profile: NodeHistoryProfile = message.nodeReplayProfile ?? 'node-test'
+    return (
+      profileReplayCatalogTitle(
+        message,
+        profile,
+        message.nodeHistory?.header.studyId,
+      ) ?? replayWords.heading
     )
-    if (serverSummary) return serverSummary.title ?? serverSummary.question
-    // A script, Rust test or Rust binary replay is headed by its saved title, else its question.
-    const runSummary = [
-      message.nodeScriptHistoryCatalog,
-      message.nodeRustTestHistoryCatalog,
-      message.nodeRustBinHistoryCatalog,
-    ]
-      .flatMap<
-        | NodeScriptHistorySummary
-        | RustTestHistorySummary
-        | RustBinHistorySummary
-      >((catalog) => catalog ?? [])
-      .find((entry) => entry.studyId === studyId)
-    if (runSummary) return runSummary.title ?? runSummary.question
-    // An Extension replay's header names its question, extension, surface and capture state.
-    const extensionSummary = message.nodeExtensionHistoryCatalog?.find(
-      (entry) => entry.studyId === studyId,
-    )
-    if (extensionSummary)
-      return `${extensionSummary.question} · ${extensionSummary.extensionName} ${extensionSummary.extensionVersion} · ${extensionSummary.surfaceKind} · ${
-        extensionSummary.status === 'recording'
-          ? 'recording'
-          : `capture ${extensionSummary.status}`
-      }`
-    const summary = message.nodeHistoryCatalog?.find(
-      (entry) => entry.studyId === studyId,
-    )
-    return summary
-      ? [summary.testFile, ...(summary.testTitles ?? [])].join(' › ')
-      : replayWords.heading
   }
   /**
    * Renders the Study pane's test replay section for a Study message (Designs 5 and 6, DS16): status, the selected moment and its explanation, the transport, the summary with the selected step, the learner's decision and the collapsed event list; called by the message listener, which holds no branch of the section's own.

@@ -88,6 +88,7 @@ import {
   type LearningSummary,
 } from './learningSummarySchemas'
 import type {
+  NodeHistoryProfile,
   NodeHistoryRepository,
   ResolvedNodeHistory,
 } from './nodeHistoryRepository'
@@ -3873,32 +3874,33 @@ export class StudyService {
 
   /** Commits editor-agent learning after MCP submits it, binding every sequence link to the selected sealed Node journal.
    * @param input - Workspace-owned history identity, optimistic revision and authored learning content.
+   * @param profile - Optional exact non-browser profile when invoked from the Study pane so colliding study ids target the selected store.
    * @returns The newly saved revision and content.
-   * @throws When storage is missing, the expected revision is stale or a sequence reference does not match the journal.
+   * @throws When storage is missing, the study id is ambiguous across stores, the expected revision is stale or a sequence reference does not match the journal.
    * @example await service.explainNodeHistory({ studyId, expectedRevision: 0, content })
    */
-  async explainNodeHistory(input: ExplainNodeHistoryInput) {
+  async explainNodeHistory(
+    input: ExplainNodeHistoryInput,
+    profile?: NodeHistoryProfile,
+  ) {
     this.assertMutable(this.instanceId)
     // The content is parsed below with the schema of the profile the study id resolves to; the rest is strict as before.
     const { content: _content, ...rest } = input
     const identity = explainNodeHistorySchema
       .pick({ studyId: true, expectedRevision: true })
       .parse(rest)
-    // A chrome-extension run that cannot be saved yet (recording, no history, failed) is refused before any store is read.
-    const extensionRun = [...this.records.values()].find(
-      (record) =>
-        record.profile === CHROME_EXTENSION_PROFILE &&
-        identity.studyId === `${this.instanceId}_${record.id}`,
-    )
-    if (extensionRun) this.assertExtensionHistorySavable(extensionRun)
+    this.assertExtensionRunSavableForExplain(identity.studyId, profile)
     if (!this.nodeHistoryStore)
       throw new StudyError(
         'PREREQUISITE_MISSING',
         'Workspace-bound Node history storage is unavailable.',
       )
     const store = this.nodeHistoryStore
-    // A server history keeps its material in the server store, resolved by the study id's folder.
-    const resolved = this.nodeHistoryRepository?.resolve(identity.studyId)
+    // Resolve strictly by explicit profile when given, or uniquely across all non-browser stores when omitted.
+    const resolved = this.resolveExplainNodeHistoryTarget(
+      identity.studyId,
+      profile,
+    )
     try {
       if (resolved?.profile === 'chrome-extension') {
         const { store: extensionStore } = resolved
@@ -3974,6 +3976,46 @@ export class StudyService {
     } catch (error) {
       throw this.describeMaterialFailure(error, identity)
     }
+  }
+
+  /** Refuses an active unsavable `chrome-extension` run before reading stores when `explainNodeHistory` targets it (explicitly or with omitted profile). */
+  private assertExtensionRunSavableForExplain(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): void {
+    if (profile && profile !== CHROME_EXTENSION_PROFILE) return
+    const extensionRun = [...this.records.values()].find(
+      (record) =>
+        record.profile === CHROME_EXTENSION_PROFILE &&
+        studyId === `${this.instanceId}_${record.id}`,
+    )
+    if (extensionRun) this.assertExtensionHistorySavable(extensionRun)
+  }
+
+  /**
+   * Resolves the exact non-browser store for `explainNodeHistory`, honoring an explicit profile from the Study pane or requiring a unique match across all stores when omitted.
+   * @param studyId - Target history study id.
+   * @param profile - Optional explicit non-browser profile.
+   * @returns The matched store entry, or `undefined` to fall through to the workspace's `node-test` store.
+   * @throws `INVALID_REFERENCE` when multiple non-browser stores hold `studyId` and no profile was given.
+   */
+  private resolveExplainNodeHistoryTarget(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): ResolvedNodeHistory | undefined {
+    if (!this.nodeHistoryRepository) {
+      if (profile && profile !== 'node-test')
+        throw new StudyError('NOT_FOUND', 'No Node history has this study id.')
+      return undefined
+    }
+    if (profile) return this.nodeHistoryRepository.storeFor(profile)
+    const match = this.nodeHistoryRepository.resolveUnique(studyId)
+    if (match.status === 'ambiguous')
+      throw new StudyError(
+        'INVALID_REFERENCE',
+        'More than one saved replay shares this study id.',
+      )
+    return match.status === 'found' ? match.resolved : undefined
   }
 
   /**

@@ -157,11 +157,18 @@ test('deleting an open non-browser replay transitions cleanly to the nearest rea
       afterFirstDelete.nodeHistory?.header.studyId,
       serverReplay.header.studyId,
     )
+    assert.equal(afterFirstDelete.nodeReplayProfile, 'node-server')
     assert.equal(summaryActiveAfterFirst, true)
+    assert.equal(summaryHtmlAfterFirst.includes('id="study-content"'), true)
     assert.equal(
       summaryHtmlAfterFirst.includes('Open saved learning from Codebook'),
       false,
     )
+    const serverCatalogSummary =
+      afterFirstDelete.nodeServerHistoryCatalog?.find(
+        (entry) => entry.studyId === serverReplay.header.studyId,
+      )
+    assert.equal(serverCatalogSummary?.question, serverReplay.header.question)
     assert.deepEqual(structuredClone(afterFirstDelete.studyRemoval), {
       status: 'moved',
       studyId: testHeader.studyId,
@@ -1240,7 +1247,7 @@ test('opening a colliding-id non-browser replay with profile opens and persists 
     await serverWriter.seal({ elapsedMs: 20, reason: 'stopped' })
     await harness.reader.action('retry')
 
-    // Act: open node-server via webview node-history message with profile, then mark understood
+    // Act: open node-server via webview node-history message with profile, mark understood, and move to sequence 2
     await readerSeams(harness).receive(
       {
         type: 'node-history',
@@ -1267,21 +1274,38 @@ test('opening a colliding-id non-browser replay with profile opens and persists 
       },
       'context',
     )
+    await readerSeams(harness).receive(
+      {
+        type: 'node-history-event',
+        revision: harness.reader.inspect().view!.revision,
+        studyId: testHeader.studyId,
+        sequence: 2,
+      },
+      'context',
+    )
     await harness.reader['drainNodeHistoryPositionWrites']()
 
-    // Assert: node-server received the learning decision; node-test remained untouched
+    // Assert: node-server received both the learning decision and reader position; node-test remained untouched
     const serverDecision = await repositoryOf(
       harness,
     ).serverHistories.readLearningDecision(testHeader.studyId)
     const testDecision = await repositoryOf(
       harness,
     ).testHistories.readLearningDecision(testHeader.studyId)
+    const serverPosition = await repositoryOf(
+      harness,
+    ).serverHistories.readReaderPosition(testHeader.studyId)
+    const testPosition = await repositoryOf(
+      harness,
+    ).testHistories.readReaderPosition(testHeader.studyId)
     assert.equal(
       harness.reader.inspect().view?.nodeReplayProfile,
       'node-server',
     )
     assert.equal(serverDecision?.understood, true)
     assert.equal(testDecision, undefined)
+    assert.equal(serverPosition, 2)
+    assert.equal(testPosition, undefined)
   } finally {
     await harness.close()
   }
@@ -1561,20 +1585,27 @@ test('deleting a completed node-test replay downgrades recording/study outcomes 
     )
     await openServerReplay(failedNeighbourHarness, newerTest.studyId)
     const originalRead = serverStore.read.bind(serverStore)
-    let readCount = 0
+    let olderReadCount = 0
+    let injectedFailureThrown = false
     serverStore.read = async (studyId) => {
-      readCount++
-      if (studyId === olderHeader.studyId && readCount >= 2)
-        throw new Error('Injected second-read failure')
+      if (studyId === olderHeader.studyId) {
+        olderReadCount++
+        if (olderReadCount === 2) {
+          injectedFailureThrown = true
+          throw new Error('Injected second-read failure')
+        }
+      }
       return originalRead(studyId)
     }
     failedNeighbourHarness.answerWarningDialogs(async ([confirm]) => confirm)
 
-    // Act 3: delete the open test replay while the neighbour fails its second read
+    // Act 3: delete the open test replay while the neighbour fails its second read (during open, after preflight read succeeded)
     await requestRemoval(failedNeighbourHarness, newerTest.studyId, 'node-test')
     const stateAfter = failedNeighbourHarness.reader.inspect()
 
-    // Assert 3: cleanup still retired summary composition and debugger instead of stranding the reader
+    // Assert 3: injected open-stage read failure actually fired and cleanup retired summary composition and debugger
+    assert.equal(olderReadCount >= 2, true)
+    assert.equal(injectedFailureThrown, true)
     assert.equal(stateAfter.view?.studyRemoval?.status, 'moved')
     assert.equal(stateAfter.view?.nodeHistory, undefined)
     assert.equal(failedNeighbourHarness.reader['summaryComposition'], false)
@@ -1672,10 +1703,17 @@ test('cross-profile colliding studyIds isolate learning material refreshes and e
       repository: repositoryOf(emptyHarness),
     })
     await emptyHarness.reader.open()
-    // Refresh catalog while the server run is still recording with zero requests.
+    // Refresh catalog while the server run is still recording with zero requests and verify it is listed as recording.
     await emptyHarness.reader['listNodeHistoryCatalog'](
       repositoryOf(emptyHarness),
     )
+    const recordingStudyId = `${emptyHarness.service.instanceId}_${record.id}`
+    const listedBeforeStop = emptyHarness.reader
+      .inspect()
+      .view?.nodeServerHistoryCatalog?.find(
+        (entry) => entry.studyId === recordingStudyId,
+      )
+    assert.equal(listedBeforeStop?.status, 'recording')
     // Stop before any request arrives: the zero-entry seal intentionally deletes its own folder.
     await emptyHarness.service.stop({
       instanceId: emptyHarness.service.instanceId,
@@ -1689,5 +1727,315 @@ test('cross-profile colliding studyIds isolate learning material refreshes and e
     assert.equal(record.historyExcluded, undefined)
   } finally {
     await emptyHarness.close()
+  }
+})
+
+// protects=colliding studyIds save learning material strictly to the selected profile (and reject ambiguous omitted-profile calls), strict targetKind/profile mismatches refuse cross-kind fallback, close+reopen during removal drain preserves the new reader's selection, failed concurrent selections still close orphaned Learning summaries, and position-write errors are profile-scoped; fails_when=any of these five cross-profile or lifecycle boundaries leaks across profiles or leaves a stale summary; no_claim=real OS Trash
+test('CodeRabbit review regressions: profile-scoped explainNodeHistory, strict targetKind, close+reopen drain guard, orphaned summary cleanup, and profile-scoped position error', async () => {
+  // Arrange (1): colliding studyId in node-test and node-server -> explainNodeHistory with explicit profile writes only to node-server, omitted profile rejects ambiguous, and colliding position-write error stays scoped to node-test
+  const harness = await workspaceHarness()
+  try {
+    const workspaceKey = harness.service.nodeHistoryStore!.workspaceKey
+    const testHeader = {
+      ...nodeTestHistoryHeader(workspaceKey),
+      createdAt: '2026-10-01T00:00:01.000Z',
+    }
+    const sharedId = testHeader.studyId
+    const testWriter = await harness.service.nodeHistoryStore!.start(testHeader)
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    const serverHeader = {
+      ...nodeServerHistoryHeader(workspaceKey),
+      instanceId: testHeader.instanceId,
+      runId: testHeader.runId,
+      studyId: sharedId,
+      createdAt: '2026-10-29T00:00:01.000Z',
+    }
+    const serverWriter =
+      await repositoryOf(harness).serverHistories.start(serverHeader)
+    await serverWriter.appendRequest({
+      elapsedMs: 1,
+      attempt: 1,
+      method: 'GET',
+      path: '/items',
+      bodyBytes: 0,
+    })
+    await serverWriter.seal({ elapsedMs: 10, reason: 'stopped' })
+    await harness.reader.open()
+    await harness.reader.openNodeHistoryFromHost(
+      sharedId,
+      undefined,
+      'node-server',
+    )
+
+    // Act 1a: omitted-profile explainNodeHistory rejects ambiguous colliding studyId
+    await assert.rejects(
+      () =>
+        harness.service.explainNodeHistory({
+          studyId: sharedId,
+          expectedRevision: 0,
+          content: {
+            question: 'Ambiguous?',
+            title: 'Ambiguous',
+            summary: 'Should reject without profile.',
+            participants: [{ id: 's', label: 'S' }],
+            steps: [
+              {
+                id: 's1',
+                from: 's',
+                to: 's',
+                label: 'One',
+                explanation: 'Ambiguous.',
+                evidence: 'observed',
+              },
+            ],
+          },
+        }),
+      /More than one saved replay shares this study id\./,
+    )
+
+    // Act 1b: pane node-history-material saves strictly to selected node-server store
+    await readerSeams(harness).receive(
+      {
+        type: 'node-history-material',
+        revision: harness.reader.inspect().view!.revision,
+        studyId: sharedId,
+        expectedRevision: 0,
+        content: {
+          question: 'Explain server request',
+          title: 'Server-scoped material',
+          summary: 'Written strictly to node-server.',
+          participants: [{ id: 'server', label: 'Server' }],
+          steps: [
+            {
+              id: 's1',
+              from: 'server',
+              to: 'server',
+              label: 'Request',
+              explanation: 'Server request observed.',
+              evidence: 'observed',
+              reference: { type: 'request', sequence: 1 },
+            },
+          ],
+        },
+      },
+      'context',
+    )
+    const savedServerMaterial =
+      await repositoryOf(harness).serverHistories.readLearningMaterial(sharedId)
+    const savedTestMaterial =
+      await harness.service.nodeHistoryStore!.readLearningMaterial(sharedId)
+
+    // Act 1c: colliding node-test position error does not surface on selected node-server replay
+    harness.reader['reportNodeHistoryPositionError'](
+      sharedId,
+      'node-test',
+      new Error('node-test position write failed'),
+    )
+    const errorsAfterWrongProfile = harness.reader
+      .inspect()
+      .view!.errors.filter((entry) => entry.includes('position write failed'))
+    harness.reader['reportNodeHistoryPositionError'](
+      sharedId,
+      'node-server',
+      new Error('node-server position write failed'),
+    )
+    const errorsAfterMatchingProfile = harness.reader
+      .inspect()
+      .view!.errors.filter((entry) => entry.includes('position write failed'))
+
+    // Assert 1
+    assert.equal(savedServerMaterial?.content.title, 'Server-scoped material')
+    assert.equal(savedTestMaterial, undefined)
+    assert.equal(errorsAfterWrongProfile.length, 0)
+    assert.equal(errorsAfterMatchingProfile.length, 1)
+  } finally {
+    await harness.close()
+  }
+
+  // Arrange (2): strict targetKind/profile resolution refuses contradictory browser+profile and never falls back from targetKind:'node' to browser
+  const targetHarness = await workspaceHarness()
+  try {
+    const browserStudy = await saveBrowserStudy(
+      targetHarness,
+      '2026-10-01T00:00:01.000Z',
+    )
+    await targetHarness.reader.open()
+    await targetHarness.reader.action('retry')
+    targetHarness.reader['listedStudyFiles'].set(browserStudy.id, [
+      '/tmp/browser-only.json',
+    ])
+
+    // Act 2 & Assert 2
+    assert.deepEqual(
+      structuredClone(
+        targetHarness.reader['resolveRemovalTarget'](
+          browserStudy.id,
+          'node-test',
+          'browser',
+        ),
+      ),
+      { kind: 'missing' },
+    )
+    assert.deepEqual(
+      structuredClone(
+        targetHarness.reader['resolveRemovalTarget'](
+          browserStudy.id,
+          undefined,
+          'node',
+        ),
+      ),
+      { kind: 'missing' },
+    )
+    assert.equal(
+      targetHarness.reader['removalFilesOf'](
+        browserStudy.id,
+        'node-test',
+        'browser',
+      ),
+      undefined,
+    )
+    assert.equal(
+      targetHarness.reader['removalFilesOf'](
+        browserStudy.id,
+        undefined,
+        'node',
+      ),
+      undefined,
+    )
+  } finally {
+    await targetHarness.close()
+  }
+
+  // Arrange (3): close + reopen while retireOpenNonBrowserReplay awaits drain does not retire the new reader's selection
+  const reopenHarness = await workspaceHarness()
+  try {
+    const testHeader = await saveOneStopNodeHistory(
+      reopenHarness.service.nodeHistoryStore!,
+    )
+    await openServerReplay(reopenHarness, testHeader.studyId)
+    const store = repositoryOf(reopenHarness).storeFor('node-test').store
+    let releaseSettle: (() => void) | undefined
+    let markSettleEntered: (() => void) | undefined
+    const settleEntered = new Promise<void>((resolve) => {
+      markSettleEntered = resolve
+    })
+    const originalSettle = store.settleReaderPositionWrites.bind(store)
+    store.settleReaderPositionWrites = async (): Promise<void> => {
+      store.settleReaderPositionWrites = originalSettle
+      markSettleEntered?.()
+      await new Promise<void>((resolve) => {
+        releaseSettle = resolve
+      })
+      return originalSettle()
+    }
+    const guard = {
+      lifetime: reopenHarness.reader['lifetime'],
+      choiceGeneration: reopenHarness.reader['studyChoices'],
+      historyRequest: reopenHarness.reader['historyRequest'],
+      retiredDebugger: reopenHarness.reader['replayDebuggers'].current,
+    }
+
+    // Act 3: start retire, close and reopen workspace while drain waits, then release drain
+    const retiring = reopenHarness.reader['retireOpenNonBrowserReplay'](
+      testHeader.studyId,
+      'node-test',
+      store,
+      guard,
+    )
+    await settleEntered
+    await reopenHarness.reader.close()
+    await reopenHarness.reader.open()
+    await reopenHarness.reader.openNodeHistoryFromHost(
+      testHeader.studyId,
+      undefined,
+      'node-test',
+    )
+    releaseSettle!()
+    const outcome = await retiring
+
+    // Assert 3: new reader kept its selection intact
+    assert.equal(outcome.retiredOpenReplay, false)
+    assert.equal(
+      reopenHarness.reader.inspect().view?.nodeHistory?.header.studyId,
+      testHeader.studyId,
+    )
+  } finally {
+    await reopenHarness.close()
+  }
+
+  // Arrange (4): failed concurrent selection during open-replay removal still closes the orphaned empty Learning summary
+  const orphanHarness = await workspaceHarness()
+  try {
+    const serverStore = repositoryOf(orphanHarness).serverHistories
+    const brokenHeader = {
+      ...nodeServerHistoryHeader(
+        orphanHarness.service.nodeHistoryStore!.workspaceKey,
+      ),
+      createdAt: '2026-10-01T00:00:01.000Z',
+    }
+    const brokenWriter = await serverStore.start(brokenHeader)
+    await brokenWriter.appendRequest({
+      elapsedMs: 1,
+      attempt: 1,
+      method: 'GET',
+      path: '/broken',
+      bodyBytes: 0,
+    })
+    await brokenWriter.finish('complete')
+    const newerTest = await saveOneStopNodeHistory(
+      orphanHarness.service.nodeHistoryStore!,
+    )
+    await openServerReplay(orphanHarness, newerTest.studyId)
+    const testStore = repositoryOf(orphanHarness).storeFor('node-test').store
+    const originalRemove = testStore.removeHistory.bind(testStore)
+    let releaseRemove: (() => void) | undefined
+    let markRemoveEntered: (() => void) | undefined
+    const removeEntered = new Promise<void>((resolve) => {
+      markRemoveEntered = resolve
+    })
+    testStore.removeHistory = async (studyId, isOpen) => {
+      testStore.removeHistory = originalRemove
+      markRemoveEntered?.()
+      await new Promise<void>((resolve) => {
+        releaseRemove = resolve
+      })
+      return originalRemove(studyId, isOpen)
+    }
+    serverStore.read = async () => {
+      throw new Error('Injected concurrent selection failure')
+    }
+    orphanHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 4: start deleting newerTest, select brokenHeader while removal awaits lock (selection fails), then release removal
+    const deleting = requestRemoval(
+      orphanHarness,
+      newerTest.studyId,
+      'node-test',
+    )
+    await removeEntered
+    await readerSeams(orphanHarness).receive(
+      {
+        type: 'node-history',
+        revision: orphanHarness.reader.inspect().view!.revision,
+        studyId: brokenHeader.studyId,
+        profile: 'node-server',
+        openRequest: 99,
+      },
+      'context',
+    )
+    releaseRemove!()
+    await deleting
+
+    // Assert 4: orphaned empty summary composition was cleanly closed instead of remaining stranded
+    assert.equal(orphanHarness.reader['summaryComposition'], false)
+    assert.equal(orphanHarness.reader.inspect().view?.nodeHistory, undefined)
+  } finally {
+    await orphanHarness.close()
   }
 })

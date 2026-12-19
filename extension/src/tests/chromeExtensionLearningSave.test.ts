@@ -227,8 +227,16 @@ test('invalidating a removed ChromeExtensionLearningSave replay clears item, ref
     instanceId: first.service.instanceId,
     runId: first.record.id,
   })
+  const waitForNotices = async (
+    list: typeof first.notified,
+    expectedCount: number,
+  ): Promise<void> => {
+    while (list.length < expectedCount)
+      await new Promise((resolve) => setImmediate(resolve))
+  }
+  const noticesBeforeFirstSave = first.notified.length
   await first.save.save(first.record)
-  await new Promise((resolve) => setImmediate(resolve))
+  await waitForNotices(first.notified, noticesBeforeFirstSave + 1)
   const itemBefore = first.save.item(first.record, 'Run finished')
 
   // Act 1: invalidate -> item disappears, subsequent save warns "The saved replay was removed."
@@ -236,27 +244,32 @@ test('invalidating a removed ChromeExtensionLearningSave replay clears item, ref
   const itemAfter = first.save.item(first.record, 'Run finished')
   const noticesBeforeRetry = first.notified.length
   await first.save.save(first.record)
-  await new Promise((resolve) => setImmediate(resolve))
+  await waitForNotices(first.notified, noticesBeforeRetry + 1)
 
   // Arrange 2: invalidate while an in-flight save is awaiting stop
   let releaseStop: (() => void) | undefined
+  let markStopEntered: (() => void) | undefined
+  const stopEntered = new Promise<void>((resolve) => {
+    markStopEntered = resolve
+  })
   const second = await saveOverRun(context)
   recordTwoStops(second.run, second.record)
   const realStop = second.service.stop.bind(second.service)
   second.service.stop = async (request) => {
-    await new Promise<void>((resolve) => {
+    const gate = new Promise<void>((resolve) => {
       releaseStop = resolve
     })
+    markStopEntered?.()
+    await gate
     return realStop(request)
   }
 
-  // Act 2: start save, invalidate mid-stop, then release stop
+  // Act 2: start save, wait until stop is entered, invalidate mid-stop, then release stop
   const inFlight = second.save.save(second.record)
-  await new Promise((resolve) => setImmediate(resolve))
+  await stopEntered
   second.save.invalidate(second.studyId)
-  releaseStop?.()
+  releaseStop!()
   await inFlight
-  await new Promise((resolve) => setImmediate(resolve))
 
   // Assert
   assert.equal(itemBefore?.command?.command, 'codebook.openLearningReplay')
