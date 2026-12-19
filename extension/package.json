@@ -722,7 +722,7 @@
     "entities": "9.0.0",
     "parse5": "8.1.1",
     "smol-toml": "1.9.1",
-    "ws": "8.23.3",
+    "ws": "8.23.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -739,7 +739,7 @@
     "fallow": "3.59.0",
     "lint-staged": "17.7.0",
     "typescript": "6.0.3",
-    "webpack": "5.114.0",
+    "webpack": "5.114.1",
     "xml2js": "0.6.2",
     "yauzl": "3.4.0",
     "yazl": "3.3.1"
