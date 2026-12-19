@@ -401,6 +401,7 @@ test("the Study pane leaves 'Loading the selected observation…' at the next re
   // Arrange: an open reader, and an editor that cannot open captured-source documents for now.
   const harness = await workspaceHarness()
   try {
+    readerSeams(harness).stopOwnTimer()
     await harness.reader.open()
     harness.failCurrentSourceOpen()
 
@@ -448,6 +449,7 @@ test('a captured source that failed to show twice in a row is left to Retry stor
   // Arrange: the selected item's captured source failed to show, and failed again at the reader's next refresh.
   const harness = await workspaceHarness()
   try {
+    readerSeams(harness).stopOwnTimer()
     await harness.reader.open()
     harness.failCurrentSourceOpen()
     await harness.reader.select('repository/workspace/overview')
