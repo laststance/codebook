@@ -158,22 +158,6 @@ export function isPositiveBunScriptGateHit(
   return hitBreakpoints.every((id) => installedGateIds.has(id))
 }
 
-/**
- * Matches a positively owned Bun script entry-gate pause's top frame against freshly verified declared stops (`OwnedRepositoryBreakpoint.boundPlace()`).
- * Distinguishes no match (safe to continue), a unique match (promote to that declared stop), and multiple matches on the same place (fail closed, keep held).
- * Called by `VscodeNodeServerDebugger.releaseBunScriptGate` after `armStops()` verified every declared stop.
- *
- * @param frame - Paused top stack frame from DAP `stackTrace`.
- * @param verifiedPlaces - Verified declared stop places (file, line, optional column).
- * @returns Discriminated match outcome (`none`, `unique`, or `ambiguous`).
- * @example
- * ```ts
- * matchPromotedGateDeclaredStop(
- *   { source: { path: '/repo/run.ts' }, line: 1, column: 1 },
- *   [{ declaredStopIndex: 0, file: '/repo/run.ts', line: 1, column: 1 }],
- * ) // => { kind: 'unique', declaredStopIndex: 0 }
- * ```
- */
 /** Classifies how a gate pause column matches one same-file, same-line verified declared stop. */
 function classifyPromotedColumn(
   frameColumn: number,
@@ -193,6 +177,22 @@ function classifyPromotedColumn(
   return 'ambiguous'
 }
 
+/**
+ * Matches a positively owned Bun script entry-gate pause's top frame against freshly verified declared stops (`OwnedRepositoryBreakpoint.boundPlace()`).
+ * Distinguishes no match (safe to continue), a unique match (promote to that declared stop), and multiple matches on the same place (fail closed, keep held).
+ * Called by `VscodeNodeServerDebugger.releaseBunScriptGate` after `armStops()` verified every declared stop.
+ *
+ * @param frame - Paused top stack frame from DAP `stackTrace`.
+ * @param verifiedPlaces - Verified declared stop places (file, line, optional column).
+ * @returns Discriminated match outcome (`none`, `unique`, or `ambiguous`).
+ * @example
+ * ```ts
+ * matchPromotedGateDeclaredStop(
+ *   { source: { path: '/repo/run.ts' }, line: 1, column: 1 },
+ *   [{ declaredStopIndex: 0, file: '/repo/run.ts', line: 1, column: 1 }],
+ * ) // => { kind: 'unique', declaredStopIndex: 0 }
+ * ```
+ */
 export function matchPromotedGateDeclaredStop(
   frame: { source?: { path?: string }; line: number; column?: number },
   verifiedPlaces: readonly PromotedGateStopPlace[],
@@ -207,7 +207,11 @@ export function matchPromotedGateDeclaredStop(
   )
   if (sameLine.length === 0) return { kind: 'none' }
   // Without a valid 1-based paused column on a line holding declared stops, fail closed instead of mis-promoting or continuing past.
-  if (frame.column === undefined || frame.column <= 0)
+  if (
+    frame.column === undefined ||
+    !Number.isInteger(frame.column) ||
+    frame.column <= 0
+  )
     return { kind: 'ambiguous' }
   const matches: PromotedGateStopPlace[] = []
   for (const place of sameLine) {

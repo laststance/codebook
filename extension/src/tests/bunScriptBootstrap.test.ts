@@ -9,9 +9,11 @@ import { promisify } from 'node:util'
 
 import { build as esbuild } from 'esbuild'
 
+import { BUN_INSPECTOR_BOOTSTRAP } from '../bunInspectorBootstrapPath'
 import { BUN_SCRIPT_BOOTSTRAP } from '../bunScriptBootstrapPath'
 import {
   BUN_SCRIPT_HOLD_TOKEN_VARIABLE,
+  BUN_SCRIPT_PARENT_PID_VARIABLE,
   bunScriptHoldGlobalName,
   bunScriptHoldReachedExpression,
   bunScriptHoldReleaseExpression,
@@ -52,6 +54,7 @@ async function verifyBootstrapArtifactUnderRealBun(
       "process.on('message', () => {",
       '  process.send?.({',
       `    tokenPresent: process.env.${BUN_SCRIPT_HOLD_TOKEN_VARIABLE} !== undefined,`,
+      `    parentPidPresent: process.env.${BUN_SCRIPT_PARENT_PID_VARIABLE} !== undefined,`,
       '    inspectorOpen: Boolean(url()),',
       '  })',
       '  process.exit(0)',
@@ -62,8 +65,16 @@ async function verifyBootstrapArtifactUnderRealBun(
   await writeFile(
     workerPath,
     [
+      "import { fork } from 'node:child_process'",
       "import { url } from 'node:inspector'",
-      'postMessage({ ok: true, inspectorOpen: Boolean(url()) })',
+      "import { join } from 'node:path'",
+      '// Exercise Bun 1.5.0 Web Worker forking a child while inheriting original C++ execArgv/environ: child must NOT open an inspector or hang on the hold.',
+      'const workerChild = fork(join(import.meta.dir, "helper.ts"))',
+      'const workerChildReply = await new Promise((resolve) => {',
+      '  workerChild.once("message", resolve)',
+      '  workerChild.send("ping")',
+      '})',
+      'postMessage({ ok: true, inspectorOpen: Boolean(url()), workerChildReply })',
       '',
     ].join('\n'),
   )
@@ -187,10 +198,19 @@ async function verifyBootstrapArtifactUnderRealBun(
   assert.equal(firstRelease.result.value, true)
 
   const secondRelease = await cdp.requestQuietly('Runtime.evaluate', {
+    expression: bunScriptHoldReleaseExpression(
+      holdToken,
+      String(actualCwd.result.value),
+    ),
+    returnByValue: true,
+  })
+  assert.equal(secondRelease.result.value, false)
+
+  const globalRemoved = await cdp.requestQuietly('Runtime.evaluate', {
     expression: `globalThis[${JSON.stringify(bunScriptHoldGlobalName(holdToken))}] === undefined`,
     returnByValue: true,
   })
-  assert.equal(secondRelease.result.value, true)
+  assert.equal(globalRemoved.result.value, true)
 
   const exit = await launched.whenExited()
   assert.equal(exit.exitCode, 0)
@@ -214,8 +234,20 @@ async function verifyBootstrapArtifactUnderRealBun(
     argv: string[]
     envTokenPresent: boolean
     execArgvHasBootstrap: boolean
-    childReply: { tokenPresent: boolean; inspectorOpen: boolean }
-    workerReply: { ok: boolean; inspectorOpen: boolean }
+    childReply: {
+      tokenPresent: boolean
+      parentPidPresent: boolean
+      inspectorOpen: boolean
+    }
+    workerReply: {
+      ok: boolean
+      inspectorOpen: boolean
+      workerChildReply: {
+        tokenPresent: boolean
+        parentPidPresent: boolean
+        inspectorOpen: boolean
+      }
+    }
   }
   assert.equal(observed.isMain, true)
   assert.deepEqual(observed.argv, rawScriptArgs)
@@ -223,11 +255,20 @@ async function verifyBootstrapArtifactUnderRealBun(
   assert.equal(observed.execArgvHasBootstrap, false)
   assert.deepEqual(observed.childReply, {
     tokenPresent: false,
+    parentPidPresent: false,
     inspectorOpen: false,
   })
-  assert.deepEqual(observed.workerReply, { ok: true, inspectorOpen: false })
+  assert.deepEqual(observed.workerReply, {
+    ok: true,
+    inspectorOpen: false,
+    workerChildReply: {
+      tokenPresent: false,
+      parentPidPresent: false,
+      inspectorOpen: false,
+    },
+  })
 
-  // Journaled start event must not list the private hold token variable or raw script args.
+  // Journaled start event must not list the private hold token or parent-pid variables or raw script args.
   const started = journalEvents.find(
     (event) => event.type === 'node-server.started',
   )?.detail as {
@@ -236,6 +277,10 @@ async function verifyBootstrapArtifactUnderRealBun(
   }
   assert.equal(
     started?.inheritedVariables?.includes(BUN_SCRIPT_HOLD_TOKEN_VARIABLE),
+    false,
+  )
+  assert.equal(
+    started?.inheritedVariables?.includes(BUN_SCRIPT_PARENT_PID_VARIABLE),
     false,
   )
   assert.equal(started?.scriptArgCount, rawScriptArgs.length)
@@ -319,7 +364,53 @@ test(
       false,
     )
 
-    // launchNodeServer rejects Bun script bootstrap without token and non-Bun launch with token
+    // Act — run real Bun with bunScriptBootstrap.mjs with malformed tokens (short and uppercase hex)
+    for (const malformedToken of ['short', 'A'.repeat(32)]) {
+      const malformedError = await promisify(execFile)(
+        bun.executable,
+        ['--no-install', '--preload', BUN_SCRIPT_BOOTSTRAP, entryPath],
+        {
+          cwd: directory,
+          timeout: BUN_STEP_TIMEOUT_MS,
+          env: {
+            ...process.env,
+            [BUN_SCRIPT_HOLD_TOKEN_VARIABLE]: malformedToken,
+          },
+        },
+      ).catch((error: unknown) => error)
+      assert.ok(malformedError instanceof Error)
+      assert.equal((malformedError as { code?: unknown }).code, 1)
+      assert.equal(
+        String((malformedError as { stdout?: unknown }).stdout ?? '').includes(
+          'UNHELD_RAN',
+        ),
+        false,
+      )
+    }
+
+    // launchNodeServer rejects Bun script bootstrap without token, non-Bun launch with token, and Bun inspector bootstrap with token
+    await assert.rejects(
+      launchNodeServer(
+        {
+          workspace: directory,
+          packageRoot: directory,
+          entry: entryPath,
+          loader: {
+            kind: 'bun',
+            executable: bun.executable,
+            version: bun.version,
+            bootstrap: BUN_INSPECTOR_BOOTSTRAP,
+          },
+          node: {
+            executable: process.execPath,
+            version: process.versions.node,
+          },
+          bunScriptHoldToken: randomBytes(16).toString('hex'),
+        },
+        () => undefined,
+      ),
+      /valid only for Bun script bootstrap launches/,
+    )
     await assert.rejects(
       launchNodeServer(
         {
@@ -356,7 +447,7 @@ test(
         },
         () => undefined,
       ),
-      /valid only for Bun launches/,
+      /valid only for Bun script bootstrap launches/,
     )
   },
 )

@@ -765,6 +765,26 @@ test('package inspection rejects a non-built-in import in the Bun script bootstr
   )
 })
 
+// Value: protects=pure static ESM output for dist/bunScriptBootstrap.mjs so esbuild never emits a CommonJS __require shim that fails under Bun ESM --preload; fails_when=inspectBundle ignores require-call imports inside dist/bunScriptBootstrap.mjs; why_new=Cycle 0185 Ship Pass 1 coverage for inspectBundle's require-call guard; seam=metafile written by the test; no_claim=esbuild's real output (package.test.mjs verifies that)
+test('package inspection rejects a CommonJS require-call import in the Bun script bootstrap', async (context) => {
+  // Arrange
+  const fixture = await sourceFixture(context)
+  const metafile = {
+    inputs: {},
+    outputs: {
+      'dist/extension.js': { imports: [{ path: 'vscode', external: true }] },
+      'dist/bunScriptBootstrap.mjs': {
+        imports: [{ path: 'node:path', kind: 'require-call', external: true }],
+      },
+    },
+  }
+  // Act / Assert
+  await assert.rejects(
+    inspectBundle(metafile, fixture.repository, new Map()),
+    /Bun script bootstrap contains a CommonJS require shim/,
+  )
+})
+
 // Value: protects=an `adapter: "bun-test"` test run, which preloads dist/bunTestBootstrap.js into the learner's `bun test`, where neither the editor's module nor the extension's dependencies exist; fails_when=the test bootstrap's bundle may import vscode or a package (or bun:test, which the bundle must read with process.getBuiltinModule), so every Bun test run fails before its inspector opens; why_new=Cycle 0156 Task 2 ships the test bootstrap as its own bundled entry; seam=a metafile written by the test; no_claim=that Bun runs the bootstrap (the real-Bun node-test tests do)
 test('package inspection rejects a non-built-in import in the Bun test bootstrap', async (context) => {
   // Arrange

@@ -1,14 +1,16 @@
 import { randomBytes } from 'node:crypto'
-import { pathToFileURL } from 'node:url'
+import { readFile } from 'node:fs/promises'
 
 import { BUN_SCRIPT_BOOTSTRAP } from './bunScriptBootstrapPath'
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
+  BUN_SCOPES_NOT_SAVED_LIMITATION,
   NODE_SCRIPT_RUN_TIMEOUT_MS,
   NODE_SCRIPT_RUN_WORDS,
   NODE_SERVER_EXIT_SETTLE_MS,
   NODE_SERVER_STOP_DEADLINE_MS,
   REPLAY_DEBUG_TEXT_LIMIT_CHARS,
+  REPLAY_SCOPE_NOT_CAPTURED_TEXT,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
@@ -42,6 +44,8 @@ import type {
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { NodeServerCapture } from './runtime'
 import type { PauseIdentity } from './runtimeSupport/pauseGate'
+import { sha256 } from './runtimeSupport/utils/sha256'
+import { bootstrapMaskForms } from './utils/bootstrapMaskForms'
 import type { ProcessOutputEvent } from './utils/captureProcessOutput'
 import { causeRootsFor } from './utils/causeRootsFor'
 import { createLibraryBuildError } from './utils/createLibraryBuildError'
@@ -64,6 +68,7 @@ import type { NodeServerExit } from './utils/launchNodeServer'
 import { libraryFactsView } from './utils/libraryFactsView'
 import type { RepositoryPackageCopy } from './utils/listRepositoryPackageCopies'
 import { maskLearnerSecretData } from './utils/maskLearnerSecretData'
+import { maskRunSecrets } from './utils/maskRunSecrets'
 import {
   createCliArgKnownValueMask,
   type CliArgKnownValueMask,
@@ -72,6 +77,7 @@ import { maskSavedDebugSnapshot } from './utils/maskSavedDebugSnapshot'
 import { createNodeRunHistoryHooks } from './utils/nodeRunHistoryHooks'
 import { ProcessOutputTerminalSlot } from './utils/openRunOutputTerminal'
 import type { LibraryObservation } from './utils/readLibraryObservation'
+import { repositoryPosixPath } from './utils/repositoryPosixPath'
 import type {
   ResolvedNodeServerLaunch,
   resolveNodeServerLaunch,
@@ -287,7 +293,13 @@ function maskSnapshotFrame(
       name: maskBoundedText(scope.name),
       ...(scope.unavailable === undefined
         ? {}
-        : { unavailable: maskBoundedText(scope.unavailable) }),
+        : {
+            // Preserve Codebook's static policy sentinel verbatim so CLI args never break `isPresentableServerStop`.
+            unavailable:
+              scope.unavailable === REPLAY_SCOPE_NOT_CAPTURED_TEXT
+                ? scope.unavailable
+                : maskBoundedText(scope.unavailable),
+          }),
     })),
   }
 }
@@ -342,7 +354,11 @@ function maskReplaySnapshotText(
         ? {}
         : { unavailable: maskBoundedText(variable.unavailable) }),
     })),
-    limitations: redactedSnapshot.limitations.map(maskBoundedText),
+    limitations: redactedSnapshot.limitations.map((limitation) =>
+      limitation === BUN_SCOPES_NOT_SAVED_LIMITATION
+        ? limitation
+        : maskBoundedText(limitation),
+    ),
   }
 }
 
@@ -409,7 +425,7 @@ const MASKED_EVENT_FIELDS: Readonly<Record<string, readonly string[]>> = {
   'node-server.orphan-record-kept': ['cause'],
   'node-server.output-surface-unavailable': ['cause'],
   'node-server.debugger-error': ['message'],
-  'node-server.learner-paused': ['reason'],
+  'node-server.learner-paused': ['reason', 'path'],
   'node-server.output': ['text'],
 }
 
@@ -432,12 +448,14 @@ function maskErrorDetails(
   )
 }
 
-/** Masks only free-text runtime fields of a `node-server.*` journal event after hiding private roots so macOS symlink aliases normalize before CLI arg matching while structured protocol fields stay verbatim. */
+/** Masks only free-text runtime fields of a `node-server.*` journal event after hiding private roots so macOS symlink aliases normalize before CLI arg matching while structured protocol fields stay verbatim; verified cited repository paths keep their spelling while synthetic `sourceURL` paths are masked. */
 function maskEventDetailWithArgs(
   type: string,
   detail: unknown,
   argMask: CliArgKnownValueMask,
   hideRoots: (text: string) => string,
+  fixedMask: (text: string) => string,
+  knownRepositoryPaths: ReadonlySet<string>,
 ): unknown {
   const fields = MASKED_EVENT_FIELDS[type]
   if (!fields || typeof detail !== 'object' || detail === null) return detail
@@ -446,13 +464,17 @@ function maskEventDetailWithArgs(
   }
   for (const field of fields) {
     const value = next[field]
-    if (typeof value === 'string')
-      next[field] = argMask.maskText(hideRoots(value))
-    else if (value !== undefined)
+    if (typeof value === 'string') {
+      next[field] =
+        field === 'path' && knownRepositoryPaths.has(value)
+          ? fixedMask(hideRoots(value))
+          : argMask.maskText(hideRoots(value))
+    } else if (value !== undefined) {
       next[field] = maskLearnerSecretData(
         hideRootsDeep(value, hideRoots),
         argMask.values,
       )
+    }
   }
   return next
 }
@@ -492,20 +514,32 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   private readonly confirmAbort = new AbortController()
   /** Private-root hider alone, used for confirmation modal previews where non-secret positional args must stay readable to the learner. */
   private readonly privateRootHider: (text: string) => string
-  /** Pre-spawn CLI argument and Bun hold/bootstrap mask shared across streaming output, debugger captures, run views, errors, and journal events. */
+  /** Pre-spawn CLI argument mask (present ONLY when CLI `args` are declared so zero-arg runs never incur `knownValues` 1-second output buffering). */
   private readonly argMask?: CliArgKnownValueMask
+  /** Synchronous text masker covering both CLI `args` (when present) and fixed Bun secret forms (`bunScriptHoldToken` + all `BUN_SCRIPT_BOOTSTRAP` spellings) for views, captures, errors, and events. */
+  private readonly textMask?: CliArgKnownValueMask
+  /** Fixed Bun secret forms masked even on known repository paths (`heldPause.path` / `node-server.learner-paused.path`). */
+  private readonly fixedSecretValues: ReadonlySet<string>
+  /** Repository-relative cited source paths kept readable on `heldPause.path` even on 1-char CLI args. */
+  private readonly knownRepositoryPaths: ReadonlySet<string>
   /** Per-run 32-lowercase-hex hold token for `loader: "bun"` runs; undefined for Node/tsx runs. */
   private readonly bunScriptHoldToken?: string
   /** True once a `loader: "bun"` pre-entry hold release has been dispatched, tracked separately from `core.snapshot().prepared`. */
   private holdReleased = false
   /** True only while a post-hold / post-release natural process exit may end the run cleanly rather than failing preparation. */
   private naturalExitEligible = false
+  /** True while `runningTime` is held during the Bun entry-gate arming pause so arming overhead does not consume the 60 s execution budget. */
+  private gateClockHeld = false
   /** Guards against starting `runningTime` twice when Bun starts it on hold release and `beforeRelease` runs later at the gate. */
   private runningTimeStarted = false
   /** Post-confirmation resolved stops kept for combined package containment and pre-release revalidation. */
   private preparedStops?: NodeServerStopTarget[]
   /** Post-confirmation resolved launch kept for combined package containment and pre-release revalidation. */
   private preparedLaunch?: ResolvedNodeServerLaunch
+  /** SHA-256 of the resolved entry file on disk at initial launch resolution (undefined only for virtual test paths without disk files). */
+  private initialEntryDiskHash?: string
+  /** Set once `watchExit`'s output-close/settle race finished so `afterRelease` triggers teardown if Bun exited during preparation. */
+  private exitSettledForStop = false
   /** Active durable history sink, either supplied eagerly or opened lazily via `onConfirmed` after learner consent. */
   private activeHistory?: NodeScriptHistorySink
   /** Complete redacted CLI argument preview clause formatted before learner confirmation. */
@@ -566,24 +600,25 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     this.bunScriptHoldToken = isBunScript
       ? randomBytes(16).toString('hex')
       : undefined
-    // Establish the fail-closed CLI argument and Bun private-token/bootstrap mask BEFORE preparation or spawn so streaming stdout/stderr, debugger captures, events, views, and errors never leak raw sensitive values (even when no CLI args are declared).
-    const extraSensitiveValues = this.bunScriptHoldToken
-      ? [
-          ...new Set([
-            this.bunScriptHoldToken,
-            BUN_SCRIPT_BOOTSTRAP,
-            pathToFileURL(BUN_SCRIPT_BOOTSTRAP).href,
-            pathToFileURL(BUN_SCRIPT_BOOTSTRAP).pathname,
-          ]),
-        ]
-      : []
+    this.knownRepositoryPaths = new Set(
+      input.citedSources.map((source) => source.path),
+    )
+    // Keep `argMask` (which enables `knownValues` 1-second output buffering) strictly for runs with CLI `args`, so zero-arg Bun runs preserve immediate output ordering across pauses while `launchNodeServer`'s streaming `fixedValues` and `textMask` still mask the hold token and all bootstrap forms everywhere.
     this.argMask = createCliArgKnownValueMask(
       this.privateRootHider,
       input.configuration.args ?? [],
       input.workspace,
       (bytes) => this.recordFromCore('node-server.output-withheld', { bytes }),
-      extraSensitiveValues,
     )
+    this.fixedSecretValues = new Set(
+      this.bunScriptHoldToken
+        ? [
+            this.bunScriptHoldToken,
+            ...bootstrapMaskForms(BUN_SCRIPT_BOOTSTRAP, input.workspace),
+          ]
+        : [],
+    )
+    this.textMask = this.buildStructuredTextMask()
     const { clock } = input.dependencies
     this.runningTime = new RunningTimeLimit(
       NODE_SCRIPT_RUN_TIMEOUT_MS,
@@ -607,10 +642,10 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       privateRoots: input.privateRoots,
       dependencies: input.dependencies,
       notify: () => this.onCoreChange(),
-      ...(this.argMask
+      ...(this.argMask ? { knownValues: this.argMask.knownValues } : {}),
+      ...(this.textMask
         ? {
-            knownValues: this.argMask.knownValues,
-            // Normalize private roots (including macOS `/tmp` <-> `/private/tmp` symlink aliases) BEFORE CLI-arg masking so snapshot truncation at 4,096 chars never leaks a partial path tail.
+            // Normalize private roots BEFORE masking so truncation at 4,096 chars or failure cause limits never leaks a partial secret prefix.
             maskKnownText: (text: string) => this.maskArgText(text),
           }
         : {}),
@@ -649,16 +684,48 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     })
   }
 
-  /** Hides private roots first and masks sensitive CLI argument values in a string when the run carries any. */
-  private maskArgText(text: string): string {
-    return this.argMask
-      ? this.argMask.maskText(this.privateRootHider(text))
+  /** Builds the synchronous masker for views, captures, errors, and events combining CLI args (if any) and fixed Bun secret forms without activating 1-second output buffering. */
+  private buildStructuredTextMask(): CliArgKnownValueMask | undefined {
+    if (!this.argMask && this.fixedSecretValues.size === 0) return undefined
+    const combinedValues = new Set<string>([
+      ...(this.argMask?.values ?? []),
+      ...this.fixedSecretValues,
+    ])
+    const maskText = (text: string): string => {
+      const afterFixed =
+        this.fixedSecretValues.size > 0
+          ? maskRunSecrets(text, this.fixedSecretValues)
+          : text
+      return this.argMask ? this.argMask.maskText(afterFixed) : afterFixed
+    }
+    return {
+      values: combinedValues,
+      knownValues: this.argMask?.knownValues ?? {
+        mask: maskText,
+        holdback: () => 0,
+        onWithheld: () => undefined,
+      },
+      maskText,
+    }
+  }
+
+  /** Masks fixed Bun secrets only (token and bootstrap spellings), leaving ordinary repository paths readable. */
+  private maskFixedText(text: string): string {
+    return this.fixedSecretValues.size > 0
+      ? maskRunSecrets(text, this.fixedSecretValues)
       : text
   }
 
-  /** Masks sensitive CLI argument values across a stop capture before forwarding to `events.jsonl`. */
+  /** Hides private roots first and masks sensitive CLI argument and Bun hold/bootstrap values in a string when the run carries any. */
+  private maskArgText(text: string): string {
+    return this.textMask
+      ? this.textMask.maskText(this.privateRootHider(text))
+      : text
+  }
+
+  /** Masks sensitive CLI argument and Bun hold/bootstrap values across a stop capture before forwarding to `events.jsonl`. */
   private maskStopCapture(read: NodeServerStopCapture): NodeServerStopCapture {
-    return this.argMask
+    return this.textMask
       ? maskStopCaptureText(
           read,
           (text) => this.maskArgText(text),
@@ -667,21 +734,23 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       : read
   }
 
-  /** Masks sensitive CLI argument values in a {@link StudyError} when the run carries any. */
+  /** Masks sensitive CLI argument and Bun hold/bootstrap values in a {@link StudyError} when the run carries any. */
   private maskStudyError(error: StudyError): StudyError {
-    return this.argMask
-      ? maskStudyErrorWithArgs(error, this.argMask, this.privateRootHider)
+    return this.textMask
+      ? maskStudyErrorWithArgs(error, this.textMask, this.privateRootHider)
       : error
   }
 
-  /** Masks sensitive CLI argument values in free-text runtime fields of journal event details (`eventsUri`) while keeping structured protocol fields intact. */
+  /** Masks sensitive CLI argument and Bun hold/bootstrap values in free-text runtime fields of journal event details (`eventsUri`) while keeping structured protocol fields intact. */
   private maskEventDetail(type: string, detail: unknown): unknown {
-    if (!this.argMask || detail === undefined) return detail
+    if (!this.textMask || detail === undefined) return detail
     return maskEventDetailWithArgs(
       type,
       detail,
-      this.argMask,
+      this.textMask,
       this.privateRootHider,
+      (text) => this.maskFixedText(text),
+      this.knownRepositoryPaths,
     )
   }
 
@@ -702,9 +771,14 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     return this.core.snapshot().prepared
   }
 
-  /** Whether repository code execution has started (Node/tsx entry released or Bun pre-entry hold released): natural exits from here on record an observed end and preserve history. */
+  /** Whether repository code execution has started (Node/tsx entry released or Bun pre-entry hold released). */
   private get executionStarted(): boolean {
     return this.released || this.holdReleased
+  }
+
+  /** Whether a process exit right now represents a genuine natural exit (not a pre-release crash or a failure while paused at the Bun entry gate). */
+  private get canExitNaturally(): boolean {
+    return this.executionStarted && this.naturalExitEligible
   }
 
   /** Starts the executable-time limit once across Bun hold release and gate/entry release. */
@@ -714,10 +788,17 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
     this.runningTime.start()
   }
 
-  /** Journals the core's events, except (once execution started) the failure that is only the script's own exit, which is an end and not a failure. */
+  /** Releases the gate-pause hold on `runningTime` if active so execution time resumes once the gate settles. */
+  private releaseGateClockHold(): void {
+    if (!this.gateClockHeld) return
+    this.gateClockHeld = false
+    this.runningTime.release()
+  }
+
+  /** Journals the core's events, except (while eligible for natural exit) the failure that is only the script's own exit, which is an end and not a failure. */
   private recordFromCore(type: string, detail?: unknown): void {
     if (
-      this.executionStarted &&
+      this.canExitNaturally &&
       type === 'node-server.failure' &&
       typeof detail === 'object' &&
       detail !== null &&
@@ -764,30 +845,34 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
   private visibleFailure(): StudyError | undefined {
     const failure = this.core.runFailure
     if (!failure) return undefined
-    // A process that exited before execution started never started the run: that is a failure, not an end.
+    // A process that exited before execution started (or during Bun gate arming) is a failure, not an end.
     if (
-      (failure.code === CORE_EXIT_CODE &&
-        this.executionStarted &&
-        this.naturalExitEligible) ||
+      (failure.code === CORE_EXIT_CODE && this.canExitNaturally) ||
       failure.code === CORE_PAUSE_HOLD_CODE
     )
       return undefined
     return this.maskStudyError(this.withUnknownSideEffects(failure))
   }
 
-  /** A failure after the spawn: side effects are unknown, and the chat is pointed to the trace to reconcile from. */
+  /** A failure after the spawn: side effects are unknown, recovery never claims nothing spawned, and the chat is pointed to the trace to reconcile from. */
   private withUnknownSideEffects(failure: StudyError): StudyError {
-    // Never keep `sideEffects: 'none'` on a failure after the child process was spawned.
+    const launched = this.core.launched !== undefined
     if (
       failure.details?.sideEffects &&
-      (!this.core.launched || failure.details.sideEffects !== 'none')
+      (!launched || failure.details.sideEffects !== 'none')
     )
       return failure
+    const recoveryOverride =
+      launched &&
+      failure.details?.sideEffects === 'none' &&
+      failure.recoveryOverride === undefined
+        ? 'The script process had already been spawned and was stopped; side effects are unknown. Inspect details.trace and check repository/external state before starting another run.'
+        : failure.recoveryOverride
     return new StudyError(
       failure.code,
       failure.message,
       failure.causeDetail,
-      failure.recoveryOverride,
+      recoveryOverride,
       failure,
       {
         ...failure.details,
@@ -799,21 +884,30 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
 
   view(): NodeScriptView {
     const snapshot = this.core.snapshot()
-    const captures = this.argMask
+    const captures = this.textMask
       ? snapshot.captures.map((capture) =>
           maskCaptureViewText(
             capture,
-            this.argMask!,
+            this.textMask!,
             this.privateRootHider,
             this.core.privateRoots(),
           ),
         )
       : snapshot.captures
     const heldPause =
-      snapshot.heldPause && this.argMask
+      snapshot.heldPause && this.textMask
         ? {
             ...snapshot.heldPause,
             reason: this.maskArgText(snapshot.heldPause.reason),
+            ...(snapshot.heldPause.path === undefined
+              ? {}
+              : {
+                  path: this.knownRepositoryPaths.has(snapshot.heldPause.path)
+                    ? this.maskFixedText(
+                        this.privateRootHider(snapshot.heldPause.path),
+                      )
+                    : this.maskArgText(snapshot.heldPause.path),
+                }),
           }
         : snapshot.heldPause
     return {
@@ -891,6 +985,9 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         resolveLaunch: async () => {
           const launch = await this.resolveLaunch()
           this.preparedLaunch = launch
+          this.initialEntryDiskHash = await readFile(launch.entry)
+            .then(sha256)
+            .catch(() => undefined)
           return launch
         },
         beforeLaunch: async (signal) => {
@@ -911,8 +1008,12 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
           this.startRunningTimeOnce()
         },
         onGatePaused: () => {
-          // Once paused at the entry gate, any exit before `beforeRelease()` is an arming/gate failure, never a clean natural exit.
+          // Once paused at the entry gate, suspend the 60 s running-time clock and treat any exit before `beforeRelease()` as a preparation failure.
           this.naturalExitEligible = false
+          if (!this.gateClockHeld) {
+            this.gateClockHeld = true
+            this.runningTime.hold()
+          }
         },
         onHoldReleaseNotExecuted: () => {
           this.holdReleased = false
@@ -927,16 +1028,19 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
           this.naturalExitEligible = true
           this.core.markPrepared()
           this.startRunningTimeOnce()
+          this.releaseGateClockHold()
           // Everything the script does from here on is chat-driven: a declared stop is Codebook's, so the chat keeps its focus.
           this.core.requireDebugger().setRequestWindow(true)
         },
-        afterRelease: async () => undefined,
+        afterRelease: async () => {
+          if (this.exitSettledForStop && this.canExitNaturally)
+            void this.core.stop().catch(() => undefined)
+        },
       })
     } catch (error) {
       // A script that finished by itself while releasing (or after Bun hold release) ended naturally; an explicit stop, limit, or preparation failure stays a rejection.
       if (
-        this.executionStarted &&
-        this.naturalExitEligible &&
+        this.canExitNaturally &&
         this.exit !== undefined &&
         this.cause === undefined &&
         !this.visibleFailure()
@@ -1048,6 +1152,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         'SOURCE_CHANGED',
         'The script entry or package folder changed on disk while preparing the run. Read the source again, publish the article again and start a new run.',
       )
+    await this.verifyCitedEntryDiskHash(latestLaunch.entry)
     const latestStops = await this.resolveStops()
     assertNodeScriptStopsInPackage(
       this.input.workspace,
@@ -1065,6 +1170,41 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
         'A cited stop path changed on disk while preparing the script. Read the source again, publish the article again and start a new run.',
       )
     this.core.requireDebugger().assertSourcesUnchanged()
+  }
+
+  /** Re-hashes the closed entry file on disk against its cited hash (when cited in the book) and its initial launch-resolution hash so entry edits or post-confirmation swaps never execute undetected. */
+  private async verifyCitedEntryDiskHash(entryFile: string): Promise<void> {
+    const entryRelative = repositoryPosixPath(this.input.workspace, entryFile)
+    const citedEntry = this.input.citedSources.find(
+      (source) => source.path === entryRelative,
+    )
+    if (!citedEntry && this.initialEntryDiskHash === undefined) return
+    let bytes: Buffer
+    try {
+      bytes = await readFile(entryFile)
+    } catch {
+      if (this.initialEntryDiskHash !== undefined)
+        throw new StudyError(
+          'SOURCE_CHANGED',
+          `The script entry ${entryRelative} could not be read on disk while preparing the run. Read the source again, publish the article again and start a new run.`,
+        )
+      // Unit tests with virtual paths that never existed on disk leave entry checks to resolveStops/open buffers.
+      return
+    }
+    const currentHash = sha256(bytes)
+    if (citedEntry && currentHash !== citedEntry.hash)
+      throw new StudyError(
+        'SOURCE_CHANGED',
+        `The cited script entry ${citedEntry.path} changed on disk while preparing the run. Read the source again, publish the article again and start a new run.`,
+      )
+    if (
+      this.initialEntryDiskHash !== undefined &&
+      currentHash !== this.initialEntryDiskHash
+    )
+      throw new StudyError(
+        'SOURCE_CHANGED',
+        `The script entry ${entryRelative} changed on disk while preparing the run. Read the source again, publish the article again and start a new run.`,
+      )
   }
 
   /** Resolves the declared stops, refusing in the script's own words. */
@@ -1365,8 +1505,8 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       this.exit = fact
       this.cancelExitDeadline?.()
       this.cancelTimers()
-      // An exit before execution started never started the run: the preparation fails with the exit, and no end is reported.
-      if (!this.executionStarted)
+      // An exit before execution started (or while paused at the Bun entry gate) is a failure, not an end.
+      if (!this.canExitNaturally)
         this.core.failRun(
           this.maskStudyError(
             serverExitedError(
@@ -1389,8 +1529,10 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
       })
       void Promise.race([closed, settled]).then(() => {
         resolveSettle()
-        // Before execution started the failing preparation closes the run itself; a stop here would hide the exit behind a generic message.
-        if (this.executionStarted) void this.core.stop().catch(() => undefined)
+        this.exitSettledForStop = true
+        // Wait until `released` (`afterRelease`) so Bun post-hold source revalidation completes before `core.stop()` aborts preparation.
+        if (this.released && this.canExitNaturally)
+          void this.core.stop().catch(() => undefined)
       })
       this.notify()
     })
@@ -1401,7 +1543,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
    * @returns `false` before the release, so the core fails the run (kill first, with the session's reason); `true` once the deadline is set.
    */
   private boundExitAfterSession(): boolean {
-    if (this.executionStarted && this.exit !== undefined) return true
+    if (this.canExitNaturally && this.exit !== undefined) return true
     if (!this.released) return false
     if (this.exit !== undefined || this.cancelExitDeadline) return true
     this.cancelExitDeadline = this.dependencies.clock.set(
@@ -1482,6 +1624,7 @@ class OwnedNodeScriptRun implements NodeScriptRuntime {
 
   /** Stops every timer of the run's own. */
   private cancelTimers(): void {
+    this.gateClockHeld = false
     this.runningTime.stop()
     this.cancelRunDeadline?.()
     this.cancelSettle?.()

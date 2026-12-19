@@ -273,7 +273,7 @@ export function nodeScriptHelp() {
     library: nodeScriptLibraryHelp(),
     samples: NODE_SCRIPT_HELP_SAMPLES,
     supportedShape: [
-      'The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by `node`, optionally through the repository\'s own tsx. Omitting `loader` defaults `.ts`/`.mts`/`.cts` to `"tsx"` and `.js`/`.mjs`/`.cjs` to `"node"`. Since API ' +
+      'The entry is a .ts, .mts, .cts, .js, .mjs or .cjs file run by `node` (optionally through the repository\'s own tsx) or, when `loader: "bun"` is declared explicitly, by `bun`. Omitting `loader` defaults `.ts`/`.mts`/`.cts` to `"tsx"` and `.js`/`.mjs`/`.cjs` to `"node"`. Since API ' +
         NODE_SCRIPT_ARGS_MINIMUM_API +
         ', declaring `loader: "node"` explicitly on `.ts`, `.mts` or `.cts` runs erasable TypeScript natively on Node 24+ without requiring `node_modules/tsx` (and works together with `library` `registerHooks` `--import`). An entry beginning with "-" is always refused.',
       'Under explicit `loader: "node"` on TypeScript, Node 24 strip-only mode rejects non-erasable TypeScript syntax (`ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`, such as `enum` or parameter properties) and extensionless ESM relative imports with a non-zero exit: read the sanitized output tail and report Node\'s restriction truthfully without blaming Codebook (use `loader: "tsx"` when the repository installs `tsx`).',
@@ -317,7 +317,7 @@ export function nodeScriptHelp() {
       'A refusal before the spawn and a declined confirmation end the run with an error and no end; sideEffects is none.',
     ],
     limits: [
-      `One run of the repository's own script with optional bounded CLI \`args\` (at most ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} chars each, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total, no control chars); no node options, environment, stdin or port. Stops lie in the package's own source only (no node_modules: a published package is not the checked-out library).`,
+      `One run of the repository's own script with optional bounded CLI \`args\` (at most ${NODE_SCRIPT_MAX_ARGS} strings, ${NODE_SCRIPT_ARG_MAX_CHARS} chars each, ${NODE_SCRIPT_ARGS_MAX_BYTES} UTF-8 bytes total, no control chars); no runtime options, environment, stdin or port. Stops lie in the package's own source only (no node_modules: a published package is not the checked-out library).`,
       `The script's running time outside pauses is bounded at ${secondsOf(NODE_SCRIPT_RUN_TIMEOUT_MS)} s; pauses do not count. The shared run deadline is ${secondsOf(REPOSITORY_RUN_TIMEOUT_MS)} s (pauses count) and a pause longer than ${secondsOf(REPOSITORY_PAUSE_HOLD_TIMEOUT_MS)} s ends the run (PAUSE_HOLD_EXPIRED); a continuation answer waits at most about ${secondsOf(ACTIVE_TIMEOUT_MS).toFixed(0)} s and then reports the latest state, which you read again.`,
       `At most ${CONFIGURED_OBSERVATION_LIMIT} stops and ${NODE_SERVER_REQUEST_CAPTURE_LIMIT} captured pauses per run.`,
       'The script does what it does: a run really changes whatever the script changes. The learner confirms each run in the editor; Replay never runs the script again.',

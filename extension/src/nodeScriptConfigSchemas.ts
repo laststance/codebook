@@ -117,7 +117,7 @@ export const nodeScriptConfigSchema = z
     book: repositoryBookSelectionSchema,
     packageRoot: nodePackageRootSchema,
     entry: nodeEntrySchema.describe(
-      'The script file node runs once, relative to packageRoot, exactly as its package runs it (for example "test-esm.mjs").',
+      'The script file node or bun runs once, relative to packageRoot, exactly as its package runs it (for example "test-esm.mjs").',
     ),
     loader: nodeScriptLoaderSchema,
     args: z

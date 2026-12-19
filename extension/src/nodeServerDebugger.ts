@@ -144,20 +144,25 @@ export interface NodeServerDebugger {
     options?: { entryPause: boolean },
   ): Promise<void>
   /**
-   * Bun `node-script` entry gate (phase 1): waits for the pre-entry hold global, validates working folder, subscribes to CDP `Debugger.paused`, installs temporary `0:0` gate breakpoints, atomically releases the hold (`onHoldReleaseDispatched` fires right before dispatching), awaits the first pause or session end, removes every gate breakpoint with acknowledgement, and positively verifies gate ownership.
+   * Bun `node-script` entry gate (phase 1): waits for the pre-entry hold global, validates working folder, subscribes to CDP `Debugger.paused`/`Debugger.resumed`, installs temporary `0:0` gate breakpoints, runs `beforeHoldRelease` immediately before releasing the hold, atomically releases the hold (`onHoldReleaseDispatched` fires right before dispatching), awaits the first pause or session end, invokes `onGatePaused` immediately upon pause capture, removes every gate breakpoint with acknowledgement, and positively verifies gate ownership.
    */
   prepareBunScriptGate?(input: {
     holdToken: string
     entryFile: string
     stopFiles: string[]
     signal: AbortSignal
+    beforeHoldRelease?: (signal: AbortSignal) => Promise<void>
     onHoldReleaseDispatched: () => void
     onHoldReleaseNotExecuted?: () => void
+    onGatePaused?: () => void
   }): Promise<BunScriptGateOutcome>
   /**
-   * Bun `node-script` entry gate (phase 2): runs after `armStops()` verified every declared stop at the gate and `beforeRelease()` opened the run's window. Rechecks cancellation, session liveness, source documents, and `isNewestPausedStop`, then holds non-gate/ambiguous pauses, promotes a unique declared-stop match through normal stop accounting and capture, or continues a pure owned gate pause safely.
+   * Bun `node-script` entry gate (phase 2): runs after `armStops()` verified every declared stop at the gate. Rechecks cancellation, session liveness (`!boundSessionEnded()`), source documents, and `isGatePauseStillCurrent`, invokes `onBeforeRelease` (which re-verifies stop bindings and opens the run window) right before continuing/promoting, then holds non-gate/ambiguous pauses, promotes a unique declared-stop match through normal stop accounting and capture, or continues a pure owned gate pause safely.
    */
-  releaseBunScriptGate?(signal: AbortSignal): Promise<void>
+  releaseBunScriptGate?(
+    signal: AbortSignal,
+    options?: { onBeforeRelease?: () => void },
+  ): Promise<void>
   /**
    * Opens or closes the causal window of the declared request, so the editor tells a stop of the request from the learner's.
    * `signIn` marks a window that opens for the sign-in request: a stop that arrives in it is reported as arrived during the sign-in ({@link NodeServerDebuggerPause.inSignInAtStop}).

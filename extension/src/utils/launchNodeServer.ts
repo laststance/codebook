@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process'
 import { basename } from 'node:path'
-import { pathToFileURL } from 'node:url'
 
 import {
   NODE_SERVER_DEBUGGER_DETACH_TIMEOUT_MS,
@@ -15,12 +14,14 @@ import { BASELINE_TIER_OFF_PRELOAD } from '../runtimeSupport/baselineTierOffPath
 import {
   BUN_SCRIPT_BOOTSTRAP_FILE_NAME,
   BUN_SCRIPT_HOLD_TOKEN_VARIABLE,
+  BUN_SCRIPT_PARENT_PID_VARIABLE,
   isBunScriptHoldToken,
 } from '../runtimeSupport/bunScriptHold'
 import { NANOSECONDS_PER_MILLISECOND } from '../runtimeSupport/constants'
 import { awaitResponse } from '../runtimeSupport/utils/awaitResponse'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
+import { bootstrapMaskForms } from './bootstrapMaskForms'
 import { buildNodeServerEnvironment } from './buildNodeServerEnvironment'
 import type {
   KnownValueMask,
@@ -225,31 +226,34 @@ async function endGroupBySignals(input: {
  * const server = await launchNodeServer({ workspace: '/repo', packageRoot: '/repo/apps/api', entry: '/repo/apps/api/src/server.ts', loader, node: { executable: '/usr/local/bin/node', version: '26.10.0' } }, record)
  * const endpoint = await server.inspectorEndpoint(signal) // => 'ws://127.0.0.1:58209/543bb4f3-…'
  */
-/** Validates that `bunScriptHoldToken` is present and well-formed iff launching the Bun script bootstrap, and absent on non-Bun launches. */
+/** Validates that `bunScriptHoldToken` is present and well-formed iff launching the Bun script bootstrap, and absent on non-Bun or server-bootstrap launches. */
 function assertValidBunScriptHoldToken(launch: NodeServerLaunchRequest): void {
+  const isScriptBootstrap =
+    launch.loader.kind === 'bun' &&
+    basename(launch.loader.bootstrap) === BUN_SCRIPT_BOOTSTRAP_FILE_NAME
   if (launch.bunScriptHoldToken !== undefined) {
-    if (launch.loader.kind !== 'bun')
-      throw new Error('Bun script hold token is valid only for Bun launches.')
+    if (!isScriptBootstrap)
+      throw new Error(
+        'Bun script hold token is valid only for Bun script bootstrap launches.',
+      )
     if (!isBunScriptHoldToken(launch.bunScriptHoldToken))
       throw new Error('Malformed Bun script hold token.')
     return
   }
-  if (
-    launch.loader.kind === 'bun' &&
-    basename(launch.loader.bootstrap) === BUN_SCRIPT_BOOTSTRAP_FILE_NAME
-  )
+  if (isScriptBootstrap)
     throw new Error('Bun script bootstrap launch requires a valid hold token.')
 }
 
-/** Builds fixed preload/bootstrap paths (including `file://` URL forms) and hold token values masked across output streams. */
+/** Builds fixed preload/bootstrap paths (raw, realpath, `file://`, relative, and escaped forms) and hold token values masked across streaming output. */
 function launchFixedMaskValues(launch: NodeServerLaunchRequest): string[] {
   if (launch.loader.kind !== 'bun') return [BASELINE_TIER_OFF_PRELOAD]
-  const bootstrapUrl = pathToFileURL(launch.loader.bootstrap)
   return [
     ...new Set([
-      launch.loader.bootstrap,
-      bootstrapUrl.href,
-      bootstrapUrl.pathname,
+      ...bootstrapMaskForms(
+        launch.loader.bootstrap,
+        launch.workspace,
+        launch.packageRoot,
+      ),
       ...(launch.bunScriptHoldToken ? [launch.bunScriptHoldToken] : []),
     ]),
   ]
@@ -263,7 +267,7 @@ export async function launchNodeServer(
   const startedAt = process.hrtime.bigint()
   assertValidBunScriptHoldToken(launch)
   const { program, args } = launchCommandOf(launch)
-  // Keep the inherited environment list separate from the per-run hold token so `node-server.started` never publishes private control variable names.
+  // Keep the inherited environment list separate from private per-run control variables so `node-server.started` never publishes them.
   const inheritedEnvironment = buildNodeServerEnvironment()
   const spawnEnvironment =
     launch.bunScriptHoldToken === undefined
@@ -271,6 +275,7 @@ export async function launchNodeServer(
       : {
           ...inheritedEnvironment,
           [BUN_SCRIPT_HOLD_TOKEN_VARIABLE]: launch.bunScriptHoldToken,
+          [BUN_SCRIPT_PARENT_PID_VARIABLE]: String(process.pid),
         }
   const child = spawn(program, args, {
     cwd: launch.packageRoot,

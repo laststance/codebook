@@ -55,6 +55,8 @@ export async function editorHarness(
     stackTraceDelayMs?: number
     /** Replaces the debugger's 20 s default deadline of one adapter read (its `awaitResponse`), so a test of cumulative latency runs in milliseconds. */
     readDeadlineMs?: number
+    /** Holds `startDebugging` before root/target session creation until the test settles it, modelling a slow VS Code attach. */
+    startDebuggingGate?: Promise<void>
     /** Holds every `stopDebugging` call until the test settles it, so a release stays under way. */
     stopGate?: Promise<void>
     documents?: Array<{
@@ -377,6 +379,7 @@ export async function editorHarness(
           ...rootSession.configuration,
           name: configuration.name,
         }
+        if (options.startDebuggingGate) await options.startDebuggingGate
         // js-debug announces its root first; the root has no target and its adapter is never read.
         await trackerFactory?.createDebugAdapterTracker(rootSession)
         const startTarget = async (): Promise<void> => {

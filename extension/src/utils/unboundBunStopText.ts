@@ -37,11 +37,11 @@ function unboundMomentOf(
 /**
  * Words the failure of a Bun run whose declared stop the debugger left unverified after the late arming, so the chat can declare another line before anything runs on.
  *
- * Why it exists: a Bun run arms its stops late, a server run once the server listens and a test run once the test file has loaded (the test bootstrap's hold) or, for a later stop, during the previous stop's pause, when the modules the request or the test runs are loaded, so a stop still unverified then never binds. js-debug keeps its own module-entry breakpoint on the first line Bun can pause at in each module that holds a stop (in a module whose top level only declares functions, the first statement of its first function), and a second breakpoint on that exact place is never verified (Cycle 0152 Task 6 in Cursor: a stop on `const greeting = …`, the first statement of `greet`).
- * Called by `NodeProcessRun.armDeferredStops` when an armed stop of a server run has no bound line, and by `OwnedNodeTestRun` when a stop of an `adapter: "bun-test"` run does not verify, or no longer does before the test is resumed to it.
+ * Why it exists: a Bun run arms its stops late — a server run once the server listens, a script run once its gated file loads, and a test run once the test file has loaded (the test bootstrap's hold) or, for a later stop, during the previous stop's pause — when the modules the request, script or test runs are loaded, so a stop still unverified then never binds. js-debug keeps its own module-entry breakpoint on the first line Bun can pause at in each module that holds a stop (in a module whose top level only declares functions, the first statement of its first function), and a second breakpoint on that exact place is never verified (Cycle 0152 Task 6 in Cursor: a stop on `const greeting = …`, the first statement of `greet`).
+ * Called by `NodeProcessRun.armDeferredStops` when an armed stop of a server run has no bound line, by `NodeProcessRun.armStopsAtBunScriptGate` / `prepareBunScript` when a Bun script stop has no bound line, and by `OwnedNodeTestRun` when a stop of an `adapter: "bun-test"` run does not verify, or no longer does before the test is resumed to it.
  *
  * @param stop - The declared stop that did not bind.
- * @param run - The kind of run: `server` (the request was not sent) or `test` (the test was not run on); a server run unless named.
+ * @param run - The kind of run: `server` (the request was not sent), `script` (the script was not continued past the gate), or `test` (the test was not run on); a server run unless named.
  * @returns The sentence that names the stop (one-based, as the run's other sentences count stops), the moment it was armed, the cause and the recovery.
  * @example
  * unboundBunStopText({ declaredStopIndex: 1, path: 'src/greeting.ts', line: 2 })

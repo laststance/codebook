@@ -573,16 +573,6 @@ function readClosingTag(text: string, tagStart: number): JunitTagRead {
   return { tags: [{ kind: 'close', element }], end: CLOSING_TAG.lastIndex }
 }
 
-/**
- * Takes in an opened element: checks that Bun writes it inside its parent, then begins the root's count, a suite or a test case (which every open suite counts), or marks the test case being read as skipped or failed; called by {@link readBunTestReport}.
- * @param reading - The reading so far; changed in place.
- * @param element - The element's name.
- * @param attributes - Its attribute values as written.
- * @returns When the element is taken in.
- * @throws When Bun does not write the element there, after the root element closed, or when the root names no count of its tests ({@link beginSuiteCount}).
- * @example
- * openJunitElement(reading, 'skipped', new Map()) // the test case being read counts as not run
- */
 /** Records child outcome markers (`skipped`, `failure`, `error`, `flakyFailure`, `rerunFailure`) on the currently open `<testcase>`. */
 function recordTestcaseOutcomeElement(
   testcase: NonNullable<JunitReading['testcase']>,
@@ -594,6 +584,16 @@ function recordTestcaseOutcomeElement(
   else if (element === 'rerunFailure') testcase.hasRerunFailure = true
 }
 
+/**
+ * Takes in an opened element: checks that Bun writes it inside its parent, then begins the root's count, a suite or a test case (which every open suite counts), or marks the test case being read as skipped or failed; called by {@link readBunTestReport}.
+ * @param reading - The reading so far; changed in place.
+ * @param element - The element's name.
+ * @param attributes - Its attribute values as written.
+ * @returns When the element is taken in.
+ * @throws When Bun does not write the element there, after the root element closed, or when the root names no count of its tests ({@link beginSuiteCount}).
+ * @example
+ * openJunitElement(reading, 'skipped', new Map()) // the test case being read counts as not run
+ */
 function openJunitElement(
   reading: JunitReading,
   element: string,
@@ -760,6 +760,21 @@ function endDescribe(reading: JunitReading): void {
   else reading.describeTitles.pop()
 }
 
+/** Rejects contradictory JUnit outcome combinations on one `<testcase>` element (failure/flaky/rerun alongside `<skipped>`, or orphaned `<rerunFailure>` without `<failure>`/`<error>`). */
+function assertConsistentTestcaseOutcomes(
+  testcase: NonNullable<JunitReading['testcase']>,
+): void {
+  const hasAnyFailureOutcome =
+    testcase.failed || testcase.hasFlakyFailure || testcase.hasRerunFailure
+  if (testcase.skipped && hasAnyFailureOutcome)
+    throw new Error('A test case holds both a failure and a skipped element.')
+  // A <rerunFailure> belongs only to a retried failure alongside <failure> or <error>, never a passing test case.
+  if (testcase.hasRerunFailure && !testcase.failed)
+    throw new Error(
+      'A test case holds a rerunFailure element without a failure.',
+    )
+}
+
 /**
  * Ends a test case: refuses one that holds both a `<failure>` (or `<error>`) and a `<skipped>`, counts it as failed or skipped for the open suites' counts ({@link endSuiteCount}), keeps one without `<skipped>` as executed and marks one that stands for a failed hook ({@link BUN_HOOK_CASE_NAME}); called by {@link closeJunitElement}.
  * @param reading - The reading so far; changed in place.
@@ -773,17 +788,7 @@ function endTestCase(reading: JunitReading): void {
   const { testcase } = reading
   reading.testcase = undefined
   if (!testcase) return
-  // Refused before it is counted: counted among both its suites' failures and their skipped, every count would agree while it left the executed tests, so the cited test would stand alone beside a test case that failed.
-  if (
-    testcase.skipped &&
-    (testcase.failed || testcase.hasFlakyFailure || testcase.hasRerunFailure)
-  )
-    throw new Error('A test case holds both a failure and a skipped element.')
-  // A <rerunFailure> belongs only to a retried failure alongside <failure> or <error>, never a passing test case.
-  if (testcase.hasRerunFailure && !testcase.failed)
-    throw new Error(
-      'A test case holds a rerunFailure element without a failure.',
-    )
+  assertConsistentTestcaseOutcomes(testcase)
   // Bun's failures and skipped count the test cases that hold a <failure> (or an <error>) and a <skipped>, filtered-out tests included.
   if (testcase.failed) reading.casesRead.failures += 1
   if (testcase.skipped) {

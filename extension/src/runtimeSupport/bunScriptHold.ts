@@ -3,6 +3,9 @@
 /** The environment variable a `loader: "bun"` `node-script` launch passes its per-run hold token in. The bootstrap reads and deletes it from `process.env` before opening the inspector. */
 export const BUN_SCRIPT_HOLD_TOKEN_VARIABLE = 'CODEBOOK_BUN_SCRIPT_HOLD'
 
+/** Private environment variable carrying the extension host's PID so only the direct launched Bun process activates the script bootstrap (never children spawned by main, Web Workers, or worker_threads). */
+export const BUN_SCRIPT_PARENT_PID_VARIABLE = 'CODEBOOK_BUN_SCRIPT_PARENT_PID'
+
 /** The bundled file name of the Bun script ESM preload (`dist/bunScriptBootstrap.mjs`), matched by `forgetOwnPreloadEntries` and `skipFiles`. */
 export const BUN_SCRIPT_BOOTSTRAP_FILE_NAME = 'bunScriptBootstrap.mjs'
 
@@ -62,7 +65,8 @@ export function bunScriptHoldGlobalName(token: string): string {
  * ```
  */
 export function bunScriptHoldReachedExpression(token: string): string {
-  return `globalThis[${JSON.stringify(bunScriptHoldGlobalName(token))}]?.reached === true`
+  const globalKey = JSON.stringify(bunScriptHoldGlobalName(token))
+  return `(() => { if (!Object.hasOwn(globalThis, ${globalKey})) return false; const hold = globalThis[${globalKey}]; return hold !== null && typeof hold === 'object' && Object.getPrototypeOf(hold) === null && Object.hasOwn(hold, 'reached') && hold.reached === true })()`
 }
 
 /**
@@ -90,5 +94,5 @@ export function bunScriptHoldReleaseExpression(
     expectedWorkingFolder === undefined
       ? ''
       : ` const cwd = process.cwd(); if (cwd !== ${JSON.stringify(expectedWorkingFolder)}) return cwd;`
-  return `(() => { if (!Object.hasOwn(globalThis, ${globalKey})) return false; const hold = globalThis[${globalKey}]; if (hold === null || typeof hold !== 'object' || typeof hold.release !== 'function') return false;${folderCheck} const released = hold.release() === true; Reflect.deleteProperty(globalThis, ${globalKey}); return released })()`
+  return `(() => { if (!Object.hasOwn(globalThis, ${globalKey})) return false; const hold = globalThis[${globalKey}]; if (hold === null || typeof hold !== 'object' || Object.getPrototypeOf(hold) !== null || !Object.hasOwn(hold, 'release') || typeof hold.release !== 'function') return false;${folderCheck} const released = hold.release() === true; Reflect.deleteProperty(globalThis, ${globalKey}); return released })()`
 }

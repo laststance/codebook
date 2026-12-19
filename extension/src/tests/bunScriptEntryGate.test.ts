@@ -1,16 +1,21 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { runInNewContext } from 'node:vm'
 
+import type { DebugProtocol } from '@vscode/debugprotocol'
+
 import {
+  BUN_SCOPES_NOT_SAVED_LIMITATION,
   NODE_SCRIPT_BUN_MINIMUM_VERSION,
   REPLAY_SCOPE_NOT_CAPTURED_TEXT,
 } from '../constants'
 import { StudyError } from '../errors'
+import { NodeHistoryRepository } from '../nodeHistoryRepository'
 import {
   nodeScriptHistoryHeaderFormatOf,
   nodeScriptHistoryHeaderSchema,
@@ -18,11 +23,14 @@ import {
 } from '../nodeScriptHistorySchemas'
 import { nodeScriptStorageDescriptor } from '../nodeScriptStorageDescriptor'
 import { NodeHistoryStore } from '../nodeTestHistoryStore'
+import { ReplayDebugAdapter } from '../replayDebugAdapter'
 import {
   bunScriptHoldGlobalName,
+  bunScriptHoldReachedExpression,
   bunScriptHoldReleaseExpression,
 } from '../runtimeSupport/bunScriptHold'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { bootstrapMaskForms } from '../utils/bootstrapMaskForms'
 import { buildNodeScriptHistoryHeader } from '../utils/buildNodeScriptHistoryHeader'
 import {
   bunScriptGateUrls,
@@ -44,8 +52,11 @@ import {
   readNodeServerOrphanRecords,
   type NodeServerOrphanStore,
 } from '../utils/nodeServerOrphanRecords'
+import { nodeStopSourceMatches } from '../utils/nodeStopSourceMatches'
+import { presentScriptHistory } from '../utils/presentServerHistory'
 import { rememberNodeServerProcess } from '../utils/rememberNodeServerProcess'
 import { resolveBunScriptRuntime } from '../utils/resolveBunRuntime'
+import { startNodeScriptHistory } from '../utils/startNodeScriptHistory'
 
 import { removeTestFolder } from './utils/removeTestFolder'
 
@@ -813,4 +824,218 @@ test('createNodeScriptRunAsker names Bun explicitly in title and detail only for
   assert.match(shown[0]?.detail ?? '', /, 1 argument \["--json"\]/)
   assert.equal(shown[1]?.title, 'Run scripts/check.mjs once?')
   assert.doesNotMatch(shown[1]?.detail ?? '', /on Bun/)
+})
+
+// Value: protects=[P1] format 4 Bun script replay with CLI args whose values appear in REPLAY_SCOPE_NOT_CAPTURED_TEXT or BUN_SCOPES_NOT_SAVED_LIMITATION (e.g. ["--env", "local"] or ["a"]) preserves those static sentinels verbatim across NodeScriptHistoryWriter.seal, presentScriptHistory, nodeStopSourceMatches, and ReplayDebugAdapter Recorded inspections; fails_when=argMask rewrites REPLAY_SCOPE_NOT_CAPTURED_TEXT so isPresentableServerStop returns false and seals the replay partial; seam=startNodeScriptHistory + NodeHistoryRepository + presentScriptHistory + ReplayDebugAdapter; no_claim=VS Code webview rendering
+test('[P1] format 4 Bun script replay with args preserves static Bun scope sentinels and Recorded inspections end to end', async (context) => {
+  // Arrange
+  const storageRoot = await mkdtemp(join(tmpdir(), 'codebook-bun-replay-e2e-'))
+  const workspaceRoot = await mkdtemp(join(tmpdir(), 'codebook-bun-ws-e2e-'))
+  context.after(() => removeTestFolder(storageRoot))
+  context.after(() => removeTestFolder(workspaceRoot))
+  const sourceText =
+    'export function run(arg: string) {\n  const result = arg.length\n  return result\n}\n'
+  const sourceHash = sha256(sourceText)
+  await writeFile(join(workspaceRoot, 'run.ts'), sourceText)
+  const repository = new NodeHistoryRepository(
+    storageRoot,
+    sha256(workspaceRoot),
+    () => 50,
+    async () => 0,
+  )
+
+  for (const args of [['--env', 'local'], ['a']]) {
+    const instanceId = randomUUID()
+    const runId = randomUUID()
+    const studyId = `${instanceId}_${runId}`
+    const begun = await startNodeScriptHistory({
+      repository,
+      workspace: workspaceRoot,
+      run: {
+        instanceId,
+        runId,
+        createdAtMs: Date.parse('2026-12-19T08:00:00.000Z'),
+        question: 'Explain the Bun script with args.',
+        packageRoot: '.',
+        entry: 'run.ts',
+        loader: 'bun',
+        declaredStops: [{ path: 'run.ts', line: 2 }],
+        sourceHashes: [{ path: 'run.ts', hash: sourceHash }],
+        argCount: args.length,
+      },
+      args,
+      hideRoots: (text) => text,
+      describeCause: (error) => String(error),
+    })
+    assert.ok('recorder' in begun)
+
+    // Act — record a Bun savesNoScopeValues stop carrying both sentinels and seal.
+    begun.recorder.sink.stop(15, { declaredStopIndex: 0 }, 1, {
+      path: 'run.ts',
+      line: 2,
+      sourceHash,
+      frameName: 'run',
+      facts: [{ path: 'result', mode: 'value', display: '42' }],
+      unavailable: [],
+      snapshot: {
+        version: 1,
+        frames: [
+          {
+            name: 'run',
+            line: 2,
+            column: 3,
+            source: {
+              name: 'run.ts',
+              text: sourceText,
+              hash: sourceHash,
+              line: 2,
+            },
+            scopes: [
+              {
+                name: 'Closure',
+                variables: [],
+                unavailable: REPLAY_SCOPE_NOT_CAPTURED_TEXT,
+              },
+            ],
+          },
+        ],
+        variables: [],
+        limitations: [BUN_SCOPES_NOT_SAVED_LIMITATION],
+      },
+    })
+    begun.recorder.sink.end(30, {
+      kind: 'exited',
+      exitCode: 0,
+      stopsReached: [0],
+      stopsNeverReached: [],
+    })
+    await begun.recorder.seal(undefined, 5_000)
+
+    // Assert — sealed complete (zero SCRIPT_HISTORY_SNAPSHOT_MISSING), presented cleanly, and ReplayDebugAdapter serves Recorded inspections.
+    const summary = await repository.scriptHistories.summarize(studyId)
+    assert.ok(summary)
+    assert.equal(summary.status, 'complete')
+    assert.equal(summary.captureComplete, true)
+    assert.deepEqual(summary.captureMissing, [])
+
+    const opened = await repository.scriptHistories.read(studyId)
+    assert.equal(opened.seal?.capture, 'complete')
+    assert.deepEqual(opened.seal?.reasons, [])
+    const presentation = presentScriptHistory(opened, summary)
+    assert.equal(presentation.shownModel.libraryLine, undefined)
+    const adaptedStop = presentation.history.entries.find(
+      (entry) => entry.type === 'stop',
+    )
+    assert.ok(adaptedStop && adaptedStop.type === 'stop')
+    assert.equal(
+      adaptedStop.debuggerSnapshot.frames[0]?.scopes[0]?.unavailable,
+      REPLAY_SCOPE_NOT_CAPTURED_TEXT,
+    )
+    assert.deepEqual(adaptedStop.debuggerSnapshot.limitations, [
+      BUN_SCOPES_NOT_SAVED_LIMITATION,
+    ])
+    assert.equal(nodeStopSourceMatches(adaptedStop), true)
+
+    const messages: (DebugProtocol.Response | DebugProtocol.Event)[] = []
+    const adapter = new ReplayDebugAdapter((message) => messages.push(message))
+    let seq = 0
+    const request = (command: string, arguments_?: unknown) => {
+      const requestSeq = ++seq
+      adapter.handleMessage({
+        seq: requestSeq,
+        type: 'request',
+        command,
+        arguments: arguments_,
+      })
+      const response = messages.find(
+        (message) =>
+          'request_seq' in message && message.request_seq === requestSeq,
+      )
+      assert.ok(response && 'request_seq' in response)
+      return response
+    }
+    adapter.select(
+      adaptedStop.debuggerSnapshot,
+      'Recorded script stop',
+      undefined,
+      adaptedStop.facts.map((fact) => ({
+        path: fact.path,
+        mode: fact.mode,
+        display: fact.display,
+      })),
+    )
+    request('configurationDone')
+    const topFrame = request('stackTrace', { threadId: 1 }).body.stackFrames[0]
+    const recordedScope = request('scopes', {
+      frameId: topFrame.id,
+    }).body.scopes.find(
+      (scope: DebugProtocol.Scope) => scope.name === 'Recorded inspections',
+    )
+    assert.ok(recordedScope)
+    const vars = request('variables', {
+      variablesReference: recordedScope.variablesReference,
+    }).body.variables
+    assert.deepEqual(vars, [
+      {
+        name: 'result',
+        value: '42',
+        type: undefined,
+        variablesReference: 0,
+      },
+    ])
+  }
+})
+
+// Value: protects=[P1]/[P3] bunScriptHold expressions reject prototype-polluted / non-null-prototype hold objects, matchPromotedGateDeclaredStop treats NaN column as ambiguous, and bootstrapMaskForms expands symlinked, relative, and lowercase percent-encoded forms; fails_when=prototype pollution spoofs hold or NaN column mismatches or relative/lowercase bootstrap paths leak; seam=unit contracts; no_claim=Bun runtime
+test('[P1] hold expressions reject prototype pollution, NaN frame column fails closed, and bootstrapMaskForms covers symlink/relative/lowercase forms', () => {
+  // Arrange
+  const token = 'a'.repeat(32)
+  const key = bunScriptHoldGlobalName(token)
+
+  // Act / Assert — prototype-polluted and non-null-prototype hold objects are rejected by both expressions.
+  const pollutedReached = runInNewContext(
+    `(() => { Object.prototype[${JSON.stringify(key)}] = { reached: true }; return (${bunScriptHoldReachedExpression(token)}); })()`,
+    {},
+  )
+  assert.equal(pollutedReached, false)
+
+  const plainObjectHoldRelease = runInNewContext(
+    `(() => { globalThis[${JSON.stringify(key)}] = { reached: true, release: () => true }; return (${bunScriptHoldReleaseExpression(token, '/repo')}); })()`,
+    { process: { cwd: () => '/repo' } },
+  )
+  assert.equal(plainObjectHoldRelease, false)
+
+  const nullProtoHoldRelease = runInNewContext(
+    `(() => { const h = Object.create(null); h.reached = true; h.release = () => true; globalThis[${JSON.stringify(key)}] = Object.freeze(h); return (${bunScriptHoldReleaseExpression(token, '/repo')}); })()`,
+    { process: { cwd: () => '/repo' } },
+  )
+  assert.equal(nullProtoHoldRelease, true)
+
+  // NaN column fails closed as ambiguous instead of falling through as 'none'.
+  const nanPromotion = matchPromotedGateDeclaredStop(
+    { source: { path: '/repo/src/a.ts' }, line: 5, column: Number.NaN },
+    [{ declaredStopIndex: 0, file: '/repo/src/a.ts', line: 5, column: 3 }],
+  )
+  assert.deepEqual(nanPromotion, { kind: 'ambiguous' })
+
+  // bootstrapMaskForms includes raw, macOS /private alias, uppercase+lowercase percent escapes, and relative paths.
+  const nonAsciiPath = '/var/folders/村上/ext/dist/bunScriptBootstrap.mjs'
+  const forms = bootstrapMaskForms(
+    nonAsciiPath,
+    '/var/folders/workspace',
+    '/var/folders/workspace/pkg',
+  )
+  assert.ok(forms.includes(nonAsciiPath))
+  assert.ok(
+    forms.includes('/private/var/folders/村上/ext/dist/bunScriptBootstrap.mjs'),
+  )
+  assert.ok(forms.includes(pathToFileURL(nonAsciiPath).href))
+  assert.ok(
+    forms.some((form) => /%[0-9a-f]{2}/.test(form) && !/%[A-F]{2}/.test(form)),
+    'must include lowercase percent-encoded file:// form',
+  )
+  assert.ok(
+    forms.includes('../../村上/ext/dist/bunScriptBootstrap.mjs'),
+    'must include packageRoot-relative form',
+  )
 })

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
@@ -10,11 +13,13 @@ import type {
   NodeServerArmedStop,
   NodeServerDebugger,
   NodeServerDebuggerHandlers,
+  NodeServerDebuggerInput,
   NodeServerDebuggerPause,
   NodeServerStopTarget,
 } from '../nodeServerDebugger'
 import { createOwnedNodeScriptRun } from '../ownedNodeScriptRun'
 import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
+import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { ProcessOutputEvent } from '../utils/captureProcessOutput'
 import type { NodeServerExit } from '../utils/launchNodeServer'
@@ -27,6 +32,7 @@ import {
   editorHarness,
   STOP_FILE,
 } from './utils/nodeServerEditorHarness'
+import { removeTestFolder } from './utils/removeTestFolder'
 
 const WORKSPACE = '/repo-bun-script-test'
 const ENTRY_FILE = `${WORKSPACE}/scripts/run.ts`
@@ -68,14 +74,18 @@ function nextPauseOf(debug: NodeServerDebugger) {
   }
 }
 
-/** Fake CDP proxy connection that answers Bun script hold/gate requests and lets tests emit `Debugger.paused`. */
+/** Fake CDP proxy connection that answers Bun script hold/gate requests and lets tests emit `Debugger.paused` or `Debugger.resumed`. */
 function createScriptedGateCdp(
   options: {
     workingFolder?: string
     releaseResult?: unknown
     gateIds?: string[]
     failRemoveId?: string
-    onReleaseSent?: (emitPaused: (hitBreakpoints?: string[]) => void) => void
+    failReleaseWithDisconnect?: boolean
+    onReleaseSent?: (
+      emitPaused: (hitBreakpoints?: string[]) => void,
+      emitResumed: () => void,
+    ) => void
   } = {},
 ) {
   const listeners = new Map<string, Set<(params: unknown) => void>>()
@@ -87,11 +97,18 @@ function createScriptedGateCdp(
     for (const listener of listeners.get('Debugger.paused') ?? [])
       listener({ reason: 'other', hitBreakpoints })
   }
+  const emitResumed = (): void => {
+    for (const listener of listeners.get('Debugger.resumed') ?? []) listener({})
+  }
   return {
     requests,
     emitPaused,
+    emitResumed,
     isClosed: () => closed,
     cdp: {
+      get closed(): boolean {
+        return closed
+      },
       subscribe: async (events: string[]): Promise<void> => {
         requests.push({ method: 'JsDebug.subscribe', params: { events } })
       },
@@ -120,14 +137,21 @@ function createScriptedGateCdp(
           const expression = String(
             (params as { expression?: string })?.expression ?? '',
           )
-          if (expression.includes('?.reached === true'))
+          if (
+            expression.includes("Object.hasOwn(hold, 'reached')") ||
+            expression.includes('?.reached === true')
+          )
             return { result: { value: true } }
           if (expression === 'process.cwd()')
             return {
               result: { value: options.workingFolder ?? EDITOR_WORKSPACE },
             }
           if (expression.includes('hold.release()')) {
-            options.onReleaseSent?.(emitPaused)
+            if (options.failReleaseWithDisconnect) {
+              closed = true
+              throw new Error('CDP disconnected while releasing hold')
+            }
+            options.onReleaseSent?.(emitPaused, emitResumed)
             return {
               result: {
                 value:
@@ -147,26 +171,57 @@ function createScriptedGateCdp(
 /** Builds an in-memory `OwnedNodeScriptRun` configured with `loader: "bun"` and customizable gate/arm/exit hooks. */
 function createBunScriptRunHarness(
   options: {
+    workspace?: string
+    entryFile?: string
+    entryRelative?: string
+    stopRelative?: string
+    stopFile?: string
+    stopLine?: number
+    stopColumn?: number
+    citedSources?: Array<{
+      path: string
+      hash: string
+      text: string
+      lineCount: number
+    }>
     args?: string[]
     prepareGate?: (input: {
       holdToken: string
       entryFile: string
       stopFiles: string[]
       signal: AbortSignal
+      beforeHoldRelease?: (signal: AbortSignal) => Promise<void>
       onHoldReleaseDispatched: () => void
+      onHoldReleaseNotExecuted?: () => void
+      onGatePaused?: () => void
     }) => Promise<BunScriptGateOutcome>
     armStops?: (
       stops: NodeServerStopTarget[],
       signal: AbortSignal,
     ) => Promise<NodeServerArmedStop[]>
     currentlyBoundStops?: () => NodeServerArmedStop[]
-    releaseGate?: (signal: AbortSignal) => Promise<void>
+    releaseGate?: (
+      signal: AbortSignal,
+      options?: { onBeforeRelease?: () => void },
+    ) => Promise<void>
     resolveStopsImpl?: () => Promise<NodeServerStopTarget[]>
     readProcessStartImpl?: () => Promise<string | undefined>
+    readProcessCwdImpl?: () => Promise<string | undefined>
+    rememberProcessImpl?: () => Promise<void>
+    createDebuggerImpl?: (input: NodeServerDebuggerInput) => NodeServerDebugger
+    failCloseOnce?: boolean
   } = {},
 ) {
+  const workspace = options.workspace ?? WORKSPACE
+  const entryRelative = options.entryRelative ?? 'scripts/run.ts'
+  const entryFile = options.entryFile ?? `${workspace}/${entryRelative}`
+  const stopRelative = options.stopRelative ?? entryRelative
+  const stopFile = options.stopFile ?? `${workspace}/${stopRelative}`
+  const stopLine = options.stopLine ?? 5
+  const stopColumn = options.stopColumn ?? 1
   const order: string[] = []
   const events: Array<{ type: string; detail: unknown }> = []
+  const closeOptions: Array<{ retried?: boolean }> = []
   const clock = createManualClock()
   const history = fakeScriptHistory(order)
   const exitEvent = defer<NodeServerExit>()
@@ -182,6 +237,7 @@ function createBunScriptRunHarness(
   let readStartCalls = 0
   let rememberCalls = 0
   let forgetCalls = 0
+  let closeFailedOnce = false
 
   const configuration: NodeScriptConfiguration = {
     version: 1,
@@ -193,35 +249,35 @@ function createBunScriptRunHarness(
       anchorIndex: 0,
     },
     packageRoot: '.',
-    entry: 'scripts/run.ts',
+    entry: entryRelative,
     loader: 'bun',
     ...(options.args ? { args: options.args } : {}),
     source: {
-      path: 'scripts/run.ts',
+      path: stopRelative,
       hash: VALID_HASH,
-      line: 5,
-      column: 1,
+      line: stopLine,
+      column: stopColumn,
     },
     inspections: [{ path: 'result', mode: 'value', required: true }],
   }
 
   const defaultStop: NodeServerStopTarget = {
     declaredStopIndex: 0,
-    path: 'scripts/run.ts',
-    file: ENTRY_FILE,
-    line: 5,
-    column: 1,
+    path: stopRelative,
+    file: stopFile,
+    line: stopLine,
+    column: stopColumn,
     hash: VALID_HASH,
     inspections: [{ path: 'result', mode: 'value', required: true }],
   }
 
   const run = createOwnedNodeScriptRun({
-    workspace: WORKSPACE,
+    workspace,
     configuration,
     runId: 'bun-script-run-1',
-    citedSources: [
+    citedSources: options.citedSources ?? [
       {
-        path: 'scripts/run.ts',
+        path: entryRelative,
         hash: VALID_HASH,
         text: 'const result = 1\n',
         lineCount: 1,
@@ -244,8 +300,8 @@ function createBunScriptRunHarness(
       resolveStops: async () =>
         options.resolveStopsImpl ? options.resolveStopsImpl() : [defaultStop],
       resolveLaunch: async () => ({
-        packageRoot: WORKSPACE,
-        entry: ENTRY_FILE,
+        packageRoot: workspace,
+        entry: entryFile,
         loader: {
           kind: 'bun',
           executable: '/Users/learner/.bun/bin/bun',
@@ -253,22 +309,25 @@ function createBunScriptRunHarness(
           bootstrap: BUN_SCRIPT_BOOTSTRAP,
         },
       }),
-      createDebugger: () => {
+      createDebugger: (input) => {
+        if (options.createDebuggerImpl) return options.createDebuggerImpl(input)
         const fakeDebugger: NodeServerDebugger = {
           assertSourcesUnchanged: () => undefined,
-          attach: async (input) => {
+          attach: async (attachInput) => {
             order.push(
-              `attach:${input.runtime}:${Boolean(input.bunScriptMode)}`,
+              `attach:${attachInput.runtime}:${Boolean(attachInput.bunScriptMode)}`,
             )
           },
           subscribe: (handlers) => {
             debugHandlers = handlers
             return { dispose: () => undefined }
           },
-          prepareBunScriptGate: async (input) => {
+          prepareBunScriptGate: async (gateInput) => {
             order.push('prepareBunScriptGate')
-            if (options.prepareGate) return options.prepareGate(input)
-            input.onHoldReleaseDispatched()
+            if (options.prepareGate) return options.prepareGate(gateInput)
+            await gateInput.beforeHoldRelease?.(gateInput.signal)
+            gateInput.onHoldReleaseDispatched()
+            gateInput.onGatePaused?.()
             return { outcome: 'paused' }
           },
           armStops: async (stops, signal) => {
@@ -283,20 +342,24 @@ function createBunScriptRunHarness(
           currentlyBoundStops: () =>
             options.currentlyBoundStops
               ? options.currentlyBoundStops()
-              : [{ declaredStopIndex: 0, boundLine: 5 }],
+              : [{ declaredStopIndex: 0, boundLine: stopLine }],
           releaseEntry: async () => {
             order.push('releaseEntry')
           },
-          releaseBunScriptGate: async (signal) => {
+          releaseBunScriptGate: async (signal, gateOptions) => {
             order.push('releaseBunScriptGate')
-            if (options.releaseGate) await options.releaseGate(signal)
+            if (options.releaseGate) {
+              await options.releaseGate(signal, gateOptions)
+              return
+            }
+            gateOptions?.onBeforeRelease?.()
           },
           setRequestWindow: (open) => {
             order.push(`window:${open}`)
           },
           capture: async () => ({
-            path: 'scripts/run.ts',
-            line: 5,
+            path: stopRelative,
+            line: stopLine,
             sourceHash: VALID_HASH,
             frameName: `run(${String(launchRequest?.bunScriptHoldToken ?? '')} ${BUN_SCRIPT_BOOTSTRAP})`,
             facts: [
@@ -312,13 +375,13 @@ function createBunScriptRunHarness(
               frames: [
                 {
                   name: `fn_${String(launchRequest?.bunScriptHoldToken ?? '')}`,
-                  line: 5,
-                  column: 1,
+                  line: stopLine,
+                  column: stopColumn,
                   source: {
-                    name: 'scripts/run.ts',
+                    name: stopRelative,
                     text: 'const result = 1\n',
                     hash: VALID_HASH,
-                    line: 5,
+                    line: stopLine,
                   },
                   scopes: [{ name: 'Closure', variables: [] }],
                 },
@@ -354,7 +417,12 @@ function createBunScriptRunHarness(
           waitForExit: async () => closeFact,
           exitedEvent: () => exitFact,
           whenExitEvent: () => exitEvent.promise,
-          close: async (detach) => {
+          close: async (detach, closeInput) => {
+            closeOptions.push({ retried: closeInput?.retried })
+            if (options.failCloseOnce && !closeFailedOnce) {
+              closeFailedOnce = true
+              throw new Error('simulated close failure')
+            }
             if (detach) await detach()
             order.push('close')
             groupAlive = false
@@ -374,11 +442,13 @@ function createBunScriptRunHarness(
           ? options.readProcessStartImpl()
           : 'Sat Dec 19 07:00:00 2026'
       },
-      readProcessCwd: async () => WORKSPACE,
+      readProcessCwd: async () =>
+        options.readProcessCwdImpl ? options.readProcessCwdImpl() : workspace,
       readListeningPorts: async () => [],
       rememberProcess: async () => {
         rememberCalls += 1
         order.push('rememberProcess')
+        if (options.rememberProcessImpl) await options.rememberProcessImpl()
       },
       forgetProcess: async () => {
         forgetCalls += 1
@@ -391,6 +461,7 @@ function createBunScriptRunHarness(
     run,
     order,
     events,
+    closeOptions,
     clock,
     history,
     launchRequest: () => launchRequest,
@@ -432,7 +503,10 @@ test('[P0] stop during a stalled Bun script gate kills the owned process group p
   await gateEntered.promise
 
   // Act
-  await harness.run.stop()
+  const stopping = harness.run.stop()
+  await new Promise((resolve) => setImmediate(resolve))
+  harness.clock.advance(25)
+  await stopping
 
   // Assert
   assert.ok(harness.order.includes('signal:SIGKILL'))
@@ -460,7 +534,10 @@ test('[P0] stop during readProcessStart never writes a late orphan record after 
   await readEntered.promise
 
   // Act
-  await harness.run.stop()
+  const stopping = harness.run.stop()
+  await new Promise((resolve) => setImmediate(resolve))
+  harness.clock.advance(25)
+  await stopping
   startRead.resolve('Sat Dec 19 07:00:00 2026')
   await preparing
 
@@ -1157,8 +1234,689 @@ test('[P1] post-spawn revalidation refusal upgrades sideEffects to unknown and m
   assert.ok(failure instanceof StudyError)
   assert.equal(failure.code, 'NODE_SCRIPT_SOURCE_REFUSED')
   assert.equal(failure.details?.sideEffects, 'unknown')
+  assert.match(
+    failure.recoveryOverride ?? '',
+    /already been spawned.*side effects are unknown/i,
+  )
   assert.equal(
     failure.message.includes(pathToFileURL(BUN_SCRIPT_BOOTSTRAP).href),
     false,
   )
+})
+
+// ---------------------------------------------------------------- Ship Pass 1 regression tests
+
+// Value: protects=[P1] pre-kill SIGKILL during stalled preparation marks server.close as retried: true so recycled PGIDs are always confirmed before any further signal; fails_when=server.close runs with retried: false after a pre-kill; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=OS PGID reuse
+test('[P1] pre-kill SIGKILL during stalled preparation passes retried: true to server.close', async () => {
+  // Arrange
+  const gateEntered = defer<void>()
+  const harness = createBunScriptRunHarness({
+    prepareGate: async () => {
+      gateEntered.resolve()
+      return await new Promise<BunScriptGateOutcome>(() => undefined)
+    },
+  })
+  const preparing = harness.run.prepare().catch(() => undefined)
+  await gateEntered.promise
+
+  // Act
+  const stopping = harness.run.stop()
+  await new Promise((resolve) => setImmediate(resolve))
+  harness.clock.advance(25)
+  await stopping
+
+  // Assert
+  assert.equal(harness.closeOptions[0]?.retried, true)
+  void preparing
+})
+
+// Value: protects=[P1] Bun stop binding recheck immediately before gate release refuses continuation if a breakpoint was withdrawn after armStops; fails_when=gate releases with an unbound declared stop; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=js-debug withdrawal events
+test('[P1] Bun gate release rechecks stop bindings after final source revalidation and refuses withdrawn stops', async () => {
+  // Arrange
+  let boundReadCount = 0
+  const harness = createBunScriptRunHarness({
+    currentlyBoundStops: () => {
+      boundReadCount += 1
+      // Call 1 inside armStopsAtBunScriptGate succeeds; Call 2 inside releaseBunScriptGate's onBeforeRelease sees the stop withdrawn.
+      return boundReadCount === 1
+        ? [{ declaredStopIndex: 0, boundLine: 5 }]
+        : []
+    },
+  })
+
+  // Act
+  const failure = await harness.run.prepare().catch((error: unknown) => error)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'RUNTIME_FAILED')
+  assert.match(failure.message, /did not bind on Bun/)
+  assert.equal(harness.order.includes('window:true'), false)
+})
+
+// Value: protects=[P1] closed cited entry file hash drift (even when all declared stops live in an imported helper) is refused with SOURCE_CHANGED before releasing the Bun hold; fails_when=entry file edits slip past resolveStops; seam=OwnedNodeScriptRun + real disk entry file; no_claim=fs.watch
+test('[P1] closed entry disk hash drift is refused with SOURCE_CHANGED before hold release even when stops live in helper', async (context) => {
+  // Arrange
+  const tempWs = await mkdtemp(join(tmpdir(), 'codebook-bun-entry-drift-'))
+  context.after(() => removeTestFolder(tempWs))
+  const entryPath = join(tempWs, 'entry.ts')
+  const helperPath = join(tempWs, 'helper.ts')
+  const originalEntry = 'import { compute } from "./helper"\ncompute()\n'
+  const helperText = 'export function compute() { return 1 }\n'
+  await writeFile(entryPath, originalEntry)
+  await writeFile(helperPath, helperText)
+  let holdDispatched = false
+  let revalidatedCount = 0
+  const harness = createBunScriptRunHarness({
+    workspace: tempWs,
+    entryRelative: 'entry.ts',
+    entryFile: entryPath,
+    stopRelative: 'helper.ts',
+    stopFile: helperPath,
+    citedSources: [
+      {
+        path: 'entry.ts',
+        hash: sha256(originalEntry),
+        text: originalEntry,
+        lineCount: 2,
+      },
+      {
+        path: 'helper.ts',
+        hash: VALID_HASH,
+        text: helperText,
+        lineCount: 1,
+      },
+    ],
+    resolveStopsImpl: async () => {
+      revalidatedCount += 1
+      // After initial launch resolution, overwrite closed entry.ts on disk before beforeHoldRelease revalidates.
+      if (revalidatedCount === 3)
+        await writeFile(entryPath, 'console.log("MODIFIED_ENTRY")\n')
+      return [
+        {
+          declaredStopIndex: 0,
+          path: 'helper.ts',
+          file: helperPath,
+          line: 1,
+          column: 1,
+          hash: VALID_HASH,
+          inspections: [{ path: 'result', mode: 'value', required: true }],
+        },
+      ]
+    },
+    prepareGate: async (input) => {
+      await input.beforeHoldRelease?.(input.signal)
+      holdDispatched = true
+      input.onHoldReleaseDispatched()
+      return { outcome: 'paused' }
+    },
+  })
+
+  // Act
+  const failure = await harness.run.prepare().catch((error: unknown) => error)
+
+  // Assert
+  assert.ok(failure instanceof StudyError)
+  assert.equal(failure.code, 'SOURCE_CHANGED')
+  assert.match(failure.message, /entry\.ts changed on disk/)
+  assert.equal(holdDispatched, false)
+})
+
+// Value: protects=[P1] VscodeNodeServerDebugger rejects releaseBunScriptGate after DAP terminated event marks boundSessionEnded() true (before editor termination notification arrives); fails_when=terminated session promotes a stale pause; seam=VscodeNodeServerDebugger + editorHarness; no_claim=VS Code termination event ordering
+test('[P1] VscodeNodeServerDebugger refuses releaseBunScriptGate after DAP terminated event marks boundSessionEnded true', async () => {
+  // Arrange
+  let editorRef: Awaited<ReturnType<typeof editorHarness>> | undefined
+  const fakeCdp = createScriptedGateCdp({
+    onReleaseSent: (emitPaused) => {
+      queueMicrotask(() => {
+        emitPaused(['cdp-gate-1'])
+        editorRef?.adapter.stop(
+          'breakpoint',
+          undefined,
+          { file: STOP_FILE, line: 14, column: 3 },
+          1,
+        )
+      })
+    },
+  })
+  const editor = await editorHarness({
+    noAutomaticStop: true,
+    noEntryPause: true,
+    cdp: fakeCdp.cdp,
+  })
+  editorRef = editor
+  const { debug } = editor.createDebugger(TWO_STOPS)
+  await debug.attach({
+    endpoint: 'ws://127.0.0.1:9229/gate-terminated',
+    packageRoot: EDITOR_WORKSPACE,
+    pid: 4242,
+    processGroup: 4242,
+    runtime: 'bun',
+    bunScriptMode: true,
+    signal: AbortSignal.timeout(5_000),
+  })
+  await debug.prepareBunScriptGate!({
+    holdToken: VALID_HOLD_TOKEN,
+    entryFile: STOP_FILE,
+    stopFiles: [STOP_FILE],
+    signal: AbortSignal.timeout(5_000),
+    onHoldReleaseDispatched: () => undefined,
+  })
+  // Simulate DAP `terminated` event before editor's separate onDidTerminateDebugSession fires.
+  editor.adapter.terminated()
+  assert.equal(debug.boundSessionEnded?.(), true)
+
+  // Act / Assert
+  await assert.rejects(
+    debug.releaseBunScriptGate!(AbortSignal.timeout(5_000)),
+    /debug session already ended/,
+  )
+  assert.equal(
+    editor.requests.some((request) => request.command === 'continue'),
+    false,
+  )
+  await debug.release()
+})
+
+// Value: protects=[P1] slow startDebugging (>25 ms) retains tracker until pending attach settles so stop() stops the late-created session cleanly; fails_when=releaseOwned disposes tracker early and leaks the late pwa-node session; seam=VscodeNodeServerDebugger + editorHarness; no_claim=VS Code internal startDebugging queue
+test('[P1] VscodeNodeServerDebugger retains tracker while startDebugging is pending and stops late session on release', async () => {
+  // Arrange
+  const startGate = defer<void>()
+  const editor = await editorHarness({
+    noAutomaticStop: true,
+    noEntryPause: true,
+    startDebuggingGate: startGate.promise,
+  })
+  const { debug } = editor.createDebugger(TWO_STOPS)
+  const attachAbort = new AbortController()
+  const attaching = debug
+    .attach({
+      endpoint: 'ws://127.0.0.1:9229/slow-attach',
+      packageRoot: EDITOR_WORKSPACE,
+      pid: 4242,
+      processGroup: 4242,
+      runtime: 'bun',
+      bunScriptMode: true,
+      signal: attachAbort.signal,
+    })
+    .catch((error: unknown) => error)
+
+  // Act — release() completes while startDebugging is still pending, then startDebugging resolves and creates the late session.
+  attachAbort.abort()
+  await debug.release()
+  startGate.resolve()
+  const attachError = await attaching
+
+  // Assert — attach rejected cleanly and the late session was immediately stopped.
+  assert.ok(attachError instanceof Error)
+  assert.ok(editor.stoppedSessionIds.length >= 1)
+})
+
+// Value: protects=[P1]/[P2] external stop() arriving during armStopsAtBunScriptGate or releaseBunScriptGate ends cleanly as state stopped with end.kind stopped and NO spurious RUNTIME_FAILED; fails_when=preserveBunPreparationError records abort as RUNTIME_FAILED; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=OS SIGKILL
+test('[P1] external stop during Bun gate arming ends cleanly as stopped without spurious RUNTIME_FAILED', async () => {
+  // Arrange
+  const armEntered = defer<void>()
+  const harness = createBunScriptRunHarness({
+    armStops: async (_stops, signal) => {
+      armEntered.resolve()
+      return await new Promise<NodeServerArmedStop[]>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), {
+          once: true,
+        })
+      })
+    },
+  })
+  const preparing = harness.run.prepare().catch((error: unknown) => error)
+  await armEntered.promise
+
+  // Act
+  const stopping = harness.run.stop()
+  await new Promise((resolve) => setImmediate(resolve))
+  harness.clock.advance(25)
+  await stopping
+  await preparing
+
+  // Assert
+  const view = harness.run.view()
+  assert.equal(view.state, 'stopped')
+  assert.equal(view.runFailure, undefined)
+  assert.equal(view.end?.kind, 'stopped')
+  assert.equal(
+    harness.events.some((event) => event.type === 'node-server.failure'),
+    false,
+  )
+})
+
+// Value: protects=[P2] Bun gate arming pause suspends the 60 s running-time clock so a 30 s arming delay does not steal execution budget after release; fails_when=runningTime counts during gate arming; seam=OwnedNodeScriptRun + manual clock; no_claim=wall-clock timers
+test('[P2] Bun gate pause excludes arming duration from the 60 s running-time execution budget', async () => {
+  // Arrange
+  const armEntered = defer<void>()
+  const armRelease = defer<void>()
+  const harness = createBunScriptRunHarness({
+    armStops: async (stops) => {
+      armEntered.resolve()
+      await armRelease.promise
+      return stops.map((stop) => ({
+        declaredStopIndex: stop.declaredStopIndex,
+        breakpointId: 100,
+        boundLine: stop.line,
+      }))
+    },
+  })
+  const preparing = harness.run.prepare()
+  await armEntered.promise
+
+  // Act — spend 35 s paused at the Bun entry gate while arming, then release and run 50 s of script execution.
+  harness.clock.advance(35_000)
+  armRelease.resolve()
+  await preparing
+  harness.clock.advance(50_000)
+
+  // Assert — still running at 50 s of post-release execution (35 s gate delay did NOT count against 60 s budget).
+  assert.equal(harness.run.view().state, 'running')
+  harness.clock.advance(11_000)
+  await waitUntil(
+    () => (harness.run.view().end ? true : undefined),
+    'running-time limit at 60 s execution',
+    2_000,
+    AbortSignal.timeout(2_000),
+  )
+  assert.equal(harness.run.view().end?.kind, 'limit')
+  assert.equal(harness.run.view().end?.limit, 'running-time')
+})
+
+// Value: protects=[P2] zero-arg Bun runs do not attach knownValues (avoiding 1 s output buffering timestamp skew across breakpoints) while still passing bunScriptHoldToken for streaming fixedValues; fails_when=knownValues is set on zero-arg Bun launches; seam=OwnedNodeScriptRun launch request; no_claim=captureProcessOutput timers
+test('[P2] zero-arg Bun runs omit knownValues output buffering while keeping bunScriptHoldToken and dropInspectorLines', async () => {
+  // Arrange
+  const harness = createBunScriptRunHarness()
+
+  // Act
+  await harness.run.prepare()
+  const request = harness.launchRequest()
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(request?.knownValues, undefined)
+  assert.match(String(request?.bunScriptHoldToken ?? ''), /^[0-9a-f]{32}$/)
+  assert.equal(request?.dropInspectorLines, true)
+})
+
+// Value: protects=[P1] heldPause.path and node-server.learner-paused.path mask synthetic sourceURL exfiltration of CLI args or bunScriptHoldToken while keeping cited repository paths intact; fails_when=raw arg or hold token leaks via sourceURL; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=V8 sourceURL parsing
+test('[P1] heldPause.path and learner-paused event mask synthetic sourceURL secrets while preserving cited repository paths', async () => {
+  // Arrange
+  const secretArg = 'top-secret-arg-val'
+  const harness = createBunScriptRunHarness({ args: ['--token', secretArg] })
+  await harness.run.prepare()
+  const holdToken = String(harness.launchRequest()?.bunScriptHoldToken ?? '')
+
+  // Act — emit a learner pause on a synthetic sourceURL carrying both secretArg and holdToken, then one on a cited path.
+  harness.handlers()?.onPause({
+    token: 10,
+    sessionId: 's1',
+    threadId: 1,
+    reason: 'debugger statement',
+    location: { path: `eval-${secretArg}-${holdToken}.js`, line: 1 },
+  })
+  const leakedView = harness.run.view()
+  harness.handlers()?.onResume(10)
+  harness.handlers()?.onPause({
+    token: 11,
+    sessionId: 's1',
+    threadId: 1,
+    reason: 'breakpoint',
+    location: { path: 'scripts/run.ts', line: 5 },
+  })
+  const citedView = harness.run.view()
+  await harness.run.stop()
+
+  // Assert
+  assert.equal(leakedView.heldPause?.path?.includes(secretArg), false)
+  assert.equal(leakedView.heldPause?.path?.includes(holdToken), false)
+  assert.equal(citedView.heldPause?.path, 'scripts/run.ts')
+  const learnerEvents = harness.events.filter(
+    (event) => event.type === 'node-server.learner-paused',
+  )
+  assert.equal(JSON.stringify(learnerEvents).includes(secretArg), false)
+  assert.equal(JSON.stringify(learnerEvents).includes(holdToken), false)
+})
+
+// Value: protects=[P1] OS working-folder mismatch via readProcessCwd refuses Bun hold release even if JS process.cwd() is spoofed, and finishBunScriptNaturalExitAfterHold revalidates sources before accepting a clean exit; fails_when=spoofed process.cwd() or TOCTOU symlink swap completes cleanly; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=OS lsof/procfs
+test('[P1] OS cwd mismatch refuses hold release and early natural exit revalidates sources before completing', async () => {
+  // Arrange — Case 1: OS cwd moved outside packageRoot before hold release.
+  let holdDispatched = false
+  const cwdHarness = createBunScriptRunHarness({
+    readProcessCwdImpl: async () => '/outside/tampered-dir',
+    prepareGate: async (input) => {
+      await input.beforeHoldRelease?.(input.signal)
+      holdDispatched = true
+      input.onHoldReleaseDispatched()
+      return { outcome: 'paused' }
+    },
+  })
+
+  // Act / Assert — Case 1
+  const cwdFailure = await cwdHarness.run
+    .prepare()
+    .catch((error: unknown) => error)
+  assert.ok(cwdFailure instanceof StudyError)
+  assert.equal(cwdFailure.code, 'RUNTIME_FAILED')
+  assert.match(cwdFailure.message, /working folder moved/)
+  assert.equal(holdDispatched, false)
+
+  // Arrange — Case 2: script exits immediately after hold release, but entry escaped package on disk before finishBunScriptNaturalExitAfterHold revalidation.
+  let stopResolves = 0
+  let endedHarnessRef: ReturnType<typeof createBunScriptRunHarness> | undefined
+  const endedHarness = createBunScriptRunHarness({
+    resolveStopsImpl: async () => {
+      stopResolves += 1
+      // Call 1: pre-confirm; Call 2: post-confirm; Call 3: pre-gate; Call 4: beforeHoldRelease; Call 5: finishBunScriptNaturalExitAfterHold.
+      if (stopResolves >= 5)
+        throw new StudyError(
+          'NODE_SCRIPT_SOURCE_REFUSED',
+          'entry symlink escaped packageRoot',
+          undefined,
+          undefined,
+          undefined,
+          { reason: 'outside-package', sideEffects: 'none' },
+        )
+      return [
+        {
+          declaredStopIndex: 0,
+          path: 'scripts/run.ts',
+          file: ENTRY_FILE,
+          line: 5,
+          column: 1,
+          hash: VALID_HASH,
+          inspections: [{ path: 'result', mode: 'value', required: true }],
+        },
+      ]
+    },
+    prepareGate: async (input) => {
+      await input.beforeHoldRelease?.(input.signal)
+      input.onHoldReleaseDispatched()
+      endedHarnessRef?.exits({ exitCode: 0, signal: null })
+      return { outcome: 'ended' }
+    },
+  })
+  endedHarnessRef = endedHarness
+
+  // Act / Assert — Case 2: rejected with NODE_SCRIPT_SOURCE_REFUSED (sideEffects: unknown), NOT swallowed as a clean exit.
+  const swapFailure = await endedHarness.run
+    .prepare()
+    .catch((error: unknown) => error)
+  assert.ok(swapFailure instanceof StudyError)
+  assert.equal(swapFailure.code, 'NODE_SCRIPT_SOURCE_REFUSED')
+  assert.equal(swapFailure.details?.sideEffects, 'unknown')
+})
+
+// Value: protects=[P2] stop() arriving during rememberProcess does NOT prematurely delete the orphan record if process teardown fails; fails_when=rememberLaunchedProcess deletes the record while process cleanup failed; seam=OwnedNodeScriptRun + NodeProcessRun; no_claim=Memento storage
+test('[P2] stop during rememberProcess keeps orphan record when process close fails', async () => {
+  // Arrange
+  const rememberEntered = defer<void>()
+  const rememberRelease = defer<void>()
+  const harness = createBunScriptRunHarness({
+    failCloseOnce: true,
+    rememberProcessImpl: async () => {
+      rememberEntered.resolve()
+      await rememberRelease.promise
+    },
+  })
+  const preparing = harness.run.prepare().catch(() => undefined)
+  await rememberEntered.promise
+
+  // Act — stop fails because close() throws; rememberProcess finishes while stop failed.
+  const stopping = harness.run.stop().catch((error: unknown) => error)
+  await new Promise((resolve) => setImmediate(resolve))
+  harness.clock.advance(25)
+  const stopError = await stopping
+  rememberRelease.resolve()
+  await preparing
+
+  // Assert — forgetProcess was NOT called because teardown did not succeed.
+  assert.ok(stopError instanceof StudyError)
+  assert.equal(harness.counts().rememberCalls, 1)
+  assert.equal(harness.counts().forgetCalls, 0)
+})
+
+// Value: protects=[P1]/[P2] VscodeNodeServerDebugger handles Debugger.resumed failing closed, cdp.closed fast disconnect returning ended, !supportsSingleThreadExecution holding when another thread is paused, and integrated OwnedNodeScriptRun promoted gate stop capture + continue; fails_when=any of these real-debugger paths breaks; seam=OwnedNodeScriptRun + VscodeNodeServerDebugger + editorHarness; no_claim=VS Code UI rendering
+test('[P1] VscodeNodeServerDebugger covers Debugger.resumed, fast CDP disconnect, !supportsSingleThreadExecution hold, and integrated promoted-gate capture/continue', async () => {
+  // Case 1: CDP Debugger.resumed before pause inspection fails closed (non-gate pause held, no continue).
+  {
+    let editorRef: Awaited<ReturnType<typeof editorHarness>> | undefined
+    const fakeCdp = createScriptedGateCdp({
+      onReleaseSent: (emitPaused, emitResumed) => {
+        queueMicrotask(() => {
+          emitPaused(['cdp-gate-1'])
+          emitResumed()
+          editorRef?.adapter.stop(
+            'breakpoint',
+            undefined,
+            { file: STOP_FILE, line: 1, column: 1 },
+            1,
+          )
+        })
+      },
+    })
+    const editor = await editorHarness({
+      noAutomaticStop: true,
+      noEntryPause: true,
+      cdp: fakeCdp.cdp,
+    })
+    editorRef = editor
+    const { debug } = editor.createDebugger(TWO_STOPS)
+    await debug.attach({
+      endpoint: 'ws://127.0.0.1:9229/gate-resumed',
+      packageRoot: EDITOR_WORKSPACE,
+      pid: 4242,
+      processGroup: 4242,
+      runtime: 'bun',
+      bunScriptMode: true,
+      signal: AbortSignal.timeout(5_000),
+    })
+    await debug.prepareBunScriptGate!({
+      holdToken: VALID_HOLD_TOKEN,
+      entryFile: STOP_FILE,
+      stopFiles: [STOP_FILE],
+      signal: AbortSignal.timeout(5_000),
+      onHoldReleaseDispatched: () => undefined,
+    })
+    await debug.releaseBunScriptGate!(AbortSignal.timeout(5_000))
+    assert.equal(
+      editor.requests.some((request) => request.command === 'continue'),
+      false,
+    )
+    await debug.release()
+  }
+
+  // Case 2: Fast CDP disconnect during hold release returns `{ outcome: 'ended' }`.
+  {
+    const fakeCdp = createScriptedGateCdp({ failReleaseWithDisconnect: true })
+    const editor = await editorHarness({
+      noAutomaticStop: true,
+      noEntryPause: true,
+      cdp: fakeCdp.cdp,
+    })
+    const { debug } = editor.createDebugger(TWO_STOPS)
+    await debug.attach({
+      endpoint: 'ws://127.0.0.1:9229/gate-disconnect',
+      packageRoot: EDITOR_WORKSPACE,
+      pid: 4242,
+      processGroup: 4242,
+      runtime: 'bun',
+      bunScriptMode: true,
+      signal: AbortSignal.timeout(5_000),
+    })
+    const outcome = await debug.prepareBunScriptGate!({
+      holdToken: VALID_HOLD_TOKEN,
+      entryFile: STOP_FILE,
+      stopFiles: [STOP_FILE],
+      signal: AbortSignal.timeout(5_000),
+      onHoldReleaseDispatched: () => undefined,
+    })
+    assert.deepEqual(plain(outcome), { outcome: 'ended' })
+    await debug.release()
+  }
+
+  // Case 3: !supportsSingleThreadExecution holds pure gate pause when another thread is paused instead of sending continue.
+  {
+    let editorRef: Awaited<ReturnType<typeof editorHarness>> | undefined
+    const fakeCdp = createScriptedGateCdp({
+      onReleaseSent: (emitPaused) => {
+        queueMicrotask(() => {
+          emitPaused(['cdp-gate-1'])
+          editorRef?.adapter.stop(
+            'breakpoint',
+            undefined,
+            { file: STOP_FILE, line: 1, column: 1 },
+            1,
+          )
+        })
+      },
+    })
+    const editor = await editorHarness({
+      noAutomaticStop: true,
+      noEntryPause: true,
+      supportsSingleThreadExecution: false,
+      cdp: fakeCdp.cdp,
+    })
+    editorRef = editor
+    const { debug } = editor.createDebugger(TWO_STOPS)
+    await debug.attach({
+      endpoint: 'ws://127.0.0.1:9229/gate-no-single-thread',
+      packageRoot: EDITOR_WORKSPACE,
+      pid: 4242,
+      processGroup: 4242,
+      runtime: 'bun',
+      bunScriptMode: true,
+      signal: AbortSignal.timeout(5_000),
+    })
+    await debug.prepareBunScriptGate!({
+      holdToken: VALID_HOLD_TOKEN,
+      entryFile: STOP_FILE,
+      stopFiles: [STOP_FILE],
+      signal: AbortSignal.timeout(5_000),
+      onHoldReleaseDispatched: () => undefined,
+    })
+    editor.adapter.stop(
+      'exception',
+      undefined,
+      { file: STOP_FILE, line: 50 },
+      2,
+    )
+    await debug.releaseBunScriptGate!(AbortSignal.timeout(5_000))
+    assert.equal(
+      editor.requests.some((request) => request.command === 'continue'),
+      false,
+    )
+    await debug.release()
+  }
+
+  // Case 4: Integrated OwnedNodeScriptRun + real VscodeNodeServerDebugger promotes gate pause at declared stop, captures it from real disk source, and continues it.
+  {
+    codebookStopLedger.reset()
+    const tempWs = await realpath(
+      await mkdtemp(join(tmpdir(), 'codebook-bun-integrated-')),
+    )
+    const realEntry = join(tempWs, 'run.ts')
+    const realText = Array.from({ length: 20 }, (_, i) =>
+      i === 13 ? '  const result = 42' : `// line ${i + 1}`,
+    ).join('\n')
+    const realHash = sha256(realText)
+    await writeFile(realEntry, realText)
+    try {
+      let editorRef: Awaited<ReturnType<typeof editorHarness>> | undefined
+      const fakeCdp = createScriptedGateCdp({
+        workingFolder: tempWs,
+        onReleaseSent: (emitPaused) => {
+          queueMicrotask(() => {
+            emitPaused(['cdp-gate-1'])
+            editorRef?.adapter.stop(
+              'breakpoint',
+              undefined,
+              { file: realEntry, line: 14, column: 3 },
+              1,
+            )
+          })
+        },
+      })
+      const editor = await editorHarness({
+        noAutomaticStop: true,
+        noEntryPause: true,
+        cdp: fakeCdp.cdp,
+        scriptedScopes: {
+          frameName: 'run',
+          scopes: [
+            { name: 'Closure', variablesReference: 10, expensive: false },
+          ],
+          variables: {
+            10: [
+              {
+                name: 'result',
+                value: '42',
+                type: 'number',
+                variablesReference: 0,
+              },
+            ],
+          },
+        },
+        evaluateAnswer: () => ({
+          result: '42',
+          type: 'number',
+          variablesReference: 0,
+        }),
+      })
+      editorRef = editor
+      const harness = createBunScriptRunHarness({
+        workspace: tempWs,
+        entryRelative: 'run.ts',
+        entryFile: realEntry,
+        stopRelative: 'run.ts',
+        stopFile: realEntry,
+        stopLine: 14,
+        stopColumn: 3,
+        citedSources: [
+          {
+            path: 'run.ts',
+            hash: realHash,
+            text: realText,
+            lineCount: 20,
+          },
+        ],
+        resolveStopsImpl: async () => [
+          {
+            declaredStopIndex: 0,
+            path: 'run.ts',
+            file: realEntry,
+            line: 14,
+            column: 3,
+            hash: realHash,
+            inspections: [{ path: 'result', mode: 'value', required: true }],
+          },
+        ],
+        createDebuggerImpl: (input) => editor.createDebuggerFor(input),
+      })
+
+      await harness.run.prepare()
+      await waitUntil(
+        () => (harness.run.view().pause ? true : undefined),
+        'integrated promoted gate pause captured',
+        2_000,
+        AbortSignal.timeout(2_000),
+      )
+      const pause = harness.run.view().pause!
+      assert.equal(pause.declaredStopIndex, 0)
+      assert.equal(harness.run.view().captures[0]?.facts['value:result'], '42')
+      await harness.run.continue({
+        sessionId: pause.sessionId,
+        threadId: pause.threadId,
+        generation: pause.generation,
+      })
+      assert.ok(
+        editor.requests.some((request) => request.command === 'continue'),
+      )
+      await harness.run.stop()
+    } finally {
+      await removeTestFolder(tempWs)
+    }
+  }
 })

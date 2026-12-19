@@ -610,6 +610,7 @@ class OwnedNodeServerRun implements NodeServerRuntime {
       processGroup,
       acceptedWithoutListener: true,
     })
+    this.core.signal.throwIfAborted()
     if (!verdict.owned) throw new StudyError(verdict.code, verdict.message)
     // A Bun launch arms its stops only now, with the server's files loaded and before any request.
     await this.core.armDeferredStops()

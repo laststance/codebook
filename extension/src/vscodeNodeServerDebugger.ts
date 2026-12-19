@@ -205,6 +205,10 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   /** The classifications that wait for the answer to a learner Continue their window verdict rests on; each is woken by every answer ({@link reconcileProvisionalWindows}). */
   private readonly resumeAnswerWaiters = new Set<() => void>()
   private releaseBegun = false
+  /** True while `vscode.debug.startDebugging(...)` is awaiting VS Code session creation; keeps tracker/termination alive until `attach()` finishes its abort cleanup. */
+  private attachInFlight = false
+  private trackersDisposed = false
+  private primaryReleaseCompleted = false
   private readonly releaser = new SharedAttempt(() => this.releaseOwned())
   /** The one retirement of the owned breakpoints that every caller joins: the response and the capture budget may both end the request's stops, and the adapter confirms each removal once. */
   private readonly retirer = new SharedAttempt(() => this.retireOwnedStops())
@@ -373,26 +377,13 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     }
   }
 
-  /** The adapter reports a stop: it is remembered, and reported to the run once the entry pause is released. */
-  private onStopped(
+  /** Snapshots the arrival-time facts of one DAP `stopped` event into a {@link NativeStop}. */
+  private buildNativeStop(
     session: vscode.DebugSession,
+    sequence: number,
     body: DebugProtocol.StoppedEvent['body'],
-  ): void {
-    // A stop that names no thread cannot be read or told from the learner's: the whole session stays the learner's.
-    if (!Number.isInteger(body.threadId)) {
-      this.holdStopOfUnknownThread(session, body)
-      return
-    }
-    // Each stop gets the next number, so a classification never answers a later stop.
-    const sequence = ++this.nextToken
-    const threads =
-      this.pausedThreads.get(session.id) ?? new Map<number, number>()
-    // A thread that stops again ran on in between: its earlier stop is no pause any more, whatever its stack read or capture was about to say.
-    this.supersedeEarlierStop(body.threadId!, threads)
-    // The thread's newest stop is the only pause a resume may still name.
-    threads.set(body.threadId!, sequence)
-    this.pausedThreads.set(session.id, threads)
-    const stop: NativeStop = {
+  ): NativeStop {
+    return {
       token: sequence,
       sessionId: session.id,
       threadId: body.threadId!,
@@ -413,6 +404,28 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         : {}),
       ownedHits: this.ownedHitsNow(session, body.hitBreakpointIds),
     }
+  }
+
+  /** The adapter reports a stop: it is remembered, and reported to the run once the entry pause is released. */
+  private onStopped(
+    session: vscode.DebugSession,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): void {
+    // A stop that names no thread cannot be read or told from the learner's: the whole session stays the learner's.
+    if (!Number.isInteger(body.threadId)) {
+      this.holdStopOfUnknownThread(session, body)
+      return
+    }
+    // Each stop gets the next number, so a classification never answers a later stop.
+    const sequence = ++this.nextToken
+    const threads =
+      this.pausedThreads.get(session.id) ?? new Map<number, number>()
+    // A thread that stops again ran on in between: its earlier stop is no pause any more, whatever its stack read or capture was about to say.
+    this.supersedeEarlierStop(body.threadId!, threads)
+    // The thread's newest stop is the only pause a resume may still name.
+    threads.set(body.threadId!, sequence)
+    this.pausedThreads.set(session.id, threads)
+    const stop = this.buildNativeStop(session, sequence, body)
     // The first stop after an accepted learner `pause` request is the learner's, whatever its reason; its run-on reopens the request window.
     // A stop that arrives while a Pause is still unanswered stays the learner's too, and settles that request: when the adapter then refuses the Pause (the thread was already stopped) or accepts it, the stop is the one held, so it keeps the window closed until it runs on and no second stop is awaited.
     if (
@@ -1014,33 +1027,36 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       input.packageRoot,
       workspace,
     )
-    const started = await vscode.debug.startDebugging(
-      vscode.workspace.getWorkspaceFolder(vscode.Uri.file(workspace)),
-      {
-        name: this.name,
-        type: 'pwa-node',
-        request: 'attach',
-        websocketAddress: input.endpoint,
-        cwd: workspace,
-        restart: false,
-        autoAttachChildProcesses: false,
-        continueOnAttach: false,
-        sourceMaps: true,
-        // Codebook's preload and bootstrap frames sit between the learner's frames as Node's internals do: skipped alike.
-        skipFiles: this.attachSkipFiles(),
-        // Bun's inline source maps name each file from the folder Bun started in (`/src/index.ts`), which is the package root's real path.
-        ...(sourceMapPathOverrides ? { sourceMapPathOverrides } : {}),
-        internalConsoleOptions: 'neverOpen',
-        timeout: NODE_TEST_ATTACH_TIMEOUT_MS,
-      },
-      // The editor would save the learner's modified documents as the session starts; a learner's document is saved by the learner alone.
-      { suppressSaveBeforeStart: true },
-    )
+    let started = false
+    this.attachInFlight = true
+    try {
+      started = await vscode.debug.startDebugging(
+        vscode.workspace.getWorkspaceFolder(vscode.Uri.file(workspace)),
+        {
+          name: this.name,
+          type: 'pwa-node',
+          request: 'attach',
+          websocketAddress: input.endpoint,
+          cwd: workspace,
+          restart: false,
+          autoAttachChildProcesses: false,
+          continueOnAttach: false,
+          sourceMaps: true,
+          // Codebook's preload and bootstrap frames sit between the learner's frames as Node's internals do: skipped alike.
+          skipFiles: this.attachSkipFiles(),
+          // Bun's inline source maps name each file from the folder Bun started in (`/src/index.ts`), which is the package root's real path.
+          ...(sourceMapPathOverrides ? { sourceMapPathOverrides } : {}),
+          internalConsoleOptions: 'neverOpen',
+          timeout: NODE_TEST_ATTACH_TIMEOUT_MS,
+        },
+        // The editor would save the learner's modified documents as the session starts; a learner's document is saved by the learner alone.
+        { suppressSaveBeforeStart: true },
+      )
+    } finally {
+      this.attachInFlight = false
+    }
     if (this.releaseBegun || input.signal.aborted) {
-      await stopRunDebugSessions([...this.active.values()], (session) =>
-        vscode.debug.stopDebugging(session),
-      ).catch(() => undefined)
-      input.signal.throwIfAborted()
+      await this.cleanupAbortedAttach(input.signal)
       throw new Error(
         'The debugger release already began, so attach was aborted.',
       )
@@ -1067,7 +1083,14 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       )
   }
 
-  /** Binds the first session of this run whose inspector belongs to the launched server; a session that does not match yet is tried again. */
+  /** Stops any sessions created while `startDebugging` was in flight and disposes deferred trackers if `release()` already ran. */
+  private async cleanupAbortedAttach(signal: AbortSignal): Promise<void> {
+    await this.stopActiveSessions(true)
+    if (this.releaseBegun) this.disposeTrackers()
+    signal.throwIfAborted()
+  }
+
+  /** Binds the first session of this run whose inspector belongs to the launched server; closes CDP immediately if aborted during bind. */
   private async bindFirstOwnedSession(
     input: { packageRoot: string; processGroup: number; signal: AbortSignal },
     runId: string,
@@ -1076,7 +1099,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       // A session without a parent is taken as js-debug's target-less attach root and never asked (its requestCDPProxy never answers).
       if (!isDebugTargetSession(session)) continue
       try {
-        return await bindOwnedNodeTestDebugSession(
+        const bound = await bindOwnedNodeTestDebugSession(
           session,
           runId,
           input.packageRoot,
@@ -1085,8 +1108,16 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
           (sessionId) => this.assertActive(sessionId),
           this.name,
         )
+        if (this.releaseBegun || input.signal.aborted) {
+          bound.cdp.close()
+          input.signal.throwIfAborted()
+          throw new Error(
+            'The debugger release already began, so bind was aborted.',
+          )
+        }
+        return bound
       } catch (error) {
-        if (input.signal.aborted) throw error
+        if (input.signal.aborted || this.releaseBegun) throw error
       }
     }
     return undefined
@@ -1548,7 +1579,7 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     )
   }
 
-  /** Verifies cancellation, session liveness, and that the captured gate pause is still current with no learner resume/step in flight. */
+  /** Verifies cancellation, session liveness (including DAP `terminated`), and that the captured gate pause is still current with no learner resume/step in flight. */
   private assertGatePauseCurrent(
     sessionId: string,
     stop: NativeStop,
@@ -1556,6 +1587,10 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   ): void {
     signal.throwIfAborted()
     this.assertActive(sessionId)
+    if (this.boundSessionEnded())
+      throw new Error(
+        'The Bun script debug session already ended, so the entry pause is no longer current.',
+      )
     if (!this.isGatePauseStillCurrent(stop))
       throw new Error(
         'The Bun script entry pause is no longer current, so preparation cannot continue.',
@@ -1567,8 +1602,10 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     entryFile: string
     stopFiles: string[]
     signal: AbortSignal
+    beforeHoldRelease?: (signal: AbortSignal) => Promise<void>
     onHoldReleaseDispatched: () => void
     onHoldReleaseNotExecuted?: () => void
+    onGatePaused?: () => void
   }): Promise<BunScriptGateOutcome> {
     const bound = this.bound
     if (!bound) throw new Error('The debugger is not attached yet.')
@@ -1610,6 +1647,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
         bunScriptGateUrls(input.entryFile, input.stopFiles),
         gateSignal,
       )
+      await input.beforeHoldRelease?.(gateSignal)
+      gateSignal.throwIfAborted()
       const capture: { sessionId: string; firstStop?: NativeStop } = {
         sessionId: bound.session.id,
       }
@@ -1626,6 +1665,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
       if (releaseStatus === 'ended') return { outcome: 'ended' }
       const awaited = await this.awaitFirstGateStopOrEnd(capture, gateSignal)
       if (awaited.kind === 'ended') return { outcome: 'ended' }
+      // Notify immediately on gate capture (before stack/remove awaits) so the owner suspends runningTime and exits natural-exit mode.
+      input.onGatePaused?.()
       this.pendingBunScriptGate = await this.inspectBunScriptGatePause(
         bound,
         awaited.stop,
@@ -1642,13 +1683,13 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     }
   }
 
-  /** Continues a proven Bun script entry-gate pause with the same stale-stop, pending-learner-resume, and other-thread protections as {@link resume}. */
+  /** Continues a proven Bun script entry-gate pause with the same stale-stop, session-ended, pending-learner-resume, and other-thread protections as {@link resume}. */
   private async continueGateStop(
     session: vscode.DebugSession,
     stop: NativeStop,
     signal: AbortSignal,
   ): Promise<void> {
-    if (!this.isGatePauseStillCurrent(stop))
+    if (this.boundSessionEnded() || !this.isGatePauseStillCurrent(stop))
       throw new Error(
         'The Bun script entry pause is no longer current, so Codebook did not continue it.',
       )
@@ -1700,7 +1741,10 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     await this.continueGateStop(session, stop, signal)
   }
 
-  async releaseBunScriptGate(signal: AbortSignal): Promise<void> {
+  async releaseBunScriptGate(
+    signal: AbortSignal,
+    options?: { onBeforeRelease?: () => void },
+  ): Promise<void> {
     const pending = this.pendingBunScriptGate
     this.pendingBunScriptGate = undefined
     if (!pending)
@@ -1711,6 +1755,8 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
     const session = this.boundSession()
     this.assertGatePauseCurrent(session.id, pending.stop, gateSignal)
     this.assertSourcesUnchanged()
+    // Run final binding recheck and open the run window only after gate liveness and source checks pass.
+    options?.onBeforeRelease?.()
     this.entryReleased = true
     this.enqueueOtherPausedStops(pending.stop.token)
     if (!pending.gateOwned || this.learnerHoldsPause(session.id)) {
@@ -2348,22 +2394,52 @@ class VscodeNodeServerDebugger implements NodeServerDebugger {
   // ---------------------------------------------------------------- release
 
   release(): Promise<void> {
-    // A failed release is dropped, so the next stop runs it again.
-    return this.releaser.run()
+    const alreadyReleased = this.primaryReleaseCompleted
+    // Run the primary release once; if a late sweep calls again after release already completed, stop any newly arrived sessions/breakpoints.
+    return this.releaser.run().then(async () => {
+      if (!alreadyReleased) return
+      if (this.active.size > 0 || this.armed.length > 0) {
+        this.clearArmedBreakpoints()
+        await this.stopActiveSessions(true)
+      }
+      if (!this.attachInFlight) this.disposeTrackers()
+    })
   }
 
-  /** Removes the breakpoints, ends the sessions this run started and stops listening; run again after a failure, so each step can repeat. */
+  /** Removes every currently tracked owned breakpoint from VS Code and empties the armed list. */
+  private clearArmedBreakpoints(): void {
+    for (const { breakpoint } of this.armed) breakpoint.remove()
+    this.armed = []
+  }
+
+  /** Stops all currently active sessions of this run and removes them from {@link active} once stopped. */
+  private async stopActiveSessions(ignoreErrors: boolean): Promise<void> {
+    const sessionsToStop = [...this.active.values()]
+    const stopping = stopRunDebugSessions(sessionsToStop, (session) =>
+      vscode.debug.stopDebugging(session),
+    )
+    if (ignoreErrors) await stopping.catch(() => undefined)
+    else await stopping
+    for (const session of sessionsToStop) this.active.delete(session.id)
+  }
+
+  /** Disposes VS Code debug tracker and termination listeners once. */
+  private disposeTrackers(): void {
+    if (this.trackersDisposed) return
+    this.trackersDisposed = true
+    this.tracker.dispose()
+    this.termination.dispose()
+  }
+
+  /** Removes the breakpoints, ends the sessions this run started and stops listening; keeps trackers alive while `startDebugging` is still pending so late sessions are stopped immediately. */
   private async releaseOwned(): Promise<void> {
     this.releaseBegun = true
     this.abort.abort()
     this.bound?.cdp.close()
-    for (const { breakpoint } of this.armed) breakpoint.remove()
-    await stopRunDebugSessions([...this.active.values()], (session) =>
-      vscode.debug.stopDebugging(session),
-    )
-    // Only a release that succeeded stops hearing of sessions.
-    this.tracker.dispose()
-    this.termination.dispose()
+    this.clearArmedBreakpoints()
+    await this.stopActiveSessions(false)
+    this.primaryReleaseCompleted = true
+    if (!this.attachInFlight) this.disposeTrackers()
   }
 }
 
