@@ -1,4 +1,6 @@
-import { VITE_SUPPORTED_MAJOR } from '../constants'
+import { VITE_SUPPORTED_MAJORS } from '../constants'
+
+const SUPPORTED_VITE_MAJORS_TEXT = VITE_SUPPORTED_MAJORS.join(', ')
 
 /** The Yarn Plug-n-Play refusal sentence, shared by the start and `codebook_status`. */
 export const VITE_PNP_MESSAGE =
@@ -12,9 +14,9 @@ export const VITE_NOT_INSTALLED_MESSAGE =
 export const VITE_OUTSIDE_REPOSITORY_MESSAGE =
   "Vite for this app resolves outside the repository or its link is broken; install the package's dependencies inside the repository, then start again."
 
-/** The sentence for a nested app whose nearest `node_modules/vite` is not a usable Vite package: another package name, an unreadable manifest or an import entry that leaves the repository. */
+/** The sentence for a nested app whose nearest `node_modules/vite` (or `node_modules/vite-plus`) is not a usable Vite package: another package name, an unreadable manifest or an import entry that leaves the repository. */
 export const VITE_NOT_VITE_MESSAGE =
-  "The nearest node_modules/vite for this app is not a usable vite package inside the repository (its package.json names another package or cannot be read, or its entry is missing); reinstall the package's dependencies inside the repository, then start again."
+  "The nearest Vite package for this app is not a usable vite or @voidzero-dev/vite-plus-core package inside the repository (its package.json names another package or cannot be read, or its entry is missing); reinstall the package's dependencies inside the repository, then start again."
 
 /** The sentence for a workspace that has Next and no `vite` package. */
 export const VITE_ADAPTER_MISROUTE_MESSAGE =
@@ -42,12 +44,12 @@ export function viteNodeUnrunnableMessage(cause: string): string {
 /**
  * The sentence for a Vite whose major is not supported.
  * @param version - The found Vite version.
- * @returns The refusal sentence, naming the found version and the supported major.
+ * @returns The refusal sentence, naming the found version and the supported majors.
  * @example
- * viteMajorMessage('7.1.0') // => 'Vite 7.1.0 is installed; Codebook supports Vite 8 only.'
+ * viteMajorMessage('5.4.0') // => 'Vite 5.4.0 is installed; Codebook supports Vite 6, 7, 8 only.'
  */
 export function viteMajorMessage(version: string): string {
-  return `Vite ${version} is installed; Codebook supports Vite ${VITE_SUPPORTED_MAJOR} only.`
+  return `Vite ${version} is installed; Codebook supports Vite ${SUPPORTED_VITE_MAJORS_TEXT} only.`
 }
 
 /**
@@ -81,7 +83,7 @@ export function viteEnginesUnknownMessage(
   range: string,
   nodeVersion: string,
 ): string {
-  return `Vite ${version} declares the Node range ${JSON.stringify(range)}, which Codebook does not know how to read, so it cannot confirm that Node ${nodeVersion} (the Node Executable setting) is inside it. Reinstall Vite ${VITE_SUPPORTED_MAJOR} so its package.json carries a standard engines.node range.`
+  return `Vite ${version} declares the Node range ${JSON.stringify(range)}, which Codebook does not know how to read, so it cannot confirm that Node ${nodeVersion} (the Node Executable setting) is inside it. Reinstall a supported Vite (${SUPPORTED_VITE_MAJORS_TEXT}) so its package.json carries a standard engines.node range.`
 }
 
 /**
@@ -103,7 +105,7 @@ export function viteNodeVersionUnknownMessage(
 
 /** The sentence for a missing `dev` script. */
 export const VITE_NO_DEV_SCRIPT_MESSAGE =
-  'package.json has no dev script. Codebook starts Vite as the dev script does and accepts a script such as "vite" or "vite dev".'
+  'package.json has no dev script. Codebook starts Vite as the dev script does and accepts a script such as "vite", "vite dev" or "vp dev".'
 
 /** The sentence for a `predev` script. */
 export const VITE_PREDEV_MESSAGE =
@@ -128,5 +130,5 @@ export function viteManifestUnreadableMessage(reason: string): string {
  * viteScriptMessage(['the operator &&']) // => 'The dev script is outside what Codebook starts: the operator &&. Accepted: …'
  */
 export function viteScriptMessage(refused: readonly string[]): string {
-  return `The dev script is outside what Codebook starts: ${refused.join('; ')}. Accepted: [NAME=value ...] vite [dev|serve] [--host] [--open] [--port N] [--mode M] [--config F] (--config a file inside the package root).`
+  return `The dev script is outside what Codebook starts: ${refused.join('; ')}. Accepted: [NAME=value ...] (vite [dev|serve] | vp dev) [--host] [--open] [--port N] [--mode M] [--config F] (--config a file inside the package root).`
 }

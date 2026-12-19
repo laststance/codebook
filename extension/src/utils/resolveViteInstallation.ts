@@ -1,10 +1,15 @@
-import { access, readFile, realpath } from 'node:fs/promises'
+import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 
 import { z } from 'zod'
 
-import { VITE_VERSION_MAX_CHARS } from '../constants'
+import {
+  VITE_PLUS_CORE_PACKAGE_NAME,
+  VITE_PLUS_PACKAGE_NAME,
+  VITE_VERSION_MAX_CHARS,
+  VITEST_PACKAGE_JSON_LIMIT_BYTES,
+} from '../constants'
 import { viteRefusal } from '../viteRefusals'
 
 import {
@@ -14,21 +19,28 @@ import {
 import { isSemverLikeVersion } from './isSemverLikeVersion'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { isFolderOrInside, readJsonInside } from './resolveNextPackage'
+import { isAcceptedVitePackageName } from './resolveVitePlusBundledPackage'
 
 const vitePackageSchema = z.object({
   name: z.string().optional(),
   version: z.string(),
+  bundledVersions: z.object({ vite: z.string().optional() }).optional(),
   engines: z.object({ node: z.string().optional() }).optional(),
   exports: z.unknown().optional(),
   module: z.string().optional(),
   main: z.string().optional(),
 })
 
-/** What the app's own `vite` package says about itself. */
+const vitePlusNameSchema = z.object({ name: z.literal(VITE_PLUS_PACKAGE_NAME) })
+
+/** What the app's own `vite` (or `@voidzero-dev/vite-plus-core`) package says about itself. */
 export type ViteInstallation = {
   /** The package folder. */
   directory: string
+  /** Effective Vite version (`bundledVersions.vite` for `@voidzero-dev/vite-plus-core`, otherwise `package.json`'s `version`). */
   version: string
+  /** Underlying package `version` when distinct from the effective Vite version (e.g. `@voidzero-dev/vite-plus-core@1.6.0` bundling Vite `8.3.7`). */
+  packageVersion?: string
   major: number
   /** The `engines.node` range, when the package has one. */
   enginesNode: string | undefined
@@ -78,11 +90,38 @@ async function readViteManifest(
     repositoryPosixPath(nestedRoot, packagePath),
     vitePackageSchema,
   )
-  return manifest?.name === 'vite' ? manifest : undefined
+  return isAcceptedVitePackageName(manifest?.name) ? manifest : undefined
 }
 
 /**
- * Judges a nested app's import entry by real path: it must exist and stay inside the repository.
+ * Picks the effective Vite version for compatibility and readiness: `@voidzero-dev/vite-plus-core` carries its real bundled Vite release under `bundledVersions.vite` (for example core `1.6.0` bundles Vite `8.3.7`, and core `8.4.4000` bundles Vite `8.4.4`), whereas upstream `vite` uses `version`.
+ * Called by {@link resolveViteInstallation}.
+ * @param manifest - Validated Vite or `@voidzero-dev/vite-plus-core` package manifest.
+ * @returns Effective Vite version and optional distinct package version.
+ * @example
+ * effectiveViteVersionOf({ name: '@voidzero-dev/vite-plus-core', version: '1.6.0', bundledVersions: { vite: '8.3.7' } })
+ * // => { version: '8.3.7', packageVersion: '1.6.0' }
+ */
+function effectiveViteVersionOf(manifest: z.infer<typeof vitePackageSchema>): {
+  version: string
+  packageVersion: string | undefined
+} {
+  if (
+    manifest.name === VITE_PLUS_CORE_PACKAGE_NAME &&
+    manifest.bundledVersions?.vite !== undefined
+  )
+    return {
+      version: manifest.bundledVersions.vite,
+      packageVersion:
+        manifest.version !== manifest.bundledVersions.vite
+          ? manifest.version
+          : undefined,
+    }
+  return { version: manifest.version, packageVersion: undefined }
+}
+
+/**
+ * Judges a nested app's import entry by real path: it must be a regular file inside the repository.
  *
  * Called by {@link resolveViteInstallation} after the entry is named.
  *
@@ -99,25 +138,66 @@ async function nestedEntryRefusal(
   if (nestedRoot === undefined) return undefined
   const realEntry = await realpath(entry).catch(() => undefined)
   if (realEntry === undefined) return 'not-vite'
-  return isFolderOrInside(nestedRoot, realEntry)
-    ? undefined
-    : 'outside-repository'
+  if (!isFolderOrInside(nestedRoot, realEntry)) return 'outside-repository'
+  const entryStat = await stat(realEntry).catch(() => undefined)
+  return entryStat?.isFile() ? undefined : 'not-vite'
+}
+
+/** Resolves `vite/package.json` through a root workspace's `vite-plus` package when installed and verified as `vite-plus`. */
+async function resolveRootViteViaVitePlus(
+  requireFromRoot: ReturnType<typeof createRequire>,
+): Promise<string | undefined> {
+  let vitePlusPackagePath: string
+  try {
+    vitePlusPackagePath = requireFromRoot.resolve(
+      `${VITE_PLUS_PACKAGE_NAME}/package.json`,
+    )
+  } catch {
+    return undefined
+  }
+  const entryStat = await stat(vitePlusPackagePath).catch(() => undefined)
+  if (!entryStat?.isFile() || entryStat.size > VITEST_PACKAGE_JSON_LIMIT_BYTES)
+    return undefined
+  const verified = vitePlusNameSchema.safeParse(
+    await readFile(vitePlusPackagePath, 'utf8')
+      .then((text): unknown => JSON.parse(text))
+      .catch(() => undefined),
+  )
+  if (!verified.success) return undefined
+  try {
+    return createRequire(vitePlusPackagePath).resolve('vite/package.json')
+  } catch {
+    return undefined
+  }
+}
+
+/** Resolves direct `vite/package.json` from a root workspace, returning `undefined` when absent. */
+function resolveRootDirectVite(
+  requireFromRoot: ReturnType<typeof createRequire>,
+): string | undefined {
+  try {
+    return requireFromRoot.resolve('vite/package.json')
+  } catch {
+    return undefined
+  }
 }
 
 /**
- * Finds the `vite/package.json` of the app: the bounded walk for a nested app (decision D7), Node's own resolution for the root app.
+ * Finds the `vite/package.json` of the app: the bounded walk for a nested app (decision D7), Node's own resolution for the root app, respecting `vp dev` vs `vite` precedence.
  *
  * Called by {@link resolveViteInstallation}.
  *
  * @param workspace - The package root.
  * @param repositoryRoot - Set for a nested app; absent or equal to `workspace` keeps Node's resolution.
+ * @param preferVitePlus - When `true` (`scripts.dev` invokes `vp dev`), resolve through `vite-plus` before direct `vite`.
  * @returns The package path (with the repository's real root for a nested app), or the reason there is none.
  * @example
- * await locateVitePackage('/repo/examples/basic', '/repo') // => { packagePath: '/repo/node_modules/vite/package.json', nestedRoot: '/repo' }
+ * await locateVitePackage('/repo/examples/basic', '/repo', false) // => { packagePath: '/repo/node_modules/vite/package.json', nestedRoot: '/repo' }
  */
 async function locateVitePackage(
   workspace: string,
   repositoryRoot: string | undefined,
+  preferVitePlus: boolean,
 ): Promise<
   | { packagePath: string; nestedRoot: string | undefined }
   | { reason: ViteNotFoundReason }
@@ -127,7 +207,11 @@ async function locateVitePackage(
     repositoryRoot !== undefined &&
     resolve(repositoryRoot) !== resolve(workspace)
   ) {
-    const bounded = await findViteInsideRepository(workspace, repositoryRoot)
+    const bounded = await findViteInsideRepository(
+      workspace,
+      repositoryRoot,
+      preferVitePlus,
+    )
     if (!bounded.found) return { reason: bounded.reason }
     return {
       packagePath: bounded.packagePath,
@@ -137,42 +221,48 @@ async function locateVitePackage(
   const requireFromRoot = createRequire(
     join(resolve(workspace), 'package.json'),
   )
-  try {
-    return {
-      packagePath: requireFromRoot.resolve('vite/package.json'),
-      nestedRoot: undefined,
-    }
-  } catch {
-    const isPnp = await access(join(workspace, '.pnp.cjs')).then(
-      () => true,
-      () => false,
-    )
-    return { reason: isPnp ? 'yarn-pnp' : 'not-installed' }
-  }
+  const packagePath = preferVitePlus
+    ? ((await resolveRootViteViaVitePlus(requireFromRoot)) ??
+      resolveRootDirectVite(requireFromRoot))
+    : (resolveRootDirectVite(requireFromRoot) ??
+      (await resolveRootViteViaVitePlus(requireFromRoot)))
+  if (packagePath !== undefined) return { packagePath, nestedRoot: undefined }
+  const isPnp = await access(join(workspace, '.pnp.cjs')).then(
+    () => true,
+    () => false,
+  )
+  return { reason: isPnp ? 'yarn-pnp' : 'not-installed' }
 }
 
 /**
- * Finds the app's own `vite` package from the package root with Node's resolution, for {@link assessViteWorkspace} and {@link readCodebookStatus}'s Vite prerequisite.
+ * Finds the app's own `vite` (or `vite-plus` core) package from the package root, for {@link assessViteWorkspace} and {@link readCodebookStatus}'s Vite prerequisite.
  *
  * Why it exists: Codebook runs the project's Vite, never one of its own, so pnpm and npm workspaces work as the project does. A Yarn Plug-n-Play project with no `node_modules` has nothing to resolve and is told apart.
  *
  * @param workspace - The package root.
- * @param repositoryRoot - Set for a nested app: Vite is then the nearest `node_modules/vite` from the package root up to this root with its real path inside it ({@link findViteInsideRepository}); absent or equal to `workspace` keeps Node's resolution.
- * @returns The installation, or the reason there is none: `yarn-pnp`, `not-installed`, `outside-repository` (a nested app's nearest Vite, its manifest or its import entry resolves outside the repository, or its link is broken) or `not-vite` (a nested app's nearest `node_modules/vite` manifest is unreadable or names another package).
- * @throws `VITE_UNSUPPORTED` when the `vite/package.json` version is not semver-like or is longer than {@link VITE_VERSION_MAX_CHARS} (the study records it, so it must fit the study schema); an error when it lacks a version or names no importable entry (the message names it); a manifest Node's resolution cannot parse fails that resolution first and reads as `not-installed`.
+ * @param repositoryRoot - Set for a nested app: Vite is then the nearest `node_modules/vite` (or `node_modules/vite-plus`'s bundled Vite) from the package root up to this root with its real path inside it ({@link findViteInsideRepository}); absent or equal to `workspace` keeps Node's resolution.
+ * @param preferVitePlus - When `true` (`scripts.dev` invokes `vp dev`), resolve through `vite-plus` before direct `vite` so an unrelated hoisted `vite` cannot shadow Vite+'s bundled core.
+ * @returns The installation, or the reason there is none: `yarn-pnp`, `not-installed`, `outside-repository` or `not-vite`.
+ * @throws `VITE_UNSUPPORTED` when the effective Vite version is not semver-like or is longer than {@link VITE_VERSION_MAX_CHARS}; an error when it lacks a version or names no importable entry.
  * @example
  * await resolveViteInstallation('/repo') // => { found: true, installation: { version: '8.3.5', major: 8, … } }
  */
 export async function resolveViteInstallation(
   workspace: string,
   repositoryRoot?: string,
+  preferVitePlus = false,
 ): Promise<ViteInstallationLookup> {
-  const located = await locateVitePackage(workspace, repositoryRoot)
+  const located = await locateVitePackage(
+    workspace,
+    repositoryRoot,
+    preferVitePlus,
+  )
   if ('reason' in located) return { found: false, reason: located.reason }
   const { packagePath, nestedRoot } = located
   const manifest = await readViteManifest(packagePath, nestedRoot)
   if (manifest === undefined) return { found: false, reason: 'not-vite' }
-  if (!isSemverLikeVersion(manifest.version, VITE_VERSION_MAX_CHARS))
+  const { version, packageVersion } = effectiveViteVersionOf(manifest)
+  if (!isSemverLikeVersion(version, VITE_VERSION_MAX_CHARS))
     throw viteRefusal(
       'VITE_UNSUPPORTED',
       `The installed vite/package.json version is not a semantic version of at most ${VITE_VERSION_MAX_CHARS} characters; reinstall the workspace dependencies so vite reports a real version.`,
@@ -193,8 +283,9 @@ export async function resolveViteInstallation(
     found: true,
     installation: {
       directory,
-      version: manifest.version,
-      major: Number.parseInt(manifest.version, 10),
+      version,
+      ...(packageVersion === undefined ? {} : { packageVersion }),
+      major: Number.parseInt(version, 10),
       enginesNode: manifest.engines?.node,
       entry,
     },

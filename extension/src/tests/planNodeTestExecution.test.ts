@@ -260,7 +260,7 @@ test('a test whose Vitest is missing, unreadable, without its program or outside
     {
       code: 'PREREQUISITE_MISSING',
       message:
-        'node-test needs Vitest 4 or later for packages/a/src/a.test.ts; none was found in packages/a/node_modules/vitest or above it inside the repository. Ask the learner to install Vitest in that package or at the repository root, then start the test again.',
+        'node-test needs Vitest 4 or later for packages/a/src/a.test.ts; none was found in packages/a/node_modules/vitest (or node_modules/vite-plus) or above it inside the repository. Ask the learner to install Vitest in that package or at the repository root, then start the test again.',
     },
     {
       code: 'PREREQUISITE_MISSING',

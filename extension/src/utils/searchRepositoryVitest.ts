@@ -9,15 +9,18 @@ import {
   NODE_TEST_READINESS_DIRECTORY_LIMIT,
   NODE_TEST_READINESS_ENTRY_LIMIT,
   NODE_TEST_READINESS_TIMEOUT_MS,
+  VITE_PLUS_PACKAGE_DIRECTORY,
   VITEST_PACKAGE_DIRECTORY,
 } from '../constants'
 
 import { isMissingEntryError } from './isMissingEntryError'
 import {
   readVitestPrerequisite,
+  readVitestViaVitePlusPrerequisite,
   type VitestInstallation,
 } from './readVitestPrerequisite'
 import { repositoryPosixPath } from './repositoryPosixPath'
+import type { OwnedVitestSource } from './requireOwnedVitest'
 
 /** What `codebook_status`'s readiness search found, as `profiles['node-test'].vitestSearch` names it. */
 export type NodeTestVitestSearch = 'usable' | 'none' | 'unusable' | 'incomplete'
@@ -123,27 +126,52 @@ async function nextLevelFolders(
   return { folders, truncated }
 }
 
-/**
- * Looks at one folder's `node_modules/vitest` for the readiness search; called by {@link searchRepositoryVitest} for every folder it looks at.
- * @param root - The repository's real root.
- * @param absolute - The folder's absolute path.
- * @returns
- * - `undefined` when the folder has no `node_modules/vitest`.
- * - `unreadable-version` when the entry exists but cannot be looked at (its `node_modules` denies the search, for example).
- * - Otherwise what {@link readVitestPrerequisite} reads there.
- * @example await installationIn('/repo', '/repo/packages/a') // => { state: 'too-old', version: '3.2.4' }
- */
-async function installationIn(
+type DirectoryVitestProbe = {
+  source: OwnedVitestSource
+  installation: VitestInstallation
+}
+
+/** Probes one `node_modules` directory entry (`vitest` or `vite-plus`) in `absolute`. */
+async function probeVitestEntryAt(
   root: string,
   absolute: string,
-): Promise<VitestInstallation | undefined> {
-  const entry = await lstat(join(absolute, VITEST_PACKAGE_DIRECTORY)).then(
+  source: OwnedVitestSource,
+): Promise<DirectoryVitestProbe | undefined> {
+  const relativeDir =
+    source === 'vite-plus'
+      ? VITE_PLUS_PACKAGE_DIRECTORY
+      : VITEST_PACKAGE_DIRECTORY
+  const entry = await lstat(join(absolute, relativeDir)).then(
     () => 'present' as const,
     (error: unknown) =>
       isMissingEntryError(error) ? undefined : ('unreadable' as const),
   )
-  if (entry === 'unreadable') return { state: 'unreadable-version' }
-  return entry && readVitestPrerequisite(root, absolute)
+  if (!entry) return undefined
+  if (entry === 'unreadable')
+    return { source, installation: { state: 'unreadable-version' } }
+  const installation =
+    source === 'vite-plus'
+      ? await readVitestViaVitePlusPrerequisite(root, absolute)
+      : await readVitestPrerequisite(root, absolute)
+  return { source, installation }
+}
+
+/**
+ * Looks at one folder's `node_modules/vitest` (and `node_modules/vite-plus` when direct `vitest` is absent or unusable) for the readiness search; called by {@link searchRepositoryVitest} for every folder it looks at.
+ * @param root - The repository's real root.
+ * @param absolute - The folder's absolute path.
+ * @returns The usable probe when either direct `vitest` or `vite-plus` is usable, else the first unusable probe found, else `undefined`.
+ * @example await installationIn('/repo', '/repo/packages/a') // => { source: 'vitest', installation: { state: 'too-old', version: '3.2.4' } }
+ */
+async function installationIn(
+  root: string,
+  absolute: string,
+): Promise<DirectoryVitestProbe | undefined> {
+  const direct = await probeVitestEntryAt(root, absolute, 'vitest')
+  if (direct?.installation.state === 'usable') return direct
+  const viaVitePlus = await probeVitestEntryAt(root, absolute, 'vite-plus')
+  if (viaVitePlus?.installation.state === 'usable') return viaVitePlus
+  return direct ?? viaVitePlus
 }
 
 /**
@@ -180,6 +208,7 @@ function unfinishedSearchAnswer(ending: {
   unreadable: boolean
   firstFound?: {
     path: string
+    source: OwnedVitestSource
     installation: Exclude<VitestInstallation, { state: 'usable' }>
   }
 }): Exclude<RepositoryVitestSearch, { vitestSearch: 'usable' }> {
@@ -193,11 +222,16 @@ function unfinishedSearchAnswer(ending: {
       vitestSearch: 'incomplete',
       missing: `node-test found no usable Vitest in the ${ending.looked} folders it looked at (the repository root and up to two levels below it), but could not read every folder there. A start still checks the cited test's own package.`,
     }
-  if (ending.firstFound)
+  if (ending.firstFound) {
+    const entryDir =
+      ending.firstFound.source === 'vite-plus'
+        ? VITE_PLUS_PACKAGE_DIRECTORY
+        : VITEST_PACKAGE_DIRECTORY
     return {
       vitestSearch: 'unusable',
-      missing: `node-test needs Vitest ${NODE_TEST_MINIMUM_VITEST_MAJOR} or later at the repository root or in a package one or two levels below it; the first one found, ${ending.firstFound.path}/node_modules/vitest, ${unusableWords(ending.firstFound.installation)}. Ask the learner to install or upgrade it, then call codebook_status again. ${DEEPER_PACKAGE_NOTE}`,
+      missing: `node-test needs Vitest ${NODE_TEST_MINIMUM_VITEST_MAJOR} or later at the repository root or in a package one or two levels below it; the first one found, ${ending.firstFound.path}/${entryDir}, ${unusableWords(ending.firstFound.installation)}. Ask the learner to install or upgrade it, then call codebook_status again. ${DEEPER_PACKAGE_NOTE}`,
     }
+  }
   return {
     vitestSearch: 'none',
     missing: `node-test needs Vitest ${NODE_TEST_MINIMUM_VITEST_MAJOR} or later at the repository root or in a package one or two levels below it; none was found. Ask the learner to install Vitest, then call codebook_status again. ${DEEPER_PACKAGE_NOTE}`,
@@ -242,12 +276,14 @@ export async function searchRepositoryVitest(
       }
       looked++
       const absolute = join(root, directory)
-      const installation = await installationIn(root, absolute)
-      if (installation?.state === 'usable') return { vitestSearch: 'usable' }
-      if (installation)
+      const found = await installationIn(root, absolute)
+      if (found?.installation.state === 'usable')
+        return { vitestSearch: 'usable' }
+      if (found)
         firstFound ??= {
           path: repositoryPosixPath(root, absolute),
-          installation,
+          source: found.source,
+          installation: found.installation,
         }
     }
     // A level cut short is looked at to its end and no deeper; the sentence says the search did not look further.

@@ -1,51 +1,52 @@
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { VITE_PLUS_PACKAGE_NAME } from '../constants'
+
 import {
   manifestDeclaresPackage,
   viteManifestFieldsSchema,
 } from './manifestDeclaresPackage'
 import { parseViteDevScript } from './parseViteDevScript'
 
-/**
- * Says whether a parsed `package.json` declares `vite` in `dependencies` or `devDependencies`.
- *
- * Why it exists: one definition of "declares Vite" serves {@link isViteAppManifest} for an explicit `packageRoot` ({@link resolveVitePackage}), the status discovery ({@link scanPackages}) and the root's `rootIsApp`, so status never lists a folder a start would refuse as not a Vite app.
- *
- * @param manifest - The parsed JSON value of a `package.json`.
- * @returns `true` when `vite` is named in one of the two sections.
- * @example
- * manifestDeclaresVite({ devDependencies: { vite: '^8.3.5' } }) // => true
- * manifestDeclaresVite({ dependencies: { vitest: '^3.0.0' } }) // => false
- */
-function manifestDeclaresVite(manifest: unknown): boolean {
-  return manifestDeclaresPackage(manifest, 'vite')
+/** Checks whether a folder contains a regular `index.html` file. */
+function hasIndexHtmlFile(folder: string): Promise<boolean> {
+  return stat(join(folder, 'index.html')).then(
+    (entry) => entry.isFile(),
+    () => false,
+  )
 }
 
 /**
- * Says whether a folder is a Vite app by decision D5: its `package.json` declares `vite`, and the folder holds an `index.html` or its `dev` script is one {@link parseViteDevScript} accepts.
+ * Says whether a folder is a Vite app by decision D5 (widened for Vite+ in API 1.58):
+ * - A `package.json` declaring `vite` is a Vite app when it holds an `index.html` or an accepted `dev` script (`vite` or `vp dev`).
+ * - A `package.json` declaring only `vite-plus` (without direct `vite`) is a Vite app only when it has both an accepted `dev` script (`vp dev` or `vite`) and an `index.html`, so tooling-only `vite-plus` repos (lint/format/test) and monorepo roots delegating `vp dev` without a root page are never misclassified as Vite apps.
  *
- * Why it exists: a Vitest-only library package declares `vite` and holds a `vite.config.*` but no page and no `dev` script, so it is no app; a chat must never be offered it and a start must refuse it as `not-a-vite-app`. Called by {@link resolveVitePackage} for a declared `packageRoot` and by the discovery for each tracked manifest.
+ * Called by {@link resolveVitePackage} for a declared `packageRoot`, by {@link readStatusAdapterReadiness} for `rootIsApp`, and by discovery for each tracked manifest.
  *
  * @param manifest - The parsed JSON value of the folder's `package.json`.
  * @param folder - The folder's path, where `index.html` is looked for and the `dev` script's `--config` must stay.
- * @returns `true` for a Vite app; `false` when `vite` is not declared, or neither `index.html` nor an accepted `dev` script is there.
+ * @returns `true` for a Vite app; `false` otherwise.
  * @example
  * await isViteAppManifest({ devDependencies: { vite: '^8.3.5' }, scripts: { dev: 'vite' } }, '/repo/examples/react/basic') // => true
- * await isViteAppManifest({ devDependencies: { vite: '^8.3.5' }, scripts: { 'test:lib': 'vitest' } }, '/repo/packages/query-core') // => false
+ * await isViteAppManifest({ devDependencies: { 'vite-plus': '1.11.0' }, scripts: { test: 'vp test run' } }, '/repo') // => false
  */
 export async function isViteAppManifest(
   manifest: unknown,
   folder: string,
 ): Promise<boolean> {
-  if (!manifestDeclaresVite(manifest)) return false
+  const declaresVite = manifestDeclaresPackage(manifest, 'vite')
+  const declaresVitePlus = manifestDeclaresPackage(
+    manifest,
+    VITE_PLUS_PACKAGE_NAME,
+  )
+  if (!declaresVite && !declaresVitePlus) return false
   const parsed = viteManifestFieldsSchema.safeParse(manifest)
   const dev = parsed.success ? parsed.data.scripts?.dev : undefined
-  // An accepted dev script alone makes the folder an app; it needs no file read.
-  if (typeof dev === 'string' && parseViteDevScript(dev, folder).accepted)
-    return true
-  return stat(join(folder, 'index.html')).then(
-    (entry) => entry.isFile(),
-    () => false,
-  )
+  const acceptedDev =
+    typeof dev === 'string' && parseViteDevScript(dev, folder).accepted
+  // Direct `vite` keeps decision D5: an accepted dev script alone makes the folder an app.
+  if (declaresVite) return acceptedDev ? true : hasIndexHtmlFile(folder)
+  // A `vite-plus`-only package requires both an accepted dev script and an `index.html` page.
+  return acceptedDev && (await hasIndexHtmlFile(folder))
 }

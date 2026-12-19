@@ -19,8 +19,9 @@ import {
   VITE_LIBRARY_UNSUPPORTED_REASONS,
   VITE_PACKAGE_ROOT_MINIMUM_API,
   VITE_PACKAGE_ROOT_MINIMUM_EXTENSION,
+  VITE_PLUS_MINIMUM_API,
   VITE_STOP_EXTENSIONS,
-  VITE_SUPPORTED_MAJOR,
+  VITE_SUPPORTED_MAJORS,
 } from './constants'
 import {
   LIBRARY_STOP_REASONS,
@@ -256,8 +257,8 @@ const VITE_PACKAGE_ROOT_REFUSALS = {
   'not-a-vite-app': {
     code: 'INVALID_CONFIGURATION',
     meaning:
-      'The folder has no package.json that declares vite in dependencies or devDependencies, or it declares vite but holds no index.html and has no dev script Codebook accepts (a library package that only uses a vite.config for its tests is not an app).',
-    fix: 'Declare the folder whose package.json declares vite and runs the app (a packages entry of the vite-dev readiness), or tell the learner this folder is not a Vite app. Nothing started.',
+      'The folder has no package.json that declares vite or vite-plus in dependencies or devDependencies, or it declares vite without index.html and without an accepted dev script, or it declares only vite-plus without both index.html and an accepted dev script (a library package or tooling-only vite-plus repo is not a Vite app).',
+    fix: 'Declare the folder whose package.json declares vite or vite-plus and runs the app (a packages entry of the vite-dev readiness), or tell the learner this folder is not a Vite app. Nothing started.',
   },
   'outside-package': {
     code: 'VITE_SEAL_FAILED',
@@ -369,7 +370,7 @@ function vitePackageRoot() {
       "Open the repository root, never the app's folder: with a folder below the repository root open, source authoring is refused with PREREQUISITE_MISSING and the message names the packageRoot to declare once the learner has opened the root.",
     status: {
       rootIsApp:
-        'vite-dev readiness: true when the root package.json declares vite and the root holds an index.html or a dev script Codebook accepts. Only then is the root a candidate; the root ready keeps its meaning.',
+        'vite-dev readiness: true when the root package.json declares vite and holds an index.html or an accepted dev script, or declares vite-plus and holds both an index.html and an accepted dev script. Only then is the root a candidate; the root ready keeps its meaning.',
       packages: `Array of the Vite apps below the root that tracked package.json files declare (depth ${NEXT_PACKAGE_DISCOVERY_MAX_DEPTH} or less, at most ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT}): { packageRoot, installed, ready, version?, missing[] }. packageRoot is the exact value to declare; ready and missing are what a start with that packageRoot checks (the dev script form, the Vite installation, Vite's engines.node). Untracked apps are not listed.`,
       packagesTruncated: `true when the list is incomplete; packagesTruncatedReason says why: limit (more than ${NEXT_PACKAGE_DISCOVERY_APP_LIMIT} apps), manifest-cap (more than ${NEXT_PACKAGE_DISCOVERY_MANIFEST_LIMIT} manifests), deadline (the ${REPOSITORY_GIT_TIMEOUT_MS / MILLISECONDS_PER_SECOND} s discovery bound), skipped-path (a path was skipped) or git-failed.`,
       whenTruncated: `When packagesTruncated is true and the app the question names is not in packages, declare its repository-relative packageRoot from the repository's files (the folder that holds its package.json); the start checks it and, if it is not an app, refuses with the reason and suggestions.`,
@@ -396,7 +397,7 @@ function vitePackageRoot() {
       'A Vite run with packageRoot other than "." starts with a fresh browser profile and never loads the repository\'s saved sign-in session; the run resource reports savedSessionSkipped "package-root".',
     studies: `A nested Vite run is saved as study format 10 (.study.v10.json), ${PAGE_REQUESTS_FORMAT_CLAUSE}, with packageRoot in its configuration; recorded sources and book citations stay repository-relative. A root Vite run keeps the format it takes today. Codebook 0.2.77.0 lists a format 10 study as saved by a newer Codebook; update Codebook to open it. Format 10 replays from recorded evidence, also after the app's folder is removed.`,
     limits: [
-      "Codebook starts the app's own Vite from its folder and reads its dev script without running it (the same dev script forms as a root app). Vite resolves as Node would from the app's folder: the first node_modules/vite from packageRoot up to the repository root, never above it, whose real path is inside the repository (a pnpm link and a hoisted install inside the repository qualify; Yarn PnP and NODE_PATH count as not installed).",
+      "Codebook starts the app's own Vite from its folder and reads its dev script without running it (the same dev script forms as a root app, including vp dev for vite-plus since API 1.58). Vite resolves as Node would from the app's folder: the nearest node_modules/vite or node_modules/vite-plus (preferring vite-plus for vp dev) from packageRoot up to the repository root, never above it, whose real path is inside the repository (a pnpm link and a hoisted install inside the repository qualify; Yarn PnP and NODE_PATH count as not installed).",
       `Stops must lie in the app's own files or, since API 1.21, in the checked-out source of a workspace library the app reaches through links inside the repository (see libraryStops); a stop in any other file outside the app is refused with VITE_SEAL_FAILED (outside-package). Browser stops only, and server stops inside the API folder of a declared apiServer (API ${VITE_API_SERVER_MINIMUM_API}, see viteApiServer).`,
       "The app's own environment files are read and their values are masked, as for a root app. A Vite config temp file left in the app's own node_modules/.vite-temp or beside its config is removed; one in a shared ancestor node_modules/.vite-temp is never touched.",
       'One run at a time per window: a root run beside a nested run is refused with BUSY.',
@@ -562,9 +563,10 @@ const VITE_QUICK_START_COPY_FROM = {
  */
 export function viteHelp() {
   const setupSeconds = REPOSITORY_SETUP_TIMEOUT_MS / MILLISECONDS_PER_SECOND
+  const supportedMajorsText = VITE_SUPPORTED_MAJORS.join(', ')
   return {
     viteQuickStart: {
-      summary: `For a Vite ${VITE_SUPPORTED_MAJOR} web app: configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. A server stop needs apiServer (API ${VITE_API_SERVER_MINIMUM_API}): when the app's pages call a Node API in the same repository, read viteApiServer.`,
+      summary: `For a Vite (${supportedMajorsText}) or vite-plus web app (Vite 6, 7 and vite-plus since API ${VITE_PLUS_MINIMUM_API}): configure adapter "vite-dev" (instead of "next-dev-webpack") and use the same tools in this order. Use the adapter that codebook_status reports ready under profiles[].prerequisites.adapters. A server stop needs apiServer (API ${VITE_API_SERVER_MINIMUM_API}): when the app's pages call a Node API in the same repository, read viteApiServer.`,
       configuration: VITE_QUICK_START_CONFIGURATION,
       copyFrom: VITE_QUICK_START_COPY_FROM,
       callOrder: [
@@ -579,16 +581,16 @@ export function viteHelp() {
     },
     viteSupport: {
       supported: [
-        `Vite major ${VITE_SUPPORTED_MAJOR}; its own engines.node range must include the Node that Codebook runs (Codebook: Node Executable). A .nvmrc or .node-version of the project is not honored.`,
+        `Vite major ${supportedMajorsText} (including @voidzero-dev/vite-plus-core and vite-plus since API ${VITE_PLUS_MINIMUM_API}, checked against bundledVersions.vite for @voidzero-dev/vite-plus-core); its own engines.node range must include the Node that Codebook runs (Codebook: Node Executable). A .nvmrc or .node-version of the project is not honored.`,
         'A root app (the workspace root is the package root), or, in a version 3 configuration (API 1.20 or later), a Vite app in a folder below the repository root declared as packageRoot (see vitePackageRoot).',
-        'A dev script of the form [NAME=value ...] vite [dev|serve] [--host] [--open] [--port N] [--mode M] [--config F] with --config naming a file inside the package root; --port, --mode and --config (also written --port=N) are forwarded to Vite as the script would, --host and --open are ignored (Codebook binds 127.0.0.1 and opens no browser of its own). Codebook never runs the dev script itself.',
+        'A dev script of the form [NAME=value ...] (vite [dev|serve] | vp dev) [--host] [--open] [--port N] [--mode M] [--config F] with --config naming a file inside the package root (bare vp and vp serve are refused); --port, --mode and --config (also written --port=N) are forwarded to Vite as the script would, --host and --open are ignored (Codebook binds 127.0.0.1 and opens no browser of its own). Codebook never runs the dev script itself.',
         `Stops in JavaScript or TypeScript files under the package root (${VITE_STOP_EXTENSIONS.join(', ')}) that the entry page loads.`,
         'In a version 3 configuration with a packageRoot other than "." (API 1.21 or later), a browser stop in the checked-out source of a workspace library the app imports (see libraryStops in vitePackageRoot).',
         `Browser stops, and server stops inside the API folder of a declared apiServer (API ${VITE_API_SERVER_MINIMUM_API}, see viteApiServer).`,
       ],
       unsupported: [
-        'Another Vite major, or a vite package that does not resolve from the package root (Yarn Plug-n-Play without node_modules).',
-        'A dev script with any other command, flag, shell operator (&&, ;, |), variable expansion, quote or redirect; a cross-env, npx or pnpm exec prefix; a predev script.',
+        'Another Vite major, or a vite/vite-plus package that does not resolve from the package root (Yarn Plug-n-Play without node_modules).',
+        'A dev script with any other command (including bare vp or vp serve), flag, shell operator (&&, ;, |), variable expansion, quote or redirect; a cross-env, npx or pnpm exec prefix; a predev script.',
         'Config settings Codebook does not own: a server.host other than 127.0.0.1 (also one a plugin sets), a server.port of 0, https, origin, an own-listener hmr or server.ws (port, host or server), middlewareMode or appType "custom", a base other than "/", a root other than the package root, a cacheDir outside the package root (symlinks resolved). These are found at the start, not by codebook_status, and are refused all at once.',
         'Stops in .vue, .svelte or other non-JS/TS files, in node_modules, or outside the package root.',
         "A stop in a file that a Vite plugin rewrites without a source map (for example code-inspector-plugin adding attributes to components): the served map holds the rewritten text, so the executed code is not the file and the stop is refused at sealing with VITE_SEAL_FAILED. Stop in a module the plugin leaves alone, or use the plugin's own development switch to turn it off.",
@@ -596,7 +598,7 @@ export function viteHelp() {
         'A page that reloads after the declared inputs were written: the run ends and the click is not resent.',
       ],
     },
-    viteFirstRun: `The first run of a project can be slower than later ones while Vite pre-bundles dependencies; preparation has ${setupSeconds} s in all. A run writes Vite's dependency cache (the resolved cacheDir, node_modules/.vite by default) and a transient vite.config.*.timestamp-*.mjs file that Vite removes (Codebook removes one left by a forced stop, also in the nearest node_modules/.vite-temp folder where Vite 8 writes it). Codebook writes nothing else into the repository.`,
+    viteFirstRun: `The first run of a project can be slower than later ones while Vite pre-bundles dependencies; preparation has ${setupSeconds} s in all. A run writes Vite's dependency cache (the resolved cacheDir, node_modules/.vite by default) and a transient vite.config.*.timestamp-*.mjs file that Vite removes (Codebook removes one left by a forced stop, also in the nearest node_modules/.vite-temp folder where Vite writes it). Codebook writes nothing else into the repository.`,
     viteRefusals: Object.fromEntries(
       VITE_REFUSAL_CODES.map((code) => [
         code,

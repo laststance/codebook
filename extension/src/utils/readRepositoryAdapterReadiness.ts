@@ -3,7 +3,11 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
-import { NEXT_VERSION_MAX_CHARS, VITE_SUPPORTED_MAJOR } from '../constants'
+import {
+  NEXT_VERSION_MAX_CHARS,
+  VITE_SUPPORTED_MAJOR,
+  VITE_SUPPORTED_MAJORS,
+} from '../constants'
 
 import { describeNextDevPreparation } from './describeNextDevPreparation'
 import { hasNextExecutable } from './hasNextExecutable'
@@ -92,9 +96,12 @@ export type ViteAdapterReadiness = {
   /** Whether `vite` resolves from the workspace root. */
   installed: boolean
   version?: string
-  /** Whether the found major is the supported one. */
+  /** Whether the found major is among {@link VITE_SUPPORTED_MAJORS}. */
   supported?: boolean
+  /** Newest supported Vite major (kept for readers of the older readiness field). */
   supportedMajor: number
+  /** Supported Vite majors (`[6, 7, 8]` since API 1.58). */
+  supportedMajors: readonly number[]
   /** Vite's `engines.node` range and whether the configured Node satisfies it. */
   enginesNode?: string
   nodeVersion?: string
@@ -285,6 +292,7 @@ async function readViteReadiness(
       ? {}
       : { supported: reading.supported }),
     supportedMajor: VITE_SUPPORTED_MAJOR,
+    supportedMajors: [...VITE_SUPPORTED_MAJORS],
     ...(installation?.enginesNode
       ? { enginesNode: installation.enginesNode }
       : {}),
@@ -323,6 +331,7 @@ export async function readRepositoryAdapterReadiness(
         ready: false,
         installed: false,
         supportedMajor: VITE_SUPPORTED_MAJOR,
+        supportedMajors: [...VITE_SUPPORTED_MAJORS],
         yarnPnp: false,
         missing: [
           `vite could not be read from the workspace: ${error instanceof Error ? error.message : String(error)}`,

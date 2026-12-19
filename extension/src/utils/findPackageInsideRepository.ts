@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { isFolderOrInside } from './resolveNextPackage'
 
 /** What the bounded walk found: the real path of the nearest `<package>/package.json`, or why there is none. */
-export type PackageInsideRepositoryLookup =
+type PackageInsideRepositoryLookup =
   | { found: true; packagePath: string }
   | { found: false; reason: PackageNotFoundReason }
 

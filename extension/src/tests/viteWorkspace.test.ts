@@ -63,10 +63,10 @@ test('accepts a Vite 8 workspace whose engines include the running Node and whos
   })
 })
 
-test('refuses a Vite major other than 8 and names the found version', async (context) => {
+test('refuses a Vite major outside 6, 7, 8 and names the found version', async (context) => {
   // Arrange
   const repository = await createViteRepository(context, {
-    viteVersion: '7.1.4',
+    viteVersion: '5.4.0',
   })
   // Act
   const error = await refusalOf(
@@ -76,7 +76,7 @@ test('refuses a Vite major other than 8 and names the found version', async (con
   assert.equal(error.code, 'VITE_UNSUPPORTED')
   assert.equal(
     error.message,
-    'Vite 7.1.4 is installed; Codebook supports Vite 8 only.',
+    'Vite 5.4.0 is installed; Codebook supports Vite 6, 7, 8 only.',
   )
 })
 

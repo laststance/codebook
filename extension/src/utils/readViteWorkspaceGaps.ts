@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
-import { VITE_SUPPORTED_MAJOR } from '../constants'
+import { VITE_SUPPORTED_MAJORS } from '../constants'
 import type { ErrorCode } from '../errors'
 
 import type { ViteNotFoundReason } from './findViteInsideRepository'
@@ -310,6 +310,97 @@ function readScriptGaps(
 }
 
 /**
+ * Checks whether the package's `dev` script invokes `vp dev`, so Vite resolution checks `node_modules/vite-plus` before any unrelated direct or hoisted `node_modules/vite`.
+ * Called by {@link readViteWorkspaceGaps}.
+ * @param workspace - The package root.
+ * @param manifest - Parsed scripts from {@link readPackageScripts}.
+ * @returns `true` when `scripts.dev` is an accepted `vp dev` command.
+ * @example prefersVitePlusFromManifest('/repo', { scripts: { dev: 'vp dev' } }) // => true
+ */
+function prefersVitePlusFromManifest(
+  workspace: string,
+  manifest: PackageManifestReading,
+): boolean {
+  if ('problem' in manifest || typeof manifest.scripts.dev !== 'string')
+    return false
+  const parsed = parseViteDevScript(manifest.scripts.dev, workspace)
+  return parsed.accepted && Boolean(parsed.script.viaVitePlus)
+}
+
+/**
+ * Evaluates the resolved Vite installation's major version and `engines.node` range, populating `facts` and returning any blocking gaps.
+ * Called by {@link readViteWorkspaceGaps}.
+ * @param installation - Resolved Vite installation.
+ * @param readNode - Reads the run's Node version when `engines.node` is present.
+ * @param firstGapOnly - Stop at the first gap when `true`.
+ * @param facts - Facts record updated in place with `nodeVersion` and `nodeSatisfiesEngines`.
+ * @returns Gaps found before script validation.
+ * @example await readInstallationGaps(installation, readNode, false, facts)
+ */
+async function readInstallationGaps(
+  installation: ViteInstallation,
+  readNode: () => Promise<string | undefined>,
+  firstGapOnly: boolean,
+  facts: ViteWorkspaceFacts,
+): Promise<ViteWorkspaceGap[]> {
+  const gaps: ViteWorkspaceGap[] = []
+  if (!facts.supported) {
+    gaps.push({
+      code: 'VITE_UNSUPPORTED',
+      message: viteMajorMessage(installation.version),
+    })
+    if (firstGapOnly) return gaps
+  }
+  if (!installation.enginesNode) return gaps
+  const engines = await readEnginesGap(
+    installation,
+    installation.enginesNode,
+    readNode,
+  )
+  facts.nodeVersion = engines.nodeVersion
+  facts.nodeSatisfiesEngines = engines.nodeSatisfiesEngines
+  if (engines.gap) gaps.push(engines.gap)
+  return gaps
+}
+
+/**
+ * Combines installation gaps and script reading into the final {@link ViteWorkspaceReading}.
+ * Called by {@link readViteWorkspaceGaps}.
+ * @param facts - Collected workspace facts.
+ * @param installation - Resolved Vite installation.
+ * @param earlierGaps - Major and `engines.node` gaps found before script validation.
+ * @param scripts - Result of {@link readScriptGaps}.
+ * @returns Ready reading when neither installation nor scripts have gaps; otherwise a non-empty gap reading.
+ * @example combineWorkspaceReading(facts, installation, [], scripts)
+ */
+function combineWorkspaceReading(
+  facts: ViteWorkspaceFacts,
+  installation: ViteInstallation,
+  earlierGaps: readonly ViteWorkspaceGap[],
+  scripts: ScriptReading,
+): ViteWorkspaceReading {
+  const [earlyFirst, ...earlyRest] = earlierGaps
+  if (scripts.ready)
+    return earlyFirst
+      ? { ...facts, ready: false, gaps: [earlyFirst, ...earlyRest] }
+      : {
+          ...facts,
+          ready: true,
+          script: scripts.script,
+          installation,
+          gaps: [],
+        }
+  const [scriptFirst, ...scriptRest] = scripts.gaps
+  return {
+    ...facts,
+    ready: false,
+    gaps: earlyFirst
+      ? [earlyFirst, ...earlyRest, scriptFirst, ...scriptRest]
+      : [scriptFirst, ...scriptRest],
+  }
+}
+
+/**
  * Checks everything about a workspace that is known before any process starts, once, for both the start and `codebook_status`.
  *
  * Why it exists: the start (`assessViteWorkspace`) and the status readiness (`readRepositoryAdapterReadiness`) used to carry two copies of these checks, which could disagree after a prerequisite changed. Both now call this function, so a start refuses exactly when status reports a gap.
@@ -330,7 +421,12 @@ export async function readViteWorkspaceGaps(
   repositoryRoot?: string,
 ): Promise<ViteWorkspaceReading> {
   const manifest = await readPackageScripts(workspace)
-  const lookup = await resolveViteInstallation(workspace, repositoryRoot)
+  const preferVitePlus = prefersVitePlusFromManifest(workspace, manifest)
+  const lookup = await resolveViteInstallation(
+    workspace,
+    repositoryRoot,
+    preferVitePlus,
+  )
   if (!lookup.found)
     return {
       ready: false,
@@ -338,60 +434,23 @@ export async function readViteWorkspaceGaps(
       gaps: await unresolvedGapsOf(workspace, lookup.reason, manifest),
     }
   const { installation } = lookup
-  const supported = installation.major === VITE_SUPPORTED_MAJOR
   const facts: ViteWorkspaceFacts = {
     installation,
     yarnPnp: false,
-    supported,
+    supported: (VITE_SUPPORTED_MAJORS as readonly number[]).includes(
+      installation.major,
+    ),
   }
-  // Gaps found before the script judgement, in the order a start refuses them.
-  const earlierGaps: ViteWorkspaceGap[] = []
-  if (!supported) {
-    const majorGap: ViteWorkspaceGap = {
-      code: 'VITE_UNSUPPORTED',
-      message: viteMajorMessage(installation.version),
-    }
-    if (firstGapOnly) return { ...facts, ready: false, gaps: [majorGap] }
-    earlierGaps.push(majorGap)
-  }
-  if (installation.enginesNode) {
-    const engines = await readEnginesGap(
-      installation,
-      installation.enginesNode,
-      readNode,
-    )
-    facts.nodeVersion = engines.nodeVersion
-    facts.nodeSatisfiesEngines = engines.nodeSatisfiesEngines
-    if (engines.gap) {
-      if (firstGapOnly) return { ...facts, ready: false, gaps: [engines.gap] }
-      earlierGaps.push(engines.gap)
-    }
-  }
+  const earlierGaps = await readInstallationGaps(
+    installation,
+    readNode,
+    firstGapOnly,
+    facts,
+  )
+  const [earlyFirst] = earlierGaps
+  if (firstGapOnly && earlyFirst)
+    return { ...facts, ready: false, gaps: [earlyFirst] }
   const scripts = readScriptGaps(workspace, manifest)
   facts.devScript = scripts.devScript
-  const [earlyFirst, ...earlyRest] = earlierGaps
-  if (scripts.ready) {
-    // No script gap: the earlier gaps alone decide.
-    if (!earlyFirst)
-      return {
-        ...facts,
-        ready: true,
-        script: scripts.script,
-        installation,
-        gaps: [],
-      }
-    return {
-      ...facts,
-      ready: false,
-      gaps: [earlyFirst, ...earlyRest],
-    }
-  }
-  const [scriptFirst, ...scriptRest] = scripts.gaps
-  return {
-    ...facts,
-    ready: false,
-    gaps: earlyFirst
-      ? [earlyFirst, ...earlyRest, scriptFirst, ...scriptRest]
-      : [scriptFirst, ...scriptRest],
-  }
+  return combineWorkspaceReading(facts, installation, earlierGaps, scripts)
 }

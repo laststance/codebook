@@ -38,7 +38,11 @@ import {
 } from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { requireNodeTestTitles } from './requireNodeTestTitles'
-import { requireOwnedVitest, type OwnedVitest } from './requireOwnedVitest'
+import {
+  ownedVitestEntryPath,
+  requireOwnedVitest,
+  type OwnedVitest,
+} from './requireOwnedVitest'
 import { resolveNodeTestVitestRoot } from './resolveNodeTestVitestRoot'
 import { formatVitestProjectOption } from './vitestProjectOption'
 
@@ -234,7 +238,7 @@ async function verifyOwnedVitestUnchanged(
     throw changedPlanError(
       root,
       testFile,
-      `the Vitest for it is now ${repositoryPosixPath(root, vitest.directory)}/node_modules/vitest ${vitest.version}, not ${repositoryPosixPath(root, plan.vitest.directory)}/node_modules/vitest ${plan.vitest.version}`,
+      `the Vitest for it is now ${ownedVitestEntryPath(root, vitest.directory, vitest.source)} ${vitest.version}, not ${ownedVitestEntryPath(root, plan.vitest.directory, plan.vitest.source)} ${plan.vitest.version}`,
     )
   return vitest
 }

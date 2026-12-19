@@ -37,7 +37,7 @@ async function isCandidateStaticPage(folder: string): Promise<boolean> {
   if (!entries.some((entry) => entry.isFile() && entry.name === 'index.html'))
     return false
   const manifest = await readJsonInside(folder, 'package.json', z.unknown())
-  return otherAdapterOfManifest(manifest) === undefined
+  return otherAdapterOfManifest(manifest, folder) === undefined
 }
 
 /**

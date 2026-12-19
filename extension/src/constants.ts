@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.58 is additive: `vite-dev` widens supported Vite majors from 8 only to 6, 7, and 8 (`supportedMajors: [6, 7, 8]` beside `supportedMajor: 8` on readiness) and supports `vite-plus` (`vp dev` scripts, `@voidzero-dev/vite-plus-core` using validated `bundledVersions.vite` for effective Vite major/version, and repository-contained `vite-plus` Vite resolution with command-aware precedence); `node-test` (`vitest-node`) resolves repository-owned Vitest (`>= 4`) bundled through `node_modules/vite-plus` (`vp test`) and recognizes `vite-plus/test` as a Vitest test-runner module alongside `vitest` (while keeping `node-native` refusals and `static-page` non-exclusion for tooling-only `vite-plus` packages).
  * 1.57 is additive: `chrome-extension` supports Chrome MV3 `content_scripts` for both `chrome-mv3-unpacked` and `wxt-build` (`surface: { kind: "content-script", pagePath? }` served on an ephemeral loopback host page, `context: "content-script"` stops with top-frame isolated-world attribution and WXT source maps, `{ kind: "reload" }` actions, open Shadow DOM piercing for clicks/inputs/text observation, conditional dual-attach extension-origin `manifest.json` helper for cross-origin `service-worker` stops, TZ2 storage observation through a shared helper lease, `content_scripts[].matches` included in `acknowledgedPermissions`, explicit refusal of `world: "MAIN"` and `all_frames: true`, and Extension history header format 3 with `documentGeneration` tracking across reloads).
  * 1.56 is additive: `node-script` accepts explicit `loader: "bun"` (requiring Bun 1.5.0+, using a temporary CDP `0:0` entry gate with an isolated ESM preload `bunScriptBootstrap.mjs`, `on Bun` confirmation dialog, optional bounded CLI `args`, explicit refusal of combining `library` with `loader: "bun"`, and history header format 4 while keeping legacy formats 1–3 strictly `tsx`/`node`); `node-server.started` exposes `scriptArgCount` when non-empty.
  * 1.55 is additive: `node-test` adds `adapter: "node-native"` for Node's built-in test runner (`node --test` on Node 24+, using synchronous `AsyncLocalStorage` + `registerHooks` ESM/CJS preload stop attribution, private `0700` `O_NOFOLLOW` NDJSON report verification, space-joined anchored `^…$` title matching, `Waiting for the debugger to disconnect` auto-detach, and history header version 4 with `unattributedStops` parity) and adds explicit Vitest `config`, `project`, and `packageRoot` (bypassing `claimFromRoot` with per-invocation config identity checks, strict literal `project` grammar, and exact single-entry match) plus Vitest-only `test.ts`/`test-ssr.ts` filename relaxation; `node-script` adds explicit Node 24 native TypeScript (`loader: "node"` on `.ts`/`.mts`/`.cts`, including with `library` hooks, without requiring `tsx`) and optional bounded CLI `args` (up to 32 strings, 1,024 chars each, 8,192 UTF-8 bytes total, no NUL/ASCII control chars) passed verbatim after `<entry>` with `shell: false`, shown redacted in the Run once? dialog (Cancel/timeout creates zero `node-scripts.v1/` folder), masked before spawn across output/locals/errors/events, omitted from manifests and replay headers (history format 3 storing `argCount >= 1` only; plain no-args runs keep format 1/2), and excluded from raw `configurationHash`.
@@ -62,7 +63,10 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.57'
+export const API_VERSION = '1.58'
+
+/** The API that first supports Vite 6–8 and `vite-plus` (`vp dev` / `vp test`, Cycle 0187). */
+export const VITE_PLUS_MINIMUM_API = '1.58'
 
 /** The API that first accepts `loader: "bun"` in a `node-script` configuration (Cycle 0185). */
 export const NODE_SCRIPT_BUN_MINIMUM_API = '1.56'
@@ -2554,10 +2558,14 @@ export const NODE_TEST_LEARNING_MATERIAL_LIMIT_BYTES =
 export const NODE_MODULES_DIRECTORY_NAME = 'node_modules'
 /** A Vitest installation's package folder, relative to the directory whose `node_modules` holds it ({@link requireOwnedVitest}, {@link searchRepositoryVitest}). */
 export const VITEST_PACKAGE_DIRECTORY = 'node_modules/vitest'
-/** A Vitest installation's package file, read for its version, relative to the directory whose `node_modules` holds it ({@link readVitestPrerequisite}). */
-export const VITEST_PACKAGE_PATH = 'node_modules/vitest/package.json'
-/** A Vitest installation's program a node-test run starts, relative to the directory whose `node_modules` holds it ({@link readVitestPrerequisite}). */
-export const VITEST_PROGRAM_PATH = 'node_modules/vitest/vitest.mjs'
+/** A `vite-plus` package name when a workspace bundles Vite and Vitest through Vite+ ({@link resolveVitePlusBundledPackage}). */
+export const VITE_PLUS_PACKAGE_NAME = 'vite-plus'
+/** The upstream core package name when `vite` is aliased to `npm:@voidzero-dev/vite-plus-core@...` ({@link resolveViteInstallation}). */
+export const VITE_PLUS_CORE_PACKAGE_NAME = '@voidzero-dev/vite-plus-core'
+/** A `vite-plus` installation's package folder, relative to the directory whose `node_modules` holds it ({@link requireOwnedVitest}, {@link findViteInsideRepository}). */
+export const VITE_PLUS_PACKAGE_DIRECTORY = 'node_modules/vite-plus'
+/** The Vitest re-export specifier that Vite+ test files import (`import { describe, it, expect } from 'vite-plus/test'`, {@link assertTestFileFitsAdapter}). */
+export const VITE_PLUS_TEST_MODULE = 'vite-plus/test'
 /** The file names Vitest looks up as its config, in Vitest's own order (`vitest.config.*` before `vite.config.*`); the nearest directory above a cited test that holds one is the test's Vitest root ({@link resolveNodeTestVitestRoot}). */
 export const VITEST_CONFIG_FILE_NAMES: readonly string[] = [
   'vitest.config.ts',
@@ -4306,8 +4314,11 @@ export const CHROME_EXTENSION_FAILED_STATE_CODES: readonly string[] = [
   'RUNTIME_FAILED',
 ]
 
-/** The one Vite major the `vite-dev` adapter supports, the major verified natively (Cycle 0063); widening needs a native run on that major. */
+/** The newest Vite major the `vite-dev` adapter supports (kept as `supportedMajor` for readers of the older readiness field; see {@link VITE_SUPPORTED_MAJORS}). */
 export const VITE_SUPPORTED_MAJOR = 8
+
+/** The Vite majors the `vite-dev` adapter supports (6, 7, and 8 since API 1.58, Cycle 0187; all expose Vite 6+ `environments.client`). */
+export const VITE_SUPPORTED_MAJORS = [6, 7, 8] as const
 
 /** The react-scripts majors the `react-scripts-dev` adapter supports: 5 (Cycle 0083, decision D3) and 4 (Cycle 0104, which adds the OpenSSL legacy provider on Node 17 or later); any other major is listed but refused. */
 export const REACT_SCRIPTS_SUPPORTED_MAJORS = [4, 5] as const

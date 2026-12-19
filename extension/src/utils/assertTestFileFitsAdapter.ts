@@ -1,4 +1,4 @@
-import { BUN_TEST_API } from '../constants'
+import { BUN_TEST_API, VITE_PLUS_TEST_MODULE } from '../constants'
 import { StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
 import { NODE_NATIVE_TEST_FILE_PATTERN } from '../nodeTestNativeConstants'
@@ -11,9 +11,12 @@ import {
 /** How a test file loads a module at run time: by a static import or re-export declaration, which is resolved before any of the file's code runs, or by a literal `import('…')` or `require('…')` call, which loads it only when the code reaches it. */
 type ModuleLoadForm = LiteralLoadCall['call']
 
+/** A runner module specifier disallowed under another declared adapter. */
+type DisallowedRunnerSpecifier = 'bun:test' | 'vitest' | 'vite-plus/test'
+
 /** A runner module disallowed under another declared adapter. */
 type DisallowedRunnerRule = {
-  specifier: 'bun:test' | 'vitest'
+  specifier: DisallowedRunnerSpecifier
   forms: ReadonlySet<ModuleLoadForm>
 }
 
@@ -27,28 +30,34 @@ const REQUIRE_ONLY: ReadonlySet<ModuleLoadForm> = new Set(['require'])
 /**
  * The other test runner modules than the declared adapter runs, and the forms of loading them that the declared runner cannot run:
  * - under `vitest-node`, `bun:test` in every form: Node has no `bun:` modules;
- * - under `bun-test`, `vitest` by `require('vitest')` only: Bun's test runner runs an import of `vitest` as `bun:test`, but `require('vitest')` fails;
- * - under `node-native`, `bun:test` and `vitest` in every form: `node --test` cannot load `bun:test` or run Vitest's runner API.
+ * - under `bun-test`, `vitest` and `vite-plus/test` by `require(…)` only: Bun's test runner runs an import of `vitest` as `bun:test`, but `require(…)` fails;
+ * - under `node-native`, `bun:test`, `vitest` and `vite-plus/test` in every form: `node --test` cannot load `bun:test` or run Vitest's runner API.
  */
 const OTHER_RUNNER_LOADS: Record<
   NodeTestConfiguration['adapter'],
   readonly DisallowedRunnerRule[]
 > = {
   'vitest-node': [{ specifier: 'bun:test', forms: ALL_LOAD_FORMS }],
-  'bun-test': [{ specifier: 'vitest', forms: REQUIRE_ONLY }],
+  'bun-test': [
+    { specifier: 'vitest', forms: REQUIRE_ONLY },
+    { specifier: VITE_PLUS_TEST_MODULE, forms: REQUIRE_ONLY },
+  ],
   'node-native': [
     { specifier: 'bun:test', forms: ALL_LOAD_FORMS },
     { specifier: 'vitest', forms: ALL_LOAD_FORMS },
+    { specifier: VITE_PLUS_TEST_MODULE, forms: ALL_LOAD_FORMS },
   ],
 }
 
-/** The declared adapter's own test runner module: a file that also loads it, in any form, may pick its runner at run time (`typeof Bun !== 'undefined' ? require('bun:test') : require('vitest')`, `if (typeof Bun !== 'undefined') require('bun:test')` in a Vitest or `node:test` file, or an optional `import('bun:test')`), so its call that loads another runner's module need not show that the declared runner cannot run it ({@link mayPickRunnerAtRunTime}). */
-const DECLARED_RUNNER_MODULE: Record<NodeTestConfiguration['adapter'], string> =
-  {
-    'vitest-node': 'vitest',
-    'bun-test': 'bun:test',
-    'node-native': 'node:test',
-  }
+/** The declared adapter's own test runner modules: a file that also loads one of them, in any form, may pick its runner at run time (`typeof Bun !== 'undefined' ? require('bun:test') : require('vitest')`, `if (typeof Bun !== 'undefined') require('bun:test')` in a Vitest, Vite+ or `node:test` file, or an optional `import('bun:test')`), so its call that loads another runner's module need not show that the declared runner cannot run it ({@link mayPickRunnerAtRunTime}). */
+const DECLARED_RUNNER_MODULES: Record<
+  NodeTestConfiguration['adapter'],
+  ReadonlySet<string>
+> = {
+  'vitest-node': new Set(['vitest', VITE_PLUS_TEST_MODULE]),
+  'bun-test': new Set(['bun:test']),
+  'node-native': new Set(['node:test']),
+}
 
 /**
  * Tells whether a test file that loads another runner's module in a form the declared runner cannot run may still run under the declared runner, because a condition may skip every such load: each is a call, and the file also loads the declared runner's own module, by a declaration or a call.
@@ -82,15 +91,15 @@ function mayPickRunnerAtRunTime(
 export function testFileAdapterMismatchText(
   adapter: NodeTestConfiguration['adapter'],
   testFile: string,
-  loadedRunner: 'bun:test' | 'vitest' = 'vitest',
+  loadedRunner: DisallowedRunnerSpecifier = 'vitest',
 ): string {
   if (adapter === 'vitest-node')
     return `node-test preparation refused: testFile ${testFile} imports bun:test, Bun's test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API ${BUN_TEST_API} or later) and start with a new key.`
   if (adapter === 'bun-test')
-    return `node-test preparation refused: testFile ${testFile} calls require('vitest'), which Bun's test runner cannot load (it runs an import of vitest as bun:test, but not a require), but the configuration declares adapter "bun-test". Declare adapter "vitest-node" and start with a new key.`
+    return `node-test preparation refused: testFile ${testFile} calls require('${loadedRunner}'), which Bun's test runner cannot load (it runs an import of vitest as bun:test, but not a require), but the configuration declares adapter "bun-test". Declare adapter "vitest-node" and start with a new key.`
   if (loadedRunner === 'bun:test')
     return `node-test preparation refused: testFile ${testFile} imports bun:test, Bun's test runner, but the configuration declares adapter "node-native". Declare adapter "bun-test" (API ${BUN_TEST_API} or later) and start with a new key.`
-  return `node-test preparation refused: testFile ${testFile} loads vitest, Vitest's test runner, but the configuration declares adapter "node-native". Declare adapter "vitest-node" and start with a new key.`
+  return `node-test preparation refused: testFile ${testFile} loads ${loadedRunner}, Vitest's test runner, but the configuration declares adapter "node-native". Declare adapter "vitest-node" and start with a new key.`
 }
 
 /**
@@ -105,10 +114,10 @@ export function testFileAdapterMismatchText(
 function findDisallowedRunner(
   adapter: NodeTestConfiguration['adapter'],
   loads: readonly LiteralLoadCall[],
-): 'bun:test' | 'vitest' | undefined {
-  const declaredRunner = DECLARED_RUNNER_MODULE[adapter]
-  const declaredRunnerLoads = loads.filter(
-    (load) => load.specifier === declaredRunner,
+): DisallowedRunnerSpecifier | undefined {
+  const declaredRunners = DECLARED_RUNNER_MODULES[adapter]
+  const declaredRunnerLoads = loads.filter((load) =>
+    declaredRunners.has(load.specifier),
   )
   for (const rule of OTHER_RUNNER_LOADS[adapter]) {
     const otherRunnerLoads = loads.filter(

@@ -17,7 +17,10 @@ test('the public repository-browser catalog names the vite-dev adapter and its s
   const { adapters, scope } = CONFIGURED_PROFILE
   // Assert
   assert.deepEqual(adapters, expectedAdapters)
-  assert.match(scope, /vite-dev \(Vite 8, since API 1\.11\)/)
+  assert.match(
+    scope,
+    /vite-dev \(Vite 6, 7 or 8 and vite-plus, since API 1\.11; Vite 6, 7 and vite-plus since API 1\.58\)/,
+  )
   assert.match(scope, /no SSR, no server participant/)
   assert.match(scope, /up to eight ordered verified pauses/)
   assert.doesNotMatch(scope, /eight ordered verified browser pauses/)

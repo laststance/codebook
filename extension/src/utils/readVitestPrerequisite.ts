@@ -8,14 +8,16 @@ import {
   PRINTABLE_VITEST_VERSION,
   VITEST_PACKAGE_DIRECTORY,
   VITEST_PACKAGE_JSON_LIMIT_BYTES,
-  VITEST_PACKAGE_PATH,
-  VITEST_PROGRAM_PATH,
 } from '../constants'
 
 import { isInsideFolder } from './isInsideFolder'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
+import { resolveVitePlusBundledPackage } from './resolveVitePlusBundledPackage'
 
-const vitestPackageSchema = z.object({ version: z.string() })
+const vitestPackageSchema = z.object({
+  name: z.literal('vitest'),
+  version: z.string(),
+})
 
 /** What one Vitest installation, a directory's `node_modules/vitest`, offers node-test: a usable Vitest, or why it is not one. */
 export type VitestInstallation =
@@ -41,7 +43,8 @@ export type VitestInstallation =
  */
 async function printableVersion(file: string): Promise<string | undefined> {
   const entry = await stat(file).catch(() => undefined)
-  if (!entry || entry.size > VITEST_PACKAGE_JSON_LIMIT_BYTES) return undefined
+  if (!entry || !entry.isFile() || entry.size > VITEST_PACKAGE_JSON_LIMIT_BYTES)
+    return undefined
   const parsed = vitestPackageSchema.safeParse(
     await readFile(file, 'utf8')
       .then((text): unknown => JSON.parse(text))
@@ -50,6 +53,55 @@ async function printableVersion(file: string): Promise<string | undefined> {
   return parsed.success && PRINTABLE_VITEST_VERSION.test(parsed.data.version)
     ? parsed.data.version
     : undefined
+}
+
+/**
+ * Validates one Vitest package directory inside `root` (its `package.json` identity/version and regular-file `vitest.mjs` entry).
+ * Shared by {@link readVitestPrerequisite} and {@link readVitestViaVitePlusPrerequisite} so direct `node_modules/vitest` and `vite-plus`-bundled Vitest obey one contract.
+ * @param root - Canonical real path of the repository root.
+ * @param packagePath - Absolute path of the Vitest package directory (symlink or canonical).
+ * @returns The validated {@link VitestInstallation} state.
+ * @example
+ * await readVitestPackageAt('/repo', '/repo/node_modules/vitest')
+ */
+async function readVitestPackageAt(
+  root: string,
+  packagePath: string,
+): Promise<VitestInstallation> {
+  if (await leavesRepository(root, packagePath))
+    return { state: 'links-outside' }
+  const packageJsonPath = join(packagePath, 'package.json')
+  const packageFile = await resolveOwnedRepositoryFile(
+    root,
+    relative(root, packageJsonPath),
+  )
+  if (!packageFile)
+    return (await leavesRepository(root, packageJsonPath))
+      ? { state: 'links-outside' }
+      : { state: 'unreadable-version' }
+  const version = await printableVersion(packageFile)
+  if (version === undefined) return { state: 'unreadable-version' }
+  const major = Number.parseInt(version, 10)
+  if (major < NODE_TEST_MINIMUM_VITEST_MAJOR)
+    return { state: 'too-old', version }
+  const programEntryPath = join(packagePath, 'vitest.mjs')
+  const program = await resolveOwnedRepositoryFile(
+    root,
+    relative(root, programEntryPath),
+  )
+  if (!program)
+    return (await leavesRepository(root, programEntryPath))
+      ? { state: 'links-outside' }
+      : { state: 'program-missing' }
+  const programStat = await stat(program).catch(() => undefined)
+  if (!programStat?.isFile()) return { state: 'program-missing' }
+  return {
+    state: 'usable',
+    version,
+    major,
+    program,
+    packageDirectory: dirname(packageFile),
+  }
 }
 
 /**
@@ -84,36 +136,27 @@ export async function readVitestPrerequisite(
   root: string,
   directory: string,
 ): Promise<VitestInstallation> {
-  // A pnpm global virtual store or a shared store outside the repository is not run; say so instead of "unreadable" (F101).
-  if (await leavesRepository(root, join(directory, VITEST_PACKAGE_DIRECTORY)))
-    return { state: 'links-outside' }
-  const fromRoot = relative(root, directory)
-  const packageFile = await resolveOwnedRepositoryFile(
-    root,
-    join(fromRoot, VITEST_PACKAGE_PATH),
-  )
-  if (!packageFile)
-    return (await leavesRepository(root, join(directory, VITEST_PACKAGE_PATH)))
-      ? { state: 'links-outside' }
-      : { state: 'unreadable-version' }
-  const version = await printableVersion(packageFile)
-  if (version === undefined) return { state: 'unreadable-version' }
-  const major = Number.parseInt(version, 10)
-  if (major < NODE_TEST_MINIMUM_VITEST_MAJOR)
-    return { state: 'too-old', version }
-  const program = await resolveOwnedRepositoryFile(
-    root,
-    join(fromRoot, VITEST_PROGRAM_PATH),
-  )
-  if (!program)
-    return (await leavesRepository(root, join(directory, VITEST_PROGRAM_PATH)))
-      ? { state: 'links-outside' }
-      : { state: 'program-missing' }
-  return {
-    state: 'usable',
-    version,
-    major,
-    program,
-    packageDirectory: dirname(packageFile),
-  }
+  return readVitestPackageAt(root, join(directory, VITEST_PACKAGE_DIRECTORY))
+}
+
+/**
+ * Tells what the Vitest bundled under one directory's `node_modules/vite-plus` offers node-test, enforcing the same containment, manifest identity, version floor, and regular-file entry checks as {@link readVitestPrerequisite}.
+ * Called by {@link requireOwnedVitest} and {@link searchRepositoryVitest} when a workspace installs `vite-plus` (`vp test`).
+ * @param root - The opened repository's real root.
+ * @param directory - The real directory whose `node_modules/vite-plus` exists, the root or a folder inside it.
+ * @returns The validated {@link VitestInstallation} state.
+ * @example
+ * await readVitestViaVitePlusPrerequisite('/repo', '/repo')
+ * // => { state: 'usable', version: '5.1.2', major: 5, program: '/repo/node_modules/.pnpm/vitest@5.1.2.../node_modules/vitest/vitest.mjs', packageDirectory: '...' }
+ */
+export async function readVitestViaVitePlusPrerequisite(
+  root: string,
+  directory: string,
+): Promise<VitestInstallation> {
+  const bundled = await resolveVitePlusBundledPackage(root, directory, 'vitest')
+  if (bundled.state === 'found')
+    return readVitestPackageAt(root, bundled.directory)
+  if (bundled.state === 'outside-repository') return { state: 'links-outside' }
+  if (bundled.state === 'target-missing') return { state: 'program-missing' }
+  return { state: 'unreadable-version' }
 }
