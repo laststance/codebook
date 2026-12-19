@@ -59,6 +59,15 @@ export function nodeTestNativeHelp() {
         when: 'the test file path relative to its working folder contains Node glob metacharacters (*, ?, [, ], \\, {, }) or extglob starters (`!(`, `+(`, or `@(`)',
         message: nodeNativeTestGlobPathRefusalText('./<testPath>'),
       },
+      {
+        code: 'INVALID_CONFIGURATION',
+        when: 'adapter "node-native" with a test file that unconditionally loads vite-plus/test',
+        message: testFileAdapterMismatchText(
+          'node-native',
+          '<testFile>',
+          'vite-plus/test',
+        ),
+      },
     ],
     results: [
       `Codebook verifies the private 0700 NDJSON report after confirmed process-group exit using a bounded O_NOFOLLOW regular-file read (limit ${NODE_NATIVE_TEST_REPORT_LIMIT_BYTES} bytes). Exactly one executed leaf matching the exact testTitles array and canonical testFile, plus a terminal test:complete summary, is required. Report refusals: "${NODE_NATIVE_REPORT_REFUSAL.noReport}", "${NODE_NATIVE_REPORT_REFUSAL.incomplete}", "${NODE_NATIVE_REPORT_REFUSAL.noMatch('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.severalTests('<N>', '<testFile>', '<their title paths>')}", "${NODE_NATIVE_REPORT_REFUSAL.differentTest('<its title path>')}", "${NODE_NATIVE_REPORT_REFUSAL.otherFile('<file>')}", "${NODE_NATIVE_REPORT_REFUSAL.missingFile}", "${NODE_NATIVE_REPORT_REFUSAL.hookFailed('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.cancelled('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.skipped('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.todo('<testFile>')}", "${NODE_NATIVE_REPORT_REFUSAL.countMismatch}", "${NODE_NATIVE_REPORT_REFUSAL.unreadable}", and "${NODE_NATIVE_REPORT_REFUSAL.tooLarge(NODE_NATIVE_TEST_REPORT_LIMIT_BYTES)}".`,

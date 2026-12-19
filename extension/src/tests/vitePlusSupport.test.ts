@@ -24,6 +24,7 @@ import {
 } from '../constants'
 import { ERROR_RECOVERY, StudyError } from '../errors'
 import type { NodeTestConfiguration } from '../nodeTestConfigSchemas'
+import { nodeTestNativeHelp } from '../nodeTestNativeHelp'
 import { readResource } from '../resources'
 import { assertTestFileFitsAdapter } from '../utils/assertTestFileFitsAdapter'
 import {
@@ -33,6 +34,7 @@ import {
 import {
   hasViteOrVpDevCommand,
   isVitePlusDevCommand,
+  isVitePlusTestCommand,
   parseViteDevScript,
 } from '../utils/parseViteDevScript'
 import { planNodeTestExecution } from '../utils/planNodeTestExecution'
@@ -43,6 +45,7 @@ import {
   judgeStaticPage,
   otherAdapterOfManifest,
 } from '../utils/readStaticPageReadiness'
+import { readStatusAdapterReadiness } from '../utils/readStatusAdapterReadiness'
 import {
   readVitestPrerequisite,
   readVitestViaVitePlusPrerequisite,
@@ -396,16 +399,38 @@ test('parseViteDevScript accepts vp dev and refuses bare vp, vp serve, and line 
   assert.equal(vpChained.accepted, false)
   assert.equal(vpOutsideConfig.accepted, false)
   assert.equal(isVitePlusDevCommand('FOO=1 vp dev --strictPort'), true)
+  assert.equal(
+    isVitePlusDevCommand('cross-env FOO=1 vp dev --strictPort'),
+    true,
+  )
+  assert.equal(isVitePlusDevCommand('env FOO=1 vp dev'), true)
   assert.equal(isVitePlusDevCommand('vp serve'), true)
-  assert.equal(isVitePlusDevCommand('vp\ndev'), false)
+  assert.equal(isVitePlusDevCommand('vp --port 3000'), true)
+  assert.equal(isVitePlusDevCommand('vp\ndev'), true)
+  assert.equal(isVitePlusDevCommand('vp test run'), false)
   assert.equal(isVitePlusDevCommand('vite --port 4173'), false)
+  assert.equal(isVitePlusTestCommand('NODE_ENV=test vp test run'), true)
+  assert.equal(isVitePlusTestCommand('cross-env CI=1 vp test'), true)
+  assert.equal(isVitePlusTestCommand('vitest run'), false)
   assert.equal(
     hasViteOrVpDevCommand('cross-env FOO=1 vp dev --strictPort'),
     true,
   )
+  assert.equal(hasViteOrVpDevCommand('vp --port 3000'), true)
   assert.equal(hasViteOrVpDevCommand('vp serve'), true)
   assert.equal(hasViteOrVpDevCommand('vp test run'), false)
   assert.equal(hasViteOrVpDevCommand('node server.js'), false)
+  const nulAssignment = parseViteDevScript('APP_LABEL=plainvalue\u0000x vp dev')
+  assert.deepEqual(nulAssignment, {
+    accepted: false,
+    refused: ['a control character'],
+  })
+  assert.equal(JSON.stringify(nulAssignment).includes('plainvalue'), false)
+  const ansiOption = parseViteDevScript('vp dev --\u001b[31mfoo')
+  assert.deepEqual(ansiOption, {
+    accepted: false,
+    refused: ['a control character'],
+  })
 })
 
 // Value: protects=@voidzero-dev/vite-plus-core uses bundledVersions.vite for effective Vite version/major and refuses malformed bundledVersions with coded VITE_UNSUPPORTED rather than raw ZodError; fails_when=core version is misread as Vite major or malformed bundledVersions crashes uncaught; no_claim=running Vite+
@@ -420,6 +445,7 @@ test('@voidzero-dev/vite-plus-core uses bundledVersions.vite and refuses malform
       scripts: { dev: 'vp dev' },
     }),
   )
+  await put(join(root16, 'index.html'), '<!doctype html><h1>VP16</h1>')
   await installPnpmVitePlus(root16, root16, {
     coreVersion: '1.6.0',
     bundledViteVersion: '8.3.7',
@@ -435,6 +461,7 @@ test('@voidzero-dev/vite-plus-core uses bundledVersions.vite and refuses malform
       scripts: { dev: 'vp dev' },
     }),
   )
+  await put(join(rootOld, 'index.html'), '<!doctype html><h1>VPOld</h1>')
   await installPnpmVitePlus(rootOld, rootOld, {
     coreVersion: '8.0.0',
     bundledViteVersion: '5.4.0',
@@ -450,6 +477,7 @@ test('@voidzero-dev/vite-plus-core uses bundledVersions.vite and refuses malform
       scripts: { dev: 'vp dev' },
     }),
   )
+  await put(join(rootMalformed, 'index.html'), '<!doctype html><h1>VPBad</h1>')
   await installPnpmVitePlus(rootMalformed, rootMalformed, {
     coreVersion: '8.4.4000',
     bundledVersions: { vite: 8 },
@@ -522,6 +550,7 @@ test('vp dev prefers vite-plus (even on refused vp flags and at root) while plai
       scripts: { dev: 'vp dev' },
     }),
   )
+  await put(join(rootVp, 'index.html'), '<!doctype html><h1>RootVP</h1>')
   await installVitePackage(join(rootVp, 'node_modules/vite'), {
     version: '5.4.0',
   })
@@ -1212,14 +1241,24 @@ test('readRootClaimBasis resolves vite-plus bundled Vitest at the repository roo
   assert.equal(basis.vitestProgram, undefined)
 })
 
-// Value: protects=assertTestFileFitsAdapter treats 'vite-plus/test' as a Vitest runner import so node-native and bun-test refuse static/dynamic/require forms (since Bun does not alias vite-plus/test), while vitest-node accepts it and dual-runner conditional files still work; fails_when='vite-plus/test' slips through node-native or bun-test; no_claim=executing tests
+// Value: protects=assertTestFileFitsAdapter treats 'vite-plus/test' as a Vitest runner import so node-native refuses static/dynamic/require/re-export forms (while allowing erased types and conditional dual-runner files), vitest-node accepts it (while still refusing static bun:test beside it), and bun-test allows 'vite-plus/test' matching Bun 1.5.0's actual runtime behavior; fails_when='vite-plus/test' slips through node-native or breaks working Bun tests; no_claim=executing tests
 test('assertTestFileFitsAdapter enforces vite-plus/test across vitest-node, bun-test, and node-native', () => {
   // Arrange
   const vitePlusEsm = "import { describe, it, expect } from 'vite-plus/test'\n"
+  const vitePlusReexport = "export { it } from 'vite-plus/test'\n"
   const vitePlusDynamic = "const t = await import('vite-plus/test')\n"
   const vitePlusCjs = "const { it } = require('vite-plus/test')\n"
+  const vitePlusTypeOnly = [
+    "import type { TestAPI } from 'vite-plus/test'",
+    "import type VP = require('vite-plus/test')",
+    "type M = import('vite-plus/test').Mock",
+  ].join('\n')
   const conditionalDualRunner =
     "const runner = typeof Bun !== 'undefined' ? require('bun:test') : require('vite-plus/test')\n"
+  const conditionalNodeDualRunner =
+    "const runner = process.env.VITEST ? require('vite-plus/test') : require('node:test')\n"
+  const staticBunBesideVitePlus =
+    "import { it } from 'bun:test'\nimport { expect } from 'vite-plus/test'\n"
 
   // Act / Assert
   assert.doesNotThrow(() =>
@@ -1234,13 +1273,49 @@ test('assertTestFileFitsAdapter enforces vite-plus/test across vitest-node, bun-
       conditionalDualRunner,
     ),
   )
+  assert.throws(
+    () =>
+      assertTestFileFitsAdapter(
+        { adapter: 'vitest-node', testFile: 'src/a.test.ts' },
+        staticBunBesideVitePlus,
+      ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'INVALID_CONFIGURATION' &&
+      error.message.includes('bun:test'),
+  )
+  // Bun 1.5.0 runs static, dynamic, and CJS require('vite-plus/test') via its vitest re-export.
+  for (const snippet of [
+    vitePlusEsm,
+    vitePlusDynamic,
+    vitePlusCjs,
+    conditionalDualRunner,
+  ]) {
+    assert.doesNotThrow(() =>
+      assertTestFileFitsAdapter(
+        { adapter: 'bun-test', testFile: 'src/a.test.ts' },
+        snippet,
+      ),
+    )
+  }
   assert.doesNotThrow(() =>
     assertTestFileFitsAdapter(
-      { adapter: 'bun-test', testFile: 'src/a.test.ts' },
-      conditionalDualRunner,
+      { adapter: 'node-native', testFile: 'src/a.test.ts' },
+      vitePlusTypeOnly,
     ),
   )
-  for (const snippet of [vitePlusEsm, vitePlusDynamic, vitePlusCjs]) {
+  assert.doesNotThrow(() =>
+    assertTestFileFitsAdapter(
+      { adapter: 'node-native', testFile: 'src/a.test.ts' },
+      conditionalNodeDualRunner,
+    ),
+  )
+  for (const snippet of [
+    vitePlusEsm,
+    vitePlusReexport,
+    vitePlusDynamic,
+    vitePlusCjs,
+  ]) {
     assert.throws(
       () =>
         assertTestFileFitsAdapter(
@@ -1252,19 +1327,351 @@ test('assertTestFileFitsAdapter enforces vite-plus/test across vitest-node, bun-
         error.code === 'INVALID_CONFIGURATION' &&
         error.message.includes('vite-plus/test'),
     )
-    assert.throws(
-      () =>
-        assertTestFileFitsAdapter(
-          { adapter: 'bun-test', testFile: 'src/a.test.ts' },
-          snippet,
-        ),
-      (error: unknown) =>
-        error instanceof StudyError &&
-        error.code === 'INVALID_CONFIGURATION' &&
-        error.message.includes('vite-plus/test') &&
-        error.message.includes('does not alias'),
-    )
   }
+  assert.ok(
+    nodeTestNativeHelp().refusals.some((r) =>
+      r.message.includes('vite-plus/test'),
+    ),
+  )
+})
+
+// Value: protects=root vp dev stays strictly inside the repository (never resolving parent @voidzero-dev/vite-plus-core or masking Yarn PnP), rejects plain upstream vite via vite-plus, treats .pnpm as an exclusive boundary (never reading .pnpm/node_modules), bounds exports recursion, refuses ambiguous root vp dev monorepos without index.html, and prevents hoisted tooling-only vite-plus repos from triggering refuseViteMisroute; fails_when=any containment, .pnpm boundary, or readiness invariant breaks; no_claim=launching Vite
+test('vp dev containment, exclusive .pnpm boundary, monorepo root refusal, deep exports cap, and hoisted refuseViteMisroute hold', async (context) => {
+  // Arrange 1: parent holds @voidzero-dev/vite-plus-core while child repo has no vite-plus -> must not escape to parent
+  const parentDir = await makeFolder(context)
+  await installVitePackage(join(parentDir, 'node_modules/vite'), {
+    name: VITE_PLUS_CORE_PACKAGE_NAME,
+    version: '8.4.4000',
+    bundledVersions: { vite: '8.4.4' },
+  })
+  const childRepo = join(parentDir, 'child-repo')
+  await put(
+    join(childRepo, 'package.json'),
+    JSON.stringify({
+      name: 'child',
+      devDependencies: { 'vite-plus': '1.11.0' },
+      scripts: { dev: 'vp dev' },
+    }),
+  )
+  await put(join(childRepo, 'index.html'), '<!doctype html><h1>Child</h1>')
+
+  // Arrange 2: child PnP repo under parent holding plain vite -> must report yarn-pnp, not not-installed
+  const pnpChild = join(parentDir, 'pnp-child')
+  await put(join(pnpChild, '.pnp.cjs'), 'module.exports = {}\n')
+  await put(
+    join(pnpChild, 'package.json'),
+    JSON.stringify({
+      name: 'pnp-child',
+      devDependencies: { 'vite-plus': '1.11.0' },
+      scripts: { dev: 'vp dev' },
+    }),
+  )
+
+  // Arrange 3: vite-plus missing its own bundled vite while plain vite@7.3.8 is hoisted -> must refuse as not-vite
+  const plainHoistRepo = await makeFolder(context)
+  await put(
+    join(plainHoistRepo, 'node_modules/vite-plus/package.json'),
+    JSON.stringify({ name: 'vite-plus', version: '1.11.0' }),
+  )
+  await installVitePackage(join(plainHoistRepo, 'node_modules/vite'), {
+    name: 'vite',
+    version: '7.3.8',
+  })
+
+  // Arrange 4: pnpm install where vite-plus lacks its own sibling while .pnpm/node_modules holds unrelated vite & vitest -> must NOT escape into .pnpm/node_modules
+  const pnpmLeakRepo = await makeFolder(context)
+  const vpReal = join(
+    pnpmLeakRepo,
+    'node_modules/.pnpm/vite-plus@1.11.0/node_modules/vite-plus',
+  )
+  await put(
+    join(vpReal, 'package.json'),
+    JSON.stringify({ name: 'vite-plus', version: '1.11.0' }),
+  )
+  await mkdir(join(pnpmLeakRepo, 'node_modules'), { recursive: true })
+  await symlink(vpReal, join(pnpmLeakRepo, 'node_modules/vite-plus'))
+  await installVitePackage(
+    join(pnpmLeakRepo, 'node_modules/.pnpm/node_modules/vite'),
+    {
+      name: VITE_PLUS_CORE_PACKAGE_NAME,
+      version: '8.4.4000',
+      bundledVersions: { vite: '8.4.4' },
+    },
+  )
+  await installVitestPackage(
+    join(pnpmLeakRepo, 'node_modules/.pnpm/node_modules/vitest'),
+    { version: '5.1.2' },
+  )
+
+  // Arrange 5: deeply nested exports (5000 levels) must not crash with RangeError
+  const deepExportsRepo = await makeFolder(context)
+  let nestedExport: unknown = './index.mjs'
+  for (let i = 0; i < 100; i += 1) nestedExport = { import: nestedExport }
+  await put(
+    join(deepExportsRepo, 'node_modules/vite/package.json'),
+    JSON.stringify({
+      name: VITE_PLUS_CORE_PACKAGE_NAME,
+      version: '8.4.4000',
+      bundledVersions: { vite: '8.4.4' },
+      exports: { '.': nestedExport },
+    }),
+  )
+  await put(
+    join(deepExportsRepo, 'node_modules/vite/index.mjs'),
+    'export const version = "8.4.4"\n',
+  )
+
+  // Arrange 6: monorepo root declaring only vite-plus with vp dev and no index.html -> ready: false + rootIsApp: false + assessViteWorkspace refuses
+  const monorepoRoot = await makeFolder(context)
+  await put(
+    join(monorepoRoot, 'package.json'),
+    JSON.stringify({
+      name: 'vp-monorepo-root',
+      devDependencies: { 'vite-plus': '1.11.0' },
+      scripts: { dev: 'vp dev' },
+    }),
+  )
+  await installPnpmVitePlus(monorepoRoot, monorepoRoot, {
+    coreVersion: '8.4.4000',
+    bundledViteVersion: '8.4.4',
+  })
+
+  // Arrange 7: tooling-only vite-plus repo with npm/Yarn/Bun-hoisted top-level node_modules/vite -> refuseViteMisroute must stay silent
+  const hoistedToolingRepo = await makeFolder(context)
+  await put(
+    join(hoistedToolingRepo, 'package.json'),
+    JSON.stringify({
+      name: 'tooling-hoisted',
+      devDependencies: { 'vite-plus': '1.11.0' },
+      scripts: { fmt: 'vp fmt', test: 'vp test run' },
+    }),
+  )
+  await installVitePackage(join(hoistedToolingRepo, 'node_modules/vite'), {
+    name: VITE_PLUS_CORE_PACKAGE_NAME,
+    version: '8.4.4000',
+    bundledVersions: { vite: '8.4.4' },
+  })
+
+  // Act
+  const childLookup = await resolveViteInstallation(childRepo, undefined, true)
+  const pnpLookup = await resolveViteInstallation(pnpChild, undefined, true)
+  const plainHoistLookup = await resolveViteInstallation(
+    plainHoistRepo,
+    undefined,
+    true,
+  )
+  const pnpmViteLeak = await resolveViteInstallation(
+    pnpmLeakRepo,
+    undefined,
+    true,
+  )
+  const pnpmVitestLeak = await readVitestViaVitePlusPrerequisite(
+    pnpmLeakRepo,
+    pnpmLeakRepo,
+  )
+  const deepExportsError = await resolveViteInstallation(
+    deepExportsRepo,
+    undefined,
+    true,
+  ).catch((error: unknown) => error)
+  const monorepoStatus = await readStatusAdapterReadiness(
+    monorepoRoot,
+    process.execPath,
+    SIGNAL,
+  )
+  const monorepoRefusal = await expectStudyError(
+    assessViteWorkspace(monorepoRoot, process.execPath, SIGNAL),
+  )
+  await assert.doesNotReject(() => refuseViteMisroute(hoistedToolingRepo))
+
+  // Assert
+  assert.deepEqual(childLookup, { found: false, reason: 'not-installed' })
+  assert.deepEqual(pnpLookup, { found: false, reason: 'yarn-pnp' })
+  assert.deepEqual(plainHoistLookup, { found: false, reason: 'not-vite' })
+  assert.deepEqual(pnpmViteLeak, { found: false, reason: 'not-vite' })
+  assert.deepEqual(pnpmVitestLeak, { state: 'program-missing' })
+  assert.ok(
+    deepExportsError instanceof Error &&
+      deepExportsError.message.includes('no importable entry'),
+  )
+  assert.equal(monorepoStatus['vite-dev'].rootIsApp, false)
+  assert.equal(monorepoStatus['vite-dev'].ready, false)
+  assert.equal(monorepoRefusal.code, 'VITE_UNSUPPORTED')
+  assert.ok(monorepoRefusal.message.includes('index.html'))
+  assert.ok(monorepoRefusal.message.includes('packageRoot'))
+})
+
+// Value: protects=manifests declaring both vitest and vite-plus with scripts.test running vp test prefer bundled vite-plus Vitest across requireOwnedVitest and searchRepositoryVitest, searchRepositoryVitest never masks an unusable vite-plus behind an unrelated direct vitest, configless nested packages with local vite-plus plan and prepare cleanly while keeping vitestRoot at root, and prepareNodeTestLaunch catches root-claim vitestSource/vitestProgram and owned directory drift; fails_when=status and start disagree or drift slips past prepareNodeTestLaunch; no_claim=running Vitest itself
+test('vp test precedence, searchRepositoryVitest alignment, configless nested package-local vite-plus, and root-claim drift hold', async (context) => {
+  // Arrange 1: manifest declaring BOTH vitest@3.2.4 and vite-plus (5.1.2) with scripts.test = "vp test run"
+  const dualRepo = await makeFolder(context)
+  await put(
+    join(dualRepo, 'package.json'),
+    JSON.stringify({
+      name: 'dual-vp-test',
+      devDependencies: { vitest: '3.2.4', 'vite-plus': '1.11.0' },
+      scripts: { test: 'vp test run' },
+    }),
+  )
+  await installVitestPackage(join(dualRepo, 'node_modules/vitest'), {
+    version: '3.2.4',
+  })
+  await installPnpmVitePlus(dualRepo, dualRepo, { vitestVersion: '5.1.2' })
+  const dualTest = join(dualRepo, 'src/a.test.ts')
+  await put(dualTest, 'export {}\n')
+
+  // Arrange 2: vite-plus-only repo with a pnpm vite-plus missing its bundled sibling beside an unrelated top-level direct vitest -> searchRepositoryVitest must agree with requireOwnedVitest (unusable, naming vite-plus)
+  const mismatchRepo = await makeFolder(context)
+  await put(
+    join(mismatchRepo, 'package.json'),
+    JSON.stringify({
+      name: 'vp-broken',
+      devDependencies: { 'vite-plus': '1.11.0' },
+    }),
+  )
+  await installVitestPackage(join(mismatchRepo, 'node_modules/vitest'), {
+    version: '5.1.2',
+  })
+  const mismatchVpReal = join(
+    mismatchRepo,
+    'node_modules/.pnpm/vite-plus@1.11.0/node_modules/vite-plus',
+  )
+  await put(
+    join(mismatchVpReal, 'package.json'),
+    JSON.stringify({ name: 'vite-plus', version: '1.11.0' }),
+  )
+  await symlink(mismatchVpReal, join(mismatchRepo, 'node_modules/vite-plus'))
+
+  // Arrange 3: configless monorepo where ONLY packages/app installs vite-plus
+  const configlessRepo = await makeFolder(context)
+  await put(
+    join(configlessRepo, 'package.json'),
+    JSON.stringify({ name: 'configless-root', private: true }),
+  )
+  const nestedPkg = join(configlessRepo, 'packages/app')
+  await put(
+    join(nestedPkg, 'package.json'),
+    JSON.stringify({
+      name: '@mono/app',
+      devDependencies: { 'vite-plus': '1.11.0' },
+    }),
+  )
+  const { vitestReal: nestedVitestReal } = await installPnpmVitePlus(
+    configlessRepo,
+    nestedPkg,
+    { vitestVersion: '5.1.2' },
+  )
+  const srcText = 'export const double = (n: number) => n * 2\n'
+  const testText =
+    "import { describe, it, expect } from 'vite-plus/test'\nimport { double } from './double'\ndescribe('double', () => { it('works', () => { expect(double(2)).toBe(4) }) })\n"
+  await put(join(nestedPkg, 'src/double.ts'), srcText)
+  const nestedTestFile = join(nestedPkg, 'src/double.test.ts')
+  await put(nestedTestFile, testText)
+
+  // Arrange 4: root-claim vitestSource drift detection in prepareNodeTestLaunch
+  const claimRepo = await makeFolder(context)
+  await put(
+    join(claimRepo, 'package.json'),
+    JSON.stringify({
+      name: 'claim-root',
+      devDependencies: { 'vite-plus': '1.11.0' },
+    }),
+  )
+  await put(join(claimRepo, 'vite.config.ts'), 'export default {}\n')
+  const { vitestReal: claimVitestReal } = await installPnpmVitePlus(
+    claimRepo,
+    claimRepo,
+    { vitestVersion: '5.1.2' },
+  )
+  const subPkg = join(claimRepo, 'packages/sub')
+  await put(join(subPkg, 'vite.config.ts'), 'export default {}\n')
+  await put(join(subPkg, 'src/x.ts'), srcText)
+  const subTestFile = join(subPkg, 'src/x.test.ts')
+  await put(subTestFile, testText)
+
+  // Act
+  const dualSearch = await searchRepositoryVitest(dualRepo)
+  const dualOwned = await requireOwnedVitest(dualRepo, dualRepo, dualTest)
+  const mismatchSearch = await searchRepositoryVitest(mismatchRepo)
+  const configlessSearch = await searchRepositoryVitest(configlessRepo)
+  const configlessPlan = await planNodeTestExecution({
+    root: configlessRepo,
+    testFile: nestedTestFile,
+    declaredTestFile: 'packages/app/src/double.test.ts',
+    listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+  })
+  const configlessPrepared = await prepareNodeTestLaunch(
+    configlessRepo,
+    {
+      version: 1,
+      adapter: 'vitest-node',
+      book: { bookId: 'b1', revision: 1, nodeId: 'n1', anchorIndex: 0 },
+      testFile: 'packages/app/src/double.test.ts',
+      testHash: sha256(testText),
+      testTitles: ['double', 'works'],
+      source: {
+        path: 'packages/app/src/double.ts',
+        hash: sha256(srcText),
+        line: 1,
+        column: 1,
+      },
+      inspections: [{ path: 'n', mode: 'value', required: true }],
+    },
+    async () => [{ file: nestedTestFile }],
+    configlessPlan,
+  )
+  context.after(() => removeTestFolder(configlessPrepared.report.directory))
+
+  // Plan with root claim returning not-selected (keeps rootClaimBasis), then flip root vite-plus -> direct vitest pointing at same packageDirectory
+  const claimPlan = await planNodeTestExecution({
+    root: claimRepo,
+    testFile: subTestFile,
+    declaredTestFile: 'packages/sub/src/x.test.ts',
+    listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+  })
+  await symlink(claimVitestReal, join(claimRepo, 'node_modules/vitest'))
+  await rm(join(claimRepo, 'node_modules/vite-plus'))
+  const claimSourceDrift = await expectStudyError(
+    prepareNodeTestLaunch(
+      claimRepo,
+      {
+        version: 1,
+        adapter: 'vitest-node',
+        book: { bookId: 'b2', revision: 1, nodeId: 'n1', anchorIndex: 0 },
+        testFile: 'packages/sub/src/x.test.ts',
+        testHash: sha256(testText),
+        testTitles: ['double', 'works'],
+        source: {
+          path: 'packages/sub/src/x.ts',
+          hash: sha256(srcText),
+          line: 1,
+          column: 1,
+        },
+        inspections: [{ path: 'n', mode: 'value', required: true }],
+      },
+      async () => [{ file: subTestFile }],
+      claimPlan,
+    ),
+  )
+
+  // Assert
+  assert.deepEqual(dualSearch, { vitestSearch: 'usable' })
+  assert.equal(dualOwned.source, 'vite-plus')
+  assert.equal(dualOwned.version, '5.1.2')
+  assert.equal(mismatchSearch.vitestSearch, 'unusable')
+  assert.ok(mismatchSearch.missing.includes('./node_modules/vite-plus'))
+  assert.deepEqual(configlessSearch, { vitestSearch: 'usable' })
+  assert.equal(configlessPlan.vitestRoot, configlessRepo)
+  assert.equal(configlessPlan.summary.vitestRootReason, 'no-config')
+  assert.equal(configlessPlan.vitest.directory, nestedPkg)
+  assert.equal(configlessPlan.vitest.source, 'vite-plus')
+  assert.equal(configlessPrepared.program, join(nestedVitestReal, 'vitest.mjs'))
+  assert.equal(claimSourceDrift.code, 'INVALID_CONFIGURATION')
+  assert.ok(
+    claimSourceDrift.message.includes(
+      'Vitest at the repository root changed after the root claim was decided',
+    ),
+  )
 })
 
 // Value: protects=MCP API 1.58, skill 1.1.3, help, server instructions, error recovery, configuredProfile, and README stay aligned on Vite 6-8 and vite-plus support; fails_when=any public doc, MCP instruction, help section, or version constant drifts; no_claim=runtime behavior

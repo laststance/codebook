@@ -30,7 +30,7 @@ const REQUIRE_ONLY: ReadonlySet<ModuleLoadForm> = new Set(['require'])
 /**
  * The other test runner modules than the declared adapter runs, and the forms of loading them that the declared runner cannot run:
  * - under `vitest-node`, `bun:test` in every form: Node has no `bun:` modules;
- * - under `bun-test`, `vitest` by `require(…)` only (Bun's test runner aliases ESM imports of `vitest` to `bun:test`, but `require(…)` fails), and `vite-plus/test` in every form (Bun does not alias `vite-plus/test` to `bun:test`);
+ * - under `bun-test`, `vitest` by `require(…)` only (Bun's test runner aliases ESM imports of `vitest` to `bun:test`, and runs `'vite-plus/test'` via its ESM re-export of `vitest` in all load forms, but `require('vitest')` fails);
  * - under `node-native`, `bun:test`, `vitest` and `vite-plus/test` in every form: `node --test` cannot load `bun:test` or run Vitest's runner API.
  */
 const OTHER_RUNNER_LOADS: Record<
@@ -38,10 +38,7 @@ const OTHER_RUNNER_LOADS: Record<
   readonly DisallowedRunnerRule[]
 > = {
   'vitest-node': [{ specifier: 'bun:test', forms: ALL_LOAD_FORMS }],
-  'bun-test': [
-    { specifier: 'vitest', forms: REQUIRE_ONLY },
-    { specifier: VITE_PLUS_TEST_MODULE, forms: ALL_LOAD_FORMS },
-  ],
+  'bun-test': [{ specifier: 'vitest', forms: REQUIRE_ONLY }],
   'node-native': [
     { specifier: 'bun:test', forms: ALL_LOAD_FORMS },
     { specifier: 'vitest', forms: ALL_LOAD_FORMS },
@@ -96,9 +93,7 @@ export function testFileAdapterMismatchText(
   if (adapter === 'vitest-node')
     return `node-test preparation refused: testFile ${testFile} imports bun:test, Bun's test runner, but the configuration declares adapter "vitest-node". Declare adapter "bun-test" (API ${BUN_TEST_API} or later) and start with a new key.`
   if (adapter === 'bun-test')
-    return loadedRunner === VITE_PLUS_TEST_MODULE
-      ? `node-test preparation refused: testFile ${testFile} loads ${VITE_PLUS_TEST_MODULE}, Vitest's test runner via vite-plus, which Bun's test runner does not alias to bun:test, but the configuration declares adapter "bun-test". Declare adapter "vitest-node" and start with a new key.`
-      : `node-test preparation refused: testFile ${testFile} calls require('${loadedRunner}'), which Bun's test runner cannot load (it runs an import of vitest as bun:test, but not a require), but the configuration declares adapter "bun-test". Declare adapter "vitest-node" and start with a new key.`
+    return `node-test preparation refused: testFile ${testFile} calls require('vitest'), which Bun's test runner cannot load (it runs an import of vitest as bun:test, but not a require), but the configuration declares adapter "bun-test". Declare adapter "vitest-node" and start with a new key.`
   if (loadedRunner === 'bun:test')
     return `node-test preparation refused: testFile ${testFile} imports bun:test, Bun's test runner, but the configuration declares adapter "node-native". Declare adapter "bun-test" (API ${BUN_TEST_API} or later) and start with a new key.`
   return `node-test preparation refused: testFile ${testFile} loads ${loadedRunner}, Vitest's test runner, but the configuration declares adapter "node-native". Declare adapter "vitest-node" and start with a new key.`
@@ -156,7 +151,7 @@ function assertNodeNativeFileName(
 }
 
 /**
- * Refuses a test file that loads another test runner's module than the declared adapter runs in a form the declared runner cannot run (`bun:test` under `vitest-node`, `require('vitest')` under `bun-test`, or `bun:test`/`vitest` under `node-native`), unless a condition may skip each such call beside a load of the declared runner's own module ({@link mayPickRunnerAtRunTime}).
+ * Refuses a test file that loads another test runner's module than the declared adapter runs in a form the declared runner cannot run (`bun:test` under `vitest-node`, `require('vitest')` under `bun-test`, or `bun:test`/`vitest`/`vite-plus/test` under `node-native`), unless a condition may skip each such call beside a load of the declared runner's own module ({@link mayPickRunnerAtRunTime}).
  * Also enforces `*.(test|spec).(js|mjs|cjs|ts|mts|cts)` (no `.jsx`/`.tsx`) for `adapter: "node-native"`.
  * Called by {@link checkNodeTestFiles} with the test file's verified bytes, before a run's history begins and again right before its launch.
  *

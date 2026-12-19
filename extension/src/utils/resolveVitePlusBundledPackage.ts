@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
 import { z } from 'zod'
@@ -12,6 +12,7 @@ import {
 } from '../constants'
 
 import { isMissingEntryError } from './isMissingEntryError'
+import { readWikiRegularFile } from './readWikiRegularFile'
 import { isFolderOrInside } from './resolveNextPackage'
 
 const packageNameOnlySchema = z.object({ name: z.string() })
@@ -66,14 +67,19 @@ async function verifyPackageNameInside(
   if (realManifest === undefined) return 'invalid'
   if (!isFolderOrInside(canonicalRoot, realManifest))
     return 'outside-repository'
-  const entry = await stat(realManifest).catch(() => undefined)
-  if (!entry || !entry.isFile() || entry.size > VITEST_PACKAGE_JSON_LIMIT_BYTES)
-    return 'invalid'
-  const parsed = packageNameOnlySchema.safeParse(
-    await readFile(realManifest, 'utf8')
-      .then((text): unknown => JSON.parse(text))
-      .catch(() => undefined),
+  const regular = await readWikiRegularFile(
+    realManifest,
+    undefined,
+    VITEST_PACKAGE_JSON_LIMIT_BYTES,
   )
+  if (!regular) return 'invalid'
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(regular.bytes.toString('utf8'))
+  } catch {
+    return 'invalid'
+  }
+  const parsed = packageNameOnlySchema.safeParse(decoded)
   return parsed.success && parsed.data.name === expectedName
     ? 'match'
     : 'invalid'
@@ -129,13 +135,14 @@ function pnpmStoreBoundary(
   }
 }
 
-/** Collects candidate `node_modules/<targetPackage>` paths inside `canonicalRoot`, stopping at the enclosing `.pnpm` store boundary for pnpm installs and at `canonicalRoot` for npm/yarn installs. */
+/** Collects candidate `node_modules/<targetPackage>` paths inside `canonicalRoot`, stopping exclusively before the enclosing `.pnpm` store boundary for pnpm installs (so `.pnpm/node_modules/<target>` hoisted from unrelated workspace packages is never read) and inclusively at `canonicalRoot` for npm/yarn installs. */
 function candidateBundledPaths(
   canonicalRoot: string,
   realVitePlus: string,
   targetPackage: 'vite' | 'vitest',
 ): string[] {
-  const stopAt = pnpmStoreBoundary(canonicalRoot, realVitePlus) ?? canonicalRoot
+  const pnpmBoundary = pnpmStoreBoundary(canonicalRoot, realVitePlus)
+  const stopAt = pnpmBoundary ?? canonicalRoot
   const candidates: string[] = []
   const seen = new Set<string>()
   const push = (candidate: string): void => {
@@ -147,6 +154,8 @@ function candidateBundledPaths(
   // Check nested node_modules inside vite-plus first, then sibling and ancestor node_modules up to stopAt.
   for (let current = realVitePlus; ; current = dirname(current)) {
     if (!isFolderOrInside(canonicalRoot, current)) break
+    // Treat `.pnpm` as an exclusive ceiling so pnpm's shared hoist folder `.pnpm/node_modules/<target>` cannot masquerade as vite-plus's own bundled dependency.
+    if (pnpmBoundary !== undefined && current === pnpmBoundary) break
     if (basename(current) === NODE_MODULES_DIRECTORY_NAME)
       push(join(current, targetPackage))
     else push(join(current, NODE_MODULES_DIRECTORY_NAME, targetPackage))

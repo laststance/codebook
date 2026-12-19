@@ -1,6 +1,6 @@
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   NODE_TEST_EXCLUDED_FILE_LIMIT,
@@ -230,7 +230,16 @@ async function verifyOwnedVitestUnchanged(
   testFile: string,
   plan: NodeTestExecutionPlan,
 ): Promise<OwnedVitest> {
-  const vitest = await requireOwnedVitest(root, plan.vitestRoot, testFile)
+  const searchDirectory =
+    plan.summary.vitestRootReason === 'no-config'
+      ? dirname(testFile)
+      : plan.vitestRoot
+  const vitest = await requireOwnedVitest(
+    root,
+    plan.vitestRoot,
+    testFile,
+    searchDirectory,
+  )
   const currentSource = vitest.source ?? 'vitest'
   const plannedSource = plan.vitest.source ?? 'vitest'
   if (

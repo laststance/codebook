@@ -20,7 +20,10 @@ import {
   type VitestInstallation,
 } from './readVitestPrerequisite'
 import { repositoryPosixPath } from './repositoryPosixPath'
-import type { OwnedVitestSource } from './requireOwnedVitest'
+import {
+  manifestVitestPreference,
+  type OwnedVitestSource,
+} from './requireOwnedVitest'
 
 /** What `codebook_status`'s readiness search found, as `profiles['node-test'].vitestSearch` names it. */
 export type NodeTestVitestSearch = 'usable' | 'none' | 'unusable' | 'incomplete'
@@ -157,16 +160,25 @@ async function probeVitestEntryAt(
 }
 
 /**
- * Looks at one folder's `node_modules/vitest` (and `node_modules/vite-plus` when direct `vitest` is absent or unusable) for the readiness search; called by {@link searchRepositoryVitest} for every folder it looks at.
+ * Looks at one folder's `node_modules/vitest` and `node_modules/vite-plus` following the same manifest preference as {@link requireOwnedVitest}, so `codebook_status` and `codebook_start` agree when a package commits to `vite-plus` or direct `vitest`.
+ * Called by {@link searchRepositoryVitest} for every folder it looks at.
  * @param root - The repository's real root.
  * @param absolute - The folder's absolute path.
- * @returns The usable probe when either direct `vitest` or `vite-plus` is usable, else the first unusable probe found, else `undefined`.
+ * @returns The selected probe, or `undefined` when neither entry exists.
  * @example await installationIn('/repo', '/repo/packages/a') // => { source: 'vitest', installation: { state: 'too-old', version: '3.2.4' } }
  */
 async function installationIn(
   root: string,
   absolute: string,
 ): Promise<DirectoryVitestProbe | undefined> {
+  const preference = await manifestVitestPreference(root, absolute)
+  if (preference !== undefined) {
+    const primary = await probeVitestEntryAt(root, absolute, preference)
+    if (primary !== undefined) return primary
+    const fallback: OwnedVitestSource =
+      preference === 'vite-plus' ? 'vitest' : 'vite-plus'
+    return probeVitestEntryAt(root, absolute, fallback)
+  }
   const direct = await probeVitestEntryAt(root, absolute, 'vitest')
   if (direct?.installation.state === 'usable') return direct
   const viaVitePlus = await probeVitestEntryAt(root, absolute, 'vite-plus')

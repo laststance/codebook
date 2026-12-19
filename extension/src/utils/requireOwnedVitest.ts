@@ -1,5 +1,7 @@
-import { lstat, readFile, stat } from 'node:fs/promises'
+import { lstat } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
+
+import { z } from 'zod'
 
 import {
   NODE_TEST_MINIMUM_VITEST_MAJOR,
@@ -11,14 +13,20 @@ import { StudyError } from '../errors'
 
 import { isMissingEntryError } from './isMissingEntryError'
 import { manifestDeclaresPackage } from './manifestDeclaresPackage'
+import { isVitePlusTestCommand } from './parseViteDevScript'
 import {
   readVitestPrerequisite,
   readVitestViaVitePlusPrerequisite,
 } from './readVitestPrerequisite'
+import { readWikiRegularFile } from './readWikiRegularFile'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { isFolderOrInside } from './resolveNextPackage'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 import { unreadableFolderRefusal } from './unreadableFolderRefusal'
+
+const testScriptSchema = z.object({
+  scripts: z.object({ test: z.string().optional() }).optional(),
+})
 
 /** Same 1 MiB manifest cap used by repository package manifest readers so large monorepo root manifests are not skipped. */
 const MANIFEST_PREFERENCE_LIMIT_BYTES = 1_048_576
@@ -47,8 +55,37 @@ type FoundVitestEntry = {
   source: OwnedVitestSource
 }
 
-/** Reads one contained `package.json` and reports whether it declares `vitest` (`'vitest'`), `vite-plus` alone (`'vite-plus'`), or neither (`undefined`). */
-async function manifestVitestPreference(
+/** Classifies a parsed `package.json` into `'vite-plus'`, `'vitest'`, or `undefined`. */
+function classifyManifestVitestPreference(
+  parsed: unknown,
+): OwnedVitestSource | undefined {
+  const declaresVitest = manifestDeclaresPackage(parsed, 'vitest')
+  const declaresVitePlus = manifestDeclaresPackage(
+    parsed,
+    VITE_PLUS_PACKAGE_NAME,
+  )
+  if (!declaresVitest && !declaresVitePlus) return undefined
+  if (!declaresVitest) return 'vite-plus'
+  if (!declaresVitePlus) return 'vitest'
+  const scripts = testScriptSchema.safeParse(parsed)
+  const testScript = scripts.success ? scripts.data.scripts?.test : undefined
+  return typeof testScript === 'string' && isVitePlusTestCommand(testScript)
+    ? 'vite-plus'
+    : 'vitest'
+}
+
+/**
+ * Reads one contained `package.json` via a bounded `O_NOFOLLOW` regular-file read and reports which Vitest source it prefers:
+ * - `'vite-plus'` when it declares `vite-plus` alone, OR declares both `vite-plus` and `vitest` with `scripts.test` invoking `vp test`;
+ * - `'vitest'` when it declares `vitest` (without `scripts.test` invoking `vp test`);
+ * - `undefined` when it declares neither (or cannot be read inside `root`).
+ * Shared by {@link prefersVitePlusAt} and {@link searchRepositoryVitest} so status readiness and start resolution obey one precedence rule.
+ * @param root - Canonical repository root.
+ * @param directory - Candidate directory whose `package.json` is checked.
+ * @returns Preferred Vitest source, or `undefined` when unspecified.
+ * @example await manifestVitestPreference('/repo', '/repo') // => 'vite-plus'
+ */
+export async function manifestVitestPreference(
   root: string,
   directory: string,
 ): Promise<OwnedVitestSource | undefined> {
@@ -58,16 +95,19 @@ async function manifestVitestPreference(
     relative(root, manifestPath),
   )
   if (manifestFile === undefined) return undefined
-  const entry = await stat(manifestFile).catch(() => undefined)
-  if (!entry?.isFile() || entry.size > MANIFEST_PREFERENCE_LIMIT_BYTES)
+  const regular = await readWikiRegularFile(
+    manifestFile,
+    undefined,
+    MANIFEST_PREFERENCE_LIMIT_BYTES,
+  )
+  if (!regular) return undefined
+  try {
+    return classifyManifestVitestPreference(
+      JSON.parse(regular.bytes.toString('utf8')),
+    )
+  } catch {
     return undefined
-  const parsed = await readFile(manifestFile, 'utf8')
-    .then((text): unknown => JSON.parse(text))
-    .catch(() => undefined)
-  if (manifestDeclaresPackage(parsed, 'vitest')) return 'vitest'
-  if (manifestDeclaresPackage(parsed, VITE_PLUS_PACKAGE_NAME))
-    return 'vite-plus'
-  return undefined
+  }
 }
 
 /**
@@ -191,12 +231,13 @@ export async function requireOwnedVitest(
   root: string,
   vitestRoot: string,
   testFile: string,
+  searchDirectory: string = vitestRoot,
 ): Promise<OwnedVitest> {
   const testPath = repositoryPosixPath(root, testFile)
-  const preferVitePlus = await prefersVitePlusAt(root, vitestRoot)
+  const preferVitePlus = await prefersVitePlusAt(root, searchDirectory)
   const entry = await findVitestDirectory(
     root,
-    vitestRoot,
+    searchDirectory,
     testFile,
     preferVitePlus,
   )

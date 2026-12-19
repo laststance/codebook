@@ -1,10 +1,14 @@
 import { z } from 'zod'
 
+import { VITE_PLUS_PACKAGE_NAME } from '../constants'
 import { StudyError } from '../errors'
 import { viteRefusal } from '../viteRefusals'
 
 import { hasNextExecutable } from './hasNextExecutable'
-import { viteManifestFieldsSchema } from './manifestDeclaresPackage'
+import {
+  manifestDeclaresPackage,
+  viteManifestFieldsSchema,
+} from './manifestDeclaresPackage'
 import { isVitePlusDevCommand, type ViteDevScript } from './parseViteDevScript'
 import { readNodeVersion } from './readNodeVersion'
 import { readViteWorkspaceGaps } from './readViteWorkspaceGaps'
@@ -34,14 +38,20 @@ export type ViteWorkspace = {
 export async function refuseViteMisroute(workspace: string): Promise<void> {
   if (await hasNextExecutable(workspace)) return
   const manifest = await readJsonInside(workspace, 'package.json', z.unknown())
+  const isViteApp = await isViteAppManifest(manifest, workspace)
+  // Tooling-only vite-plus repos (under npm/Yarn/Bun hoisting that exposes node_modules/vite) must not misroute next-dev-webpack to vite-dev.
+  if (
+    manifestDeclaresPackage(manifest, VITE_PLUS_PACKAGE_NAME) &&
+    !manifestDeclaresPackage(manifest, 'vite') &&
+    !isViteApp
+  )
+    return
   const parsedScripts = viteManifestFieldsSchema.safeParse(manifest)
   const dev = parsedScripts.success
     ? parsedScripts.data.scripts?.dev
     : undefined
   const preferVitePlus =
-    typeof dev === 'string' &&
-    isVitePlusDevCommand(dev) &&
-    (await isViteAppManifest(manifest, workspace))
+    typeof dev === 'string' && isVitePlusDevCommand(dev) && isViteApp
   const lookup = await resolveViteInstallation(
     workspace,
     undefined,

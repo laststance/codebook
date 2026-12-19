@@ -1,4 +1,4 @@
-import { readFile, realpath, stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 
 import { z } from 'zod'
@@ -11,6 +11,7 @@ import {
 } from '../constants'
 
 import { isInsideFolder } from './isInsideFolder'
+import { readWikiRegularFile } from './readWikiRegularFile'
 import { resolveOwnedRepositoryFile } from './resolveOwnedRepositoryFile'
 import { resolveVitePlusBundledPackage } from './resolveVitePlusBundledPackage'
 
@@ -42,14 +43,19 @@ export type VitestInstallation =
  * @example await printableVersion('/repo/node_modules/vitest/package.json') // => '4.1.11'
  */
 async function printableVersion(file: string): Promise<string | undefined> {
-  const entry = await stat(file).catch(() => undefined)
-  if (!entry || !entry.isFile() || entry.size > VITEST_PACKAGE_JSON_LIMIT_BYTES)
-    return undefined
-  const parsed = vitestPackageSchema.safeParse(
-    await readFile(file, 'utf8')
-      .then((text): unknown => JSON.parse(text))
-      .catch(() => undefined),
+  const regular = await readWikiRegularFile(
+    file,
+    undefined,
+    VITEST_PACKAGE_JSON_LIMIT_BYTES,
   )
+  if (!regular) return undefined
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(regular.bytes.toString('utf8'))
+  } catch {
+    return undefined
+  }
+  const parsed = vitestPackageSchema.safeParse(decoded)
   return parsed.success && PRINTABLE_VITEST_VERSION.test(parsed.data.version)
     ? parsed.data.version
     : undefined

@@ -10,6 +10,14 @@ export const VITE_PNP_MESSAGE =
 export const VITE_NOT_INSTALLED_MESSAGE =
   'Install the workspace dependencies, including vite, before using vite-dev (the vite package does not resolve from the package root).'
 
+/** The sentence for a `vp dev` workspace that has no resolvable `vite-plus` or `@voidzero-dev/vite-plus-core` package and no Next. */
+export const VITE_PLUS_NOT_INSTALLED_MESSAGE =
+  'Install the workspace dependencies, including vite-plus (or @voidzero-dev/vite-plus-core), before using vite-dev with vp dev.'
+
+/** The sentence for a `vite-plus`-only repository root whose `dev` script runs `vp dev` without a root `index.html`. */
+export const VITE_PLUS_ROOT_NEEDS_INDEX_HTML_MESSAGE =
+  'The repository root declares vite-plus with a vp dev script, but has no index.html. Declare packageRoot for the nested Vite app folder, or add index.html at the root.'
+
 /** The sentence for a nested app whose nearest `node_modules/vite` resolves outside the repository or is a link that cannot be followed (decision D7); it names no path. */
 export const VITE_OUTSIDE_REPOSITORY_MESSAGE =
   "Vite for this app resolves outside the repository or its link is broken; install the package's dependencies inside the repository, then start again."

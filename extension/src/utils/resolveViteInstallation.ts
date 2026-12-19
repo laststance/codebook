@@ -17,10 +17,7 @@ import {
 import { isSemverLikeVersion } from './isSemverLikeVersion'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { isFolderOrInside, readJsonInside } from './resolveNextPackage'
-import {
-  isAcceptedVitePackageName,
-  resolveVitePlusBundledPackage,
-} from './resolveVitePlusBundledPackage'
+import { isAcceptedVitePackageName } from './resolveVitePlusBundledPackage'
 
 const vitePackageSchema = z.object({
   name: z.string().optional(),
@@ -52,13 +49,17 @@ type ViteInstallationLookup =
   | { found: true; installation: ViteInstallation }
   | { found: false; reason: ViteNotFoundReason }
 
-/** Picks the import entry of a package `exports["."]` value: `import`, `node` or `default`, depth-first. */
-function importEntryOf(exported: unknown): string | undefined {
+/** Maximum nesting depth of `exports["."]` condition objects inspected by {@link importEntryOf}. */
+const EXPORTS_CONDITION_MAX_DEPTH = 16
+
+/** Picks the import entry of a package `exports["."]` value: `import`, `node` or `default`, depth-first up to {@link EXPORTS_CONDITION_MAX_DEPTH}. */
+function importEntryOf(exported: unknown, depth = 0): string | undefined {
+  if (depth > EXPORTS_CONDITION_MAX_DEPTH) return undefined
   if (typeof exported === 'string') return exported
   if (typeof exported !== 'object' || exported === null) return undefined
   const conditions = new Map(Object.entries(exported))
   for (const condition of ['import', 'node', 'default']) {
-    const entry = importEntryOf(conditions.get(condition))
+    const entry = importEntryOf(conditions.get(condition), depth + 1)
     if (entry) return entry
   }
   return undefined
@@ -138,26 +139,32 @@ function effectiveViteVersionOf(manifest: z.infer<typeof vitePackageSchema>): {
 }
 
 /**
- * Judges a contained app's import entry by real path: it must be a regular file inside the repository.
+ * Judges a contained app's import entry by real path: it must be a regular file inside the repository, returning its canonical real path so no post-check symlink swap reaches the launcher.
  *
  * Called by {@link resolveViteInstallation} after the entry is named.
  *
  * @param entry - The absolute import entry.
- * @param containedRoot - The repository's real root; `undefined` for the root direct-`vite` run, which is not judged.
- * @returns `undefined` when acceptable, else the refusal reason.
+ * @param containedRoot - The repository's real root; `undefined` for the root direct-`vite` run, which keeps `entry` unchanged.
+ * @returns `{ ok: true, entry }` with the canonical path (or original `entry` when uncontained), else `{ ok: false, reason }`.
  * @example
- * await containedEntryRefusal('/repo/node_modules/vite/index.mjs', '/repo') // => undefined
+ * await resolveContainedEntry('/repo/node_modules/vite/index.mjs', '/repo') // => { ok: true, entry: '/repo/node_modules/vite/index.mjs' }
  */
-async function containedEntryRefusal(
+async function resolveContainedEntry(
   entry: string,
   containedRoot: string | undefined,
-): Promise<'outside-repository' | 'not-vite' | undefined> {
-  if (containedRoot === undefined) return undefined
+): Promise<
+  | { ok: true; entry: string }
+  | { ok: false; reason: 'outside-repository' | 'not-vite' }
+> {
+  if (containedRoot === undefined) return { ok: true, entry }
   const realEntry = await realpath(entry).catch(() => undefined)
-  if (realEntry === undefined) return 'not-vite'
-  if (!isFolderOrInside(containedRoot, realEntry)) return 'outside-repository'
+  if (realEntry === undefined) return { ok: false, reason: 'not-vite' }
+  if (!isFolderOrInside(containedRoot, realEntry))
+    return { ok: false, reason: 'outside-repository' }
   const entryStat = await stat(realEntry).catch(() => undefined)
-  return entryStat?.isFile() ? undefined : 'not-vite'
+  return entryStat?.isFile()
+    ? { ok: true, entry: realEntry }
+    : { ok: false, reason: 'not-vite' }
 }
 
 /** Resolves direct `vite/package.json` from a root workspace, returning `undefined` when absent. */
@@ -175,44 +182,59 @@ type LocatedVitePackage =
   | {
       packagePath: string
       containedRoot: string | undefined
-      requireVitePlusCore?: true
+      /** Set for `vp dev` lookups so unrelated plain upstream `vite` packages cannot masquerade as `@voidzero-dev/vite-plus-core`. */
+      nonCoreReason?: 'not-vite' | 'not-installed'
     }
   | { reason: ViteNotFoundReason }
 
-/**
- * Resolves a root workspace's `node_modules/vite-plus` strictly inside its canonical root so root `vp dev` apps enforce the same containment, manifest, and entry checks as nested apps and never silently fall back on broken or spoofed `vite-plus`.
- * Called by {@link locateVitePackage}.
- */
-async function locateRootVitePlus(
+/** Locates Vite strictly inside `effectiveRoot` (nested apps and all `vp dev` apps, root included). */
+async function locateBoundedVitePackage(
   workspace: string,
-): Promise<LocatedVitePackage | undefined> {
-  const canonicalRoot = await realpath(workspace).catch(() => undefined)
-  if (canonicalRoot === undefined) return { reason: 'outside-repository' }
-  const bundled = await resolveVitePlusBundledPackage(
-    canonicalRoot,
-    canonicalRoot,
-    'vite',
+  effectiveRoot: string,
+  preferVitePlus: boolean,
+): Promise<LocatedVitePackage> {
+  const bounded = await findViteInsideRepository(
+    workspace,
+    effectiveRoot,
+    preferVitePlus,
   )
-  if (bundled.state === 'not-installed') return undefined
-  if (bundled.state === 'found')
-    return {
-      packagePath: join(bundled.directory, 'package.json'),
-      containedRoot: canonicalRoot,
-    }
-  if (bundled.state === 'outside-repository' || bundled.state === 'broken-link')
-    return { reason: 'outside-repository' }
-  return { reason: 'not-vite' }
+  if (!bounded.found) return { reason: bounded.reason }
+  const containedRoot = await realpath(effectiveRoot).catch(() => effectiveRoot)
+  if (!preferVitePlus)
+    return { packagePath: bounded.packagePath, containedRoot }
+  return {
+    packagePath: bounded.packagePath,
+    containedRoot,
+    nonCoreReason: bounded.viaDirectFallback ? 'not-installed' : 'not-vite',
+  }
+}
+
+/** Locates legacy root direct-`vite` via Node resolution, preserving existing root-app test contracts. */
+async function locateRootDirectVitePackage(
+  workspace: string,
+): Promise<LocatedVitePackage> {
+  const requireFromRoot = createRequire(
+    join(resolve(workspace), 'package.json'),
+  )
+  const directPath = resolveRootDirectVite(requireFromRoot)
+  if (directPath !== undefined)
+    return { packagePath: directPath, containedRoot: undefined }
+  const isPnp = await access(join(workspace, '.pnp.cjs')).then(
+    () => true,
+    () => false,
+  )
+  return { reason: isPnp ? 'yarn-pnp' : 'not-installed' }
 }
 
 /**
- * Finds the `vite/package.json` of the app: the bounded walk for a nested app (decision D7), repository-contained `vite-plus` for root `vp dev` apps, and Node's resolution for root direct-`vite` apps.
+ * Finds the `vite/package.json` of the app: repository-contained walk for every nested app (decision D7) and every `vp dev` app (root included), and Node's resolution for legacy root direct-`vite` apps.
  *
  * Called by {@link resolveViteInstallation}.
  *
  * @param workspace - The package root.
- * @param repositoryRoot - Set for a nested app; absent or equal to `workspace` keeps root resolution.
+ * @param repositoryRoot - Set for a nested app; absent or equal to `workspace` keeps root resolution for direct `vite`.
  * @param preferVitePlus - `true` when `scripts.dev` invokes `vp`.
- * @returns The package path (with optional `containedRoot` and `requireVitePlusCore`), or the reason there is none.
+ * @returns The package path (with optional `containedRoot` and `nonCoreReason`), or the reason there is none.
  * @example
  * await locateVitePackage('/repo/examples/basic', '/repo', false) // => { packagePath: '/repo/node_modules/vite/package.json', containedRoot: '/repo' }
  */
@@ -221,42 +243,16 @@ async function locateVitePackage(
   repositoryRoot: string | undefined,
   preferVitePlus: boolean,
 ): Promise<LocatedVitePackage> {
-  // A nested app finds Vite only inside the repository; a root direct-vite app keeps Node's own resolution.
-  if (
+  const isNested =
     repositoryRoot !== undefined &&
     resolve(repositoryRoot) !== resolve(workspace)
-  ) {
-    const bounded = await findViteInsideRepository(
+  if (isNested || preferVitePlus)
+    return locateBoundedVitePackage(
       workspace,
-      repositoryRoot,
+      repositoryRoot ?? workspace,
       preferVitePlus,
     )
-    if (!bounded.found) return { reason: bounded.reason }
-    return {
-      packagePath: bounded.packagePath,
-      containedRoot: await realpath(repositoryRoot).catch(() => repositoryRoot),
-      ...(bounded.viaDirectFallback ? { requireVitePlusCore: true } : {}),
-    }
-  }
-  if (preferVitePlus) {
-    const viaVitePlus = await locateRootVitePlus(workspace)
-    if (viaVitePlus !== undefined) return viaVitePlus
-  }
-  const requireFromRoot = createRequire(
-    join(resolve(workspace), 'package.json'),
-  )
-  const directPath = resolveRootDirectVite(requireFromRoot)
-  if (directPath !== undefined)
-    return {
-      packagePath: directPath,
-      containedRoot: undefined,
-      ...(preferVitePlus ? { requireVitePlusCore: true } : {}),
-    }
-  const isPnp = await access(join(workspace, '.pnp.cjs')).then(
-    () => true,
-    () => false,
-  )
-  return { reason: isPnp ? 'yarn-pnp' : 'not-installed' }
+  return locateRootDirectVitePackage(workspace)
 }
 
 /**
@@ -283,12 +279,15 @@ export async function resolveViteInstallation(
     preferVitePlus,
   )
   if ('reason' in located) return { found: false, reason: located.reason }
-  const { packagePath, containedRoot, requireVitePlusCore } = located
+  const { packagePath, containedRoot, nonCoreReason } = located
   const manifest = await readViteManifest(packagePath, containedRoot)
   if (manifest === undefined) return { found: false, reason: 'not-vite' }
-  // When a `vp dev` app fell back to direct `node_modules/vite`, reject unrelated plain `vite` packages so they never masquerade as Vite+.
-  if (requireVitePlusCore && manifest.name !== VITE_PLUS_CORE_PACKAGE_NAME)
-    return { found: false, reason: 'not-installed' }
+  // Every `vp dev` lookup requires `@voidzero-dev/vite-plus-core` so unrelated hoisted plain `vite` packages never masquerade as Vite+.
+  if (
+    nonCoreReason !== undefined &&
+    manifest.name !== VITE_PLUS_CORE_PACKAGE_NAME
+  )
+    return { found: false, reason: nonCoreReason }
   const { version, packageVersion } = effectiveViteVersionOf(manifest)
   if (!isSemverLikeVersion(version, VITE_VERSION_MAX_CHARS))
     throw viteRefusal(
@@ -304,9 +303,11 @@ export async function resolveViteInstallation(
     importEntryOf(exported) ?? manifest.module ?? manifest.main
   if (!relativeEntry)
     throw new Error('vite/package.json names no importable entry')
-  const entry = resolve(directory, relativeEntry)
-  const entryReason = await containedEntryRefusal(entry, containedRoot)
-  if (entryReason !== undefined) return { found: false, reason: entryReason }
+  const verifiedEntry = await resolveContainedEntry(
+    resolve(directory, relativeEntry),
+    containedRoot,
+  )
+  if (!verifiedEntry.ok) return { found: false, reason: verifiedEntry.reason }
   return {
     found: true,
     installation: {
@@ -315,7 +316,7 @@ export async function resolveViteInstallation(
       ...(packageVersion === undefined ? {} : { packageVersion }),
       major: Number.parseInt(version, 10),
       enginesNode: manifest.engines?.node,
-      entry,
+      entry: verifiedEntry.entry,
     },
   }
 }
