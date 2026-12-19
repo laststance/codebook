@@ -117,6 +117,7 @@ export const nodeTestStorageDescriptor: HistoryStorageDescriptor<NodeTestHistory
   {
     profile: 'node-test',
     directoryName: NODE_TEST_HISTORY_DIRECTORY,
+    removable: true,
     journalLimitBytes: NODE_TEST_HISTORY_LIMIT_BYTES,
     sealLimitBytes: NODE_TEST_HISTORY_SEAL_LIMIT_BYTES,
     words: {

@@ -19,7 +19,10 @@ import {
 import { StudyError, UnreportedEditorFocusError } from '../errors'
 import { ExtensionReplayFrameCache } from '../extensionReplayFrameCache'
 import type { HistoryIndexOf, HistoryTypes } from '../historyStorageDescriptor'
-import type { ResolvedNodeHistory } from '../nodeHistoryRepository'
+import type {
+  NodeHistoryProfile,
+  ResolvedNodeHistory,
+} from '../nodeHistoryRepository'
 import type { NodeScriptHistoryTypes } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistoryTypes } from '../nodeServerHistoryTypes'
 import {
@@ -837,6 +840,7 @@ export class ReplayOpening {
   async openNodeHistoryFromHost(
     studyId: string,
     revision?: number,
+    profile?: NodeHistoryProfile,
   ): Promise<void> {
     const entry = this.host.supersedeNodeHistoryEntries(),
       overtaken = this.host.nodeHistoryEntryCancellation.signal
@@ -872,6 +876,7 @@ export class ReplayOpening {
       const outcome = await this.host.openNodeHistory(
         studyId,
         revision ?? this.host.revision,
+        profile ? { profile } : undefined,
       )
       if (outcome.status === 'superseded') {
         // A superseded open leaves the summary composition it entered when no newer replay stands in it, as a failed open does (Cycle 0052 task 13); an entry still under way fills or leaves that composition itself (task 35).
@@ -894,7 +899,7 @@ export class ReplayOpening {
         (await this.answerFailedTestReplayOpen(studyId, outcome.error)) ===
         'retry'
       )
-        return this.host.openNodeHistoryFromHost(studyId)
+        return this.host.openNodeHistoryFromHost(studyId, undefined, profile)
     } finally {
       // The closed reader's replay held back for the entries is drawn again, by the next Open Study Workspace if no entry replaced it; a newer entry still in progress keeps the hold, so the views never draw the retained replay while it loads (Cycle 0056 task 32).
       this.nodeHistoryEntriesInProgress--
@@ -1219,11 +1224,12 @@ export class ReplayOpening {
   async openNodeHistory(
     studyId: string,
     revision: number,
+    options?: { profile?: NodeHistoryProfile; countChoice?: boolean },
   ): Promise<
     { status: 'opened' | 'superseded' } | { status: 'failed'; error: unknown }
   > {
     const request = ++this.host.historyRequest
-    this.host.studyChoices++
+    if (options?.countChoice !== false) this.host.studyChoices++
     // A test replay that plays stops before another one opens: a failed open leaves it on its last committed moment with no timer running, and a shown replay never moves behind the opening (DS-A, DS-G).
     this.host.nodeHistoryPlaybackController?.pause()
     try {
@@ -1237,6 +1243,7 @@ export class ReplayOpening {
         studyId,
         request,
         revision,
+        options?.profile,
       )
       if (!opening) return { status: 'superseded' }
       const {
@@ -1382,8 +1389,11 @@ export class ReplayOpening {
     studyId: string,
     request: number,
     revision: number,
+    profile?: NodeHistoryProfile,
   ): Promise<NodeHistoryOpening | undefined> {
-    const resolved = this.host.nodeHistoryRepository?.resolve(studyId)
+    const resolved = profile
+      ? this.host.nodeHistoryRepository?.storeFor(profile)
+      : this.host.nodeHistoryRepository?.resolve(studyId)
     // A server, script, extension or Rust test replay opens through its own profile's path.
     const ownOpening =
       resolved === undefined

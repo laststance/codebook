@@ -120,7 +120,13 @@ test('the Study pane carries, for a window without a Trash, notes and reasons th
   // Assert: the options the pane's script reads, as the page states them.
   assert.equal(
     readerHtml.includes(
-      '"studyRemovalRefusalsWithoutTrash":{"nothingChosen":"This window has no Trash, so Codebook cannot delete a saved study here. Choose a saved study, then open Remove by hand to list its files.","nodeHistory":"Codebook cannot list the files of a test replay for removal by hand yet.","runNotStopped":"Stop the run before removing its study\'s files by hand.","recordingOpen":"Choose Overview or Live to leave Recording before removing this study\'s files by hand.","studyOpening":"Wait for the chosen saved study to open.","unavailable":"Study archive is unavailable.","newerFormat":"This study was saved by a newer Codebook and is kept as it is. Update the extension to list its files for removal by hand."}',
+      '"studyRemovalRefusalsWithoutTrash":{"nothingChosen":"This window has no Trash, so Codebook cannot delete a saved study here. Choose a saved study, then open Remove by hand to list its files.","ambiguousStudyId":"More than one saved study shares this id; choose the exact entry to list its files.","runNotStopped":"Stop the run before removing its study\'s files by hand.","recordingOpen":"Choose Overview or Live to leave Recording before removing this study\'s files by hand.","studyOpening":"Wait for the chosen saved study to open.","unavailable":"Study archive is unavailable.","newerFormat":"This study was saved by a newer Codebook and is kept as it is. Update the extension to list its files for removal by hand."}',
+    ),
+    true,
+  )
+  assert.equal(
+    readerHtml.includes(
+      '"nodeReplayRecordingRefusals":{"node-test":{"withTrash":"Stop the run before deleting its test replay.","withoutTrash":"Stop the run before removing its test replay\'s files by hand."},"node-server":{"withTrash":"Stop the run before deleting its server replay.","withoutTrash":"Stop the run before removing its server replay\'s files by hand."},"chrome-extension":{"withTrash":"Stop the run before deleting its Extension replay.","withoutTrash":"Stop the run before removing its Extension replay\'s files by hand."},"node-script":{"withTrash":"Stop the run before deleting its script replay.","withoutTrash":"Stop the run before removing its script replay\'s files by hand."},"rust-test":{"withTrash":"Stop the run before deleting its Rust test replay.","withoutTrash":"Stop the run before removing its Rust test replay\'s files by hand."},"rust-bin":{"withTrash":"Stop the run before deleting its Rust binary replay.","withoutTrash":"Stop the run before removing its Rust binary replay\'s files by hand."}}',
     ),
     true,
   )

@@ -94,6 +94,7 @@ export const nodeScriptStorageDescriptor: HistoryStorageDescriptor<NodeScriptHis
   {
     profile: 'node-script',
     directoryName: NODE_SCRIPT_HISTORY_DIRECTORY,
+    removable: true,
     journalLimitBytes: NODE_SERVER_HISTORY_LIMIT_BYTES,
     sealLimitBytes: NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
     words: {

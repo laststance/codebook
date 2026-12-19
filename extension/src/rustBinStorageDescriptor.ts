@@ -96,6 +96,7 @@ export const rustBinStorageDescriptor: HistoryStorageDescriptor<RustBinHistoryTy
   {
     profile: 'rust-bin',
     directoryName: RUST_BIN_HISTORY_DIRECTORY,
+    removable: true,
     journalLimitBytes: NODE_SERVER_HISTORY_LIMIT_BYTES,
     sealLimitBytes: NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
     words: {

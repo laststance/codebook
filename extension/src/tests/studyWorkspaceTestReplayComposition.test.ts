@@ -14,6 +14,7 @@ import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { StudyViewMessage } from '../ui/studyHtml'
 import type { CodebookDiagnostic } from '../utils/formatCodebookDiagnostic'
+import { systemTrashName } from '../utils/systemTrashName'
 
 import {
   readerSeams,
@@ -29,6 +30,8 @@ import {
   openByOpenReplay,
 } from './utils/testReplayCompositionHarness'
 import { lastView, saveTwoStopNodeHistory } from './utils/twoStopNodeHistory'
+
+const TRASH = systemTrashName()
 
 type HistoryHeader = ReturnType<typeof nodeTestHistoryHeader>
 
@@ -1154,36 +1157,58 @@ test('Return to Live while a test replay plays with its summary hidden stops its
   }
 })
 
-// Value: protects=the shown test replay against a delete request from the Learning summary's Saved studies: test replays cannot be deleted, so the refusal is said and the replay keeps its moment (the plan's retirement by deletion does not arise); fails_when=the request removes the replay or moves it; why_new=Cycle 0051 finding 1 (a premise of the plan's AC15); seam=the summary view's delete-study message; no_claim=the removal of a browser study
-test('a delete request for the shown test replay is refused and the replay keeps its moment', async () => {
+// Value: protects=deleting the shown test replay from Learning summary's Saved studies confirms first (cancel keeps its moment) and on confirm retires the open replay, moves it to the Trash and unlists it; fails_when=cancel moves the replay or confirmation leaves the retired replay open; why_new=Cycle 0184 Part 2 enables deleting all saved non-browser replays including the currently open replay; seam=the summary view's delete-study message; no_claim=the removal of a browser study
+test('a delete request for the shown test replay keeps its moment on cancel and retires it on confirm', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
     const history = await openByOpenReplay(harness)
 
-    // Act
-    harness.receive({
-      type: 'delete-study',
-      revision: lastView(harness)!.revision,
-      studyId: history.studyId,
-      removalRequest: 1,
-    })
-    await waitUntil(
-      () => lastView(harness)?.studyRemoval?.status === 'refused',
-      'the delete request is answered',
-      READER_RESULT_BOUND_MS,
+    // Act: cancelling confirmation leaves the shown test replay at sequence 2
+    harness.answerWarningDialogs(async () => undefined)
+    await readerSeams(harness).receive(
+      {
+        type: 'delete-study',
+        revision: lastView(harness)!.revision,
+        studyId: history.studyId,
+        profile: 'node-test',
+        removalRequest: 1,
+      },
+      'context',
     )
-
-    // Assert
-    assert.equal(
-      lastView(harness)?.studyRemoval?.text,
-      'Test replays cannot be deleted here yet.',
-    )
+    assert.equal(harness.warningDialogs.length, 1)
+    assert.equal(lastView(harness)?.studyRemoval, undefined)
     assert.equal(
       lastView(harness)?.nodeHistory?.header.studyId,
       history.studyId,
     )
     assert.equal(lastView(harness)?.nodeHistoryPosition?.sequence, 2)
+    assert.deepEqual(harness.trashMoves, [])
+
+    // Act: confirming retires the open test replay and moves it to the Trash
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+    await readerSeams(harness).receive(
+      {
+        type: 'delete-study',
+        revision: lastView(harness)!.revision,
+        studyId: history.studyId,
+        profile: 'node-test',
+        removalRequest: 2,
+      },
+      'context',
+    )
+
+    // Assert
+    assert.equal(
+      lastView(harness)?.studyRemoval?.text,
+      `Test replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
+    )
+    assert.equal(lastView(harness)?.nodeHistory, undefined)
+    assert.equal(harness.trashMoves.length, 1)
+    assert.equal(
+      lastView(harness)?.studies.some((entry) => entry.id === history.studyId),
+      false,
+    )
   } finally {
     await harness.close()
   }

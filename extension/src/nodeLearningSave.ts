@@ -81,9 +81,24 @@ const NOTHING_RECORDED =
  */
 export class NodeLearningSave {
   private readonly states = new Map<string, SaveState>()
+  private readonly removed = new Set<string>()
   private readonly saves = new SaveSerializer()
 
   constructor(private readonly host: NodeLearningSaveHost) {}
+
+  /**
+   * Retires any Save/Open-replay status receipt for a test replay removed from Saved studies so the status bar never offers Open replay or Save for a deleted history.
+   * Triggered by `StudyWorkspace` immediately after the history folder is renamed out of listing (even if system Trash later refuses the staged directory).
+   * @param studyId - Study id of the removed test replay.
+   * @example save.invalidate(studyId)
+   */
+  // Called through StudyWorkspace's profileSaves table by profile key, which static member analysis cannot trace to this class.
+  // fallow-ignore-next-line unused-class-member
+  invalidate(studyId: string): void {
+    this.states.delete(studyId)
+    this.removed.add(studyId)
+    this.host.changed()
+  }
 
   /**
    * Gives what the status item shows for a test run: preparing before its first stop, the stops reached while it runs, finished after Stop, then the state of its Save; called by the Study workspace each time it publishes.
@@ -97,6 +112,7 @@ export class NodeLearningSave {
     if (!service || record.profile !== NODE_TEST_PROFILE) return undefined
     if (recordedNothing(record)) return undefined
     const studyId = `${service.instanceId}_${record.id}`
+    if (this.removed.has(studyId)) return undefined
     const state = this.currentState(studyId, record)
     if (state) return this.itemOfState(studyId, state)
     if (record.nodeHistoryStatus === 'failed')
@@ -144,12 +160,38 @@ export class NodeLearningSave {
       return Promise.resolve()
     }
     // The item is not shown for such a run; the command is refused as for a browser run without a recording.
-    if (recordedNothing(record)) throw new Error(NOTHING_RECORDED)
+    if (
+      recordedNothing(record) ||
+      this.removed.has(`${service.instanceId}_${record.id}`)
+    )
+      throw new Error(NOTHING_RECORDED)
     return this.saves.runFor(
       service,
       record,
       (studyId) => this.saveOnce(service, record, studyId),
       () => this.host.changed(),
+    )
+  }
+
+  /**
+   * Asks the learner before ending an active test run early and reports whether Save should continue.
+   * @param record - The node-test run.
+   * @param studyId - Its study id.
+   * @returns `true` when Save should stop the run and seal its history; `false` when the learner declined or the replay was removed while waiting.
+   * @example if (asksBeforeEnding(record) && !(await this.confirmStopBeforeResult(record, studyId))) return
+   */
+  private async confirmStopBeforeResult(
+    record: StudyRecord,
+    studyId: string,
+  ): Promise<boolean> {
+    const question = describeNodeLearningSave({
+      kind: 'question',
+      reached: record.nodeStops?.length ?? 0,
+      declared: declaredStops(record),
+    })
+    const answer = await this.host.ask(question.text, question.actions ?? [])
+    return (
+      answer === NODE_LEARNING_SAVE_ACTION.saveNow && !this.removed.has(studyId)
     )
   }
 
@@ -167,15 +209,11 @@ export class NodeLearningSave {
     studyId: string,
   ): Promise<void> {
     // Before the result, Save ends a test run that could still reach it: the learner confirms it.
-    if (asksBeforeEnding(record)) {
-      const question = describeNodeLearningSave({
-        kind: 'question',
-        reached: record.nodeStops?.length ?? 0,
-        declared: declaredStops(record),
-      })
-      const answer = await this.host.ask(question.text, question.actions ?? [])
-      if (answer !== NODE_LEARNING_SAVE_ACTION.saveNow) return
-    }
+    if (
+      asksBeforeEnding(record) &&
+      !(await this.confirmStopBeforeResult(record, studyId))
+    )
+      return
     this.setState(studyId, { stage: 'saving' })
     try {
       await service.stop({ instanceId: service.instanceId, runId: record.id })
@@ -183,6 +221,7 @@ export class NodeLearningSave {
       this.fail(studyId, 'save:stop-rejected', 'stop-rejected', error)
       return
     }
+    if (this.removed.has(studyId)) return
     // The service reported a failed seal to the Output channel itself.
     if (record.nodeHistoryStatus === 'failed') {
       this.setState(studyId, {
@@ -209,6 +248,7 @@ export class NodeLearningSave {
     let summary: Awaited<ReturnType<NodeTestHistoryStore['summarize']>>
     try {
       summary = await this.host.store()?.summarize(studyId)
+      if (this.removed.has(studyId)) return
       if (!summary || summary.verification !== 'verified')
         throw new Error(
           summary?.reason ?? 'The sealed test history is not in the store.',
@@ -263,6 +303,7 @@ export class NodeLearningSave {
     stage: 'stop-rejected' | 'read-failed',
     error: unknown,
   ): void {
+    if (this.removed.has(studyId)) return
     const cause = this.logFailure(studyId, surface, error)
     this.setState(studyId, { stage, cause })
   }

@@ -1293,3 +1293,35 @@ test('the Save of a test run that failed before its release asks nothing and sav
     '$(warning) Learning partially saved · Open replay',
   )
 })
+
+// protects=invalidating a saved node-test replay hides its Open replay status item immediately and refuses later Save calls for that removed studyId; fails_when=a stale Open replay receipt stays visible after removal; no_claim=the Trash move itself
+test('invalidating a removed test replay clears its Open replay item and refuses later Save calls', async () => {
+  // Arrange
+  const recorder = recordingHost({
+    stops: [
+      async (record): Promise<void> => {
+        record.stopped = true
+        record.nodeHistoryStatus = 'complete'
+        record.nodeHistoryEntryCount = 2
+      },
+    ],
+    summaries: [async () => summary()],
+  })
+  const save = new NodeLearningSave(recorder.host)
+  const record = testRun({ nodePhase: 'completed', stopped: true })
+  recorder.use(record)
+  await save.save(record)
+  const itemBefore = save.item(record)
+
+  // Act
+  save.invalidate(STUDY_ID)
+  const itemAfter = save.item(record)
+
+  // Assert
+  assert.equal(itemBefore?.command?.command, 'codebook.openLearningReplay')
+  assert.equal(itemAfter, undefined)
+  assert.throws(() => save.save(record), {
+    message:
+      'No recorded Codebook session is available. Explain a real code path first.',
+  })
+})

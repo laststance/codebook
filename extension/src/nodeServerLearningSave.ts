@@ -88,6 +88,7 @@ export class NodeServerLearningSave extends ProfileLearningSave<
     const service = this.host.service()
     if (!service || record.profile !== NODE_SERVER_PROFILE) return undefined
     const studyId = `${service.instanceId}_${record.id}`
+    if (this.isRemoved(studyId)) return undefined
     const view = describeNodeServerStatus(
       service.state(record),
       this.statusOf(record, studyId),

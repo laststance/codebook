@@ -714,3 +714,40 @@ test('Save without an attached store says the sealed server history cannot be ch
     },
   ])
 })
+
+// protects=ProfileLearningSave.invalidate clears NodeServerLearningSave's item and makes a subsequent Save warn "The saved replay was removed." without saving again; fails_when=a removed server replay keeps Open replay or saves again after invalidation; no_claim=the Trash move itself
+test('invalidating a removed server replay clears its item and makes a later Save warn that the replay was removed', async (context) => {
+  // Arrange
+  const { save, record, run, service, notified } = await saveOverRun(context)
+  const waitForNoticeCount = async (expectedCount: number): Promise<void> => {
+    while (notified.length < expectedCount)
+      await new Promise((resolve) => setImmediate(resolve))
+  }
+  await run.sendRequest('k-removed')
+  run.pauseAt(0)
+  run.respond()
+  await service.stop({ instanceId: service.instanceId, runId: record.id })
+  const countBeforeSave = notified.length
+  await save.save(record)
+  await waitForNoticeCount(countBeforeSave + 1)
+  const studyId = `${service.instanceId}_${record.id}`
+  const itemBefore = save.item(record)
+
+  // Act
+  save.invalidate(studyId)
+  const itemAfter = save.item(record)
+  const countBefore = notified.length
+  await save.save(record)
+  await waitForNoticeCount(countBefore + 1)
+
+  // Assert
+  assert.equal(itemBefore?.command?.command, 'codebook.openLearningReplay')
+  assert.equal(itemAfter, undefined)
+  assert.deepEqual(notified.slice(countBefore), [
+    {
+      severity: 'warning',
+      text: 'Learning replay could not be saved: The saved replay was removed.',
+      actions: [],
+    },
+  ])
+})

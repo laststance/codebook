@@ -57,9 +57,29 @@ export abstract class ProfileLearningSave<
   Message,
 > {
   protected readonly states = new Map<string, ProfileSaveState>()
+  private readonly removed = new Set<string>()
   private readonly saves = new SaveSerializer()
   /** The question being asked, so a second Save while it is open joins it: one modal, one save. */
   private question?: Promise<string | undefined>
+
+  /**
+   * Retires any Save/Open-replay status receipt for a replay removed from Saved studies so the status bar stops offering Open replay or Save for a deleted history.
+   * Triggered by `StudyWorkspace` right after the history folder is renamed out of listing, even if the system Trash later refuses the staged folder.
+   * @param studyId - Study id of the removed replay.
+   * @example save.invalidate(studyId)
+   */
+  // Called through StudyWorkspace's profileSaves table by profile key, which static member analysis cannot trace to this class.
+  // fallow-ignore-next-line unused-class-member
+  invalidate(studyId: string): void {
+    this.states.delete(studyId)
+    this.removed.add(studyId)
+    this.host.changed()
+  }
+
+  /** Reports whether this replay was removed from Saved studies during this session. */
+  protected isRemoved(studyId: string): boolean {
+    return this.removed.has(studyId)
+  }
 
   /**
    * @param host - The editor-bound parts and the service.
@@ -172,6 +192,10 @@ export abstract class ProfileLearningSave<
     studyId: string
   }): Promise<void> {
     const { record, studyId } = context
+    if (this.removed.has(studyId)) {
+      this.tell(this.failedMessage('The saved replay was removed.'), 'warning')
+      return
+    }
     const refusal = this.refusalOf(record)
     if (refusal) {
       this.tell(refusal)
@@ -183,6 +207,7 @@ export abstract class ProfileLearningSave<
     )
       return
     await this.stopAndSeal(context)
+    if (this.removed.has(studyId)) return
     await this.readSaved(record, studyId)
   }
 
@@ -225,6 +250,7 @@ export abstract class ProfileLearningSave<
       captureMissingCount?: number
     },
   ): void {
+    if (this.removed.has(studyId)) return
     const complete =
       summary.captureComplete && summary.learningCoverage === 'complete'
     this.setState(studyId, {
@@ -256,6 +282,7 @@ export abstract class ProfileLearningSave<
 
   /** Ends a Save whose history could not be sealed: the item returns to Save and the learner reads the cause. */
   protected failSeal(studyId: string, cause: string): void {
+    if (this.removed.has(studyId)) return
     this.states.delete(studyId)
     this.host.changed()
     this.tell(this.failedMessage(cause), 'warning')
@@ -263,6 +290,7 @@ export abstract class ProfileLearningSave<
 
   /** Ends a Save whose sealed history could not be read or verified: the cause goes to Output › Codebook and to the learner. */
   protected failRead(studyId: string, cause: string): void {
+    if (this.removed.has(studyId)) return
     this.states.delete(studyId)
     this.logFailure(studyId, 'save:read-failed', new Error(cause))
     this.tell(this.failedMessage(cause), 'warning')

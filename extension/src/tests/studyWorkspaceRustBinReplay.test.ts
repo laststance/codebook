@@ -8,6 +8,7 @@ import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import type { RustBinConfiguration } from '../rustBinConfigSchemas'
 import { NODE_RECORDED_SOURCE_TEXT } from '../utils/describeNodeRecordedSource'
 import { startRustBinHistory } from '../utils/startRustBinHistory'
+import { systemTrashName } from '../utils/systemTrashName'
 
 import { workspaceHarness } from './studyWorkspaceHarness'
 import { scriptMaterialCiting } from './utils/nodeScriptHistoryFixture'
@@ -29,6 +30,7 @@ before(async () => {
 })
 
 const SOURCE_HASH = sha256(RUST_BIN_FIXTURE_SOURCE)
+const TRASH = systemTrashName()
 
 async function createSealedRustBinReplay(
   repository: NodeHistoryRepository,
@@ -244,7 +246,7 @@ test('Saved studies lists a Rust binary replay and opening it synchronizes recor
   }
 })
 
-test('opening and navigating a Rust binary replay calls no run factory, opens no terminal, refuses deletion, and restores saved playhead after reload', async () => {
+test('opening and navigating a Rust binary replay calls no run factory, opens no terminal, restores saved playhead after reload, and can be deleted from Saved studies', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -262,10 +264,6 @@ test('opening and navigating a Rust binary replay calls no run factory, opens no
     const terminalsBefore = harness.createdTerminals.length
     await harness.reader.action('retry')
 
-    // Act: deletion refusal names Rust binary replay
-    const refusal = harness.reader['studyRemovalRefusal'](studyId)
-    assert.equal(refusal, 'Rust binary replays cannot be deleted here yet.')
-
     // Act: open replay, move to stop 2, close reader (simulate window reload)
     await openServerReplay(harness, studyId)
     await moveTo(
@@ -282,46 +280,89 @@ test('opening and navigating a Rust binary replay calls no run factory, opens no
 
     // Act: fresh reader lists catalog without auto-reopening, then reopens at saved stop 2
     const fresh = harness.createReader()
-    await fresh.attach(harness.service)
-    await fresh.action('retry')
-    const afterFirstRefresh = fresh.inspect().view
-    const presentedBeforeReopen = harness.historicalDebugPresentations.length
-    await fresh.openLearningReplay(studyId)
-    await waitUntil(
-      () =>
-        fresh.inspect().view?.nodeHistoryPosition?.sequence ===
-          stops[1]!.sequence &&
-        !fresh.inspect().view?.nodeHistoryPosition?.pending &&
-        !fresh.inspect().view?.loading,
-      'the reopened Rust binary replay lands on the saved stop 2',
-      READER_RESULT_BOUND_MS,
-    )
-    const presented = harness.historicalDebugPresentations
-      .slice(presentedBeforeReopen)
-      .at(-1)
+    try {
+      await fresh.attach(harness.service)
+      await fresh.action('retry')
+      const afterFirstRefresh = fresh.inspect().view
+      const presentedBeforeReopen = harness.historicalDebugPresentations.length
+      await fresh.openLearningReplay(studyId)
+      await waitUntil(
+        () =>
+          fresh.inspect().view?.nodeHistoryPosition?.sequence ===
+            stops[1]!.sequence &&
+          !fresh.inspect().view?.nodeHistoryPosition?.pending &&
+          !fresh.inspect().view?.loading,
+        'the reopened Rust binary replay lands on the saved stop 2',
+        READER_RESULT_BOUND_MS,
+      )
+      const presented = harness.historicalDebugPresentations
+        .slice(presentedBeforeReopen)
+        .at(-1)
 
-    // Assert
-    assert.deepEqual(
-      afterFirstRefresh?.nodeRustBinHistoryCatalog?.map(
-        (summary) => summary.studyId,
-      ),
-      [studyId],
-    )
-    assert.equal(afterFirstRefresh?.nodeHistory, undefined)
-    assert.equal(presentedBeforeReopen, presentedBeforeReload)
-    assert.equal(fresh.inspect().view?.nodeReplayProfile, 'rust-bin')
-    assert.equal(
-      presented?.label,
-      'Recorded Rust binary stop 2 · src/main.rs:8',
-    )
-    assert.deepEqual(
-      presented?.snapshot?.variables.map(
-        (variable) => `${variable.name} = ${variable.value}`,
-      ),
-      ['total = 42'],
-    )
-    assert.equal(end.type, 'end')
-    await fresh.close()
+      // Assert
+      assert.deepEqual(
+        afterFirstRefresh?.nodeRustBinHistoryCatalog?.map(
+          (summary) => summary.studyId,
+        ),
+        [studyId],
+      )
+      assert.equal(afterFirstRefresh?.nodeHistory, undefined)
+      assert.equal(presentedBeforeReopen, presentedBeforeReload)
+      assert.equal(fresh.inspect().view?.nodeReplayProfile, 'rust-bin')
+      assert.equal(
+        presented?.label,
+        'Recorded Rust binary stop 2 · src/main.rs:8',
+      )
+      assert.deepEqual(
+        presented?.snapshot?.variables.map(
+          (variable) => `${variable.name} = ${variable.value}`,
+        ),
+        ['total = 42'],
+      )
+      assert.equal(end.type, 'end')
+
+      // Act: delete the currently open Rust binary replay from Saved studies
+      harness.answerWarningDialogs(async ([confirm]) => confirm)
+      await fresh['receive'](
+        {
+          type: 'delete-study',
+          revision: fresh.inspect().view!.revision,
+          studyId,
+          profile: 'rust-bin',
+        },
+        'context',
+      )
+      const afterDelete = fresh.inspect().view!
+      assert.equal(harness.warningDialogs.length, 1)
+      assert.equal(
+        harness.warningDialogs[0]?.title,
+        `Move this saved study to the ${TRASH}?`,
+      )
+      const dialogOptions = harness.warningDialogs[0]?.options
+      assert.equal(
+        typeof dialogOptions === 'object' &&
+          dialogOptions !== null &&
+          'detail' in dialogOptions &&
+          typeof dialogOptions.detail === 'string' &&
+          dialogOptions.detail.includes('stops and output'),
+        true,
+      )
+      assert.deepEqual(structuredClone(afterDelete.studyRemoval), {
+        status: 'moved',
+        studyId,
+        profile: 'rust-bin',
+        text: `Rust binary replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
+      })
+      assert.equal(afterDelete.nodeHistory, undefined)
+      assert.equal(harness.trashMoves.length, 1)
+      assert.equal(
+        afterDelete.studies.some((entry) => entry.id === studyId),
+        false,
+      )
+    } finally {
+      await fresh.retire(harness.service)
+      await fresh.dispose()
+    }
   } finally {
     await harness.close()
   }

@@ -118,8 +118,8 @@ type SummaryMemo<Types extends HistoryTypes> = {
   transient?: boolean
 }
 
-/** Why {@link NodeHistoryStore.removeHistory} moved nothing; each is worded by `STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS`, and `unsupported` is a profile whose histories cannot be removed yet (test and server). */
-type HistoryRemovalRefusal =
+/** Why {@link NodeHistoryStore.removeHistory} moved nothing; worded per profile by `nodeReplayRemovalRefusal`, and `unsupported` is a profile descriptor without `removable: true`. */
+export type HistoryRemovalRefusal =
   'unsupported' | 'unknown' | 'recording' | 'open' | 'saving' | 'renameFailed'
 
 /** What {@link NodeHistoryStore.removeHistory} did: the folder it renamed out of the listing (the caller moves it to the Trash), or why nothing changed. */
@@ -152,6 +152,12 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   /** The histories whose removal is running; a material or position write for one is dropped at once, so none recreates its folder. */
   private readonly removing = new Set<string>()
   private readonly readerPositionWrites = new Map<string, Promise<void>>()
+  private readonly learningDecisionWrites = new Map<
+    string,
+    Promise<NodeTestHistoryLearningDecision>
+  >()
+  /** In-flight per-step understanding write counts per study id, read by {@link hasQueuedWrite}. */
+  private readonly stepUnderstandingWriteCounts = new Map<string, number>()
   private readonly learningMaterialWrites = new Map<
     string,
     Promise<Types['Material']>
@@ -437,7 +443,10 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
           ).toString('utf8'),
         ),
       )
-      return header.workspaceKey === this.workspaceKey ? header : undefined
+      return header.workspaceKey === this.workspaceKey &&
+        header.studyId === name
+        ? header
+        : undefined
     } catch {
       return undefined
     }
@@ -1069,30 +1078,79 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     return decision
   }
 
-  /** Persists a learner's deliberate Node history choice after verifying the selected journal.
+  /**
+   * Persists a learner's deliberate Node history choice under the learning storage lock after verifying the selected journal.
+   * Coordinates with {@link removeHistory} via `removing`, {@link learningDecisionWrites}, and `withStorageLock` so a late write never recreates a removed folder.
    * @param studyId - The exact verified history the choice describes.
    * @param understood - Whether the learner considers this history understood.
    * @returns The persisted choice with its save timestamp.
-   * @throws When the history is invalid or private storage cannot be updated.
+   * @throws When the history is being removed, invalid, missing, or private storage cannot be updated.
    * @example await store.saveLearningDecision(studyId, true)
    */
   async saveLearningDecision(
     studyId: string,
     understood: boolean,
   ): Promise<NodeTestHistoryLearningDecision> {
-    await this.read(studyId)
-    const decision = nodeTestHistoryLearningDecisionSchema.parse({
-      version: NODE_TEST_LEARNING_DECISION_VERSION,
+    // Validate studyId syntax before touching learningDirectory or writer.lock.
+    const folder = this.path(studyId)
+    // A history being removed takes no learning decision: the write would race the rename.
+    if (this.removing.has(studyId))
+      throw new Error('No Node history has this study id.')
+    const previous =
+      this.learningDecisionWrites.get(studyId) ?? Promise.resolve(undefined)
+    const operation = previous
+      .catch(() => undefined)
+      .then(() =>
+        withStorageLock(this.learningDirectory, async () => {
+          // A history removed while waiting for the lock is neither written into nor recreated.
+          if (this.removing.has(studyId) || !existsSync(folder))
+            throw new Error('No Node history has this study id.')
+          await this.read(studyId)
+          const decision = nodeTestHistoryLearningDecisionSchema.parse({
+            version: NODE_TEST_LEARNING_DECISION_VERSION,
+            studyId,
+            understood,
+            at: new Date().toISOString(),
+          })
+          await atomicPrivateWrite(
+            join(folder, LEARNING_DECISION_FILE),
+            decision,
+            NODE_TEST_LEARNING_DECISION_LIMIT_BYTES,
+          )
+          return decision
+        }),
+      )
+    return this.trackQueuedWrite(
+      this.learningDecisionWrites,
       studyId,
-      understood,
-      at: new Date().toISOString(),
-    })
-    await atomicPrivateWrite(
-      join(this.path(studyId), LEARNING_DECISION_FILE),
-      decision,
-      NODE_TEST_LEARNING_DECISION_LIMIT_BYTES,
+      operation,
     )
-    return decision
+  }
+
+  /**
+   * Registers an in-flight sidecar write in its per-study queue, converts a vanished removable folder's ENOENT into the study-id refusal, and clears the queue slot on settle.
+   * Shared by {@link saveLearningDecision} and {@link saveLearningMaterial}.
+   */
+  private trackQueuedWrite<Result>(
+    queue: Map<string, Promise<Result>>,
+    studyId: string,
+    operation: Promise<Result>,
+  ): Promise<Result> {
+    queue.set(studyId, operation)
+    return operation
+      .catch((error: unknown): never => {
+        // A removable history whose folder was removed meanwhile answers the study-id refusal, never a raw failure naming a private path.
+        if (
+          this.descriptor.removable &&
+          systemErrorCode(error) === 'ENOENT' &&
+          !this.holdsHistoryFolder(studyId)
+        )
+          throw new Error('No Node history has this study id.')
+        throw error
+      })
+      .finally(() => {
+        if (queue.get(studyId) === operation) queue.delete(studyId)
+      })
   }
 
   /**
@@ -1139,18 +1197,29 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     if (this.removing.has(studyId))
       throw new Error('No Node history has this study id.')
     const path = join(this.path(studyId), STEP_UNDERSTANDING_NODE_FILE)
-    return withStorageLock(this.learningDirectory, async () => {
-      // A history removed while the write waited for the lock is not written into or recreated.
-      if (!existsSync(this.path(studyId)))
-        throw new Error('No Node history has this study id.')
-      return updateStepUnderstandingFile(
-        path,
-        studyId,
-        change,
-        currentSteps,
-        limitBytes,
-      )
-    })
+    this.stepUnderstandingWriteCounts.set(
+      studyId,
+      (this.stepUnderstandingWriteCounts.get(studyId) ?? 0) + 1,
+    )
+    try {
+      return await withStorageLock(this.learningDirectory, async () => {
+        // A history removed while the write waited for the lock is not written into or recreated.
+        if (this.removing.has(studyId) || !existsSync(this.path(studyId)))
+          throw new Error('No Node history has this study id.')
+        return updateStepUnderstandingFile(
+          path,
+          studyId,
+          change,
+          currentSteps,
+          limitBytes,
+        )
+      })
+    } finally {
+      const remaining =
+        (this.stepUnderstandingWriteCounts.get(studyId) ?? 1) - 1
+      if (remaining <= 0) this.stepUnderstandingWriteCounts.delete(studyId)
+      else this.stepUnderstandingWriteCounts.set(studyId, remaining)
+    }
   }
 
   /** Restores AI-authored explanations only when every referenced stop, output or result exists in the sealed journal; the read of a replay the Study workspace opens and of the server, extension and script histories' material resources, while a test history's resource reads {@link readLearningMaterialWithWithdrawals}.
@@ -1268,22 +1337,11 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
           ),
         ),
       )
-    this.learningMaterialWrites.set(studyId, operation)
-    return operation
-      .catch((error: unknown): never => {
-        // A removable history whose folder was removed meanwhile answers the study-id refusal, never the raw failure with the private path; test and server histories keep their raw failure.
-        if (
-          this.descriptor.removable &&
-          systemErrorCode(error) === 'ENOENT' &&
-          !this.holdsHistoryFolder(studyId)
-        )
-          throw new Error('No Node history has this study id.')
-        throw error
-      })
-      .finally(() => {
-        if (this.learningMaterialWrites.get(studyId) === operation)
-          this.learningMaterialWrites.delete(studyId)
-      })
+    return this.trackQueuedWrite(
+      this.learningMaterialWrites,
+      studyId,
+      operation,
+    )
   }
 
   /**
@@ -1376,6 +1434,9 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     preparing: ReturnType<typeof this.prepareLearningMaterial>,
   ): Promise<Types['Material']> {
     const prepared = await preparing
+    // A history removed by this window or another while waiting for the lock is never treated as revision 0.
+    if (this.removing.has(studyId) || !existsSync(this.path(studyId)))
+      throw new Error('No Node history has this study id.')
     // Under the lock the stored file is read for its revision; the stored material's own citations are not this save's concern.
     const current = await this.readLearningMaterialFile(studyId)
     const currentRevision = current?.revision ?? 0
@@ -1465,10 +1526,21 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     const operation = previous
       .catch(() => undefined)
       .then(async () => {
-        const history =
-          verified?.header.studyId === studyId
-            ? verified
-            : await this.read(studyId)
+        let history: {
+          header: Pick<Types['Header'], 'studyId'>
+          entries: readonly Pick<Types['Entry'], 'sequence'>[]
+        }
+        try {
+          history =
+            verified?.header.studyId === studyId
+              ? verified
+              : await this.read(studyId)
+        } catch (error) {
+          // A vanished removable folder answers the study-id refusal instead of leaking a host storage path.
+          if (systemErrorCode(error) === 'ENOENT')
+            throw new Error('No Node history has this study id.')
+          throw error
+        }
         if (!history.entries.some((entry) => entry.sequence === sequence))
           throw new Error(
             'The selected Node reader position is unavailable in verified history.',
@@ -1559,6 +1631,8 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
    * @throws When the id is no history identity.
    * @example store.historyDirectory(studyId) // => '<learning>/chrome-extensions.v1/<studyId>'
    */
+  // Called through `NodeHistoryRepository.storeFor(profile).store`, a union of profile stores that static member analysis cannot trace to this class.
+  // fallow-ignore-next-line unused-class-member
   historyDirectory(studyId: string): string {
     return this.path(studyId)
   }
@@ -1597,6 +1671,25 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
   }
 
   /**
+   * Verifies that the history folder for `studyId` is a real non-symlink directory whose bounded `header.json` parses and matches this workspace and `studyId`.
+   * Triggered by {@link renameOutOfListing} under the storage lock so foreign, symlinked, or header-mismatched folders are never renamed.
+   * @param studyId - History study id requested for removal.
+   * @returns `true` only when the folder is a real directory owned by this workspace for `studyId`.
+   */
+  private async ownsHistoryFolder(studyId: string): Promise<boolean> {
+    try {
+      const rootStat = await lstat(this.directory)
+      if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return false
+      const stat = await lstat(this.path(studyId))
+      if (!stat.isDirectory() || stat.isSymbolicLink()) return false
+      await this.readHeader(studyId)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
    * Checks the refusals and renames the folder; the body of {@link removeHistory}, run under the storage lock.
    * @param studyId - The history's study id.
    * @param isOpen - Says whether the reader shows the history.
@@ -1608,7 +1701,8 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     isOpen: () => boolean,
   ): Promise<HistoryRemoval> {
     const folder = this.path(studyId)
-    if (!existsSync(folder)) return { outcome: 'refused', reason: 'unknown' }
+    if (!(await this.ownsHistoryFolder(studyId)))
+      return { outcome: 'refused', reason: 'unknown' }
     // A writer of this window, or one of another window that is judged live or cannot be judged, keeps the history.
     if (
       this.active.has(studyId) ||
@@ -1629,6 +1723,9 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
         recursive: true,
         mode: PRIVATE_DIRECTORY_MODE,
       })
+      const stagingStat = await lstat(stagingDirectory)
+      if (!stagingStat.isDirectory() || stagingStat.isSymbolicLink())
+        return { outcome: 'refused', reason: 'renameFailed' }
       // The one atomic step: before it the history is listed, after it nothing lists or counts it.
       await rename(folder, stagedDirectory)
     } catch {
@@ -1639,11 +1736,13 @@ export class NodeHistoryStore<Types extends HistoryTypes> {
     return { outcome: 'removed', stagedDirectory }
   }
 
-  /** Says whether a learning-material or reader-position write of this window for the history is queued or in flight; read by {@link removeHistory}. @example if (this.hasQueuedWrite(studyId)) … */
+  /** Says whether any sidecar write of this window for the history is queued or in flight; read by {@link removeHistory}. @example if (this.hasQueuedWrite(studyId)) … */
   private hasQueuedWrite(studyId: string): boolean {
     return (
       this.learningMaterialWrites.has(studyId) ||
-      this.readerPositionWrites.has(studyId)
+      this.readerPositionWrites.has(studyId) ||
+      this.learningDecisionWrites.has(studyId) ||
+      this.stepUnderstandingWriteCounts.has(studyId)
     )
   }
 

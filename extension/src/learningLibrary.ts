@@ -1867,15 +1867,17 @@ export class LearningLibrary {
   }
 
   /**
-   * Reads how many studies the library keeps and the limit in force, without the storage lock; called by {@link StudyWorkspace} once after a removal to word its outcome and to tell whether a refused run would now be admitted.
-   * @returns The kept count, and the limit unless the limit setting is invalid.
+   * Reads how many saved studies and non-browser histories share the workspace limit and the limit in force, without the storage lock; called by {@link StudyWorkspace} after removals, Retry storage, and limit changes to word library room and decide whether a capacity-refused run would now be admitted.
+   * @returns The combined kept count (browser archives plus all listed non-browser histories), and the limit unless the limit setting is invalid.
    * @throws When the library directory cannot be read.
    * @example
    * await library.usage() // => { count: 63, limit: 64 }
    * await library.usage() // => { count: 63 } under an invalid limit setting
    */
   async usage(): Promise<{ count: number; limit?: number }> {
-    const count = (await this.entries()).length
+    const count =
+      (await this.entries()).length +
+      (await this.savedHistoryCount(Number.MAX_SAFE_INTEGER))
     try {
       return { count, limit: savedStudyLimit(this.capacity()) }
     } catch {

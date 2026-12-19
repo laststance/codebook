@@ -5,8 +5,9 @@ import type { NodeHistoryRepository } from '../nodeHistoryRepository'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { NODE_RECORDED_SOURCE_TEXT } from '../utils/describeNodeRecordedSource'
+import { systemTrashName } from '../utils/systemTrashName'
 
-import { workspaceHarness } from './studyWorkspaceHarness'
+import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import { realProcessStart } from './utils/realProcessStart'
 import {
@@ -29,6 +30,8 @@ import { lastView } from './utils/twoStopNodeHistory'
 before(async () => {
   await realProcessStart(process.pid)
 })
+
+const TRASH = systemTrashName()
 
 /** The run of the crate test that paused at both declared stops (lines 4 and 6) and passed: output at 0.01 s, stop 1 at 0.02 s, stop 2 at 0.03 s, end at 0.04 s. */
 const TWO_STOPS_PASSED: RustRunScript = {
@@ -440,8 +443,8 @@ test('opening and moving through a Rust test replay calls no run factory and ope
   }
 })
 
-// protects=a Rust test replay cannot be deleted from Saved studies, and the refusal names a Rust test replay; fails_when=a Rust test replay is offered for deletion or called a test or script replay; no_claim=the delete button's drawing
-test('a Rust test replay cannot be deleted from Saved studies and the refusal names a Rust test replay', async (context) => {
+// protects=a Rust test replay can be deleted from Saved studies and reports the move in Rust test words; fails_when=the old refusal stays, nothing moves to the Trash, or the replay stays listed; no_claim=the delete button's drawing
+test('a Rust test replay can be deleted from Saved studies and reports the move in Rust test words', async (context) => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -451,12 +454,42 @@ test('a Rust test replay cannot be deleted from Saved studies and the refusal na
       repositoryOf(harness),
     )
     await harness.reader.action('retry')
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
 
     // Act
-    const refusal = harness.reader['studyRemovalRefusal'](studyId)
+    await readerSeams(harness).receive(
+      {
+        type: 'delete-study',
+        revision: harness.reader.inspect().view!.revision,
+        studyId,
+        profile: 'rust-test',
+      },
+      'context',
+    )
 
     // Assert
-    assert.equal(refusal, 'Rust test replays cannot be deleted here yet.')
+    const view = harness.reader.inspect().view!
+    assert.equal(harness.warningDialogs.length, 1)
+    const dialogOptions = harness.warningDialogs[0]?.options
+    assert.equal(
+      typeof dialogOptions === 'object' &&
+        dialogOptions !== null &&
+        'detail' in dialogOptions &&
+        typeof dialogOptions.detail === 'string' &&
+        dialogOptions.detail.includes('stops and output'),
+      true,
+    )
+    assert.deepEqual(structuredClone(view.studyRemoval), {
+      status: 'moved',
+      studyId,
+      profile: 'rust-test',
+      text: `Rust test replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
+    })
+    assert.equal(harness.trashMoves.length, 1)
+    assert.equal(
+      view.studies.some((entry) => entry.id === studyId),
+      false,
+    )
   } finally {
     await harness.close()
   }

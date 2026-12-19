@@ -3,8 +3,9 @@ import { before, test } from 'node:test'
 
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { CodebookDiagnostic } from '../utils/formatCodebookDiagnostic'
+import { systemTrashName } from '../utils/systemTrashName'
 
-import { workspaceHarness } from './studyWorkspaceHarness'
+import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
 import {
   runScriptHistory,
   scriptMaterialCiting,
@@ -23,6 +24,8 @@ import { lastView } from './utils/twoStopNodeHistory'
 before(async () => {
   await realProcessStart(process.pid)
 })
+
+const TRASH = systemTrashName()
 
 /**
  * Reads the journal sequences of a saved script history by entry type, so a test cites the moments it opens.
@@ -279,8 +282,8 @@ test('a Script replay of a run that spent its capture budget labels the later st
   }
 })
 
-// protects=a Script replay is not deletable from Saved studies, as a server replay is not, and it says so in script words; fails_when=a script replay is offered for deletion or is called a test or server replay; no_claim=the delete button's drawing
-test('a Script replay cannot be deleted from Saved studies and the refusal names a script replay', async (context) => {
+// protects=a Script replay can be deleted from Saved studies and reports the move in script words; fails_when=the old refusal stays, nothing moves to the Trash, or the replay stays listed; no_claim=the delete button's drawing
+test('a Script replay can be deleted from Saved studies and reports the move in script words', async (context) => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -299,12 +302,42 @@ test('a Script replay cannot be deleted from Saved studies and the refusal names
       repositoryOf(harness),
     )
     await harness.reader.action('retry')
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
 
     // Act
-    const refusal = harness.reader['studyRemovalRefusal'](studyId)
+    await readerSeams(harness).receive(
+      {
+        type: 'delete-study',
+        revision: harness.reader.inspect().view!.revision,
+        studyId,
+        profile: 'node-script',
+      },
+      'context',
+    )
 
     // Assert
-    assert.equal(refusal, 'Script replays cannot be deleted here yet.')
+    const view = harness.reader.inspect().view!
+    assert.equal(harness.warningDialogs.length, 1)
+    const dialogOptions = harness.warningDialogs[0]?.options
+    assert.equal(
+      typeof dialogOptions === 'object' &&
+        dialogOptions !== null &&
+        'detail' in dialogOptions &&
+        typeof dialogOptions.detail === 'string' &&
+        dialogOptions.detail.includes('stops and output'),
+      true,
+    )
+    assert.deepEqual(structuredClone(view.studyRemoval), {
+      status: 'moved',
+      studyId,
+      profile: 'node-script',
+      text: `Script replay moved to the ${TRASH}. The library now holds 0 of 64 saved studies.`,
+    })
+    assert.equal(harness.trashMoves.length, 1)
+    assert.equal(
+      view.studies.some((entry) => entry.id === studyId),
+      false,
+    )
   } finally {
     await harness.close()
   }

@@ -88,6 +88,7 @@ import {
   type LearningSummary,
 } from './learningSummarySchemas'
 import type {
+  NodeHistoryProfile,
   NodeHistoryRepository,
   ResolvedNodeHistory,
 } from './nodeHistoryRepository'
@@ -662,6 +663,8 @@ interface StudyRecordState {
     reason?: string
   }
   historyExcluded?: HistoryExclusion
+  /** `true` only when the run did not start because the shared study library was full or `codebook.savedStudyLimit` was invalid; never set for unrelated admission or preparation refusals such as `PRESENTATION_UNAVAILABLE`. */
+  refusedForCapacity?: boolean
   /** Counts the {@link StudyService.withEvidenceHeld} calls in progress while the reader moves this run's saved study, so no explanation is written into the evidence directory on its way to the Trash until the last one ends. */
   evidenceHolds?: number
   recording?: RecordingWriter
@@ -1662,6 +1665,20 @@ export class StudyService {
    * @returns `true` for a sealed test history of no entry; `false` for any other run.
    * @example this.isRemovedEmptyNodeHistory(record) // => true after a stop before the first output
    */
+  /** Returns the active history recorder unless the learner or another window already removed this run's saved replay. */
+  private activeHistoryRecorder<Recorder>(
+    record: StudyRecord,
+    recorder: Recorder | undefined,
+    unavailable: string | undefined,
+  ): { recorder: Recorder | undefined; unavailable: string | undefined } {
+    if (isStudyRemovalExclusion(record.historyExcluded))
+      return {
+        recorder: undefined,
+        unavailable: historyExclusionReason(record.historyExcluded),
+      }
+    return { recorder, unavailable }
+  }
+
   private isRemovedEmptyNodeHistory(record: StudyRecord): boolean {
     return (
       (record.nodeHistoryStatus === 'complete' ||
@@ -3857,32 +3874,33 @@ export class StudyService {
 
   /** Commits editor-agent learning after MCP submits it, binding every sequence link to the selected sealed Node journal.
    * @param input - Workspace-owned history identity, optimistic revision and authored learning content.
+   * @param profile - Optional exact non-browser profile when invoked from the Study pane so colliding study ids target the selected store.
    * @returns The newly saved revision and content.
-   * @throws When storage is missing, the expected revision is stale or a sequence reference does not match the journal.
+   * @throws When storage is missing, the study id is ambiguous across stores, the expected revision is stale or a sequence reference does not match the journal.
    * @example await service.explainNodeHistory({ studyId, expectedRevision: 0, content })
    */
-  async explainNodeHistory(input: ExplainNodeHistoryInput) {
+  async explainNodeHistory(
+    input: ExplainNodeHistoryInput,
+    profile?: NodeHistoryProfile,
+  ) {
     this.assertMutable(this.instanceId)
     // The content is parsed below with the schema of the profile the study id resolves to; the rest is strict as before.
     const { content: _content, ...rest } = input
     const identity = explainNodeHistorySchema
       .pick({ studyId: true, expectedRevision: true })
       .parse(rest)
-    // A chrome-extension run that cannot be saved yet (recording, no history, failed) is refused before any store is read.
-    const extensionRun = [...this.records.values()].find(
-      (record) =>
-        record.profile === CHROME_EXTENSION_PROFILE &&
-        identity.studyId === `${this.instanceId}_${record.id}`,
-    )
-    if (extensionRun) this.assertExtensionHistorySavable(extensionRun)
+    this.assertExtensionRunSavableForExplain(identity.studyId, profile)
     if (!this.nodeHistoryStore)
       throw new StudyError(
         'PREREQUISITE_MISSING',
         'Workspace-bound Node history storage is unavailable.',
       )
     const store = this.nodeHistoryStore
-    // A server history keeps its material in the server store, resolved by the study id's folder.
-    const resolved = this.nodeHistoryRepository?.resolve(identity.studyId)
+    // Resolve strictly by explicit profile when given, or uniquely across all non-browser stores when omitted.
+    const resolved = this.resolveExplainNodeHistoryTarget(
+      identity.studyId,
+      profile,
+    )
     try {
       if (resolved?.profile === 'chrome-extension') {
         const { store: extensionStore } = resolved
@@ -3910,6 +3928,7 @@ export class StudyService {
         this.presentationController?.nodeHistoryLearningMaterialSaved(
           identity.studyId,
           extensionMaterial,
+          'chrome-extension',
         )
         return extensionMaterial
       }
@@ -3930,6 +3949,7 @@ export class StudyService {
         this.presentationController?.nodeHistoryLearningMaterialSaved(
           identity.studyId,
           serverMaterial,
+          'node-server',
         )
         return serverMaterial
       }
@@ -3950,11 +3970,52 @@ export class StudyService {
       this.presentationController?.nodeHistoryLearningMaterialSaved(
         identity.studyId,
         material,
+        'node-test',
       )
       return material
     } catch (error) {
       throw this.describeMaterialFailure(error, identity)
     }
+  }
+
+  /** Refuses an active unsavable `chrome-extension` run before reading stores when `explainNodeHistory` targets it (explicitly or with omitted profile). */
+  private assertExtensionRunSavableForExplain(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): void {
+    if (profile && profile !== CHROME_EXTENSION_PROFILE) return
+    const extensionRun = [...this.records.values()].find(
+      (record) =>
+        record.profile === CHROME_EXTENSION_PROFILE &&
+        studyId === `${this.instanceId}_${record.id}`,
+    )
+    if (extensionRun) this.assertExtensionHistorySavable(extensionRun)
+  }
+
+  /**
+   * Resolves the exact non-browser store for `explainNodeHistory`, honoring an explicit profile from the Study pane or requiring a unique match across all stores when omitted.
+   * @param studyId - Target history study id.
+   * @param profile - Optional explicit non-browser profile.
+   * @returns The matched store entry, or `undefined` to fall through to the workspace's `node-test` store.
+   * @throws `INVALID_REFERENCE` when multiple non-browser stores hold `studyId` and no profile was given.
+   */
+  private resolveExplainNodeHistoryTarget(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): ResolvedNodeHistory | undefined {
+    if (!this.nodeHistoryRepository) {
+      if (profile && profile !== 'node-test')
+        throw new StudyError('NOT_FOUND', 'No Node history has this study id.')
+      return undefined
+    }
+    if (profile) return this.nodeHistoryRepository.storeFor(profile)
+    const match = this.nodeHistoryRepository.resolveUnique(studyId)
+    if (match.status === 'ambiguous')
+      throw new StudyError(
+        'INVALID_REFERENCE',
+        'More than one saved replay shares this study id.',
+      )
+    return match.status === 'found' ? match.resolved : undefined
   }
 
   /**
@@ -3989,6 +4050,7 @@ export class StudyService {
     this.presentationController?.nodeHistoryLearningMaterialSaved(
       identity.studyId,
       material,
+      resolved.profile,
     )
     return material
   }
@@ -4036,6 +4098,7 @@ export class StudyService {
    * @example this.extensionLearningIncomplete(record) // => true for a sealed history with no material
    */
   private extensionLearningIncomplete(record: StudyRecord): boolean {
+    if (isStudyRemovalExclusion(record.historyExcluded)) return false
     const history = record.chromeExtension?.history
     if (history?.status !== 'sealed') return false
     const summary = history.sealed?.summary
@@ -4136,6 +4199,7 @@ export class StudyService {
    * @example this.nodeServerLearningIncomplete(record) // => true for a sealed history with no material
    */
   private nodeServerLearningIncomplete(record: StudyRecord): boolean {
+    if (isStudyRemovalExclusion(record.historyExcluded)) return false
     const history = record.nodeServer?.history
     if (!history || history.status === 'failed') return false
     // A history still recording offers no Save: only a sealed one can be saved.
@@ -4193,6 +4257,7 @@ export class StudyService {
    * @example this.nodeScriptLearningIncomplete(record) // => true for a sealed history with no material
    */
   private nodeScriptLearningIncomplete(record: StudyRecord): boolean {
+    if (isStudyRemovalExclusion(record.historyExcluded)) return false
     const history = record.nodeScript?.history
     // Only a sealed history can be saved, and a run that captured no stop leaves no history to explain.
     if (history?.status !== 'sealed') return false
@@ -4238,6 +4303,7 @@ export class StudyService {
    * @example this.rustTestLearningIncomplete(record) // => true for a sealed history with no material
    */
   private rustTestLearningIncomplete(record: StudyRecord): boolean {
+    if (isStudyRemovalExclusion(record.historyExcluded)) return false
     const history = record.rustTest?.history
     // Only a sealed history can be saved.
     if (history?.status !== 'sealed') return false
@@ -4300,6 +4366,7 @@ export class StudyService {
 
   /** Whether a `rust-bin` run has a sealed verified history whose learning explanation is not yet complete. */
   private rustBinLearningIncomplete(record: StudyRecord): boolean {
+    if (isStudyRemovalExclusion(record.historyExcluded)) return false
     const history = record.rustBin?.history
     if (history?.status !== 'sealed') return false
     const summary = history.sealed?.summary
@@ -5087,6 +5154,67 @@ export class StudyService {
     }
   }
 
+  /** Resolves a node-test run's projected `historyStatus` and `historyReason`, reflecting learner/hand removal when excluded. */
+  private nodeTestHistoryStatusAndReason(record: StudyRecord) {
+    if (isStudyRemovalExclusion(record.historyExcluded)) {
+      return {
+        historyStatus: 'unavailable' as const,
+        historyReason: historyExclusionReason(record.historyExcluded),
+      }
+    }
+    return {
+      historyStatus:
+        record.nodeHistoryStatus ??
+        (record.nodeHistoryWriter ? 'recording' : 'unavailable'),
+      historyReason: cutCauseForDisplay(record.nodeHistoryFailure),
+    }
+  }
+
+  /**
+   * Projects the history-availability, learning-coverage, and replay flags for a node-test run, clearing every sealed-history link once the replay has been removed from Saved studies.
+   * @param record - The node-test study record being projected by {@link StudyService.state}.
+   * @param holdsHistory - Whether the run still has an accessible non-removed history.
+   * @param replayAvailable - Whether the underlying test run produced a replayable history.
+   * @returns The node-test history projection fields merged into `state(record).nodeTest`.
+   * @example this.projectNodeTestHistory(record, holdsHistory, Boolean(nodeOutcome?.replayAvailable))
+   */
+  private projectNodeTestHistory(
+    record: StudyRecord,
+    holdsHistory: boolean,
+    replayAvailable: boolean,
+  ) {
+    const { historyStatus, historyReason } =
+      this.nodeTestHistoryStatusAndReason(record)
+    if (!holdsHistory) {
+      return {
+        historyUri: undefined,
+        historyStatus,
+        historyReason,
+        learningCoverage: undefined,
+        learningMissing: undefined,
+        captureMissing: undefined,
+        recordingAvailable: false,
+        replayAvailable: false,
+      }
+    }
+    const writer = record.nodeHistoryWriter
+    const learning = record.nodeLearning
+    return {
+      historyUri: writer
+        ? `codebook://node-history/${encodeURIComponent(writer.header.studyId)}`
+        : undefined,
+      historyStatus,
+      historyReason,
+      // Present once the history is sealed: how much the saved learning material explains, read from the run's cache (EN2).
+      learningCoverage: learning?.coverage,
+      learningMissing: learning?.missing,
+      // Recorded evidence the replay lacks: Save reads partially saved while any is missing, so a claim of saved learning needs this empty.
+      captureMissing: learning?.captureMissing,
+      recordingAvailable: replayAvailable,
+      replayAvailable,
+    }
+  }
+
   /** Projects bounded current state and actionable next steps without copying the full event log; a completed run whose final save is under way shows no result yet ({@link StudyService.shownRuntimeOf}). @example service.state(record).nextActions */
   state(record: StudyRecord) {
     const { runtime, runtimeOutcome } = this.shownRuntimeOf(record)
@@ -5184,18 +5312,7 @@ export class StudyService {
         }
       : undefined
     // A test run's outcomes come from its run and history facts (plan version 7, Design 1); a browser run's from its runtime and saved study.
-    const nodeOutcome =
-      record.profile === NODE_TEST_PROFILE
-        ? projectNodeTestOutcome({
-            history: this.nodeHistoryState(record),
-            entryCount: record.nodeHistoryEntryCount ?? 0,
-            completed: record.nodePhase === 'completed',
-            result: record.nodeResult,
-            hasError: Boolean(record.error),
-            stopped: record.stopped,
-            stopsUnattributed: this.nodeStopsUnattributed(record),
-          })
-        : undefined
+    const nodeOutcome = this.projectNodeOutcome(record)
     const participantView = (name: 'server' | 'browser') => {
       const participant = runtime?.participants[name],
         snapshot = participant?.snapshot
@@ -5278,7 +5395,8 @@ export class StudyService {
         ? 'save-learning-summary'
         : undefined,
       // A sealed test history whose learning material does not yet explain every stop and the result asks for codebook_explain_node_history.
-      // Only a history with an entry holds anything to explain or save; a history sealed with none has no Save item either.
+      // Only a history with an entry holds anything to explain or save; a history sealed with none (or removed from Saved studies) has no Save item either.
+      holdsHistory &&
       record.nodeLearning &&
       record.nodeLearning.coverage !== 'complete' &&
       (record.nodeHistoryEntryCount ?? 0) > 0
@@ -5419,23 +5537,12 @@ export class StudyService {
                 signal: record.nodeResult.signal,
                 output: record.nodeResult.output,
               },
-              historyUri:
-                record.nodeHistoryWriter &&
-                !this.isRemovedEmptyNodeHistory(record)
-                  ? `codebook://node-history/${encodeURIComponent(record.nodeHistoryWriter.header.studyId)}`
-                  : undefined,
-              historyStatus:
-                record.nodeHistoryStatus ??
-                (record.nodeHistoryWriter ? 'recording' : 'unavailable'),
-              historyReason: cutCauseForDisplay(record.nodeHistoryFailure),
               testResult: nodeTestResultKind(record.nodeResult),
-              // Present once the history is sealed: how much the saved learning material explains, read from the run's cache (EN2).
-              learningCoverage: record.nodeLearning?.coverage,
-              learningMissing: record.nodeLearning?.missing,
-              // Recorded evidence the replay lacks: Save reads partially saved while any is missing, so a claim of saved learning needs this empty.
-              captureMissing: record.nodeLearning?.captureMissing,
-              recordingAvailable: nodeOutcome?.replayAvailable ?? false,
-              replayAvailable: nodeOutcome?.replayAvailable ?? false,
+              ...this.projectNodeTestHistory(
+                record,
+                holdsHistory,
+                nodeOutcome?.replayAvailable ?? false,
+              ),
             }
           : undefined,
       // Dispatch and ACK change recoverable evidence even while the runtime remains in the same acting state.
@@ -5786,8 +5893,11 @@ export class StudyService {
         configurationHash: prepared?.configurationHash,
         ...projectNodeServerHistory({
           studyId: `${this.instanceId}_${record.id}`,
-          recorder: record.nodeServer.history,
-          unavailable: record.nodeServer.historyUnavailable,
+          ...this.activeHistoryRecorder(
+            record,
+            record.nodeServer.history,
+            record.nodeServer.historyUnavailable,
+          ),
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
           // A server run seals inside its stop, once its run ended.
           released: true,
@@ -5839,8 +5949,11 @@ export class StudyService {
         configurationHash: prepared?.configurationHash,
         ...projectNodeServerHistory({
           studyId: `${this.instanceId}_${record.id}`,
-          recorder: record.nodeScript.history,
-          unavailable: record.nodeScript.historyUnavailable,
+          ...this.activeHistoryRecorder(
+            record,
+            record.nodeScript.history,
+            record.nodeScript.historyUnavailable,
+          ),
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
           // A script run seals inside its stop, once its run ended.
           released: true,
@@ -5878,8 +5991,11 @@ export class StudyService {
         configurationHash: prepared?.configurationHash,
         ...projectNodeServerHistory({
           studyId: `${this.instanceId}_${record.id}`,
-          recorder: record.rustTest.history,
-          unavailable: record.rustTest.historyUnavailable,
+          ...this.activeHistoryRecorder(
+            record,
+            record.rustTest.history,
+            record.rustTest.historyUnavailable,
+          ),
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
           // A Rust test run seals at its verdict and keeps its output terminal until it is released.
           released: record.stopped,
@@ -5910,8 +6026,11 @@ export class StudyService {
         configurationHash: prepared?.configurationHash,
         ...projectNodeServerHistory({
           studyId: `${this.instanceId}_${record.id}`,
-          recorder: record.rustBin.history,
-          unavailable: record.rustBin.historyUnavailable,
+          ...this.activeHistoryRecorder(
+            record,
+            record.rustBin.history,
+            record.rustBin.historyUnavailable,
+          ),
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
           released: record.stopped,
         }),
@@ -5978,8 +6097,11 @@ export class StudyService {
         ...extension.chromeExtension,
         configurationHash: manifestFields?.configurationHash,
         ...projectChromeExtensionHistory({
-          recorder: record.chromeExtension.history,
-          unavailable: record.chromeExtension.historyUnavailable,
+          ...this.activeHistoryRecorder(
+            record,
+            record.chromeExtension.history,
+            record.chromeExtension.historyUnavailable,
+          ),
           historyUri: `codebook://node-history/${this.instanceId}_${record.id}`,
         }),
       },
@@ -5992,6 +6114,36 @@ export class StudyService {
         (view?.phase === 'failed' && view.runFailure
           ? this.sanitizedError(view.runFailure).describe()
           : undefined),
+    }
+  }
+
+  /**
+   * Projects a node-test run's outcome, downgrading recording and study durability once its saved replay has been removed from Saved studies while preserving its runtime {@link NodeTestOutcome.finalOutcome}.
+   * @param record - The study record projected by {@link StudyService.state}.
+   * @returns The projected node-test outcome, or `undefined` for non-`node-test` profiles.
+   * @example this.projectNodeOutcome(record)
+   */
+  private projectNodeOutcome(record: StudyRecord) {
+    if (record.profile !== NODE_TEST_PROFILE) return undefined
+    const outcome = projectNodeTestOutcome({
+      history: this.nodeHistoryState(record),
+      entryCount: record.nodeHistoryEntryCount ?? 0,
+      completed: record.nodePhase === 'completed',
+      result: record.nodeResult,
+      hasError: Boolean(record.error),
+      stopped: record.stopped,
+      stopsUnattributed: this.nodeStopsUnattributed(record),
+    })
+    if (!isStudyRemovalExclusion(record.historyExcluded)) return outcome
+    const downgraded =
+      outcome.finalOutcome === 'demonstrated' ? 'partial' : outcome.finalOutcome
+    const recordingStatus: typeof outcome.recordingStatus = 'unavailable'
+    return {
+      ...outcome,
+      recordingStatus,
+      studyOutcome: downgraded,
+      recordedStudyOutcome: downgraded,
+      replayAvailable: false,
     }
   }
 
@@ -6033,7 +6185,9 @@ export class StudyService {
       contextReason:
         status === 'failed'
           ? cutCauseForDisplay(record.nodeHistoryFailure)
-          : undefined,
+          : status === 'unavailable'
+            ? historyExclusionReason(record.historyExcluded)
+            : undefined,
     }
   }
 
@@ -6460,7 +6614,8 @@ export class StudyService {
           })
           .catch((error: unknown) => {
             // A full storage is a typed refusal the learner can remedy, worded as the study library's is (D7, F93).
-            if (error instanceof SavedStudyStorageFullError)
+            if (error instanceof SavedStudyStorageFullError) {
+              if (!record.stopping) record.refusedForCapacity = true
               throw new StudyError(
                 'PREREQUISITE_MISSING',
                 fullLibraryMessage(
@@ -6469,6 +6624,12 @@ export class StudyService {
                   this.removalAvailability,
                 ),
               )
+            }
+            if (
+              !record.stopping &&
+              thrownMessage(error) === INVALID_SAVED_STUDY_LIMIT_MESSAGE
+            )
+              record.refusedForCapacity = true
             throw error
           })
         record.nodeHistoryStatus = 'recording'
@@ -6799,6 +6960,7 @@ export class StudyService {
         record.historyExcluded = await this.exclusionAfterEarlyFailure(record)
       // A stop cancelled this preparation: the run ends as stopped, with no error of its own and no refusal; a stop before the history began gives up its slot and keeps its start key (F97).
       if (record.profile === NODE_TEST_PROFILE && record.stopping) {
+        record.refusedForCapacity = undefined
         // An exclusion that already explains the run (a refusal at the admission) stays (F222).
         if (
           !record.nodeHistoryWriter &&
@@ -6957,6 +7119,7 @@ export class StudyService {
       },
     )
     record.historyExcluded = refusal ? 'refused-at-admission' : undefined
+    record.refusedForCapacity = refusal ? true : undefined
     if (refusal) throw new StudyError('PREREQUISITE_MISSING', refusal)
   }
 

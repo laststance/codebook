@@ -1,22 +1,33 @@
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { before, test, type TestContext } from 'node:test'
 
 import { createExtensionStorageDescriptor } from '../chromeExtensionStorageDescriptor'
 import { SavedStudyStorageFullError } from '../errors'
 import { NodeHistoryStore } from '../nodeTestHistoryStore'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import type { RustBinConfiguration } from '../rustBinConfigSchemas'
+import { startRustBinHistory } from '../utils/startRustBinHistory'
+import { withStorageLock } from '../utils/withStorageLock'
 
 import {
   EXTENSION_WORKSPACE_KEY,
   extensionHistoryHeader,
 } from './utils/chromeExtensionHistoryFixture'
+import { runScriptHistory } from './utils/nodeScriptHistoryFixture'
 import {
   nodeServerHistoryHeader,
   openServerRepository,
 } from './utils/nodeServerHistoryFixture'
+import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 import { realProcessStart } from './utils/realProcessStart'
+import { RUST_BIN_FIXTURE_SOURCE } from './utils/rustBinHarness'
+import {
+  RUST_PASSED_VERDICT,
+  runRustTestHistory,
+} from './utils/rustTestHistoryFixture'
 import {
   writeExtensionHistory,
   type ExtensionScriptStep,
@@ -305,33 +316,501 @@ test('removing an extension history twice releases its place once', async (conte
   assert.equal(await repository.countHistories(10), 1)
 })
 
-// protects=test and server histories keep refusing removal and stay listed; fails_when=enabling removal for the extension profile also removes a server history; no_claim=the Saved studies sentences (workspace tests)
-test('test and server histories are never removed by the store', async (context) => {
+// protects=all six non-browser history profiles can be removed by their store, unlisting them and freeing shared limit slots, while a descriptor with removable: false still refuses unsupported; fails_when=any of the six profiles still refuses removal or a non-removable descriptor allows removal; no_claim=the Saved studies UI sentences (workspace tests)
+test('all six non-browser history stores remove their histories and a non-removable descriptor still refuses unsupported', async (context) => {
   // Arrange
-  const { repository } = await openServerRepository(context, {
-    workspaceKey: EXTENSION_WORKSPACE_KEY,
+  const { repository, learningDirectory } = await openServerRepository(
+    context,
+    {
+      limit: 10,
+      workspaceKey: EXTENSION_WORKSPACE_KEY,
+    },
+  )
+  const testHeader = nodeTestHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const testWriter = await repository.testHistories.start(testHeader)
+  await testWriter.appendOutput({
+    sequence: 1,
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'ok\n',
   })
-  const header = nodeServerHistoryHeader(EXTENSION_WORKSPACE_KEY)
-  const writer = await repository.serverHistories.start(header)
-  writer.abandon()
+  await testWriter.finish('partial')
+
+  const serverHeader = nodeServerHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const serverWriter = await repository.serverHistories.start(serverHeader)
+  await serverWriter.appendRequest({
+    elapsedMs: 1,
+    attempt: 1,
+    method: 'POST',
+    path: '/api/items',
+    bodyBytes: 14,
+  })
+  await serverWriter.appendOutput({
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'listening\n',
+  })
+  await serverWriter.seal({ elapsedMs: 20, reason: 'stopped' })
+
+  const scriptRun = await runScriptHistory(
+    context,
+    {
+      declaredStops: 1,
+      hits: [0],
+      end: {
+        kind: 'exited',
+        exitCode: 0,
+        stopsReached: [0],
+        stopsNeverReached: [],
+      },
+    },
+    repository,
+  )
+
+  const rustTestRun = await runRustTestHistory(
+    context,
+    {
+      output: ['running 1 test\n'],
+      stops: [{ index: 0 }],
+      end: {
+        kind: 'exited',
+        verdict: RUST_PASSED_VERDICT,
+        stopsReached: [0],
+        stopsNotReached: [],
+      },
+    },
+    repository,
+  )
+
+  const rustBinConfiguration: RustBinConfiguration = {
+    version: 1,
+    adapter: 'cargo-bin',
+    book: { bookId: 'cli', revision: 1, nodeId: 'run-cli', anchorIndex: 0 },
+    package: 'fallow-cli',
+    bin: 'fallow',
+    args: ['list'],
+    cwd: '.',
+    source: {
+      path: 'src/main.rs',
+      hash: sha256(RUST_BIN_FIXTURE_SOURCE),
+      line: 3,
+      column: 5,
+    },
+    inspections: [{ path: 'count', mode: 'value', required: true }],
+  }
+  const rustBinStart = await startRustBinHistory({
+    repository,
+    workspace: learningDirectory,
+    run: {
+      instanceId: testHeader.instanceId,
+      runId: '11111111-1111-4111-8111-111111111111',
+      createdAtMs: Date.UTC(2026, 11, 16, 2, 0, 0),
+      question: 'How does fallow run?',
+      configuration: rustBinConfiguration,
+      configurationHash: sha256(JSON.stringify(rustBinConfiguration)),
+    },
+    hideRoots: (text) => text,
+    describeCause: (error) => String(error),
+    startBoundMs: 60_000,
+  })
+  assert.ok('recorder' in rustBinStart)
+  rustBinStart.recorder.sink.output(10, 'stdout', 'ok\n')
+  await rustBinStart.recorder.seal(undefined, 10_000)
+  const rustBinStudyId = `${testHeader.instanceId}_11111111-1111-4111-8111-111111111111`
+
+  const extensionHistory = await writeExtensionHistory(
+    learningDirectory,
+    EXTENSION_WORKSPACE_KEY,
+    SCRIPT,
+  )
+
+  const nonRemovableStore = new NodeHistoryStore(
+    { ...createExtensionStorageDescriptor(), removable: false },
+    learningDirectory,
+    EXTENSION_WORKSPACE_KEY,
+  )
+  const countBefore = await repository.countHistories(20)
 
   // Act
-  const server = await repository.serverHistories.removeHistory(
-    header.studyId,
+  const nonRemovable = await nonRemovableStore.removeHistory(
+    extensionHistory.studyId,
     () => false,
   )
-  const test = await repository.testHistories.removeHistory(
-    header.studyId,
+  const removals = await Promise.all([
+    repository.testHistories.removeHistory(testHeader.studyId, () => false),
+    repository.serverHistories.removeHistory(serverHeader.studyId, () => false),
+    repository.scriptHistories.removeHistory(scriptRun.studyId, () => false),
+    repository.rustTestHistories.removeHistory(
+      rustTestRun.studyId,
+      () => false,
+    ),
+    repository.rustBinHistories.removeHistory(rustBinStudyId, () => false),
+    repository.extensionHistories.removeHistory(
+      extensionHistory.studyId,
+      () => false,
+    ),
+  ])
+
+  // Assert
+  assert.equal(countBefore, 6)
+  assert.deepEqual(nonRemovable, { outcome: 'refused', reason: 'unsupported' })
+  assert.deepEqual(
+    removals.map((result) => result.outcome),
+    ['removed', 'removed', 'removed', 'removed', 'removed', 'removed'],
+  )
+  assert.equal(await repository.countHistories(20), 0)
+})
+
+// protects=ownsHistoryFolder refuses symlinked folders, corrupt/missing headers, foreign workspace keys and mismatched studyIds while allowing listed unavailable histories whose header is valid; fails_when=a spoofed or foreign folder is renamed out of the store or a listed unavailable replay cannot be removed; no_claim=the Trash move itself
+test('removeHistory refuses symlink, missing header, foreign workspace or studyId mismatch, and allows unavailable histories with a valid owned header', async (context) => {
+  // Arrange
+  const { repository, learningDirectory } = await openServerRepository(
+    context,
+    {
+      workspaceKey: EXTENSION_WORKSPACE_KEY,
+    },
+  )
+  const store = repository.testHistories
+  const outsideTarget = join(learningDirectory, 'outside-target')
+  await mkdir(outsideTarget, { recursive: true })
+
+  // 1. Symlinked folder under store root
+  const symlinkStudyId =
+    '11111111-1111-4111-8111-111111111111_22222222-2222-4222-8222-222222222222'
+  await mkdir(join(learningDirectory, 'node-tests.v1'), { recursive: true })
+  await symlink(
+    outsideTarget,
+    store.historyDirectory(symlinkStudyId),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  )
+
+  // 2. Folder without header.json
+  const missingHeaderId =
+    '11111111-1111-4111-8111-111111111111_33333333-3333-4333-8333-333333333333'
+  await mkdir(store.historyDirectory(missingHeaderId), { recursive: true })
+
+  // 3. Folder with foreign workspaceKey
+  const foreignHeader = nodeTestHistoryHeader(sha256('another-workspace'))
+  await mkdir(store.historyDirectory(foreignHeader.studyId), {
+    recursive: true,
+  })
+  await writeFile(
+    join(store.historyDirectory(foreignHeader.studyId), 'header.json'),
+    JSON.stringify({ ...foreignHeader, formatVersion: 1 }),
+  )
+
+  // 4. Folder whose header.studyId disagrees with folder name
+  const mismatchFolderId =
+    '11111111-1111-4111-8111-111111111111_44444444-4444-4444-8444-444444444444'
+  const mismatchHeader = nodeTestHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  await mkdir(store.historyDirectory(mismatchFolderId), { recursive: true })
+  await writeFile(
+    join(store.historyDirectory(mismatchFolderId), 'header.json'),
+    JSON.stringify({ ...mismatchHeader, formatVersion: 1 }),
+  )
+
+  // 5. Listed unavailable history (valid owned header, corrupt events.jsonl)
+  const unavailableHeader = nodeTestHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const writer = await store.start(unavailableHeader)
+  await writer.appendOutput({
+    sequence: 1,
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'ok\n',
+  })
+  await writer.finish('partial')
+  await writeFile(
+    join(store.historyDirectory(unavailableHeader.studyId), 'events.jsonl'),
+    '{not valid json\n',
+  )
+  const listedUnavailable = (await store.list()).find(
+    (entry) => entry.studyId === unavailableHeader.studyId,
+  )
+
+  // Act
+  const symlinkResult = await store.removeHistory(symlinkStudyId, () => false)
+  const missingResult = await store.removeHistory(missingHeaderId, () => false)
+  const foreignResult = await store.removeHistory(
+    foreignHeader.studyId,
+    () => false,
+  )
+  const mismatchResult = await store.removeHistory(
+    mismatchFolderId,
+    () => false,
+  )
+  const unavailableResult = await store.removeHistory(
+    unavailableHeader.studyId,
     () => false,
   )
 
   // Assert
-  assert.deepEqual(server, { outcome: 'refused', reason: 'unsupported' })
-  assert.deepEqual(test, { outcome: 'refused', reason: 'unsupported' })
+  assert.equal(listedUnavailable?.verification, 'unavailable')
+  // A folder whose header.studyId disagrees with its folder name must never be listed under another replay's studyId (Codex P1 #2).
   assert.equal(
-    repository.serverHistories.holdsHistoryFolder(header.studyId),
+    (await store.list()).some(
+      (entry) => entry.studyId === mismatchHeader.studyId,
+    ),
+    false,
+  )
+  assert.deepEqual(symlinkResult, { outcome: 'refused', reason: 'unknown' })
+  assert.deepEqual(missingResult, { outcome: 'refused', reason: 'unknown' })
+  assert.deepEqual(foreignResult, { outcome: 'refused', reason: 'unknown' })
+  assert.deepEqual(mismatchResult, { outcome: 'refused', reason: 'unknown' })
+  assert.equal(unavailableResult.outcome, 'removed')
+  assert.equal(existsSync(outsideTarget), true)
+  assert.equal(existsSync(store.historyDirectory(foreignHeader.studyId)), true)
+  assert.equal(existsSync(store.historyDirectory(mismatchFolderId)), true)
+  assert.equal(
+    existsSync(store.historyDirectory(unavailableHeader.studyId)),
+    false,
+  )
+})
+
+// protects=a learning-decision write queued for a history blocks removal as saving, and a late decision write during or after removal fails cleanly without recreating the folder; fails_when=saveLearningDecision races with rename or recreates a removed history directory; no_claim=a write of another window
+test('a removal and a learning-decision write racing leave either the decision or no folder, never a recreated one', async (context) => {
+  // Arrange
+  const { store, learningDirectory, studyId } =
+    await openWithSealedHistory(context)
+  const folder = join(learningDirectory, 'chrome-extensions.v1', studyId)
+
+  // Act: queued decision write blocks removal
+  const queued = store.saveLearningDecision(studyId, true)
+  const refused = await store.removeHistory(studyId, () => false)
+  const decision = await queued
+
+  // Act: removal started first makes a concurrent/late decision write fail cleanly
+  const removing = store.removeHistory(studyId, () => false)
+  const lateDecision = await store.saveLearningDecision(studyId, false).then(
+    () => 'saved',
+    (error: Error) => error.message,
+  )
+  const removed = await removing
+
+  // Assert
+  assert.deepEqual(refused, { outcome: 'refused', reason: 'saving' })
+  assert.equal(decision.understood, true)
+  assert.equal(removed.outcome, 'removed')
+  assert.equal(lateDecision, 'No Node history has this study id.')
+  assert.equal(existsSync(folder), false)
+})
+
+// protects=a step-understanding write blocks removal while in flight, releases its lock on completion, and rejects without recreating the folder after removal; fails_when=saveStepUnderstanding runs across rename, fails to block removal as saving, leaks its counter, or recreates a deleted history directory; no_claim=a write of another window
+test('a removal and a step-understanding write racing block while in flight and never recreate a removed history folder', async (context) => {
+  // Arrange
+  const { store, learningDirectory, studyId } =
+    await openWithSealedHistory(context)
+  const folder = join(learningDirectory, 'chrome-extensions.v1', studyId)
+  const stepRecord = {
+    stepId: 'result',
+    stepHash: sha256('result'),
+    understood: true,
+    at: '2026-10-28T00:00:00.000Z',
+  }
+  const stepList = [{ stepId: 'result', stepHash: sha256('result') }]
+
+  // Act: queued step-understanding write blocks removal as saving
+  const queued = store.saveStepUnderstanding(studyId, stepRecord, stepList)
+  const refused = await store.removeHistory(studyId, () => false)
+  await queued
+
+  // Act: once queued write finishes, removal succeeds and a concurrent/late write fails cleanly
+  const removing = store.removeHistory(studyId, () => false)
+  const lateStep = await store
+    .saveStepUnderstanding(
+      studyId,
+      { ...stepRecord, understood: false },
+      stepList,
+    )
+    .then(
+      () => 'saved',
+      (error: Error) => error.message,
+    )
+  const removed = await removing
+
+  // Assert
+  assert.deepEqual(refused, { outcome: 'refused', reason: 'saving' })
+  assert.equal(removed.outcome, 'removed')
+  assert.equal(lateStep, 'No Node history has this study id.')
+  assert.equal(existsSync(folder), false)
+})
+
+// protects=ownsHistoryFolder refuses a symlinked store root and renameOutOfListing refuses a symlinked staging directory, while writeLearningMaterial and saveReaderPosition normalize cross-window deletions to No Node history has this study id; fails_when=a symlinked store or staging root is traversed or a deleted folder leaks NodeLearningRevisionChangedError or a raw filesystem path; no_claim=OS symlink permissions
+test('removeHistory refuses symlinked store or staging directories and sidecar writes normalize cross-window deletions', async (context) => {
+  // Arrange (1): store root itself replaced by a symlink -> ownsHistoryFolder refuses as unknown
+  const symlinkType = process.platform === 'win32' ? 'junction' : 'dir'
+  const first = await openServerRepository(context, {
+    workspaceKey: EXTENSION_WORKSPACE_KEY,
+  })
+  const firstHeader = nodeTestHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const firstWriter = await first.repository.testHistories.start(firstHeader)
+  await firstWriter.appendOutput({
+    sequence: 1,
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'ok\n',
+  })
+  await firstWriter.finish('partial')
+  const outsideStore = join(first.learningDirectory, 'outside-store')
+  await mkdir(join(outsideStore, firstHeader.studyId), { recursive: true })
+  await writeFile(
+    join(outsideStore, firstHeader.studyId, 'header.json'),
+    JSON.stringify({ ...firstHeader, formatVersion: 1 }),
+  )
+  const storeRoot = join(first.learningDirectory, 'node-tests.v1')
+  // not cleanup: replace the store root directory with a symlink to test parent-symlink refusal
+  await rm(storeRoot, { recursive: true, force: true })
+  await symlink(outsideStore, storeRoot, symlinkType)
+
+  // Arrange (2): staging directory (removed-histories.v1) replaced by a symlink -> renameOutOfListing refuses as renameFailed
+  const second = await openServerRepository(context, {
+    workspaceKey: EXTENSION_WORKSPACE_KEY,
+  })
+  const secondHeader = nodeTestHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const secondWriter = await second.repository.testHistories.start(secondHeader)
+  await secondWriter.appendOutput({
+    sequence: 1,
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'ok\n',
+  })
+  await secondWriter.finish('partial')
+  const outsideStaging = join(second.learningDirectory, 'outside-staging')
+  await mkdir(outsideStaging, { recursive: true })
+  await symlink(
+    outsideStaging,
+    join(second.learningDirectory, REMOVAL_DIRECTORY),
+    symlinkType,
+  )
+
+  // Arrange (3): save revision 1, then another window deletes the folder while saveLearningMaterial waits for the storage lock (and before saveReaderPosition)
+  const third = await openWithSealedHistory(context)
+  await third.store.saveLearningMaterial(third.studyId, 0, MATERIAL)
+  const thirdFolder = join(
+    third.learningDirectory,
+    'chrome-extensions.v1',
+    third.studyId,
+  )
+
+  // Act
+  const parentSymlinkResult =
+    await first.repository.testHistories.removeHistory(
+      firstHeader.studyId,
+      () => false,
+    )
+  const stagingSymlinkResult =
+    await second.repository.testHistories.removeHistory(
+      secondHeader.studyId,
+      () => false,
+    )
+  let saveUnderLock!: Promise<string>
+  // Synchronize deterministically right after prepareLearningMaterial's read succeeds, without any sleep.
+  let resolveReadStarted!: () => void
+  const readCompleted = new Promise<void>((resolve) => {
+    resolveReadStarted = resolve
+  })
+  const originalRead = third.store.read.bind(third.store)
+  let intercepted = false
+  third.store.read = async (id) => {
+    const result = await originalRead(id)
+    if (!intercepted && id === third.studyId) {
+      intercepted = true
+      resolveReadStarted()
+    }
+    return result
+  }
+  await withStorageLock(third.learningDirectory, async () => {
+    saveUnderLock = third.store
+      .saveLearningMaterial(third.studyId, 1, MATERIAL)
+      .then(
+        () => 'saved',
+        (error: Error) => error.message,
+      )
+    await readCompleted
+    // not cleanup: simulate another window removing the history folder while saveLearningMaterial waits for the lock
+    await rm(thirdFolder, { recursive: true, force: true })
+  })
+  third.store.read = originalRead
+  const writeMaterialError = await saveUnderLock
+  const savePositionError = await third.store
+    .saveReaderPosition(third.studyId, 1)
+    .then(
+      () => 'saved',
+      (error: Error) => error.message,
+    )
+
+  // Assert
+  assert.deepEqual(parentSymlinkResult, {
+    outcome: 'refused',
+    reason: 'unknown',
+  })
+  assert.deepEqual(stagingSymlinkResult, {
+    outcome: 'refused',
+    reason: 'renameFailed',
+  })
+  assert.equal(
+    existsSync(
+      second.repository.testHistories.historyDirectory(secondHeader.studyId),
+    ),
     true,
   )
+  assert.equal(writeMaterialError, 'No Node history has this study id.')
+  assert.equal(savePositionError, 'No Node history has this study id.')
+  assert.equal(existsSync(thirdFolder), false)
+})
+
+// protects=NodeHistoryRepository.resolveUnique reports ambiguous when two profile stores hold the same studyId while storeFor(profile) resolves each exact profile store; fails_when=resolveUnique silently picks the first matching store; no_claim=the workspace UI message
+test('NodeHistoryRepository.resolveUnique reports ambiguous across stores sharing a studyId while storeFor targets each profile', async (context) => {
+  // Arrange
+  const { repository } = await openServerRepository(context, {
+    workspaceKey: EXTENSION_WORKSPACE_KEY,
+  })
+  const testHeader = nodeTestHistoryHeader(EXTENSION_WORKSPACE_KEY)
+  const serverHeader = {
+    ...nodeServerHistoryHeader(EXTENSION_WORKSPACE_KEY),
+    studyId: testHeader.studyId,
+    instanceId: testHeader.instanceId,
+    runId: testHeader.runId,
+  }
+  const testWriter = await repository.testHistories.start(testHeader)
+  await testWriter.appendOutput({
+    sequence: 1,
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'ok\n',
+  })
+  await testWriter.finish('partial')
+  const serverWriter = await repository.serverHistories.start(serverHeader)
+  await serverWriter.appendRequest({
+    elapsedMs: 1,
+    attempt: 1,
+    method: 'POST',
+    path: '/api/items',
+    bodyBytes: 14,
+  })
+  await serverWriter.appendOutput({
+    elapsedMs: 10,
+    channel: 'stdout',
+    text: 'ok\n',
+  })
+  await serverWriter.seal({ elapsedMs: 20, reason: 'stopped' })
+
+  // Act
+  const ambiguous = repository.resolveUnique(testHeader.studyId)
+  const removedTest = await repository
+    .storeFor('node-test')
+    .store.removeHistory(testHeader.studyId, () => false)
+  const afterTestRemoved = repository.resolveUnique(testHeader.studyId)
+
+  // Assert
+  assert.deepEqual(ambiguous, {
+    status: 'ambiguous',
+    profiles: ['node-test', 'node-server'],
+  })
+  assert.equal(removedTest.outcome, 'removed')
+  assert.equal(afterTestRemoved.status, 'found')
+  if (afterTestRemoved.status === 'found') {
+    assert.equal(afterTestRemoved.resolved.profile, 'node-server')
+  }
 })
 
 // protects=two windows over one learning directory never both take the last place across the extension and server profiles; fails_when=both starts succeed so the library holds more histories than its limit; no_claim=which window wins
