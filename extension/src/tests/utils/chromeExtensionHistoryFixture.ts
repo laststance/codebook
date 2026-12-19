@@ -102,19 +102,27 @@ export function pngOf(width: number, height: number, salt: string): Buffer {
  */
 export function capturedStop(options: {
   stopIndex: number
-  context: 'page' | 'service-worker'
+  context: 'page' | 'service-worker' | 'content-script'
   workerGeneration?: number
+  targetUrl?: string
   text?: string
 }): CapturedExtensionStop {
   const isPage = options.context === 'page'
-  const text = options.text ?? (isPage ? POPUP_SOURCE_TEXT : WORKER_SOURCE_TEXT)
-  const path = isPage ? 'popup.js' : 'worker.js'
+  const isContentScript = options.context === 'content-script'
+  const isDocumentContext = isPage || isContentScript
+  const text =
+    options.text ?? (isDocumentContext ? POPUP_SOURCE_TEXT : WORKER_SOURCE_TEXT)
+  const path = isPage
+    ? 'popup.js'
+    : isContentScript
+      ? 'content.js'
+      : 'worker.js'
   const hash = sha256(text)
   const snapshot: ReplayDebugSnapshot = {
     version: 1,
     frames: [
       {
-        name: isPage ? 'onClick' : 'onMessage',
+        name: isDocumentContext ? 'onClick' : 'onMessage',
         line: 2,
         column: 1,
         source: { name: path, text, hash, line: 2 },
@@ -123,7 +131,7 @@ export function capturedStop(options: {
     ],
     variables: [
       {
-        name: isPage ? 'type' : 'pong',
+        name: isDocumentContext ? 'type' : 'pong',
         value: '"ping"',
         type: 'string',
         children: [],
@@ -131,15 +139,18 @@ export function capturedStop(options: {
     ],
     limitations: [],
   }
+  const defaultTargetUrl = isPage
+    ? 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html'
+    : isContentScript
+      ? 'http://127.0.0.1:41234/index.html'
+      : 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/worker.js'
   return {
     stopIndex: options.stopIndex,
     path,
     line: 2,
     context: options.context,
-    workerGeneration: options.workerGeneration ?? (isPage ? 0 : 1),
-    targetUrl: isPage
-      ? 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html'
-      : 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/worker.js',
+    workerGeneration: options.workerGeneration ?? (isDocumentContext ? 0 : 1),
+    targetUrl: options.targetUrl ?? defaultTargetUrl,
     sha256: hash,
     capturedAtMs: 0,
     snapshot,

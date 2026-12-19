@@ -7,6 +7,7 @@ import type {
   ChromeExtensionViewport,
   ExtensionRecordingState,
   OwnedExtensionBrowser,
+  ResolvedExtensionDeclaration,
   ResolvedExtensionRun,
 } from '../../chromeExtensionContracts'
 import type {
@@ -107,11 +108,19 @@ export function resolvedHarnessRun(
 
 /** Behaviour a test changes in the fake parts. */
 export type HarnessBehaviour = {
-  resolved?: ResolvedExtensionRun
+  resolved?: ResolvedExtensionDeclaration
   resolveFailure?: StudyError
   launchFailure?: StudyError
   /** Holds the launch until released, to stop the run during a phase step. */
   launchGate?: Promise<void>
+  /** Holds browser.close() until released, to verify host server cleanup runs independently. */
+  browserCloseGate?: Promise<void>
+  /** Optional host page server starter for content-script runs. */
+  startHostPageServer?: ChromeExtensionRunDependencies['startHostPageServer']
+  /** Optional workerHostTargetId exposed on the fake browser. */
+  workerHostTargetId?: string
+  /** How many times the fake browser reports stopping extension workers during launch. */
+  stoppedWorkersCount?: number
   /** Holds the debugger's attach until released, and ignores the run's abort meanwhile (a preparation step that never settles). */
   attachGate?: Promise<void>
   /** Holds the viewport factory until released, and ignores the run's abort meanwhile (the first preparation step never settles). */
@@ -185,12 +194,24 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
   const viewportCalls: [string, ...unknown[]][] = []
   /** The recording states the run told the view, in order; kept apart from {@link viewportCalls} so the sequence tests of the view's other calls stay as they are. */
   const recordingStates: ExtensionRecordingState[] = []
+  const resolved = behaviour.resolved ?? resolvedHarnessRun()
   const surface = fakeExtensionSurface({
-    'Runtime.evaluate': () => ({
-      result: {
-        value: behaviour.readText?.() ?? { text: 'value' },
-      },
-    }),
+    'Runtime.evaluate': (params) => {
+      if (
+        params.expression ===
+        '({ readyState: document.readyState, href: location.href })'
+      )
+        return {
+          result: {
+            value: { readyState: 'complete', href: resolved.surfaceUrl },
+          },
+        }
+      return {
+        result: {
+          value: behaviour.readText?.() ?? { text: 'value' },
+        },
+      }
+    },
     ...behaviour.surfaceAnswers,
   })
   const resolveInputs: unknown[] = []
@@ -203,21 +224,30 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
   } = { notReached: [1, 2], released: 0 }
   let loseBrowser: () => void = () => undefined
   let endDebugSession: () => void = () => undefined
-  const resolved = behaviour.resolved ?? resolvedHarnessRun()
   const sourceCheckCalls = { count: 0 }
   /** The frame observer the run gave its Application view. */
   const viewportObserver: { current?: ViewportRecordingObserver } = {}
+  /** The latest executor input constructed by the run, so tests can trigger reload lifecycle callbacks. */
+  const executorInput: { current?: ExtensionExecutorInput } = {}
 
   const browser: OwnedExtensionBrowser = {
     port: 9222,
     extensionId: resolved.extensionId,
     cdp: surface.connection,
     surfaceTargetId: 'surface-target',
+    ...(behaviour.workerHostTargetId === undefined
+      ? {}
+      : { workerHostTargetId: behaviour.workerHostTargetId }),
     closedDuplicateSurfacePages: behaviour.closedDuplicateSurfacePages ?? 0,
+    ...(behaviour.stoppedWorkersCount === undefined
+      ? {}
+      : { stoppedWorkersCount: behaviour.stoppedWorkersCount }),
     controlSessionId: 'control-session',
     profile: '/tmp/codebook-browser-fake',
     startWorker: async () => ({ listed: true, sends: 1 }),
-    stopWorkers: async () => undefined,
+    stopWorkers: async () => {
+      log.push('browser.stopWorkers')
+    },
     attachSurface: async () => {
       log.push('browser.attachSurface')
       return 'surface-session'
@@ -228,6 +258,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     },
     close: async () => {
       log.push('browser.close')
+      await behaviour.browserCloseGate
       return (
         behaviour.closeResult ?? { profileLeft: false, exitConfirmed: true }
       )
@@ -297,7 +328,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
   const executorFake = (
     input: ExtensionExecutorInput,
   ): ChromeExtensionActionExecutor => {
-    void input
+    executorInput.current = input
     return {
       run: async (click) => {
         log.push(`executor.run:${click.index}`)
@@ -351,6 +382,9 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     },
     ...(behaviour.prepareSource
       ? { prepareSource: behaviour.prepareSource }
+      : {}),
+    ...(behaviour.startHostPageServer
+      ? { startHostPageServer: behaviour.startHostPageServer }
       : {}),
     launchBrowser: async (options) => {
       log.push('launch')
@@ -416,6 +450,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     viewportCalls,
     recordingStates,
     viewportObserver,
+    executorInput,
     surface,
     pauses,
     browser,
@@ -425,7 +460,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     /** Opens a declared pause as the debugger would. */
     openDeclaredPause: (
       stopIndex: number,
-      context: 'page' | 'service-worker',
+      context: 'page' | 'service-worker' | 'content-script',
     ) =>
       pauses.open({
         sessionId: `session-${context}`,

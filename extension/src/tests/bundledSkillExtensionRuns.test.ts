@@ -58,7 +58,7 @@ test('the bundled skill checks the question against the supported subset, both s
   // Assert
   assert.match(
     paragraph,
-    /Read `codebook:\/\/help\/chrome-extension` first and check the question against its supported subset: the toolbar popup or one extension page as the surface, unbundled stop files, one to three clicks with optional text inputs, no content script, and no startup code of the page or the service worker/,
+    /Read `codebook:\/\/help\/chrome-extension` first and check the question against its supported subset: the toolbar popup, one extension page, or \(since API 1\.57, compare the number after the dot as a whole number\) a local loopback host page \(`surface: \{ kind: "content-script", pagePath\? \}`\) for isolated-world `manifest\.content_scripts`, unbundled stop files \(or `wxt-build` project sources\), one to three clicks \(or host-page `\{ kind: "reload" \}` actions on a `content-script` surface to pause entry-time content-script code\) with optional text inputs \(traversing open shadow roots on a `content-script` surface\), no `world: "MAIN"` or `all_frames: true` content script, and no startup code of the extension page or the service worker/,
   )
   assert.match(paragraph, /a stop there is reported in `stopsNotReached`/)
   assert.match(
@@ -79,7 +79,7 @@ test('the bundled skill has the chat disclose the run and name the permissions b
   )
   assert.match(
     paragraph,
-    /name every permission the start's refusal asks for before you pass it in `acknowledgedPermissions`/,
+    /name every permission \(including `content_scripts\[\]\.matches` reaching all or private hosts\) the start's refusal asks for before you pass it in `acknowledgedPermissions`/,
   )
 })
 
@@ -91,7 +91,7 @@ test('the bundled skill explains each extension stop with its four elements and 
   // Assert
   assert.match(
     paragraph,
-    /At each stop, explain its location and context \(page or service worker\), the captured values you rely on, the causal link to the previous step and what happens after continue, keeping observed facts apart from source reasoning; continue with the `continueArguments` the run resource lists for that pause/,
+    /At each stop, explain its location and context \(page, content script or service worker\), the captured values you rely on, the causal link to the previous step and what happens after continue, keeping observed facts apart from source reasoning; continue with the `continueArguments` the run resource lists for that pause/,
   )
 })
 

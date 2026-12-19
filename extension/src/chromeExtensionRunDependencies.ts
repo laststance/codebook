@@ -6,6 +6,7 @@ import * as vscode from 'vscode'
 import { createChromeExtensionActionExecutor } from './chromeExtensionActionExecutor'
 import {
   CHROME_EXTENSION_SESSION_NAME_PREFIX,
+  CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX,
   EXTENSION_BUILD_FOLDER_PREFIX,
 } from './constants'
 import { prepareExtensionSource } from './extensionSource'
@@ -16,6 +17,7 @@ import { createExtensionSourceCheck } from './utils/createExtensionSourceCheck'
 import { currentStorageOwner } from './utils/currentStorageOwner'
 import { removeWithoutFollowing } from './utils/removeWithoutFollowing'
 import { REAL_DEADLINE_TIMERS } from './utils/slotDeadline'
+import { startContentScriptHostServer } from './utils/startContentScriptHostServer'
 import type { WxtBuildNode } from './utils/wxtBuildTypes'
 import { createVscodeChromeExtensionDebugger } from './vscodeChromeExtensionDebugger'
 
@@ -60,6 +62,7 @@ export function createProductChromeExtensionRunDependencies(input: {
       }
     },
     launchBrowser: (options) => launchOwnedExtensionBrowser(options),
+    startHostPageServer: (hostPage) => startContentScriptHostServer(hostPage),
     createDebugger: createVscodeChromeExtensionDebugger,
     createExecutor: createChromeExtensionActionExecutor,
     createSourceCheck: (run) =>
@@ -70,11 +73,13 @@ export function createProductChromeExtensionRunDependencies(input: {
       }),
     watchDebugSessionEnd: (runId, listener) =>
       vscode.debug.onDidTerminateDebugSession((session) => {
-        // Only the run's root attach session counts; its children end with it.
+        // Either root attach (primary surface or secondary worker helper) ending ends the run.
+        const primaryName = `${CHROME_EXTENSION_SESSION_NAME_PREFIX}${runId}`
+        const helperName = `${primaryName}${CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX}`
         if (
           session.parentSession === undefined &&
-          session.configuration.name ===
-            `${CHROME_EXTENSION_SESSION_NAME_PREFIX}${runId}`
+          (session.configuration.name === primaryName ||
+            session.configuration.name === helperName)
         )
           listener()
       }),

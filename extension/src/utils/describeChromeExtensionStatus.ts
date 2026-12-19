@@ -75,35 +75,38 @@ export function describeChromeExtensionFailure(
 
 /** Names the context of a pause for the paused text. */
 function contextName(context: ExtensionStopContext): string {
-  return context === 'service-worker' ? 'service worker' : 'page'
+  if (context === 'service-worker') return 'service worker'
+  return context === 'content-script' ? 'content script' : 'page'
+}
+
+const FIXED_LIVE_PHASE_TEXT: Partial<Record<ChromeExtensionPhase, string>> = {
+  starting: 'Installing extension…',
+  launching: 'Installing extension…',
+  installing: 'Installing extension…',
+  waking: 'Waiting for the service worker…',
+  arming: 'Setting stops…',
+  observing: 'Reading the result…',
 }
 
 /** The text of the preparation phases and `ready`, shared by both outputs. */
 function describeLivePhase(input: ChromeExtensionStatusInput): string {
-  switch (input.phase) {
-    case 'building':
-      return `Building the extension (WXT${input.buildVersion === undefined ? '' : ` ${input.buildVersion}`})…`
-    case 'starting':
-    case 'launching':
-    case 'installing':
-      return 'Installing extension…'
-    case 'opening':
-    // Attaching the debugger is part of the surface's opening for the learner.
-    case 'attaching':
-      return `Opening the extension ${input.surfaceKind}…`
-    case 'waking':
-      return 'Waiting for the service worker…'
-    case 'arming':
-      return 'Setting stops…'
-    case 'paused':
-      return input.pause === undefined
-        ? 'Paused'
-        : `Paused at stop ${input.pause.stopIndex} of ${input.stopsDeclared} · ${contextName(input.pause.context)}`
-    case 'observing':
-      return 'Reading the result…'
-    default:
-      return describeReady(input)
+  const fixed = FIXED_LIVE_PHASE_TEXT[input.phase]
+  if (fixed !== undefined) return fixed
+  if (input.phase === 'building') {
+    return `Building the extension (WXT${input.buildVersion === undefined ? '' : ` ${input.buildVersion}`})…`
   }
+  if (input.phase === 'opening' || input.phase === 'attaching') {
+    // Attaching the debugger is part of the surface's opening for the learner.
+    return input.surfaceKind === 'content-script'
+      ? 'Opening the content script host page…'
+      : `Opening the extension ${input.surfaceKind}…`
+  }
+  if (input.phase === 'paused') {
+    return input.pause === undefined
+      ? 'Paused'
+      : `Paused at stop ${input.pause.stopIndex} of ${input.stopsDeclared} · ${contextName(input.pause.context)}`
+  }
+  return describeReady(input)
 }
 
 /** The `ready` text: waiting for the next click, or the click that was just dispatched (DR2). */

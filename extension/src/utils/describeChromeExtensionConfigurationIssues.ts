@@ -22,6 +22,43 @@ function sentence(message: string): string {
 }
 
 /**
+ * Expands a Zod `invalid_union` issue into the matching branch's inner issues so `INVALID_CONFIGURATION` names exact fields such as `configuration.clicks[0].title`.
+ * Prefers a union branch that did not fail on `kind`; when every branch failed on `kind`, reports all allowed action kinds together.
+ */
+function flattenIssues(
+  issues: readonly z.core.$ZodIssue[],
+): z.core.$ZodIssue[] {
+  const flat: z.core.$ZodIssue[] = []
+  for (const issue of issues) {
+    if (issue.code !== 'invalid_union' || issue.errors.length === 0) {
+      flat.push(issue)
+      continue
+    }
+    const matchingKind = issue.errors.find(
+      (branch) =>
+        !branch.some((sub) => sub.path.length === 1 && sub.path[0] === 'kind'),
+    )
+    if (!matchingKind) {
+      flat.push({
+        code: 'custom',
+        path: [...issue.path, 'kind'],
+        message: 'Invalid option: expected one of "click"|"dblclick"|"reload"',
+      })
+      continue
+    }
+    flat.push(
+      ...flattenIssues(
+        matchingKind.map((sub) => ({
+          ...sub,
+          path: [...issue.path, ...sub.path],
+        })),
+      ),
+    )
+  }
+  return flat
+}
+
+/**
  * Words every violation of a refused chrome-extension declaration, each with its field path, so one `INVALID_CONFIGURATION` or `SEED_INVALID` answer lets the agent fix them all.
  * Called by {@link parseChromeExtensionConfiguration} when {@link chromeExtensionConfigSchema} refuses a declaration.
  * @param issues - The schema's issues.
@@ -33,7 +70,7 @@ function sentence(message: string): string {
 export function describeChromeExtensionConfigurationIssues(
   issues: readonly z.core.$ZodIssue[],
 ): string {
-  const sentences = issues.map((issue) => {
+  const sentences = flattenIssues(issues).map((issue) => {
     const field = fieldPath(issue.path)
     // A seed edge already names its node; only the field to change is added.
     if (issue.code === 'custom' && issue.path[0] === 'seed')

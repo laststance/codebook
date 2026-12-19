@@ -243,7 +243,7 @@ test('the help lists every journal event the run writes, with its published fiel
   assert.deepEqual(
     events.map((event) => [event.type, event.fields]),
     [
-      ['chrome-extension.click', 'clickIndex, selector'],
+      ['chrome-extension.click', 'clickIndex, kind, selector'],
       ['chrome-extension.output', 'context, text'],
       ['chrome-extension.output-dropped', 'count'],
       ['chrome-extension.prepare-pause', 'path, line, context'],

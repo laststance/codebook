@@ -39,11 +39,11 @@ const EXTENSION_SAVE_CODE_HELP: Record<
   },
   pinnedFrameMissing: {
     meaning:
-      'The live run captured the surface frame pinned at a pause, but the history could not keep it (the frame budget, the history already finalizing, or a failed write). The stop still replays with the last recorded frame and its distance from the stop; saving again cannot recover it.',
+      'The live run captured the surface frame pinned at a pause and the history could not keep it (the frame budget, the history already finalizing, or a failed write), or screenshot capture failed on a post-reload content-script pause before a frame was drawn. The stop still replays with the last recorded same-document frame and its distance from the stop (or No recorded frame at this moment when no same-document stream frame exists); saving again cannot recover it.',
     evidenceKept:
-      'The pause, its captured values, the source at the stop and the filmstrip frames.',
+      'The pause, its captured values, the source at the stop and any recorded same-document filmstrip frames.',
     action:
-      'Cite the stop and the last recorded frame with its distance label; start a new run only if the exact pause frame matters.',
+      'Cite the stop and either the last recorded same-document frame with its distance label or note that no recorded frame was available at this moment; start a new run only if the exact pause frame matters.',
     retryHelps: false,
     listedIn: 'captureMissing',
   },
@@ -142,7 +142,7 @@ export function chromeExtensionSaveHelp() {
       {
         type: 'stop',
         shape:
-          '{ type: "stop", sequence, sourceHash, context, targetUrl?, workerGeneration? } (sequence of the capture entry; sourceHash of the executed source that entry lists, 64 hex characters; context page or service-worker, required because a page stop and a service-worker stop may share one source location)',
+          '{ type: "stop", sequence, sourceHash, context, targetUrl?, workerGeneration? } (sequence of the capture entry; sourceHash of the executed source that entry lists, 64 hex characters; context page, content-script or service-worker, required because two contexts may share one source location)',
       },
       {
         type: 'pause',

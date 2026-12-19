@@ -1,3 +1,4 @@
+import type { ExtensionActionKind } from '../chromeExtensionContracts'
 import {
   NODE_SERVER_EVENT_PATH_LIMIT_CHARS,
   NODE_SERVER_EVENT_SHORT_TEXT_LIMIT_CHARS,
@@ -13,8 +14,26 @@ import {
 type EventFields = Record<string, unknown>
 
 /** The contexts a stop or an output line names. */
-function contextField(value: unknown): 'page' | 'service-worker' {
-  return value === 'service-worker' ? 'service-worker' : 'page'
+function contextField(
+  value: unknown,
+): 'page' | 'service-worker' | 'content-script' {
+  if (value === 'service-worker') return 'service-worker'
+  if (value === 'content-script') return 'content-script'
+  return 'page'
+}
+
+/** The surface kind a surface-lost event names. */
+function surfaceField(value: unknown): 'popup' | 'page' | 'content-script' {
+  if (value === 'page') return 'page'
+  if (value === 'content-script') return 'content-script'
+  return 'popup'
+}
+
+/** The action kind a click event names. */
+function actionKindField(value: unknown): ExtensionActionKind {
+  if (value === 'dblclick') return 'dblclick'
+  if (value === 'reload') return 'reload'
+  return 'click'
 }
 
 /** What each `chrome-extension.*` event publishes, field by field (SR32); a field an event carries beyond these never leaves the run. One row per type: a new event type is a new row, and every type without one reads `{ omitted: true }`. */
@@ -24,6 +43,7 @@ const CHROME_EXTENSION_EVENT_FIELDS: Record<
 > = {
   'chrome-extension.click': (input) => ({
     clickIndex: integerField(input.clickIndex),
+    kind: actionKindField(input.kind),
     selector: boundedText(input.selector, NODE_SERVER_EVENT_PATH_LIMIT_CHARS),
   }),
   'chrome-extension.output': (input) => ({
@@ -44,7 +64,7 @@ const CHROME_EXTENSION_EVENT_FIELDS: Record<
     line: integerField(input.line),
   }),
   'chrome-extension.surface-lost': (input) => ({
-    surface: input.surface === 'page' ? 'page' : 'popup',
+    surface: surfaceField(input.surface),
   }),
   'chrome-extension.context-mismatch': (input) => ({
     stopIndex: integerField(input.stopIndex),
@@ -88,7 +108,7 @@ export const CHROME_EXTENSION_EVENT_TYPES: readonly string[] = Object.keys(
  * @param type - A `chrome-extension.*` event type.
  * @returns The row's field names in order; empty for a type without a row.
  * @example
- * chromeExtensionEventFieldNames('chrome-extension.click') // => ['clickIndex', 'selector']
+ * chromeExtensionEventFieldNames('chrome-extension.click') // => ['clickIndex', 'kind', 'selector']
  * chromeExtensionEventFieldNames('chrome-extension.surprise') // => []
  */
 export function chromeExtensionEventFieldNames(type: string): string[] {
@@ -104,8 +124,8 @@ export function chromeExtensionEventFieldNames(type: string): string[] {
  * @param sanitize - Replaces the private roots of a text; applied to every text field before it is masked and cut. Identity when left out.
  * @returns The event's whitelisted fields (text masked, root-hidden and bounded); `{ omitted: true }` for a type without a row.
  * @example
- * chromeExtensionEventDetail('chrome-extension.click', { clickIndex: 1, selector: '#go', cwd: '/Users/ada' })
- * // => { clickIndex: 1, selector: '#go' }
+ * chromeExtensionEventDetail('chrome-extension.click', { clickIndex: 1, kind: 'click', selector: '#go', cwd: '/Users/ada' })
+ * // => { clickIndex: 1, kind: 'click', selector: '#go' }
  * chromeExtensionEventDetail('chrome-extension.surprise', { secret: 'x' }) // => { omitted: true }
  */
 export function chromeExtensionEventDetail(

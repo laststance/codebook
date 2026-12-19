@@ -790,7 +790,12 @@ test('a paused page stop resumed from the debug toolbar is closed as continue be
 
   // Act
   tracker.sync([], 1, recorder, () => true)
-  tracker.sync([declaredPauseView(2, 'page')], 1, recorder, () => true)
+  tracker.sync(
+    [declaredPauseView(2, 'service-worker')],
+    1,
+    recorder,
+    () => true,
+  )
   await recorder.seal({}, 5_000)
   const history = await store.read(header.studyId)
 
@@ -826,7 +831,12 @@ test('a stop resumed from the debug toolbar ends in the replay when it was resum
   clock.nowMs = 500
   streamFrame(recorder, 'while-running')
   clock.nowMs = 1_000
-  tracker.sync([declaredPauseView(2, 'page')], 1, recorder, () => true)
+  tracker.sync(
+    [declaredPauseView(2, 'service-worker')],
+    1,
+    recorder,
+    () => true,
+  )
   await recorder.seal({}, 5_000)
   const model = buildExtensionReplayModel(await store.read(header.studyId))
 
@@ -918,7 +928,7 @@ test('a paused service-worker stop whose worker was replaced is journaled worker
   const { recorder, store, header } = await recorderOver(context)
   const tracker = newTracker()
   tracker.sync(
-    [declaredPauseView(1, 'service-worker')],
+    [declaredPauseView(2, 'service-worker')],
     1,
     recorder,
     () => true,

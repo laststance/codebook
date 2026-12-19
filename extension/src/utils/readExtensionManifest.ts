@@ -4,6 +4,19 @@ import { join } from 'node:path'
 
 import { StudyError } from '../errors'
 
+/** One parsed `manifest.content_scripts` entry (Manifest V3). */
+export interface ExtensionContentScriptEntry {
+  matches: readonly string[]
+  excludeMatches: readonly string[]
+  includeGlobs: readonly string[]
+  excludeGlobs: readonly string[]
+  /** Script paths relative to the extension root without a leading `./` or `/`. */
+  js: readonly string[]
+  runAt: 'document_start' | 'document_end' | 'document_idle'
+  world: 'ISOLATED' | 'MAIN'
+  allFrames: boolean
+}
+
 /** What a run needs from an extension's manifest.json. */
 export interface ExtensionManifest {
   name: string
@@ -15,6 +28,8 @@ export interface ExtensionManifest {
   optionalPermissions: readonly string[]
   /** `optional_host_permissions`, counted like `host_permissions`. */
   optionalHostPermissions: readonly string[]
+  /** `content_scripts`, in manifest order (CSS-only entries are kept so their `matches` still participate in permission checks). */
+  contentScripts: readonly ExtensionContentScriptEntry[]
   /** `action.default_popup`, relative to the extension root without a leading `./` or `/`. */
   popupPath?: string
   /** `background.service_worker`, relative to the extension root. */
@@ -51,6 +66,36 @@ function optionalPath(value: unknown): string | undefined {
   return typeof value === 'string' && value !== ''
     ? relativeToRoot(value)
     : undefined
+}
+
+/** Parses `manifest.content_scripts` entries, ignoring non-object items while normalizing script paths relative to the extension root. */
+function parseContentScripts(
+  value: unknown,
+): readonly ExtensionContentScriptEntry[] {
+  if (!Array.isArray(value)) return []
+  const entries: ExtensionContentScriptEntry[] = []
+  for (const item of value) {
+    if (!isRecord(item)) continue
+    const runAt =
+      item.run_at === 'document_start' || item.run_at === 'document_end'
+        ? item.run_at
+        : 'document_idle'
+    const world = item.world === 'MAIN' ? 'MAIN' : 'ISOLATED'
+    const js = stringList(item.js)
+      .filter((entry) => entry !== '')
+      .map(relativeToRoot)
+    entries.push({
+      matches: stringList(item.matches),
+      excludeMatches: stringList(item.exclude_matches),
+      includeGlobs: stringList(item.include_globs),
+      excludeGlobs: stringList(item.exclude_globs),
+      js,
+      runAt,
+      world,
+      allFrames: item.all_frames === true,
+    })
+  }
+  return entries
 }
 
 /**
@@ -119,6 +164,7 @@ export async function readExtensionManifest(
     hostPermissions: stringList(manifest.host_permissions),
     optionalPermissions: stringList(manifest.optional_permissions),
     optionalHostPermissions: stringList(manifest.optional_host_permissions),
+    contentScripts: parseContentScripts(manifest.content_scripts),
     popupPath: optionalPath(action.default_popup),
     workerPath: optionalPath(background.service_worker),
     workerType: background.type === 'module' ? 'module' : 'classic',

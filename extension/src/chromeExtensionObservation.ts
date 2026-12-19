@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import type {
   ExtensionObservation,
+  ExtensionStorageSessionLease,
   FlatCdpConnection,
 } from './chromeExtensionContracts'
 import type { ExtensionPauseState } from './chromeExtensionDebugger'
@@ -21,6 +22,7 @@ import {
   maskExtensionObservedRead,
   type ExtensionObservedRawRead,
 } from './utils/maskExtensionObservedRead'
+import { buildReadExtensionTextExpression } from './utils/queryExtensionSurface'
 import type { CauseRoots } from './utils/sanitizeCause'
 
 /** The cause of a read whose value is over the byte or depth limit (ER23). */
@@ -33,6 +35,16 @@ type ExtensionObservationReaderInput = {
   observe: ExtensionObservation
   /** The surface's flat session while it exists; `undefined` once the surface was lost, when only a storage read can still complete. */
   surfaceSessionId(): string | undefined
+  /** Whether the surface itself is an extension-origin (`chrome-extension://`) page; `false` on a `content-script` surface so TZ2 storage reads always use an extension-origin helper session. Defaults to `true`. */
+  surfaceIsExtensionOrigin?: boolean
+  /** Allowed origin of the surface for Shadow DOM text observation (`http://127.0.0.1:<port>` or `http://localhost:<port>`). */
+  surfaceOrigin?: string
+  /** When true (`content-script` surface), `observe.kind === 'text'` traverses open shadow roots and requires a unique match. */
+  allowShadowDom?: boolean
+  /** Acquires a borrowed or temporary extension-origin CDP session for TZ2 storage reads. */
+  acquireExtensionStorageSession?: (
+    timeoutMs: number,
+  ) => Promise<ExtensionStorageSessionLease>
   /** Defaults to {@link EXTENSION_OBSERVE_READ_TIMEOUT_MS}. */
   readTimeoutMs?: number
   /** Defaults to {@link EXTENSION_OBSERVE_READ_LIMIT_BYTES}. */
@@ -131,11 +143,14 @@ export function createExtensionObservationReader(
     return readField(readField(answer, 'result'), 'value')
   }
 
-  /** Reads one storage key, on the surface session or, once it is gone, on a short-lived extension page. */
+  /** Reads one storage key, on an extension-origin surface session or via a borrowed/temporary extension-origin target under one shared deadline. */
   const readStorage = async (key: string): Promise<unknown> => {
     const surfaceSession = input.surfaceSessionId()
     const params = { id: input.extensionId, storageArea: 'local', keys: [key] }
-    if (surfaceSession !== undefined) {
+    if (
+      input.surfaceIsExtensionOrigin !== false &&
+      surfaceSession !== undefined
+    ) {
       const answer = await withinReadTimeout(
         cdp.request(
           'Extensions.getStorageItems',
@@ -147,57 +162,149 @@ export function createExtensionObservationReader(
       )
       return readField(answer, 'data')
     }
-    // Storage commands answer only on an extension-origin page session (TZ2): open one for the read and close it again, each step within the read timeout.
-    const created = await withinReadTimeout(
-      cdp.request(
-        'Target.createTarget',
-        { url: `chrome-extension://${input.extensionId}/manifest.json` },
-        undefined,
-        timeoutMs,
-      ),
-      timeoutMs,
+    const deadlineAt = performance.now() + timeoutMs
+    const remaining = (): number => Math.ceil(deadlineAt - performance.now())
+    const requireRemaining = (): number => {
+      const left = remaining()
+      if (left <= 0) throw new Error('the observation read timed out')
+      return left
+    }
+    const closeTimeoutMs = Math.min(timeoutMs, 1_000)
+    if (input.acquireExtensionStorageSession !== undefined) {
+      let timedOut = false
+      const acquireLeft = requireRemaining()
+      const leasePromise = input.acquireExtensionStorageSession(acquireLeft)
+      // If `withinReadTimeout` rejects before the lease arrives, close any late-resolving lease cleanly.
+      void leasePromise.then(
+        (lateLease) => {
+          if (timedOut) void lateLease.close().catch(() => undefined)
+        },
+        () => undefined,
+      )
+      const lease = await withinReadTimeout(leasePromise, acquireLeft).catch(
+        (error: unknown) => {
+          timedOut = true
+          throw error
+        },
+      )
+      try {
+        const getLeft = requireRemaining()
+        const answer = await withinReadTimeout(
+          cdp.request(
+            'Extensions.getStorageItems',
+            params,
+            lease.sessionId,
+            getLeft,
+          ),
+          getLeft,
+        )
+        return readField(answer, 'data')
+      } finally {
+        await lease.close().catch(() => undefined)
+      }
+    }
+    // Storage commands answer only on an extension-origin page session (TZ2): open one for the read and close it again by its own target id, sharing one overall deadline.
+    let createTimedOut = false
+    const createLeft = requireRemaining()
+    const createPromise = cdp.request(
+      'Target.createTarget',
+      {
+        url: `chrome-extension://${input.extensionId}/manifest.json`,
+        background: true,
+      },
+      undefined,
+      createLeft,
+    )
+    void createPromise.then(
+      (lateCreated) => {
+        if (!createTimedOut) return
+        const lateId = readCdpString(lateCreated, 'targetId')
+        void cdp
+          .request(
+            'Target.closeTarget',
+            { targetId: lateId },
+            undefined,
+            closeTimeoutMs,
+          )
+          .catch(() => undefined)
+      },
+      () => undefined,
+    )
+    const created = await withinReadTimeout(createPromise, createLeft).catch(
+      (error: unknown) => {
+        createTimedOut = true
+        throw error
+      },
     )
     const targetId = readCdpString(created, 'targetId')
     try {
+      const attachLeft = requireRemaining()
       const attached = await withinReadTimeout(
         cdp.request(
           'Target.attachToTarget',
           { targetId, flatten: true },
           undefined,
-          timeoutMs,
+          attachLeft,
         ),
-        timeoutMs,
+        attachLeft,
       )
+      const getLeft = requireRemaining()
       const answer = await withinReadTimeout(
         cdp.request(
           'Extensions.getStorageItems',
           params,
           readCdpString(attached, 'sessionId'),
-          timeoutMs,
+          getLeft,
         ),
-        timeoutMs,
+        getLeft,
       )
       return readField(answer, 'data')
     } finally {
       await withinReadTimeout(
-        cdp.request('Target.closeTarget', { targetId }, undefined, timeoutMs),
-        timeoutMs,
+        cdp.request(
+          'Target.closeTarget',
+          { targetId },
+          undefined,
+          closeTimeoutMs,
+        ),
+        closeTimeoutMs,
       ).catch(() => undefined)
     }
+  }
+
+  /** Reads text from either open Shadow DOM (on `content-script` surfaces) or light DOM. */
+  const readRawText = async (
+    selector: string,
+  ): Promise<ExtensionObservedRawRead> => {
+    if (input.allowShadowDom) {
+      const origins = [
+        input.surfaceOrigin ?? `chrome-extension://${input.extensionId}`,
+      ]
+      const answer = await evaluate(
+        buildReadExtensionTextExpression(selector, origins),
+        false,
+      )
+      if (readField(answer, 'wrongOrigin') === true)
+        throw new Error('the surface left the expected origin')
+      if (readField(answer, 'ambiguous') === true)
+        throw new Error(`multiple elements match ${selector} in the surface`)
+      if (readField(answer, 'missing') === true) return { missing: true }
+      const text = readField(answer, 'text')
+      return { value: typeof text === 'string' ? text : '' }
+    }
+    const answer = await evaluate(
+      `(() => { const element = document.querySelector(${JSON.stringify(selector)}); return element === null ? { missing: true } : { text: element.textContent ?? '' } })()`,
+      false,
+    )
+    if (readField(answer, 'missing') === true) return { missing: true }
+    const text = readField(answer, 'text')
+    return { value: typeof text === 'string' ? text : '' }
   }
 
   /** Makes one raw read for the declared kind; throws on any failure. */
   const readRaw = async (): Promise<ExtensionObservedRawRead> => {
     const { observe } = input
-    if (observe.kind === 'text') {
-      const answer = await evaluate(
-        `(() => { const element = document.querySelector(${JSON.stringify(observe.selector)}); return element === null ? { missing: true } : { text: element.textContent ?? '' } })()`,
-        false,
-      )
-      if (readField(answer, 'missing') === true) return { missing: true }
-      const text = readField(answer, 'text')
-      return { value: typeof text === 'string' ? text : '' }
-    }
+    if (observe.kind === 'text') return readRawText(observe.selector)
     if (observe.kind === 'popup') {
       return { value: await evaluate('chrome.action.getPopup({})', true) }
     }

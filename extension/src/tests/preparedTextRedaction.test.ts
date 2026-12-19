@@ -100,14 +100,22 @@ test('an extension password input is masked in the served manifest configuration
     'canonical',
   )
   // Assert
-  assert.deepEqual(pending?.configuration.clicks[0]?.inputs, [
-    { selector: '#user', text: '[pending]' },
-    { selector: '#pw', text: '[pending]' },
-  ])
-  assert.deepEqual(typed?.configuration.clicks[0]?.inputs, [
-    { selector: '#user', text: 'learner@example.invalid' },
-    { selector: '#pw', text: '[masked]' },
-  ])
+  const pendingClick = pending?.configuration.clicks[0]
+  const typedClick = typed?.configuration.clicks[0]
+  assert.deepEqual(
+    pendingClick?.kind === 'reload' ? undefined : pendingClick?.inputs,
+    [
+      { selector: '#user', text: '[pending]' },
+      { selector: '#pw', text: '[pending]' },
+    ],
+  )
+  assert.deepEqual(
+    typedClick?.kind === 'reload' ? undefined : typedClick?.inputs,
+    [
+      { selector: '#user', text: 'learner@example.invalid' },
+      { selector: '#pw', text: '[masked]' },
+    ],
+  )
   assert.equal(JSON.stringify(typed).includes('hunter2-extension'), false)
   assert.equal(
     JSON.stringify(otherPassword).includes('another-password'),

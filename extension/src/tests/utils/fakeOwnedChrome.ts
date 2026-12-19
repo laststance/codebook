@@ -106,6 +106,12 @@ export type FakeOwnedChrome = {
   eventListenerCount: (method: string) => number
   /** How many close listeners the connection holds now. */
   closeListenerCount: () => number
+  /** Emits a CDP event to every registered listener of `method`. */
+  emitEvent: (
+    method: string,
+    params: Record<string, unknown>,
+    sessionId?: string,
+  ) => void
 }
 
 /**
@@ -445,6 +451,10 @@ export function fakeOwnedChrome(
     workerStops,
     eventListenerCount: (method) => eventListeners.get(method)?.size ?? 0,
     closeListenerCount: () => closeListeners.size,
+    emitEvent: (method, params, sessionId): void => {
+      for (const listener of [...(eventListeners.get(method) ?? [])])
+        listener(params, sessionId)
+    },
     dependencies: {
       readExecutableVersion: async (executable) => {
         versionReads.push(executable)

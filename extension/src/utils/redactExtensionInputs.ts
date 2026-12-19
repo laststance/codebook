@@ -24,7 +24,7 @@ export function redactExtensionInputs(
   return {
     ...configuration,
     clicks: configuration.clicks.map((click, clickIndex) =>
-      click.inputs === undefined
+      click.kind === 'reload' || click.inputs === undefined
         ? click
         : {
             ...click,

@@ -13,10 +13,11 @@ import { findExtensionScriptReferences } from './findExtensionScriptReferences'
 import { isInsideFolder } from './isInsideFolder'
 import { resolveExtensionReference } from './resolveExtensionReference'
 
-/** Where discovery starts: the surface page's HTML, or the service worker script with its load mode. */
+/** Where discovery starts: the surface page's HTML, the service worker script with its load mode, or matching content-script entry files. */
 export type StaticLoadEntry =
   | { kind: 'page'; htmlPath: string }
   | { kind: 'worker'; scriptPath: string; isModule: boolean }
+  | { kind: 'content-script'; scriptPaths: readonly string[] }
 
 /** A load form discovery saw but does not follow, with the extension-relative file it was in. */
 export interface UnfollowedLoad {
@@ -132,6 +133,34 @@ async function seedFromPage(
   }
 }
 
+/** Records declared content-script entry files (classic MV3 scripts cannot use static import or importScripts; dynamic import and import.meta.url are noted as unfollowed). */
+async function collectContentScripts(
+  state: DiscoveryState,
+  scriptPaths: readonly string[],
+): Promise<void> {
+  for (const scriptPath of scriptPaths) {
+    const relativePath = relativeToRoot(state.extensionRoot, scriptPath)
+    if (state.enqueued.has(relativePath)) continue
+    state.enqueued.add(relativePath)
+    const absolutePath = await realFileInside(
+      state,
+      join(state.extensionRoot, relativePath),
+    )
+    if (absolutePath === undefined) continue
+    const source = await readText(absolutePath)
+    if (source === undefined) continue
+    state.reachable.add(absolutePath)
+    const found = findExtensionImportReferences(source, 'module')
+    // Only dynamic import and import.meta.url apply to MV3 content scripts; bare/static imports are syntax errors in classic content scripts.
+    noteUnfollowed(
+      state,
+      found.unfollowed.filter(
+        (form) => form === 'dynamic import' || form === 'import.meta.url',
+      ),
+      relativePath,
+    )
+  }
+}
 /** Reads queued files breadth-first (a file is read at its shallowest depth) and queues what each loads, up to the depth limit. */
 async function drainQueue(
   state: DiscoveryState,
@@ -190,6 +219,8 @@ export async function discoverStaticLoads(options: {
   if (entry.kind === 'page') {
     await seedFromPage(state, entry.htmlPath)
     await drainQueue(state, 'module', undefined)
+  } else if (entry.kind === 'content-script') {
+    await collectContentScripts(state, entry.scriptPaths)
   } else {
     const scriptRelative = relativeToRoot(extensionRoot, entry.scriptPath)
     state.enqueued.add(scriptRelative)

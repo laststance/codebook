@@ -18,6 +18,7 @@ import { splitSourceLines } from './splitSourceLines'
 const CONTEXT_WORDS: Record<ExtensionStopContext, string> = {
   page: 'page',
   'service-worker': 'service worker',
+  'content-script': 'content script',
 }
 
 /** Words the unfollowed load forms for a refusal: `Not followed: dynamic import in a.js, bare specifier in b.js.` or an empty string. */
@@ -46,7 +47,7 @@ export async function resolveUnpackedExtensionStop(options: {
   stop: ChromeExtensionConfiguration['stops'][number]
   position: number
   extensionRoot: string
-  surfaceHtml: string
+  surfaceHtml?: string
   loads: (context: ExtensionStopContext) => Promise<StaticLoads>
 }): Promise<ResolvedExtensionStop> {
   const { stop, position, extensionRoot, surfaceHtml } = options
@@ -66,7 +67,11 @@ export async function resolveUnpackedExtensionStop(options: {
       `${field}.line is past the end of ${stop.path}.`,
     )
   // A page stop inside the surface page's own HTML can only be in an inline script.
-  if (stop.context === 'page' && absolutePath === surfaceHtml)
+  if (
+    stop.context === 'page' &&
+    surfaceHtml !== undefined &&
+    absolutePath === surfaceHtml
+  )
     throw new StudyError(
       'STOP_FILE_NOT_LOADED',
       `Stop ${index} is in an inline script; declare it in a script file.`,

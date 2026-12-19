@@ -128,6 +128,11 @@ export async function resolveMappedStop(options: {
   }
   if (real === undefined || listed === undefined)
     return refuse(unlistedCause(mapped, stopPath))
+  if (listed.conflictingMap !== undefined)
+    return refuse({
+      cause: 'sources-content-differs',
+      message: `Stop file ${stopPath} embeds conflicting source text across ${listed.map} and ${listed.conflictingMap}, so the executed source cannot be confirmed.`,
+    })
   if (listed.sourcesContent === undefined)
     return refuse({
       cause: 'sources-content-missing',

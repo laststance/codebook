@@ -18,6 +18,7 @@ import {
   repositoryInputsSchema,
   selectorSchema,
 } from './repositoryConfigSchemas'
+import { addContentScriptConfigIssues } from './utils/addContentScriptConfigIssues'
 import { addExtensionSeedIssues } from './utils/addExtensionSeedIssues'
 import { addWxtStopPathIssues } from './utils/addWxtStopPathIssues'
 
@@ -36,7 +37,7 @@ const seedNodeSchema: z.ZodType<ExtensionSeedBookmark> = z.lazy(() =>
   }),
 )
 
-const clickSchema = z.strictObject({
+const pointerClickSchema = z.strictObject({
   title: z.string().min(1).max(EXTENSION_CLICK_TITLE_LIMIT_CHARS),
   selector: selectorSchema,
   kind: z.enum(['click', 'dblclick']).default('click'),
@@ -44,10 +45,18 @@ const clickSchema = z.strictObject({
   inputs: repositoryInputsSchema.optional(),
 })
 
+const reloadClickSchema = z.strictObject({
+  title: z.string().min(1).max(EXTENSION_CLICK_TITLE_LIMIT_CHARS),
+  kind: z.literal('reload'),
+  dialog: z.enum(['accept', 'dismiss']).optional(),
+})
+
+const clickSchema = z.union([pointerClickSchema, reloadClickSchema])
+
 const stopSchema = z.strictObject({
   path: extensionPathSchema,
   line: z.number().int().positive(),
-  context: z.enum(['page', 'service-worker']),
+  context: z.enum(['page', 'service-worker', 'content-script']),
 })
 
 const seedSchema = z
@@ -66,6 +75,15 @@ const surfaceSchema = z.discriminatedUnion('kind', [
       'expected an .html file under the extension root',
     ),
   }),
+  z.strictObject({
+    kind: z.literal('content-script'),
+    pagePath: extensionPathSchema
+      .refine(
+        (path) => path.endsWith('.html'),
+        'expected an .html file inside the repository',
+      )
+      .optional(),
+  }),
 ])
 
 const observeSchema = z.discriminatedUnion('kind', [
@@ -78,7 +96,7 @@ const observeSchema = z.discriminatedUnion('kind', [
 ])
 
 /**
- * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` where `extensionRoot` is a WXT project folder and each stop path a source file under it, never in `node_modules`), the extension folder, the surface (popup or one extension page), 1 to 3 declared clicks, an optional seed, 1 to 4 stops in the page or the service worker, and what to observe.
+ * Bounds one chrome-extension run before anything launches: the shared book object, the adapter (`chrome-mv3-unpacked`, or `wxt-build` where `extensionRoot` is a WXT project folder and each stop path a source file under it, never in `node_modules`), the extension folder, the surface (popup, one extension page, or a local `content-script` host page), 1 to 3 declared actions (pointer clicks or host-page `reload` actions), an optional seed, 1 to 4 stops (`page`, `content-script`, or `service-worker`), and what to observe.
  * Unknown keys are refused, so an `inspections` key fails (SR11). Path confinement and file checks are made later by {@link resolveChromeExtensionRun}.
  * Parsed by {@link parseChromeExtensionConfiguration}; its issues are worded by {@link describeChromeExtensionConfigurationIssues}.
  * @example
@@ -103,6 +121,7 @@ export const chromeExtensionConfigSchema = z
       .optional(),
   })
   .superRefine(addWxtStopPathIssues)
+  .superRefine(addContentScriptConfigIssues)
 
 export type ChromeExtensionConfiguration = z.infer<
   typeof chromeExtensionConfigSchema

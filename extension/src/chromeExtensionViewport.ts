@@ -156,7 +156,11 @@ export class ChromeExtensionViewportView implements ChromeExtensionViewport {
   surfaceLost(): void {
     this.dimmed = true
     this.phase =
-      this.identity?.surface.kind === 'popup' ? 'Popup closed' : 'Page closed'
+      this.identity?.surface.kind === 'popup'
+        ? 'Popup closed'
+        : this.identity?.surface.kind === 'content-script'
+          ? 'Host page closed'
+          : 'Page closed'
     this.stopScreencast()
     this.publish()
     // The dimmed last frame is the run's final view: the pane is kept after the run, as an ended run's is (ER22).
@@ -200,14 +204,23 @@ export class ChromeExtensionViewportView implements ChromeExtensionViewport {
       .catch(() => undefined)
   }
 
+  /** Formats the visible surface label for the pane header and image alt text. */
+  private surfaceLabelOf(
+    identity: ExtensionViewportIdentity | undefined,
+  ): string {
+    const kind = identity?.surface.kind ?? 'popup'
+    if (kind === 'popup') return 'Extension popup'
+    if (kind === 'content-script')
+      return `Content script host page${identity?.surface.path ? ` ${identity.surface.path}` : ''}`
+    return `Extension page ${identity?.surface.path ?? ''}`
+  }
+
   /** Sends the pane's complete text state to the renderer; called after every change above. @example this.publish() */
   private publish(): void {
     const identity = this.identity
     const name = identity?.manifestName ?? 'extension'
-    const isPopup = identity?.surface.kind !== 'page'
-    const surfaceLabel = isPopup
-      ? 'Extension popup'
-      : `Extension page ${identity?.surface.path ?? ''}`
+    const isPopup = (identity?.surface.kind ?? 'popup') === 'popup'
+    const surfaceLabel = this.surfaceLabelOf(identity)
     const clicks = identity?.clickTitles.length
       ? `Declared clicks: ${identity.clickTitles.join('; ')}.`
       : ''

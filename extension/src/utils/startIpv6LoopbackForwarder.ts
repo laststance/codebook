@@ -76,6 +76,7 @@ export async function startIpv6LoopbackForwarder(
       throw new StudyError(
         'PREREQUISITE_MISSING',
         `Port ${port} is in use on this machine at [::1], and ${ownership} Ask the learner to stop the process that listens on [::1]:${port}, then start again.`,
+        `listen EADDRINUSE on [::1]:${port}`,
       )
     if (failure.code === 'EACCES')
       throw new StudyError(

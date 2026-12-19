@@ -23,12 +23,32 @@ export function locateClickCentre(
     (box) => box.width > 0 && box.height > 0,
   )
   if (boxes.length === 0) return { ready: false, reason: 'element-has-no-size' }
+  const matchesNodeOrSlot = (hit: Element): boolean => {
+    // Walk composed ancestry (assignedSlot -> parentNode -> shadow host) so nested light-DOM descendants inside a <slot> (e.g. <button><slot></slot></button> with <span><b>Label</b></span>) still match.
+    for (let cur: Node | null = hit; cur !== null;) {
+      if (cur === this || this.contains(cur)) return true
+      cur =
+        (cur as Element).assignedSlot ??
+        cur.parentNode ??
+        ('host' in cur ? (cur as ShadowRoot).host : null)
+    }
+    return false
+  }
+  const reachesTarget = (x: number, y: number): boolean => {
+    let hit: Element | null = document.elementFromPoint(x, y)
+    // Check match (including <slot>-projected light-DOM labels) before descending open shadow roots so clicking a shadow host (<my-button>) or slotted button succeeds.
+    while (hit) {
+      if (matchesNodeOrSlot(hit)) return true
+      const inner = hit.shadowRoot?.elementFromPoint(x, y) ?? null
+      hit = inner === hit ? null : inner
+    }
+    return false
+  }
   // The first box whose centre hits the element (or one of its children) takes the click.
   for (const box of boxes) {
     const x = box.x + box.width / 2
     const y = box.y + box.height / 2
-    const hit = document.elementFromPoint(x, y)
-    if (hit === this || this.contains(hit)) return { ready: true, x, y }
+    if (reachesTarget(x, y)) return { ready: true, x, y }
   }
   return { ready: false, reason: 'element-obscured' }
 }

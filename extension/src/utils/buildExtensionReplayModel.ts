@@ -18,6 +18,8 @@ type ExtensionReplayFrame = {
   height: number
   /** When the frame was received; its place on the timeline. */
   capturedAtMs: number
+  /** Optional host-page document generation (format 3). */
+  documentGeneration?: number
 }
 
 /** One recorded pause: a stop the run accepted, with what its journal holds of it. */
@@ -44,6 +46,8 @@ export type ExtensionReplayPause = {
   hasSnapshot: boolean
   /** Whether the top frame's source text matches the capture's path, line and hash (the proof a stop's source is the executed one). */
   hasSource: boolean
+  /** Optional host-page document generation (format 3). */
+  documentGeneration?: number
 }
 
 /** An event of the replay's timeline: what moves the playhead. A `capture` and a `pin` are not events; they belong to their pause. */
@@ -56,6 +60,8 @@ export type ExtensionReplayEvent = {
   frame?: ExtensionReplayFrame
   /** Why the pause closed, on a `pause-close` event. */
   closeReason?: ExtensionPauseCloseReason
+  /** Optional format-3 document generation recorded on a `result` event. */
+  documentGeneration?: number
 }
 
 /** What the Application pane shows of a moment: the pause's pinned frame, a stream frame (with how far before the stop it was received, at a stop), or nothing recorded. */
@@ -122,6 +128,9 @@ function openExtensionPause(
     line: declared?.line ?? 1,
     hasSnapshot: false,
     hasSource: false,
+    ...(entry.documentGeneration === undefined
+      ? {}
+      : { documentGeneration: entry.documentGeneration }),
   })
   collected.events.push({
     sequence: entry.sequence,
@@ -194,6 +203,9 @@ function collectExtensionFrame(
     width: entry.width,
     height: entry.height,
     capturedAtMs: entry.capturedAtMs,
+    ...(entry.documentGeneration === undefined
+      ? {}
+      : { documentGeneration: entry.documentGeneration }),
   }
   if (entry.kind === 'pin') {
     const pause = entry.pauseId
@@ -237,10 +249,74 @@ function collectExtensionReplay(
         sequence: entry.sequence,
         timeMs: entry.elapsedMs,
         type: 'result',
+        ...(entry.documentGeneration === undefined
+          ? {}
+          : { documentGeneration: entry.documentGeneration }),
       })
     }
   }
   return collected
+}
+
+/** Returns the optional format-3 document generation associated with a timeline event. */
+function eventDocumentGeneration(
+  event: ExtensionReplayEvent,
+  pauses: ReadonlyMap<string, ExtensionReplayPause>,
+): number | undefined {
+  if (event.type === 'frame') return event.frame?.documentGeneration
+  if (event.type === 'result') return event.documentGeneration
+  if (event.type === 'pause-open' || event.type === 'pause-close')
+    return event.pauseId
+      ? pauses.get(event.pauseId)?.documentGeneration
+      : undefined
+  return undefined
+}
+
+/** Tracks the latest same-document stream frame across ordered timeline events so pre-reload frames never leak into post-reload moments. */
+type DocumentStreamState = {
+  currentDocumentGeneration?: number
+  lastStream?: ExtensionReplayFrame
+}
+
+/** Advances document generation when a `pause-open` enters a newer document, discarding any previous-document stream frame. */
+function advancePauseDocumentGeneration(
+  state: DocumentStreamState,
+  docGen: number | undefined,
+): void {
+  if (docGen === undefined) return
+  const current = state.currentDocumentGeneration
+  if (current !== undefined && docGen <= current) return
+  state.currentDocumentGeneration = docGen
+  if (state.lastStream?.documentGeneration !== docGen)
+    state.lastStream = undefined
+}
+
+/** Updates `lastStream` from a stream frame only when it is not older than (or missing) the current document generation. */
+function advanceFrameDocumentGeneration(
+  state: DocumentStreamState,
+  frame: ExtensionReplayFrame,
+): void {
+  const frameGen = frame.documentGeneration
+  const current = state.currentDocumentGeneration
+  if (current !== undefined && (frameGen === undefined || frameGen < current))
+    return
+  if (frameGen !== undefined && (current === undefined || frameGen > current))
+    state.currentDocumentGeneration = frameGen
+  state.lastStream = frame
+}
+
+/** Advances the document stream state for one timeline event without allowing stale previous-document frames to survive or overwrite a newer document generation. */
+function advanceDocumentStream(
+  state: DocumentStreamState,
+  event: ExtensionReplayEvent,
+  pause: ExtensionReplayPause | undefined,
+): void {
+  if (event.type === 'pause-open')
+    return advancePauseDocumentGeneration(state, pause?.documentGeneration)
+  if (event.type === 'result')
+    return advancePauseDocumentGeneration(state, event.documentGeneration)
+  if (event.type === 'frame' && event.frame)
+    advanceFrameDocumentGeneration(state, event.frame)
 }
 
 /**
@@ -250,21 +326,34 @@ function collectExtensionReplay(
  * @returns One moment per event.
  * @example deriveExtensionMoments(events, pauses)[0]?.frame.state // => 'none' before any frame
  */
+/** Evicts any open pauses belonging to an earlier document generation so post-reload events never inherit a pre-reload stop or frame. */
+function evictPreviousDocumentPauses(
+  open: ExtensionReplayPause[],
+  currentDocumentGeneration: number | undefined,
+): void {
+  if (currentDocumentGeneration === undefined) return
+  for (let i = open.length - 1; i >= 0; i -= 1) {
+    const gen = open[i]?.documentGeneration
+    if (gen !== undefined && gen < currentDocumentGeneration) open.splice(i, 1)
+  }
+}
+
 function deriveExtensionMoments(
   events: readonly ExtensionReplayEvent[],
   pauses: ReadonlyMap<string, ExtensionReplayPause>,
 ): ExtensionReplayMoment[] {
   const open: ExtensionReplayPause[] = []
-  let lastStream: ExtensionReplayFrame | undefined
+  const streamState: DocumentStreamState = {}
   return events.map((event): ExtensionReplayMoment => {
     const pause = event.pauseId ? pauses.get(event.pauseId) : undefined
-    if (event.type === 'frame' && event.frame) lastStream = event.frame
-    trackOpenPause(event.type, pause, open, lastStream)
+    advanceDocumentStream(streamState, event, pause)
+    evictPreviousDocumentPauses(open, streamState.currentDocumentGeneration)
+    trackOpenPause(event.type, pause, open, streamState.lastStream)
     const stop = open.at(-1)
     return {
       event,
       ...(stop ? { stop } : {}),
-      frame: frameOfMoment(stop, lastStream),
+      frame: frameOfMoment(stop, streamState.lastStream),
     }
   })
 }
@@ -285,7 +374,11 @@ function trackOpenPause(
 ): void {
   if (!pause) return
   if (type === 'pause-open') {
-    pause.precedingStream = lastStream
+    // Only pair a preceding stream frame when it belongs to the exact same document generation (both `undefined` in formats 1–2; exact match in format 3).
+    const sameDocument =
+      lastStream !== undefined &&
+      pause.documentGeneration === lastStream.documentGeneration
+    pause.precedingStream = sameDocument ? lastStream : undefined
     open.push(pause)
     return
   }
@@ -341,10 +434,17 @@ export function buildExtensionReplayModel(history: {
     history.header,
     history.entries,
   )
-  const ordered = [...events].sort(
-    (left, right) =>
-      left.timeMs - right.timeMs || left.sequence - right.sequence,
-  )
+  // Total-order key `(timeMs, docGen ?? +Infinity, sequence)` guarantees strict weak ordering (transitivity) even when dated events and undated results share a timestamp.
+  const ordered = [...events].sort((left, right) => {
+    const byTime = left.timeMs - right.timeMs
+    if (byTime !== 0) return byTime
+    const leftGen =
+      eventDocumentGeneration(left, pauses) ?? Number.POSITIVE_INFINITY
+    const rightGen =
+      eventDocumentGeneration(right, pauses) ?? Number.POSITIVE_INFINITY
+    if (leftGen !== rightGen) return leftGen - rightGen
+    return left.sequence - right.sequence
+  })
   return {
     studyId: history.header.studyId,
     header: history.header,

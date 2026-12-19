@@ -145,7 +145,7 @@ test('a header of a newer format version is not listed, not counted and stays on
   await mkdir(folder, { recursive: true })
   await writeFile(
     join(folder, 'header.json'),
-    JSON.stringify({ ...header, formatVersion: 2 }),
+    JSON.stringify({ ...header, formatVersion: 4 }),
   )
   await writeFile(join(folder, 'events.jsonl'), '')
 
@@ -177,9 +177,9 @@ test('a sealed history that holds an unknown future context lists as unavailable
       type: 'pause-open',
       sequence: 1,
       elapsedMs: 5,
-      pauseId: 'run:1:content-script:1',
+      pauseId: 'run:1:future-context:1',
       generation: 1,
-      context: 'content-script',
+      context: 'future-context',
       stopIndex: 1,
       targetUrl: 'https://example.com/',
       workerGeneration: 0,

@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.57 is additive: `chrome-extension` supports Chrome MV3 `content_scripts` for both `chrome-mv3-unpacked` and `wxt-build` (`surface: { kind: "content-script", pagePath? }` served on an ephemeral loopback host page, `context: "content-script"` stops with top-frame isolated-world attribution and WXT source maps, `{ kind: "reload" }` actions, open Shadow DOM piercing for clicks/inputs/text observation, conditional dual-attach extension-origin `manifest.json` helper for cross-origin `service-worker` stops, TZ2 storage observation through a shared helper lease, `content_scripts[].matches` included in `acknowledgedPermissions`, explicit refusal of `world: "MAIN"` and `all_frames: true`, and Extension history header format 3 with `documentGeneration` tracking across reloads).
  * 1.56 is additive: `node-script` accepts explicit `loader: "bun"` (requiring Bun 1.5.0+, using a temporary CDP `0:0` entry gate with an isolated ESM preload `bunScriptBootstrap.mjs`, `on Bun` confirmation dialog, optional bounded CLI `args`, explicit refusal of combining `library` with `loader: "bun"`, and history header format 4 while keeping legacy formats 1–3 strictly `tsx`/`node`); `node-server.started` exposes `scriptArgCount` when non-empty.
  * 1.55 is additive: `node-test` adds `adapter: "node-native"` for Node's built-in test runner (`node --test` on Node 24+, using synchronous `AsyncLocalStorage` + `registerHooks` ESM/CJS preload stop attribution, private `0700` `O_NOFOLLOW` NDJSON report verification, space-joined anchored `^…$` title matching, `Waiting for the debugger to disconnect` auto-detach, and history header version 4 with `unattributedStops` parity) and adds explicit Vitest `config`, `project`, and `packageRoot` (bypassing `claimFromRoot` with per-invocation config identity checks, strict literal `project` grammar, and exact single-entry match) plus Vitest-only `test.ts`/`test-ssr.ts` filename relaxation; `node-script` adds explicit Node 24 native TypeScript (`loader: "node"` on `.ts`/`.mts`/`.cts`, including with `library` hooks, without requiring `tsx`) and optional bounded CLI `args` (up to 32 strings, 1,024 chars each, 8,192 UTF-8 bytes total, no NUL/ASCII control chars) passed verbatim after `<entry>` with `shell: false`, shown redacted in the Run once? dialog (Cancel/timeout creates zero `node-scripts.v1/` folder), masked before spawn across output/locals/errors/events, omitted from manifests and replay headers (history format 3 storing `argCount >= 1` only; plain no-args runs keep format 1/2), and excluded from raw `configurationHash`.
  * 1.54 is additive: the `rust-bin` profile (`adapter: "cargo-bin"`, `codebook://help/rust-bin`) compiles one Cargo workspace binary (`cargo build --package <pkg> --bin <name> --message-format=json`, 300 s build budget, full unstripped debug information for stop packages), asks the learner for explicit editor confirmation naming package, binary, working directory and redacted arguments before compiling or launching (`confirming` state; `RUST_BIN_NOT_CONFIRMED` with `sideEffects: "none"` on cancel/timeout), checks Cargo config hierarchy for unsupported workspace runners and non-host `build.target`, re-verifies working directory and binary filesystem identities, and runs the binary with bounded `args` and inside-workspace `cwd` under Codebook's built-in `codebook-lldb` debugger beside a left-column **Codebook · Binary output** terminal (bottom panel closed). After learner confirmation, Codebook records the run in `rust-bins.v1/` (omitting raw positional arguments from disk while keeping `argCount` and one-way `configurationHash`), seals it on binary exit (0 or non-zero exit code as an observed end), stop, failure or run deadline, saves explanations through `codebook_explain_node_history`, offers **Save learning replay** (2A) and Learning Library listing, and opens offline synchronized Rust binary replays in `codebook-replay`. Refusals add `RUST_BIN_SOURCE_REFUSED`, `RUST_BIN_NOT_CONFIRMED`, `RUST_BIN_BUILD_FAILED`, and `RUST_BIN_FAILED`.
@@ -61,7 +62,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.56'
+export const API_VERSION = '1.57'
 
 /** The API that first accepts `loader: "bun"` in a `node-script` configuration (Cycle 0185). */
 export const NODE_SCRIPT_BUN_MINIMUM_API = '1.56'
@@ -231,6 +232,8 @@ export const VITE_API_SERVER_MINIMUM_API = '1.38'
 
 /** The API that first accepts the `wxt-build` adapter in a `chrome-extension` configuration (skill 1.0.81). */
 export const WXT_BUILD_MINIMUM_API = '1.32'
+/** The oldest MCP API that serves Chrome MV3 `content_scripts` in `chrome-extension` (`surface.kind: "content-script"`, `context: "content-script"`, `kind: "reload"`, history format 3). */
+export const CONTENT_SCRIPT_MINIMUM_API = '1.57'
 
 /** The adapters of a `chrome-extension` configuration; `wxt-build` builds a WXT project with source maps before loading it (API 1.32). Read by the configuration schema. */
 export const CHROME_EXTENSION_ADAPTERS = [
@@ -474,7 +477,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.184'
+export const EXTENSION_VERSION = '0.2.185'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -4132,6 +4135,10 @@ export const EXTENSION_ACKNOWLEDGED_PERMISSION_LIMIT_CHARS = 256
 export const EXTENSION_ACKNOWLEDGED_PERMISSION_LIMIT = 100
 /** The root js-debug attach session of a chrome-extension run is named with this prefix and the run id; child sessions are told apart by target type, never by name (SR14). */
 export const CHROME_EXTENSION_SESSION_NAME_PREFIX = 'codebook chrome extension '
+/** Suffix added to the root session name for the hidden extension-origin helper attach that auto-attaches a service worker on a `content-script` surface. */
+export const CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX = ' worker-host'
+/** Synthetic surface path recorded in the run resource and history header when a `content-script` surface uses Codebook's built-in minimal HTML host page. */
+export const CONTENT_SCRIPT_BUILTIN_HOST_PATH = 'built-in-host.html'
 /** Every declared extension stop is requested at this column: a stop declares a line only, and the adapter binds the first position of the line. */
 export const EXTENSION_STOP_COLUMN = 1
 /** Each CDP request of a click step may run this long in unpaused time before its answer counts as lost (ER14). */
@@ -4207,10 +4214,11 @@ export const CHROME_EXTENSION_MINIMUM_EXTENSION_VERSION = '0.2.59'
 // Cycle 0069 lane A1: the chrome-extension history profile
 /** The folder of chrome-extension histories beside `node-tests.v1` and `node-servers.v1`; 0.2.69.0 builds no store for it, so a revert leaves its histories on disk, unlisted and never deleted. */
 export const CHROME_EXTENSION_HISTORY_DIRECTORY = 'chrome-extensions.v1'
-/** The `formatVersion` of a chrome-extension history header by build kind: `unpacked` runs keep 1 (older versions read it), `wxtBuild` runs write 2 (it adds the `build` fact). */
+/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, and `contentScript` runs (unpacked or WXT) write 3. */
 export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   unpacked: 1,
   wxtBuild: 2,
+  contentScript: 3,
 } as const
 /** The `version` of a chrome-extension history's seal, separate from the header format so a header change never rejects existing seals. */
 export const CHROME_EXTENSION_HISTORY_SEAL_VERSION = 1
@@ -4238,10 +4246,11 @@ export const EXTENSION_HISTORY_START_BOUND_MS = 2_000
 export const EXTENSION_HISTORY_SEAL_BOUND_MS = 10_000
 /** The folder inside a chrome-extension history that holds its frame blobs, `frames/<sha256>.png`. */
 export const EXTENSION_HISTORY_FRAMES_DIRECTORY = 'frames'
-/** The execution contexts this build reads in a chrome-extension history; an entry naming another one makes the history unavailable (a later build adds its context without a format bump). */
+/** The execution contexts this build reads in a chrome-extension history; an entry naming another one makes the history unavailable. */
 export const EXTENSION_HISTORY_KNOWN_CONTEXTS: readonly string[] = [
   'page',
   'service-worker',
+  'content-script',
 ]
 /** The cause of the terminal result a chrome-extension history appends when its run ended before the result was read; the capture evaluation judges a result with this cause as no recorded result. */
 export const EXTENSION_HISTORY_RESULT_UNREAD_CAUSE =

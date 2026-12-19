@@ -12,17 +12,21 @@ import { isInsideFolder } from './isInsideFolder'
 import { readChunkSourceMap, type UnlistedMapKind } from './readChunkSourceMap'
 import { resolveMapSource } from './resolveMapSource'
 
-/** The two places a stop can run in; the same names as a stop's `context`. */
-type MappedSourceContext = 'page' | 'service-worker'
+/** The places a stop can run in; the same names as a stop's `context`. */
+type MappedSourceContext = 'page' | 'service-worker' | 'content-script'
 
 /** One project source a loaded chunk's map lists. */
 interface MappedSource {
-  /** The chunk that names the map, relative to the load root with forward slashes. */
+  /** The first chunk that names the map, relative to the load root with forward slashes. */
   chunk: string
+  /** Every loaded chunk in this context whose map listed this source, in load order. */
+  chunks?: readonly string[]
   /** The map file relative to the load root, or the chunk itself for an embedded `data:` map. */
   map: string
   /** The text the build embedded for this source, or `undefined` when the map embeds none. */
   sourcesContent: string | undefined
+  /** Set when two loaded chunks embed different `sourcesContent` for the same real source file. */
+  conflictingMap?: string
 }
 
 /** A map (or chunk) that listed no sources, and why. */
@@ -58,6 +62,36 @@ function nameBelow(root: string, absolutePath: string): string {
   return relative(root, absolutePath).split(sep).join('/')
 }
 
+/** Merges one chunk's source-map entry into an existing mapped source, preserving chunk provenance and flagging conflicting `sourcesContent`. */
+function mergeMappedSource(
+  existing: MappedSource | undefined,
+  chunk: string,
+  mapName: string,
+  text: string | undefined,
+): MappedSource {
+  if (!existing) {
+    return { chunk, chunks: [chunk], map: mapName, sourcesContent: text }
+  }
+  const prevChunks = existing.chunks ?? [existing.chunk]
+  const chunks = prevChunks.includes(chunk)
+    ? prevChunks
+    : [...prevChunks, chunk]
+  if (
+    existing.sourcesContent !== undefined &&
+    text !== undefined &&
+    existing.sourcesContent !== text
+  ) {
+    return {
+      ...existing,
+      chunks,
+      conflictingMap: existing.conflictingMap ?? mapName,
+    }
+  }
+  if (existing.sourcesContent !== undefined || text === undefined)
+    return { ...existing, chunks }
+  return { ...existing, chunks, chunk, map: mapName, sourcesContent: text }
+}
+
 /** Adds the project sources of one map to `sources`; an existing entry stays unless it has no text and the new one has. */
 async function addMapSources(
   sources: Map<string, MappedSource>,
@@ -85,17 +119,15 @@ async function addMapSources(
     )
       continue
     const text = map.sourcesContent?.[index] ?? undefined
-    const existing = sources.get(real)
-    if (
-      existing &&
-      (existing.sourcesContent !== undefined || text === undefined)
+    sources.set(
+      real,
+      mergeMappedSource(
+        sources.get(real),
+        options.chunk,
+        options.mapName,
+        text,
+      ),
     )
-      continue
-    sources.set(real, {
-      chunk: options.chunk,
-      map: options.mapName,
-      sourcesContent: text,
-    })
   }
 }
 
@@ -160,8 +192,14 @@ export async function listMappedSources(options: {
       })
     }
   }
+  const context: MappedSourceContext =
+    entry.kind === 'page'
+      ? 'page'
+      : entry.kind === 'content-script'
+        ? 'content-script'
+        : 'service-worker'
   return {
-    context: entry.kind === 'page' ? 'page' : 'service-worker',
+    context,
     sources,
     unlisted,
     unfollowed: loads.unfollowed,

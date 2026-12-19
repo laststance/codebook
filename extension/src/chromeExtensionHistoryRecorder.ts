@@ -90,6 +90,12 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly openPauses = new Map<string, ExtensionHistoryPause>()
   /** Every pause the history was told of, open or closed: a pin names one of them. */
   private readonly knownPauseIds = new Set<string>()
+  /** Document generation recorded for each format-3 pause at open time so late pins keep their pause's generation. */
+  private readonly pauseDocumentGenerations = new Map<string, number>()
+  /** Pauses whose screenshot capture failed in the live run (e.g. before a reloaded document painted). */
+  private readonly failedPinCaptures = new Set<string>()
+  /** Current document generation on a `content-script` surface; incremented on each reload commit. */
+  private documentGeneration = 1
   private didWriteResult = false
   private didSurfaceEnd = false
   private didReportFault = false
@@ -109,6 +115,9 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
           data: frame.data,
           kind: 'stream',
           capturedAtMs: frame.elapsedMs,
+          ...(this.tracksDocumentGeneration()
+            ? { documentGeneration: this.documentGeneration }
+            : {}),
         })
       },
       // A withheld image leaves a hole in the frames the history keeps.
@@ -169,6 +178,26 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
       : this.input.describeCause(appendFailure)
   }
 
+  /** Format 3 (`content-script`) records `documentGeneration` on pauses and frames so replay never mixes pre-reload pixels into post-reload pauses. */
+  private tracksDocumentGeneration(): boolean {
+    return this.writer.header.surface.kind === 'content-script'
+  }
+
+  documentCommitted(): void {
+    this.safely(() => {
+      if (!this.tracksDocumentGeneration()) return
+      // Record any pending pre-reload trailing frame under the old generation before advancing.
+      this.frames.flushPendingStream()
+      this.documentGeneration += 1
+    })
+  }
+
+  pinCaptureFailed(pauseId: string): void {
+    this.safely(() => {
+      if (this.knownPauseIds.has(pauseId)) this.failedPinCaptures.add(pauseId)
+    })
+  }
+
   pauseOpened(pause: ExtensionHistoryPause): void {
     this.safely(() => this.pauseOpenedNow(pause))
   }
@@ -180,17 +209,26 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private pinnedNow(pauseId: string, pngBase64: string): void {
     // A pin for a pause the history never opened would break the journal's order and names no stop. A pin after the seal began finds the frame writer closed: it is dropped, and the writer remembers the captured pin as lost.
     if (!this.knownPauseIds.has(pauseId)) return
+    const documentGeneration = this.tracksDocumentGeneration()
+      ? (this.pauseDocumentGenerations.get(pauseId) ?? this.documentGeneration)
+      : undefined
     this.frames.offer({
       data: pngBase64,
       kind: 'pin',
       pauseId,
       capturedAtMs: this.writer.nowMs(),
+      ...(documentGeneration === undefined ? {} : { documentGeneration }),
     })
   }
 
   private pauseOpenedNow(pause: ExtensionHistoryPause): void {
     this.knownPauseIds.add(pause.pauseId)
     this.openPauses.set(pause.pauseId, pause)
+    const documentGeneration = this.tracksDocumentGeneration()
+      ? (pause.documentGeneration ?? this.documentGeneration)
+      : undefined
+    if (documentGeneration !== undefined)
+      this.pauseDocumentGenerations.set(pause.pauseId, documentGeneration)
     this.write(
       this.writer.appendPauseOpen({
         pauseId: pause.pauseId,
@@ -199,6 +237,7 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
         stopIndex: pause.stopIndex,
         targetUrl: pause.targetUrl,
         workerGeneration: pause.workerGeneration,
+        ...(documentGeneration === undefined ? {} : { documentGeneration }),
       }),
     )
   }
@@ -255,6 +294,9 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
       ...('unavailable' in observed.after
         ? { cause: observed.after.cause }
         : {}),
+      ...(this.tracksDocumentGeneration()
+        ? { documentGeneration: this.documentGeneration }
+        : {}),
     })
     this.didWriteResult = true
     this.write(queued)
@@ -280,23 +322,30 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     return this.sealOperation
   }
 
+  /** Closes any pauses still open at seal time and writes the fallback unavailable result when none was observed. */
+  private appendPendingSealEntries(end: ExtensionHistoryEnd): void {
+    for (const pause of [...this.openPauses.values()])
+      this.closePause(pause.pauseId, this.closeReasonOf(pause, end))
+    if (!this.didWriteResult && end.observed) this.resultObserved(end.observed)
+    if (this.didWriteResult) return
+    this.didWriteResult = true
+    this.write(
+      this.writer.appendResult({
+        outcome: 'unavailable',
+        cause: EXTENSION_HISTORY_RESULT_UNREAD_CAUSE,
+        ...(this.tracksDocumentGeneration()
+          ? { documentGeneration: this.documentGeneration }
+          : {}),
+      }),
+    )
+  }
+
   /** Does the one seal: the open pauses and the result first, then the queued frames within their deadline, then the writer's seal, bounded. */
   private async runSeal(
     end: ExtensionHistoryEnd,
     boundMs: number,
   ): Promise<void> {
-    for (const pause of [...this.openPauses.values()])
-      this.closePause(pause.pauseId, this.closeReasonOf(pause, end))
-    if (!this.didWriteResult && end.observed) this.resultObserved(end.observed)
-    if (!this.didWriteResult) {
-      this.didWriteResult = true
-      this.write(
-        this.writer.appendResult({
-          outcome: 'unavailable',
-          cause: EXTENSION_HISTORY_RESULT_UNREAD_CAUSE,
-        }),
-      )
-    }
+    this.appendPendingSealEntries(end)
     await this.frames.drain(EXTENSION_HISTORY_DRAIN_TIMEOUT_MS)
     // The bound starts before the cleanup, so a hung directory read or removal cannot hold Stop, Save or the next run past it.
     const deadline = startSealDeadline(boundMs)
@@ -350,7 +399,8 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     end: ExtensionHistoryEnd,
   ): ExtensionPauseCloseReason {
     if (
-      end.failureCode === 'SERVICE_WORKER_RESTARTED' &&
+      (end.failureCode === 'SERVICE_WORKER_RESTARTED' ||
+        end.failureCode === 'SERVICE_WORKER_LOST') &&
       pause.context === 'service-worker'
     )
       return 'worker-lost'
@@ -417,12 +467,16 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
 
   /** Seals with what the recorder knows, retrying once after a transient file-system failure. */
   private sealWithRetry(): Promise<string | undefined> {
+    const lostPinnedPauses = new Set([
+      ...this.frames.lostPins(),
+      ...this.failedPinCaptures,
+    ])
     return sealWithTransientRetry(
       () =>
         this.writer.seal({
           filmstripIncomplete: this.frames.isIncomplete,
           surfaceEnded: this.didSurfaceEnd,
-          lostPinnedPauses: this.frames.lostPins(),
+          lostPinnedPauses,
         }),
       this.input.retryDelay,
     )

@@ -41,7 +41,7 @@ export type ConstantOverrides = {
 
 /** One declared stop of a test, by its file and line. */
 export type TestStop = {
-  file: 'popup.js' | 'service-worker.js'
+  file: 'popup.js' | 'service-worker.js' | 'content.js'
   line: number
   context: ExtensionStopContext
 }
@@ -70,6 +70,7 @@ export async function extensionEditorHarness(
   const contents: Record<string, string> = {
     'popup.js': 'one\ntwo\nthree\nfour\n',
     'service-worker.js': 'alpha\nbeta\ngamma\ndelta\n',
+    'content.js': 'first\nsecond\nthird\nfourth\n',
   }
   for (const [name, text] of Object.entries(contents))
     await writeFile(join(folder, name), text)
@@ -104,6 +105,7 @@ export async function extensionEditorHarness(
   let stopDebuggingFailure: Error | undefined
   let stopGate: Promise<void> | undefined
   let startGate: Promise<void> | undefined
+  let stackTraceGate: Promise<void> | undefined
   let startListener: ((session: vscode.DebugSession) => void) | undefined
   let skipTracker = false
   let stopFailuresLeft = Number.POSITIVE_INFINITY
@@ -129,10 +131,19 @@ export async function extensionEditorHarness(
   }
   const editorBreakpoints: SourceBreakpoint[] = []
 
+  const adapterBindings = new Map<number, { path: string; line: number }>()
+
   /** The adapter id one session gives one editor breakpoint; stable for the session. */
   const adapterIdOf = (sessionId: string, breakpoint: SourceBreakpoint) => {
     const key = `${sessionId}:${breakpoint.id}`
-    if (!adapterIds.has(key)) adapterIds.set(key, nextAdapterId++)
+    if (!adapterIds.has(key)) {
+      const id = nextAdapterId++
+      adapterIds.set(key, id)
+      adapterBindings.set(id, {
+        path: breakpoint.location.uri.fsPath,
+        line: breakpoint.location.range.start.line + 1,
+      })
+    }
     return adapterIds.get(key)!
   }
 
@@ -229,6 +240,7 @@ export async function extensionEditorHarness(
           nextStop?.()
         }
         if (command === 'stackTrace') {
+          if (stackTraceGate !== undefined) await stackTraceGate
           const frame = frames.get(id)
           return {
             stackFrames: frame
@@ -313,7 +325,10 @@ export async function extensionEditorHarness(
       ) {
         started.push({ configuration, options: startOptions })
         await startGate
-        const root = makeSession('root-session', configuration)
+        const rootId = String(configuration.name ?? '').endsWith(' worker-host')
+          ? 'worker-root-session'
+          : 'root-session'
+        const root = makeSession(rootId, configuration)
         if (!skipTracker) {
           const tracker = await trackerFactory?.createDebugAdapterTracker(root)
           if (tracker) trackers.set(root.id, tracker)
@@ -444,25 +459,63 @@ export async function extensionEditorHarness(
         body: { allThreadsContinued: false },
       })
     },
-    /** The adapter reports a breakpoint verified or unverified again (a restarted worker). */
+    /** The adapter reports a breakpoint verified or unverified again (a restarted worker or reloaded content script). */
     breakpointNews(
       session: FakeSession,
       adapterId: number,
       verified: boolean,
-      line = 3,
+      line?: number,
+      reason = 'changed',
+      sourcePath?: string,
     ): void {
+      const binding = adapterBindings.get(adapterId)
       trackers.get(session.id)?.onDidSendMessage?.({
         type: 'event',
         event: 'breakpoint',
         body: {
-          reason: 'changed',
+          reason,
           breakpoint: {
             id: adapterId,
             verified,
-            line,
+            line: line ?? binding?.line ?? 3,
             column: 1,
-            source: { path: join(folder, 'service-worker.js') },
+            source: {
+              path:
+                sourcePath ??
+                binding?.path ??
+                join(folder, 'service-worker.js'),
+            },
           },
+        },
+      })
+    },
+    /** Re-sends `setBreakpoints` for `file` to `session` and answers with current verification state. */
+    rebindFile(session: FakeSession, file: string): void {
+      const tracker = trackers.get(session.id)
+      if (!tracker) return
+      const inFile = editorBreakpoints.filter(
+        (entry) => entry.location.uri.fsPath === join(folder, file),
+      )
+      const seq = ++requestSequence
+      tracker.onWillReceiveMessage?.({
+        type: 'request',
+        seq,
+        command: 'setBreakpoints',
+        arguments: {
+          source: { path: join(folder, file) },
+          breakpoints: inFile.map((entry) =>
+            sourceBreakpointRequest(entry.location.range.start),
+          ),
+        },
+      })
+      tracker.onDidSendMessage?.({
+        type: 'response',
+        seq: seq + 1_000,
+        request_seq: seq,
+        command: 'setBreakpoints',
+        success: true,
+        body: {
+          breakpoints: inFile.map((entry) => replyFor(session.id, entry)),
         },
       })
     },
@@ -483,11 +536,20 @@ export async function extensionEditorHarness(
         },
       })
     },
-    output(session: FakeSession, text: string, category = 'console'): void {
+    output(
+      session: FakeSession,
+      text: string,
+      category = 'console',
+      source?: { path?: string; name?: string },
+    ): void {
       trackers.get(session.id)?.onDidSendMessage?.({
         type: 'event',
         event: 'output',
-        body: { category, output: text },
+        body: {
+          category,
+          output: text,
+          ...(source === undefined ? {} : { source }),
+        },
       })
     },
     end(session: FakeSession): void {
@@ -512,6 +574,10 @@ export async function extensionEditorHarness(
     /** Holds every `startDebugging` call (before its session exists) until the test settles `gate`. */
     holdStartDebugging(gate: Promise<void>): void {
       startGate = gate
+    },
+    /** Holds `stackTrace` responses until `gate` settles (or clears when `undefined`). */
+    holdStackTrace(gate: Promise<void> | undefined): void {
+      stackTraceGate = gate
     },
     /** Makes the editor's `stopDebugging` reject with this error from now on. */
     failStopDebugging(error: Error, times = Number.POSITIVE_INFINITY): void {
@@ -571,6 +637,11 @@ export async function extensionEditorHarness(
         assertSourcesUnchanged?: () => void
         workerPath?: string
         onPhase?: ExtensionPhaseReporter
+        /** Optional custom surface & URL (defaults to popup). */
+        surface?: { kind: 'popup' | 'page' | 'content-script'; path: string }
+        surfaceUrl?: string
+        /** Optional hidden worker-host target id for content-script dual attach. */
+        workerHostTargetId?: string
         /** Makes the run a `wxt-build` run, whose captures are checked against the frame's source. */
         build?: ExtensionBuildFacts
       } = {},
@@ -585,6 +656,7 @@ export async function extensionEditorHarness(
         onFailure: (error) => failures.push(error),
       }
       const startWorkerCalls: number[] = []
+      const surfaceUrl = overrides.surfaceUrl ?? SURFACE_URL
       const debug: ChromeExtensionDebugger =
         module.createVscodeChromeExtensionDebugger({
           runId: 'run-3',
@@ -592,8 +664,8 @@ export async function extensionEditorHarness(
           run: {
             root: folder,
             extensionId: EXTENSION_ID,
-            surfaceUrl: SURFACE_URL,
-            surface: { kind: 'popup', path: 'popup.html' },
+            surfaceUrl,
+            surface: overrides.surface ?? { kind: 'popup', path: 'popup.html' },
             workerPath: overrides.workerPath ?? 'service-worker.js',
             ...(overrides.build === undefined
               ? {}
@@ -609,10 +681,22 @@ export async function extensionEditorHarness(
           },
           port: 9333,
           surfaceTargetId: SURFACE_TARGET,
+          ...(overrides.workerHostTargetId === undefined
+            ? {}
+            : { workerHostTargetId: overrides.workerHostTargetId }),
           readTargets: async (timeoutMs) =>
             (await overrides.readTargets?.(timeoutMs)) ??
             overrides.targets ?? [
-              { targetId: SURFACE_TARGET, type: 'page', url: SURFACE_URL },
+              { targetId: SURFACE_TARGET, type: 'page', url: surfaceUrl },
+              ...(overrides.workerHostTargetId === undefined
+                ? []
+                : [
+                    {
+                      targetId: overrides.workerHostTargetId,
+                      type: 'page',
+                      url: `chrome-extension://${EXTENSION_ID}/manifest.json`,
+                    },
+                  ]),
               {
                 targetId: 'worker-target',
                 type: 'service_worker',
