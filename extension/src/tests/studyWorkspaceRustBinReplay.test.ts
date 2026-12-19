@@ -244,7 +244,7 @@ test('Saved studies lists a Rust binary replay and opening it synchronizes recor
   }
 })
 
-test('opening and navigating a Rust binary replay calls no run factory, opens no terminal, refuses deletion, and restores saved playhead after reload', async () => {
+test('opening and navigating a Rust binary replay calls no run factory, opens no terminal, restores saved playhead after reload, and can be deleted from Saved studies', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -261,10 +261,6 @@ test('opening and navigating a Rust binary replay calls no run factory, opens no
     }
     const terminalsBefore = harness.createdTerminals.length
     await harness.reader.action('retry')
-
-    // Act: deletion refusal names Rust binary replay
-    const refusal = harness.reader['studyRemovalRefusal'](studyId)
-    assert.equal(refusal, 'Rust binary replays cannot be deleted here yet.')
 
     // Act: open replay, move to stop 2, close reader (simulate window reload)
     await openServerReplay(harness, studyId)
@@ -321,6 +317,31 @@ test('opening and navigating a Rust binary replay calls no run factory, opens no
       ['total = 42'],
     )
     assert.equal(end.type, 'end')
+
+    // Act: delete the currently open Rust binary replay from Saved studies
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+    await fresh['receive'](
+      {
+        type: 'delete-study',
+        revision: fresh.inspect().view!.revision,
+        studyId,
+        profile: 'rust-bin',
+      },
+      'context',
+    )
+    const afterDelete = fresh.inspect().view!
+    assert.deepEqual(structuredClone(afterDelete.studyRemoval), {
+      status: 'moved',
+      studyId,
+      profile: 'rust-bin',
+      text: 'Rust binary replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+    })
+    assert.equal(afterDelete.nodeHistory, undefined)
+    assert.equal(harness.trashMoves.length, 1)
+    assert.equal(
+      afterDelete.studies.some((entry) => entry.id === studyId),
+      false,
+    )
     await fresh.close()
   } finally {
     await harness.close()

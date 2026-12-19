@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import type { ExtensionHistorySummary } from '../chromeExtensionHistoryTypes'
 import { STUDY_RESTORE_CONTROL_LABEL } from '../constants'
+import type { NodeHistoryProfile } from '../nodeHistoryRepository'
 import type { NodeScriptHistorySummary } from '../nodeScriptHistoryTypes'
 import type { NodeServerHistorySummary } from '../nodeServerHistoryTypes'
 import type {
@@ -48,6 +49,8 @@ import { oneLineText } from './utils/oneLineText'
 export interface StudyRemovalView {
   status: 'confirming' | 'moving' | 'moved' | 'refused' | 'failed'
   studyId: string
+  /** Non-browser profile when this removal targets a non-browser history; absent for browser studies. */
+  profile?: NodeHistoryProfile
   text?: string
   /** The number the asking pane gave the delete request this state answers (`removalRequest` of its `delete-study` message); absent for a request without a number. */
   request?: number
@@ -63,11 +66,17 @@ export type StudyFilesCopied =
   | {
       type: 'study-files-copied'
       studyId: string
+      profile?: NodeHistoryProfile
       status: 'copied'
       /** The number of paths written to the clipboard, one a line. */
       count: number
     }
-  | { type: 'study-files-copied'; studyId: string; status: 'failed' }
+  | {
+      type: 'study-files-copied'
+      studyId: string
+      profile?: NodeHistoryProfile
+      status: 'failed'
+    }
 
 export interface StudyViewMessage {
   type: 'study'
@@ -288,8 +297,9 @@ function studyClient(
     visited = new Set(api.getState()?.visited ?? [])
   installFocus?.(api)
   let current: StudyViewMessage | undefined
-  // A saved study that cannot be opened is chosen in this pane only; the host hears of it when the learner deletes it.
-  let unopenableChoice: string | undefined
+  // A saved study that cannot be opened is chosen in this pane only; the host hears of it when the learner deletes it or opens Remove by hand.
+  let unopenableChoice:
+    { studyId: string; profile?: NodeHistoryProfile } | undefined
   // The entry this pane asked the host to open and that is not shown yet; the list keeps it chosen and the delete button waits for it. The host answers the request by its number when it ended without showing the entry.
   let openingChoice: { studyId: string; requestId: number } | undefined
   // Counts this pane's open requests; each webview counts its own, and the host answers only the webview that asked. Each document starts from its load time, so a reply to a request of the document before it never names a request of this one.
@@ -302,10 +312,17 @@ function studyClient(
   let removalRequest: { request: number; started: boolean } | undefined
   // In a window without a Trash: this pane's last request for the files of the entry its "Remove by hand" disclosure is offered for. The host echoes `request` in the removal state that answers it, and it answers under the revision the request was sent with (its revision changes only with a render, a navigation or a close), so the number says that an answer is this request's, not the revision. `refusal` is the sentence of an answer that listed no files; it is kept here because the next pane's request replaces the host's removal state.
   let filesRequest:
-    | { studyId: string; request: number; revision: number; refusal?: string }
+    | {
+        studyId: string
+        profile?: NodeHistoryProfile
+        request: number
+        revision: number
+        refusal?: string
+      }
     | undefined
   // In a window without a Trash: the entry the "Remove by hand" disclosure is offered for; another entry, or none, closes it.
-  let filesDisclosureStudyId: string | undefined
+  let filesDisclosureTarget:
+    { studyId: string; profile?: NodeHistoryProfile } | undefined
   let scrubbing = false
   // A Show Variables button that left while it held this pane's focus, and where that focus goes: paid when the Study message is rendered if this document has the focus, else at its next focus event, so a pane the learner left for Run and Debug takes no focus back.
   let transportFocusOwed:
@@ -1408,7 +1425,9 @@ function studyClient(
     chooseSavedStudy(event.target.value)
   })
   element('delete-study').addEventListener('click', () => {
-    const studyId = chosenStudyId()
+    const chosen = current ? chosenStudy(current) : undefined
+    const studyId = chosen?.id ?? chosenStudyId()
+    const profile = nodeProfileOf(chosen)
     // The button stays focusable while it cannot be used, so its reason can be read; it then sends nothing.
     if (
       element('delete-study').getAttribute('aria-disabled') === 'true' ||
@@ -1417,14 +1436,25 @@ function studyClient(
       return
     const request = ++removalRequestCount
     removalRequest = { request, started: false }
-    send({ type: 'delete-study', studyId, removalRequest: request })
+    send({
+      type: 'delete-study',
+      studyId,
+      ...(profile ? { profile } : {}),
+      removalRequest: request,
+    })
   })
   element('copy-study-files').addEventListener('click', () => {
-    const studyId = chosenStudyId()
+    const chosen = current ? chosenStudy(current) : undefined
+    const studyId = chosen?.id ?? chosenStudyId()
+    const profile = nodeProfileOf(chosen)
     if (!studyId) return
     // Emptied at the press: the host's answer then changes the line also when it reads like the answer before, so a second copy is confirmed again.
     showCopyOutcome('', false)
-    send({ type: 'copy-study-files', studyId })
+    send({
+      type: 'copy-study-files',
+      studyId,
+      ...(profile ? { profile } : {}),
+    })
   })
   element('study-files').addEventListener('toggle', () => {
     if (!element('study-files').hasAttribute('open')) {
@@ -1434,10 +1464,10 @@ function studyClient(
       filesRequest = undefined
       return
     }
-    const studyId = filesDisclosureStudyId
-    if (!current || !studyId) return
-    followStudyFiles(current, studyId, true)
-    showStudyFilesAnswer(current, studyId)
+    const target = filesDisclosureTarget
+    if (!current || !target) return
+    followStudyFiles(current, target, true)
+    showStudyFilesAnswer(current, target)
   })
   // Retry storage / refresh beside a refusal asks for the files again with the Study message that follows the press.
   element('study-files').addEventListener('click', (event) => {
@@ -1991,20 +2021,63 @@ function studyClient(
   }
   type SavedStudyEntry = StudyViewMessage['studies'][number]
   type StudyRemoval = StudyViewMessage['studyRemoval']
+  type RemovalTarget = { studyId: string; profile?: NodeHistoryProfile }
+  /** Returns the non-browser history profile of a Saved studies entry, or `undefined` for browser studies. */
+  const nodeProfileOf = (
+    entry: SavedStudyEntry | undefined,
+  ): NodeHistoryProfile | undefined => {
+    if (entry?.format !== 'node-test-history') return undefined
+    switch (entry.profile) {
+      case 'node-test':
+      case 'node-server':
+      case 'chrome-extension':
+      case 'node-script':
+      case 'rust-test':
+      case 'rust-bin':
+        return entry.profile
+      default:
+        return undefined
+    }
+  }
+  /** Builds the lookup key used in `message.studyFiles` for a removal target (profile-scoped for non-browser replays). */
+  const studyFilesKey = (target: RemovalTarget): string =>
+    target.profile ? `${target.profile}:${target.studyId}` : target.studyId
   /** Reads the entry chosen in the Saved studies list; empty when none is. @example chosenStudyId() // => 'window_run' */
   const chosenStudyId = (): string => {
     const studies = element('studies')
     return studies instanceof HTMLSelectElement ? studies.value : ''
   }
-  /** Says whether an entry is a configured study that cannot be opened; it can still be chosen and deleted. A Node test history that cannot be opened is not such an entry. @example cannotBeOpened(staleEntry) // => true */
+  /** Resolves the exact chosen Saved studies entry, using the selected option's profile and format metadata when multiple profiles share an id. */
+  const chosenStudy = (
+    message: StudyViewMessage,
+  ): SavedStudyEntry | undefined => {
+    const studies = element('studies')
+    if (!(studies instanceof HTMLSelectElement) || !studies.value)
+      return undefined
+    const selected = studies.selectedOptions[0]
+    const format = selected?.dataset.studyFormat
+    const profile = selected?.dataset.studyProfile
+    return (
+      message.studies.find(
+        (study) =>
+          study.id === studies.value &&
+          (!format || study.format === format) &&
+          (!profile || (study.profile ?? '') === profile),
+      ) ?? message.studies.find((study) => study.id === studies.value)
+    )
+  }
+  /** Says whether an entry cannot be opened; both browser studies and unavailable non-browser replays can still be chosen for deletion or Remove by hand. @example cannotBeOpened(staleEntry) // => true */
   const cannotBeOpened = (entry: SavedStudyEntry | undefined): boolean =>
-    entry?.metadata === 'unavailable' && entry.format !== 'node-test-history'
-  /** Says whether an entry that cannot be opened is one Retry storage / refresh may repair: a current-format archive whose catalog checkpoint is missing or stale, which the catalog marks with a reason. An unsupported historical file has none. @example canBeRepaired(staleEntry) // => true */
+    entry?.metadata === 'unavailable'
+  /** Says whether an entry that cannot be opened is a browser study whose catalog checkpoint Retry storage / refresh may repair. Non-browser replays have no browser catalog checkpoint to repair. @example canBeRepaired(staleEntry) // => true */
   const canBeRepaired = (entry: SavedStudyEntry | undefined): boolean =>
-    cannotBeOpened(entry) && Boolean(entry?.reason) && entry?.format !== 'newer'
-  /** Keeps an entry that cannot be opened as this pane's choice: nothing is loaded, the host is not asked, and the outcome of an earlier removal gives way. @example chooseUnopenable(staleEntry.id) */
-  const chooseUnopenable = (studyId: string): void => {
-    unopenableChoice = studyId
+    cannotBeOpened(entry) &&
+    entry?.format !== 'node-test-history' &&
+    Boolean(entry?.reason) &&
+    entry?.format !== 'newer'
+  /** Keeps an entry that cannot be opened as this pane's choice: nothing is loaded, the host is not asked, and the outcome of an earlier removal gives way. @example chooseUnopenable(staleEntry) */
+  const chooseUnopenable = (entry: SavedStudyEntry): void => {
+    unopenableChoice = { studyId: entry.id, profile: nodeProfileOf(entry) }
     dismissedRemoval = JSON.stringify(current?.studyRemoval)
     if (current) renderStudyRemoval(current)
   }
@@ -2021,10 +2094,10 @@ function studyClient(
   }
   /** Follows the learner's choice in the Saved studies list: an entry that cannot be opened is only chosen, any other is opened by the host and remembered until the host shows it. @example chooseSavedStudy(entry.id) */
   const chooseSavedStudy = (studyId: string): void => {
-    const entry = current?.studies.find((study) => study.id === studyId)
+    const entry = current ? chosenStudy(current) : undefined
     openingChoice = undefined
-    if (cannotBeOpened(entry)) {
-      chooseUnopenable(studyId)
+    if (entry && cannotBeOpened(entry)) {
+      chooseUnopenable(entry)
       return
     }
     unopenableChoice = undefined
@@ -2047,10 +2120,27 @@ function studyClient(
   }
   /** Names the entry this pane keeps chosen whatever the host shows: one that cannot be opened, else one the host is still opening, so the list never falls back to the study shown before. @example keptChoice() // => 'window_run' */
   const keptChoice = (): string | undefined =>
-    unopenableChoice ?? openingChoice?.studyId
+    unopenableChoice?.studyId ?? openingChoice?.studyId
   /** Gives the list's value for an entry: its id while the list holds it, else the empty value, so an entry that left the list shows the placeholder (or no chosen entry) instead of a blank. @example listedOrNone(message, removedStudyId) // => '' */
   const listedOrNone = (message: StudyViewMessage, studyId: string): string =>
     message.studies.some((study) => study.id === studyId) ? studyId : ''
+  /** Selects the exact matching `<option>` when a kept choice carries a profile, falling back to value selection. */
+  const selectMatchingOption = (
+    studies: HTMLSelectElement,
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): void => {
+    if (profile && studyId) {
+      const exact = Array.from(studies.options).find(
+        (opt) => opt.value === studyId && opt.dataset.studyProfile === profile,
+      )
+      if (exact) {
+        exact.selected = true
+        return
+      }
+    }
+    studies.value = studyId
+  }
   /**
    * Puts the Saved studies list on the entry this pane keeps chosen, else on the entry the host shows (none while the reader is closed), and renders the delete control for it.
    * Called on every Study message after the list's options are set, and when the host answers this pane's open request.
@@ -2068,7 +2158,12 @@ function studyClient(
     const shownOrFallback = message.readerClosed
       ? ''
       : (shownStudyId(message) ?? fallback)
-    studies.value = listedOrNone(message, keptChoice() ?? shownOrFallback)
+    const targetId = listedOrNone(message, keptChoice() ?? shownOrFallback)
+    const targetProfile =
+      unopenableChoice?.studyId === targetId
+        ? unopenableChoice.profile
+        : undefined
+    selectMatchingOption(studies, targetId, targetProfile)
     renderStudyRemoval(message)
   }
   /** Follows the host's reply to an open request: when it names the request this pane still waits for, the open ended without showing the entry (refused, discarded or failed), so the list returns to the shown study and the delete button is released. A reply to an earlier request changes nothing. @example settleOpenRequest({ type: 'open-request-settled', openRequest: 3 }) */
@@ -2108,51 +2203,59 @@ function studyClient(
     message.removalWithoutTrash
       ? options.studyRemovalRefusalsWithoutTrash
       : options.studyRemovalRefusals
+  /** Reports whether a non-browser replay catalog lists the chosen entry as still recording. */
+  const isNodeReplayRecording = (
+    message: StudyViewMessage,
+    chosen: SavedStudyEntry,
+    profile: NodeHistoryProfile,
+  ): boolean => {
+    const catalogs: Record<
+      NodeHistoryProfile,
+      readonly { studyId: string; status: string }[] | undefined
+    > = {
+      'node-test': message.nodeHistoryCatalog,
+      'node-server': message.nodeServerHistoryCatalog,
+      'chrome-extension': message.nodeExtensionHistoryCatalog,
+      'node-script': message.nodeScriptHistoryCatalog,
+      'rust-test': message.nodeRustTestHistoryCatalog,
+      'rust-bin': message.nodeRustBinHistoryCatalog,
+    }
+    return (
+      Boolean(
+        catalogs[profile]?.some(
+          (entry) =>
+            entry.studyId === chosen.id && entry.status === 'recording',
+        ),
+      ) || message.unstoppedStudyId === chosen.id
+    )
+  }
   /**
-   * Gives the sentence that refuses removing a saved Node replay, by its profile: a server, a script or a Rust test replay has its own refusal in this window's words, an Extension replay has none here, and any other is a test replay; read by {@link chosenStudyRefusal}.
-   * @param message - The current Study message (whether this window has a Trash).
-   * @param chosen - The chosen saved entry, a Node replay.
-   * @param sentences - This window's removal refusals ({@link removalRefusals}).
-   * @returns
-   * - A server, a script or a Rust test replay: its refusal for a window with or without a Trash
-   * - An Extension replay: `undefined`, so the later refusals decide
-   * - Any other Node replay: the test replay's refusal
-   * @example nodeReplayRefusal(message, { profile: 'node-script', … }, sentences) // => options.scriptHistoryRefusal.withTrash
+   * Gives the sentence that refuses removing a non-browser replay while its run is still recording; returns `undefined` once the replay is stopped/sealed so it can be deleted or listed by hand.
+   * @param message - The current Study message.
+   * @param chosen - The chosen saved entry.
+   * @returns The profile-aware recording refusal, or `undefined`.
    */
   const nodeReplayRefusal = (
     message: StudyViewMessage,
     chosen: SavedStudyEntry,
-    sentences: ReturnType<typeof removalRefusals>,
   ): string | undefined => {
-    if (chosen.profile === 'chrome-extension') return undefined
-    const byProfile: Partial<
-      Record<
-        NonNullable<SavedStudyEntry['profile']>,
-        { readonly withTrash: string; readonly withoutTrash: string }
-      >
-    > = {
-      'node-server': options.serverHistoryRefusal,
-      'node-script': options.scriptHistoryRefusal,
-      'rust-test': options.rustTestHistoryRefusal,
-      'rust-bin': options.rustBinHistoryRefusal,
-    }
-    const replayRefusal = chosen.profile ? byProfile[chosen.profile] : undefined
-    if (!replayRefusal) return sentences.nodeHistory
-    return message.removalWithoutTrash
-      ? replayRefusal.withoutTrash
-      : replayRefusal.withTrash
+    const profile = nodeProfileOf(chosen)
+    if (!profile || !isNodeReplayRecording(message, chosen, profile))
+      return undefined
+    const words = options.nodeReplayRecordingRefusals[profile]
+    return message.removalWithoutTrash ? words.withoutTrash : words.withTrash
   }
-  /** Says why the chosen entry cannot be removed, first match wins, in the words of this window ({@link removalRefusals}); empty when it can. @example chosenStudyRefusal(message, nodeEntry) // => 'Test replays cannot be deleted here yet.' */
+  /** Says why the chosen entry cannot be removed, first match wins, in the words of this window ({@link removalRefusals}); empty when it can. @example chosenStudyRefusal(message, nodeEntry) // => '' */
   const chosenStudyRefusal = (
     message: StudyViewMessage,
     chosen: SavedStudyEntry,
   ): string => {
     const sentences = removalRefusals(message)
     const refusals: [applies: boolean, sentence: string | undefined][] = [
-      // A Node replay's own refusal; an Extension replay has none, so the entries below decide.
+      // A non-browser replay refuses removal only while its run is still recording.
       [
         chosen.format === 'node-test-history',
-        nodeReplayRefusal(message, chosen, sentences),
+        nodeReplayRefusal(message, chosen),
       ],
       // The host moves nothing of a study a newer Codebook saved: which files that format keeps is not known here.
       [chosen.format === 'newer', sentences.newerFormat],
@@ -2286,31 +2389,36 @@ function studyClient(
     if (heldFocus && repair.hidden)
       moveFocusOf(repair, () => element('studies'))
   }
+  /** Reports whether two removal targets identify the same Saved studies entry. */
+  const sameRemovalTarget = (
+    left: RemovalTarget | undefined,
+    right: RemovalTarget | undefined,
+  ): boolean =>
+    left?.studyId === right?.studyId && left?.profile === right?.profile
   /**
    * Gives this pane's files request when it is for one entry; read by the functions that follow a request ({@link settleFilesRequest}, {@link filesRefusalFor}, {@link isFilesRequestOpen}).
-   * @param studyId - The entry the disclosure is offered for.
+   * @param target - The entry the disclosure is offered for.
    * @returns The request, or `undefined` when the pane has none or its request is for another entry.
-   * @example filesRequestFor(entry.id)?.request // => the number the host echoes in its answer
    */
-  const filesRequestFor = (studyId: string): typeof filesRequest =>
-    filesRequest?.studyId === studyId ? filesRequest : undefined
+  const filesRequestFor = (target: RemovalTarget): typeof filesRequest =>
+    sameRemovalTarget(filesRequest, target) ? filesRequest : undefined
   /**
    * Says whether a removal state of the host answers one request of this pane: it echoes the request's number for the request's entry. Read by {@link takeFilesRefusalIn}.
    * @param answer - The removal state of the current Study message.
    * @param request - This pane's request.
-   * @example answersFilesRequest(message.studyRemoval, request) // => false for the answer to another pane's request
    */
   const answersFilesRequest = (
     answer: StudyRemovalView,
     request: NonNullable<typeof filesRequest>,
   ): boolean =>
-    answer.request === request.request && answer.studyId === request.studyId
+    answer.request === request.request &&
+    answer.studyId === request.studyId &&
+    answer.profile === request.profile
   /**
    * Keeps the sentence of the host's refusal with the request it answers; called by {@link settleFilesRequest} for a request no files arrived for.
    * A removal state that echoes the request's number without the entry's files is the host's refusal. It is kept here because the state itself is replaced by the answer to the next pane's request; a state that answers another request changes nothing.
    * @param message - The current Study message.
    * @param request - This pane's request.
-   * @example takeFilesRefusalIn(message, request)
    */
   const takeFilesRefusalIn = (
     message: StudyViewMessage,
@@ -2322,18 +2430,17 @@ function studyClient(
   }
   /**
    * Takes the host's answer to this pane's request for one entry's files in; called by {@link followStudyFiles} before it decides whether to ask.
-   * The files are read by study, so their arrival ends the request whichever pane asked; else the host's refusal of this request is kept ({@link takeFilesRefusalIn}).
+   * The files are read by study (profile-scoped for non-browser replays), so their arrival ends the request whichever pane asked; else the host's refusal of this request is kept ({@link takeFilesRefusalIn}).
    * @param message - The current Study message.
-   * @param studyId - The entry the disclosure is offered for.
-   * @example settleFilesRequest(message, entry.id)
+   * @param target - The entry the disclosure is offered for.
    */
   const settleFilesRequest = (
     message: StudyViewMessage,
-    studyId: string,
+    target: RemovalTarget,
   ): void => {
-    const request = filesRequestFor(studyId)
+    const request = filesRequestFor(target)
     if (!request) return
-    if (message.studyFiles?.[studyId]) {
+    if (message.studyFiles?.[studyFilesKey(target)]) {
       filesRequest = undefined
       return
     }
@@ -2341,24 +2448,21 @@ function studyClient(
   }
   /**
    * Gives the sentence the host refused this pane's request for one entry's files with; read by {@link studyFilesView} and {@link awaitsOrHasFilesAnswer}.
-   * @param studyId - The entry the disclosure is offered for.
+   * @param target - The entry the disclosure is offered for.
    * @returns The kept sentence, or `undefined` while the pane has no refusal for that entry.
-   * @example filesRefusalFor(entry.id) // => "Stop the run before removing its study's files by hand."
    */
-  const filesRefusalFor = (studyId: string): string | undefined =>
-    filesRequestFor(studyId)?.refusal
+  const filesRefusalFor = (target: RemovalTarget): string | undefined =>
+    filesRequestFor(target)?.refusal
   /**
    * Says whether this pane's request for one entry's files is still open: it was sent under the current Study message's revision and has no answer. Read by {@link awaitsOrHasFilesAnswer}.
-   * A request sent under an earlier revision no longer counts as open, so the pane asks again. The host answers a request the pane sent by itself whatever its revision (a window without a Trash), but a request the learner made on a view the host has since left is refused with a line and never answered, and the pane cannot tell which of the two happened to its request; a second listing costs little, a request that is never answered would leave the disclosure at "Listing this study's files…".
    * @param message - The current Study message.
-   * @param studyId - The entry the disclosure is offered for.
-   * @example isFilesRequestOpen(message, entry.id) // => true right after the learner opened the disclosure
+   * @param target - The entry the disclosure is offered for.
    */
   const isFilesRequestOpen = (
     message: StudyViewMessage,
-    studyId: string,
+    target: RemovalTarget,
   ): boolean => {
-    const request = filesRequestFor(studyId)
+    const request = filesRequestFor(target)
     return (
       request !== undefined &&
       request.refusal === undefined &&
@@ -2368,40 +2472,38 @@ function studyClient(
   /**
    * Says whether nothing is to be asked for one entry's files: the host listed them, refused this pane's request, or still owes its answer. Read by {@link followStudyFiles}.
    * @param message - The current Study message.
-   * @param studyId - The entry the disclosure is offered for.
-   * @example awaitsOrHasFilesAnswer(message, entry.id) // => false after Retry storage / refresh made the host forget its list
+   * @param target - The entry the disclosure is offered for.
    */
   const awaitsOrHasFilesAnswer = (
     message: StudyViewMessage,
-    studyId: string,
+    target: RemovalTarget,
   ): boolean =>
-    Boolean(message.studyFiles?.[studyId]) ||
-    filesRefusalFor(studyId) !== undefined ||
-    isFilesRequestOpen(message, studyId)
+    Boolean(message.studyFiles?.[studyFilesKey(target)]) ||
+    filesRefusalFor(target) !== undefined ||
+    isFilesRequestOpen(message, target)
   /**
-   * Follows the files of the entry an open "Remove by hand" disclosure is offered for: takes the host's answer in, and asks the host, which names a study's files only in its answer to a delete request, when the pane has neither an answer nor an open request. Called by {@link showStudyFiles} on every Study message while the disclosure is open, and when the learner opens it; never for a study that was only chosen.
-   * So nothing is asked twice while an answer is owed, a refusal stands until the learner opens the disclosure again or presses Retry storage / refresh in it, and a list the host forgot (Retry storage / refresh) is asked for again, also when the host's revision did not change.
-   * A request the pane sends by itself is marked `unprompted`: it can reach the host after the host rendered again, and the host answers a marked request without the line it tells a learner who pressed a control on a view that has changed.
+   * Follows the files of the entry an open "Remove by hand" disclosure is offered for: takes the host's answer in, and asks the host, which names a study's files only in its answer to a delete request, when the pane has neither an answer nor an open request.
    * @param message - The current Study message.
-   * @param studyId - The entry the disclosure is offered for.
+   * @param target - The entry the disclosure is offered for.
    * @param isAskedByLearner - Whether the learner asked by opening the disclosure; a Study message that makes the pane ask is no such request.
-   * @example followStudyFiles(message, entry.id, false)
    */
   const followStudyFiles = (
     message: StudyViewMessage,
-    studyId: string,
+    target: RemovalTarget,
     isAskedByLearner: boolean,
   ): void => {
-    settleFilesRequest(message, studyId)
-    if (awaitsOrHasFilesAnswer(message, studyId)) return
+    settleFilesRequest(message, target)
+    if (awaitsOrHasFilesAnswer(message, target)) return
     filesRequest = {
-      studyId,
+      studyId: target.studyId,
+      profile: target.profile,
       request: ++removalRequestCount,
       revision: message.revision,
     }
     send({
       type: 'delete-study',
-      studyId,
+      studyId: target.studyId,
+      ...(target.profile ? { profile: target.profile } : {}),
       removalRequest: filesRequest.request,
       ...(isAskedByLearner ? {} : { unprompted: true }),
     })
@@ -2423,21 +2525,14 @@ function studyClient(
   }
   /**
    * Says what the "Remove by hand" disclosure holds for one entry, from what the host answered so far; read by {@link showStudyFilesAnswer}.
-   * The files are read by study, not from the removal state, which answers one pane's request at a time.
    * @param message - The current Study message.
-   * @param studyId - The entry the disclosure is offered for.
-   * @returns
-   * - The host listed files: the sentence that says to remove them, the paths, Retry
-   * - The host listed no file: the sentence that none is left, no path, Retry
-   * - The host refused this pane's request ({@link filesRefusalFor}): its sentence as a refusal, no path, Retry
-   * - Otherwise: the listing sentence, no path, no Retry
-   * @example studyFilesView(message, entry.id) // => { note: "Listing this study's files…", isRefusal: false, files: [], offersRetry: false }
+   * @param target - The entry the disclosure is offered for.
    */
   const studyFilesView = (
     message: StudyViewMessage,
-    studyId: string,
+    target: RemovalTarget,
   ): StudyFilesView => {
-    const files = message.studyFiles?.[studyId]
+    const files = message.studyFiles?.[studyFilesKey(target)]
     if (files)
       return {
         note: files.length
@@ -2447,7 +2542,7 @@ function studyClient(
         files,
         offersRetry: true,
       }
-    const refusal = filesRefusalFor(studyId)
+    const refusal = filesRefusalFor(target)
     return {
       note: refusal ?? options.studyFiles.listing,
       isRefusal: refusal !== undefined,
@@ -2458,7 +2553,7 @@ function studyClient(
   /**
    * Writes what the "Remove by hand" disclosure holds: the sentence of its state, the listed paths, Copy paths beside paths only and Retry storage / refresh once the host answered. Called by {@link showStudyFilesAnswer} for an open disclosure and by {@link emptyStudyFiles} for a closed one.
    * @param view - What the disclosure holds.
-   * @example fillStudyFiles(studyFilesView(message, entry.id))
+   * @example fillStudyFiles(studyFilesView(message, target))
    */
   const fillStudyFiles = (view: StudyFilesView): void => {
     text('study-files-note', view.note)
@@ -2478,13 +2573,12 @@ function studyClient(
   /**
    * Fills the open "Remove by hand" disclosure for one entry from what the host answered so far; called by {@link showStudyFiles} on every Study message while the disclosure is open, and when the learner opens it.
    * @param message - The current Study message.
-   * @param studyId - The entry the disclosure is offered for.
-   * @example showStudyFilesAnswer(message, entry.id)
+   * @param target - The entry the disclosure is offered for.
    */
   const showStudyFilesAnswer = (
     message: StudyViewMessage,
-    studyId: string,
-  ): void => fillStudyFiles(studyFilesView(message, studyId))
+    target: RemovalTarget,
+  ): void => fillStudyFiles(studyFilesView(message, target))
   /**
    * Empties the "Remove by hand" disclosure while it is closed; called when the learner closes it, and by {@link showStudyFiles} on every Study message while it is closed (also the one under which it was handed to another entry).
    * A closed disclosure renders nothing of what it holds, and its note is a status region: a sentence written while it is closed would enter the page together with the region when the learner opens it. The note therefore gets its sentence only after the disclosure opened, as a change of a region that exists, and no path of an earlier look is shown for a moment.
@@ -2519,7 +2613,10 @@ function studyClient(
    */
   const showStudyFilesCopied = (answer: StudyFilesCopied): void => {
     if (
-      answer.studyId !== filesDisclosureStudyId ||
+      !sameRemovalTarget(filesDisclosureTarget, {
+        studyId: answer.studyId,
+        profile: answer.profile,
+      }) ||
       !element('study-files').hasAttribute('open')
     )
       return
@@ -2553,28 +2650,29 @@ function studyClient(
     if (!focusedBefore || focusedBefore.checkVisibility()) return
     moveFocusOf(focusedBefore, savedStudiesFocusTarget)
   }
-  /** Names the entry the "Remove by hand" disclosure is offered for: the chosen entry of a window without a Trash that no reason keeps from being removed. Read by {@link showStudyFiles}. @example filesOfferedFor(message, entry, '') // => entry.id in a WSL remote window */
+  /** Names the entry the "Remove by hand" disclosure is offered for: the chosen entry of a window without a Trash that no reason keeps from being removed. Read by {@link showStudyFiles}. */
   const filesOfferedFor = (
     message: StudyViewMessage,
     chosen: SavedStudyEntry | undefined,
     reason: string,
-  ): string | undefined =>
-    message.removalWithoutTrash && chosen && !reason ? chosen.id : undefined
+  ): RemovalTarget | undefined =>
+    message.removalWithoutTrash && chosen && !reason
+      ? { studyId: chosen.id, profile: nodeProfileOf(chosen) }
+      : undefined
   /**
    * Hands the "Remove by hand" disclosure over to another entry, or to none: it closes, its copy confirmation is cleared, and the keyboard focus of a control that left with it stays in Saved studies. Called by {@link showStudyFiles} on every render; an unchanged entry changes nothing.
    * @param offeredFor - The entry the disclosure is offered for now, if any.
-   * @example offerStudyFilesFor(undefined) // the disclosure is closed and hidden
    */
-  const offerStudyFilesFor = (offeredFor: string | undefined): void => {
+  const offerStudyFilesFor = (offeredFor: RemovalTarget | undefined): void => {
     const disclosure = element('study-files'),
       focusedBefore = focusedInStudyFiles()
-    if (offeredFor !== filesDisclosureStudyId) {
+    if (!sameRemovalTarget(offeredFor, filesDisclosureTarget)) {
       disclosure.removeAttribute('open')
       showCopyOutcome('', false)
       // A request for the entry before is nobody's any more; its answer, if it still comes, names another entry.
       filesRequest = undefined
     }
-    filesDisclosureStudyId = offeredFor
+    filesDisclosureTarget = offeredFor
     disclosure.hidden = !offeredFor
     keepFocusInSavedStudies(focusedBefore)
   }
@@ -2584,7 +2682,6 @@ function studyClient(
    * @param message - The current Study message.
    * @param chosen - The entry chosen in the list, if any.
    * @param reason - Why the entry cannot be removed now; empty when it can.
-   * @example showStudyFiles(message, entry, '')
    */
   const showStudyFiles = (
     message: StudyViewMessage,
@@ -2655,8 +2752,7 @@ function studyClient(
    */
   const renderStudyRemoval = (message: StudyViewMessage): void => {
     leaveRemovalStatusToAskingPane(message)
-    const chosenId = chosenStudyId(),
-      chosen = message.studies.find((study) => study.id === chosenId),
+    const chosen = chosenStudy(message),
       inProgress = removalInProgress(message.studyRemoval),
       reason = removalReason(message, chosen, inProgress),
       shownRemoval = visibleRemoval(message.studyRemoval)
@@ -5430,14 +5526,12 @@ function studyClient(
           ...message.studies.map((study) => {
             const option = document.createElement('option')
             option.value = study.id
+            option.dataset.studyProfile = study.profile ?? ''
+            option.dataset.studyFormat = study.format
             option.textContent = studyLabel(
               study,
               studyKindLabel(study, message.profiles),
             )
-            // A configured study that cannot be opened can still be chosen for deletion; a Node test history cannot be deleted here.
-            option.disabled =
-              study.metadata === 'unavailable' &&
-              study.format === 'node-test-history'
             return option
           }),
         ]
@@ -5445,7 +5539,11 @@ function studyClient(
       // An entry that cannot be opened stays chosen until the learner chooses another or it leaves the list.
       if (
         unopenableChoice &&
-        !message.studies.some((study) => study.id === unopenableChoice)
+        !message.studies.some(
+          (study) =>
+            study.id === unopenableChoice?.studyId &&
+            nodeProfileOf(study) === unopenableChoice?.profile,
+        )
       )
         unopenableChoice = undefined
       followOpeningChoice(message)

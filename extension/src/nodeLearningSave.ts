@@ -81,9 +81,24 @@ const NOTHING_RECORDED =
  */
 export class NodeLearningSave {
   private readonly states = new Map<string, SaveState>()
+  private readonly removed = new Set<string>()
   private readonly saves = new SaveSerializer()
 
   constructor(private readonly host: NodeLearningSaveHost) {}
+
+  /**
+   * Retires any Save/Open-replay status receipt for a test replay removed from Saved studies so the status bar never offers Open replay or Save for a deleted history.
+   * Triggered by `StudyWorkspace` immediately after the history folder is renamed out of listing (even if system Trash later refuses the staged directory).
+   * @param studyId - Study id of the removed test replay.
+   * @example save.invalidate(studyId)
+   */
+  // Called through StudyWorkspace's profileSaves table by profile key, which static member analysis cannot trace to this class.
+  // fallow-ignore-next-line unused-class-member
+  invalidate(studyId: string): void {
+    this.states.delete(studyId)
+    this.removed.add(studyId)
+    this.host.changed()
+  }
 
   /**
    * Gives what the status item shows for a test run: preparing before its first stop, the stops reached while it runs, finished after Stop, then the state of its Save; called by the Study workspace each time it publishes.
@@ -97,6 +112,7 @@ export class NodeLearningSave {
     if (!service || record.profile !== NODE_TEST_PROFILE) return undefined
     if (recordedNothing(record)) return undefined
     const studyId = `${service.instanceId}_${record.id}`
+    if (this.removed.has(studyId)) return undefined
     const state = this.currentState(studyId, record)
     if (state) return this.itemOfState(studyId, state)
     if (record.nodeHistoryStatus === 'failed')
@@ -144,7 +160,11 @@ export class NodeLearningSave {
       return Promise.resolve()
     }
     // The item is not shown for such a run; the command is refused as for a browser run without a recording.
-    if (recordedNothing(record)) throw new Error(NOTHING_RECORDED)
+    if (
+      recordedNothing(record) ||
+      this.removed.has(`${service.instanceId}_${record.id}`)
+    )
+      throw new Error(NOTHING_RECORDED)
     return this.saves.runFor(
       service,
       record,

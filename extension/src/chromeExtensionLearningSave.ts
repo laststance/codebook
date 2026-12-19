@@ -138,6 +138,7 @@ export class ChromeExtensionLearningSave extends ProfileLearningSave<
     const service = this.host.service()
     if (!service || record.profile !== this.kind.profile) return undefined
     const studyId = `${service.instanceId}_${record.id}`
+    if (this.isRemoved(studyId)) return undefined
     return {
       ...describeExtensionStatus(
         runText,

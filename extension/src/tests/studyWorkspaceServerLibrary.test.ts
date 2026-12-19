@@ -156,8 +156,8 @@ test('a server replay stopped before its answer lists its first reason and the c
   }
 })
 
-// protects=a server replay cannot be deleted from Saved studies, as a test replay cannot, and the refusal says server replay; fails_when=the delete request moves its files to the Trash or answers with the test words; no_claim=deletion of a test replay
-test('deleting a server replay is refused in server words and moves nothing to the Trash', async () => {
+// protects=a server replay can be deleted from Saved studies with server-profile dialog wording, moving its files to the Trash and unlisting it; fails_when=the old refusal stays, the dialog mislabels stops/frames, or the server history stays listed; no_claim=the editor's real Trash
+test('deleting a server replay confirms in server words, moves it to the Trash and unlists it', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
@@ -165,6 +165,7 @@ test('deleting a server replay is refused in server words and moves nothing to t
       workspaceKey: harness.service.nodeHistoryStore!.workspaceKey,
     })
     await harness.reader.action('retry')
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
 
     // Act
     await readerSeams(harness).receive(
@@ -172,21 +173,39 @@ test('deleting a server replay is refused in server words and moves nothing to t
         type: 'delete-study',
         revision: harness.reader.inspect().view!.revision,
         studyId: header.studyId,
+        profile: 'node-server',
       },
       'context',
     )
 
     // Assert
-    assert.deepEqual(
-      structuredClone(harness.reader.inspect().view!.studyRemoval),
-      {
-        status: 'refused',
-        studyId: header.studyId,
-        text: 'Server replays cannot be deleted here yet.',
-      },
+    const view = harness.reader.inspect().view!
+    assert.equal(harness.warningDialogs.length, 1)
+    assert.equal(
+      harness.warningDialogs[0]?.title,
+      'Move this saved study to the Trash?',
     )
-    assert.deepEqual(harness.trashMoves, [])
-    assert.deepEqual(harness.warningDialogs, [])
+    const dialogOptions = harness.warningDialogs[0]?.options
+    assert.equal(
+      typeof dialogOptions === 'object' &&
+        dialogOptions !== null &&
+        'detail' in dialogOptions &&
+        typeof dialogOptions.detail === 'string' &&
+        dialogOptions.detail.includes('stops and output'),
+      true,
+    )
+    assert.deepEqual(structuredClone(view.studyRemoval), {
+      status: 'moved',
+      studyId: header.studyId,
+      profile: 'node-server',
+      text: 'Server replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+    })
+    assert.equal(harness.trashMoves.length, 1)
+    assert.equal(
+      harness.trashMoves[0]?.path.includes('removed-histories.v1'),
+      true,
+    )
+    assert.equal(rowOf(harness, header.studyId), undefined)
   } finally {
     await harness.close()
   }

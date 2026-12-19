@@ -851,7 +851,8 @@ export const UNSAVED_STUDY_HANDED_OVER_REASON =
 // Why a saved study cannot be removed right now; the Study pane shows them beside its button and the host repeats them when it refuses.
 export const STUDY_REMOVAL_REFUSALS = {
   nothingChosen: 'Choose a saved study to delete.',
-  nodeHistory: 'Test replays cannot be deleted here yet.',
+  ambiguousStudyId:
+    'More than one saved study shares this id; choose the exact entry to delete.',
   runNotStopped: 'Stop the run before deleting its study.',
   recordingOpen:
     'Choose Overview or Live to leave Recording before deleting this study.',
@@ -867,8 +868,8 @@ export const STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH: Record<
 > = {
   nothingChosen:
     'This window has no Trash, so Codebook cannot delete a saved study here. Choose a saved study, then open Remove by hand to list its files.',
-  nodeHistory:
-    'Codebook cannot list the files of a test replay for removal by hand yet.',
+  ambiguousStudyId:
+    'More than one saved study shares this id; choose the exact entry to list its files.',
   runNotStopped: "Stop the run before removing its study's files by hand.",
   recordingOpen:
     "Choose Overview or Live to leave Recording before removing this study's files by hand.",
@@ -877,30 +878,6 @@ export const STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH: Record<
   newerFormat:
     'This study was saved by a newer Codebook and is kept as it is. Update the extension to list its files for removal by hand.',
 }
-/** Why a server replay cannot be removed from Saved studies, as a window with a Trash and one without word it; a test replay's sentences are {@link STUDY_REMOVAL_REFUSALS}'s `nodeHistory`. */
-export const STUDY_REMOVAL_SERVER_HISTORY_REFUSAL = {
-  withTrash: 'Server replays cannot be deleted here yet.',
-  withoutTrash:
-    'Codebook cannot list the files of a server replay for removal by hand yet.',
-} as const
-/** What Saved studies answers a removal request for a script replay with, in the same two window kinds, as a server replay's refusal does. */
-export const STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL = {
-  withTrash: 'Script replays cannot be deleted here yet.',
-  withoutTrash:
-    'Codebook cannot list the files of a script replay for removal by hand yet.',
-} as const
-/** What Saved studies answers a removal request for a Rust test replay with, in the same two window kinds, as a script replay's refusal does. */
-export const STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL = {
-  withTrash: 'Rust test replays cannot be deleted here yet.',
-  withoutTrash:
-    'Codebook cannot list the files of a Rust test replay for removal by hand yet.',
-} as const
-/** What Saved studies answers a removal request for a Rust binary replay with, in the same two window kinds, as a Rust test replay's refusal does. */
-export const STUDY_REMOVAL_RUST_BIN_HISTORY_REFUSAL = {
-  withTrash: 'Rust binary replays cannot be deleted here yet.',
-  withoutTrash:
-    'Codebook cannot list the files of a Rust binary replay for removal by hand yet.',
-} as const
 /** What Saved studies answers a request for a study's files with in a window without a Trash; the "Remove by hand" disclosure shows it above the files the answer lists, and the reader deletes nothing itself. */
 export const STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE =
   'This window has no Trash, so Codebook cannot delete a saved study here. Remove these files by hand, then press Retry storage / refresh.'
@@ -4282,19 +4259,6 @@ export const EXTENSION_HISTORY_REASON_CODES = {
 export const EXTENSION_REPLAY_FRAME_CACHE_SIZE = 8
 /** The folder under the learning directory a removed history's folder is renamed into before it goes to the Trash; no listing or count scans it, so the rename is the removal's one atomic step. */
 export const NODE_HISTORY_REMOVAL_DIRECTORY = 'removed-histories.v1'
-/** Why an Extension replay cannot be removed from Saved studies right now, as the history store's removal and the Study workspace word it; nothing was deleted in any of these cases. */
-export const STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS = {
-  recording: 'Stop the run before deleting its Extension replay.',
-  open: 'Choose Overview or Live to leave the Extension replay before deleting it.',
-  saving: 'Wait for the Extension replay to finish saving before deleting it.',
-  unknown: 'This Extension replay is no longer listed.',
-  unsupported: 'Codebook cannot delete this replay here yet.',
-  renameFailed:
-    'The Extension replay could not be moved out of Saved studies. Nothing was deleted.',
-} as const
-/** What Saved studies says when the Trash refused the folder of a removed Extension replay: the replay is no longer listed, and its files stay in the folder the line names after this sentence. */
-export const STUDY_REMOVAL_EXTENSION_HISTORY_TRASH_REFUSED =
-  'The Extension replay left Saved studies, but the Trash refused its files. Delete this folder by hand:'
 /** What a listing says of a chrome-extension history one of whose entries names a context this build does not know. */
 export const EXTENSION_HISTORY_FORMAT_NEWER_TEXT =
   'Recorded by a newer Codebook; update Codebook to open it.'

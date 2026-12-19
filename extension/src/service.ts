@@ -662,6 +662,8 @@ interface StudyRecordState {
     reason?: string
   }
   historyExcluded?: HistoryExclusion
+  /** `true` only when the run did not start because the shared study library was full or `codebook.savedStudyLimit` was invalid; never set for unrelated admission or preparation refusals such as `PRESENTATION_UNAVAILABLE`. */
+  refusedForCapacity?: boolean
   /** Counts the {@link StudyService.withEvidenceHeld} calls in progress while the reader moves this run's saved study, so no explanation is written into the evidence directory on its way to the Trash until the last one ends. */
   evidenceHolds?: number
   recording?: RecordingWriter
@@ -6460,7 +6462,8 @@ export class StudyService {
           })
           .catch((error: unknown) => {
             // A full storage is a typed refusal the learner can remedy, worded as the study library's is (D7, F93).
-            if (error instanceof SavedStudyStorageFullError)
+            if (error instanceof SavedStudyStorageFullError) {
+              record.refusedForCapacity = true
               throw new StudyError(
                 'PREREQUISITE_MISSING',
                 fullLibraryMessage(
@@ -6469,6 +6472,9 @@ export class StudyService {
                   this.removalAvailability,
                 ),
               )
+            }
+            if (thrownMessage(error) === INVALID_SAVED_STUDY_LIMIT_MESSAGE)
+              record.refusedForCapacity = true
             throw error
           })
         record.nodeHistoryStatus = 'recording'
@@ -6957,6 +6963,7 @@ export class StudyService {
       },
     )
     record.historyExcluded = refusal ? 'refused-at-admission' : undefined
+    record.refusedForCapacity = refusal ? true : undefined
     if (refusal) throw new StudyError('PREREQUISITE_MISSING', refusal)
   }
 
@@ -6975,6 +6982,7 @@ export class StudyService {
     const refusal = await this.studyRefusal(recordings, record).catch(
       () => undefined,
     )
+    if (refusal) record.refusedForCapacity = true
     return refusal ? 'refused-at-admission' : undefined
   }
 

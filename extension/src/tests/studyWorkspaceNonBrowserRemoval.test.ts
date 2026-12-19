@@ -1,0 +1,735 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { before, test } from 'node:test'
+
+import {
+  NODE_TEST_PROFILE,
+  REPOSITORY_BROWSER_PROFILE as PROFILE_ID,
+} from '../constants'
+import type { NodeHistoryProfile } from '../nodeHistoryRepository'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+
+import {
+  readerSeams,
+  recordedReaderHarness,
+  saveOneStopNodeHistory,
+  workspaceHarness,
+} from './studyWorkspaceHarness'
+import { createConfiguredStudy } from './utils/createConfiguredStudy'
+import { runScriptHistory } from './utils/nodeScriptHistoryFixture'
+import { nodeServerHistoryHeader } from './utils/nodeServerHistoryFixture'
+import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
+import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
+import { realProcessStart } from './utils/realProcessStart'
+import { ROOT_MODE_EXECUTION_PLAN } from './utils/rootModeExecutionPlan'
+import { writeServerHistory } from './utils/sealedServerHistory'
+import {
+  openServerReplay,
+  repositoryOf,
+  type ServerWorkspaceHarness as Harness,
+} from './utils/serverWorkspaceHarness'
+import { startHistoryServerRun } from './utils/startHistoryServerRun'
+
+before(async () => {
+  await realProcessStart(process.pid)
+})
+
+/** Saves one configured browser study into the harness's library with a given timestamp. */
+async function saveBrowserStudy(harness: Harness, savedAt: string) {
+  const library = await harness.reader.learningStorage()
+  const study = createConfiguredStudy()
+  const runId = randomUUID()
+  for (const observation of study.observations)
+    observation.snapshotUri = observation.snapshotUri.replace(
+      study.runId,
+      runId,
+    )
+  study.workspaceKey = library.workspaceKey
+  study.runId = runId
+  study.id = `${study.instanceId}_${runId}`
+  study.savedAt = savedAt
+  await library.saveStudy(study)
+  await harness.reader.action('retry')
+  return study
+}
+
+/** Sends a `delete-study` message from the Study pane for one entry. */
+function requestRemoval(
+  harness: Harness,
+  studyId: string,
+  profile?: NodeHistoryProfile,
+): Promise<void> {
+  return readerSeams(harness).receive(
+    {
+      type: 'delete-study',
+      revision: harness.reader.inspect().view!.revision,
+      studyId,
+      ...(profile ? { profile } : {}),
+    },
+    'context',
+  )
+}
+
+/** Sends a `copy-study-files` message from the Study pane for one entry. */
+function requestCopyFiles(
+  harness: Harness,
+  studyId: string,
+  profile?: NodeHistoryProfile,
+): Promise<void> {
+  return readerSeams(harness).receive(
+    {
+      type: 'copy-study-files',
+      revision: harness.reader.inspect().view!.revision,
+      studyId,
+      ...(profile ? { profile } : {}),
+    },
+    'context',
+  )
+}
+
+// protects=deleting the currently open non-browser replay in a multi-replay library retires it and shows the nearest readable neighbour (non-browser or browser) cleanly; fails_when=the deleted replay stays selected, the neighbour is not shown, or the removal status line disappears; no_claim=the editor's real Trash
+test('deleting an open non-browser replay transitions cleanly to the nearest readable non-browser or browser neighbour', async () => {
+  // Arrange: an older browser study, a middle server replay, and a newest test replay.
+  const harness = await workspaceHarness()
+  try {
+    const browserStudy = await saveBrowserStudy(
+      harness,
+      '2026-10-01T00:00:01.000Z',
+    )
+    const serverReplay = await writeServerHistory(repositoryOf(harness), {
+      workspaceKey: harness.service.nodeHistoryStore!.workspaceKey,
+    })
+    const testHeader = {
+      ...nodeTestHistoryHeader(harness.service.nodeHistoryStore!.workspaceKey),
+      createdAt: '2026-10-29T00:00:01.000Z',
+    }
+    const testWriter = await harness.service.nodeHistoryStore!.start(testHeader)
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    await harness.reader.action('retry')
+    await openServerReplay(harness, testHeader.studyId)
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 1: delete the open test replay -> transitions to the nearest older server replay
+    await requestRemoval(harness, testHeader.studyId, 'node-test')
+    const afterFirstDelete = harness.reader.inspect().view!
+
+    // Act 2: delete the now-open server replay -> transitions to the browser study
+    await requestRemoval(harness, serverReplay.header.studyId, 'node-server')
+    const afterSecondDelete = harness.reader.inspect().view!
+
+    // Assert
+    assert.equal(
+      afterFirstDelete.nodeHistory?.header.studyId,
+      serverReplay.header.studyId,
+    )
+    assert.deepEqual(structuredClone(afterFirstDelete.studyRemoval), {
+      status: 'moved',
+      studyId: testHeader.studyId,
+      profile: 'node-test',
+      text: 'Test replay moved to the Trash. The library now holds 2 of 64 saved studies.',
+    })
+    assert.equal(afterSecondDelete.nodeHistory, undefined)
+    assert.equal(afterSecondDelete.model.selection.studyId, browserStudy.id)
+    assert.deepEqual(structuredClone(afterSecondDelete.studyRemoval), {
+      status: 'moved',
+      studyId: serverReplay.header.studyId,
+      profile: 'node-server',
+      text: 'Server replay moved to the Trash. The library now holds 1 of 64 saved studies.',
+    })
+    assert.equal(harness.trashMoves.length, 2)
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=an unavailable (corrupt) non-browser replay stays deletable in Trash windows and listable/copyable in WSL without opening it; fails_when=the unavailable replay is refused or its folder path is missing; no_claim=the editor's real Trash
+test('an unavailable non-browser replay can be deleted with Trash and listed and copied in WSL without opening it', async () => {
+  // Arrange (Trash window): a sealed test replay with a corrupt events.jsonl
+  const trashHarness = await workspaceHarness()
+  try {
+    const history = await saveOneStopNodeHistory(
+      trashHarness.service.nodeHistoryStore!,
+    )
+    await writeFile(
+      join(
+        trashHarness.service.nodeHistoryStore!.historyDirectory(
+          history.studyId,
+        ),
+        'events.jsonl',
+      ),
+      '{corrupt\n',
+    )
+    await trashHarness.reader.action('retry')
+    const listedBefore = trashHarness.reader
+      .inspect()
+      .view!.studies.find((entry) => entry.id === history.studyId)
+    trashHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act
+    await requestRemoval(trashHarness, history.studyId, 'node-test')
+    const viewAfter = trashHarness.reader.inspect().view!
+
+    // Assert
+    assert.equal(listedBefore?.metadata, 'unavailable')
+    assert.equal(listedBefore?.format, 'node-test-history')
+    assert.deepEqual(structuredClone(viewAfter.studyRemoval), {
+      status: 'moved',
+      studyId: history.studyId,
+      profile: 'node-test',
+      text: 'Test replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+    })
+    assert.equal(trashHarness.trashMoves.length, 1)
+    assert.equal(
+      viewAfter.studies.some((entry) => entry.id === history.studyId),
+      false,
+    )
+  } finally {
+    await trashHarness.close()
+  }
+
+  // Arrange (WSL window): an unavailable test replay whose folder path is listed and copied
+  const wslHarness = await workspaceHarness(true, false, 'wsl')
+  try {
+    const history = await saveOneStopNodeHistory(
+      wslHarness.service.nodeHistoryStore!,
+    )
+    const historyDirectory =
+      wslHarness.service.nodeHistoryStore!.historyDirectory(history.studyId)
+    await writeFile(join(historyDirectory, 'events.jsonl'), '{corrupt\n')
+    await wslHarness.reader.action('retry')
+
+    // Act
+    await requestRemoval(wslHarness, history.studyId, 'node-test')
+    await requestCopyFiles(wslHarness, history.studyId, 'node-test')
+    const viewAfter = wslHarness.reader.inspect().view!
+
+    // Assert
+    assert.deepEqual(
+      structuredClone(viewAfter.studyFiles?.[`node-test:${history.studyId}`]),
+      [historyDirectory],
+    )
+    assert.deepEqual(wslHarness.clipboardTexts, [historyDirectory])
+    assert.deepEqual(wslHarness.trashMoves, [])
+  } finally {
+    await wslHarness.close()
+  }
+})
+
+// protects=duplicate studyIds across two non-browser stores refuse omitted-profile requests as ambiguous while explicit profile deletes or lists only that profile; fails_when=omitting profile silently deletes one store or explicit profile deletes the wrong store; no_claim=how duplicate ids occur in the field
+test('duplicate studyIds across two profiles refuse omitted-profile requests and target only the chosen profile when profile is sent', async () => {
+  // Arrange: node-test and node-server histories sharing the same studyId
+  const harness = await workspaceHarness()
+  try {
+    const workspaceKey = harness.service.nodeHistoryStore!.workspaceKey
+    const testHeader = nodeTestHistoryHeader(workspaceKey)
+    const serverHeader = {
+      ...nodeServerHistoryHeader(workspaceKey),
+      studyId: testHeader.studyId,
+      instanceId: testHeader.instanceId,
+      runId: testHeader.runId,
+    }
+    const testWriter =
+      await repositoryOf(harness).testHistories.start(testHeader)
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    const serverWriter =
+      await repositoryOf(harness).serverHistories.start(serverHeader)
+    await serverWriter.appendRequest({
+      elapsedMs: 1,
+      attempt: 1,
+      method: 'POST',
+      path: '/api/items',
+      bodyBytes: 14,
+    })
+    await serverWriter.appendOutput({
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await serverWriter.seal({ elapsedMs: 20, reason: 'stopped' })
+    await harness.reader.action('retry')
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act 1: omitted profile -> refused as ambiguous, nothing moves
+    await requestRemoval(harness, testHeader.studyId)
+    const ambiguous = structuredClone(
+      harness.reader.inspect().view!.studyRemoval,
+    )
+    const dialogsAfterAmbiguous = harness.warningDialogs.length
+
+    // Act 2: explicit profile 'node-test' -> deletes only node-test, leaves node-server intact
+    await requestRemoval(harness, testHeader.studyId, 'node-test')
+    const afterExplicit = harness.reader.inspect().view!
+
+    // Assert
+    assert.deepEqual(ambiguous, {
+      status: 'refused',
+      studyId: testHeader.studyId,
+      text: 'More than one saved study shares this id; choose the exact entry to delete.',
+    })
+    assert.equal(dialogsAfterAmbiguous, 0)
+    assert.deepEqual(structuredClone(afterExplicit.studyRemoval), {
+      status: 'moved',
+      studyId: testHeader.studyId,
+      profile: 'node-test',
+      text: 'Test replay moved to the Trash. The library now holds 1 of 64 saved studies.',
+    })
+    assert.equal(
+      repositoryOf(harness).testHistories.holdsHistoryFolder(
+        testHeader.studyId,
+      ),
+      false,
+    )
+    assert.equal(
+      repositoryOf(harness).serverHistories.holdsHistoryFolder(
+        testHeader.studyId,
+      ),
+      true,
+    )
+  } finally {
+    await harness.close()
+  }
+
+  // Arrange (WSL): same duplicate studyId across two profiles
+  const wslHarness = await workspaceHarness(true, false, 'wsl')
+  try {
+    const workspaceKey = wslHarness.service.nodeHistoryStore!.workspaceKey
+    const testHeader = nodeTestHistoryHeader(workspaceKey)
+    const serverHeader = {
+      ...nodeServerHistoryHeader(workspaceKey),
+      studyId: testHeader.studyId,
+      instanceId: testHeader.instanceId,
+      runId: testHeader.runId,
+    }
+    const testWriter =
+      await repositoryOf(wslHarness).testHistories.start(testHeader)
+    await testWriter.appendOutput({
+      sequence: 1,
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await testWriter.finish('partial')
+    const serverWriter =
+      await repositoryOf(wslHarness).serverHistories.start(serverHeader)
+    await serverWriter.appendRequest({
+      elapsedMs: 1,
+      attempt: 1,
+      method: 'POST',
+      path: '/api/items',
+      bodyBytes: 14,
+    })
+    await serverWriter.appendOutput({
+      elapsedMs: 10,
+      channel: 'stdout',
+      text: 'ok\n',
+    })
+    await serverWriter.seal({ elapsedMs: 20, reason: 'stopped' })
+    await wslHarness.reader.action('retry')
+
+    // Act
+    await requestRemoval(wslHarness, testHeader.studyId)
+    const wslAmbiguous = structuredClone(
+      wslHarness.reader.inspect().view!.studyRemoval,
+    )
+    await requestRemoval(wslHarness, testHeader.studyId, 'node-server')
+    await requestCopyFiles(wslHarness, testHeader.studyId, 'node-server')
+    const serverDir = repositoryOf(wslHarness).serverHistories.historyDirectory(
+      testHeader.studyId,
+    )
+
+    // Assert
+    assert.deepEqual(wslAmbiguous, {
+      status: 'refused',
+      studyId: testHeader.studyId,
+      text: 'More than one saved study shares this id; choose the exact entry to list its files.',
+    })
+    assert.deepEqual(
+      structuredClone(
+        wslHarness.reader.inspect().view!.studyFiles?.[
+          `node-server:${testHeader.studyId}`
+        ],
+      ),
+      [serverDir],
+    )
+    assert.deepEqual(wslHarness.clipboardTexts, [serverDir])
+  } finally {
+    await wslHarness.close()
+  }
+})
+
+// protects=deleting a saved non-browser replay immediately invalidates its Save/Open-replay status-bar receipt (including when Trash refuses the staged folder) and Retry storage/refresh invalidates hand-removed replays in WSL; fails_when=a stale "Open replay" status-bar item stays visible after deletion; no_claim=the real VS Code status bar UI
+test('deleting a saved non-browser replay immediately clears its Open replay status receipt even if Trash refuses, and Retry clears hand-removed receipts', async (context) => {
+  // Arrange (Trash refusal after rename): start a real server run, stop & save its learning replay through saveLearningReplay(), verify Open replay status item appears.
+  const harness = await workspaceHarness()
+  try {
+    const { record, run } = await startHistoryServerRun(harness, context, {
+      repository: repositoryOf(harness),
+    })
+    await run.sendRequest('req-trash')
+    run.pauseAt(0, { id: '1' })
+    run.respond({ status: 201, body: '{}' })
+    await harness.service.stop({
+      instanceId: harness.service.instanceId,
+      runId: record.id,
+    })
+    const studyId = `${harness.service.instanceId}_${record.id}`
+    await harness.reader.saveLearningReplay(studyId)
+    await harness.reader.action('retry')
+    const itemBefore = harness.saveStatus.command
+    const itemBeforeCommand =
+      typeof itemBefore === 'string'
+        ? itemBefore
+        : itemBefore &&
+            typeof itemBefore === 'object' &&
+            'command' in itemBefore
+          ? itemBefore.command
+          : undefined
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+    harness.rejectTrashMoves(() => true)
+
+    // Act: remove the replay even though Trash refuses the staged folder
+    await requestRemoval(harness, studyId, 'node-server')
+    const itemAfter = harness.reader['nodeServerLearningSave'].item(record)
+
+    // Assert
+    assert.equal(itemBeforeCommand, 'codebook.openLearningReplay')
+    assert.equal(itemAfter, undefined)
+    assert.equal(harness.saveStatus.visible, false)
+    assert.equal(harness.reader.inspect().view?.studyRemoval?.status, 'failed')
+  } finally {
+    await harness.close()
+  }
+
+  // Arrange (WSL hand-removal): a saved server replay whose folder is removed on disk before Retry storage / refresh
+  const wslHarness = await workspaceHarness(true, false, 'wsl')
+  try {
+    const { record, run } = await startHistoryServerRun(wslHarness, context, {
+      repository: repositoryOf(wslHarness),
+    })
+    await run.sendRequest('req-wsl')
+    run.pauseAt(0, { id: '2' })
+    run.respond({ status: 201, body: '{}' })
+    await wslHarness.service.stop({
+      instanceId: wslHarness.service.instanceId,
+      runId: record.id,
+    })
+    const studyId = `${wslHarness.service.instanceId}_${record.id}`
+    await wslHarness.reader.saveLearningReplay(studyId)
+    await wslHarness.reader.action('retry')
+    const beforeHandRemove = wslHarness.saveStatus.command
+    const beforeHandRemoveCommand =
+      typeof beforeHandRemove === 'string'
+        ? beforeHandRemove
+        : beforeHandRemove &&
+            typeof beforeHandRemove === 'object' &&
+            'command' in beforeHandRemove
+          ? beforeHandRemove.command
+          : undefined
+    const serverDir =
+      repositoryOf(wslHarness).serverHistories.historyDirectory(studyId)
+
+    // Act: learner removes folder by hand, then presses Retry storage / refresh
+    await rm(serverDir, { recursive: true, force: true })
+    await wslHarness.reader.action('retry')
+    const afterRetry = wslHarness.reader['nodeServerLearningSave'].item(record)
+
+    // Assert
+    assert.equal(beforeHandRemoveCommand, 'codebook.openLearningReplay')
+    assert.equal(afterRetry, undefined)
+    assert.equal(wslHarness.saveStatus.visible, false)
+  } finally {
+    await wslHarness.close()
+  }
+})
+
+// protects=deleting a non-browser replay recovers combined capacity for both browser and non-browser capacity refusals, reports still-full counts accurately when still over limit, and never dismisses unrelated PRESENTATION_UNAVAILABLE refusals; fails_when=non-browser deletions do not count toward library room, do not retire a capacity refusal, or wrongly clear a non-capacity refusal; no_claim=the editor's Settings UI
+test('non-browser deletion recovers unified combined capacity for capacity refusals and never dismisses non-capacity refusals', async (context) => {
+  // 1. Browser run refused at combined capacity (1 browser + 1 node-test at limit 2) -> deleting node-test clears runRefusal
+  const browserRefusalHarness = await workspaceHarness()
+  try {
+    browserRefusalHarness.setSavedStudyCapacity(2)
+    await saveBrowserStudy(browserRefusalHarness, '2026-10-01T00:00:01.000Z')
+    const nodeHistory = await saveOneStopNodeHistory(
+      browserRefusalHarness.service.nodeHistoryStore!,
+    )
+    await browserRefusalHarness.reader.action('retry')
+    const receipt = browserRefusalHarness.service.start({
+      instanceId: browserRefusalHarness.service.instanceId,
+      profile: PROFILE_ID,
+      configuration: browserRefusalHarness.configuration,
+      key: randomUUID(),
+    })
+    const refusedRecord = browserRefusalHarness.service.record(receipt)
+    await refusedRecord.preparation
+    await readerSeams(browserRefusalHarness).refresh()
+    const refusalBefore =
+      browserRefusalHarness.reader.inspect().view?.runRefusal
+    browserRefusalHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act
+    await requestRemoval(
+      browserRefusalHarness,
+      nodeHistory.studyId,
+      'node-test',
+    )
+    const viewAfter = browserRefusalHarness.reader.inspect().view!
+
+    // Assert
+    assert.equal(refusedRecord.refusedForCapacity, true)
+    assert.ok(refusalBefore?.includes('Study library is full.'))
+    assert.equal(viewAfter.runRefusal, undefined)
+    assert.equal(
+      viewAfter.studyRemoval?.text,
+      'Test replay moved to the Trash. The library now holds 1 of 2 saved studies. Ask your editor agent to start the run again.',
+    )
+  } finally {
+    await browserRefusalHarness.close()
+  }
+
+  // 1b. node-test run refused at combined capacity (1 browser + 1 node-script at limit 2) -> deleting node-script clears runRefusal
+  const nodeTestRefusalHarness = await workspaceHarness()
+  try {
+    nodeTestRefusalHarness.setSavedStudyCapacity(2)
+    await saveBrowserStudy(nodeTestRefusalHarness, '2026-10-01T00:00:01.000Z')
+    const scriptRun = await runScriptHistory(
+      context,
+      {
+        declaredStops: 1,
+        hits: [0],
+        end: {
+          kind: 'exited',
+          exitCode: 0,
+          stopsReached: [0],
+          stopsNeverReached: [],
+        },
+      },
+      repositoryOf(nodeTestRefusalHarness),
+    )
+    const testFile = 'test("ok", () => {})\n'
+    await mkdir(join(nodeTestRefusalHarness.directory, 'src'), {
+      recursive: true,
+    })
+    await writeFile(
+      join(nodeTestRefusalHarness.directory, 'src/item.test.ts'),
+      testFile,
+    )
+    nodeTestRefusalHarness.service.environment.build.sourceHash = 'f'.repeat(64)
+    nodeTestRefusalHarness.service.environment.checkNodeTestFiles = async () =>
+      ROOT_MODE_EXECUTION_PLAN
+    nodeTestRefusalHarness.service.environment.createNodeTestRun = async () => {
+      throw new Error('must not launch when capacity is full')
+    }
+    await nodeTestRefusalHarness.reader.action('retry')
+    const receipt = nodeTestRefusalHarness.service.start({
+      instanceId: nodeTestRefusalHarness.service.instanceId,
+      profile: NODE_TEST_PROFILE,
+      key: randomUUID(),
+      configuration: {
+        version: 1,
+        adapter: 'vitest-node',
+        book: nodeTestRefusalHarness.configuration.book,
+        testFile: 'src/item.test.ts',
+        testTitles: ['ok'],
+        testHash: sha256(testFile),
+        source: nodeTestRefusalHarness.configuration.source,
+        inspections: [{ path: 'value', mode: 'value', required: true }],
+      },
+    })
+    const refusedRecord = nodeTestRefusalHarness.service.record(receipt)
+    await refusedRecord.preparation
+    await waitUntil(
+      () => refusedRecord.stopped,
+      'the capacity-refused node-test run settles',
+      READER_RESULT_BOUND_MS,
+    )
+    await readerSeams(nodeTestRefusalHarness).refresh()
+    const refusalBefore =
+      nodeTestRefusalHarness.reader.inspect().view?.runRefusal
+    nodeTestRefusalHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act
+    await requestRemoval(
+      nodeTestRefusalHarness,
+      scriptRun.studyId,
+      'node-script',
+    )
+    const viewAfter = nodeTestRefusalHarness.reader.inspect().view!
+
+    // Assert
+    assert.equal(refusedRecord.historyExcluded, 'refused-at-preparation')
+    assert.equal(refusedRecord.refusedForCapacity, true)
+    assert.ok(refusalBefore?.includes('Study library is full.'))
+    assert.equal(viewAfter.runRefusal, undefined)
+    assert.equal(
+      viewAfter.studyRemoval?.text,
+      'Script replay moved to the Trash. The library now holds 1 of 2 saved studies. Ask your editor agent to start the run again.',
+    )
+  } finally {
+    await nodeTestRefusalHarness.close()
+  }
+
+  // 2. Over-limit combined usage (2 browser + 1 node-script at limit 1) -> deleting node-script keeps runRefusal and reports exact remaining deletions
+  const overLimitHarness = await workspaceHarness()
+  try {
+    await saveBrowserStudy(overLimitHarness, '2026-10-01T00:00:01.000Z')
+    await saveBrowserStudy(overLimitHarness, '2026-10-01T00:00:02.000Z')
+    const scriptRun = await runScriptHistory(
+      context,
+      {
+        declaredStops: 1,
+        hits: [0],
+        end: {
+          kind: 'exited',
+          exitCode: 0,
+          stopsReached: [0],
+          stopsNeverReached: [],
+        },
+      },
+      repositoryOf(overLimitHarness),
+    )
+    overLimitHarness.setSavedStudyCapacity(1)
+    await overLimitHarness.reader.action('retry')
+    const receipt = overLimitHarness.service.start({
+      instanceId: overLimitHarness.service.instanceId,
+      profile: PROFILE_ID,
+      configuration: overLimitHarness.configuration,
+      key: randomUUID(),
+    })
+    await overLimitHarness.service.record(receipt).preparation
+    await readerSeams(overLimitHarness).refresh()
+    overLimitHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act
+    await requestRemoval(overLimitHarness, scriptRun.studyId, 'node-script')
+    const viewAfter = overLimitHarness.reader.inspect().view!
+
+    // Assert
+    assert.ok(viewAfter.runRefusal?.includes('Study library is full.'))
+    assert.equal(
+      viewAfter.studyRemoval?.text,
+      'Script replay moved to the Trash. The library now holds 2 of 1 saved studies and is still full; delete 2 more before another study can be saved.',
+    )
+  } finally {
+    await overLimitHarness.close()
+  }
+
+  // 3. Non-capacity refusal (PRESENTATION_UNAVAILABLE while viewing recording) -> deleting a replay NEVER dismisses runRefusal or appends "Ask your editor agent to start the run again."
+  const nonCapacityHarness = await recordedReaderHarness()
+  try {
+    const nodeHistory = await saveOneStopNodeHistory(
+      nonCapacityHarness.service.nodeHistoryStore!,
+    )
+    await nonCapacityHarness.reader.action('retry')
+    await nonCapacityHarness.reader.openRecording(nonCapacityHarness.studyId)
+    await nonCapacityHarness.controller.settle()
+    const receipt = nonCapacityHarness.service.start({
+      instanceId: nonCapacityHarness.service.instanceId,
+      profile: PROFILE_ID,
+      configuration: nonCapacityHarness.configuration,
+      key: randomUUID(),
+    })
+    const refusedRecord = nonCapacityHarness.service.record(receipt)
+    await refusedRecord.preparation
+    await waitUntil(
+      () => refusedRecord.stopped,
+      'the presentation-refused run settles',
+      READER_RESULT_BOUND_MS,
+    )
+    await readerSeams(nonCapacityHarness).receive(
+      {
+        type: 'tab',
+        revision: nonCapacityHarness.reader.inspect().view!.revision,
+        tab: 'overview',
+      },
+      'context',
+    )
+    const refusalBefore = nonCapacityHarness.reader.inspect().view?.runRefusal
+    nonCapacityHarness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act
+    await requestRemoval(nonCapacityHarness, nodeHistory.studyId, 'node-test')
+    const viewAfter = nonCapacityHarness.reader.inspect().view!
+
+    // Assert
+    assert.equal(refusedRecord.error?.code, 'PRESENTATION_UNAVAILABLE')
+    assert.equal(refusedRecord.refusedForCapacity, undefined)
+    assert.ok(refusalBefore?.includes('followingCurrentRun is false'))
+    assert.equal(viewAfter.runRefusal, refusalBefore)
+    assert.equal(
+      viewAfter.studyRemoval?.text,
+      'Test replay moved to the Trash. The library now holds 1 of 64 saved studies.',
+    )
+  } finally {
+    await nonCapacityHarness.close()
+  }
+})
+
+// protects=deleting a non-browser replay persists across reader reload and leaves unrelated saved studies and LLM Wiki files untouched; fails_when=the deleted replay reappears after reload or sibling studies/Wiki change; no_claim=real OS file permissions
+test('deleting a non-browser replay persists across reload and preserves unrelated saved studies and LLM Wiki files', async () => {
+  // Arrange: browser study, node-test replay, node-server replay, and published LLM Wiki files
+  const harness = await workspaceHarness()
+  try {
+    const browserStudy = await saveBrowserStudy(
+      harness,
+      '2026-10-01T00:00:01.000Z',
+    )
+    const testHistory = await saveOneStopNodeHistory(
+      harness.service.nodeHistoryStore!,
+    )
+    const serverReplay = await writeServerHistory(repositoryOf(harness), {
+      workspaceKey: harness.service.nodeHistoryStore!.workspaceKey,
+    })
+    const wikiDirectory = join(harness.directory, 'codebook-wiki')
+    await mkdir(wikiDirectory, { recursive: true })
+    const wikiIndexPath = join(wikiDirectory, 'index.html')
+    const wikiOriginal = '<!doctype html><title>Intact Wiki</title>'
+    await writeFile(wikiIndexPath, wikiOriginal)
+    await harness.reader.action('retry')
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+
+    // Act: delete only the node-test replay, then reload the reader
+    await requestRemoval(harness, testHistory.studyId, 'node-test')
+    await harness.reader.close()
+    const reloaded = harness.createReader()
+    await reloaded.attach(harness.service)
+    await reloaded.action('retry')
+    const reloadedView = reloaded.inspect().view!
+
+    // Assert
+    assert.equal(
+      reloadedView.studies.some((entry) => entry.id === testHistory.studyId),
+      false,
+    )
+    assert.equal(
+      reloadedView.studies.some((entry) => entry.id === browserStudy.id),
+      true,
+    )
+    assert.equal(
+      reloadedView.studies.some(
+        (entry) => entry.id === serverReplay.header.studyId,
+      ),
+      true,
+    )
+    assert.equal(existsSync(wikiIndexPath), true)
+    assert.equal(await readFile(wikiIndexPath, 'utf8'), wikiOriginal)
+    await reloaded.close()
+  } finally {
+    await harness.close()
+  }
+})

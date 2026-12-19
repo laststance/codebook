@@ -113,6 +113,7 @@ export const nodeServerStorageDescriptor: HistoryStorageDescriptor<NodeServerHis
   {
     profile: 'node-server',
     directoryName: NODE_SERVER_HISTORY_DIRECTORY,
+    removable: true,
     journalLimitBytes: NODE_SERVER_HISTORY_LIMIT_BYTES,
     sealLimitBytes: NODE_SERVER_HISTORY_SEAL_LIMIT_BYTES,
     words: {

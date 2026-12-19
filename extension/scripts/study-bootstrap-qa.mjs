@@ -8580,10 +8580,10 @@ async function check(page, options, collected) {
   const moving = await removalControl()
   await deleteButton.click({ force: true })
   cases.push({
-    name: 'the delete button gives one reason at a time: Node history, then a run that has not stopped, then an open Recording; a removal in progress is named by the status line',
+    name: 'the delete button gives one reason at a time: recording Node history, then a run that has not stopped, then an open Recording; a removal in progress is named by the status line',
     actual: { nodeReason, liveReason, recordingReason, moving },
     passed:
-      nodeReason === 'Test replays cannot be deleted here yet.' &&
+      nodeReason === 'Stop the run before deleting its test replay.' &&
       liveReason === 'Stop the run before deleting its study.' &&
       recordingReason ===
         'Choose Overview or Live to leave Recording before deleting this study.' &&
@@ -8614,7 +8614,7 @@ async function check(page, options, collected) {
   await library([shownStudy, nodeHistory, brokenNodeHistory], shownStudy.id)
   const afterItLeft = await removalControl()
   cases.push({
-    name: 'a saved study that cannot be opened can be chosen and deleted without being opened, stays chosen across a render, and a broken Node history stays unavailable',
+    name: 'a saved study that cannot be opened can be chosen and deleted without being opened, stays chosen across a render, and an unavailable Node history stays selectable for deletion',
     actual: {
       choseUnopenable,
       keptAcrossRender,
@@ -8630,7 +8630,7 @@ async function check(page, options, collected) {
           [staleStudy.id, false],
           [legacyStudy.id, false],
           [nodeHistory.id, false],
-          [brokenNodeHistory.id, true],
+          [brokenNodeHistory.id, false],
         ]) &&
       choseUnopenable.chosen === staleStudy.id &&
       choseUnopenable.histories === historiesBefore &&
@@ -10278,7 +10278,7 @@ async function check(page, options, collected) {
     },
     passed:
       nodeWithoutTrash.reason ===
-        'Codebook cannot list the files of a test replay for removal by hand yet.' &&
+        "Stop the run before removing its test replay's files by hand." &&
       liveWithoutTrash.reason ===
         "Stop the run before removing its study's files by hand." &&
       recordingWithoutTrash.reason ===
@@ -10378,6 +10378,89 @@ async function check(page, options, collected) {
           shown.repairBackground === shown.playBackground &&
           shown.repairBackground !== shown.deleteBackground,
       ),
+  })
+
+  // Arrange: sealed and unavailable non-browser replays carry their profile on delete-study and copy-study-files, never offer browser-only Repair, and stay selectable without opening when unavailable (Cycle 0184 Part 2).
+  const readSentProfileMessages = () =>
+    page.evaluate(() => ({
+      deletes: window.sent
+        .filter((message) => message.type === 'delete-study')
+        .map((message) => ({
+          studyId: message.studyId,
+          profile: message.profile,
+        })),
+      copies: window.sent
+        .filter((message) => message.type === 'copy-study-files')
+        .map((message) => ({
+          studyId: message.studyId,
+          profile: message.profile,
+        })),
+      nodeOpens: window.sent.filter(
+        (message) => message.type === 'node-history',
+      ).length,
+    }))
+  await library([shownStudy, nodeHistory, brokenNodeHistory], nodeHistory.id)
+  const sealedNodeBeforeDelete = await removalControl()
+  await deleteButton.click()
+  const sealedNodeSent = await readSentProfileMessages()
+  const nodeOpensBeforeUnavailable = sealedNodeSent.nodeOpens
+  await page.selectOption('#studies', brokenNodeHistory.id)
+  const unavailableNodeWithTrash = await removalControl()
+  await deleteButton.click()
+  const unavailableNodeTrashSent = await readSentProfileMessages()
+  const brokenFolder = `/tmp/codebook-node-tests/${brokenNodeHistory.id}`
+  await library([shownStudy, brokenNodeHistory], shownStudy.id, {
+    ...withoutTrash,
+    studyFiles: {
+      [`node-test:${brokenNodeHistory.id}`]: [brokenFolder],
+    },
+  })
+  await page.selectOption('#studies', brokenNodeHistory.id)
+  const unavailableNodeNoTrash = await removalControl()
+  await toggleByKeyboard('study-files')
+  const unavailableNodeListed = await removalControl()
+  await page.locator('#copy-study-files').click()
+  const unavailableNodeCopySent = await readSentProfileMessages()
+  cases.push({
+    name: 'sealed and unavailable non-browser replays send profile on delete and WSL copy without opening unavailable entries or showing Repair',
+    actual: {
+      sealedNodeBeforeDelete,
+      sealedNodeDelete: sealedNodeSent.deletes.at(-1),
+      unavailableNodeWithTrash,
+      unavailableNodeDelete: unavailableNodeTrashSent.deletes.at(-1),
+      nodeOpensDelta:
+        unavailableNodeTrashSent.nodeOpens - nodeOpensBeforeUnavailable,
+      unavailableNodeNoTrash,
+      unavailableNodeListed: unavailableNodeListed.removeByHand,
+      unavailableNodeCopy: unavailableNodeCopySent.copies.at(-1),
+    },
+    passed:
+      sealedNodeBeforeDelete.ariaDisabled === null &&
+      sealedNodeBeforeDelete.reason === null &&
+      JSON.stringify(sealedNodeSent.deletes.at(-1)) ===
+        JSON.stringify({ studyId: nodeHistory.id, profile: 'node-test' }) &&
+      unavailableNodeTrashSent.nodeOpens === nodeOpensBeforeUnavailable &&
+      unavailableNodeWithTrash.chosen === brokenNodeHistory.id &&
+      unavailableNodeWithTrash.note ===
+        'This saved study cannot be opened. It can still be deleted.' &&
+      !unavailableNodeWithTrash.repairVisible &&
+      unavailableNodeWithTrash.ariaDisabled === null &&
+      JSON.stringify(unavailableNodeTrashSent.deletes.at(-1)) ===
+        JSON.stringify({
+          studyId: brokenNodeHistory.id,
+          profile: 'node-test',
+        }) &&
+      unavailableNodeNoTrash.note ===
+        'This saved study cannot be opened. This window has no Trash, so it can only be removed by hand.' &&
+      !unavailableNodeNoTrash.repairVisible &&
+      unavailableNodeListed.removeByHand?.open === true &&
+      JSON.stringify(unavailableNodeListed.removeByHand?.files) ===
+        JSON.stringify([brokenFolder]) &&
+      JSON.stringify(unavailableNodeCopySent.copies.at(-1)) ===
+        JSON.stringify({
+          studyId: brokenNodeHistory.id,
+          profile: 'node-test',
+        }),
   })
 
   // Arrange: what is left of a study without its archive, as the library lists it since it lists such rests: an entry that cannot be opened and has no reason, because nothing Retry storage does brings the archive back (row 181).

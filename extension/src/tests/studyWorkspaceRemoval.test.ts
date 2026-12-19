@@ -39,6 +39,7 @@ import {
 import { createConfiguredStudy } from './utils/createConfiguredStudy'
 import { idleChild } from './utils/idleChild'
 import { ID_OF_NO_PROCESS } from './utils/idOfNoProcess'
+import { nodeTestHistoryHeader } from './utils/nodeTestHistoryFixture'
 import { READER_RESULT_BOUND_MS } from './utils/readerResultBound'
 import { rewriteWriterRecord } from './utils/rewriteWriterRecord'
 
@@ -717,15 +718,17 @@ test('the study of this window’s own stopped run stays removed through refresh
   }
 })
 
-// Value: protects=each state in which a study must not be removed refuses with its own sentence under the button, moves nothing and offers no Retry; fails_when=a Node history, a live run's study or an unknown entry reaches the Trash, or a refusal lands in the retryable errors; why_new=no removal existed; seam=the editor's dialog and Trash, stubbed at the vscode boundary
-test('an unknown entry, a Node test history and the study of a run that has not stopped are each refused with their own sentence and nothing moves', async () => {
-  // Arrange: a saved Node test history and a live run whose study the reader has saved.
+// Value: protects=each state in which a study must not be removed refuses with its own sentence under the button, moves nothing and offers no Retry; fails_when=a recording Node history, a live run's study or an unknown entry reaches the Trash, or a refusal lands in the retryable errors; why_new=no removal existed; seam=the editor's dialog and Trash, stubbed at the vscode boundary
+test('an unknown entry, a recording Node test history and the study of a run that has not stopped are each refused with their own sentence and nothing moves', async () => {
+  // Arrange: a live recording Node test history and a live run whose study the reader has saved.
   const harness = await workspaceHarness()
+  const recordingHeader = nodeTestHistoryHeader(
+    harness.service.nodeHistoryStore!.workspaceKey,
+  )
+  const recordingWriter =
+    await harness.service.nodeHistoryStore!.start(recordingHeader)
   try {
     harness.answerWarningDialogs(async ([confirm]) => confirm)
-    const nodeHistory = await saveOneStopNodeHistory(
-      harness.service.nodeHistoryStore!,
-    )
     const { record } = await startRun(harness)
     const liveStudyId = `${harness.service.instanceId}_${record.id}`
     await readerSeams(harness).refresh()
@@ -741,7 +744,7 @@ test('an unknown entry, a Node test history and the study of a run that has not 
     // Act
     await requestRemoval(harness, unknownStudyId)
     const unknown = harness.reader.inspect().view!.studyRemoval
-    await requestRemoval(harness, nodeHistory.studyId)
+    await requestRemoval(harness, recordingHeader.studyId)
     const node = harness.reader.inspect().view!.studyRemoval
     await requestRemoval(harness, liveStudyId)
     const live = harness.reader.inspect().view!
@@ -753,8 +756,9 @@ test('an unknown entry, a Node test history and the study of a run that has not 
     })
     assert.deepEqual(structuredClone(node), {
       status: 'refused',
-      studyId: nodeHistory.studyId,
-      text: 'Test replays cannot be deleted here yet.',
+      studyId: recordingHeader.studyId,
+      profile: 'node-test',
+      text: 'Stop the run before deleting its test replay.',
     })
     assert.deepEqual(structuredClone(live.studyRemoval), {
       status: 'refused',
@@ -771,6 +775,7 @@ test('an unknown entry, a Node test history and the study of a run that has not 
       false,
     )
   } finally {
+    recordingWriter.abandon()
     await harness.close()
   }
 })
@@ -816,12 +821,14 @@ for (const tab of ['overview', 'live'] as const)
 
 // Value: protects=the line of a removal's outcome staying while the learner only moves between Overview and Live: nothing it says has become untrue; fails_when=every tab change retires it, so a refusal the learner has just read is gone at the next look at Live; why_new=Cycle 0046 row 218 (the rule's edge: only leaving Recording retires the line); seam=the Study pane's tab messages
 test('a refused delete request’s line stays when the learner changes between Overview and Live without having been in Recording', async () => {
-  // Arrange: an open Study workspace on Overview, and a delete request for a saved Node test history, which is refused.
+  // Arrange: an open Study workspace on Overview, and a delete request for a recording Node test history, which is refused.
   const harness = await workspaceHarness()
+  const recordingHeader = nodeTestHistoryHeader(
+    harness.service.nodeHistoryStore!.workspaceKey,
+  )
+  const recordingWriter =
+    await harness.service.nodeHistoryStore!.start(recordingHeader)
   try {
-    const nodeHistory = await saveOneStopNodeHistory(
-      harness.service.nodeHistoryStore!,
-    )
     await harness.reader.action('retry')
     await harness.reader.open()
     const tabTo = (tab: 'overview' | 'live'): Promise<void> =>
@@ -830,7 +837,7 @@ test('a refused delete request’s line stays when the learner changes between O
         'context',
       )
     await tabTo('overview')
-    await requestRemoval(harness, nodeHistory.studyId)
+    await requestRemoval(harness, recordingHeader.studyId)
     // Act
     await tabTo('live')
     // Assert
@@ -838,10 +845,12 @@ test('a refused delete request’s line stays when the learner changes between O
     assert.equal(view.contentTab, 'live')
     assert.deepEqual(structuredClone(view.studyRemoval), {
       status: 'refused',
-      studyId: nodeHistory.studyId,
-      text: 'Test replays cannot be deleted here yet.',
+      studyId: recordingHeader.studyId,
+      profile: 'node-test',
+      text: 'Stop the run before deleting its test replay.',
     })
   } finally {
+    recordingWriter.abandon()
     await harness.close()
   }
 })
@@ -6819,8 +6828,13 @@ test('in a window without a Trash a request for a study’s files whose listing 
 
 // Value: protects=what the Study pane's DOM check takes for granted about the reader in a window without a Trash: an answer to a request for a study's files, a refusal as well, and the message that ends Retry storage / refresh while the Study workspace is closed all carry the revision the pane asked under; fails_when=the reader gives such a message a new revision, so the DOM cases of "Remove by hand", which publish them under the asking revision, no longer show what a learner gets (they passed on a fixture that gave every message a new revision, while the pane stayed at "Listing this study's files…" in the product); why_new=Cycle 0046 row 168 (delegated review, findings 4 and 5); seam=the bottom-panel view's requests with the Study workspace closed
 test('in a window without a Trash the reader answers a request for a study’s files, a refusal as well, and ends Retry storage / refresh with the Study workspace closed, all under the revision the request was sent with', async () => {
-  // Arrange: a WSL remote window with a saved study an older Codebook left and a saved Node test history; the Study workspace is not open.
+  // Arrange: a WSL remote window with a saved study an older Codebook left, a sealed Node test history and a recording Node test history; the Study workspace is not open.
   const harness = await workspaceHarness(true, false, 'wsl')
+  const recordingHeader = nodeTestHistoryHeader(
+    harness.service.nodeHistoryStore!.workspaceKey,
+  )
+  const recordingWriter =
+    await harness.service.nodeHistoryStore!.start(recordingHeader)
   try {
     await harness.reader.learningStorage()
     const study = await writeHistoricalStudy(
@@ -6848,9 +6862,10 @@ test('in a window without a Trash the reader answers a request for a study’s f
         answer: view().studyRemoval,
       })
     }
-    // Act: a request the reader refuses, one it lists files for, and Retry storage / refresh.
-    const refused = await answerTo(nodeHistory.studyId, 1)
-    const listed = await answerTo(study.id, 2)
+    // Act: a request the reader refuses, one listing a sealed test replay's folder, one listing a browser study's files, and Retry storage / refresh.
+    const refused = await answerTo(recordingHeader.studyId, 1)
+    const listedNode = await answerTo(nodeHistory.studyId, 2)
+    const listed = await answerTo(study.id, 3)
     await harness.reader.action('retry')
     const afterRetry = structuredClone({
       revision: view().revision,
@@ -6862,9 +6877,25 @@ test('in a window without a Trash the reader answers a request for a study’s f
       revision: revisionAsked,
       answer: {
         status: 'refused',
-        studyId: nodeHistory.studyId,
-        text: 'Codebook cannot list the files of a test replay for removal by hand yet.',
+        studyId: recordingHeader.studyId,
+        profile: 'node-test',
+        text: "Stop the run before removing its test replay's files by hand.",
         request: 1,
+      },
+    })
+    assert.deepEqual(listedNode, {
+      revision: revisionAsked,
+      answer: {
+        status: 'refused',
+        studyId: nodeHistory.studyId,
+        profile: 'node-test',
+        text: 'This window has no Trash, so Codebook cannot delete a saved study here. Remove these files by hand, then press Retry storage / refresh.',
+        files: [
+          harness.service.nodeHistoryStore!.historyDirectory(
+            nodeHistory.studyId,
+          ),
+        ],
+        request: 2,
       },
     })
     assert.deepEqual(listed, {
@@ -6874,7 +6905,7 @@ test('in a window without a Trash the reader answers a request for a study’s f
         studyId: study.id,
         text: 'This window has no Trash, so Codebook cannot delete a saved study here. Remove these files by hand, then press Retry storage / refresh.',
         files: [study.archive],
-        request: 2,
+        request: 3,
       },
     })
     assert.deepEqual(afterRetry, {
@@ -6883,6 +6914,7 @@ test('in a window without a Trash the reader answers a request for a study’s f
       studyFiles: {},
     })
   } finally {
+    recordingWriter.abandon()
     await harness.close()
   }
 })
@@ -7079,9 +7111,14 @@ test('in a window without a Trash, Copy paths for a study whose files were never
 })
 
 // Value: protects=in a window without a Trash the sentence the reader refuses a files request with says what the learner can do there; fails_when=the refusal speaks of deleting, which that window cannot do, and "Remove by hand" shows that sentence; why_new=Cycle 0046 row 59 (ND-1: the reasons were worded for a window with a Trash only); seam=the editor's remote name
-test('in a window without a Trash, a request for the files of a Node test history or of the study of a run that has not stopped is refused with a sentence about removing by hand, not about deleting', async () => {
-  // Arrange: a WSL remote window with a saved Node test history and a live run whose study the reader has saved.
+test('in a window without a Trash, a request for the files of a recording Node test history or of the study of a run that has not stopped is refused with a sentence about removing by hand, not about deleting', async () => {
+  // Arrange: a WSL remote window with a recording Node test history, a sealed Node test history, and a live run whose study the reader has saved.
   const harness = await workspaceHarness(true, false, 'wsl')
+  const recordingHeader = nodeTestHistoryHeader(
+    harness.service.nodeHistoryStore!.workspaceKey,
+  )
+  const recordingWriter =
+    await harness.service.nodeHistoryStore!.start(recordingHeader)
   try {
     const nodeHistory = await saveOneStopNodeHistory(
       harness.service.nodeHistoryStore!,
@@ -7098,15 +7135,31 @@ test('in a window without a Trash, a request for the files of a Node test histor
       2_000,
     )
     // Act
+    await requestRemoval(harness, recordingHeader.studyId)
+    const recordingNode = structuredClone(
+      harness.reader.inspect().view!.studyRemoval,
+    )
     await requestRemoval(harness, nodeHistory.studyId)
-    const node = structuredClone(harness.reader.inspect().view!.studyRemoval)
+    const sealedNode = structuredClone(
+      harness.reader.inspect().view!.studyRemoval,
+    )
     await requestRemoval(harness, liveStudyId)
     const live = structuredClone(harness.reader.inspect().view!.studyRemoval)
     // Assert
-    assert.deepEqual(node, {
+    assert.deepEqual(recordingNode, {
+      status: 'refused',
+      studyId: recordingHeader.studyId,
+      profile: 'node-test',
+      text: "Stop the run before removing its test replay's files by hand.",
+    })
+    assert.deepEqual(sealedNode, {
       status: 'refused',
       studyId: nodeHistory.studyId,
-      text: 'Codebook cannot list the files of a test replay for removal by hand yet.',
+      profile: 'node-test',
+      text: 'This window has no Trash, so Codebook cannot delete a saved study here. Remove these files by hand, then press Retry storage / refresh.',
+      files: [
+        harness.service.nodeHistoryStore!.historyDirectory(nodeHistory.studyId),
+      ],
     })
     assert.deepEqual(live, {
       status: 'refused',
@@ -7115,6 +7168,7 @@ test('in a window without a Trash, a request for the files of a Node test histor
     })
     assert.equal(harness.reader.inspect().view!.removalWithoutTrash, true)
   } finally {
+    recordingWriter.abandon()
     await harness.close()
   }
 })

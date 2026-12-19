@@ -32,14 +32,34 @@ import type {
 import { rustTestStorageDescriptor } from './rustTestStorageDescriptor'
 import { isNodeHistoryIdentity } from './utils/isNodeHistoryIdentity'
 
+/** Every non-browser history profile managed by {@link NodeHistoryRepository}. */
+export const NODE_HISTORY_PROFILES = [
+  'node-test',
+  'node-server',
+  'chrome-extension',
+  'node-script',
+  'rust-test',
+  'rust-bin',
+] as const
+
 /** The profile of every history store the repository keeps. */
-type NodeHistoryProfile =
-  | 'node-test'
-  | 'node-server'
-  | 'chrome-extension'
-  | 'node-script'
-  | 'rust-test'
-  | 'rust-bin'
+export type NodeHistoryProfile = (typeof NODE_HISTORY_PROFILES)[number]
+
+/**
+ * Checks whether a value names one of the six non-browser history profiles.
+ * Called by removal and webview helpers that narrow profile strings without casts.
+ * @param value - Candidate profile string.
+ * @returns `true` when `value` is a {@link NodeHistoryProfile}.
+ * @example isNodeHistoryProfile('rust-test') // => true
+ */
+export function isNodeHistoryProfile(
+  value: unknown,
+): value is NodeHistoryProfile {
+  return (
+    typeof value === 'string' &&
+    NODE_HISTORY_PROFILES.some((profile) => profile === value)
+  )
+}
 
 /**
  * The store a study id resolved to, with the profile that tells which; produced by {@link NodeHistoryRepository.resolve}.
@@ -258,6 +278,44 @@ export class NodeHistoryRepository {
   resolve(studyId: string): ResolvedNodeHistory | undefined {
     if (!isNodeHistoryIdentity(studyId)) return undefined
     return this.stores.find(({ store }) => store.holdsHistoryFolder(studyId))
+  }
+
+  /**
+   * Returns the store bound to one exact non-browser profile.
+   * Triggered by profile-scoped removal and WSL file listing so a duplicate study id in another profile is never targeted.
+   * @param profile - Exact non-browser history profile.
+   * @returns The matching store entry.
+   * @example repository.storeFor('rust-test').store.historyDirectory(studyId)
+   */
+  storeFor(profile: NodeHistoryProfile): ResolvedNodeHistory {
+    const match = this.stores.find((entry) => entry.profile === profile)
+    if (!match) throw new Error(`Unknown Node history profile: ${profile}`)
+    return match
+  }
+
+  /**
+   * Resolves a study id across all six non-browser stores only when at most one store holds a folder for it.
+   * Triggered by removal requests that omit a profile so duplicate study ids across stores are refused instead of deleting the wrong profile.
+   * @param studyId - Candidate history study id.
+   * @returns `found` with the sole matching store, `missing` when none matches, or `ambiguous` with every matching profile.
+   * @example repository.resolveUnique(studyId) // => { status: 'ambiguous', profiles: ['node-test', 'node-server'] }
+   */
+  resolveUnique(
+    studyId: string,
+  ):
+    | { status: 'found'; resolved: ResolvedNodeHistory }
+    | { status: 'missing' }
+    | { status: 'ambiguous'; profiles: NodeHistoryProfile[] } {
+    if (!isNodeHistoryIdentity(studyId)) return { status: 'missing' }
+    const matches = this.stores.filter(({ store }) =>
+      store.holdsHistoryFolder(studyId),
+    )
+    if (matches.length === 0) return { status: 'missing' }
+    if (matches.length === 1) return { status: 'found', resolved: matches[0]! }
+    return {
+      status: 'ambiguous',
+      profiles: matches.map((entry) => entry.profile),
+    }
   }
 
   /**

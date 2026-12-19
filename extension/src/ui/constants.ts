@@ -18,10 +18,6 @@ import {
   PRESENTATION_FOCUS_ACTIONS,
   STUDY_REMOVAL_REFUSALS,
   STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
-  STUDY_REMOVAL_RUST_BIN_HISTORY_REFUSAL,
-  STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL,
-  STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL,
-  STUDY_REMOVAL_SERVER_HISTORY_REFUSAL,
   STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE,
 } from '../constants'
 import { NODE_EXTENSION_REPLAY_TEXT } from '../utils/describeExtensionReplay'
@@ -31,6 +27,7 @@ import { NODE_TEST_REPLAY_TEXT } from '../utils/describeNodeTestReplay'
 import { RUST_BIN_REPLAY_TEXT } from '../utils/describeRustBinReplay'
 import { RUST_TEST_REPLAY_TEXT } from '../utils/describeRustTestReplay'
 import type { ShortcutHelpEntry } from '../utils/installShortcutHelp'
+import { nodeReplayRecordingRefusal } from '../utils/studyRemovalMessages'
 const STUDY_FOCUS_MARGIN_PX = 4
 const STUDY_COMPACT_READER_MAX_WIDTH_PX = 759
 /** The height a test replay's sequence diagram takes in its Learning summary before its own area scrolls (DS-B), so the moment block starts in the first viewport at the measured summary sizes (VS Code 298 × 885 px, Cursor 440 × 965 px); the whole drawing stays reachable by that area's scroll. */
@@ -315,11 +312,33 @@ export const STUDY_UI_OPTIONS = {
   studyRemovalRefusals: STUDY_REMOVAL_REFUSALS,
   // Stand where the reasons above stand in a window with a Trash: a window without one deletes nothing and lists the chosen study's files under "Remove by hand".
   studyRemovalRefusalsWithoutTrash: STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
-  // Why a server replay cannot be deleted, in the words of a window with a Trash and of one without.
-  serverHistoryRefusal: STUDY_REMOVAL_SERVER_HISTORY_REFUSAL,
-  scriptHistoryRefusal: STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL,
-  rustTestHistoryRefusal: STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL,
-  rustBinHistoryRefusal: STUDY_REMOVAL_RUST_BIN_HISTORY_REFUSAL,
+  // Why a non-browser replay whose run is still recording cannot be removed, in the words of a window with a Trash and of one without.
+  nodeReplayRecordingRefusals: {
+    'node-test': {
+      withTrash: nodeReplayRecordingRefusal('node-test', false),
+      withoutTrash: nodeReplayRecordingRefusal('node-test', true),
+    },
+    'node-server': {
+      withTrash: nodeReplayRecordingRefusal('node-server', false),
+      withoutTrash: nodeReplayRecordingRefusal('node-server', true),
+    },
+    'chrome-extension': {
+      withTrash: nodeReplayRecordingRefusal('chrome-extension', false),
+      withoutTrash: nodeReplayRecordingRefusal('chrome-extension', true),
+    },
+    'node-script': {
+      withTrash: nodeReplayRecordingRefusal('node-script', false),
+      withoutTrash: nodeReplayRecordingRefusal('node-script', true),
+    },
+    'rust-test': {
+      withTrash: nodeReplayRecordingRefusal('rust-test', false),
+      withoutTrash: nodeReplayRecordingRefusal('rust-test', true),
+    },
+    'rust-bin': {
+      withTrash: nodeReplayRecordingRefusal('rust-bin', false),
+      withoutTrash: nodeReplayRecordingRefusal('rust-bin', true),
+    },
+  },
   // The note under the Saved studies list for a chosen entry that cannot be opened, and for one whose catalog checkpoint can be repaired: each says what is wrong and what the learner can still do in a window with a Trash and in one without.
   studyNotes: {
     unopenable: {

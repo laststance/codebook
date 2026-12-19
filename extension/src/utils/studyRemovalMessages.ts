@@ -1,7 +1,99 @@
 import type { NamedUnconfirmedWriters } from '../learningLibrary'
+import type { NodeHistoryProfile } from '../nodeHistoryRepository'
+import type { HistoryRemovalRefusal } from '../nodeTestHistoryStore'
 
 import { systemTrashName, type SystemTrashName } from './systemTrashName'
 import { unconfirmedWriterSentences } from './unconfirmedWriterSentences'
+
+/** Display labels of every non-browser replay profile for removal dialogs, refusals, and status lines. */
+const NON_BROWSER_REPLAY_LABELS: Record<
+  NodeHistoryProfile,
+  {
+    readonly title: string
+    readonly inline: string
+    readonly hasFrames: boolean
+  }
+> = {
+  'node-test': {
+    title: 'Test replay',
+    inline: 'test replay',
+    hasFrames: false,
+  },
+  'node-server': {
+    title: 'Server replay',
+    inline: 'server replay',
+    hasFrames: false,
+  },
+  'node-script': {
+    title: 'Script replay',
+    inline: 'script replay',
+    hasFrames: false,
+  },
+  'rust-test': {
+    title: 'Rust test replay',
+    inline: 'Rust test replay',
+    hasFrames: false,
+  },
+  'rust-bin': {
+    title: 'Rust binary replay',
+    inline: 'Rust binary replay',
+    hasFrames: false,
+  },
+  'chrome-extension': {
+    title: 'Extension replay',
+    inline: 'Extension replay',
+    hasFrames: true,
+  },
+}
+
+/**
+ * Words the refusal for a non-browser replay whose run is still recording, in the words of a window with or without a Trash.
+ * Called by {@link nodeReplayRemovalRefusal} and serialized for the Study pane via `STUDY_UI_OPTIONS`.
+ * @param profile - Non-browser history profile.
+ * @param withoutTrash - `true` in a window without a system Trash (for example WSL).
+ * @returns The refusal sentence.
+ * @example nodeReplayRecordingRefusal('node-test', false) // => 'Stop the run before deleting its test replay.'
+ */
+export function nodeReplayRecordingRefusal(
+  profile: NodeHistoryProfile,
+  withoutTrash = false,
+): string {
+  const label = NON_BROWSER_REPLAY_LABELS[profile].inline
+  return withoutTrash
+    ? `Stop the run before removing its ${label}'s files by hand.`
+    : `Stop the run before deleting its ${label}.`
+}
+
+/**
+ * Words every store-level refusal of a non-browser replay's removal for a given profile.
+ * Triggered by `StudyWorkspace` when a non-browser replay cannot be removed or its files listed.
+ * @param profile - Non-browser history profile.
+ * @param reason - Refusal code from `NodeHistoryStore.removeHistory`.
+ * @param withoutTrash - `true` in a window without a system Trash.
+ * @returns The learner-facing refusal sentence.
+ * @example nodeReplayRemovalRefusal('chrome-extension', 'recording') // => 'Stop the run before deleting its Extension replay.'
+ */
+export function nodeReplayRemovalRefusal(
+  profile: NodeHistoryProfile,
+  reason: HistoryRemovalRefusal,
+  withoutTrash = false,
+): string {
+  const label = NON_BROWSER_REPLAY_LABELS[profile].inline
+  switch (reason) {
+    case 'recording':
+      return nodeReplayRecordingRefusal(profile, withoutTrash)
+    case 'open':
+      return `Choose Overview or Live to leave the ${label} before deleting it.`
+    case 'saving':
+      return `Wait for the ${label} to finish saving before deleting it.`
+    case 'unknown':
+      return `This ${label} is no longer listed.`
+    case 'unsupported':
+      return 'Codebook cannot delete this replay here yet.'
+    case 'renameFailed':
+      return `The ${label} could not be moved out of Saved studies. Nothing was deleted.`
+  }
+}
 
 /**
  * Words the room the library has after a removal; a library still at or above its limit (the limit was lowered below the stored count) says how many more studies must go before another can be saved.
@@ -88,11 +180,29 @@ export function studyRemovalMessages(
     /** The dialog's detail: which study, and what the removal does and keeps. */
     confirmDetail: (identityLine: string): string =>
       `${identityLine}\n\nAny saved recording moves with it, and so does the raw evidence of its run unless another Codebook window may still be using it. What you marked as understood is kept. Repository Wiki links to this study will show as unavailable.`,
-    /** The dialog's detail for an Extension replay: which replay, and what the removal does and keeps. */
-    confirmExtensionDetail: (identityLine: string): string =>
-      `${identityLine}\n\nIts recorded stops and frames move with it. Learning saved with the replay moves with it too. Repository Wiki links to this replay will show as unavailable.`,
-    /** The success line of an Extension replay's removal. */
-    extensionMoved: `Extension replay moved to the ${trashName}.`,
+    /** The dialog's detail for any non-browser replay: which replay, and what moves with it. */
+    confirmNodeReplayDetail: (
+      profile: NodeHistoryProfile,
+      identityLine: string,
+    ): string => {
+      const captured = NON_BROWSER_REPLAY_LABELS[profile].hasFrames
+        ? 'stops and frames'
+        : 'stops and output'
+      return `${identityLine}\n\nIts recorded ${captured} move with it. Learning saved with the replay moves with it too. Repository Wiki links to this replay will show as unavailable.`
+    },
+    /** The success line of any non-browser replay's removal, including combined library room and next-step guidance when room answered a refused run. */
+    nodeReplayMoved: (
+      profile: NodeHistoryProfile,
+      usage: { count: number; limit?: number },
+      refusedRunCanStart: boolean,
+    ): string =>
+      `${NON_BROWSER_REPLAY_LABELS[profile].title} moved to the ${trashName}.${libraryRoomSentence(usage)}${refusedRunCanStart ? ' Ask your editor agent to start the run again.' : ''}`,
+    /** The status line when the Trash refused a staged non-browser replay folder after it already left Saved studies. */
+    nodeReplayTrashRefused: (
+      profile: NodeHistoryProfile,
+      stagedDirectory: string,
+    ): string =>
+      `The ${NON_BROWSER_REPLAY_LABELS[profile].inline} left Saved studies, but the ${trashName} refused its files. Delete this folder by hand: ${stagedDirectory}`,
     moving: `Moving the saved study to the ${trashName}…`,
     /** The success line: the library's room after the removal, the next step when the removal made room for a refused run, and the evidence that stayed because another window may still use it. */
     moved: (

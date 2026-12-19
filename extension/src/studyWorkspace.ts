@@ -93,12 +93,6 @@ import {
   STUDY_REFRESH_INTERVAL_MS,
   STUDY_REMOVAL_REFUSALS,
   STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH,
-  STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS,
-  STUDY_REMOVAL_EXTENSION_HISTORY_TRASH_REFUSED,
-  STUDY_REMOVAL_RUST_BIN_HISTORY_REFUSAL,
-  STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL,
-  STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL,
-  STUDY_REMOVAL_SERVER_HISTORY_REFUSAL,
   STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE,
   STUDY_SOURCE_SCHEME,
   SUMMARY_CHOICE_DROPPED_NOTICE_PREFIX,
@@ -153,7 +147,12 @@ import {
   type NamedUnconfirmedWriters,
   type StudyRemoval,
 } from './learningLibrary'
-import { NodeHistoryRepository } from './nodeHistoryRepository'
+import {
+  NODE_HISTORY_PROFILES,
+  NodeHistoryRepository,
+  isNodeHistoryProfile,
+  type NodeHistoryProfile,
+} from './nodeHistoryRepository'
 import type { NodeHistorySummary } from './nodeHistorySummary'
 import { NodeLearningSave, type NodeLearningSaveHost } from './nodeLearningSave'
 import type {
@@ -497,7 +496,11 @@ import { hashSteps } from './utils/stepUnderstanding'
 import { stripNodeHistorySummaryTexts } from './utils/stripNodeHistorySummaryTexts'
 import { stripTerminalControls } from './utils/stripTerminalControls'
 import { studyEvidenceDirectory } from './utils/studyEvidenceDirectory'
-import { studyRemovalMessages } from './utils/studyRemovalMessages'
+import {
+  nodeReplayRecordingRefusal,
+  nodeReplayRemovalRefusal,
+  studyRemovalMessages,
+} from './utils/studyRemovalMessages'
 import { tabModelShapeText } from './utils/tabModelShapeText'
 import { textEditorColumn } from './utils/textEditorColumn'
 import { textEditorFocusState } from './utils/textEditorFocusState'
@@ -626,6 +629,8 @@ type NodeHistorySelectionOptions = {
   /** Retry: a debugger the learner stopped is neither refused nor restarted; the moment commits beside it with no stop in the debugger. */
   keepStoppedDebugger?: boolean
 }
+const nodeHistoryProfileSchema = z.enum(NODE_HISTORY_PROFILES)
+
 const messageSchema = z.discriminatedUnion('type', [
   webviewFocusReceiptSchema,
   z.strictObject({ type: z.literal('ready') }),
@@ -673,6 +678,8 @@ const messageSchema = z.discriminatedUnion('type', [
     type: z.literal('delete-study'),
     ...revisionShape,
     studyId: studyIdSchema,
+    /** Exact non-browser profile when removing or listing a non-browser replay; omitted for browser studies. */
+    profile: nodeHistoryProfileSchema.optional(),
     // The number the asking pane gave this delete request; every state of the removal it starts or is refused with echoes it.
     removalRequest: openRequestNumberSchema.optional(),
     // Set by a pane of a window without a Trash on a request for a study's files that it sends by itself, because its open "Remove by hand" follows the host; a request the learner made by opening the disclosure or pressing the delete button carries none.
@@ -682,6 +689,8 @@ const messageSchema = z.discriminatedUnion('type', [
     type: z.literal('copy-study-files'),
     ...revisionShape,
     studyId: studyIdSchema,
+    /** Exact non-browser profile when copying listed paths for a non-browser replay; omitted for browser studies. */
+    profile: nodeHistoryProfileSchema.optional(),
   }),
   // A pane's document says when it gains and when it loses the keyboard focus; the reader keeps the Learning summary's last report.
   z.strictObject({ type: z.literal('pane-focus'), focused: z.boolean() }),
@@ -7949,8 +7958,12 @@ export class StudyWorkspace {
               await this.checkpoint(this.service, record, true)
           await this.library!.reconcile()
           this.catalog = await this.library!.list()
+          if (this.nodeHistoryRepository) {
+            await this.listNodeHistoryCatalog(this.nodeHistoryRepository)
+            this.invalidateHandRemovedNodeSaves(this.nodeHistoryRepository)
+          }
           // Room made without a removal of this reader (files removed by hand) answers a run the full library refused.
-          this.answerRefusedRunIfRoom(await this.library!.usage())
+          await this.answerRefusedRunIfRoom(await this.combinedLibraryUsage())
           // The line of a ledger that could not be cleaned above stays, although these later steps succeeded.
           if (ledgerCleaned) {
             this.errors.delete('archive')
@@ -13368,7 +13381,8 @@ export class StudyWorkspace {
         : {}),
       // While a recording is open the pane reads that recording; the line of a run that did not start comes back with Overview or Live.
       runRefusal:
-        record?.historyExcluded === 'refused-at-admission' &&
+        (record?.historyExcluded === 'refused-at-admission' ||
+          record?.refusedForCapacity) &&
         record.error &&
         record.id !== this.answeredRunRefusalId &&
         !browserReplay &&
@@ -27877,7 +27891,11 @@ export class StudyWorkspace {
       message.unprompted &&
       this.studyRemovalAvailability() === 'no-trash'
     ) {
-      await this.removeSavedStudy(message.studyId, message.removalRequest)
+      await this.removeSavedStudy(
+        message.studyId,
+        message.removalRequest,
+        message.profile,
+      )
       return
     }
     if (!(message.type === 'action' && message.action === 'stop'))
@@ -27959,11 +27977,19 @@ export class StudyWorkspace {
     if (message.type === 'understanding')
       await this.understand(message.understood)
     if (message.type === 'delete-study') {
-      await this.removeSavedStudy(message.studyId, message.removalRequest)
+      await this.removeSavedStudy(
+        message.studyId,
+        message.removalRequest,
+        message.profile,
+      )
       return
     }
     if (message.type === 'copy-study-files') {
-      await this.copyStudyFiles(message.studyId, owner?.webview)
+      await this.copyStudyFiles(
+        message.studyId,
+        owner?.webview,
+        message.profile,
+      )
       return
     }
     // Choosing another entry retires the last removal's outcome line.
@@ -28397,41 +28423,129 @@ export class StudyWorkspace {
   }
 
   /**
-   * Says why a saved study cannot be removed right now; checked when the request arrives and again after the confirmation dialog, which can stay open while the reader changes.
-   * @param studyId - The entry the learner chose in Saved studies.
-   * @returns The refusal sentence, first match wins: another entry that is still opening, a Node test history, an entry no catalog lists, a study a newer Codebook saved, the study of a run that has not stopped, a Recording that is open or opening. In a window without a Trash the sentence names the removal of the study's files by hand, because a request there asks for those files and nothing is deleted. `undefined` when the study can be removed.
-   * @example this.studyRemovalRefusal(nodeHistoryId) // => 'Test replays cannot be deleted here yet.'
+   * Returns the listed catalog summaries for one non-browser history profile.
+   * Called by {@link resolveRemovalTarget} and {@link listedStudyCount} so all six profiles stay in one switch.
+   * @param profile - Exact non-browser history profile.
+   * @returns Listed summaries of that profile.
    */
-  private studyRemovalRefusal(studyId: string): string | undefined {
+  private nodeHistoryCatalogFor(
+    profile: NodeHistoryProfile,
+  ): readonly NodeHistorySummary[] {
+    switch (profile) {
+      case 'node-test':
+        return this.nodeHistoryCatalog
+      case 'node-server':
+        return this.nodeServerHistoryCatalog
+      case 'chrome-extension':
+        return this.nodeExtensionHistoryCatalog
+      case 'node-script':
+        return this.nodeScriptHistoryCatalog
+      case 'rust-test':
+        return this.nodeRustTestHistoryCatalog
+      case 'rust-bin':
+        return this.nodeRustBinHistoryCatalog
+    }
+  }
+
+  /**
+   * Returns the non-browser profile of the currently open replay, or `undefined` when no non-browser replay is open.
+   * Used by {@link isSelectedNodeHistory} to avoid confusing replays across profiles that share a study id.
+   */
+  private selectedNodeHistoryProfile(): NodeHistoryProfile | undefined {
+    if (!this.selectedNodeHistory) return undefined
+    if (this.selectedExtensionReplay) return 'chrome-extension'
+    if (this.selectedServerReplay) {
+      const kind = nodeRunReplayTraits(this.selectedServerReplay.model).kind
+      if (kind === 'server') return 'node-server'
+      if (kind === 'script') return 'node-script'
+      return kind
+    }
+    return 'node-test'
+  }
+
+  /** Reports whether the reader currently displays the exact `(profile, studyId)` non-browser replay. */
+  private isSelectedNodeHistory(
+    profile: NodeHistoryProfile,
+    studyId: string,
+  ): boolean {
+    return (
+      this.selectedNodeHistory?.header.studyId === studyId &&
+      this.selectedNodeHistoryProfile() === profile
+    )
+  }
+
+  /**
+   * Resolves a removal or file-listing target to an exact browser study or profile-bound non-browser replay.
+   * When `profile` is omitted, delegates to {@link resolveOmittedProfileTarget} so duplicate `studyId` entries across stores are refused as `ambiguous`.
+   * @param studyId - Target study id.
+   * @param profile - Optional non-browser profile from the pane.
+   * @returns Resolved target, `ambiguous`, or `missing`.
+   */
+  private resolveRemovalTarget(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ):
+    | { kind: 'browser'; entry: StudyCatalogEntry }
+    | { kind: 'node'; profile: NodeHistoryProfile; summary: NodeHistorySummary }
+    | { kind: 'ambiguous' }
+    | { kind: 'missing' } {
+    if (!profile) return this.resolveOmittedProfileTarget(studyId)
+    const summary = this.nodeHistoryCatalogFor(profile).find(
+      (candidate) => candidate.studyId === studyId,
+    )
+    return summary ? { kind: 'node', profile, summary } : { kind: 'missing' }
+  }
+
+  /** Resolves a removal target when the caller omitted `profile`, refusing any `studyId` held by more than one catalog or store. */
+  private resolveOmittedProfileTarget(
+    studyId: string,
+  ):
+    | { kind: 'browser'; entry: StudyCatalogEntry }
+    | { kind: 'node'; profile: NodeHistoryProfile; summary: NodeHistorySummary }
+    | { kind: 'ambiguous' }
+    | { kind: 'missing' } {
+    if (
+      this.nodeHistoryRepository?.resolveUnique(studyId).status === 'ambiguous'
+    )
+      return { kind: 'ambiguous' }
+    const browser = this.catalog.find((entry) => entry.id === studyId)
+    const nodeMatches = NODE_HISTORY_PROFILES.flatMap((candidateProfile) => {
+      const summary = this.nodeHistoryCatalogFor(candidateProfile).find(
+        (candidate) => candidate.studyId === studyId,
+      )
+      return summary ? [{ profile: candidateProfile, summary }] : []
+    })
+    const total = (browser ? 1 : 0) + nodeMatches.length
+    if (total === 0) return { kind: 'missing' }
+    if (total > 1) return { kind: 'ambiguous' }
+    return nodeMatches.length === 1
+      ? { kind: 'node', ...nodeMatches[0]! }
+      : { kind: 'browser', entry: browser! }
+  }
+
+  /**
+   * Says why a saved study or non-browser replay cannot be removed right now; checked before and after confirmation.
+   * @param studyId - The entry the learner chose in Saved studies.
+   * @param profile - Exact non-browser profile when known from the pane.
+   * @returns The refusal sentence, or `undefined` when the entry can be removed or listed.
+   */
+  private studyRemovalRefusal(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): string | undefined {
     const sentences =
       this.studyRemovalAvailability() === 'no-trash'
         ? STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH
         : STUDY_REMOVAL_REFUSALS
-    // An Extension replay is no saved study of the library: its own refusals apply, and the library's (unlisted, newer format, unstopped run, open Recording) do not.
-    const extension = this.nodeExtensionHistoryCatalog.find(
-      (history) => history.studyId === studyId,
-    )
-    if (extension)
-      return this.studyOpening()
-        ? sentences.studyOpening
-        : this.extensionRemovalRefusal(extension)
+    const target = this.resolveRemovalTarget(studyId, profile)
+    if (target.kind === 'ambiguous') return sentences.ambiguousStudyId
+    if (target.kind === 'node')
+      return this.nodeReplayRemovalPrecheck(target.profile, target.summary)
     const refusals: [applies: boolean, sentence: string][] = [
-      // The pane may still show the entry before the one the learner chose; a delete names what is shown once it has opened.
       [this.studyOpening(), sentences.studyOpening],
+      [target.kind === 'missing', sentences.unavailable],
       [
-        this.nodeHistoryCatalog.some((history) => history.studyId === studyId),
-        sentences.nodeHistory,
-      ],
-      ...this.nodeRunRemovalRefusals(studyId),
-      [
-        !this.catalog.some((entry) => entry.id === studyId),
-        sentences.unavailable,
-      ],
-      // Which files a newer format keeps is not known here, so nothing of such a study is moved.
-      [
-        this.catalog.some(
-          (entry) => entry.id === studyId && entry.format === 'newer',
-        ),
+        target.kind === 'browser' && target.entry.format === 'newer',
         sentences.newerFormat,
       ],
       [this.unstoppedStudyId() === studyId, sentences.runNotStopped],
@@ -28441,49 +28555,33 @@ export class StudyWorkspace {
   }
 
   /**
-   * Gives the refusals of a saved server, script or Rust test replay, which no window deletes yet, in the words of this window (with or without a Trash); read by {@link studyRemovalRefusal} in that order.
-   * @param studyId - The entry the learner chose in Saved studies.
-   * @returns One `[applies, sentence]` pair per replay kind, `applies` when its catalog lists the entry.
-   * @example this.nodeRunRemovalRefusals(rustTestStudyId)[2] // => [true, 'Rust test replays cannot be deleted here yet.']
+   * Checks whether a non-browser replay can be deleted or have its files listed right now.
+   * Allows deleting the currently open replay (retired cleanly after confirmation), while still refusing while another entry is opening, while this replay's run still records, or while browser Recording is open.
+   * @param profile - Non-browser profile of the replay.
+   * @param summary - Listed summary of the replay.
+   * @returns Refusal sentence, or `undefined` when eligible.
    */
-  private nodeRunRemovalRefusals(studyId: string): [boolean, string][] {
-    const form =
-      this.studyRemovalAvailability() === 'no-trash'
-        ? 'withoutTrash'
-        : 'withTrash'
-    const replays: [
-      readonly { studyId: string }[],
-      { withTrash: string; withoutTrash: string },
-    ][] = [
-      [this.nodeServerHistoryCatalog, STUDY_REMOVAL_SERVER_HISTORY_REFUSAL],
-      [this.nodeScriptHistoryCatalog, STUDY_REMOVAL_SCRIPT_HISTORY_REFUSAL],
-      [
-        this.nodeRustTestHistoryCatalog,
-        STUDY_REMOVAL_RUST_TEST_HISTORY_REFUSAL,
-      ],
-      [this.nodeRustBinHistoryCatalog, STUDY_REMOVAL_RUST_BIN_HISTORY_REFUSAL],
-    ]
-    return replays.map(([catalog, refusal]) => [
-      catalog.some((history) => history.studyId === studyId),
-      refusal[form],
-    ])
+  private nodeReplayRemovalPrecheck(
+    profile: NodeHistoryProfile,
+    summary: NodeHistorySummary,
+  ): string | undefined {
+    const withoutTrash = this.studyRemovalAvailability() === 'no-trash'
+    const sentences = withoutTrash
+      ? STUDY_REMOVAL_REFUSALS_WITHOUT_TRASH
+      : STUDY_REMOVAL_REFUSALS
+    if (this.studyOpening()) return sentences.studyOpening
+    const record = this.recordOfStudy(summary.studyId)
+    const liveRunMatches =
+      this.unstoppedStudyId() === summary.studyId && record?.profile === profile
+    if (summary.status === 'recording' || liveRunMatches)
+      return nodeReplayRecordingRefusal(profile, withoutTrash)
+    if (this.recordingOpenOrOpening()) return sentences.recordingOpen
+    return undefined
   }
 
-  /**
-   * Says why an Extension replay cannot be deleted now: its run still records, or the reader shows it. A window without a Trash deletes nothing, so only listing its files is asked there and nothing refuses.
-   * @param history - The replay's catalog summary.
-   * @returns The refusal sentence, or `undefined` when the replay can be deleted (or its files listed).
-   * @example this.extensionRemovalRefusal(summary) // => 'Stop the run before deleting its Extension replay.'
-   */
-  private extensionRemovalRefusal(
-    history: ExtensionHistorySummary,
-  ): string | undefined {
-    if (this.studyRemovalAvailability() === 'no-trash') return undefined
-    if (history.status === 'recording')
-      return STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS.recording
-    if (this.selectedNodeHistory?.header.studyId === history.studyId)
-      return STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS.open
-    return undefined
+  /** Key used in {@link listedStudyFiles} and `message.studyFiles` so non-browser entries never collide with browser studies or other profiles sharing a study id. */
+  private studyFilesKey(studyId: string, profile?: NodeHistoryProfile): string {
+    return profile ? `${profile}:${studyId}` : studyId
   }
 
   /** Says whether a saved study or a Node test history the learner chose is still opening; until it is shown, a removal's neighbour and a delete request give way to it. @example if (this.studyOpening()) return */
@@ -28526,12 +28624,22 @@ export class StudyWorkspace {
   /**
    * Refuses a removal that cannot run right now and shows the sentence under the delete button.
    * @returns Whether the removal was refused.
-   * @example if (this.refuseStudyRemoval(studyId)) return
+   * @example if (this.refuseStudyRemoval(studyId, profile)) return
    */
-  private refuseStudyRemoval(studyId: string): boolean {
-    const refusal = this.studyRemovalRefusal(studyId)
+  private refuseStudyRemoval(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): boolean {
+    const refusal = this.studyRemovalRefusal(studyId, profile)
     if (!refusal) return false
-    this.settleStudyRemoval({ status: 'refused', studyId, text: refusal })
+    const target = this.resolveRemovalTarget(studyId, profile)
+    const resolvedProfile = target.kind === 'node' ? target.profile : profile
+    this.settleStudyRemoval({
+      status: 'refused',
+      studyId,
+      ...(resolvedProfile ? { profile: resolvedProfile } : {}),
+      text: refusal,
+    })
     return true
   }
 
@@ -28553,15 +28661,24 @@ export class StudyWorkspace {
    * @returns Whether the request was answered this way.
    * @example if (await this.refuseRemovalWithoutTrash(studyId)) return false
    */
-  private async refuseRemovalWithoutTrash(studyId: string): Promise<boolean> {
+  private async refuseRemovalWithoutTrash(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): Promise<boolean> {
     if (this.studyRemovalAvailability() !== 'no-trash') return false
-    const files = await this.listStudyFilesOrRefuse(studyId)
+    const target = this.resolveRemovalTarget(studyId, profile)
+    const resolvedProfile = target.kind === 'node' ? target.profile : profile
+    const files = await this.listStudyFilesOrRefuse(studyId, resolvedProfile)
     if (!files) return true
-    // Kept by study: the answer below is replaced by the next pane's request for another study.
-    this.listedStudyFiles.set(studyId, files)
+    // Kept by target key: the answer below is replaced by the next pane's request for another entry.
+    this.listedStudyFiles.set(
+      this.studyFilesKey(studyId, resolvedProfile),
+      files,
+    )
     this.settleStudyRemoval({
       status: 'refused',
       studyId,
+      ...(resolvedProfile ? { profile: resolvedProfile } : {}),
       text: STUDY_REMOVAL_WITHOUT_TRASH_MESSAGE,
       files,
     })
@@ -28569,31 +28686,30 @@ export class StudyWorkspace {
   }
 
   /**
-   * Lists the files of one study for its removal by hand, and answers the request itself when the listing fails; called by {@link refuseRemovalWithoutTrash}.
-   * A listing can fail (a path that cannot be inspected, a study a newer Codebook saved since the list was read). The asking pane waits for an answer with its request's number, so the failure is settled as a refusal with its reason, which "Remove by hand" shows with Retry storage / refresh; thrown, it would be a control line, and the pane would stay at "Listing this study's files…".
+   * Lists the files of one study or non-browser replay for its removal by hand, and answers the request itself when the listing fails; called by {@link refuseRemovalWithoutTrash}.
    * @param studyId - The entry the learner chose.
+   * @param profile - Non-browser profile when listing a non-browser replay.
    * @returns The study's files, or `undefined` when the listing failed and the refusal is published.
-   * @example const files = await this.listStudyFilesOrRefuse(studyId)
    */
   private async listStudyFilesOrRefuse(
     studyId: string,
+    profile?: NodeHistoryProfile,
   ): Promise<string[] | undefined> {
     try {
-      // An Extension replay is one folder of the history store: removing it by hand removes the journal, blobs and learning together.
       const repository = this.nodeHistoryRepository
-      if (
-        repository &&
-        this.nodeExtensionHistoryCatalog.some(
-          (history) => history.studyId === studyId,
-        )
-      )
-        return [repository.extensionHistories.historyDirectory(studyId)]
+      if (profile && repository) {
+        const store = repository.storeFor(profile).store
+        return store.holdsHistoryFolder(studyId)
+          ? [store.historyDirectory(studyId)]
+          : []
+      }
       const evidence = await this.studyEvidenceToMove(studyId)
       return await this.library!.studyFiles(studyId, evidence.directory)
     } catch (error) {
       this.settleStudyRemoval({
         status: 'refused',
         studyId,
+        ...(profile ? { profile } : {}),
         text: studyRemovalMessages().filesNotListed(thrownMessage(error)),
       })
       return undefined
@@ -28602,43 +28718,41 @@ export class StudyWorkspace {
 
   /**
    * Copies the files the reader listed for the removal by hand of one study to the clipboard and tells the asking pane what became of it; called by {@link receive} for the pane's `copy-study-files` message.
-   * The answer goes to the asking webview only, after the clipboard write settled: the pane writes "Copied N paths." from it, so it never confirms a copy the clipboard refused.
    * @param studyId - The study the pane shows the list of.
    * @param asking - The webview that sent the request; a caller that is no pane gets no answer.
-   * @example await this.copyStudyFiles(message.studyId, owner?.webview)
+   * @param profile - Non-browser profile when copying listed paths for a non-browser replay.
    */
   private async copyStudyFiles(
     studyId: string,
     asking?: Pick<vscode.Webview, 'postMessage'>,
+    profile?: NodeHistoryProfile,
   ): Promise<void> {
-    const answer = await this.writeStudyFilesToClipboard(studyId)
+    const answer = await this.writeStudyFilesToClipboard(studyId, profile)
     void asking?.postMessage(answer)
   }
 
   /**
    * Writes the files the reader listed for the removal by hand of one study to the clipboard, one path a line; called by {@link copyStudyFiles}.
-   * Only the reader's own list for that study is copied, never text a pane sends.
    * @param studyId - The study the pane shows the list of.
-   * @returns
-   * - The clipboard took the list: `copied` with the number of paths
-   * - The reader keeps no list for that study, or the clipboard refused the write: `failed`; nothing was copied
-   * @example await this.writeStudyFilesToClipboard(studyId) // => { type: 'study-files-copied', studyId, status: 'copied', count: 4 }
+   * @param profile - Non-browser profile when copying listed paths for a non-browser replay.
    */
   private async writeStudyFilesToClipboard(
     studyId: string,
+    profile?: NodeHistoryProfile,
   ): Promise<StudyFilesCopied> {
-    const files = this.removalFilesOf(studyId)
+    const files = this.removalFilesOf(studyId, profile)
+    const identity = { studyId, ...(profile ? { profile } : {}) }
     if (!files?.length)
-      return { type: 'study-files-copied', studyId, status: 'failed' }
+      return { type: 'study-files-copied', ...identity, status: 'failed' }
     try {
       await vscode.env.clipboard.writeText(files.join('\n'))
     } catch {
       // The pane names the failure and what the learner does instead; the cause is the editor's and adds nothing the learner can act on.
-      return { type: 'study-files-copied', studyId, status: 'failed' }
+      return { type: 'study-files-copied', ...identity, status: 'failed' }
     }
     return {
       type: 'study-files-copied',
-      studyId,
+      ...identity,
       status: 'copied',
       count: files.length,
     }
@@ -28647,11 +28761,21 @@ export class StudyWorkspace {
   /**
    * Gives the files the reader listed for the removal by hand of one study; read by {@link writeStudyFilesToClipboard} before it writes the clipboard.
    * @param studyId - The study the pane shows the list of.
-   * @returns The list the reader made for that study, also when a later request listed another study; `undefined` when it listed none.
-   * @example const files = this.removalFilesOf(studyId)
+   * @param profile - Optional non-browser profile; when omitted, matches browser files first or a unique profile-scoped list.
    */
-  private removalFilesOf(studyId: string): StudyRemovalView['files'] {
-    return this.listedStudyFiles.get(studyId)
+  private removalFilesOf(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): StudyRemovalView['files'] {
+    if (profile)
+      return this.listedStudyFiles.get(this.studyFilesKey(studyId, profile))
+    const direct = this.listedStudyFiles.get(studyId)
+    if (direct) return direct
+    const suffix = `:${studyId}`
+    const matches = [...this.listedStudyFiles.entries()].filter(([key]) =>
+      key.endsWith(suffix),
+    )
+    return matches.length === 1 ? matches[0]?.[1] : undefined
   }
 
   /**
@@ -28767,11 +28891,13 @@ export class StudyWorkspace {
   private async askStudyRemoval(
     studyId: string,
     detail: string,
+    profile?: NodeHistoryProfile,
   ): Promise<boolean> {
     const messages = studyRemovalMessages()
     this.studyRemoval = this.withRemovalRequest({
       status: 'confirming',
       studyId,
+      ...(profile ? { profile } : {}),
     })
     this.publish()
     let confirmed = false
@@ -28793,25 +28919,66 @@ export class StudyWorkspace {
 
   /**
    * Checks a delete request, confirms it with the learner and checks it again, because the dialog can stay open while Recording opens or the catalog changes; the answer counts against the state after it.
-   * @returns Whether the study may be moved now; every refusal is already shown.
-   * @example if (!(await this.studyRemovalConfirmed(studyId))) return
+   * @returns Confirmed target identity, or `undefined` when refused, answered without Trash, or cancelled.
    */
-  private async studyRemovalConfirmed(studyId: string): Promise<boolean> {
-    if (this.refuseStudyRemoval(studyId)) return false
-    if (await this.refuseRemovalWithoutTrash(studyId)) return false
-    const extension = this.nodeExtensionHistoryCatalog.find(
-      (candidate) => candidate.studyId === studyId,
-    )
-    const entry = this.catalog.find((candidate) => candidate.id === studyId)
-    const detail = extension
-      ? studyRemovalMessages().confirmExtensionDetail(
-          describeExtensionReplayRow(extension),
-        )
-      : entry &&
-        studyRemovalMessages().confirmDetail(savedStudyIdentityLine(entry))
-    if (detail === undefined || !(await this.askStudyRemoval(studyId, detail)))
-      return false
-    return !this.refuseStudyRemoval(studyId)
+  private async studyRemovalConfirmed(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ): Promise<
+    | { kind: 'browser'; studyId: string }
+    | { kind: 'node'; studyId: string; profile: NodeHistoryProfile }
+    | undefined
+  > {
+    if (this.refuseStudyRemoval(studyId, profile)) return undefined
+    if (await this.refuseRemovalWithoutTrash(studyId, profile)) return undefined
+    const prompt = this.removalConfirmationPrompt(studyId, profile)
+    if (!prompt) return undefined
+    if (!(await this.askStudyRemoval(studyId, prompt.detail, prompt.profile)))
+      return undefined
+    return this.recheckConfirmedRemoval(studyId, prompt.kind, prompt.profile)
+  }
+
+  /** Builds the native confirmation dialog detail and target kind/profile for a resolved entry. */
+  private removalConfirmationPrompt(
+    studyId: string,
+    profile?: NodeHistoryProfile,
+  ):
+    | { kind: 'browser' | 'node'; detail: string; profile?: NodeHistoryProfile }
+    | undefined {
+    const before = this.resolveRemovalTarget(studyId, profile)
+    const messages = studyRemovalMessages()
+    if (before.kind === 'node')
+      return {
+        kind: 'node',
+        profile: before.profile,
+        detail: messages.confirmNodeReplayDetail(
+          before.profile,
+          describeHistoryReplayRow(before.summary),
+        ),
+      }
+    if (before.kind === 'browser')
+      return {
+        kind: 'browser',
+        detail: messages.confirmDetail(savedStudyIdentityLine(before.entry)),
+      }
+    return undefined
+  }
+
+  /** Re-validates a confirmed removal target against the current state after the modal dialog closes. */
+  private recheckConfirmedRemoval(
+    studyId: string,
+    expectedKind: 'browser' | 'node',
+    profile?: NodeHistoryProfile,
+  ):
+    | { kind: 'browser'; studyId: string }
+    | { kind: 'node'; studyId: string; profile: NodeHistoryProfile }
+    | undefined {
+    if (this.refuseStudyRemoval(studyId, profile)) return undefined
+    const after = this.resolveRemovalTarget(studyId, profile)
+    if (after.kind !== expectedKind) return undefined
+    return after.kind === 'node'
+      ? { kind: 'node', studyId, profile: after.profile }
+      : { kind: 'browser', studyId }
   }
 
   /**
@@ -28827,45 +28994,46 @@ export class StudyWorkspace {
 
   /**
    * Handles the pane's `delete-study` message; called by {@link receive}. With a Trash it starts the removal ({@link takeStudyRemoval}), which takes one request at a time and leaves a second one without effect.
-   * A window without a Trash moves nothing: a request there asks for a study's files, which every asking pane waits for. Several panes can ask at once (each open "Remove by hand" asks again after Retry storage / refresh), so such a request waits until the one in front is answered and is then answered itself, with the number it gave.
    * @param studyId - The entry the learner chose.
    * @param removalRequest - The number the asking pane gave this request; the answer echoes it.
-   * @returns Once the request is answered or the removal ended.
-   * @example await this.removeSavedStudy(message.studyId, message.removalRequest)
+   * @param profile - Exact non-browser profile when known from the pane.
    */
   private async removeSavedStudy(
     studyId: string,
     removalRequest?: number,
+    profile?: NodeHistoryProfile,
   ): Promise<void> {
     // No await while nothing is in front: two requests of one moment must not both pass this line before the first is taken. A waiting request that another one overtook waits for that one.
     while (this.isFilesRequestInFront()) await this.studyRemovalCheck
-    await this.takeStudyRemoval(studyId, removalRequest)
+    await this.takeStudyRemoval(studyId, removalRequest, profile)
   }
 
   /**
-   * Removes one saved study on the learner's request from the Saved studies section: confirms in a native dialog, holds off this window's writers of that study, moves its files to the system Trash through {@link LearningLibrary.removeStudy} and reports the outcome in the message's `studyRemoval` field.
-   * Every expected outcome (a refusal, Cancel, a Trash that refuses) ends in that field; nothing is written to the reader's error lines. Called by {@link removeSavedStudy}; one removal runs at a time, from its first check ({@link studyRemovalTaken}) to its move, and a request that arrives meanwhile returns without effect.
+   * Removes one saved study or non-browser replay on the learner's request from the Saved studies section.
    * @param studyId - The entry the learner chose.
    * @param removalRequest - The number the asking pane gave this request; every state of this removal echoes it.
-   * @returns Once the removal ended: refused, cancelled, moved or left in place, as its `studyRemoval` field says; at once for a request made while another removal runs.
-   * @example await this.takeStudyRemoval(message.studyId, message.removalRequest)
+   * @param profile - Exact non-browser profile when known from the pane.
    */
   private async takeStudyRemoval(
     studyId: string,
     removalRequest?: number,
+    profile?: NodeHistoryProfile,
   ): Promise<void> {
     // One removal at a time: a second request while this one is checked, while the dialog is open or while files are moving opens no second dialog.
     if (this.studyRemovalTakenOrInProgress()) return
     // Taken before the first await: the checks below yield before the dialog marks the removal `confirming`.
     this.studyRemovalTaken = true
     this.studyRemovalRequest = removalRequest
-    const check = this.studyRemovalConfirmed(studyId)
+    const check = this.studyRemovalConfirmed(studyId, profile)
     // What a files request of another pane waits for; a check that throws ends the wait as well.
     this.studyRemovalCheck = check.then(
       () => undefined,
       () => undefined,
     )
-    let confirmed: boolean
+    let confirmed:
+      | { kind: 'browser'; studyId: string }
+      | { kind: 'node'; studyId: string; profile: NodeHistoryProfile }
+      | undefined
     try {
       confirmed = await check
     } finally {
@@ -28882,7 +29050,7 @@ export class StudyWorkspace {
     this.studyMove = filesSettled
     this.releaseStudyMove = release
     try {
-      await this.holdStudyAsMoving(studyId)
+      await this.holdStudyAsMoving(confirmed)
     } finally {
       release()
       // A later removal may have started while this one showed the study that follows; its marks are its own.
@@ -28890,28 +29058,32 @@ export class StudyWorkspace {
         this.studyMove = undefined
         this.releaseStudyMove = undefined
       }
-      this.resumeHeldBackWrite(studyId)
+      if (confirmed.kind === 'browser') this.resumeHeldBackWrite(studyId)
     }
   }
 
   /**
-   * Keeps a confirmed study in the `moving` state for as long as {@link moveSavedStudy} runs; called by {@link removeSavedStudy}.
-   * From here to the outcome {@link checkpoint}, {@link persistArchive}, the position save and the readers leave this study alone.
-   * @param studyId - The confirmed entry.
-   * @throws What the move throws unexpectedly; the study is then no longer held as moving, and the failure reaches the reader's error lines.
-   * @example await this.holdStudyAsMoving(studyId)
+   * Keeps a confirmed study or non-browser replay in the `moving` state while its move runs; called by {@link takeStudyRemoval}.
+   * @param target - Confirmed browser study or profile-bound non-browser replay.
    */
-  private async holdStudyAsMoving(studyId: string): Promise<void> {
+  private async holdStudyAsMoving(
+    target:
+      | { kind: 'browser'; studyId: string }
+      | { kind: 'node'; studyId: string; profile: NodeHistoryProfile },
+  ): Promise<void> {
     this.studyRemoval = this.withRemovalRequest({
       status: 'moving',
-      studyId,
+      studyId: target.studyId,
+      ...(target.kind === 'node' ? { profile: target.profile } : {}),
       text: studyRemovalMessages().moving,
     })
     this.publish()
     try {
-      await this.moveSavedStudy(studyId)
+      if (target.kind === 'node')
+        await this.moveNonBrowserReplay(target.studyId, target.profile)
+      else await this.moveSavedStudy(target.studyId)
     } finally {
-      if (this.movingStudyId() === studyId) {
+      if (this.movingStudyId() === target.studyId) {
         this.studyRemoval = undefined
         this.publish()
       }
@@ -28937,12 +29109,6 @@ export class StudyWorkspace {
    * @example await this.moveSavedStudy(studyId)
    */
   private async moveSavedStudy(studyId: string): Promise<void> {
-    if (
-      this.nodeExtensionHistoryCatalog.some(
-        (history) => history.studyId === studyId,
-      )
-    )
-      return this.moveExtensionReplay(studyId)
     const messages = studyRemovalMessages()
     // A saved study or Node test history chosen from here on owns the reader; the neighbour gives way to it. Other actions that take a history request number (an item, a return, repository evidence) choose no entry.
     const choiceGeneration = this.studyChoices
@@ -28997,59 +29163,314 @@ export class StudyWorkspace {
   }
 
   /**
-   * Removes a confirmed Extension replay: the history store renames its folder out of the listing under the storage lock ({@link NodeHistoryStore.removeHistory}), then the folder goes to the system Trash; called by {@link moveSavedStudy}.
-   * The outcome line says which: refused with the store's reason (nothing changed), moved, or removed from the list with the Trash refusing the folder, whose path the line names.
-   * @param studyId - The confirmed Extension replay.
-   * @example await this.moveExtensionReplay(studyId)
+   * Invalidates status-bar Save/Open-replay receipts and service history for a non-browser replay that has left disk.
+   * Called immediately after the atomic rename in {@link moveNonBrowserReplay} (even if Trash later refuses the staged folder).
+   * @param profile - Exact non-browser profile.
+   * @param studyId - Removed replay study id.
    */
-  private async moveExtensionReplay(studyId: string): Promise<void> {
+  private invalidateNonBrowserSave(
+    profile: NodeHistoryProfile,
+    studyId: string,
+  ): void {
+    this.profileSaves.get(profile)?.owner.invalidate(studyId)
+    const record = this.recordOfStudy(studyId)
+    if (record?.profile === profile)
+      this.service?.excludeHistory(record, 'removed-by-learner')
+    this.publishLearningSave()
+  }
+
+  /**
+   * Invalidates Save/Open-replay status receipts for stopped non-browser runs of this window whose history folder was removed by hand before Retry storage / refresh.
+   * Called by {@link action} (`retry`) after re-listing catalogs.
+   * @param repository - Workspace history repository.
+   */
+  private invalidateHandRemovedNodeSaves(
+    repository: NodeHistoryRepository,
+  ): void {
+    if (!this.service) return
+    for (const record of this.service.records.values()) {
+      if (
+        !record.stopped ||
+        record.historyExcluded !== undefined ||
+        !isNodeHistoryProfile(record.profile)
+      )
+        continue
+      const studyId = `${this.service.instanceId}_${record.id}`
+      if (
+        !repository.storeFor(record.profile).store.holdsHistoryFolder(studyId)
+      ) {
+        this.profileSaves.get(record.profile)?.owner.invalidate(studyId)
+        this.service.excludeHistory(record, 'archive-removed')
+      }
+    }
+  }
+
+  /**
+   * Removes a confirmed non-browser replay across any of the six profiles: retires it cleanly if currently open, renames its folder out of listing under the storage lock ({@link NodeHistoryStore.removeHistory}), invalidates Save/Open-replay receipts, moves the staged folder to Trash, reports combined library room, and transitions cleanly to the nearest readable neighbour or empty state.
+   * @param studyId - Confirmed non-browser replay id.
+   * @param profile - Exact non-browser profile.
+   */
+  private async moveNonBrowserReplay(
+    studyId: string,
+    profile: NodeHistoryProfile,
+  ): Promise<void> {
     const messages = studyRemovalMessages()
     const repository = this.nodeHistoryRepository
     if (!repository) {
       this.settleStudyRemoval({
         status: 'refused',
         studyId,
-        text: STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS.unknown,
+        profile,
+        text: nodeReplayRemovalRefusal(profile, 'unknown'),
       })
       return
     }
-    const removal = await repository.extensionHistories.removeHistory(
+    const store = repository.storeFor(profile).store
+    const choiceGeneration = this.studyChoices
+    const wasOpen = this.isSelectedNodeHistory(profile, studyId)
+    const neighbours = wasOpen
+      ? this.nonBrowserRemovalNeighbours(studyId, profile)
+      : []
+    if (wasOpen) {
+      this.nodeHistoryPlaybackController?.pause()
+      await store.settleReaderPositionWrites()
+      await this.retireNodeHistorySelection()
+    }
+    const removal = await store.removeHistory(
       studyId,
-      // The reader shows it, or is opening some history that may be it.
+      // Race guard: refuse if this replay re-opened or another non-browser open started while awaiting the storage lock.
       () =>
-        this.selectedNodeHistory?.header.studyId === studyId ||
+        this.isSelectedNodeHistory(profile, studyId) ||
         this.pendingNodeHistory !== undefined,
     )
     if (removal.outcome === 'refused') {
       this.settleStudyRemoval({
         status: 'refused',
         studyId,
-        text: STUDY_REMOVAL_EXTENSION_HISTORY_REFUSALS[removal.reason],
+        profile,
+        text: nodeReplayRemovalRefusal(profile, removal.reason),
       })
+      if (wasOpen && this.studyChoices === choiceGeneration)
+        await this.leaveSummaryAfterUnmovedNodeRemoval()
       return
     }
-    let trashError: unknown
-    try {
-      await vscode.workspace.fs.delete(
-        vscode.Uri.file(removal.stagedDirectory),
-        { recursive: true, useTrash: true },
-      )
-      this.service?.recordStudyRemoval(true)
-    } catch (error) {
-      trashError = error
-      this.service?.recordStudyRemoval(false)
-    }
-    // The replay left the listing at the rename, whatever the Trash answered.
+    // The replay has left listing atomically: retire its Save/Open-replay receipt immediately even if Trash later fails.
+    this.invalidateNonBrowserSave(profile, studyId)
+    const movedToTrash = await this.trashStagedHistory(removal.stagedDirectory)
     await this.listNodeHistoryCatalog(repository)
+    const usage = await this.combinedLibraryUsage()
+    const answeredRun = await this.answerRefusedRunIfRoom(usage)
     this.settleStudyRemoval(
-      trashError === undefined
-        ? { status: 'moved', studyId, text: messages.extensionMoved }
+      movedToTrash
+        ? {
+            status: 'moved',
+            studyId,
+            profile,
+            text: messages.nodeReplayMoved(
+              profile,
+              usage,
+              Boolean(answeredRun),
+            ),
+          }
         : {
             status: 'failed',
             studyId,
-            text: `${STUDY_REMOVAL_EXTENSION_HISTORY_TRASH_REFUSED} ${removal.stagedDirectory}`,
+            profile,
+            text: messages.nodeReplayTrashRefused(
+              profile,
+              removal.stagedDirectory,
+            ),
           },
     )
+    if (wasOpen)
+      await this.showAfterCompletedNonBrowserRemoval(
+        repository,
+        neighbours,
+        choiceGeneration,
+      )
+  }
+
+  /** Moves a staged history folder into the system Trash and records whether the Trash accepted the move. */
+  private async trashStagedHistory(stagedDirectory: string): Promise<boolean> {
+    try {
+      await vscode.workspace.fs.delete(vscode.Uri.file(stagedDirectory), {
+        recursive: true,
+        useTrash: true,
+      })
+      this.service?.recordStudyRemoval(true)
+      return true
+    } catch {
+      this.service?.recordStudyRemoval(false)
+      return false
+    }
+  }
+
+  /** Leaves an empty summary composition after an open non-browser replay was retired and then refused by the store, keeping the refusal status line visible. */
+  private async leaveSummaryAfterUnmovedNodeRemoval(): Promise<void> {
+    this.removalFollowersShowing++
+    try {
+      await this.leaveEmptySummaryComposition()
+    } finally {
+      this.removalFollowersShowing--
+    }
+  }
+
+  /**
+   * Lists readable neighbours across the combined Saved studies order (older first, then nearest newer) for an open non-browser replay about to be removed.
+   * @param studyId - Replay being removed.
+   * @param profile - Profile of the replay being removed.
+   * @returns Ordered neighbour candidates.
+   */
+  private nonBrowserRemovalNeighbours(
+    studyId: string,
+    profile: NodeHistoryProfile,
+  ): Array<
+    | { kind: 'browser'; studyId: string; savedAt: string }
+    | {
+        kind: 'node'
+        profile: NodeHistoryProfile
+        studyId: string
+        savedAt: string
+      }
+  > {
+    const combined: Array<
+      | {
+          kind: 'browser'
+          studyId: string
+          savedAt: string
+          readable: boolean
+        }
+      | {
+          kind: 'node'
+          profile: NodeHistoryProfile
+          studyId: string
+          savedAt: string
+          readable: boolean
+        }
+    > = [
+      ...this.catalog.map((entry) => ({
+        kind: 'browser' as const,
+        studyId: entry.id,
+        savedAt: entry.savedAt,
+        readable: entry.metadata === 'validated',
+      })),
+      ...NODE_HISTORY_PROFILES.flatMap((candidateProfile) =>
+        this.nodeHistoryCatalogFor(candidateProfile).map((summary) => ({
+          kind: 'node' as const,
+          profile: candidateProfile,
+          studyId: summary.studyId,
+          savedAt: summary.createdAt,
+          readable: summary.verification === 'verified',
+        })),
+      ),
+    ].sort((left, right) => right.savedAt.localeCompare(left.savedAt))
+    const position = combined.findIndex(
+      (item) =>
+        item.kind === 'node' &&
+        item.profile === profile &&
+        item.studyId === studyId,
+    )
+    if (position < 0) return []
+    return [
+      ...combined.slice(position + 1),
+      ...combined.slice(0, position).toReversed(),
+    ].filter((item) => item.readable)
+  }
+
+  /**
+   * Transitions cleanly to the nearest readable neighbour or clean empty state after deleting an open non-browser replay, keeping the removal status line visible.
+   * @param repository - Workspace history repository.
+   * @param neighbours - Ordered neighbour candidates captured before removal.
+   * @param choiceGeneration - `studyChoices` counter captured before removal.
+   */
+  private async showAfterCompletedNonBrowserRemoval(
+    repository: NodeHistoryRepository,
+    neighbours: ReturnType<StudyWorkspace['nonBrowserRemovalNeighbours']>,
+    choiceGeneration: number,
+  ): Promise<void> {
+    this.removalFollowersShowing++
+    try {
+      await this.showNonBrowserRemovalNeighbour(
+        repository,
+        neighbours,
+        choiceGeneration,
+      )
+    } catch (error) {
+      if (this.studyChoices !== choiceGeneration) return
+      this.report('reading', error)
+      await this.leaveEmptySummaryComposition()
+    } finally {
+      this.removalFollowersShowing--
+    }
+  }
+
+  /** Opens the first readable neighbour after deleting an open non-browser replay, or leaves the summary composition cleanly when none exists (single-replay libraries). */
+  private async showNonBrowserRemovalNeighbour(
+    repository: NodeHistoryRepository,
+    neighbours: ReturnType<StudyWorkspace['nonBrowserRemovalNeighbours']>,
+    choiceGeneration: number,
+  ): Promise<void> {
+    for (const neighbour of neighbours) {
+      if (this.studyChoices !== choiceGeneration) return
+      if (
+        await this.tryOpenNonBrowserRemovalNeighbour(
+          repository,
+          neighbour,
+          choiceGeneration,
+        )
+      )
+        return
+    }
+    if (this.studyChoices !== choiceGeneration) return
+    await this.leaveRemovedNonBrowserReplay()
+  }
+
+  /** Tries opening one readable neighbour after deleting an open non-browser replay; returns `true` once opened or superseded by a newer learner choice. */
+  private async tryOpenNonBrowserRemovalNeighbour(
+    repository: NodeHistoryRepository,
+    neighbour: ReturnType<
+      StudyWorkspace['nonBrowserRemovalNeighbours']
+    >[number],
+    choiceGeneration: number,
+  ): Promise<boolean> {
+    if (neighbour.kind === 'node') {
+      const readable = await repository
+        .storeFor(neighbour.profile)
+        .store.read(neighbour.studyId)
+        .then(
+          () => true,
+          () => false,
+        )
+      if (!readable) return false
+      if (this.studyChoices !== choiceGeneration) return true
+      const outcome = await this.openNodeHistory(
+        neighbour.studyId,
+        this.revision,
+      )
+      return outcome.status === 'opened' || outcome.status === 'superseded'
+    }
+    const archive = await this.readSavedArchive(neighbour.studyId).catch(
+      () => undefined,
+    )
+    if (!archive) return false
+    if (this.studyChoices !== choiceGeneration) return true
+    await this.showSavedStudy(archive, () => this.renderShownSelection())
+    return true
+  }
+
+  /** Finishes leaving an open non-browser replay when no readable neighbour remains: retires any historical debugger, clears unreadable selection, and leaves the empty summary composition. */
+  private async leaveRemovedNonBrowserReplay(): Promise<void> {
+    const activeDebugger = this.replayDebuggers.current
+    if (activeDebugger) await this.replayDebuggers.retire(activeDebugger)
+    const hasReadableSelection =
+      this.selection.studyId !== undefined &&
+      this.catalog.some(
+        (entry) =>
+          entry.id === this.selection.studyId && entry.metadata === 'validated',
+      )
+    if (this.selection.studyId && !hasReadableSelection) this.selectNoStudy()
+    await this.leaveEmptySummaryComposition()
+    this.publish()
   }
 
   /** Reads the catalog and the ledger again after a removal that moved no file, so the reader shows what the library holds now; a failed read is reported in its own line. @example await this.rereadLibraryAfterUnmovedRemoval() */
@@ -29346,34 +29767,67 @@ export class StudyWorkspace {
     await this.saveSelection()
   }
 
-  /** Names the current run when the library refused it at its admission and no removal has made room for it yet. @example this.refusedRunAwaitingRoom()?.id */
-  private refusedRunAwaitingRoom(): { id: string } | undefined {
+  /** Counts every currently listed saved study and non-browser history as a fallback when disk usage cannot be read. */
+  private listedStudyCount(): number {
+    return (
+      this.catalog.length +
+      NODE_HISTORY_PROFILES.reduce(
+        (sum, profile) => sum + this.nodeHistoryCatalogFor(profile).length,
+        0,
+      )
+    )
+  }
+
+  /**
+   * Reads the combined saved-study usage (browser archives plus all six non-browser history stores) against the configured limit.
+   * Shared by Retry storage, Saved Study Limit changes, browser removal, and non-browser removal.
+   */
+  private async combinedLibraryUsage(): Promise<{
+    count: number
+    limit?: number
+  }> {
+    if (!this.library)
+      return { count: this.listedStudyCount(), limit: undefined }
+    return this.library.usage().catch(() => ({
+      count: this.listedStudyCount(),
+      limit: undefined,
+    }))
+  }
+
+  /** Names the current run when capacity or an invalid limit prevented it from starting and no change has made room for it yet; ignores unrelated admission refusals such as `PRESENTATION_UNAVAILABLE`. */
+  private refusedRunAwaitingRoom(): StudyRecord | undefined {
     const current = this.currentRecord()
-    return current?.historyExcluded === 'refused-at-admission' &&
+    return current?.refusedForCapacity &&
       current.id !== this.answeredRunRefusalId
       ? current
       : undefined
   }
 
   /**
-   * Retires the "did not start" line of the run the library refused when the library admits another study now; called after a removal by {@link settleMovedStudy} and after a change of the limit by {@link answerRefusedRunAfterLimitChange}.
-   * @param usage - The library's count and its limit, read by the caller.
-   * @returns The refused run that is answered, or `undefined` when no refused run waits or the library is still full or its limit invalid.
-   * @example if (this.answerRefusedRunIfRoom({ count: 63, limit: 64 })) this.publish()
+   * Retires the "did not start" line of a capacity-refused run when the shared limit now admits it; called after browser removal, non-browser removal, Retry storage, and Saved Study Limit changes.
+   * @param usage - Combined saved-study count and limit.
+   * @returns The refused run that was answered, or `undefined` when none waits or storage still cannot admit it.
    */
-  private answerRefusedRunIfRoom(usage: {
+  private async answerRefusedRunIfRoom(usage: {
     count: number
     limit?: number
-  }): { id: string } | undefined {
-    const answeredRun = libraryHasRoom(usage)
-      ? this.refusedRunAwaitingRoom()
-      : undefined
-    if (answeredRun) this.answeredRunRefusalId = answeredRun.id
-    return answeredRun
+  }): Promise<{ id: string } | undefined> {
+    const refused = this.refusedRunAwaitingRoom()
+    if (!refused) return undefined
+    const hasRoom =
+      refused.profile === NODE_TEST_PROFILE && this.nodeHistoryStore
+        ? await this.nodeHistoryStore
+            .admission()
+            .then((result) => result.admits)
+            .catch(() => false)
+        : libraryHasRoom(usage)
+    if (!hasRoom) return undefined
+    this.answeredRunRefusalId = refused.id
+    return refused
   }
 
   /**
-   * Follows a change of the Saved Study Limit setting: when the new limit leaves room, the run the full library refused is answered and its line goes; called by the configuration listener {@link initialize} installs.
+   * Follows a change of the Saved Study Limit setting: when the new limit leaves room, a capacity-refused run is answered and its line goes; called by the configuration listener {@link initialize} installs.
    * A limit that leaves the library full, an invalid limit and a library that cannot be read keep the line.
    * @example void this.answerRefusedRunAfterLimitChange()
    */
@@ -29381,12 +29835,12 @@ export class StudyWorkspace {
     const library = this.libraryOfRefusedRun()
     if (!library) return
     const usage = await library.usage().catch(() => undefined)
-    if (usage && this.answerRefusedRunIfRoom(usage)) this.publish()
+    if (usage && (await this.answerRefusedRunIfRoom(usage))) this.publish()
   }
 
   /**
    * Gives the library whose room decides about the run it refused; read by {@link answerRefusedRunAfterLimitChange} before it asks for the library's usage.
-   * @returns The library while a refused run waits for room; `undefined` when no library is open or no refused run waits.
+   * @returns The library while a capacity-refused run waits for room; `undefined` when no library is open or none waits.
    * @example const library = this.libraryOfRefusedRun()
    */
   private libraryOfRefusedRun(): LearningLibrary | undefined {
@@ -29396,25 +29850,20 @@ export class StudyWorkspace {
   }
 
   /**
-   * Reports a completed removal with the room the library now has, read once; when that room answers a run the library refused, its "did not start" line is retired and the learner is told to ask for the run again.
-   * Both admission refusals are answered by room under a valid limit, so no refusal reason is stored.
+   * Reports a completed browser removal with combined library room; when that room answers a capacity-refused run, its "did not start" line is retired and the learner is told to ask for the run again.
    * @param studyId - The study that was moved.
-   * @param isEvidenceLeftInPlace - Whether the run's raw evidence stayed because another Codebook window may still use it; the line then says so.
-   * @param isLockLeft - Whether the storage lock could not be released; the run cannot be saved while it stays, so the line names no next step for a refused run.
-   * @example await this.settleMovedStudy(studyId, false, false)
+   * @param isEvidenceLeftInPlace - Whether the run's raw evidence stayed because another Codebook window may still use it.
+   * @param isLockLeft - Whether the storage lock could not be released.
    */
   private async settleMovedStudy(
     studyId: string,
     isEvidenceLeftInPlace: boolean,
     isLockLeft: boolean,
   ): Promise<void> {
-    const usage = await this.library!.usage().catch(() => ({
-      count: this.catalog.length,
-      limit: undefined,
-    }))
+    const usage = await this.combinedLibraryUsage()
     const answeredRun = isLockLeft
       ? undefined
-      : this.answerRefusedRunIfRoom(usage)
+      : await this.answerRefusedRunIfRoom(usage)
     this.settleStudyRemoval({
       status: 'moved',
       studyId,
@@ -31216,7 +31665,10 @@ function libraryLineFieldOf(study: {
 
 /** One profile's Save in {@link StudyWorkspace}'s Save table: the class that saves the run and the status item it draws for it. */
 type ProfileSaveEntry = {
-  owner: { save(record: StudyRecord): Promise<void> }
+  owner: {
+    save(record: StudyRecord): Promise<void>
+    invalidate(studyId: string): void
+  }
   /** The item of the profile's current run; `undefined` while the run is not yet created. */
   item(
     record: StudyRecord,

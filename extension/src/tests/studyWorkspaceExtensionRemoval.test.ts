@@ -73,7 +73,10 @@ test('deleting an Extension replay from Saved studies moves it to the Trash, rep
     )
     assert.deepEqual(
       { status: view.studyRemoval?.status, text: view.studyRemoval?.text },
-      { status: 'moved', text: 'Extension replay moved to the Trash.' },
+      {
+        status: 'moved',
+        text: 'Extension replay moved to the Trash. The library now holds 0 of 64 saved studies.',
+      },
     )
     assert.equal(harness.trashMoves.length, 1)
     assert.equal(
@@ -86,30 +89,48 @@ test('deleting an Extension replay from Saved studies moves it to the Trash, rep
   }
 })
 
-// protects=an Extension replay the reader shows cannot be deleted, with a sentence that says so, and stays listed; fails_when=the folder moves under the open replay; no_claim=closing the replay afterwards
-test('deleting the Extension replay that is open is refused and moves nothing', async () => {
+// protects=deleting the open Extension replay asks for confirmation, retires it on confirm and moves its files to the Trash, while cancelling leaves the open replay intact; fails_when=the open replay is refused, moves on cancel, or stays selected after removal; no_claim=the editor's real Trash
+test('deleting the Extension replay that is open confirms, retires it and moves it to the Trash', async () => {
   // Arrange
   const harness = await workspaceHarness()
   try {
     const history = await writeExtensionHistoryFor(harness, RUN)
     await openExtensionReplay(harness, history.studyId)
 
-    // Act
+    // Act: cancelling confirmation leaves the open replay untouched
+    harness.answerWarningDialogs(async () => undefined)
     await requestRemoval(harness, history.studyId)
+    const afterCancel = structuredClone({
+      nodeHistoryStudyId:
+        harness.reader.inspect().view?.nodeHistory?.header.studyId,
+      removal: harness.reader.inspect().view?.studyRemoval,
+      trashCount: harness.trashMoves.length,
+    })
+
+    // Act: confirming retires the open replay and moves its folder to the Trash
+    harness.answerWarningDialogs(async ([confirm]) => confirm)
+    await requestRemoval(harness, history.studyId)
+    const afterConfirm = harness.reader.inspect().view!
 
     // Assert
+    assert.deepEqual(afterCancel, {
+      nodeHistoryStudyId: history.studyId,
+      removal: undefined,
+      trashCount: 0,
+    })
     assert.deepEqual(
       {
-        status: harness.reader.inspect().view!.studyRemoval?.status,
-        text: harness.reader.inspect().view!.studyRemoval?.text,
+        status: afterConfirm.studyRemoval?.status,
+        text: afterConfirm.studyRemoval?.text,
       },
       {
-        status: 'refused',
-        text: 'Choose Overview or Live to leave the Extension replay before deleting it.',
+        status: 'moved',
+        text: 'Extension replay moved to the Trash. The library now holds 0 of 64 saved studies.',
       },
     )
-    assert.deepEqual(harness.trashMoves, [])
-    assert.equal(isListed(harness, history.studyId), true)
+    assert.equal(afterConfirm.nodeHistory, undefined)
+    assert.equal(harness.trashMoves.length, 1)
+    assert.equal(isListed(harness, history.studyId), false)
   } finally {
     await harness.close()
   }
