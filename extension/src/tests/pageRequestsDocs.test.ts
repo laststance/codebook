@@ -522,18 +522,18 @@ test('the build, the bundled skill and the README name MCP API 1.56 and skill 1.
     "From 1.49 both request facts, `pageRequests.requests[].path` and `apiRequest.path`, keep a path only exactly as the page sent it in plain characters and read `/[masked]` otherwise, never a path in part, by the rule of the repository-browser help's `pageRequests` section; `apiRequest` reads the request's URL with its fragment, so a learner secret that runs on into the fragment is found.",
   )
   // Assert
-  assert.equal(API_VERSION, '1.56')
+  assert.equal(API_VERSION, '1.57')
   // pregate-literal: API_VERSION=1.48 the live fact's minimum API stays 1.48
   assert.equal(PAGE_REQUESTS_MINIMUM_API, '1.48')
   assert.ok(entry149 >= 0)
   assert.ok(entry149 < entry148)
   assert.ok(pathRuleSentence > entry149)
   assert.ok(pathRuleSentence < entry148)
-  assert.ok(skill.includes('metadata:\n  version: "1.1.1"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.2"\n'))
   assert.ok(
     readme.includes(
-      'with **MCP API 1.56** (`codebook_status` reports the installed build). API 1.56 is additive:',
+      'with **MCP API 1.57** (`codebook_status` reports the installed build). API 1.57 is additive:',
     ),
   )
-  assert.ok(readme.includes('updates to **1.1.1**'))
+  assert.ok(readme.includes('updates to **1.1.2**'))
 })

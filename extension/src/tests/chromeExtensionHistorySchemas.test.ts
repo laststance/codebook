@@ -74,11 +74,11 @@ test('a header with a format version this build does not know is refused', () =>
   assert.throws(() => parseExtensionHistoryHeader(header))
 })
 
-// protects=a declared stop in a context a later Codebook adds (a content script) makes the history unreadable with the format-newer code; fails_when=the unknown context parses or fails with a schema dump; no_claim=content-script recording, which is a later part
+// protects=a declared stop in a context a later Codebook adds makes the history unreadable with the format-newer code; fails_when=the unknown context parses or fails with a schema dump; no_claim=how a future build records it
 test('a header that declares a stop in an unknown context is refused with the format-newer sentence', () => {
   // Arrange
   const header = storedHeader()
-  header.declaredStops[0]!.context = 'content-script'
+  header.declaredStops[0]!.context = 'future-context'
 
   // Act, Assert
   assert.throws(() => parseExtensionHistoryHeader(header), {
@@ -102,7 +102,7 @@ test('a pause-open entry accepts the page and the service-worker context', () =>
 // protects=an entry with an unknown future context makes the whole history unreadable instead of replaying it wrongly; fails_when=the unknown context is accepted; no_claim=the listing wording (the repository test reads it)
 test('a pause-open entry with an unknown context is refused with the format-newer sentence', () => {
   // Arrange
-  const entry = pauseOpen({ context: 'content-script' })
+  const entry = pauseOpen({ context: 'future-context' })
 
   // Act, Assert
   assert.throws(() => parseExtensionHistoryEntry(entry), {

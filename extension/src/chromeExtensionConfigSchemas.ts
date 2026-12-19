@@ -18,6 +18,7 @@ import {
   repositoryInputsSchema,
   selectorSchema,
 } from './repositoryConfigSchemas'
+import { addContentScriptConfigIssues } from './utils/addContentScriptConfigIssues'
 import { addExtensionSeedIssues } from './utils/addExtensionSeedIssues'
 import { addWxtStopPathIssues } from './utils/addWxtStopPathIssues'
 
@@ -36,7 +37,7 @@ const seedNodeSchema: z.ZodType<ExtensionSeedBookmark> = z.lazy(() =>
   }),
 )
 
-const clickSchema = z.strictObject({
+const pointerClickSchema = z.strictObject({
   title: z.string().min(1).max(EXTENSION_CLICK_TITLE_LIMIT_CHARS),
   selector: selectorSchema,
   kind: z.enum(['click', 'dblclick']).default('click'),
@@ -44,10 +45,18 @@ const clickSchema = z.strictObject({
   inputs: repositoryInputsSchema.optional(),
 })
 
+const reloadClickSchema = z.strictObject({
+  title: z.string().min(1).max(EXTENSION_CLICK_TITLE_LIMIT_CHARS),
+  kind: z.literal('reload'),
+  dialog: z.enum(['accept', 'dismiss']).optional(),
+})
+
+const clickSchema = z.union([pointerClickSchema, reloadClickSchema])
+
 const stopSchema = z.strictObject({
   path: extensionPathSchema,
   line: z.number().int().positive(),
-  context: z.enum(['page', 'service-worker']),
+  context: z.enum(['page', 'service-worker', 'content-script']),
 })
 
 const seedSchema = z
@@ -65,6 +74,15 @@ const surfaceSchema = z.discriminatedUnion('kind', [
       (path) => path.endsWith('.html'),
       'expected an .html file under the extension root',
     ),
+  }),
+  z.strictObject({
+    kind: z.literal('content-script'),
+    pagePath: extensionPathSchema
+      .refine(
+        (path) => path.endsWith('.html'),
+        'expected an .html file inside the repository',
+      )
+      .optional(),
   }),
 ])
 
@@ -103,6 +121,7 @@ export const chromeExtensionConfigSchema = z
       .optional(),
   })
   .superRefine(addWxtStopPathIssues)
+  .superRefine(addContentScriptConfigIssues)
 
 export type ChromeExtensionConfiguration = z.infer<
   typeof chromeExtensionConfigSchema

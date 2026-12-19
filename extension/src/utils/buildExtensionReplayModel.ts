@@ -18,6 +18,8 @@ type ExtensionReplayFrame = {
   height: number
   /** When the frame was received; its place on the timeline. */
   capturedAtMs: number
+  /** Optional host-page document generation (format 3). */
+  documentGeneration?: number
 }
 
 /** One recorded pause: a stop the run accepted, with what its journal holds of it. */
@@ -44,6 +46,8 @@ export type ExtensionReplayPause = {
   hasSnapshot: boolean
   /** Whether the top frame's source text matches the capture's path, line and hash (the proof a stop's source is the executed one). */
   hasSource: boolean
+  /** Optional host-page document generation (format 3). */
+  documentGeneration?: number
 }
 
 /** An event of the replay's timeline: what moves the playhead. A `capture` and a `pin` are not events; they belong to their pause. */
@@ -122,6 +126,9 @@ function openExtensionPause(
     line: declared?.line ?? 1,
     hasSnapshot: false,
     hasSource: false,
+    ...(entry.documentGeneration === undefined
+      ? {}
+      : { documentGeneration: entry.documentGeneration }),
   })
   collected.events.push({
     sequence: entry.sequence,
@@ -194,6 +201,9 @@ function collectExtensionFrame(
     width: entry.width,
     height: entry.height,
     capturedAtMs: entry.capturedAtMs,
+    ...(entry.documentGeneration === undefined
+      ? {}
+      : { documentGeneration: entry.documentGeneration }),
   }
   if (entry.kind === 'pin') {
     const pause = entry.pauseId
@@ -285,7 +295,13 @@ function trackOpenPause(
 ): void {
   if (!pause) return
   if (type === 'pause-open') {
-    pause.precedingStream = lastStream
+    // Only pair a preceding stream frame when it belongs to the same document generation (prevents pre-reload pixels showing on a post-reload pause).
+    const sameDocument =
+      lastStream !== undefined &&
+      (pause.documentGeneration === undefined ||
+        lastStream.documentGeneration === undefined ||
+        pause.documentGeneration === lastStream.documentGeneration)
+    pause.precedingStream = sameDocument ? lastStream : undefined
     open.push(pause)
     return
   }

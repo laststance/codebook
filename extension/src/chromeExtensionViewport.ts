@@ -156,7 +156,11 @@ export class ChromeExtensionViewportView implements ChromeExtensionViewport {
   surfaceLost(): void {
     this.dimmed = true
     this.phase =
-      this.identity?.surface.kind === 'popup' ? 'Popup closed' : 'Page closed'
+      this.identity?.surface.kind === 'popup'
+        ? 'Popup closed'
+        : this.identity?.surface.kind === 'content-script'
+          ? 'Host page closed'
+          : 'Page closed'
     this.stopScreencast()
     this.publish()
     // The dimmed last frame is the run's final view: the pane is kept after the run, as an ended run's is (ER22).
@@ -204,10 +208,13 @@ export class ChromeExtensionViewportView implements ChromeExtensionViewport {
   private publish(): void {
     const identity = this.identity
     const name = identity?.manifestName ?? 'extension'
-    const isPopup = identity?.surface.kind !== 'page'
+    const kind = identity?.surface.kind ?? 'popup'
+    const isPopup = kind === 'popup'
     const surfaceLabel = isPopup
       ? 'Extension popup'
-      : `Extension page ${identity?.surface.path ?? ''}`
+      : kind === 'content-script'
+        ? `Content script host page${identity?.surface.path ? ` ${identity.surface.path}` : ''}`
+        : `Extension page ${identity?.surface.path ?? ''}`
     const clicks = identity?.clickTitles.length
       ? `Declared clicks: ${identity.clickTitles.join('; ')}.`
       : ''

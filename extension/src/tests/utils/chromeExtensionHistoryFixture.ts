@@ -102,19 +102,26 @@ export function pngOf(width: number, height: number, salt: string): Buffer {
  */
 export function capturedStop(options: {
   stopIndex: number
-  context: 'page' | 'service-worker'
+  context: 'page' | 'service-worker' | 'content-script'
   workerGeneration?: number
   text?: string
 }): CapturedExtensionStop {
   const isPage = options.context === 'page'
-  const text = options.text ?? (isPage ? POPUP_SOURCE_TEXT : WORKER_SOURCE_TEXT)
-  const path = isPage ? 'popup.js' : 'worker.js'
+  const isContentScript = options.context === 'content-script'
+  const text =
+    options.text ??
+    (isPage || isContentScript ? POPUP_SOURCE_TEXT : WORKER_SOURCE_TEXT)
+  const path = isPage
+    ? 'popup.js'
+    : isContentScript
+      ? 'content.js'
+      : 'worker.js'
   const hash = sha256(text)
   const snapshot: ReplayDebugSnapshot = {
     version: 1,
     frames: [
       {
-        name: isPage ? 'onClick' : 'onMessage',
+        name: isPage || isContentScript ? 'onClick' : 'onMessage',
         line: 2,
         column: 1,
         source: { name: path, text, hash, line: 2 },

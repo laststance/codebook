@@ -58,7 +58,10 @@ export function contentTypeOfPath(path: string): string {
  * @returns `true` only for `127.0.0.1:<port>` or `localhost:<port>`.
  * @example isLoopbackHost('localhost:4310', 4310) // => true
  */
-function isLoopbackHost(host: string | undefined, port: number): boolean {
+export function isLoopbackHost(
+  host: string | undefined,
+  port: number,
+): boolean {
   return (
     host === `127.0.0.1:${port}` || host?.toLowerCase() === `localhost:${port}`
   )
@@ -71,7 +74,7 @@ function isLoopbackHost(host: string | undefined, port: number): boolean {
  * @returns `true` when any segment starts with `.`.
  * @example hasDotSegment('/sub\\.env') // => true
  */
-function hasDotSegment(path: string): boolean {
+export function hasDotSegment(path: string): boolean {
   return path.split(/[\\/]/).some((segment) => segment.startsWith('.'))
 }
 
@@ -157,6 +160,17 @@ export type StaticPageServer = {
  * const server = await startStaticPageServer('/repo/examples/page')
  * await fetch(`${server.origin}/`) // => 200 with index.html
  */
+/** Binds an HTTP server to an ephemeral port on `127.0.0.1` and resolves when listening. */
+export function listenLoopbackServer(server: Server): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+}
+
 export async function startStaticPageServer(
   root: string,
 ): Promise<StaticPageServer> {
@@ -175,13 +189,7 @@ export async function startStaticPageServer(
       },
     )
   })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject)
-      resolve()
-    })
-  }).catch((error: unknown) => {
+  await listenLoopbackServer(server).catch((error: unknown) => {
     const code =
       error instanceof Error && 'code' in error ? String(error.code) : 'error'
     throw staticPageListenFailedRefusal(code)

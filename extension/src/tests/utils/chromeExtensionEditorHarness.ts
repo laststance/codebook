@@ -41,7 +41,7 @@ export type ConstantOverrides = {
 
 /** One declared stop of a test, by its file and line. */
 export type TestStop = {
-  file: 'popup.js' | 'service-worker.js'
+  file: 'popup.js' | 'service-worker.js' | 'content.js'
   line: number
   context: ExtensionStopContext
 }
@@ -70,6 +70,7 @@ export async function extensionEditorHarness(
   const contents: Record<string, string> = {
     'popup.js': 'one\ntwo\nthree\nfour\n',
     'service-worker.js': 'alpha\nbeta\ngamma\ndelta\n',
+    'content.js': 'first\nsecond\nthird\nfourth\n',
   }
   for (const [name, text] of Object.entries(contents))
     await writeFile(join(folder, name), text)
@@ -313,7 +314,10 @@ export async function extensionEditorHarness(
       ) {
         started.push({ configuration, options: startOptions })
         await startGate
-        const root = makeSession('root-session', configuration)
+        const rootId = String(configuration.name ?? '').endsWith(' worker-host')
+          ? 'worker-root-session'
+          : 'root-session'
+        const root = makeSession(rootId, configuration)
         if (!skipTracker) {
           const tracker = await trackerFactory?.createDebugAdapterTracker(root)
           if (tracker) trackers.set(root.id, tracker)
@@ -571,6 +575,11 @@ export async function extensionEditorHarness(
         assertSourcesUnchanged?: () => void
         workerPath?: string
         onPhase?: ExtensionPhaseReporter
+        /** Optional custom surface & URL (defaults to popup). */
+        surface?: { kind: 'popup' | 'page' | 'content-script'; path: string }
+        surfaceUrl?: string
+        /** Optional hidden worker-host target id for content-script dual attach. */
+        workerHostTargetId?: string
         /** Makes the run a `wxt-build` run, whose captures are checked against the frame's source. */
         build?: ExtensionBuildFacts
       } = {},
@@ -585,6 +594,7 @@ export async function extensionEditorHarness(
         onFailure: (error) => failures.push(error),
       }
       const startWorkerCalls: number[] = []
+      const surfaceUrl = overrides.surfaceUrl ?? SURFACE_URL
       const debug: ChromeExtensionDebugger =
         module.createVscodeChromeExtensionDebugger({
           runId: 'run-3',
@@ -592,8 +602,8 @@ export async function extensionEditorHarness(
           run: {
             root: folder,
             extensionId: EXTENSION_ID,
-            surfaceUrl: SURFACE_URL,
-            surface: { kind: 'popup', path: 'popup.html' },
+            surfaceUrl,
+            surface: overrides.surface ?? { kind: 'popup', path: 'popup.html' },
             workerPath: overrides.workerPath ?? 'service-worker.js',
             ...(overrides.build === undefined
               ? {}
@@ -609,10 +619,22 @@ export async function extensionEditorHarness(
           },
           port: 9333,
           surfaceTargetId: SURFACE_TARGET,
+          ...(overrides.workerHostTargetId === undefined
+            ? {}
+            : { workerHostTargetId: overrides.workerHostTargetId }),
           readTargets: async (timeoutMs) =>
             (await overrides.readTargets?.(timeoutMs)) ??
             overrides.targets ?? [
-              { targetId: SURFACE_TARGET, type: 'page', url: SURFACE_URL },
+              { targetId: SURFACE_TARGET, type: 'page', url: surfaceUrl },
+              ...(overrides.workerHostTargetId === undefined
+                ? []
+                : [
+                    {
+                      targetId: overrides.workerHostTargetId,
+                      type: 'page',
+                      url: `chrome-extension://${EXTENSION_ID}/manifest.json`,
+                    },
+                  ]),
               {
                 targetId: 'worker-target',
                 type: 'service_worker',

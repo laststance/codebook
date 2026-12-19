@@ -9,8 +9,11 @@ import type {
   ChromeExtensionViewportFactory,
   ExtensionBuildFacts,
   ExtensionPreparationPhase,
+  ExtensionStopContext,
   OwnedExtensionBrowser,
   ResolvedExtensionClick,
+  ResolvedExtensionDeclaration,
+  ResolvedExtensionHostPage,
   ResolvedExtensionRun,
 } from './chromeExtensionContracts'
 import type {
@@ -68,6 +71,11 @@ import type { PreparedTextState } from './utils/redactPreparedTexts'
 import { redactSecretText } from './utils/redactSecretText'
 import type { RunClock } from './utils/runningTimeLimit'
 import { hidePrivateRoots } from './utils/sanitizeCause'
+import {
+  startContentScriptHostServer,
+  type ContentScriptHostServer,
+} from './utils/startContentScriptHostServer'
+import { withoutFragment } from './utils/withoutFragment'
 
 /** What the run's own timings default to; a test names shorter ones. */
 export type ChromeExtensionRunTimings = {
@@ -100,6 +108,10 @@ export type ChromeExtensionRunDependencies = {
   launchBrowser(
     options: OwnedBrowserLaunchOptions,
   ): Promise<OwnedExtensionBrowser>
+  /** Starts the loopback host page server for a `content-script` surface; defaults to {@link startContentScriptHostServer}. */
+  startHostPageServer?(
+    hostPage: ResolvedExtensionHostPage,
+  ): Promise<ContentScriptHostServer>
   createDebugger(input: ExtensionDebuggerInput): ChromeExtensionDebugger
   createExecutor(input: ExtensionExecutorInput): ChromeExtensionActionExecutor
   /** Makes the check of ER20 for one resolved run: refuses with `SOURCE_CHANGED` while the disk or an open editor document differs from the pinned bytes. */
@@ -136,6 +148,7 @@ type RunEnding =
 type HandledResources = {
   browser: OwnedExtensionBrowser | undefined
   viewport: ChromeExtensionViewport | undefined
+  hostServer: ContentScriptHostServer | undefined
 }
 
 /** The sentence of each preparation phase for the viewport's "Preparing" body (DR4). */
@@ -193,6 +206,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private readonly stepsLeftBehind: Promise<void>
   private resolveStepsLeftBehind: () => void = () => undefined
   private resolved: ResolvedExtensionRun | undefined
+  private hostServer: ContentScriptHostServer | undefined
+  private documentGeneration = 1
   private browser: OwnedExtensionBrowser | undefined
   private debug: ChromeExtensionDebugger | undefined
   private executor: ChromeExtensionActionExecutor | undefined
@@ -428,7 +443,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     )
       return
     this.outputs.push({
-      context: context === 'service-worker' ? 'service-worker' : 'page',
+      context:
+        context === 'service-worker'
+          ? 'service-worker'
+          : context === 'content-script'
+            ? 'content-script'
+            : 'page',
       text,
       atMs: this.elapsedMs(),
     })
@@ -471,7 +491,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       step,
       steps.length,
       name === 'opening'
-        ? `${sentence} ${this.resolved?.surface.kind ?? 'popup'}`
+        ? this.resolved?.surface.kind === 'content-script'
+          ? 'Opening the content script host page'
+          : `${sentence} ${this.resolved?.surface.kind ?? 'popup'}`
         : sentence,
     )
   }
@@ -574,6 +596,27 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     return prepared.source
   }
 
+  /** Binds the loopback host server for a `content-script` declaration and returns the finalized run with a concrete `surfaceUrl`. */
+  private async finalizeResolvedRun(
+    declaration: ResolvedExtensionDeclaration,
+  ): Promise<ResolvedExtensionRun> {
+    if (declaration.surface.kind !== 'content-script') {
+      return { ...declaration, surfaceUrl: declaration.surfaceUrl ?? '' }
+    }
+    if (declaration.hostPage === undefined) {
+      return { ...declaration, surfaceUrl: declaration.surfaceUrl ?? '' }
+    }
+    const startServer =
+      this.input.dependencies.startHostPageServer ??
+      startContentScriptHostServer
+    const server = await startServer(declaration.hostPage)
+    this.hostServer = server
+    // A stop or deadline accepted while binding closes the listener right away so it never leaks.
+    if (this.ending !== undefined) await this.safelyAsync(() => server.close())
+    this.assertAccepting()
+    return { ...declaration, surfaceUrl: server.url }
+  }
+
   /** `starting` through `ready`. */
   private async prepareSteps(): Promise<void> {
     const { dependencies, workspace, configuration } = this.input
@@ -581,7 +624,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.viewport = await this.openViewport()
     this.assertAccepting()
     const source = await this.buildSource()
-    const resolved = await dependencies.resolveRun({
+    const declaration = await dependencies.resolveRun({
       repositoryRoot: workspace,
       ...(source === undefined ? {} : { source }),
       // The learner's acknowledgement comes with the start, not with the declaration.
@@ -590,6 +633,7 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
         acknowledgedPermissions: [...this.input.acknowledgedPermissions],
       } satisfies ChromeExtensionConfiguration,
     })
+    const resolved = await this.finalizeResolvedRun(declaration)
     this.resolved = resolved
     this.sourceCheck = dependencies.createSourceCheck(resolved)
     await this.sourceCheck()
@@ -606,9 +650,12 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.changed()
     const launchStartedAtMs = performance.now()
     this.launchedAtMs = launchStartedAtMs
+    const needsWorkerHost =
+      resolved.surface.kind === 'content-script' &&
+      resolved.stops.some((stop) => stop.context === 'service-worker')
     const browser = await dependencies.launchBrowser({
       chromeExecutable: dependencies.chromeExecutable,
-      run: resolved,
+      run: { ...resolved, needsWorkerHost },
       profileRoot: dependencies.profileRoot,
       owner: await dependencies.readOwner(),
       signal: this.abort.signal,
@@ -617,6 +664,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.browser = browser
     this.assertAccepting()
     this.cleanups.push({ dispose: browser.onLost(() => this.onBrowserLost()) })
+    // Watch both surface and optional worker helper targets before debugger attachment so setup-time disappearance fails immediately.
+    this.watchSurface(resolved, browser)
     await this.attachDebugger(resolved, browser, launchStartedAtMs)
     await this.becomeReady(resolved, browser)
   }
@@ -743,6 +792,9 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       run: resolved,
       port: browser.port,
       surfaceTargetId: browser.surfaceTargetId,
+      ...(browser.workerHostTargetId === undefined
+        ? {}
+        : { workerHostTargetId: browser.workerHostTargetId }),
       readTargets: async (timeoutMs) =>
         readCdpTargets(
           await browser.cdp.request(
@@ -809,11 +861,21 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
     this.assertAccepting()
     this.surfaceAttached = true
-    this.watchSurface(resolved, browser)
+    const isContentScript = resolved.surface.kind === 'content-script'
+    const surfaceOrigin = isContentScript
+      ? new URL(resolved.surfaceUrl).origin
+      : `chrome-extension://${resolved.extensionId}`
+    if (isContentScript)
+      await this.waitInitialDocumentComplete(browser, sessionId)
+    this.assertAccepting()
     this.executor = this.input.dependencies.createExecutor({
       cdp: browser.cdp,
       surfaceSessionId: sessionId,
       extensionId: resolved.extensionId,
+      surfaceOrigin,
+      surfaceUrl: resolved.surfaceUrl,
+      allowShadowDom: isContentScript,
+      onDocumentReloadCommitted: () => this.onDocumentReloadCommitted(),
       pauseState: debug.pauseState,
       assertActionCurrent: () => {
         this.assertAccepting()
@@ -838,6 +900,15 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
       observe: resolved.observe,
       surfaceSessionId: () =>
         this.surfaceGone ? undefined : this.surfaceSessionId,
+      surfaceIsExtensionOrigin: !isContentScript,
+      surfaceOrigin,
+      allowShadowDom: isContentScript,
+      ...(browser.acquireExtensionStorageSession === undefined
+        ? {}
+        : {
+            acquireExtensionStorageSession: (timeoutMs) =>
+              browser.acquireExtensionStorageSession!(timeoutMs),
+          }),
       ...(this.timings.readTimeoutMs === undefined
         ? {}
         : { readTimeoutMs: this.timings.readTimeoutMs }),
@@ -849,32 +920,85 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.enterPhase('ready')
   }
 
+  /** Waits briefly for the initial host-page document to reach `complete` so initial content-script injection settles before `beforeRead` and `ready`. */
+  private async waitInitialDocumentComplete(
+    browser: OwnedExtensionBrowser,
+    sessionId: string,
+  ): Promise<void> {
+    const deadlineAt = performance.now() + 2_000
+    while (performance.now() < deadlineAt && this.ending === undefined) {
+      const answer = await browser.cdp
+        .request(
+          'Runtime.evaluate',
+          { expression: 'document.readyState', returnByValue: true },
+          sessionId,
+          500,
+        )
+        .catch(() => undefined)
+      const result = answer && Reflect.get(answer, 'result')
+      const value =
+        typeof result === 'object' && result !== null
+          ? Reflect.get(result, 'value')
+          : undefined
+      if (value === 'complete') return
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
+
+  /** Advances the host-page document generation once a `reload` commits a new loader so replay never pairs pre-reload pixels onto post-reload pauses. */
+  private onDocumentReloadCommitted(): void {
+    this.documentGeneration += 1
+    this.history?.documentCommitted?.()
+  }
+
   // ------------------------------------------------------------------ surface and browser loss
 
-  /** Listens for the surface target closing or leaving the extension (SR26, ER26). */
+  /** Checks whether a reported target URL still belongs to the expected surface (explicit `chrome-extension://<id>/` for popup/page, exact document path without fragment for `content-script`). */
+  private isExpectedSurfaceUrl(
+    resolved: ResolvedExtensionRun,
+    url: string,
+  ): boolean {
+    if (resolved.surface.kind === 'content-script')
+      return withoutFragment(url) === withoutFragment(resolved.surfaceUrl)
+    return url.startsWith(`chrome-extension://${resolved.extensionId}/`)
+  }
+
+  /** Listens for the surface target closing or leaving its expected origin/document, and for a required worker helper closing or navigating away (SR26, ER26). */
   private watchSurface(
     resolved: ResolvedExtensionRun,
     browser: OwnedExtensionBrowser,
   ): void {
-    const { cdp } = browser
-    const prefix = `chrome-extension://${resolved.extensionId}/`
+    const { cdp, workerHostTargetId } = browser
+    const helperUrl = `chrome-extension://${resolved.extensionId}/manifest.json`
     this.cleanups.push(
       {
         dispose: cdp.on('Target.targetDestroyed', (params) => {
           if (params.targetId === browser.surfaceTargetId)
             void this.onSurfaceLost(resolved)
+          else if (
+            workerHostTargetId !== undefined &&
+            params.targetId === workerHostTargetId
+          )
+            this.onWorkerHostLost()
         }),
       },
       {
         dispose: cdp.on('Target.targetInfoChanged', (params) => {
           const info = params.targetInfo
+          if (typeof info !== 'object' || info === null) return
+          const targetId = Reflect.get(info, 'targetId')
+          const url = String(Reflect.get(info, 'url'))
           if (
-            typeof info === 'object' &&
-            info !== null &&
-            Reflect.get(info, 'targetId') === browser.surfaceTargetId &&
-            !String(Reflect.get(info, 'url')).startsWith(prefix)
+            targetId === browser.surfaceTargetId &&
+            !this.isExpectedSurfaceUrl(resolved, url)
           )
             void this.onSurfaceLost(resolved)
+          else if (
+            workerHostTargetId !== undefined &&
+            targetId === workerHostTargetId &&
+            withoutFragment(url) !== helperUrl
+          )
+            this.onWorkerHostLost()
         }),
       },
     )
@@ -882,6 +1006,23 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     void cdp
       .request('Target.setDiscoverTargets', { discover: true })
       .catch(() => undefined)
+  }
+
+  /** Required extension-origin worker helper disappeared or navigated away: fail with `SERVICE_WORKER_NOT_ATTACHED` during setup, `SERVICE_WORKER_LOST` once live. */
+  private onWorkerHostLost(): void {
+    if (this.ending !== undefined) return
+    const isLive = this.stage === 'ready' || this.stage === 'observing'
+    this.fail(
+      isLive
+        ? new StudyError(
+            'SERVICE_WORKER_LOST',
+            "The extension's service worker helper closed or left the extension.",
+          )
+        : new StudyError(
+            'SERVICE_WORKER_NOT_ATTACHED',
+            "The extension's service worker helper closed before attachment completed.",
+          ),
+    )
   }
 
   /** The surface is gone before the observation completed: journal it, read what can still be read, fail the run (SR26). */
@@ -1000,20 +1141,11 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     }
   }
 
-  /** Pins the surface's frame of a declared pause under its phase text (DR3); a paused page may not answer the capture, then the live frame stays. */
-  private async pinPause(
-    generation: number,
-    stopIndex: number | undefined,
-    context: 'page' | 'service-worker',
-  ): Promise<void> {
-    const sessionId = this.surfaceSessionId
-    const browser = this.browser
-    if (
-      this.viewport === undefined ||
-      sessionId === undefined ||
-      browser === undefined
-    )
-      return
+  /** Captures one PNG screenshot of the surface within the pin timeout, registering its timer so cleanup cancels it. */
+  private async capturePauseScreenshot(
+    browser: OwnedExtensionBrowser,
+    sessionId: string,
+  ): Promise<string> {
     let cancelTimer: (() => void) | undefined
     try {
       const shot = await Promise.race([
@@ -1036,27 +1168,72 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
           this.pinTimerCancels.add(cancelTimer)
         }),
       ])
-      if (this.ending !== undefined || !this.isPauseOpen(generation)) return
-      // The history gets the frame at once; it never waits for the view's present below.
-      const pngBase64 = readCdpString(shot, 'data')
-      const pauseId = this.historyPauses?.pauseIdOf(generation)
-      if (pauseId !== undefined) this.history?.pinned(pauseId, pngBase64)
-      const text = `Paused at stop ${stopIndex ?? '?'} of ${this.view().stopsDeclared} · ${context === 'service-worker' ? 'service worker' : 'page'}`
-      await this.viewport.pinPause(pngBase64, text)
-      // A continue answered while the frame was being pinned found nothing pinned: the live frame returns now.
-      if (
-        !this.isPauseOpen(generation) &&
-        !this.debug?.pauses().some((open) => open.kind === 'declared')
-      )
-        this.viewport?.resumeLive()
-    } catch {
-      // The live frame stays; the phase text already names the pause.
+      return readCdpString(shot, 'data')
     } finally {
-      // The capture's timer must not outlive the capture (it would keep a stopped run's timer alive).
       if (cancelTimer !== undefined) {
         cancelTimer()
         this.pinTimerCancels.delete(cancelTimer)
       }
+    }
+  }
+
+  /** Records a post-reload pin capture failure on format-3 content-script pauses so replay completeness reflects it truthfully. */
+  private notePostReloadPinFailure(generation: number): void {
+    if (
+      this.resolved?.surface.kind !== 'content-script' ||
+      this.documentGeneration <= 1
+    )
+      return
+    const pauseId = this.historyPauses?.pauseIdOf(generation)
+    if (pauseId !== undefined) this.history?.pinCaptureFailed?.(pauseId)
+  }
+
+  /** Records a captured pause frame in history, pins it in the viewport, and resumes live video if the pause already continued. */
+  private async deliverPinnedFrame(
+    viewport: ChromeExtensionViewport,
+    generation: number,
+    stopIndex: number | undefined,
+    context: ExtensionStopContext,
+    pngBase64: string,
+  ): Promise<void> {
+    const pauseId = this.historyPauses?.pauseIdOf(generation)
+    if (pauseId !== undefined) this.history?.pinned(pauseId, pngBase64)
+    const text = `Paused at stop ${stopIndex ?? '?'} of ${this.view().stopsDeclared} · ${formatExtensionContextLabel(context)}`
+    await viewport.pinPause(pngBase64, text)
+    if (
+      !this.isPauseOpen(generation) &&
+      !this.debug?.pauses().some((open) => open.kind === 'declared')
+    )
+      this.viewport?.resumeLive()
+  }
+
+  /** Pins the surface's frame of a declared pause under its phase text (DR3); a paused page may not answer the capture, then the live frame stays. */
+  private async pinPause(
+    generation: number,
+    stopIndex: number | undefined,
+    context: ExtensionStopContext,
+  ): Promise<void> {
+    const sessionId = this.surfaceSessionId
+    const browser = this.browser
+    const viewport = this.viewport
+    if (
+      viewport === undefined ||
+      sessionId === undefined ||
+      browser === undefined
+    )
+      return
+    try {
+      const pngBase64 = await this.capturePauseScreenshot(browser, sessionId)
+      if (this.ending !== undefined || !this.isPauseOpen(generation)) return
+      await this.deliverPinnedFrame(
+        viewport,
+        generation,
+        stopIndex,
+        context,
+        pngBase64,
+      )
+    } catch {
+      this.notePostReloadPinFailure(generation)
     }
   }
 
@@ -1165,7 +1342,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     this.actionGuard = debug.beginAction()
     this.record('chrome-extension.click', {
       clickIndex: click.index,
-      selector: click.selector,
+      kind: click.kind,
+      ...(click.kind === 'reload' ? {} : { selector: click.selector }),
     })
     return executor.run(click)
   }
@@ -1411,13 +1589,21 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
     try {
       await this.cleanupWithin(ending, stopBound.passed)
     } finally {
-      // The build folder goes after the browser that loaded it was closed, within what is left of the same bound: a removal that has not finished by then keeps going in the background.
+      // Close the loopback host server once (even if browser close hit the stop bound) and remove any build folder.
+      await this.closeHostServer()
       await Promise.race([
         this.safelyAsync(() => this.disposeSource?.()),
         stopBound.passed,
       ])
       stopBound.cancel()
     }
+  }
+
+  /** Atomically takes and closes the loopback host server at most once so cleanup and late teardown never double-close it. */
+  private async closeHostServer(): Promise<void> {
+    const server = this.hostServer
+    this.hostServer = undefined
+    if (server) await this.safelyAsync(() => server.close())
   }
 
   /**
@@ -1459,10 +1645,17 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
           { profileLeft: true, exitConfirmed: false }
     // The viewport is read once, after the waits above: the same one is closed here and named as handled, so a late check never closes it twice.
     const closedViewport = this.viewport
+    const closedHostServer = this.hostServer
     this.safely(() => closedViewport?.close())
-    // A step that settled only after the bound may have published a viewport or browser nobody closed: each is closed then.
+    // Close the host server independently of whether browser shutdown hit the stop bound so loopback ports are always freed.
+    await this.closeHostServer()
+    // A step that settled only after the bound may have published a viewport, host server or browser nobody closed: each is closed then.
     if (!didStepsSettle) {
-      this.closeLateResources({ browser, viewport: closedViewport })
+      this.closeLateResources({
+        browser,
+        viewport: closedViewport,
+        hostServer: closedHostServer,
+      })
       this.resolveStepsLeftBehind()
     }
   }
@@ -1555,6 +1748,8 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
   private closeIfNew(handled: HandledResources): void {
     if (this.viewport !== undefined && this.viewport !== handled.viewport)
       this.safely(() => this.viewport?.close())
+    if (this.hostServer !== undefined && this.hostServer !== handled.hostServer)
+      void this.safelyAsync(() => this.hostServer?.close())
     const lateBrowser = this.browser
     if (lateBrowser === handled.browser) {
       // The stuck step settled without a browser before its launch began: nothing was made, so the unconfirmed cleanup is confirmed. A launch that began and failed made its profile and Chrome and keeps its own close result, so the cleanup stays unconfirmed.
@@ -1662,6 +1857,13 @@ class OwnedChromeExtensionRun implements ChromeExtensionRuntime {
  * const run = createOwnedChromeExtensionRun({ runId, configuration, acknowledgedPermissions: [], record, workspace, dependencies })
  * await run.prepare()
  */
+/** Formats a stop context for live pause banners (`service worker`, `content script`, or `page`). */
+function formatExtensionContextLabel(context: ExtensionStopContext): string {
+  if (context === 'service-worker') return 'service worker'
+  if (context === 'content-script') return 'content script'
+  return 'page'
+}
+
 export function createOwnedChromeExtensionRun(
   input: OwnedChromeExtensionRunInput,
 ): ChromeExtensionRuntime {

@@ -7,6 +7,7 @@ import type {
   ChromeExtensionViewport,
   ExtensionRecordingState,
   OwnedExtensionBrowser,
+  ResolvedExtensionDeclaration,
   ResolvedExtensionRun,
 } from '../../chromeExtensionContracts'
 import type {
@@ -107,11 +108,17 @@ export function resolvedHarnessRun(
 
 /** Behaviour a test changes in the fake parts. */
 export type HarnessBehaviour = {
-  resolved?: ResolvedExtensionRun
+  resolved?: ResolvedExtensionDeclaration
   resolveFailure?: StudyError
   launchFailure?: StudyError
   /** Holds the launch until released, to stop the run during a phase step. */
   launchGate?: Promise<void>
+  /** Holds browser.close() until released, to verify host server cleanup runs independently. */
+  browserCloseGate?: Promise<void>
+  /** Optional host page server starter for content-script runs. */
+  startHostPageServer?: ChromeExtensionRunDependencies['startHostPageServer']
+  /** Optional workerHostTargetId exposed on the fake browser. */
+  workerHostTargetId?: string
   /** Holds the debugger's attach until released, and ignores the run's abort meanwhile (a preparation step that never settles). */
   attachGate?: Promise<void>
   /** Holds the viewport factory until released, and ignores the run's abort meanwhile (the first preparation step never settles). */
@@ -213,6 +220,9 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     extensionId: resolved.extensionId,
     cdp: surface.connection,
     surfaceTargetId: 'surface-target',
+    ...(behaviour.workerHostTargetId === undefined
+      ? {}
+      : { workerHostTargetId: behaviour.workerHostTargetId }),
     closedDuplicateSurfacePages: behaviour.closedDuplicateSurfacePages ?? 0,
     controlSessionId: 'control-session',
     profile: '/tmp/codebook-browser-fake',
@@ -228,6 +238,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     },
     close: async () => {
       log.push('browser.close')
+      await behaviour.browserCloseGate
       return (
         behaviour.closeResult ?? { profileLeft: false, exitConfirmed: true }
       )
@@ -352,6 +363,9 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     ...(behaviour.prepareSource
       ? { prepareSource: behaviour.prepareSource }
       : {}),
+    ...(behaviour.startHostPageServer
+      ? { startHostPageServer: behaviour.startHostPageServer }
+      : {}),
     launchBrowser: async (options) => {
       log.push('launch')
       options.onPhase?.('launching', 1)
@@ -425,7 +439,7 @@ export function createRunHarness(behaviour: HarnessBehaviour = {}) {
     /** Opens a declared pause as the debugger would. */
     openDeclaredPause: (
       stopIndex: number,
-      context: 'page' | 'service-worker',
+      context: 'page' | 'service-worker' | 'content-script',
     ) =>
       pauses.open({
         sessionId: `session-${context}`,

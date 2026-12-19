@@ -156,14 +156,16 @@ export function createExtensionStorageDescriptor(options?: {
           withNearest: true,
         }),
     },
-    // A header that carries the build fact is a `wxt-build` run's (format 2); every other run keeps format 1, which older versions read.
-    stampHeader: (input) => ({
-      ...input,
-      formatVersion:
-        input.build === undefined
-          ? CHROME_EXTENSION_HISTORY_HEADER_FORMATS.unpacked
-          : CHROME_EXTENSION_HISTORY_HEADER_FORMATS.wxtBuild,
-    }),
+    // Surface determines format 3 first (`content-script`, optional `build`); `popup`/`page` runs keep format 1 (unpacked) or format 2 (`wxt-build`).
+    stampHeader: (input) => {
+      const formatVersion =
+        input.surface.kind === 'content-script'
+          ? CHROME_EXTENSION_HISTORY_HEADER_FORMATS.contentScript
+          : input.build === undefined
+            ? CHROME_EXTENSION_HISTORY_HEADER_FORMATS.unpacked
+            : CHROME_EXTENSION_HISTORY_HEADER_FORMATS.wxtBuild
+      return parseExtensionHistoryHeader({ ...input, formatVersion })
+    },
     parseHeader: parseExtensionHistoryHeader,
     parseSeal: (value) => extensionHistorySealSchema.parse(value),
     parseIndex: (value) => value,

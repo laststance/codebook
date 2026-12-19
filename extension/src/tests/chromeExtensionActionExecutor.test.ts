@@ -16,7 +16,7 @@ import {
 
 const SURFACE_SESSION = 'surface-session'
 
-const CLICK: ResolvedExtensionClick = {
+const CLICK: Extract<ResolvedExtensionClick, { kind: 'click' | 'dblclick' }> = {
   index: 1,
   title: 'Create folder',
   selector: '#new-folder',

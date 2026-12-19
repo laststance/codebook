@@ -61,7 +61,7 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.56'
+export const API_VERSION = '1.57'
 
 /** The API that first accepts `loader: "bun"` in a `node-script` configuration (Cycle 0185). */
 export const NODE_SCRIPT_BUN_MINIMUM_API = '1.56'
@@ -231,6 +231,8 @@ export const VITE_API_SERVER_MINIMUM_API = '1.38'
 
 /** The API that first accepts the `wxt-build` adapter in a `chrome-extension` configuration (skill 1.0.81). */
 export const WXT_BUILD_MINIMUM_API = '1.32'
+/** The oldest MCP API that serves Chrome MV3 `content_scripts` in `chrome-extension` (`surface.kind: "content-script"`, `context: "content-script"`, `kind: "reload"`, history format 3). */
+export const CONTENT_SCRIPT_MINIMUM_API = '1.57'
 
 /** The adapters of a `chrome-extension` configuration; `wxt-build` builds a WXT project with source maps before loading it (API 1.32). Read by the configuration schema. */
 export const CHROME_EXTENSION_ADAPTERS = [
@@ -4132,6 +4134,10 @@ export const EXTENSION_ACKNOWLEDGED_PERMISSION_LIMIT_CHARS = 256
 export const EXTENSION_ACKNOWLEDGED_PERMISSION_LIMIT = 100
 /** The root js-debug attach session of a chrome-extension run is named with this prefix and the run id; child sessions are told apart by target type, never by name (SR14). */
 export const CHROME_EXTENSION_SESSION_NAME_PREFIX = 'codebook chrome extension '
+/** Suffix added to the root session name for the hidden extension-origin helper attach that auto-attaches a service worker on a `content-script` surface. */
+export const CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX = ' worker-host'
+/** Synthetic surface path recorded in the run resource and history header when a `content-script` surface uses Codebook's built-in minimal HTML host page. */
+export const CONTENT_SCRIPT_BUILTIN_HOST_PATH = 'built-in-host.html'
 /** Every declared extension stop is requested at this column: a stop declares a line only, and the adapter binds the first position of the line. */
 export const EXTENSION_STOP_COLUMN = 1
 /** Each CDP request of a click step may run this long in unpaused time before its answer counts as lost (ER14). */
@@ -4207,10 +4213,11 @@ export const CHROME_EXTENSION_MINIMUM_EXTENSION_VERSION = '0.2.59'
 // Cycle 0069 lane A1: the chrome-extension history profile
 /** The folder of chrome-extension histories beside `node-tests.v1` and `node-servers.v1`; 0.2.69.0 builds no store for it, so a revert leaves its histories on disk, unlisted and never deleted. */
 export const CHROME_EXTENSION_HISTORY_DIRECTORY = 'chrome-extensions.v1'
-/** The `formatVersion` of a chrome-extension history header by build kind: `unpacked` runs keep 1 (older versions read it), `wxtBuild` runs write 2 (it adds the `build` fact). */
+/** The `formatVersion` of a chrome-extension history header by run kind: `unpacked` popup/page runs keep 1, `wxtBuild` popup/page runs write 2, and `contentScript` runs (unpacked or WXT) write 3. */
 export const CHROME_EXTENSION_HISTORY_HEADER_FORMATS = {
   unpacked: 1,
   wxtBuild: 2,
+  contentScript: 3,
 } as const
 /** The `version` of a chrome-extension history's seal, separate from the header format so a header change never rejects existing seals. */
 export const CHROME_EXTENSION_HISTORY_SEAL_VERSION = 1
@@ -4238,10 +4245,11 @@ export const EXTENSION_HISTORY_START_BOUND_MS = 2_000
 export const EXTENSION_HISTORY_SEAL_BOUND_MS = 10_000
 /** The folder inside a chrome-extension history that holds its frame blobs, `frames/<sha256>.png`. */
 export const EXTENSION_HISTORY_FRAMES_DIRECTORY = 'frames'
-/** The execution contexts this build reads in a chrome-extension history; an entry naming another one makes the history unavailable (a later build adds its context without a format bump). */
+/** The execution contexts this build reads in a chrome-extension history; an entry naming another one makes the history unavailable. */
 export const EXTENSION_HISTORY_KNOWN_CONTEXTS: readonly string[] = [
   'page',
   'service-worker',
+  'content-script',
 ]
 /** The cause of the terminal result a chrome-extension history appends when its run ended before the result was read; the capture evaluation judges a result with this cause as no recorded result. */
 export const EXTENSION_HISTORY_RESULT_UNREAD_CAUSE =

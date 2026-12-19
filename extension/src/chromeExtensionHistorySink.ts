@@ -1,6 +1,7 @@
 import type {
   CapturedExtensionStop,
   ExtensionStopContext,
+  ExtensionSurfaceKind,
 } from './chromeExtensionContracts'
 import type { ChromeExtensionObserved } from './runtime'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
@@ -15,8 +16,10 @@ export type ExtensionHistoryPause = {
   stopIndex: number
   /** The surface URL for a page stop; `chrome-extension://<id>/<workerPath>` for a worker stop. */
   targetUrl: string
-  /** Incremented for each new worker child session; 0 for page stops. */
+  /** Incremented for each new worker child session; 0 for page and content-script stops. */
   workerGeneration: number
+  /** Optional host-page document generation (format 3): pairs the pause only with frames from the same document. */
+  documentGeneration?: number
 }
 
 /**
@@ -49,12 +52,16 @@ export interface ChromeExtensionHistorySink {
   resultObserved(observed: ChromeExtensionObserved): void
   /** The surface or the test browser ended while the run lived. */
   surfaceEnded(): void
+  /** A host-page reload committed a new document (format 3): flushes pending pre-reload frames and advances documentGeneration. */
+  documentCommitted?(): void
+  /** A pause's screenshot capture failed (e.g. post-reload `document_start` before first paint), marking that pause's pin lost for capture completeness. */
+  pinCaptureFailed?(pauseId: string): void
 }
 
 /** What the history's header names of the run, known once its declaration resolved. */
 export type ExtensionHistoryIdentity = {
   extension: { id: string; name: string; version: string }
-  surface: { kind: 'popup' | 'page'; path: string }
+  surface: { kind: ExtensionSurfaceKind; path: string }
   declaredStops: readonly {
     index: number
     path: string

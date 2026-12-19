@@ -142,7 +142,7 @@ export function chromeExtensionSaveHelp() {
       {
         type: 'stop',
         shape:
-          '{ type: "stop", sequence, sourceHash, context, targetUrl?, workerGeneration? } (sequence of the capture entry; sourceHash of the executed source that entry lists, 64 hex characters; context page or service-worker, required because a page stop and a service-worker stop may share one source location)',
+          '{ type: "stop", sequence, sourceHash, context, targetUrl?, workerGeneration? } (sequence of the capture entry; sourceHash of the executed source that entry lists, 64 hex characters; context page, content-script or service-worker, required because two contexts may share one source location)',
       },
       {
         type: 'pause',

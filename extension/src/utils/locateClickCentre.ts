@@ -27,7 +27,13 @@ export function locateClickCentre(
   for (const box of boxes) {
     const x = box.x + box.width / 2
     const y = box.y + box.height / 2
-    const hit = document.elementFromPoint(x, y)
+    let hit: Element | null = document.elementFromPoint(x, y)
+    // Descend open shadow roots so controls inside Shadow DOM (e.g. WXT createShadowRootUi) hit-test cleanly.
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y)
+      if (!inner || inner === hit) break
+      hit = inner
+    }
     if (hit === this || this.contains(hit)) return { ready: true, x, y }
   }
   return { ready: false, reason: 'element-obscured' }

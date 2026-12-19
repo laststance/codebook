@@ -17,7 +17,12 @@ test('publishes only the whitelisted fields of each chrome-extension event', () 
     [
       'chrome-extension.click',
       { clickIndex: 2, selector: '#go', cwd: '/x' },
-      { clickIndex: 2, selector: '#go' },
+      { clickIndex: 2, kind: 'click', selector: '#go' },
+    ],
+    [
+      'chrome-extension.click',
+      { clickIndex: 3, kind: 'reload', selector: null, cwd: '/x' },
+      { clickIndex: 3, kind: 'reload', selector: null },
     ],
     [
       'chrome-extension.output',
@@ -122,7 +127,7 @@ test('the chrome-extension journal keeps whitelisted events in sequence', () => 
     {
       sequence: 1,
       type: 'chrome-extension.click',
-      detail: { clickIndex: 1, selector: '#go' },
+      detail: { clickIndex: 1, kind: 'click', selector: '#go' },
     },
     {
       sequence: 2,

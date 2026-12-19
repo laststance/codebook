@@ -2850,7 +2850,7 @@ test('configured help names the declared, the requested and the bound place, say
     .parse(JSON.parse(help.text))
   assert.equal(
     contract.entry,
-    'API 1.56, extension 0.2.0 or later. Read actual workspace source and publish an immutable source-only article first. Use its default repository/<bookId>/<nodeId> identity, exact revision, selected citation, path/hash and one-based source line/column. Leave learningItemId absent to preserve the article identity.',
+    'API 1.57, extension 0.2.0 or later. Read actual workspace source and publish an immutable source-only article first. Use its default repository/<bookId>/<nodeId> identity, exact revision, selected citation, path/hash and one-based source line/column. Leave learningItemId absent to preserve the article identity.',
   )
   assert.equal(
     (contract.sequence[2] ?? '').includes(
@@ -4793,7 +4793,7 @@ test('the input schemas of codebook_explain and codebook_explain_node_history sa
   )
   assert.equal(
     referenceDescription('codebook_explain_node_history', 'content'),
-    'Required for an observed or source-derived step: an entry of this history by its sequence number. node-test: a stop (with its sourceHash), an output (with its channel) or the result. node-script, rust-test and rust-bin: a stop (with its sourceHash), an output (with its channel) or the end. node-server: the request, a stop (with its sourceHash), an output (with its channel), the response, the request failure or the sign-in. chrome-extension: a captured stop (with its sourceHash and its context, page or service-worker), a pause (with its context) or the result. Omit it only for an unknown step.',
+    'Required for an observed or source-derived step: an entry of this history by its sequence number. node-test: a stop (with its sourceHash), an output (with its channel) or the result. node-script, rust-test and rust-bin: a stop (with its sourceHash), an output (with its channel) or the end. node-server: the request, a stop (with its sourceHash), an output (with its channel), the response, the request failure or the sign-in. chrome-extension: a captured stop (with its sourceHash and its context, page, content-script or service-worker), a pause (with its context) or the result. Omit it only for an unknown step.',
   )
 })
 
@@ -4937,7 +4937,7 @@ test('API 1.8 discovery exposes the bounded configured profile and its executabl
     ),
     help = await readResource(service, 'codebook://help/repository-browser')
   // Assert
-  assert.equal(status.apiVersion, '1.56')
+  assert.equal(status.apiVersion, '1.57')
   assert.ok(profile && 'requiresConfiguration' in profile)
   assert.equal(profile.requiresConfiguration, true)
   assert.equal(profile.minimumExtensionVersion, '0.2.0')

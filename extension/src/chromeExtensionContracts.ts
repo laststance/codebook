@@ -1,11 +1,14 @@
 import type { ReplayDebugSnapshot } from './replayDebugSchemas'
 import type { ViewportRecordingObserver } from './runtimeSupport/browserViewport'
 
-/** The execution context a declared chrome-extension stop names: the surface page or the extension's service worker. */
-export type ExtensionStopContext = 'page' | 'service-worker'
+/** The execution context a declared chrome-extension stop names: the surface page, the extension's service worker, or an injected content script on a local host page. */
+export type ExtensionStopContext = 'page' | 'service-worker' | 'content-script'
 
-/** The surface a chrome-extension run opens: the manifest's action popup or one extension page. */
-export type ExtensionSurfaceKind = 'popup' | 'page'
+/** The surface a chrome-extension run opens: the manifest's action popup, one extension page, or a local loopback host page for content scripts. */
+export type ExtensionSurfaceKind = 'popup' | 'page' | 'content-script'
+
+/** The kind of one declared chrome-extension action: a pointer click, double click, or (on a `content-script` surface) a host-page reload. */
+export type ExtensionActionKind = 'click' | 'dblclick' | 'reload'
 
 /**
  * One declared stop after the pre-launch checks, with the source identity pinned at `starting` (ER20).
@@ -34,18 +37,50 @@ export interface ExtensionBuildFacts {
   durationMs: number
 }
 
-/** One declared click after validation (DR2, CR8, TZ11). */
-export interface ResolvedExtensionClick {
-  /** 1-based position among the declared clicks. */
-  index: number
-  title: string
-  selector: string
-  kind: 'click' | 'dblclick'
-  /** How a JavaScript dialog the step opens is answered; absent means an opened dialog fails the run (`DIALOG_UNDECLARED`). */
-  dialog?: 'accept' | 'dismiss'
-  /** Text inserted into the surface just before this click, in order. */
-  inputs: readonly { selector: string; text: string }[]
-}
+/** One declared action after validation (DR2, CR8, TZ11): a pointer click/double click with a selector and optional inputs, or a `reload` on a `content-script` surface. */
+export type ResolvedExtensionClick =
+  | {
+      /** 1-based position among the declared actions. */
+      index: number
+      title: string
+      selector: string
+      kind: 'click' | 'dblclick'
+      /** How a JavaScript dialog the step opens is answered; absent means an opened dialog fails the run (`DIALOG_UNDECLARED`). */
+      dialog?: 'accept' | 'dismiss'
+      /** Text inserted into the surface just before this click, in order. */
+      inputs: readonly { selector: string; text: string }[]
+    }
+  | {
+      /** 1-based position among the declared actions. */
+      index: number
+      title: string
+      kind: 'reload'
+      /** How a JavaScript dialog the step opens is answered; absent means an opened dialog fails the run (`DIALOG_UNDECLARED`). */
+      dialog?: 'accept' | 'dismiss'
+      /** Empty for reload; kept as an array so consumers reading `inputs` need no branch. */
+      inputs: readonly []
+    }
+
+/** What a `content-script` surface serves on loopback before an ephemeral port is bound. */
+export type ResolvedExtensionHostPage =
+  | {
+      kind: 'built-in'
+      hostname: '127.0.0.1' | 'localhost'
+      /** Root-anchored encoded request path, e.g. `/index.html`. */
+      pathname: string
+    }
+  | {
+      kind: 'file'
+      hostname: '127.0.0.1' | 'localhost'
+      /** Root-anchored encoded request path matched against `content_scripts`, e.g. `/fixtures/host.html`. */
+      pathname: string
+      /** Canonical directory under the repository from which relative sibling assets may be served. */
+      pageRoot: string
+      /** Canonical absolute path of the pinned HTML file inside the repository. */
+      absolutePath: string
+      /** Exact pinned bytes served verbatim at `pathname` so symlink/alias basenames cannot diverge from ER20 pinned hashes. */
+      bytes: Buffer
+    }
 
 /** One node of the seeded bookmark tree (written under "Other bookmarks"). */
 export interface ExtensionSeedBookmark {
@@ -77,8 +112,10 @@ export interface ResolvedExtensionRun {
   permissions: readonly string[]
   hostPermissions: readonly string[]
   surface: { kind: ExtensionSurfaceKind; path: string }
-  /** `chrome-extension://<id>/<surface path>`. */
+  /** `chrome-extension://<id>/<surface path>`, or `http://<127.0.0.1|localhost>:<port><pathname>` for a `content-script` surface once its host server binds. */
   surfaceUrl: string
+  /** Loopback host page descriptor for a `content-script` surface; absent for `popup` and `page`. */
+  hostPage?: ResolvedExtensionHostPage
   /** The manifest's `background.service_worker`, relative to the root, when declared. */
   workerPath?: string
   stops: readonly ResolvedExtensionStop[]
@@ -88,8 +125,25 @@ export interface ResolvedExtensionRun {
     storage: Readonly<Record<string, unknown>>
   }
   observe: ExtensionObservation
-  /** SHA-256 per pinned file (manifest, surface HTML, every stop file), keyed by absolute path (ER20). */
+  /** SHA-256 per pinned file (manifest, surface HTML or custom host page, every stop file), keyed by absolute path (ER20). */
   pinnedHashes: Readonly<Record<string, string>>
+}
+
+/**
+ * What {@link resolveChromeExtensionRun} returns before an ephemeral `content-script` host server binds its port: `popup` and `page` carry `surfaceUrl` directly; `content-script` carries `hostPage` with `surfaceUrl` unset until the host listener binds.
+ */
+export type ResolvedExtensionDeclaration = Omit<
+  ResolvedExtensionRun,
+  'surfaceUrl'
+> & {
+  surfaceUrl?: string
+}
+
+/** A borrowed or temporary flat CDP session on an extension-origin page, used for TZ2 storage reads on non-extension surfaces. */
+export interface ExtensionStorageSessionLease {
+  sessionId: string
+  /** Releases the lease (closing a temporary target by its own target id, or leaving a persistent worker helper open). */
+  close(): Promise<void>
 }
 
 /**
@@ -131,8 +185,10 @@ export interface OwnedExtensionBrowser {
   port: number
   extensionId: string
   cdp: FlatCdpConnection
-  /** Target id of the open surface (popup or page). */
+  /** Target id of the open surface (popup, extension page, or loopback content-script host page). */
   surfaceTargetId: string
+  /** Target id of the hidden extension-origin `manifest.json` helper tab opened when a `content-script` surface also declares `service-worker` stops. */
+  workerHostTargetId?: string
   /** How many other pages at the surface url the launch closed after it opened the surface (the extension's own copies, for example an install handler's tab); the run lists a close as the `close-duplicate-surface-page` intervention. */
   closedDuplicateSurfacePages: number
   /** A session of the run's own about:blank page, used for `ServiceWorker.*` commands. */
@@ -157,6 +213,13 @@ export interface OwnedExtensionBrowser {
    * @throws {@link StudyError} `BROWSER_LOST` when the connection is gone; the command's own error otherwise.
    */
   attachSurface(): Promise<string>
+  /**
+   * Acquires an extension-origin CDP session for TZ2 `Extensions.getStorageItems`: reuses the persistent worker helper target when open, or opens a temporary `chrome-extension://<id>/manifest.json` target closed by its own target id on release.
+   * @param timeoutMs - Overall budget for acquiring the session.
+   */
+  acquireExtensionStorageSession?(
+    timeoutMs: number,
+  ): Promise<ExtensionStorageSessionLease>
   /**
    * Registers a one-shot listener that fires once when the browser was lost after the launch: the CDP socket closed or the process exited without {@link OwnedExtensionBrowser.close} having begun. It never fires after `close()` began; the returned function removes the listener.
    */

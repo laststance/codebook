@@ -94,6 +94,53 @@ function pauseOf(
   return pause
 }
 
+/** Applies the `pause-open` rule: opened once, for a declared stop whose context matches. */
+function applyPauseOpenRule(
+  progress: ExtensionJournalProgress,
+  entry: Extract<ExtensionHistoryEntry, { type: 'pause-open' }>,
+  header: Pick<ExtensionHistoryHeader, 'declaredStops'>,
+): void {
+  if (progress.pauses.has(entry.pauseId))
+    throw new Error('Chrome extension history opens a pause twice.')
+  const declared = header.declaredStops.find(
+    (stop) => stop.index === entry.stopIndex,
+  )
+  if (!declared)
+    throw new Error('Chrome extension history opens an undeclared stop.')
+  if (declared.context !== entry.context)
+    throw new Error(
+      'Chrome extension history opens a stop in another context than declared.',
+    )
+  progress.pauses.set(entry.pauseId, {
+    stopIndex: entry.stopIndex,
+    context: entry.context,
+    targetUrl: entry.targetUrl,
+    workerGeneration: entry.workerGeneration,
+    isOpen: true,
+    openedMs: entry.elapsedMs,
+    isCaptured: false,
+    isPinned: false,
+  })
+}
+
+/** Applies the `pause-close` rule: closes an open pause once, dated within its open time and entry time. */
+function applyPauseCloseRule(
+  progress: ExtensionJournalProgress,
+  entry: Extract<ExtensionHistoryEntry, { type: 'pause-close' }>,
+): void {
+  const pause = pauseOf(progress, entry.pauseId)
+  if (!pause.isOpen)
+    throw new Error('Chrome extension history closes a pause twice.')
+  if (
+    entry.endedAtMs !== undefined &&
+    (entry.endedAtMs > entry.elapsedMs || entry.endedAtMs < pause.openedMs)
+  )
+    throw new Error(
+      'Chrome extension history dates a pause end outside its open time and its entry.',
+    )
+  pause.isOpen = false
+}
+
 /** The rule of each entry type: checks it against the progress and records what it establishes. */
 function applyEntryRule(
   progress: ExtensionJournalProgress,
@@ -102,20 +149,7 @@ function applyEntryRule(
 ): void {
   switch (entry.type) {
     case 'pause-open':
-      if (progress.pauses.has(entry.pauseId))
-        throw new Error('Chrome extension history opens a pause twice.')
-      if (entry.stopIndex > header.declaredStops.length)
-        throw new Error('Chrome extension history opens an undeclared stop.')
-      progress.pauses.set(entry.pauseId, {
-        stopIndex: entry.stopIndex,
-        context: entry.context,
-        targetUrl: entry.targetUrl,
-        workerGeneration: entry.workerGeneration,
-        isOpen: true,
-        openedMs: entry.elapsedMs,
-        isCaptured: false,
-        isPinned: false,
-      })
+      applyPauseOpenRule(progress, entry, header)
       return
     case 'capture': {
       const pause = pauseOf(progress, entry.pauseId)
@@ -124,20 +158,9 @@ function applyEntryRule(
       pause.isCaptured = true
       return
     }
-    case 'pause-close': {
-      const pause = pauseOf(progress, entry.pauseId)
-      if (!pause.isOpen)
-        throw new Error('Chrome extension history closes a pause twice.')
-      if (
-        entry.endedAtMs !== undefined &&
-        (entry.endedAtMs > entry.elapsedMs || entry.endedAtMs < pause.openedMs)
-      )
-        throw new Error(
-          'Chrome extension history dates a pause end outside its open time and its entry.',
-        )
-      pause.isOpen = false
+    case 'pause-close':
+      applyPauseCloseRule(progress, entry)
       return
-    }
     case 'frame':
       applyFrameRule(progress, entry)
       return

@@ -303,7 +303,7 @@ test('journals each click with its index and selector', async () => {
     [
       {
         type: 'chrome-extension.click',
-        detail: { clickIndex: 1, selector: '#open' },
+        detail: { clickIndex: 1, kind: 'click', selector: '#open' },
       },
     ],
   )

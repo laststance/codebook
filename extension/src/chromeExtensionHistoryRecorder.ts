@@ -90,6 +90,10 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
   private readonly openPauses = new Map<string, ExtensionHistoryPause>()
   /** Every pause the history was told of, open or closed: a pin names one of them. */
   private readonly knownPauseIds = new Set<string>()
+  /** Pauses whose screenshot capture failed in the live run (e.g. before a reloaded document painted). */
+  private readonly failedPinCaptures = new Set<string>()
+  /** Current document generation on a `content-script` surface; incremented on each reload commit. */
+  private documentGeneration = 1
   private didWriteResult = false
   private didSurfaceEnd = false
   private didReportFault = false
@@ -109,6 +113,9 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
           data: frame.data,
           kind: 'stream',
           capturedAtMs: frame.elapsedMs,
+          ...(this.tracksDocumentGeneration()
+            ? { documentGeneration: this.documentGeneration }
+            : {}),
         })
       },
       // A withheld image leaves a hole in the frames the history keeps.
@@ -169,6 +176,26 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
       : this.input.describeCause(appendFailure)
   }
 
+  /** Format 3 (`content-script`) records `documentGeneration` on pauses and frames so replay never mixes pre-reload pixels into post-reload pauses. */
+  private tracksDocumentGeneration(): boolean {
+    return this.writer.header.surface.kind === 'content-script'
+  }
+
+  documentCommitted(): void {
+    this.safely(() => {
+      if (!this.tracksDocumentGeneration()) return
+      // Record any pending pre-reload trailing frame under the old generation before advancing.
+      this.frames.flushPendingStream()
+      this.documentGeneration += 1
+    })
+  }
+
+  pinCaptureFailed(pauseId: string): void {
+    this.safely(() => {
+      if (this.knownPauseIds.has(pauseId)) this.failedPinCaptures.add(pauseId)
+    })
+  }
+
   pauseOpened(pause: ExtensionHistoryPause): void {
     this.safely(() => this.pauseOpenedNow(pause))
   }
@@ -185,6 +212,9 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
       kind: 'pin',
       pauseId,
       capturedAtMs: this.writer.nowMs(),
+      ...(this.tracksDocumentGeneration()
+        ? { documentGeneration: this.documentGeneration }
+        : {}),
     })
   }
 
@@ -199,6 +229,12 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
         stopIndex: pause.stopIndex,
         targetUrl: pause.targetUrl,
         workerGeneration: pause.workerGeneration,
+        ...(this.tracksDocumentGeneration()
+          ? {
+              documentGeneration:
+                pause.documentGeneration ?? this.documentGeneration,
+            }
+          : {}),
       }),
     )
   }
@@ -350,7 +386,8 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
     end: ExtensionHistoryEnd,
   ): ExtensionPauseCloseReason {
     if (
-      end.failureCode === 'SERVICE_WORKER_RESTARTED' &&
+      (end.failureCode === 'SERVICE_WORKER_RESTARTED' ||
+        end.failureCode === 'SERVICE_WORKER_LOST') &&
       pause.context === 'service-worker'
     )
       return 'worker-lost'
@@ -417,12 +454,16 @@ export class ChromeExtensionHistoryRecorder implements ChromeExtensionHistorySin
 
   /** Seals with what the recorder knows, retrying once after a transient file-system failure. */
   private sealWithRetry(): Promise<string | undefined> {
+    const lostPinnedPauses = new Set([
+      ...this.frames.lostPins(),
+      ...this.failedPinCaptures,
+    ])
     return sealWithTransientRetry(
       () =>
         this.writer.seal({
           filmstripIncomplete: this.frames.isIncomplete,
           surfaceEnded: this.didSurfaceEnd,
-          lostPinnedPauses: this.frames.lostPins(),
+          lostPinnedPauses,
         }),
       this.input.retryDelay,
     )

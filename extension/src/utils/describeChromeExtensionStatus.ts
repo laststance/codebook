@@ -75,7 +75,8 @@ export function describeChromeExtensionFailure(
 
 /** Names the context of a pause for the paused text. */
 function contextName(context: ExtensionStopContext): string {
-  return context === 'service-worker' ? 'service worker' : 'page'
+  if (context === 'service-worker') return 'service worker'
+  return context === 'content-script' ? 'content script' : 'page'
 }
 
 /** The text of the preparation phases and `ready`, shared by both outputs. */
@@ -90,7 +91,9 @@ function describeLivePhase(input: ChromeExtensionStatusInput): string {
     case 'opening':
     // Attaching the debugger is part of the surface's opening for the learner.
     case 'attaching':
-      return `Opening the extension ${input.surfaceKind}…`
+      return input.surfaceKind === 'content-script'
+        ? 'Opening the content script host page…'
+        : `Opening the extension ${input.surfaceKind}…`
     case 'waking':
       return 'Waiting for the service worker…'
     case 'arming':

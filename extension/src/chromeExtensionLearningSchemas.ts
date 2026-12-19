@@ -45,7 +45,7 @@ export const chromeExtensionLearningReferenceSchema = z.discriminatedUnion(
 export const chromeExtensionLearningMaterialContentSchema =
   buildNodeLearningMaterialContentSchema(
     chromeExtensionLearningReferenceSchema,
-    'Required for an observed or source-derived step: a captured stop or the result of this history by its sequence number (a stop with its sourceHash and the context it was recorded in, page or service-worker; optionally its targetUrl or workerGeneration), or a pause with its context; omit it only for an unknown step.',
+    'Required for an observed or source-derived step: a captured stop or the result of this history by its sequence number (a stop with its sourceHash and the context it was recorded in, page, content-script or service-worker; optionally its targetUrl or workerGeneration), or a pause with its context; omit it only for an unknown step.',
     'Give it the reference of a captured stop, a pause or the result of this history ({type, sequence}, with sourceHash and context for a stop and context for a pause), or label it unknown.',
   )
 

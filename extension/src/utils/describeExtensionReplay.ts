@@ -59,11 +59,13 @@ type ExtensionReplayEventRow = { heading: string; body: string }
 /**
  * Words the context of a stop for a thread and a locator.
  * @param context - The pause's recorded context.
- * @returns `page` or `service worker`; any other context as recorded.
- * @example describeExtensionContext('service-worker') // => 'service worker'
+ * @returns `page`, `service worker`, or `content script`; any other context as recorded.
+ * @example describeExtensionContext('content-script') // => 'content script'
  */
 function describeExtensionContext(context: string): string {
-  return context === 'service-worker' ? 'service worker' : context
+  if (context === 'service-worker') return 'service worker'
+  if (context === 'content-script') return 'content script'
+  return context
 }
 
 /**

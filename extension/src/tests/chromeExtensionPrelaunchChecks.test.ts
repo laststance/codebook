@@ -173,7 +173,7 @@ test('a surface page path with a space, hash and percent sign gets an encoded su
   })
   // Assert
   assert.match(
-    run.surfaceUrl,
+    run.surfaceUrl ?? '',
     /^chrome-extension:\/\/[a-p]{32}\/my%20page%231%25\.html$/,
   )
 })

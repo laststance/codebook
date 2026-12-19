@@ -12,18 +12,24 @@ import {
   REPOSITORY_RUN_TIMEOUT_MS,
 } from './constants'
 import { StudyError } from './errors'
+import { frameDocumentOf } from './utils/frameDocumentOf'
 import {
   controlReadinessSchema,
   isSecretControl,
 } from './utils/isSecretControl'
 import { locateClickCentre } from './utils/locateClickCentre'
 import { inspectInput, selectInput } from './utils/prepareRepositoryInputs'
+import {
+  buildInspectExtensionInputDeclaration,
+  buildSelectExtensionElementExpression,
+} from './utils/queryExtensionSurface'
 import { redactSecretText } from './utils/redactSecretText'
 import {
   hidePrivateRoots,
   sanitizeCause,
   type CauseRoots,
 } from './utils/sanitizeCause'
+import { withoutFragment } from './utils/withoutFragment'
 import { withPausableDeadline } from './utils/withPausableDeadline'
 
 /** What one input or the click may have changed in the extension: nothing, a confirmed effect, or a request was sent whose answer is unknown (ER15). */
@@ -69,6 +75,14 @@ export type ExtensionExecutorInput = {
   /** The flat session of the surface target; every step and dialog event is bound to it. */
   surfaceSessionId: string
   extensionId: string
+  /** Allowed origin of the surface (`chrome-extension://<id>` by default, or `http://127.0.0.1:<port>` / `http://localhost:<port>` on a `content-script` surface). */
+  surfaceOrigin?: string
+  /** Expected surface URL (used to verify committed document identity on `reload`). */
+  surfaceUrl?: string
+  /** When true (`content-script` surface), element selection and input inspection traverse open shadow roots. */
+  allowShadowDom?: boolean
+  /** Called once a `reload` commits a new main-frame loader so the run advances its replay document generation. */
+  onDocumentReloadCommitted?: () => void
   pauseState: ExtensionPauseState
   /** Called before and after each step; throws when the run's worker restarted (ER17) or ended. */
   assertActionCurrent(): void
@@ -188,7 +202,9 @@ class ClickExecution {
     private readonly input: ExtensionExecutorInput,
     private readonly click: ResolvedExtensionClick,
   ) {
-    this.origins = [`chrome-extension://${input.extensionId}`]
+    this.origins = [
+      input.surfaceOrigin ?? `chrome-extension://${input.extensionId}`,
+    ]
     this.progressState = {
       inputsApplied: 0,
       clickDispatched: false,
@@ -336,6 +352,14 @@ class ClickExecution {
    */
   private classify(error: unknown, step: number | 'click'): StudyError {
     if (error instanceof StudyError) return error
+    if (this.progressState.clickEffect !== 'none') {
+      return new StudyError(
+        'CLICK_OUTCOME_UNKNOWN',
+        this.click.kind === 'reload'
+          ? "The reload's outcome is unknown; the extension may have reacted."
+          : "The click's outcome is unknown; the extension may have reacted.",
+      )
+    }
     if (this.hadEffect()) return this.partialAt(step)
     return new StudyError(
       'RUNTIME_FAILED',
@@ -354,9 +378,12 @@ class ClickExecution {
 
   /** Selects the one element for a selector; `undefined` when it matches nothing or not exactly one. */
   private async select(selector: string): Promise<string | undefined> {
+    const expression = this.input.allowShadowDom
+      ? buildSelectExtensionElementExpression(selector, this.origins)
+      : `(${selectInput.toString()})(${JSON.stringify(selector)},${JSON.stringify(this.origins)})`
     const answer = objectIdSchema.parse(
       await this.send('Runtime.evaluate', {
-        expression: `(${selectInput.toString()})(${JSON.stringify(selector)},${JSON.stringify(this.origins)})`,
+        expression,
         returnByValue: false,
       }),
     )
@@ -400,11 +427,14 @@ class ClickExecution {
   ) {
     // Only the focus call is effectful; the verify call only reads.
     const sendStep = phase === 'focus' ? this.sendEffectful : this.send
+    const functionDeclaration = this.input.allowShadowDom
+      ? buildInspectExtensionInputDeclaration()
+      : inspectInput.toString()
     return readySchema.safeParse(
       (
         (await sendStep.call(this, 'Runtime.callFunctionOn', {
           objectId,
-          functionDeclaration: inspectInput.toString(),
+          functionDeclaration,
           arguments: [{ value: { ...input, origins: this.origins, phase } }],
           returnByValue: true,
         })) as { result?: { value?: unknown } }
@@ -473,9 +503,11 @@ class ClickExecution {
 
   /** Finds the click's centre and presses the mouse there; a double click sends two press-release pairs with click counts 1 and 2. */
   private async press(waiter: ClickOutcomeWaiter): Promise<void> {
+    if (this.click.kind === 'reload') return this.reloadPage(waiter)
     await this.assertSourcesCurrent('click')
-    const objectId = await this.select(this.click.selector)
-    if (!objectId) throw this.selectorFailure(this.click.selector, 'click')
+    const selector = this.click.selector
+    const objectId = await this.select(selector)
+    if (!objectId) throw this.selectorFailure(selector, 'click')
     let centre
     try {
       centre = centreSchema.parse(
@@ -491,11 +523,129 @@ class ClickExecution {
       await this.releaseObject(objectId)
     }
     if (!centre.ready)
-      throw this.selectorFailure(this.click.selector, 'click', centre.reason)
+      throw this.selectorFailure(selector, 'click', centre.reason)
     const pairs = this.click.kind === 'dblclick' ? 2 : 1
     waiter.clickSent()
     for (let clickCount = 1; clickCount <= pairs; clickCount += 1)
       await this.pressOnce(centre.x, centre.y, clickCount)
+    this.progressState.clickEffect = 'confirmed'
+    this.progressState.clickDispatched = true
+    waiter.clickAnswered()
+  }
+
+  /** Reads the main frame's current document identity (`frameId` and `loaderId`) before reload. */
+  private async readMainFrameDocument(): Promise<
+    { frameId: string; loaderId: string } | undefined
+  > {
+    const tree = await this.send('Page.getFrameTree', {})
+    const frameTree = Reflect.get(tree, 'frameTree')
+    const frame =
+      typeof frameTree === 'object' && frameTree !== null
+        ? Reflect.get(frameTree, 'frame')
+        : undefined
+    if (typeof frame !== 'object' || frame === null) return undefined
+    const id = Reflect.get(frame, 'id')
+    const loaderId = Reflect.get(frame, 'loaderId')
+    return frameDocumentOf({
+      ...(typeof id === 'string' ? { id } : {}),
+      ...(typeof loaderId === 'string' ? { loaderId } : {}),
+    })
+  }
+
+  /**
+   * Reloads the loopback host page so entry-time (`document_idle` / `document_end` / `document_start`) content scripts re-execute.
+   * Uses `Page.frameNavigated` and `Page.lifecycleEvent` (`load`) keyed by main-frame `frameId` and a new `loaderId` rather than a bare `Page.loadEventFired` so stale events from prior navigations cannot settle the reload.
+   */
+  private async reloadPage(waiter: ClickOutcomeWaiter): Promise<void> {
+    await this.assertSourcesCurrent('click')
+    const initialDoc = await this.readMainFrameDocument()
+    await this.send('Page.setLifecycleEventsEnabled', { enabled: true })
+    const expectedUrl = this.input.surfaceUrl
+      ? withoutFragment(this.input.surfaceUrl)
+      : undefined
+    let newLoaderId: string | undefined
+    let loadFired = false
+    let committedNotified = false
+    const pendingLoads = new Set<string>()
+    let resolveReload!: () => void
+    let rejectReload!: (error: unknown) => void
+    const reloadSettled = new Promise<void>((resolve, reject) => {
+      resolveReload = resolve
+      rejectReload = reject
+    })
+    const acceptNewLoader = (loaderId: string): void => {
+      if (newLoaderId === undefined) newLoaderId = loaderId
+      if (!committedNotified) {
+        committedNotified = true
+        this.input.onDocumentReloadCommitted?.()
+      }
+      if (pendingLoads.has(loaderId) && !loadFired) {
+        loadFired = true
+        resolveReload()
+      }
+    }
+    const stopNavigated = this.input.cdp.on(
+      'Page.frameNavigated',
+      (params, sessionId) => {
+        if (sessionId !== this.input.surfaceSessionId) return
+        const nav = parseMainFrameNavigation(params, initialDoc)
+        if (!nav) return
+        if (
+          expectedUrl !== undefined &&
+          nav.url !== undefined &&
+          withoutFragment(nav.url) !== expectedUrl
+        ) {
+          rejectReload(
+            new StudyError(
+              'SURFACE_LOST',
+              'The content script host page navigated away during reload.',
+            ),
+          )
+          return
+        }
+        acceptNewLoader(nav.loaderId)
+      },
+    )
+    const stopLifecycle = this.input.cdp.on(
+      'Page.lifecycleEvent',
+      (params, sessionId) => {
+        if (sessionId !== this.input.surfaceSessionId) return
+        const event = parseMainFrameLifecycle(params, initialDoc)
+        if (!event) return
+        if (event.name === 'commit') acceptNewLoader(event.loaderId)
+        if (event.name !== 'load') return
+        pendingLoads.add(event.loaderId)
+        if (newLoaderId === event.loaderId && !loadFired) {
+          loadFired = true
+          resolveReload()
+        }
+      },
+    )
+    // Mark effectful dispatch before Page.reload so any post-dispatch timeout/error becomes CLICK_OUTCOME_UNKNOWN and dialogs attribute cleanly.
+    this.progressState.clickEffect = 'unknown'
+    waiter.clickSent()
+    try {
+      await this.sendEffectful('Page.reload', { ignoreCache: true })
+      await Promise.race([
+        withPausableDeadline(
+          reloadSettled,
+          this.input.pauseState,
+          this.input.stepTimeoutMs ?? EXTENSION_STEP_REQUEST_TIMEOUT_MS,
+          'Page.reload',
+        ),
+        this.dialogFailed,
+      ])
+      this.input.assertActionCurrent()
+    } catch (error) {
+      if (error instanceof StudyError) throw error
+      throw new StudyError(
+        'CLICK_OUTCOME_UNKNOWN',
+        "The reload's outcome is unknown; the extension may have reacted.",
+      )
+    } finally {
+      stopNavigated()
+      stopLifecycle()
+    }
     this.progressState.clickEffect = 'confirmed'
     this.progressState.clickDispatched = true
     waiter.clickAnswered()
@@ -779,4 +929,49 @@ export function createChromeExtensionActionExecutor(
       })
     },
   }
+}
+
+/** True when a frame/loader pair belongs to the same main frame as `initialDoc` with a strictly newer `loaderId`. */
+function isNewReloadLoader(
+  frameId: string,
+  loaderId: string,
+  initialDoc: ReturnType<typeof frameDocumentOf>,
+): boolean {
+  if (!initialDoc) return true
+  return frameId === initialDoc.frameId && loaderId !== initialDoc.loaderId
+}
+
+/** Extracts a new main-frame navigation from `Page.frameNavigated`, ignoring subframes and the pre-reload loader id. */
+function parseMainFrameNavigation(
+  params: Record<string, unknown>,
+  initialDoc: ReturnType<typeof frameDocumentOf>,
+): { loaderId: string; url?: string } | undefined {
+  const frame = Reflect.get(params, 'frame')
+  if (typeof frame !== 'object' || frame === null) return undefined
+  if (Reflect.get(frame, 'parentId') !== undefined) return undefined
+  const frameId = Reflect.get(frame, 'id')
+  const loaderId = Reflect.get(frame, 'loaderId')
+  if (typeof frameId !== 'string' || typeof loaderId !== 'string')
+    return undefined
+  if (!isNewReloadLoader(frameId, loaderId, initialDoc)) return undefined
+  const url = Reflect.get(frame, 'url')
+  return { loaderId, ...(typeof url === 'string' ? { url } : {}) }
+}
+
+/** Extracts a new main-frame lifecycle event (`commit` / `load`) from `Page.lifecycleEvent`. */
+function parseMainFrameLifecycle(
+  params: Record<string, unknown>,
+  initialDoc: ReturnType<typeof frameDocumentOf>,
+): { loaderId: string; name: string } | undefined {
+  const frameId = Reflect.get(params, 'frameId')
+  const loaderId = Reflect.get(params, 'loaderId')
+  const name = Reflect.get(params, 'name')
+  if (
+    typeof frameId !== 'string' ||
+    typeof loaderId !== 'string' ||
+    typeof name !== 'string'
+  )
+    return undefined
+  if (!isNewReloadLoader(frameId, loaderId, initialDoc)) return undefined
+  return { loaderId, name }
 }

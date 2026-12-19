@@ -47,6 +47,7 @@ type OfferedFrame = {
   kind: 'stream' | 'pin'
   pauseId?: string
   capturedAtMs: number
+  documentGeneration?: number
 }
 
 /**
@@ -137,6 +138,11 @@ export class ExtensionHistoryFrameWriter {
       this.isIncomplete = true
       this.isAbandoned = true
     }
+  }
+
+  /** Flushes any pending trailing stream frame right before a document reload advances `documentGeneration`. */
+  flushPendingStream(): void {
+    this.flushTrailing()
   }
 
   /**
@@ -275,6 +281,9 @@ export class ExtensionHistoryFrameWriter {
       width,
       height,
       capturedAtMs: frame.capturedAtMs,
+      ...(frame.documentGeneration === undefined
+        ? {}
+        : { documentGeneration: frame.documentGeneration }),
     })
     if (frame.kind === 'pin' && frame.pauseId !== undefined)
       this.storedPins.add(frame.pauseId)

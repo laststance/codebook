@@ -165,8 +165,8 @@ test('a complete wxt-build history is written as header format 2 with its build 
   assert.deepEqual(history.header.build, { tool: 'wxt', version: '0.20.6' })
 })
 
-// protects=a header of a format above 2 is refused with the format-newer sentence, and its folder is neither listed nor deleted; fails_when=format 3 parses, fails with a schema dump, or its files are removed; no_claim=what a newer Codebook writes into it
-test('a header of format 3 is refused with the format-newer sentence and its folder stays on disk', async (context) => {
+// protects=a header of a format above 3 is refused with the format-newer sentence, and its folder is neither listed nor deleted; fails_when=format 4 parses, fails with a schema dump, or its files are removed; no_claim=what a newer Codebook writes into it
+test('a header of format 4 is refused with the format-newer sentence and its folder stays on disk', async (context) => {
   // Arrange
   const header = extensionHistoryHeader(EXTENSION_WORKSPACE_KEY)
   const { store, folder } = await completeHistory(context, header, [
@@ -176,7 +176,7 @@ test('a header of format 3 is refused with the format-newer sentence and its fol
   const stored = (await readJson(folder, 'header.json')) as object
   const newer = {
     ...stored,
-    formatVersion: 3,
+    formatVersion: 4,
     build: { tool: 'wxt', version: '0.20.6' },
   }
   await writeFile(join(folder, 'header.json'), JSON.stringify(newer))

@@ -138,7 +138,7 @@ test('a pause screenshot answered after its continue is not recorded as the pin'
     },
   })
   await harness.run.prepare()
-  const pause = harness.openDeclaredPause(1, 'service-worker')
+  const pause = harness.openDeclaredPause(2, 'service-worker')
   await waitUntil(
     () => harness.surface.methods().includes('Page.captureScreenshot'),
     'the pause frame capture was sent',

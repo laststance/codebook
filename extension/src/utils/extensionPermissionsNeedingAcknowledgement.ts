@@ -19,23 +19,28 @@ function reachesOutsideTestProfile(hostPattern: string): boolean {
 }
 
 /**
- * Lists the manifest entries that reach outside the run's test profile and so need `acknowledgedPermissions` (ER5): `nativeMessaging`, `debugger`, `management`, `downloads`, `proxy`, `privacy`, host permissions matching all hosts, and private-network hosts.
+ * Lists the manifest entries that reach outside the run's test profile and so need `acknowledgedPermissions` (ER5): `nativeMessaging`, `debugger`, `management`, `downloads`, `proxy`, `privacy`, host permissions matching all hosts or private-network hosts, and `content_scripts[].matches` (including CSS-only entries) matching all hosts or private-network hosts.
  * Called by {@link resolveChromeExtensionRun} before launch.
- * @param permissions - The manifest's `permissions`.
- * @param hostPermissions - The manifest's `host_permissions`.
- * @returns The flagged entries as written, API permissions first, each in manifest order.
+ * @param permissions - The manifest's `permissions` (and `optional_permissions`).
+ * @param hostPermissions - The manifest's `host_permissions` (and `optional_host_permissions`).
+ * @param contentScriptMatches - Match patterns from `manifest.content_scripts[].matches`.
+ * @returns The deduplicated flagged entries as written, API permissions first, each in manifest order.
  * @example
- * extensionPermissionsNeedingAcknowledgement(['storage', 'debugger'], ['<all_urls>', 'https://example.com/*'])
+ * extensionPermissionsNeedingAcknowledgement(['storage', 'debugger'], ['https://example.com/*'], ['<all_urls>'])
  * // => ['debugger', '<all_urls>']
  */
 export function extensionPermissionsNeedingAcknowledgement(
   permissions: readonly string[],
   hostPermissions: readonly string[],
+  contentScriptMatches: readonly string[] = [],
 ): string[] {
   const flaggedApis = permissions.filter((permission) =>
     EXTENSION_ACKNOWLEDGED_API_PERMISSIONS.some(
       (flagged) => flagged === permission,
     ),
   )
-  return [...flaggedApis, ...hostPermissions.filter(reachesOutsideTestProfile)]
+  const flaggedHosts = [...hostPermissions, ...contentScriptMatches].filter(
+    reachesOutsideTestProfile,
+  )
+  return [...new Set([...flaggedApis, ...flaggedHosts])]
 }

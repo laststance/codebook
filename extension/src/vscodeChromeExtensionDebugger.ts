@@ -31,6 +31,7 @@ import {
 import {
   CHROME_EXTENSION_SESSION_NAME_PREFIX,
   CHROME_EXTENSION_STOP_DEADLINE_MS,
+  CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX,
   EXTENSION_OPEN_BOUND_MS,
   EXTENSION_WAKE_BOUND_MS,
   EXTENSION_WORKER_PAUSE_HOLD_MS,
@@ -71,8 +72,17 @@ const breakpointNewsSchema = z.object({
   breakpoint: z.object({ id: z.number().int(), verified: z.boolean() }),
 })
 
-/** What a run-owned session turned out to be: the attach itself, the surface's page, the extension's worker, or any other session of the run (a second tab, a worker outside the surface's tree). */
-type SessionKind = 'root' | 'page' | 'worker' | 'other'
+/** What a run-owned session turned out to be: the primary or worker-host attach, the surface's page/content-script host, the hidden worker helper page, the extension's worker, or any other session of the run. */
+type SessionKind =
+  | 'root'
+  | 'worker-root'
+  | 'page'
+  | 'content-script'
+  | 'worker-host'
+  | 'worker'
+  | 'other'
+
+type StoppableSessionKind = 'page' | 'content-script' | 'worker'
 
 type SessionEntry = {
   session: vscode.DebugSession
@@ -84,9 +94,21 @@ type SessionEntry = {
 /** The worker watch of one running action. */
 type ActionWatch = { restarted: boolean }
 
-const CONTEXT_OF_KIND: Record<'page' | 'worker', ExtensionStopContext> = {
+const CONTEXT_OF_KIND: Record<StoppableSessionKind, ExtensionStopContext> = {
   page: 'page',
+  'content-script': 'content-script',
   worker: 'service-worker',
+}
+
+/** Whether a session kind can hold declared stops or console output attributed to the run. */
+function isStoppableKind(kind: SessionKind): kind is StoppableSessionKind {
+  return kind === 'page' || kind === 'content-script' || kind === 'worker'
+}
+
+/** Maps a stop context to the session kind whose sessions execute it. */
+function kindOfContext(context: ExtensionStopContext): StoppableSessionKind {
+  if (context === 'service-worker') return 'worker'
+  return context === 'content-script' ? 'content-script' : 'page'
 }
 
 /**
@@ -95,6 +117,8 @@ const CONTEXT_OF_KIND: Record<'page' | 'worker', ExtensionStopContext> = {
  */
 class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   private readonly name: string
+  /** Name of the optional secondary `pwa-chrome` root session attached to `chrome-extension://<id>/manifest.json` on a `content-script` surface with `service-worker` stops. */
+  private readonly workerHostName?: string
   private readonly abort = new AbortController()
   private readonly entries = new Map<string, SessionEntry>()
   private readonly registry: ExtensionStopRegistry
@@ -109,10 +133,12 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   private handlers?: ExtensionDebuggerHandlers
   private generation = 0
   private readonly unverifiedWorkerStops = new Set<number>()
+  /** Unretired content-script stop indexes whose breakpoint was withdrawn by js-debug (e.g. during a host reload) and awaits re-verification. */
+  private readonly unverifiedContentStops = new Set<number>()
   private ready = false
   private releaseBegun = false
-  /** Whether `startDebugging` of {@link attach} has not settled; while it is, the tracker stays so a session it starts late is still recognized as this run's. */
-  private attachPending = false
+  /** Number of `startDebugging` calls of {@link attach} still unsettled; while positive, the tracker stays so late sessions are recognized and stopped. */
+  private pendingAttaches = 0
   /** Ids of the sessions the editor confirmed stopped; an id joins only after its stop succeeded, so a failed stop is retried. */
   private readonly stoppedSessionIds = new Set<string>()
   /** The stop of each session the editor is still carrying out, by session id (see {@link stopOnce}). */
@@ -126,6 +152,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   private secondPageJournaled = false
   /** Set once a page child was adopted as the surface; stays set after that session ends so a later page child is never promoted. */
   private surfaceAdopted = false
+  /** Set once a page child of the secondary attach was adopted as the hidden worker helper. */
+  private workerHostAdopted = false
   /** Set once the run told the debugger the owned browser is closing: sessions ending from now on are the close's doing. */
   private browserIsClosing = false
   private readonly releaser = new SharedAttempt(() => this.releaseOwned())
@@ -136,6 +164,10 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   constructor(private readonly input: ExtensionDebuggerInput) {
     this.name = `${CHROME_EXTENSION_SESSION_NAME_PREFIX}${input.runId}`
+    this.workerHostName =
+      input.workerHostTargetId === undefined
+        ? undefined
+        : `${this.name}${CHROME_EXTENSION_WORKER_HOST_SESSION_SUFFIX}`
     this.registry = new ExtensionStopRegistry(input.run.stops)
     this.output = new ExtensionOutputJournal(input.record, input.roots)
     this.reportPhase = createPhaseReporter(
@@ -149,9 +181,34 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       this.onSessionTerminated(session),
     )
     this.sessionStarts = vscode.debug.onDidStartDebugSession((session) => {
-      if (isDebugSessionOfRun(session, this.name))
-        this.startedSessions.set(session.id, session)
+      if (!this.isOwnedSession(session)) return
+      this.startedSessions.set(session.id, session)
     })
+  }
+
+  /** Whether a debug session belongs to this run's primary root attach or optional secondary worker-host attach. */
+  private isOwnedSession(session: vscode.DebugSession): boolean {
+    return (
+      isDebugSessionOfRun(session, this.name) ||
+      (this.workerHostName !== undefined &&
+        isDebugSessionOfRun(session, this.workerHostName))
+    )
+  }
+
+  /** Whether this run attaches to and wakes the extension's service worker. */
+  private needsWorkerDebugger(): boolean {
+    if (!this.input.run.workerPath) return false
+    if (this.input.run.surface.kind !== 'content-script') return true
+    return this.input.run.stops.some(
+      (stop) => stop.context === 'service-worker',
+    )
+  }
+
+  /** The session kind adopted for the primary surface child (`content-script` or `page`). */
+  private surfaceSessionKind(): 'page' | 'content-script' {
+    return this.input.run.surface.kind === 'content-script'
+      ? 'content-script'
+      : 'page'
   }
 
   get pauseState() {
@@ -183,7 +240,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   private trackerFor(
     session: vscode.DebugSession,
   ): vscode.DebugAdapterTracker | undefined {
-    if (!isDebugSessionOfRun(session, this.name)) return undefined
+    if (!this.isOwnedSession(session)) return undefined
     const entry: SessionEntry = { session, kind: 'other' }
     this.entries.set(session.id, entry)
     this.classify(entry)
@@ -201,27 +258,44 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   /**
    * Decides what a session is from the session tree js-debug builds, never from its name (SR14) and never from `__pendingTargetId`.
-   * `__pendingTargetId` is the CDP session id of js-debug's own attachment, not the target id (js-debug's trace: `Target.attachedToTarget {"sessionId":"9EE0E073…","targetInfo":{"targetId":"E85B34F1…"}}` gave `__pendingTargetId: "9EE0E073…"`), so it can match no target id Codebook knows.
-   * The surface is the first page child of the run's attach (the attach filters by the surface URL); the extension's worker is a worker child of that page session; everything else is `other`.
-   * No worker can be a direct child of the attach: js-debug attaches at the top only targets passing `requirePageTarget` (type `page`, `browserAttacher.ts` in js-debug 1.93.0 and 1.140.0), and reaches workers through the auto-attach of an attached session, which names that session as the parent.
+   * The surface is the first page child of the primary attach (`page` or `content-script`); the hidden worker helper is the first page child of the secondary attach (`worker-host`); the extension's worker is a worker child of `page` or `worker-host`; everything else is `other`.
    */
   private classify(entry: SessionEntry): void {
-    const configuration = entry.session.configuration
-    const targetType: unknown = configuration.__browserTargetType
-    const parent = this.entries.get(entry.session.parentSession?.id ?? '')
-    if (configuration.name === this.name) entry.kind = 'root'
-    else if (targetType === 'page' && parent?.kind === 'root')
-      this.classifyPage(entry)
-    else if (targetType === 'service_worker' && parent?.kind === 'page')
-      this.adoptWorker(entry)
-    else entry.kind = 'other'
+    const { name, __browserTargetType: targetType } =
+      entry.session.configuration
+    if (name === this.name) {
+      entry.kind = 'root'
+      return
+    }
+    if (this.workerHostName !== undefined && name === this.workerHostName) {
+      entry.kind = 'worker-root'
+      return
+    }
+    this.classifyChild(entry, targetType)
+  }
+
+  /** Classifies a child session from its target type and parent session kind. */
+  private classifyChild(entry: SessionEntry, targetType: unknown): void {
+    const parentKind = this.entries.get(
+      entry.session.parentSession?.id ?? '',
+    )?.kind
+    if (targetType === 'page') {
+      if (parentKind === 'root') return this.classifyPage(entry)
+      if (parentKind === 'worker-root') return this.classifyWorkerHost(entry)
+    } else if (
+      targetType === 'service_worker' &&
+      (parentKind === 'page' || parentKind === 'worker-host')
+    ) {
+      return this.adoptWorker(entry)
+    }
+    entry.kind = 'other'
   }
 
   /** The first page child of the attach is the surface; a later one (even after the surface session ended) is another matching tab, journaled once so it is visible. */
   private classifyPage(entry: SessionEntry): void {
     if (!this.surfaceAdopted) {
       this.surfaceAdopted = true
-      entry.kind = 'page'
+      entry.kind = this.surfaceSessionKind()
       return
     }
     entry.kind = 'other'
@@ -232,9 +306,18 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     })
   }
 
+  /** Adopts the first page child of the secondary attach as the hidden extension-origin worker helper. */
+  private classifyWorkerHost(entry: SessionEntry): void {
+    if (!this.workerHostAdopted) {
+      this.workerHostAdopted = true
+      entry.kind = 'worker-host'
+      return
+    }
+    entry.kind = 'other'
+  }
+
   /**
-   * Adopts a worker session of the surface's page as the extension's worker and starts a new generation.
-   * js-debug exposes no URL for a worker session, so the capture's `targetUrl` is derived from the manifest's worker path; the session tree (a worker child of the surface page) proves the worker belongs to the surface.
+   * Adopts a worker session of the surface's page (or hidden worker helper) as the extension's worker and starts a new generation.
    */
   private adoptWorker(entry: SessionEntry): void {
     entry.kind = 'worker'
@@ -247,13 +330,14 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     this.bumpGeneration()
   }
 
-  private entriesOf(kind: 'page' | 'worker'): SessionEntry[] {
+  private entriesOf(
+    kind: 'page' | 'content-script' | 'worker-host' | 'worker',
+  ): SessionEntry[] {
     return [...this.entries.values()].filter((entry) => entry.kind === kind)
   }
 
   private sessionsOf(context: ExtensionStopContext): vscode.DebugSession[] {
-    const kind = context === 'page' ? 'page' : 'worker'
-    return this.entriesOf(kind).map((entry) => entry.session)
+    return this.entriesOf(kindOfContext(context)).map((entry) => entry.session)
   }
 
   /** A new worker instance: later captures carry the new generation, and an action in progress fails (ER17). */
@@ -270,6 +354,32 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       )
   }
 
+  /** Fails the run when a required worker or worker-helper session ends unexpectedly. */
+  private reportUnexpectedWorkerEnd(
+    kind: SessionEntry['kind'],
+    endedPauses: number,
+  ): void {
+    if (this.releaseBegun || this.browserIsClosing) return
+    if (kind === 'worker-host' && this.ready) {
+      this.fail(
+        new StudyError(
+          'SERVICE_WORKER_LOST',
+          "The extension's service worker helper session ended unexpectedly.",
+        ),
+      )
+      return
+    }
+    // A worker that ends while a pause was open lost the pause and the run's state (ER8).
+    if (kind === 'worker' && endedPauses > 0) {
+      this.fail(
+        new StudyError(
+          'SERVICE_WORKER_LOST',
+          "The extension's service worker stopped while it was paused.",
+        ),
+      )
+    }
+  }
+
   private onSessionTerminated(session: vscode.DebugSession): void {
     const entry = this.entries.get(session.id)
     if (!entry) return
@@ -281,19 +391,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     this.pendingResumes.forgetSession(session.id)
     const ended = this.pauseSet.close(session.id)
     for (const pause of ended) this.clearHold(pause)
-    // A worker that ends while a pause was open lost the pause and the run's state (ER8).
-    if (
-      entry.kind === 'worker' &&
-      ended.length > 0 &&
-      !this.releaseBegun &&
-      !this.browserIsClosing
-    )
-      this.fail(
-        new StudyError(
-          'SERVICE_WORKER_LOST',
-          "The extension's service worker stopped while it was paused.",
-        ),
-      )
+    this.reportUnexpectedWorkerEnd(entry.kind, ended.length)
   }
 
   // ---------------------------------------------------------------- the editor's and adapter's messages
@@ -339,38 +437,62 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       void this.onOutput(entry, (event as DebugProtocol.OutputEvent).body)
   }
 
-  /** Routes a `breakpoint` event; a worker stop that was verified and turns unverified is a restart of the worker (ER17). */
+  /** Updates worker-stop verification bookkeeping on a `breakpoint` event, bumping generation on withdrawal and recording `re-arm` once all recover. */
+  private trackWorkerBreakpoint(index: number, verified: boolean): void {
+    if (!verified && !this.unverifiedWorkerStops.has(index)) {
+      const isNewRestart = this.unverifiedWorkerStops.size === 0
+      this.unverifiedWorkerStops.add(index)
+      if (isNewRestart) this.bumpGeneration()
+      return
+    }
+    if (
+      verified &&
+      this.unverifiedWorkerStops.delete(index) &&
+      this.unverifiedWorkerStops.size === 0
+    ) {
+      this.recordIntervention('re-arm')
+    }
+  }
+
+  /** Routes a `breakpoint` event; tracks worker restarts (ER17) and content-script reload withdrawals. */
   private onBreakpointEvent(
     entry: SessionEntry,
     event: DebugProtocol.Event,
   ): void {
     this.registry.onEvent(entry.session, event)
-    if (entry.kind !== 'worker') return
+    if (entry.kind !== 'worker' && entry.kind !== 'content-script') return
     const news = breakpointNewsSchema.safeParse(event.body)
     if (!news.success) return
+    const expectedContext = CONTEXT_OF_KIND[entry.kind]
     const logical = this.registry.stopOfBreakpointId(
       entry.session,
       news.data.breakpoint.id,
-      CONTEXT_OF_KIND.worker,
+      expectedContext,
     )
-    if (logical?.stop.context !== 'service-worker') return
+    if (logical?.stop.context !== expectedContext) return
     const index = logical.stop.index
-    if (
-      !news.data.breakpoint.verified &&
-      !this.unverifiedWorkerStops.has(index)
-    ) {
-      // The adapter lost the stop in the worker: one restart, however many worker stops it lost.
-      const isNewRestart = this.unverifiedWorkerStops.size === 0
-      this.unverifiedWorkerStops.add(index)
-      if (isNewRestart) this.bumpGeneration()
-    } else if (
-      news.data.breakpoint.verified &&
-      this.unverifiedWorkerStops.delete(index) &&
-      this.unverifiedWorkerStops.size === 0
-    ) {
-      // The adapter set every lost stop again in the restarted worker.
-      this.recordIntervention('re-arm')
+    if (entry.kind === 'content-script') {
+      if (news.data.breakpoint.verified)
+        this.unverifiedContentStops.delete(index)
+      else this.unverifiedContentStops.add(index)
+      return
     }
+    this.trackWorkerBreakpoint(index, news.data.breakpoint.verified)
+  }
+
+  /** Whether every unretired content-script stop is verified in a content-script session and none is withdrawn after a reload. */
+  private contentStopsBound(): boolean {
+    const sessions = this.sessionsOf('content-script')
+    if (sessions.length === 0) return false
+    return this.registry.logical
+      .filter(
+        (entry) => !entry.retired && entry.stop.context === 'content-script',
+      )
+      .every(
+        (entry) =>
+          this.registry.bindingOf(entry, sessions) === 'bound' &&
+          !this.unverifiedContentStops.has(entry.stop.index),
+      )
   }
 
   /** Whether every unretired worker stop is verified in a worker session and none was lost to a restart; vacuously true without worker stops or worker. */
@@ -406,32 +528,39 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
 
   // ---------------------------------------------------------------- stops
 
+  /** Classifies a breakpoint hit on a stoppable session against the owned stop registry. */
+  private ownedVerdictOf(
+    session: vscode.DebugSession,
+    context: ExtensionStopContext,
+    body: DebugProtocol.StoppedEvent['body'],
+  ): ExtensionHitVerdict | undefined {
+    if (body.reason !== 'breakpoint') return undefined
+    const ids = body.hitBreakpointIds ?? []
+    if (this.registry.hasForeignId(session, ids)) return undefined
+    return this.registry.verdictOf(session, context, ids)
+  }
+
   /** The adapter reports a stop: classified by reason, owned breakpoint id and location, then kept or resumed (ER13). */
   private async onStopped(
     entry: SessionEntry,
     body: DebugProtocol.StoppedEvent['body'],
   ): Promise<void> {
-    const epochAtStop = Number.isInteger(body.threadId)
-      ? this.resumeEpochOf(entry.session.id, body.threadId!)
-      : 0
     if (this.releaseBegun || !Number.isInteger(body.threadId)) return
-    // A session outside the surface's tree (another tab or worker) that pauses would hang for good: continue it.
-    if (entry.kind === 'other')
-      return this.resumeForeignPause(entry, body.threadId!, epochAtStop)
-    if (entry.kind !== 'page' && entry.kind !== 'worker') return
-    const context = CONTEXT_OF_KIND[entry.kind]
     const threadId = body.threadId!
+    const epochAtStop = this.resumeEpochOf(entry.session.id, threadId)
+    // A session outside the surface's stoppable tree (another tab, hidden worker helper, or unowned worker) that pauses would hang for good: continue it.
+    if (entry.kind === 'other' || entry.kind === 'worker-host')
+      return this.resumeForeignPause(entry, threadId, epochAtStop)
+    if (!isStoppableKind(entry.kind)) return
     // A `continued` processed while the classification awaited: the thread runs, so no pause is opened for it.
     if (this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop) return
-    const ids = body.hitBreakpointIds ?? []
-    // A learner breakpoint beside the owned one, or any reason but a breakpoint, stays the learner's.
-    const verdict =
-      body.reason === 'breakpoint' &&
-      !this.registry.hasForeignId(entry.session, ids)
-        ? this.registry.verdictOf(entry.session, context, ids)
-        : undefined
+    const verdict = this.ownedVerdictOf(
+      entry.session,
+      CONTEXT_OF_KIND[entry.kind],
+      body,
+    )
     if (!verdict) return this.keepLearnerPause(entry, threadId, body.reason)
-    await this.actOnVerdict(entry, threadId, body.reason, verdict)
+    await this.actOnVerdict(entry, threadId, body.reason, verdict, epochAtStop)
   }
 
   /** Continues a pause of a session the run does not own and journals it as an intervention, unless the thread already ran on. */
@@ -445,14 +574,42 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     await this.autoResume(entry, threadId)
   }
 
+  /** Verifies that a content-script pause's top frame matches the declared stop's source before retiring the logical stop. */
+  private async confirmContentScriptStopSource(
+    entry: SessionEntry,
+    threadId: number,
+    stopAbsolutePath: string,
+  ): Promise<boolean> {
+    try {
+      const stack = (await awaitResponse(
+        entry.session.customRequest('stackTrace', {
+          threadId,
+          startFrame: 0,
+          levels: 1,
+        }),
+        'the content-script top frame',
+        this.abort.signal,
+      )) as StackBody
+      const frame = stack.stackFrames[0]
+      return (
+        frame !== undefined &&
+        (await isFrameInStopSource(frame.source?.path, stopAbsolutePath))
+      )
+    } catch {
+      return false
+    }
+  }
+
   private async actOnVerdict(
     entry: SessionEntry,
     threadId: number,
     reason: string,
     verdict: ExtensionHitVerdict,
+    epochAtStop: number,
   ): Promise<void> {
     const { stop } = verdict.logical
-    const context = CONTEXT_OF_KIND[entry.kind as 'page' | 'worker']
+    if (!isStoppableKind(entry.kind)) return
+    const context = CONTEXT_OF_KIND[entry.kind]
     if (verdict.kind === 'repeat') {
       this.input.record('chrome-extension.repeat-hit', {
         stopIndex: stop.index,
@@ -477,6 +634,28 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       })
       this.recordIntervention('resume-prepare-pause')
       return this.autoResume(entry, threadId)
+    }
+    // Verify top-frame source identity before retiring a content-script stop so an unintended frame/source hit leaves the stop armed.
+    if (context === 'content-script') {
+      const matched = await this.confirmContentScriptStopSource(
+        entry,
+        threadId,
+        stop.absolutePath,
+      )
+      if (
+        this.releaseBegun ||
+        this.resumeEpochOf(entry.session.id, threadId) !== epochAtStop
+      )
+        return
+      if (!matched) {
+        this.input.record('chrome-extension.context-mismatch', {
+          stopIndex: stop.index,
+          context,
+        })
+        return this.autoResume(entry, threadId)
+      }
+      // Guard against a concurrent hit retiring the same logical stop while stackTrace was awaited.
+      if (verdict.logical.retired) return this.autoResume(entry, threadId)
     }
     this.keepDeclaredPause(entry, threadId, reason, verdict.logical)
   }
@@ -503,7 +682,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     threadId: number,
     reason: string,
   ): void {
-    if (entry.kind !== 'page' && entry.kind !== 'worker') return
+    if (!isStoppableKind(entry.kind)) return
     codebookStopLedger.recordStop(entry.session.id, false)
     this.pauseSet.open({
       sessionId: entry.session.id,
@@ -522,7 +701,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     reason: string,
     logical: LogicalExtensionStop,
   ): void {
-    const context = CONTEXT_OF_KIND[entry.kind as 'page' | 'worker']
+    if (!isStoppableKind(entry.kind)) return
+    const context = CONTEXT_OF_KIND[entry.kind]
     // The stop is taken at its hit, so a second thread reaching it is a repeat.
     this.registry.retire(logical)
     codebookStopLedger.recordStop(entry.session.id, true)
@@ -572,7 +752,7 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     body: DebugProtocol.OutputEvent['body'],
   ): Promise<void> {
     if (this.releaseBegun) return
-    if (entry.kind !== 'page' && entry.kind !== 'worker') return
+    if (!isStoppableKind(entry.kind)) return
     if (body.category === 'telemetry') return
     this.output.add(CONTEXT_OF_KIND[entry.kind], body.output)
   }
@@ -623,9 +803,10 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     const frame = stack.stackFrames[0]
     if (!frame) throw new Error('The paused stack has no frame.')
     assertCurrent()
-    // A `wxt-build` stop is recorded only when the top frame is in the stop's own source; a frame in the bundle or in another source is a pause the capture cannot confirm (D18).
+    // Confirm the top frame matches the stop's own source for every `wxt-build` stop and every `content-script` stop (unpacked or built).
     if (
-      this.input.run.build !== undefined &&
+      (this.input.run.build !== undefined ||
+        pause.context === 'content-script') &&
       !(await isFrameInStopSource(frame.source?.path, stop.absolutePath))
     )
       throw new Error(FRAME_SOURCE_MISMATCH)
@@ -789,15 +970,17 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
     }
   }
 
-  async attach(signal: AbortSignal): Promise<void> {
-    this.reportPhase('attaching')
+  /** Starts one `pwa-chrome` root attach with late-watch tracking so overlapping or cancelled attaches still stop every session. */
+  private async startOneAttach(
+    sessionName: string,
+    urlFilter: string,
+    signal: AbortSignal,
+    refusal: () => StudyError,
+  ): Promise<void> {
     const { run, workspace } = this.input
-    const refusal = (): StudyError =>
-      new StudyError(
-        'SURFACE_NOT_ATTACHED',
-        `The debugger could not attach to the extension ${run.surface.kind}.`,
-      )
-    this.attachPending = true
+    signal.throwIfAborted()
+    if (this.releaseBegun) throw refusal()
+    this.pendingAttaches += 1
     let started: boolean
     try {
       started = await vscode.debug.startDebugging(
@@ -805,12 +988,12 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         {
           type: 'pwa-chrome',
           request: 'attach',
-          name: this.name,
+          name: sessionName,
           port: this.input.port,
           // The owned Chrome listens on 127.0.0.1 only; js-debug 1.93 (Cursor 3.29) races `localhost` over ::1 and 127.0.0.1 and never connected, so the address is named.
           address: LOOPBACK_ADDRESS,
           webRoot: run.root,
-          urlFilter: run.surfaceUrl,
+          urlFilter,
           pathMapping: {
             [`chrome-extension://${run.extensionId}/`]: `${run.root}/`,
           },
@@ -821,34 +1004,79 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         { suppressSaveBeforeStart: true },
       )
     } finally {
-      this.attachPending = false
-      clearTimeout(this.lateWatchTimer)
-      // The release began while the editor was still starting the session: it could not know that session, so it ends here (a stop that outlasted its bound must not leave a debugger running).
-      if (this.releaseBegun) await this.endLateWatch()
+      this.pendingAttaches -= 1
+      if (this.pendingAttaches === 0) {
+        clearTimeout(this.lateWatchTimer)
+        // The release began while the editor was still starting a session: drain and stop every late session now.
+        if (this.releaseBegun) await this.endLateWatch()
+      }
     }
     signal.throwIfAborted()
     if (!started) throw refusal()
+  }
+
+  async attach(signal: AbortSignal): Promise<void> {
+    this.reportPhase('attaching')
+    const { run } = this.input
+    const surfaceLabel =
+      run.surface.kind === 'content-script'
+        ? 'content script host page'
+        : `extension ${run.surface.kind}`
+    const refusal = (): StudyError =>
+      new StudyError(
+        'SURFACE_NOT_ATTACHED',
+        `The debugger could not attach to the ${surfaceLabel}.`,
+      )
+    await this.startOneAttach(this.name, run.surfaceUrl, signal, refusal)
+    const surfaceKind = this.surfaceSessionKind()
     const surface = await this.waitOr(
-      async () => {
-        return this.entriesOf('page')[0]
-      },
+      async () => this.entriesOf(surfaceKind)[0],
       'the extension surface session',
       EXTENSION_OPEN_BOUND_MS,
       signal,
       refusal,
     )
-    await this.verifySurface(surface, refusal)
+    await this.verifyPageTarget(
+      surface,
+      run.surfaceUrl,
+      this.input.surfaceTargetId,
+      refusal,
+    )
+    if (
+      this.workerHostName !== undefined &&
+      this.input.workerHostTargetId !== undefined
+    ) {
+      const manifestUrl = `chrome-extension://${run.extensionId}/manifest.json`
+      const workerRefusal = (): StudyError => this.workerNotAttached()
+      await this.startOneAttach(
+        this.workerHostName,
+        manifestUrl,
+        signal,
+        workerRefusal,
+      )
+      const helper = await this.waitOr(
+        async () => this.entriesOf('worker-host')[0],
+        'the extension worker helper session',
+        EXTENSION_OPEN_BOUND_MS,
+        signal,
+        workerRefusal,
+      )
+      await this.verifyPageTarget(
+        helper,
+        manifestUrl,
+        this.input.workerHostTargetId,
+        workerRefusal,
+      )
+    }
   }
 
   /**
-   * Ties the adopted page child to the surface: it is kept only while the surface is the single page target at the surface URL, compared without its fragment (a hash route keeps the page; a page of the same file with another query is another page), because js-debug's child session names no target id and a second matching tab could have attached first.
-   * Called by {@link attach} once the page child exists; the attach is refused (and the child demoted to `other`) when the match is not unique or the surface target is gone.
-   * @param entry - The page child adopted as the surface.
-   * @param refusal - Builds the attach's refusal.
-   * @throws The refusal from `refusal` when the surface cannot be proven to be the adopted child.
+   * Ties an adopted page child (primary surface or worker helper) to its unique target id, demoting it to `other` if ambiguous or missing.
    */
-  private async verifySurface(
+  private async verifyPageTarget(
     entry: SessionEntry,
+    expectedUrl: string,
+    expectedTargetId: string,
     refusal: () => StudyError,
   ): Promise<void> {
     const targets = await this.input.readTargets()
@@ -856,18 +1084,12 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       .filter(
         (target) =>
           target.type === 'page' &&
-          withoutFragment(target.url) ===
-            withoutFragment(this.input.run.surfaceUrl),
+          withoutFragment(target.url) === withoutFragment(expectedUrl),
       )
       .map((target) => target.targetId)
-    // Exactly the surface: nothing else could have attached first.
-    if (
-      matchingPageIds.length === 1 &&
-      matchingPageIds[0] === this.input.surfaceTargetId
-    )
+    if (matchingPageIds.length === 1 && matchingPageIds[0] === expectedTargetId)
       return
     entry.kind = 'other'
-    // The journal names which of the two cases refused the tie: no page at the surface URL (the surface closed), or more than one.
     this.input.record('chrome-extension.debugger-error', {
       message:
         matchingPageIds.length === 0
@@ -1025,7 +1247,12 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   }
 
   private notBound(logical: LogicalExtensionStop): StudyError {
-    const where = logical.stop.context === 'page' ? 'page' : 'service worker'
+    const where =
+      logical.stop.context === 'service-worker'
+        ? 'service worker'
+        : logical.stop.context === 'content-script'
+          ? 'content script'
+          : 'page'
     return new StudyError(
       'STOP_NOT_BOUND',
       `Stop ${logical.stop.index} could not be set in the ${where}.`,
@@ -1039,8 +1266,11 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
         !entry.retired &&
         (this.registry.bindingOf(entry, this.sessionsOf(entry.stop.context)) !==
           'bound' ||
-          // A restarted worker whose stop was not verified again still reads `bound`.
-          this.unverifiedWorkerStops.has(entry.stop.index)),
+          // A restarted worker or reloaded content script whose stop was not verified again still reads `bound`.
+          (entry.stop.context === 'service-worker' &&
+            this.unverifiedWorkerStops.has(entry.stop.index)) ||
+          (entry.stop.context === 'content-script' &&
+            this.unverifiedContentStops.has(entry.stop.index))),
     )
     if (!logical) return this.workerNotAttached()
     const hasWorker = this.entriesOf('worker').length > 0
@@ -1050,7 +1280,23 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   }
 
   async ensureWorkerReady(signal: AbortSignal): Promise<void> {
-    if (!this.input.run.workerPath) return
+    // After a host reload, require any unretired content-script stops to be re-verified before the next action (never auto-reloading).
+    if (
+      this.input.run.surface.kind === 'content-script' &&
+      this.registry.logical.some(
+        (entry) => !entry.retired && entry.stop.context === 'content-script',
+      ) &&
+      !this.contentStopsBound()
+    ) {
+      await this.waitOr(
+        () => this.contentStopsBound(),
+        'the content-script stops to be verified',
+        EXTENSION_WAKE_BOUND_MS,
+        signal,
+        () => this.firstUnboundRefusal(),
+      )
+    }
+    if (!this.needsWorkerDebugger()) return
     // The worker went idle: Codebook starts it again before the click (SR1).
     await this.wakeWorker(signal)
     await this.waitOr(
@@ -1104,8 +1350,8 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
       this.recordStopFailure(error)
       throw error
     } finally {
-      // Listeners go in every case: a failed stop never leaves them alive; a pending attach keeps them, for a bounded time, until it settles (see endLateWatch).
-      if (this.attachPending) this.armLateWatchBound()
+      // Listeners go in every case: a failed stop never leaves them alive; any pending attach keeps them, for a bounded time, until all settles (see endLateWatch).
+      if (this.pendingAttaches > 0) this.armLateWatchBound()
       else this.disposeListeners()
     }
   }
@@ -1117,22 +1363,37 @@ class VscodeChromeExtensionDebugger implements ChromeExtensionDebugger {
   }
 
   /**
-   * Asks the editor to stop every session of this run not yet confirmed stopped: the tracker's entries and the sessions the editor announced.
+   * Asks the editor to stop every session of this run not yet confirmed stopped, draining newly discovered children that arrive during shutdown.
    * An id is marked stopped only after its stop succeeded, so a later call retries a failed one.
    * @throws The editor's error for the first session that did not stop; every other session was still asked to stop.
    */
   private async stopKnownSessions(): Promise<void> {
-    const known = new Map(this.startedSessions)
-    for (const entry of this.entries.values())
-      known.set(entry.session.id, entry.session)
-    const pending = [...known.values()].filter(
-      (session) => !this.stoppedSessionIds.has(session.id),
-    )
-    const results = await Promise.allSettled(
-      pending.map((session) => this.stopOnce(session)),
-    )
-    const failure = results.find((result) => result.status === 'rejected')
-    if (failure?.status === 'rejected') throw failure.reason
+    const attemptedThisCall = new Set<string>()
+    let firstFailure: unknown
+    let hasFailure = false
+    for (;;) {
+      const known = new Map(this.startedSessions)
+      for (const entry of this.entries.values())
+        known.set(entry.session.id, entry.session)
+      const pending = [...known.values()].filter(
+        (session) =>
+          !this.stoppedSessionIds.has(session.id) &&
+          !attemptedThisCall.has(session.id),
+      )
+      if (pending.length === 0) break
+      for (const session of pending) attemptedThisCall.add(session.id)
+      const results = await Promise.allSettled(
+        pending.map((session) => this.stopOnce(session)),
+      )
+      if (!hasFailure) {
+        const failure = results.find((result) => result.status === 'rejected')
+        if (failure?.status === 'rejected') {
+          hasFailure = true
+          firstFailure = failure.reason
+        }
+      }
+    }
+    if (hasFailure) throw firstFailure
   }
 
   /** Stops one session, sharing the stop already in flight for it, so overlapping stop paths ask the editor once; a failed stop is forgotten when it settles, so a later call retries it. */

@@ -16,7 +16,6 @@ import {
   listMappedSources,
   type MappedSources,
 } from './utils/listMappedSources'
-import { memoizeByStopContext } from './utils/memoizeByStopContext'
 import type { ExtensionManifest } from './utils/readExtensionManifest'
 import { readInstalledWxtVersion } from './utils/readInstalledWxtVersion'
 import { resolveExtensionRoot } from './utils/resolveExtensionRoot'
@@ -27,12 +26,14 @@ import type { WxtBuildNode } from './utils/wxtBuildTypes'
 
 type DeclaredStop = ChromeExtensionConfiguration['stops'][number]
 
-/** What a source needs of the loaded extension to check a stop: the id Chrome gives it, its manifest and the surface page. */
+/** What a source needs of the loaded extension to check a stop: the id Chrome gives it, its manifest, and either the surface page or matching content-script entry files. */
 export interface ExtensionStopEnvironment {
   extensionId: string
   manifest: ExtensionManifest
-  /** The surface page's real path inside the load root. */
-  surfaceHtml: string
+  /** The surface page's real path inside the load root (`popup` / `page` surfaces). */
+  surfaceHtml?: string
+  /** Relative `js` paths of `manifest.content_scripts` entries matching the candidate host URL (`content-script` surface). */
+  contentScriptPaths?: readonly string[]
 }
 
 /**
@@ -87,6 +88,15 @@ function stoppedBeforeReady(): StudyError {
   )
 }
 
+/** Cache key distinguishing separate content-script candidate sets when evaluating multiple loopback hosts. */
+function discoveryCacheKey(
+  context: ExtensionStopContext,
+  environment: ExtensionStopEnvironment,
+): string {
+  return context === 'content-script'
+    ? `content-script\u0000${(environment.contentScriptPaths ?? []).join('\u0000')}`
+    : context
+}
 /** The source of an unpacked extension: the three roots are one folder, and a stop is checked by the static-load rules. */
 async function prepareUnpackedSource(
   input: PrepareExtensionSourceInput,
@@ -96,36 +106,45 @@ async function prepareUnpackedSource(
     repositoryRoot,
     input.configuration.extensionRoot,
   )
-  // Discovery runs once per context, however many of its stops are resolved.
-  let loadsOf:
-    ((context: ExtensionStopContext) => Promise<StaticLoads>) | undefined
+  // Discovery runs once per context (and per content-script candidate set), however many stops are resolved.
+  const loadsByKey = new Map<string, Promise<StaticLoads>>()
+  const loadsFor = (
+    context: ExtensionStopContext,
+    environment: ExtensionStopEnvironment,
+  ): Promise<StaticLoads> => {
+    const key = discoveryCacheKey(context, environment)
+    const cached = loadsByKey.get(key)
+    if (cached !== undefined) return cached
+    const pending = resolveStopContextEntry({
+      loadRoot: root,
+      context,
+      manifest: environment.manifest,
+      surfaceHtml: environment.surfaceHtml,
+      contentScriptPaths: environment.contentScriptPaths,
+    }).then((entry) =>
+      discoverStaticLoads({
+        extensionRoot: root,
+        repositoryRoot,
+        extensionId: environment.extensionId,
+        entry,
+      }),
+    )
+    loadsByKey.set(key, pending)
+    return pending
+  }
   return {
     adapter: 'chrome-mv3-unpacked',
     repositoryRoot,
     projectRoot: root,
     loadRoot: root,
-    resolveStop: (stop, position, environment) => {
-      loadsOf ??= memoizeByStopContext(async (context) =>
-        discoverStaticLoads({
-          extensionRoot: root,
-          repositoryRoot,
-          extensionId: environment.extensionId,
-          entry: await resolveStopContextEntry({
-            loadRoot: root,
-            context,
-            manifest: environment.manifest,
-            surfaceHtml: environment.surfaceHtml,
-          }),
-        }),
-      )
-      return resolveUnpackedExtensionStop({
+    resolveStop: (stop, position, environment) =>
+      resolveUnpackedExtensionStop({
         stop,
         position,
         extensionRoot: root,
         surfaceHtml: environment.surfaceHtml,
-        loads: loadsOf,
-      })
-    },
+        loads: (context) => loadsFor(context, environment),
+      }),
   }
 }
 
@@ -156,9 +175,32 @@ async function prepareWxtSource(
   // The run's own stop ended the build: the tracked files are verified unchanged, so today's stop error stands.
   if (result.kind === 'cancelled') throw stoppedBeforeReady()
   const { loadRoot } = result
-  // Maps are read once per context, however many of its stops are resolved.
-  let mappedOf:
-    ((context: ExtensionStopContext) => Promise<MappedSources>) | undefined
+  // Maps are read once per context (and per content-script candidate set), however many stops are resolved.
+  const mappedByKey = new Map<string, Promise<MappedSources>>()
+  const mappedFor = (
+    context: ExtensionStopContext,
+    environment: ExtensionStopEnvironment,
+  ): Promise<MappedSources> => {
+    const key = discoveryCacheKey(context, environment)
+    const cached = mappedByKey.get(key)
+    if (cached !== undefined) return cached
+    const pending = resolveStopContextEntry({
+      loadRoot,
+      context,
+      manifest: environment.manifest,
+      surfaceHtml: environment.surfaceHtml,
+      contentScriptPaths: environment.contentScriptPaths,
+    }).then((entry) =>
+      listMappedSources({
+        loadRoot,
+        projectRoot,
+        extensionId: environment.extensionId,
+        entry,
+      }),
+    )
+    mappedByKey.set(key, pending)
+    return pending
+  }
   return {
     adapter: 'wxt-build',
     repositoryRoot,
@@ -169,27 +211,13 @@ async function prepareWxtSource(
       version: result.wxtVersion,
       durationMs: result.durationMs,
     },
-    resolveStop: async (stop, position, environment) => {
-      mappedOf ??= memoizeByStopContext(async (context) =>
-        listMappedSources({
-          loadRoot,
-          projectRoot,
-          extensionId: environment.extensionId,
-          entry: await resolveStopContextEntry({
-            loadRoot,
-            context,
-            manifest: environment.manifest,
-            surfaceHtml: environment.surfaceHtml,
-          }),
-        }),
-      )
-      return resolveWxtExtensionStop({
+    resolveStop: async (stop, position, environment) =>
+      resolveWxtExtensionStop({
         stop,
         position,
         repositoryRoot,
-        mapped: await mappedOf(stop.context),
-      })
-    },
+        mapped: await mappedFor(stop.context, environment),
+      }),
   }
 }
 
