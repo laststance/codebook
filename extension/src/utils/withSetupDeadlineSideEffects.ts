@@ -5,23 +5,23 @@ import {
 } from '../nextRefusals'
 import type { ConfiguredRuntimeView } from '../runtime'
 
+/** Recovery text for a `VITE_SETUP_DEADLINE` after a standalone custom Vite readiness request was sent, suppressing automatic retry advice while custom middleware side effects remain unknown. */
+const VITE_CUSTOM_SETUP_DEADLINE_RECOVERY =
+  "Codebook's own readiness request for the entry path reached the custom Vite server before this deadline, so details.sideEffects is unknown, not none (details.readinessRequest holds the HTTP status, or outcome timeout when the deadline came before an answer). Ask the learner before any new start, and never start again unasked. Check resourcesReleased and cleanupError in the run resource to confirm the owned server stopped. See codebook://help/repository-browser#VITE_SETUP_DEADLINE."
+
 /**
  * Adds what Codebook's readiness request may have changed to the failure of a setup deadline that came after the request was sent: `details.sideEffects` `unknown`, `details.readinessRequest`, `details.router` `pages` once the entry resolved as a Pages route, and a recovery that asks the learner before another start.
  *
- * Why it exists: the setup deadline fails a run by its text (`NEXT_SETUP_DEADLINE(<variant>): …`, or the uncoded {@link UNCODED_SETUP_DEADLINE_TEXT}), whose static recovery offers a retry; once the readiness request ran the entry page's data function or server components, that retry could run a write again unasked. The run resource's `readinessRequest` says the request was sent, so the service completes the deadline's error where it builds it. Called by {@link StudyService} for a configured run's preparation error and for a runtime failure its state shows.
+ * Why it exists: the setup deadline fails a run by its text (`NEXT_SETUP_DEADLINE(<variant>): …`, `VITE_SETUP_DEADLINE: …`, or the uncoded {@link UNCODED_SETUP_DEADLINE_TEXT}), whose static recovery offers a retry; once the readiness request ran the entry page's server code or custom Vite middleware, that retry could run a write again unasked. The run resource's `readinessRequest` says the request was sent, so the service completes the deadline's error where it builds it. Called by {@link StudyService} for a configured run's preparation error and for a runtime failure its state shows.
  * @param error - The run's error as the service built it.
  * @param run - The run's view: its readiness record and the route its entry resolved to.
  * @returns
- * - For `NEXT_SETUP_DEADLINE`, or `RUNTIME_FAILED` whose cause is the uncoded setup deadline, of a run whose readiness request was sent: a copy with the details and the readiness sentence before the deadline's own recovery
+ * - For `NEXT_SETUP_DEADLINE`, `VITE_SETUP_DEADLINE`, or `RUNTIME_FAILED` whose cause is the uncoded setup deadline, of a run whose readiness request was sent: a copy with the details and a recovery asking the learner before another start
  * - Otherwise `error` itself
  * @example
  * withSetupDeadlineSideEffects(new StudyError('RUNTIME_FAILED', 'Repository setup deadline exceeded'), { readinessRequest: { state: 'closed', sentAtMs: 12.5, status: 200 } }).details
  * // => { sideEffects: 'unknown', readinessRequest: { state: 'closed', sentAtMs: 12.5, status: 200 } }
  */
-/** Recovery text for a `VITE_SETUP_DEADLINE` after a standalone custom Vite readiness request was sent, suppressing automatic retry advice while custom middleware side effects remain unknown. */
-const VITE_CUSTOM_SETUP_DEADLINE_RECOVERY =
-  "Codebook's own readiness request for the entry path reached the custom Vite server before this deadline, so details.sideEffects is unknown, not none (details.readinessRequest holds the HTTP status, or outcome timeout when the deadline came before an answer). Ask the learner before any new start, and never start again unasked. Check resourcesReleased and cleanupError in the run resource to confirm the owned server stopped. See codebook://help/repository-browser#VITE_SETUP_DEADLINE."
-
 export function withSetupDeadlineSideEffects(
   error: StudyError,
   run:

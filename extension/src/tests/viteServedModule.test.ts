@@ -329,7 +329,7 @@ test('maps stop files to served addresses with encoding, case and Windows-style 
   ])
 })
 
-test('refuses stop files outside the root, in node_modules or of a framework extension', async (context) => {
+test('refuses stop files outside the root, in node_modules or of an unsupported extension', async (context) => {
   // Arrange
   const root = await realpath(await mkdtemp(join(tmpdir(), 'codebook-url-')))
   const outside = await realpath(await mkdtemp(join(tmpdir(), 'codebook-out-')))

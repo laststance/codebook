@@ -46,12 +46,12 @@ type ViteServedSourceMatchRequest = Readonly<{
 }>
 
 /**
- * Verifies whether a served Vite module's inline `sourcesContent` matches checked-out disk bytes exactly or through a launcher-verified direct plain-JS `vite:import-analysis` ESM specifier rewrite.
+ * Verifies whether a served Vite module's inline `sourcesContent` matches checked-out disk bytes exactly, through confirmed direct `.svelte` dev `<style>` HMR matching, or through a launcher-verified direct plain-JS `vite:import-analysis` ESM specifier rewrite.
  *
- * Why it exists: both workspace library selection ({@link selectViteLibraryCandidate}) and module sealing ({@link normalizeServedMap}) must apply identical identity-map, launcher-hash, AST-specifier, and citation-range checks so packed/built libraries keep strict exact equality while direct raw-JS modules seal safely.
+ * Why it exists: both workspace library selection ({@link selectViteLibraryCandidate}) and module sealing ({@link normalizeServedMap}) must apply identical identity-map, Svelte HMR, launcher-hash, AST-specifier, and citation-range checks so packed/built libraries keep strict exact equality while direct raw-JS and unpacked `.svelte` modules seal safely.
  *
- * @param request - Retained text, disk text, served JS, map metadata, citation line range, and optional launcher IPC verifier.
- * @returns `exact`, `verified-import-rewrite`, or `mismatch` with its reason.
+ * @param request - Retained text, disk text, served JS, map metadata, citation line range, optional launcher IPC verifier, and optional direct `.svelte` HMR flag.
+ * @returns `exact`, `verified-svelte-hmr`, `verified-import-rewrite`, or `mismatch` with its reason.
  * @example
  * await verifyViteServedSourceMatch({ retained: 'x', sourceText: 'x', javascript: 'x', sourceCount: 1, mappings: 'AAAA', modulePath: '/a.js', realPath: '/r/a.js', citationRange: { startLine: 1, endLine: 1 } })
  * // => { kind: 'exact' }

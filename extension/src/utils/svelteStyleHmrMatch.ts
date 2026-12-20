@@ -22,7 +22,7 @@ type SvelteStyleHmrMatchVerdict =
  * @param request.sourceText - Exact checked-out `.svelte` source text from disk.
  * @param request.realPath - Canonical symlink-resolved path of the `.svelte` file.
  * @param request.citationRange - Inclusive 1-based line range of the stop's citation.
- * @returns `'verified-svelte-hmr'` when verified safe, `'citation-line-shifted'` when the `</style>` line intersects `citationRange`, or `'unverified-transform'` otherwise.
+ * @returns `'verified-svelte-hmr'` when verified safe, `'citation-line-shifted'` when non-whitespace content after `</style>` on the same physical line (or a multi-line closing tag) shifts executable columns inside `citationRange`, or `'unverified-transform'` otherwise.
  * @example
  * verifySvelteStyleHmrMatch({ retained: '<script>let a=1</script><style>p{} *{}</style>', sourceText: '<script>let a=1</script><style>p{}</style>', realPath: '/repo/src/App.svelte', citationRange: { startLine: 1, endLine: 1 } })
  */

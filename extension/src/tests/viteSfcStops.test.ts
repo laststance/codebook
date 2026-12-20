@@ -27,9 +27,13 @@ import { StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { createCommentPositionChecker } from '../utils/isCommentPosition'
 import { ReadinessEntryRecord } from '../utils/readinessEntryRecord'
-import { readViteServedModule } from '../utils/readViteServedModule'
+import {
+  normalizeServedMap,
+  readViteServedModule,
+} from '../utils/readViteServedModule'
 import {
   extractScriptBlockLines,
+  isLineAllowedBySfcRegion,
   resolveSfcStopRegion,
   scanRuntimeComponentBlocks,
 } from '../utils/runtimeComponentScriptRange'
@@ -45,9 +49,10 @@ import {
   declarationScopeForStop,
   isPositionAllowedForStop,
   isStopLineBlankOrComment,
-  prepareSealedSfcStopState,
   requiredBindingsDeclaredOn,
+  resolveSealedSfcStopRegion,
 } from '../utils/sfcStopPlacement'
+import { sourceMapMappedPositions } from '../utils/sourceMapMappedPositions'
 import { verifySvelteStyleHmrMatch } from '../utils/svelteStyleHmrMatch'
 import {
   formatReportedContentType,
@@ -222,6 +227,92 @@ test('runtime SFC scanner preserves exact UTF-16 columns across same-line multi-
   assert.equal(extracted[0], '        const a = 1')
 })
 
+test('runtime SFC scanner handles Svelte 5 arrow/backtick/regex expressions, dotted/long tag names, <svelte:head>, Vue {{ ... }} interpolations, indented tags, src attributes, and HTML5 edge syntax', () => {
+  // Arrange: Svelte 5 inline arrow handler, backtick attribute, mustache regex/division, compound & >32-char tag names, <svelte:head>, empty HTML5 comments, and \r comment in mustache
+  const complexSvelte = [
+    '<!--><!---><script data-note="from src dir">',
+    '  let html = ""',
+    '</script/>',
+    '<svelte:head>',
+    '  <style>body { margin: 0; }</style>',
+    '  <script type="application/ld+json">{"a":1}</script>',
+    '</svelte:head>',
+    '<Dialog.Root label="<style>fake</style>">',
+    "  <VeryLongComponentNameExceedingThirtyTwoChars title={`User's profile`} class=\"a {'<script>fake</script>'}\">",
+    "    <button onclick={() => (html = '<style>p{}</style>')}>",
+    "      {/}/.test(html) ? '<style>b</style>' : html.replace(/'/g, '')}",
+    '      {10 / 2}',
+    '    </button>',
+    '  </VeryLongComponentNameExceedingThirtyTwoChars>',
+    '</Dialog.Root>',
+    '  <style>',
+    '    button { color: green; }',
+    '  </style/>',
+  ].join('\n')
+  const crMustacheComment =
+    '<script>let a = 1</script>\r<p>{// cr comment\ra}</p>\r<style>p{}</style>'
+  const vueInterpolation = [
+    '<template>',
+    '  <span>{{ a < b ? "</template>" : /}}/.test(s) }}</span>',
+    '</template>',
+    '  <script setup lang="ts">',
+    '    const a = 1',
+    '  </script>',
+  ].join('\n')
+  const tightSrcAttr = '<script lang="ts"src="./ext.ts"></script>\n<p>x</p>'
+
+  // Act
+  const complexScan = scanRuntimeComponentBlocks(
+    complexSvelte,
+    'src/Complex.SVELTE',
+  )
+  const indentedStyleHit = resolveSfcStopRegion(
+    complexSvelte,
+    'src/Complex.SVELTE',
+    16,
+    1,
+  )
+  const crScan = scanRuntimeComponentBlocks(
+    crMustacheComment,
+    'src/CrComment.svelte',
+  )
+  const vueScan = scanRuntimeComponentBlocks(vueInterpolation, 'src/Interp.VUE')
+  const indentedVueScriptHit = resolveSfcStopRegion(
+    vueInterpolation,
+    'src/Interp.VUE',
+    4,
+    1,
+  )
+  const tightSrcHit = resolveSfcStopRegion(tightSrcAttr, 'src/Tight.vue', 1, 10)
+
+  // Assert
+  assert.equal(complexScan.ambiguous, false)
+  assert.deepEqual(
+    complexScan.blocks.map((block) => ({
+      kind: block.kind,
+      hasSrcAttr: block.hasSrcAttr,
+    })),
+    [
+      { kind: 'script', hasSrcAttr: false },
+      { kind: 'style', hasSrcAttr: false },
+    ],
+  )
+  assert.equal(indentedStyleHit.kind, 'style')
+  assert.equal(crScan.ambiguous, false)
+  assert.deepEqual(
+    crScan.blocks.map((block) => block.kind),
+    ['script', 'style'],
+  )
+  assert.equal(vueScan.ambiguous, false)
+  assert.deepEqual(
+    vueScan.blocks.map((block) => block.kind),
+    ['script'],
+  )
+  assert.equal(indentedVueScriptHit.kind, 'script')
+  assert.equal(tightSrcHit.kind, 'ambiguous')
+  assert.match(tightSrcHit.reason, /external <script src="\.\.\.">/)
+})
+
 test('Svelte dev <style> HMR verifier accepts exact 4-byte insertion at confirmed top-level </style> and rejects spoofed </style> inside <script> or shifted same-line executable code', async () => {
   // Arrange
   const normalSvelte = [
@@ -345,8 +436,26 @@ test('readViteServedModule seals direct .svelte with dev <style> HMR and .vue SF
   ].join('\n')
   const svelteAbs = join(root, 'Counter.svelte')
   const vueAbs = join(root, 'Badge.vue')
+  const upperSvelteAbs = join(root, 'Upper.SVELTE')
+  const upperVueAbs = join(root, 'Upper.VUE')
+  const astroAbs = join(root, 'Page.astro')
+  const shiftedSvelteSource =
+    '<style>p { color: red; }</style><script>let count = 1</script>\n'
+  const shiftedSvelteAbs = join(root, 'Shifted.svelte')
   await writeFile(svelteAbs, svelteSource, 'utf8')
   await writeFile(vueAbs, vueSource, 'utf8')
+  await writeFile(upperSvelteAbs, svelteSource, 'utf8')
+  await writeFile(upperVueAbs, vueSource, 'utf8')
+  await writeFile(astroAbs, '---\nconst x = 1\n---\n<p>{x}</p>\n', 'utf8')
+  await writeFile(shiftedSvelteAbs, shiftedSvelteSource, 'utf8')
+
+  const vueWithHmrAbs = join(root, 'HmrVue.vue')
+  await writeFile(
+    vueWithHmrAbs,
+    `${vueSource}<style>p { color: red; }</style>\n`,
+    'utf8',
+  )
+  const vueWithHmrSource = `${vueSource}<style>p { color: red; }</style>\n`
 
   const origin = await startFixture(context, {
     '/Counter.svelte': inlineSfcModule(
@@ -358,6 +467,26 @@ test('readViteServedModule seals direct .svelte with dev <style> HMR and .vue SF
       'export default { name: "Badge" }',
       '/Badge.vue',
       vueSource,
+    ),
+    '/Upper.SVELTE': inlineSfcModule(
+      'export default function Upper() {}',
+      '/Upper.SVELTE',
+      svelteSource.replace('</style>', ' *{}</style>'),
+    ),
+    '/Upper.VUE': inlineSfcModule(
+      'export default { name: "UpperVue" }',
+      '/Upper.VUE',
+      vueSource,
+    ),
+    '/Shifted.svelte': inlineSfcModule(
+      'export default function Shifted() {}',
+      '/Shifted.svelte',
+      shiftedSvelteSource.replace('</style>', ' *{}</style>'),
+    ),
+    '/HmrVue.vue': inlineSfcModule(
+      'export default { name: "HmrVue" }',
+      '/HmrVue.vue',
+      vueWithHmrSource.replace('</style>', ' *{}</style>'),
     ),
   })
 
@@ -378,6 +507,22 @@ test('readViteServedModule seals direct .svelte with dev <style> HMR and .vue SF
     'Badge.vue',
     4,
   )
+  const upperSvelteSealed = await readViteServedModule(
+    root,
+    origin,
+    { path: 'Upper.SVELTE', hash: sha256(svelteSource), line: 3, column: 3 },
+    new AbortController().signal,
+    'Upper.SVELTE',
+    8,
+  )
+  const upperVueSealed = await readViteServedModule(
+    root,
+    origin,
+    { path: 'Upper.VUE', hash: sha256(vueSource), line: 2, column: 1 },
+    new AbortController().signal,
+    'Upper.VUE',
+    4,
+  )
   const svelteUrl = await viteModuleUrl(root, 'Counter.svelte', origin)
   const vueUrl = await viteModuleUrl(root, 'Badge.vue', origin)
 
@@ -386,6 +531,82 @@ test('readViteServedModule seals direct .svelte with dev <style> HMR and .vue SF
   assert.equal(vueUrl.url, `${origin}/Badge.vue`)
   assert.equal(svelteSealed.bundle.source, svelteSource)
   assert.equal(vueSealed.bundle.source, vueSource)
+  assert.equal(upperSvelteSealed.bundle.source, svelteSource)
+  assert.equal(upperVueSealed.bundle.source, vueSource)
+  // Negative sealing checks via readViteServedModule and normalizeServedMap
+  await assert.rejects(
+    readViteServedModule(
+      root,
+      origin,
+      {
+        path: 'Page.astro',
+        hash: sha256('---\nconst x = 1\n---\n<p>{x}</p>\n'),
+        line: 2,
+        column: 1,
+      },
+      new AbortController().signal,
+      'Page.astro',
+      2,
+    ),
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'VITE_SEAL_FAILED',
+  )
+  await assert.rejects(
+    readViteServedModule(
+      root,
+      origin,
+      {
+        path: 'Shifted.svelte',
+        hash: sha256(shiftedSvelteSource),
+        line: 1,
+        column: 41,
+      },
+      new AbortController().signal,
+      'Shifted.svelte',
+      1,
+    ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'VITE_SEAL_FAILED' &&
+      /Svelte dev <style> HMR shift/.test(error.message),
+  )
+  await assert.rejects(
+    readViteServedModule(
+      root,
+      origin,
+      {
+        path: 'HmrVue.vue',
+        hash: sha256(vueWithHmrSource),
+        line: 2,
+        column: 1,
+      },
+      new AbortController().signal,
+      'HmrVue.vue',
+      5,
+    ),
+    (error: unknown) =>
+      error instanceof StudyError && error.code === 'VITE_SEAL_FAILED',
+  )
+  await assert.rejects(
+    normalizeServedMap(
+      inlineSfcModule('export default {}', '/Badge.vue', vueSource),
+      {
+        realPath: vueAbs,
+        url: `${origin}/Badge.vue?vue&type=script&lang.tsx`,
+      },
+      vueSource,
+      root,
+      (reason) => {
+        throw new StudyError('VITE_SEAL_FAILED', reason)
+      },
+      { citationRange: { startLine: 2, endLine: 4 }, allowSvelteHmr: true },
+    ),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'VITE_SEAL_FAILED' &&
+      /split single-file component sub-module/.test(error.message),
+  )
+  // URL parser resilience: malformed URLs, percent-encoded extensions, uppercase, and duplicate type params
   assert.equal(
     isUnsupportedSplitSfcModuleUrl('/Badge.vue?vue&type=script&lang.tsx'),
     true,
@@ -394,7 +615,16 @@ test('readViteServedModule seals direct .svelte with dev <style> HMR and .vue SF
     isUnsupportedSplitSfcModuleUrl('/Badge.vue?vue&type=template&lang.pug'),
     true,
   )
+  assert.equal(
+    isUnsupportedSplitSfcModuleUrl('/Badge%2Evue?vue&type=script&lang.tsx'),
+    true,
+  )
+  assert.equal(
+    isUnsupportedSplitSfcModuleUrl('/Badge.VUE?vue&type=script'),
+    true,
+  )
   assert.equal(isUnsupportedSplitSfcModuleUrl('/Badge.vue?t=99&v=abc'), false)
+  assert.equal(isUnsupportedSplitSfcModuleUrl('http://[invalid'), false)
   assert.equal(
     isVirtualSfcStyleRequest(
       '/Card.vue?t=123&type=style&index=0&scoped=1&vue&lang.css',
@@ -406,9 +636,22 @@ test('readViteServedModule seals direct .svelte with dev <style> HMR and .vue SF
     true,
   )
   assert.equal(
+    isVirtualSfcStyleRequest('/Card.SVELTE?svelte&type=style&lang.css'),
+    true,
+  )
+  assert.equal(
     isVirtualSfcStyleRequest('/Card.vue?vue&type=script&lang.tsx'),
     false,
   )
+  assert.equal(
+    isVirtualSfcStyleRequest('/Card.vue?vue&type=style&type=script'),
+    false,
+  )
+  assert.equal(
+    isVirtualSfcStyleRequest('/Card.vue?vue&type=script&type=style'),
+    true,
+  )
+  assert.equal(isVirtualSfcStyleRequest('http://[invalid'), false)
 })
 
 test('workspace library sealing accepts direct unpacked .svelte HMR, rejects split ?vue&type=script sub-modules before exact shortcut, keeps packed libraries strict, and skips virtual style modules before walk budget', async (context) => {
@@ -569,7 +812,7 @@ test('workspace library sealing accepts direct unpacked .svelte HMR, rejects spl
   assert.deepEqual(transformedUrls, ['/src/main.ts', svelteUrl])
 })
 
-test('SFC stop region containment enforces <script> vs <template> boundaries, refuses <style>, scopes declarations/hints, and prevents incomplete-map fallback from sliding into markup', () => {
+test('SFC stop region containment enforces <script> vs <template> boundaries, refuses <style>/external-src, pre-filters sourceMapMappedPositions on shared lines, scopes declarations/hints, and prevents incomplete-map fallback from sliding into markup', () => {
   // Arrange
   const sfcSource = [
     '<script>',
@@ -578,7 +821,8 @@ test('SFC stop region containment enforces <script> vs <template> boundaries, re
     '</script>',
     '<template>',
     '  const fake = 2',
-    '  <button>{total}</button>',
+    '  <!-- a --> <button>{total}</button> <!-- b -->',
+    '  <!-- a -->   <!-- b -->',
     '</template>',
     '<style>',
     '  button { color: red; }',
@@ -589,19 +833,18 @@ test('SFC stop region containment enforces <script> vs <template> boundaries, re
     positions: [
       { line: 2, column: 3 },
       { line: 6, column: 3 },
-      { line: 7, column: 3 },
+      { line: 7, column: 14 },
     ],
   }
 
-  // Act & Assert 1: <style> stop refused with VITE_SEAL_FAILED
+  // Act & Assert 1: <style> and external <script src> stops refused with VITE_SEAL_FAILED
   assert.throws(
     () =>
-      prepareSealedSfcStopState({
+      resolveSealedSfcStopRegion({
         sourcePath: 'src/Card.vue',
         sourceText: sfcSource,
-        declared: { line: 10, column: 3 },
-        citationEndLine: 11,
-        rawScan,
+        declared: { line: 11, column: 3 },
+        citationEndLine: 12,
         hasLibraryState: false,
       }),
     (error: unknown) =>
@@ -609,34 +852,55 @@ test('SFC stop region containment enforces <script> vs <template> boundaries, re
       error.code === 'VITE_SEAL_FAILED' &&
       /inside a <style> block/.test(error.message),
   )
+  assert.throws(
+    () =>
+      resolveSealedSfcStopRegion({
+        sourcePath: 'src/Ext.vue',
+        sourceText: '<script src="./logic.ts"></script>\n<p>hi</p>\n',
+        declared: { line: 1, column: 10 },
+        citationEndLine: 1,
+        hasLibraryState: false,
+      }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'VITE_SEAL_FAILED' &&
+      /external <script src="\.\.\.">/.test(error.message),
+  )
 
-  // Act & Assert 2: <script> stop filters out <template> positions and clamps binding rule to </script>
-  const scriptState = prepareSealedSfcStopState({
+  // Act & Assert 2: <script> stop filters out <template> positions, clamps binding rule to line 3 (excluding empty </script> on line 4)
+  const scriptState = resolveSealedSfcStopRegion({
     sourcePath: 'src/Card.vue',
     sourceText: sfcSource,
     declared: { line: 2, column: 3 },
     citationEndLine: 8,
-    rawScan,
     hasLibraryState: false,
   })
   assert.equal(scriptState.sfcRegion?.kind, 'script')
-  assert.deepEqual(scriptState.scan.positions, [{ line: 2, column: 3 }])
-  assert.equal(scriptState.effectiveCitationEndLine, 4)
+  assert.equal(scriptState.effectiveCitationEndLine, 3)
+  assert.equal(isLineAllowedBySfcRegion(scriptState.sfcRegion, 4), false)
+  const filteredScriptScan = {
+    complete: rawScan.complete,
+    positions: rawScan.positions.filter((pos) =>
+      scriptState.positionFilter!(pos.line, pos.column),
+    ),
+  }
+  assert.deepEqual(filteredScriptScan.positions, [{ line: 2, column: 3 }])
   const scriptRule = createSfcScopedBindingRule(
     2,
     { endLine: 8 },
-    scriptState.scan,
+    filteredScriptScan,
     2,
     scriptState.sfcRegion,
   )
   assert.equal(scriptRule.accepts(2), true)
+  assert.equal(scriptRule.accepts(4), false)
   assert.equal(scriptRule.accepts(6), false)
   assert.match(
     scriptRule.refusal(6) ?? '',
     /outside the declared SFC script block/,
   )
 
-  // Act & Assert 3: oversized-map incomplete fallback does not treat <template> lines as script code
+  // Act & Assert 3: oversized-map incomplete fallback does not treat <template> lines as script code, and non-greedy comment strip preserves template code between two HTML comments
   const scriptStopStub = {
     bundle: { source: sfcSource } as never,
     sfcRegion: scriptState.sfcRegion,
@@ -647,18 +911,27 @@ test('SFC stop region containment enforces <script> vs <template> boundaries, re
   assert.equal(isStopLineBlankOrComment(scriptStopStub, 4), true)
   assert.equal(isStopLineBlankOrComment(scriptStopStub, 7), true)
   assert.equal(isPositionAllowedForStop(scriptStopStub, 2, 3), true)
-  assert.equal(isPositionAllowedForStop(scriptStopStub, 7, 3), false)
+  assert.equal(isPositionAllowedForStop(scriptStopStub, 7, 14), false)
 
-  // Act & Assert 4: <template> stop never triggers JS declaration scans, and selfDeclaredInspectionHint stays inside <script>
-  const templateState = prepareSealedSfcStopState({
+  // Act & Assert 4: <template> stop rejects single-line/empty-boundary <script> lines, preserves non-greedy HTML comment check, and never triggers JS declaration scans
+  const templateState = resolveSealedSfcStopRegion({
     sourcePath: 'src/Card.vue',
     sourceText: sfcSource,
     declared: { line: 6, column: 3 },
     citationEndLine: 8,
-    rawScan,
     hasLibraryState: false,
   })
   assert.equal(templateState.sfcRegion?.kind, 'template')
+  assert.equal(isLineAllowedBySfcRegion(templateState.sfcRegion, 1), false)
+  assert.equal(isLineAllowedBySfcRegion(templateState.sfcRegion, 4), false)
+  assert.equal(isLineAllowedBySfcRegion(templateState.sfcRegion, 6), true)
+  const templateStopStub = {
+    bundle: { source: sfcSource } as never,
+    sfcRegion: templateState.sfcRegion,
+    sourceLines: templateState.sourceLines,
+  }
+  assert.equal(isStopLineBlankOrComment(templateStopStub, 7), false)
+  assert.equal(isStopLineBlankOrComment(templateStopStub, 8), true)
   assert.equal(
     declarationScopeForStop(
       templateState.sourceLines,
@@ -696,6 +969,47 @@ test('SFC stop region containment enforces <script> vs <template> boundaries, re
     scriptState.sfcRegion,
   )
   assert.ok(scriptHint?.includes('declares total'))
+
+  // Act & Assert 5: sourceMapMappedPositions runs positionFilter BEFORE earliest-column tracking on a shared `<script>...</script><button>` line
+  const sharedLineSource =
+    '<script>const a = 1</script><button>{a}</button>\n<script>const b = 2</script>\n'
+  const sharedTemplate = resolveSealedSfcStopRegion({
+    sourcePath: 'src/Shared.svelte',
+    sourceText: sharedLineSource,
+    declared: { line: 1, column: 29 },
+    citationEndLine: 2,
+    hasLibraryState: false,
+  })
+  const sharedScript = resolveSealedSfcStopRegion({
+    sourcePath: 'src/Shared.svelte',
+    sourceText: sharedLineSource,
+    declared: { line: 1, column: 9 },
+    citationEndLine: 1,
+    hasLibraryState: false,
+  })
+  // VLQ `AAAQ,IAAoB` maps (gen 0,0) -> (line 1, col 9) inside `<script>` and (gen 0,4) -> (line 1, col 29) inside `<button>`.
+  const templateScan = sourceMapMappedPositions(
+    'AAAQ,IAAoB',
+    0,
+    1,
+    2,
+    () => true,
+    undefined,
+    sharedTemplate.positionFilter,
+  )
+  const scriptScan = sourceMapMappedPositions(
+    'AAAQ,IAAoB',
+    0,
+    1,
+    1,
+    () => true,
+    undefined,
+    sharedScript.positionFilter,
+  )
+  assert.deepEqual(templateScan.positions, [{ line: 1, column: 29 }])
+  assert.deepEqual(scriptScan.positions, [{ line: 1, column: 9 }])
+  assert.equal(isLineAllowedBySfcRegion(sharedTemplate.sfcRegion!, 1), true)
+  assert.equal(isLineAllowedBySfcRegion(sharedTemplate.sfcRegion!, 2), false)
 })
 
 test('Issue #479 follow-ups: debugger regex is not a comment, custom HTML readiness tracks transmission/deadline side effects, Content-Type cap uses shared constant, and configuredBrowserRun.ts stays below 1 MiB', async (context) => {

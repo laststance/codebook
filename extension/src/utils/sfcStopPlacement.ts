@@ -9,15 +9,27 @@ import {
 } from './isBlankOrCommentLine'
 import {
   extractScriptBlockLines,
-  filterMappedPositionsBySfcRegion,
   isBlankOrCommentInSfcRegion,
   isLineAllowedBySfcRegion,
   isPositionInSfcRegion,
   isViteSfcPath,
   resolveSfcStopRegion,
+  scriptBlockLastContentLine,
   type SfcStopRegion,
 } from './runtimeComponentScriptRange'
 import type { MappedPositionsScan } from './sourceMapMappedPositions'
+
+/** Computes the effective upper line bound of a citation clamped to a script block's last real content line (excluding an empty `</script>` line). */
+export function effectiveSfcCitationEndLine(
+  citationEndLine: number,
+  sfcRegion?: SfcStopRegion,
+): number {
+  if (sfcRegion?.kind !== 'script') return citationEndLine
+  const lastContent = scriptBlockLastContentLine(sfcRegion.block)
+  return lastContent < sfcRegion.block.startLine
+    ? Math.min(citationEndLine, sfcRegion.block.startLine)
+    : Math.min(citationEndLine, lastContent)
+}
 
 /**
  * Names the bindings of a stop's required inspections that its own declared line declares; respects SFC `<script>` boundaries so `<template>` lines never look like JS declarations.
@@ -45,38 +57,30 @@ export function requiredBindingsDeclaredOn(
 }
 
 /**
- * Resolves and validates the SFC region for a sealed `.svelte` or `.vue` stop and filters its source-map scan strictly to that block, refusing stops in `<style>` or on ambiguous block boundaries.
+ * Resolves and validates the SFC region for a sealed `.svelte` or `.vue` stop BEFORE scanning the source map, so `verifier.mappedPositions` filters positions inside the map scan prior to per-line earliest-column selection.
  *
- * @param params - Stop path, disk text, declared 1-based position, citation end line, raw map scan, and whether built-line library state applies.
- * @returns Resolved `sfcRegion` (or `undefined` for non-SFC files), filtered `scan`, pre-split `sourceLines`, and effective `citationEndLine`.
+ * @param params - Stop path, disk text, declared 1-based position, citation end line, and whether built-line library state applies.
+ * @returns Resolved `sfcRegion` (or `undefined` for non-SFC files), pre-split `sourceLines`, clamped `effectiveCitationEndLine`, and optional `positionFilter` for `verifier.mappedPositions`.
  * @throws `VITE_SEAL_FAILED` when the declared stop lands in `<style>` or an ambiguous/external-`src` block.
- * @example prepareSealedSfcStopState({ sourcePath: 'src/App.svelte', sourceText, declared: { line: 2, column: 3 }, citationEndLine: 4, rawScan, hasLibraryState: false })
+ * @example resolveSealedSfcStopRegion({ sourcePath: 'src/App.svelte', sourceText, declared: { line: 2, column: 3 }, citationEndLine: 4, hasLibraryState: false })
  */
-export function prepareSealedSfcStopState(params: {
+export function resolveSealedSfcStopRegion(params: {
   sourcePath: string
   sourceText: string
   declared: { line: number; column: number }
   citationEndLine: number
-  rawScan: MappedPositionsScan
   hasLibraryState: boolean
 }): {
   sfcRegion?: SfcStopRegion
-  scan: MappedPositionsScan
   sourceLines: readonly string[]
   effectiveCitationEndLine: number
+  positionFilter?: (line: number, column: number) => boolean
 } {
-  const {
-    sourcePath,
-    sourceText,
-    declared,
-    citationEndLine,
-    rawScan,
-    hasLibraryState,
-  } = params
+  const { sourcePath, sourceText, declared, citationEndLine, hasLibraryState } =
+    params
   const sourceLines = sourceText.split(/\r\n|\r|\n/)
   if (hasLibraryState || !isViteSfcPath(sourcePath))
     return {
-      scan: rawScan,
       sourceLines,
       effectiveCitationEndLine: citationEndLine,
     }
@@ -85,6 +89,7 @@ export function prepareSealedSfcStopState(params: {
     sourcePath,
     declared.line,
     declared.column,
+    sourceLines,
   )
   if (resolved.kind === 'style')
     throw viteRefusal(
@@ -96,15 +101,15 @@ export function prepareSealedSfcStopState(params: {
       'VITE_SEAL_FAILED',
       `Declared stop ${sourcePath}:${declared.line} cannot be sealed: ${resolved.reason}. Move the stop to an unambiguous line inside <script> or an event handler.`,
     )
-  const effectiveCitationEndLine =
-    resolved.kind === 'script'
-      ? Math.min(citationEndLine, resolved.block.endLine)
-      : citationEndLine
   return {
     sfcRegion: resolved,
-    scan: filterMappedPositionsBySfcRegion(rawScan, resolved),
     sourceLines,
-    effectiveCitationEndLine,
+    effectiveCitationEndLine: effectiveSfcCitationEndLine(
+      citationEndLine,
+      resolved,
+    ),
+    positionFilter: (line: number, column: number) =>
+      isPositionInSfcRegion(resolved, line, column),
   }
 }
 
@@ -124,10 +129,9 @@ export function createSfcScopedBindingRule(
     breakLocationLinesBetween: readonly number[]
   },
 ): ReturnType<typeof createBindingLineRule> {
-  const effectiveCitation =
-    sfcRegion?.kind === 'script'
-      ? { endLine: Math.min(citation.endLine, sfcRegion.block.endLine) }
-      : citation
+  const effectiveCitation = sfcRegion
+    ? { endLine: effectiveSfcCitationEndLine(citation.endLine, sfcRegion) }
+    : citation
   const base = createBindingLineRule(
     declaredLine,
     effectiveCitation,
@@ -197,10 +201,12 @@ export function declarationScopeForStop(
   sfcRegion?: SfcStopRegion,
 ): { lines: readonly string[]; endLine: number } | undefined {
   if (sfcRegion?.kind === 'template') return undefined
-  if (sfcRegion?.kind === 'script')
+  if (sfcRegion?.kind === 'script') {
+    const endLine = effectiveSfcCitationEndLine(citationEndLine, sfcRegion)
     return {
       lines: extractScriptBlockLines(lines, sfcRegion.block),
-      endLine: Math.min(citationEndLine, sfcRegion.block.endLine),
+      endLine,
     }
+  }
   return { lines, endLine: citationEndLine }
 }

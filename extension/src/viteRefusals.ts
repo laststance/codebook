@@ -140,12 +140,17 @@ const VITE_SETUP_BROWSER_STATE_BY_STEP: Record<ViteSetupStep, string> = {
     'the browser Codebook opened was closed and no click was sent',
 }
 
+/** Recovery for a transport/stream failure after Codebook's own readiness GET reached a standalone custom Vite server (suppressing Next-specific wording and automatic retry). */
+export const VITE_CUSTOM_READINESS_FAILURE_RECOVERY =
+  "Codebook's own readiness request for the entry path reached the custom Vite server before this failure, so custom server middleware may already have run (details.sideEffects is unknown; details.readinessRequest holds the HTTP status or outcome). Ask the learner before starting another run, and check resourcesReleased and cleanupError in the run resource to confirm the owned server stopped."
+
 /**
  * Words the setup-deadline failure of a Vite run, naming the step it reached.
  *
  * Why it exists: a deadline expiry has no thrown error, so the run's timer and the optimizer wait both build this text. Called by {@link ConfiguredBrowserRun} at the setup deadline.
  * @param step - The setup step reached, one of {@link VITE_SETUP_STEPS}.
  * @param limitMs - The setup budget that expired.
+ * @param afterReadinessRequest - True when a custom Vite readiness request was already sent, suppressing automatic retry advice.
  * @returns The failure text, led by its code so the service can turn it into a coded error.
  * @example
  * viteSetupDeadlineText(VITE_SETUP_STEPS.sealingStops, 90_000) // => 'VITE_SETUP_DEADLINE: Repository setup deadline (90 s) exceeded while sealing the declared stops. …'

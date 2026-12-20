@@ -577,10 +577,11 @@ import { serverStopSetOf } from './utils/serverStopSetOf'
 import {
   createSfcScopedBindingRule,
   declarationScopeForStop,
+  effectiveSfcCitationEndLine,
   isPositionAllowedForStop,
   isStopLineBlankOrComment,
-  prepareSealedSfcStopState,
   requiredBindingsDeclaredOn,
+  resolveSealedSfcStopRegion,
 } from './utils/sfcStopPlacement'
 import { signInRequiredMessage } from './utils/signInRequiredMessage'
 import { sourceMapLocationsOf } from './utils/sourceMapLocationsOf'
@@ -619,6 +620,7 @@ import {
   type ViteLibraryRouteDependencies,
 } from './viteLibraryRoute'
 import {
+  VITE_CUSTOM_READINESS_FAILURE_RECOVERY,
   viteRefusal,
   viteReloadText,
   viteOutsidePackageRefusal,
@@ -3413,7 +3415,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       'RUNTIME_FAILED',
       message,
       message,
-      READINESS_FAILURE_RECOVERY,
+      this.viteCustomAppType
+        ? VITE_CUSTOM_READINESS_FAILURE_RECOVERY
+        : READINESS_FAILURE_RECOVERY,
       undefined,
       {
         sideEffects: 'unknown',
@@ -6712,8 +6716,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       code: 'SERVER_STOP_NOT_REACHED',
       operationIndex: 0,
       sent: 'not-sent',
-      // In a Pages run Codebook's own readiness request already ran the page's data function once, so what the run may have changed is not known; an App Router run keeps its text.
-      sideEffects: this.pagesRun ? 'unknown' : 'none',
+      // In a Pages or Vite custom-HTML run Codebook's own readiness request already ran project server/middleware code once, so what the run may have changed is not known; an App Router run keeps its text.
+      sideEffects:
+        this.pagesRun || this.viteCustomEntryRan ? 'unknown' : 'none',
       logId: `${this.options.control?.runId ?? this.id}#start`,
       serverRender: {
         phase: 'entry-render',
@@ -6760,8 +6765,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       code: 'ENTRY_LOAD_TIMEOUT',
       operationIndex: 0,
       sent: 'not-sent',
-      // In a Pages run Codebook's own readiness request already ran the page's data function once, so what the run may have changed is not known; an App Router run keeps its text.
-      sideEffects: this.pagesRun ? 'unknown' : 'none',
+      // In a Pages or Vite custom-HTML run Codebook's own readiness request already ran project server/middleware code once, so what the run may have changed is not known; an App Router run keeps its text.
+      sideEffects:
+        this.pagesRun || this.viteCustomEntryRan ? 'unknown' : 'none',
       logId: `${this.options.control?.runId ?? this.id}#start`,
       entryLoad: {
         ...(this.pagesRun ? { router: 'pages' as const } : {}),
@@ -8357,20 +8363,20 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const citation = library
       ? { startLine: library.builtLine, endLine: library.builtLine }
       : this.definition.descriptor.anchors[stop.anchorIndex]!
-    // The sealed map is scanned once per stop, from its declared line to the end of its citation; for `.svelte`/`.vue` SFC stops the scan and citation bound stay strictly inside the declared SFC region.
-    const rawScan = verifier.mappedPositions(
-      sealedStop.source.line,
-      citation.endLine,
-    )
-    const { sfcRegion, scan, sourceLines, effectiveCitationEndLine } =
-      prepareSealedSfcStopState({
+    // Resolve SFC region BEFORE scanning the sealed map so shared physical lines (for example `<script>...</script><button>`) keep the earliest mapped column inside the declared SFC region instead of being shadowed by another block.
+    const { sfcRegion, sourceLines, effectiveCitationEndLine, positionFilter } =
+      resolveSealedSfcStopRegion({
         sourcePath: sealedStop.source.path,
         sourceText: acquired.bundle.source,
         declared: sealedStop.source,
         citationEndLine: citation.endLine,
-        rawScan,
         hasLibraryState: Boolean(library),
       })
+    const scan = verifier.mappedPositions(
+      sealedStop.source.line,
+      effectiveCitationEndLine,
+      positionFilter,
+    )
     // The declared position is taken before the declaring-line rule runs, as the journal has always ordered them.
     const taken = library
       ? sealedStop.source
@@ -9644,10 +9650,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private hasLaterCodeLine(stop: PreparedStop, endLine: number): boolean {
-    const limit =
-      stop.sfcRegion?.kind === 'script'
-        ? Math.min(endLine, stop.sfcRegion.block.endLine)
-        : endLine
+    const limit = effectiveSfcCitationEndLine(endLine, stop.sfcRegion)
     for (let line = stop.source.line + 1; line <= limit; line++)
       if (!isStopLineBlankOrComment(stop, line)) return true
     return false
@@ -9699,6 +9702,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     stop: PreparedStop,
     place: { line: number; column: number },
   ): string {
+    if (!isPositionAllowedForStop(stop, place.line, place.column))
+      return `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: position ${place.line}:${place.column} lies outside the declared SFC ${stop.sfcRegion!.kind} block`
     return `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: ${stop.bindingRefusal(place.line) ?? 'the binding rule refused that line'}`
   }
 
@@ -10068,6 +10073,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     bound: { line: number; column: number },
     pausedAt?: Protocol.Debugger.Location,
   ): Promise<boolean> {
+    if (!isPositionAllowedForStop(stop, bound.line, bound.column)) return false
     const pausedThere = this.pausedOnLine(stop, bound.line, pausedAt)
     const module = this.moduleOf(stop, pausedAt?.scriptId)
     if (this.acceptsAsJudged(stop, bound.line, pausedThere, module)) return true
@@ -10256,8 +10262,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     line: number,
     citation: { endLine: number },
   ): boolean {
-    // Only a later line within the citation is refused for what lies between it and the requested line, and only a parsed module can be asked.
-    return line <= stop.armed.line || line > citation.endLine || !stop.script
+    // Only a later line within the citation (and within the declared SFC script block) is refused for what lies between it and the requested line, and only a parsed module can be asked.
+    return (
+      line <= stop.armed.line ||
+      line > effectiveSfcCitationEndLine(citation.endLine, stop.sfcRegion) ||
+      !stop.script
+    )
   }
 
   /**
@@ -10818,7 +10828,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     try {
       const mapped = stop.verifier.mappedPositions(
         anchor.startLine,
-        anchor.endLine,
+        effectiveSfcCitationEndLine(anchor.endLine, stop.sfcRegion),
+        stop.sfcRegion
+          ? (line, column) => isPositionAllowedForStop(stop, line, column)
+          : undefined,
       )
       const mappedPositions = mapped.positions
       const edgeCount = REPOSITORY_BINDING_HINT_EDGE_LINES,
@@ -13232,6 +13245,20 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
 
+  /** Checks whether a CDP pause's top call frame maps inside the stop's declared SFC region (always `true` for non-SFC stops). */
+  private isPauseAllowedBySfcRegion(
+    stop: PreparedStop,
+    event: Protocol.Debugger.PausedEvent,
+  ): boolean {
+    if (!stop.sfcRegion) return true
+    const location = event.callFrames[0]?.location
+    if (!location) return true
+    const place = this.sourcePlaceOf(stop, location)
+    return Boolean(
+      place && isPositionAllowedForStop(stop, place.line, place.column),
+    )
+  }
+
   /** Tells whether a pause is at a declared stop's bound place: on its line by {@link isPauseAtStop}, asked with {@link pauseTarget} so a server stop the adapter already verified is compared with that line, and, once the run knows the binding, at its column by {@link isPauseAtBoundColumn}. @example this.isPauseOfStop(event, this.expectedStop('server')) // false for the adapter's entry breakpoint */
   private isPauseOfStop(
     event: Protocol.Debugger.PausedEvent,
@@ -13242,6 +13269,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const module = this.moduleOf(stop, event.callFrames[0]?.location.scriptId)
     return (
       isPauseAtStop(event, this.pauseTarget(stop, module)) &&
+      this.isPauseAllowedBySfcRegion(stop, event) &&
       isPauseAtBoundColumn(event, {
         bound: this.boundColumnIn(stop, module),
         verifier: module.verifier,

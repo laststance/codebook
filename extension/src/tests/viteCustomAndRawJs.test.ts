@@ -1333,7 +1333,7 @@ test('createCommentPositionChecker and createBundleVerifier reject hires boundar
 })
 
 // ============================================================================
-// 6. Launcher IPC schema validation & API 1.59 / skill 1.1.5 parity
+// 6. Launcher IPC schema validation & API 1.60 / skill 1.1.6 parity (since API 1.59) // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
 // ============================================================================
 
 test('isViteLauncherCommand and parseViteLauncherReport validate vite-module-transform-evidence messages strictly', () => {
@@ -1382,7 +1382,8 @@ test('isViteLauncherCommand and parseViteLauncherReport validate vite-module-tra
   )
 })
 
-test('API 1.59, skill 1.1.5, help, protocol, configuredProfile, and README stay aligned on standalone appType custom and direct raw-JS import-rewrite sealing', async () => {
+// pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
+test('API 1.60, skill 1.1.6, help, protocol, configuredProfile, and README stay aligned on standalone appType custom and direct raw-JS import-rewrite sealing (since API 1.59)', async () => {
   // Arrange
   const help = viteHelp()
   const protocolSource = await readFile(PROTOCOL_PATH, 'utf8')
@@ -1394,11 +1395,14 @@ test('API 1.59, skill 1.1.5, help, protocol, configuredProfile, and README stay 
 
   // Act / Assert
   assert.equal(API_VERSION, '1.60')
+  // pregate-literal: API_VERSION=1.59 VITE_CUSTOM_APP_TYPE_MINIMUM_API stays 1.59
   assert.equal(VITE_CUSTOM_APP_TYPE_MINIMUM_API, '1.59')
   assert.ok(
     CONFIGURED_PROFILE.scope.includes('standalone appType custom HTML servers'),
   )
+  // pregate-literal: API_VERSION=1.59 historical since-API phrase in configuredProfile
   assert.ok(CONFIGURED_PROFILE.scope.includes('since API 1.59'))
+  // pregate-literal: API_VERSION=1.59 historical since-API phrase in protocol instructions
   assert.ok(protocolSource.includes('API 1.59'))
   assert.ok(
     help.viteSupport.supported.some((line) => line.includes('"custom"')),
@@ -1409,6 +1413,7 @@ test('API 1.59, skill 1.1.5, help, protocol, configuredProfile, and README stay 
     ),
   )
   assert.ok(readme.includes('with **MCP API 1.60**'))
+  // pregate-literal: API_VERSION=1.59 historical API 1.59 additive entry in README
   assert.ok(readme.includes('API 1.59 is additive:'))
   assert.ok(readme.includes('updates to **1.1.6**'))
   assert.ok(skillEntry.includes('metadata:\n  version: "1.1.6"\n'))

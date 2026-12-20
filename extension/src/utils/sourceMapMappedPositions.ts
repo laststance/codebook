@@ -37,6 +37,8 @@ export function sourceMapMappedPositions(
   isCodeAt: (generatedLine: number, generatedColumn: number) => boolean = () =>
     true,
   limits: SourceMapLimits = DEFAULT_SOURCE_MAP_LIMITS,
+  isOriginalPositionAllowed: (line: number, column: number) => boolean = () =>
+    true,
 ): { positions: MappedPosition[]; complete: boolean } {
   const columns = new Map<number, number>()
   const complete = walkSourceMapSegments(
@@ -44,8 +46,10 @@ export function sourceMapMappedPositions(
     ({ generatedLine, generatedColumn, original }) => {
       const position = mappedPositionOf(original, selectedSourceIndex)
       // Mappings are hints, not proof that the debugger can bind or that the user's action reaches this line.
+      // Region filtering runs BEFORE earliest-column tracking so a shared physical line (for example `<script>...</script><button>`) never lets another SFC block's earlier column shadow the declared block's mapping.
       if (
         position &&
+        isOriginalPositionAllowed(position.line, position.column) &&
         isEarlierColumnInRange(columns, position, startLine, endLine) &&
         isCodeAt(generatedLine, generatedColumn)
       )

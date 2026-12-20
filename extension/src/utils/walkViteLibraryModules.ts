@@ -83,12 +83,12 @@ async function realPathOrSelf(path: string): Promise<string> {
 }
 
 /**
- * Tells whether a served URL is one the walk must not transform or follow: an optimized dependency or one of Vite's own client helpers.
+ * Tells whether a served URL is one the walk must not transform or follow: an optimized dependency, one of Vite's own client helpers, or a virtual SFC style sub-module (`?svelte&type=style` / `?vue&type=style`).
  *
- * Why it exists: a pre-bundled dependency is one rewritten chunk that no source map of the library maps, and Vite's client helpers import no application code; the safer route is to leave both untouched. Plugin virtual modules are walked, because a generated module may import a library. Called by {@link walkViteLibraryModules} before each transform.
+ * Why it exists: a pre-bundled dependency is one rewritten chunk that no source map of the library maps, Vite's client helpers import no application code, and virtual SFC style sub-modules carry CSS rather than executable JS; skipping all three before walk-budget accounting prevents style chunks from exhausting module or byte limits. Plugin virtual modules are still walked, because a generated module may import a library. Called by {@link walkViteLibraryModules} before each transform.
  *
  * @param url - A served module URL, possibly with a query.
- * @returns `true` for a URL under the optimizer's cache folder or starting with a client-helper prefix.
+ * @returns `true` for a URL under the optimizer's cache folder, starting with a client-helper prefix, or targeting a virtual SFC style sub-module.
  * @example
  * isUntouchedViteUrl('/node_modules/.vite/deps/react.js?v=1') // => true
  */

@@ -94,10 +94,10 @@ function requestTimeoutOf(
 }
 
 /**
- * Sends the readiness request of a Next run and tells the run's record about it: the send, then the HTTP status or the status-free way it ended.
+ * Sends the readiness request of a Next or standalone custom Vite run and tells the run's record about it: the send, then the HTTP status or the status-free way it ended.
  *
- * Why it exists: the request runs the entry page's server code once before any stop is armed (a data function, server components), so the run keeps a record of it that opens at the send, independent of which router the entry resolves to. Called by `ready` and `readyEntry` for the request they send.
- * @param observer - The run's record; absent for a Vite run, which sends the same request unrecorded.
+ * Why it exists: the request runs the entry page's server or custom middleware code once before any stop is armed (a data function, server components, or custom Vite server middleware), so the run keeps a record of it that opens at the send. Called by `ready` and `readyEntry` for the request they send.
+ * @param observer - The run's record; absent for ordinary SPA/MPA Vite runs, which send the same request unrecorded.
  * @param signal - The run's stop, part of the request.
  * @param send - Sends the request.
  * @returns The response, unchanged.
@@ -109,6 +109,8 @@ async function observedReadinessRequest(
   signal: AbortSignal,
   send: () => Promise<Response>,
 ): Promise<Response> {
+  // Abort before opening the readiness record so a pre-send cancellation never fabricates a transmitted request.
+  signal.throwIfAborted()
   observer?.sent()
   try {
     const response = await send()
@@ -463,7 +465,7 @@ export function launchDevelopmentServer(
     assertRunning(): void {
       throwWhenExited()
     },
-    /** Waits for the listener on the declared port, then proves readiness through the configured entry page (the root page only when entryPath is "/"); called during preparation. @param entryPath - Configured first page; a non-root entry must answer 200 without a redirect. @param observer - A Next run's record of its readiness request: told at the send and at the end ({@link ReadinessObserver}); absent for a Vite run. @param declaredOrigin - The origin a `reverseProxy` run declared: a root redirect is followed by hand, only on the dev server's own origin, and a stop at this origin counts as an answer ({@link followOwnRedirects}). @example await app.ready(signal, '/login') */
+    /** Waits for the listener on the declared port, then proves readiness through the configured entry page (the root page only when entryPath is "/"); called during preparation. @param entryPath - Configured first page; a non-root entry must answer 200 without a redirect. @param observer - A Next or standalone custom Vite run's record of its readiness request: told at the send and at the end ({@link ReadinessObserver}); absent for SPA/MPA Vite runs. @param declaredOrigin - The origin a `reverseProxy` run declared: a root redirect is followed by hand, only on the dev server's own origin, and a stop at this origin counts as an answer ({@link followOwnRedirects}). @example await app.ready(signal, '/login') */
     async ready(
       signal: AbortSignal,
       entryPath = '/',

@@ -2,36 +2,21 @@ import { extname } from 'node:path'
 
 import { VITE_SFC_EXTENSIONS } from '../constants'
 
-import type { MappedPositionsScan } from './sourceMapMappedPositions'
-
 /** 1-based physical line and 1-based UTF-16 column span of a top-level `<script>` or `<style>` block in a `.svelte` or `.vue` file. */
 type RuntimeSfcBlock = Readonly<{
   kind: 'script' | 'style'
-  /** UTF-16 offset of the opening `<script` or `<style` tag. */
   tagStartOffset: number
-  /** UTF-16 offset immediately after the opening tag's closing `>`. */
   contentStartOffset: number
-  /** UTF-16 offset of the closing `</script` or `</style` tag. */
   closeTagOffset: number
-  /** UTF-16 offset immediately after the closing tag's `>`. */
   tagEndOffset: number
-  /** 1-based physical line where the opening tag starts. */
   tagStartLine: number
-  /** 1-based UTF-16 column where the opening tag starts on `tagStartLine`. */
   tagStartColumn: number
-  /** 1-based physical line where the block's inner content starts. */
   startLine: number
-  /** 1-based UTF-16 column where the block's inner content starts on `startLine`. */
   startColumn: number
-  /** 1-based physical line where the closing tag begins (inclusive last line of inner content). */
   endLine: number
-  /** 1-based UTF-16 column immediately after inner content on `endLine` (exclusive upper bound). */
   endColumnExclusive: number
-  /** 1-based physical line where the closing tag's `>` ends. */
   tagEndLine: number
-  /** 1-based UTF-16 column immediately after the closing tag's `>` on `tagEndLine` (exclusive upper bound). */
   tagEndColumnExclusive: number
-  /** Whether the opening tag declared an external `src` attribute. */
   hasSrcAttr: boolean
 }>
 
@@ -45,13 +30,62 @@ type RuntimeSfcScan = Readonly<{
 /** Allowed source region for one sealed SFC browser stop. */
 export type SfcStopRegion =
   | Readonly<{ kind: 'script'; block: RuntimeSfcBlock }>
-  | Readonly<{ kind: 'template'; forbiddenBlocks: readonly RuntimeSfcBlock[] }>
+  | Readonly<{
+      kind: 'template'
+      forbiddenBlocks: readonly RuntimeSfcBlock[]
+      /** Boundary lines of `forbiddenBlocks` that hold zero non-whitespace template content outside those blocks. */
+      forbiddenOnlyLines: ReadonlySet<number>
+    }>
 
 /** Classification of a declared SFC stop position before breakpoint placement. */
 type SfcDeclaredRegionOutcome =
   | SfcStopRegion
   | Readonly<{ kind: 'style'; block: RuntimeSfcBlock }>
   | Readonly<{ kind: 'ambiguous'; reason: string }>
+
+/** Punctuators after which `/` begins a JavaScript regex literal inside an inline expression. */
+const EXPR_REGEX_PRECEDING_CHARS = new Set([
+  '(',
+  ',',
+  '=',
+  ':',
+  '[',
+  '!',
+  '&',
+  '|',
+  '?',
+  '{',
+  ';',
+  '+',
+  '-',
+  '*',
+  '/',
+  '%',
+  '~',
+  '^',
+  '<',
+  '>',
+])
+
+/** Keywords after which `/` begins a JavaScript regex literal inside an inline expression. */
+const EXPR_REGEX_PRECEDING_WORDS = new Set([
+  'await',
+  'case',
+  'debugger',
+  'default',
+  'delete',
+  'do',
+  'else',
+  'in',
+  'instanceof',
+  'new',
+  'of',
+  'return',
+  'throw',
+  'typeof',
+  'void',
+  'yield',
+])
 
 /** Reports whether a path has a Vite-supported SFC extension (`.svelte` or `.vue`, case-insensitive). */
 export function isViteSfcPath(path: string | undefined): boolean {
@@ -89,34 +123,16 @@ function offsetToLineColumn(
   return { line: lo + 1, column: offset - lineStarts[lo]! + 1 }
 }
 
-/** Scans from immediately after `<tagName` to the closing `>` while respecting single- and double-quoted attributes. Returns `{ end, selfClosing, hasSrcAttr }` or `undefined` when unclosed. */
-function scanOpeningTag(
-  text: string,
-  afterNameOffset: number,
-): { end: number; selfClosing: boolean; hasSrcAttr: boolean } | undefined {
-  let quote: '"' | "'" | undefined
-  for (let i = afterNameOffset; i < text.length; i += 1) {
-    const ch = text[i]!
-    if (quote) {
-      if (ch === quote) quote = undefined
-      continue
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch
-      continue
-    }
-    if (ch === '>') {
-      const attrText = text.slice(afterNameOffset, i)
-      const selfClosing = /\/\s*$/.test(attrText)
-      const hasSrcAttr = /(?:^|\s)src(?:\s*=|\s|$|\/)/i.test(attrText)
-      return { end: i + 1, selfClosing, hasSrcAttr }
-    }
-  }
-  return undefined
+/** Finds the end offset of an HTML comment starting at `<!--`, honoring HTML5 empty comments `<!-->` and `<!--->`. Returns `-1` when unclosed. */
+function findHtmlCommentEnd(text: string, commentStart: number): number {
+  if (text.startsWith('<!-->', commentStart)) return commentStart + 5
+  if (text.startsWith('<!--->', commentStart)) return commentStart + 6
+  const endComment = text.indexOf('-->', commentStart + 4)
+  return endComment === -1 ? -1 : endComment + 3
 }
 
-/** Advances past a quoted JS string or template literal (including nested `${...}` interpolations) inside a Svelte mustache. Returns offset after closing quote or `-1` when unclosed. */
-function skipMustacheQuotedString(
+/** Advances past a JS quoted string or template literal (including nested `${...}` interpolations). Returns offset after closing quote or `-1` when unclosed. */
+function skipJsQuotedString(
   text: string,
   index: number,
   quote: "'" | '"' | '`',
@@ -129,7 +145,7 @@ function skipMustacheQuotedString(
       continue
     }
     if (quote === '`' && ch === '$' && text[i + 1] === '{') {
-      const afterSub = skipSvelteMustache(text, i + 1)
+      const afterSub = skipJsBraceExpression(text, i + 1)
       if (afterSub === -1) return -1
       i = afterSub
       continue
@@ -140,12 +156,13 @@ function skipMustacheQuotedString(
   return -1
 }
 
-/** Advances past a JS line or block comment starting at `index` inside a Svelte mustache. Returns offset after comment, `index` when not a comment, or `-1` when unclosed. */
-function skipMustacheComment(text: string, index: number): number {
+/** Advances past a JS line or block comment starting at `index` (stopping line comments at `\r` or `\n`). Returns next offset, `index` when not a comment, or `-1` when unclosed. */
+function skipJsComment(text: string, index: number): number {
   const next = text[index + 1]
   if (next === '/') {
-    const nl = text.indexOf('\n', index + 2)
-    return nl === -1 ? text.length : nl + 1
+    let i = index + 2
+    while (i < text.length && text[i] !== '\n' && text[i] !== '\r') i += 1
+    return i < text.length ? i + 1 : text.length
   }
   if (next === '*') {
     const end = text.indexOf('*/', index + 2)
@@ -154,35 +171,268 @@ function skipMustacheComment(text: string, index: number): number {
   return index
 }
 
-/** Advances past a JS string, template literal, or comment starting at `index` inside a Svelte `{...}` mustache expression. Returns the next index or `-1` when unclosed. */
-function skipSvelteMustacheAtom(text: string, index: number): number {
-  const ch = text[index]
-  if (ch === "'" || ch === '"' || ch === '`')
-    return skipMustacheQuotedString(text, index, ch)
-  if (ch === '/') return skipMustacheComment(text, index)
-  return index
+/** Advances past trailing ASCII flags after a closing regex literal `/`. */
+function skipRegexFlags(text: string, from: number): number {
+  let end = from
+  while (end < text.length && /[A-Za-z]/.test(text[end]!)) end += 1
+  return end
 }
 
-/** Advances past a balanced top-level Svelte `{...}` mustache expression starting at `{`. Returns the offset after `}` or `-1` when unclosed. */
-function skipSvelteMustache(text: string, openBrace: number): number {
-  let depth = 1
-  let i = openBrace + 1
+/** Advances past a JS regex literal starting at `/` (honoring `[...]` classes and `\.` escapes). Returns offset after closing `/` + flags, or `-1` when unclosed. */
+function skipJsRegexLiteral(text: string, slashIndex: number): number {
+  let inClass = false
+  let i = slashIndex + 1
   while (i < text.length) {
-    const atomEnd = skipSvelteMustacheAtom(text, i)
-    if (atomEnd === -1) return -1
-    if (atomEnd > i) {
-      i = atomEnd
+    const ch = text[i]!
+    if (ch === '\n' || ch === '\r') return -1
+    if (ch === '\\') {
+      i += 2
       continue
     }
-    const ch = text[i]
-    if (ch === '{') depth += 1
-    else if (ch === '}') {
-      depth -= 1
-      if (depth === 0) return i + 1
-    }
+    if (ch === '[') inClass = true
+    else if (ch === ']') inClass = false
+    else if (ch === '/' && !inClass) return skipRegexFlags(text, i + 1)
     i += 1
   }
   return -1
+}
+
+/** Advances past one JS lexical atom (string, template literal, comment, or regex literal when `regexAllowed`). Returns next offset, `index` when not an atom, or `-1` when unclosed. */
+function skipJsExprAtom(
+  text: string,
+  index: number,
+  regexAllowed: boolean,
+): { next: number; allowsRegexAfter: boolean } | undefined {
+  const ch = text[index]
+  if (ch === "'" || ch === '"' || ch === '`')
+    return {
+      next: skipJsQuotedString(text, index, ch),
+      allowsRegexAfter: false,
+    }
+  if (ch !== '/') return undefined
+  const commentEnd = skipJsComment(text, index)
+  if (commentEnd !== index)
+    return { next: commentEnd, allowsRegexAfter: regexAllowed }
+  if (!regexAllowed) return undefined
+  return { next: skipJsRegexLiteral(text, index), allowsRegexAfter: false }
+}
+
+/** Reads an identifier starting at `index` and returns its end offset and whether a regex literal may follow it. */
+function stepJsIdentifier(
+  text: string,
+  index: number,
+  wasDot: boolean,
+): { end: number; allowsRegexAfter: boolean } {
+  let end = index + 1
+  while (end < text.length && /[$_\w]/.test(text[end]!)) end += 1
+  const word = text.slice(index, end)
+  return {
+    end,
+    allowsRegexAfter: !wasDot && EXPR_REGEX_PRECEDING_WORDS.has(word),
+  }
+}
+
+/** Updates regex-allowed lexical state for one non-atom token inside a JS expression. */
+function advanceExprToken(
+  text: string,
+  i: number,
+  regexAllowed: boolean,
+): { next: number; regexAllowed: boolean } {
+  const ch = text[i]!
+  if (/\s/.test(ch)) return { next: i + 1, regexAllowed }
+  if (/[A-Za-z_$]/.test(ch)) {
+    const prev = i > 0 ? text[i - 1] : ''
+    const ident = stepJsIdentifier(text, i, prev === '.')
+    return { next: ident.end, regexAllowed: ident.allowsRegexAfter }
+  }
+  return {
+    next: i + 1,
+    regexAllowed: EXPR_REGEX_PRECEDING_CHARS.has(ch),
+  }
+}
+
+/** Steps one character inside {@link skipBalancedJsExpr}, returning either `{ done: offset }` when the expression closes/fails or the updated cursor state. */
+function stepBalancedJsExpr(
+  text: string,
+  state: { i: number; depth: number; regexAllowed: boolean },
+  mode: 'brace' | 'vue',
+): { done: number } | { i: number; depth: number; regexAllowed: boolean } {
+  const atom = skipJsExprAtom(text, state.i, state.regexAllowed)
+  if (atom)
+    return atom.next === -1
+      ? { done: -1 }
+      : {
+          i: atom.next,
+          depth: state.depth,
+          regexAllowed: atom.allowsRegexAfter,
+        }
+  const ch = text[state.i]!
+  if (ch === '{')
+    return { i: state.i + 1, depth: state.depth + 1, regexAllowed: true }
+  if (ch === '}') {
+    if (mode === 'vue' && state.depth === 0 && text[state.i + 1] === '}')
+      return { done: state.i + 2 }
+    if (mode === 'brace' && state.depth === 1) return { done: state.i + 1 }
+    return {
+      i: state.i + 1,
+      depth: Math.max(0, state.depth - 1),
+      regexAllowed: false,
+    }
+  }
+  const stepped = advanceExprToken(text, state.i, state.regexAllowed)
+  return {
+    i: stepped.next,
+    depth: state.depth,
+    regexAllowed: stepped.regexAllowed,
+  }
+}
+
+/** Advances past either a balanced `{...}` Svelte/template-literal expression (`mode === 'brace'`) or a Vue `{{ ... }}` mustache interpolation (`mode === 'vue'`), honoring strings, template literals, comments, regex literals, and nested `{}`. Returns offset after the closing delimiter or `-1` when unclosed. */
+function skipBalancedJsExpr(
+  text: string,
+  openIndex: number,
+  mode: 'brace' | 'vue',
+): number {
+  let state = {
+    i: openIndex + (mode === 'brace' ? 1 : 2),
+    depth: mode === 'brace' ? 1 : 0,
+    regexAllowed: true,
+  }
+  while (state.i < text.length) {
+    const next = stepBalancedJsExpr(text, state, mode)
+    if ('done' in next) return next.done
+    state = next
+  }
+  return -1
+}
+
+/** Advances past a balanced `{...}` JS expression starting at `{`. Returns offset after matching `}` or `-1` when unclosed. */
+function skipJsBraceExpression(text: string, openBrace: number): number {
+  return skipBalancedJsExpr(text, openBrace, 'brace')
+}
+
+/** Advances past a Vue `{{ ... }}` mustache interpolation starting at `{{`. Returns offset after `}}` or `-1` when unclosed. */
+function skipVueInterpolation(text: string, openMustache: number): number {
+  return skipBalancedJsExpr(text, openMustache, 'vue')
+}
+
+/** Advances past a single- or double-quoted HTML/SFC attribute value starting at `quoteIndex`; honors Svelte `{...}` interpolations inside quoted values when `isSvelte` is true. Returns offset after closing quote or `-1` when unclosed. */
+function skipQuotedAttrValue(
+  text: string,
+  quoteIndex: number,
+  isSvelte: boolean,
+): number {
+  const quote = text[quoteIndex]!
+  let i = quoteIndex + 1
+  while (i < text.length) {
+    const ch = text[i]!
+    if (isSvelte && ch === '{') {
+      const after = skipJsBraceExpression(text, i)
+      if (after === -1) return -1
+      i = after
+      continue
+    }
+    if (ch === quote) return i + 1
+    i += 1
+  }
+  return -1
+}
+
+/** Advances past horizontal/vertical whitespace starting at `from`. */
+function skipWhitespace(text: string, from: number): number {
+  let i = from
+  while (i < text.length && /\s/.test(text[i]!)) i += 1
+  return i
+}
+
+/** Scans an unquoted HTML/SFC attribute value starting at `start`, honoring embedded Svelte `{...}` expressions. Returns next offset or `-1` when unclosed. */
+function skipUnquotedAttrValue(
+  text: string,
+  start: number,
+  isSvelte: boolean,
+): number {
+  let i = start
+  while (i < text.length && !/[\s>]/.test(text[i]!)) {
+    if (isSvelte && text[i] === '{') {
+      const after = skipJsBraceExpression(text, i)
+      if (after === -1) return -1
+      i = after
+      continue
+    }
+    i += 1
+  }
+  return i
+}
+
+/** Scans one attribute value immediately following `=` (quoted, Svelte `{...}` expression, or unquoted value). Returns next offset or `-1` when unclosed. */
+function skipAttrValue(
+  text: string,
+  afterEquals: number,
+  isSvelte: boolean,
+): number {
+  const i = skipWhitespace(text, afterEquals)
+  if (i >= text.length) return -1
+  const ch = text[i]!
+  if (ch === '"' || ch === "'") return skipQuotedAttrValue(text, i, isSvelte)
+  if (isSvelte && ch === '{') return skipJsBraceExpression(text, i)
+  return skipUnquotedAttrValue(text, i, isSvelte)
+}
+
+/** Reads the end offset of an HTML/SFC attribute name starting at `start`. */
+function readAttrNameEnd(text: string, start: number): number {
+  let nameEnd = start
+  while (nameEnd < text.length && !/[\s=/>"'{}]/.test(text[nameEnd]!))
+    nameEnd += 1
+  return nameEnd
+}
+
+/** Scans one HTML/SFC attribute (name plus optional `=value`, or Svelte `{...}` shorthand/spread attribute). Returns next offset and whether the attribute name is `src`, or `undefined` when unclosed. */
+function scanTagAttribute(
+  text: string,
+  start: number,
+  isSvelte: boolean,
+): { next: number; isSrc: boolean } | undefined {
+  if (isSvelte && text[start] === '{') {
+    const after = skipJsBraceExpression(text, start)
+    return after === -1 ? undefined : { next: after, isSrc: false }
+  }
+  const nameEnd = readAttrNameEnd(text, start)
+  if (nameEnd === start) return { next: start + 1, isSrc: false }
+  const isSrc = text.slice(start, nameEnd).toLowerCase() === 'src'
+  const i = skipWhitespace(text, nameEnd)
+  if (text[i] !== '=') return { next: i, isSrc }
+  const afterVal = skipAttrValue(text, i + 1, isSvelte)
+  return afterVal === -1 ? undefined : { next: afterVal, isSrc }
+}
+
+/** Scans from immediately after `<tagName` to the closing `>`, honoring quoted attributes and Svelte `{...}` attribute expressions and detecting a real `src` attribute name. Returns `{ end, selfClosing, hasSrcAttr }` or `undefined` when unclosed. */
+function scanOpeningTag(
+  text: string,
+  afterNameOffset: number,
+  isSvelte: boolean,
+): { end: number; selfClosing: boolean; hasSrcAttr: boolean } | undefined {
+  let hasSrcAttr = false
+  let lastWasSlash = false
+  let i = afterNameOffset
+  while (i < text.length) {
+    const ch = text[i]!
+    if (/\s/.test(ch)) {
+      i += 1
+      continue
+    }
+    if (ch === '>') return { end: i + 1, selfClosing: lastWasSlash, hasSrcAttr }
+    if (ch === '/') {
+      lastWasSlash = true
+      i += 1
+      continue
+    }
+    lastWasSlash = false
+    const attr = scanTagAttribute(text, i, isSvelte)
+    if (!attr) return undefined
+    if (attr.isSrc) hasSrcAttr = true
+    i = attr.next
+  }
+  return undefined
 }
 
 /** Finds the exact literal closing `</script>` or `</style>` tag per HTML5 / Svelte / Vue raw-text rules. */
@@ -193,20 +443,22 @@ function findRawClosingTag(
 ): { closeStart: number; closeEnd: number } | undefined {
   const pattern =
     tagName === 'script'
-      ? /<\/script(?:\s[^>]*)?>/gi
-      : /<\/style(?:\s[^>]*)?>/gi
+      ? /<\/script(?:[\s/][^>]*)?>/gi
+      : /<\/style(?:[\s/][^>]*)?>/gi
   pattern.lastIndex = fromOffset
   const match = pattern.exec(text)
   if (!match) return undefined
   return { closeStart: match.index, closeEnd: match.index + match[0].length }
 }
 
-/** Reads an ASCII tag name immediately after `<` or `</`. */
+/** Reads an ASCII/compound tag name (`div`, `Dialog.Root`, `svelte:head`, long component names) immediately after `<` or `</`. */
 function readTagName(
   text: string,
   start: number,
 ): { name: string; end: number } | undefined {
-  const match = /^[A-Za-z][A-Za-z0-9:-]*/.exec(text.slice(start, start + 32))
+  const pattern = /[A-Za-z][A-Za-z0-9:._-]*/y
+  pattern.lastIndex = start
+  const match = pattern.exec(text)
   if (!match) return undefined
   const end = start + match[0].length
   const next = text[end]
@@ -221,15 +473,15 @@ function stepVueTemplateTag(
   index: number,
 ): { nextIndex: number; depthDelta: number } | undefined {
   if (text.startsWith('<!--', index)) {
-    const endComment = text.indexOf('-->', index + 4)
+    const endComment = findHtmlCommentEnd(text, index)
     return endComment === -1
       ? undefined
-      : { nextIndex: endComment + 3, depthDelta: 0 }
+      : { nextIndex: endComment, depthDelta: 0 }
   }
   const closing = text[index + 1] === '/'
   const tag = readTagName(text, closing ? index + 2 : index + 1)
   if (!tag) return { nextIndex: index + 1, depthDelta: 0 }
-  const scanned = scanOpeningTag(text, tag.end)
+  const scanned = scanOpeningTag(text, tag.end, false)
   if (!scanned) return undefined
   let depthDelta = 0
   if (tag.name === 'template')
@@ -237,17 +489,81 @@ function stepVueTemplateTag(
   return { nextIndex: scanned.end, depthDelta }
 }
 
-/** Scans inside a top-level Vue `<template ...>...</template>` block while tracking nested `<template>` depth and skipping HTML comments and quoted attributes. Returns offset after closing `</template>` or `-1` when unclosed. */
+/** Scans inside a top-level Vue `<template ...>...</template>` block while tracking nested `<template>` depth and skipping HTML comments, quoted attributes, and `{{ ... }}` interpolations. Returns offset after closing `</template>` or `-1` when unclosed. */
 function skipVueTemplateBlock(text: string, afterOpenTag: number): number {
   let depth = 1
   let i = afterOpenTag
   while (i < text.length) {
     const nextLt = text.indexOf('<', i)
-    if (nextLt === -1) return -1
+    const nextMustache = text.indexOf('{{', i)
+    if (nextLt === -1 && nextMustache === -1) return -1
+    if (nextMustache !== -1 && (nextLt === -1 || nextMustache < nextLt)) {
+      const afterInterp = skipVueInterpolation(text, nextMustache)
+      if (afterInterp === -1) return -1
+      i = afterInterp
+      continue
+    }
     const step = stepVueTemplateTag(text, nextLt)
     if (!step) return -1
     depth += step.depthDelta
     if (depth === 0) return step.nextIndex
+    i = step.nextIndex
+  }
+  return -1
+}
+
+/** Advances past an embedded non-self-closing `<script>` or `<style>` inside `<svelte:head>`, or returns `scanned.end` for other tags. */
+function advanceSvelteHeadElement(
+  text: string,
+  tagName: string,
+  closing: boolean,
+  scanned: { end: number; selfClosing: boolean },
+): { nextIndex: number; closedHead: boolean } | undefined {
+  if (closing && tagName === 'svelte:head')
+    return { nextIndex: scanned.end, closedHead: true }
+  if (closing || scanned.selfClosing)
+    return { nextIndex: scanned.end, closedHead: false }
+  if (tagName !== 'script' && tagName !== 'style')
+    return { nextIndex: scanned.end, closedHead: false }
+  const close = findRawClosingTag(text, scanned.end, tagName)
+  return close ? { nextIndex: close.closeEnd, closedHead: false } : undefined
+}
+
+/** Inspects one `<...>` tag inside `<svelte:head>...</svelte:head>` and returns its next offset and whether it closes `svelte:head`, or `undefined` when unclosed. */
+function stepSvelteHeadTag(
+  text: string,
+  index: number,
+): { nextIndex: number; closedHead: boolean } | undefined {
+  if (text.startsWith('<!--', index)) {
+    const endComment = findHtmlCommentEnd(text, index)
+    return endComment === -1
+      ? undefined
+      : { nextIndex: endComment, closedHead: false }
+  }
+  const closing = text[index + 1] === '/'
+  const tag = readTagName(text, closing ? index + 2 : index + 1)
+  if (!tag) return { nextIndex: index + 1, closedHead: false }
+  const scanned = scanOpeningTag(text, tag.end, true)
+  if (!scanned) return undefined
+  return advanceSvelteHeadElement(text, tag.name, closing, scanned)
+}
+
+/** Skips a `<svelte:head>...</svelte:head>` block so embedded `<style>` or `<script type="application/ld+json">` inside `<svelte:head>` are never misclassified as top-level component blocks. Returns offset after `</svelte:head>` or `-1` when unclosed. */
+function skipSvelteHeadBlock(text: string, afterOpenTag: number): number {
+  let i = afterOpenTag
+  while (i < text.length) {
+    const nextLt = text.indexOf('<', i)
+    const nextBrace = text.indexOf('{', i)
+    if (nextLt === -1) return -1
+    if (nextBrace !== -1 && nextBrace < nextLt) {
+      const after = skipJsBraceExpression(text, nextBrace)
+      if (after === -1) return -1
+      i = after
+      continue
+    }
+    const step = stepSvelteHeadTag(text, nextLt)
+    if (!step) return -1
+    if (step.closedHead) return step.nextIndex
     i = step.nextIndex
   }
   return -1
@@ -329,13 +645,36 @@ function scanHtmlComment(
   sourceText: string,
   i: number,
 ): { nextIndex: number } | { ambiguousReason: string } {
-  const endComment = sourceText.indexOf('-->', i + 4)
+  const endComment = findHtmlCommentEnd(sourceText, i)
   return endComment === -1
     ? { ambiguousReason: 'unclosed HTML comment' }
-    : { nextIndex: endComment + 3 }
+    : { nextIndex: endComment }
 }
 
-/** Handles a parsed opening top-level tag (`<template>`, `<script>`, `<style>`, or ordinary HTML element). */
+/** Skips a paired container block (`<template>` in Vue or `<svelte:head>` in Svelte) if `tagName` matches, returning `undefined` when not a container block. */
+function skipPairedContainerElement(
+  sourceText: string,
+  tagName: string,
+  scanned: { end: number; selfClosing: boolean },
+  isVue: boolean,
+): { nextIndex: number } | { ambiguousReason: string } | undefined {
+  if (scanned.selfClosing) return undefined
+  if (isVue && tagName === 'template') {
+    const after = skipVueTemplateBlock(sourceText, scanned.end)
+    return after === -1
+      ? { ambiguousReason: 'unclosed <template> block' }
+      : { nextIndex: after }
+  }
+  if (!isVue && tagName === 'svelte:head') {
+    const after = skipSvelteHeadBlock(sourceText, scanned.end)
+    return after === -1
+      ? { ambiguousReason: 'unclosed <svelte:head> block' }
+      : { nextIndex: after }
+  }
+  return undefined
+}
+
+/** Handles a parsed opening top-level tag (`<template>`, `<svelte:head>`, `<script>`, `<style>`, or ordinary HTML element). */
 function scanTopLevelOpeningElement(
   sourceText: string,
   i: number,
@@ -345,12 +684,13 @@ function scanTopLevelOpeningElement(
   lineStarts: readonly number[],
   blocks: RuntimeSfcBlock[],
 ): { nextIndex: number } | { ambiguousReason: string } {
-  if (isVue && tagName === 'template' && !scanned.selfClosing) {
-    const afterTemplate = skipVueTemplateBlock(sourceText, scanned.end)
-    return afterTemplate === -1
-      ? { ambiguousReason: 'unclosed <template> block' }
-      : { nextIndex: afterTemplate }
-  }
+  const skippedContainer = skipPairedContainerElement(
+    sourceText,
+    tagName,
+    scanned,
+    isVue,
+  )
+  if (skippedContainer) return skippedContainer
   if (tagName === 'script' || tagName === 'style')
     return scanSfcRawBlock(sourceText, i, tagName, scanned, lineStarts, blocks)
   return { nextIndex: scanned.end }
@@ -368,7 +708,7 @@ function scanTopLevelTag(
   const closing = sourceText[i + 1] === '/'
   const tag = readTagName(sourceText, closing ? i + 2 : i + 1)
   if (!tag) return { nextIndex: i + 1 }
-  const scanned = scanOpeningTag(sourceText, tag.end)
+  const scanned = scanOpeningTag(sourceText, tag.end, !isVue)
   if (!scanned) return { ambiguousReason: `unclosed <${tag.name}> tag` }
   if (closing)
     return tag.name === 'script' || tag.name === 'style'
@@ -388,7 +728,7 @@ function scanTopLevelTag(
 /**
  * Scans top-level `<script>` and `<style>` blocks of a `.svelte` or `.vue` file with strict HTML5/SFC raw-text closing rules and exact 1-based line + UTF-16 column boundaries.
  *
- * Why it exists: runtime breakpoint containment and Svelte HMR `<style>` verification need exact physical line/column bounds and must never let `// </script>` swallow markup or let `<script>` strings spoof `</style>`.
+ * Why it exists: runtime breakpoint containment and Svelte HMR `<style>` verification need exact physical line/column bounds and must never let `// </script>` swallow markup or let `<script>` strings, Svelte attribute/mustache expressions, or `<svelte:head><style>` spoof top-level blocks.
  *
  * @param sourceText - Exact UTF-16 source text from disk.
  * @param sourcePath - Workspace-relative or absolute path whose extension selects `.svelte` vs `.vue` scanning.
@@ -410,7 +750,7 @@ export function scanRuntimeComponentBlocks(
   while (i < sourceText.length) {
     const ch = sourceText[i]
     if (isSvelte && ch === '{') {
-      const after = skipSvelteMustache(sourceText, i)
+      const after = skipJsBraceExpression(sourceText, i)
       if (after === -1)
         return { blocks, ambiguous: true, reason: 'unclosed Svelte expression' }
       i = after
@@ -453,6 +793,18 @@ function isPositionInBlockOuterSpan(
   return true
 }
 
+/** Returns the inclusive last 1-based line that can hold inner script content for `block` (excluding a `</script>` line whose `endColumnExclusive === 1`), or `-1` when the block is empty. */
+export function scriptBlockLastContentLine(block: RuntimeSfcBlock): number {
+  if (
+    block.startLine === block.endLine &&
+    block.startColumn >= block.endColumnExclusive
+  )
+    return -1
+  if (block.endColumnExclusive === 1 && block.endLine > block.startLine)
+    return block.endLine - 1
+  return block.endLine
+}
+
 /** Checks whether a 1-based `(line, column)` lies inside a sealed SFC stop's allowed region. */
 export function isPositionInSfcRegion(
   region: SfcStopRegion,
@@ -466,127 +818,27 @@ export function isPositionInSfcRegion(
   )
 }
 
-/** Checks whether a 1-based line can contain any position inside `region` (used by line-level binding rules). */
+/** Checks whether a 1-based line can contain any executable position inside `region` (used by line-level binding rules). */
 export function isLineAllowedBySfcRegion(
   region: SfcStopRegion,
   line: number,
 ): boolean {
-  if (region.kind === 'script')
-    return line >= region.block.startLine && line <= region.block.endLine
+  if (region.kind === 'script') {
+    const lastLine = scriptBlockLastContentLine(region.block)
+    return (
+      lastLine >= region.block.startLine &&
+      line >= region.block.startLine &&
+      line <= lastLine
+    )
+  }
+  if (region.forbiddenOnlyLines.has(line)) return false
   // A line strictly inside a multi-line forbidden `<script>` or `<style>` interior holds no template code.
   return !region.forbiddenBlocks.some(
     (block) => line > block.tagStartLine && line < block.tagEndLine,
   )
 }
 
-/**
- * Classifies a declared stop's 1-based `(line, column)` within a `.svelte` or `.vue` file.
- *
- * @param sourceText - Sealed source text from disk.
- * @param sourcePath - Stop file path.
- * @param line - Declared 1-based line.
- * @param column - Declared 1-based UTF-16 column (defaults to `1`).
- * @returns The allowed region (`script` or `template`), or `style` / `ambiguous` for refusal.
- * @example
- * resolveSfcStopRegion('<script>\nconst x = 1\n</script>', 'src/App.svelte', 2, 1)
- */
-export function resolveSfcStopRegion(
-  sourceText: string,
-  sourcePath: string,
-  line: number,
-  column = 1,
-): SfcDeclaredRegionOutcome {
-  const scanned = scanRuntimeComponentBlocks(sourceText, sourcePath)
-  if (scanned.ambiguous)
-    return {
-      kind: 'ambiguous',
-      reason: scanned.reason ?? 'ambiguous SFC block boundaries',
-    }
-  // Exact content-span hit always wins, disambiguating same-line `<script>a</script><script setup>b</script>`.
-  const contentHit = scanned.blocks.find((block) =>
-    isPositionInBlockContent(block, line, column),
-  )
-  if (contentHit) {
-    if (contentHit.kind === 'style') return { kind: 'style', block: contentHit }
-    if (contentHit.hasSrcAttr)
-      return {
-        kind: 'ambiguous',
-        reason:
-          'external <script src="..."> blocks are not sealed inline; declare the stop in the referenced script file instead',
-      }
-    return { kind: 'script', block: contentHit }
-  }
-  // Fall back to outer tag span when column lands on `<script ...>` or `<style ...>` (e.g. default column 1).
-  const lineBlocks = scanned.blocks.filter(
-    (block) => line >= block.tagStartLine && line <= block.tagEndLine,
-  )
-  const tagHit = lineBlocks.find((block) =>
-    isPositionInBlockOuterSpan(block, line, column),
-  )
-  if (!tagHit) return { kind: 'template', forbiddenBlocks: scanned.blocks }
-  if (tagHit.kind === 'style') return { kind: 'style', block: tagHit }
-  if (lineBlocks.length > 1)
-    return {
-      kind: 'ambiguous',
-      reason: `multiple top-level SFC blocks share line ${line}; declare a column inside one block or place each block on its own line`,
-    }
-  if (tagHit.hasSrcAttr)
-    return {
-      kind: 'ambiguous',
-      reason:
-        'external <script src="..."> blocks are not sealed inline; declare the stop in the referenced script file instead',
-    }
-  return { kind: 'script', block: tagHit }
-}
-
-/** Filters a source-map scan strictly to positions permitted by `region`. */
-export function filterMappedPositionsBySfcRegion(
-  scan: MappedPositionsScan,
-  region: SfcStopRegion,
-): MappedPositionsScan {
-  return {
-    complete: scan.complete,
-    positions: scan.positions.filter((pos) =>
-      isPositionInSfcRegion(region, pos.line, pos.column),
-    ),
-  }
-}
-
-/**
- * Extracts a line array for one `<script>` block where every line outside the block is `''` and boundary lines replace non-script tag characters before `startColumn` with spaces and slice off closing `</script>` text, preserving exact 1-based lines and UTF-16 column offsets.
- *
- * @param sourceLines - Pre-split lines of the full SFC file.
- * @param block - Verified `<script>` block.
- * @returns Script-only line array aligned 1:1 with `sourceLines`.
- * @example
- * extractScriptBlockLines(['<script>const x = 1</script>', '<p>{x}</p>'], block)
- * // => ['        const x = 1', '']
- */
-/** Returns the script-content slice of one 1-based physical line inside `block`, space-padded to preserve UTF-16 column offsets. */
-function sliceScriptBlockLine(
-  lineText: string,
-  line: number,
-  block: RuntimeSfcBlock,
-): string {
-  if (line < block.startLine || line > block.endLine) return ''
-  const startCol = line === block.startLine ? block.startColumn - 1 : 0
-  const endCol =
-    line === block.endLine ? block.endColumnExclusive - 1 : lineText.length
-  const clampedStart = Math.min(Math.max(startCol, 0), lineText.length)
-  const clampedEnd = Math.min(Math.max(endCol, clampedStart), lineText.length)
-  return ' '.repeat(clampedStart) + lineText.slice(clampedStart, clampedEnd)
-}
-
-export function extractScriptBlockLines(
-  sourceLines: readonly string[],
-  block: RuntimeSfcBlock,
-): string[] {
-  return sourceLines.map((lineText, zeroBased) =>
-    sliceScriptBlockLine(lineText, zeroBased + 1, block),
-  )
-}
-
-/** Strips any forbidden `<script>`/`<style>` outer tag spans on `line` so template blank/comment detection ignores sibling script/style tags sharing the same physical line. */
+/** Strips any forbidden `<script>`/`<style>` outer tag spans on `line` so template checks ignore sibling script/style tags sharing the same physical line. */
 function stripForbiddenSpansOnLine(
   lineText: string,
   line: number,
@@ -610,6 +862,154 @@ function stripForbiddenSpansOnLine(
   return result
 }
 
+/** Computes the set of boundary lines of `forbiddenBlocks` that hold zero non-whitespace template content outside those blocks. */
+function computeForbiddenOnlyLines(
+  sourceLines: readonly string[],
+  forbiddenBlocks: readonly RuntimeSfcBlock[],
+): ReadonlySet<number> {
+  const result = new Set<number>()
+  for (const block of forbiddenBlocks) {
+    for (const line of [block.tagStartLine, block.tagEndLine]) {
+      const stripped = stripForbiddenSpansOnLine(
+        sourceLines[line - 1] ?? '',
+        line,
+        forbiddenBlocks,
+      )
+      if (stripped.trim().length === 0) result.add(line)
+    }
+  }
+  return result
+}
+
+/** Resolves a tag-line hit when the declared column lands on a `<script>`/`<style>` tag or in leading indentation before an indented block opening tag. */
+function resolveLineTagHit(
+  lineBlocks: readonly RuntimeSfcBlock[],
+  lineText: string,
+  line: number,
+  column: number,
+): RuntimeSfcBlock | undefined {
+  const direct = lineBlocks.find((block) =>
+    isPositionInBlockOuterSpan(block, line, column),
+  )
+  if (direct) return direct
+  const first = lineBlocks[0]
+  if (
+    first &&
+    first.tagStartLine === line &&
+    column <= first.tagStartColumn &&
+    lineText.slice(0, first.tagStartColumn - 1).trim().length === 0
+  )
+    return first
+  return undefined
+}
+
+/**
+ * Classifies a declared stop's 1-based `(line, column)` within a `.svelte` or `.vue` file.
+ *
+ * @param sourceText - Sealed source text from disk.
+ * @param sourcePath - Stop file path.
+ * @param line - Declared 1-based line.
+ * @param column - Declared 1-based UTF-16 column (defaults to `1`).
+ * @param preSplitLines - Optional pre-split physical lines to avoid redundant splitting.
+ * @returns The allowed region (`script` or `template`), or `style` / `ambiguous` for refusal.
+ * @example
+ * resolveSfcStopRegion('<script>\nconst x = 1\n</script>', 'src/App.svelte', 2, 1)
+ */
+export function resolveSfcStopRegion(
+  sourceText: string,
+  sourcePath: string,
+  line: number,
+  column = 1,
+  preSplitLines?: readonly string[],
+): SfcDeclaredRegionOutcome {
+  const scanned = scanRuntimeComponentBlocks(sourceText, sourcePath)
+  if (scanned.ambiguous)
+    return {
+      kind: 'ambiguous',
+      reason: scanned.reason ?? 'ambiguous SFC block boundaries',
+    }
+  // Exact content-span hit always wins, disambiguating same-line `<script>a</script><script setup>b</script>`.
+  const contentHit = scanned.blocks.find((block) =>
+    isPositionInBlockContent(block, line, column),
+  )
+  if (contentHit) {
+    if (contentHit.kind === 'style') return { kind: 'style', block: contentHit }
+    if (contentHit.hasSrcAttr)
+      return {
+        kind: 'ambiguous',
+        reason:
+          'external <script src="..."> blocks are not sealed inline; declare the stop in the referenced script file instead',
+      }
+    return { kind: 'script', block: contentHit }
+  }
+  const sourceLines = preSplitLines ?? sourceText.split(/\r\n|\r|\n/)
+  const lineBlocks = scanned.blocks.filter(
+    (block) => line >= block.tagStartLine && line <= block.tagEndLine,
+  )
+  const tagHit = resolveLineTagHit(
+    lineBlocks,
+    sourceLines[line - 1] ?? '',
+    line,
+    column,
+  )
+  if (!tagHit)
+    return {
+      kind: 'template',
+      forbiddenBlocks: scanned.blocks,
+      forbiddenOnlyLines: computeForbiddenOnlyLines(
+        sourceLines,
+        scanned.blocks,
+      ),
+    }
+  if (tagHit.kind === 'style') return { kind: 'style', block: tagHit }
+  if (lineBlocks.length > 1)
+    return {
+      kind: 'ambiguous',
+      reason: `multiple top-level SFC blocks share line ${line}; declare a column inside one block or place each block on its own line`,
+    }
+  if (tagHit.hasSrcAttr)
+    return {
+      kind: 'ambiguous',
+      reason:
+        'external <script src="..."> blocks are not sealed inline; declare the stop in the referenced script file instead',
+    }
+  return { kind: 'script', block: tagHit }
+}
+
+/** Returns the script-content slice of one 1-based physical line inside `block`, space-padded to preserve UTF-16 column offsets. */
+function sliceScriptBlockLine(
+  lineText: string,
+  line: number,
+  block: RuntimeSfcBlock,
+): string {
+  if (line < block.startLine || line > block.endLine) return ''
+  const startCol = line === block.startLine ? block.startColumn - 1 : 0
+  const endCol =
+    line === block.endLine ? block.endColumnExclusive - 1 : lineText.length
+  const clampedStart = Math.min(Math.max(startCol, 0), lineText.length)
+  const clampedEnd = Math.min(Math.max(endCol, clampedStart), lineText.length)
+  return ' '.repeat(clampedStart) + lineText.slice(clampedStart, clampedEnd)
+}
+
+/**
+ * Extracts a line array for one `<script>` block where every line outside the block is `''` and boundary lines replace non-script tag characters before `startColumn` with spaces and slice off closing `</script>` text, preserving exact 1-based lines and UTF-16 column offsets.
+ *
+ * @param sourceLines - Pre-split lines of the full SFC file.
+ * @param block - Verified `<script>` block.
+ * @returns Script-only line array aligned 1:1 with `sourceLines`.
+ * @example
+ * extractScriptBlockLines(['<script>const x = 1</script>', '<p>{x}</p>'], block)
+ * // => ['        const x = 1', '']
+ */
+export function extractScriptBlockLines(
+  sourceLines: readonly string[],
+  block: RuntimeSfcBlock,
+): string[] {
+  return sourceLines.map((lineText, zeroBased) =>
+    sliceScriptBlockLine(lineText, zeroBased + 1, block),
+  )
+}
+
 /** Checks whether a line of an SFC file contains non-blank, non-comment code allowed by `region` (used for oversized-map incomplete-scan fallback without treating `<template>`/`<style>` as script code). */
 export function isBlankOrCommentInSfcRegion(
   sourceLines: readonly string[],
@@ -628,5 +1028,5 @@ export function isBlankOrCommentInSfcRegion(
     line,
     region.forbiddenBlocks,
   ).trim()
-  return text.length === 0 || /^<!--[\s\S]*-->$/.test(text)
+  return text.replace(/<!--[\s\S]*?-->/g, '').trim().length === 0
 }

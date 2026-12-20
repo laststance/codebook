@@ -72,12 +72,12 @@ const UNMAPPED_CAUSE_SENTENCES: Record<ViteLibraryBuildUnmappedCause, string> =
     'lazy-import':
       'the library module is not loaded by the entry page itself; only the operation loads it, so the debugger cannot be armed on it before the operation is sent',
     'unverified-transform':
-      "the library serves this unbuilt JavaScript file directly, and Vite's served source could not be verified as an import-specifier-only rewrite (a Vite plugin rewrote the file without an original source map, or a rewritten import specifier lies from the stop line through the end of its citation)",
+      'the library serves this file through a Vite transform Codebook could not verify as source-preserving (an unbuilt JavaScript file whose rewrite was not an import-specifier-only rewrite or shifted an import specifier on the citation lines, a split SFC sub-module such as ?vue&type=script&lang.tsx, or a direct .svelte file whose dev <style> HMR shift touched executable citation columns)',
   }
 
-/** Static recovery for an unbuilt direct raw-JS workspace library module refused with `cause: "unverified-transform"` (never advises rebuilding). */
+/** Static recovery for a workspace library module refused with `cause: "unverified-transform"` (never advises rebuilding an unbuilt library). */
 const UNVERIFIED_DIRECT_JS_RECOVERY =
-  "This workspace library serves an unbuilt JavaScript file directly, and Vite's served source could not be verified as an import-specifier-only rewrite (or a rewritten import lies from the stop line through the end of its citation). Do not tell the learner to rebuild an unbuilt library and never run a build yourself: move the stop off import lines or into a module no plugin rewrites without a source map, or offer an Example-side stop in the app's own files; do not retry with the same stop. No browser was opened and no input was sent (details.sideEffects is none). See codebook://help/repository-browser#library-build-unmapped."
+  'This workspace library module could not be verified as a source-preserving Vite transform (an unbuilt JavaScript file with a non-import or citation-line rewrite, a split .svelte/.vue SFC sub-module such as lang="tsx"/"pug", or a direct .svelte file with an unverified or citation-shifting <style> HMR rewrite). Do not tell the learner to rebuild an unbuilt library and never run a build yourself: move the stop off import lines or shifted </style> lines, use an inline JS/TS <script> block, move to a module no plugin rewrites without a source map, or offer an Example-side stop in the app\'s own files; do not retry with the same stop. No browser was opened and no input was sent (details.sideEffects is none). See codebook://help/repository-browser#library-build-unmapped.'
 
 /** Adjusts a pre-browser Vite library refusal recovery when a standalone `appType: "custom"` readiness GET already ran custom server middleware. */
 function applyCustomEntryRecovery(
