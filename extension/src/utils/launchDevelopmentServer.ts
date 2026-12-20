@@ -45,6 +45,7 @@ import {
 } from './readinessEntryRecord'
 import { readNodeInspectorEndpoint } from './readNodeInspectorEndpoint'
 import { signalProcessGroup } from './signalProcessGroup'
+import { verifyCustomHtmlEntry } from './verifyCustomHtmlEntry'
 import { verifyServerInspectorOwnership } from './verifyServerInspectorOwnership'
 
 /** What differs between the development servers one launch serves: the process to run, and how its messages and output are handled. Next uses none of it; the Vite launcher uses all of it. */
@@ -67,6 +68,8 @@ export type DevelopmentLaunchSpec = {
   isListening?: (rawOutput: string) => boolean
   /** Runs once the owned process group is gone, for cleanup of files the server leaves behind. */
   afterClose?: () => Promise<void>
+  /** When true (standalone Vite `appType: "custom"`), readiness requires HTTP 200 non-empty `text/html` without redirects at `entryPath`. */
+  requireHtmlEntry?: () => boolean
 }
 
 /** Tells whether an HTTP status is a success (2xx), as `Response.ok` does. @example isSuccessStatus(204) // true */
@@ -469,8 +472,14 @@ export function launchDevelopmentServer(
     ) {
       repositoryEntryPathSchema.parse(entryPath)
       const listening = await waitForListener(signal)
-      // A selected non-root entry proves readiness itself; an application without a root page is still usable through it.
-      if (entryPath === '/') {
+      if (spec?.requireHtmlEntry?.()) {
+        await verifyCustomHtmlEntry(
+          listening,
+          entryPath,
+          AbortSignal.any([signal, requestTimeoutOf(observer)]),
+        )
+      } else if (entryPath === '/') {
+        // A selected non-root entry proves readiness itself; an application without a root page is still usable through it.
         const response = await observedReadinessRequest(observer, signal, () =>
           rootAnswer(listening, signal, observer, declaredOrigin),
         )

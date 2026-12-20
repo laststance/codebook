@@ -107,6 +107,7 @@ import {
   VITE_PAGE_GENERATION_LIMIT,
   VITE_SETUP_STEPS,
   VITE_PAGE_QUIET_MS,
+  VITE_TRANSFORM_EVIDENCE_TIMEOUT_MS,
   REPOSITORY_STACK_FRAME_LIMIT,
   REPOSITORY_UNOWNED_PAGE_PAUSE_LIMIT_MS,
   SOURCE_BOUND_PAUSE_WAIT_DESCRIPTION,
@@ -571,6 +572,7 @@ import {
 import { takenStopPosition } from './utils/takenStopPosition'
 import { thrownMessage } from './utils/thrownMessage'
 import { ViteLibraryRegistry } from './utils/viteLibraryRegistry'
+import { requestViteModuleTransformEvidence } from './utils/viteModuleTransformEvidence'
 import { webpackImportPathOf } from './utils/webpackImportPathOf'
 import { withFinalPeriod } from './utils/withFinalPeriod'
 import { withoutInspectorBanner } from './utils/withoutInspectorBanner'
@@ -7766,6 +7768,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       workspace: this.options.workspace,
       ...this.resolvedPackageFields(),
       ...this.viteLibraryRequest(stop, adapter, ownedOrigin, generation),
+      ...(adapter.name === 'vite-dev' && this.app
+        ? {
+            verifyViteImportRewrite: (evidenceRequest) =>
+              requestViteModuleTransformEvidence(
+                this.app!,
+                evidenceRequest,
+                VITE_TRANSFORM_EVIDENCE_TIMEOUT_MS,
+                this.abort.signal,
+              ),
+          }
+        : {}),
       ...this.reactScriptsLibraryStopRequest(stop),
       ...this.staticPageLibraryStopRequest(stop),
       ...(freeze && this.nextPackage

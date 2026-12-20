@@ -76,7 +76,7 @@ export const VITE_DEV_ADAPTER: DevelopmentServerAdapter = {
         library: request.viteLibrary.library,
         ...(request.viteLibrary.packed
           ? { packed: request.viteLibrary.packed }
-          : {}),
+          : { verifyImportRewrite: request.verifyViteImportRewrite }),
         repositoryRoot: vitePackage.repositoryRoot,
         source: request.source,
         citationEndLine: request.citationEndLine,
@@ -100,6 +100,8 @@ export const VITE_DEV_ADAPTER: DevelopmentServerAdapter = {
         request.source,
         request.signal,
         packageRelativePath,
+        request.citationEndLine,
+        request.verifyViteImportRewrite,
       )
     }
     return readViteServedModule(
@@ -108,6 +110,8 @@ export const VITE_DEV_ADAPTER: DevelopmentServerAdapter = {
       request.source,
       request.signal,
       request.source.path,
+      request.citationEndLine,
+      request.verifyViteImportRewrite,
     )
   },
   browserDebugFields: (workspace) => ({

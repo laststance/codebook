@@ -24,6 +24,8 @@ export function isViteLauncherCommand(
   const { type } = message as { type?: unknown }
   if (type === VITE_LAUNCHER_MESSAGES.libraryModules)
     return isLibraryModulesCommand(message)
+  if (type === VITE_LAUNCHER_MESSAGES.moduleTransformEvidence)
+    return isModuleTransformEvidenceCommand(message)
   return (
     type === VITE_LAUNCHER_MESSAGES.listen ||
     type === VITE_LAUNCHER_MESSAGES.refuse ||
@@ -57,5 +59,38 @@ function isLibraryModulesCommand(message: object): boolean {
     ) &&
     typeof libraryFolder === 'string' &&
     isAbsolute(libraryFolder)
+  )
+}
+
+/** Hex-encoded SHA-256 digest pattern accepted on transform-evidence IPC commands. */
+const SHA256_HEX = /^[a-f0-9]{64}$/
+
+/** Checks every field of a `vite-module-transform-evidence` IPC command before the launcher touches the module graph. */
+function isModuleTransformEvidenceCommand(message: object): boolean {
+  const {
+    requestId,
+    modulePath,
+    expectedRealPath,
+    expectedPreHash,
+    expectedPostHash,
+  } = message as {
+    requestId?: unknown
+    modulePath?: unknown
+    expectedRealPath?: unknown
+    expectedPreHash?: unknown
+    expectedPostHash?: unknown
+  }
+  return (
+    typeof requestId === 'number' &&
+    Number.isInteger(requestId) &&
+    requestId > 0 &&
+    typeof modulePath === 'string' &&
+    modulePath.startsWith('/') &&
+    typeof expectedRealPath === 'string' &&
+    isAbsolute(expectedRealPath) &&
+    typeof expectedPreHash === 'string' &&
+    SHA256_HEX.test(expectedPreHash) &&
+    typeof expectedPostHash === 'string' &&
+    SHA256_HEX.test(expectedPostHash)
   )
 }

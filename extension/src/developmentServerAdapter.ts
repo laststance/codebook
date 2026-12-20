@@ -24,6 +24,7 @@ import type { ReactScriptsLibraryStopInput } from './utils/sealReactScriptsLibra
 import type { ViteLibraryModuleSource } from './utils/selectViteLibraryCandidate'
 import type { PackedLibraryFiles } from './utils/servePackedLibraryFile'
 import type { ViteLibraryModules } from './utils/viteLibraryModules'
+import type { ViteImportRewriteVerifier } from './utils/viteModuleTransformEvidence'
 import type { ViteLauncherLibraryOptions } from './viteLauncherProtocol'
 import type { ViteLibraryPackedFacts } from './viteLibraryRefusals'
 
@@ -147,6 +148,8 @@ export type DevelopmentBundleRequest = {
   library?: LibraryStopSealInput
   /** Set for a browser stop of a nested Vite run in a workspace library the app reaches: the library and the page generation's served modules the stop is sealed through ({@link sealViteLibraryStop}) instead of the app's own module. Absent for every other stop. */
   viteLibrary?: ViteLibraryStopSealInput
+  /** Launcher IPC verifier for `vite-dev` direct plain-JS import-rewrite sealing; absent for every other adapter. */
+  verifyViteImportRewrite?: ViteImportRewriteVerifier
 }
 
 /** What the Vite library seal needs besides the stop: the detected library and the generation's module source. */

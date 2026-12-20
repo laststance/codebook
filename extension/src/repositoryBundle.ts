@@ -54,6 +54,8 @@ export function bundleSchemaOf(limits: SourceMapLimits) {
         column: z.number().int().min(0),
       })
       .optional(),
+    // When true (Vite served modules whose hires boundary maps emit mappings inside multiline block comments), the bundle verifier also excludes interior positions of multiline `/* … */` comments.
+    strictCommentPositions: z.boolean().optional(),
   })
 }
 /** A sealed bundle: the shape every limit profile of {@link bundleSchemaOf} accepts. */

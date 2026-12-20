@@ -83,6 +83,13 @@ async function isOwnedCache(
   )
 }
 
+/** The Vite `appType` values supported when Vite runs its own standalone HTTP server (`server.middlewareMode` is false). */
+const SUPPORTED_STANDALONE_APP_TYPES: ReadonlySet<string> = new Set([
+  'spa',
+  'mpa',
+  'custom',
+])
+
 /**
  * Lists every setting of the resolved Vite config that Codebook cannot run, for the launcher handshake of {@link launchViteDevelopmentServer}.
  *
@@ -123,7 +130,10 @@ export async function assessViteSettings(
   if (facts.wsOwnListener)
     unsupported.push('server.ws is set (its own port, host or server)')
   if (facts.middlewareMode) unsupported.push('server.middlewareMode is true')
-  else if (facts.appType === 'custom') unsupported.push('appType is "custom"')
+  else if (!SUPPORTED_STANDALONE_APP_TYPES.has(facts.appType))
+    unsupported.push(
+      `appType is ${JSON.stringify(redactSecretText(facts.appType))}`,
+    )
   if (
     !(await isInside(packageRoot, facts.cacheDir)) &&
     !(await isOwnedCache(facts.cacheDir, ownedCacheDir))

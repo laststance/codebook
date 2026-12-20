@@ -49,6 +49,13 @@ export type StubViteBehavior = {
   optimized?: Record<string, { src: string; file: string }>
   /** Variables the stub's config sets in `process.env` while it loads, as a config that loads an env file itself (`process.loadEnvFile`, `dotenv/config`) does. */
   setsEnv?: Record<string, string>
+  /** Overrides the stub HTTP response (status, content-type, optional location header, body) for entry-page HTML readiness tests. */
+  entryResponse?: {
+    status: number
+    contentType?: string
+    location?: string
+    body: string
+  }
 }
 
 /** A temporary package root that holds a stub `vite` package. */
@@ -137,6 +144,15 @@ export async function createServer(inline) {
     async listen() {
       if (behavior.listenThrows) throw new Error(behavior.listenThrows)
       http = createHttpServer((request, response) => {
+        if (behavior.entryResponse) {
+          response.statusCode = behavior.entryResponse.status
+          if (behavior.entryResponse.contentType !== undefined)
+            response.setHeader('content-type', behavior.entryResponse.contentType)
+          if (behavior.entryResponse.location !== undefined)
+            response.setHeader('location', behavior.entryResponse.location)
+          response.end(behavior.entryResponse.body)
+          return
+        }
         response.setHeader('content-type', 'text/html')
         response.end('<html></html>')
       })

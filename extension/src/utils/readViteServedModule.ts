@@ -19,6 +19,8 @@ import { viteRefusal } from '../viteRefusals'
 
 import { readCappedBody } from './readCappedBody'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
+import { verifyViteServedSourceMatch } from './verifyViteServedSourceMatch'
+import type { ViteImportRewriteVerifier } from './viteModuleTransformEvidence'
 import { viteModuleUrl, type ViteModuleAddress } from './viteModuleUrl'
 
 const INLINE_MAP =
@@ -199,13 +201,30 @@ export async function fetchServedModule(
   return text
 }
 
+/** Optional launcher-verified raw-JS import-rewrite options passed into {@link normalizeServedMap}. */
+type NormalizeServedMapOptions = Readonly<{
+  /** Inclusive 1-based line range of the stop's citation; required when invoking `verifyImportRewrite`. */
+  citationRange?: { startLine: number; endLine: number }
+  /** Launcher IPC verifier for direct unbuilt plain-JS modules; omitted for packed or built modules. */
+  verifyImportRewrite?: ViteImportRewriteVerifier
+  /** `true` when {@link selectViteLibraryCandidate} already verified the direct plain-JS import rewrite for this module. */
+  preVerifiedImportRewrite?: boolean
+}>
+
+/** Extracts the served URL path + query (without origin or fragment) from an owned module URL. */
+function modulePathOfUrl(url: string): string {
+  const parsed = new URL(url)
+  return `${parsed.pathname}${parsed.search}`
+}
+
 /**
- * Reads the one inline map of a served module and normalizes it for the bundle verifier: every `sources` entry becomes an absolute path, the stop's own file appears exactly once, and its retained text equals the workspace file.
+ * Reads the one inline map of a served module and normalizes it for the bundle verifier: every `sources` entry becomes an absolute path, the stop's own file appears exactly once, and its retained text equals the workspace file (or passes launcher-verified direct plain-JS import-specifier rewrite matching).
  * @param javascript - The served module.
  * @param address - The served address and real path of the stop's file.
  * @param sourceText - The workspace file's text.
  * @param packageRoot - The package root.
  * @param refuse - Ends the seal with a sentence.
+ * @param options - Optional citation range and launcher import-rewrite verification options.
  * @returns The normalized map as JSON text.
  */
 export async function normalizeServedMap(
@@ -214,6 +233,7 @@ export async function normalizeServedMap(
   sourceText: string,
   packageRoot: string,
   refuse: Refuse,
+  options?: NormalizeServedMapOptions,
 ): Promise<string> {
   const inline = readInlineServedMap(javascript)
   if (inline.status !== 'map')
@@ -237,12 +257,33 @@ export async function normalizeServedMap(
     refuse(
       `the inline map of ${address.url} carries no source text for the stop's file`,
     )
-  if (retained !== sourceText)
-    refuse(
-      `the inline map of ${address.url} carries source text that differs from the file: most likely a Vite plugin rewrote this file without a source map, so the served map's sourcesContent is the rewritten text and the executed code is not the file on disk; a file edited after the dev server transformed it gives the same result`,
-      // This refusal's stop is already in a JavaScript or TypeScript file, so the generic advice to move it does not apply.
-      "Stop in a module the plugin leaves alone, or turn the plugin off with its own development switch, then start again; if you edited the file after the run's dev server started, save it unchanged and start again.",
-    )
+  if (retained !== sourceText && !options?.preVerifiedImportRewrite) {
+    const verdict = options?.citationRange
+      ? await verifyViteServedSourceMatch({
+          retained,
+          sourceText,
+          javascript,
+          sourceCount: map.sources.length,
+          mappings: map.mappings,
+          modulePath: modulePathOfUrl(address.url),
+          realPath: address.realPath,
+          citationRange: options.citationRange,
+          verifyImportRewrite: options.verifyImportRewrite,
+        })
+      : ({ kind: 'mismatch', reason: 'unverified-transform' } as const)
+    if (verdict.kind === 'mismatch') {
+      if (verdict.reason === 'citation-line-shifted')
+        refuse(
+          `the inline map of ${address.url} carries a Vite-rewritten import specifier on the stop's citation lines, which shifts columns on that line`,
+          'Move the stop to an executable statement line outside the import lines, then start again.',
+        )
+      refuse(
+        `the inline map of ${address.url} carries source text that differs from the file: most likely a Vite plugin rewrote this file without a source map, so the served map's sourcesContent is the rewritten text and the executed code is not the file on disk; a file edited after the dev server transformed it gives the same result`,
+        // This refusal's stop is already in a JavaScript or TypeScript file, so the generic advice to move it does not apply.
+        "Stop in a module the plugin leaves alone, or turn the plugin off with its own development switch, then start again; if you edited the file after the run's dev server started, save it unchanged and start again.",
+      )
+    }
+  }
   return JSON.stringify({
     ...map,
     file: map.file ?? '',
@@ -276,6 +317,8 @@ export async function readViteServedModule(
   source: RepositoryConfiguration['source'],
   signal: AbortSignal,
   packageRelativePath: string,
+  citationEndLine: number = source.line,
+  verifyImportRewrite?: ViteImportRewriteVerifier,
 ) {
   const started = performance.now()
   const refuse: Refuse = (
@@ -309,6 +352,10 @@ export async function readViteServedModule(
     sourceText,
     packageRoot,
     refuse,
+    {
+      citationRange: { startLine: source.line, endLine: citationEndLine },
+      verifyImportRewrite,
+    },
   )
   const bundle: BundleSource = {
     sourcePath: address.realPath,
@@ -319,6 +366,7 @@ export async function readViteServedModule(
     sourceMap,
     chunkPath: '',
     chunkHash: sha256(javascript),
+    strictCommentPositions: true,
   }
   return {
     bundle,

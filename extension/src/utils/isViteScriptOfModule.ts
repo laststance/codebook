@@ -1,13 +1,12 @@
+import { VITE_CACHE_BUSTING_QUERY_PARAMS } from '../constants'
+
 /** The loopback host names the run's browser may reach the owned server by. */
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
-
-/** Vite's cache-busting query parameters: they never change which module is served. */
-const VITE_CACHE_BUSTING_PARAMETERS = ['t', 'v']
 
 /** The query of an address with the cache-busting parameters removed, sorted so the order does not matter. */
 function moduleQueryOf(url: URL): string {
   const parameters = new URLSearchParams(url.search)
-  for (const name of VITE_CACHE_BUSTING_PARAMETERS) parameters.delete(name)
+  for (const name of VITE_CACHE_BUSTING_QUERY_PARAMS) parameters.delete(name)
   parameters.sort()
   return parameters.toString()
 }

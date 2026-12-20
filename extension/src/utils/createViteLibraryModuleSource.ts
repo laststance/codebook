@@ -9,6 +9,7 @@ import {
 import { viteRefusal } from '../viteRefusals'
 
 import { extractModuleScriptSources } from './extractModuleScriptSources'
+import { isHtmlContentType } from './isHtmlContentType'
 import { ownedModuleUrl } from './ownedModuleUrl'
 import { readCappedBody } from './readCappedBody'
 import { fetchServedModule } from './readViteServedModule'
@@ -73,9 +74,14 @@ async function fetchEntryPage(
     await response.body?.cancel()
     return refuse(`it redirects (status ${response.status})`)
   }
-  if (!response.ok) {
+  if (response.status !== 200) {
     await response.body?.cancel()
     return refuse(`it answered status ${response.status}`)
+  }
+  const contentType = response.headers.get('content-type')
+  if (!isHtmlContentType(contentType)) {
+    await response.body?.cancel()
+    return refuse(`content-type was ${contentType ?? 'missing'}, not text/html`)
   }
   const html = await readCappedBody(
     response,

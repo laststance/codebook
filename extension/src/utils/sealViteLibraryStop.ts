@@ -22,6 +22,7 @@ import {
   type ViteLibraryModuleSource,
   type ViteLibraryRefusalFacts,
 } from './selectViteLibraryCandidate'
+import type { ViteImportRewriteVerifier } from './viteModuleTransformEvidence'
 
 /** What {@link sealViteLibraryStop} needs. */
 type ViteLibrarySealRequest = Readonly<{
@@ -43,6 +44,8 @@ type ViteLibrarySealRequest = Readonly<{
   ownedOrigin: string
   /** The library's modules of this page generation. */
   moduleSource: ViteLibraryModuleSource
+  /** Launcher IPC verifier for direct unbuilt raw-JS workspace library files; omitted when `packed` is set. */
+  verifyImportRewrite?: ViteImportRewriteVerifier
   signal: AbortSignal
 }>
 
@@ -93,14 +96,22 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
     line: source.line,
     citationEndLine: request.citationEndLine,
   }
-  const select = (stop: typeof stopFile) =>
+  // Packed library runs always require exact source equality on both selection passes so stale packed builds are never masked.
+  const verifyImportRewrite = request.packed
+    ? undefined
+    : request.verifyImportRewrite
+  const select = (
+    stop: typeof stopFile,
+    verifier: ViteImportRewriteVerifier | undefined,
+  ) =>
     selectViteLibraryCandidate({
       source: request.moduleSource,
       stop,
       ownedOrigin: request.ownedOrigin,
       appRoot: request.appRoot,
+      verifyImportRewrite: verifier,
     })
-  const selection = await select(stopFile)
+  const selection = await select(stopFile, verifyImportRewrite)
     .then(async (selected) => {
       // The map rewrite leaves a packed `src/` path where the checked-out text differs, so no map names the checked-out file; the packed copy's file with other text is the stale build.
       if (!request.packed || !isUnmappedForNoMap(selected)) return selected
@@ -112,7 +123,10 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
         library.realFolder,
         relative(checkedOutFolder, realPath),
       )
-      const again = await select({ ...stopFile, realPath: packedFile })
+      const again = await select(
+        { ...stopFile, realPath: packedFile },
+        undefined,
+      )
       return again.kind === 'refused' &&
         again.facts.reason === 'library-build-stale'
         ? again
@@ -142,6 +156,7 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
         `Declared stop ${source.path}:${source.line} cannot be sealed: ${reason}.`,
       )
     },
+    { preVerifiedImportRewrite: selection.verifiedImportRewrite },
   )
   const bundle: BundleSource = {
     sourcePath: realPath,
@@ -152,6 +167,7 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
     sourceMap,
     chunkPath: '',
     chunkHash: sha256(selection.javascript),
+    strictCommentPositions: true,
   }
   return {
     bundle,

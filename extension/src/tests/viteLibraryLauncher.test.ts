@@ -102,8 +102,11 @@ test('creates the server with the redirect plugin, a private cache, the optimize
   )
   // Assert
   assert.deepEqual(inline, {
-    pluginNames: ['codebook-library-redirect'],
-    pluginEnforce: ['pre'],
+    pluginNames: [
+      'codebook-library-redirect',
+      'codebook:observe-pre-import-analysis',
+    ],
+    pluginEnforce: ['pre', 'post'],
     cacheDir: join(library.privateFolder, 'vite-cache'),
     optimizeDeps: { exclude: ['@acme/widgets'] },
     fsAllow: [message.root, library.privateFolder],
@@ -152,7 +155,10 @@ test('adds no library setting to the server of a run without library', async (co
     ),
   )
   // Assert
-  assert.deepEqual(inline, { pluginNames: [], pluginEnforce: [] })
+  assert.deepEqual(inline, {
+    pluginNames: ['codebook:observe-pre-import-analysis'],
+    pluginEnforce: ['post'],
+  })
 })
 
 // protects=a malformed library option stops the launcher before any server exists; fails_when=a half-formed option creates a server with a broken plugin; no_claim=the wording of the refusal

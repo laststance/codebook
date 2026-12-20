@@ -2,12 +2,14 @@ import {
   VITE_LIBRARY_READ_CONCURRENCY_COUNT,
   VITE_LIBRARY_WALK_DEADLINE_MS,
 } from '../constants'
-import type { LibraryBuildUnmappedCause } from '../nextRefusals'
+import type { ViteLibraryBuildUnmappedCause } from '../viteLibraryRefusals'
 
 import { ownedModuleUrl } from './ownedModuleUrl'
 import { absoluteSourceOf, readInlineServedMap } from './readViteServedModule'
 import { sourceMapMappedPositions } from './sourceMapMappedPositions'
+import { verifyViteServedSourceMatch } from './verifyViteServedSourceMatch'
 import type { ViteLibraryModules } from './viteLibraryModules'
+import type { ViteImportRewriteVerifier } from './viteModuleTransformEvidence'
 
 /** Where Codebook gets the modules of one library for one page generation: the launcher's list of served module addresses and the served text of each. */
 export type ViteLibraryModuleSource = Readonly<{
@@ -33,14 +35,20 @@ type ViteLibraryStopFile = Readonly<{
 export type ViteLibraryRefusalFacts =
   | {
       reason: 'library-build-unmapped'
-      cause: Exclude<LibraryBuildUnmappedCause, 'lazy-import'>
+      cause: Exclude<ViteLibraryBuildUnmappedCause, 'lazy-import'>
     }
   | { reason: 'library-build-stale' }
   | { reason: 'library-not-in-build'; candidates: string[] }
 
 /** The outcome of {@link selectViteLibraryCandidate}. */
 export type ViteLibrarySelection =
-  | { kind: 'selected'; modulePath: string; javascript: string }
+  | {
+      kind: 'selected'
+      modulePath: string
+      javascript: string
+      /** `true` when the selected direct raw-JS library module was already verified as an import-specifier-only Vite rewrite, so {@link normalizeServedMap} need not repeat the IPC check. */
+      verifiedImportRewrite?: true
+    }
   | { kind: 'refused'; facts: ViteLibraryRefusalFacts }
 
 /** What one listed module says about the stop file. */
@@ -53,8 +61,12 @@ type ModuleReading = {
   namedCount: number
   /** Whether a named entry carries no `sourcesContent`. */
   lacksContent: boolean
-  /** Whether a named entry's `sourcesContent` differs from the checked-out file. */
+  /** Whether a named entry's `sourcesContent` differs from the checked-out file for a built or packed module. */
   differsFromDisk: boolean
+  /** Whether a direct raw-JS module (whose served real file equals the stop file) had an unverified source transformation. */
+  unverifiedDirectTransform: boolean
+  /** Whether the module passed through launcher-verified ESM import-specifier rewrite matching. */
+  verifiedImportRewrite: boolean
   /** Whether the map has a segment for the declared line or a later line of the citation (also true when the scan could not read the whole map). */
   mapsLine: boolean
 }
@@ -75,12 +87,104 @@ class MalformedMapEntry extends Error {}
  * @example
  * await readLibraryModule('/@fs/r/packages/core/build/modern/a.js', 'http://127.0.0.1:4321/@fs/r/packages/core/build/modern/a.js', text, stop, '/r/examples/app')
  */
+/** Resolves the served module path itself to a real filesystem path; returns `undefined` when it is not a direct local file URL. */
+async function resolveDirectServedFile(
+  modulePath: string,
+  moduleUrl: string,
+  appRoot: string,
+): Promise<string | undefined> {
+  try {
+    return await absoluteSourceOf(modulePath, moduleUrl, appRoot, () => {
+      throw new MalformedMapEntry()
+    })
+  } catch (error) {
+    if (error instanceof MalformedMapEntry) return undefined
+    throw error
+  }
+}
+
+/** Evaluates retained source equality (with optional direct raw-JS import-rewrite fallback) for all entries of one served module naming `stop.realPath`. */
+async function evaluateNamedContents(request: {
+  named: readonly number[]
+  map: {
+    sources: readonly string[]
+    sourcesContent?: readonly (string | null)[]
+    mappings: string
+  }
+  modulePath: string
+  moduleUrl: string
+  javascript: string
+  stop: ViteLibraryStopFile
+  appRoot: string
+  verifyImportRewrite?: ViteImportRewriteVerifier
+}): Promise<{
+  differsFromDisk: boolean
+  unverifiedDirectTransform: boolean
+  verifiedImportRewrite: boolean
+}> {
+  const { named, map, stop } = request
+  const mismatchIndices = named.filter(
+    (index) => map.sourcesContent?.[index] !== stop.text,
+  )
+  if (mismatchIndices.length === 0)
+    return {
+      differsFromDisk: false,
+      unverifiedDirectTransform: false,
+      verifiedImportRewrite: false,
+    }
+  const servedRealPath = await resolveDirectServedFile(
+    request.modulePath,
+    request.moduleUrl,
+    request.appRoot,
+  )
+  // Only a direct unbuilt module serving the stop's own real file is eligible for raw-JS import-rewrite verification; a built dist/ file mapping src/ stays `library-build-stale`.
+  const isDirectModule =
+    servedRealPath === stop.realPath &&
+    request.verifyImportRewrite !== undefined
+  if (!isDirectModule || named.length !== 1)
+    return {
+      differsFromDisk: true,
+      unverifiedDirectTransform: false,
+      verifiedImportRewrite: false,
+    }
+  const retained = map.sourcesContent?.[named[0]!]
+  if (typeof retained !== 'string')
+    return {
+      differsFromDisk: true,
+      unverifiedDirectTransform: false,
+      verifiedImportRewrite: false,
+    }
+  const match = await verifyViteServedSourceMatch({
+    retained,
+    sourceText: stop.text,
+    javascript: request.javascript,
+    sourceCount: map.sources.length,
+    mappings: map.mappings,
+    modulePath: request.modulePath,
+    realPath: stop.realPath,
+    citationRange: { startLine: stop.line, endLine: stop.citationEndLine },
+    verifyImportRewrite: request.verifyImportRewrite,
+  })
+  if (match.kind === 'verified-import-rewrite')
+    return {
+      differsFromDisk: false,
+      unverifiedDirectTransform: false,
+      verifiedImportRewrite: true,
+    }
+  return {
+    differsFromDisk: false,
+    unverifiedDirectTransform: true,
+    verifiedImportRewrite: false,
+  }
+}
+
 async function readLibraryModule(
   modulePath: string,
   moduleUrl: string,
   javascript: string,
   stop: ViteLibraryStopFile,
   appRoot: string,
+  verifyImportRewrite?: ViteImportRewriteVerifier,
 ): Promise<ModuleReading> {
   const base = {
     modulePath,
@@ -88,6 +192,8 @@ async function readLibraryModule(
     namedCount: 0,
     lacksContent: false,
     differsFromDisk: false,
+    unverifiedDirectTransform: false,
+    verifiedImportRewrite: false,
     mapsLine: false,
   }
   const inline = readInlineServedMap(javascript)
@@ -105,18 +211,34 @@ async function readLibraryModule(
     const named = sources.flatMap((entry, index) =>
       entry === stop.realPath ? [index] : [],
     )
+    const lacksContent = named.some(
+      (index) =>
+        map.sourcesContent?.[index] === null ||
+        map.sourcesContent?.[index] === undefined,
+    )
+    const contentVerdict =
+      named.length > 0 && !lacksContent
+        ? await evaluateNamedContents({
+            named,
+            map,
+            modulePath,
+            moduleUrl,
+            javascript,
+            stop,
+            appRoot,
+            verifyImportRewrite,
+          })
+        : {
+            differsFromDisk: false,
+            unverifiedDirectTransform: false,
+            verifiedImportRewrite: false,
+          }
     return {
       ...base,
       state: 'read',
       namedCount: named.length,
-      lacksContent: named.some(
-        (index) =>
-          map.sourcesContent?.[index] === null ||
-          map.sourcesContent?.[index] === undefined,
-      ),
-      differsFromDisk: named.some(
-        (index) => map.sourcesContent?.[index] !== stop.text,
-      ),
+      lacksContent,
+      ...contentVerdict,
       mapsLine: named.some((index) =>
         mapsDeclaredLine(map.mappings, index, stop),
       ),
@@ -148,6 +270,39 @@ function mapsDeclaredLine(
   }
 }
 
+/** Builds a `library-build-unmapped` refusal with the given cause. */
+function unmappedLibrary(
+  cause: Exclude<ViteLibraryBuildUnmappedCause, 'lazy-import'>,
+): ViteLibrarySelection {
+  return { kind: 'refused', facts: { reason: 'library-build-unmapped', cause } }
+}
+
+/** Applies rows 7 to 10 of the decision table to the modules whose maps name the stop file. */
+function judgeNamedReadings(
+  named: readonly ModuleReading[],
+): ViteLibrarySelection | { kind: 'candidate'; reading: ModuleReading } {
+  // Row 7: a map names the file without its text.
+  if (named.some((reading) => reading.lacksContent))
+    return unmappedLibrary('no-content')
+  // Row 8: a built or packed map carries other text than the file on disk.
+  if (named.some((reading) => reading.differsFromDisk))
+    return { kind: 'refused', facts: { reason: 'library-build-stale' } }
+  // Row 8b: a direct unbuilt raw-JS file had an unverified Vite transformation or citation-line import shift.
+  if (named.some((reading) => reading.unverifiedDirectTransform))
+    return unmappedLibrary('unverified-transform')
+  const candidates = named.filter((reading) => reading.mapsLine)
+  // Row 9: one map names the file twice, or several modules map the line.
+  if (named.some((reading) => reading.namedCount > 1) || candidates.length > 1)
+    return notInBuild(
+      (candidates.length > 1 ? candidates : named).map(
+        (reading) => reading.modulePath,
+      ),
+    )
+  // Row 10: the maps name the file but none maps the line.
+  if (candidates.length === 0) return unmappedLibrary('no-line')
+  return { kind: 'candidate', reading: candidates[0]! }
+}
+
 /**
  * Applies rows 4 to 10 of the decision table to the readings of the library's served modules, in order; the first row that holds is the refusal.
  * @param readings - One reading per listed module.
@@ -158,38 +313,16 @@ function mapsDeclaredLine(
 function judgeReadings(
   readings: readonly ModuleReading[],
 ): ViteLibrarySelection | { kind: 'candidate'; reading: ModuleReading } {
-  const unmapped = (
-    cause: Exclude<LibraryBuildUnmappedCause, 'lazy-import'>,
-  ): ViteLibrarySelection => ({
-    kind: 'refused',
-    facts: { reason: 'library-build-unmapped', cause },
-  })
   // Row 4: no listed module has an inline map.
   if (readings.every((reading) => reading.state === 'none'))
-    return unmapped('no-map')
+    return unmappedLibrary('no-map')
   // Row 5: some map cannot be read.
   if (readings.some((reading) => reading.state === 'malformed'))
-    return unmapped('malformed')
+    return unmappedLibrary('malformed')
   const named = readings.filter((reading) => reading.namedCount > 0)
   // Row 6: no map names the stop file.
-  if (named.length === 0) return unmapped('no-map')
-  // Row 7: a map names the file without its text.
-  if (named.some((reading) => reading.lacksContent))
-    return unmapped('no-content')
-  // Row 8: a map carries other text than the file on disk.
-  if (named.some((reading) => reading.differsFromDisk))
-    return { kind: 'refused', facts: { reason: 'library-build-stale' } }
-  const candidates = named.filter((reading) => reading.mapsLine)
-  // Row 9: one map names the file twice, or several modules map the line.
-  if (named.some((reading) => reading.namedCount > 1) || candidates.length > 1)
-    return notInBuild(
-      (candidates.length > 1 ? candidates : named).map(
-        (reading) => reading.modulePath,
-      ),
-    )
-  // Row 10: the maps name the file but none maps the line.
-  if (candidates.length === 0) return unmapped('no-line')
-  return { kind: 'candidate', reading: candidates[0]! }
+  if (named.length === 0) return unmappedLibrary('no-map')
+  return judgeNamedReadings(named)
 }
 
 /** Builds the row 9 refusal for the given module addresses. */
@@ -279,6 +412,8 @@ export async function selectViteLibraryCandidate(request: {
   appRoot: string
   /** The total time for all module reads of this selection; defaults to {@link VITE_LIBRARY_WALK_DEADLINE_MS}. */
   deadlineMs?: number
+  /** Launcher IPC verifier for direct unbuilt raw-JS workspace library files; omitted for packed library runs. */
+  verifyImportRewrite?: ViteImportRewriteVerifier
 }): Promise<ViteLibrarySelection> {
   const walk = await request.source.list()
   // Row 2: the walk ended at a bound, so the list may be incomplete.
@@ -313,6 +448,7 @@ export async function selectViteLibraryCandidate(request: {
         await request.source.read(modulePath),
         request.stop,
         request.appRoot,
+        request.verifyImportRewrite,
       ),
   )
   // Row 2 again: the reads together passed the deadline, so the list was not fully read.
@@ -327,6 +463,9 @@ export async function selectViteLibraryCandidate(request: {
         kind: 'selected',
         modulePath: judged.reading.modulePath,
         javascript: judged.reading.javascript,
+        ...(judged.reading.verifiedImportRewrite
+          ? { verifiedImportRewrite: true }
+          : {}),
       }
     : judged
 }
