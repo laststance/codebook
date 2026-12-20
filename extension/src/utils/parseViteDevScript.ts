@@ -4,7 +4,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 export type ViteDevScript = {
   /** Leading `NAME=value` assignments, passed to the launcher as an environment object and never through a shell. */
   assignments: Record<string, string>
-  /** The Vite command word that was written: `dev`, `serve` or none. */
+  /** The Vite command word that was written: `dev`, `serve` or none (`vp dev` records `'dev'`). */
   subcommand: 'dev' | 'serve' | undefined
   /** `--port` given in the script; it overrides the config's port as Vite's own CLI does. */
   port: number | undefined
@@ -12,6 +12,8 @@ export type ViteDevScript = {
   mode: string | undefined
   /** `--config` / `-c` given in the script, as written. */
   configFile: string | undefined
+  /** Present and `true` only when the script invokes `vp dev` (Vite+) instead of `vite`. */
+  viaVitePlus?: true
 }
 
 /** The outcome of reading a script: what it asks, or every refused element. */
@@ -33,6 +35,10 @@ export const KNOWN_RUNNER_WORDS = new Set([
   'dotenv',
   'concurrently',
 ])
+
+/** ASCII C0/C1 control characters (other than tab, CR, LF) and Unicode line/paragraph separators rejected before tokenization so NUL bytes or ANSI escapes cannot reach `spawn` or leak env values. */
+const CONTROL_CHARACTERS =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/
 
 /** Characters that mean shell syntax: expansion, quoting, globbing, redirection, grouping or escape. */
 const SHELL_SYNTAX_CHARACTERS = /[$`'"*?[\]{}<>&;|()\\!#%]/
@@ -86,12 +92,69 @@ function syntaxRefusalOf(word: string | undefined): string | undefined {
 /** Names the first command word of a refused script: a known runner by name, any other word as `…`. */
 function describeCommandWord(word: string | undefined): string {
   if (word === undefined)
-    return 'an empty command (the script must start with vite)'
+    return 'an empty command (the script must start with vite or vp dev)'
   if (KNOWN_RUNNER_WORDS.has(word)) return `the command word ${word}`
   return (
     syntaxRefusalOf(word) ??
-    'the command word … (the script must start with vite)'
+    'the command word … (the script must start with vite or vp dev)'
   )
+}
+
+/** Collects trailing shell syntax refusals when the command header itself was rejected. */
+function pushTrailingSyntaxRefusals(
+  reading: Reading,
+  startIndex: number,
+): void {
+  for (const word of reading.words.slice(startIndex)) {
+    const syntax = syntaxRefusalOf(word)
+    if (syntax) reading.refused.push(syntax)
+  }
+}
+
+/**
+ * Parses the command word (`vite [dev|serve]` or `vp dev`) at `reading.index`.
+ * Called by {@link parseViteDevScript} right after leading environment assignments.
+ * @param reading - Active script reading state.
+ * @returns
+ * - `{ accepted: true, subcommand, viaVitePlus }` when the header matches `vite [dev|serve]` or `vp dev`.
+ * - `{ accepted: false }` after recording refusals into `reading.refused`.
+ * @example
+ * // Internal helper: 'vp dev --port 3000' -> { accepted: true, subcommand: 'dev', viaVitePlus: true }
+ */
+function readCommandHeader(reading: Reading):
+  | {
+      accepted: true
+      subcommand: 'dev' | 'serve' | undefined
+      viaVitePlus: boolean
+    }
+  | { accepted: false } {
+  const command = reading.words[reading.index]
+  if (command === 'vite') {
+    reading.index += 1
+    const written = reading.words[reading.index]
+    const subcommand =
+      written === 'dev' || written === 'serve' ? written : undefined
+    if (subcommand) reading.index += 1
+    return { accepted: true, subcommand, viaVitePlus: false }
+  }
+  if (command === 'vp') {
+    const sub = reading.words[reading.index + 1]
+    if (sub === 'dev') {
+      reading.index += 2
+      return { accepted: true, subcommand: 'dev', viaVitePlus: true }
+    }
+    // Vite+ upstream explicitly migrates `vite serve` to `vp dev`; bare `vp` and `vp serve` are unsupported.
+    reading.refused.push(
+      sub === 'serve'
+        ? 'the subcommand serve is not supported by vp (use vp dev)'
+        : 'the command word vp without dev (use vp dev)',
+    )
+    pushTrailingSyntaxRefusals(reading, reading.index + 1)
+    return { accepted: false }
+  }
+  reading.refused.push(describeCommandWord(command))
+  pushTrailingSyntaxRefusals(reading, reading.index + 1)
+  return { accepted: false }
 }
 
 /** Reads the leading `NAME=value` words into an environment object; returns the index of the first other word. */
@@ -129,24 +192,32 @@ function storeForwarded(reading: Reading, name: string, value: string): void {
   else reading.forwarded.configFile = value
 }
 
+const FORWARDED_OPTIONS = new Set(['--port', '--mode', '--config', '-c'])
+
+/** Checks whether the next word after a separate-form option carries its plain value. */
+function takesNextOptionValue(reading: Reading, equals: number): boolean {
+  if (equals !== -1) return false
+  const next = reading.words[reading.index]
+  return (
+    next !== undefined &&
+    !next.startsWith('-') &&
+    syntaxRefusalOf(next) === undefined
+  )
+}
+
 /** Reads one option word and the value that may follow it, moving the cursor past both. */
 function readOption(reading: Reading, word: string): void {
   const equals = word.indexOf('=')
   const name = equals === -1 ? word : word.slice(0, equals)
-  const next = reading.words[reading.index]
-  // A value follows as the next word only when it is not an option and holds no syntax.
-  const takesNext =
-    equals === -1 &&
-    next !== undefined &&
-    !next.startsWith('-') &&
-    syntaxRefusalOf(next) === undefined
+  const takesNext = takesNextOptionValue(reading, equals)
+  const next = takesNext ? reading.words[reading.index]! : ''
   if (takesNext) reading.index += 1
   if (IGNORED_OPTIONS.has(name)) return
-  if (!['--port', '--mode', '--config', '-c'].includes(name)) {
+  if (!FORWARDED_OPTIONS.has(name)) {
     reading.refused.push(`the option ${name}${equals === -1 ? '' : '=…'}`)
     return
   }
-  const value = equals === -1 ? (takesNext ? next : '') : word.slice(equals + 1)
+  const value = equals === -1 ? next : word.slice(equals + 1)
   storeForwarded(reading, name === '-c' ? '--config' : name, value)
 }
 
@@ -162,8 +233,94 @@ function readOptions(reading: Reading): void {
   }
 }
 
+/** Dev-server option names recognized after bare `vp` (such as `vp --port 3000`) without misclassifying global CLI flags like `vp -C packages/ui test watch` as dev scripts. */
+const VP_DEV_FLAG_NAMES = new Set([
+  '--port',
+  '--host',
+  '--open',
+  '--mode',
+  '--config',
+  '-c',
+  '--strictPort',
+  '--force',
+  '--clearScreen',
+  '--base',
+])
+
+/** Extracts the leading command and subcommand of a script after skipping leading `NAME=value` assignments, `cross-env`, and `env`, using ASCII space/tab/line-break boundaries aligned with {@link parseViteDevScript}. */
+function scanCommandHead(script: string): {
+  command: string | undefined
+  subcommand: string | undefined
+} {
+  const words = script.split(/[ \t\r\n]+/).filter(Boolean)
+  let index = 0
+  while (index < words.length) {
+    const word = words[index]!
+    if (ASSIGNMENT.test(word) || word === 'cross-env' || word === 'env') {
+      index += 1
+      continue
+    }
+    break
+  }
+  return { command: words[index], subcommand: words[index + 1] }
+}
+
+/** Whether a `vp` subcommand word belongs to a dev-server invocation (bare `vp`, `vp dev`, `vp serve`, or a dev-server flag such as `vp --port 3000`) rather than a non-dev tooling subcommand (`vp test`, `vp -C packages/ui test watch`, `vp lint`, `vp fmt`, `vp run`). */
+function isVpDevSubcommand(subcommand: string | undefined): boolean {
+  if (
+    subcommand === undefined ||
+    subcommand === 'dev' ||
+    subcommand === 'serve'
+  )
+    return true
+  const equals = subcommand.indexOf('=')
+  const flagName = equals === -1 ? subcommand : subcommand.slice(0, equals)
+  return VP_DEV_FLAG_NAMES.has(flagName)
+}
+
 /**
- * Reads a project's `dev` script against the fixed grammar `[NAME=value ...] vite [dev|serve] [--host [h]] [--open [p]] [--port N] [--mode M] [--config F]`, never running it.
+ * Checks whether a `dev` script invokes Vite+ as a dev server (`vp`, `vp dev`, `vp serve`, or `vp --<flag>`, optionally prefixed with assignments, `cross-env`, `env`, or line breaks), while excluding non-dev `vp` subcommands (`vp test`, `vp lint`, `vp fmt`, `vp run`).
+ * Called by {@link readViteWorkspaceGaps} and {@link refuseViteMisroute} so `vp` dev scripts stay aligned with {@link hasViteOrVpDevCommand} and resolve `vite-plus` before any unrelated `node_modules/vite`.
+ * @param script - Raw `scripts.dev` text.
+ * @returns `true` when the command head invokes `vp` in a dev-server form.
+ * @example isVitePlusDevCommand('cross-env FOO=1 vp dev --strictPort') // => true
+ * @example isVitePlusDevCommand('vite --port 4173') // => false
+ */
+export function isVitePlusDevCommand(script: string): boolean {
+  const { command, subcommand } = scanCommandHead(script)
+  return command === 'vp' && isVpDevSubcommand(subcommand)
+}
+
+/**
+ * Checks whether a `test` script invokes Vite+'s test runner (`vp test`), optionally after leading `NAME=value` assignments, `cross-env`, or `env`.
+ * Called by {@link manifestVitestPreference} so manifests declaring both `vitest` and `vite-plus` with `scripts.test` running `vp test` select Vite+'s bundled Vitest.
+ * @param script - Raw `scripts.test` text.
+ * @returns `true` when the command head invokes `vp test`.
+ * @example isVitePlusTestCommand('NODE_ENV=test vp test run') // => true
+ * @example isVitePlusTestCommand('vitest run') // => false
+ */
+export function isVitePlusTestCommand(script: string): boolean {
+  const { command, subcommand } = scanCommandHead(script)
+  return command === 'vp' && subcommand === 'test'
+}
+
+/**
+ * Checks whether a `dev` script invokes Vite or Vite+ as a dev server (`vite`, bare `vp`, `vp dev`, `vp serve`, or `vp --<flag>`, optionally after leading assignments or `cross-env`/`env`), while excluding non-dev `vp` commands such as `vp test`, `vp lint`, `vp fmt`, or `vp run`.
+ * Called by {@link isViteAppManifest} so `vite-plus` SPAs with refused `vp dev` flags stay listed under `vite-dev` (as not ready) and do not leak into `static-page`, while tooling-only `vite-plus` repos stay eligible for `static-page`.
+ * @param script - Raw `scripts.dev` text.
+ * @returns `true` when the script invokes a Vite or `vp` dev command.
+ * @example hasViteOrVpDevCommand('vp dev --strictPort') // => true
+ * @example hasViteOrVpDevCommand('vp --port 3000') // => true
+ * @example hasViteOrVpDevCommand('vp test run') // => false
+ */
+export function hasViteOrVpDevCommand(script: string): boolean {
+  const { command, subcommand } = scanCommandHead(script)
+  if (command === 'vite') return true
+  return command === 'vp' && isVpDevSubcommand(subcommand)
+}
+
+/**
+ * Reads a project's `dev` script against the fixed grammar `[NAME=value ...] (vite [dev|serve] | vp dev) [--host [h]] [--open [p]] [--port N] [--mode M] [--config F]`, never running it.
  *
  * Why it exists: Codebook starts Vite itself instead of the script, so it accepts only scripts that Codebook's start reproduces exactly. Called by {@link assessViteWorkspace} before the launcher is spawned.
  * A refusal lists every refused element at once and never contains an assignment value, an operand or an unknown option's value.
@@ -171,34 +328,28 @@ function readOptions(reading: Reading): void {
  * @param script - The text of `scripts.dev`.
  * @param packageRoot - The package root; when given, a `--config` that resolves outside it is refused, so the transient-file cleanup never reaches outside the workspace.
  * @returns
- * - `accepted: true` with the assignments, subcommand and forwarded options
+ * - `accepted: true` with the assignments, subcommand, forwarded options, and `viaVitePlus: true` for `vp dev`
  * - `accepted: false` with each refused element: grammar words, option names and character classes only
  * @example
  * parseViteDevScript('VITE_X=1 vite dev --port 3010') // => { accepted: true, script: { assignments: { VITE_X: '1' }, subcommand: 'dev', port: 3010, … } }
+ * parseViteDevScript('vp dev --port 3010') // => { accepted: true, script: { assignments: {}, subcommand: 'dev', port: 3010, …, viaVitePlus: true } }
  * parseViteDevScript('cross-env A=b vite && echo') // => { accepted: false, refused: ['the command word cross-env', 'the operator &&'] }
  */
 export function parseViteDevScript(
   script: string,
   packageRoot?: string,
 ): ViteDevScriptReading {
-  const words = script.split(/\s+/).filter(Boolean)
+  if (/[\r\n]/.test(script))
+    return { accepted: false, refused: ['a line break'] }
+  if (CONTROL_CHARACTERS.test(script))
+    return { accepted: false, refused: ['a control character'] }
+  const words = script.split(/[ \t]+/).filter(Boolean)
   const assignments: Record<string, string> = {}
   const reading: Reading = { words, index: 0, refused: [], forwarded: {} }
   reading.index = readAssignments(words, assignments, reading.refused)
-  if (words[reading.index] !== 'vite') {
-    reading.refused.push(describeCommandWord(words[reading.index]))
-    // The rest cannot be read as Vite options; its syntax is still listed.
-    for (const word of words.slice(reading.index + 1)) {
-      const syntax = syntaxRefusalOf(word)
-      if (syntax) reading.refused.push(syntax)
-    }
+  const header = readCommandHeader(reading)
+  if (!header.accepted)
     return { accepted: false, refused: [...new Set(reading.refused)] }
-  }
-  reading.index += 1
-  const written = words[reading.index]
-  const subcommand =
-    written === 'dev' || written === 'serve' ? written : undefined
-  if (subcommand) reading.index += 1
   readOptions(reading)
   const { configFile } = reading.forwarded
   if (packageRoot && configFile && isOutsideRoot(packageRoot, configFile))
@@ -207,7 +358,12 @@ export function parseViteDevScript(
     return { accepted: false, refused: [...new Set(reading.refused)] }
   return {
     accepted: true,
-    script: { assignments, subcommand, ...spreadForwarded(reading.forwarded) },
+    script: {
+      assignments,
+      subcommand: header.subcommand,
+      ...spreadForwarded(reading.forwarded),
+      ...(header.viaVitePlus ? { viaVitePlus: true as const } : {}),
+    },
   }
 }
 

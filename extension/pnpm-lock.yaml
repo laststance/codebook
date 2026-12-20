@@ -182,8 +182,8 @@ importers:
         specifier: 1.9.1
         version: 1.9.1
       ws:
-        specifier: 8.23.3
-        version: 8.23.3
+        specifier: 8.23.4
+        version: 8.23.4
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -228,8 +228,8 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       webpack:
-        specifier: 5.114.0
-        version: 5.114.0(esbuild@0.28.2)
+        specifier: 5.114.1
+        version: 5.114.1(esbuild@0.28.2)
       xml2js:
         specifier: 0.6.2
         version: 0.6.2
@@ -2092,10 +2092,6 @@ packages:
     resolution: {integrity: sha512-MpUEN2OodtUzxvKQl72cUF7RQ5EiHsGvSsVG0ia9c5RbWGL2CI4C7EpPS8UTBIplnlzZiNuV56w+FuNxy3ty2Q==}
     engines: {node: '>=10'}
 
-  tapable@2.3.4:
-    resolution: {integrity: sha512-NHFiWnAbMJxNNpBwiO7jJVGDuqMxT9/oV8v57RR+fgBQShkJil5inGD8/xWy0hjLyHQyX1tu27QANhlz3KBqCg==}
-    engines: {node: '>=6'}
-
   tapable@2.3.6:
     resolution: {integrity: sha512-PLvwBVHOkT+I3o03s88ZTNf9xid1+7kS5qGKxIXUsC8iEfpmvRYCzptLiajDcpbS8tVmMUlAFQk9NdgF1UUQWA==}
     engines: {node: '>=6'}
@@ -2206,8 +2202,8 @@ packages:
     resolution: {integrity: sha512-b4GEBcvmxmkU8v5be9hcdtEKgV7TvtToOhCR/RZN2yqA5M02lAH00v1f7JzUhhmgcsrXFQXOYIeyHzdhHzItvQ==}
     engines: {node: '>=10.13.0'}
 
-  webpack@5.114.0:
-    resolution: {integrity: sha512-/fWEe5yZabAGtXE7JotwVt5X4x3pLs+RWhJspA3yStf1MrNWuh0VSPdUjPuhzBweyCXxitm1yl0aG9aiN68ZQw==}
+  webpack@5.114.1:
+    resolution: {integrity: sha512-4Qn2TjFK4qojchebykPuxbCMuivN1Ohzr7TtjfsnAsILgHoLBEhEXySI5TaHItJwJMpeyzXcMr889+tRVl5TSg==}
     engines: {node: '>=10.13.0'}
     hasBin: true
     peerDependencies:
@@ -2232,8 +2228,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.23.3:
-    resolution: {integrity: sha512-ezVYJPCegmCKBHT601xMRCmEkPIfkpOPwDjbAtrqG2JTYl5BlJgC5EUDoHRCq81oSMoqA0Tr0S4pns1xtL+PSg==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -3277,7 +3273,7 @@ snapshots:
   enhanced-resolve@5.27.3:
     dependencies:
       graceful-fs: 4.2.11
-      tapable: 2.3.4
+      tapable: 2.3.6
 
   entities@9.0.0: {}
 
@@ -3824,12 +3820,12 @@ snapshots:
       '@isaacs/nonrecursive-glob-match': 1.1.0
       brace-expansion: 5.0.12
 
-  minimizer-webpack-plugin@5.16.2(esbuild@0.28.2)(webpack@5.114.0(esbuild@0.28.2)):
+  minimizer-webpack-plugin@5.16.2(esbuild@0.28.2)(webpack@5.114.1(esbuild@0.28.2)):
     dependencies:
       jest-worker: 27.5.1
-      schema-utils: 4.8.7(webpack@5.114.0(esbuild@0.28.2))
+      schema-utils: 4.8.7(webpack@5.114.1(esbuild@0.28.2))
       terser: 5.51.4
-      webpack: 5.114.0(esbuild@0.28.2)
+      webpack: 5.114.1(esbuild@0.28.2)
     optionalDependencies:
       esbuild: 0.28.2
 
@@ -3975,14 +3971,14 @@ snapshots:
 
   sax@1.6.1: {}
 
-  schema-utils@4.8.7(webpack@5.114.0(esbuild@0.28.2)):
+  schema-utils@4.8.7(webpack@5.114.1(esbuild@0.28.2)):
     dependencies:
       '@types/json-schema': 7.0.15
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       ajv-keywords: 5.1.0(ajv@8.20.0)
     optionalDependencies:
-      webpack: 5.114.0(esbuild@0.28.2)
+      webpack: 5.114.1(esbuild@0.28.2)
 
   semver@7.8.5: {}
 
@@ -4092,8 +4088,6 @@ snapshots:
   supports-color@8.1.1:
     dependencies:
       has-flag: 4.0.0
-
-  tapable@2.3.4: {}
 
   tapable@2.3.6: {}
 
@@ -4221,7 +4215,7 @@ snapshots:
 
   webpack-sources@3.8.0: {}
 
-  webpack@5.114.0(esbuild@0.28.2):
+  webpack@5.114.1(esbuild@0.28.2):
     dependencies:
       '@types/estree': 1.0.9
       '@types/json-schema': 7.0.15
@@ -4234,8 +4228,8 @@ snapshots:
       events: 3.3.0
       graceful-fs: 4.2.11
       mime-db: 1.54.0
-      minimizer-webpack-plugin: 5.16.2(esbuild@0.28.2)(webpack@5.114.0(esbuild@0.28.2))
-      schema-utils: 4.8.7(webpack@5.114.0(esbuild@0.28.2))
+      minimizer-webpack-plugin: 5.16.2(esbuild@0.28.2)(webpack@5.114.1(esbuild@0.28.2))
+      schema-utils: 4.8.7(webpack@5.114.1(esbuild@0.28.2))
       tapable: 2.3.6
       watchpack: 2.6.4
       webpack-sources: 3.8.0
@@ -4271,7 +4265,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.23.3: {}
+  ws@8.23.4: {}
 
   wsl-utils@1.0.1:
     dependencies:

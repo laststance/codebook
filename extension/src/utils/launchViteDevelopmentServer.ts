@@ -7,6 +7,7 @@ import {
   VITE_LIBRARY_CACHE_FOLDER_NAME,
   VITE_MODE_ENV_NAMES,
   VITE_SETUP_STEPS,
+  VITE_VERSION_MAX_CHARS,
 } from '../constants'
 import type {
   DevelopmentApp,
@@ -25,6 +26,7 @@ import type { ViteWorkspace } from './assessViteWorkspace'
 import { createLibraryBuildError } from './createLibraryBuildError'
 import { buildDevelopmentServerEnvironment } from './developmentServerEnvironment'
 import { isPortInUseFailure } from './isPortInUseFailure'
+import { isSemverLikeVersion } from './isSemverLikeVersion'
 import { launchDevelopmentServer } from './launchDevelopmentServer'
 import {
   longestMaskedLength,
@@ -38,6 +40,26 @@ import {
 } from './viteConfigTimestampFiles'
 import { vitePortRefusal } from './vitePortRefusal'
 import { withParsedUrlSpellings } from './withParsedUrlSpellings'
+
+/** Reconciles the runtime launcher's `viteVersion` against the validated installation version so `@voidzero-dev/vite-plus-core` stays pinned to `bundledVersions.vite` and untrusted child IPC cannot spoof another major or arbitrary tag. */
+function resolveReportedViteVersion(
+  reported: string,
+  installation: ViteWorkspace['installation'],
+  mask: (text: string) => string,
+): string {
+  if (installation.packageVersion !== undefined) return installation.version
+  if (!isSemverLikeVersion(reported, VITE_VERSION_MAX_CHARS))
+    return installation.version
+  const masked = mask(reported)
+  if (
+    masked.length === 0 ||
+    masked.length > VITE_VERSION_MAX_CHARS ||
+    !isSemverLikeVersion(masked, VITE_VERSION_MAX_CHARS) ||
+    Number.parseInt(masked, 10) !== installation.major
+  )
+    return installation.version
+  return masked
+}
 
 /** The environment variables of the Next launch that mean nothing to Vite and are left out of its process. */
 const NEXT_ONLY_ENVIRONMENT = [
@@ -323,6 +345,51 @@ function isNestedViteRun(
   return Boolean(vitePackage) && vitePackage?.isRoot === false
 }
 
+/** Spawns the Vite launcher process while masking any synchronous spawn error (such as invalid environment values) before leaving this module. */
+function spawnViteLauncher(
+  request: DevelopmentServerStart,
+  launcherPath: string,
+  options: ViteLauncherOptions,
+  script: ViteWorkspace['script'],
+  mask: (text: string) => string,
+  maskedValues: readonly string[],
+  timestampFilesBefore: ReadonlySet<string>,
+  isNestedApp: boolean,
+): DevelopmentApp {
+  try {
+    return launchDevelopmentServer(
+      request.workspace,
+      request.node,
+      request.record,
+      false,
+      0,
+      {
+        arguments: [launcherPath, JSON.stringify(options)],
+        environment: buildViteEnvironment(script.assignments),
+        ipc: true,
+        mask,
+        maskHoldback: () => longestMaskedLength(maskedValues),
+        acceptMessage: isViteLauncherMessage,
+        name: 'Vite',
+        afterClose: () =>
+          removeNewViteTimestampFiles(
+            request.workspace,
+            timestampFilesBefore,
+            script.configFile,
+            isNestedApp,
+          ),
+      },
+    )
+  } catch (cause) {
+    const detail = mask(cause instanceof Error ? cause.message : String(cause))
+    throw viteRefusal(
+      'VITE_LAUNCHER_FAILED',
+      `Vite could not start: ${detail}`,
+      detail,
+    )
+  }
+}
+
 /**
  * Starts the owned Vite launcher, judges the facts of the config the server will use, and lets it listen only when the project is supported and its port is free.
  *
@@ -378,28 +445,15 @@ export async function launchViteDevelopmentServer(
     library: request.viteLibrary,
   }
   request.onStep(VITE_SETUP_STEPS.resolvingConfig)
-  const app = launchDevelopmentServer(
-    request.workspace,
-    request.node,
-    request.record,
-    false,
-    0,
-    {
-      arguments: [launcherPath, JSON.stringify(options)],
-      environment: buildViteEnvironment(script.assignments),
-      ipc: true,
-      mask,
-      maskHoldback: () => longestMaskedLength(maskedValues),
-      acceptMessage: isViteLauncherMessage,
-      name: 'Vite',
-      afterClose: () =>
-        removeNewViteTimestampFiles(
-          request.workspace,
-          timestampFilesBefore,
-          script.configFile,
-          isNestedApp,
-        ),
-    },
+  const app = spawnViteLauncher(
+    request,
+    launcherPath,
+    options,
+    script,
+    mask,
+    maskedValues,
+    timestampFilesBefore,
+    isNestedApp,
   )
   request.onApp(app)
   const context = `Vite ${installation.version}, mode ${script.mode ?? 'development'}`
@@ -499,7 +553,11 @@ export async function launchViteDevelopmentServer(
   return {
     app,
     port: facts.port,
-    viteVersion: mask(facts.viteVersion),
+    viteVersion: resolveReportedViteVersion(
+      facts.viteVersion,
+      installation,
+      mask,
+    ),
     maskText: mask,
     maskModuleText: (text) => maskEnvValues(text, maskedValues),
   }

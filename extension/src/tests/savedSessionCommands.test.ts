@@ -239,6 +239,7 @@ const VITE_NOT_INSTALLED = {
   ready: false,
   installed: false,
   supportedMajor: 8,
+  supportedMajors: [6, 7, 8],
   yarnPnp: false,
   missing: ['Install Vite in the workspace before using vite-dev.'],
 }

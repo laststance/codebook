@@ -3,7 +3,11 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
-import { NEXT_VERSION_MAX_CHARS, VITE_SUPPORTED_MAJOR } from '../constants'
+import {
+  NEXT_VERSION_MAX_CHARS,
+  VITE_SUPPORTED_MAJOR,
+  VITE_SUPPORTED_MAJORS,
+} from '../constants'
 
 import { describeNextDevPreparation } from './describeNextDevPreparation'
 import { hasNextExecutable } from './hasNextExecutable'
@@ -92,9 +96,12 @@ export type ViteAdapterReadiness = {
   /** Whether `vite` resolves from the workspace root. */
   installed: boolean
   version?: string
-  /** Whether the found major is the supported one. */
+  /** Whether the found major is among {@link VITE_SUPPORTED_MAJORS}. */
   supported?: boolean
+  /** Newest supported Vite major (kept for readers of the older readiness field). */
   supportedMajor: number
+  /** Supported Vite majors (`[6, 7, 8]` since API 1.58). */
+  supportedMajors: readonly number[]
   /** Vite's `engines.node` range and whether the configured Node satisfies it. */
   enginesNode?: string
   nodeVersion?: string
@@ -102,7 +109,7 @@ export type ViteAdapterReadiness = {
   devScript?: ViteDevScriptReadiness
   yarnPnp: boolean
   missing: string[]
-  /** Status only: whether the root is itself the Vite app (its `package.json` declares `vite` and the root holds an `index.html` or an accepted `dev` script, decision D5). */
+  /** Status only: whether the root is itself the Vite app (its `package.json` declares `vite` with `index.html` or an accepted `dev` script, or declares `vite-plus` with both `index.html` and a Vite/`vp` dev script, decision D5 + API 1.58). */
   rootIsApp?: boolean
   /** Status only: the Vite apps below the root from tracked `package.json` files, each with the readiness a start with its `packageRoot` decides. Empty below the Git root. */
   packages?: VitePackageReadiness[]
@@ -285,6 +292,7 @@ async function readViteReadiness(
       ? {}
       : { supported: reading.supported }),
     supportedMajor: VITE_SUPPORTED_MAJOR,
+    supportedMajors: [...VITE_SUPPORTED_MAJORS],
     ...(installation?.enginesNode
       ? { enginesNode: installation.enginesNode }
       : {}),
@@ -323,6 +331,7 @@ export async function readRepositoryAdapterReadiness(
         ready: false,
         installed: false,
         supportedMajor: VITE_SUPPORTED_MAJOR,
+        supportedMajors: [...VITE_SUPPORTED_MAJORS],
         yarnPnp: false,
         missing: [
           `vite could not be read from the workspace: ${error instanceof Error ? error.message : String(error)}`,

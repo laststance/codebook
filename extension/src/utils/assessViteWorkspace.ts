@@ -1,14 +1,23 @@
+import { z } from 'zod'
+
+import { VITE_PLUS_PACKAGE_NAME } from '../constants'
 import { StudyError } from '../errors'
 import { viteRefusal } from '../viteRefusals'
 
 import { hasNextExecutable } from './hasNextExecutable'
-import type { ViteDevScript } from './parseViteDevScript'
+import {
+  manifestDeclaresPackage,
+  viteManifestFieldsSchema,
+} from './manifestDeclaresPackage'
+import { isVitePlusDevCommand, type ViteDevScript } from './parseViteDevScript'
 import { readNodeVersion } from './readNodeVersion'
 import { readViteWorkspaceGaps } from './readViteWorkspaceGaps'
+import { readJsonInside } from './resolveNextPackage'
 import {
   resolveViteInstallation,
   type ViteInstallation,
 } from './resolveViteInstallation'
+import { isViteAppManifest } from './viteAppManifest'
 
 /** What a workspace that can run on `vite-dev` provides. */
 export type ViteWorkspace = {
@@ -17,18 +26,37 @@ export type ViteWorkspace = {
 }
 
 /**
- * Refuses a Next adapter start on a workspace that has Vite and no Next, naming the Vite version and the adapter to use.
+ * Refuses a Next adapter start on a workspace that has Vite (or a real `vite-plus` web app) and no Next, naming the Vite version and the adapter to use.
  *
  * Called by the Next adapter's workspace check when Next is missing, so an agent that picked the wrong adapter reads the right one in the refusal.
  *
  * @param workspace - The package root.
- * @throws `ADAPTER_MISROUTE` when `vite` resolves and `next` does not.
+ * @throws `ADAPTER_MISROUTE` when Vite resolves (or `vite-plus` resolves for a Vite+ web app) and `next` does not.
  * @example
  * await refuseViteMisroute('/vite-app') // throws ADAPTER_MISROUTE: vite 8.3.5 is installed, use adapter "vite-dev"
  */
 export async function refuseViteMisroute(workspace: string): Promise<void> {
   if (await hasNextExecutable(workspace)) return
-  const lookup = await resolveViteInstallation(workspace).catch(() => undefined)
+  const manifest = await readJsonInside(workspace, 'package.json', z.unknown())
+  const isViteApp = await isViteAppManifest(manifest, workspace)
+  // Tooling-only vite-plus repos (under npm/Yarn/Bun hoisting that exposes node_modules/vite) must not misroute next-dev-webpack to vite-dev.
+  if (
+    manifestDeclaresPackage(manifest, VITE_PLUS_PACKAGE_NAME) &&
+    !manifestDeclaresPackage(manifest, 'vite') &&
+    !isViteApp
+  )
+    return
+  const parsedScripts = viteManifestFieldsSchema.safeParse(manifest)
+  const dev = parsedScripts.success
+    ? parsedScripts.data.scripts?.dev
+    : undefined
+  const preferVitePlus =
+    typeof dev === 'string' && isVitePlusDevCommand(dev) && isViteApp
+  const lookup = await resolveViteInstallation(
+    workspace,
+    undefined,
+    preferVitePlus,
+  ).catch(() => undefined)
   if (lookup?.found)
     throw viteRefusal(
       'ADAPTER_MISROUTE',

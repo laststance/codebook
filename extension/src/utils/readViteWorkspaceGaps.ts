@@ -1,14 +1,22 @@
-import { readFile } from 'node:fs/promises'
+import { lstat, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { z } from 'zod'
 
-import { VITE_SUPPORTED_MAJOR } from '../constants'
+import { VITE_PLUS_PACKAGE_NAME, VITE_SUPPORTED_MAJORS } from '../constants'
 import type { ErrorCode } from '../errors'
 
 import type { ViteNotFoundReason } from './findViteInsideRepository'
 import { hasNextExecutable } from './hasNextExecutable'
-import { parseViteDevScript, type ViteDevScript } from './parseViteDevScript'
+import { isMissingEntryError } from './isMissingEntryError'
+import { manifestDeclaresPackage } from './manifestDeclaresPackage'
+import {
+  isVitePlusDevCommand,
+  parseViteDevScript,
+  type ViteDevScript,
+} from './parseViteDevScript'
+import { readWikiRegularFile } from './readWikiRegularFile'
+import { isFolderOrInside } from './resolveNextPackage'
 import {
   resolveViteInstallation,
   type ViteInstallation,
@@ -18,6 +26,7 @@ import {
   isReadableNodeVersion,
   satisfiesNodeRange,
 } from './satisfiesNodeRange'
+import { isViteAppManifest } from './viteAppManifest'
 import {
   VITE_ADAPTER_MISROUTE_MESSAGE,
   VITE_NODE_NOT_CONFIGURED_MESSAGE,
@@ -26,6 +35,8 @@ import {
   VITE_NOT_INSTALLED_MESSAGE,
   VITE_NOT_VITE_MESSAGE,
   VITE_OUTSIDE_REPOSITORY_MESSAGE,
+  VITE_PLUS_NOT_INSTALLED_MESSAGE,
+  VITE_PLUS_ROOT_NEEDS_INDEX_HTML_MESSAGE,
   VITE_PNP_MESSAGE,
   VITE_PREDEV_MESSAGE,
   viteEnginesMessage,
@@ -36,6 +47,9 @@ import {
   viteNodeVersionUnknownMessage,
   viteScriptMessage,
 } from './viteWorkspaceMessages'
+
+/** Same 1 MiB cap used across repository package manifests so FIFOs or oversized files cannot block workspace readiness. */
+const PACKAGE_MANIFEST_LIMIT_BYTES = 1_048_576
 
 const scriptsSchema = z.object({
   scripts: z.record(z.string(), z.unknown()).optional(),
@@ -91,25 +105,79 @@ type ViteWorkspaceReading = ViteWorkspaceFacts &
     | { ready: false; gaps: NonEmptyGaps }
   )
 
+/** Reads `<workspace>/package.json` as bounded regular-file UTF-8 text inside `repositoryRoot ?? workspace`. */
+async function readContainedManifestText(
+  workspace: string,
+  repositoryRoot: string | undefined,
+): Promise<
+  { state: 'missing' } | { state: 'text'; text: string } | { problem: string }
+> {
+  const manifestPath = join(workspace, 'package.json')
+  const exists = await lstat(manifestPath).then(
+    () => 'present' as const,
+    (error: unknown) =>
+      isMissingEntryError(error)
+        ? ('missing' as const)
+        : ('unreadable' as const),
+  )
+  if (exists === 'missing') return { state: 'missing' }
+  if (exists === 'unreadable')
+    return { problem: viteManifestUnreadableMessage('cannot be read') }
+  const canonicalRoot = await realpath(repositoryRoot ?? workspace).catch(
+    () => undefined,
+  )
+  const realManifest = await realpath(manifestPath).catch(() => undefined)
+  if (
+    canonicalRoot === undefined ||
+    realManifest === undefined ||
+    !isFolderOrInside(canonicalRoot, realManifest)
+  )
+    return {
+      problem: viteManifestUnreadableMessage(
+        'resolves outside the repository or cannot be followed',
+      ),
+    }
+  const regular = await readWikiRegularFile(
+    realManifest,
+    undefined,
+    PACKAGE_MANIFEST_LIMIT_BYTES,
+  )
+  return regular
+    ? { state: 'text', text: regular.bytes.toString('utf8') }
+    : {
+        problem: viteManifestUnreadableMessage(
+          'is not a readable regular file',
+        ),
+      }
+}
+
 /**
- * Reads the manifest's scripts once, so every later check judges the same reading.
+ * Reads the manifest's scripts once via a bounded, regular-file, repository-contained read, so every later check judges the same reading and FIFOs or external symlinks cannot block or steer `preferVitePlus`.
  *
  * Why it exists: an unreadable `package.json` must be reported by name without ever quoting its contents. Called first by {@link readViteWorkspaceGaps}.
  *
  * @param workspace - The package root.
- * @returns The scripts; the refusal sentence when the file is not valid JSON or has no valid scripts; no scripts when there is no file.
+ * @param repositoryRoot - Opened repository root for containment; defaults to `workspace`.
+ * @returns The scripts and raw parsed manifest; the refusal sentence when the file cannot be read, is not valid JSON, or has no valid scripts; empty scripts when there is no file.
  * @example
- * await readPackageScripts('/repo') // => { scripts: { dev: 'vite' } }
+ * await readPackageScripts('/repo') // => { scripts: { dev: 'vite' }, rawManifest: { ... } }
  */
 async function readPackageScripts(
   workspace: string,
-): Promise<{ scripts: Record<string, unknown> } | { problem: string }> {
-  const text = await readFile(join(workspace, 'package.json'), 'utf8').catch(
-    () => undefined,
-  )
-  if (text === undefined) return { scripts: {} }
+  repositoryRoot?: string,
+): Promise<
+  | { scripts: Record<string, unknown>; rawManifest: unknown }
+  | { problem: string }
+> {
+  const file = await readContainedManifestText(workspace, repositoryRoot)
+  if ('problem' in file) return file
+  if (file.state === 'missing') return { scripts: {}, rawManifest: undefined }
   try {
-    return { scripts: scriptsSchema.parse(JSON.parse(text)).scripts ?? {} }
+    const rawManifest: unknown = JSON.parse(file.text)
+    return {
+      scripts: scriptsSchema.parse(rawManifest).scripts ?? {},
+      rawManifest,
+    }
   } catch (error) {
     return {
       problem: viteManifestUnreadableMessage(
@@ -140,8 +208,9 @@ async function unresolvedGapsOf(
   workspace: string,
   reason: ViteNotFoundReason,
   manifest: PackageManifestReading,
+  preferVitePlus: boolean,
 ): Promise<NonEmptyGaps> {
-  const resolutionGap = await resolutionGapOf(workspace, reason)
+  const resolutionGap = await resolutionGapOf(workspace, reason, preferVitePlus)
   if ('problem' in manifest)
     return [
       { code: 'VITE_UNSUPPORTED', message: manifest.problem },
@@ -157,13 +226,15 @@ async function unresolvedGapsOf(
  *
  * @param workspace - The package root, searched for a Next executable.
  * @param reason - Why the lookup found nothing.
+ * @param preferVitePlus - `true` when `scripts.dev` invokes `vp`.
  * @returns The gap, with a status wording when the start's wording presumes a choice nobody made.
  * @example
- * await resolutionGapOf('/repo', 'yarn-pnp') // => { code: 'VITE_UNSUPPORTED', message: VITE_PNP_MESSAGE }
+ * await resolutionGapOf('/repo', 'yarn-pnp', false) // => { code: 'VITE_UNSUPPORTED', message: VITE_PNP_MESSAGE }
  */
 async function resolutionGapOf(
   workspace: string,
   reason: ViteNotFoundReason,
+  preferVitePlus: boolean,
 ): Promise<ViteWorkspaceGap> {
   if (reason === 'yarn-pnp')
     return { code: 'VITE_UNSUPPORTED', message: VITE_PNP_MESSAGE }
@@ -181,7 +252,12 @@ async function resolutionGapOf(
       message: VITE_ADAPTER_MISROUTE_MESSAGE,
       statusMessage: VITE_NOT_AVAILABLE_FOR_NEXT_MESSAGE,
     }
-  return { code: 'PREREQUISITE_MISSING', message: VITE_NOT_INSTALLED_MESSAGE }
+  return {
+    code: 'PREREQUISITE_MISSING',
+    message: preferVitePlus
+      ? VITE_PLUS_NOT_INSTALLED_MESSAGE
+      : VITE_NOT_INSTALLED_MESSAGE,
+  }
 }
 
 /**
@@ -310,6 +386,94 @@ function readScriptGaps(
 }
 
 /**
+ * Checks whether the package's `dev` script invokes `vp`, so Vite resolution checks `node_modules/vite-plus` before any unrelated direct or hoisted `node_modules/vite` even when trailing flags or subcommands fail script grammar validation.
+ * Called by {@link readViteWorkspaceGaps}.
+ * @param manifest - Parsed scripts from {@link readPackageScripts}.
+ * @returns `true` when `scripts.dev` invokes `vp` after any leading assignments.
+ * @example prefersVitePlusFromManifest({ scripts: { dev: 'vp dev --strictPort' } }) // => true
+ */
+function prefersVitePlusFromManifest(
+  manifest: PackageManifestReading,
+): boolean {
+  if ('problem' in manifest || typeof manifest.scripts.dev !== 'string')
+    return false
+  return isVitePlusDevCommand(manifest.scripts.dev)
+}
+
+/**
+ * Evaluates the resolved Vite installation's major version and `engines.node` range, populating `facts` and returning any blocking gaps.
+ * Called by {@link readViteWorkspaceGaps}.
+ * @param installation - Resolved Vite installation.
+ * @param readNode - Reads the run's Node version when `engines.node` is present.
+ * @param firstGapOnly - Stop at the first gap when `true`.
+ * @param facts - Facts record updated in place with `nodeVersion` and `nodeSatisfiesEngines`.
+ * @returns Gaps found before script validation.
+ * @example await readInstallationGaps(installation, readNode, false, facts)
+ */
+async function readInstallationGaps(
+  installation: ViteInstallation,
+  readNode: () => Promise<string | undefined>,
+  firstGapOnly: boolean,
+  facts: ViteWorkspaceFacts,
+): Promise<ViteWorkspaceGap[]> {
+  const gaps: ViteWorkspaceGap[] = []
+  if (!facts.supported) {
+    gaps.push({
+      code: 'VITE_UNSUPPORTED',
+      message: viteMajorMessage(installation.version),
+    })
+    if (firstGapOnly) return gaps
+  }
+  if (!installation.enginesNode) return gaps
+  const engines = await readEnginesGap(
+    installation,
+    installation.enginesNode,
+    readNode,
+  )
+  facts.nodeVersion = engines.nodeVersion
+  facts.nodeSatisfiesEngines = engines.nodeSatisfiesEngines
+  if (engines.gap) gaps.push(engines.gap)
+  return gaps
+}
+
+/**
+ * Combines installation gaps and script reading into the final {@link ViteWorkspaceReading}.
+ * Called by {@link readViteWorkspaceGaps}.
+ * @param facts - Collected workspace facts.
+ * @param installation - Resolved Vite installation.
+ * @param earlierGaps - Major and `engines.node` gaps found before script validation.
+ * @param scripts - Result of {@link readScriptGaps}.
+ * @returns Ready reading when neither installation nor scripts have gaps; otherwise a non-empty gap reading.
+ * @example combineWorkspaceReading(facts, installation, [], scripts)
+ */
+function combineWorkspaceReading(
+  facts: ViteWorkspaceFacts,
+  installation: ViteInstallation,
+  earlierGaps: readonly ViteWorkspaceGap[],
+  scripts: ScriptReading,
+): ViteWorkspaceReading {
+  const [earlyFirst, ...earlyRest] = earlierGaps
+  if (scripts.ready)
+    return earlyFirst
+      ? { ...facts, ready: false, gaps: [earlyFirst, ...earlyRest] }
+      : {
+          ...facts,
+          ready: true,
+          script: scripts.script,
+          installation,
+          gaps: [],
+        }
+  const [scriptFirst, ...scriptRest] = scripts.gaps
+  return {
+    ...facts,
+    ready: false,
+    gaps: earlyFirst
+      ? [earlyFirst, ...earlyRest, scriptFirst, ...scriptRest]
+      : [scriptFirst, ...scriptRest],
+  }
+}
+
+/**
  * Checks everything about a workspace that is known before any process starts, once, for both the start and `codebook_status`.
  *
  * Why it exists: the start (`assessViteWorkspace`) and the status readiness (`readRepositoryAdapterReadiness`) used to carry two copies of these checks, which could disagree after a prerequisite changed. Both now call this function, so a start refuses exactly when status reports a gap.
@@ -323,75 +487,75 @@ function readScriptGaps(
  * @example
  * const { gaps } = await readViteWorkspaceGaps('/repo', async () => 'v24.22.1', true)
  */
+/**
+ * Checks whether a root workspace declaring only `vite-plus` (without direct `vite`) lacks a root `index.html`, keeping `codebook_status` (`rootIsApp: false`) and `assessViteWorkspace` aligned against ambiguous monorepo root delegation.
+ * Called by {@link readViteWorkspaceGaps}.
+ */
+async function readRootVpAppGap(
+  workspace: string,
+  repositoryRoot: string | undefined,
+  manifest: PackageManifestReading,
+): Promise<ViteWorkspaceGap | undefined> {
+  if (
+    repositoryRoot !== undefined ||
+    'problem' in manifest ||
+    !manifestDeclaresPackage(manifest.rawManifest, VITE_PLUS_PACKAGE_NAME) ||
+    manifestDeclaresPackage(manifest.rawManifest, 'vite')
+  )
+    return undefined
+  if (await isViteAppManifest(manifest.rawManifest, workspace)) return undefined
+  return {
+    code: 'VITE_UNSUPPORTED',
+    message: VITE_PLUS_ROOT_NEEDS_INDEX_HTML_MESSAGE,
+  }
+}
+
 export async function readViteWorkspaceGaps(
   workspace: string,
   readNode: () => Promise<string | undefined>,
   firstGapOnly: boolean,
   repositoryRoot?: string,
 ): Promise<ViteWorkspaceReading> {
-  const manifest = await readPackageScripts(workspace)
-  const lookup = await resolveViteInstallation(workspace, repositoryRoot)
+  const manifest = await readPackageScripts(workspace, repositoryRoot)
+  const preferVitePlus = prefersVitePlusFromManifest(manifest)
+  const lookup = await resolveViteInstallation(
+    workspace,
+    repositoryRoot,
+    preferVitePlus,
+  )
   if (!lookup.found)
     return {
       ready: false,
       yarnPnp: lookup.reason === 'yarn-pnp',
-      gaps: await unresolvedGapsOf(workspace, lookup.reason, manifest),
+      gaps: await unresolvedGapsOf(
+        workspace,
+        lookup.reason,
+        manifest,
+        preferVitePlus,
+      ),
     }
   const { installation } = lookup
-  const supported = installation.major === VITE_SUPPORTED_MAJOR
   const facts: ViteWorkspaceFacts = {
     installation,
     yarnPnp: false,
-    supported,
+    supported: (VITE_SUPPORTED_MAJORS as readonly number[]).includes(
+      installation.major,
+    ),
   }
-  // Gaps found before the script judgement, in the order a start refuses them.
-  const earlierGaps: ViteWorkspaceGap[] = []
-  if (!supported) {
-    const majorGap: ViteWorkspaceGap = {
-      code: 'VITE_UNSUPPORTED',
-      message: viteMajorMessage(installation.version),
-    }
-    if (firstGapOnly) return { ...facts, ready: false, gaps: [majorGap] }
-    earlierGaps.push(majorGap)
-  }
-  if (installation.enginesNode) {
-    const engines = await readEnginesGap(
-      installation,
-      installation.enginesNode,
-      readNode,
-    )
-    facts.nodeVersion = engines.nodeVersion
-    facts.nodeSatisfiesEngines = engines.nodeSatisfiesEngines
-    if (engines.gap) {
-      if (firstGapOnly) return { ...facts, ready: false, gaps: [engines.gap] }
-      earlierGaps.push(engines.gap)
-    }
-  }
+  const earlierGaps = await readInstallationGaps(
+    installation,
+    readNode,
+    firstGapOnly,
+    facts,
+  )
+  const [earlyFirst] = earlierGaps
+  if (firstGapOnly && earlyFirst)
+    return { ...facts, ready: false, gaps: [earlyFirst] }
   const scripts = readScriptGaps(workspace, manifest)
   facts.devScript = scripts.devScript
-  const [earlyFirst, ...earlyRest] = earlierGaps
-  if (scripts.ready) {
-    // No script gap: the earlier gaps alone decide.
-    if (!earlyFirst)
-      return {
-        ...facts,
-        ready: true,
-        script: scripts.script,
-        installation,
-        gaps: [],
-      }
-    return {
-      ...facts,
-      ready: false,
-      gaps: [earlyFirst, ...earlyRest],
-    }
-  }
-  const [scriptFirst, ...scriptRest] = scripts.gaps
-  return {
-    ...facts,
-    ready: false,
-    gaps: earlyFirst
-      ? [earlyFirst, ...earlyRest, scriptFirst, ...scriptRest]
-      : [scriptFirst, ...scriptRest],
-  }
+  const rootVpGap = scripts.ready
+    ? await readRootVpAppGap(workspace, repositoryRoot, manifest)
+    : undefined
+  const allEarlierGaps = rootVpGap ? [...earlierGaps, rootVpGap] : earlierGaps
+  return combineWorkspaceReading(facts, installation, allEarlierGaps, scripts)
 }

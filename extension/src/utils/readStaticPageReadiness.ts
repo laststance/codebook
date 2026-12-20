@@ -7,6 +7,7 @@ import {
   STATIC_PAGE_FILE_LIMIT_BYTES,
   STATIC_PAGE_REFERENCES_MAX,
   STATIC_PAGE_SCRIPT_READS_MAX,
+  VITE_PLUS_PACKAGE_NAME,
 } from '../constants'
 
 import { boundStaticPageText } from './boundStaticPageText'
@@ -22,6 +23,7 @@ import {
   isRemoteStaticPageBase,
   resolveStaticPageBaseFolder,
 } from './resolveStaticPageScriptPath'
+import { isViteAppManifest } from './viteAppManifest'
 
 /** The facts a page shows before any server starts, as `codebook_status` lists them for one page. */
 export type StaticPageAppReadiness = {
@@ -62,16 +64,25 @@ const OTHER_ADAPTER_PACKAGES: ReadonlyArray<readonly [string, string]> = [
 const SCHEME_PATTERN = /^[a-z][a-z\d+.-]*:/i
 
 /**
- * Names the adapter whose app a folder is, from its `package.json`.
- * Called by {@link judgeStaticPage} and the discovery to keep a Next, Vite, react-scripts or Expo app out of this adapter.
+ * Names the adapter whose app a folder is, from its `package.json` and folder contents.
+ * Called by {@link judgeStaticPage} and {@link discoverStaticPages} to keep a Next, Vite, react-scripts or Expo app out of this adapter while keeping `vite-plus` exclusion strictly aligned with {@link isViteAppManifest}.
  * @param manifest - The parsed `package.json`, or `undefined` for a folder without one.
+ * @param folder - The folder's real path, checked for `index.html` when `vite-plus` is declared alone.
  * @returns The adapter name, or `undefined` for a folder no other adapter claims.
- * @example otherAdapterOfManifest({ devDependencies: { vite: '^8' } }) // => 'vite-dev'
+ * @example await otherAdapterOfManifest({ devDependencies: { vite: '^8' } }, '/repo') // => 'vite-dev'
  */
-export function otherAdapterOfManifest(manifest: unknown): string | undefined {
-  return OTHER_ADAPTER_PACKAGES.find(([packageName]) =>
+export async function otherAdapterOfManifest(
+  manifest: unknown,
+  folder: string,
+): Promise<string | undefined> {
+  const direct = OTHER_ADAPTER_PACKAGES.find(([packageName]) =>
     manifestDeclaresPackage(manifest, packageName),
   )?.[1]
+  if (direct !== undefined) return direct
+  // Delegate `vite-plus`-only classification to isViteAppManifest so static-page and vite-dev never disagree or form a circular refusal dead-zone.
+  if (!manifestDeclaresPackage(manifest, VITE_PLUS_PACKAGE_NAME))
+    return undefined
+  return (await isViteAppManifest(manifest, folder)) ? 'vite-dev' : undefined
 }
 
 /**
@@ -375,7 +386,7 @@ export async function judgeStaticPage(
   entryPath: string,
 ): Promise<StaticPageProblem | undefined> {
   const manifest = await readJsonInside(folder, 'package.json', z.unknown())
-  const adapter = otherAdapterOfManifest(manifest)
+  const adapter = await otherAdapterOfManifest(manifest, folder)
   if (adapter !== undefined) return { gap: 'not-a-static-page', adapter }
   const entry = staticPageEntryFile(entryPath)
   if (entry === undefined)

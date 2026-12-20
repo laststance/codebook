@@ -346,6 +346,11 @@ async function createLaunchServer(
  * @example
  * // node dist/viteLauncher.js '{"viteEntry":"/repo/node_modules/vite/dist/node/index.js","root":"/repo"}'
  */
+/** Reads a string `version` export from the imported Vite module, returning an empty string when absent or non-string so the parent reconciles it safely. */
+function readRuntimeViteVersion(vite: { version?: unknown }): string {
+  return typeof vite.version === 'string' ? vite.version : ''
+}
+
 async function run(): Promise<void> {
   // Taken before Vite or the project's config runs: a variable that appears or changes later was set by an env file or by the config, so its value is masked.
   const launchEnvironment: ReadonlyMap<string, string | undefined> = new Map(
@@ -393,7 +398,7 @@ async function run(): Promise<void> {
         ? { libraryBlockers: readLibraryBlockers(config, library.packageName) }
         : {}),
       facts: {
-        viteVersion: vite.version,
+        viteVersion: readRuntimeViteVersion(vite),
         root: config.root,
         base: config.base,
         cacheDir: config.cacheDir,

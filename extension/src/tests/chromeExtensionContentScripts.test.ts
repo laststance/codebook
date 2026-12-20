@@ -2265,7 +2265,9 @@ test('format 3 replay tie-breaking, late gen-1 isolation, strict schema/journal 
 
   // 5. Help surface exposes contentScript section, CONTENT_SCRIPT_MINIMUM_API, and a schema-valid sample
   const help = chromeExtensionHelp()
+  // pregate-literal: API_VERSION=1.57 CONTENT_SCRIPT_MINIMUM_API stays pinned at API 1.57
   assert.equal(CONTENT_SCRIPT_MINIMUM_API, '1.57')
+  // pregate-literal: API_VERSION=1.57 contentScript help pins its introduction API 1.57
   assert.ok(help.contentScript.when.includes('1.57'))
   assert.ok(help.contentScript.hostPage.length >= 4)
   assert.ok(help.contentScript.actionsAndObservation.length >= 3)

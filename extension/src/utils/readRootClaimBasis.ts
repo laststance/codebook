@@ -18,6 +18,10 @@ export type RootClaimBasis = {
   refusedEntries: string[]
   /** The root's own usable Vitest as `<package folder> <version>`; `undefined` when none is usable, and when the root has no config a claim could use, since then no claim is made whatever Vitest it holds. */
   vitest: string | undefined
+  /** Present when the root's Vitest resolved through `node_modules/vite-plus`, so switching between direct `vitest` and `vite-plus` is detected even when both point to the same package folder. */
+  vitestSource?: 'vite-plus'
+  /** Present when `vitest.mjs` resolves to another path than `<packageDirectory>/vitest.mjs` (for example a symlink swap), so program drift is detected. */
+  vitestProgram?: string
 }
 
 /**
@@ -73,11 +77,19 @@ export async function readRootClaimBasis(
         entries.configFiles.map((name) => configIdentity(root, name)),
       )
     : entries.configFiles
+  const defaultProgram =
+    vitest !== undefined
+      ? join(vitest.packageDirectory, 'vitest.mjs')
+      : undefined
   return {
     basis: {
       configFiles,
       refusedEntries: entries.refusedEntries,
       vitest: vitest && `${vitest.packageDirectory} ${vitest.version}`,
+      ...(vitest?.source === 'vite-plus' ? { vitestSource: 'vite-plus' } : {}),
+      ...(vitest !== undefined && vitest.program !== defaultProgram
+        ? { vitestProgram: vitest.program }
+        : {}),
     },
     entries,
     vitest,

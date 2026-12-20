@@ -452,9 +452,18 @@ export async function planNodeTestExecution(
     testFile,
     chosen.entries,
   )
+  const vitestRootReason = vitestRootReasonOf(root, chosen)
+  // In a configless workspace (`no-config`), the working directory stays at the repository root while package-local `vite-plus`/`vitest` above `testFile` is still resolved.
+  const vitestSearchDirectory =
+    vitestRootReason === 'no-config' ? dirname(testFile) : chosen.vitestRoot
   const vitest =
     chosen.rootVitest ??
-    (await requireOwnedVitest(root, chosen.vitestRoot, testFile))
+    (await requireOwnedVitest(
+      root,
+      chosen.vitestRoot,
+      testFile,
+      vitestSearchDirectory,
+    ))
   const filter = computeVitestFilter(
     root,
     chosen.vitestRoot,
@@ -468,7 +477,7 @@ export async function planNodeTestExecution(
     filter,
     summary: {
       vitestRoot: repositoryPosixPath(root, chosen.vitestRoot),
-      vitestRootReason: vitestRootReasonOf(root, chosen),
+      vitestRootReason,
       rootClaim: chosen.rootClaim,
       vitestConfigFiles: chosen.entries.configFiles,
       skippedConfigFiles: walk.skippedConfigFiles,

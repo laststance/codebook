@@ -630,6 +630,7 @@ test('codebook_status discovers packages and words their gaps without a private 
               ...ready,
               installed: false,
               supportedMajor: 8,
+              supportedMajors: [6, 7, 8],
               yarnPnp: false,
             },
             'react-scripts-dev': {

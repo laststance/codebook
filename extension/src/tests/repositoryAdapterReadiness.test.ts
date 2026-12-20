@@ -53,6 +53,7 @@ test('a Vite workspace reports vite-dev ready and next-dev-webpack missing Next'
   assert.equal(readiness['vite-dev'].version, '8.3.5')
   assert.equal(readiness['vite-dev'].supported, true)
   assert.equal(readiness['vite-dev'].supportedMajor, 8)
+  assert.deepEqual(readiness['vite-dev'].supportedMajors, [6, 7, 8])
   assert.equal(readiness['vite-dev'].enginesNode, '^20.19.0 || >=22.12.0')
   assert.equal(readiness['vite-dev'].nodeSatisfiesEngines, true)
   assert.deepEqual(readiness['vite-dev'].devScript, { form: 'accepted' })
@@ -98,7 +99,7 @@ test('a Vite workspace with an unsupported major and a refused script lists ever
   // Arrange
   const repository = await createViteRepository(context, {
     dev: 'SECRET_TOKEN=hunter2hunter2 vite --open && echo done',
-    viteVersion: '7.1.0',
+    viteVersion: '5.4.0',
     engines: '>=99.0.0',
   })
   // Act
@@ -119,7 +120,7 @@ test('a Vite workspace with an unsupported major and a refused script lists ever
   assert.equal(report.missing.length, 3)
   assert.equal(
     report.missing[0],
-    'Vite 7.1.0 is installed; Codebook supports Vite 8 only.',
+    'Vite 5.4.0 is installed; Codebook supports Vite 6, 7, 8 only.',
   )
   assert.ok(!JSON.stringify(report).includes('hunter2'))
 })

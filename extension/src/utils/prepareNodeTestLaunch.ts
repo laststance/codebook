@@ -1,6 +1,6 @@
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   NODE_TEST_EXCLUDED_FILE_LIMIT,
@@ -38,7 +38,11 @@ import {
 } from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { requireNodeTestTitles } from './requireNodeTestTitles'
-import { requireOwnedVitest, type OwnedVitest } from './requireOwnedVitest'
+import {
+  ownedVitestEntryPath,
+  requireOwnedVitest,
+  type OwnedVitest,
+} from './requireOwnedVitest'
 import { resolveNodeTestVitestRoot } from './resolveNodeTestVitestRoot'
 import { formatVitestProjectOption } from './vitestProjectOption'
 
@@ -226,15 +230,34 @@ async function verifyOwnedVitestUnchanged(
   testFile: string,
   plan: NodeTestExecutionPlan,
 ): Promise<OwnedVitest> {
-  const vitest = await requireOwnedVitest(root, plan.vitestRoot, testFile)
+  const searchDirectory =
+    plan.summary.vitestRootReason === 'no-config'
+      ? dirname(testFile)
+      : plan.vitestRoot
+  const vitest = await requireOwnedVitest(
+    root,
+    plan.vitestRoot,
+    testFile,
+    searchDirectory,
+  )
+  const currentSource = vitest.source ?? 'vitest'
+  const plannedSource = plan.vitest.source ?? 'vitest'
   if (
     vitest.packageDirectory !== plan.vitest.packageDirectory ||
-    vitest.version !== plan.vitest.version
+    vitest.version !== plan.vitest.version ||
+    vitest.directory !== plan.vitest.directory ||
+    currentSource !== plannedSource
   )
     throw changedPlanError(
       root,
       testFile,
-      `the Vitest for it is now ${repositoryPosixPath(root, vitest.directory)}/node_modules/vitest ${vitest.version}, not ${repositoryPosixPath(root, plan.vitest.directory)}/node_modules/vitest ${plan.vitest.version}`,
+      `the Vitest for it is now ${ownedVitestEntryPath(root, vitest.directory, currentSource)} ${vitest.version}, not ${ownedVitestEntryPath(root, plan.vitest.directory, plannedSource)} ${plan.vitest.version}`,
+    )
+  if (vitest.program !== plan.vitest.program)
+    throw changedPlanError(
+      root,
+      testFile,
+      `the Vitest program for ${ownedVitestEntryPath(root, vitest.directory, currentSource)} changed after planning`,
     )
   return vitest
 }
@@ -267,7 +290,11 @@ async function verifyRootClaimBasisUnchanged(
       testFile,
       'the Vitest or Vite config files at the repository root changed after the root claim was decided',
     )
-  if (basis.vitest !== plan.rootClaimBasis.vitest)
+  if (
+    basis.vitest !== plan.rootClaimBasis.vitest ||
+    basis.vitestSource !== plan.rootClaimBasis.vitestSource ||
+    basis.vitestProgram !== plan.rootClaimBasis.vitestProgram
+  )
     throw changedPlanError(
       root,
       testFile,

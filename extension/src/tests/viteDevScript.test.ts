@@ -129,8 +129,11 @@ test('refuses every other dev script form and names only grammar elements', () =
     ],
     ['SECRET=a$b vite', ['an assignment value with shell syntax ($)']],
     ['node server.js', ['the command word node']],
-    ['webpack serve', ['the command word … (the script must start with vite)']],
-    ['', ['an empty command (the script must start with vite)']],
+    [
+      'webpack serve',
+      ['the command word … (the script must start with vite or vp dev)'],
+    ],
+    ['', ['an empty command (the script must start with vite or vp dev)']],
   ]
   // Act
   const readings = refused.map(([script]) => parseViteDevScript(script))
