@@ -5,9 +5,9 @@ import {
 } from '../nextRefusals'
 import type { ConfiguredRuntimeView } from '../runtime'
 
-/** Recovery text for a `VITE_SETUP_DEADLINE` after a standalone custom Vite readiness request was sent, suppressing automatic retry advice while custom middleware side effects remain unknown. */
+/** Recovery text for a `VITE_SETUP_DEADLINE` after a standalone custom Vite readiness request was sent, suppressing automatic retry advice while custom middleware side effects remain unknown without claiming delivery on an unanswered request. */
 const VITE_CUSTOM_SETUP_DEADLINE_RECOVERY =
-  "Codebook's own readiness request for the entry path reached the custom Vite server before this deadline, so details.sideEffects is unknown, not none (details.readinessRequest holds the HTTP status, or outcome timeout when the deadline came before an answer). Ask the learner before any new start, and never start again unasked. Check resourcesReleased and cleanupError in the run resource to confirm the owned server stopped. See codebook://help/repository-browser#VITE_SETUP_DEADLINE."
+  "Codebook's own readiness request for the entry path was sent to the custom Vite server before this deadline (details.readinessRequest holds the HTTP status if the server answered, or outcome timeout/error when no answer came), so the request may have reached custom server middleware and details.sideEffects is unknown, not none. Ask the learner before any new start, and never start again unasked. Check resourcesReleased and cleanupError in the run resource to confirm the owned server stopped. See codebook://help/repository-browser#VITE_SETUP_DEADLINE."
 
 /**
  * Adds what Codebook's readiness request may have changed to the failure of a setup deadline that came after the request was sent: `details.sideEffects` `unknown`, `details.readinessRequest`, `details.router` `pages` once the entry resolved as a Pages route, and a recovery that asks the learner before another start.

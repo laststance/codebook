@@ -49,7 +49,7 @@ function packedBuildPhrase(
   return `the packed build of library ${library}${revision}`
 }
 
-/** Cause values a Vite `library-build-unmapped` refusal carries: the shared causes plus `unverified-transform` for direct unbuilt raw-JS modules whose served text could not be verified as a specifier-only Vite rewrite. */
+/** Cause values a Vite `library-build-unmapped` refusal carries: the shared causes plus `unverified-transform` for direct unbuilt raw-JS or unpacked SFC modules whose served text could not be verified (including split SFC sub-modules and citation-line-shifting Svelte dev `<style>` HMR inserts). */
 export type ViteLibraryBuildUnmappedCause =
   LibraryBuildUnmappedCause | 'unverified-transform'
 

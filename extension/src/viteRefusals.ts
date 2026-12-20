@@ -140,9 +140,9 @@ const VITE_SETUP_BROWSER_STATE_BY_STEP: Record<ViteSetupStep, string> = {
     'the browser Codebook opened was closed and no click was sent',
 }
 
-/** Recovery for a transport/stream failure after Codebook's own readiness GET reached a standalone custom Vite server (suppressing Next-specific wording and automatic retry). */
+/** Recovery for a transport/stream failure after Codebook's own readiness GET was sent toward a standalone custom Vite server (suppressing Next-specific wording and automatic retry without claiming delivery on an unanswered request). */
 export const VITE_CUSTOM_READINESS_FAILURE_RECOVERY =
-  "Codebook's own readiness request for the entry path reached the custom Vite server before this failure, so custom server middleware may already have run (details.sideEffects is unknown; details.readinessRequest holds the HTTP status or outcome). Ask the learner before starting another run, and check resourcesReleased and cleanupError in the run resource to confirm the owned server stopped."
+  "Codebook's own readiness request for the entry path was sent to the custom Vite server before this failure (details.readinessRequest holds the HTTP status if the server answered, or the outcome when no answer came), so the request may have reached custom server middleware (details.sideEffects is unknown). Ask the learner before starting another run, and check resourcesReleased and cleanupError in the run resource to confirm the owned server stopped."
 
 /**
  * Words the setup-deadline failure of a Vite run, naming the step it reached.

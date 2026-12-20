@@ -23,9 +23,10 @@ import {
   VITE_SETUP_STEPS,
   VITE_STOP_EXTENSIONS,
 } from '../constants'
-import { StudyError } from '../errors'
+import { ERROR_RECOVERY, StudyError } from '../errors'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import { createCommentPositionChecker } from '../utils/isCommentPosition'
+import { launchDevelopmentServer } from '../utils/launchDevelopmentServer'
 import { ReadinessEntryRecord } from '../utils/readinessEntryRecord'
 import {
   normalizeServedMap,
@@ -227,39 +228,67 @@ test('runtime SFC scanner preserves exact UTF-16 columns across same-line multi-
   assert.equal(extracted[0], '        const a = 1')
 })
 
-test('runtime SFC scanner handles Svelte 5 arrow/backtick/regex expressions, dotted/long tag names, <svelte:head>, Vue {{ ... }} interpolations, indented tags, src attributes, and HTML5 edge syntax', () => {
-  // Arrange: Svelte 5 inline arrow handler, backtick attribute, mustache regex/division, compound & >32-char tag names, <svelte:head>, empty HTML5 comments, and \r comment in mustache
+test('runtime SFC scanner handles Svelte 5 blocks/expressions, case-sensitive tags, nested styles, Vue custom blocks, static script attrs, bounded recursion, and self-closing edge syntax', () => {
+  // Arrange: Svelte 5 inline arrow handler, backtick attribute, mustache regex/division, `{#if}`/`{/if}`/`{#each}`/`{/each}`/`{:else if}`/`{@html}`/`c++ / 2`, compound & >32-char tag names, capitalized `<Script>`/`<Style>` components, `<svelte:head>` with `{#if}`, static `generics` attr, empty HTML5 comments, and \r comment in mustache
   const complexSvelte = [
-    '<!--><!---><script data-note="from src dir">',
+    '<!--><!---><script lang="ts" generics="T extends Record<string, \'{\'>" data-note="from src dir">',
     '  let html = ""',
-    '</script/>',
+    '  let count = 0',
+    '  const decoy = "</SCRIPT><style>p{}</style><script>"',
+    '  const decoySlash = "</script/>"',
+    '</script>',
     '<svelte:head>',
+    '  {#if count > 0}<title>Hi</title>{/if}',
     '  <style>body { margin: 0; }</style>',
     '  <script type="application/ld+json">{"a":1}</script>',
     '</svelte:head>',
+    '<Script>component</Script>',
+    '<Style>component</Style>',
     '<Dialog.Root label="<style>fake</style>">',
     "  <VeryLongComponentNameExceedingThirtyTwoChars title={`User's profile`} class=\"a {'<script>fake</script>'}\">",
-    "    <button onclick={() => (html = '<style>p{}</style>')}>",
-    "      {/}/.test(html) ? '<style>b</style>' : html.replace(/'/g, '')}",
-    '      {10 / 2}',
-    '    </button>',
+    '    {#if /[\'"]/.test(html)}',
+    "      <button onclick={() => { if (count > 0) /<script>/.test(html); html = '<style>p{}</style>' }}>",
+    "        {/}/.test(html) ? '<style>b</style>' : html.replace(/'/g, '')}",
+    '        {count++ / 2}',
+    '      </button>',
+    '    {:else if /}/.test("<style>")}',
+    '      {@html /}<script>/.source}',
+    '    {/if}',
+    '    {#each [1] as item}<span>{item}</span>{/each}',
     '  </VeryLongComponentNameExceedingThirtyTwoChars>',
     '</Dialog.Root>',
     '  <style>',
     '    button { color: green; }',
-    '  </style/>',
+    '  </style>',
+  ].join('\n')
+  const singleLineBlockBypass =
+    '<div>{#if ok}hi{/if}</div><style>p { color: red }</style><div>ok</div>}'
+  const nestedStyleSvelte = [
+    '<script>let a = 1</script>',
+    '<div><style>button { color: blue; }</style></div>',
   ].join('\n')
   const crMustacheComment =
     '<script>let a = 1</script>\r<p>{// cr comment\ra}</p>\r<style>p{}</style>'
-  const vueInterpolation = [
+  const vueWithCustomAndUnquoted = [
+    '<docs>',
+    'Use <script setup> in components.',
+    '</docs>',
+    '<i18n lang="json">',
+    '{"en": {"note": "see <style> docs"}}',
+    '</i18n>',
     '<template>',
+    '  <template v-if=ok/>',
     '  <span>{{ a < b ? "</template>" : /}}/.test(s) }}</span>',
+    '  <span>{{ count++ / 2 }}</span>',
     '</template>',
     '  <script setup lang="ts">',
     '    const a = 1',
     '  </script>',
   ].join('\n')
   const tightSrcAttr = '<script lang="ts"src="./ext.ts"></script>\n<p>x</p>'
+  const deepNestedTemplate = `<script>let x = 1</script>\n<p>{${'`${'.repeat(90)}1${'}`'.repeat(90)}}</p>`
+  const trailingWhitespaceStyle =
+    '<script>let a = 1</script>\n<style>\n  p { color: red }\n</style>   \n<p>{a}</p>\n'
 
   // Act
   const complexScan = scanRuntimeComponentBlocks(
@@ -269,21 +298,65 @@ test('runtime SFC scanner handles Svelte 5 arrow/backtick/regex expressions, dot
   const indentedStyleHit = resolveSfcStopRegion(
     complexSvelte,
     'src/Complex.SVELTE',
-    16,
+    27,
     1,
   )
+  const capitalStyleComponentHit = resolveSfcStopRegion(
+    complexSvelte,
+    'src/Complex.SVELTE',
+    13,
+    1,
+  )
+  const singleLineBypassHit = resolveSfcStopRegion(
+    singleLineBlockBypass,
+    'src/Bypass.svelte',
+    1,
+    38,
+  )
+  const nestedStyleScan = scanRuntimeComponentBlocks(
+    nestedStyleSvelte,
+    'src/NestedStyle.svelte',
+  )
+  const nestedStyleHmr = verifySvelteStyleHmrMatch({
+    retained: nestedStyleSvelte.replace('</style>', ' *{}</style>'),
+    sourceText: nestedStyleSvelte,
+    realPath: '/repo/src/NestedStyle.svelte',
+    citationRange: { startLine: 1, endLine: 1 },
+  })
+  const scriptStringDecoyHmr = verifySvelteStyleHmrMatch({
+    retained: complexSvelte.replace(
+      '</SCRIPT><style>p{}</style><script>',
+      '</SCRIPT><style>p{} *{}</style><script>',
+    ),
+    sourceText: complexSvelte,
+    realPath: '/repo/src/Complex.svelte',
+    citationRange: { startLine: 2, endLine: 2 },
+  })
   const crScan = scanRuntimeComponentBlocks(
     crMustacheComment,
     'src/CrComment.svelte',
   )
-  const vueScan = scanRuntimeComponentBlocks(vueInterpolation, 'src/Interp.VUE')
-  const indentedVueScriptHit = resolveSfcStopRegion(
-    vueInterpolation,
+  const vueScan = scanRuntimeComponentBlocks(
+    vueWithCustomAndUnquoted,
     'src/Interp.VUE',
-    4,
+  )
+  const indentedVueScriptHit = resolveSfcStopRegion(
+    vueWithCustomAndUnquoted,
+    'src/Interp.VUE',
+    12,
     1,
   )
   const tightSrcHit = resolveSfcStopRegion(tightSrcAttr, 'src/Tight.vue', 1, 10)
+  const deepNestedScan = scanRuntimeComponentBlocks(
+    deepNestedTemplate,
+    'src/Deep.svelte',
+  )
+  const trailingStyleWsHit = resolveSfcStopRegion(
+    trailingWhitespaceStyle,
+    'src/TrailWs.svelte',
+    4,
+    10,
+  )
 
   // Assert
   assert.equal(complexScan.ambiguous, false)
@@ -298,6 +371,21 @@ test('runtime SFC scanner handles Svelte 5 arrow/backtick/regex expressions, dot
     ],
   )
   assert.equal(indentedStyleHit.kind, 'style')
+  assert.equal(capitalStyleComponentHit.kind, 'template')
+  assert.equal(singleLineBypassHit.kind, 'style')
+  assert.equal(nestedStyleScan.ambiguous, false)
+  assert.deepEqual(
+    nestedStyleScan.blocks.map((block) => block.kind),
+    ['script'],
+  )
+  assert.deepEqual(nestedStyleHmr, {
+    kind: 'mismatch',
+    reason: 'unverified-transform',
+  })
+  assert.deepEqual(scriptStringDecoyHmr, {
+    kind: 'mismatch',
+    reason: 'unverified-transform',
+  })
   assert.equal(crScan.ambiguous, false)
   assert.deepEqual(
     crScan.blocks.map((block) => block.kind),
@@ -311,6 +399,8 @@ test('runtime SFC scanner handles Svelte 5 arrow/backtick/regex expressions, dot
   assert.equal(indentedVueScriptHit.kind, 'script')
   assert.equal(tightSrcHit.kind, 'ambiguous')
   assert.match(tightSrcHit.reason, /external <script src="\.\.\.">/)
+  assert.equal(deepNestedScan.ambiguous, true)
+  assert.equal(trailingStyleWsHit.kind, 'style')
 })
 
 test('Svelte dev <style> HMR verifier accepts exact 4-byte insertion at confirmed top-level </style> and rejects spoofed </style> inside <script> or shifted same-line executable code', async () => {
@@ -620,6 +710,16 @@ test('readViteServedModule seals direct .svelte with dev <style> HMR and .vue SF
     true,
   )
   assert.equal(
+    isUnsupportedSplitSfcModuleUrl(
+      '/dir%ZZ/Badge%2Evue?vue&type=script&lang.tsx',
+    ),
+    true,
+  )
+  assert.equal(
+    isVirtualSfcStyleRequest('/dir%ZZ/Card%2Evue?vue&type=style&index=0'),
+    true,
+  )
+  assert.equal(
     isUnsupportedSplitSfcModuleUrl('/Badge.VUE?vue&type=script'),
     true,
   )
@@ -740,7 +840,7 @@ test('workspace library sealing accepts direct unpacked .svelte HMR, rejects spl
     signal: new AbortController().signal,
   })
 
-  // Act 2: packed library MUST keep strict exact equality and reject ' *{}'
+  // Act 2: packed library MUST keep strict exact equality and reject ' *{}' end-to-end through sealViteLibraryStop
   const packedSelection = await selectViteLibraryCandidate({
     source: makeSource([svelteUrl]),
     stop: {
@@ -753,6 +853,66 @@ test('workspace library sealing accepts direct unpacked .svelte HMR, rejects spl
     appRoot,
     allowDirectSvelteHmr: false,
   })
+  await assert.rejects(
+    sealViteLibraryStop({
+      appRoot,
+      packageRootRelative: 'apps/demo',
+      library,
+      repositoryRoot: repoRoot,
+      source: {
+        path: 'packages/ui/src/Counter.svelte',
+        hash: sha256(svelteSource),
+        line: 2,
+        column: 3,
+      },
+      citationEndLine: 5,
+      ownedOrigin: origin,
+      moduleSource: makeSource([svelteUrl]),
+      signal: new AbortController().signal,
+      packed: { revision: 'abc1234' },
+    }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'VITE_SEAL_FAILED' &&
+      error.details?.reason === 'library-build-stale' &&
+      error.details?.sideEffects === 'partial',
+  )
+  // Act 2b: unpacked direct .svelte library whose citation intersects a same-line `</style><script>` shift is refused as `unverified-transform` through sealViteLibraryStop
+  const shiftedLibPath = join(libRoot, 'src', 'ShiftedLib.svelte')
+  const shiftedLibSource =
+    '<style>p { color: red; }</style><script>let m = 1</script>\n'
+  await writeFile(shiftedLibPath, shiftedLibSource, 'utf8')
+  const shiftedLibUrl = `${fsPrefix}${shiftedLibPath.replaceAll('\\', '/')}`
+  const shiftedLibServed = inlineSfcModule(
+    'export default function ShiftedLib() {}',
+    shiftedLibUrl,
+    shiftedLibSource.replace('</style>', ' *{}</style>'),
+    'AAAA',
+  )
+  servedMap[shiftedLibUrl] = shiftedLibServed
+  await assert.rejects(
+    sealViteLibraryStop({
+      appRoot,
+      packageRootRelative: 'apps/demo',
+      library,
+      repositoryRoot: repoRoot,
+      source: {
+        path: 'packages/ui/src/ShiftedLib.svelte',
+        hash: sha256(shiftedLibSource),
+        line: 1,
+        column: 41,
+      },
+      citationEndLine: 1,
+      ownedOrigin: origin,
+      moduleSource: makeSource([shiftedLibUrl]),
+      signal: new AbortController().signal,
+    }),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'VITE_SEAL_FAILED' &&
+      error.details?.reason === 'library-build-unmapped' &&
+      error.details?.cause === 'unverified-transform',
+  )
 
   // Act 3: split ?vue&type=script&lang.tsx MUST be rejected BEFORE exact-content shortcut
   const splitVueSelection = await selectViteLibraryCandidate({
@@ -1033,29 +1193,64 @@ test('Issue #479 follow-ups: debugger regex is not a comment, custom HTML readin
   assert.equal(checkCommentBlockOn(0, 9), true)
   assert.equal(checkCommentBlockOff(0, 9), true)
 
-  // Arrange & Act 2: custom HTML readiness observer records send + close on failure and suppresses automatic retry on VITE_SETUP_DEADLINE
+  // Arrange & Act 2: real launchDevelopmentServer.ready() observes custom HTML readiness GET, respects pre-send abort, and suppresses automatic retry on VITE_SETUP_DEADLINE
   const readinessEvents: Record<string, unknown>[] = []
   const record = new ReadinessEntryRecord(
     (detail) => readinessEvents.push(detail),
     () => 42,
   )
-  const origin = await startFixture(context, {
-    '/app': 'not html',
-  })
-  const customError = await verifyCustomHtmlEntry(
-    origin,
-    '/app',
-    new AbortController().signal,
-    undefined,
-    async (url, init) => {
-      record.observer.sent()
-      const response = await fetch(url, init)
-      record.observer.closed({ status: response.status })
-      return response
-    },
-  ).then(
+  const abortedRecord = new ReadinessEntryRecord(
     () => undefined,
-    (error: unknown) => error,
+    () => 43,
+  )
+  const probeServer = createServer()
+  await new Promise<void>((done) => probeServer.listen(0, '127.0.0.1', done))
+  const probeAddress = probeServer.address()
+  assert.ok(probeAddress && typeof probeAddress !== 'string')
+  const childPort = probeAddress.port
+  await new Promise<void>((done) => probeServer.close(() => done()))
+
+  const customChildScript = [
+    `const http = require('node:http');`,
+    `const s = http.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('not html'); });`,
+    `s.listen(${childPort}, '127.0.0.1', () => console.log('listening http://127.0.0.1:${childPort} '));`,
+  ].join(' ')
+  const app = launchDevelopmentServer(
+    tmpdir(),
+    process.execPath,
+    () => undefined,
+    false,
+    childPort,
+    {
+      name: 'Vite',
+      arguments: ['-e', customChildScript],
+      environment: { PATH: process.env.PATH },
+      requireHtmlEntry: () => true,
+    },
+  )
+  context.after(async () => {
+    await app.close()
+  })
+  const customError = await app
+    .ready(new AbortController().signal, '/app', record.observer)
+    .then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+  // Pre-aborted signal MUST reject before recording a fabricated readiness send
+  const preAborted = new AbortController()
+  preAborted.abort(new Error('pre-aborted'))
+  await assert.rejects(
+    app.ready(preAborted.signal, '/app', abortedRecord.observer),
+  )
+  // Also verify verifyCustomHtmlEntry directly on a non-HTML response
+  const directOrigin = await startFixture(context, { '/app': 'not html' })
+  await assert.rejects(
+    verifyCustomHtmlEntry(directOrigin, '/app', new AbortController().signal),
+    (error: unknown) =>
+      error instanceof StudyError &&
+      error.code === 'VITE_UNSUPPORTED' &&
+      error.details?.reason === 'custom-app-not-html',
   )
   const deadlineError = withSetupDeadlineSideEffects(
     new StudyError(
@@ -1071,29 +1266,51 @@ test('Issue #479 follow-ups: debugger regex is not a comment, custom HTML readin
 
   // Assert 2
   assert.ok(customError instanceof StudyError)
+  assert.equal(customError.code, 'VITE_UNSUPPORTED')
+  assert.equal(customError.details?.reason, 'custom-app-not-html')
   assert.equal(record.wasSent, true)
+  assert.equal(abortedRecord.wasSent, false)
   assert.equal(readinessEvents.length, 1)
   assert.equal(readinessEvents[0]!.status, 200)
   assert.equal(deadlineError.details?.sideEffects, 'unknown')
-  assert.equal(
-    viteSetupDeadlineSentence(
-      VITE_SETUP_STEPS.waitingForServer,
-      90_000,
-      true,
-    ).includes('Start a new run'),
+  const afterSentence = viteSetupDeadlineSentence(
+    VITE_SETUP_STEPS.waitingForServer,
+    90_000,
+    true,
+  )
+  const beforeSentence = viteSetupDeadlineSentence(
+    VITE_SETUP_STEPS.waitingForServer,
+    90_000,
     false,
   )
-  assert.equal(
-    viteSetupDeadlineText(
-      VITE_SETUP_STEPS.waitingForServer,
-      90_000,
-      true,
-    ).includes('Start a new run'),
-    false,
+  const afterText = viteSetupDeadlineText(
+    VITE_SETUP_STEPS.waitingForServer,
+    90_000,
+    true,
   )
+  assert.equal(afterSentence.includes('start again once'), false)
+  assert.equal(
+    afterSentence.includes('ask the learner before starting again'),
+    true,
+  )
+  assert.equal(afterSentence.includes('(details.sideEffects is unknown)'), true)
+  assert.equal(afterText.includes('start again once'), false)
+  assert.equal(
+    afterText.includes('ask the learner before starting again'),
+    true,
+  )
+  assert.equal(beforeSentence.includes('start again once'), true)
   assert.match(
     deadlineError.describe().recovery,
     /Ask the learner before any new start/i,
+  )
+  assert.match(
+    deadlineError.describe().recovery,
+    /may have reached custom server middleware/i,
+  )
+  assert.match(
+    ERROR_RECOVERY.VITE_SETUP_DEADLINE,
+    /details\.sideEffects is "unknown"/,
   )
 
   // Assert 3: CONTENT_TYPE_REPORT_LIMIT_CHARS shared constant caps reported header
@@ -1147,6 +1364,11 @@ test('API 1.60, bundled skill 1.1.6, help, protocol, configuredProfile, and READ
   assert.ok(readme.includes('updates to **1.1.6**'))
   assert.ok(skillEntry.includes('metadata:\n  version: "1.1.6"\n'))
   assert.ok(browserRef.includes('`.svelte` and `.vue` Single-File Component'))
+  assert.ok(
+    browserRef.includes(
+      'For `NEXT_SETUP_DEADLINE` (and `VITE_SETUP_DEADLINE` when `details.sideEffects` is `"unknown"`), relay the `recovery`',
+    ),
+  )
   assert.ok(
     browserRef.includes(
       'and read the help section of `details.reason` for the others.',

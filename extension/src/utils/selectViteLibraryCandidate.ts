@@ -75,7 +75,7 @@ type ModuleReading = {
   lacksContent: boolean
   /** Whether a named entry's `sourcesContent` differs from the checked-out file for a built or packed module. */
   differsFromDisk: boolean
-  /** Whether a direct raw-JS module (whose served real file equals the stop file) had an unverified source transformation. */
+  /** Whether a direct raw-JS or unpacked SFC module (whose served real file equals the stop file) had an unverified source transformation or split SFC sub-module form. */
   unverifiedDirectTransform: boolean
   /** Whether the module passed through launcher-verified ESM import-specifier rewrite matching. */
   verifiedImportRewrite: boolean
@@ -382,7 +382,7 @@ function judgeNamedReadings(
   // Row 8: a built or packed map carries other text than the file on disk.
   if (named.some((reading) => reading.differsFromDisk))
     return { kind: 'refused', facts: { reason: 'library-build-stale' } }
-  // Row 8b: a direct unbuilt raw-JS file had an unverified Vite transformation or citation-line import shift.
+  // Row 8b: a direct unbuilt raw-JS or unpacked SFC file had an unverified Vite transformation, split SFC sub-module, or citation-line import/HMR shift.
   if (named.some((reading) => reading.unverifiedDirectTransform))
     return unmappedLibrary('unverified-transform')
   const candidates = named.filter((reading) => reading.mapsLine)

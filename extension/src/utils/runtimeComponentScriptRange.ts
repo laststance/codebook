@@ -87,6 +87,37 @@ const EXPR_REGEX_PRECEDING_WORDS = new Set([
   'yield',
 ])
 
+/** Maximum nesting depth for mutually recursive JS template literals and `{...}` expressions before refusing as ambiguous (prevents stack overflow on adversarial input within the source byte limit). */
+const MAX_JS_EXPR_NESTING = 64
+
+/** Control-statement keywords whose parenthesized header `( ... )` allows a JS regex literal immediately after the closing `)`. */
+const EXPR_CONTROL_PAREN_WORDS = new Set(['if', 'while', 'with', 'for'])
+
+/** HTML void elements that never have a closing tag and therefore do not increase Svelte element nesting depth. */
+const HTML_VOID_ELEMENTS = new Set([
+  'area',
+  'base',
+  'br',
+  'col',
+  'embed',
+  'hr',
+  'img',
+  'input',
+  'link',
+  'meta',
+  'param',
+  'source',
+  'track',
+  'wbr',
+])
+
+/** Sticky matcher for Svelte template block closing tags (`{/if}`, `{/each}`, `{/await}`, `{/key}`, `{/snippet}`), distinct from leading regex expressions like `{/}/.test(x)`. */
+const SVELTE_CLOSING_BLOCK_TAG = /\{\s*\/(?:if|each|await|key|snippet)\s*\}/y
+
+/** Sticky matcher for Svelte template block/directive headers whose expression body starts with `regexAllowed: true`. */
+const SVELTE_OPENING_TAG_HEADER =
+  /\{\s*(?:#(?:if|each|await|key|snippet)|:(?:else\s+if|else|then|catch)|@(?:html|const|debug|render|attach))(?=[\s}])/y
+
 /** Reports whether a path has a Vite-supported SFC extension (`.svelte` or `.vue`, case-insensitive). */
 export function isViteSfcPath(path: string | undefined): boolean {
   if (!path) return false
@@ -131,29 +162,62 @@ function findHtmlCommentEnd(text: string, commentStart: number): number {
   return endComment === -1 ? -1 : endComment + 3
 }
 
-/** Advances past a JS quoted string or template literal (including nested `${...}` interpolations). Returns offset after closing quote or `-1` when unclosed. */
-function skipJsQuotedString(
+/** Advances past a single- or double-quoted JS string (rejecting unescaped newlines). Returns offset after closing quote or `-1` when unclosed. */
+function skipSimpleQuotedString(
   text: string,
   index: number,
-  quote: "'" | '"' | '`',
+  quote: "'" | '"',
 ): number {
   let i = index + 1
   while (i < text.length) {
-    const ch = text[i]
+    const ch = text[i]!
     if (ch === '\\') {
       i += 2
       continue
     }
-    if (quote === '`' && ch === '$' && text[i + 1] === '{') {
-      const afterSub = skipJsBraceExpression(text, i + 1)
-      if (afterSub === -1) return -1
-      i = afterSub
-      continue
-    }
+    if (ch === '\n' || ch === '\r') return -1
     if (ch === quote) return i + 1
     i += 1
   }
   return -1
+}
+
+/** Advances past a JS backtick template literal (including bounded nested `${...}` interpolations). Returns offset after closing backtick or `-1` when unclosed or over nesting cap. */
+function skipTemplateLiteral(
+  text: string,
+  index: number,
+  nestDepth: number,
+): number {
+  let i = index + 1
+  while (i < text.length) {
+    const ch = text[i]!
+    if (ch === '\\') {
+      i += 2
+      continue
+    }
+    if (ch === '$' && text[i + 1] === '{') {
+      if (nestDepth >= MAX_JS_EXPR_NESTING) return -1
+      const afterSub = skipBalancedJsExpr(text, i + 1, 'brace', nestDepth + 1)
+      if (afterSub === -1) return -1
+      i = afterSub
+      continue
+    }
+    if (ch === '`') return i + 1
+    i += 1
+  }
+  return -1
+}
+
+/** Advances past a JS quoted string or template literal. Returns offset after closing quote or `-1` when unclosed or over nesting cap. */
+function skipJsQuotedString(
+  text: string,
+  index: number,
+  quote: "'" | '"' | '`',
+  nestDepth: number,
+): number {
+  return quote === '`'
+    ? skipTemplateLiteral(text, index, nestDepth)
+    : skipSimpleQuotedString(text, index, quote)
 }
 
 /** Advances past a JS line or block comment starting at `index` (stopping line comments at `\r` or `\n`). Returns next offset, `index` when not a comment, or `-1` when unclosed. */
@@ -197,16 +261,17 @@ function skipJsRegexLiteral(text: string, slashIndex: number): number {
   return -1
 }
 
-/** Advances past one JS lexical atom (string, template literal, comment, or regex literal when `regexAllowed`). Returns next offset, `index` when not an atom, or `-1` when unclosed. */
+/** Advances past one JS lexical atom (string, template literal, comment, or regex literal when `regexAllowed`). Returns next offset, `undefined` when not an atom, or `next: -1` when unclosed. */
 function skipJsExprAtom(
   text: string,
   index: number,
   regexAllowed: boolean,
+  nestDepth: number,
 ): { next: number; allowsRegexAfter: boolean } | undefined {
   const ch = text[index]
   if (ch === "'" || ch === '"' || ch === '`')
     return {
-      next: skipJsQuotedString(text, index, ch),
+      next: skipJsQuotedString(text, index, ch, nestDepth),
       allowsRegexAfter: false,
     }
   if (ch !== '/') return undefined
@@ -217,103 +282,195 @@ function skipJsExprAtom(
   return { next: skipJsRegexLiteral(text, index), allowsRegexAfter: false }
 }
 
-/** Reads an identifier starting at `index` and returns its end offset and whether a regex literal may follow it. */
+/** Reads an identifier starting at `index` and returns its end offset, whether a regex literal may follow it, and whether it opens a control-header parenthesized condition. */
 function stepJsIdentifier(
   text: string,
   index: number,
   wasDot: boolean,
-): { end: number; allowsRegexAfter: boolean } {
+): {
+  end: number
+  allowsRegexAfter: boolean
+  isControlParenWord: boolean
+} {
   let end = index + 1
   while (end < text.length && /[$_\w]/.test(text[end]!)) end += 1
   const word = text.slice(index, end)
   return {
     end,
     allowsRegexAfter: !wasDot && EXPR_REGEX_PRECEDING_WORDS.has(word),
+    isControlParenWord: !wasDot && EXPR_CONTROL_PAREN_WORDS.has(word),
+  }
+}
+
+/** Mutable-free cursor state passed through {@link stepBalancedJsExpr}. */
+type BalancedExprState = {
+  i: number
+  depth: number
+  regexAllowed: boolean
+  pendingControlParen: boolean
+  parenStack: boolean[]
+}
+
+/** Updates lexical state for one punctuator token (`++`/`--`, `(`, `)`, or other single char) inside a JS expression. */
+function stepExprPunctuator(
+  text: string,
+  state: BalancedExprState,
+): BalancedExprState {
+  const ch = text[state.i]!
+  if (
+    (ch === '+' && text[state.i + 1] === '+') ||
+    (ch === '-' && text[state.i + 1] === '-')
+  )
+    return { ...state, i: state.i + 2, pendingControlParen: false }
+  if (ch === '(') {
+    state.parenStack.push(state.pendingControlParen)
+    return {
+      ...state,
+      i: state.i + 1,
+      regexAllowed: true,
+      pendingControlParen: false,
+    }
+  }
+  if (ch === ')')
+    return {
+      ...state,
+      i: state.i + 1,
+      regexAllowed: state.parenStack.pop() ?? false,
+      pendingControlParen: false,
+    }
+  return {
+    ...state,
+    i: state.i + 1,
+    regexAllowed: EXPR_REGEX_PRECEDING_CHARS.has(ch),
+    pendingControlParen: false,
   }
 }
 
 /** Updates regex-allowed lexical state for one non-atom token inside a JS expression. */
 function advanceExprToken(
   text: string,
-  i: number,
-  regexAllowed: boolean,
-): { next: number; regexAllowed: boolean } {
-  const ch = text[i]!
-  if (/\s/.test(ch)) return { next: i + 1, regexAllowed }
+  state: BalancedExprState,
+): BalancedExprState {
+  const ch = text[state.i]!
+  if (/\s/.test(ch)) return { ...state, i: state.i + 1 }
   if (/[A-Za-z_$]/.test(ch)) {
-    const prev = i > 0 ? text[i - 1] : ''
-    const ident = stepJsIdentifier(text, i, prev === '.')
-    return { next: ident.end, regexAllowed: ident.allowsRegexAfter }
+    const prev = state.i > 0 ? text[state.i - 1] : ''
+    const ident = stepJsIdentifier(text, state.i, prev === '.')
+    return {
+      ...state,
+      i: ident.end,
+      regexAllowed: ident.allowsRegexAfter,
+      pendingControlParen: ident.isControlParenWord,
+    }
   }
-  return {
-    next: i + 1,
-    regexAllowed: EXPR_REGEX_PRECEDING_CHARS.has(ch),
-  }
+  return stepExprPunctuator(text, state)
 }
 
 /** Steps one character inside {@link skipBalancedJsExpr}, returning either `{ done: offset }` when the expression closes/fails or the updated cursor state. */
 function stepBalancedJsExpr(
   text: string,
-  state: { i: number; depth: number; regexAllowed: boolean },
+  state: BalancedExprState,
   mode: 'brace' | 'vue',
-): { done: number } | { i: number; depth: number; regexAllowed: boolean } {
-  const atom = skipJsExprAtom(text, state.i, state.regexAllowed)
+  nestDepth: number,
+): { done: number } | BalancedExprState {
+  const atom = skipJsExprAtom(text, state.i, state.regexAllowed, nestDepth)
   if (atom)
     return atom.next === -1
       ? { done: -1 }
-      : {
-          i: atom.next,
-          depth: state.depth,
-          regexAllowed: atom.allowsRegexAfter,
-        }
+      : { ...state, i: atom.next, regexAllowed: atom.allowsRegexAfter }
   const ch = text[state.i]!
   if (ch === '{')
-    return { i: state.i + 1, depth: state.depth + 1, regexAllowed: true }
-  if (ch === '}') {
-    if (mode === 'vue' && state.depth === 0 && text[state.i + 1] === '}')
-      return { done: state.i + 2 }
-    if (mode === 'brace' && state.depth === 1) return { done: state.i + 1 }
     return {
+      ...state,
       i: state.i + 1,
-      depth: Math.max(0, state.depth - 1),
-      regexAllowed: false,
+      depth: state.depth + 1,
+      regexAllowed: true,
+      pendingControlParen: false,
     }
-  }
-  const stepped = advanceExprToken(text, state.i, state.regexAllowed)
+  if (ch === '}') return stepClosingBrace(text, state, mode)
+  return advanceExprToken(text, state)
+}
+
+/** Handles `}` inside {@link stepBalancedJsExpr}, closing the expression or decrementing nested brace depth. */
+function stepClosingBrace(
+  text: string,
+  state: BalancedExprState,
+  mode: 'brace' | 'vue',
+): { done: number } | BalancedExprState {
+  if (mode === 'vue' && state.depth === 0 && text[state.i + 1] === '}')
+    return { done: state.i + 2 }
+  if (mode === 'brace' && state.depth === 1) return { done: state.i + 1 }
   return {
-    i: stepped.next,
-    depth: state.depth,
-    regexAllowed: stepped.regexAllowed,
+    ...state,
+    i: state.i + 1,
+    depth: Math.max(0, state.depth - 1),
+    regexAllowed: false,
+    pendingControlParen: false,
   }
 }
 
-/** Advances past either a balanced `{...}` Svelte/template-literal expression (`mode === 'brace'`) or a Vue `{{ ... }}` mustache interpolation (`mode === 'vue'`), honoring strings, template literals, comments, regex literals, and nested `{}`. Returns offset after the closing delimiter or `-1` when unclosed. */
-function skipBalancedJsExpr(
+/** Advances past a balanced `{...}` expression or Vue `{{ ... }}` interpolation starting at `bodyStart` with initial `depth`. Returns offset after closing delimiter or `-1` when unclosed. */
+function scanBalancedJsExprBody(
   text: string,
-  openIndex: number,
+  bodyStart: number,
   mode: 'brace' | 'vue',
+  nestDepth: number,
 ): number {
-  let state = {
-    i: openIndex + (mode === 'brace' ? 1 : 2),
+  let state: BalancedExprState = {
+    i: bodyStart,
     depth: mode === 'brace' ? 1 : 0,
     regexAllowed: true,
+    pendingControlParen: false,
+    parenStack: [],
   }
   while (state.i < text.length) {
-    const next = stepBalancedJsExpr(text, state, mode)
+    const next = stepBalancedJsExpr(text, state, mode, nestDepth)
     if ('done' in next) return next.done
     state = next
   }
   return -1
 }
 
+/** Advances past either a balanced `{...}` Svelte/template-literal expression (`mode === 'brace'`) or a Vue `{{ ... }}` mustache interpolation (`mode === 'vue'`). Returns offset after the closing delimiter or `-1` when unclosed. */
+function skipBalancedJsExpr(
+  text: string,
+  openIndex: number,
+  mode: 'brace' | 'vue',
+  nestDepth = 0,
+): number {
+  return scanBalancedJsExprBody(
+    text,
+    openIndex + (mode === 'brace' ? 1 : 2),
+    mode,
+    nestDepth,
+  )
+}
+
 /** Advances past a balanced `{...}` JS expression starting at `{`. Returns offset after matching `}` or `-1` when unclosed. */
 function skipJsBraceExpression(text: string, openBrace: number): number {
-  return skipBalancedJsExpr(text, openBrace, 'brace')
+  return skipBalancedJsExpr(text, openBrace, 'brace', 0)
+}
+
+/** Advances past a Svelte markup `{...}` tag, recognizing closing block tags (`{/if}`, `{/each}`, `{/await}`, `{/key}`, `{/snippet}`) and opening block/directive headers (`{#if`, `{:else if`, `{#each`, `{@html`, …) before JS expression scanning so leading `/` in closing tags or regex literals after headers parse accurately. */
+function skipSvelteTemplateTag(text: string, openBrace: number): number {
+  SVELTE_CLOSING_BLOCK_TAG.lastIndex = openBrace
+  const closeMatch = SVELTE_CLOSING_BLOCK_TAG.exec(text)
+  if (closeMatch) return closeMatch.index + closeMatch[0].length
+  SVELTE_OPENING_TAG_HEADER.lastIndex = openBrace
+  const headerMatch = SVELTE_OPENING_TAG_HEADER.exec(text)
+  if (headerMatch)
+    return scanBalancedJsExprBody(
+      text,
+      headerMatch.index + headerMatch[0].length,
+      'brace',
+      0,
+    )
+  return skipBalancedJsExpr(text, openBrace, 'brace', 0)
 }
 
 /** Advances past a Vue `{{ ... }}` mustache interpolation starting at `{{`. Returns offset after `}}` or `-1` when unclosed. */
 function skipVueInterpolation(text: string, openMustache: number): number {
-  return skipBalancedJsExpr(text, openMustache, 'vue')
+  return skipBalancedJsExpr(text, openMustache, 'vue', 0)
 }
 
 /** Advances past a single- or double-quoted HTML/SFC attribute value starting at `quoteIndex`; honors Svelte `{...}` interpolations inside quoted values when `isSvelte` is true. Returns offset after closing quote or `-1` when unclosed. */
@@ -345,14 +502,18 @@ function skipWhitespace(text: string, from: number): number {
   return i
 }
 
-/** Scans an unquoted HTML/SFC attribute value starting at `start`, honoring embedded Svelte `{...}` expressions. Returns next offset or `-1` when unclosed. */
+/** Scans an unquoted HTML/SFC attribute value starting at `start`, honoring embedded Svelte `{...}` expressions and stopping before `/>`. Returns next offset or `-1` when unclosed. */
 function skipUnquotedAttrValue(
   text: string,
   start: number,
   isSvelte: boolean,
 ): number {
   let i = start
-  while (i < text.length && !/[\s>]/.test(text[i]!)) {
+  while (
+    i < text.length &&
+    !/[\s>]/.test(text[i]!) &&
+    !(text[i] === '/' && text[i + 1] === '>')
+  ) {
     if (isSvelte && text[i] === '{') {
       const after = skipJsBraceExpression(text, i)
       if (after === -1) return -1
@@ -417,6 +578,7 @@ function scanOpeningTag(
   while (i < text.length) {
     const ch = text[i]!
     if (/\s/.test(ch)) {
+      lastWasSlash = false
       i += 1
       continue
     }
@@ -435,23 +597,30 @@ function scanOpeningTag(
   return undefined
 }
 
-/** Finds the exact literal closing `</script>` or `</style>` tag per HTML5 / Svelte / Vue raw-text rules. */
+/** Escapes regex metacharacters in a tag name for raw closing-tag lookup. */
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Finds the exact case-sensitive closing `</script>`, `</style>`, or custom Vue block tag (`</tagName>` with optional whitespace before `>`), matching Svelte 5 and Vue 3 SFC parser rules so `</SCRIPT>` or `</script/>` inside JS strings never terminate a block early. */
 function findRawClosingTag(
   text: string,
   fromOffset: number,
-  tagName: 'script' | 'style',
+  tagName: string,
 ): { closeStart: number; closeEnd: number } | undefined {
   const pattern =
     tagName === 'script'
-      ? /<\/script(?:[\s/][^>]*)?>/gi
-      : /<\/style(?:[\s/][^>]*)?>/gi
+      ? /<\/script\s*>/g
+      : tagName === 'style'
+        ? /<\/style\s*>/g
+        : new RegExp(`</${escapeRegex(tagName)}\\s*>`, 'g')
   pattern.lastIndex = fromOffset
   const match = pattern.exec(text)
   if (!match) return undefined
   return { closeStart: match.index, closeEnd: match.index + match[0].length }
 }
 
-/** Reads an ASCII/compound tag name (`div`, `Dialog.Root`, `svelte:head`, long component names) immediately after `<` or `</`. */
+/** Reads an ASCII/compound tag name (`div`, `Dialog.Root`, `svelte:head`, `Script`, long component names) immediately after `<` or `</`, preserving exact original case so capitalized components like `<Script>`/`<Style>` are never mistaken for lowercase SFC `<script>`/`<style>` blocks. */
 function readTagName(
   text: string,
   start: number,
@@ -464,7 +633,7 @@ function readTagName(
   const next = text[end]
   if (next !== undefined && next !== '>' && next !== '/' && !/\s/.test(next))
     return undefined
-  return { name: match[0].toLowerCase(), end }
+  return { name: match[0], end }
 }
 
 /** Inspects one `<...>` tag at `index` inside a Vue `<template>` block and returns its end offset and `<template>` depth delta, or `undefined` when unclosed. */
@@ -556,7 +725,7 @@ function skipSvelteHeadBlock(text: string, afterOpenTag: number): number {
     const nextBrace = text.indexOf('{', i)
     if (nextLt === -1) return -1
     if (nextBrace !== -1 && nextBrace < nextLt) {
-      const after = skipJsBraceExpression(text, nextBrace)
+      const after = skipSvelteTemplateTag(text, nextBrace)
       if (after === -1) return -1
       i = after
       continue
@@ -651,7 +820,26 @@ function scanHtmlComment(
     : { nextIndex: endComment }
 }
 
-/** Skips a paired container block (`<template>` in Vue or `<svelte:head>` in Svelte) if `tagName` matches, returning `undefined` when not a container block. */
+/** Skips a Vue top-level `<template>` or custom raw block (`<docs>`, `<i18n>`, `<route>`, …), returning `undefined` for `<script>` and `<style>`. */
+function skipVueTopLevelContainer(
+  sourceText: string,
+  tagName: string,
+  afterOpenTag: number,
+): { nextIndex: number } | { ambiguousReason: string } | undefined {
+  if (tagName === 'template') {
+    const after = skipVueTemplateBlock(sourceText, afterOpenTag)
+    return after === -1
+      ? { ambiguousReason: 'unclosed <template> block' }
+      : { nextIndex: after }
+  }
+  if (tagName === 'script' || tagName === 'style') return undefined
+  const close = findRawClosingTag(sourceText, afterOpenTag, tagName)
+  return close
+    ? { nextIndex: close.closeEnd }
+    : { ambiguousReason: `unclosed <${tagName}> block` }
+}
+
+/** Skips a paired container block (`<template>` or custom top-level raw blocks such as `<docs>`/`<i18n>`/`<route>` in Vue, or `<svelte:head>` in Svelte), returning `undefined` when not a skipped container. */
 function skipPairedContainerElement(
   sourceText: string,
   tagName: string,
@@ -659,76 +847,141 @@ function skipPairedContainerElement(
   isVue: boolean,
 ): { nextIndex: number } | { ambiguousReason: string } | undefined {
   if (scanned.selfClosing) return undefined
-  if (isVue && tagName === 'template') {
-    const after = skipVueTemplateBlock(sourceText, scanned.end)
-    return after === -1
-      ? { ambiguousReason: 'unclosed <template> block' }
-      : { nextIndex: after }
-  }
-  if (!isVue && tagName === 'svelte:head') {
-    const after = skipSvelteHeadBlock(sourceText, scanned.end)
-    return after === -1
-      ? { ambiguousReason: 'unclosed <svelte:head> block' }
-      : { nextIndex: after }
-  }
-  return undefined
+  if (isVue) return skipVueTopLevelContainer(sourceText, tagName, scanned.end)
+  if (tagName !== 'svelte:head') return undefined
+  const after = skipSvelteHeadBlock(sourceText, scanned.end)
+  return after === -1
+    ? { ambiguousReason: 'unclosed <svelte:head> block' }
+    : { nextIndex: after }
 }
 
-/** Handles a parsed opening top-level tag (`<template>`, `<svelte:head>`, `<script>`, `<style>`, or ordinary HTML element). */
+/** Result of stepping one top-level or nested tag during {@link scanRuntimeComponentBlocks}. */
+type TopLevelTagStep =
+  { nextIndex: number; elementDepthDelta: number } | { ambiguousReason: string }
+
+/** Handles a parsed opening element, recording `<script>`/`<style>` only at root element depth (`elementDepth === 0`) and skipping nested Svelte `<script>`/`<style>` raw bodies so nested markup styles never qualify as root component blocks. */
 function scanTopLevelOpeningElement(
   sourceText: string,
   i: number,
   tagName: string,
   scanned: { end: number; selfClosing: boolean; hasSrcAttr: boolean },
   isVue: boolean,
+  elementDepth: number,
   lineStarts: readonly number[],
   blocks: RuntimeSfcBlock[],
-): { nextIndex: number } | { ambiguousReason: string } {
+): TopLevelTagStep {
   const skippedContainer = skipPairedContainerElement(
     sourceText,
     tagName,
     scanned,
     isVue,
   )
-  if (skippedContainer) return skippedContainer
+  if (skippedContainer)
+    return 'ambiguousReason' in skippedContainer
+      ? skippedContainer
+      : { nextIndex: skippedContainer.nextIndex, elementDepthDelta: 0 }
   if (tagName === 'script' || tagName === 'style')
-    return scanSfcRawBlock(sourceText, i, tagName, scanned, lineStarts, blocks)
-  return { nextIndex: scanned.end }
+    return scanOpeningScriptOrStyle(
+      sourceText,
+      i,
+      tagName,
+      scanned,
+      elementDepth,
+      lineStarts,
+      blocks,
+    )
+  const opensElement =
+    !isVue &&
+    !scanned.selfClosing &&
+    !HTML_VOID_ELEMENTS.has(tagName.toLowerCase())
+  return { nextIndex: scanned.end, elementDepthDelta: opensElement ? 1 : 0 }
 }
 
-/** Advances one top-level HTML/SFC tag at `i` (`sourceText[i] === '<'`), pushing any `<script>` or `<style>` block or returning an ambiguity reason. */
+/** Records a root-level `<script>`/`<style>` block or skips a nested Svelte `<script>`/`<style>` raw body without recording it as a top-level SFC block. */
+function scanOpeningScriptOrStyle(
+  sourceText: string,
+  i: number,
+  tagName: 'script' | 'style',
+  scanned: { end: number; selfClosing: boolean; hasSrcAttr: boolean },
+  elementDepth: number,
+  lineStarts: readonly number[],
+  blocks: RuntimeSfcBlock[],
+): TopLevelTagStep {
+  if (elementDepth === 0) {
+    const recorded = scanSfcRawBlock(
+      sourceText,
+      i,
+      tagName,
+      scanned,
+      lineStarts,
+      blocks,
+    )
+    return 'ambiguousReason' in recorded
+      ? recorded
+      : { nextIndex: recorded.nextIndex, elementDepthDelta: 0 }
+  }
+  if (scanned.selfClosing)
+    return { nextIndex: scanned.end, elementDepthDelta: 0 }
+  const close = findRawClosingTag(sourceText, scanned.end, tagName)
+  return close
+    ? { nextIndex: close.closeEnd, elementDepthDelta: 0 }
+    : { ambiguousReason: `unclosed <${tagName}> block` }
+}
+
+/** Handles a closing HTML/SFC tag at `i`, flagging stray root-level `</script>`/`</style>` and updating Svelte element nesting depth. */
+function scanClosingTag(
+  tagName: string,
+  end: number,
+  isVue: boolean,
+  elementDepth: number,
+): TopLevelTagStep {
+  if (elementDepth === 0 && (tagName === 'script' || tagName === 'style'))
+    return { ambiguousReason: `stray closing </${tagName}> tag` }
+  const closesElement =
+    !isVue && elementDepth > 0 && !HTML_VOID_ELEMENTS.has(tagName.toLowerCase())
+  return { nextIndex: end, elementDepthDelta: closesElement ? -1 : 0 }
+}
+
+/** Advances one HTML/SFC tag at `i` (`sourceText[i] === '<'`), pushing root-level `<script>` or `<style>` blocks, tracking Svelte element nesting depth, or returning an ambiguity reason. */
 function scanTopLevelTag(
   sourceText: string,
   i: number,
   isVue: boolean,
+  elementDepth: number,
   lineStarts: readonly number[],
   blocks: RuntimeSfcBlock[],
-): { nextIndex: number } | { ambiguousReason: string } {
-  if (sourceText.startsWith('<!--', i)) return scanHtmlComment(sourceText, i)
+): TopLevelTagStep {
+  if (sourceText.startsWith('<!--', i)) {
+    const comment = scanHtmlComment(sourceText, i)
+    return 'ambiguousReason' in comment
+      ? comment
+      : { nextIndex: comment.nextIndex, elementDepthDelta: 0 }
+  }
   const closing = sourceText[i + 1] === '/'
   const tag = readTagName(sourceText, closing ? i + 2 : i + 1)
-  if (!tag) return { nextIndex: i + 1 }
-  const scanned = scanOpeningTag(sourceText, tag.end, !isVue)
+  if (!tag) return { nextIndex: i + 1, elementDepthDelta: 0 }
+  // Top-level `<script>`/`<style>` attributes (such as Svelte 5 `generics="T extends Record<string, '{'>"`) are static HTML attributes, not Svelte JS expressions.
+  const allowSvelteAttrExpr =
+    !isVue && tag.name !== 'script' && tag.name !== 'style'
+  const scanned = scanOpeningTag(sourceText, tag.end, allowSvelteAttrExpr)
   if (!scanned) return { ambiguousReason: `unclosed <${tag.name}> tag` }
-  if (closing)
-    return tag.name === 'script' || tag.name === 'style'
-      ? { ambiguousReason: `stray closing </${tag.name}> tag` }
-      : { nextIndex: scanned.end }
+  if (closing) return scanClosingTag(tag.name, scanned.end, isVue, elementDepth)
   return scanTopLevelOpeningElement(
     sourceText,
     i,
     tag.name,
     scanned,
     isVue,
+    elementDepth,
     lineStarts,
     blocks,
   )
 }
 
 /**
- * Scans top-level `<script>` and `<style>` blocks of a `.svelte` or `.vue` file with strict HTML5/SFC raw-text closing rules and exact 1-based line + UTF-16 column boundaries.
+ * Scans top-level `<script>` and `<style>` blocks of a `.svelte` or `.vue` file with strict SFC raw-text closing rules and exact 1-based line + UTF-16 column boundaries.
  *
- * Why it exists: runtime breakpoint containment and Svelte HMR `<style>` verification need exact physical line/column bounds and must never let `// </script>` swallow markup or let `<script>` strings, Svelte attribute/mustache expressions, or `<svelte:head><style>` spoof top-level blocks.
+ * Why it exists: runtime breakpoint containment and Svelte HMR `<style>` verification need exact physical line/column bounds and must never let `// </script>` swallow markup or let `<script>` strings, Svelte attribute/mustache expressions, nested `<div><style>`, Vue custom blocks, or `<svelte:head><style>` spoof top-level blocks.
  *
  * @param sourceText - Exact UTF-16 source text from disk.
  * @param sourcePath - Workspace-relative or absolute path whose extension selects `.svelte` vs `.vue` scanning.
@@ -746,11 +999,12 @@ export function scanRuntimeComponentBlocks(
   if (!isVue && !isSvelte) return { blocks: [], ambiguous: false }
   const lineStarts = computeLineStarts(sourceText)
   const blocks: RuntimeSfcBlock[] = []
+  let elementDepth = 0
   let i = 0
   while (i < sourceText.length) {
     const ch = sourceText[i]
     if (isSvelte && ch === '{') {
-      const after = skipJsBraceExpression(sourceText, i)
+      const after = skipSvelteTemplateTag(sourceText, i)
       if (after === -1)
         return { blocks, ambiguous: true, reason: 'unclosed Svelte expression' }
       i = after
@@ -760,9 +1014,17 @@ export function scanRuntimeComponentBlocks(
       i += 1
       continue
     }
-    const step = scanTopLevelTag(sourceText, i, isVue, lineStarts, blocks)
+    const step = scanTopLevelTag(
+      sourceText,
+      i,
+      isVue,
+      elementDepth,
+      lineStarts,
+      blocks,
+    )
     if ('ambiguousReason' in step)
       return { blocks, ambiguous: true, reason: step.ambiguousReason }
+    elementDepth = Math.max(0, elementDepth + step.elementDepthDelta)
     i = step.nextIndex
   }
   return { blocks, ambiguous: false }
@@ -903,6 +1165,27 @@ function resolveLineTagHit(
   return undefined
 }
 
+/** Classifies a line that contains only `<script>`/`<style>` tag spans and whitespace when the declared column landed outside the tag span (such as trailing whitespace after `</style>` or whitespace between sibling blocks). */
+function classifyBlockOnlyLine(
+  lineBlocks: readonly RuntimeSfcBlock[],
+  line: number,
+): SfcDeclaredRegionOutcome {
+  if (lineBlocks.length > 1)
+    return {
+      kind: 'ambiguous',
+      reason: `multiple top-level SFC blocks share line ${line}; declare a column inside one block or place each block on its own line`,
+    }
+  const block = lineBlocks[0]!
+  if (block.kind === 'style') return { kind: 'style', block }
+  if (block.hasSrcAttr)
+    return {
+      kind: 'ambiguous',
+      reason:
+        'external <script src="..."> blocks are not sealed inline; declare the stop in the referenced script file instead',
+    }
+  return { kind: 'script', block }
+}
+
 /**
  * Classifies a declared stop's 1-based `(line, column)` within a `.svelte` or `.vue` file.
  *
@@ -932,27 +1215,20 @@ export function resolveSfcStopRegion(
   const contentHit = scanned.blocks.find((block) =>
     isPositionInBlockContent(block, line, column),
   )
-  if (contentHit) {
-    if (contentHit.kind === 'style') return { kind: 'style', block: contentHit }
-    if (contentHit.hasSrcAttr)
-      return {
-        kind: 'ambiguous',
-        reason:
-          'external <script src="..."> blocks are not sealed inline; declare the stop in the referenced script file instead',
-      }
-    return { kind: 'script', block: contentHit }
-  }
+  if (contentHit) return classifyBlockOnlyLine([contentHit], line)
   const sourceLines = preSplitLines ?? sourceText.split(/\r\n|\r|\n/)
+  const lineText = sourceLines[line - 1] ?? ''
   const lineBlocks = scanned.blocks.filter(
     (block) => line >= block.tagStartLine && line <= block.tagEndLine,
   )
-  const tagHit = resolveLineTagHit(
-    lineBlocks,
-    sourceLines[line - 1] ?? '',
-    line,
-    column,
-  )
-  if (!tagHit)
+  const tagHit = resolveLineTagHit(lineBlocks, lineText, line, column)
+  if (!tagHit) {
+    if (
+      lineBlocks.length > 0 &&
+      stripForbiddenSpansOnLine(lineText, line, scanned.blocks).trim()
+        .length === 0
+    )
+      return classifyBlockOnlyLine(lineBlocks, line)
     return {
       kind: 'template',
       forbiddenBlocks: scanned.blocks,
@@ -961,19 +1237,9 @@ export function resolveSfcStopRegion(
         scanned.blocks,
       ),
     }
+  }
   if (tagHit.kind === 'style') return { kind: 'style', block: tagHit }
-  if (lineBlocks.length > 1)
-    return {
-      kind: 'ambiguous',
-      reason: `multiple top-level SFC blocks share line ${line}; declare a column inside one block or place each block on its own line`,
-    }
-  if (tagHit.hasSrcAttr)
-    return {
-      kind: 'ambiguous',
-      reason:
-        'external <script src="..."> blocks are not sealed inline; declare the stop in the referenced script file instead',
-    }
-  return { kind: 'script', block: tagHit }
+  return classifyBlockOnlyLine(lineBlocks, line)
 }
 
 /** Returns the script-content slice of one 1-based physical line inside `block`, space-padded to preserve UTF-16 column offsets. */

@@ -4,13 +4,18 @@ import { VITE_SFC_EXTENSIONS } from '../constants'
 
 import { nonCacheViteQueryPairs } from './stripViteCacheQuery'
 
-/** Decodes percent-encoded path segments safely, falling back to raw pathname on malformed `%` escapes. */
+/** Decodes percent-encoded path segments independently, leaving any malformed `%` segment raw without disabling decoding of later segments such as the filename extension. */
 function safeDecodePathname(pathname: string): string {
-  try {
-    return decodeURIComponent(pathname)
-  } catch {
-    return pathname
-  }
+  return pathname
+    .split('/')
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment)
+      } catch {
+        return segment
+      }
+    })
+    .join('/')
 }
 
 /** Parses pathname and non-cache query pairs from an owned Vite URL or module path without ever throwing on malformed URLs. */

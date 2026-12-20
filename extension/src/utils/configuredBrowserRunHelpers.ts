@@ -6,10 +6,7 @@ import type { ApiSealCode } from '../apiSealRefusals'
 import type { apiServerDeclarationSchema } from '../apiServerDeclarationSchema'
 import type { ApiRequestFact } from '../configuredStudySchemas'
 import { REPOSITORY_PATH_LIMIT_CHARS } from '../constants'
-import {
-  type OwnedRepositoryBreakpoint,
-  verifiedLineSchema,
-} from '../ownedRepositoryBreakpoint'
+import type { OwnedRepositoryBreakpoint } from '../ownedRepositoryBreakpoint'
 import type { BundleSource } from '../repositoryBundle'
 import {
   configuredDomFailureSchema,
@@ -335,6 +332,21 @@ export const bindingReceiptSchema = z.object({
   source: z
     .object({ path: z.string().max(REPOSITORY_PATH_LIMIT_CHARS).optional() })
     .optional(),
+})
+/** A verified adapter breakpoint that names its whole position; anything less cannot say where the breakpoint is. An editor's answer may lack the column and is read with {@link verifiedLineSchema}; {@link ConfiguredBrowserRun} names a browser binding it completed by this schema's type. */
+export const verifiedPlaceSchema = z.object({
+  verified: z.literal(true),
+  line: z.number().int(),
+  column: z.number().int(),
+})
+/**
+ * A verified adapter breakpoint as an editor answers it for `vscode.DebugSession.getDebugProtocolBreakpoint`: always its line, its column only when the editor kept it.
+ * VS Code and Cursor remove the column from the adapter's `changed` news about a breakpoint that has no column of its own, and a breakpoint the extension API adds at character 0 has none: every stop requested at column 1 is answered without a column once the adapter sent news about it. {@link ConfiguredBrowserRun} reads a binding with this schema and takes the missing column from the adapter's own report (`OwnedRepositoryBreakpoint.reportedPlace`).
+ * @example
+ * verifiedLineSchema.safeParse({ id: 0, verified: true, line: 32 }).success // => true
+ */
+export const verifiedLineSchema = verifiedPlaceSchema.extend({
+  column: z.number().int().optional(),
 })
 export const pausedServerBindingSchema = verifiedLineSchema.extend({
   id: z.number().int(),

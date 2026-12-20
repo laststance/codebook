@@ -1172,6 +1172,13 @@ export async function nativeParticipantsHarness(
           performance: { now: manualClock.now },
         }
       : {},
+    {
+      // Load the extracted Next adapter in the same context so its workspace, port, launch, and bundle reads share this harness's stubs.
+      './nextDevWebpackAdapter': resolve(
+        __dirname,
+        '../../nextDevWebpackAdapter.js',
+      ),
+    },
   )
   run = owned = new module.ConfiguredBrowserRun({
     directory: join(repository.directory, '.runtime'),

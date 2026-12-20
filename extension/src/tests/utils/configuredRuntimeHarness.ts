@@ -3101,6 +3101,13 @@ export async function configuredRuntimeHarness(
       // The run reads the test's own Date, so a test that mocks Date.now steps the wall clock the run reads too.
       ...(options.sharedDate ? { Date } : {}),
     },
+    {
+      // Load the extracted Next adapter in the same context so its workspace, port, launch, and bundle reads share this harness's stubs.
+      './nextDevWebpackAdapter': resolve(
+        __dirname,
+        '../../nextDevWebpackAdapter.js',
+      ),
+    },
   )
   run = owned = new runtimeModule.ConfiguredBrowserRun({
     directory: join(repository.directory, '.runtime'),

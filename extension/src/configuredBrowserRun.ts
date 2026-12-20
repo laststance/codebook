@@ -3293,6 +3293,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.evidence.record('run.saved-session-released')
   }
 
+  /** Returns the readiness observer when the server may execute project code during entry readiness (Next or custom Vite servers). */
+  private readinessObserverFor(adapter: DevelopmentServerAdapter) {
+    return adapter.name === 'next-dev-webpack' || this.viteCustomAppType
+      ? this.readiness.observer
+      : undefined
+  }
+
   /**
    * Proves the owned server ready by the check that fits the run, and refuses to open the saved session on an origin that is not loopback.
    * Called by {@link prepareOwned}: a Pages-capable workspace takes the structured entry check (sign-in aware for a version 3 run with `signInPaths`), a version 3 Next run with `signInPaths` in an App-only workspace the sign-in aware one, every other run today's readiness.
@@ -3303,13 +3310,6 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * @throws The readiness failures; `SIGN_IN_ORIGIN_REFUSED` for a saved run on another origin.
    * @example const ownedOrigin = await this.proveServerReady(adapter, false, 3000) // 'http://127.0.0.1:3000'
    */
-  /** Returns the readiness observer when the server may execute project code during entry readiness (Next or custom Vite servers). */
-  private readinessObserverFor(adapter: DevelopmentServerAdapter) {
-    return adapter.name === 'next-dev-webpack' || this.viteCustomAppType
-      ? this.readiness.observer
-      : undefined
-  }
-
   private async proveServerReady(
     adapter: DevelopmentServerAdapter,
     hasPagesFolder: boolean,
@@ -9554,8 +9554,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     line: number,
   ): Promise<void> {
     const citation = this.citationOf(stop)
-    // A parsed module can be asked at once; a line before the requested one or after the citation is refused whatever the debugger lists.
-    if (stop.script || line <= stop.armed.line || line > citation.endLine)
+    // A parsed module can be asked at once; a line before the requested one or after the citation (or SFC `<script>` block) is refused whatever the debugger lists.
+    if (
+      stop.script ||
+      line <= stop.armed.line ||
+      line > effectiveSfcCitationEndLine(citation.endLine, stop.sfcRegion)
+    )
       return
     await waitUntil(
       () => stop.script,
