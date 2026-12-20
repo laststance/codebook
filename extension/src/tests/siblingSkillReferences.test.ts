@@ -130,6 +130,10 @@ async function loadSkillDeployment(overrides: {
     const helpersPath = resolve(__dirname, '../utils/skillReferenceHelpers.js')
     const atomicWritePath = resolve(__dirname, '../utils/atomicPrivateWrite.js')
     const atomicBytesPath = resolve(__dirname, '../utils/atomicPrivateBytes.js')
+    const openNoFollowPath = resolve(
+      __dirname,
+      '../utils/openWithoutFollowing.js',
+    )
     sameContext['./utils/skillReferenceSetup'] = setupPath
     sameContext['./utils/skillReferenceRemoval'] = removalPath
     sameContext['./utils/skillReferenceHelpers'] = helpersPath
@@ -137,6 +141,8 @@ async function loadSkillDeployment(overrides: {
     sameContext['./utils/atomicPrivateWrite'] = atomicWritePath
     sameContext['./atomicPrivateWrite'] = atomicWritePath
     sameContext['./atomicPrivateBytes'] = atomicBytesPath
+    sameContext['./utils/openWithoutFollowing'] = openNoFollowPath
+    sameContext['./openWithoutFollowing'] = openNoFollowPath
   }
   return loadModule<typeof CursorSkillModule>(
     resolve(__dirname, '../cursorSkillDeployment.js'),
@@ -2117,5 +2123,73 @@ test('enforces ship Pass 1 hardening across cross-profile stages, removal rename
       await readFile(deployedDeepwiki),
       await readFile(join(paths.sourceDirectory, 'references', 'deepwiki.md')),
     )
+  }
+
+  // 6. Rollback finishes restoring readable sibling references even when one displaced file fails with a non-unopened read error (EIO)
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const origDeepwiki = await readFile(
+      join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+      'utf8',
+    )
+    await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      '# New deepwiki for EIO test\n',
+      'utf8',
+    )
+    // Crash right before publishing SKILL.md so both SKILL.md and deepwiki.md are displaced
+    const crashMod = await loadSkillDeployment({
+      fs: crashableFs({
+        onLink: (_existing, newPath) => newPath === paths.cursorTargetPath,
+      }),
+    })
+    await assert.rejects(
+      crashMod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+    // Now simulate EIO when reading the displaced SKILL.md during recovery -> deepwiki.md MUST still be restored while pending.json stays!
+    const displacedSkillName = (await readdir(paths.cursorSkillDir)).find(
+      (name) => name.startsWith('.codebook-displaced-'),
+    )
+    assert.ok(displacedSkillName)
+    const displacedSkillPath = join(paths.cursorSkillDir, displacedSkillName)
+    const eioMod = await loadSkillDeployment({
+      fs: {
+        async open(target, flags, mode) {
+          if (String(target) === displacedSkillPath)
+            throw Object.assign(new Error('simulated EIO on displaced SKILL'), {
+              code: 'EIO',
+            })
+          return fileSystem.open(target, flags, mode)
+        },
+      },
+    })
+    await assert.rejects(
+      eioMod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /simulated EIO on displaced SKILL/,
+    )
+    // Readable sibling reference MUST already be restored, and pending.json MUST remain!
+    assert.equal(
+      await readFile(
+        join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+        'utf8',
+      ),
+      origDeepwiki,
+    )
+    assert.ok(await lstat(join(paths.cursorStorageDir, 'pending.json')))
   }
 })

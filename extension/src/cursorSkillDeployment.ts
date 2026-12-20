@@ -3081,6 +3081,43 @@ function skillStoragePaths(
   }
 }
 
+/** Reconciles unrecorded stage files for `destination` using safe managed targets and packaged digests. */
+async function cleanOrphanStagesForDestination(
+  destination: VerifiedSkillDestination,
+  receipt: SkillReceipt | undefined,
+  packaged: PackagedSkillBundle,
+): Promise<void> {
+  const managedTargets = await safeManagedStageTargets(
+    destination,
+    receipt,
+    packaged,
+  )
+  const packagedDigests = new Set([
+    packaged.sha256,
+    ...packaged.references.map((ref) => ref.sha256),
+  ])
+  await removeUnrecordedStages(
+    destination.workingParent,
+    managedTargets,
+    packagedDigests,
+  )
+}
+
+/** Verifies ownership and cleans orphan stages in order: owned setups clean stages before inspecting edited `SKILL.md`, while unreceipted setups verify the destination is absent or empty before touching any stages so another profile's active stages stay untouched. */
+async function prepareSetupEntryAndCleanStages(
+  destination: VerifiedSkillDestination,
+  receipt: SkillReceipt | undefined,
+  packaged: PackagedSkillBundle,
+): ReturnType<typeof readOwnedEntryForSetup> {
+  if (receipt) {
+    await cleanOrphanStagesForDestination(destination, receipt, packaged)
+    return readOwnedEntryForSetup(destination, receipt)
+  }
+  const current = await readOwnedEntryForSetup(destination, receipt)
+  await cleanOrphanStagesForDestination(destination, receipt, packaged)
+  return current
+}
+
 async function deploySkill(
   extensionPath: string,
   storageRoot: string,
@@ -3150,26 +3187,11 @@ async function deploySkill(
       homeRoot,
       initialDestination,
     )
-    // Skip orphan stage cleanup when this profile has no receipt and codebook/ already exists so an unowned profile never deletes the owning profile's active stage files.
-    const mayCleanOrphanStages =
-      Boolean(receipt) || !(await inspectedPath(destination.workingDirectory))
-    if (mayCleanOrphanStages) {
-      const managedTargets = await safeManagedStageTargets(
-        destination,
-        receipt,
-        packaged,
-      )
-      const packagedDigests = new Set([
-        packaged.sha256,
-        ...packaged.references.map((ref) => ref.sha256),
-      ])
-      await removeUnrecordedStages(
-        destination.workingParent,
-        managedTargets,
-        packagedDigests,
-      )
-    }
-    const current = await readOwnedEntryForSetup(destination, receipt)
+    const current = await prepareSetupEntryAndCleanStages(
+      destination,
+      receipt,
+      packaged,
+    )
     const txDestination = toTransactionDestination(
       destination,
       receiptDirectory,

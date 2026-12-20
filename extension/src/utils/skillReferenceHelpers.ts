@@ -79,7 +79,7 @@ export type PackagedSkillBundle = {
 
 /** Unresolved restoration or conflict collected while rolling back a multi-file transaction. */
 export type UnresolvedRollbackItem = {
-  kind: 'refused-link' | 'kept' | 'retire-failed' | 'unopened'
+  kind: 'refused-link' | 'kept' | 'retire-failed' | 'read-failed' | 'unopened'
   relativePath: string
   livePath: string
   displacedPath: string
@@ -662,6 +662,78 @@ export async function cleanOwnedStageFile(
       if (systemErrorCode(error) !== 'ENOENT') throw error
     })
   }
+}
+
+/** Verifies `displacedPath` matches `expected` during rollback, pushing `'unopened'` or `'read-failed'` on failure so independent sibling rollbacks still complete before propagating. */
+export async function tryMatchesDisplacedIdentity(params: {
+  relativePath: string
+  livePath: string
+  displacedPath: string
+  expected: OwnedFileIdentity
+  limit: number | undefined
+  commandToRunAgain: string
+  runtime: Pick<
+    SkillTransactionRuntime,
+    'hostLabel' | 'inspectedPath' | 'lookAtFile' | 'sha256'
+  >
+  unresolved: UnresolvedRollbackItem[]
+}): Promise<boolean | undefined> {
+  const {
+    relativePath,
+    livePath,
+    displacedPath,
+    expected,
+    limit,
+    commandToRunAgain,
+    runtime,
+    unresolved,
+  } = params
+  try {
+    return await matchesOwnedBoundedFile(
+      displacedPath,
+      expected,
+      limit,
+      runtime,
+    )
+  } catch (error) {
+    if (unopenedFileCode(error)) {
+      unresolved.push({
+        kind: 'unopened',
+        relativePath,
+        livePath,
+        displacedPath,
+        reason: describeUnopenedMovedFile(
+          `The ${runtime.hostLabel} skill`,
+          livePath,
+          displacedPath,
+          commandToRunAgain,
+        ),
+        cause: error,
+      })
+    } else {
+      unresolved.push({
+        kind: 'read-failed',
+        relativePath,
+        livePath,
+        displacedPath,
+        reason: error instanceof Error ? error.message : String(error),
+        cause: error,
+      })
+    }
+    return undefined
+  }
+}
+
+/** Formats a single `'retire-failed'` or `'read-failed'` rollback item with `wayOut`, or returns `undefined` for other shapes. */
+export function singleFailedRollbackError(
+  unresolved: readonly UnresolvedRollbackItem[],
+  wayOut: string,
+): Error | undefined {
+  if (unresolved.length !== 1) return undefined
+  const first = unresolved[0]!
+  if (first.kind !== 'retire-failed' && first.kind !== 'read-failed')
+    return undefined
+  return new Error(`${first.reason}${wayOut}`, { cause: first.cause })
 }
 
 /**

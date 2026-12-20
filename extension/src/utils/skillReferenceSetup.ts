@@ -26,6 +26,8 @@ import {
   removePartialPublication,
   restoreDisplacedFileSafely,
   retireDisplacedManagedFile,
+  singleFailedRollbackError,
+  tryMatchesDisplacedIdentity,
   undoMoveOfChangedManagedFile,
   type PackagedSkillBundle,
   type SkillReceiptRecord,
@@ -537,8 +539,8 @@ function previousReadLimitFor(
   )
 }
 
-/** Checks whether a staged path currently holds Codebook's own staged bytes (so it is never mislabeled as a foreign file). */
-async function isOwnStageFile(
+/** Checks whether a staged path is confirmed to hold foreign bytes (returning `false` for own stages and for unreadable stages so diagnostics never mislabel an unreadable own stage). */
+async function isForeignStageForDiagnostic(
   op: Extract<SetupFileOperation, { kind: 'add' | 'restore' | 'replace' }>,
   stagedPath: string,
   pending: PendingSkillV2,
@@ -550,10 +552,10 @@ async function isOwnStageFile(
     runtime.skillReferenceMaxBytes,
   )
   try {
-    return await matchesOwnedBoundedFile(stagedPath, op.next, limit, runtime)
+    return !(await matchesOwnedBoundedFile(stagedPath, op.next, limit, runtime))
   } catch (error) {
-    // Never mislabel an unreadable own stage file as a foreign file.
-    return Boolean(unopenedFileCode(error))
+    // Never mislabel an unreadable stage as a foreign file in diagnostic messages.
+    return !unopenedFileCode(error)
   }
 }
 
@@ -574,7 +576,8 @@ async function setupRecordWayOut(
       continue
     const { stagedPath } = operationPathsOf(destination, pending.sameVolume, op)
     if (!stagedPath || !(await runtime.inspectedPath(stagedPath))) continue
-    if (await isOwnStageFile(op, stagedPath, pending, runtime)) continue
+    if (!(await isForeignStageForDiagnostic(op, stagedPath, pending, runtime)))
+      continue
     lingering.push(stagedPath)
   }
   if (lingering.length === 0) return wayOut
@@ -710,45 +713,6 @@ type DisplacedTargetRollbackParams = {
   unresolved: UnresolvedRollbackItem[]
 }
 
-/** Checks whether `displacedPath` still matches `previous`, recording an `'unopened'` item on unopened-file errors and rethrowing system errors. */
-async function tryMatchesPreviousDisplaced(
-  params: DisplacedTargetRollbackParams,
-): Promise<boolean | undefined> {
-  const {
-    relativePath,
-    livePath,
-    displacedPath,
-    previous,
-    limit,
-    runtime,
-    unresolved,
-  } = params
-  try {
-    return await matchesOwnedBoundedFile(
-      displacedPath,
-      previous,
-      limit,
-      runtime,
-    )
-  } catch (error) {
-    if (!unopenedFileCode(error)) throw error
-    unresolved.push({
-      kind: 'unopened',
-      relativePath,
-      livePath,
-      displacedPath,
-      reason: describeUnopenedMovedFile(
-        `The ${runtime.hostLabel} skill`,
-        livePath,
-        displacedPath,
-        SET_UP_AI_CHAT_COMMAND,
-      ),
-      cause: error,
-    })
-    return undefined
-  }
-}
-
 /** Retires `displacedPath` while `livePath` holds a distinct file, recording `'retire-failed'` (or `'unopened'`) instead of aborting rollback. */
 async function retireOrKeepDisplacedTarget(
   params: DisplacedTargetRollbackParams,
@@ -854,7 +818,16 @@ async function rollbackDisplacedTarget(
     unresolved,
   } = params
   if (!(await runtime.inspectedPath(displacedPath))) return
-  const displacedMatchesPrevious = await tryMatchesPreviousDisplaced(params)
+  const displacedMatchesPrevious = await tryMatchesDisplacedIdentity({
+    relativePath,
+    livePath,
+    displacedPath,
+    expected: previous,
+    limit,
+    commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
+    runtime,
+    unresolved,
+  })
   if (displacedMatchesPrevious === undefined) return
   if (!displacedMatchesPrevious) {
     await undoChangedDisplacedTarget(params)
@@ -1050,8 +1023,8 @@ async function buildUnresolvedSetupError(
     runtime,
     keepStagePaths,
   )
-  if (unresolved.length === 1 && first.kind === 'retire-failed')
-    return new Error(`${first.reason}${wayOut}`, { cause: first.cause })
+  const directFailure = singleFailedRollbackError(unresolved, wayOut)
+  if (directFailure) return directFailure
   if (unresolved.length === 1 && first.kind === 'kept') {
     return new Error(
       `${runtime.hostLabel} skill changed during an interrupted setup: ${first.livePath}. Codebook preserved it and its recovery record. The file Codebook had moved away is kept as ${first.displacedPath}.${wayOut}`,
@@ -1207,15 +1180,9 @@ export async function recoverSetupTransactionV2(
     runtime,
   )
   const skillReceipt = await runtime.readSkillReceipt(SET_UP_AI_CHAT_COMMAND)
-  const isFreshAfterReset =
-    !skillReceipt &&
-    !pending.previousSkill &&
-    !pending.previousReferencesTransactionId
-  const referencesReceipt = isFreshAfterReset
-    ? await runtime
-        .readReferencesReceipt(SET_UP_AI_CHAT_COMMAND)
-        .catch(() => undefined)
-    : await runtime.readReferencesReceipt(SET_UP_AI_CHAT_COMMAND)
+  const referencesReceipt = await runtime.readReferencesReceipt(
+    SET_UP_AI_CHAT_COMMAND,
+  )
   const isCommitted =
     skillReceipt?.transactionId === pending.transactionId ||
     referencesReceipt?.transactionId === pending.transactionId
@@ -1539,7 +1506,7 @@ async function prepareAndRecordPendingSetup(params: {
   return pending
 }
 
-/** Cleans stages, newly created empty directories, and `pending.json` when target directory preparation fails before any live file was moved or published (never touching `livePath`). */
+/** Cleans strictly verified own stages, newly created empty directories, and `pending.json` when target directory preparation fails before any live file was moved or published (never touching `livePath` and never deleting unreadable or altered stages). */
 async function cleanupPreMutationSetup(
   pending: PendingSkillV2,
   destination: TransactionDestination,
@@ -1553,14 +1520,34 @@ async function cleanupPreMutationSetup(
       { kind: 'add' | 'restore' | 'replace' }
     > => op.kind === 'add' || op.kind === 'restore' || op.kind === 'replace',
   )
+  let anyStageLeft = false
   for (const op of stagedOps) {
     const { stagedPath } = operationPathsOf(destination, pending.sameVolume, op)
-    if (!stagedPath) continue
-    if (await isOwnStageFile(op, stagedPath, pending, runtime))
-      await runtime.fs.unlink(stagedPath).catch(() => undefined)
+    if (!stagedPath || !(await runtime.inspectedPath(stagedPath))) continue
+    const limit = boundedReadLimitFor(
+      op.path,
+      pending.referenceMaxBytes,
+      runtime.skillReferenceMaxBytes,
+    )
+    const verifiedOwn = await matchesOwnedBoundedFile(
+      stagedPath,
+      op.next,
+      limit,
+      runtime,
+    ).catch(() => false)
+    if (!verifiedOwn) {
+      anyStageLeft = true
+      continue
+    }
+    const unlinked = await runtime.fs
+      .unlink(stagedPath)
+      .then(() => true)
+      .catch((error: unknown) => systemErrorCode(error) === 'ENOENT')
+    if (!unlinked) anyStageLeft = true
   }
   await removeCreatedEmptyDirectories(pending, destination, runtime)
-  await runtime.fs.unlink(destination.pendingPath).catch(() => undefined)
+  if (!anyStageLeft)
+    await runtime.fs.unlink(destination.pendingPath).catch(() => undefined)
 }
 
 /**

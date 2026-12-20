@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { CURSOR_SKILL_RECEIPT_LIMIT_BYTES } from '../constants'
 
 import { atomicPrivateWrite } from './atomicPrivateWrite'
-import { describeUnopenedMovedFile } from './describeUnopenedMovedFile'
 import { isSameFileId } from './isSameFileId'
 import {
   assertJournalReferencesDirectory,
@@ -16,6 +15,8 @@ import {
   removeEmptyManagedDirectory,
   restoreDisplacedFileSafely,
   retireDisplacedManagedFile,
+  singleFailedRollbackError,
+  tryMatchesDisplacedIdentity,
   undoMoveOfChangedManagedFile,
   type SkillFileSystemOps,
   type SkillReceiptRecord,
@@ -38,7 +39,6 @@ import {
 } from './skillReferenceRecords'
 import { startOverBy } from './startOverBy'
 import { systemErrorCode } from './systemErrorCode'
-import { unopenedFileCode } from './unopenedFileCode'
 
 /** Verified present owned file slated for removal. */
 type PlannedRemovalTarget = {
@@ -263,31 +263,17 @@ async function restoreOneDisplacedRemovalOp(params: {
     pending.referencesMaxBytes,
     runtime.skillReferenceMaxBytes,
   )
-  let isOwned: boolean
-  try {
-    isOwned = await matchesOwnedBoundedFile(
-      displacedPath,
-      op.owner,
-      limit,
-      runtime,
-    )
-  } catch (error) {
-    if (!unopenedFileCode(error)) throw error
-    unresolved.push({
-      kind: 'unopened',
-      relativePath: op.path,
-      livePath,
-      displacedPath,
-      reason: describeUnopenedMovedFile(
-        `The ${runtime.hostLabel} skill`,
-        livePath,
-        displacedPath,
-        commandToRunAgain,
-      ),
-      cause: error,
-    })
-    return
-  }
+  const isOwned = await tryMatchesDisplacedIdentity({
+    relativePath: op.path,
+    livePath,
+    displacedPath,
+    expected: op.owner,
+    limit,
+    commandToRunAgain,
+    runtime,
+    unresolved,
+  })
+  if (isOwned === undefined) return
   if (isOwned && !(await runtime.inspectedPath(livePath))) {
     const restored = await restoreDisplacedFileSafely(
       op.path,
@@ -365,8 +351,8 @@ function unresolvedRemovalError(
     )
   if (unresolved.length === 1 && first.kind === 'unopened')
     return new Error(first.reason, { cause: first.cause })
-  if (unresolved.length === 1 && first.kind === 'retire-failed')
-    return new Error(`${first.reason}${wayOut}`, { cause: first.cause })
+  const directFailure = singleFailedRollbackError(unresolved, wayOut)
+  if (directFailure) return directFailure
   if (unresolved.length === 1 && first.kind === 'refused-link')
     return first.code
       ? new Error(
