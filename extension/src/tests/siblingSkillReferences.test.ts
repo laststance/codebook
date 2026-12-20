@@ -1448,6 +1448,7 @@ test(
     const realRefsDir = join(dotfilesClaude, 'skills', 'codebook', 'references')
     const decoyDir = join(paths.homeRoot, 'decoy-refs')
     await mkdir(decoyDir, { recursive: true })
+    // not cleanup: removes the real references/ directory so a symlink takes its place in Act 4
     await rm(realRefsDir, { recursive: true, force: true })
     await symlink(decoyDir, realRefsDir)
     await assert.rejects(
@@ -1902,6 +1903,7 @@ test('enforces OCR hardening across partial-publication race, recovery symlink c
     const refsDir = join(paths.cursorSkillDir, 'references')
     const decoyDir = join(paths.homeRoot, 'decoy-recovery-refs')
     await mkdir(decoyDir, { recursive: true })
+    // not cleanup: removes references/ after the crash so recovery encounters a symlinked directory
     await rm(refsDir, { recursive: true, force: true })
     await symlink(decoyDir, refsDir)
     await assert.rejects(
@@ -2011,6 +2013,7 @@ test('enforces ship Pass 1 hardening across cross-profile stages, removal rename
       paths.homeRoot,
     )
     await unlink(join(paths.cursorStorageDir, 'receipt.json'))
+    // not cleanup: removes the deployed skill folder in Arrange to simulate a deleted installation
     await rm(paths.cursorSkillDir, { recursive: true, force: true })
     const mod = await loadSkillDeployment({
       fs: crashableFs({
