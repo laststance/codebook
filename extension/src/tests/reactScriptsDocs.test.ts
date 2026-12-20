@@ -163,7 +163,7 @@ test('the bundled skill routes a Create React App app to react-scripts-dev behin
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.4"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.5"\n'))
   for (const phrase of [
     'goes to the `react-scripts-dev` adapter of the `repository-browser` profile',
     '`reactScriptsQuickStart`',

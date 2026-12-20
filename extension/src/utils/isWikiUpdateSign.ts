@@ -13,10 +13,11 @@ type Command = { words: string[]; operator: string }
 type WikiUpdateSignCandidate =
   { kind: 'document'; path: string } | { kind: 'command'; commandLine: string }
 
-/** The places an update's own steps name: the Wiki's output folder and the folder of the bundled Codebook skill. */
+/** The places an update's own steps name: the Wiki's output folder, the folder of the bundled Codebook skill, and optional verified managed user-skill `SKILL.md` / `references/deepwiki.md` paths. */
 export type WikiUpdatePlaces = {
   outputDirectory: string
   skillDirectory: string
+  managedSkillDocumentPaths?: readonly string[]
 }
 
 /** How paths are compared on a platform: the separator between folder names, and the form in which two spellings of one path are equal. */
@@ -445,7 +446,11 @@ function isUpdateDocument(
   return (
     isInside(document, output, rules.separator) ||
     document.startsWith(output + WIKI_PUBLISH_STAGE_INFIX) ||
-    isInside(document, rules.fold(places.skillDirectory), rules.separator)
+    isInside(document, rules.fold(places.skillDirectory), rules.separator) ||
+    (places.managedSkillDocumentPaths?.some((managedPath) =>
+      namesPath(path, managedPath, rules),
+    ) ??
+      false)
   )
 }
 

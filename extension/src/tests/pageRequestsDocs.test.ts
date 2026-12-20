@@ -500,9 +500,9 @@ test('the README describes the pageRequests fact, what the chat says with it, an
 
 // pregate-literal: API_VERSION=1.48 the card names the live fact's minimum API, 1.48, which stays after the current API moved on
 // pregate-literal: API_VERSION=1.49 names API 1.49, the API that added this pageRequests rule, which stays 1.49 after the current API moved on
-// Value: protects=the build serves MCP API 1.59; its 1.49 history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.1.4 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
+// Value: protects=the build serves MCP API 1.59; its 1.49 history entry (newest first) says a saved study keeps each pause's pageRequests as format 26 and the replay shows it, and that from 1.49 both request facts (pageRequests.requests[].path and apiRequest.path) keep a path only exactly as sent in plain characters and read /[masked] otherwise, never in part, with apiRequest reading the URL with its fragment (Cycle 0167 ship review, third pass: an MCP client written for 1.48 reads /[masked] where it read an escaped path), while the live fact's own minimum stays API 1.48, the bundled skill is version 1.1.5 and the README names both as current; fails_when=API_VERSION, PAGE_REQUESTS_MINIMUM_API, the 1.49 history entry, its path-rule sentence or its place above 1.48, the skill's metadata version or the README's current-API and skill-version sentences name another value; no_claim=the value of any older pin (each docs test pins the version it reads)
 // pregate-literal: API_VERSION=1.48 the title names the live fact's minimum API, 1.48
-test('the build, the bundled skill and the README name MCP API 1.59 and skill 1.1.4 as current, and the live fact keeps its 1.48 minimum', async () => {
+test('the build, the bundled skill and the README name MCP API 1.59 and skill 1.1.5 as current, and the live fact keeps its 1.48 minimum', async () => {
   // Arrange
   const skill = await readBundledSkillFile('SKILL.md')
   const readme = await readPackaged('README.md')
@@ -529,11 +529,11 @@ test('the build, the bundled skill and the README name MCP API 1.59 and skill 1.
   assert.ok(entry149 < entry148)
   assert.ok(pathRuleSentence > entry149)
   assert.ok(pathRuleSentence < entry148)
-  assert.ok(skill.includes('metadata:\n  version: "1.1.4"\n'))
+  assert.ok(skill.includes('metadata:\n  version: "1.1.5"\n'))
   assert.ok(
     readme.includes(
       'with **MCP API 1.59** (`codebook_status` reports the installed build). API 1.59 is additive:',
     ),
   )
-  assert.ok(readme.includes('updates to **1.1.4**'))
+  assert.ok(readme.includes('updates to **1.1.5**'))
 })

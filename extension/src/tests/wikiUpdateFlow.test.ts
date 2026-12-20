@@ -4702,3 +4702,53 @@ test(
     }
   },
 )
+
+// Value: protects=VS Code Wiki hand-off boundedness and cancellation during managed-skill document path pre-check; fails_when=closing/cancelling while verifiedManagedSkillWikiDocumentPaths stalls still opens VS Code Chat or hangs, or a slow pre-check blocks chat hand-off past WIKI_CHAT_SESSION_START_TIMEOUT_MS; why_new=Cycle 0189 CodeRabbit PR #482 Minor finding in handOffVsCodeWikiRun; seam=openWikiWindow + readManagedSkillDocumentPaths stub
+test(
+  'VS Code Wiki hand-off cancels cleanly without opening chat when aborted during managed-skill path inspection, and falls back to empty paths when inspection exceeds its timeout',
+  { timeout: 15_000 },
+  async () => {
+    // 1. Window close (abort) during pending verifiedManagedSkillWikiDocumentPaths finishes cancelled and never opens Chat
+    let releaseStalledCheck = (): void => {}
+    let startedCheck = (): void => {}
+    const checkStarted = new Promise<void>((resolve) => {
+      startedCheck = resolve
+    })
+    const cancelledWindow = await openWikiWindow({
+      readManagedSkillDocumentPaths: () => {
+        startedCheck()
+        return new Promise<readonly string[]>((resolve) => {
+          releaseStalledCheck = (): void => resolve([])
+        })
+      },
+    })
+    try {
+      const clickPromise = cancelledWindow.clickUpdate()
+      await checkStarted
+      await cancelledWindow.close()
+      await clickPromise
+      assert.equal(cancelledWindow.chatRequests.length, 0)
+      assert.equal(cancelledWindow.status().state, 'cancelled')
+    } finally {
+      releaseStalledCheck()
+    }
+
+    // 2. Stalled verifiedManagedSkillWikiDocumentPaths exceeding WIKI_CHAT_SESSION_START_TIMEOUT_MS falls back to [] and still opens Chat
+    let releaseTimeoutCheck = (): void => {}
+    const timedOutWindow = await openWikiWindow({
+      constants: { WIKI_CHAT_SESSION_START_TIMEOUT_MS: 40 },
+      readManagedSkillDocumentPaths: () =>
+        new Promise<readonly string[]>((resolve) => {
+          releaseTimeoutCheck = (): void => resolve([])
+        }),
+    })
+    try {
+      await timedOutWindow.clickUpdate()
+      assert.equal(timedOutWindow.chatRequests.length, 1)
+      assert.equal(timedOutWindow.status().state, 'running')
+    } finally {
+      releaseTimeoutCheck()
+      await timedOutWindow.close()
+    }
+  },
+)

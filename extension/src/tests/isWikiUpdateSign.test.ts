@@ -407,3 +407,143 @@ test('on Windows the Wiki’s manifest is recognised although the editor spells 
   assert.equal(manifest, true)
   assert.equal(neighbour, false)
 })
+
+// Value: protects=VS Code Wiki update detection when Copilot Chat loads the deployed ~/.claude/skills/codebook/SKILL.md and opens ~/.claude/skills/codebook/references/deepwiki.md as its first action; fails_when=verified managed user-skill documents return false (triggering false unanswered-chat timeouts), an unrelated file inside ~/.claude/skills/codebook counts as a sign, or a command naming the copied user folder instead of the installed publisher counts as a sign; no_claim=filesystem receipt verification (covered by cursorSkillDeployment / sibling reference tests)
+test('verified managed user-skill SKILL.md and references/deepwiki.md documents count as Wiki update signs while unrelated user files and user-folder commands stay rejected', () => {
+  // Arrange
+  const places = {
+    outputDirectory: '/repo/.codebook/wiki',
+    skillDirectory: '/extensions/codebook/skills/codebook',
+    managedSkillDocumentPaths: [
+      '/home/learner/.claude/skills/codebook/SKILL.md',
+      '/home/learner/.claude/skills/codebook/references/deepwiki.md',
+    ],
+  }
+
+  // Act
+  const results = {
+    deployedEntry: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: '/home/learner/.claude/skills/codebook/SKILL.md',
+      },
+      places,
+      'darwin',
+    ),
+    deployedDeepwiki: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: '/home/learner/.claude/skills/codebook/references/deepwiki.md',
+      },
+      places,
+      'darwin',
+    ),
+    unrelatedUserFile: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: '/home/learner/.claude/skills/codebook/notes.md',
+      },
+      places,
+      'darwin',
+    ),
+    otherReferenceFile: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: '/home/learner/.claude/skills/codebook/references/browser-and-server-runs.md',
+      },
+      places,
+      'darwin',
+    ),
+    copiedPublisherCommand: isWikiUpdateSign(
+      {
+        kind: 'command',
+        commandLine:
+          'node /home/learner/.claude/skills/codebook/publish-wiki.mjs --prepare --project /repo',
+      },
+      places,
+      'darwin',
+    ),
+    installedPublisherCommand: isWikiUpdateSign(
+      {
+        kind: 'command',
+        commandLine:
+          'node /extensions/codebook/skills/codebook/publish-wiki.mjs --prepare --project /repo',
+      },
+      places,
+      'darwin',
+    ),
+  }
+
+  // Assert
+  assert.deepEqual(results, {
+    deployedEntry: true,
+    deployedDeepwiki: true,
+    unrelatedUserFile: false,
+    otherReferenceFile: false,
+    copiedPublisherCommand: false,
+    installedPublisherCommand: true,
+  })
+
+  // Arrange & Act (Windows case-folding and slash normalization)
+  const winPlaces = {
+    outputDirectory: 'C:\\repo\\.codebook\\wiki',
+    skillDirectory: 'C:\\extensions\\codebook\\skills\\codebook',
+    managedSkillDocumentPaths: [
+      'C:\\Users\\Learner\\.claude\\skills\\codebook\\SKILL.md',
+      'C:\\Users\\Learner\\.claude\\skills\\codebook\\references\\deepwiki.md',
+    ],
+  }
+  const winResults = {
+    lowerCaseDriveDeepwiki: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: 'c:\\users\\learner\\.claude\\skills\\codebook\\references\\deepwiki.md',
+      },
+      winPlaces,
+      'win32',
+    ),
+    forwardSlashEntry: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: 'c:/Users/Learner/.claude/skills/codebook/SKILL.md',
+      },
+      winPlaces,
+      'win32',
+    ),
+    unrelatedWinFile: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: 'C:\\Users\\Learner\\.claude\\skills\\codebook\\notes.md',
+      },
+      winPlaces,
+      'win32',
+    ),
+    userFolderWinPublisher: isWikiUpdateSign(
+      {
+        kind: 'command',
+        commandLine:
+          'node C:\\Users\\Learner\\.claude\\skills\\codebook\\publish-wiki.mjs --prepare --project C:\\repo',
+      },
+      winPlaces,
+      'win32',
+    ),
+    installedWinPublisher: isWikiUpdateSign(
+      {
+        kind: 'command',
+        commandLine:
+          'node C:\\extensions\\codebook\\skills\\codebook\\publish-wiki.mjs --prepare --project C:\\repo',
+      },
+      winPlaces,
+      'win32',
+    ),
+  }
+
+  // Assert (Windows)
+  assert.deepEqual(winResults, {
+    lowerCaseDriveDeepwiki: true,
+    forwardSlashEntry: true,
+    unrelatedWinFile: false,
+    userFolderWinPublisher: false,
+    installedWinPublisher: true,
+  })
+})

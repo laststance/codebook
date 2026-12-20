@@ -253,8 +253,8 @@ test('the DeepWiki routing bullet and the DeepWiki pointer of SKILL.md both send
   )
 })
 
-// Value: protects=every chat finds the references: a setup copy reads them beside the publisher path the setup wrote and is told its own folder holds none, so it does not look beside the copy first, the packaged file (Copilot Chat) beside itself, chosen by the file's own text and not by the host, so a Copilot Chat that loads a setup copy from ~/.claude/skills still finds them; the learner hears before the first read outside the workspace that the editor may ask to allow it; a reference that cannot be read stops that branch: when the editor refused the read the chat asks the learner to allow reading that folder and reads it again, otherwise it sends the learner to Set Up AI Chat, which names a missing file and how to restore it; fails_when=the paragraph chooses the folder by host again, loses the no-references-beside-the-copy clause or the outside-workspace sentence, the allow-and-read-again step or the Set Up AI Chat step, or changes any other word; no_claim=that a chat reads the files or that an editor asks (native checks)
-test('the skill-folder paragraph of SKILL.md picks the folder by whether the publisher placeholder was filled, says a setup copy’s own folder holds no references, warns before the first read outside the workspace, and when a reference cannot be read asks the learner to allow a refused read or else to run Set Up AI Chat', async () => {
+// Value: protects=every chat finds the references beside the SKILL.md it loaded (both in the installed extension and in every copy Codebook: Set Up AI Chat deploys) and finds the installed Wiki publisher from {{CODEBOOK_PUBLISHER_PATH}} (or publish-wiki.mjs beside SKILL.md while still in placeholder form); the learner hears before the first read outside the workspace that the editor may ask to allow it; a reference that cannot be read stops that branch: when the editor refused the read the chat asks the learner to allow reading that folder and reads it again, otherwise it sends the learner to Set Up AI Chat, which names a missing file and how to restore it; fails_when=the paragraph loses the sibling-references wording, the publisher-path rule, the outside-workspace sentence, the allow-and-read-again step or the Set Up AI Chat step, or changes any other word; no_claim=that a chat reads the files or that an editor asks (native checks)
+test('the skill-folder paragraph of SKILL.md places references beside SKILL.md, resolves the Wiki publisher from the placeholder or beside SKILL.md, warns before the first read outside the workspace, and when a reference cannot be read asks the learner to allow a refused read or else to run Set Up AI Chat', async () => {
   // Arrange
   const lines = (await readBundledSkillFile('SKILL.md')).split('\n')
 
@@ -265,19 +265,19 @@ test('the skill-folder paragraph of SKILL.md picks the folder by whether the pub
   // Assert
   assert.equal(
     paragraph,
-    "**Codebook's skill folder.** This file holds the routing and the rules shared across requests. The detail of each kind of request is in reference files in Codebook's skill folder: the folder that holds `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path (a copy that **Codebook: Set Up AI Chat** wrote for a chat; the copy's own folder holds no references), or the folder of this `SKILL.md` while it still reads as a placeholder in double braces (the file VS Code's Copilot Chat reads from the extension). That folder is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file and stop that branch; do not guess its rules. When the editor refused the read, ask the learner to allow reading that folder, then read it again; otherwise ask them to run **Codebook: Set Up AI Chat** again, which names a missing file and how to restore it.",
+    "**Codebook's skill folder.** This file holds the routing and the rules shared across requests. The detail of each kind of request is in the `references` folder beside this `SKILL.md` (both in the installed extension and in every copy **Codebook: Set Up AI Chat** writes). For DeepWiki publishing, the installed Wiki publisher is `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path, or `publish-wiki.mjs` beside this `SKILL.md` while it still reads as a placeholder in double braces. This skill folder is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file and stop that branch; do not guess its rules. When the editor refused the read, ask the learner to allow reading that folder, then read it again; otherwise ask them to run **Codebook: Set Up AI Chat** again, which names a missing file and how to restore it.",
   )
 })
 
-// Value: protects=a Wiki chat finds the publisher in Codebook's skill folder, the folder above the references folder that holds deepwiki.md, in the packaged skill and beside a setup copy alike; fails_when=references/deepwiki.md loses the sentence that places the publisher, or places it by a folder name SKILL.md does not give; no_claim=that the chat runs that publisher (publishWiki.test.mjs and native check N3)
-test('the DeepWiki reference places the Wiki publisher in the folder above its own references folder', async () => {
+// Value: protects=a Wiki chat finds the installed extension publisher from SKILL.md's substituted path (or beside the extension's references folder when loaded directly from the VSIX), never from a copied user-skill directory; fails_when=references/deepwiki.md loses the sentence directing the chat to SKILL.md's publisher path; no_claim=that the chat runs that publisher (publishWiki.test.mjs and native check N3)
+test('the DeepWiki reference places the Wiki publisher at the absolute path named in SKILL.md or beside the extension references folder', async () => {
   // Arrange / Act
   const deepwiki = await readBundledSkillFile('references/deepwiki.md')
 
   // Assert
   assert.ok(
     deepwiki.includes(
-      "Before writing Wiki content, locate the installed extension's `skills/codebook/publish-wiki.mjs`, not the copied Cursor user-skill directory. It is in Codebook's skill folder, the folder above this file's `references` folder.",
+      "Before writing Wiki content, locate the installed extension's `skills/codebook/publish-wiki.mjs`, not a copied user-skill directory: use the absolute publisher path named in `SKILL.md` (or `publish-wiki.mjs` in the folder above this file's `references` folder when `SKILL.md` was loaded directly from the installed extension).",
     ),
   )
 })
@@ -309,8 +309,8 @@ test('no reference of the bundled skill holds a setup marker', async () => {
   ])
 })
 
-// Value: protects=a chat whose skill is a copy the setup wrote (Cursor, Devin Desktop, Claude Code, Antigravity) finds the references: the copy names, as the folder of this installation's publisher, the installed skill folder that holds all three; fails_when=the setup leaves the marker, writes a relative path, or a path whose folder lacks a reference; no_claim=that a chat follows the path (native checks); this checkout's extension folder stands in for an installed VSIX, which the package check holds to the same layout
-test('a skill copy the setup writes names the installed skill folder that holds the three references', async (context) => {
+// Value: protects=a chat whose skill is a copy the setup wrote (Cursor, Devin Desktop, Claude Code, Antigravity) finds both the installed Wiki publisher path in SKILL.md and exact byte-for-byte sibling references/ beside the deployed SKILL.md; fails_when=the setup leaves the marker, writes a relative publisher path, omits a sibling reference, or alters reference bytes; no_claim=that a chat follows the path (native checks); this checkout's extension folder stands in for an installed VSIX, which the package check holds to the same layout
+test('a skill copy the setup writes names the installed Wiki publisher and deploys byte-exact sibling references beside SKILL.md', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-skill-structure-'))
   context.after(() => removeTestFolder(directory))
@@ -322,18 +322,30 @@ test('a skill copy the setup writes names the installed skill folder that holds 
   // Act
   const result = await deployCursorSkill(EXTENSION_ROOT, storageRoot, homeRoot)
   const copy = await readFile(result.path, 'utf8')
-  const writtenPath = /the folder that holds `([^`]+)`/.exec(copy)?.[1] ?? ''
-  const referencesBeside = (
-    await readdir(join(dirname(writtenPath), 'references'))
-  ).sort()
+  const writtenPath =
+    /installed Wiki publisher is `([^`]+)`/.exec(copy)?.[1] ?? ''
+  const siblingReferencesDir = join(dirname(result.path), 'references')
+  const deployedReferences = (await readdir(siblingReferencesDir)).sort()
+  const byteComparisons = await Promise.all(
+    deployedReferences.map(async (name) => {
+      const deployed = await readFile(join(siblingReferencesDir, name))
+      const packaged = await readFile(join(SKILL_FOLDER, 'references', name))
+      return { name, matchesPackaged: deployed.equals(packaged) }
+    }),
+  )
 
   // Assert
   assert.equal(copy.includes('{{'), false)
   assert.equal(isAbsolute(writtenPath), true)
   assert.equal(writtenPath, join(SKILL_FOLDER, 'publish-wiki.mjs'))
-  assert.deepEqual(referencesBeside, [
+  assert.deepEqual(deployedReferences, [
     'browser-and-server-runs.md',
     'deepwiki.md',
     'test-extension-script-runs.md',
+  ])
+  assert.deepEqual(byteComparisons, [
+    { name: 'browser-and-server-runs.md', matchesPackaged: true },
+    { name: 'deepwiki.md', matchesPackaged: true },
+    { name: 'test-extension-script-runs.md', matchesPackaged: true },
   ])
 })

@@ -1324,7 +1324,7 @@ test('createCommentPositionChecker and createBundleVerifier reject hires boundar
 })
 
 // ============================================================================
-// 6. Launcher IPC schema validation & API 1.59 / skill 1.1.4 parity
+// 6. Launcher IPC schema validation & API 1.59 / skill 1.1.5 parity
 // ============================================================================
 
 test('isViteLauncherCommand and parseViteLauncherReport validate vite-module-transform-evidence messages strictly', () => {
@@ -1373,7 +1373,7 @@ test('isViteLauncherCommand and parseViteLauncherReport validate vite-module-tra
   )
 })
 
-test('API 1.59, skill 1.1.4, help, protocol, configuredProfile, and README stay aligned on standalone appType custom and direct raw-JS import-rewrite sealing', async () => {
+test('API 1.59, skill 1.1.5, help, protocol, configuredProfile, and README stay aligned on standalone appType custom and direct raw-JS import-rewrite sealing', async () => {
   // Arrange
   const help = viteHelp()
   const protocolSource = await readFile(PROTOCOL_PATH, 'utf8')
@@ -1401,8 +1401,8 @@ test('API 1.59, skill 1.1.4, help, protocol, configuredProfile, and README stay 
   )
   assert.ok(readme.includes('with **MCP API 1.59**'))
   assert.ok(readme.includes('API 1.59 is additive:'))
-  assert.ok(readme.includes('updates to **1.1.4**'))
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.4"\n'))
+  assert.ok(readme.includes('updates to **1.1.5**'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.5"\n'))
   assert.ok(browserRef.includes('appType: "custom"'))
   assert.ok(
     help.viteRefusals.VITE_UNSUPPORTED?.recovery.includes(

@@ -3,7 +3,7 @@
   "displayName": "codebook",
   "description": "Connect an external agent to source-grounded codebase studies.",
   "publisher": "laststance",
-  "version": "0.2.187",
+  "version": "0.2.188",
   "private": true,
   "engines": {
     "vscode": "^1.107.0",
@@ -732,7 +732,7 @@
     "@vscode/debugprotocol": "1.68.0",
     "@vscode/vsce": "4.0.0",
     "c8": "12.0.0",
-    "devtools-protocol": "0.0.1777173",
+    "devtools-protocol": "0.0.1778351",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "eslint-config-ts-prefixer": "5.1.0",

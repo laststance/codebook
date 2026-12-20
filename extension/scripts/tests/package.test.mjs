@@ -106,7 +106,7 @@ test('a real VSIX loads outside the checkout and excludes bundled applications a
   assert.equal(receipt.bunTestBootstrapParses, true)
   assert.equal(receipt.isolatedNodeNativeTestBootstrap, true)
   assert.equal(receipt.isolatedNodeNativeTestReporter, true)
-  assert.equal(checked.extension.version, '0.2.187')
+  assert.equal(checked.extension.version, '0.2.188')
   assert.equal(checked.extension.apiVersion, '1.59')
   assert.equal(checked.entries, 47)
   // The bundled extension resolves the Bun bootstrap beside dist/extension.js; a path with '..' (computed for dist/utils) would leave dist once bundled.
@@ -1123,6 +1123,33 @@ test('a VSIX whose SKILL.md holds no publisher placeholder is rejected, naming t
   await assert.rejects(
     verifyPackageContent(await readVsixEntries(path)),
     /Bundled skill entry holds no setup placeholder \{\{CODEBOOK_PUBLISHER_PATH\}\}, so a setup copy would name no skill folder: skills\/codebook\/SKILL\.md/,
+  )
+})
+
+// Value: protects=SKILL.md holds only {{CODEBOOK_PUBLISHER_PATH}} as its sole setup placeholder so no second unfilled placeholder reaches a chat; fails_when=a VSIX whose SKILL.md contains an unknown {{UNKNOWN_SETUP_MARKER}} passes verifyBundledSkillFiles or leaks the marker name into the refusal; no_claim=the substitution itself (skillStructure.test.ts)
+test('a VSIX whose SKILL.md holds an unknown setup placeholder other than {{CODEBOOK_PUBLISHER_PATH}} is rejected without leaking the token', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const skill = entries
+    .get('extension/skills/codebook/SKILL.md')
+    .toString('utf8')
+  replaceFile(
+    entries,
+    'skills/codebook/SKILL.md',
+    Buffer.from(`${skill}\nRead {{UNKNOWN_SETUP_MARKER}}.\n`),
+  )
+  const path = await writeArchive(entries, 'entry-unknown-placeholder')
+  // Act / Assert
+  await assert.rejects(
+    verifyPackageContent(await readVsixEntries(path)),
+    (error) => {
+      assert.equal(
+        error.message,
+        'Bundled skill entry holds an unknown setup placeholder other than {{CODEBOOK_PUBLISHER_PATH}}: skills/codebook/SKILL.md',
+      )
+      assert.equal(error.message.includes('UNKNOWN_SETUP_MARKER'), false)
+      return true
+    },
   )
 })
 

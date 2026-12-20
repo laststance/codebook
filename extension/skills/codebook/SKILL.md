@@ -2,7 +2,7 @@
 name: codebook
 description: Explain live code paths, save or replay learning, or generate and update a DeepWiki for the current editor workspace.
 metadata:
-  version: "1.1.4"
+  version: "1.1.5"
 ---
 
 # Codebook
@@ -14,7 +14,7 @@ Use this skill for the user's request in the current editor workspace. First rou
 
 If a request spans both branches, complete each independently and label its source/version and evidence. A Wiki article documents source; a replay describes captured execution.
 
-**Codebook's skill folder.** This file holds the routing and the rules shared across requests. The detail of each kind of request is in reference files in Codebook's skill folder: the folder that holds `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path (a copy that **Codebook: Set Up AI Chat** wrote for a chat; the copy's own folder holds no references), or the folder of this `SKILL.md` while it still reads as a placeholder in double braces (the file VS Code's Copilot Chat reads from the extension). That folder is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file and stop that branch; do not guess its rules. When the editor refused the read, ask the learner to allow reading that folder, then read it again; otherwise ask them to run **Codebook: Set Up AI Chat** again, which names a missing file and how to restore it.
+**Codebook's skill folder.** This file holds the routing and the rules shared across requests. The detail of each kind of request is in the `references` folder beside this `SKILL.md` (both in the installed extension and in every copy **Codebook: Set Up AI Chat** writes). For DeepWiki publishing, the installed Wiki publisher is `{{CODEBOOK_PUBLISHER_PATH}}` when that is an absolute path, or `publish-wiki.mjs` beside this `SKILL.md` while it still reads as a placeholder in double braces. This skill folder is outside the workspace: before your first read there, tell the learner that you read Codebook's guidance from it and that the editor may ask them to allow the read. Read the reference a step needs whole, with your normal file tool, before that step, and again when its text is no longer in the conversation. If a reference cannot be read, name the file and stop that branch; do not guess its rules. When the editor refused the read, ask the learner to allow reading that folder, then read it again; otherwise ask them to run **Codebook: Set Up AI Chat** again, which names a missing file and how to restore it.
 
 ## Live explanation and learning replay
 
