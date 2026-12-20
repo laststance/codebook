@@ -477,6 +477,7 @@ export function launchDevelopmentServer(
           listening,
           entryPath,
           AbortSignal.any([signal, requestTimeoutOf(observer)]),
+          mask,
         )
       } else if (entryPath === '/') {
         // A selected non-root entry proves readiness itself; an application without a root page is still usable through it.

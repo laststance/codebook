@@ -169,32 +169,38 @@ function extractEsmSpecifierSpans(
   return hasOverlappingSpans(spans) ? undefined : spans
 }
 
-/** Tells whether a rewritten specifier value is a Vite-served root-relative module URL path (not protocol-relative `//`, not containing newlines or control chars). */
+/** Tells whether a rewritten specifier value is a Vite-served same-origin root-relative module URL path (not protocol-relative `//` or `/\`, no backslashes, newlines, or control chars). */
 function isViteRewrittenSpecifier(value: string): boolean {
   return (
     value.startsWith('/') &&
     !value.startsWith('//') &&
+    !value.includes('\\') &&
     !CONTROL_OR_NEWLINE.test(value)
   )
 }
 
-/** Counts the 1-based line number of character offset `offset` in `text`. */
-function oneBasedLineAt(text: string, offset: number): number {
-  let line = 1
-  for (let index = 0; index < offset; index += 1) {
+/** Advances a monotonic 1-based line cursor through `text` up to `targetOffset` so specifier line lookup stays linear across large modules. */
+function advanceLineCursor(
+  text: string,
+  cursor: { offset: number; line: number },
+  targetOffset: number,
+): number {
+  for (let index = cursor.offset; index < targetOffset; index += 1) {
     const code = text.charCodeAt(index)
-    if (code === 10) line += 1
-    else if (code === 13 && text.charCodeAt(index + 1) !== 10) line += 1
+    if (code === 10) cursor.line += 1
+    else if (code === 13 && text.charCodeAt(index + 1) !== 10) cursor.line += 1
   }
-  return line
+  cursor.offset = targetOffset
+  return cursor.line
 }
 
-/** Compares one aligned pair of specifier literals, returning `undefined` on violation or the changed line number (or `null` when identical). */
+/** Compares one aligned pair of specifier literals, returning a failure reason or the changed 1-based line number (or `null` when identical). */
 function compareSpecifierPair(
   preCode: string,
   postCode: string,
   preSpan: EsmSpecifierSpan,
   postSpan: EsmSpecifierSpan,
+  lineCursor: { offset: number; line: number },
 ): { ok: true; changedLine: number | null } | { ok: false; reason: string } {
   if (preSpan.kind !== postSpan.kind)
     return { ok: false, reason: 'specifier-kind-changed' }
@@ -205,7 +211,10 @@ function compareSpecifierPair(
     return { ok: false, reason: 'multiline-specifier' }
   if (!isViteRewrittenSpecifier(postSpan.value))
     return { ok: false, reason: 'non-vite-specifier' }
-  return { ok: true, changedLine: oneBasedLineAt(preCode, preSpan.start) }
+  return {
+    ok: true,
+    changedLine: advanceLineCursor(preCode, lineCursor, preSpan.start),
+  }
 }
 
 /**
@@ -245,6 +254,7 @@ export function verifyImportSpecifierRewrite(
     return { ok: false, reason: 'specifier-count-mismatch' }
   if (preSpans.length === 0) return { ok: false, reason: 'no-specifiers' }
   const changed = new Set<number>()
+  const lineCursor = { offset: 0, line: 1 }
   let preCursor = 0
   let postCursor = 0
   for (let index = 0; index < preSpans.length; index += 1) {
@@ -260,6 +270,7 @@ export function verifyImportSpecifierRewrite(
       postCode,
       preSpan,
       postSpan,
+      lineCursor,
     )
     if (!comparison.ok) return comparison
     if (comparison.changedLine !== null) changed.add(comparison.changedLine)

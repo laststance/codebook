@@ -60,7 +60,9 @@ export async function sendSerializedLauncherRequest<T>(
   timeoutMs: number,
   signal: AbortSignal,
 ): Promise<T> {
+  signal.throwIfAborted()
   return serializeLauncherRequests(app, async () => {
+    signal.throwIfAborted()
     lastSerializedRequestId += 1
     const requestId = lastSerializedRequestId
     app.send(buildCommand(requestId))

@@ -142,7 +142,7 @@ test('reports the blockers of the resolved config in the facts message only for 
   assert.equal(withoutLibrary.libraryBlockers, undefined)
 })
 
-// protects=a run without library creates the server exactly as before (no plugin, no cache, no exclusion, no fs.allow); fails_when=the library settings leak into an ordinary Vite run; no_claim=none beyond protects
+// protects=a run without library creates the server with only the read-only post transform observer (no library redirect plugin, no cache, no exclusion, no fs.allow); fails_when=the library settings leak into an ordinary Vite run; no_claim=none beyond protects
 test('adds no library setting to the server of a run without library', async (context) => {
   // Arrange
   const port = await freePort()

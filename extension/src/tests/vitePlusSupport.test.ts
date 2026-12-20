@@ -1764,7 +1764,7 @@ test('API 1.59 constants, help, MCP instructions, error recovery, README, and bu
   assert.ok(help.viteQuickStart.summary.includes('vite-plus'))
   assert.ok(help.viteSupport.supported.some((line) => line.includes('vp dev')))
   assert.ok(readme.includes('with **MCP API 1.59**'))
-  assert.ok(readme.includes('API 1.59 is additive:'))
+  assert.ok(readme.includes('API 1.58 is additive:'))
   assert.ok(readme.includes('updates to **1.1.4**'))
   assert.ok(readme.includes('or `vp test`, since MCP API 1.58'))
   assert.ok(readme.includes('(or node_modules/vite-plus)'))

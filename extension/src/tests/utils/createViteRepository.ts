@@ -56,6 +56,12 @@ export type StubViteBehavior = {
     location?: string
     body: string
   }
+  /** Delays `createServer()` resolution by this many milliseconds so a test can deliver `SIGTERM` mid-`createServer`. */
+  createServerDelayMs?: number
+  /** Absolute file path where the stub appends one line per `server.close()` call so tests verify idempotent shutdown (`closeCount === 1`). */
+  closeLogPath?: string
+  /** Makes `environments.client.moduleGraph` throw when accessed by transform-evidence verification, testing fail-closed IPC recovery. */
+  moduleGraphThrows?: boolean
 }
 
 /** A temporary package root that holds a stub `vite` package. */
@@ -107,6 +113,8 @@ export async function createServer(inline) {
   for (const message of behavior.sendsMessages ?? []) globalThis.process.send(message)
   if (behavior.exits !== undefined) globalThis.process.exit(behavior.exits)
   if (behavior.hangs) await new Promise(() => {})
+  if (behavior.createServerDelayMs !== undefined)
+    await new Promise((resolve) => setTimeout(resolve, behavior.createServerDelayMs))
   if (behavior.throws) throw new Error(behavior.throws)
   let timestamp
   if (behavior.leaveTimestampFile) {
@@ -172,12 +180,16 @@ export async function createServer(inline) {
           transformed.add(url)
           return { code: entry.code ?? '' }
         },
-        moduleGraph: {
-          async getModuleByUrl(url) {
-            const entry = behavior.graph?.[url]
-            if (!entry || !transformed.has(url)) return undefined
-            return { file: entry.file, staticImportedUrls: new Set(entry.imports ?? []) }
-          },
+        get moduleGraph() {
+          if (behavior.moduleGraphThrows)
+            throw new Error('moduleGraph getter threw')
+          return {
+            async getModuleByUrl(url) {
+              const entry = behavior.graph?.[url]
+              if (!entry || !transformed.has(url)) return undefined
+              return { file: entry.file, staticImportedUrls: new Set(entry.imports ?? []) }
+            },
+          }
         },
         // The busy period starts when the launcher first reads the optimizer, so a slow start never shortens it.
         get depsOptimizer() {
@@ -197,6 +209,10 @@ export async function createServer(inline) {
       console.log('  Local:   http://127.0.0.1:' + port + '/')
     },
     async close() {
+      if (behavior.closeLogPath) {
+        const { appendFile } = await import('node:fs/promises')
+        await appendFile(behavior.closeLogPath, 'close\\n')
+      }
       await new Promise((resolve) => (http ? http.close(resolve) : resolve()))
     },
   }

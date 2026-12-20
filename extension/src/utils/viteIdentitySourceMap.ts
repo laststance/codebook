@@ -18,7 +18,7 @@ const UNSUPPORTED_LINE_SEPARATORS = /[\u2028\u2029]/
  * Why it exists: Vite's `sourcemap.ts` appends `\n//# sourceMappingURL=…` to `transformResult.code`; stripping only that exact suffix lets verification compare the served body byte-for-byte against `sourcesContent[0]` and the launcher's `transformResult.code`. Called by {@link selectViteLibraryCandidate} and {@link normalizeServedMap}.
  *
  * @param javascript - The raw served JavaScript module text.
- * @returns The served module body before the appended LF and map directive, or `undefined` when no single trailing inline map sits at the exact end.
+ * @returns The served module body before the appended LF and trailing map directive, or `undefined` when no inline map sits at the exact end (callers verify directive uniqueness separately via `readInlineServedMap`).
  * @example
  * stripTrailingInlineSourceMap('export const a = 1\n\n//# sourceMappingURL=data:application/json;base64,e30=')
  * // => 'export const a = 1\n'

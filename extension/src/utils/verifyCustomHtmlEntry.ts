@@ -7,6 +7,32 @@ import { StudyError } from '../errors'
 
 import { isHtmlContentType } from './isHtmlContentType'
 import { readCappedBody } from './readCappedBody'
+import { redactSecretText } from './redactSecretText'
+
+/** Maximum characters of a non-HTML `Content-Type` header echoed in a refusal sentence. */
+const CONTENT_TYPE_REPORT_LIMIT_CHARS = 80
+
+/** Tells whether an error is Node's fatal UTF-8 `TextDecoder` rejection (`ERR_ENCODING_INVALID_ENCODED_DATA`), as opposed to an abort, timeout, or stream reset. */
+function isUtf8DecodeError(error: unknown): boolean {
+  return (
+    error instanceof TypeError &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'ERR_ENCODING_INVALID_ENCODED_DATA'
+  )
+}
+
+/** Formats and masks a non-HTML `Content-Type` header safely before placing it in a refusal message. */
+function formatReportedContentType(
+  raw: string | null,
+  mask: (text: string) => string,
+): string {
+  const trimmed = raw?.trim() ?? ''
+  if (trimmed.length === 0) return 'missing'
+  const masked = mask(trimmed)
+  return masked.length > CONTENT_TYPE_REPORT_LIMIT_CHARS
+    ? `${masked.slice(0, CONTENT_TYPE_REPORT_LIMIT_CHARS)}…`
+    : masked
+}
 
 /** Recovery text for a standalone Vite `appType: "custom"` server whose entry path did not answer with non-empty HTTP 200 HTML. */
 const VITE_CUSTOM_HTML_ENTRY_RECOVERY =
@@ -50,6 +76,7 @@ export async function verifyCustomHtmlEntry(
   listening: string,
   entryPath: string,
   signal: AbortSignal,
+  mask: (text: string) => string = redactSecretText,
 ): Promise<void> {
   const response = await fetch(`${listening}${entryPath}`, {
     redirect: 'manual',
@@ -60,7 +87,7 @@ export async function verifyCustomHtmlEntry(
     response.status >= HTTP_REDIRECT_STATUS_MIN &&
     response.status < HTTP_REDIRECT_STATUS_END
   ) {
-    await response.body?.cancel()
+    await response.body?.cancel().catch(() => undefined)
     throw customHtmlRefusal(
       entryPath,
       `it redirected with status ${response.status} (redirects are not followed for custom Vite servers)`,
@@ -68,7 +95,7 @@ export async function verifyCustomHtmlEntry(
     )
   }
   if (response.status !== 200) {
-    await response.body?.cancel()
+    await response.body?.cancel().catch(() => undefined)
     throw customHtmlRefusal(
       entryPath,
       `it answered HTTP ${response.status}, not HTTP 200`,
@@ -77,18 +104,25 @@ export async function verifyCustomHtmlEntry(
   }
   const contentType = response.headers.get('content-type')
   if (!isHtmlContentType(contentType)) {
-    await response.body?.cancel()
+    await response.body?.cancel().catch(() => undefined)
     throw customHtmlRefusal(
       entryPath,
-      `content-type was ${contentType ?? 'missing'}, not text/html`,
+      `content-type was ${formatReportedContentType(contentType, mask)}, not text/html`,
       response.status,
     )
   }
   const body = await readCappedBody(
     response,
     VITE_ENTRY_PAGE_LIMIT_BYTES,
-  ).catch(() => {
-    throw customHtmlRefusal(entryPath, 'response body is not valid UTF-8', 200)
+  ).catch((error: unknown) => {
+    signal.throwIfAborted()
+    if (isUtf8DecodeError(error))
+      throw customHtmlRefusal(
+        entryPath,
+        'response body is not valid UTF-8',
+        200,
+      )
+    throw error
   })
   if (body === undefined)
     throw customHtmlRefusal(

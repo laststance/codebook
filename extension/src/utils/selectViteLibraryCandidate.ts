@@ -1,11 +1,19 @@
+import { extname } from 'node:path'
+
 import {
   VITE_LIBRARY_READ_CONCURRENCY_COUNT,
   VITE_LIBRARY_WALK_DEADLINE_MS,
+  VITE_RAW_JS_EXTENSIONS,
 } from '../constants'
+import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { ViteLibraryBuildUnmappedCause } from '../viteLibraryRefusals'
 
 import { ownedModuleUrl } from './ownedModuleUrl'
-import { absoluteSourceOf, readInlineServedMap } from './readViteServedModule'
+import {
+  absoluteSourceOf,
+  readInlineServedMap,
+  type VerifiedImportRewriteProof,
+} from './readViteServedModule'
 import { sourceMapMappedPositions } from './sourceMapMappedPositions'
 import { verifyViteServedSourceMatch } from './verifyViteServedSourceMatch'
 import type { ViteLibraryModules } from './viteLibraryModules'
@@ -46,8 +54,8 @@ export type ViteLibrarySelection =
       kind: 'selected'
       modulePath: string
       javascript: string
-      /** `true` when the selected direct raw-JS library module was already verified as an import-specifier-only Vite rewrite, so {@link normalizeServedMap} need not repeat the IPC check. */
-      verifiedImportRewrite?: true
+      /** Bound proof token when the selected direct raw-JS library module was already verified as an import-specifier-only Vite rewrite, so {@link normalizeServedMap} need not repeat the IPC check. */
+      verifiedImportRewrite?: VerifiedImportRewriteProof
     }
   | { kind: 'refused'; facts: ViteLibraryRefusalFacts }
 
@@ -74,19 +82,6 @@ type ModuleReading = {
 /** Thrown by the source resolver when a map entry is not a URL path; the module's map then counts as malformed. */
 class MalformedMapEntry extends Error {}
 
-/**
- * Reads one served library module's inline map and what it says about the stop file.
- *
- * Why it exists: the choice among a library's served modules needs, per module, whether its map names the stop file, with which text, and whether it maps the stop's lines. Called by {@link selectViteLibraryCandidate} for every listed module.
- * @param modulePath - The module's served path, as the walk listed it.
- * @param moduleUrl - The module's absolute address on the owned origin; map entries resolve against it.
- * @param javascript - The served text.
- * @param stop - The stop file.
- * @param appRoot - The Vite app's root, which a root-relative map entry resolves below.
- * @returns The reading.
- * @example
- * await readLibraryModule('/@fs/r/packages/core/build/modern/a.js', 'http://127.0.0.1:4321/@fs/r/packages/core/build/modern/a.js', text, stop, '/r/examples/app')
- */
 /** Resolves the served module path itself to a real filesystem path; returns `undefined` when it is not a direct local file URL. */
 async function resolveDirectServedFile(
   modulePath: string,
@@ -137,11 +132,12 @@ async function evaluateNamedContents(request: {
     request.moduleUrl,
     request.appRoot,
   )
-  // Only a direct unbuilt module serving the stop's own real file is eligible for raw-JS import-rewrite verification; a built dist/ file mapping src/ stays `library-build-stale`.
-  const isDirectModule =
+  // Only a direct unbuilt plain-JS module (`.js`/`.mjs`/`.cjs`) serving the stop's own real file is eligible for raw-JS import-rewrite verification; built dist/ files and unbuilt TS/JSX stay `library-build-stale`.
+  const isDirectRawJsModule =
     servedRealPath === stop.realPath &&
+    VITE_RAW_JS_EXTENSIONS.includes(extname(stop.realPath).toLowerCase()) &&
     request.verifyImportRewrite !== undefined
-  if (!isDirectModule || named.length !== 1)
+  if (!isDirectRawJsModule || named.length !== 1)
     return {
       differsFromDisk: true,
       unverifiedDirectTransform: false,
@@ -178,6 +174,20 @@ async function evaluateNamedContents(request: {
   }
 }
 
+/**
+ * Reads one served library module's inline map and what it says about the stop file.
+ *
+ * Why it exists: the choice among a library's served modules needs, per module, whether its map names the stop file, with which text, and whether it maps the stop's lines. Called by {@link selectViteLibraryCandidate} for every listed module.
+ * @param modulePath - The module's served path, as the walk listed it.
+ * @param moduleUrl - The module's absolute address on the owned origin; map entries resolve against it.
+ * @param javascript - The served text.
+ * @param stop - The stop file.
+ * @param appRoot - The Vite app's root, which a root-relative map entry resolves below.
+ * @param verifyImportRewrite - Optional launcher IPC verifier for direct plain-JS workspace libraries.
+ * @returns The reading.
+ * @example
+ * await readLibraryModule('/@fs/r/packages/core/build/modern/a.js', 'http://127.0.0.1:4321/@fs/r/packages/core/build/modern/a.js', text, stop, '/r/examples/app')
+ */
 async function readLibraryModule(
   modulePath: string,
   moduleUrl: string,
@@ -464,7 +474,13 @@ export async function selectViteLibraryCandidate(request: {
         modulePath: judged.reading.modulePath,
         javascript: judged.reading.javascript,
         ...(judged.reading.verifiedImportRewrite
-          ? { verifiedImportRewrite: true }
+          ? {
+              verifiedImportRewrite: {
+                realPath: request.stop.realPath,
+                sourceHash: sha256(request.stop.text),
+                javascriptHash: sha256(judged.reading.javascript),
+              },
+            }
           : {}),
       }
     : judged

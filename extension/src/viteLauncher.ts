@@ -259,17 +259,6 @@ async function answerLibraryModules(
   })
 }
 
-/**
- * Answers one command the extension sends after the launcher listens: the optimizer wait or the library module walk.
- *
- * Why it exists: the listening launcher keeps answering commands for the whole run, and each answer runs asynchronously so a long walk never blocks the next command. Called by the launcher's `process.on('message')` handler for every valid command; `listen` and `refuse` mean nothing after listening and are ignored.
- *
- * @param server - The listening Vite dev server.
- * @param command - A command {@link isViteLauncherCommand} accepted.
- * @param send - Sends one report to the extension over IPC.
- * @example
- * answerListeningCommand(server, { type: 'vite-await-optimizer' }, send) // later sends { type: 'vite-optimizer-idle' }
- */
 /** Answers one `vite-module-transform-evidence` IPC command against the launcher's pre-`vite:import-analysis` observer and live client module graph. */
 async function answerModuleTransformEvidence(
   server: ViteServer,
@@ -279,7 +268,13 @@ async function answerModuleTransformEvidence(
   >['verifyModuleTransform'],
   send: (report: ViteLauncherReport) => Promise<void>,
 ): Promise<void> {
-  const result = verify(server.environments?.client?.moduleGraph, command)
+  let result: ReturnType<typeof verify>
+  try {
+    result = verify(server.environments?.client?.moduleGraph, command)
+  } catch {
+    // Fail closed so a throwing custom/proxied moduleGraph never crashes the live Vite process.
+    result = { verified: false }
+  }
   await send({
     type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidenceResult,
     requestId: command.requestId,
@@ -290,6 +285,18 @@ async function answerModuleTransformEvidence(
   })
 }
 
+/**
+ * Answers one command the extension sends after the launcher listens: the optimizer wait, the library module walk, or a direct plain-JS transform-evidence check.
+ *
+ * Why it exists: the listening launcher keeps answering commands for the whole run, and each answer runs asynchronously so a long walk never blocks the next command. Called by the launcher's `process.on('message')` handler for every valid command; `listen` and `refuse` mean nothing after listening and are ignored.
+ *
+ * @param server - The listening Vite dev server.
+ * @param command - A command {@link isViteLauncherCommand} accepted.
+ * @param verifyTransform - Verifies direct plain-JS import-specifier rewrites against the launcher's pre-`vite:import-analysis` observations.
+ * @param send - Sends one report to the extension over IPC.
+ * @example
+ * answerListeningCommand(server, { type: 'vite-await-optimizer' }, observer.verifyModuleTransform, send) // later sends { type: 'vite-optimizer-idle' }
+ */
 function answerListeningCommand(
   server: ViteServer,
   command: ViteLauncherCommand,
@@ -393,23 +400,54 @@ function readRuntimeViteVersion(vite: { version?: unknown }): string {
   return typeof vite.version === 'string' ? vite.version : ''
 }
 
+/** Maximum time a cancelled `createServer()` waits to settle and close before the launcher exits cleanly without waiting for parent SIGKILL escalation. */
+const IN_FLIGHT_CREATE_SERVER_EXIT_GRACE_MS = 2_000
+
 /** Builds an idempotent shutdown controller shared across SIGTERM, IPC disconnect, refusal, and startup errors. */
 function createShutdownController() {
   let server: ViteServer | undefined
+  let inCreateServer = false
   let requested = false
   let closing: Promise<void> | undefined
+  let graceTimer: ReturnType<typeof setTimeout> | undefined
+  const clearGraceTimer = (): void => {
+    if (graceTimer !== undefined) {
+      clearTimeout(graceTimer)
+      graceTimer = undefined
+    }
+  }
   const closeOnce = (): Promise<void> =>
     server
-      ? (closing ??= server.close().catch(() => undefined))
+      ? (closing ??= Promise.resolve()
+          .then(() => server!.close())
+          .catch(() => undefined))
       : Promise.resolve()
   const requestExit = (): void => {
     if (requested) return
     requested = true
-    if (!server) return
-    void closeOnce().finally(() => process.exit(0))
+    if (server) {
+      void closeOnce().finally(() => process.exit(0))
+      return
+    }
+    // Before `createServer` starts, no Vite server or plugin child exists, so exit immediately.
+    if (!inCreateServer) {
+      process.exit(0)
+      return
+    }
+    // While `createServer` is in flight, allow a brief settle window so fast plugins (e.g. workerd) close cleanly without stalling hung configs until SIGKILL.
+    graceTimer = setTimeout(
+      () => process.exit(0),
+      IN_FLIGHT_CREATE_SERVER_EXIT_GRACE_MS,
+    )
+    graceTimer.unref()
   }
   return {
+    beginCreateServer(): void {
+      inCreateServer = true
+    },
     attachServer(created: ViteServer): void {
+      inCreateServer = false
+      clearGraceTimer()
       server = created
     },
     currentServer: (): ViteServer | undefined => server,
@@ -475,9 +513,11 @@ async function exchangeFactsAndAwaitCommand(
 async function startListeningAndServe(
   server: ViteServer,
   observer: ReturnType<typeof createViteTransformObserver>,
+  shutdown: ReturnType<typeof createShutdownController>,
   send: (report: ViteLauncherReport) => Promise<void>,
 ): Promise<void> {
   await server.listen()
+  if (shutdown.isRequested()) return
   // Human output only: readiness comes from the verified `listening` report below, because a project's logLevel can silence the URLs.
   server.printUrls()
   // From now on the extension may ask when the dependency optimizer is idle, before it writes its inputs.
@@ -571,7 +611,9 @@ async function run(): Promise<void> {
       type: VITE_LAUNCHER_MESSAGES.env,
       envValues: loadedEnvValues(vite, options, launchEnvironment),
     })
+    if (await exitIfShutdownRequested(shutdown)) return
     phase = 'config'
+    shutdown.beginCreateServer()
     const server = await createLaunchServer(vite, options, observer.plugin)
     shutdown.attachServer(server)
     if (await exitIfShutdownRequested(shutdown)) return
@@ -596,8 +638,9 @@ async function run(): Promise<void> {
       return
     }
     phase = 'listen'
-    await startListeningAndServe(server, observer, send)
+    await startListeningAndServe(server, observer, shutdown, send)
   } catch (error) {
+    if (await exitIfShutdownRequested(shutdown)) return
     await reportFailureAndExit(
       error,
       phase,

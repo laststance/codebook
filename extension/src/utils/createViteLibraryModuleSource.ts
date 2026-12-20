@@ -71,22 +71,35 @@ async function fetchEntryPage(
     response.status >= HTTP_REDIRECT_STATUS_MIN &&
     response.status < HTTP_REDIRECT_STATUS_END
   ) {
-    await response.body?.cancel()
+    await response.body?.cancel().catch(() => undefined)
     return refuse(`it redirects (status ${response.status})`)
   }
   if (response.status !== 200) {
-    await response.body?.cancel()
+    await response.body?.cancel().catch(() => undefined)
     return refuse(`it answered status ${response.status}`)
   }
   const contentType = response.headers.get('content-type')
   if (!isHtmlContentType(contentType)) {
-    await response.body?.cancel()
-    return refuse(`content-type was ${contentType ?? 'missing'}, not text/html`)
+    await response.body?.cancel().catch(() => undefined)
+    return refuse(
+      `content-type was ${contentType?.trim() || 'missing'}, not text/html`,
+    )
   }
   const html = await readCappedBody(
     response,
     VITE_ENTRY_PAGE_LIMIT_BYTES,
-  ).catch(() => refuse('it is not valid UTF-8'))
+  ).catch((error: unknown) => {
+    signal.throwIfAborted()
+    if (
+      error instanceof TypeError &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'ERR_ENCODING_INVALID_ENCODED_DATA'
+    )
+      return refuse('it is not valid UTF-8')
+    return refuse(
+      `the server stopped answering while sending the entry page (${error instanceof Error ? error.name : 'error'})`,
+    )
+  })
   return html ?? refuse(`it exceeds ${VITE_ENTRY_PAGE_LIMIT_BYTES} bytes`)
 }
 

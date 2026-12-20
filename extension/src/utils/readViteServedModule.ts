@@ -15,6 +15,7 @@ import {
 import type { BundleSource } from '../repositoryBundle'
 import type { RepositoryConfiguration } from '../repositoryConfigSchemas'
 import { sha256 } from '../runtimeSupport/utils/sha256'
+import { WaitTimeoutError } from '../runtimeSupport/utils/waitTimeoutError'
 import { viteRefusal } from '../viteRefusals'
 
 import { readCappedBody } from './readCappedBody'
@@ -193,7 +194,18 @@ export async function fetchServedModule(
   const text = await readCappedBody(
     response,
     REPOSITORY_JAVASCRIPT_LIMIT_BYTES,
-  ).catch(() => refuse(`${address.url} is not valid UTF-8`))
+  ).catch((error: unknown) => {
+    signal.throwIfAborted()
+    if (
+      error instanceof TypeError &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'ERR_ENCODING_INVALID_ENCODED_DATA'
+    )
+      return refuse(`${address.url} is not valid UTF-8`)
+    return refuse(
+      `the server stopped answering while sending ${address.url} (${error instanceof Error ? error.name : 'error'})`,
+    )
+  })
   if (text === undefined)
     return refuse(
       `${address.url} exceeds ${REPOSITORY_JAVASCRIPT_LIMIT_BYTES} bytes`,
@@ -201,15 +213,39 @@ export async function fetchServedModule(
   return text
 }
 
+/** Proof binding a pre-verified direct plain-JS import rewrite from {@link selectViteLibraryCandidate} to the exact file and byte hashes entering {@link normalizeServedMap}. */
+export type VerifiedImportRewriteProof = Readonly<{
+  realPath: string
+  sourceHash: string
+  javascriptHash: string
+}>
+
 /** Optional launcher-verified raw-JS import-rewrite options passed into {@link normalizeServedMap}. */
 type NormalizeServedMapOptions = Readonly<{
   /** Inclusive 1-based line range of the stop's citation; required when invoking `verifyImportRewrite`. */
   citationRange?: { startLine: number; endLine: number }
   /** Launcher IPC verifier for direct unbuilt plain-JS modules; omitted for packed or built modules. */
   verifyImportRewrite?: ViteImportRewriteVerifier
-  /** `true` when {@link selectViteLibraryCandidate} already verified the direct plain-JS import rewrite for this module. */
-  preVerifiedImportRewrite?: boolean
+  /** Bound proof token from {@link selectViteLibraryCandidate} when this exact module already passed import-rewrite verification. */
+  preVerifiedImportRewrite?: VerifiedImportRewriteProof
+  /** Run cancellation signal forwarded so timeout conversion never hides abort. */
+  signal?: AbortSignal
 }>
+
+/** Tells whether a pre-verified proof token matches the exact real file, source text, and served JavaScript bytes. */
+function matchesPreVerifiedProof(
+  proof: VerifiedImportRewriteProof | undefined,
+  realPath: string,
+  sourceText: string,
+  javascript: string,
+): boolean {
+  return (
+    proof !== undefined &&
+    proof.realPath === realPath &&
+    proof.sourceHash === sha256(sourceText) &&
+    proof.javascriptHash === sha256(javascript)
+  )
+}
 
 /** Extracts the served URL path + query (without origin or fragment) from an owned module URL. */
 function modulePathOfUrl(url: string): string {
@@ -257,7 +293,15 @@ export async function normalizeServedMap(
     refuse(
       `the inline map of ${address.url} carries no source text for the stop's file`,
     )
-  if (retained !== sourceText && !options?.preVerifiedImportRewrite) {
+  if (
+    retained !== sourceText &&
+    !matchesPreVerifiedProof(
+      options?.preVerifiedImportRewrite,
+      address.realPath,
+      sourceText,
+      javascript,
+    )
+  ) {
     const verdict = options?.citationRange
       ? await verifyViteServedSourceMatch({
           retained,
@@ -269,6 +313,13 @@ export async function normalizeServedMap(
           realPath: address.realPath,
           citationRange: options.citationRange,
           verifyImportRewrite: options.verifyImportRewrite,
+        }).catch((error: unknown) => {
+          options.signal?.throwIfAborted()
+          if (error instanceof WaitTimeoutError)
+            return refuse(
+              `verifying Vite's import rewrite for ${address.url} timed out`,
+            )
+          throw error
         })
       : ({ kind: 'mismatch', reason: 'unverified-transform' } as const)
     if (verdict.kind === 'mismatch') {
@@ -355,6 +406,7 @@ export async function readViteServedModule(
     {
       citationRange: { startLine: source.line, endLine: citationEndLine },
       verifyImportRewrite,
+      signal,
     },
   )
   const bundle: BundleSource = {

@@ -156,7 +156,10 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
         `Declared stop ${source.path}:${source.line} cannot be sealed: ${reason}.`,
       )
     },
-    { preVerifiedImportRewrite: selection.verifiedImportRewrite },
+    {
+      preVerifiedImportRewrite: selection.verifiedImportRewrite,
+      signal: request.signal,
+    },
   )
   const bundle: BundleSource = {
     sourcePath: realPath,

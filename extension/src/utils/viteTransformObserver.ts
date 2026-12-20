@@ -3,7 +3,6 @@ import { extname } from 'node:path'
 
 import {
   REPOSITORY_SOURCE_LIMIT_BYTES,
-  VITE_CACHE_BUSTING_QUERY_PARAMS,
   VITE_OBSERVED_MODULE_LIMIT_BYTES,
   VITE_OBSERVED_MODULE_LIMIT_COUNT,
   VITE_RAW_JS_EXTENSIONS,
@@ -11,6 +10,7 @@ import {
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { ViteModuleTransformEvidenceCommand } from '../viteLauncherProtocol'
 
+import { nonCacheViteQueryPairs } from './stripViteCacheQuery'
 import { verifyImportSpecifierRewrite } from './viteImportRewrite'
 
 /** Plugin name registered at `enforce: 'post'` right before Vite's core post-transform tail. */
@@ -23,6 +23,12 @@ const VITE_CORE_POST_IMPORT_PLUGINS: ReadonlySet<string> = new Set([
   'vite:css-analysis',
   'vite:import-analysis',
 ])
+
+/** Minimal Vite plugin shape inspected when validating post-observer transform ordering. */
+type ViteObservedPluginEntry = {
+  name?: unknown
+  transform?: unknown
+}
 
 /** Minimal Vite client module node shape read by {@link createViteTransformObserver}. */
 type ViteObservedModuleNode = {
@@ -38,36 +44,107 @@ export type ViteObservedModuleGraph = {
   }
 }
 
+/** Minimal Vite server shape observed by `configureServer` so finalized client plugins are checked after `resolveEnvironmentPlugins()`. */
+type ViteObservedServer = {
+  config?: { plugins?: readonly ViteObservedPluginEntry[] }
+  environments?: {
+    client?: {
+      config?: { plugins?: readonly ViteObservedPluginEntry[] }
+    }
+  }
+}
+
 /** One cached pre-`vite:import-analysis` observation of a clean direct plain-JS client module. */
 type ObservedPreImport = {
   preCode: string
   preHash: string
   bytes: number
-  parse: (code: string) => unknown
 }
 
-/** Tells whether a served module URL carries any query parameter outside {@link VITE_CACHE_BUSTING_QUERY_PARAMS} (`?raw`, `?url`, `?worker`, etc.). */
-function hasMeaningChangingQuery(modulePath: string): boolean {
-  const queryIndex = modulePath.indexOf('?')
-  if (queryIndex === -1) return false
-  const rawQuery = modulePath.slice(queryIndex + 1).split('#', 1)[0] ?? ''
-  if (rawQuery === '') return false
-  const allowed = new Set<string>(VITE_CACHE_BUSTING_QUERY_PARAMS)
-  for (const pair of rawQuery.split('&')) {
-    if (pair === '') continue
-    const key = pair.split('=', 1)[0] ?? ''
-    if (!allowed.has(key)) return true
-  }
-  return false
+/** Tells whether a plugin declares a hook-level `transform: { order: 'post' }` object that Vite runs after plain `transform` hooks regardless of array order. */
+function hasPostOrderTransformHook(entry: ViteObservedPluginEntry): boolean {
+  if (typeof entry.transform !== 'object' || entry.transform === null)
+    return false
+  return (entry.transform as { order?: unknown }).order === 'post'
 }
 
-/** Safely resolves canonical real path of a file path, returning `undefined` on error. */
+/**
+ * Verifies that `observerPlugin` appears once in `plugins`, only Vite's fixed core post-import tail follows it, and no non-core plugin uses a hook-level `transform: { order: 'post' }` that would run after `vite:import-analysis`.
+ */
+function isCleanClientPluginList(
+  plugins: readonly ViteObservedPluginEntry[] | undefined,
+  observerPlugin: object,
+): boolean {
+  if (!plugins || plugins.length === 0) return false
+  let observerIndex = plugins.indexOf(observerPlugin)
+  // Unit tests may pass synthetic plugin descriptors by name rather than the exact object reference.
+  if (observerIndex < 0)
+    observerIndex = plugins.findIndex(
+      (entry) => entry?.name === VITE_TRANSFORM_OBSERVER_PLUGIN_NAME,
+    )
+  if (observerIndex < 0) return false
+  const duplicateObserver = plugins.some(
+    (entry, index) =>
+      index !== observerIndex &&
+      entry?.name === VITE_TRANSFORM_OBSERVER_PLUGIN_NAME,
+  )
+  if (duplicateObserver) return false
+  const hasLateNonCoreHook = plugins.some((entry) => {
+    const name = typeof entry?.name === 'string' ? entry.name : ''
+    return (
+      !VITE_CORE_POST_IMPORT_PLUGINS.has(name) &&
+      hasPostOrderTransformHook(entry)
+    )
+  })
+  if (hasLateNonCoreHook) return false
+  const trailingNames = plugins
+    .slice(observerIndex + 1)
+    .map((entry) => (typeof entry?.name === 'string' ? entry.name : ''))
+  return (
+    trailingNames.includes('vite:import-analysis') &&
+    trailingNames.every((name) => VITE_CORE_POST_IMPORT_PLUGINS.has(name))
+  )
+}
+
+/** Resolves a filesystem path to its canonical real path, returning `undefined` when inaccessible. */
 function safeRealpath(filePath: string): string | undefined {
   try {
     return realpathSync(filePath)
   } catch {
     return undefined
   }
+}
+
+/** Safely decodes a URI path without throwing on malformed percent escapes. */
+function safeDecodeUri(value: string): string | undefined {
+  try {
+    const decoded = decodeURI(value)
+    return decoded === value ? undefined : decoded
+  } catch {
+    return undefined
+  }
+}
+
+/** Strips Vite's `t` and bare `import` parameters while keeping `v` (matching Vite's `urlToModuleMap` key form for dependency-hashed URLs). */
+function stripTransientTimestampQuery(modulePath: string): string | undefined {
+  const queryStart = modulePath.indexOf('?')
+  if (queryStart === -1) return undefined
+  const base = modulePath.slice(0, queryStart)
+  const kept = modulePath
+    .slice(queryStart + 1)
+    .split('#', 1)[0]!
+    .split('&')
+    .filter((pair) => {
+      if (pair === '') return false
+      const equals = pair.indexOf('=')
+      const name = equals === -1 ? pair : pair.slice(0, equals)
+      if (name === 't') return false
+      if (name === 'import' && (equals === -1 || equals === pair.length - 1))
+        return false
+      return true
+    })
+  const normalized = kept.length === 0 ? base : `${base}?${kept.join('&')}`
+  return normalized === modulePath ? undefined : normalized
 }
 
 /** Checks whether a resolved Vite client module node points at `expectedRealPath`. */
@@ -79,10 +156,27 @@ function matchNodeRealPath(
   return safeRealpath(node.file) === expectedRealPath ? node : undefined
 }
 
+/** Builds ordered candidate URL keys to probe in Vite's `urlToModuleMap` (raw, URI-decoded, timestamp-stripped, and bare base path). */
+function moduleUrlLookupCandidates(modulePath: string): string[] {
+  const basePath = modulePath.split('?', 1)[0] ?? modulePath
+  const withoutT = stripTransientTimestampQuery(modulePath)
+  const candidates = new Set<string>([modulePath])
+  for (const variant of [
+    safeDecodeUri(modulePath),
+    withoutT,
+    withoutT ? safeDecodeUri(withoutT) : undefined,
+    basePath,
+    safeDecodeUri(basePath),
+  ]) {
+    if (variant !== undefined) candidates.add(variant)
+  }
+  return [...candidates]
+}
+
 /**
  * Resolves a client module node from Vite's module graph and confirms its real file equals `expectedRealPath`.
  *
- * Why it exists: prevents a built `dist/` module or virtual/query module from matching a checked-out source path. Called by {@link createViteTransformObserver}.
+ * Why it exists: prevents a built `dist/` module or virtual/query module from matching a checked-out source path while handling Vite's URI-decoded and cache-busted `urlToModuleMap` keys. Called by {@link createViteTransformObserver}.
  */
 function findMatchingClientModule(
   graph: ViteObservedModuleGraph | undefined,
@@ -90,18 +184,40 @@ function findMatchingClientModule(
   expectedRealPath: string,
 ): ViteObservedModuleNode | undefined {
   if (!graph) return undefined
-  const byUrl = graph.urlToModuleMap?.get(modulePath)
-  if (byUrl !== undefined) return matchNodeRealPath(byUrl, expectedRealPath)
-  // Cache-busted URLs (`?t=…`, `?v=…`, `?import`) may be indexed under their base path or canonical file id.
-  const basePath = modulePath.split('?', 1)[0] ?? modulePath
-  if (basePath !== modulePath) {
-    const byBaseUrl = graph.urlToModuleMap?.get(basePath)
-    if (byBaseUrl !== undefined)
-      return matchNodeRealPath(byBaseUrl, expectedRealPath)
+  for (const candidate of moduleUrlLookupCandidates(modulePath)) {
+    const node = graph.urlToModuleMap?.get(candidate)
+    if (node !== undefined) return matchNodeRealPath(node, expectedRealPath)
   }
   return matchNodeRealPath(
     graph.getModuleById?.(expectedRealPath),
     expectedRealPath,
+  )
+}
+
+/** Resolves a clean client plain-JS module id to its canonical real path, returning `undefined` for SSR, virtual, query-modified, or non-raw-JS modules. */
+function observableClientRawJsPath(
+  id: string,
+  environmentName: string | undefined,
+  ssr: boolean | undefined,
+): string | undefined {
+  if (ssr === true || (environmentName ?? 'client') !== 'client')
+    return undefined
+  if (id.includes('\0') || nonCacheViteQueryPairs(id).length > 0)
+    return undefined
+  const cleanId = id.split('?', 1)[0]?.split('#', 1)[0] ?? id
+  if (!VITE_RAW_JS_EXTENSIONS.includes(extname(cleanId).toLowerCase()))
+    return undefined
+  return safeRealpath(cleanId)
+}
+
+/** Validates basic preconditions of a transform-evidence query before touching the client module graph. */
+function isEligibleTransformQuery(
+  command: ViteModuleTransformEvidenceCommand,
+): boolean {
+  return (
+    VITE_RAW_JS_EXTENSIONS.includes(
+      extname(command.expectedRealPath).toLowerCase(),
+    ) && nonCacheViteQueryPairs(command.modulePath).length === 0
   )
 }
 
@@ -116,7 +232,9 @@ function findMatchingClientModule(
  * // Register observer.plugin in Vite inlineConfig.plugins
  */
 export function createViteTransformObserver() {
-  let postPluginsClean = false
+  let resolvedPlugins: readonly ViteObservedPluginEntry[] | undefined
+  let configuredServer: ViteObservedServer | undefined
+  let pluginParse: ((code: string) => unknown) | undefined
   let totalBytes = 0
   const observations = new Map<string, ObservedPreImport>()
 
@@ -146,19 +264,16 @@ export function createViteTransformObserver() {
     name: VITE_TRANSFORM_OBSERVER_PLUGIN_NAME,
     enforce: 'post' as const,
     apply: 'serve' as const,
-    configResolved(config: { plugins?: readonly { name?: unknown }[] }): void {
-      const names = (config.plugins ?? []).map((entry) =>
-        typeof entry?.name === 'string' ? entry.name : '',
-      )
-      const observerIndex = names.indexOf(VITE_TRANSFORM_OBSERVER_PLUGIN_NAME)
-      if (observerIndex < 0) {
-        postPluginsClean = false
-        return
-      }
-      const trailing = names.slice(observerIndex + 1)
-      postPluginsClean =
-        trailing.includes('vite:import-analysis') &&
-        trailing.every((name) => VITE_CORE_POST_IMPORT_PLUGINS.has(name))
+    configResolved(config: {
+      plugins?: readonly ViteObservedPluginEntry[]
+    }): void {
+      resolvedPlugins = config.plugins
+    },
+    configureServer(server: ViteObservedServer): void {
+      configuredServer = server
+    },
+    buildStart(this: { parse?: (code: string) => unknown }): void {
+      if (typeof this.parse === 'function') pluginParse = this.parse.bind(this)
     },
     transform(
       this: {
@@ -167,25 +282,30 @@ export function createViteTransformObserver() {
       },
       code: string,
       id: string,
+      options?: { ssr?: boolean },
     ): null {
-      // Only observe clean direct client `.js`/`.mjs`/`.cjs` files without queries or virtual prefixes.
-      if ((this.environment?.name ?? 'client') !== 'client') return null
-      if (id.includes('\0') || id.includes('?')) return null
-      if (!VITE_RAW_JS_EXTENSIONS.includes(extname(id))) return null
-      if (typeof this.parse !== 'function') return null
-      const bytes = Buffer.byteLength(code)
-      if (bytes > REPOSITORY_SOURCE_LIMIT_BYTES) return null
-      const realFile = safeRealpath(id)
+      const realFile = observableClientRawJsPath(
+        id,
+        this.environment?.name,
+        options?.ssr,
+      )
       if (realFile === undefined) return null
-      remember(realFile, {
-        preCode: code,
-        preHash: sha256(code),
-        bytes,
-        parse: this.parse.bind(this),
-      })
+      if (pluginParse === undefined && typeof this.parse === 'function')
+        pluginParse = this.parse.bind(this)
+      const bytes = Buffer.byteLength(code)
+      if (pluginParse === undefined || bytes > REPOSITORY_SOURCE_LIMIT_BYTES)
+        return null
+      remember(realFile, { preCode: code, preHash: sha256(code), bytes })
       return null
     },
   }
+
+  /** Reads the finalized client plugin list (preferring `environments.client.config.plugins` after `resolveEnvironmentPlugins`). */
+  const activeClientPlugins = ():
+    readonly ViteObservedPluginEntry[] | undefined =>
+    configuredServer?.environments?.client?.config?.plugins ??
+    configuredServer?.config?.plugins ??
+    resolvedPlugins
 
   /**
    * Answers one `vite-module-transform-evidence` IPC query against the live client module graph and cached pre-import observation.
@@ -198,29 +318,33 @@ export function createViteTransformObserver() {
     graph: ViteObservedModuleGraph | undefined,
     command: ViteModuleTransformEvidenceCommand,
   ): { verified: boolean; changedLines?: number[] } => {
-    if (!postPluginsClean) return { verified: false }
-    if (!VITE_RAW_JS_EXTENSIONS.includes(extname(command.expectedRealPath)))
+    if (
+      !pluginParse ||
+      !isCleanClientPluginList(activeClientPlugins(), plugin) ||
+      !isEligibleTransformQuery(command)
+    )
       return { verified: false }
-    if (hasMeaningChangingQuery(command.modulePath)) return { verified: false }
     const observed = observations.get(command.expectedRealPath)
     if (!observed || observed.preHash !== command.expectedPreHash)
       return { verified: false }
-    const mod = findMatchingClientModule(
+    const postCode = findMatchingClientModule(
       graph,
       command.modulePath,
       command.expectedRealPath,
+    )?.transformResult?.code
+    if (
+      typeof postCode !== 'string' ||
+      sha256(postCode) !== command.expectedPostHash
     )
-    const postCode = mod?.transformResult?.code
-    if (typeof postCode !== 'string') return { verified: false }
-    if (sha256(postCode) !== command.expectedPostHash)
       return { verified: false }
     const verified = verifyImportSpecifierRewrite(
       observed.preCode,
       postCode,
-      observed.parse,
+      pluginParse,
     )
-    if (!verified.ok) return { verified: false }
-    return { verified: true, changedLines: verified.changedLines }
+    return verified.ok
+      ? { verified: true, changedLines: verified.changedLines }
+      : { verified: false }
   }
 
   return { plugin, verifyModuleTransform }

@@ -12,7 +12,7 @@ import type { ViteLauncherCommand } from '../viteLauncherProtocol'
  * Why it exists: IPC data is untrusted until checked, so the launcher never casts it. Called by the Vite launcher module (`viteLauncher.ts`) for the reply to its facts; any other shape is treated as a refusal.
  *
  * @param message - The value received from the channel.
- * @returns `true` for `{ type: 'vite-listen' }`, `{ type: 'vite-refuse' }`, `{ type: 'vite-await-optimizer' }` and a well-formed `vite-library-modules` command (integer `requestId`, `entries` an array of at most 64 strings that start with "/", `libraryFolder` an absolute path), `false` for anything else.
+ * @returns `true` for `{ type: 'vite-listen' }`, `{ type: 'vite-refuse' }`, `{ type: 'vite-await-optimizer' }`, a well-formed `vite-library-modules` command (integer `requestId`, `entries` an array of at most 64 strings that start with "/", `libraryFolder` an absolute path), and a well-formed `vite-module-transform-evidence` command (positive integer `requestId`, `/` `modulePath`, absolute `expectedRealPath`, 64-hex SHA-256 `expectedPreHash` and `expectedPostHash`), `false` for anything else.
  * @example
  * isViteLauncherCommand({ type: 'vite-listen' }) // => true
  * isViteLauncherCommand('listen') // => false
@@ -65,6 +65,16 @@ function isLibraryModulesCommand(message: object): boolean {
 /** Hex-encoded SHA-256 digest pattern accepted on transform-evidence IPC commands. */
 const SHA256_HEX = /^[a-f0-9]{64}$/
 
+/** Tells whether a value is a lowercase 64-hex SHA-256 digest. */
+function isSha256Hex(value: unknown): value is string {
+  return typeof value === 'string' && SHA256_HEX.test(value)
+}
+
+/** Tells whether a value is a positive integer IPC request identifier. */
+function isPositiveRequestId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0
+}
+
 /** Checks every field of a `vite-module-transform-evidence` IPC command before the launcher touches the module graph. */
 function isModuleTransformEvidenceCommand(message: object): boolean {
   const {
@@ -81,16 +91,12 @@ function isModuleTransformEvidenceCommand(message: object): boolean {
     expectedPostHash?: unknown
   }
   return (
-    typeof requestId === 'number' &&
-    Number.isInteger(requestId) &&
-    requestId > 0 &&
+    isPositiveRequestId(requestId) &&
     typeof modulePath === 'string' &&
     modulePath.startsWith('/') &&
     typeof expectedRealPath === 'string' &&
     isAbsolute(expectedRealPath) &&
-    typeof expectedPreHash === 'string' &&
-    SHA256_HEX.test(expectedPreHash) &&
-    typeof expectedPostHash === 'string' &&
-    SHA256_HEX.test(expectedPostHash)
+    isSha256Hex(expectedPreHash) &&
+    isSha256Hex(expectedPostHash)
   )
 }

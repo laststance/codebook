@@ -72,8 +72,12 @@ const UNMAPPED_CAUSE_SENTENCES: Record<ViteLibraryBuildUnmappedCause, string> =
     'lazy-import':
       'the library module is not loaded by the entry page itself; only the operation loads it, so the debugger cannot be armed on it before the operation is sent',
     'unverified-transform':
-      "the library serves this unbuilt JavaScript file directly, and Vite's served source could not be verified as an import-specifier-only rewrite (a Vite plugin rewrote the file without an original source map, or a rewritten import specifier intersects the stop's citation lines)",
+      "the library serves this unbuilt JavaScript file directly, and Vite's served source could not be verified as an import-specifier-only rewrite (a Vite plugin rewrote the file without an original source map, or a rewritten import specifier lies from the stop line through the end of its citation)",
   }
+
+/** Static recovery for an unbuilt direct raw-JS workspace library module refused with `cause: "unverified-transform"` (never advises rebuilding). */
+const UNVERIFIED_DIRECT_JS_RECOVERY =
+  "This workspace library serves an unbuilt JavaScript file directly, and Vite's served source could not be verified as an import-specifier-only rewrite (or a rewritten import lies from the stop line through the end of its citation). Do not tell the learner to rebuild an unbuilt library and never run a build yourself: move the stop off import lines or into a module no plugin rewrites without a source map, or offer an Example-side stop in the app's own files; do not retry with the same stop. No browser was opened and no input was sent (details.sideEffects is none). See codebook://help/repository-browser#library-build-unmapped."
 
 /** The causes of `library-build-unmapped` that a rebuild with source maps (including sourcesContent) can fix. */
 const MAP_FIXED_BY_REBUILD: ReadonlySet<ViteLibraryBuildUnmappedCause> =
@@ -110,7 +114,9 @@ export function viteLibraryRefusal(
     message,
     request.packed
       ? viteLibraryPackedRecoveryOf(reason, request.cause)
-      : libraryRecoveryOf(reason, 'vite'),
+      : request.cause === 'unverified-transform'
+        ? UNVERIFIED_DIRECT_JS_RECOVERY
+        : libraryRecoveryOf(reason, 'vite'),
     undefined,
     {
       reason,
@@ -157,7 +163,7 @@ function viteLibraryMessage(
   if (request.reason === 'library-not-in-build')
     return `The modules the entry page loads do not hold exactly one served module of the library that maps ${place} (${listedCandidates(request.candidates)}), so a stop there cannot be sealed. The page may load another build of the file, or may not load it at all.`
   const cause = request.cause ? UNMAPPED_CAUSE_SENTENCES[request.cause] : ''
-  // Only a missing, malformed or contentless map is fixed by a rebuild; the other causes (no-line, prebundled, lazy-import, bound, deadline) are not.
+  // Only a missing, malformed or contentless map is fixed by a rebuild; the other causes (no-line, prebundled, lazy-import, unverified-transform, bound, deadline) are not.
   const rebuild =
     request.cause !== undefined && MAP_FIXED_BY_REBUILD.has(request.cause)
       ? ' The library must be built with source maps that include sourcesContent.'
