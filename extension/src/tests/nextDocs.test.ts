@@ -568,7 +568,7 @@ test('the bundled skill relays the recovery the run gives for NEXT_SETUP_DEADLIN
   // Assert
   assert.ok(
     paragraph.includes(
-      "For `NEXT_SETUP_DEADLINE`, relay the `recovery` of the run resource's `error` instead, word for word: the run words it for the step it reached (one retry, a corrected `entryPath`, the input selector, or reading the captured history before any new start).",
+      'For `NEXT_SETUP_DEADLINE` (and `VITE_SETUP_DEADLINE` when `details.sideEffects` is `"unknown"`), relay the `recovery` of the run resource\'s `error` instead, word for word: the run words it for the step it reached (one retry, a corrected `entryPath`, the input selector, asking the learner before another start after a readiness request, or reading the captured history before any new start).',
     ),
   )
   assert.ok(meaning.includes('The recovery the run gives fits that step'))
