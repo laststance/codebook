@@ -99,16 +99,14 @@ async function resolveDirectServedFile(
   }
 }
 
-/** Tells whether a served library module is a clean direct unbuilt plain-JS file matching `stopRealPath` with a launcher verifier available. */
+/** Tells whether a served library module is a direct unbuilt plain-JS file matching `stopRealPath` with a launcher verifier available. */
 function isDirectRawJsLibraryModule(
   servedRealPath: string | undefined,
-  modulePath: string,
   stopRealPath: string,
   verifyImportRewrite: ViteImportRewriteVerifier | undefined,
 ): boolean {
   return (
     servedRealPath === stopRealPath &&
-    nonCacheViteQueryPairs(modulePath).length === 0 &&
     VITE_RAW_JS_EXTENSIONS.includes(extname(stopRealPath).toLowerCase()) &&
     verifyImportRewrite !== undefined
   )
@@ -148,21 +146,29 @@ async function evaluateNamedContents(request: {
     request.moduleUrl,
     request.appRoot,
   )
-  // Only a clean direct unbuilt plain-JS module (`.js`/`.mjs`/`.cjs`, no `?raw`/`?url`/`?worker` query) serving the stop's own real file is eligible for raw-JS import-rewrite verification; built dist/ files and query variants stay `library-build-stale`.
-  const retained =
-    named.length === 1 &&
-    isDirectRawJsLibraryModule(
+  // Only a direct unbuilt plain-JS module (`.js`/`.mjs`/`.cjs`) serving the stop's own real file leaves the stale-build path; built dist/ files and unbuilt TS/JSX stay `library-build-stale`.
+  if (
+    !isDirectRawJsLibraryModule(
       servedRealPath,
-      request.modulePath,
       stop.realPath,
       request.verifyImportRewrite,
     )
+  )
+    return {
+      differsFromDisk: true,
+      unverifiedDirectTransform: false,
+      verifiedImportRewrite: false,
+    }
+  // Query variants (`?raw`, `?url`, `?worker`) on a direct unbuilt raw-JS module are transformed by Vite rather than stale builds: refuse as `unverified-transform` without invoking IPC or advising a rebuild.
+  const retained =
+    named.length === 1 &&
+    nonCacheViteQueryPairs(request.modulePath).length === 0
       ? map.sourcesContent?.[named[0]!]
       : undefined
   if (typeof retained !== 'string')
     return {
-      differsFromDisk: true,
-      unverifiedDirectTransform: false,
+      differsFromDisk: false,
+      unverifiedDirectTransform: true,
       verifiedImportRewrite: false,
     }
   const match = await verifyViteServedSourceMatch({

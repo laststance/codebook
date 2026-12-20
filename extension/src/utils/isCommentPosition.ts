@@ -248,15 +248,17 @@ function consumeIdentifier(
   const word = text.slice(cursor, end)
   const wasMember = state.afterDot
   state.afterDot = false
-  state.lastPunct = ''
   if (wasMember) {
     // Suppress `lastWord` on member properties (`.with()`, `#return`) so subsequent `(` is never mistaken for a control header.
     state.regexAllowed = false
     state.lastWord = ''
+    state.lastPunct = ''
     return end
   }
+  // Evaluate contextual `of` against the preceding punctuator before clearing `state.lastPunct`.
   state.regexAllowed = allowsRegexAfterWord(word, state)
   state.lastWord = word === 'await' && state.lastWord === 'for' ? 'for' : word
+  state.lastPunct = ''
   if (word === 'case' || word === 'default') state.inSwitchCase = true
   return end
 }

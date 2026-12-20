@@ -98,6 +98,12 @@ function encodeVlq(value: number): string {
   return output
 }
 
+/** Normalizes an absolute POSIX or Windows filesystem path to Vite's `/@fs/...` served URL path spelling. */
+function viteFsUrlPath(filePath: string): string {
+  const normalized = filePath.replaceAll('\\', '/')
+  return normalized.startsWith('/') ? `/@fs${normalized}` : `/@fs/${normalized}`
+}
+
 /** Builds a real 1:1 identity VLQ `mappings` string (with optional boundary columns per line) matching Vite's synthetic map format. */
 function buildIdentityMappings(
   lines: readonly string[],
@@ -2049,8 +2055,8 @@ test('createViteTransformObserver accepts Svelte-filtered order:post hooks on pl
   await writeFile(eventsPath, preCode)
   await writeFile(hashFilePath, preCode)
 
-  // 1. Svelte's real vite-plugin-svelte:hot-update filter (RegExp-only include matching .svelte / virtual style, excluding .js) passes on plain .js
-  const svelteObserver = createViteTransformObserver()
+  // 1. Svelte's real vite-plugin-svelte:hot-update filter (RegExp-only include matching .svelte / virtual style, excluding .js) passes on Vite >= 6.3.0 and rejects on Vite < 6.3.0
+  const svelteObserver = createViteTransformObserver({ viteVersion: '7.3.8' })
   svelteObserver.plugin.configureServer({
     environments: {
       client: {
@@ -2138,6 +2144,17 @@ test('createViteTransformObserver accepts Svelte-filtered order:post hooks on pl
     expectedPreHash: sha256(preCode),
     expectedPostHash: sha256(postCode),
   })
+  // On Vite < 6.3.0 (before HookFilter support), the exact same filtered post hook MUST be rejected.
+  svelteObserver.setViteVersion('6.2.7')
+  const pre63Rejected = svelteObserver.verifyModuleTransform(svelteGraph, {
+    type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidence,
+    requestId: 11,
+    modulePath: `/@fs${eventsPath}`,
+    expectedRealPath: eventsPath,
+    expectedPreHash: sha256(preCode),
+    expectedPostHash: sha256(postCode),
+  })
+  svelteObserver.setViteVersion('7.3.8')
   const hashFileVerified = svelteObserver.verifyModuleTransform(svelteGraph, {
     type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidence,
     requestId: 2,
@@ -2197,7 +2214,26 @@ test('createViteTransformObserver accepts Svelte-filtered order:post hooks on pl
   )
 
   // Act 3: Adversarial plugin chains (matching filter, string glob filter, spoofed core name with order:post, duplicate core tail, decoy observer by name) all FAIL CLOSED
+  const tamperedRegExp = /\.svelte$/
+  Object.defineProperty(tamperedRegExp, 'test', {
+    value: () => true,
+  })
   const adversarialChains: [string, readonly Record<string, unknown>[]][] = [
+    [
+      'RegExp with custom own test method (fail closed)',
+      [
+        {
+          name: 'tampered-regexp-post',
+          transform: {
+            order: 'post',
+            filter: { id: { include: [tamperedRegExp] } },
+            handler: () => null,
+          },
+        },
+        svelteObserver.plugin,
+        { name: 'vite:import-analysis' },
+      ],
+    ],
     [
       'matching post filter',
       [
@@ -2257,6 +2293,7 @@ test('createViteTransformObserver accepts Svelte-filtered order:post hooks on pl
   // Assert
   assert.equal(ssrGetterCalls, 0)
   assert.deepEqual(svelteVerified, { verified: true, changedLines: [1] })
+  assert.deepEqual(pre63Rejected, { verified: false })
   assert.deepEqual(hashFileVerified, { verified: true, changedLines: [1] })
   assert.deepEqual(bareRedirectRejected, { verified: false })
   for (const [label, plugins] of adversarialChains) {
@@ -2326,13 +2363,26 @@ test('createCommentPositionChecker handles for-of/for-await regexes, member .wit
   ]
   for (const snippet of regexCases) {
     const lines = snippet.split('\n')
-    const lastLineIndex = lines.length - 1
-    const lastCol = lines[lastLineIndex]!.indexOf('const ')
+    const targetLineIndex = lines.findIndex((line) =>
+      line.includes('const after'),
+    )
+    assert.ok(targetLineIndex >= 0, `missing target line in: ${snippet}`)
+    const targetCol = lines[targetLineIndex]!.indexOf('const after')
+    assert.ok(targetCol >= 0, `missing target col in: ${snippet}`)
     const checker = createCommentPositionChecker(snippet, {
       blockComments: true,
     })
-    assert.equal(checker(lastLineIndex, lastCol), false, snippet)
+    assert.equal(checker(targetLineIndex, targetCol), false, snippet)
   }
+
+  // 1b: classic `for (let i = of / 2 /* ... */; ...)` keeps `/` as division because `of` follows `=`
+  const classicForOfDiv =
+    'for (let i = of / 2 /* multi\nstill comment */; i > 0; --i) { use(i); }\n'
+  const classicForChecker = createCommentPositionChecker(classicForOfDiv, {
+    blockComments: true,
+  })
+  assert.equal(classicForChecker(1, 0), true)
+  assert.equal(classicForChecker(1, 18), false)
 
   // 2: member `.with()`, `.if()`, private `#return`, logical `||`/`&&` object literals, optional chaining `?.`, and non-ASCII identifiers keep `/` as division so trailing `//` stays a comment
   const divisionCommentCases: [string, number][] = [
@@ -2481,20 +2531,21 @@ test('viteLibraryRefusal reports sideEffects unknown when customEntryRan is true
     names: [],
     mappings,
   })
+  const upperUrlPath = viteFsUrlPath(upperPath)
   const upperMatch = await verifyViteServedSourceMatch({
     retained: servedBody,
     sourceText: diskText,
     javascript: servedJs,
     sourceCount: 1,
     mappings,
-    modulePath: `/@fs${upperPath}`,
+    modulePath: upperUrlPath,
     realPath: upperPath,
     citationRange: { startLine: 2, endLine: 2 },
     verifyImportRewrite: async () => ({ verified: true, changedLines: [1] }),
   })
   assert.deepEqual(upperMatch, { kind: 'verified-import-rewrite' })
 
-  // `?raw` variant must not trigger `verifyImportRewrite`
+  // `?raw` variant on a direct unbuilt JS file must NOT trigger `verifyImportRewrite` and must NOT give stale-build rebuild advice
   let rawVerifyCalls = 0
   const rawSelection = await selectViteLibraryCandidate({
     appRoot: root,
@@ -2502,7 +2553,7 @@ test('viteLibraryRefusal reports sideEffects unknown when customEntryRan is true
     ownedOrigin: sealedOrigin,
     source: {
       list: async () => ({
-        modules: [`/@fs${upperPath}?raw`],
+        modules: [`${upperUrlPath}?raw`],
         optimizedLibrary: false,
       }),
       read: async () => servedJs,
@@ -2515,7 +2566,7 @@ test('viteLibraryRefusal reports sideEffects unknown when customEntryRan is true
   assert.equal(rawVerifyCalls, 0)
   assert.deepEqual(rawSelection, {
     kind: 'refused',
-    facts: { reason: 'library-build-stale' },
+    facts: { reason: 'library-build-unmapped', cause: 'unverified-transform' },
   })
 
   // 6. sealViteLibraryStop rethrows abort error before converting WaitTimeoutError to deadline refusal

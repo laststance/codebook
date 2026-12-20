@@ -635,6 +635,7 @@ async function run(): Promise<void> {
   try {
     const vite: ViteModule = await import(pathToFileURL(options.viteEntry).href)
     viteModule = vite
+    observer.setViteVersion(readRuntimeViteVersion(vite))
     if (await exitIfShutdownRequested(shutdown)) return
     // Sent before the project's config runs: a launcher that dies in project code still leaves the extension the values to mask.
     await send({

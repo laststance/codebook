@@ -64,11 +64,28 @@ type ObservedPreImport = {
   bytes: number
 }
 
-/** Tells whether a value is a genuine unmodified `RegExp` instance (rejecting spoofed objects with custom `.test`). */
+/** Tells whether a value is a genuine unmodified `RegExp` instance with no custom own `test`/`exec`/`source`/`flags` or symbol overrides. */
 function isPlainRegExp(value: unknown): value is RegExp {
+  if (!(value instanceof RegExp)) return false
+  if (Object.getPrototypeOf(value) !== RegExp.prototype) return false
+  const ownNames = Object.getOwnPropertyNames(value)
   return (
-    value instanceof RegExp && Object.getPrototypeOf(value) === RegExp.prototype
+    ownNames.length === 1 &&
+    ownNames[0] === 'lastIndex' &&
+    Object.getOwnPropertySymbols(value).length === 0
   )
+}
+
+/** Tells whether a Vite runtime version enforces Rollup/Vite `transform.filter` hook filters (introduced in Vite 6.3.0). */
+function supportsTransformHookFilters(
+  viteVersion: string | undefined,
+): boolean {
+  if (!viteVersion) return false
+  const match = /^(\d+)\.(\d+)\./.exec(viteVersion.trim())
+  if (!match) return false
+  const major = Number.parseInt(match[1]!, 10)
+  const minor = Number.parseInt(match[2]!, 10)
+  return major > 6 || (major === 6 && minor >= 3)
 }
 
 /** Normalizes a single `RegExp` or non-empty `RegExp[]` into a readonly list, or returns `undefined` when empty or containing non-RegExp entries. */
@@ -105,11 +122,14 @@ function regExpMatchesCandidate(pattern: RegExp, candidate: string): boolean {
 function mayRunPostTransformOnModule(
   entry: ViteObservedPluginEntry,
   candidateIds: readonly string[],
+  allowHookFilters: boolean,
 ): boolean {
   if (typeof entry.transform !== 'object' || entry.transform === null)
     return false
   const transform = entry.transform as { order?: unknown; filter?: unknown }
   if (transform.order !== 'post') return false
+  // Vite < 6.3.0 ignores `transform.filter` and invokes `order: 'post'` handlers unconditionally.
+  if (!allowHookFilters) return true
   const filter = transform.filter
   if (typeof filter !== 'object' || filter === null || Array.isArray(filter))
     return true
@@ -162,6 +182,7 @@ function isCleanClientPluginList(
   plugins: readonly ViteObservedPluginEntry[] | undefined,
   observerPlugin: object,
   candidateIds: readonly string[],
+  allowHookFilters: boolean,
 ): boolean {
   if (!plugins || plugins.length === 0) return false
   const observerIndex = plugins.indexOf(observerPlugin)
@@ -181,7 +202,11 @@ function isCleanClientPluginList(
     )
   if (hasSpoofedCoreBeforeObserver) return false
   // None of Vite's core tail plugins uses `order: 'post'`, so every plugin is checked without core-name exemptions.
-  if (plugins.some((entry) => mayRunPostTransformOnModule(entry, candidateIds)))
+  if (
+    plugins.some((entry) =>
+      mayRunPostTransformOnModule(entry, candidateIds, allowHookFilters),
+    )
+  )
     return false
   return hasValidCoreTail(plugins, observerIndex)
 }
@@ -350,7 +375,10 @@ function isEligibleTransformQuery(
  * const observer = createViteTransformObserver()
  * // Register observer.plugin in Vite inlineConfig.plugins
  */
-export function createViteTransformObserver() {
+export function createViteTransformObserver(options?: {
+  viteVersion?: string
+}) {
+  let runtimeViteVersion = options?.viteVersion
   let resolvedPlugins: readonly ViteObservedPluginEntry[] | undefined
   let configuredServer: ViteObservedServer | undefined
   let pluginParse: ((code: string) => unknown) | undefined
@@ -454,7 +482,14 @@ export function createViteTransformObserver() {
       command.expectedRealPath,
       command.modulePath,
     )
-    if (!isCleanClientPluginList(activeClientPlugins(), plugin, candidateIds))
+    if (
+      !isCleanClientPluginList(
+        activeClientPlugins(),
+        plugin,
+        candidateIds,
+        supportsTransformHookFilters(runtimeViteVersion),
+      )
+    )
       return { verified: false }
     const observed = observations.get(pair.nodeId)
     if (!observedMatchesCommand(observed, pair.postCode, command))
@@ -469,5 +504,10 @@ export function createViteTransformObserver() {
       : { verified: false }
   }
 
-  return { plugin, verifyModuleTransform }
+  /** Records the loaded Vite module's version (`>= 6.3.0` enables statically verified `transform.filter` hook checks). */
+  const setViteVersion = (version: string): void => {
+    runtimeViteVersion = version
+  }
+
+  return { plugin, setViteVersion, verifyModuleTransform }
 }
