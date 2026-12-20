@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { BigIntStats } from 'node:fs'
 import type {
   link as fsLink,
@@ -7,7 +8,7 @@ import type {
   rmdir as fsRmdir,
   unlink as fsUnlink,
 } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import {
   CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
@@ -302,33 +303,168 @@ async function dropPartialViaStage(
   }
 }
 
-/** Removes `livePath` when its stage disappeared externally, only after re-verifying exact inode + SHA-256. */
+/** Outcome of isolating an owned file under a unique sibling name before verifying and unlinking it. */
+export type QuarantinedUnlinkResult =
+  | { kind: 'removed' }
+  | { kind: 'absent' }
+  | { kind: 'preserved-edit' }
+  | { kind: 'unopened' }
+  | { kind: 'quarantined'; quarantinePath: string }
+
+/** Outcome of retracting a partially published live file before stages are cleaned. */
+export type PartialPublicationRemovalOutcome =
+  | 'removed'
+  | 'absent'
+  | 'preserved-edit'
+  | 'unopened'
+  | { kind: 'quarantined'; quarantinePath: string }
+
+/** Restores a quarantined file back to `targetPath` without overwriting a newer file, keeping `quarantinePath` intact when restoration cannot complete. */
+async function restoreQuarantinedFile(
+  targetPath: string,
+  quarantinePath: string,
+  restoredKind: 'preserved-edit' | 'unopened',
+  runtime: Pick<SkillTransactionRuntime, 'fs' | 'dropSecondNameOfOneFile'>,
+): Promise<
+  | { kind: 'preserved-edit' | 'unopened' }
+  | { kind: 'quarantined'; quarantinePath: string }
+> {
+  const linked = await runtime.fs
+    .link(quarantinePath, targetPath)
+    .then(() => true)
+    .catch(() => false)
+  if (!linked) return { kind: 'quarantined', quarantinePath }
+  const dropped = await runtime
+    .dropSecondNameOfOneFile(targetPath, quarantinePath)
+    .catch(() => 'not-one-file' as const)
+  return dropped === 'dropped'
+    ? { kind: restoredKind }
+    : { kind: 'quarantined', quarantinePath }
+}
+
+/** Re-verifies an already-isolated quarantine file and either unlinks it when verified owned or restores/keeps it without deletion. */
+async function verifyAndSettleQuarantinedFile(
+  targetPath: string,
+  quarantinePath: string,
+  expected: OwnedFileIdentity,
+  maxBytes: number | undefined,
+  runtime: Pick<
+    SkillTransactionRuntime,
+    'fs' | 'dropSecondNameOfOneFile' | 'inspectedPath' | 'lookAtFile' | 'sha256'
+  >,
+): Promise<QuarantinedUnlinkResult> {
+  let matchesQuarantined: boolean
+  try {
+    matchesQuarantined = await matchesOwnedBoundedFile(
+      quarantinePath,
+      expected,
+      maxBytes,
+      runtime,
+    )
+  } catch (error) {
+    if (systemErrorCode(error) === 'ENOENT') return { kind: 'absent' }
+    if (unopenedFileCode(error)) {
+      return restoreQuarantinedFile(
+        targetPath,
+        quarantinePath,
+        'unopened',
+        runtime,
+      )
+    }
+    await restoreQuarantinedFile(
+      targetPath,
+      quarantinePath,
+      'preserved-edit',
+      runtime,
+    ).catch(() => undefined)
+    throw error
+  }
+  if (!matchesQuarantined) {
+    return restoreQuarantinedFile(
+      targetPath,
+      quarantinePath,
+      'preserved-edit',
+      runtime,
+    )
+  }
+  await runtime.fs.unlink(quarantinePath).catch((error: unknown) => {
+    if (systemErrorCode(error) !== 'ENOENT') throw error
+  })
+  return { kind: 'removed' }
+}
+
+/**
+ * Removes an owned file only after atomically moving it to a unique sibling quarantine name and re-verifying its inode and SHA-256 there, so a concurrent atomic save at `targetPath` is never unlinked.
+ *
+ * @param targetPath - Candidate file path to verify and remove.
+ * @param expected - Recorded device, inode, and SHA-256 identity of Codebook's file.
+ * @param maxBytes - Optional read ceiling for sibling references.
+ * @param runtime - Filesystem and bounded inspection hooks.
+ * @returns Whether the file was removed, absent, restored as an edit, unopened, or preserved at `quarantinePath`.
+ * @example
+ * await unlinkOwnedViaQuarantine(livePath, op.next, limit, runtime)
+ */
+export async function unlinkOwnedViaQuarantine(
+  targetPath: string,
+  expected: OwnedFileIdentity,
+  maxBytes: number | undefined,
+  runtime: Pick<
+    SkillTransactionRuntime,
+    'fs' | 'dropSecondNameOfOneFile' | 'inspectedPath' | 'lookAtFile' | 'sha256'
+  >,
+): Promise<QuarantinedUnlinkResult> {
+  // Check ownership in place first so already-edited files are never even temporarily moved.
+  let matchesInitial: boolean
+  try {
+    matchesInitial = await matchesOwnedBoundedFile(
+      targetPath,
+      expected,
+      maxBytes,
+      runtime,
+    )
+  } catch (error) {
+    if (systemErrorCode(error) === 'ENOENT') return { kind: 'absent' }
+    if (unopenedFileCode(error)) return { kind: 'unopened' }
+    throw error
+  }
+  if (!matchesInitial) return { kind: 'preserved-edit' }
+  const quarantinePath = join(
+    dirname(targetPath),
+    `.codebook-quarantine-${randomUUID()}.tmp`,
+  )
+  try {
+    await runtime.fs.rename(targetPath, quarantinePath)
+  } catch (error) {
+    if (systemErrorCode(error) === 'ENOENT') return { kind: 'absent' }
+    if (unopenedFileCode(error)) return { kind: 'unopened' }
+    throw error
+  }
+  return verifyAndSettleQuarantinedFile(
+    targetPath,
+    quarantinePath,
+    expected,
+    maxBytes,
+    runtime,
+  )
+}
+
+/** Removes `livePath` when its stage disappeared externally by isolating it under a unique sibling quarantine name before re-verifying exact inode + SHA-256. */
 async function unlinkPartialWithoutStage(
   livePath: string,
   nextIdentity: OwnedFileIdentity,
   maxBytes: number | undefined,
   runtime: Pick<
     SkillTransactionRuntime,
-    'fs' | 'inspectedPath' | 'lookAtFile' | 'sha256'
+    'fs' | 'dropSecondNameOfOneFile' | 'inspectedPath' | 'lookAtFile' | 'sha256'
   >,
-): Promise<'removed' | 'absent' | 'preserved-edit' | 'unopened'> {
-  try {
-    if (
-      !(await matchesOwnedBoundedFile(
-        livePath,
-        nextIdentity,
-        maxBytes,
-        runtime,
-      ))
-    )
-      return 'preserved-edit'
-    await runtime.fs.unlink(livePath)
-    return 'removed'
-  } catch (error) {
-    if (systemErrorCode(error) === 'ENOENT') return 'absent'
-    if (unopenedFileCode(error)) return 'unopened'
-    throw error
-  }
+): Promise<PartialPublicationRemovalOutcome> {
+  const outcome = await unlinkOwnedViaQuarantine(
+    livePath,
+    nextIdentity,
+    maxBytes,
+    runtime,
+  )
+  return outcome.kind === 'quarantined' ? outcome : outcome.kind
 }
 
 /**
@@ -343,7 +479,7 @@ export async function removePartialPublication(
     SkillTransactionRuntime,
     'fs' | 'dropSecondNameOfOneFile' | 'inspectedPath' | 'lookAtFile' | 'sha256'
   >,
-): Promise<'removed' | 'absent' | 'preserved-edit' | 'unopened'> {
+): Promise<PartialPublicationRemovalOutcome> {
   if (!(await runtime.inspectedPath(livePath))) return 'absent'
   let matchesNext: boolean
   try {
@@ -655,13 +791,25 @@ export async function cleanOwnedStageFile(
         commandToRunAgain,
       ),
     )
-  if (
-    await matchesOwnedBoundedFile(stagedPath, nextIdentity, maxBytes, runtime)
-  ) {
-    await runtime.fs.unlink(stagedPath).catch((error: unknown) => {
-      if (systemErrorCode(error) !== 'ENOENT') throw error
-    })
-  }
+  const outcome = await unlinkOwnedViaQuarantine(
+    stagedPath,
+    nextIdentity,
+    maxBytes,
+    runtime,
+  )
+  if (outcome.kind === 'unopened')
+    throw new Error(
+      describeUnopenedMovedFile(
+        `The ${runtime.hostLabel} skill`,
+        livePath,
+        stagedPath,
+        commandToRunAgain,
+      ),
+    )
+  if (outcome.kind === 'quarantined')
+    throw new Error(
+      `The staged ${runtime.hostLabel} skill file changed during cleanup and was preserved at ${outcome.quarantinePath}. Inspect it before running ${commandToRunAgain} again.`,
+    )
 }
 
 /** Verifies `displacedPath` matches `expected` during rollback, pushing `'unopened'` or `'read-failed'` on failure so independent sibling rollbacks still complete before propagating. */

@@ -33,8 +33,13 @@ import {
   verifyManagedCursorSkill,
   type SkillDeploymentOptions,
 } from '../cursorSkillDeployment'
+import { dropSecondNameOfOneFile } from '../utils/dropSecondNameOfOneFile'
 import { isWikiUpdateSign } from '../utils/isWikiUpdateSign'
-import { removePartialPublication } from '../utils/skillReferenceHelpers'
+import {
+  cleanOwnedStageFile,
+  removePartialPublication,
+  unlinkOwnedViaQuarantine,
+} from '../utils/skillReferenceHelpers'
 import {
   parsePendingSkillV2,
   REFERENCES_RECEIPT_FILENAME,
@@ -2560,5 +2565,271 @@ test('covers pre-commit displaced verification, pre-mutation setup cleanup, over
       /already exists|preserved|edited/i,
     )
     assert.equal(await readFile(publishedRefPath, 'utf8'), learnerEdit)
+  }
+})
+
+// Value: protects=quarantine-first atomic replacement protection across unlinkPartialWithoutStage (removePartialPublication), cleanOwnedStageFile, and cleanupPreMutationSetup so a concurrent atomic save at livePath or stagedPath is never unlinked after ownership verification; fails_when=a concurrent replacement between initial verification and rename is deleted instead of restored/preserved at a quarantine path; why_new=Cycle 0189 CodeRabbit PR #482 Major TOCTOU fix; seam=direct helper + real filesystem + loadModule
+test('isolates owned files via sibling quarantine before unlinking so concurrent atomic replacements are restored or preserved across partial rollback, stage cleanup, and pre-mutation cleanup', async (context) => {
+  const realRuntime = (
+    overrides?: Partial<Parameters<typeof unlinkOwnedViaQuarantine>[3]>,
+  ): Parameters<typeof unlinkOwnedViaQuarantine>[3] => ({
+    fs: fileSystem,
+    dropSecondNameOfOneFile,
+    inspectedPath: (p: string) =>
+      lstat(p, { bigint: true }).catch(() => undefined),
+    lookAtFile: async (p: string, maxBytes?: number) => {
+      try {
+        const status = await lstat(p, { bigint: true })
+        if (status.isSymbolicLink()) return { kind: 'link' }
+        if (!status.isFile()) return { kind: 'not-regular' }
+        if (maxBytes !== undefined && status.size > BigInt(maxBytes))
+          return { kind: 'too-large', leastBytes: status.size }
+        const bytes = await readFile(p)
+        return { kind: 'read', bytes, status }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+          return { kind: 'missing' }
+        throw error
+      }
+    },
+    sha256,
+    ...overrides,
+  })
+
+  // 1. removePartialPublication without stage: concurrent atomic save right before rename is restored cleanly to livePath (never deleted)
+  {
+    const paths = await createFixture(context)
+    const livePath = join(paths.root, 'live.md')
+    const missingStagePath = join(paths.root, 'missing-stage.tmp')
+    const ownedBytes = Buffer.from('# codebook published\n', 'utf8')
+    const learnerReplacement = '# learner atomic save\n'
+    await writeFile(livePath, ownedBytes)
+    const ownedStat = await lstat(livePath, { bigint: true })
+    let simulatedRace = false
+    const outcome = await removePartialPublication(
+      livePath,
+      missingStagePath,
+      {
+        sha256: sha256(ownedBytes),
+        device: ownedStat.dev.toString(),
+        inode: ownedStat.ino.toString(),
+      },
+      SKILL_REFERENCE_MAX_BYTES,
+      realRuntime({
+        fs: {
+          ...fileSystem,
+          async rename(oldPath, newPath): Promise<void> {
+            if (!simulatedRace && String(oldPath) === livePath) {
+              simulatedRace = true
+              const editorTmp = join(paths.root, 'editor-atomic.tmp')
+              await writeFile(editorTmp, learnerReplacement, 'utf8')
+              await fileSystem.rename(editorTmp, livePath)
+            }
+            return fileSystem.rename(oldPath, newPath)
+          },
+        },
+      }),
+    )
+    assert.equal(outcome, 'preserved-edit')
+    assert.equal(await readFile(livePath, 'utf8'), learnerReplacement)
+    const entries = await readdir(paths.root)
+    assert.equal(
+      entries.some((name) => name.startsWith('.codebook-quarantine-')),
+      false,
+    )
+  }
+
+  // 2. Double replacement race (EEXIST on restore link): preserves first edit in quarantinePath and second edit at livePath
+  {
+    const paths = await createFixture(context)
+    const livePath = join(paths.root, 'live-double.md')
+    const missingStagePath = join(paths.root, 'missing-stage.tmp')
+    const ownedBytes = Buffer.from('# codebook published\n', 'utf8')
+    const firstEdit = '# learner first edit\n'
+    const secondEdit = '# learner second edit\n'
+    await writeFile(livePath, ownedBytes)
+    const ownedStat = await lstat(livePath, { bigint: true })
+    let raceStage = 0
+    const outcome = await removePartialPublication(
+      livePath,
+      missingStagePath,
+      {
+        sha256: sha256(ownedBytes),
+        device: ownedStat.dev.toString(),
+        inode: ownedStat.ino.toString(),
+      },
+      SKILL_REFERENCE_MAX_BYTES,
+      realRuntime({
+        fs: {
+          ...fileSystem,
+          async rename(oldPath, newPath): Promise<void> {
+            if (raceStage === 0 && String(oldPath) === livePath) {
+              raceStage = 1
+              const editorTmp = join(paths.root, 'editor-first.tmp')
+              await writeFile(editorTmp, firstEdit, 'utf8')
+              await fileSystem.rename(editorTmp, livePath)
+            }
+            await fileSystem.rename(oldPath, newPath)
+            if (raceStage === 1 && String(oldPath) === livePath) {
+              raceStage = 2
+              await writeFile(livePath, secondEdit, 'utf8')
+            }
+          },
+        },
+      }),
+    )
+    assert.equal(typeof outcome, 'object')
+    assert.ok(typeof outcome === 'object' && outcome.kind === 'quarantined')
+    assert.equal(await readFile(livePath, 'utf8'), secondEdit)
+    assert.equal(await readFile(outcome.quarantinePath, 'utf8'), firstEdit)
+  }
+
+  // 3. cleanOwnedStageFile throws naming quarantinePath when a replaced stage cannot be linked back
+  {
+    const paths = await createFixture(context)
+    const livePath = join(paths.root, 'live-clean.md')
+    const stagedPath = join(paths.root, '.codebook-stage-clean.tmp')
+    const ownedBytes = Buffer.from('# codebook stage\n', 'utf8')
+    const firstStageEdit = '# unexpected replacement 1\n'
+    const secondStageEdit = '# unexpected replacement 2\n'
+    await writeFile(livePath, '# distinct live\n', 'utf8')
+    await writeFile(stagedPath, ownedBytes)
+    const stageStat = await lstat(stagedPath, { bigint: true })
+    let injected = false
+    await assert.rejects(
+      cleanOwnedStageFile(
+        livePath,
+        stagedPath,
+        {
+          sha256: sha256(ownedBytes),
+          device: stageStat.dev.toString(),
+          inode: stageStat.ino.toString(),
+        },
+        SKILL_REFERENCE_MAX_BYTES,
+        {
+          hostLabel: 'Cursor',
+          ...realRuntime({
+            fs: {
+              ...fileSystem,
+              async rename(oldPath, newPath): Promise<void> {
+                if (!injected && String(oldPath) === stagedPath) {
+                  injected = true
+                  const tmp = join(paths.root, 'stage-swap.tmp')
+                  await writeFile(tmp, firstStageEdit, 'utf8')
+                  await fileSystem.rename(tmp, stagedPath)
+                  await fileSystem.rename(oldPath, newPath)
+                  await writeFile(stagedPath, secondStageEdit, 'utf8')
+                  return
+                }
+                return fileSystem.rename(oldPath, newPath)
+              },
+            },
+          }),
+        },
+      ),
+      /changed during cleanup and was preserved at .*\.codebook-quarantine-/,
+    )
+    assert.equal(await readFile(stagedPath, 'utf8'), secondStageEdit)
+  }
+
+  // 4. unlinkOwnedViaQuarantine covers ENOENT, EACCES (unopened), post-quarantine EACCES restore, and non-dropped quarantine retention
+  {
+    const paths = await createFixture(context)
+    const targetPath = join(paths.root, 'boundary.md')
+    const ownedBytes = Buffer.from('# boundary\n', 'utf8')
+    await writeFile(targetPath, ownedBytes)
+    const ownedStat = await lstat(targetPath, { bigint: true })
+    const ownerId = {
+      sha256: sha256(ownedBytes),
+      device: ownedStat.dev.toString(),
+      inode: ownedStat.ino.toString(),
+    }
+    const eacces = Object.assign(new Error('EACCES'), { code: 'EACCES' })
+    const enoent = Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+
+    // 4a. Initial EACCES -> unopened without moving target
+    const unopenedInit = await unlinkOwnedViaQuarantine(
+      targetPath,
+      ownerId,
+      SKILL_REFERENCE_MAX_BYTES,
+      realRuntime({
+        lookAtFile: async () => {
+          throw eacces
+        },
+      }),
+    )
+    assert.deepEqual(unopenedInit, { kind: 'unopened' })
+
+    // 4b. Rename ENOENT -> absent; rename EACCES -> unopened
+    const absentRename = await unlinkOwnedViaQuarantine(
+      targetPath,
+      ownerId,
+      SKILL_REFERENCE_MAX_BYTES,
+      realRuntime({
+        fs: {
+          ...fileSystem,
+          rename: async () => {
+            throw enoent
+          },
+        },
+      }),
+    )
+    assert.deepEqual(absentRename, { kind: 'absent' })
+    const unopenedRename = await unlinkOwnedViaQuarantine(
+      targetPath,
+      ownerId,
+      SKILL_REFERENCE_MAX_BYTES,
+      realRuntime({
+        fs: {
+          ...fileSystem,
+          rename: async () => {
+            throw eacces
+          },
+        },
+      }),
+    )
+    assert.deepEqual(unopenedRename, { kind: 'unopened' })
+
+    // 4c. Post-quarantine EACCES restores targetPath and returns unopened
+    let lookCount = 0
+    const baseLook = realRuntime().lookAtFile
+    const restoredUnopened = await unlinkOwnedViaQuarantine(
+      targetPath,
+      ownerId,
+      SKILL_REFERENCE_MAX_BYTES,
+      realRuntime({
+        lookAtFile: async (p, max) => {
+          lookCount += 1
+          if (lookCount === 2) throw eacces
+          return baseLook(p, max)
+        },
+      }),
+    )
+    assert.deepEqual(restoredUnopened, { kind: 'unopened' })
+    assert.equal(await readFile(targetPath, 'utf8'), '# boundary\n')
+
+    // 4d. Restore dropSecondNameOfOneFile returning 'not-one-file' preserves quarantinePath
+    const keptNotOne = await unlinkOwnedViaQuarantine(
+      targetPath,
+      ownerId,
+      SKILL_REFERENCE_MAX_BYTES,
+      realRuntime({
+        dropSecondNameOfOneFile: async () => 'not-one-file',
+        fs: {
+          ...fileSystem,
+          async rename(oldPath, newPath): Promise<void> {
+            const tmp = join(paths.root, 'swap-not-one.tmp')
+            await writeFile(tmp, '# replaced before rename\n', 'utf8')
+            await fileSystem.rename(tmp, String(oldPath))
+            return fileSystem.rename(oldPath, newPath)
+          },
+        },
+      }),
+    )
+    assert.equal(keptNotOne.kind, 'quarantined')
+    assert.equal(
+      await readFile(keptNotOne.quarantinePath, 'utf8'),
+      '# replaced before rename\n',
+    )
   }
 })

@@ -235,6 +235,8 @@ export async function openWikiUpdateWindow(options: {
   }
   /** Managed user-skill document paths (`SKILL.md` / `references/deepwiki.md`) returned by the stubbed `verifiedManagedSkillWikiDocumentPaths`; empty when omitted so tests stay hermetic. */
   managedSkillDocumentPaths?: readonly string[]
+  /** Optional async stub for `verifiedManagedSkillWikiDocumentPaths` so tests can simulate slow or cancelled pre-checks before VS Code chat hand-off. */
+  readManagedSkillDocumentPaths?: () => Promise<readonly string[]>
   /** Stands in for Devin Desktop's managed skill readiness, activation refresh and removal (`./cursorSkillDeployment`); resolves without touching the learner's home unless the test says otherwise. */
   devinSkill?: {
     hasInstalled?: () => Promise<boolean>
@@ -912,9 +914,10 @@ export async function openWikiUpdateWindow(options: {
           await options.devinSkill?.remove?.()
           return { status: 'removed' }
         },
-        verifiedManagedSkillWikiDocumentPaths: async () => [
-          ...(options.managedSkillDocumentPaths ?? []),
-        ],
+        verifiedManagedSkillWikiDocumentPaths: async () =>
+          options.readManagedSkillDocumentPaths
+            ? [...(await options.readManagedSkillDocumentPaths())]
+            : [...(options.managedSkillDocumentPaths ?? [])],
       },
       // Antigravity skill readiness and removal stay hermetic in tests and never touch the developer's home directory.
       './antigravitySetup': {

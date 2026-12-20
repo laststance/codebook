@@ -29,6 +29,7 @@ import {
   singleFailedRollbackError,
   tryMatchesDisplacedIdentity,
   undoMoveOfChangedManagedFile,
+  unlinkOwnedViaQuarantine,
   type PackagedSkillBundle,
   type SkillReceiptRecord,
   type SkillTransactionRuntime,
@@ -663,6 +664,17 @@ async function rollbackStagedPublication(params: {
     limit,
     runtime,
   )
+  if (typeof removal === 'object') {
+    unresolved.push({
+      kind: 'kept',
+      relativePath,
+      livePath,
+      displacedPath: removal.quarantinePath,
+      keepStage: true,
+      reason: `changed file preserved at ${removal.quarantinePath} after ${livePath} was replaced during rollback`,
+    })
+    return false
+  }
   if (removal === 'unopened') {
     unresolved.push({
       kind: 'unopened',
@@ -923,17 +935,19 @@ async function cleanOneRollbackStage(
   try {
     await cleanOwnedStageFile(livePath, stagedPath, op.next, limit, runtime)
   } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
     const isUnopened =
       Boolean(unopenedFileCode(error)) ||
-      (error instanceof Error && error.message.includes('could not be opened'))
-    if (!isUnopened) throw error
+      message.includes('could not be opened')
+    const isQuarantined = message.includes('was preserved at ')
+    if (!isUnopened && !isQuarantined) throw error
     unresolved.push({
-      kind: 'unopened',
+      kind: isUnopened ? 'unopened' : 'kept',
       relativePath: op.path,
       livePath,
       displacedPath: stagedPath,
       keepStage: true,
-      reason: error instanceof Error ? error.message : String(error),
+      reason: message,
       cause: error,
     })
   }
@@ -1529,21 +1543,14 @@ async function cleanupPreMutationSetup(
       pending.referenceMaxBytes,
       runtime.skillReferenceMaxBytes,
     )
-    const verifiedOwn = await matchesOwnedBoundedFile(
+    const outcome = await unlinkOwnedViaQuarantine(
       stagedPath,
       op.next,
       limit,
       runtime,
-    ).catch(() => false)
-    if (!verifiedOwn) {
+    ).catch(() => ({ kind: 'unopened' as const }))
+    if (outcome.kind !== 'removed' && outcome.kind !== 'absent')
       anyStageLeft = true
-      continue
-    }
-    const unlinked = await runtime.fs
-      .unlink(stagedPath)
-      .then(() => true)
-      .catch((error: unknown) => systemErrorCode(error) === 'ENOENT')
-    if (!unlinked) anyStageLeft = true
   }
   await removeCreatedEmptyDirectories(pending, destination, runtime)
   if (!anyStageLeft)

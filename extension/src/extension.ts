@@ -349,6 +349,7 @@ import { settledWithin } from './utils/settledWithin'
 import { shouldRegisterMcpProvider } from './utils/shouldRegisterMcpProvider'
 import { showPlainNotice, type NoticeSeverity } from './utils/showPlainNotice'
 import { showWikiChatWatchStatus } from './utils/showWikiChatWatchStatus'
+import { sleepUntilAborted } from './utils/sleepUntilAborted'
 import { SET_UP_AI_CHAT_COMMAND } from './utils/startOverBy'
 import {
   startWikiChatUpdate,
@@ -363,6 +364,7 @@ import { thrownMessage } from './utils/thrownMessage'
 import { trackClaudeCodeExtension } from './utils/trackClaudeCodeExtension'
 import { unreadWikiUpdateEnd } from './utils/unreadWikiUpdateEnd'
 import { waitForWikiPublish } from './utils/waitForWikiPublish'
+import { waitWithin } from './utils/waitWithin'
 import { watchWikiUpdateSigns } from './utils/watchWikiUpdateSigns'
 import { wikiEditorSchemeOf } from './utils/wikiEditorSchemeOf'
 import { wikiGenerateNotice } from './utils/wikiGenerateNotice'
@@ -4935,12 +4937,26 @@ export function activate(
     query: string,
   ): Promise<WikiChatStart | undefined> => {
     const managedSkillDocumentPaths =
-      await verifiedManagedSkillWikiDocumentPaths(
-        'claude',
-        context.globalStorageUri.fsPath,
-        undefined,
-        skillDeploymentOptions(),
-      )
+      (await waitWithin(
+        verifiedManagedSkillWikiDocumentPaths(
+          'claude',
+          context.globalStorageUri.fsPath,
+          undefined,
+          skillDeploymentOptions(),
+        ).catch(() => []),
+        {
+          timeoutMs: WIKI_CHAT_SESSION_START_TIMEOUT_MS,
+          signal: run.controller.signal,
+          sleep: sleepUntilAborted,
+        },
+      )) ?? []
+    if (isExtensionStopping || run.controller.signal.aborted) {
+      await finishWikiUpdate(run, {
+        cancelled: true,
+        wasRequestNeverSent: true,
+      })
+      return undefined
+    }
     // The request gets a chat session of its own; only what the update's own steps name counts as a sign that the chat works on it, and a request without a sign within the bound is left in the chat, whose commands cannot name it.
     const chatStart = await startWikiChatUpdate({
       query,
