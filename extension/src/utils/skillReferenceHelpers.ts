@@ -304,7 +304,7 @@ async function dropPartialViaStage(
 }
 
 /** Outcome of isolating an owned file under a unique sibling name before verifying and unlinking it. */
-export type QuarantinedUnlinkResult =
+type QuarantinedUnlinkResult =
   | { kind: 'removed' }
   | { kind: 'absent' }
   | { kind: 'preserved-edit' }
@@ -312,7 +312,7 @@ export type QuarantinedUnlinkResult =
   | { kind: 'quarantined'; quarantinePath: string }
 
 /** Outcome of retracting a partially published live file before stages are cleaned. */
-export type PartialPublicationRemovalOutcome =
+type PartialPublicationRemovalOutcome =
   | 'removed'
   | 'absent'
   | 'preserved-edit'
