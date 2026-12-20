@@ -28,9 +28,6 @@
       }
     },
     "src/cursorSkillDeployment.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
       "complexity_high": {
         "count": 1
       }
@@ -334,11 +331,6 @@
     },
     "src/configuredBrowserRun.ts\u0000prepareOwned": {
       "complexity_moderate": {
-        "count": 1
-      }
-    },
-    "src/cursorSkillDeployment.ts\u0000<arrow>": {
-      "complexity_critical": {
         "count": 1
       }
     },
