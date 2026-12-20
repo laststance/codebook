@@ -294,26 +294,151 @@ export async function removePartialPublication(
 ): Promise<'removed' | 'absent' | 'preserved-edit' | 'unopened'> {
   if (!(await runtime.inspectedPath(livePath))) return 'absent'
   // Never unlink a live file whose bytes differ from what we published (protects concurrent learner edits).
-  const matchesNext = await matchesOwnedBoundedFile(
-    livePath,
-    nextIdentity,
-    maxBytes,
-    runtime,
-  )
+  let matchesNext: boolean
+  try {
+    matchesNext = await matchesOwnedBoundedFile(
+      livePath,
+      nextIdentity,
+      maxBytes,
+      runtime,
+    )
+  } catch {
+    return 'unopened'
+  }
   if (!matchesNext) return 'preserved-edit'
   if (await runtime.inspectedPath(stagedPath)) {
     // Keep stagedPath and drop livePath while both are open to the exact same inode.
     const drop = await runtime.dropSecondNameOfOneFile(stagedPath, livePath)
     if (drop === 'dropped') return 'removed'
     if (drop === 'unopened') return 'unopened'
+    // `not-one-file`: livePath was replaced or unlinked concurrently; never unlink it blindly.
+    return (await runtime.inspectedPath(livePath)) ? 'preserved-edit' : 'absent'
   }
-  // Stage is already missing externally, yet livePath still matches exact recorded inode + SHA-256.
-  await runtime.fs.unlink(livePath).catch(() => undefined)
-  return 'removed'
+  // Stage is genuinely absent externally: re-verify livePath still matches exact inode + SHA-256 and propagate non-ENOENT unlink failures.
+  try {
+    if (
+      !(await matchesOwnedBoundedFile(
+        livePath,
+        nextIdentity,
+        maxBytes,
+        runtime,
+      ))
+    )
+      return 'preserved-edit'
+    await runtime.fs.unlink(livePath)
+    return 'removed'
+  } catch (error) {
+    return systemErrorCode(error) === 'ENOENT' ? 'absent' : 'unopened'
+  }
+}
+
+/** Retires `displacedPath` into `retiredPath` during rollback, capturing failures as an unresolved item so sibling rollback ops still finish. */
+async function retireDisplacedOrKeepUnresolved(params: {
+  relativePath: string
+  livePath: string
+  displacedPath: string
+  retiredPath: string
+  owner: OwnedFileIdentity
+  maxBytes: number | undefined
+  wayOut: string
+  runtime: Pick<
+    SkillTransactionRuntime,
+    'hostLabel' | 'fs' | 'inspectedPath' | 'lookAtFile' | 'sha256'
+  >
+}): Promise<
+  | { kind: 'learner-present' }
+  | { kind: 'unresolved'; item: UnresolvedRollbackItem }
+> {
+  const {
+    relativePath,
+    livePath,
+    displacedPath,
+    retiredPath,
+    owner,
+    maxBytes,
+    wayOut,
+    runtime,
+  } = params
+  try {
+    await retireDisplacedManagedFile(
+      displacedPath,
+      retiredPath,
+      owner,
+      maxBytes,
+      wayOut,
+      runtime,
+    )
+    return { kind: 'learner-present' }
+  } catch (error) {
+    return {
+      kind: 'unresolved',
+      item: {
+        kind: 'kept',
+        relativePath,
+        livePath,
+        displacedPath,
+        reason: error instanceof Error ? error.message : String(error),
+        cause: error,
+      },
+    }
+  }
+}
+
+/** Settles `displacedPath` when `dropSecondNameOfOneFile(livePath, displacedPath)` returns `'not-one-file'` after a concurrent change. */
+async function settlePostLinkDivergence(params: {
+  relativePath: string
+  livePath: string
+  displacedPath: string
+  retiredPath: string
+  owner: OwnedFileIdentity
+  maxBytes: number | undefined
+  wayOut: string
+  runtime: Pick<
+    SkillTransactionRuntime,
+    'hostLabel' | 'fs' | 'inspectedPath' | 'lookAtFile' | 'sha256'
+  >
+}): Promise<
+  | { kind: 'restored' }
+  | { kind: 'learner-present' }
+  | { kind: 'unresolved'; item: UnresolvedRollbackItem }
+> {
+  const {
+    relativePath,
+    livePath,
+    displacedPath,
+    retiredPath,
+    owner,
+    maxBytes,
+    wayOut,
+    runtime,
+  } = params
+  if (!(await runtime.inspectedPath(displacedPath))) return { kind: 'restored' }
+  if (await runtime.inspectedPath(livePath)) {
+    return retireDisplacedOrKeepUnresolved({
+      relativePath,
+      livePath,
+      displacedPath,
+      retiredPath,
+      owner,
+      maxBytes,
+      wayOut,
+      runtime,
+    })
+  }
+  return {
+    kind: 'unresolved',
+    item: {
+      kind: 'kept',
+      relativePath,
+      livePath,
+      displacedPath,
+      reason: `displaced file preserved at ${displacedPath} after ${livePath} changed during restoration`,
+    },
+  }
 }
 
 /**
- * Restores a displaced owned file back to `livePath` during rollback without aborting settlement of other files on hard-link refusal.
+ * Restores a displaced owned file back to `livePath` during rollback without aborting settlement of other files on hard-link or retirement failures.
  */
 export async function restoreDisplacedFileSafely(
   relativePath: string,
@@ -323,6 +448,7 @@ export async function restoreDisplacedFileSafely(
   owner: OwnedFileIdentity,
   maxBytes: number | undefined,
   wayOut: string,
+  commandToRunAgain: string,
   runtime: Pick<
     SkillTransactionRuntime,
     | 'hostLabel'
@@ -341,17 +467,17 @@ export async function restoreDisplacedFileSafely(
     await runtime.fs.link(displacedPath, livePath)
   } catch (error) {
     const code = systemErrorCode(error)
-    if (code === 'EEXIST') {
-      await retireDisplacedManagedFile(
+    if (code === 'EEXIST')
+      return retireDisplacedOrKeepUnresolved({
+        relativePath,
+        livePath,
         displacedPath,
         retiredPath,
         owner,
         maxBytes,
         wayOut,
         runtime,
-      )
-      return { kind: 'learner-present' }
-    }
+      })
     return {
       kind: 'unresolved',
       item: {
@@ -378,10 +504,21 @@ export async function restoreDisplacedFileSafely(
           `The ${runtime.hostLabel} skill`,
           livePath,
           displacedPath,
-          SET_UP_AI_CHAT_COMMAND,
+          commandToRunAgain,
         ),
       },
     }
+  if (dropped === 'not-one-file')
+    return settlePostLinkDivergence({
+      relativePath,
+      livePath,
+      displacedPath,
+      retiredPath,
+      owner,
+      maxBytes,
+      wayOut,
+      runtime,
+    })
   return { kind: 'restored' }
 }
 
@@ -395,27 +532,77 @@ export async function cleanOwnedStageFile(
   maxBytes: number | undefined,
   runtime: Pick<
     SkillTransactionRuntime,
-    'fs' | 'dropSecondNameOfOneFile' | 'inspectedPath' | 'lookAtFile' | 'sha256'
+    | 'hostLabel'
+    | 'fs'
+    | 'dropSecondNameOfOneFile'
+    | 'inspectedPath'
+    | 'lookAtFile'
+    | 'sha256'
   >,
+  commandToRunAgain = SET_UP_AI_CHAT_COMMAND,
 ): Promise<void> {
   if (!(await runtime.inspectedPath(stagedPath))) return
   const dropped = await runtime.dropSecondNameOfOneFile(livePath, stagedPath)
   if (dropped === 'dropped') return
+  if (dropped === 'unopened')
+    throw new Error(
+      describeUnopenedMovedFile(
+        `The ${runtime.hostLabel} skill`,
+        livePath,
+        stagedPath,
+        commandToRunAgain,
+      ),
+    )
   if (
     await matchesOwnedBoundedFile(stagedPath, nextIdentity, maxBytes, runtime)
-  )
-    await runtime.fs.unlink(stagedPath).catch(() => undefined)
+  ) {
+    await runtime.fs.unlink(stagedPath).catch((error: unknown) => {
+      if (systemErrorCode(error) !== 'ENOENT') throw error
+    })
+  }
 }
 
 /**
- * Removes an empty managed directory (`references/` or `codebook/`), ignoring non-empty or already-absent directories so user files survive untouched.
+ * Verifies `codebook/references` is a real safe directory whenever `operations` touches a reference path and the directory exists on disk.
+ */
+export async function assertJournalReferencesDirectory(
+  operations: readonly { path: string }[],
+  destination: TransactionDestination,
+  commandToRunAgain: string,
+  runtime: Pick<
+    SkillTransactionRuntime,
+    'inspectedPath' | 'assertReferencesDirectory'
+  >,
+): Promise<void> {
+  if (!operations.some((op) => op.path !== SKILL_ENTRY_RELATIVE_PATH)) return
+  const physicalRefsDir = join(destination.workingDirectory, 'references')
+  const refsStatus = await runtime.inspectedPath(physicalRefsDir)
+  if (!refsStatus) return
+  await runtime.assertReferencesDirectory(
+    physicalRefsDir,
+    join(destination.logicalDirectory, 'references'),
+    refsStatus,
+    commandToRunAgain,
+  )
+}
+
+/**
+ * Removes an empty real managed directory (`references/` or `codebook/`), never calling `rmdir` on symlinks, junctions, or non-directories and ignoring non-empty or already-absent directories so user files survive untouched.
  */
 export async function removeEmptyManagedDirectory(
   directory: string,
-  fsOps: Pick<SkillFileSystemOps, 'rmdir'>,
+  runtime: Pick<SkillTransactionRuntime, 'inspectedPath'> & {
+    fs: Pick<SkillFileSystemOps, 'rmdir'>
+  },
 ): Promise<void> {
-  await fsOps.rmdir(directory).catch((error: unknown) => {
-    if (!['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes(systemErrorCode(error)))
+  const status = await runtime.inspectedPath(directory)
+  if (!status || status.isSymbolicLink() || !status.isDirectory()) return
+  await runtime.fs.rmdir(directory).catch((error: unknown) => {
+    if (
+      !['ENOTEMPTY', 'EEXIST', 'ENOENT', 'ENOTDIR'].includes(
+        systemErrorCode(error),
+      )
+    )
       throw error
   })
 }

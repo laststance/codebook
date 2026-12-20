@@ -45,6 +45,29 @@ type ReferenceInspectionRuntime = {
   ) => string
 }
 
+/** Result of verifying one deployed reference file against `references-receipt.json`. */
+type DeployedReferenceCheck =
+  'verified' | 'unhashed-within-newer-limit' | 'changed'
+
+/** Checks whether an oversized (`> 1 MiB`) deployed reference from a newer installation still fits its recorded limit and inode. */
+async function checkOversizedNewerReference(
+  physicalPath: string,
+  entry: DeployedReferenceEntry,
+  leastBytes: bigint,
+  recordedMaxBytes: number,
+  isNewerInstallation: boolean,
+  runtime: ReferenceInspectionRuntime,
+): Promise<DeployedReferenceCheck> {
+  if (!isNewerInstallation || leastBytes > BigInt(recordedMaxBytes))
+    return 'changed'
+  const status = await runtime.inspectedPath(physicalPath)
+  return status?.isFile() &&
+    status.size <= BigInt(recordedMaxBytes) &&
+    isSameFileId(entry.inode, status.ino)
+    ? 'unhashed-within-newer-limit'
+    : 'changed'
+}
+
 /**
  * Verifies one deployed reference file against its `references-receipt.json` entry within the bounded read cap.
  *
@@ -52,19 +75,21 @@ type ReferenceInspectionRuntime = {
  * @param workingDirectory - Verified physical `.../skills/codebook` directory.
  * @param logicalDirectory - Logical user-facing `.../skills/codebook` directory.
  * @param recordedMaxBytes - Maximum byte limit recorded in `references-receipt.json`.
+ * @param isNewerInstallation - Whether a newer extension version wrote the receipt.
  * @param runtime - Bounded file inspection callbacks.
- * @returns `true` when the file still matches its receipted identity; `false` when missing, replaced, or edited.
+ * @returns `'verified'` when exact hash/inode match, `'unhashed-within-newer-limit'` only for a newer installation's >1 MiB file still within its recorded limit, or `'changed'`.
  * @throws When the deployed reference path holds a symlink or non-regular file.
  * @example
- * await isDeployedReferenceUnedited(entry, '/home/.claude/skills/codebook', '/home/.claude/skills/codebook', 46_080, runtime)
+ * await checkDeployedReference(entry, '/home/.claude/skills/codebook', '/home/.claude/skills/codebook', 46_080, false, runtime)
  */
-async function isDeployedReferenceUnedited(
+async function checkDeployedReference(
   entry: DeployedReferenceEntry,
   workingDirectory: string,
   logicalDirectory: string,
   recordedMaxBytes: number,
+  isNewerInstallation: boolean,
   runtime: ReferenceInspectionRuntime,
-): Promise<boolean> {
+): Promise<DeployedReferenceCheck> {
   const physicalPath = resolveManagedFilePath(workingDirectory, entry.path)
   const logicalPath = resolveManagedFilePath(logicalDirectory, entry.path)
   const readCap = Math.min(
@@ -76,17 +101,20 @@ async function isDeployedReferenceUnedited(
     throw new Error(
       runtime.describeUnreadLinkOrNonRegular(look.kind, logicalPath),
     )
-  if (look.kind === 'missing' || look.kind === 'replaced') return false
-  if (look.kind === 'too-large') {
-    // Past the 1 MiB read cap: reject immediately if the file also exceeds the receipt's own limit.
-    if (look.leastBytes > BigInt(recordedMaxBytes)) return false
-    const status = await runtime.inspectedPath(physicalPath)
-    return Boolean(status?.isFile() && isSameFileId(entry.inode, status.ino))
-  }
-  return (
-    isSameFileId(entry.inode, look.status.ino) &&
+  if (look.kind === 'missing' || look.kind === 'replaced') return 'changed'
+  if (look.kind === 'too-large')
+    return checkOversizedNewerReference(
+      physicalPath,
+      entry,
+      look.leastBytes,
+      recordedMaxBytes,
+      isNewerInstallation,
+      runtime,
+    )
+  return isSameFileId(entry.inode, look.status.ino) &&
     runtime.sha256(look.bytes) === entry.sha256
-  )
+    ? 'verified'
+    : 'changed'
 }
 
 /**
@@ -125,6 +153,35 @@ function doDeployedReferencesMatchPackaged(
  * @example
  * await inspectManagedSkillReferences(workingDir, logicalDir, refsReceipt, packagedRefs, false, runtime)
  */
+/** Checks every deployed reference file in `referencesReceipt`, flagging whether any newer >1 MiB file went unhashed. */
+async function verifyDeployedReferenceFiles(
+  workingDirectory: string,
+  logicalDirectory: string,
+  referencesReceipt: SkillReferencesReceipt,
+  packagedByPath: ReadonlyMap<string, string>,
+  isNewerInstallation: boolean,
+  runtime: ReferenceInspectionRuntime,
+): Promise<'changed' | 'all-verified' | 'has-unhashed'> {
+  let anyUnhashed = false
+  for (const entry of referencesReceipt.files) {
+    const verdict = await checkDeployedReference(
+      entry,
+      workingDirectory,
+      logicalDirectory,
+      referencesReceipt.referenceMaxBytes,
+      isNewerInstallation,
+      runtime,
+    )
+    if (verdict === 'changed') return 'changed'
+    if (verdict === 'unhashed-within-newer-limit') {
+      // A >1 MiB file cannot match this installation's <=46,080-byte packaged reference digest.
+      if (packagedByPath.get(entry.path) === entry.sha256) return 'changed'
+      anyUnhashed = true
+    }
+  }
+  return anyUnhashed ? 'has-unhashed' : 'all-verified'
+}
+
 export async function inspectManagedSkillReferences(
   workingDirectory: string,
   logicalDirectory: string,
@@ -146,17 +203,20 @@ export async function inspectManagedSkillReferences(
       dirStatus,
     )
   }
-  for (const entry of referencesReceipt.files) {
-    const isIntact = await isDeployedReferenceUnedited(
-      entry,
-      workingDirectory,
-      logicalDirectory,
-      referencesReceipt.referenceMaxBytes,
-      runtime,
-    )
-    if (!isIntact) return 'changed'
-  }
+  const packagedByPath = new Map(
+    packagedReferences.map((item) => [item.path, item.sha256]),
+  )
+  const filesVerdict = await verifyDeployedReferenceFiles(
+    workingDirectory,
+    logicalDirectory,
+    referencesReceipt,
+    packagedByPath,
+    isNewerInstallation,
+    runtime,
+  )
+  if (filesVerdict === 'changed') return 'changed'
   if (
+    filesVerdict === 'all-verified' &&
     doDeployedReferencesMatchPackaged(
       referencesReceipt.files,
       packagedReferences,

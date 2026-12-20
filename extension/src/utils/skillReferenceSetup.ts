@@ -13,6 +13,7 @@ import type { BoundedSkillFileLook } from './inspectManagedSkillReferences'
 import { isSameFileId } from './isSameFileId'
 import { recordedFileId } from './recordedFileId'
 import {
+  assertJournalReferencesDirectory,
   boundedReadLimitFor,
   buildCommittedReferencesReceipt,
   buildCommittedSkillReceipt,
@@ -338,9 +339,10 @@ export async function planSetupTransaction(params: {
     actions.push(planned.action)
     if (planned.wasMissingPrior) wasMissingPriorFile = true
   }
+  const packagedPaths = new Set(packaged.references.map((ref) => ref.path))
   actions.push(
     ...(await planRetiredReferences({
-      packagedPaths: new Set(packaged.references.map((ref) => ref.path)),
+      packagedPaths,
       referencesReceipt,
       destination,
       runtime,
@@ -350,7 +352,15 @@ export async function planSetupTransaction(params: {
   actions.push(entryPlan.action)
   if (entryPlan.wasMissingPrior) wasMissingPriorFile = true
   const allKept = actions.every((action) => action.kind === 'keep')
-  if (allKept && skillReceipt?.installed && referencesReceipt?.installed)
+  const hasStaleRetiredReceiptEntry = Boolean(
+    referencesReceipt?.files.some((entry) => !packagedPaths.has(entry.path)),
+  )
+  if (
+    allKept &&
+    !hasStaleRetiredReceiptEntry &&
+    skillReceipt?.installed &&
+    referencesReceipt?.installed
+  )
     return { kind: 'current' }
   const hasPriorReceipt = Boolean(skillReceipt || referencesReceipt)
   const status = !hasPriorReceipt
@@ -502,15 +512,34 @@ async function ensureSameVolumeTargetDirectories(
 async function removeCreatedEmptyDirectories(
   pending: PendingSkillV2,
   destination: TransactionDestination,
-  runtime: Pick<SkillTransactionRuntime, 'fs'>,
+  runtime: Pick<SkillTransactionRuntime, 'fs' | 'inspectedPath'>,
 ): Promise<void> {
   if (pending.createdReferencesDir)
     await removeEmptyManagedDirectory(
       join(destination.workingDirectory, 'references'),
-      runtime.fs,
+      runtime,
     )
   if (pending.createdSkillDir)
-    await removeEmptyManagedDirectory(destination.workingDirectory, runtime.fs)
+    await removeEmptyManagedDirectory(destination.workingDirectory, runtime)
+}
+
+/** Checks whether a staged path currently holds Codebook's own staged bytes (so it is never mislabeled as a foreign file). */
+async function isOwnStageFile(
+  op: Extract<SetupFileOperation, { kind: 'add' | 'restore' | 'replace' }>,
+  stagedPath: string,
+  pending: PendingSkillV2,
+  runtime: SkillTransactionRuntime,
+): Promise<boolean> {
+  const limit = boundedReadLimitFor(
+    op.path,
+    pending.referenceMaxBytes,
+    runtime.skillReferenceMaxBytes,
+  )
+  try {
+    return await matchesOwnedBoundedFile(stagedPath, op.next, limit, runtime)
+  } catch {
+    return false
+  }
 }
 
 /** Builds a refusal suffix naming any non-owned staged files that remain on disk beside `pending.json`. */
@@ -518,13 +547,20 @@ async function setupRecordWayOut(
   pending: PendingSkillV2,
   destination: TransactionDestination,
   runtime: SkillTransactionRuntime,
+  skipPaths: ReadonlySet<string> = new Set(),
 ): Promise<string> {
   const wayOut = startOverBy(destination.pendingPath)
   const lingering: string[] = []
   for (const op of pending.operations) {
+    if (
+      skipPaths.has(op.path) ||
+      (op.kind !== 'add' && op.kind !== 'restore' && op.kind !== 'replace')
+    )
+      continue
     const { stagedPath } = operationPathsOf(destination, pending.sameVolume, op)
-    if (stagedPath && (await runtime.inspectedPath(stagedPath)))
-      lingering.push(stagedPath)
+    if (!stagedPath || !(await runtime.inspectedPath(stagedPath))) continue
+    if (await isOwnStageFile(op, stagedPath, pending, runtime)) continue
+    lingering.push(stagedPath)
   }
   if (lingering.length === 0) return wayOut
   return `${wayOut} What stands under the staged name ${lingering.join(', ')} is not the file Codebook wrote there; Codebook left it, so look at it before you delete it.`
@@ -651,8 +687,8 @@ async function rollbackStagedPublication(params: {
   return true
 }
 
-/** Restores or settles a displaced prior file during uncommitted rollback. */
-async function rollbackDisplacedTarget(params: {
+/** Shared parameters for rolling back a displaced file during uncommitted setup recovery. */
+type DisplacedTargetRollbackParams = {
   relativePath: string
   livePath: string
   displacedPath: string
@@ -662,7 +698,50 @@ async function rollbackDisplacedTarget(params: {
   wayOut: string
   runtime: SkillTransactionRuntime
   unresolved: UnresolvedRollbackItem[]
-}): Promise<void> {
+}
+
+/** Checks whether `displacedPath` still matches `previous`, recording an `'unopened'` item on open failure instead of aborting rollback. */
+async function tryMatchesPreviousDisplaced(
+  params: DisplacedTargetRollbackParams,
+): Promise<boolean | undefined> {
+  const {
+    relativePath,
+    livePath,
+    displacedPath,
+    previous,
+    limit,
+    runtime,
+    unresolved,
+  } = params
+  try {
+    return await matchesOwnedBoundedFile(
+      displacedPath,
+      previous,
+      limit,
+      runtime,
+    )
+  } catch (error) {
+    unresolved.push({
+      kind: 'unopened',
+      relativePath,
+      livePath,
+      displacedPath,
+      reason: describeUnopenedMovedFile(
+        `The ${runtime.hostLabel} skill`,
+        livePath,
+        displacedPath,
+        SET_UP_AI_CHAT_COMMAND,
+      ),
+      cause: error,
+    })
+    return undefined
+  }
+}
+
+/** Retires `displacedPath` while `livePath` holds another file, recording `'kept'` on failure instead of aborting rollback. */
+async function retireOrKeepDisplacedTarget(
+  params: DisplacedTargetRollbackParams,
+): Promise<void> {
   const {
     relativePath,
     livePath,
@@ -674,29 +753,7 @@ async function rollbackDisplacedTarget(params: {
     runtime,
     unresolved,
   } = params
-  if (!(await runtime.inspectedPath(displacedPath))) return
-  const displacedMatchesPrevious = await matchesOwnedBoundedFile(
-    displacedPath,
-    previous,
-    limit,
-    runtime,
-  )
-  const liveExists = Boolean(await runtime.inspectedPath(livePath))
-  if (!liveExists && displacedMatchesPrevious) {
-    const restored = await restoreDisplacedFileSafely(
-      relativePath,
-      livePath,
-      displacedPath,
-      retiredPath,
-      previous,
-      limit,
-      wayOut,
-      runtime,
-    )
-    if (restored.kind === 'unresolved') unresolved.push(restored.item)
-    return
-  }
-  if (liveExists && displacedMatchesPrevious) {
+  try {
     await retireDisplacedManagedFile(
       displacedPath,
       retiredPath,
@@ -705,8 +762,23 @@ async function rollbackDisplacedTarget(params: {
       wayOut,
       runtime,
     )
-    return
+  } catch (error) {
+    unresolved.push({
+      kind: 'kept',
+      relativePath,
+      livePath,
+      displacedPath,
+      reason: error instanceof Error ? error.message : String(error),
+      cause: error,
+    })
   }
+}
+
+/** Attempts to undo displacement of a changed file and records any unresolved outcome. */
+async function undoChangedDisplacedTarget(
+  params: DisplacedTargetRollbackParams,
+): Promise<void> {
+  const { relativePath, livePath, displacedPath, runtime, unresolved } = params
   const undone = await undoMoveOfChangedManagedFile(
     livePath,
     displacedPath,
@@ -730,6 +802,46 @@ async function rollbackDisplacedTarget(params: {
       reason: undone.reason,
       cause: undone.cause,
     })
+}
+
+/** Restores or settles a displaced prior file during uncommitted rollback. */
+async function rollbackDisplacedTarget(
+  params: DisplacedTargetRollbackParams,
+): Promise<void> {
+  const {
+    relativePath,
+    livePath,
+    displacedPath,
+    retiredPath,
+    previous,
+    limit,
+    wayOut,
+    runtime,
+    unresolved,
+  } = params
+  if (!(await runtime.inspectedPath(displacedPath))) return
+  const displacedMatchesPrevious = await tryMatchesPreviousDisplaced(params)
+  if (displacedMatchesPrevious === undefined) return
+  if (!displacedMatchesPrevious) {
+    await undoChangedDisplacedTarget(params)
+    return
+  }
+  if (await runtime.inspectedPath(livePath)) {
+    await retireOrKeepDisplacedTarget(params)
+    return
+  }
+  const restored = await restoreDisplacedFileSafely(
+    relativePath,
+    livePath,
+    displacedPath,
+    retiredPath,
+    previous,
+    limit,
+    wayOut,
+    SET_UP_AI_CHAT_COMMAND,
+    runtime,
+  )
+  if (restored.kind === 'unresolved') unresolved.push(restored.item)
 }
 
 /** Rolls back one operation while stages still exist, appending any unresolved restoration to `unresolved`. */
@@ -833,9 +945,19 @@ async function buildUnresolvedSetupError(
         )
       : new Error(first.reason, { cause: first.cause })
   }
-  if (unresolved.every((item) => item.kind === 'unopened'))
+  if (unresolved.length === 1 && first.kind === 'unopened')
     return new Error(first.reason, { cause: first.cause })
-  const wayOut = await setupRecordWayOut(pending, destination, runtime)
+  const keepStagePaths = new Set(
+    unresolved
+      .filter((item) => item.keepStage)
+      .map((item) => item.relativePath),
+  )
+  const wayOut = await setupRecordWayOut(
+    pending,
+    destination,
+    runtime,
+    keepStagePaths,
+  )
   if (unresolved.length === 1 && first.kind === 'kept') {
     return new Error(
       `${runtime.hostLabel} skill changed during an interrupted setup: ${first.livePath}. Codebook preserved it and its recovery record. The file Codebook had moved away is kept as ${first.displacedPath}.${wayOut}`,
@@ -947,6 +1069,12 @@ export async function recoverSetupTransactionV2(
   destination: TransactionDestination,
   runtime: SkillTransactionRuntime,
 ): Promise<void> {
+  await assertJournalReferencesDirectory(
+    pending.operations,
+    destination,
+    SET_UP_AI_CHAT_COMMAND,
+    runtime,
+  )
   const skillReceipt = await runtime.readSkillReceipt(SET_UP_AI_CHAT_COMMAND)
   const referencesReceipt = await runtime.readReferencesReceipt(
     SET_UP_AI_CHAT_COMMAND,
@@ -1090,7 +1218,19 @@ async function displaceSetupTargets(
       op,
     )
     if (!displacedPath) continue
-    await runtime.fs.rename(livePath, displacedPath)
+    try {
+      await runtime.fs.rename(livePath, displacedPath)
+    } catch (error) {
+      const primary =
+        systemErrorCode(error) === 'ENOENT'
+          ? new Error(runtime.describeSkillRemovedDuringSetup(logicalPath), {
+              cause: error,
+            })
+          : error instanceof Error
+            ? error
+            : new Error(String(error))
+      await abortUncommittedSetup(pending, destination, runtime, primary)
+    }
     await assertOwnedPriorTargetOrAbort({
       pending,
       destination,

@@ -34,7 +34,9 @@ import {
   type SkillDeploymentOptions,
 } from '../cursorSkillDeployment'
 import { isWikiUpdateSign } from '../utils/isWikiUpdateSign'
+import { removePartialPublication } from '../utils/skillReferenceHelpers'
 import {
+  parsePendingSkillV2,
   REFERENCES_RECEIPT_FILENAME,
   serializedRecordBytes,
   SKILL_ENTRY_RELATIVE_PATH,
@@ -1223,7 +1225,7 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
     )
   }
 
-  // Part 2: deterministic UPDATE_RECORD_TOO_LARGE refusal + remove -> setup recovery on ALL platforms
+  // Part 2: deterministic UPDATE_RECORD_TOO_LARGE refusal + remove -> setup recovery on ALL platforms (independent of tmpdir() length)
   const paths = await createFixture(context)
   await deployCursorSkill(
     paths.extensionPath,
@@ -1232,12 +1234,32 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
   )
   await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
   await writeFile(
+    join(paths.sourceDirectory, 'references', 'browser-and-server-runs.md'),
+    '# Updated browser\n',
+    'utf8',
+  )
+  await writeFile(
+    join(paths.sourceDirectory, 'references', 'test-extension-script-runs.md'),
+    '# Updated tests\n',
+    'utf8',
+  )
+  await writeFile(
     join(paths.sourceDirectory, 'references', 'deepwiki.md'),
     '# Updated deepwiki\n',
     'utf8',
   )
-  // Choose a tight cap where fresh setup (~1,600B) and removal (~2,100B) fit, while an update with previousSkill + replace ops (~3,100B) exceeds the cap
-  const tightenedLimit = 2_600
+  // Compute a dynamic cap between this tmpdir's PendingRemovalV2 (~1,750B + targetPath + publisherPath) and a 4-replace PendingSkillV2 (~2,550B + targetPath + 2*publisherPath) so the test is deterministic on Linux /tmp, macOS, and Windows.
+  const removalSizeEstimate =
+    1_900 +
+    Buffer.byteLength(paths.cursorTargetPath) +
+    Buffer.byteLength(paths.publisherPath)
+  const updateSizeEstimate =
+    2_600 +
+    Buffer.byteLength(paths.cursorTargetPath) +
+    2 * Buffer.byteLength(paths.publisherPath)
+  const tightenedLimit = Math.floor(
+    (removalSizeEstimate + updateSizeEstimate) / 2,
+  )
   const tightenedMod = await loadSkillDeployment({
     constants: { CURSOR_SKILL_RECEIPT_LIMIT_BYTES: tightenedLimit },
   })
@@ -1521,4 +1543,320 @@ test('cleans orphan reference stages with positive ownership evidence, preserves
     removeManagedCursorSkill(paths.storageRoot, paths.homeRoot),
     /edited/i,
   )
+})
+
+// Value: protects=OCR critical/major fixes: removePartialPublication never unlinks a concurrent replacement on not-one-file, recovery refuses symlinked codebook/references, stale retired receipts rewrite cleanly, 0.2.187 removal preserves a user file named references, newer references survive reconnect when SKILL.md bytes match, verifiedManagedSkillWikiDocumentPaths refuses symlinked codebook/ and deleted receipt.json, and parsePendingSkillV2 rejects invalid remove-SKILL.md / duplicate names / nested reference paths; fails_when=any of these hardening invariants regresses; why_new=Cycle 0189 OCR Round 1 fixes; seam=direct helper + real filesystem
+test('enforces OCR hardening across partial-publication race, recovery symlink checks, stale retired receipts, 0.2.187 user references file, newer references reconnect, Wiki sign validation, and strict v2 journal parsing', async (context) => {
+  // 1. removePartialPublication must NOT unlink livePath when dropSecondNameOfOneFile returns 'not-one-file'
+  {
+    const paths = await createFixture(context)
+    const livePath = join(paths.root, 'live.md')
+    const stagedPath = join(paths.root, 'stage.tmp')
+    const publishedBytes = Buffer.from('# published\n', 'utf8')
+    await writeFile(livePath, publishedBytes)
+    await writeFile(stagedPath, publishedBytes)
+    const liveStat = await lstat(livePath, { bigint: true })
+    let unlinkCalled = false
+    const outcome = await removePartialPublication(
+      livePath,
+      stagedPath,
+      {
+        sha256: sha256(publishedBytes),
+        device: liveStat.dev.toString(),
+        inode: liveStat.ino.toString(),
+      },
+      SKILL_REFERENCE_MAX_BYTES,
+      {
+        fs: {
+          ...fileSystem,
+          async unlink(target): Promise<void> {
+            unlinkCalled = true
+            return fileSystem.unlink(target)
+          },
+        },
+        dropSecondNameOfOneFile: async () => 'not-one-file',
+        inspectedPath: (p) => lstat(p, { bigint: true }).catch(() => undefined),
+        lookAtFile: async () => ({
+          kind: 'read',
+          bytes: publishedBytes,
+          status: liveStat,
+        }),
+        sha256,
+      },
+    )
+    assert.equal(outcome, 'preserved-edit')
+    assert.equal(unlinkCalled, false)
+    assert.equal(await readFile(livePath, 'utf8'), '# published\n')
+  }
+
+  // 2. Stale references-receipt.json naming an already-absent retired reference is rewritten by setup instead of trapping reconnect
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const refsReceiptPath = join(
+      paths.cursorStorageDir,
+      REFERENCES_RECEIPT_FILENAME,
+    )
+    const refsReceipt = JSON.parse(await readFile(refsReceiptPath, 'utf8'))
+    refsReceipt.files.push({
+      path: 'references/retired-guide.md',
+      sha256: 'b'.repeat(64),
+      device: refsReceipt.files[0].device,
+      inode: '999991',
+    })
+    await writeFile(refsReceiptPath, JSON.stringify(refsReceipt), 'utf8')
+    // Setup must rewrite references-receipt.json instead of returning 'current'
+    const healed = await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.notEqual(healed.status, 'current')
+    const verified = await verifyManagedCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(verified.status, 'current')
+  }
+
+  // 3. 0.2.187 SKILL.md-only removal preserves an unowned learner file named `references` inside codebook/ without ENOTDIR
+  {
+    const paths = await createFixture(context)
+    await mkdir(paths.cursorSkillDir, { recursive: true })
+    await writeFile(paths.cursorTargetPath, paths.initialCopy, 'utf8')
+    const userReferencesFile = join(paths.cursorSkillDir, 'references')
+    await writeFile(
+      userReferencesFile,
+      'my own file named references\n',
+      'utf8',
+    )
+    const legacyStat = await lstat(paths.cursorTargetPath, { bigint: true })
+    await mkdir(paths.cursorStorageDir, { recursive: true })
+    await writeFile(
+      join(paths.cursorStorageDir, 'receipt.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        targetPath: paths.cursorTargetPath,
+        skillSha256: sha256(paths.initialCopy),
+        skillVersion: '1.1.4',
+        extensionVersion: '0.2.187',
+        installed: true,
+        device: legacyStat.dev.toString(),
+        inode: legacyStat.ino.toString(),
+      }),
+      'utf8',
+    )
+    const removed = await removeManagedCursorSkill(
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(removed.status, 'removed')
+    assert.equal(
+      await readFile(userReferencesFile, 'utf8'),
+      'my own file named references\n',
+    )
+  }
+
+  // 4. Reconnect preserves a newer extension version's updated references when SKILL.md bytes match
+  {
+    const paths = await createFixture(context)
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      '# Newer 9.9.9 DeepWiki\n',
+      'utf8',
+    )
+    const newerMod = await loadSkillDeployment({
+      constants: { EXTENSION_VERSION: '9.9.9' },
+    })
+    assert.equal(
+      (
+        await newerMod.deployCursorSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+        )
+      ).status,
+      'installed',
+    )
+    // Now the older running extension has identical SKILL.md bytes but older deepwiki.md -> reconnect must keep newer references!
+    const olderDeepwiki = '# Older bundled DeepWiki\n'
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      olderDeepwiki,
+      'utf8',
+    )
+    const reconnected = await verifyManagedCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(reconnected.status, 'current')
+    assert.equal(
+      await readFile(
+        join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+        'utf8',
+      ),
+      '# Newer 9.9.9 DeepWiki\n',
+    )
+  }
+
+  // 5. verifiedManagedSkillWikiDocumentPaths returns [] if receipt.json is deleted or codebook/ is replaced by a symlink
+  {
+    const paths = await createFixture(context)
+    await deployClaudeSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    if (process.platform !== 'win32') {
+      const relocated = join(paths.homeRoot, 'relocated-codebook')
+      await fileSystem.rename(paths.claudeSkillDir, relocated)
+      await symlink(relocated, paths.claudeSkillDir)
+      assert.deepEqual(
+        await verifiedManagedSkillWikiDocumentPaths(
+          'claude',
+          paths.storageRoot,
+          paths.homeRoot,
+        ),
+        [],
+      )
+      await unlink(paths.claudeSkillDir)
+      await fileSystem.rename(relocated, paths.claudeSkillDir)
+    }
+    await unlink(join(paths.storageRoot, 'claude-skill', 'receipt.json'))
+    assert.deepEqual(
+      await verifiedManagedSkillWikiDocumentPaths(
+        'claude',
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      [],
+    )
+  }
+
+  // 6. parsePendingSkillV2 rejects remove-SKILL.md, duplicate basenames, and nested references/sub/file.md
+  {
+    const ctx = {
+      subject: 'pending',
+      recordPath: '/tmp/pending.json',
+      targetPath: '/home/.cursor/skills/codebook/SKILL.md',
+      commandToRunAgain: 'Codebook: Set Up AI Chat',
+      makeInvalidError: (subject: string) => new Error(`INVALID:${subject}`),
+    }
+    const id = { sha256: 'a'.repeat(64), device: '1', inode: '2' }
+    const base = {
+      schemaVersion: 2,
+      transactionId: '11111111-2222-4333-8444-555555555555',
+      targetPath: ctx.targetPath,
+      sameVolume: true,
+      createdSkillDir: false,
+      createdReferencesDir: false,
+      skillVersion: '1.1.5',
+      extensionVersion: '0.2.188',
+      referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+    }
+    assert.throws(
+      () =>
+        parsePendingSkillV2(
+          {
+            ...base,
+            operations: [
+              {
+                kind: 'remove',
+                path: 'SKILL.md',
+                displacedName:
+                  '.codebook-displaced-00000000-0000-4000-8000-000000000001.tmp',
+                retiredName:
+                  'retired-00000000-0000-4000-8000-000000000001.SKILL.md',
+                previous: id,
+              },
+            ],
+          },
+          ctx,
+        ),
+      /INVALID:pending/,
+    )
+    assert.throws(
+      () =>
+        parsePendingSkillV2(
+          {
+            ...base,
+            operations: [
+              {
+                kind: 'add',
+                path: 'SKILL.md',
+                stagedName:
+                  '.codebook-stage-00000000-0000-4000-8000-000000000001.tmp',
+                next: id,
+              },
+              {
+                kind: 'add',
+                path: 'references/deepwiki.md',
+                stagedName:
+                  '.codebook-stage-00000000-0000-4000-8000-000000000001.tmp',
+                next: id,
+              },
+            ],
+          },
+          ctx,
+        ),
+      /INVALID:pending/,
+    )
+    assert.throws(
+      () =>
+        parsePendingSkillV2(
+          {
+            ...base,
+            operations: [
+              {
+                kind: 'add',
+                path: 'SKILL.md',
+                stagedName:
+                  '.codebook-stage-00000000-0000-4000-8000-000000000001.tmp',
+                next: id,
+              },
+              {
+                kind: 'add',
+                path: 'references/sub/deepwiki.md',
+                stagedName:
+                  '.codebook-stage-00000000-0000-4000-8000-000000000002.tmp',
+                next: id,
+              },
+            ],
+          },
+          ctx,
+        ),
+      /INVALID:pending/,
+    )
+  }
+
+  // 7. Recovery refuses a symlinked codebook/references directory before touching files inside it (POSIX)
+  if (process.platform !== 'win32') {
+    const paths = await createFixture(context)
+    const mod = await loadSkillDeployment({
+      fs: crashableFs({ onLink: () => true }),
+    })
+    await assert.rejects(
+      mod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+    const refsDir = join(paths.cursorSkillDir, 'references')
+    const decoyDir = join(paths.homeRoot, 'decoy-recovery-refs')
+    await mkdir(decoyDir, { recursive: true })
+    await rm(refsDir, { recursive: true, force: true })
+    await symlink(decoyDir, refsDir)
+    await assert.rejects(
+      deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot),
+      /non-directory skill path|That path is a link/,
+    )
+  }
 })

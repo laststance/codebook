@@ -16,8 +16,9 @@ const SAME_VOLUME_RETIRED_NAME_PATTERN =
   /^retired-[a-f0-9-]+\.(?:SKILL|ref)\.md$/
 /** Compact cross-volume retention basename written inside the skill directory (`.codebook-retired-<uuid>.tmp`). */
 const CROSS_VOLUME_RETIRED_NAME_PATTERN = /^\.codebook-retired-[a-f0-9-]+\.tmp$/
-/** Safe path segment pattern for relative paths inside the managed skill directory. */
-const SAFE_RELATIVE_SEGMENT_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/
+/** Safe path segment pattern for relative paths inside the managed skill directory (no trailing dot for Win32 safety). */
+const SAFE_RELATIVE_SEGMENT_PATTERN =
+  /^[A-Za-z0-9_](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$/
 /** Relative path of the primary managed skill entry file. */
 export const SKILL_ENTRY_RELATIVE_PATH = 'SKILL.md'
 /** Filename of the separate versioned private reference-ownership receipt beside `receipt.json`. */
@@ -196,10 +197,8 @@ function isValidManagedRelativePath(
     return false
   if (allowEntry && relativePath === SKILL_ENTRY_RELATIVE_PATH) return true
   const segments = relativePath.split('/')
-  if (segments.length < 2 || segments[0] !== 'references') return false
-  return segments.every((segment) =>
-    SAFE_RELATIVE_SEGMENT_PATTERN.test(segment),
-  )
+  if (segments.length !== 2 || segments[0] !== 'references') return false
+  return SAFE_RELATIVE_SEGMENT_PATTERN.test(segments[1]!)
 }
 
 /**
@@ -255,6 +254,30 @@ function parseOptionalResolvedTarget(
   )
     return { valid: true, resolvedTargetPath: record.resolvedTargetPath }
   return { valid: false }
+}
+
+/** Strictly validates optional installation fields (`publisherPath`, `referencePaths`) on `PendingSkillV2`, rejecting malformed values. */
+function parseStrictPendingInstallation(
+  record: Record<string, unknown>,
+): CompactReceiptInstallation | undefined {
+  const result: CompactReceiptInstallation = {}
+  if (record.publisherPath !== undefined) {
+    if (typeof record.publisherPath !== 'string' || !record.publisherPath)
+      return undefined
+    result.publisherPath = record.publisherPath
+  }
+  if (record.referencePaths !== undefined) {
+    const rawPaths = record.referencePaths
+    if (
+      !Array.isArray(rawPaths) ||
+      rawPaths.length === 0 ||
+      !rawPaths.every((entry) => isValidManagedRelativePath(entry, false)) ||
+      !hasUniquePaths(rawPaths.map((path) => ({ path: String(path) })))
+    )
+      return undefined
+    result.referencePaths = rawPaths.map(String)
+  }
+  return result
 }
 
 /** Extracts validated optional installation fields (`publisherPath`, `referencePaths`, `referenceMaxBytes`) from a record. */
@@ -410,8 +433,10 @@ function parseSetupFileOperation(
     const current = parseOwnedFileIdentity(value.current)
     return current ? { kind: 'keep', path: value.path, current } : undefined
   }
-  if (value.kind === 'remove')
+  if (value.kind === 'remove') {
+    if (!isValidManagedRelativePath(value.path, false)) return undefined
     return parseRemoveOp(value, value.path, sameVolume)
+  }
   return undefined
 }
 
@@ -437,9 +462,47 @@ function parseRemovalFileOperation(
   }
 }
 
-/** Ensures an operation or file list contains unique relative paths. */
+/** Ensures an operation or file list contains case-insensitively unique relative paths. */
 function hasUniquePaths(entries: readonly { path: string }[]): boolean {
-  return new Set(entries.map((entry) => entry.path)).size === entries.length
+  return (
+    new Set(entries.map((entry) => entry.path.toLowerCase())).size ===
+    entries.length
+  )
+}
+
+/** Checks that all defined strings in `values` are case-insensitively unique. */
+function areDefinedStringsUnique(
+  values: readonly (string | undefined)[],
+): boolean {
+  const seen = new Set<string>()
+  for (const value of values) {
+    if (value === undefined) continue
+    const key = value.toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+  }
+  return true
+}
+
+/** Ensures all staged, displaced, and retired basenames across operations are distinct. */
+function hasUniqueOperationNames(
+  operations: readonly (SetupFileOperation | RemovalFileOperation)[],
+): boolean {
+  return (
+    areDefinedStringsUnique(
+      operations.map((op) => ('stagedName' in op ? op.stagedName : undefined)),
+    ) &&
+    areDefinedStringsUnique(
+      operations.map((op) =>
+        'displacedName' in op ? op.displacedName : undefined,
+      ),
+    ) &&
+    areDefinedStringsUnique(
+      operations.map((op) =>
+        'retiredName' in op ? op.retiredName : undefined,
+      ),
+    )
+  )
 }
 
 /** Parses every deployed reference entry in `references-receipt.json`. */
@@ -596,10 +659,16 @@ export function parsePendingSkillV2(
     operations.push(parsedOp)
   }
   const hasEntry = operations.some(
-    (op) => op.path === SKILL_ENTRY_RELATIVE_PATH,
+    (op) => op.path === SKILL_ENTRY_RELATIVE_PATH && op.kind !== 'remove',
   )
-  if (!hasUniquePaths(operations) || !hasEntry) failInvalidRecord(context)
-  const installation = parseCompactInstallation(value)
+  const installation = parseStrictPendingInstallation(value)
+  if (
+    !hasUniquePaths(operations) ||
+    !hasUniqueOperationNames(operations) ||
+    !hasEntry ||
+    !installation
+  )
+    failInvalidRecord(context)
   return {
     schemaVersion: 2,
     transactionId: value.transactionId,
@@ -655,7 +724,8 @@ export function parsePendingRemovalV2(
     if (!parsedOp) failInvalidRecord(context)
     operations.push(parsedOp)
   }
-  if (!hasUniquePaths(operations)) failInvalidRecord(context)
+  if (!hasUniquePaths(operations) || !hasUniqueOperationNames(operations))
+    failInvalidRecord(context)
   return {
     schemaVersion: 2,
     transactionId: value.transactionId,
@@ -685,6 +755,8 @@ export function resolveManagedFilePath(
   baseSkillDirectory: string,
   relativePath: string,
 ): string {
+  if (!isValidManagedRelativePath(relativePath, true))
+    throw new Error(`Invalid managed skill relative path: ${relativePath}`)
   return join(baseSkillDirectory, ...relativePath.split('/'))
 }
 
@@ -693,6 +765,8 @@ export function resolveStagePath(
   workingParent: string,
   stagedName: string,
 ): string {
+  if (!isValidStageName(stagedName))
+    throw new Error(`Invalid managed skill stage filename: ${stagedName}`)
   return join(workingParent, stagedName)
 }
 
@@ -702,6 +776,10 @@ export function resolveDisplacedPath(
   relativePath: string,
   displacedName: string,
 ): string {
+  if (!isValidDisplacedName(displacedName))
+    throw new Error(
+      `Invalid managed skill displacement filename: ${displacedName}`,
+    )
   return join(
     dirname(resolveManagedFilePath(workingDirectory, relativePath)),
     displacedName,
@@ -715,6 +793,8 @@ export function resolveRetiredPath(
   sameVolume: boolean,
   retiredName: string,
 ): string {
+  if (!isValidRetiredName(retiredName, sameVolume))
+    throw new Error(`Invalid managed skill retired filename: ${retiredName}`)
   return join(sameVolume ? receiptDirectory : workingDirectory, retiredName)
 }
 

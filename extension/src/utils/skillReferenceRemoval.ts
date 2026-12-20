@@ -6,6 +6,7 @@ import { CURSOR_SKILL_RECEIPT_LIMIT_BYTES } from '../constants'
 import { atomicPrivateWrite } from './atomicPrivateWrite'
 import { isSameFileId } from './isSameFileId'
 import {
+  assertJournalReferencesDirectory,
   boundedReadLimitFor,
   commitRemovalReceipts,
   compactOwnerMetaOf,
@@ -141,16 +142,20 @@ export async function planRemovalTargets(params: {
   return targets
 }
 
-/** Removes empty `references/` and `codebook/` directories after removal completes. */
+/** Removes empty `references/` (only when references were managed) and `codebook/` directories after removal completes. */
 async function removeEmptyManagedSkillFolders(
   workingDirectory: string,
-  runtime: { fs: Pick<SkillFileSystemOps, 'rmdir'> },
+  removeReferencesDir: boolean,
+  runtime: Pick<SkillTransactionRuntime, 'inspectedPath'> & {
+    fs: Pick<SkillFileSystemOps, 'rmdir'>
+  },
 ): Promise<void> {
-  await removeEmptyManagedDirectory(
-    join(workingDirectory, 'references'),
-    runtime.fs,
-  )
-  await removeEmptyManagedDirectory(workingDirectory, runtime.fs)
+  if (removeReferencesDir)
+    await removeEmptyManagedDirectory(
+      join(workingDirectory, 'references'),
+      runtime,
+    )
+  await removeEmptyManagedDirectory(workingDirectory, runtime)
 }
 
 /** Marks receipts `installed: false` and removes empty folders when every managed target is already absent. */
@@ -158,7 +163,9 @@ export async function finishMissingRemovalV2(params: {
   destination: TransactionDestination
   skillReceipt: SkillReceiptRecord | undefined
   referencesReceipt: SkillReferencesReceipt | undefined
-  runtime: { fs: Pick<SkillFileSystemOps, 'rmdir'> }
+  runtime: Pick<SkillTransactionRuntime, 'inspectedPath'> & {
+    fs: Pick<SkillFileSystemOps, 'rmdir'>
+  }
 }): Promise<{ sha256?: string; version?: string }> {
   const { destination, skillReceipt, referencesReceipt, runtime } = params
   const transactionId = randomUUID()
@@ -176,7 +183,11 @@ export async function finishMissingRemovalV2(params: {
       CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
     )
   }
-  await removeEmptyManagedSkillFolders(destination.workingDirectory, runtime)
+  await removeEmptyManagedSkillFolders(
+    destination.workingDirectory,
+    Boolean(referencesReceipt),
+    runtime,
+  )
   return {
     ...(skillReceipt ? { sha256: skillReceipt.skillSha256 } : {}),
     ...(skillReceipt ? { version: skillReceipt.skillVersion } : {}),
@@ -256,12 +267,25 @@ async function restoreOneDisplacedRemovalOp(params: {
     pending.referencesMaxBytes,
     runtime.skillReferenceMaxBytes,
   )
-  const isOwned = await matchesOwnedBoundedFile(
-    displacedPath,
-    op.owner,
-    limit,
-    runtime,
-  )
+  let isOwned: boolean
+  try {
+    isOwned = await matchesOwnedBoundedFile(
+      displacedPath,
+      op.owner,
+      limit,
+      runtime,
+    )
+  } catch (error) {
+    unresolved.push({
+      kind: 'unopened',
+      relativePath: op.path,
+      livePath,
+      displacedPath,
+      reason: `Could not verify ${displacedPath} while undoing removal.${wayOut}`,
+      cause: error,
+    })
+    return
+  }
   if (isOwned && !(await runtime.inspectedPath(livePath))) {
     const restored = await restoreDisplacedFileSafely(
       op.path,
@@ -271,6 +295,7 @@ async function restoreOneDisplacedRemovalOp(params: {
       op.owner,
       limit,
       wayOut,
+      commandToRunAgain,
       runtime,
     )
     if (restored.kind === 'unresolved') unresolved.push(restored.item)
@@ -339,10 +364,15 @@ function unresolvedRemovalError(
     return new Error(
       `${hostLabel} skill changed during interrupted removal: ${first.livePath}. Codebook preserved it and the displaced file (${first.displacedPath}).${wayOut}`,
     )
-  if (unresolved.every((item) => item.kind === 'unopened'))
+  if (unresolved.length === 1 && first.kind === 'unopened')
     return new Error(first.reason, { cause: first.cause })
   if (unresolved.length === 1 && first.kind === 'refused-link')
-    return new Error(first.reason, { cause: first.cause })
+    return first.code
+      ? new Error(
+          `${hostLabel} skill removal could not restore ${first.livePath}: ${first.reason}.${wayOut}`,
+          { cause: first.cause },
+        )
+      : new Error(first.reason, { cause: first.cause })
   const details = unresolved
     .map((item) => `${item.relativePath}: ${item.reason}`)
     .join('; ')
@@ -405,7 +435,14 @@ async function finishCompletedRemovalCleanup(
     commandToRunAgain,
     runtime,
   )
-  await removeEmptyManagedSkillFolders(destination.workingDirectory, runtime)
+  const hadManagedReferences =
+    pending.referencesMaxBytes !== undefined ||
+    pending.operations.some((op) => op.path !== SKILL_ENTRY_RELATIVE_PATH)
+  await removeEmptyManagedSkillFolders(
+    destination.workingDirectory,
+    hadManagedReferences,
+    runtime,
+  )
   await runtime.fs.unlink(destination.removalPath)
   return { owner: pending.owner, completed: true }
 }
@@ -518,6 +555,12 @@ export async function recoverRemovalTransactionV2(
 ): Promise<
   { owner: PendingRemovalV2['owner']; completed: boolean } | undefined
 > {
+  await assertJournalReferencesDirectory(
+    pending.operations,
+    destination,
+    commandToRunAgain,
+    runtime,
+  )
   const skillReceipt = await runtime.readSkillReceipt(commandToRunAgain)
   const referencesReceipt =
     await runtime.readReferencesReceipt(commandToRunAgain)

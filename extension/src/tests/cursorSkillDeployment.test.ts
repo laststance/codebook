@@ -7299,14 +7299,17 @@ test('a skill file that a program holds for itself in the instant setup puts it 
       },
     },
   )
+  let publishedStagePath = ''
   const windowOfThePublication = await skillWindowWhoseSkillIsHeld(
-    (path) => isProgramHoldingTheFile && path.includes('.codebook-stage-'),
+    (path) => isProgramHoldingTheFile && path === publishedStagePath,
     {
       ...fileSystem,
       link: async (existingPath: string, newPath: string) => {
         await fileSystem.link(existingPath, newPath)
-        if (newPath === publishedAndEdited.targetPath)
+        if (newPath === publishedAndEdited.targetPath) {
+          publishedStagePath = existingPath
           await writeFile(newPath, EDITED_SKILL)
+        }
       },
     },
   )
@@ -7343,7 +7346,7 @@ test('a skill file that a program holds for itself in the instant setup puts it 
   const stagedName =
     /\.codebook-stage-[a-f0-9-]+\.tmp/.exec(setups.publishedAndEdited)?.[0] ??
     'no staged name'
-  assert.equal(filesWhileHeld.publishedAndEdited.temporaryNames.length, 4)
+  assert.equal(filesWhileHeld.publishedAndEdited.temporaryNames.length, 1)
   assert.ok(
     filesWhileHeld.publishedAndEdited.temporaryNames.includes(stagedName),
   )
@@ -7384,7 +7387,7 @@ test('a skill file that a program holds for itself in the instant setup puts it 
         },
         publishedAndEdited: {
           skillFolder: ['SKILL.md', 'references'],
-          heldStageCount: 4,
+          heldStageCount: 1,
           records: ['pending.json'],
         },
       },

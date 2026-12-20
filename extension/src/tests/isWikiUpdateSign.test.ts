@@ -483,4 +483,67 @@ test('verified managed user-skill SKILL.md and references/deepwiki.md documents 
     copiedPublisherCommand: false,
     installedPublisherCommand: true,
   })
+
+  // Arrange & Act (Windows case-folding and slash normalization)
+  const winPlaces = {
+    outputDirectory: 'C:\\repo\\.codebook\\wiki',
+    skillDirectory: 'C:\\extensions\\codebook\\skills\\codebook',
+    managedSkillDocumentPaths: [
+      'C:\\Users\\Learner\\.claude\\skills\\codebook\\SKILL.md',
+      'C:\\Users\\Learner\\.claude\\skills\\codebook\\references\\deepwiki.md',
+    ],
+  }
+  const winResults = {
+    lowerCaseDriveDeepwiki: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: 'c:\\users\\learner\\.claude\\skills\\codebook\\references\\deepwiki.md',
+      },
+      winPlaces,
+      'win32',
+    ),
+    forwardSlashEntry: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: 'c:/Users/Learner/.claude/skills/codebook/SKILL.md',
+      },
+      winPlaces,
+      'win32',
+    ),
+    unrelatedWinFile: isWikiUpdateSign(
+      {
+        kind: 'document',
+        path: 'C:\\Users\\Learner\\.claude\\skills\\codebook\\notes.md',
+      },
+      winPlaces,
+      'win32',
+    ),
+    userFolderWinPublisher: isWikiUpdateSign(
+      {
+        kind: 'command',
+        commandLine:
+          'node C:\\Users\\Learner\\.claude\\skills\\codebook\\publish-wiki.mjs --prepare --project C:\\repo',
+      },
+      winPlaces,
+      'win32',
+    ),
+    installedWinPublisher: isWikiUpdateSign(
+      {
+        kind: 'command',
+        commandLine:
+          'node C:\\extensions\\codebook\\skills\\codebook\\publish-wiki.mjs --prepare --project C:\\repo',
+      },
+      winPlaces,
+      'win32',
+    ),
+  }
+
+  // Assert (Windows)
+  assert.deepEqual(winResults, {
+    lowerCaseDriveDeepwiki: true,
+    forwardSlashEntry: true,
+    unrelatedWinFile: false,
+    userFolderWinPublisher: false,
+    installedWinPublisher: true,
+  })
 })

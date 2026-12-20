@@ -2295,18 +2295,24 @@ function refusalOfReference(
  * @example await inspectManagedSkill('/private/cursor-skill/receipt.json', '/home/user/.cursor/skills/codebook/SKILL.md', packaged.sha256) // => { kind: 'current', receipt }
  */
 /** Combines the `SKILL.md` receipt state and deployed sibling references state into a single reconnect classification. */
-function combineManagedSkillState(
+async function combineManagedSkillState(
   skillState: ManagedSkillState,
   refsState: 'missing-receipt' | 'current' | 'outdated' | 'newer' | 'changed',
   receipt: SkillReceipt,
-): ManagedSkillState {
+): Promise<ManagedSkillState> {
   if (refsState === 'changed') return { kind: 'changed' }
   if (skillState.kind === 'newer')
     return refsState === 'newer' || refsState === 'current'
       ? skillState
       : { kind: 'outdated', receipt }
-  if (skillState.kind === 'current')
-    return refsState === 'current' ? skillState : { kind: 'outdated', receipt }
+  if (skillState.kind === 'current') {
+    if (refsState === 'current') return skillState
+    if (refsState === 'newer')
+      return (await isRecordedInstallationUnusable(receipt))
+        ? { kind: 'outdated', receipt }
+        : { kind: 'newer', receipt }
+    return { kind: 'outdated', receipt }
+  }
   return skillState
 }
 
@@ -3117,12 +3123,17 @@ async function deploySkill(
       initialDestination,
       prePendingReceipt,
     )
+    const rawReceipt = await readReceipt(
+      receiptPath,
+      targetPath,
+      SET_UP_AI_CHAT_COMMAND,
+    )
     const receipt = settleReceiptForSetupDestination(
-      await readReceipt(receiptPath, targetPath, SET_UP_AI_CHAT_COMMAND),
+      rawReceipt,
       initialDestination,
     )
-    // Only trust references-receipt.json while receipt.json exists: if the learner deleted receipt.json to reset ownership, treat the installation as unreceipted.
-    const referencesReceipt = receipt
+    // Gate references-receipt.json on whether receipt.json existed on disk (not the settled receipt) so switching dotfiles profiles after a 0.2.187 removal on another profile still refuses clobbering that profile's active references-receipt.json, while deleting receipt.json resets ownership.
+    const referencesReceipt = rawReceipt
       ? settleReferencesReceiptForSetupDestination(
           await readReferencesReceipt(
             referencesReceiptPath,
@@ -3136,12 +3147,11 @@ async function deploySkill(
       homeRoot,
       initialDestination,
     )
-    const managedTargets = [
-      destination.workingTargetPath,
-      ...packaged.references.map((ref) =>
-        resolveManagedFilePath(destination.workingDirectory, ref.path),
-      ),
-    ]
+    const managedTargets = await safeManagedStageTargets(
+      destination,
+      rawReceipt,
+      packaged,
+    )
     const packagedDigests = new Set([
       packaged.sha256,
       ...packaged.references.map((ref) => ref.sha256),
@@ -3419,6 +3429,28 @@ async function reconnectManagedSkill(
   }
 }
 
+/** Returns managed target paths that are safe to probe for orphan stage reconciliation (skipping `references/*` unless `receipt.json` exists and `references/` is a verified real directory). */
+async function safeManagedStageTargets(
+  destination: VerifiedSkillDestination,
+  rawReceipt: SkillReceipt | undefined,
+  packaged: PackagedSkillBundle,
+): Promise<string[]> {
+  const targets = [destination.workingTargetPath]
+  if (!rawReceipt) return targets
+  const physicalRefsDir = join(destination.workingDirectory, 'references')
+  const refsStatus = await inspectedPath(physicalRefsDir)
+  if (!refsStatus || refsStatus.isSymbolicLink() || !refsStatus.isDirectory())
+    return targets
+  if (
+    destination.resolvedTargetPath !== undefined &&
+    !(await isVerifiedOwnedSafeDirectory(physicalRefsDir))
+  )
+    return targets
+  for (const ref of packaged.references)
+    targets.push(resolveManagedFilePath(destination.workingDirectory, ref.path))
+  return targets
+}
+
 /** Verifies that `livePath` is a regular file matching `expected` inode and SHA-256 within `maxBytes`, never following symlinks. */
 async function matchesVerifiedManagedFile(
   livePath: string,
@@ -3452,8 +3484,52 @@ async function addVerifiedWikiDocumentPath(
   if (destination.resolvedTargetPath) paths.add(livePath)
 }
 
+/** Reads `references-receipt.json` safely for Wiki update sign checks and adds `references/deepwiki.md` when both folder and file verify intact. */
+async function addVerifiedManagedDeepWikiPath(
+  paths: Set<string>,
+  receiptDirectory: string,
+  targetPath: string,
+  destination: VerifiedSkillDestination,
+): Promise<void> {
+  const referencesReceipt = await readReferencesReceipt(
+    join(receiptDirectory, REFERENCES_RECEIPT_FILENAME),
+    targetPath,
+    SET_UP_AI_CHAT_COMMAND,
+  ).catch(() => undefined)
+  const deepwikiEntry = referencesReceipt?.files.find(
+    (entry) => entry.path === 'references/deepwiki.md',
+  )
+  if (
+    !referencesReceipt?.installed ||
+    referencesReceipt.resolvedTargetPath !== destination.resolvedTargetPath ||
+    !deepwikiEntry
+  )
+    return
+  const physicalRefsDir = join(destination.workingDirectory, 'references')
+  const refsDirStatus = await inspectedPath(physicalRefsDir)
+  if (!refsDirStatus) return
+  await assertReferencesDirectorySafe(
+    destination,
+    physicalRefsDir,
+    join(dirname(destination.targetPath), 'references'),
+    refsDirStatus,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+  await addVerifiedWikiDocumentPath(
+    paths,
+    destination,
+    'references/deepwiki.md',
+    deepwikiEntry,
+    boundedReadLimitFor(
+      'references/deepwiki.md',
+      referencesReceipt.referenceMaxBytes,
+      SKILL_REFERENCE_MAX_BYTES,
+    ) ?? SKILL_REFERENCE_MAX_BYTES,
+  )
+}
+
 /**
- * Returns verified managed user-skill `SKILL.md` and `references/deepwiki.md` paths (logical and canonical when an opted-in ancestor symlink is active) so VS Code Wiki update sign detection recognizes reads of Codebook's deployed skill copy while still rejecting edited or unrelated user files.
+ * Returns verified managed user-skill `SKILL.md` and `references/deepwiki.md` paths (logical and canonical when an opted-in ancestor symlink is active) so VS Code Wiki update sign detection recognizes reads of Codebook's deployed skill copy while still rejecting edited, symlinked, or unrelated user files.
  *
  * @param host - Managed skill host (`'claude'` or `'cursor'`).
  * @param storageRoot - Codebook's private extension storage root.
@@ -3483,52 +3559,44 @@ export async function verifiedManagedSkillWikiDocumentPaths(
         refusal: MISSING_OR_REDIRECTED_REFUSAL,
         commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
       })
+      await assertSkillFolderNotRedirected(
+        destination,
+        homeRoot,
+        SET_UP_AI_CHAT_COMMAND,
+      )
       const receipt = await readReceipt(
         join(receiptDirectory, 'receipt.json'),
         targetPath,
         SET_UP_AI_CHAT_COMMAND,
       )
-      const referencesReceipt = await readReferencesReceipt(
-        join(receiptDirectory, REFERENCES_RECEIPT_FILENAME),
-        targetPath,
-        SET_UP_AI_CHAT_COMMAND,
+      if (
+        !receipt?.installed ||
+        receipt.resolvedTargetPath !== destination.resolvedTargetPath
       )
+        return []
       const paths = new Set<string>()
-      if (
-        receipt?.installed &&
-        receipt.resolvedTargetPath === destination.resolvedTargetPath
-      ) {
-        await addVerifiedWikiDocumentPath(
-          paths,
-          destination,
-          SKILL_ENTRY_RELATIVE_PATH,
-          { inode: receipt.inode, sha256: receipt.skillSha256 },
-          SKILL_REFERENCE_MAX_BYTES,
+      await addVerifiedWikiDocumentPath(
+        paths,
+        destination,
+        SKILL_ENTRY_RELATIVE_PATH,
+        { inode: receipt.inode, sha256: receipt.skillSha256 },
+        SKILL_REFERENCE_MAX_BYTES,
+      )
+      await addVerifiedManagedDeepWikiPath(
+        paths,
+        receiptDirectory,
+        targetPath,
+        destination,
+      ).catch(() => undefined)
+      if (destination.resolvedTargetPath !== undefined) {
+        const rechecked = await assertSkillParents(
+          homeRoot,
+          SET_UP_AI_CHAT_COMMAND,
         )
-      }
-      const deepwikiEntry = referencesReceipt?.files.find(
-        (entry) => entry.path === 'references/deepwiki.md',
-      )
-      const refsDirStatus = await inspectedPath(
-        join(destination.workingDirectory, 'references'),
-      )
-      if (
-        referencesReceipt?.installed &&
-        referencesReceipt.resolvedTargetPath ===
-          destination.resolvedTargetPath &&
-        deepwikiEntry &&
-        refsDirStatus?.isDirectory()
-      ) {
-        await addVerifiedWikiDocumentPath(
-          paths,
+        assertResolvedDestinationMatches(
           destination,
-          'references/deepwiki.md',
-          deepwikiEntry,
-          boundedReadLimitFor(
-            'references/deepwiki.md',
-            referencesReceipt.referenceMaxBytes,
-            SKILL_REFERENCE_MAX_BYTES,
-          ) ?? SKILL_REFERENCE_MAX_BYTES,
+          rechecked,
+          SET_UP_AI_CHAT_COMMAND,
         )
       }
       return [...paths]
@@ -3736,7 +3804,7 @@ async function performConfirmedRemoval(params: {
       destination: txDestination,
       skillReceipt: receipt,
       referencesReceipt,
-      runtime: { fs: { rmdir } },
+      runtime: { fs: { rmdir }, inspectedPath },
     })
     return { status: 'removed', path: targetPath, ...removed }
   }
