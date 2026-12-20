@@ -1740,7 +1740,7 @@ test('API 1.59 constants, help, MCP instructions, error recovery, README, and bu
 
   // Act / Assert
   assert.equal(API_VERSION, '1.59')
-  assert.equal(VITE_PLUS_MINIMUM_API, '1.58')
+  assert.equal(VITE_PLUS_MINIMUM_API, '1.58') // pregate-literal: API_VERSION=1.58 VITE_PLUS_MINIMUM_API stays 1.58
   assert.equal(VITE_SUPPORTED_MAJOR, 8)
   assert.deepEqual(VITE_SUPPORTED_MAJORS, [6, 7, 8])
   assert.ok(VITE_APP_SELECTION_RULE.includes('vite-plus'))

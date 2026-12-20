@@ -79,6 +79,29 @@ const UNMAPPED_CAUSE_SENTENCES: Record<ViteLibraryBuildUnmappedCause, string> =
 const UNVERIFIED_DIRECT_JS_RECOVERY =
   "This workspace library serves an unbuilt JavaScript file directly, and Vite's served source could not be verified as an import-specifier-only rewrite (or a rewritten import lies from the stop line through the end of its citation). Do not tell the learner to rebuild an unbuilt library and never run a build yourself: move the stop off import lines or into a module no plugin rewrites without a source map, or offer an Example-side stop in the app's own files; do not retry with the same stop. No browser was opened and no input was sent (details.sideEffects is none). See codebook://help/repository-browser#library-build-unmapped."
 
+/** Adjusts a pre-browser Vite library refusal recovery when a standalone `appType: "custom"` readiness GET already ran custom server middleware. */
+function applyCustomEntryRecovery(
+  recovery: string,
+  packed: boolean,
+  cause: ViteLibraryBuildUnmappedCause | undefined,
+): string {
+  if (cause === 'lazy-import') return recovery
+  if (packed)
+    return recovery.replace(
+      '(details.sideEffects is partial). No browser was opened and no input was sent; no page or application code ran.',
+      "and Codebook's custom Vite entry check ran GET on the entry path before sealing, so custom server middleware already ran (details.sideEffects is unknown); no browser was opened and no input was sent.",
+    )
+  if (cause === 'unverified-transform')
+    return recovery.replace(
+      'No browser was opened and no input was sent (details.sideEffects is none).',
+      "No browser was opened and no input was sent, but Codebook's custom Vite entry check ran GET on the entry path before sealing so custom server middleware already ran (details.sideEffects is unknown).",
+    )
+  return recovery.replace(
+    'No browser was opened and no input was sent; no page or application code ran and Codebook wrote no learner file or build output; the owned Vite server had started (it was stopped) and may have written its own dependency cache (details.sideEffects is none).',
+    "No browser was opened and no input was sent, but Codebook's custom Vite entry check ran GET on the entry path before sealing so custom server middleware already ran; the owned Vite server was stopped (details.sideEffects is unknown).",
+  )
+}
+
 /** The causes of `library-build-unmapped` that a rebuild with source maps (including sourcesContent) can fix. */
 const MAP_FIXED_BY_REBUILD: ReadonlySet<ViteLibraryBuildUnmappedCause> =
   new Set(['no-map', 'no-content', 'malformed'])
@@ -99,6 +122,8 @@ export function viteLibraryRefusal(
     candidates?: readonly string[]
     /** Set for a stop in the checked-out library of a run that built and packed it: the sentences name the packed build and the side effects are `partial`. */
     packed?: ViteLibraryPackedFacts
+    /** Set when a standalone `appType: "custom"` readiness GET already ran custom middleware before sealing, so `details.sideEffects` is `unknown`. */
+    customEntryRan?: boolean
   },
 ): StudyError {
   const { reason, packageRoot, library, file } = request
@@ -108,15 +133,23 @@ export function viteLibraryRefusal(
     0,
     VITE_LIBRARY_CANDIDATE_LIST_LIMIT_COUNT,
   )
+  const baseRecovery = request.packed
+    ? viteLibraryPackedRecoveryOf(reason, request.cause)
+    : request.cause === 'unverified-transform'
+      ? UNVERIFIED_DIRECT_JS_RECOVERY
+      : libraryRecoveryOf(reason, 'vite')
+  const recovery = request.customEntryRan
+    ? applyCustomEntryRecovery(
+        baseRecovery,
+        Boolean(request.packed),
+        request.cause,
+      )
+    : baseRecovery
   return new StudyError(
     'VITE_SEAL_FAILED',
     message,
     message,
-    request.packed
-      ? viteLibraryPackedRecoveryOf(reason, request.cause)
-      : request.cause === 'unverified-transform'
-        ? UNVERIFIED_DIRECT_JS_RECOVERY
-        : libraryRecoveryOf(reason, 'vite'),
+    recovery,
     undefined,
     {
       reason,
@@ -125,10 +158,10 @@ export function viteLibraryRefusal(
       library,
       file,
       ...(candidates === undefined ? {} : { candidates }),
-      // A lazy-import refusal comes after the page loaded, so its code already ran; every other reason is raised before the browser opens.
+      // A lazy-import refusal comes after the page loaded, and a custom Vite readiness GET already ran custom middleware, so both report unknown side effects.
       // The packed route built and packed the library and wrote its ignored output before the refusal; the private folder is removed.
       sideEffects:
-        request.cause === 'lazy-import'
+        request.cause === 'lazy-import' || request.customEntryRan
           ? 'unknown'
           : request.packed
             ? 'partial'

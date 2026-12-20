@@ -159,6 +159,8 @@ type ViteLibraryStopSealInput = {
   packed?: ViteLibraryPackedFacts
   /** The launcher's walk and the served modules of this library for the current page generation. */
   moduleSource: ViteLibraryModuleSource
+  /** True when a standalone `appType: "custom"` Vite readiness GET already ran custom middleware before sealing. */
+  customEntryRan?: boolean
 }
 
 /** What the library seal needs besides the stop: the frozen build, the app's package root (repository-relative) and the real repository root. */
@@ -235,6 +237,8 @@ export interface DevelopmentServerAdapter {
     viteVersion?: string
     /** The Expo SDK version the CLI reported from the resolved `expo/package.json` (Expo only). */
     expoVersion?: string
+    /** True when the started Vite server resolved `appType: "custom"`, so readiness runs custom middleware via GET `entryPath`. Vite only. */
+    customAppType?: boolean
     /** Masks the values the start learned (dev-script assignments and env-file values) in text the run keeps, such as a sealed module; the mask reads its values at call time. Vite only. */
     maskText?: (text: string) => string
     /** Masks only the env-file and script values, with no secret-shape redaction, in the sealed module text and map a run keeps: project code can hold credential-shaped literals that are not env values. Vite only. */

@@ -417,6 +417,7 @@ export async function launchViteDevelopmentServer(
   app: DevelopmentApp
   port: number
   viteVersion: string
+  customAppType: boolean
   maskText: (text: string) => string
   maskModuleText: (text: string) => string
 }> {
@@ -564,6 +565,7 @@ export async function launchViteDevelopmentServer(
       installation,
       mask,
     ),
+    customAppType: isCustomAppType,
     maskText: mask,
     maskModuleText: (text) => maskEnvValues(text, maskedValues),
   }

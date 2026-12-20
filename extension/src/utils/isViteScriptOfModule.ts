@@ -3,9 +3,21 @@ import { nonCacheViteQueryPairs } from './stripViteCacheQuery'
 /** The loopback host names the run's browser may reach the owned server by. */
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-/** The non-cache-busting query pairs of an address, sorted so parameter order does not matter. */
+/** Extracts the raw parameter name before `=` so sorting preserves relative order of duplicate parameter names. */
+function rawQueryParamName(pair: string): string {
+  const equals = pair.indexOf('=')
+  return equals === -1 ? pair : pair.slice(0, equals)
+}
+
+/** The non-cache-busting query pairs of an address, stably sorted by parameter name so distinct parameter ordering matches while duplicate-name value order is preserved. */
 function moduleQueryOf(url: URL): string {
-  return nonCacheViteQueryPairs(url.search).sort().join('&')
+  return nonCacheViteQueryPairs(url.search)
+    .sort((left, right) => {
+      const leftName = rawQueryParamName(left)
+      const rightName = rawQueryParamName(right)
+      return leftName < rightName ? -1 : leftName > rightName ? 1 : 0
+    })
+    .join('&')
 }
 
 /**

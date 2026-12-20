@@ -22,9 +22,9 @@ function isUtf8DecodeError(error: unknown): boolean {
 }
 
 /** Formats and masks a non-HTML `Content-Type` header safely before placing it in a refusal message. */
-function formatReportedContentType(
+export function formatReportedContentType(
   raw: string | null,
-  mask: (text: string) => string,
+  mask: (text: string) => string = redactSecretText,
 ): string {
   const trimmed = raw?.trim() ?? ''
   if (trimmed.length === 0) return 'missing'

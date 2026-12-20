@@ -77,6 +77,7 @@ export const VITE_DEV_ADAPTER: DevelopmentServerAdapter = {
         ...(request.viteLibrary.packed
           ? { packed: request.viteLibrary.packed }
           : { verifyImportRewrite: request.verifyViteImportRewrite }),
+        ...(request.viteLibrary.customEntryRan ? { customEntryRan: true } : {}),
         repositoryRoot: vitePackage.repositoryRoot,
         source: request.source,
         citationEndLine: request.citationEndLine,

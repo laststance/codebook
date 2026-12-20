@@ -401,7 +401,7 @@ function readRuntimeViteVersion(vite: { version?: unknown }): string {
 }
 
 /** Maximum time a cancelled `createServer()` waits to settle and close before the launcher exits cleanly without waiting for parent SIGKILL escalation. */
-const IN_FLIGHT_CREATE_SERVER_EXIT_GRACE_MS = 2_000
+const IN_FLIGHT_CREATE_SERVER_EXIT_GRACE_MS = 5_000
 
 /** Builds an idempotent shutdown controller shared across SIGTERM, IPC disconnect, refusal, and startup errors. */
 function createShutdownController() {
@@ -583,17 +583,47 @@ async function exitIfShutdownRequested(
   return true
 }
 
+/** Sends one IPC report to the parent and resolves once flushed; never throws on closed IPC or non-serializable values. */
+function sendLauncherReport(report: ViteLauncherReport): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      if (process.send && process.connected)
+        process.send(report, () => resolve())
+      else resolve()
+    } catch {
+      resolve()
+    }
+  })
+}
+
+/** Handles the post-facts command (`listen` vs refusal/shutdown), closing cleanly on refusal. */
+async function handleFactsCommand(
+  command: ViteLauncherCommand,
+  server: ViteServer,
+  observer: ReturnType<typeof createViteTransformObserver>,
+  shutdown: ReturnType<typeof createShutdownController>,
+  send: (report: ViteLauncherReport) => Promise<void>,
+  onListen: () => void,
+): Promise<void> {
+  // Anything but an explicit listen (including an optimizer command sent too early) is a refusal.
+  if (
+    command.type !== VITE_LAUNCHER_MESSAGES.listen ||
+    shutdown.isRequested()
+  ) {
+    await shutdown.closeOnce()
+    process.exit(0)
+    return
+  }
+  onListen()
+  await startListeningAndServe(server, observer, shutdown, send)
+}
+
 async function run(): Promise<void> {
   // Taken before Vite or the project's config runs: a variable that appears or changes later was set by an env file or by the config, so its value is masked.
   const launchEnvironment: ReadonlyMap<string, string | undefined> = new Map(
     Object.entries(process.env),
   )
-  // The exit that follows a failure report must wait until the channel has flushed it.
-  const send = (report: ViteLauncherReport): Promise<void> =>
-    new Promise((resolve) => {
-      if (process.send) process.send(report, () => resolve())
-      else resolve()
-    })
+  const send = sendLauncherReport
   const options: ViteLauncherOptions = JSON.parse(process.argv[2] ?? '{}')
   let phase: ViteLauncherPhase = 'import'
   let configFile: string | undefined
@@ -628,17 +658,9 @@ async function run(): Promise<void> {
       configFile,
       send,
     )
-    // Anything but an explicit listen (including an optimizer command sent too early) is a refusal.
-    if (
-      command.type !== VITE_LAUNCHER_MESSAGES.listen ||
-      shutdown.isRequested()
-    ) {
-      await shutdown.closeOnce()
-      process.exit(0)
-      return
-    }
-    phase = 'listen'
-    await startListeningAndServe(server, observer, shutdown, send)
+    await handleFactsCommand(command, server, observer, shutdown, send, () => {
+      phase = 'listen'
+    })
   } catch (error) {
     if (await exitIfShutdownRequested(shutdown)) return
     await reportFailureAndExit(

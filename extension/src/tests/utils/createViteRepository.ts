@@ -62,6 +62,14 @@ export type StubViteBehavior = {
   closeLogPath?: string
   /** Makes `environments.client.moduleGraph` throw when accessed by transform-evidence verification, testing fail-closed IPC recovery. */
   moduleGraphThrows?: boolean
+  /** Runs the observer plugin hooks on one raw-JS module and populates `urlToModuleMap` for positive forked-launcher IPC testing. */
+  transformFixture?: {
+    url: string
+    id: string
+    file: string
+    preCode: string
+    postCode: string
+  }
 }
 
 /** A temporary package root that holds a stub `vite` package. */
@@ -146,8 +154,26 @@ export async function createServer(inline) {
   let http
   let optimizer
   const transformed = new Set()
-  return {
-    config,
+  const urlToModuleMap = new Map()
+  const parseSimpleEsm = (source) => {
+    const body = []
+    const regex = /^import\\s+[^\\n]*?\\s+from\\s+(['"])([^'"\\n]*)\\1/gm
+    let match
+    while ((match = regex.exec(source)) !== null) {
+      const literal = match[1] + match[2] + match[1]
+      const litStart = match.index + match[0].length - literal.length
+      body.push({
+        type: 'ImportDeclaration',
+        start: match.index,
+        end: match.index + match[0].length,
+        source: { type: 'Literal', start: litStart, end: litStart + literal.length, value: match[2], raw: literal },
+      })
+    }
+    return { type: 'Program', start: 0, end: source.length, body }
+  }
+  const serverPlugins = [...(inline.plugins ?? []), { name: 'vite:client-inject' }, { name: 'vite:import-analysis' }]
+  const server = {
+    config: { ...config, plugins: serverPlugins },
     httpServer: null,
     async listen() {
       if (behavior.listenThrows) throw new Error(behavior.listenThrows)
@@ -172,7 +198,8 @@ export async function createServer(inline) {
     },
     environments: {
       client: {
-        config: { cacheDir: config.cacheDir },
+        plugins: serverPlugins,
+        config: { cacheDir: config.cacheDir, plugins: serverPlugins },
         // Like Vite's, a module is in the graph only after it was transformed.
         async transformRequest(url) {
           const entry = behavior.graph?.[url]
@@ -184,6 +211,7 @@ export async function createServer(inline) {
           if (behavior.moduleGraphThrows)
             throw new Error('moduleGraph getter threw')
           return {
+            urlToModuleMap,
             async getModuleByUrl(url) {
               const entry = behavior.graph?.[url]
               if (!entry || !transformed.has(url)) return undefined
@@ -216,6 +244,17 @@ export async function createServer(inline) {
       await new Promise((resolve) => (http ? http.close(resolve) : resolve()))
     },
   }
+  if (behavior.transformFixture) {
+    const fixture = behavior.transformFixture
+    for (const plugin of inline.plugins ?? []) {
+      plugin.configResolved?.(server.config)
+      plugin.configureServer?.(server)
+      plugin.buildStart?.call({ parse: parseSimpleEsm })
+      plugin.transform?.call({ environment: { name: 'client' }, parse: parseSimpleEsm }, fixture.preCode, fixture.id)
+    }
+    urlToModuleMap.set(fixture.url, { id: fixture.id, file: fixture.file, transformResult: { code: fixture.postCode } })
+  }
+  return server
 }
 `
 

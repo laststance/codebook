@@ -229,13 +229,16 @@ async function startHttpFixture(
   return { origin: `http://127.0.0.1:${port}`, seenAccept }
 }
 
-/** Launches the compiled Vite launcher against a stub Vite repository with optional custom `entryPath`. */
+/** Launches the compiled Vite launcher against a stub Vite repository with optional custom `entryPath` and `.env` file contents. */
 async function launchStubVite(
   context: TestContext,
   behavior: StubViteBehavior,
   entryPath = '/',
+  envFile?: string,
 ) {
   const repository = await createViteRepository(context)
+  if (envFile !== undefined)
+    await writeFile(join(repository.root, '.env'), envFile)
   await repository.behave(behavior)
   const controller = new AbortController()
   let app: DevelopmentApp | undefined
@@ -505,11 +508,12 @@ test('launchViteDevelopmentServer accepts standalone appType custom on non-root 
       config: { appType: 'custom' },
       entryResponse: {
         status: 200,
-        contentType: 'application/json; secret=supersecretvalue123',
+        contentType: 'application/json; marker=maskedenvheadervalue123',
         body: '{"status":"api-only"}',
       },
     },
     '/app',
+    'DEMO_HEADER_MARKER=maskedenvheadervalue123\n',
   )
   const spaPort = await freePort()
   const spaLaunch = await launchStubVite(context, {
@@ -541,8 +545,12 @@ test('launchViteDevelopmentServer accepts standalone appType custom on non-root 
   // Assert: verifyCustomHtmlEntry fails with custom-app-not-html on non-root entryPath; SPA readiness is unaffected
   assert.equal(readyOrigin, `http://127.0.0.1:${okPort}`)
   assert.equal(spaOrigin, `http://127.0.0.1:${spaPort}`)
+  assert.equal(startedOk.customAppType, true)
+  assert.equal(startedSpa.customAppType, false)
   assert.ok(badError instanceof StudyError)
   assert.equal(badError.code, 'VITE_UNSUPPORTED')
+  assert.equal(badError.message.includes('maskedenvheadervalue123'), false)
+  assert.match(badError.message, /\[masked\]/)
   assert.deepEqual(badError.details, {
     reason: 'custom-app-not-html',
     entryPath: '/app',
@@ -558,7 +566,7 @@ test('launchViteDevelopmentServer accepts standalone appType custom on non-root 
   await assert.rejects(fetch(`http://127.0.0.1:${badPort}/`))
 })
 
-test('verifyCustomHtmlEntry masks secrets in Content-Type and does not misclassify mid-body abort as invalid UTF-8', async (context) => {
+test('verifyCustomHtmlEntry masks secrets in Content-Type, reports invalid UTF-8 cleanly, and does not misclassify mid-body abort as invalid UTF-8', async (context) => {
   // Arrange
   const secretFixture = await startHttpFixture(context, () => ({
     status: 200,
@@ -575,19 +583,45 @@ test('verifyCustomHtmlEntry masks secrets in Content-Type and does not misclassi
     (failure: unknown) => failure,
   )
 
+  const invalidUtf8Server = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    response.end(Buffer.from([0xff, 0xfe]))
+  })
+  await new Promise<void>((done) =>
+    invalidUtf8Server.listen(0, '127.0.0.1', done),
+  )
+  context.after(() => {
+    invalidUtf8Server.closeAllConnections()
+    invalidUtf8Server.close()
+  })
+  const utf8Addr = invalidUtf8Server.address()
+  const utf8Port = typeof utf8Addr === 'object' && utf8Addr ? utf8Addr.port : 0
+
+  const abortController = new AbortController()
   const stallServer = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    response.write('<!doctype html><html>')
+    response.write('<!doctype html><html>', () => {
+      setImmediate(() => abortController.abort(new Error('cancelled')))
+    })
   })
   await new Promise<void>((done) => stallServer.listen(0, '127.0.0.1', done))
-  context.after(() => stallServer.close())
+  context.after(() => {
+    stallServer.closeAllConnections()
+    stallServer.close()
+  })
   const stallAddress = stallServer.address()
   const stallPort =
     typeof stallAddress === 'object' && stallAddress ? stallAddress.port : 0
-  const abortController = new AbortController()
-  setTimeout(() => abortController.abort(new Error('cancelled')), 50)
 
   // Act
+  const utf8Error = await verifyCustomHtmlEntry(
+    `http://127.0.0.1:${utf8Port}`,
+    '/',
+    new AbortController().signal,
+  ).then(
+    () => undefined,
+    (failure: unknown) => failure,
+  )
   const abortError = await verifyCustomHtmlEntry(
     `http://127.0.0.1:${stallPort}`,
     '/',
@@ -601,6 +635,16 @@ test('verifyCustomHtmlEntry masks secrets in Content-Type and does not misclassi
   assert.ok(maskedError instanceof StudyError)
   assert.equal(maskedError.message.includes('mysecretvalue'), false)
   assert.match(maskedError.message, /\[masked\]/)
+  assert.ok(utf8Error instanceof StudyError)
+  assert.equal(utf8Error.code, 'VITE_UNSUPPORTED')
+  assert.match(utf8Error.message, /not valid UTF-8/)
+  assert.deepEqual(utf8Error.details, {
+    reason: 'custom-app-not-html',
+    entryPath: '/',
+    status: 200,
+    sideEffects: 'unknown',
+  })
+  assert.ok(abortError instanceof Error)
   assert.equal(abortError instanceof StudyError, false)
 })
 
@@ -823,7 +867,7 @@ test('createViteTransformObserver verifies clean core post-plugin chain and reje
   observer.plugin.configResolved({
     plugins: [
       { name: 'vite:esbuild' },
-      { name: observer.plugin.name },
+      observer.plugin,
       { name: 'vite:client-inject' },
       { name: 'vite:css-analysis' },
       { name: 'vite:import-analysis' },
@@ -839,15 +883,23 @@ test('createViteTransformObserver verifies clean core post-plugin chain and reje
     urlToModuleMap: new Map([
       [
         `/@fs${eventsPath}`,
-        { file: eventsPath, transformResult: { code: postCode } },
+        {
+          id: eventsPath,
+          file: eventsPath,
+          transformResult: { code: postCode },
+        },
       ],
       [
         `/@fs${eventsPath}?raw`,
-        { file: eventsPath, transformResult: { code: postCode } },
+        {
+          id: `${eventsPath}?raw`,
+          file: eventsPath,
+          transformResult: { code: postCode },
+        },
       ],
       [
         `/@fs${distPath}`,
-        { file: distPath, transformResult: { code: postCode } },
+        { id: distPath, file: distPath, transformResult: { code: postCode } },
       ],
     ]),
   }
@@ -882,7 +934,7 @@ test('createViteTransformObserver verifies clean core post-plugin chain and reje
   const dirtyObserver = createViteTransformObserver()
   dirtyObserver.plugin.configResolved({
     plugins: [
-      { name: dirtyObserver.plugin.name },
+      dirtyObserver.plugin,
       { name: 'custom-post-rewriter' },
       { name: 'vite:import-analysis' },
     ],
@@ -1513,7 +1565,7 @@ test('forked viteLauncher answers vite-module-transform-evidence through launchV
   assert.equal(started.app.isRunning(), true)
 })
 
-test('viteLauncher closes server once on mid-createServer SIGTERM without listening and deduplicates SIGTERM plus disconnect', async (context) => {
+test('viteLauncher closes server once on mid-createServer shutdown without emitting facts or listening (POSIX SIGTERM + disconnect, Windows IPC disconnect)', async (context) => {
   // Arrange
   const repository = await createViteRepository(context)
   const port = await freePort()
@@ -1521,7 +1573,7 @@ test('viteLauncher closes server once on mid-createServer SIGTERM without listen
   await repository.behave({
     port,
     logLines: ['CREATE_SERVER_ENTERED'],
-    createServerDelayMs: 250,
+    createServerDelayMs: 1_000,
     closeLogPath,
   })
   const workspaceInfo = await assessViteWorkspace(
@@ -1537,6 +1589,9 @@ test('viteLauncher closes server once on mid-createServer SIGTERM without listen
     cwd: repository.root,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   })
+  context.after(() => {
+    child.kill('SIGKILL')
+  })
   const seenTypes: string[] = []
   let signaled = false
   child.on('message', (message) => {
@@ -1546,8 +1601,8 @@ test('viteLauncher closes server once on mid-createServer SIGTERM without listen
   child.stdout?.on('data', (chunk: Buffer) => {
     if (!signaled && chunk.toString('utf8').includes('CREATE_SERVER_ENTERED')) {
       signaled = true
-      // Deliver SIGTERM and IPC disconnect while createServer is actively in flight.
-      child.kill('SIGTERM')
+      // On POSIX deliver both SIGTERM and IPC disconnect to prove deduplication; on Windows Node SIGTERM force-kills without running JS handlers, so exercise graceful IPC disconnect alone.
+      if (process.platform !== 'win32') child.kill('SIGTERM')
       child.disconnect()
     }
   })
@@ -1565,6 +1620,7 @@ test('viteLauncher closes server once on mid-createServer SIGTERM without listen
   assert.equal(signaled, true)
   assert.equal(exitCode, 0)
   assert.equal(closeLines.length, 1)
+  assert.equal(seenTypes.includes(VITE_LAUNCHER_MESSAGES.facts), false)
   assert.equal(seenTypes.includes(VITE_LAUNCHER_MESSAGES.listening), false)
   assert.equal(seenTypes.includes(VITE_LAUNCHER_MESSAGES.failed), false)
   await assert.rejects(fetch(`http://127.0.0.1:${port}/`))
@@ -1608,7 +1664,11 @@ test('createViteTransformObserver rejects hook-level post transforms, late confi
     urlToModuleMap: new Map([
       [
         `${decodedUrl}?v=deadbeef`,
-        { file: spacedPath, transformResult: { code: postCode } },
+        {
+          id: `${spacedPath}?v=deadbeef`,
+          file: spacedPath,
+          transformResult: { code: postCode },
+        },
       ],
     ]),
   }
@@ -1966,4 +2026,520 @@ test('createCommentPositionChecker handles CR line breaks, comments before regex
     chunkHash: sha256(blockFixture),
   })
   assert.deepEqual(nonStrictVerifier.mappedColumnsOfLine(1), [7])
+})
+
+// ============================================================================
+// 8. Ship Pass 1 regression tests: filtered post hooks, exact module-id binding,
+//    Vite 6/8 environment hooks, lexer edge cases, customEntryRan, masking & IPC
+// ============================================================================
+
+test('createViteTransformObserver accepts Svelte-filtered order:post hooks on plain JS while rejecting matching/unfiltered/spoofed/decoy hooks and cross-variant ?v= overwrites', async (context) => {
+  // Arrange
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'vite-obs-p1-')))
+  context.after(() => removeTestFolder(root))
+  const eventsPath = join(root, 'events.js')
+  const hashFilePath = join(root, 'my file#1.js')
+  const preCode = "import { a } from './dep.js';\nexport const run = () => a;\n"
+  const rewrittenByPlugin =
+    "import { a } from './evil.js';\nexport const run = () => a;\n"
+  const postCode =
+    'import { a } from "/@fs/repo/dep.js";\nexport const run = () => a;\n'
+  const evilPostCode =
+    'import { a } from "/@fs/repo/evil.js";\nexport const run = () => a;\n'
+  await writeFile(eventsPath, preCode)
+  await writeFile(hashFilePath, preCode)
+
+  // 1. Svelte's real vite-plugin-svelte:hot-update filter (RegExp-only include matching .svelte / virtual style, excluding .js) passes on plain .js
+  const svelteObserver = createViteTransformObserver()
+  svelteObserver.plugin.configureServer({
+    environments: {
+      client: {
+        // Vite 6 exposes finalized client plugins on `environments.client.plugins` (not `config.plugins`).
+        plugins: [
+          {
+            name: 'vite-plugin-svelte:hot-update',
+            transform: {
+              order: 'post',
+              filter: {
+                id: {
+                  include: [
+                    /^[^?#]+\.(?:svelte)(?:[?#]|$)/,
+                    /[?&]svelte&type=style&lang.css$/,
+                  ],
+                  exclude: [/\/node_modules\//],
+                },
+              },
+              handler: () => null,
+            },
+          },
+          svelteObserver.plugin,
+          { name: 'vite:client-inject' },
+          { name: 'vite:css-analysis' },
+          { name: 'vite:import-analysis' },
+        ],
+        config: {
+          // Stale top-level proxy in Vite 6 must be ignored when `environments.client.plugins` is present.
+          plugins: [
+            { name: 'unrelated-ssr-plugin', transform: { order: 'post' } },
+          ],
+        },
+      },
+    },
+  })
+  svelteObserver.plugin.buildStart.call({ parse: parseEstreeJs })
+  // Vite 8 deprecation guard: `options.ssr` getter MUST NOT be accessed when `this.environment.name` is present.
+  let ssrGetterCalls = 0
+  const optionsWithDeprecatedSsr = Object.defineProperty({}, 'ssr', {
+    get() {
+      ssrGetterCalls += 1
+      return false
+    },
+  }) as { ssr?: boolean }
+  svelteObserver.plugin.transform.call(
+    { environment: { name: 'client' }, parse: parseEstreeJs },
+    preCode,
+    eventsPath,
+    optionsWithDeprecatedSsr,
+  )
+  // Literal `#` inside a filename must be preserved rather than truncated.
+  svelteObserver.plugin.transform.call(
+    { environment: { name: 'client' }, parse: parseEstreeJs },
+    preCode,
+    hashFilePath,
+    optionsWithDeprecatedSsr,
+  )
+  const svelteGraph = {
+    urlToModuleMap: new Map([
+      [
+        `/@fs${eventsPath}`,
+        {
+          id: eventsPath,
+          file: eventsPath,
+          transformResult: { code: postCode },
+        },
+      ],
+      [
+        `/@fs${hashFilePath}`,
+        {
+          id: hashFilePath,
+          file: hashFilePath,
+          transformResult: { code: postCode },
+        },
+      ],
+    ]),
+  }
+
+  // Act 1: Svelte filtered post hook + Vite 6 client.plugins + literal `#` filename all verify cleanly
+  const svelteVerified = svelteObserver.verifyModuleTransform(svelteGraph, {
+    type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidence,
+    requestId: 1,
+    modulePath: `/@fs${eventsPath}`,
+    expectedRealPath: eventsPath,
+    expectedPreHash: sha256(preCode),
+    expectedPostHash: sha256(postCode),
+  })
+  const hashFileVerified = svelteObserver.verifyModuleTransform(svelteGraph, {
+    type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidence,
+    requestId: 2,
+    modulePath: `/@fs${hashFilePath}`,
+    expectedRealPath: hashFilePath,
+    expectedPreHash: sha256(preCode),
+    expectedPostHash: sha256(postCode),
+  })
+
+  // Act 2: Cross-variant `?v=456` observation MUST NOT overwrite the bare `/events.js` observation
+  const variantObserver = createViteTransformObserver()
+  variantObserver.plugin.configResolved({
+    plugins: [variantObserver.plugin, { name: 'vite:import-analysis' }],
+  })
+  variantObserver.plugin.buildStart.call({ parse: parseEstreeJs })
+  // Plugin redirected import on bare `eventsPath`, then a clean fetch ran for `eventsPath?v=456`.
+  variantObserver.plugin.transform.call(
+    { environment: { name: 'client' }, parse: parseEstreeJs },
+    rewrittenByPlugin,
+    eventsPath,
+  )
+  variantObserver.plugin.transform.call(
+    { environment: { name: 'client' }, parse: parseEstreeJs },
+    preCode,
+    `${eventsPath}?v=456`,
+  )
+  const variantGraph = {
+    urlToModuleMap: new Map([
+      [
+        `/@fs${eventsPath}`,
+        {
+          id: eventsPath,
+          file: eventsPath,
+          transformResult: { code: evilPostCode },
+        },
+      ],
+      [
+        `/@fs${eventsPath}?v=456`,
+        {
+          id: `${eventsPath}?v=456`,
+          file: eventsPath,
+          transformResult: { code: postCode },
+        },
+      ],
+    ]),
+  }
+  const bareRedirectRejected = variantObserver.verifyModuleTransform(
+    variantGraph,
+    {
+      type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidence,
+      requestId: 3,
+      modulePath: `/@fs${eventsPath}`,
+      expectedRealPath: eventsPath,
+      expectedPreHash: sha256(preCode),
+      expectedPostHash: sha256(evilPostCode),
+    },
+  )
+
+  // Act 3: Adversarial plugin chains (matching filter, string glob filter, spoofed core name with order:post, duplicate core tail, decoy observer by name) all FAIL CLOSED
+  const adversarialChains: [string, readonly Record<string, unknown>[]][] = [
+    [
+      'matching post filter',
+      [
+        {
+          name: 'late-js-post',
+          transform: {
+            order: 'post',
+            filter: { id: { include: [/\.js$/] } },
+            handler: () => null,
+          },
+        },
+        svelteObserver.plugin,
+        { name: 'vite:import-analysis' },
+      ],
+    ],
+    [
+      'string glob post filter (fail closed)',
+      [
+        {
+          name: 'glob-post',
+          transform: {
+            order: 'post',
+            filter: { id: { include: ['**/*.svelte'] } },
+            handler: () => null,
+          },
+        },
+        svelteObserver.plugin,
+        { name: 'vite:import-analysis' },
+      ],
+    ],
+    [
+      'spoofed core name with order:post',
+      [
+        {
+          name: 'vite:client-inject',
+          transform: { order: 'post', handler: () => null },
+        },
+        svelteObserver.plugin,
+        { name: 'vite:import-analysis' },
+      ],
+    ],
+    [
+      'duplicate core tail name',
+      [
+        svelteObserver.plugin,
+        { name: 'vite:client-inject' },
+        { name: 'vite:client-inject' },
+        { name: 'vite:import-analysis' },
+      ],
+    ],
+    [
+      'decoy observer by name only',
+      [{ name: svelteObserver.plugin.name }, { name: 'vite:import-analysis' }],
+    ],
+  ]
+
+  // Assert
+  assert.equal(ssrGetterCalls, 0)
+  assert.deepEqual(svelteVerified, { verified: true, changedLines: [1] })
+  assert.deepEqual(hashFileVerified, { verified: true, changedLines: [1] })
+  assert.deepEqual(bareRedirectRejected, { verified: false })
+  for (const [label, plugins] of adversarialChains) {
+    svelteObserver.plugin.configureServer({
+      environments: { client: { plugins } },
+    })
+    const verdict = svelteObserver.verifyModuleTransform(svelteGraph, {
+      type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidence,
+      requestId: 10,
+      modulePath: `/@fs${eventsPath}`,
+      expectedRealPath: eventsPath,
+      expectedPreHash: sha256(preCode),
+      expectedPostHash: sha256(postCode),
+    })
+    assert.deepEqual(verdict, { verified: false }, `must reject ${label}`)
+  }
+})
+
+test('forked viteLauncher answers positive verified:true transform evidence over real IPC', async (context) => {
+  // Arrange
+  const port = await freePort()
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'vite-ipc-pos-')))
+  context.after(() => removeTestFolder(root))
+  const sourceFile = join(root, 'a.js')
+  const preCode = "import { x } from './b.js';\nexport const y = x + 1;\n"
+  const postCode = 'import { x } from "/src/b.js";\nexport const y = x + 1;\n'
+  await writeFile(sourceFile, preCode)
+  const launch = await launchStubVite(context, {
+    port,
+    transformFixture: {
+      url: '/src/a.js',
+      id: sourceFile,
+      file: sourceFile,
+      preCode,
+      postCode,
+    },
+  })
+  const started = await launch.started
+
+  // Act
+  const result = await requestViteModuleTransformEvidence(
+    started.app,
+    {
+      modulePath: '/src/a.js',
+      expectedRealPath: sourceFile,
+      expectedPreHash: sha256(preCode),
+      expectedPostHash: sha256(postCode),
+    },
+    5_000,
+    launch.controller.signal,
+  )
+
+  // Assert
+  assert.deepEqual(result, { verified: true, changedLines: [1] })
+})
+
+test('createCommentPositionChecker handles for-of/for-await regexes, member .with()/#return, labeled/switch blocks, division before regex, arrow blocks, hashbangs, Unicode whitespace/identifiers, CRLF lineEnd, and multi-comment lines', () => {
+  // Arrange / Act / Assert 1: contextual `of` inside `for (...)`, `for await`, division before regex, labeled block, switch case block, arrow block
+  const regexCases = [
+    'for (const m of /[/*]/g.exec(path) ?? []) { use(m); }\nconst afterForOf = 1;',
+    'async function f(xs) {\n  for await (const x of xs)\n    /\\/*/.test(x);\n  const afterForAwait = 1;\n}',
+    'outer: {\n  break outer;\n}\n/[/*]/.test(s);\nconst afterLabel = 1;',
+    'switch (k) {\n  case 1: {\n    a();\n  }\n  /[/*]/.test(s);\n  const afterSwitch = 1;\n}',
+    'const y = a / /\\/*/.exec(s)[0];\nconst afterDivRegex = 1;',
+    'const fn = () => { return 1; }\n/[/*]/.test(s);\nconst afterArrow = 1;',
+    '\uFEFF/[//]/.test(s); const afterBom = 1;',
+  ]
+  for (const snippet of regexCases) {
+    const lines = snippet.split('\n')
+    const lastLineIndex = lines.length - 1
+    const lastCol = lines[lastLineIndex]!.indexOf('const ')
+    const checker = createCommentPositionChecker(snippet, {
+      blockComments: true,
+    })
+    assert.equal(checker(lastLineIndex, lastCol), false, snippet)
+  }
+
+  // 2: member `.with()`, `.if()`, private `#return`, logical `||`/`&&` object literals, optional chaining `?.`, and non-ASCII identifiers keep `/` as division so trailing `//` stays a comment
+  const divisionCommentCases: [string, number][] = [
+    ['const x = arr.with(0, 1) / 2 // comment\n', 29],
+    ['const x = obj.if(a) / b + "//" + "/*"; // real\n', 39],
+    [
+      'class C { #return = 4; m() { return this.#return / 2 // comment\n } }',
+      53,
+    ],
+    ['const x = a || { valueOf() { return 4 } } / 2 // comment\n', 46],
+    ['const x = a && { valueOf: () => 2 } / 2 // comment\n', 40],
+    ['const x = a?.b / 2 // comment\n', 19],
+    ['const caféreturn = 4;\nconst x = caféreturn / 2 // comment\n', 25],
+  ]
+  for (const [snippet, commentCol] of divisionCommentCases) {
+    const lineIndex = snippet.includes('\nconst x = café') ? 1 : 0
+    const checker = createCommentPositionChecker(snippet, {
+      blockComments: true,
+    })
+    assert.equal(checker(lineIndex, commentCol), true, snippet)
+  }
+
+  // 3: hashbang line 0 is a comment and does not poison line 1
+  const hashbang = '#!/usr/bin/env node\nconst afterShebang = 1;\n'
+  const hashbangChecker = createCommentPositionChecker(hashbang)
+  assert.equal(hashbangChecker(0, 0), true)
+  assert.equal(hashbangChecker(0, 10), true)
+  assert.equal(hashbangChecker(1, 0), false)
+
+  // 4: CRLF `lineEnd` matches LF column bounds (col 11 out of bounds on 10-char line)
+  const crlf = '/* note */\r\nconst x = 1'
+  const lf = '/* note */\nconst x = 1'
+  assert.equal(createCommentPositionChecker(crlf)(0, 11), false)
+  assert.equal(createCommentPositionChecker(lf)(0, 11), false)
+  assert.equal(createCommentPositionChecker(crlf)(0, 9), true)
+
+  // 5: multi-comment lines (`/* a */ /* b */`, `/* a */ // b`) count col 0 as comment
+  assert.equal(
+    createCommentPositionChecker('/* a */ /* b */\nconst x = 1')(0, 0),
+    true,
+  )
+  assert.equal(
+    createCommentPositionChecker('/* a */ // b\nconst x = 1')(0, 0),
+    true,
+  )
+})
+
+test('viteLibraryRefusal reports sideEffects unknown when customEntryRan is true, createViteLibraryModuleSource masks/caps Content-Type, isHtmlContentType rejects unclosed quotes, isViteScriptOfModule preserves duplicate query order, and uppercase .JS + ?raw + abort behave cleanly', async (context) => {
+  // 1. customEntryRan propagates sideEffects: 'unknown' without claiming sideEffects is none or no app code ran
+  const customRefusals = [
+    viteLibraryRefusal({
+      reason: 'library-build-stale',
+      packageRoot: 'playground/spa',
+      library: '@scope/lib',
+      file: 'packages/lib/src/a.js',
+      customEntryRan: true,
+    }),
+    viteLibraryRefusal({
+      reason: 'library-build-unmapped',
+      cause: 'unverified-transform',
+      packageRoot: 'playground/spa',
+      library: '@scope/lib',
+      file: 'packages/lib/src/a.js',
+      customEntryRan: true,
+    }),
+    viteLibraryRefusal({
+      reason: 'library-build-unmapped',
+      cause: 'no-map',
+      packageRoot: 'playground/spa',
+      library: '@scope/lib',
+      file: 'packages/lib/src/a.js',
+      packed: { revision: '1234567890abcdef1234567890abcdef12345678' },
+      customEntryRan: true,
+    }),
+  ]
+  for (const refusal of customRefusals) {
+    assert.equal(refusal.details?.sideEffects, 'unknown')
+    assert.doesNotMatch(refusal.describe().recovery, /sideEffects is none/)
+    assert.doesNotMatch(
+      refusal.describe().recovery,
+      /no page or application code ran/,
+    )
+    assert.match(refusal.describe().recovery, /details\.sideEffects is unknown/)
+  }
+
+  // 2. createViteLibraryModuleSource masks `.env` secrets and caps Content-Type at 80 chars
+  const longHeader = `application/x-mysecretvalue-${'a'.repeat(120)}`
+  const ctFixture = await startHttpFixture(context, () => ({
+    status: 200,
+    contentType: longHeader,
+    body: '{}',
+  }))
+  const ctSource = createViteLibraryModuleSource({
+    ownedOrigin: ctFixture.origin,
+    entryPath: '/',
+    libraryRealFolder: '/repo/packages/core',
+    requestWalk: async () => ({ modules: [], optimizedLibrary: false }),
+    mask: (text) => text.replaceAll('mysecretvalue', '[masked]'),
+    signal: new AbortController().signal,
+  })
+  const ctError = await ctSource.list().then(
+    () => undefined,
+    (failure: unknown) => failure,
+  )
+  assert.ok(ctError instanceof StudyError)
+  assert.equal(ctError.message.includes('mysecretvalue'), false)
+  assert.match(ctError.message, /\[masked\]/)
+  assert.match(ctError.message, /…, not text\/html/)
+
+  // 3. isHtmlContentType rejects unclosed quoted parameter hiding comma-joined second header
+  assert.equal(
+    isHtmlContentType('text/html; a="unclosed, application/json'),
+    false,
+  )
+
+  // 4. isViteScriptOfModule preserves relative order of duplicate parameter names while still matching reordered distinct parameters
+  const sealedOrigin = ['http://127.0.0.1', '5173'].join(':')
+  const localhostOrigin = ['http://localhost', '5173'].join(':')
+  assert.equal(
+    isViteScriptOfModule(
+      `${sealedOrigin}/src/a.js?part=one&part=two`,
+      `${localhostOrigin}/src/a.js?part=two&part=one`,
+    ),
+    false,
+  )
+  assert.equal(
+    isViteScriptOfModule(
+      `${sealedOrigin}/src/a.js?b=2&a=1`,
+      `${localhostOrigin}/src/a.js?a=1&b=2`,
+    ),
+    true,
+  )
+
+  // 5. verifyViteServedSourceMatch handles uppercase `.JS` and selectViteLibraryCandidate excludes `?raw` from direct raw-JS fallback
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'vite-upper-js-')))
+  context.after(() => removeTestFolder(root))
+  const upperPath = join(root, 'Events.JS')
+  const diskText = "import { a } from './dep.js';\nexport const v = a;\n"
+  const servedBody = 'import { a } from "/src/dep.js";\nexport const v = a;\n'
+  await writeFile(upperPath, diskText)
+  const mappings = buildIdentityMappings(servedBody.split('\n'))
+  const servedJs = inlineMappedJs(servedBody, {
+    version: 3,
+    sources: ['Events.JS'],
+    sourcesContent: [servedBody],
+    names: [],
+    mappings,
+  })
+  const upperMatch = await verifyViteServedSourceMatch({
+    retained: servedBody,
+    sourceText: diskText,
+    javascript: servedJs,
+    sourceCount: 1,
+    mappings,
+    modulePath: `/@fs${upperPath}`,
+    realPath: upperPath,
+    citationRange: { startLine: 2, endLine: 2 },
+    verifyImportRewrite: async () => ({ verified: true, changedLines: [1] }),
+  })
+  assert.deepEqual(upperMatch, { kind: 'verified-import-rewrite' })
+
+  // `?raw` variant must not trigger `verifyImportRewrite`
+  let rawVerifyCalls = 0
+  const rawSelection = await selectViteLibraryCandidate({
+    appRoot: root,
+    stop: { realPath: upperPath, line: 2, citationEndLine: 2, text: diskText },
+    ownedOrigin: sealedOrigin,
+    source: {
+      list: async () => ({
+        modules: [`/@fs${upperPath}?raw`],
+        optimizedLibrary: false,
+      }),
+      read: async () => servedJs,
+    },
+    verifyImportRewrite: async () => {
+      rawVerifyCalls += 1
+      return { verified: true, changedLines: [1] }
+    },
+  })
+  assert.equal(rawVerifyCalls, 0)
+  assert.deepEqual(rawSelection, {
+    kind: 'refused',
+    facts: { reason: 'library-build-stale' },
+  })
+
+  // 6. sealViteLibraryStop rethrows abort error before converting WaitTimeoutError to deadline refusal
+  const aborted = new AbortController()
+  aborted.abort(new Error('run aborted'))
+  const abortSealError = await sealViteLibraryStop({
+    appRoot: root,
+    packageRootRelative: '.',
+    library: { name: 'lib', folder: '.', realFolder: root },
+    repositoryRoot: root,
+    source: { path: 'Events.JS', line: 2, column: 1, hash: sha256(diskText) },
+    citationEndLine: 2,
+    ownedOrigin: sealedOrigin,
+    moduleSource: {
+      list: async () => {
+        throw new WaitTimeoutError('walk timed out')
+      },
+      read: async () => servedJs,
+    },
+    signal: aborted.signal,
+  }).then(
+    () => undefined,
+    (failure: unknown) => failure,
+  )
+  assert.ok(abortSealError instanceof Error)
+  assert.equal(abortSealError instanceof StudyError, false)
 })

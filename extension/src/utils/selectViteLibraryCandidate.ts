@@ -15,6 +15,7 @@ import {
   type VerifiedImportRewriteProof,
 } from './readViteServedModule'
 import { sourceMapMappedPositions } from './sourceMapMappedPositions'
+import { nonCacheViteQueryPairs } from './stripViteCacheQuery'
 import { verifyViteServedSourceMatch } from './verifyViteServedSourceMatch'
 import type { ViteLibraryModules } from './viteLibraryModules'
 import type { ViteImportRewriteVerifier } from './viteModuleTransformEvidence'
@@ -98,6 +99,21 @@ async function resolveDirectServedFile(
   }
 }
 
+/** Tells whether a served library module is a clean direct unbuilt plain-JS file matching `stopRealPath` with a launcher verifier available. */
+function isDirectRawJsLibraryModule(
+  servedRealPath: string | undefined,
+  modulePath: string,
+  stopRealPath: string,
+  verifyImportRewrite: ViteImportRewriteVerifier | undefined,
+): boolean {
+  return (
+    servedRealPath === stopRealPath &&
+    nonCacheViteQueryPairs(modulePath).length === 0 &&
+    VITE_RAW_JS_EXTENSIONS.includes(extname(stopRealPath).toLowerCase()) &&
+    verifyImportRewrite !== undefined
+  )
+}
+
 /** Evaluates retained source equality (with optional direct raw-JS import-rewrite fallback) for all entries of one served module naming `stop.realPath`. */
 async function evaluateNamedContents(request: {
   named: readonly number[]
@@ -132,18 +148,17 @@ async function evaluateNamedContents(request: {
     request.moduleUrl,
     request.appRoot,
   )
-  // Only a direct unbuilt plain-JS module (`.js`/`.mjs`/`.cjs`) serving the stop's own real file is eligible for raw-JS import-rewrite verification; built dist/ files and unbuilt TS/JSX stay `library-build-stale`.
-  const isDirectRawJsModule =
-    servedRealPath === stop.realPath &&
-    VITE_RAW_JS_EXTENSIONS.includes(extname(stop.realPath).toLowerCase()) &&
-    request.verifyImportRewrite !== undefined
-  if (!isDirectRawJsModule || named.length !== 1)
-    return {
-      differsFromDisk: true,
-      unverifiedDirectTransform: false,
-      verifiedImportRewrite: false,
-    }
-  const retained = map.sourcesContent?.[named[0]!]
+  // Only a clean direct unbuilt plain-JS module (`.js`/`.mjs`/`.cjs`, no `?raw`/`?url`/`?worker` query) serving the stop's own real file is eligible for raw-JS import-rewrite verification; built dist/ files and query variants stay `library-build-stale`.
+  const retained =
+    named.length === 1 &&
+    isDirectRawJsLibraryModule(
+      servedRealPath,
+      request.modulePath,
+      stop.realPath,
+      request.verifyImportRewrite,
+    )
+      ? map.sourcesContent?.[named[0]!]
+      : undefined
   if (typeof retained !== 'string')
     return {
       differsFromDisk: true,

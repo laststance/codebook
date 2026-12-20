@@ -46,6 +46,8 @@ type ViteLibrarySealRequest = Readonly<{
   moduleSource: ViteLibraryModuleSource
   /** Launcher IPC verifier for direct unbuilt raw-JS workspace library files; omitted when `packed` is set. */
   verifyImportRewrite?: ViteImportRewriteVerifier
+  /** True when Codebook's standalone `appType: "custom"` readiness GET already executed custom middleware before sealing, so refusals report `sideEffects: "unknown"`. */
+  customEntryRan?: boolean
   signal: AbortSignal
 }>
 
@@ -89,6 +91,7 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
       library: library.name,
       file: source.path,
       ...(request.packed ? { packed: request.packed } : {}),
+      ...(request.customEntryRan ? { customEntryRan: true } : {}),
     })
   const stopFile = {
     realPath,
@@ -133,6 +136,7 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
         : selected
     })
     .catch((error: unknown) => {
+      request.signal.throwIfAborted()
       if (error instanceof ViteLibraryFetchBound)
         throw refuse({ reason: 'library-build-unmapped', cause: 'bound' })
       // The launcher's walk answer did not arrive in time: decision-table row 2, cause deadline. A launcher exit or any other failure stays what it is.

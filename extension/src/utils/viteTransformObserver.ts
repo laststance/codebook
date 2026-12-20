@@ -32,6 +32,7 @@ type ViteObservedPluginEntry = {
 
 /** Minimal Vite client module node shape read by {@link createViteTransformObserver}. */
 type ViteObservedModuleNode = {
+  id?: string | null
   file?: string | null
   transformResult?: { code?: string | null } | null
 }
@@ -49,61 +50,140 @@ type ViteObservedServer = {
   config?: { plugins?: readonly ViteObservedPluginEntry[] }
   environments?: {
     client?: {
+      plugins?: readonly ViteObservedPluginEntry[]
       config?: { plugins?: readonly ViteObservedPluginEntry[] }
     }
   }
 }
 
-/** One cached pre-`vite:import-analysis` observation of a clean direct plain-JS client module. */
+/** One cached pre-`vite:import-analysis` observation bound to an exact Vite client module `id`. */
 type ObservedPreImport = {
+  realFile: string
   preCode: string
   preHash: string
   bytes: number
 }
 
-/** Tells whether a plugin declares a hook-level `transform: { order: 'post' }` object that Vite runs after plain `transform` hooks regardless of array order. */
-function hasPostOrderTransformHook(entry: ViteObservedPluginEntry): boolean {
-  if (typeof entry.transform !== 'object' || entry.transform === null)
-    return false
-  return (entry.transform as { order?: unknown }).order === 'post'
+/** Tells whether a value is a genuine unmodified `RegExp` instance (rejecting spoofed objects with custom `.test`). */
+function isPlainRegExp(value: unknown): value is RegExp {
+  return (
+    value instanceof RegExp && Object.getPrototypeOf(value) === RegExp.prototype
+  )
 }
 
-/**
- * Verifies that `observerPlugin` appears once in `plugins`, only Vite's fixed core post-import tail follows it, and no non-core plugin uses a hook-level `transform: { order: 'post' }` that would run after `vite:import-analysis`.
- */
-function isCleanClientPluginList(
-  plugins: readonly ViteObservedPluginEntry[] | undefined,
-  observerPlugin: object,
+/** Normalizes a single `RegExp` or non-empty `RegExp[]` into a readonly list, or returns `undefined` when empty or containing non-RegExp entries. */
+function asPlainRegExpList(value: unknown): readonly RegExp[] | undefined {
+  if (isPlainRegExp(value)) return [value]
+  if (!Array.isArray(value) || value.length === 0) return undefined
+  return value.every(isPlainRegExp) ? value : undefined
+}
+
+/** Extracts a non-empty list of plain `RegExp` include patterns from a Rollup/Vite `HookFilter['id']` value, or `undefined` when open-ended or non-RegExp (fail closed). */
+function extractIdIncludeRegExps(
+  idFilter: unknown,
+): readonly RegExp[] | undefined {
+  const direct = asPlainRegExpList(idFilter)
+  if (direct !== undefined) return direct
+  if (typeof idFilter !== 'object' || idFilter === null) return undefined
+  return asPlainRegExpList((idFilter as { include?: unknown }).include)
+}
+
+/** Tests a plain `RegExp` without stateful `g`/`y` flags against `candidate`, failing closed (`true` = may match) if recompilation throws. */
+function regExpMatchesCandidate(pattern: RegExp, candidate: string): boolean {
+  try {
+    const stateless = new RegExp(
+      pattern.source,
+      pattern.flags.replace(/[gy]/g, ''),
+    )
+    return RegExp.prototype.test.call(stateless, candidate)
+  } catch {
+    return true
+  }
+}
+
+/** Tells whether a plugin declares a hook-level `transform: { order: 'post' }` that can execute on any of `candidateIds` after plain `transform` hooks. */
+function mayRunPostTransformOnModule(
+  entry: ViteObservedPluginEntry,
+  candidateIds: readonly string[],
 ): boolean {
-  if (!plugins || plugins.length === 0) return false
-  let observerIndex = plugins.indexOf(observerPlugin)
-  // Unit tests may pass synthetic plugin descriptors by name rather than the exact object reference.
-  if (observerIndex < 0)
-    observerIndex = plugins.findIndex(
-      (entry) => entry?.name === VITE_TRANSFORM_OBSERVER_PLUGIN_NAME,
-    )
-  if (observerIndex < 0) return false
-  const duplicateObserver = plugins.some(
-    (entry, index) =>
-      index !== observerIndex &&
-      entry?.name === VITE_TRANSFORM_OBSERVER_PLUGIN_NAME,
+  if (typeof entry.transform !== 'object' || entry.transform === null)
+    return false
+  const transform = entry.transform as { order?: unknown; filter?: unknown }
+  if (transform.order !== 'post') return false
+  const filter = transform.filter
+  if (typeof filter !== 'object' || filter === null || Array.isArray(filter))
+    return true
+  const includes = extractIdIncludeRegExps((filter as { id?: unknown }).id)
+  if (includes === undefined) return true
+  // Vite runs the hook only when at least one `filter.id.include` pattern matches; if none matches any spelling of our module, the hook is provably skipped.
+  return includes.some((pattern) =>
+    candidateIds.some((candidate) =>
+      regExpMatchesCandidate(pattern, candidate),
+    ),
   )
-  if (duplicateObserver) return false
-  const hasLateNonCoreHook = plugins.some((entry) => {
-    const name = typeof entry?.name === 'string' ? entry.name : ''
-    return (
-      !VITE_CORE_POST_IMPORT_PLUGINS.has(name) &&
-      hasPostOrderTransformHook(entry)
-    )
-  })
-  if (hasLateNonCoreHook) return false
+}
+
+/** Builds all candidate module ID spellings tested against late `transform.filter.id` patterns so Windows/POSIX paths and query variants are never missed. */
+function filterCandidateIdsOf(
+  nodeId: string,
+  expectedRealPath: string,
+  modulePath: string,
+): string[] {
+  const candidates = new Set<string>([
+    nodeId,
+    nodeId.split('?', 1)[0] ?? nodeId,
+    expectedRealPath,
+    expectedRealPath.replaceAll('\\', '/'),
+    modulePath,
+    modulePath.split('?', 1)[0] ?? modulePath,
+  ])
+  return [...candidates].filter((value) => value.length > 0)
+}
+
+/** Checks that the plugins trailing `observerIndex` are unique Vite core post-import plugins including `vite:import-analysis`. */
+function hasValidCoreTail(
+  plugins: readonly ViteObservedPluginEntry[],
+  observerIndex: number,
+): boolean {
   const trailingNames = plugins
     .slice(observerIndex + 1)
     .map((entry) => (typeof entry?.name === 'string' ? entry.name : ''))
   return (
     trailingNames.includes('vite:import-analysis') &&
-    trailingNames.every((name) => VITE_CORE_POST_IMPORT_PLUGINS.has(name))
+    trailingNames.every((name) => VITE_CORE_POST_IMPORT_PLUGINS.has(name)) &&
+    new Set(trailingNames).size === trailingNames.length
   )
+}
+
+/**
+ * Verifies that exact `observerPlugin` appears once in `plugins`, no core-tail plugin name precedes it, only unique Vite core post-import plugins follow it, and no plugin has a `transform: { order: 'post' }` hook applicable to `candidateIds`.
+ */
+function isCleanClientPluginList(
+  plugins: readonly ViteObservedPluginEntry[] | undefined,
+  observerPlugin: object,
+  candidateIds: readonly string[],
+): boolean {
+  if (!plugins || plugins.length === 0) return false
+  const observerIndex = plugins.indexOf(observerPlugin)
+  if (observerIndex < 0) return false
+  const hasDuplicateObserver = plugins.some(
+    (entry, index) =>
+      index !== observerIndex &&
+      entry?.name === VITE_TRANSFORM_OBSERVER_PLUGIN_NAME,
+  )
+  if (hasDuplicateObserver) return false
+  const hasSpoofedCoreBeforeObserver = plugins
+    .slice(0, observerIndex)
+    .some(
+      (entry) =>
+        typeof entry?.name === 'string' &&
+        VITE_CORE_POST_IMPORT_PLUGINS.has(entry.name),
+    )
+  if (hasSpoofedCoreBeforeObserver) return false
+  // None of Vite's core tail plugins uses `order: 'post'`, so every plugin is checked without core-name exemptions.
+  if (plugins.some((entry) => mayRunPostTransformOnModule(entry, candidateIds)))
+    return false
+  return hasValidCoreTail(plugins, observerIndex)
 }
 
 /** Resolves a filesystem path to its canonical real path, returning `undefined` when inaccessible. */
@@ -194,7 +274,24 @@ function findMatchingClientModule(
   )
 }
 
-/** Resolves a clean client plain-JS module id to its canonical real path, returning `undefined` for SSR, virtual, query-modified, or non-raw-JS modules. */
+/** Resolves a path to its realpath when its lowercase extension is a raw JS extension (`.js`, `.mjs`, `.cjs`). */
+function resolveRawJsRealpath(candidatePath: string): string | undefined {
+  if (!VITE_RAW_JS_EXTENSIONS.includes(extname(candidatePath).toLowerCase()))
+    return undefined
+  return safeRealpath(candidatePath)
+}
+
+/** Resolves a query-stripped Vite module id to its raw-JS realpath, keeping literal `#` in filenames before trying `#fragment` stripping. */
+function resolveModuleIdRealpath(withoutQuery: string): string | undefined {
+  const direct = resolveRawJsRealpath(withoutQuery)
+  if (direct !== undefined) return direct
+  const hashIndex = withoutQuery.indexOf('#')
+  return hashIndex === -1
+    ? undefined
+    : resolveRawJsRealpath(withoutQuery.slice(0, hashIndex))
+}
+
+/** Resolves a clean client plain-JS module id to its canonical real path, preserving literal `#` characters in filenames while rejecting SSR, virtual, query-modified, or non-raw-JS modules. */
 function observableClientRawJsPath(
   id: string,
   environmentName: string | undefined,
@@ -204,10 +301,32 @@ function observableClientRawJsPath(
     return undefined
   if (id.includes('\0') || nonCacheViteQueryPairs(id).length > 0)
     return undefined
-  const cleanId = id.split('?', 1)[0]?.split('#', 1)[0] ?? id
-  if (!VITE_RAW_JS_EXTENSIONS.includes(extname(cleanId).toLowerCase()))
-    return undefined
-  return safeRealpath(cleanId)
+  return resolveModuleIdRealpath(id.split('?', 1)[0] ?? id)
+}
+
+/** Extracts the validated `(nodeId, postCode)` pair from a resolved Vite client module node, or `undefined` when incomplete. */
+function readVerifiedModulePair(
+  node: ViteObservedModuleNode | undefined,
+): { nodeId: string; postCode: string } | undefined {
+  const nodeId = node?.id
+  const postCode = node?.transformResult?.code
+  return typeof nodeId === 'string' && typeof postCode === 'string'
+    ? { nodeId, postCode }
+    : undefined
+}
+
+/** Tells whether a cached pre-import observation and served `postCode` satisfy the IPC command's real-path and SHA-256 invariants. */
+function observedMatchesCommand(
+  observed: ObservedPreImport | undefined,
+  postCode: string,
+  command: ViteModuleTransformEvidenceCommand,
+): observed is ObservedPreImport {
+  return (
+    observed !== undefined &&
+    observed.realFile === command.expectedRealPath &&
+    observed.preHash === command.expectedPreHash &&
+    sha256(postCode) === command.expectedPostHash
+  )
 }
 
 /** Validates basic preconditions of a transform-evidence query before touching the client module graph. */
@@ -224,7 +343,7 @@ function isEligibleTransformQuery(
 /**
  * Builds the read-only Vite `enforce: 'post'` plugin and verifier that prove a direct plain-JS file's served body came from checked-out source altered exclusively by `vite:import-analysis` ESM specifier rewrites.
  *
- * Why it exists: external regex checks cannot prove which plugin rewrote a module or whether bare/`#` specifiers matched what Vite resolved. Observing `code` immediately before `vite:import-analysis` inside the owned launcher binds disk hash -> pre-import hash -> Vite's own ESTree `this.parse` AST -> `transformResult.code` hash. Called by `viteLauncher.ts` once per server.
+ * Why it exists: external regex checks cannot prove which plugin rewrote a module or whether bare/`#` specifiers matched what Vite resolved. Observing `code` immediately before `vite:import-analysis` inside the owned launcher binds disk hash -> exact module-id pre-import hash -> Vite's own ESTree `this.parse` AST -> `transformResult.code` hash. Called by `viteLauncher.ts` once per server.
  *
  * @returns The Vite plugin to register in `createServer` and `verifyModuleTransform` for answering `vite-module-transform-evidence` IPC queries.
  * @example
@@ -238,12 +357,12 @@ export function createViteTransformObserver() {
   let totalBytes = 0
   const observations = new Map<string, ObservedPreImport>()
 
-  /** Inserts one pre-import observation while bounding total entries and byte retention (FIFO eviction). */
-  const remember = (realFile: string, entry: ObservedPreImport): void => {
-    const existing = observations.get(realFile)
+  /** Inserts one pre-import observation keyed by exact Vite module `id` while bounding total entries and byte retention (FIFO eviction). */
+  const remember = (moduleId: string, entry: ObservedPreImport): void => {
+    const existing = observations.get(moduleId)
     if (existing) {
       totalBytes -= existing.bytes
-      observations.delete(realFile)
+      observations.delete(moduleId)
     }
     while (
       observations.size > 0 &&
@@ -256,7 +375,7 @@ export function createViteTransformObserver() {
       observations.delete(oldestKey)
       totalBytes -= oldest?.bytes ?? 0
     }
-    observations.set(realFile, entry)
+    observations.set(moduleId, entry)
     totalBytes += entry.bytes
   }
 
@@ -284,31 +403,33 @@ export function createViteTransformObserver() {
       id: string,
       options?: { ssr?: boolean },
     ): null {
+      // Avoid touching Vite 8's deprecated `options.ssr` getter when `this.environment.name` is already present.
+      const envName = this.environment?.name
       const realFile = observableClientRawJsPath(
         id,
-        this.environment?.name,
-        options?.ssr,
+        envName,
+        envName === undefined ? options?.ssr : undefined,
       )
       if (realFile === undefined) return null
       if (pluginParse === undefined && typeof this.parse === 'function')
         pluginParse = this.parse.bind(this)
       const bytes = Buffer.byteLength(code)
-      if (pluginParse === undefined || bytes > REPOSITORY_SOURCE_LIMIT_BYTES)
-        return null
-      remember(realFile, { preCode: code, preHash: sha256(code), bytes })
+      if (pluginParse !== undefined && bytes <= REPOSITORY_SOURCE_LIMIT_BYTES)
+        remember(id, { realFile, preCode: code, preHash: sha256(code), bytes })
       return null
     },
   }
 
-  /** Reads the finalized client plugin list (preferring `environments.client.config.plugins` after `resolveEnvironmentPlugins`). */
+  /** Reads the finalized client plugin list across Vite 6 (`environments.client.plugins`), Vite 7/8 (`environments.client.plugins` / `.config.plugins`), and fallback config. */
   const activeClientPlugins = ():
     readonly ViteObservedPluginEntry[] | undefined =>
+    configuredServer?.environments?.client?.plugins ??
     configuredServer?.environments?.client?.config?.plugins ??
     configuredServer?.config?.plugins ??
     resolvedPlugins
 
   /**
-   * Answers one `vite-module-transform-evidence` IPC query against the live client module graph and cached pre-import observation.
+   * Answers one `vite-module-transform-evidence` IPC query against the live client module graph and the cached pre-import observation of that exact Vite module node.
    *
    * @param graph - Vite's client environment `moduleGraph`.
    * @param command - Validated IPC command from the extension.
@@ -318,28 +439,29 @@ export function createViteTransformObserver() {
     graph: ViteObservedModuleGraph | undefined,
     command: ViteModuleTransformEvidenceCommand,
   ): { verified: boolean; changedLines?: number[] } => {
-    if (
-      !pluginParse ||
-      !isCleanClientPluginList(activeClientPlugins(), plugin) ||
-      !isEligibleTransformQuery(command)
+    if (!pluginParse || !isEligibleTransformQuery(command))
+      return { verified: false }
+    const pair = readVerifiedModulePair(
+      findMatchingClientModule(
+        graph,
+        command.modulePath,
+        command.expectedRealPath,
+      ),
     )
-      return { verified: false }
-    const observed = observations.get(command.expectedRealPath)
-    if (!observed || observed.preHash !== command.expectedPreHash)
-      return { verified: false }
-    const postCode = findMatchingClientModule(
-      graph,
-      command.modulePath,
+    if (pair === undefined) return { verified: false }
+    const candidateIds = filterCandidateIdsOf(
+      pair.nodeId,
       command.expectedRealPath,
-    )?.transformResult?.code
-    if (
-      typeof postCode !== 'string' ||
-      sha256(postCode) !== command.expectedPostHash
+      command.modulePath,
     )
+    if (!isCleanClientPluginList(activeClientPlugins(), plugin, candidateIds))
+      return { verified: false }
+    const observed = observations.get(pair.nodeId)
+    if (!observedMatchesCommand(observed, pair.postCode, command))
       return { verified: false }
     const verified = verifyImportSpecifierRewrite(
       observed.preCode,
-      postCode,
+      pair.postCode,
       pluginParse,
     )
     return verified.ok

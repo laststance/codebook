@@ -59,7 +59,7 @@ export async function verifyViteServedSourceMatch(
   if (
     !request.verifyImportRewrite ||
     request.sourceCount !== 1 ||
-    !VITE_RAW_JS_EXTENSIONS.includes(extname(request.realPath))
+    !VITE_RAW_JS_EXTENSIONS.includes(extname(request.realPath).toLowerCase())
   )
     return { kind: 'mismatch', reason: 'unverified-transform' }
   const stripped = stripTrailingInlineSourceMap(request.javascript)

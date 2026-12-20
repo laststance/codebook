@@ -1,4 +1,4 @@
-/** Tells whether a `Content-Type` header carries an unquoted comma separating multiple header values. */
+/** Tells whether a `Content-Type` header carries an unquoted comma separating multiple header values or an unclosed quoted parameter that could hide a comma-joined second header. */
 function hasUnquotedComma(header: string): boolean {
   let quoted = false
   for (let index = 0; index < header.length; index += 1) {
@@ -12,7 +12,7 @@ function hasUnquotedComma(header: string): boolean {
       return true
     }
   }
-  return false
+  return quoted
 }
 
 /**
