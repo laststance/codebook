@@ -401,6 +401,93 @@ test('runtime SFC scanner handles Svelte 5 blocks/expressions, case-sensitive ta
   assert.match(tightSrcHit.reason, /external <script src="\.\.\.">/)
   assert.equal(deepNestedScan.ambiguous, true)
   assert.equal(trailingStyleWsHit.kind, 'style')
+
+  // Codex final-range regressions: nested styles excluded from breakpoint placement AND HMR, conditional `{#if}<style>` excluded from HMR, Vue `</SCRIPT>` case-insensitive close, implicit `<li>` end tags, `<textarea><i></textarea>` RCDATA, and CRLF backslash line continuation in JS strings
+  const nestedStyleWithButton = [
+    '<script>let n = 0</script>',
+    '<div>',
+    '  <style>',
+    '    button { color: blue; }',
+    '  </style>',
+    '  <button onclick={() => (n += 1)}>Click</button>',
+    '</div>',
+  ].join('\n')
+  const nestedStyleCssHit = resolveSfcStopRegion(
+    nestedStyleWithButton,
+    'src/NestedCss.svelte',
+    4,
+    5,
+  )
+  const conditionalStyleSvelte = [
+    '<script>let n = true</script>',
+    '{#if n}<style>body { color: red; }</style>{/if}',
+  ].join('\n')
+  const conditionalStyleHmr = verifySvelteStyleHmrMatch({
+    retained: conditionalStyleSvelte.replace('</style>', ' *{}</style>'),
+    sourceText: conditionalStyleSvelte,
+    realPath: '/repo/src/CondStyle.svelte',
+    citationRange: { startLine: 1, endLine: 1 },
+  })
+  const conditionalStyleHit = resolveSfcStopRegion(
+    conditionalStyleSvelte,
+    'src/CondStyle.svelte',
+    2,
+    18,
+  )
+  const vueUppercaseClose = [
+    '<script>const a = 1</SCRIPT>',
+    '<template><button @click="go">Go</button></template>',
+    '<script setup>const go = () => a</script>',
+  ].join('\n')
+  const vueTemplateAfterUpperClose = resolveSfcStopRegion(
+    vueUppercaseClose,
+    'src/UpperClose.vue',
+    2,
+    12,
+  )
+  const implicitListSvelte = [
+    '<ul><li>one<li>two</ul>',
+    '<script>let a = 1</script>',
+    '<style>li { color: red; }</style>',
+  ].join('\n')
+  const implicitListHmr = verifySvelteStyleHmrMatch({
+    retained: implicitListSvelte.replace('</style>', ' *{}</style>'),
+    sourceText: implicitListSvelte,
+    realPath: '/repo/src/ImplicitList.svelte',
+    citationRange: { startLine: 2, endLine: 2 },
+  })
+  const textareaMarkupSvelte = [
+    '<script>let a = 1</script>',
+    '<textarea><i></textarea>',
+    '<style>textarea { width: 100%; }</style>',
+  ].join('\n')
+  const textareaHmr = verifySvelteStyleHmrMatch({
+    retained: textareaMarkupSvelte.replace('</style>', ' *{}</style>'),
+    sourceText: textareaMarkupSvelte,
+    realPath: '/repo/src/Textarea.svelte',
+    citationRange: { startLine: 1, endLine: 1 },
+  })
+  const crlfEscapedStringSvelte =
+    '<script>let s = ""</script>\r\n<button onclick={() => (s = "a\\\r\nb")}>Go</button>\r\n<style>button { color: red; }</style>\r\n'
+  const crlfEscapedScan = scanRuntimeComponentBlocks(
+    crlfEscapedStringSvelte,
+    'src/CrlfEscape.svelte',
+  )
+
+  assert.equal(nestedStyleCssHit.kind, 'style')
+  assert.deepEqual(conditionalStyleHmr, {
+    kind: 'mismatch',
+    reason: 'unverified-transform',
+  })
+  assert.equal(conditionalStyleHit.kind, 'style')
+  assert.equal(vueTemplateAfterUpperClose.kind, 'template')
+  assert.deepEqual(implicitListHmr, { kind: 'verified-svelte-hmr' })
+  assert.deepEqual(textareaHmr, { kind: 'verified-svelte-hmr' })
+  assert.equal(crlfEscapedScan.ambiguous, false)
+  assert.deepEqual(
+    crlfEscapedScan.blocks.map((block) => block.kind),
+    ['script', 'style'],
+  )
 })
 
 test('Svelte dev <style> HMR verifier accepts exact 4-byte insertion at confirmed top-level </style> and rejects spoofed </style> inside <script> or shifted same-line executable code', async () => {
