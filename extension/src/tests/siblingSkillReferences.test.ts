@@ -13,7 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import * as constants from '../constants'
@@ -2194,5 +2194,371 @@ test('enforces ship Pass 1 hardening across cross-profile stages, removal rename
       origDeepwiki,
     )
     assert.ok(await lstat(join(paths.cursorStorageDir, 'pending.json')))
+  }
+})
+
+// Value: protects=four recovery and forward-compatibility paths flagged by measured CRAP: (1) uncommitted crash recovery after all live targets match op.next checks displaced prior files via areDisplacedPriorTargetsIntact (committing when intact, rolling back when tampered), (2) pre-mutation directory failure cleans strictly verified own stages and created dirs via cleanupPreMutationSetup while keeping altered stages, (3) reconnect accepts a newer installation's >1 MiB reference within its recorded referenceMaxBytes via checkOversizedNewerReference and rejects growth past the limit, and (4) rollback of a partially published file whose stage disappeared externally verifies exact inode+SHA-256 via unlinkPartialWithoutStage and preserves learner edits; fails_when=any of these four boundary behaviors regresses; why_new=Cycle 0189 measured-health coverage of boundary recovery and interop paths; seam=real filesystem + loadModule
+test('covers pre-commit displaced verification, pre-mutation setup cleanup, oversized newer references, and stage-missing partial-publication rollback', async (context) => {
+  // 1a. Crash right before commitSetupReceipts (all live files already published, displaced prior file intact) -> recovery commits cleanly!
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const updatedDeepwiki = '# Updated deepwiki before commit crash\n'
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      updatedDeepwiki,
+      'utf8',
+    )
+    const crashBeforeCommit = await loadSkillDeployment({
+      fs: crashableFs({
+        onRename: (_oldPath, newPath) =>
+          basename(newPath) === 'references-receipt.json',
+      }),
+    })
+    await assert.rejects(
+      crashBeforeCommit.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+    assert.ok(await lstat(join(paths.cursorStorageDir, 'pending.json')))
+    const recovered = await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(recovered.status, 'current')
+    assert.equal(
+      await readFile(
+        join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+        'utf8',
+      ),
+      updatedDeepwiki,
+    )
+    await assert.rejects(lstat(join(paths.cursorStorageDir, 'pending.json')), {
+      code: 'ENOENT',
+    })
+  }
+
+  // 1b. Same pre-commit crash, but displaced prior file is altered externally -> areDisplacedPriorTargetsIntact returns false and recovery refuses blind commit
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const updatedDeepwiki = '# Updated deepwiki with tampered displaced file\n'
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      updatedDeepwiki,
+      'utf8',
+    )
+    const crashBeforeCommit = await loadSkillDeployment({
+      fs: crashableFs({
+        onRename: (_oldPath, newPath) =>
+          basename(newPath) === 'references-receipt.json',
+      }),
+    })
+    await assert.rejects(
+      crashBeforeCommit.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+    const refsDir = join(paths.cursorSkillDir, 'references')
+    const displacedRefName = (await readdir(refsDir)).find((name) =>
+      name.startsWith('.codebook-displaced-'),
+    )
+    assert.ok(displacedRefName)
+    await writeFile(
+      join(refsDir, displacedRefName),
+      '# Tampered displaced copy\n',
+      'utf8',
+    )
+    // Recovery detects tampered displacement, refuses blind commit, restores the preserved file instead of overwriting it, and setup refuses with edited-after-setup
+    await assert.rejects(
+      deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot),
+      /edited after setup/,
+    )
+    assert.equal(
+      await readFile(join(refsDir, 'deepwiki.md'), 'utf8'),
+      '# Tampered displaced copy\n',
+    )
+  }
+
+  // 2a. Pre-mutation mkdir failure on references/ -> cleanupPreMutationSetup removes verified own stages, empty codebook dir, and pending.json
+  {
+    const paths = await createFixture(context)
+    const refsDir = join(paths.cursorSkillDir, 'references')
+    let failRefsMkdir = true
+    const mkdirMock: typeof fileSystem.mkdir = (async (
+      target: Parameters<typeof fileSystem.mkdir>[0],
+      options?: Parameters<typeof fileSystem.mkdir>[1],
+    ) => {
+      if (failRefsMkdir && String(target) === refsDir) {
+        failRefsMkdir = false
+        throw Object.assign(new Error('permission denied on references'), {
+          code: 'EACCES',
+        })
+      }
+      return fileSystem.mkdir(target, options)
+    }) as typeof fileSystem.mkdir
+    const mod = await loadSkillDeployment({
+      fs: { mkdir: mkdirMock },
+    })
+    await assert.rejects(
+      mod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /permission denied on references/,
+    )
+    await assert.rejects(lstat(join(paths.cursorStorageDir, 'pending.json')), {
+      code: 'ENOENT',
+    })
+    await assert.rejects(lstat(paths.cursorSkillDir), { code: 'ENOENT' })
+    // Retrying without the fault succeeds cleanly
+    assert.equal(
+      (
+        await deployCursorSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+        )
+      ).status,
+      'installed',
+    )
+  }
+
+  // 2b. Pre-mutation mkdir failure when a stage file was altered externally -> cleanupPreMutationSetup preserves the altered stage and retains pending.json
+  {
+    const paths = await createFixture(context)
+    const refsDir = join(paths.cursorSkillDir, 'references')
+    let alteredStagePath: string | undefined
+    const mkdirMock: typeof fileSystem.mkdir = (async (
+      target: Parameters<typeof fileSystem.mkdir>[0],
+      options?: Parameters<typeof fileSystem.mkdir>[1],
+    ) => {
+      if (String(target) === refsDir) {
+        const pendingRecord = JSON.parse(
+          await fileSystem.readFile(
+            join(paths.cursorStorageDir, 'pending.json'),
+            'utf8',
+          ),
+        ) as { operations: Array<{ stagedName?: string }> }
+        const stageName = pendingRecord.operations.find(
+          (op) => typeof op.stagedName === 'string',
+        )?.stagedName
+        if (stageName) {
+          alteredStagePath = join(dirname(paths.cursorSkillDir), stageName)
+          await fileSystem.writeFile(
+            alteredStagePath,
+            '# Externally altered stage\n',
+            'utf8',
+          )
+        }
+        throw Object.assign(new Error('mkdir blocked after stage alter'), {
+          code: 'EACCES',
+        })
+      }
+      return fileSystem.mkdir(target, options)
+    }) as typeof fileSystem.mkdir
+    const mod = await loadSkillDeployment({
+      fs: { mkdir: mkdirMock },
+    })
+    await assert.rejects(
+      mod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /mkdir blocked after stage alter/,
+    )
+    assert.ok(alteredStagePath)
+    assert.equal(
+      await readFile(alteredStagePath, 'utf8'),
+      '# Externally altered stage\n',
+    )
+    assert.ok(await lstat(join(paths.cursorStorageDir, 'pending.json')))
+  }
+
+  // 3. Reconnect with a newer installation's >1 MiB deployed reference within its recorded referenceMaxBytes -> checkOversizedNewerReference accepts it, then rejects growth past the recorded limit
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const deepwikiLivePath = join(
+      paths.cursorSkillDir,
+      'references',
+      'deepwiki.md',
+    )
+    // Exceed SKILL_REFERENCE_RECORDED_LIMIT_CAP_BYTES (1 MiB) while staying inside recorded referenceMaxBytes (1_200_000)
+    // Put the newer installation's publisher and references in its own extension folder so the current extension's packaged bundle stays within 46,080 bytes.
+    const newerSkillDir = join(
+      paths.root,
+      'newer-extension',
+      'skills',
+      'codebook',
+    )
+    await mkdir(join(newerSkillDir, 'references'), { recursive: true })
+    const newerPublisherPath = join(newerSkillDir, 'publish-wiki.mjs')
+    await writeFile(newerPublisherPath, '// newer publisher\n', 'utf8')
+    const oversizedBytes = Buffer.alloc(1_060_000, 'a')
+    await writeFile(
+      join(newerSkillDir, 'references', 'browser-and-server-runs.md'),
+      '# newer browser\n',
+      'utf8',
+    )
+    await writeFile(
+      join(newerSkillDir, 'references', 'test-extension-script-runs.md'),
+      '# newer tests\n',
+      'utf8',
+    )
+    await writeFile(
+      join(newerSkillDir, 'references', 'deepwiki.md'),
+      oversizedBytes,
+    )
+    await writeFile(deepwikiLivePath, oversizedBytes)
+    const oversizedStat = await lstat(deepwikiLivePath, { bigint: true })
+    const receiptPath = join(paths.cursorStorageDir, 'receipt.json')
+    const refsReceiptPath = join(
+      paths.cursorStorageDir,
+      'references-receipt.json',
+    )
+    const receipt = JSON.parse(await readFile(receiptPath, 'utf8')) as Record<
+      string,
+      unknown
+    >
+    const refsReceipt = JSON.parse(await readFile(refsReceiptPath, 'utf8')) as {
+      files: Array<{
+        path: string
+        sha256: string
+        device: string
+        inode: string
+      }>
+      referenceMaxBytes: number
+    }
+    receipt.extensionVersion = '99.0.0'
+    receipt.publisherPath = newerPublisherPath
+    receipt.referenceMaxBytes = 1_200_000
+    refsReceipt.referenceMaxBytes = 1_200_000
+    const deepwikiEntry = refsReceipt.files.find(
+      (file) => file.path === 'references/deepwiki.md',
+    )
+    assert.ok(deepwikiEntry)
+    deepwikiEntry.inode = oversizedStat.ino.toString()
+    deepwikiEntry.device = oversizedStat.dev.toString()
+    deepwikiEntry.sha256 = createHash('sha256')
+      .update(oversizedBytes)
+      .digest('hex')
+    await writeFile(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`)
+    await writeFile(
+      refsReceiptPath,
+      `${JSON.stringify(refsReceipt, null, 2)}\n`,
+    )
+    const withinLimit = await verifyManagedCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(withinLimit.status, 'current')
+
+    // Grow past recorded referenceMaxBytes (1_200_000) -> checkOversizedNewerReference returns 'changed' and reconnect refuses naming the affected reference
+    await writeFile(deepwikiLivePath, Buffer.alloc(1_250_000, 'b'))
+    await assert.rejects(
+      verifyManagedCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /missing or was changed:.*references[\\/]deepwiki\.md/,
+    )
+  }
+
+  // 4a. Rollback of partially published file whose stage disappeared externally -> unlinkPartialWithoutStage re-verifies exact inode+SHA-256 and unlinks cleanly
+  {
+    const paths = await createFixture(context)
+    const crashAfterFirstRef = await loadSkillDeployment({
+      fs: crashableFs({
+        onLink: (_existing, newPath) => basename(newPath) === 'deepwiki.md',
+      }),
+    })
+    await assert.rejects(
+      crashAfterFirstRef.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+    // Remove the stage files externally before recovery runs so removePartialPublication takes unlinkPartialWithoutStage
+    const pending4a = JSON.parse(
+      await readFile(join(paths.cursorStorageDir, 'pending.json'), 'utf8'),
+    ) as { operations: Array<{ stagedName?: string }> }
+    const stageNames = pending4a.operations
+      .map((op) => op.stagedName)
+      .filter((name): name is string => typeof name === 'string')
+    assert.ok(stageNames.length > 0)
+    for (const stageName of stageNames)
+      await unlink(join(dirname(paths.cursorSkillDir), stageName))
+    const installed = await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(installed.status, 'installed')
+  }
+
+  // 4b. Same missing-stage partial rollback, but learner edited the partially published reference -> unlinkPartialWithoutStage preserves the edit instead of deleting it
+  {
+    const paths = await createFixture(context)
+    const crashAfterFirstRef = await loadSkillDeployment({
+      fs: crashableFs({
+        onLink: (_existing, newPath) => basename(newPath) === 'deepwiki.md',
+      }),
+    })
+    await assert.rejects(
+      crashAfterFirstRef.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+    const refsDir = join(paths.cursorSkillDir, 'references')
+    const publishedRef = (await readdir(refsDir)).find((name) =>
+      name.endsWith('.md'),
+    )
+    assert.ok(publishedRef)
+    const publishedRefPath = join(refsDir, publishedRef)
+    const learnerEdit = '# Learner custom notes on partial ref\n'
+    await writeFile(publishedRefPath, learnerEdit, 'utf8')
+    const pending4b = JSON.parse(
+      await readFile(join(paths.cursorStorageDir, 'pending.json'), 'utf8'),
+    ) as { operations: Array<{ stagedName?: string }> }
+    const stageNames = pending4b.operations
+      .map((op) => op.stagedName)
+      .filter((name): name is string => typeof name === 'string')
+    assert.ok(stageNames.length > 0)
+    for (const stageName of stageNames)
+      await unlink(join(dirname(paths.cursorSkillDir), stageName))
+    await assert.rejects(
+      deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot),
+      /already exists|preserved|edited/i,
+    )
+    assert.equal(await readFile(publishedRefPath, 'utf8'), learnerEdit)
   }
 })
