@@ -263,14 +263,19 @@ test('a server.port of 0 reaches the settings policy and is listed as unsupporte
   ])
 })
 
-test('an appType of custom is unsupported without middleware mode', async () => {
+test('a standalone appType of custom is allowed while an unknown appType is refused', async () => {
   // Act
-  const unsupported = await assessViteSettings(
+  const customStandalone = await assessViteSettings(
     { ...supported, appType: 'custom' },
     '/repo',
   )
+  const unknownType = await assessViteSettings(
+    { ...supported, appType: 'other' },
+    '/repo',
+  )
   // Assert
-  assert.deepEqual(unsupported, ['appType is "custom"'])
+  assert.deepEqual(customStandalone, [])
+  assert.deepEqual(unknownType, ['appType is "other"'])
 })
 
 test('reads engines.node ranges the way package engines write them', () => {

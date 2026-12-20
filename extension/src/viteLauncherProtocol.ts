@@ -68,6 +68,8 @@ export type ViteLauncherReport =
   | { type: 'vite-optimizer-idle' }
   /** The answer to one {@link ViteLibraryModulesCommand}. */
   | ViteLibraryModulesReport
+  /** The answer to one {@link ViteModuleTransformEvidenceCommand}. */
+  | ViteModuleTransformEvidenceReport
 
 /** Why a walk of Vite's client module graph ended early: too many modules, too much transformed code, or its time limit. */
 export type ViteLibraryWalkBound = 'modules' | 'bytes' | 'deadline'
@@ -96,6 +98,32 @@ export type ViteLibraryModulesReport = {
   bound?: ViteLibraryWalkBound
 }
 
+/** Asks the launcher to verify that one direct plain-JS module's served body differs from disk exclusively in `vite:import-analysis` ESM module specifier rewrites. */
+export type ViteModuleTransformEvidenceCommand = {
+  type: 'vite-module-transform-evidence'
+  /** Echoed in the answer so concurrent or timed-out answers never mix. */
+  requestId: number
+  /** Served URL path on the owned Vite origin (for example `/@fs/repo/packages/svelte/src/events.js` or `/src/a.js`). */
+  modulePath: string
+  /** Canonical symlink-resolved absolute file path of the declared stop file. */
+  expectedRealPath: string
+  /** Expected SHA-256 hex digest of the checked-out file bytes entering `vite:import-analysis`. */
+  expectedPreHash: string
+  /** Expected SHA-256 hex digest of the served module body (before Vite's appended `\n//# sourceMappingURL=…`). */
+  expectedPostHash: string
+}
+
+/** What the launcher answers to a {@link ViteModuleTransformEvidenceCommand}. */
+type ViteModuleTransformEvidenceReport = {
+  type: 'vite-module-transform-evidence-result'
+  /** The `requestId` of the command this answers. */
+  requestId: number
+  /** `true` only when plugin ordering, file identity, pre/post hashes, and ESTree AST comparison all verified specifier-only rewriting. */
+  verified: boolean
+  /** Sorted 1-based line numbers whose ESM module specifier literal changed; present when `verified` is `true`. */
+  changedLines?: number[]
+}
+
 /** What the extension tells the launcher after the facts. */
 export type ViteLauncherCommand =
   | { type: 'vite-listen' }
@@ -104,3 +132,5 @@ export type ViteLauncherCommand =
   | { type: 'vite-await-optimizer' }
   /** Sent after listening: the launcher answers `vite-library-modules-result`. */
   | ViteLibraryModulesCommand
+  /** Sent after listening: the launcher answers `vite-module-transform-evidence-result`. */
+  | ViteModuleTransformEvidenceCommand

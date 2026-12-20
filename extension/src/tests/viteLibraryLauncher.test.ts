@@ -102,8 +102,11 @@ test('creates the server with the redirect plugin, a private cache, the optimize
   )
   // Assert
   assert.deepEqual(inline, {
-    pluginNames: ['codebook-library-redirect'],
-    pluginEnforce: ['pre'],
+    pluginNames: [
+      'codebook-library-redirect',
+      'codebook:observe-pre-import-analysis',
+    ],
+    pluginEnforce: ['pre', 'post'],
     cacheDir: join(library.privateFolder, 'vite-cache'),
     optimizeDeps: { exclude: ['@acme/widgets'] },
     fsAllow: [message.root, library.privateFolder],
@@ -139,7 +142,7 @@ test('reports the blockers of the resolved config in the facts message only for 
   assert.equal(withoutLibrary.libraryBlockers, undefined)
 })
 
-// protects=a run without library creates the server exactly as before (no plugin, no cache, no exclusion, no fs.allow); fails_when=the library settings leak into an ordinary Vite run; no_claim=none beyond protects
+// protects=a run without library creates the server with only the read-only post transform observer (no library redirect plugin, no cache, no exclusion, no fs.allow); fails_when=the library settings leak into an ordinary Vite run; no_claim=none beyond protects
 test('adds no library setting to the server of a run without library', async (context) => {
   // Arrange
   const port = await freePort()
@@ -152,7 +155,10 @@ test('adds no library setting to the server of a run without library', async (co
     ),
   )
   // Assert
-  assert.deepEqual(inline, { pluginNames: [], pluginEnforce: [] })
+  assert.deepEqual(inline, {
+    pluginNames: ['codebook:observe-pre-import-analysis'],
+    pluginEnforce: ['post'],
+  })
 })
 
 // protects=a malformed library option stops the launcher before any server exists; fails_when=a half-formed option creates a server with a broken plugin; no_claim=the wording of the refusal

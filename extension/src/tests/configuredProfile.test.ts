@@ -19,9 +19,9 @@ test('the public repository-browser catalog names the vite-dev adapter and its s
   assert.deepEqual(adapters, expectedAdapters)
   assert.match(
     scope,
-    /vite-dev \(Vite 6, 7 or 8 and vite-plus, since API 1\.11; Vite 6, 7 and vite-plus since API 1\.58\)/,
+    /vite-dev \(Vite 6, 7 or 8 and vite-plus, since API 1\.11; Vite 6, 7 and vite-plus since API 1\.58; standalone appType custom HTML servers and launcher-verified direct plain-JS import-rewrite sealing since API 1\.59\)/,
   )
-  assert.match(scope, /no SSR, no server participant/)
+  assert.match(scope, /no SSR, no implicit server or worker participant/)
   assert.match(scope, /up to eight ordered verified pauses/)
   assert.doesNotMatch(scope, /eight ordered verified browser pauses/)
   assert.match(

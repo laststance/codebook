@@ -201,7 +201,7 @@ test('refuses every unsupported setting at once before Vite listens', async (con
   const run = await startVite(context, {
     behavior: {
       port,
-      config: { base: '/app/', appType: 'custom' },
+      config: { base: '/app/', appType: 'other' },
       server: { https: {}, origin: 'https://user:plainsecretpw@host.example' },
     },
   })
@@ -212,7 +212,7 @@ test('refuses every unsupported setting at once before Vite listens', async (con
   assert.match(error.message, /base is "\/app\/"/)
   assert.match(error.message, /server\.https is set/)
   assert.match(error.message, /server\.origin is https:\/\/host\.example\//)
-  assert.match(error.message, /appType is "custom"/)
+  assert.match(error.message, /appType is "other"/)
   assert.match(error.message, /\(vite\.config\.ts\)/)
   assert.equal(error.message.includes('plainsecretpw'), false)
   await assert.rejects(fetch(`http://127.0.0.1:${port}/`))

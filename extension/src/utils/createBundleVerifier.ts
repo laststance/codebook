@@ -16,6 +16,7 @@ import {
 } from '../sourceMapLimits'
 
 import { isCommentAt } from './isCommentAt'
+import { createCommentPositionChecker } from './isCommentPosition'
 import { isSourcePosition } from './isSourcePosition'
 import { sourceMapGeneratedRange } from './sourceMapGeneratedRange'
 import { sourceMapMappedPositions } from './sourceMapMappedPositions'
@@ -101,8 +102,13 @@ export function createBundleVerifier(
       column: mapping.originalColumn + 1,
     }
   }
+  const isInsideComment = createCommentPositionChecker(
+    pageCoordinateJavascript,
+    { blockComments: bundle.strictCommentPositions === true },
+  )
   const isCodeAt = (generatedLine: number, generatedColumn: number): boolean =>
-    !isCommentAt(generatedLines()[generatedLine], generatedColumn)
+    !isCommentAt(generatedLines()[generatedLine], generatedColumn) &&
+    !isInsideComment(generatedLine, generatedColumn)
   const hashes = Object.freeze({
     typescript: sha256(bundle.source),
     javascript: sha256(bundle.javascript),

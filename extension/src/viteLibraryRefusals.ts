@@ -49,31 +49,62 @@ function packedBuildPhrase(
   return `the packed build of library ${library}${revision}`
 }
 
+/** Cause values a Vite `library-build-unmapped` refusal carries: the shared causes plus `unverified-transform` for direct unbuilt raw-JS modules whose served text could not be verified as a specifier-only Vite rewrite. */
+export type ViteLibraryBuildUnmappedCause =
+  LibraryBuildUnmappedCause | 'unverified-transform'
+
 /** The sentence each cause of `library-build-unmapped` adds to the message. */
-const UNMAPPED_CAUSE_SENTENCES: Record<LibraryBuildUnmappedCause, string> = {
-  'no-map':
-    'no served module of the library carries an inline source map that names the file',
-  'no-content':
-    'the served source map names the file but carries no sourcesContent for it, so the library must be built with source maps that include sourcesContent',
-  'no-line':
-    'the served source maps name the file but none maps the declared line or a later line of the citation',
-  malformed: 'a served source map of the library is not a flat version 3 map',
-  bound:
-    "Vite's module graph from the entry page is larger than Codebook searches, so the library's modules could not all be listed",
-  deadline:
-    "walking Vite's module graph from the entry page took longer than Codebook waits",
-  prebundled:
-    "the entry page reaches the library only through one of Vite's optimized dependencies (a pre-bundled chunk), which is not the library's own built file",
-  'lazy-import':
-    'the library module is not loaded by the entry page itself; only the operation loads it, so the debugger cannot be armed on it before the operation is sent',
+const UNMAPPED_CAUSE_SENTENCES: Record<ViteLibraryBuildUnmappedCause, string> =
+  {
+    'no-map':
+      'no served module of the library carries an inline source map that names the file',
+    'no-content':
+      'the served source map names the file but carries no sourcesContent for it, so the library must be built with source maps that include sourcesContent',
+    'no-line':
+      'the served source maps name the file but none maps the declared line or a later line of the citation',
+    malformed: 'a served source map of the library is not a flat version 3 map',
+    bound:
+      "Vite's module graph from the entry page is larger than Codebook searches, so the library's modules could not all be listed",
+    deadline:
+      "walking Vite's module graph from the entry page took longer than Codebook waits",
+    prebundled:
+      "the entry page reaches the library only through one of Vite's optimized dependencies (a pre-bundled chunk), which is not the library's own built file",
+    'lazy-import':
+      'the library module is not loaded by the entry page itself; only the operation loads it, so the debugger cannot be armed on it before the operation is sent',
+    'unverified-transform':
+      "the library serves this unbuilt JavaScript file directly, and Vite's served source could not be verified as an import-specifier-only rewrite (a Vite plugin rewrote the file without an original source map, or a rewritten import specifier lies from the stop line through the end of its citation)",
+  }
+
+/** Static recovery for an unbuilt direct raw-JS workspace library module refused with `cause: "unverified-transform"` (never advises rebuilding). */
+const UNVERIFIED_DIRECT_JS_RECOVERY =
+  "This workspace library serves an unbuilt JavaScript file directly, and Vite's served source could not be verified as an import-specifier-only rewrite (or a rewritten import lies from the stop line through the end of its citation). Do not tell the learner to rebuild an unbuilt library and never run a build yourself: move the stop off import lines or into a module no plugin rewrites without a source map, or offer an Example-side stop in the app's own files; do not retry with the same stop. No browser was opened and no input was sent (details.sideEffects is none). See codebook://help/repository-browser#library-build-unmapped."
+
+/** Adjusts a pre-browser Vite library refusal recovery when a standalone `appType: "custom"` readiness GET already ran custom server middleware. */
+function applyCustomEntryRecovery(
+  recovery: string,
+  packed: boolean,
+  cause: ViteLibraryBuildUnmappedCause | undefined,
+): string {
+  if (cause === 'lazy-import') return recovery
+  if (packed)
+    return recovery.replace(
+      '(details.sideEffects is partial). No browser was opened and no input was sent; no page or application code ran.',
+      "and Codebook's custom Vite entry check ran GET on the entry path before sealing, so custom server middleware already ran (details.sideEffects is unknown); no browser was opened and no input was sent.",
+    )
+  if (cause === 'unverified-transform')
+    return recovery.replace(
+      'No browser was opened and no input was sent (details.sideEffects is none).',
+      "No browser was opened and no input was sent, but Codebook's custom Vite entry check ran GET on the entry path before sealing so custom server middleware already ran (details.sideEffects is unknown).",
+    )
+  return recovery.replace(
+    'No browser was opened and no input was sent; no page or application code ran and Codebook wrote no learner file or build output; the owned Vite server had started (it was stopped) and may have written its own dependency cache (details.sideEffects is none).',
+    "No browser was opened and no input was sent, but Codebook's custom Vite entry check ran GET on the entry path before sealing so custom server middleware already ran; the owned Vite server was stopped (details.sideEffects is unknown).",
+  )
 }
 
 /** The causes of `library-build-unmapped` that a rebuild with source maps (including sourcesContent) can fix. */
-const MAP_FIXED_BY_REBUILD: ReadonlySet<LibraryBuildUnmappedCause> = new Set([
-  'no-map',
-  'no-content',
-  'malformed',
-])
+const MAP_FIXED_BY_REBUILD: ReadonlySet<ViteLibraryBuildUnmappedCause> =
+  new Set(['no-map', 'no-content', 'malformed'])
 
 /**
  * Builds the `VITE_SEAL_FAILED` refusal of a nested Vite app's library stop, raised before the browser opens (or, for `lazy-import`, when the first stop is armed).
@@ -87,10 +118,12 @@ const MAP_FIXED_BY_REBUILD: ReadonlySet<LibraryBuildUnmappedCause> = new Set([
 export function viteLibraryRefusal(
   request: ViteLibraryStopIdentity & {
     reason: Exclude<ViteLibraryRefusalReason, 'library-build-changed'>
-    cause?: LibraryBuildUnmappedCause
+    cause?: ViteLibraryBuildUnmappedCause
     candidates?: readonly string[]
     /** Set for a stop in the checked-out library of a run that built and packed it: the sentences name the packed build and the side effects are `partial`. */
     packed?: ViteLibraryPackedFacts
+    /** Set when a standalone `appType: "custom"` readiness GET already ran custom middleware before sealing, so `details.sideEffects` is `unknown`. */
+    customEntryRan?: boolean
   },
 ): StudyError {
   const { reason, packageRoot, library, file } = request
@@ -100,13 +133,23 @@ export function viteLibraryRefusal(
     0,
     VITE_LIBRARY_CANDIDATE_LIST_LIMIT_COUNT,
   )
+  const baseRecovery = request.packed
+    ? viteLibraryPackedRecoveryOf(reason, request.cause)
+    : request.cause === 'unverified-transform'
+      ? UNVERIFIED_DIRECT_JS_RECOVERY
+      : libraryRecoveryOf(reason, 'vite')
+  const recovery = request.customEntryRan
+    ? applyCustomEntryRecovery(
+        baseRecovery,
+        Boolean(request.packed),
+        request.cause,
+      )
+    : baseRecovery
   return new StudyError(
     'VITE_SEAL_FAILED',
     message,
     message,
-    request.packed
-      ? viteLibraryPackedRecoveryOf(reason, request.cause)
-      : libraryRecoveryOf(reason, 'vite'),
+    recovery,
     undefined,
     {
       reason,
@@ -115,10 +158,10 @@ export function viteLibraryRefusal(
       library,
       file,
       ...(candidates === undefined ? {} : { candidates }),
-      // A lazy-import refusal comes after the page loaded, so its code already ran; every other reason is raised before the browser opens.
+      // A lazy-import refusal comes after the page loaded, and a custom Vite readiness GET already ran custom middleware, so both report unknown side effects.
       // The packed route built and packed the library and wrote its ignored output before the refusal; the private folder is removed.
       sideEffects:
-        request.cause === 'lazy-import'
+        request.cause === 'lazy-import' || request.customEntryRan
           ? 'unknown'
           : request.packed
             ? 'partial'
@@ -153,7 +196,7 @@ function viteLibraryMessage(
   if (request.reason === 'library-not-in-build')
     return `The modules the entry page loads do not hold exactly one served module of the library that maps ${place} (${listedCandidates(request.candidates)}), so a stop there cannot be sealed. The page may load another build of the file, or may not load it at all.`
   const cause = request.cause ? UNMAPPED_CAUSE_SENTENCES[request.cause] : ''
-  // Only a missing, malformed or contentless map is fixed by a rebuild; the other causes (no-line, prebundled, lazy-import, bound, deadline) are not.
+  // Only a missing, malformed or contentless map is fixed by a rebuild; the other causes (no-line, prebundled, lazy-import, unverified-transform, bound, deadline) are not.
   const rebuild =
     request.cause !== undefined && MAP_FIXED_BY_REBUILD.has(request.cause)
       ? ' The library must be built with source maps that include sourcesContent.'
@@ -191,7 +234,7 @@ function packedLibraryMessage(
  */
 function viteLibraryPackedRecoveryOf(
   reason: Exclude<ViteLibraryRefusalReason, 'library-build-changed'>,
-  cause?: LibraryBuildUnmappedCause,
+  cause?: ViteLibraryBuildUnmappedCause,
 ): string {
   // A lazy-import refusal is raised when the first stop is armed, after the entry page loaded: page code ran and the side effects are unknown.
   if (cause === 'lazy-import')

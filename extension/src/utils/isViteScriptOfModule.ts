@@ -1,25 +1,33 @@
+import { nonCacheViteQueryPairs } from './stripViteCacheQuery'
+
 /** The loopback host names the run's browser may reach the owned server by. */
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 
-/** Vite's cache-busting query parameters: they never change which module is served. */
-const VITE_CACHE_BUSTING_PARAMETERS = ['t', 'v']
+/** Extracts the raw parameter name before `=` so sorting preserves relative order of duplicate parameter names. */
+function rawQueryParamName(pair: string): string {
+  const equals = pair.indexOf('=')
+  return equals === -1 ? pair : pair.slice(0, equals)
+}
 
-/** The query of an address with the cache-busting parameters removed, sorted so the order does not matter. */
+/** The non-cache-busting query pairs of an address, stably sorted by parameter name so distinct parameter ordering matches while duplicate-name value order is preserved. */
 function moduleQueryOf(url: URL): string {
-  const parameters = new URLSearchParams(url.search)
-  for (const name of VITE_CACHE_BUSTING_PARAMETERS) parameters.delete(name)
-  parameters.sort()
-  return parameters.toString()
+  return nonCacheViteQueryPairs(url.search)
+    .sort((left, right) => {
+      const leftName = rawQueryParamName(left)
+      const rightName = rawQueryParamName(right)
+      return leftName < rightName ? -1 : leftName > rightName ? 1 : 0
+    })
+    .join('&')
 }
 
 /**
- * Tells whether a script a browser announced is the module sealed at an owned-origin address, ignoring Vite's cache-busting query parameters (`t` of a hot update, `v` of the dependency browser hash) and the fragment; any other query (`?raw`, `?url`) names a different module.
+ * Tells whether a script a browser announced is the module sealed at an owned-origin address, ignoring Vite's cache-busting query parameters (`t` of a hot update, `v` of the dependency browser hash, and bare `import`) and the fragment; any other query (`?raw`, `?url`, `?worker`, `?import=custom`) names a different module.
  *
  * Why it exists: the sealed address uses `127.0.0.1` where the server listens, while the browser opens `localhost`, so the two spellings must name one module. Called by {@link ConfiguredBrowserRun} for every parsed script through the Vite adapter.
  *
  * @param sealedUrl - The address the module was sealed at.
  * @param announcedUrl - The script URL the browser's debugger announced.
- * @returns `true` when both are loopback addresses of the same port and path.
+ * @returns `true` when both are loopback addresses of the same port, path, and non-cache-busting query.
  * @example
  * isViteScriptOfModule('http://127.0.0.1:3010/src/a.tsx', 'http://localhost:3010/src/a.tsx?t=1730') // => true
  * isViteScriptOfModule('http://127.0.0.1:3010/src/a.tsx', 'http://localhost:3010/src/b.tsx') // => false

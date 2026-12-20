@@ -18,8 +18,9 @@ const OWN_LISTENER_KEYS = ['port', 'host', 'server']
 export function hasOwnHmrListener(hmr: unknown): boolean {
   // A boolean or an absent hmr keeps the websocket on the dev server's own port.
   if (typeof hmr !== 'object' || hmr === null) return false
-  return Object.entries(hmr).some(
-    ([key, value]) =>
-      OWN_LISTENER_KEYS.includes(key) && value !== undefined && value !== null,
-  )
+  // Read only the three listener keys directly so unrelated config getters (for example `overlay`) are never invoked.
+  return OWN_LISTENER_KEYS.some((key) => {
+    const value: unknown = Reflect.get(hmr, key)
+    return value !== undefined && value !== null
+  })
 }

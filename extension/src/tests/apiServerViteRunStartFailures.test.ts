@@ -39,7 +39,7 @@ function summaryOf(error: StudyError | undefined) {
     recoverySaysStartedAndStopped: recovery.includes(
       'The API was started and stopped and no input was sent.',
     ),
-    recoveryKeepsNothingStarted: recovery.includes('Nothing was started'),
+    recoveryKeepsNothingStarted: /nothing was started/i.test(recovery),
   }
 }
 

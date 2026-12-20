@@ -19,6 +19,10 @@ import { isViteLauncherCommand } from './utils/isViteLauncherCommand'
 import { isViteLauncherLibraryOptions } from './utils/isViteLauncherLibraryOptions'
 import { maskKnownValues } from './utils/maskKnownValues'
 import {
+  createViteTransformObserver,
+  type ViteObservedModuleGraph,
+} from './utils/viteTransformObserver'
+import {
   waitForViteOptimizerIdle,
   type ViteDependencyOptimizer,
 } from './utils/waitForViteOptimizerIdle'
@@ -34,6 +38,7 @@ import type {
   ViteLibraryModulesCommand,
   ViteLauncherPhase,
   ViteLauncherReport,
+  ViteModuleTransformEvidenceCommand,
 } from './viteLauncherProtocol'
 import {
   createLibraryRedirectPlugin,
@@ -65,9 +70,12 @@ type ViteServer = {
   printUrls(): void
   close(): Promise<void>
   httpServer: { address(): unknown } | null
-  /** Vite 6+ environments; the client one owns the dependency optimizer. */
+  /** Vite 6+ environments; the client one owns the dependency optimizer and module graph. */
   environments?: {
-    client?: { depsOptimizer?: ViteDependencyOptimizer } & ViteWalkEnvironment
+    client?: {
+      depsOptimizer?: ViteDependencyOptimizer
+      moduleGraph?: ViteObservedModuleGraph
+    } & ViteWalkEnvironment
   }
 }
 
@@ -251,20 +259,50 @@ async function answerLibraryModules(
   })
 }
 
+/** Answers one `vite-module-transform-evidence` IPC command against the launcher's pre-`vite:import-analysis` observer and live client module graph. */
+async function answerModuleTransformEvidence(
+  server: ViteServer,
+  command: ViteModuleTransformEvidenceCommand,
+  verify: ReturnType<
+    typeof createViteTransformObserver
+  >['verifyModuleTransform'],
+  send: (report: ViteLauncherReport) => Promise<void>,
+): Promise<void> {
+  let result: ReturnType<typeof verify>
+  try {
+    result = verify(server.environments?.client?.moduleGraph, command)
+  } catch {
+    // Fail closed so a throwing custom/proxied moduleGraph never crashes the live Vite process.
+    result = { verified: false }
+  }
+  await send({
+    type: VITE_LAUNCHER_MESSAGES.moduleTransformEvidenceResult,
+    requestId: command.requestId,
+    verified: result.verified,
+    ...(result.changedLines === undefined
+      ? {}
+      : { changedLines: result.changedLines }),
+  })
+}
+
 /**
- * Answers one command the extension sends after the launcher listens: the optimizer wait or the library module walk.
+ * Answers one command the extension sends after the launcher listens: the optimizer wait, the library module walk, or a direct plain-JS transform-evidence check.
  *
  * Why it exists: the listening launcher keeps answering commands for the whole run, and each answer runs asynchronously so a long walk never blocks the next command. Called by the launcher's `process.on('message')` handler for every valid command; `listen` and `refuse` mean nothing after listening and are ignored.
  *
  * @param server - The listening Vite dev server.
  * @param command - A command {@link isViteLauncherCommand} accepted.
+ * @param verifyTransform - Verifies direct plain-JS import-specifier rewrites against the launcher's pre-`vite:import-analysis` observations.
  * @param send - Sends one report to the extension over IPC.
  * @example
- * answerListeningCommand(server, { type: 'vite-await-optimizer' }, send) // later sends { type: 'vite-optimizer-idle' }
+ * answerListeningCommand(server, { type: 'vite-await-optimizer' }, observer.verifyModuleTransform, send) // later sends { type: 'vite-optimizer-idle' }
  */
 function answerListeningCommand(
   server: ViteServer,
   command: ViteLauncherCommand,
+  verifyTransform: ReturnType<
+    typeof createViteTransformObserver
+  >['verifyModuleTransform'],
   send: (report: ViteLauncherReport) => Promise<void>,
 ): void {
   if (command.type === VITE_LAUNCHER_MESSAGES.awaitOptimizer) {
@@ -272,8 +310,12 @@ function answerListeningCommand(
     return
   }
   // Async, so a long walk never blocks the other commands.
-  if (command.type === VITE_LAUNCHER_MESSAGES.libraryModules)
+  if (command.type === VITE_LAUNCHER_MESSAGES.libraryModules) {
     void answerLibraryModules(server, command, send)
+    return
+  }
+  if (command.type === VITE_LAUNCHER_MESSAGES.moduleTransformEvidence)
+    void answerModuleTransformEvidence(server, command, verifyTransform, send)
 }
 
 /**
@@ -313,18 +355,25 @@ async function answerOptimizerIdle(
 async function createLaunchServer(
   vite: ViteModule,
   options: ViteLauncherOptions,
+  observerPlugin: ReturnType<typeof createViteTransformObserver>['plugin'],
 ): Promise<ViteServer> {
   const { library } = options
   if (library !== undefined && !isViteLauncherLibraryOptions(library))
     throw new Error('The launcher was given malformed library options.')
-  const { fsAllow, ...libraryConfig } = library
+  const {
+    fsAllow,
+    plugins: libraryPlugins,
+    ...libraryConfig
+  } = library
     ? await libraryInlineSettings(vite, library, options.root)
-    : { fsAllow: undefined }
+    : { fsAllow: undefined, plugins: [] as unknown[] }
   return vite.createServer({
     mode: options.mode,
     configFile: options.configFile,
     clearScreen: false,
     ...libraryConfig,
+    // Placed after user and library redirect plugins so it observes right before Vite's core `vite:import-analysis`.
+    plugins: [...libraryPlugins, observerPlugin],
     server: {
       host: VITE_LOOPBACK_HOST,
       ...(options.port === undefined ? {} : { port: options.port }),
@@ -351,123 +400,280 @@ function readRuntimeViteVersion(vite: { version?: unknown }): string {
   return typeof vite.version === 'string' ? vite.version : ''
 }
 
+/** Maximum time a cancelled `createServer()` waits to settle and close before the launcher exits cleanly without waiting for parent SIGKILL escalation. */
+const IN_FLIGHT_CREATE_SERVER_EXIT_GRACE_MS = 5_000
+
+/** Builds an idempotent shutdown controller shared across SIGTERM, IPC disconnect, refusal, and startup errors. */
+function createShutdownController() {
+  let server: ViteServer | undefined
+  let inCreateServer = false
+  let requested = false
+  let closing: Promise<void> | undefined
+  let graceTimer: ReturnType<typeof setTimeout> | undefined
+  const clearGraceTimer = (): void => {
+    if (graceTimer !== undefined) {
+      clearTimeout(graceTimer)
+      graceTimer = undefined
+    }
+  }
+  const closeOnce = (): Promise<void> =>
+    server
+      ? (closing ??= Promise.resolve()
+          .then(() => server!.close())
+          .catch(() => undefined))
+      : Promise.resolve()
+  const requestExit = (): void => {
+    if (requested) return
+    requested = true
+    if (server) {
+      void closeOnce().finally(() => process.exit(0))
+      return
+    }
+    // Before `createServer` starts, no Vite server or plugin child exists, so exit immediately.
+    if (!inCreateServer) {
+      process.exit(0)
+      return
+    }
+    // While `createServer` is in flight, allow a brief settle window so fast plugins (e.g. workerd) close cleanly without stalling hung configs until SIGKILL.
+    graceTimer = setTimeout(
+      () => process.exit(0),
+      IN_FLIGHT_CREATE_SERVER_EXIT_GRACE_MS,
+    )
+    graceTimer.unref()
+  }
+  return {
+    beginCreateServer(): void {
+      inCreateServer = true
+    },
+    attachServer(created: ViteServer): void {
+      inCreateServer = false
+      clearGraceTimer()
+      server = created
+    },
+    currentServer: (): ViteServer | undefined => server,
+    isRequested: (): boolean => requested,
+    closeOnce,
+    requestExit,
+  }
+}
+
+/** Sends the resolved config facts over IPC and waits for the extension's listen or refuse reply. */
+async function exchangeFactsAndAwaitCommand(
+  server: ViteServer,
+  vite: ViteModule,
+  options: ViteLauncherOptions,
+  launchEnvironment: ReadonlyMap<string, string | undefined>,
+  configFile: string | undefined,
+  send: (report: ViteLauncherReport) => Promise<void>,
+): Promise<ViteLauncherCommand> {
+  const { config } = server
+  const envValues = loadedEnvValues(vite, options, launchEnvironment, config)
+  const factsSent = send({
+    type: VITE_LAUNCHER_MESSAGES.facts,
+    envValues,
+    ...(options.library
+      ? {
+          libraryBlockers: readLibraryBlockers(
+            config,
+            options.library.packageName,
+          ),
+        }
+      : {}),
+    facts: {
+      viteVersion: readRuntimeViteVersion(vite),
+      root: config.root,
+      base: config.base,
+      cacheDir: config.cacheDir,
+      port: config.server.port ?? VITE_DEFAULT_PORT,
+      https: Boolean(config.server.https),
+      origin: config.server.origin,
+      host: config.server.host,
+      hmrOwnListener: hasOwnHmrListener(config.server.hmr),
+      wsOwnListener: hasOwnHmrListener(config.server.ws),
+      middlewareMode: Boolean(config.server.middlewareMode),
+      appType: config.appType ?? 'spa',
+      configFile,
+    },
+  })
+  // An unknown shape is never trusted to mean "listen": it is treated as a refusal.
+  const reply = new Promise<ViteLauncherCommand>((resolve) =>
+    process.once('message', (message) =>
+      resolve(
+        isViteLauncherCommand(message)
+          ? message
+          : { type: VITE_LAUNCHER_MESSAGES.refuse },
+      ),
+    ),
+  )
+  await factsSent
+  return reply
+}
+
+/** Starts listening, attaches post-listen IPC command handlers, and announces the bound port. */
+async function startListeningAndServe(
+  server: ViteServer,
+  observer: ReturnType<typeof createViteTransformObserver>,
+  shutdown: ReturnType<typeof createShutdownController>,
+  send: (report: ViteLauncherReport) => Promise<void>,
+): Promise<void> {
+  await server.listen()
+  if (shutdown.isRequested()) return
+  // Human output only: readiness comes from the verified `listening` report below, because a project's logLevel can silence the URLs.
+  server.printUrls()
+  // From now on the extension may ask when the dependency optimizer is idle, before it writes its inputs.
+  process.on('message', (message) => {
+    if (isViteLauncherCommand(message))
+      answerListeningCommand(
+        server,
+        message,
+        observer.verifyModuleTransform,
+        send,
+      )
+  })
+  const address = server.httpServer?.address()
+  await send({
+    type: VITE_LAUNCHER_MESSAGES.listening,
+    port:
+      typeof address === 'object' && address !== null && 'port' in address
+        ? Number(address.port)
+        : (server.config.server.port ?? VITE_DEFAULT_PORT),
+  })
+}
+
+/** Sends the masked failure report, closes any active Vite server idempotently, and exits non-zero. */
+async function reportFailureAndExit(
+  error: unknown,
+  phase: ViteLauncherPhase,
+  viteModule: ViteModule | undefined,
+  options: ViteLauncherOptions,
+  launchEnvironment: ReadonlyMap<string, string | undefined>,
+  configFile: string | undefined,
+  shutdown: ReturnType<typeof createShutdownController>,
+  send: (report: ViteLauncherReport) => Promise<void>,
+): Promise<void> {
+  const failure = error instanceof Error ? error : new Error(String(error))
+  const currentServer = shutdown.currentServer()
+  const envValues = loadedEnvValues(
+    viteModule,
+    options,
+    launchEnvironment,
+    currentServer?.config,
+  )
+  const configUnresolved = phase === 'config' && !currentServer
+  const quoted = quotedErrorLine(failure, envValues, configUnresolved)
+  await send({
+    type: VITE_LAUNCHER_MESSAGES.failed,
+    phase,
+    errorName: failure.name,
+    ...quoted,
+    configFile: failedConfigFile(configFile, configUnresolved, options),
+    envValues,
+  })
+  await shutdown.closeOnce()
+  process.exit(1)
+}
+
+/** Exits cleanly after closing any attached Vite server when shutdown was already requested. */
+async function exitIfShutdownRequested(
+  shutdown: ReturnType<typeof createShutdownController>,
+): Promise<boolean> {
+  if (!shutdown.isRequested()) return false
+  await shutdown.closeOnce()
+  process.exit(0)
+  return true
+}
+
+/** Sends one IPC report to the parent and resolves once flushed; never throws on closed IPC or non-serializable values. */
+function sendLauncherReport(report: ViteLauncherReport): Promise<void> {
+  return new Promise((resolve) => {
+    try {
+      if (process.send && process.connected)
+        process.send(report, () => resolve())
+      else resolve()
+    } catch {
+      resolve()
+    }
+  })
+}
+
+/** Handles the post-facts command (`listen` vs refusal/shutdown), closing cleanly on refusal. */
+async function handleFactsCommand(
+  command: ViteLauncherCommand,
+  server: ViteServer,
+  observer: ReturnType<typeof createViteTransformObserver>,
+  shutdown: ReturnType<typeof createShutdownController>,
+  send: (report: ViteLauncherReport) => Promise<void>,
+  onListen: () => void,
+): Promise<void> {
+  // Anything but an explicit listen (including an optimizer command sent too early) is a refusal.
+  if (
+    command.type !== VITE_LAUNCHER_MESSAGES.listen ||
+    shutdown.isRequested()
+  ) {
+    await shutdown.closeOnce()
+    process.exit(0)
+    return
+  }
+  onListen()
+  await startListeningAndServe(server, observer, shutdown, send)
+}
+
 async function run(): Promise<void> {
   // Taken before Vite or the project's config runs: a variable that appears or changes later was set by an env file or by the config, so its value is masked.
   const launchEnvironment: ReadonlyMap<string, string | undefined> = new Map(
     Object.entries(process.env),
   )
-  // The exit that follows a failure report must wait until the channel has flushed it.
-  const send = (report: ViteLauncherReport): Promise<void> =>
-    new Promise((resolve) => {
-      if (process.send) process.send(report, () => resolve())
-      else resolve()
-    })
+  const send = sendLauncherReport
   const options: ViteLauncherOptions = JSON.parse(process.argv[2] ?? '{}')
   let phase: ViteLauncherPhase = 'import'
   let configFile: string | undefined
-  let server: ViteServer | undefined
   let viteModule: ViteModule | undefined
-  const shutdown = (): void => {
-    // Vite removes its transient config files when the server closes; the exit follows either way.
-    const closing = server ? server.close().catch(() => undefined) : undefined
-    void Promise.resolve(closing).finally(() => process.exit(0))
-  }
-  process.once('SIGTERM', shutdown)
-  process.once('disconnect', shutdown)
+  const observer = createViteTransformObserver()
+  const shutdown = createShutdownController()
+  process.once('SIGTERM', shutdown.requestExit)
+  process.once('disconnect', shutdown.requestExit)
   try {
     const vite: ViteModule = await import(pathToFileURL(options.viteEntry).href)
     viteModule = vite
+    observer.setViteVersion(readRuntimeViteVersion(vite))
+    if (await exitIfShutdownRequested(shutdown)) return
     // Sent before the project's config runs: a launcher that dies in project code still leaves the extension the values to mask.
     await send({
       type: VITE_LAUNCHER_MESSAGES.env,
       envValues: loadedEnvValues(vite, options, launchEnvironment),
     })
+    if (await exitIfShutdownRequested(shutdown)) return
     phase = 'config'
-    server = await createLaunchServer(vite, options)
-    const { library } = options
-    const config = server.config
-    configFile = config.configFile
-      ? relative(options.root, config.configFile)
+    shutdown.beginCreateServer()
+    const server = await createLaunchServer(vite, options, observer.plugin)
+    shutdown.attachServer(server)
+    if (await exitIfShutdownRequested(shutdown)) return
+    configFile = server.config.configFile
+      ? relative(options.root, server.config.configFile)
       : undefined
-    const hmr = config.server.hmr
-    const envValues = loadedEnvValues(vite, options, launchEnvironment, config)
-    const factsSent = send({
-      type: VITE_LAUNCHER_MESSAGES.facts,
-      envValues,
-      ...(library
-        ? { libraryBlockers: readLibraryBlockers(config, library.packageName) }
-        : {}),
-      facts: {
-        viteVersion: readRuntimeViteVersion(vite),
-        root: config.root,
-        base: config.base,
-        cacheDir: config.cacheDir,
-        port: config.server.port ?? VITE_DEFAULT_PORT,
-        https: Boolean(config.server.https),
-        origin: config.server.origin,
-        host: config.server.host,
-        hmrOwnListener: hasOwnHmrListener(hmr),
-        wsOwnListener: hasOwnHmrListener(config.server.ws),
-        middlewareMode: Boolean(config.server.middlewareMode),
-        appType: config.appType ?? 'spa',
-        configFile,
-      },
-    })
-    // An unknown shape is never trusted to mean "listen": it is treated as a refusal.
-    const reply = new Promise<ViteLauncherCommand>((resolve) =>
-      process.once('message', (message) =>
-        resolve(
-          isViteLauncherCommand(message)
-            ? message
-            : { type: VITE_LAUNCHER_MESSAGES.refuse },
-        ),
-      ),
+    const command = await exchangeFactsAndAwaitCommand(
+      server,
+      vite,
+      options,
+      launchEnvironment,
+      configFile,
+      send,
     )
-    await factsSent
-    const command = await reply
-    // Anything but an explicit listen (including an optimizer command sent too early) is a refusal.
-    if (command.type !== VITE_LAUNCHER_MESSAGES.listen) {
-      await server.close()
-      process.exit(0)
-    }
-    phase = 'listen'
-    await server.listen()
-    // Human output only: readiness comes from the verified `listening` report below, because a project's logLevel can silence the URLs.
-    server.printUrls()
-    // From now on the extension may ask when the dependency optimizer is idle, before it writes its inputs.
-    const listeningServer = server
-    process.on('message', (message) => {
-      if (isViteLauncherCommand(message))
-        answerListeningCommand(listeningServer, message, send)
-    })
-    const address = server.httpServer?.address()
-    await send({
-      type: VITE_LAUNCHER_MESSAGES.listening,
-      port:
-        typeof address === 'object' && address !== null && 'port' in address
-          ? Number(address.port)
-          : (config.server.port ?? VITE_DEFAULT_PORT),
+    await handleFactsCommand(command, server, observer, shutdown, send, () => {
+      phase = 'listen'
     })
   } catch (error) {
-    const failure = error instanceof Error ? error : new Error(String(error))
-    const envValues = loadedEnvValues(
+    if (await exitIfShutdownRequested(shutdown)) return
+    await reportFailureAndExit(
+      error,
+      phase,
       viteModule,
       options,
       launchEnvironment,
-      server?.config,
+      configFile,
+      shutdown,
+      send,
     )
-    const configUnresolved = phase === 'config' && !server
-    const quoted = quotedErrorLine(failure, envValues, configUnresolved)
-    await send({
-      type: VITE_LAUNCHER_MESSAGES.failed,
-      phase,
-      errorName: failure.name,
-      ...quoted,
-      configFile: failedConfigFile(configFile, configUnresolved, options),
-      envValues,
-    })
-    await server?.close().catch(() => undefined)
-    process.exit(1)
   }
 }
 

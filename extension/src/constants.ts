@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.59 is additive: `vite-dev` accepts standalone `appType: "custom"` servers (`server.middlewareMode: false`, browser stops only unless `apiServer` is declared, verifying HTTP 200 non-empty `text/html` without redirects at `entryPath`, refusing non-HTML or redirected responses with `VITE_UNSUPPORTED` carrying `details.reason: "custom-app-not-html"`, `details.entryPath`, `details.status`, and `details.sideEffects: "unknown"`, and refusing unknown `appType` values) and seals unmodified direct plain-JS modules (`.js`, `.mjs`, `.cjs` in both app source and unpacked workspace libraries where the served real file equals the stop file) whose Vite synthetic identity source map differs from disk exclusively in single-line ESM module specifier rewrites verified by the owned Vite launcher's pre-`vite:import-analysis` AST observer and complete identity `mappings` check (refusing changed specifiers from the stop line through the end of its citation, keeping packed libraries and built modules strict exact-match, adding `details.cause: "unverified-transform"` for unverified direct raw-JS library transforms, aligning `?import` cache-busting query policy, and filtering comment-interior boundary mappings).
  * 1.58 is additive: `vite-dev` widens supported Vite majors from 8 only to 6, 7, and 8 (`supportedMajors: [6, 7, 8]` beside `supportedMajor: 8` on readiness) and supports `vite-plus` (`vp dev` scripts, `@voidzero-dev/vite-plus-core` using validated `bundledVersions.vite` for effective Vite major/version, and repository-contained `vite-plus` Vite resolution with command-aware precedence); `node-test` (`vitest-node`) resolves repository-owned Vitest (`>= 4`) bundled through `node_modules/vite-plus` (`vp test`) and recognizes `vite-plus/test` as a Vitest test-runner module alongside `vitest` (while keeping `node-native` refusals and `static-page` non-exclusion for tooling-only `vite-plus` packages).
  * 1.57 is additive: `chrome-extension` supports Chrome MV3 `content_scripts` for both `chrome-mv3-unpacked` and `wxt-build` (`surface: { kind: "content-script", pagePath? }` served on an ephemeral loopback host page, `context: "content-script"` stops with top-frame isolated-world attribution and WXT source maps, `{ kind: "reload" }` actions, open Shadow DOM piercing for clicks/inputs/text observation, conditional dual-attach extension-origin `manifest.json` helper for cross-origin `service-worker` stops, TZ2 storage observation through a shared helper lease, `content_scripts[].matches` included in `acknowledgedPermissions`, explicit refusal of `world: "MAIN"` and `all_frames: true`, and Extension history header format 3 with `documentGeneration` tracking across reloads).
  * 1.56 is additive: `node-script` accepts explicit `loader: "bun"` (requiring Bun 1.5.0+, using a temporary CDP `0:0` entry gate with an isolated ESM preload `bunScriptBootstrap.mjs`, `on Bun` confirmation dialog, optional bounded CLI `args`, explicit refusal of combining `library` with `loader: "bun"`, and history header format 4 while keeping legacy formats 1–3 strictly `tsx`/`node`); `node-server.started` exposes `scriptArgCount` when non-empty.
@@ -63,7 +64,10 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.58'
+export const API_VERSION = '1.59'
+
+/** The API that first supports standalone `appType: "custom"` HTML servers and launcher-verified direct plain-JS import-rewrite sealing in `vite-dev` (Cycle 0188). */
+export const VITE_CUSTOM_APP_TYPE_MINIMUM_API = '1.59'
 
 /** The API that first supports Vite 6–8 and `vite-plus` (`vp dev` / `vp test`, Cycle 0187). */
 export const VITE_PLUS_MINIMUM_API = '1.58'
@@ -481,7 +485,7 @@ export const NEXT_PACKAGE_ROOT_ENVELOPE_SENTENCE =
  */
 export const NEXT_APP_SELECTION_RULE =
   "Choose the Next app the question is about: the repository root only when the next-dev-webpack readiness reports rootIsApp true (the root package.json names next and the root has a route folder), otherwise the packages entry the question is about, started only when that entry is ready, in a version 3 configuration that declares its packageRoot (API 1.18 or later); a node_modules/next at the root alone (a hoisted install) never makes the root the choice. When packagesTruncated is true and the app the question names is not listed, declare packageRoot from the repository's files; the start checks it."
-export const EXTENSION_VERSION = '0.2.186'
+export const EXTENSION_VERSION = '0.2.187'
 export const CONFIGURED_MINIMUM_EXTENSION_VERSION = '0.2.0'
 export const NODE_TEST_MINIMUM_EXTENSION_VERSION = '0.2.12'
 export const LOOPBACK_ADDRESS = '127.0.0.1'
@@ -4609,7 +4613,23 @@ export const VITE_LAUNCHER_MESSAGES = {
   libraryModules: 'vite-library-modules',
   /** Report answering {@link VITE_LAUNCHER_MESSAGES.libraryModules}: the library's modules, whether an optimized dependency holds the library, and the bound that ended the walk. */
   libraryModulesResult: 'vite-library-modules-result',
+  /** Command after listening: asks the launcher whether one direct plain-JS module's served text differs from disk exclusively in `vite:import-analysis` ESM specifier rewrites. */
+  moduleTransformEvidence: 'vite-module-transform-evidence',
+  /** Report answering {@link VITE_LAUNCHER_MESSAGES.moduleTransformEvidence}: verification verdict and changed 1-based specifier line numbers. */
+  moduleTransformEvidenceResult: 'vite-module-transform-evidence-result',
 } as const
+
+/** Plain JavaScript extensions eligible for launcher-verified `vite:import-analysis` specifier-rewrite sealing when served directly from disk without transpilation. */
+export const VITE_RAW_JS_EXTENSIONS: readonly string[] = ['.js', '.mjs', '.cjs']
+
+/** Maximum distinct plain-JS modules cached by the launcher's pre-`vite:import-analysis` observer per Vite server process. */
+export const VITE_OBSERVED_MODULE_LIMIT_COUNT = 512
+
+/** Maximum total UTF-8 bytes retained by the launcher's pre-`vite:import-analysis` observer cache. */
+export const VITE_OBSERVED_MODULE_LIMIT_BYTES = 32 * 1024 * 1024
+
+/** Timeout in milliseconds for one launcher IPC query verifying a direct plain-JS import-specifier rewrite. */
+export const VITE_TRANSFORM_EVIDENCE_TIMEOUT_MS = 10_000
 
 /** The most modules one walk of Vite's client module graph visits before it ends with the `modules` bound (a library stop is then refused, never guessed). */
 export const VITE_LIBRARY_WALK_MODULE_LIMIT_COUNT = 500

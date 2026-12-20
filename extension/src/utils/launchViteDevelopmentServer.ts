@@ -183,7 +183,8 @@ function isViteLauncherMessage(message: unknown): boolean {
     type === VITE_LAUNCHER_MESSAGES.failed ||
     type === VITE_LAUNCHER_MESSAGES.listening ||
     type === VITE_LAUNCHER_MESSAGES.optimizerIdle ||
-    type === VITE_LAUNCHER_MESSAGES.libraryModulesResult
+    type === VITE_LAUNCHER_MESSAGES.libraryModulesResult ||
+    type === VITE_LAUNCHER_MESSAGES.moduleTransformEvidenceResult
   )
 }
 
@@ -355,6 +356,7 @@ function spawnViteLauncher(
   maskedValues: readonly string[],
   timestampFilesBefore: ReadonlySet<string>,
   isNestedApp: boolean,
+  requireHtmlEntry: () => boolean,
 ): DevelopmentApp {
   try {
     return launchDevelopmentServer(
@@ -371,6 +373,7 @@ function spawnViteLauncher(
         maskHoldback: () => longestMaskedLength(maskedValues),
         acceptMessage: isViteLauncherMessage,
         name: 'Vite',
+        requireHtmlEntry,
         afterClose: () =>
           removeNewViteTimestampFiles(
             request.workspace,
@@ -414,6 +417,7 @@ export async function launchViteDevelopmentServer(
   app: DevelopmentApp
   port: number
   viteVersion: string
+  customAppType: boolean
   maskText: (text: string) => string
   maskModuleText: (text: string) => string
 }> {
@@ -445,6 +449,7 @@ export async function launchViteDevelopmentServer(
     library: request.viteLibrary,
   }
   request.onStep(VITE_SETUP_STEPS.resolvingConfig)
+  let isCustomAppType = false
   const app = spawnViteLauncher(
     request,
     launcherPath,
@@ -454,6 +459,7 @@ export async function launchViteDevelopmentServer(
     maskedValues,
     timestampFilesBefore,
     isNestedApp,
+    () => isCustomAppType,
   )
   request.onApp(app)
   const context = `Vite ${installation.version}, mode ${script.mode ?? 'development'}`
@@ -495,6 +501,7 @@ export async function launchViteDevelopmentServer(
     )
   addMaskedValues(first.envValues)
   const { facts } = first
+  isCustomAppType = facts.appType === 'custom'
   const unsupported = await assessViteSettings(
     facts,
     request.workspace,
@@ -558,6 +565,7 @@ export async function launchViteDevelopmentServer(
       installation,
       mask,
     ),
+    customAppType: isCustomAppType,
     maskText: mask,
     maskModuleText: (text) => maskEnvValues(text, maskedValues),
   }

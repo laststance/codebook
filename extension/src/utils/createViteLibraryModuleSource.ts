@@ -9,10 +9,13 @@ import {
 import { viteRefusal } from '../viteRefusals'
 
 import { extractModuleScriptSources } from './extractModuleScriptSources'
+import { isHtmlContentType } from './isHtmlContentType'
 import { ownedModuleUrl } from './ownedModuleUrl'
 import { readCappedBody } from './readCappedBody'
 import { fetchServedModule } from './readViteServedModule'
+import { redactSecretText } from './redactSecretText'
 import type { ViteLibraryModuleSource } from './selectViteLibraryCandidate'
+import { formatReportedContentType } from './verifyCustomHtmlEntry'
 import type { ViteLibraryModules } from './viteLibraryModules'
 
 /** Thrown by a library module read when the modules fetched for one generation pass the byte bound; the seal words it as `library-build-unmapped` with cause `bound`. */
@@ -31,6 +34,8 @@ type ViteLibraryModuleSourceRequest = Readonly<{
     entries: string[],
     libraryFolder: string,
   ) => Promise<ViteLibraryModules>
+  /** Masks run-learned `.env` and secret values before echoing a non-HTML `Content-Type` header in a refusal. */
+  mask?: (text: string) => string
   signal: AbortSignal
 }>
 
@@ -46,6 +51,7 @@ type ViteLibraryModuleSourceRequest = Readonly<{
 async function fetchEntryPage(
   url: string,
   signal: AbortSignal,
+  mask: (text: string) => string,
 ): Promise<string> {
   const refuse = (problem: string): never => {
     throw viteRefusal(
@@ -70,17 +76,35 @@ async function fetchEntryPage(
     response.status >= HTTP_REDIRECT_STATUS_MIN &&
     response.status < HTTP_REDIRECT_STATUS_END
   ) {
-    await response.body?.cancel()
+    await response.body?.cancel().catch(() => undefined)
     return refuse(`it redirects (status ${response.status})`)
   }
-  if (!response.ok) {
-    await response.body?.cancel()
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => undefined)
     return refuse(`it answered status ${response.status}`)
+  }
+  const contentType = response.headers.get('content-type')
+  if (!isHtmlContentType(contentType)) {
+    await response.body?.cancel().catch(() => undefined)
+    return refuse(
+      `content-type was ${formatReportedContentType(contentType, mask)}, not text/html`,
+    )
   }
   const html = await readCappedBody(
     response,
     VITE_ENTRY_PAGE_LIMIT_BYTES,
-  ).catch(() => refuse('it is not valid UTF-8'))
+  ).catch((error: unknown) => {
+    signal.throwIfAborted()
+    if (
+      error instanceof TypeError &&
+      'code' in error &&
+      (error as { code?: unknown }).code === 'ERR_ENCODING_INVALID_ENCODED_DATA'
+    )
+      return refuse('it is not valid UTF-8')
+    return refuse(
+      `the server stopped answering while sending the entry page (${error instanceof Error ? error.name : 'error'})`,
+    )
+  })
   return html ?? refuse(`it exceeds ${VITE_ENTRY_PAGE_LIMIT_BYTES} bytes`)
 }
 
@@ -100,9 +124,10 @@ export function createViteLibraryModuleSource(
   let walk: Promise<ViteLibraryModules> | undefined
   const texts = new Map<string, Promise<string>>()
   let fetchedBytes = 0
+  const mask = request.mask ?? redactSecretText
   const list = async (): Promise<ViteLibraryModules> => {
     const entryUrl = `${request.ownedOrigin}${request.entryPath}`
-    const html = await fetchEntryPage(entryUrl, request.signal)
+    const html = await fetchEntryPage(entryUrl, request.signal, mask)
     const entries = extractModuleScriptSources(html, entryUrl)
     // The launcher refuses a longer command and the walk would only time out, so the bound is answered here.
     if (entries.length > VITE_LIBRARY_WALK_ENTRY_LIMIT_COUNT)
