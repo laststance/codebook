@@ -204,10 +204,9 @@ async function installationIn(
     return probeVitestEntryAt(root, absolute, fallback)
   }
   const direct = await probeVitestEntryAt(root, absolute, 'vitest')
-  if (direct?.installation.state === 'usable') return direct
-  const viaVitePlus = await probeVitestEntryAt(root, absolute, 'vite-plus')
-  if (viaVitePlus?.installation.state === 'usable') return viaVitePlus
-  return direct ?? viaVitePlus
+  // Match requireOwnedVitest: an existing direct node_modules/vitest wins over vite-plus even when unusable.
+  if (direct !== undefined) return direct
+  return probeVitestEntryAt(root, absolute, 'vite-plus')
 }
 
 /**

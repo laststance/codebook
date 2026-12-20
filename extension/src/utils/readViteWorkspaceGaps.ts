@@ -488,18 +488,16 @@ function combineWorkspaceReading(
  * const { gaps } = await readViteWorkspaceGaps('/repo', async () => 'v24.22.1', true)
  */
 /**
- * Checks whether a root workspace declaring only `vite-plus` (without direct `vite`) and running `vp dev` lacks a root `index.html`, keeping `codebook_status` (`rootIsApp: false`) and `assessViteWorkspace` aligned against ambiguous monorepo root delegation.
+ * Checks whether a root workspace declaring only `vite-plus` (without direct `vite`) lacks a root `index.html`, keeping `codebook_status` (`rootIsApp: false`) and `assessViteWorkspace` aligned against ambiguous monorepo root delegation.
  * Called by {@link readViteWorkspaceGaps}.
  */
 async function readRootVpAppGap(
   workspace: string,
   repositoryRoot: string | undefined,
   manifest: PackageManifestReading,
-  preferVitePlus: boolean,
 ): Promise<ViteWorkspaceGap | undefined> {
   if (
     repositoryRoot !== undefined ||
-    !preferVitePlus ||
     'problem' in manifest ||
     !manifestDeclaresPackage(manifest.rawManifest, VITE_PLUS_PACKAGE_NAME) ||
     manifestDeclaresPackage(manifest.rawManifest, 'vite')
@@ -556,12 +554,7 @@ export async function readViteWorkspaceGaps(
   const scripts = readScriptGaps(workspace, manifest)
   facts.devScript = scripts.devScript
   const rootVpGap = scripts.ready
-    ? await readRootVpAppGap(
-        workspace,
-        repositoryRoot,
-        manifest,
-        preferVitePlus,
-      )
+    ? await readRootVpAppGap(workspace, repositoryRoot, manifest)
     : undefined
   const allEarlierGaps = rootVpGap ? [...earlierGaps, rootVpGap] : earlierGaps
   return combineWorkspaceReading(facts, installation, allEarlierGaps, scripts)

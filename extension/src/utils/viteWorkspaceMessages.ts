@@ -14,9 +14,9 @@ export const VITE_NOT_INSTALLED_MESSAGE =
 export const VITE_PLUS_NOT_INSTALLED_MESSAGE =
   'Install the workspace dependencies, including vite-plus (or vite aliased to @voidzero-dev/vite-plus-core), before using vite-dev with vp dev.'
 
-/** The sentence for a `vite-plus`-only repository root whose `dev` script runs `vp dev` without a root `index.html`. */
+/** The sentence for a `vite-plus`-only repository root (without direct `vite`) that lacks a root `index.html`. */
 export const VITE_PLUS_ROOT_NEEDS_INDEX_HTML_MESSAGE =
-  'The repository root declares vite-plus with a vp dev script, but has no index.html. Declare packageRoot for the nested Vite app folder, or add index.html at the root.'
+  'The repository root declares vite-plus without vite, but has no index.html. Declare packageRoot for the nested Vite app folder, or add index.html at the root.'
 
 /** The sentence for a nested app whose nearest `node_modules/vite` resolves outside the repository or is a link that cannot be followed (decision D7); it names no path. */
 export const VITE_OUTSIDE_REPOSITORY_MESSAGE =

@@ -50,6 +50,7 @@ import {
   readVitestPrerequisite,
   readVitestViaVitePlusPrerequisite,
 } from '../utils/readVitestPrerequisite'
+import { readViteWorkspaceGaps } from '../utils/readViteWorkspaceGaps'
 import { requireOwnedVitest } from '../utils/requireOwnedVitest'
 import { resolveViteInstallation } from '../utils/resolveViteInstallation'
 import { resolveVitePackage } from '../utils/resolveVitePackage'
@@ -1770,4 +1771,68 @@ test('API 1.58 constants, help, MCP instructions, error recovery, README, and bu
   assert.ok(skillEntry.includes('metadata:\n  version: "1.1.3"\n'))
   assert.ok(browserRef.includes('Vite 6, 7 or 8 and `vite-plus` (`vp dev`'))
   assert.ok(testRef.includes("'vite-plus/test'"))
+})
+
+// Value: protects=a vite-plus-only monorepo root lacking index.html is refused even when scripts.dev runs vite and direct node_modules/vite is hoisted on disk; fails_when=readRootVpAppGap skips checking index.html when preferVitePlus is false; no_claim=spawning Vite
+test('refuses a vite-plus-only root without index.html even when scripts.dev runs vite with hoisted node_modules/vite', async (context) => {
+  // Arrange
+  const root = await makeFolder(context)
+  await put(
+    join(root, 'package.json'),
+    JSON.stringify({
+      name: 'vp-monorepo-root-vite-script',
+      private: true,
+      devDependencies: { 'vite-plus': '1.11.0' },
+      scripts: { dev: 'vite' },
+    }),
+  )
+  await installVitePackage(join(root, 'node_modules/vite'), {
+    version: '7.3.8',
+    enginesNode: '>=20.19.0',
+  })
+
+  // Act
+  const reading = await readViteWorkspaceGaps(
+    root,
+    async () => 'v24.22.1',
+    true,
+  )
+
+  // Assert
+  assert.equal(reading.ready, false)
+  assert.equal(reading.gaps[0]?.code, 'VITE_UNSUPPORTED')
+  assert.match(reading.gaps[0]?.message ?? '', /has no index\.html/)
+})
+
+// Value: protects=codebook_status vitestSearch aligns with requireOwnedVitest when a manifest declares neither vitest nor vite-plus and holds both stale node_modules/vitest and usable node_modules/vite-plus; fails_when=searchRepositoryVitest reports usable while requireOwnedVitest refuses too-old; no_claim=spawning Vitest
+test('searchRepositoryVitest reports unusable direct vitest instead of falling through to vite-plus when manifest declares neither', async (context) => {
+  // Arrange
+  const root = await makeFolder(context)
+  await put(
+    join(root, 'package.json'),
+    JSON.stringify({ name: 'mixed-undeclared-vitest' }),
+  )
+  await put(
+    join(root, 'node_modules/vitest/package.json'),
+    JSON.stringify({ name: 'vitest', version: '3.2.4' }),
+  )
+  await put(join(root, 'node_modules/vitest/vitest.mjs'), 'export {}\n')
+  await installPnpmVitePlus(root, root, { vitestVersion: '5.1.2' })
+  const testFile = join(root, 'src/a.test.ts')
+  await put(testFile, "import { test } from 'vitest'\ntest('x', () => {})\n")
+
+  // Act
+  const search = await searchRepositoryVitest(root)
+  const refusal = await expectStudyError(
+    requireOwnedVitest(root, root, testFile),
+  )
+
+  // Assert
+  assert.equal(search.vitestSearch, 'unusable')
+  assert.ok(
+    search.vitestSearch === 'unusable' &&
+      search.missing.includes('./node_modules/vitest, is 3.2.4'),
+  )
+  assert.equal(refusal.code, 'PREREQUISITE_MISSING')
+  assert.match(refusal.message, /is 3\.2\.4/)
 })
