@@ -26,14 +26,17 @@ const CONNECTION_LIKE_MATERIAL =
   /\b(?:Authorization\s*:|Bearer\s+\S+|(?:Set-)?Cookie[ \t]*:[ \t]*\S|https?:\/\/(?:127\.0\.0\.1|localhost)\b|wss?:\/\/[A-Za-z0-9[]|[a-f0-9]{64}\b)|\[::1\]/i
 /** The placeholder the setup replaces with this installation's publisher path, whose folder holds the references; a copy of an entry without it names no folder. */
 const PUBLISHER_PLACEHOLDER = '{{CODEBOOK_PUBLISHER_PATH}}'
-/** Any setup placeholder (upper-case name in double braces); only the entry is copied and filled in, so one in a reference would reach the chat unfilled. Other double braces, such as JSX's `style={{ … }}`, are text. */
+/** Any setup placeholder (upper-case name in double braces); only `SKILL.md` may hold {@link PUBLISHER_PLACEHOLDER}, and references may hold none, because an unknown placeholder would reach the chat unfilled. Other double braces, such as JSX's `style={{ … }}`, are text. */
 const SETUP_PLACEHOLDER = /\{\{[A-Z][A-Z0-9_]*\}\}/
+/** Global variant of {@link SETUP_PLACEHOLDER} for auditing every placeholder token in `SKILL.md`. */
+const SETUP_PLACEHOLDER_ALL = /\{\{[A-Z][A-Z0-9_]*\}\}/g
 /** Every refusal of the skill check, by kind: a fixed sentence that {@link requireSkillFile} ends with the file's path, so no refusal can carry text read from a file. */
 const SKILL_FILE_REFUSALS = Object.freeze({
   missingEntry: 'Missing package file',
   entryFrontMatter: 'Missing canonical versioned codebook skill',
   entryOverLimit: `Bundled skill entry is over ${SKILL_ENTRY_MAX_BYTES} bytes`,
   entryWithoutPublisherPlaceholder: `Bundled skill entry holds no setup placeholder ${PUBLISHER_PLACEHOLDER}, so a setup copy would name no skill folder`,
+  entryUnknownPlaceholder: `Bundled skill entry holds an unknown setup placeholder other than ${PUBLISHER_PLACEHOLDER}`,
   connectionMaterial:
     'Bundled skill contains connection-like or temporary identity material',
   looseReference: `Bundled skill entry writes ${REFERENCE_FOLDER} other than at the start of a backticked reference name`,
@@ -110,11 +113,20 @@ export function verifyBundledSkillFiles(entries) {
     SKILL_ENTRY,
     'connectionMaterial',
   )
-  // Without the placeholder, every setup copy (Cursor, Devin Desktop, Claude Code, Antigravity) names no folder that holds the references.
+  // Without the placeholder, every setup copy (Cursor, Devin Desktop, Claude Code, Antigravity) names no Wiki publisher path.
   requireSkillFile(
     entry.includes(PUBLISHER_PLACEHOLDER),
     SKILL_ENTRY,
     'entryWithoutPublisherPlaceholder',
+  )
+  // Setup substitutes only PUBLISHER_PLACEHOLDER in SKILL.md; any other uppercase double-brace placeholder would reach chat unfilled.
+  const entryPlaceholders = entry.match(SETUP_PLACEHOLDER_ALL) ?? []
+  requireSkillFile(
+    entryPlaceholders.every(
+      (placeholder) => placeholder === PUBLISHER_PLACEHOLDER,
+    ),
+    SKILL_ENTRY,
+    'entryUnknownPlaceholder',
   )
   const packaged = new Map()
   for (const [name, content] of entries) {

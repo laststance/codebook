@@ -1,0 +1,1524 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import * as fileSystem from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import * as constants from '../constants'
+import type * as CursorSkillModule from '../cursorSkillDeployment'
+import {
+  deployAntigravitySkill,
+  deployClaudeSkill,
+  deployCursorSkill,
+  deployDevinSkill,
+  removeManagedAntigravitySkill,
+  removeManagedClaudeSkill,
+  removeManagedCursorSkill,
+  removeManagedDevinSkill,
+  SKILL_REFERENCE_MAX_BYTES,
+  verifiedManagedSkillWikiDocumentPaths,
+  verifyManagedClaudeSkill,
+  verifyManagedCursorSkill,
+  type SkillDeploymentOptions,
+} from '../cursorSkillDeployment'
+import { isWikiUpdateSign } from '../utils/isWikiUpdateSign'
+import {
+  REFERENCES_RECEIPT_FILENAME,
+  serializedRecordBytes,
+  SKILL_ENTRY_RELATIVE_PATH,
+  type PendingRemovalV2,
+  type PendingSkillV2,
+  type SkillReferencesReceipt,
+} from '../utils/skillReferenceRecords'
+import { thrownMessage } from '../utils/thrownMessage'
+
+import { loadModule } from './utils/loadModule'
+import { removeTestFolder } from './utils/removeTestFolder'
+import { writeSkillReferences } from './utils/writeSkillReferences'
+
+const PUBLISHER_MARKER = '{{CODEBOOK_PUBLISHER_PATH}}'
+const INITIAL_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.1.5"\n---\n\nUse codebook_status first. Publish with node ${PUBLISHER_MARKER}.\n`
+const NEXT_SKILL = `---\nname: codebook\ndescription: Explain a current study.\nmetadata:\n  version: "1.1.6"\n---\n\nUse current state first. Publish with node ${PUBLISHER_MARKER}.\n`
+const REFERENCE_FILES = [
+  'references/browser-and-server-runs.md',
+  'references/test-extension-script-runs.md',
+  'references/deepwiki.md',
+] as const
+const POSIX_ONLY = { skip: process.platform === 'win32' }
+
+/** Returns the lowercase SHA-256 hex digest of a buffer or UTF-8 string. */
+function sha256(content: Buffer | string): string {
+  return createHash('sha256').update(content).digest('hex')
+}
+
+/** Creates an isolated extension, storage, and home fixture for sibling-reference lifecycle tests. */
+async function createFixture(context: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'codebook-sibling-refs-'))
+  context.after(() => removeTestFolder(root))
+  const extensionPath = join(root, 'extension')
+  const storageRoot = join(root, 'storage')
+  const homeRoot = join(root, 'home')
+  const sourceDirectory = join(extensionPath, 'skills', 'codebook')
+  const publisherPath = join(sourceDirectory, 'publish-wiki.mjs')
+  await mkdir(sourceDirectory, { recursive: true })
+  await mkdir(storageRoot, { recursive: true })
+  await mkdir(homeRoot, { recursive: true })
+  await writeFile(join(sourceDirectory, 'SKILL.md'), INITIAL_SKILL, 'utf8')
+  await writeFile(publisherPath, '// wiki publisher\n', 'utf8')
+  await writeSkillReferences(sourceDirectory)
+  return {
+    root,
+    extensionPath,
+    storageRoot,
+    homeRoot,
+    sourceDirectory,
+    sourcePath: join(sourceDirectory, 'SKILL.md'),
+    publisherPath,
+    cursorSkillDir: join(homeRoot, '.cursor', 'skills', 'codebook'),
+    cursorTargetPath: join(
+      homeRoot,
+      '.cursor',
+      'skills',
+      'codebook',
+      'SKILL.md',
+    ),
+    cursorStorageDir: join(storageRoot, 'cursor-skill'),
+    claudeSkillDir: join(homeRoot, '.claude', 'skills', 'codebook'),
+    claudeTargetPath: join(
+      homeRoot,
+      '.claude',
+      'skills',
+      'codebook',
+      'SKILL.md',
+    ),
+    initialCopy: INITIAL_SKILL.replaceAll(PUBLISHER_MARKER, publisherPath),
+    nextCopy: NEXT_SKILL.replaceAll(PUBLISHER_MARKER, publisherPath),
+  }
+}
+
+/** Loads compiled `cursorSkillDeployment.js` (and sibling transaction modules in the same context) with optional filesystem/constants mocks. */
+async function loadSkillDeployment(overrides: {
+  fs?: Partial<typeof fileSystem>
+  constants?: Record<string, unknown>
+}): Promise<typeof CursorSkillModule> {
+  const mocks: Record<string, unknown> = {}
+  const sameContext: Record<string, string> = {}
+  if (overrides.fs)
+    mocks['node:fs/promises'] = { ...fileSystem, ...overrides.fs }
+  if (overrides.constants) {
+    const mergedConstants = { ...constants, ...overrides.constants }
+    mocks['./constants'] = mergedConstants
+    mocks['../constants'] = mergedConstants
+  }
+  if (overrides.fs || overrides.constants) {
+    const setupPath = resolve(__dirname, '../utils/skillReferenceSetup.js')
+    const removalPath = resolve(__dirname, '../utils/skillReferenceRemoval.js')
+    const helpersPath = resolve(__dirname, '../utils/skillReferenceHelpers.js')
+    const atomicWritePath = resolve(__dirname, '../utils/atomicPrivateWrite.js')
+    const atomicBytesPath = resolve(__dirname, '../utils/atomicPrivateBytes.js')
+    sameContext['./utils/skillReferenceSetup'] = setupPath
+    sameContext['./utils/skillReferenceRemoval'] = removalPath
+    sameContext['./utils/skillReferenceHelpers'] = helpersPath
+    sameContext['./skillReferenceHelpers'] = helpersPath
+    sameContext['./utils/atomicPrivateWrite'] = atomicWritePath
+    sameContext['./atomicPrivateWrite'] = atomicWritePath
+    sameContext['./atomicPrivateBytes'] = atomicBytesPath
+  }
+  return loadModule<typeof CursorSkillModule>(
+    resolve(__dirname, '../cursorSkillDeployment.js'),
+    mocks,
+    {},
+    sameContext,
+  )
+}
+
+/** Creates an fs mock that simulates an abrupt SIGKILL crash once any trigger fires, refusing every subsequent fs call in that process so no in-process rollback runs and the exact crash state remains on disk for recovery. */
+function crashableFs(triggers: {
+  onLink?: (existingPath: string, newPath: string) => boolean
+  onRename?: (oldPath: string, newPath: string) => boolean
+  onUnlink?: (target: string) => boolean
+}): Partial<typeof fileSystem> {
+  let dead = false
+  const crashError = () => new Error('SIMULATED_SIGKILL')
+  const guard = (): void => {
+    if (dead) throw crashError()
+  }
+  const lstatMock: typeof fileSystem.lstat = ((
+    target: Parameters<typeof fileSystem.lstat>[0],
+    options?: Parameters<typeof fileSystem.lstat>[1],
+  ) => {
+    guard()
+    return fileSystem.lstat(target, options)
+  }) as typeof fileSystem.lstat
+  const mkdirMock: typeof fileSystem.mkdir = ((
+    target: Parameters<typeof fileSystem.mkdir>[0],
+    options?: Parameters<typeof fileSystem.mkdir>[1],
+  ) => {
+    guard()
+    return fileSystem.mkdir(target, options)
+  }) as typeof fileSystem.mkdir
+  return {
+    async link(existingPath, newPath): Promise<void> {
+      guard()
+      if (triggers.onLink?.(String(existingPath), String(newPath))) {
+        dead = true
+        throw crashError()
+      }
+      return fileSystem.link(existingPath, newPath)
+    },
+    async rename(oldPath, newPath): Promise<void> {
+      guard()
+      if (triggers.onRename?.(String(oldPath), String(newPath))) {
+        dead = true
+        throw crashError()
+      }
+      return fileSystem.rename(oldPath, newPath)
+    },
+    async unlink(target): Promise<void> {
+      guard()
+      if (triggers.onUnlink?.(String(target))) {
+        dead = true
+        throw crashError()
+      }
+      return fileSystem.unlink(target)
+    },
+    lstat: lstatMock,
+    async rmdir(target): Promise<void> {
+      guard()
+      return fileSystem.rmdir(target)
+    },
+    mkdir: mkdirMock,
+    async open(target, flags, mode) {
+      guard()
+      return fileSystem.open(target, flags, mode)
+    },
+  }
+}
+
+/** Builds a POSIX path with an exact byte length using segments no longer than 254 bytes. */
+function syntheticPathOfBytes(prefix: string, targetBytes: number): string {
+  let result = prefix
+  while (targetBytes - Buffer.byteLength(result) > 256)
+    result = `${result}/${'d'.repeat(254)}`
+  const remaining = targetBytes - Buffer.byteLength(result) - 1
+  return `${result}/${'e'.repeat(remaining)}`
+}
+
+// Value: protects=all four managed user-skill hosts (Claude Code, Cursor, Devin Desktop, Antigravity) deploy byte-exact sibling references alongside SKILL.md with a separate references-receipt.json and clean up every managed file on removal while keeping unrelated user files; fails_when=any host misses sibling references, mutates reference bytes, or deletes an unrelated user file; why_new=Cycle 0189 (#476); seam=real filesystem across all 4 host entrypoints
+test('all four managed user-skill hosts deploy byte-exact sibling references with matching transactionId receipts and preserve unrelated files on removal', async (context) => {
+  // Arrange
+  const paths = await createFixture(context)
+  const hosts = [
+    {
+      name: 'claude',
+      skillDir: join(paths.homeRoot, '.claude', 'skills', 'codebook'),
+      storageDir: join(paths.storageRoot, 'claude-skill'),
+      deploy: () =>
+        deployClaudeSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+        ),
+      remove: () => removeManagedClaudeSkill(paths.storageRoot, paths.homeRoot),
+    },
+    {
+      name: 'cursor',
+      skillDir: join(paths.homeRoot, '.cursor', 'skills', 'codebook'),
+      storageDir: join(paths.storageRoot, 'cursor-skill'),
+      deploy: () =>
+        deployCursorSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+        ),
+      remove: () => removeManagedCursorSkill(paths.storageRoot, paths.homeRoot),
+    },
+    {
+      name: 'devin',
+      skillDir: join(paths.homeRoot, '.config', 'devin', 'skills', 'codebook'),
+      storageDir: join(paths.storageRoot, 'devin-skill'),
+      deploy: () =>
+        deployDevinSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+        ),
+      remove: () => removeManagedDevinSkill(paths.storageRoot, paths.homeRoot),
+    },
+    {
+      name: 'antigravity',
+      skillDir: join(paths.homeRoot, '.gemini', 'config', 'skills', 'codebook'),
+      storageDir: join(paths.storageRoot, 'antigravity-skill'),
+      deploy: () =>
+        deployAntigravitySkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+        ),
+      remove: () =>
+        removeManagedAntigravitySkill(paths.storageRoot, paths.homeRoot),
+    },
+  ] as const
+
+  for (const host of hosts) {
+    // Act: install
+    const installed = await host.deploy()
+    assert.equal(installed.status, 'installed', `${host.name} should install`)
+
+    // Assert: SKILL.md and all 3 references match packaged bytes exactly and share transactionId
+    assert.equal(
+      await readFile(join(host.skillDir, 'SKILL.md'), 'utf8'),
+      paths.initialCopy,
+    )
+    for (const rel of REFERENCE_FILES) {
+      const packaged = await readFile(join(paths.sourceDirectory, rel))
+      const deployed = await readFile(join(host.skillDir, rel))
+      assert.deepEqual(
+        deployed,
+        packaged,
+        `${host.name} ${rel} must be byte-identical to VSIX`,
+      )
+    }
+    const receipt = JSON.parse(
+      await readFile(join(host.storageDir, 'receipt.json'), 'utf8'),
+    )
+    const refsReceipt = JSON.parse(
+      await readFile(
+        join(host.storageDir, REFERENCES_RECEIPT_FILENAME),
+        'utf8',
+      ),
+    )
+    assert.equal(receipt.schemaVersion, 1)
+    assert.equal(refsReceipt.schemaVersion, 1)
+    assert.equal(refsReceipt.installed, true)
+    assert.equal(refsReceipt.transactionId, receipt.transactionId)
+    assert.deepEqual(
+      refsReceipt.files.map((entry: { path: string }) => entry.path),
+      [...REFERENCE_FILES],
+    )
+
+    // Act: place an unrelated user note inside references/, then remove managed skill
+    const userNotePath = join(host.skillDir, 'references', 'user-note.md')
+    await writeFile(userNotePath, 'keep my personal note\n', 'utf8')
+    const removed = await host.remove()
+
+    // Assert: managed files removed, unrelated user note preserved
+    assert.equal(removed.status, 'removed', `${host.name} should remove`)
+    await assert.rejects(lstat(join(host.skillDir, 'SKILL.md')), {
+      code: 'ENOENT',
+    })
+    for (const rel of REFERENCE_FILES) {
+      await assert.rejects(lstat(join(host.skillDir, rel)), { code: 'ENOENT' })
+    }
+    assert.equal(
+      await readFile(userNotePath, 'utf8'),
+      'keep my personal note\n',
+    )
+    await unlink(userNotePath)
+  }
+})
+
+// Value: protects=0.2.187 legacy upgrades and sequential 0.2.187 downgrade/removal interoperability; fails_when=upgrading from a SKILL.md-only 0.2.187 receipt fails, or a sequential 0.2.187 removal rewriting receipt.json strips reference ownership and blocks 0.2.188 removal or re-setup; why_new=Cycle 0189 Codex [P1] #1 and #2; seam=real filesystem with 0.2.187-shape receipts and schemaVersion 1/2 journals
+test('upgrades a 0.2.187 SKILL.md-only receipt and preserves reference ownership across a sequential 0.2.187 downgrade removal', async (context) => {
+  // Arrange: simulate an existing 0.2.187 installation (SKILL.md only, no references/, no references-receipt.json)
+  const paths = await createFixture(context)
+  await mkdir(paths.cursorSkillDir, { recursive: true })
+  await writeFile(paths.cursorTargetPath, paths.initialCopy, 'utf8')
+  const legacyStat = await lstat(paths.cursorTargetPath, { bigint: true })
+  await mkdir(paths.cursorStorageDir, { recursive: true })
+  await writeFile(
+    join(paths.cursorStorageDir, 'receipt.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      targetPath: paths.cursorTargetPath,
+      skillSha256: sha256(paths.initialCopy),
+      skillVersion: '1.1.4',
+      extensionVersion: '0.2.187',
+      installed: true,
+      device: legacyStat.dev.toString(),
+      inode: legacyStat.ino.toString(),
+      publisherPath: paths.publisherPath,
+      referencePaths: [...REFERENCE_FILES],
+      referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+    }),
+    'utf8',
+  )
+
+  // Act 1: 0.2.188 setup upgrades legacy SKILL.md-only install to include sibling references
+  const upgraded = await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  assert.equal(upgraded.status, 'updated')
+  for (const rel of REFERENCE_FILES) {
+    assert.deepEqual(
+      await readFile(join(paths.cursorSkillDir, rel)),
+      await readFile(join(paths.sourceDirectory, rel)),
+    )
+  }
+
+  // Act 2: simulate sequential 0.2.187 removal (unlinks SKILL.md, rewrites receipt.json with installed:false and drops transactionId, leaving references/*.md + references-receipt.json)
+  await unlink(paths.cursorTargetPath)
+  const currentReceipt = JSON.parse(
+    await readFile(join(paths.cursorStorageDir, 'receipt.json'), 'utf8'),
+  )
+  const downgradedReceipt = { ...currentReceipt, installed: false }
+  delete downgradedReceipt.transactionId
+  await writeFile(
+    join(paths.cursorStorageDir, 'receipt.json'),
+    JSON.stringify(downgradedReceipt),
+    'utf8',
+  )
+
+  // Assert 2a: 0.2.188 removal still owns the lingering references and removes all three + empty folders
+  const cleanedUp = await removeManagedCursorSkill(
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  assert.equal(cleanedUp.status, 'removed')
+  await assert.rejects(lstat(paths.cursorSkillDir), { code: 'ENOENT' })
+
+  // Act 3: reinstall, simulate 0.2.187 removal again, then run 0.2.188 setup (restoration)
+  assert.equal(
+    (
+      await deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      )
+    ).status,
+    'restored',
+  )
+  await unlink(paths.cursorTargetPath)
+  const secondReceipt = JSON.parse(
+    await readFile(join(paths.cursorStorageDir, 'receipt.json'), 'utf8'),
+  )
+  const secondDowngraded = { ...secondReceipt, installed: false }
+  delete secondDowngraded.transactionId
+  await writeFile(
+    join(paths.cursorStorageDir, 'receipt.json'),
+    JSON.stringify(secondDowngraded),
+    'utf8',
+  )
+  const restored = await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+
+  // Assert 3: 0.2.188 restores SKILL.md cleanly while keeping owned references
+  assert.equal(restored.status, 'restored')
+  assert.equal(
+    await readFile(paths.cursorTargetPath, 'utf8'),
+    paths.initialCopy,
+  )
+  for (const rel of REFERENCE_FILES) {
+    assert.deepEqual(
+      await readFile(join(paths.cursorSkillDir, rel)),
+      await readFile(join(paths.sourceDirectory, rel)),
+    )
+  }
+})
+
+// Value: protects=crash recovery across every multi-file setup boundary (after directory creation, after partial displacement, after 1 of 3 references published, after all 3 references before SKILL.md, after all 4 files before receipt commit, and between references-receipt.json and receipt.json commit); fails_when=recovery deletes stages before rollback, leaves unowned nonempty codebook/references/, or fails to converge; why_new=Cycle 0189 Codex [P1] #2, #3, #4 and [P2] #5; seam=loadModule injecting deterministic interruptions at each transaction step
+test('recovers cleanly from process crashes at every multi-file setup boundary and confirms schemaVersion 2 journal format', async (context) => {
+  // Case A: fresh-install SIGKILL crash right after creating codebook/references/ (before any link)
+  {
+    const paths = await createFixture(context)
+    const mod = await loadSkillDeployment({
+      fs: crashableFs({
+        onLink: () => true,
+      }),
+    })
+    await assert.rejects(
+      mod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+    // Verify schemaVersion 2 journal exists on disk (0.2.187 strictly rejects schemaVersion !== 1)
+    const pendingRaw = JSON.parse(
+      await readFile(join(paths.cursorStorageDir, 'pending.json'), 'utf8'),
+    )
+    assert.equal(pendingRaw.schemaVersion, 2)
+    assert.equal(pendingRaw.createdSkillDir, true)
+    assert.equal(pendingRaw.createdReferencesDir, true)
+
+    // Recovery + fresh setup succeeds cleanly with zero leftover stages or pending.json
+    const recovered = await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(recovered.status, 'installed')
+    await assert.rejects(lstat(join(paths.cursorStorageDir, 'pending.json')), {
+      code: 'ENOENT',
+    })
+  }
+
+  // Case B: update SIGKILL crash after publishing 1 of 3 references (references publish before SKILL.md!)
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const originalDeepwiki = await readFile(
+      join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+      'utf8',
+    )
+    await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      '# Updated DeepWiki guide\n',
+      'utf8',
+    )
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'browser-and-server-runs.md'),
+      '# Updated browser runs\n',
+      'utf8',
+    )
+
+    const publishedOrder: string[] = []
+    let publishLinkCalls = 0
+    const mod = await loadSkillDeployment({
+      fs: crashableFs({
+        onLink: (_existing, newPath) => {
+          if (!newPath.startsWith(paths.cursorSkillDir)) return false
+          publishedOrder.push(basename(newPath))
+          publishLinkCalls += 1
+          return publishLinkCalls === 2
+        },
+      }),
+    })
+    await assert.rejects(
+      mod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+    // First link inside codebook/ must be a reference file, never SKILL.md!
+    assert.notEqual(publishedOrder[0], 'SKILL.md')
+    assert.equal(
+      JSON.parse(
+        await readFile(join(paths.cursorStorageDir, 'pending.json'), 'utf8'),
+      ).schemaVersion,
+      2,
+    )
+
+    // Reconnect recovers the interrupted transaction back to prior state, then applies the update cleanly!
+    const verified = await verifyManagedCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(verified.status, 'updated')
+    assert.equal(await readFile(paths.cursorTargetPath, 'utf8'), paths.nextCopy)
+    assert.equal(
+      await readFile(
+        join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+        'utf8',
+      ),
+      '# Updated DeepWiki guide\n',
+    )
+    assert.notEqual(originalDeepwiki, '# Updated DeepWiki guide\n')
+    await assert.rejects(lstat(join(paths.cursorStorageDir, 'pending.json')), {
+      code: 'ENOENT',
+    })
+  }
+
+  // Case C: update SIGKILL crash after all 3 references published, right before SKILL.md is published
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'browser-and-server-runs.md'),
+      '# Updated browser v2\n',
+      'utf8',
+    )
+    await writeFile(
+      join(
+        paths.sourceDirectory,
+        'references',
+        'test-extension-script-runs.md',
+      ),
+      '# Updated test v2\n',
+      'utf8',
+    )
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      '# Updated deepwiki v2\n',
+      'utf8',
+    )
+
+    const mod = await loadSkillDeployment({
+      fs: crashableFs({
+        onLink: (_existing, newPath) => newPath === paths.cursorTargetPath,
+      }),
+    })
+    await assert.rejects(
+      mod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+
+    // Roll back by reverting source files to initial and verifying recovery restored prior installation
+    await writeFile(paths.sourcePath, INITIAL_SKILL, 'utf8')
+    await writeSkillReferences(paths.sourceDirectory)
+    const verified = await verifyManagedCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(verified.status, 'current')
+    assert.equal(
+      await readFile(paths.cursorTargetPath, 'utf8'),
+      paths.initialCopy,
+    )
+    assert.deepEqual(
+      await readFile(join(paths.cursorSkillDir, 'references', 'deepwiki.md')),
+      await readFile(join(paths.sourceDirectory, 'references', 'deepwiki.md')),
+    )
+  }
+
+  // Case D: crash right between writing references-receipt.json and receipt.json
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const oldReceipt = JSON.parse(
+      await readFile(join(paths.cursorStorageDir, 'receipt.json'), 'utf8'),
+    )
+    await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      '# Committed deepwiki\n',
+      'utf8',
+    )
+
+    let failedReceiptRename = false
+    const mod = await loadSkillDeployment({
+      fs: {
+        async rename(oldPath, newPath) {
+          if (
+            !failedReceiptRename &&
+            basename(String(newPath)) === 'receipt.json'
+          ) {
+            failedReceiptRename = true
+            throw Object.assign(
+              new Error('crash between references-receipt and receipt'),
+              { code: 'EIO' },
+            )
+          }
+          return fileSystem.rename(oldPath, newPath)
+        },
+      },
+    })
+    await assert.rejects(
+      mod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /crash between references-receipt and receipt/,
+    )
+    // Verify references-receipt.json already advanced while receipt.json still holds old transactionId
+    const midRefs = JSON.parse(
+      await readFile(
+        join(paths.cursorStorageDir, REFERENCES_RECEIPT_FILENAME),
+        'utf8',
+      ),
+    )
+    const midSkill = JSON.parse(
+      await readFile(join(paths.cursorStorageDir, 'receipt.json'), 'utf8'),
+    )
+    assert.notEqual(midRefs.transactionId, oldReceipt.transactionId)
+    assert.equal(midSkill.transactionId, oldReceipt.transactionId)
+
+    // Recovery finishes receipt.json commit, retires displacements, and leaves installation current!
+    const finished = await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(finished.status, 'current')
+    const finalSkill = JSON.parse(
+      await readFile(join(paths.cursorStorageDir, 'receipt.json'), 'utf8'),
+    )
+    assert.equal(finalSkill.transactionId, midRefs.transactionId)
+    assert.equal(await readFile(paths.cursorTargetPath, 'utf8'), paths.nextCopy)
+    await assert.rejects(lstat(join(paths.cursorStorageDir, 'pending.json')), {
+      code: 'ENOENT',
+    })
+  }
+})
+
+// Value: protects=durable commit boundary via transactionId when a learner edits SKILL.md or a reference after receipt commit but before pending.json cleanup; fails_when=recovery mistakes post-commit learner edits for an incomplete publication and rolls back or overwrites them; why_new=Cycle 0189 Codex [P1] #4; seam=real filesystem with simulated post-commit crash before pending.json unlink
+test('preserves post-commit learner edits when recovery finishes cleanup of a committed transaction', async (context) => {
+  // Arrange: install, then crash during post-commit cleanup right before unlinking pending.json
+  const paths = await createFixture(context)
+  await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
+  await writeFile(
+    join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+    '# New packaged deepwiki\n',
+    'utf8',
+  )
+
+  const mod = await loadSkillDeployment({
+    fs: {
+      async unlink(target) {
+        if (basename(String(target)) === 'pending.json')
+          throw Object.assign(new Error('crash right before pending unlink'), {
+            code: 'EIO',
+          })
+        return fileSystem.unlink(target)
+      },
+    },
+  })
+  await assert.rejects(
+    mod.deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    ),
+    /crash right before pending unlink/,
+  )
+
+  // Act: learner edits references/deepwiki.md after receipts committed while pending.json is still on disk
+  const learnerEdit = '# Learner custom DeepWiki additions\n'
+  const deployedDeepwikiPath = join(
+    paths.cursorSkillDir,
+    'references',
+    'deepwiki.md',
+  )
+  await writeFile(deployedDeepwikiPath, learnerEdit, 'utf8')
+
+  // Next setup runs recovery first -> finishes cleanup ONLY, then refuses to overwrite learner's edit!
+  const refusal = await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  ).then(
+    () => 'unexpected-success',
+    (error: unknown) => thrownMessage(error),
+  )
+
+  // Assert: pending.json was cleaned up, no stages remain, and learner's edit is untouched!
+  assert.match(refusal, /edited/i)
+  assert.equal(await readFile(deployedDeepwikiPath, 'utf8'), learnerEdit)
+  await assert.rejects(lstat(join(paths.cursorStorageDir, 'pending.json')), {
+    code: 'ENOENT',
+  })
+  const tempFiles = (
+    await readdir(join(paths.homeRoot, '.cursor', 'skills'))
+  ).filter((name) => name.startsWith('.codebook-'))
+  assert.deepEqual(tempFiles, [])
+})
+
+// Value: protects=multi-file removal crash recovery before and after receipt commit; fails_when=a crash mid-removal leaves half-displaced files stranded or skips retiring displacements after receipt commit; why_new=Cycle 0189 Codex [P1] #2 and #4; seam=loadModule interrupting removal at displacement and post-commit cleanup
+test('recovers interrupted multi-file removal before and after commit and writes schemaVersion 2 removal.json', async (context) => {
+  // Case A: crash after displacing 2 of 4 files (before committing installed:false receipts)
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    let displacements = 0
+    const mod = await loadSkillDeployment({
+      fs: {
+        async rename(oldPath, newPath) {
+          if (basename(String(newPath)).startsWith('.codebook-displaced-')) {
+            displacements += 1
+            if (displacements === 3)
+              throw Object.assign(new Error('crash on 3rd removal displace'), {
+                code: 'EIO',
+              })
+          }
+          return fileSystem.rename(oldPath, newPath)
+        },
+      },
+    })
+    await assert.rejects(
+      mod.removeManagedCursorSkill(paths.storageRoot, paths.homeRoot),
+      /crash on 3rd removal displace/,
+    )
+    assert.equal(
+      JSON.parse(
+        await readFile(join(paths.cursorStorageDir, 'removal.json'), 'utf8'),
+      ).schemaVersion,
+      2,
+    )
+
+    // Reconnect recovers the interrupted uncommitted removal -> restores all 4 files intact!
+    const verified = await verifyManagedCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(verified.status, 'current')
+    assert.equal(
+      await readFile(paths.cursorTargetPath, 'utf8'),
+      paths.initialCopy,
+    )
+    for (const rel of REFERENCE_FILES) {
+      assert.deepEqual(
+        await readFile(join(paths.cursorSkillDir, rel)),
+        await readFile(join(paths.sourceDirectory, rel)),
+      )
+    }
+    await assert.rejects(lstat(join(paths.cursorStorageDir, 'removal.json')), {
+      code: 'ENOENT',
+    })
+  }
+
+  // Case B: crash after committing removal receipts, before unlinking removal.json
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const mod = await loadSkillDeployment({
+      fs: {
+        async unlink(target) {
+          if (basename(String(target)) === 'removal.json')
+            throw Object.assign(
+              new Error('crash right before removal.json unlink'),
+              { code: 'EIO' },
+            )
+          return fileSystem.unlink(target)
+        },
+      },
+    })
+    await assert.rejects(
+      mod.removeManagedCursorSkill(paths.storageRoot, paths.homeRoot),
+      /crash right before removal\.json unlink/,
+    )
+    const retry = await removeManagedCursorSkill(
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(retry.status, 'removed')
+    const secondRetry = await removeManagedCursorSkill(
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(secondRetry.status, 'already-removed')
+    await assert.rejects(lstat(join(paths.cursorStorageDir, 'removal.json')), {
+      code: 'ENOENT',
+    })
+    await assert.rejects(lstat(paths.cursorSkillDir), { code: 'ENOENT' })
+  }
+})
+
+// Value: protects=missing SKILL.md with all three references still present on disk; fails_when=removal takes the missing-SKILL shortcut and orphans all three references, or setup fails to restore SKILL.md while keeping owned references; why_new=Cycle 0189 Codex [P2] #2; seam=real filesystem
+test('removes all three references when SKILL.md is already missing and restores SKILL.md while keeping intact references', async (context) => {
+  // Arrange
+  const paths = await createFixture(context)
+  await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  await unlink(paths.cursorTargetPath)
+
+  // Act 1: removal removes all 3 remaining references and empty directories
+  const removed = await removeManagedCursorSkill(
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+
+  // Assert 1
+  assert.equal(removed.status, 'removed')
+  await assert.rejects(lstat(paths.cursorSkillDir), { code: 'ENOENT' })
+  assert.equal(
+    JSON.parse(
+      await readFile(
+        join(paths.cursorStorageDir, REFERENCES_RECEIPT_FILENAME),
+        'utf8',
+      ),
+    ).installed,
+    false,
+  )
+
+  // Arrange 2: reinstall all 4 files, delete SKILL.md only
+  await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  const deepwikiInodeBefore = (
+    await lstat(join(paths.cursorSkillDir, 'references', 'deepwiki.md'), {
+      bigint: true,
+    })
+  ).ino
+  await unlink(paths.cursorTargetPath)
+
+  // Act 2: setup restores SKILL.md while keeping intact references
+  const restored = await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+
+  // Assert 2
+  assert.equal(restored.status, 'restored')
+  assert.equal(
+    await readFile(paths.cursorTargetPath, 'utf8'),
+    paths.initialCopy,
+  )
+  const deepwikiInodeAfter = (
+    await lstat(join(paths.cursorSkillDir, 'references', 'deepwiki.md'), {
+      bigint: true,
+    })
+  ).ino
+  assert.equal(deepwikiInodeAfter, deepwikiInodeBefore)
+})
+
+// Value: protects=reference-only updates where SKILL.md bytes are unchanged and one reference changes; fails_when=setup or reconnect treats SKILL.md match as current and leaves a stale reference on disk; why_new=Cycle 0189 Codex required regression test; seam=real filesystem
+test('updates only the changed sibling reference on both setup and reconnect when SKILL.md is unchanged', async (context) => {
+  // Arrange
+  const paths = await createFixture(context)
+  await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  const skillInodeBefore = (
+    await lstat(paths.cursorTargetPath, { bigint: true })
+  ).ino
+  const updatedDeepwiki = '# Updated DeepWiki reference only\n'
+  await writeFile(
+    join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+    updatedDeepwiki,
+    'utf8',
+  )
+
+  // Act 1: reconnect detects outdated reference and updates only deepwiki.md
+  const reconnectResult = await verifyManagedCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+
+  // Assert 1
+  assert.equal(reconnectResult.status, 'updated')
+  assert.equal(
+    await readFile(
+      join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+      'utf8',
+    ),
+    updatedDeepwiki,
+  )
+  assert.equal(
+    (await lstat(paths.cursorTargetPath, { bigint: true })).ino,
+    skillInodeBefore,
+  )
+
+  // Act 2: edit a second reference and run explicit setup
+  const updatedBrowserRef = '# Updated browser reference only\n'
+  await writeFile(
+    join(paths.sourceDirectory, 'references', 'browser-and-server-runs.md'),
+    updatedBrowserRef,
+    'utf8',
+  )
+  const setupResult = await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+
+  // Assert 2
+  assert.equal(setupResult.status, 'updated')
+  assert.equal(
+    await readFile(
+      join(paths.cursorSkillDir, 'references', 'browser-and-server-runs.md'),
+      'utf8',
+    ),
+    updatedBrowserRef,
+  )
+  assert.equal(
+    (await lstat(paths.cursorTargetPath, { bigint: true })).ino,
+    skillInodeBefore,
+  )
+})
+
+// Value: protects=repeated hard-link refusal (EPERM) during rollback of a multi-file update; fails_when=rollback aborts on the first failed link, deletes pending.json, loses displaced files, or leaves stray stage files; why_new=Cycle 0189 Codex [P2] #3; seam=loadModule refusing hard links on publication and rollback
+test('preserves pending.json and every displaced file when hard-link restoration is repeatedly refused, then recovers cleanly once links work again', async (context) => {
+  // Arrange: install initial skill, then prepare a multi-file update
+  const paths = await createFixture(context)
+  await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
+  await writeFile(
+    join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+    '# Updated deepwiki\n',
+    'utf8',
+  )
+  const originalDeepwiki = await readFile(
+    join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+    'utf8',
+  )
+
+  // Act: fail every link() targeting codebook/ with EPERM (allows pre-displacement backup link, then fails publication AND rollback link restoration)
+  const refusingMod = await loadSkillDeployment({
+    fs: {
+      async link(existingPath, newPath) {
+        if (String(newPath).startsWith(paths.cursorSkillDir))
+          throw Object.assign(new Error('operation not permitted'), {
+            code: 'EPERM',
+          })
+        return fileSystem.link(existingPath, newPath)
+      },
+    },
+  })
+  const firstError = await refusingMod
+    .deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot)
+    .then(
+      () => 'unexpected-success',
+      (error: unknown) => thrownMessage(error),
+    )
+
+  // Assert: error preserves recovery instructions, pending.json stays, stages were cleaned, and retry succeeds
+  assert.match(firstError, /pending\.json/)
+  assert.match(firstError, /deepwiki\.md/)
+  assert.match(firstError, /SKILL\.md/)
+  assert.equal(
+    JSON.parse(
+      await readFile(join(paths.cursorStorageDir, 'pending.json'), 'utf8'),
+    ).schemaVersion,
+    2,
+  )
+  // No leftover stage files (non-kept stages cleaned even when rollback had unresolved displacements)
+  const skillsParentEntries = await readdir(
+    join(paths.homeRoot, '.cursor', 'skills'),
+  )
+  assert.deepEqual(
+    skillsParentEntries.filter((name) => name.startsWith('.codebook-stage-')),
+    [],
+  )
+
+  // Once hard links work again, running setup recovers the preserved pending.json and completes the update cleanly!
+  const recovered = await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  assert.equal(recovered.status, 'updated')
+  assert.equal(await readFile(paths.cursorTargetPath, 'utf8'), paths.nextCopy)
+  assert.notEqual(
+    await readFile(
+      join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+      'utf8',
+    ),
+    originalDeepwiki,
+  )
+  await assert.rejects(lstat(join(paths.cursorStorageDir, 'pending.json')), {
+    code: 'ENOENT',
+  })
+})
+
+// Value: protects=reconnect refuses ordinary learner-deleted references while still recovering interrupted journals; fails_when=reconnect silently ignores a learner-deleted reference or fails to prompt setup; why_new=Cycle 0189 Codex [P2] #1; seam=real filesystem
+test('reconnect refuses an ordinary learner-deleted sibling reference when no transaction journal is pending', async (context) => {
+  // Arrange
+  const paths = await createFixture(context)
+  await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  await unlink(join(paths.cursorSkillDir, 'references', 'deepwiki.md'))
+
+  // Act & Assert
+  await assert.rejects(
+    verifyManagedCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    ),
+    /Set Up AI Chat/,
+  )
+})
+
+// Value: protects=16,384-byte serialized record budget across 2,800-byte and 3,900-byte home directories (including storage inside $HOME, cross-volume retention, and opted-in symlinked resolvedTargetPath) plus deterministic UPDATE_RECORD_TOO_LARGE refusal and remove-then-setup recovery on every OS; fails_when=compact v2 records exceed 16,384 bytes or over-limit updates mutate live files or break remove-then-setup recovery; why_new=Cycle 0189 Codex [P1] #5; seam=pure byte-size check + loadModule with tightened CURSOR_SKILL_RECEIPT_LIMIT_BYTES
+test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte homes and refuses over-limit updates cleanly with working remove-then-setup recovery', async (context) => {
+  // Part 1: exact serialized byte budgets for 2,800-byte and 3,900-byte long homes (runs on macOS, Linux, and Windows!)
+  const fakeSha = 'a'.repeat(64)
+  const fakeId = { sha256: fakeSha, device: '16777233', inode: '9001002' }
+  const home2800 = syntheticPathOfBytes('/home', 2_800)
+  const home3900 = syntheticPathOfBytes('/home', 3_900)
+  const scenarios = [
+    {
+      name: '2800-byte home with extension and storage inside $HOME',
+      targetPath: `${home2800}/.cursor/skills/codebook/SKILL.md`,
+      resolvedTargetPath: undefined,
+      publisherPath: `${home2800}/.cursor/extensions/laststance.codebook-0.2.188/skills/codebook/publish-wiki.mjs`,
+      sameVolume: false,
+    },
+    {
+      name: '3900-byte home with storage inside $HOME and cross-volume retention',
+      targetPath: `${home3900}/.cursor/skills/codebook/SKILL.md`,
+      resolvedTargetPath: undefined,
+      publisherPath:
+        '/opt/cursor/extensions/laststance.codebook-0.2.188/skills/codebook/publish-wiki.mjs',
+      sameVolume: false,
+    },
+    {
+      name: '2800-byte symlinked dotfiles home with extension inside $HOME',
+      targetPath: `${home2800}/.cursor/skills/codebook/SKILL.md`,
+      resolvedTargetPath: `${home2800}/dotfiles/.cursor/skills/codebook/SKILL.md`,
+      publisherPath: `${home2800}/.cursor/extensions/laststance.codebook-0.2.188/skills/codebook/publish-wiki.mjs`,
+      sameVolume: false,
+    },
+  ] as const
+
+  for (const scenario of scenarios) {
+    const setupJournal: PendingSkillV2 = {
+      schemaVersion: 2,
+      transactionId: '11111111-2222-4333-8444-555555555555',
+      targetPath: scenario.targetPath,
+      ...(scenario.resolvedTargetPath
+        ? { resolvedTargetPath: scenario.resolvedTargetPath }
+        : {}),
+      sameVolume: scenario.sameVolume,
+      createdSkillDir: false,
+      createdReferencesDir: false,
+      skillVersion: '1.1.5',
+      extensionVersion: '0.2.188',
+      publisherPath: scenario.publisherPath,
+      referencePaths: [...REFERENCE_FILES],
+      referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+      previousSkill: {
+        skillSha256: fakeSha,
+        skillVersion: '1.1.4',
+        extensionVersion: '0.2.187',
+        installed: true,
+        device: fakeId.device,
+        inode: fakeId.inode,
+        transactionId: '00000000-2222-4333-8444-555555555555',
+        publisherPath: scenario.publisherPath,
+        referencePaths: [...REFERENCE_FILES],
+        referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+      },
+      previousReferencesTransactionId: '00000000-2222-4333-8444-555555555555',
+      operations: [
+        ...REFERENCE_FILES.map((path, index) => ({
+          kind: 'replace' as const,
+          path,
+          stagedName: `.codebook-stage-00000000-0000-4000-8000-00000000000${index}.tmp`,
+          displacedName: `.codebook-displaced-00000000-0000-4000-8000-00000000000${index}.tmp`,
+          retiredName: `.codebook-retired-00000000-0000-4000-8000-00000000000${index}.tmp`,
+          previous: fakeId,
+          next: fakeId,
+        })),
+        {
+          kind: 'replace',
+          path: SKILL_ENTRY_RELATIVE_PATH,
+          stagedName:
+            '.codebook-stage-00000000-0000-4000-8000-000000000009.tmp',
+          displacedName:
+            '.codebook-displaced-00000000-0000-4000-8000-000000000009.tmp',
+          retiredName:
+            '.codebook-retired-00000000-0000-4000-8000-000000000009.tmp',
+          previous: fakeId,
+          next: fakeId,
+        },
+      ],
+    }
+    const removalJournal: PendingRemovalV2 = {
+      schemaVersion: 2,
+      transactionId: '22222222-2222-4333-8444-555555555555',
+      targetPath: scenario.targetPath,
+      ...(scenario.resolvedTargetPath
+        ? { resolvedTargetPath: scenario.resolvedTargetPath }
+        : {}),
+      sameVolume: scenario.sameVolume,
+      owner: {
+        skillSha256: fakeSha,
+        skillVersion: '1.1.5',
+        extensionVersion: '0.2.188',
+        installed: true,
+        device: fakeId.device,
+        inode: fakeId.inode,
+        transactionId: '11111111-2222-4333-8444-555555555555',
+        publisherPath: scenario.publisherPath,
+        referencePaths: [...REFERENCE_FILES],
+        referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+      },
+      referencesMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+      operations: [SKILL_ENTRY_RELATIVE_PATH, ...REFERENCE_FILES].map(
+        (path, index) => ({
+          path,
+          displacedName: `.codebook-displaced-00000000-0000-4000-8000-00000000000${index}.tmp`,
+          retiredName: `.codebook-retired-00000000-0000-4000-8000-00000000000${index}.tmp`,
+          owner: fakeId,
+        }),
+      ),
+    }
+    const refsReceipt: SkillReferencesReceipt = {
+      schemaVersion: 1,
+      transactionId: '11111111-2222-4333-8444-555555555555',
+      targetPath: scenario.targetPath,
+      ...(scenario.resolvedTargetPath
+        ? { resolvedTargetPath: scenario.resolvedTargetPath }
+        : {}),
+      installed: true,
+      referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+      files: REFERENCE_FILES.map((path) => ({ path, ...fakeId })),
+    }
+    assert.ok(
+      serializedRecordBytes(setupJournal) <=
+        constants.CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
+      `${scenario.name} setupJournal (${serializedRecordBytes(setupJournal)}B) exceeded 16,384B`,
+    )
+    assert.ok(
+      serializedRecordBytes(removalJournal) <=
+        constants.CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
+      `${scenario.name} removalJournal (${serializedRecordBytes(removalJournal)}B) exceeded 16,384B`,
+    )
+    assert.ok(
+      serializedRecordBytes(refsReceipt) <=
+        constants.CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
+      `${scenario.name} refsReceipt (${serializedRecordBytes(refsReceipt)}B) exceeded 16,384B`,
+    )
+  }
+
+  // Part 2: deterministic UPDATE_RECORD_TOO_LARGE refusal + remove -> setup recovery on ALL platforms
+  const paths = await createFixture(context)
+  await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  await writeFile(paths.sourcePath, NEXT_SKILL, 'utf8')
+  await writeFile(
+    join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+    '# Updated deepwiki\n',
+    'utf8',
+  )
+  // Choose a tight cap where fresh setup (~1,600B) and removal (~2,100B) fit, while an update with previousSkill + replace ops (~3,100B) exceeds the cap
+  const tightenedLimit = 2_600
+  const tightenedMod = await loadSkillDeployment({
+    constants: { CURSOR_SKILL_RECEIPT_LIMIT_BYTES: tightenedLimit },
+  })
+  const updateError = await tightenedMod
+    .deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot)
+    .then(
+      () => 'unexpected-success',
+      (error: unknown) => thrownMessage(error),
+    )
+  assert.match(updateError, /Remove Managed Cursor Skill/)
+  assert.match(updateError, /No skill file was changed/)
+  assert.equal(
+    await readFile(paths.cursorTargetPath, 'utf8'),
+    paths.initialCopy,
+  )
+  await assert.rejects(lstat(join(paths.cursorStorageDir, 'pending.json')), {
+    code: 'ENOENT',
+  })
+
+  // Follow the error's exact recovery instruction under the same tightened cap: Remove -> Set Up!
+  assert.equal(
+    (
+      await tightenedMod.removeManagedCursorSkill(
+        paths.storageRoot,
+        paths.homeRoot,
+      )
+    ).status,
+    'removed',
+  )
+  assert.equal(
+    (
+      await tightenedMod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      )
+    ).status,
+    'restored',
+  )
+  assert.equal(await readFile(paths.cursorTargetPath, 'utf8'), paths.nextCopy)
+  assert.equal(
+    await readFile(
+      join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+      'utf8',
+    ),
+    '# Updated deepwiki\n',
+  )
+})
+
+// Value: protects=opted-in allowHomeDirectorySymlinks full lifecycle with sibling references (deploy, reconnect, reference-only update, remove, restore, and leaf references/ symlink refusal); fails_when=symlinked ancestor prevents sibling reference deployment/removal or a symlinked references/ leaf directory is followed; why_new=Cycle 0189 Codex required regression test; seam=real POSIX symlinks inside temp home
+test(
+  'supports full sibling-reference lifecycle through opted-in home ancestor symlinks while refusing a symlinked references/ leaf directory',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange: ~/.claude -> ~/dotfiles/.claude inside homeRoot
+    const paths = await createFixture(context)
+    const dotfilesClaude = join(paths.homeRoot, 'dotfiles', '.claude')
+    await mkdir(dotfilesClaude, { recursive: true })
+    await symlink(dotfilesClaude, join(paths.homeRoot, '.claude'))
+    const optIn: SkillDeploymentOptions = { allowHomeDirectorySymlinks: true }
+
+    // Act 1: install with opt-in
+    const installed = await deployClaudeSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+      optIn,
+    )
+    assert.equal(installed.status, 'installed')
+    for (const rel of REFERENCE_FILES) {
+      assert.deepEqual(
+        await readFile(join(dotfilesClaude, 'skills', 'codebook', rel)),
+        await readFile(join(paths.sourceDirectory, rel)),
+      )
+    }
+
+    // Act 2: reconnect + reference-only update
+    assert.equal(
+      (
+        await verifyManagedClaudeSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+          optIn,
+        )
+      ).status,
+      'current',
+    )
+    const updatedDeepwiki = '# Updated under dotfiles symlink\n'
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      updatedDeepwiki,
+      'utf8',
+    )
+    assert.equal(
+      (
+        await verifyManagedClaudeSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+          optIn,
+        )
+      ).status,
+      'updated',
+    )
+    assert.equal(
+      await readFile(
+        join(dotfilesClaude, 'skills', 'codebook', 'references', 'deepwiki.md'),
+        'utf8',
+      ),
+      updatedDeepwiki,
+    )
+
+    // Act 3: remove and restore cleanly
+    assert.equal(
+      (await removeManagedClaudeSkill(paths.storageRoot, paths.homeRoot, optIn))
+        .status,
+      'removed',
+    )
+    await assert.rejects(lstat(join(dotfilesClaude, 'skills', 'codebook')), {
+      code: 'ENOENT',
+    })
+    assert.equal(
+      (
+        await deployClaudeSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+          optIn,
+        )
+      ).status,
+      'restored',
+    )
+
+    // Act 4: replace leaf references/ directory with a symlink -> setup refuses!
+    const realRefsDir = join(dotfilesClaude, 'skills', 'codebook', 'references')
+    const decoyDir = join(paths.homeRoot, 'decoy-refs')
+    await mkdir(decoyDir, { recursive: true })
+    await rm(realRefsDir, { recursive: true, force: true })
+    await symlink(decoyDir, realRefsDir)
+    await assert.rejects(
+      deployClaudeSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+        optIn,
+      ),
+      /non-directory skill path|That path is a link/,
+    )
+  },
+)
+
+// Value: protects=VS Code Wiki update detection when Copilot Chat opens the deployed Claude Code references/deepwiki.md as its first observed document while keeping publisher matching bound to the installed extension and rejecting edited or unrelated files; fails_when=isWikiUpdateSign returns false for verified deployed ~/.claude/skills/codebook/references/deepwiki.md or returns true for edited/unrelated user files; why_new=Cycle 0189 Codex [P2] #6; seam=verifiedManagedSkillWikiDocumentPaths + isWikiUpdateSign
+test('recognizes verified managed Claude Code SKILL.md and references/deepwiki.md as VS Code Wiki update signs and drops edited copies', async (context) => {
+  // Arrange
+  const paths = await createFixture(context)
+  await deployClaudeSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  const managedDocs = await verifiedManagedSkillWikiDocumentPaths(
+    'claude',
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  const places = {
+    outputDirectory: join(paths.root, 'repo', '.codebook', 'wiki'),
+    skillDirectory: paths.sourceDirectory,
+    managedSkillDocumentPaths: managedDocs,
+  }
+  const deployedDeepwiki = join(
+    paths.claudeSkillDir,
+    'references',
+    'deepwiki.md',
+  )
+
+  // Act & Assert: verified deployed SKILL.md and references/deepwiki.md count as Wiki update signs
+  assert.deepEqual(managedDocs, [paths.claudeTargetPath, deployedDeepwiki])
+  assert.equal(
+    isWikiUpdateSign({ kind: 'document', path: deployedDeepwiki }, places),
+    true,
+  )
+  assert.equal(
+    isWikiUpdateSign(
+      { kind: 'document', path: paths.claudeTargetPath },
+      places,
+    ),
+    true,
+  )
+  // Publisher command matching stays bound to the installed extension's publisher
+  assert.equal(
+    isWikiUpdateSign(
+      { kind: 'command', commandLine: `node "${paths.publisherPath}"` },
+      places,
+    ),
+    true,
+  )
+  assert.equal(
+    isWikiUpdateSign(
+      {
+        kind: 'command',
+        commandLine: `node "${join(paths.claudeSkillDir, 'publish-wiki.mjs')}"`,
+      },
+      places,
+    ),
+    false,
+  )
+  // Unrelated user file stays rejected
+  assert.equal(
+    isWikiUpdateSign(
+      { kind: 'document', path: join(paths.homeRoot, 'notes', 'deepwiki.md') },
+      places,
+    ),
+    false,
+  )
+
+  // After a learner edits references/deepwiki.md, verifiedManagedSkillWikiDocumentPaths drops it
+  await writeFile(deployedDeepwiki, '# learner edited deepwiki\n', 'utf8')
+  const afterEditDocs = await verifiedManagedSkillWikiDocumentPaths(
+    'claude',
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  assert.deepEqual(afterEditDocs, [paths.claudeTargetPath])
+})
+
+// Value: protects=orphan reference stage cleanup and bounded deployed-reference reads; fails_when=orphan reference stages are never cleaned, unknown stage files are deleted, or an oversized deployed reference causes an unbounded read instead of an edited refusal; why_new=Cycle 0189 Codex [P2] #5 and [P3] #1; seam=real filesystem
+test('cleans orphan reference stages with positive ownership evidence, preserves unknown stages, and handles oversized deployed references cleanly', async (context) => {
+  // Arrange
+  const paths = await createFixture(context)
+  await deployCursorSkill(
+    paths.extensionPath,
+    paths.storageRoot,
+    paths.homeRoot,
+  )
+  const skillsParent = join(paths.homeRoot, '.cursor', 'skills')
+  const orphanOwnedStage = join(
+    skillsParent,
+    '.codebook-stage-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.tmp',
+  )
+  const foreignStage = join(
+    skillsParent,
+    '.codebook-stage-ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee.tmp',
+  )
+  await writeFile(
+    orphanOwnedStage,
+    await readFile(join(paths.sourceDirectory, 'references', 'deepwiki.md')),
+  )
+  await writeFile(foreignStage, 'unrelated user temp bytes\n', 'utf8')
+
+  // Act 1: setup reconciles orphan owned reference stage while preserving foreign stage
+  assert.equal(
+    (
+      await deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      )
+    ).status,
+    'current',
+  )
+
+  // Assert 1
+  await assert.rejects(lstat(orphanOwnedStage), { code: 'ENOENT' })
+  assert.equal(
+    await readFile(foreignStage, 'utf8'),
+    'unrelated user temp bytes\n',
+  )
+
+  // Act 2: grow deployed reference past SKILL_REFERENCE_MAX_BYTES -> bounded read refuses as edited
+  await writeFile(
+    join(paths.cursorSkillDir, 'references', 'deepwiki.md'),
+    Buffer.alloc(SKILL_REFERENCE_MAX_BYTES + 128, 0x61),
+  )
+  await assert.rejects(
+    deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot),
+    /edited/i,
+  )
+  await assert.rejects(
+    removeManagedCursorSkill(paths.storageRoot, paths.homeRoot),
+    /edited/i,
+  )
+})

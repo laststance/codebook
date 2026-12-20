@@ -128,6 +128,7 @@ import {
   removeManagedDevinSkill,
   verifyManagedCursorSkill,
   verifyManagedDevinSkill,
+  verifiedManagedSkillWikiDocumentPaths,
   type SkillDeploymentOptions,
 } from './cursorSkillDeployment'
 import {
@@ -4933,6 +4934,13 @@ export function activate(
     run: WikiRun,
     query: string,
   ): Promise<WikiChatStart | undefined> => {
+    const managedSkillDocumentPaths =
+      await verifiedManagedSkillWikiDocumentPaths(
+        isCursorHost ? 'cursor' : 'claude',
+        context.globalStorageUri.fsPath,
+        undefined,
+        skillDeploymentOptions(),
+      )
     // The request gets a chat session of its own; only what the update's own steps name counts as a sign that the chat works on it, and a request without a sign within the bound is left in the chat, whose commands cannot name it.
     const chatStart = await startWikiChatUpdate({
       query,
@@ -4949,6 +4957,7 @@ export function activate(
           {
             outputDirectory: run.outputDirectory,
             skillDirectory: join(context.extensionPath, 'skills', 'codebook'),
+            managedSkillDocumentPaths,
           },
           reportSign,
         ),

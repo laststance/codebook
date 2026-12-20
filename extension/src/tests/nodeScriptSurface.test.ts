@@ -562,7 +562,7 @@ test('the bundled skill 1.0.78 routes a Node script question to node-script with
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.4"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.5"\n'))
   for (const phrase of [
     '**Script runs (API 1.26).**',
     'uses the `node-script` profile, only when `codebook_status` lists it and reports API 1.26 or later',
@@ -598,7 +598,7 @@ test('the README documents the Node script run, its confirmation, its end and it
     'saved through `codebook_explain_node_history` as a Script replay',
     'with **MCP API 1.59**',
     '`SCRIPT_NOT_CONFIRMED`',
-    "so Cursor's managed skill updates to **1.1.4**",
+    "so Cursor's managed skill updates to **1.1.5**",
   ])
     assert.ok(readme.includes(phrase), phrase)
 })

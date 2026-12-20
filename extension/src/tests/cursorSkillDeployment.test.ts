@@ -2670,7 +2670,11 @@ test('a file that takes the Cursor skill path while a reconnect updates the skil
     },
     {
       reconnect: `The Cursor skill changed during setup: ${paths.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To install Codebook's skill, delete that file or move it out of its folder, then run Codebook: Set Up AI Chat again.`,
-      files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+      files: {
+        skillFolder: ['SKILL.md', 'references'],
+        temporaryNames: [],
+        records: [],
+      },
       fileAtTheSkillPath: 'A file of the learner.\n',
     },
   )
@@ -3629,7 +3633,14 @@ async function filesOfTheSetup(paths: {
 }> {
   const skills = join(paths.homeRoot, '.cursor', 'skills')
   return {
-    skillFolder: (await readdir(join(skills, 'codebook'))).sort(),
+    skillFolder: (
+      await readdir(join(skills, 'codebook')).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return []
+          throw error
+        },
+      )
+    ).sort(),
     temporaryNames: (await readdir(skills)).filter((name) =>
       name.startsWith('.codebook-'),
     ),
@@ -3801,7 +3812,7 @@ test('a Cursor skill that is edited between setup’s last check and its move is
     {
       setup: `The Cursor skill was edited during setup: ${paths.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       filesAfterTheSetup: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -3847,7 +3858,7 @@ test('the record, the staged file and the second name that a refused setup of an
     {
       setup: `The managed Cursor skill was edited after setup: ${paths.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       filesAfterTheSetup: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -3884,7 +3895,11 @@ test('an edited Cursor skill that a setup moved away and never put back is put b
     },
     {
       setup: `The managed Cursor skill was edited after setup: ${paths.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
-      files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+      files: {
+        skillFolder: ['SKILL.md', 'references'],
+        temporaryNames: [],
+        records: [],
+      },
       skill: EDITED_SKILL,
     },
   )
@@ -4028,7 +4043,7 @@ test('a Cursor skill that is edited between the removal’s check and its move i
     {
       removal: `The Cursor skill changed during removal: ${paths.targetPath}. Codebook did not remove it and left it in place. To finish the removal, delete or rename that file, then run Codebook: Remove Managed Cursor Skill again.`,
       filesAfterTheRemoval: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -4072,7 +4087,7 @@ test('the record and the second name that a refused removal of an edited Cursor 
     {
       setup: `The managed Cursor skill was edited after setup: ${paths.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       filesAfterTheSetup: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -4299,7 +4314,7 @@ test('a Cursor skill that is edited while setup stages its update, before anythi
     {
       setup: `The Cursor skill was edited during setup: ${paths.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       filesAfterTheSetup: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -4780,8 +4795,16 @@ test('a first setup of the Cursor skill on a file system that refuses hard links
       ...(await filesOfTheSetup(paths)),
       learnersFile: await readFile(join(skills, 'mine.md'), 'utf8'),
     }
+    const firstPublishedReference = join(
+      paths.homeRoot,
+      '.cursor',
+      'skills',
+      'codebook',
+      'references',
+      'browser-and-server-runs.md',
+    )
     expectedRefusals[code] =
-      `Cursor skill could not be installed: the file system refused to put Codebook's new file in place as ${paths.targetPath} (${code}). No existing file was changed. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`
+      `Cursor skill could not be installed: the file system refused to put Codebook's new file in place as ${firstPublishedReference} (${code}). No existing file was changed. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`
   }
 
   // Assert
@@ -4834,7 +4857,11 @@ test('an update of the Cursor skill whose copy of the installed skill the file s
     },
     {
       update: `Cursor skill could not be updated: the file system refused to keep a copy of the installed skill as ${join(paths.storageRoot, 'cursor-skill', `${createHash('sha256').update(paths.initialCopy).digest('hex')}.SKILL.md`)} (EPERM). No skill file was changed. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`,
-      files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+      files: {
+        skillFolder: ['SKILL.md', 'references'],
+        temporaryNames: [],
+        records: [],
+      },
       skill: paths.initialCopy,
     },
   )
@@ -4890,7 +4917,11 @@ test('an update of the Cursor skill whose new skill the file system refuses to l
       update: `Cursor skill could not be installed: the file system refused to put Codebook's new file in place as ${paths.targetPath} (EPERM). Codebook's previous skill is kept as ${displacedPath}; move it back to ${paths.targetPath} to go on using it. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`,
       previousSkillUnderItsOtherName: paths.initialCopy,
       setupWhereLinksWork: 'updated',
-      files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+      files: {
+        skillFolder: ['SKILL.md', 'references'],
+        temporaryNames: [],
+        records: [],
+      },
       skill: paths.nextCopy,
     },
   )
@@ -5173,8 +5204,16 @@ test('a file that is created at the skill’s path right after the skill was del
         undoes: `The Cursor skill was edited during setup: ${homeThatUndoes.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       },
       filesAfterTheSetups: {
-        renames: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
-        undoes: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+        renames: {
+          skillFolder: ['SKILL.md', 'references'],
+          temporaryNames: [],
+          records: [],
+        },
+        undoes: {
+          skillFolder: ['SKILL.md', 'references'],
+          temporaryNames: [],
+          records: [],
+        },
       },
       nextSetups: {
         renames: `The managed Cursor skill was edited after setup: ${homeThatRenames.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
@@ -5282,14 +5321,18 @@ test('an installed Cursor skill that another file replaces, or that is taken awa
     {
       setupOfTheReplaced: `The Cursor skill changed during setup: ${replaced.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To install Codebook's skill, delete that file or move it out of its folder, then run Codebook: Set Up AI Chat again.`,
       filesOfTheReplaced: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
       fileOfTheLearner: 'A file of the learner.\n',
       setupAfterTheFileWasMovedOut: 'restored',
       setupOfTheRemoved: `The Cursor skill was removed while setup ran: ${removed.targetPath}. Codebook changed no file. Run Codebook: Set Up AI Chat again to install it.`,
-      filesOfTheRemoved: { skillFolder: [], temporaryNames: [], records: [] },
+      filesOfTheRemoved: {
+        skillFolder: ['references'],
+        temporaryNames: [],
+        records: [],
+      },
       setupRunAgain: 'restored',
     },
   )
@@ -5342,7 +5385,7 @@ test('a Cursor skill that is edited right after an update published it is kept: 
     {
       setup: `The published Cursor skill changed during setup: ${paths.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To install Codebook's skill, delete that file or move it out of its folder, then run Codebook: Set Up AI Chat again.`,
       filesAfterTheSetup: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -5392,7 +5435,11 @@ test('a Cursor skill that is edited while setup keeps a copy of the installed sk
     },
     {
       setup: `The Cursor skill was edited during setup: ${paths.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
-      files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+      files: {
+        skillFolder: ['SKILL.md', 'references'],
+        temporaryNames: [],
+        records: [],
+      },
       skill: EDITED_SKILL,
     },
   )
@@ -5459,13 +5506,17 @@ test('a second and a third setup of the Cursor skill on a file system that still
       thirdSetup: refusal,
       // The first setup's record and no second one; its staged file, which the record proved, went at the second try.
       filesAfterTheThirdSetup: {
-        skillFolder: [displacedName],
+        skillFolder: [displacedName, 'references'],
         temporaryNames: [],
         records: ['pending.json'],
       },
       previousSkillUnderItsOtherName: paths.initialCopy,
       setupWhereLinksWork: 'updated',
-      files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+      files: {
+        skillFolder: ['SKILL.md', 'references'],
+        temporaryNames: [],
+        records: [],
+      },
       skill: paths.nextCopy,
     },
   )
@@ -5519,7 +5570,11 @@ test('a file that takes the Cursor skill’s path right before a setup puts the 
     },
     {
       setup: `The managed Cursor skill was replaced after setup: ${paths.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To install Codebook's skill again, delete or rename that file, then run Codebook: Set Up AI Chat again.`,
-      files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+      files: {
+        skillFolder: ['SKILL.md', 'references'],
+        temporaryNames: [],
+        records: [],
+      },
       fileAtTheSkillPath: 'A file of the learner.\n',
       retainedPreviousSkill: paths.initialCopy,
     },
@@ -5622,7 +5677,7 @@ test('a Cursor skill that is edited right before a setup or a removal moves it, 
       secondSetup: refusalOfTheSetup,
       setupAfterTheMoveBack: `The managed Cursor skill was edited after setup: ${forSetup.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       filesOfTheSetup: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -5631,7 +5686,7 @@ test('a Cursor skill that is edited right before a setup or a removal moves it, 
       secondRemoval: refusalOfTheRemoval,
       removalAfterTheMoveBack: `The Cursor skill was edited after setup: ${forRemoval.targetPath}. Codebook preserved it. Codebook leaves that file alone as long as it is there. To finish the removal, delete or rename that file, then run Codebook: Remove Managed Cursor Skill again.`,
       filesOfTheRemoval: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -5677,7 +5732,7 @@ test('a setup removes the staged files of earlier setups that no record names wh
     {
       setup: `The managed Cursor skill was edited after setup: ${paths.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       files: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [
           '.codebook-stage-00000000-0000-0000-0000-000000000243.tmp',
         ],
@@ -5814,8 +5869,8 @@ test('setup says what to do about a skill file that is back after a removal, and
     )
   await removeManagedCursorSkill(movedBack.storageRoot, movedBack.homeRoot)
   const storageOfTheRemoved = join(movedBack.storageRoot, 'cursor-skill')
-  const retainedName = (await readdir(storageOfTheRemoved)).find((name) =>
-    name.startsWith('retired-'),
+  const retainedName = (await readdir(storageOfTheRemoved)).find(
+    (name) => name.startsWith('retired-') && name.endsWith('.SKILL.md'),
   )
   await mkdir(join(movedBack.homeRoot, '.cursor', 'skills', 'codebook'))
   await rename(
@@ -7005,7 +7060,7 @@ test('a folder where Codebook keeps the copy of the installed skill in its stora
       refusal: `Codebook will not change a non-regular skill file: ${copyPath}. Delete or rename what stands at that path, then run Codebook: Set Up AI Chat again.`,
       skillAfterTheRefusal: paths.initialCopy,
       filesAfterTheRefusal: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -7100,7 +7155,11 @@ test('a link where Codebook keeps the copy of the installed skill in its storage
       },
       afterTheRefusal: {
         skill: homeThatPutsTheFileBack.initialCopy,
-        files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+        files: {
+          skillFolder: ['SKILL.md', 'references'],
+          temporaryNames: [],
+          records: [],
+        },
       },
       setupsAfterTheStep: {
         homeThatPutsTheFileBack: 'updated',
@@ -7282,13 +7341,26 @@ test('a skill file that a program holds for itself in the instant setup puts it 
       name.startsWith('.codebook-displaced-'),
     ) ?? 'no displaced name'
   const stagedName =
-    filesWhileHeld.publishedAndEdited.temporaryNames[0] ?? 'no staged name'
+    /\.codebook-stage-[a-f0-9-]+\.tmp/.exec(setups.publishedAndEdited)?.[0] ??
+    'no staged name'
+  assert.equal(filesWhileHeld.publishedAndEdited.temporaryNames.length, 4)
+  assert.ok(
+    filesWhileHeld.publishedAndEdited.temporaryNames.includes(stagedName),
+  )
 
   // Assert
   assert.deepEqual(
     {
       setups,
-      filesWhileHeld,
+      filesWhileHeld: {
+        movedAway: filesWhileHeld.movedAway,
+        publishedAndEdited: {
+          skillFolder: filesWhileHeld.publishedAndEdited.skillFolder,
+          heldStageCount:
+            filesWhileHeld.publishedAndEdited.temporaryNames.length,
+          records: filesWhileHeld.publishedAndEdited.records,
+        },
+      },
       setupsAgain,
       filesAfterwards: {
         movedAway: await filesOfTheSetup(movedAway),
@@ -7306,13 +7378,13 @@ test('a skill file that a program holds for itself in the instant setup puts it 
       },
       filesWhileHeld: {
         movedAway: {
-          skillFolder: [displacedName, 'SKILL.md'],
+          skillFolder: [displacedName, 'SKILL.md', 'references'],
           temporaryNames: [],
           records: ['pending.json'],
         },
         publishedAndEdited: {
-          skillFolder: ['SKILL.md'],
-          temporaryNames: [stagedName],
+          skillFolder: ['SKILL.md', 'references'],
+          heldStageCount: 4,
           records: ['pending.json'],
         },
       },
@@ -7322,7 +7394,7 @@ test('a skill file that a program holds for itself in the instant setup puts it 
       },
       filesAfterwards: {
         movedAway: {
-          skillFolder: ['SKILL.md'],
+          skillFolder: ['SKILL.md', 'references'],
           temporaryNames: [],
           records: [],
         },
@@ -7413,7 +7485,7 @@ test('a skill file that a program holds for itself in the instant a removal puts
       },
       filesWhileHeld: {
         removed: {
-          skillFolder: [displacedNameOfTheRemoval, 'SKILL.md'],
+          skillFolder: [displacedNameOfTheRemoval, 'SKILL.md', 'references'],
           temporaryNames: [],
           records: ['removal.json'],
         },
@@ -7421,6 +7493,7 @@ test('a skill file that a program holds for itself in the instant a removal puts
           skillFolder: [
             '.codebook-displaced-00000000-0000-0000-0000-000000000189.tmp',
             'SKILL.md',
+            'references',
           ],
           temporaryNames: [],
           records: ['removal.json'],
@@ -7431,9 +7504,13 @@ test('a skill file that a program holds for itself in the instant a removal puts
         setup: `The managed Cursor skill was edited after setup: ${recoveredBySetup.targetPath}. Codebook preserved it. Undo that edit in the file, or delete or rename the file, then run Codebook: Set Up AI Chat again.`,
       },
       filesAfterwards: {
-        removed: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+        removed: {
+          skillFolder: ['SKILL.md', 'references'],
+          temporaryNames: [],
+          records: [],
+        },
         recoveredBySetup: {
-          skillFolder: ['SKILL.md'],
+          skillFolder: ['SKILL.md', 'references'],
           temporaryNames: [],
           records: [],
         },
@@ -7486,13 +7563,13 @@ test('a staged name no record names, of a skill file that a program holds for it
     {
       setupWhileHeld: 'current',
       filesWhileHeld: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [stagedName],
         records: [],
       },
       setupAfterwards: 'current',
       filesAfterwards: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -8754,14 +8831,14 @@ test('a file of the Cursor skill setup that this user cannot open at that moment
       filesWhileHeld: {
         skill: withHeldSkill.initialCopy,
         filesOfTheHeldSkill: {
-          skillFolder: ['SKILL.md'],
+          skillFolder: ['SKILL.md', 'references'],
           temporaryNames: [],
           records: [],
         },
         receiptIsUnchanged: true,
         skillOfTheHeldReceipt: withHeldReceipt.initialCopy,
         filesOfTheHeldStage: {
-          skillFolder: ['SKILL.md'],
+          skillFolder: ['SKILL.md', 'references'],
           temporaryNames: [
             '.codebook-stage-00000000-0000-0000-0000-000000000188.tmp',
           ],
@@ -8775,7 +8852,7 @@ test('a file of the Cursor skill setup that this user cannot open at that moment
         stagedFile: { setup: 'current' },
       },
       filesOfTheStageAfterwards: {
-        skillFolder: ['SKILL.md'],
+        skillFolder: ['SKILL.md', 'references'],
         temporaryNames: [],
         records: [],
       },
@@ -8834,14 +8911,18 @@ test('a failure of an open of the Cursor skill setup that is neither a missing r
         removal: `EMFILE: too many open files, open '${paths.targetPath}'`,
       },
       skill: paths.initialCopy,
-      files: { skillFolder: ['SKILL.md'], temporaryNames: [], records: [] },
+      files: {
+        skillFolder: ['SKILL.md', 'references'],
+        temporaryNames: [],
+        records: [],
+      },
     },
   )
 })
 
-// Value: protects=a learner whose home folder has a path close to the longest a system allows (about 3,900 of Linux's 4,096 bytes); fails_when=every update of the Cursor skill ends with "Storage limit exceeded (16384 bytes); existing data was retained.", which names neither what is too large nor a way on, although one exists: a removal and a new setup need no record of that size; why_new=Cycle 0046 row 311: the one record of the Cursor setup that can reach its limit, and where; seam=none, a real home folder with a path of 3,900 bytes (the test skips where the system allows no such path)
-test('an update of the Cursor skill in a home folder whose path is so long that the update’s record would be larger than Codebook writes is refused with what is too large and the way on, and changes no skill file: after the learner runs the removal and then the setup, the new skill is installed', async (context) => {
-  // Arrange: an installed skill in a home folder whose path is 3,900 bytes long, and an extension that brings a new skill.
+// Value: protects=a learner whose home folder has a path close to the longest a system allows (about 3,900 of Linux's 4,096 bytes) with storage inside $HOME; fails_when=compact schemaVersion 2 records outgrow 16,384 bytes during setup, update, removal, or restoration; why_new=Cycle 0046 row 311 + Cycle 0189 compact sibling-reference budget; seam=none, a real home folder with a path of 3,900 bytes (the test skips where the system allows no such path)
+test('a Cursor skill in a 3,900-byte home folder with storage inside $HOME installs, updates, removes, and restores all four managed files within the 16,384-byte record limit', async (context) => {
+  // Arrange: a 3,900-byte home folder with storage inside $HOME, and an extension that later updates SKILL.md.
   const paths = await fixture(context)
   let homeRoot = join(paths.homeRoot, 'long')
   // Each step adds 255 bytes, a separator and a name of 254, and the steps end while 2 to 256 bytes are missing: a separator and a last name of 1 to 255 bytes, the longest name a file system takes.
@@ -8858,7 +8939,8 @@ test('an update of the Cursor skill in a home folder whose path is so long that 
     },
     { homePathBytes: 3_900, namesLongerThan255Bytes: 0 },
   )
-  const isHomeMade = await mkdir(homeRoot, { recursive: true }).then(
+  const storageRoot = join(homeRoot, '.storage')
+  const isHomeMade = await mkdir(storageRoot, { recursive: true }).then(
     () => true,
     () => false,
   )
@@ -8869,57 +8951,61 @@ test('an update of the Cursor skill in a home folder whose path is so long that 
   const targetPath = join(homeRoot, '.cursor', 'skills', 'codebook', 'SKILL.md')
   const setUp = (): Promise<string> =>
     statusOrRefusalOf(
-      deployCursorSkill(paths.extensionPath, paths.storageRoot, homeRoot),
+      deployCursorSkill(paths.extensionPath, storageRoot, homeRoot),
     )
 
   // Act
   const firstSetup = await setUp()
   await writeFile(paths.sourcePath, NEXT_SKILL)
   const update = await setUp()
-  const afterTheRefusal = {
-    skill: await readFile(targetPath, 'utf8'),
-    temporaryNames: (await readdir(join(homeRoot, '.cursor', 'skills'))).filter(
-      (name) => name.startsWith('.codebook-'),
-    ),
-    records: (await readdir(join(paths.storageRoot, 'cursor-skill'))).filter(
-      (name) => name === 'pending.json',
-    ),
-  }
-  // The sentence is followed to the letter.
   const removal = await statusOrRefusalOf(
-    removeManagedCursorSkill(paths.storageRoot, homeRoot),
+    removeManagedCursorSkill(storageRoot, homeRoot),
   )
   const setupAfterTheRemoval = await setUp()
 
   // Assert
+  const receiptBytes = (
+    await readFile(join(storageRoot, 'cursor-skill', 'receipt.json'))
+  ).length
+  const referencesReceiptBytes = (
+    await readFile(join(storageRoot, 'cursor-skill', 'references-receipt.json'))
+  ).length
   assert.deepEqual(
     {
       firstSetup,
       update,
-      afterTheRefusal,
       removal,
       setupAfterTheRemoval,
       skill: await readFile(targetPath, 'utf8'),
+      deployedReferences: (
+        await readdir(
+          join(homeRoot, '.cursor', 'skills', 'codebook', 'references'),
+        )
+      ).sort(),
+      receiptWithinLimit: receiptBytes > 0 && receiptBytes <= 16_384,
+      referencesReceiptWithinLimit:
+        referencesReceiptBytes > 0 && referencesReceiptBytes <= 16_384,
     },
     {
       firstSetup: 'installed',
-      update:
-        "Cursor skill could not be updated: the record Codebook keeps of an update would be larger than it writes (16384 bytes), because the paths of this home folder, of the editor's storage and of the installed extension are very long. No skill file was changed. Run Codebook: Remove Managed Cursor Skill, then Codebook: Set Up AI Chat: the skill is installed anew then, which needs no such record.",
-      afterTheRefusal: {
-        skill: paths.initialCopy,
-        temporaryNames: [],
-        records: [],
-      },
+      update: 'updated',
       removal: 'removed',
       setupAfterTheRemoval: 'restored',
       skill: paths.nextCopy,
+      deployedReferences: [
+        'browser-and-server-runs.md',
+        'deepwiki.md',
+        'test-extension-script-runs.md',
+      ],
+      receiptWithinLimit: true,
+      referencesReceiptWithinLimit: true,
     },
   )
 })
 
-// Value: protects=a learner whose home folder has a long path (2,800 bytes, as a Linux system allows) and whose editor keeps its extensions in that home folder, as Cursor does; fails_when=the first setup's record names each reference file by its full path (Cycle 0170 /gstack-ship pass 1, finding 4b), so it holds the home folder path six times, outgrows the 16,384 bytes Codebook writes, and setup ends with "Storage limit exceeded", as does every setup after a removal; why_new=the long-home test above keeps the extension outside the home folder and checks an update; seam=none, a real home folder with a path of 2,800 bytes and the extension installed beneath it (the test skips where the system allows no such path); no_claim=an update in such a home folder (its record names the home folder path six times and stays refused, with the step the test above checks)
-test('a first setup of the Cursor skill in a home folder whose path is 2,800 bytes long, with the extension installed beneath it, installs the skill and writes a receipt within 16,384 bytes that names all three reference files', async (context) => {
-  // Arrange: a home folder whose path is 2,800 bytes long, and an installed extension in its `.cursor/extensions` folder.
+// Value: protects=a learner whose home folder has a long path (2,800 bytes, as a Linux system allows) with both the extension and editor storage inside that home folder; fails_when=setup, update, removal, or restoration outgrows the 16,384-byte record limit; why_new=Cycle 0170 + Cycle 0189 compact sibling-reference budget across full lifecycle; seam=none, a real home folder with a path of 2,800 bytes and both extension and storage beneath it (the test skips where the system allows no such path)
+test('a Cursor skill in a 2,800-byte home folder with both extension and storage inside $HOME installs, updates, removes, and restores all four managed files within 16,384 bytes', async (context) => {
+  // Arrange: a home folder whose path is 2,800 bytes long, with both the extension and storage inside it.
   const paths = await fixture(context)
   let homeRoot = join(paths.homeRoot, 'long')
   // Each step adds 255 bytes, a separator and a name of 254, and the steps end while 2 to 256 bytes are missing: a separator and a last name of 1 to 255 bytes, the longest name a file system takes.
@@ -8936,9 +9022,11 @@ test('a first setup of the Cursor skill in a home folder whose path is 2,800 byt
     },
     { homePathBytes: 2_800, namesLongerThan255Bytes: 0 },
   )
-  const isHomeMade = await mkdir(join(homeRoot, '.cursor', 'extensions'), {
-    recursive: true,
-  }).then(
+  const storageRoot = join(homeRoot, '.storage')
+  const isHomeMade = await Promise.all([
+    mkdir(join(homeRoot, '.cursor', 'extensions'), { recursive: true }),
+    mkdir(storageRoot, { recursive: true }),
+  ]).then(
     () => true,
     () => false,
   )
@@ -8953,23 +9041,48 @@ test('a first setup of the Cursor skill in a home folder whose path is 2,800 byt
 
   // Act
   const setup = await statusOrRefusalOf(
-    deployCursorSkill(extensionPath, paths.storageRoot, homeRoot),
+    deployCursorSkill(extensionPath, storageRoot, homeRoot),
+  )
+  await writeFile(
+    join(extensionPath, 'skills', 'codebook', 'SKILL.md'),
+    NEXT_SKILL,
+  )
+  const update = await statusOrRefusalOf(
+    deployCursorSkill(extensionPath, storageRoot, homeRoot),
+  )
+  const removal = await statusOrRefusalOf(
+    removeManagedCursorSkill(storageRoot, homeRoot),
+  )
+  const restore = await statusOrRefusalOf(
+    deployCursorSkill(extensionPath, storageRoot, homeRoot),
   )
 
   // Assert
   const receipt = await readFile(
-    join(paths.storageRoot, 'cursor-skill', 'receipt.json'),
+    join(storageRoot, 'cursor-skill', 'receipt.json'),
+  ).catch(() => Buffer.alloc(0))
+  const referencesReceipt = await readFile(
+    join(storageRoot, 'cursor-skill', 'references-receipt.json'),
   ).catch(() => Buffer.alloc(0))
   const { referencePaths } = JSON.parse(receipt.toString('utf8') || '{}')
   assert.deepEqual(
     {
       setup,
+      update,
+      removal,
+      restore,
       receiptWithinTheLimit: receipt.length > 0 && receipt.length <= 16_384,
+      referencesReceiptWithinTheLimit:
+        referencesReceipt.length > 0 && referencesReceipt.length <= 16_384,
       referencePaths,
     },
     {
       setup: 'installed',
+      update: 'updated',
+      removal: 'removed',
+      restore: 'restored',
       receiptWithinTheLimit: true,
+      referencesReceiptWithinTheLimit: true,
       referencePaths: [
         'references/browser-and-server-runs.md',
         'references/test-extension-script-runs.md',

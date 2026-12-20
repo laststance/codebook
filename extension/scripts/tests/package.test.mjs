@@ -1126,6 +1126,33 @@ test('a VSIX whose SKILL.md holds no publisher placeholder is rejected, naming t
   )
 })
 
+// Value: protects=SKILL.md holds only {{CODEBOOK_PUBLISHER_PATH}} as its sole setup placeholder so no second unfilled placeholder reaches a chat; fails_when=a VSIX whose SKILL.md contains an unknown {{UNKNOWN_SETUP_MARKER}} passes verifyBundledSkillFiles or leaks the marker name into the refusal; no_claim=the substitution itself (skillStructure.test.ts)
+test('a VSIX whose SKILL.md holds an unknown setup placeholder other than {{CODEBOOK_PUBLISHER_PATH}} is rejected without leaking the token', async () => {
+  // Arrange
+  const entries = new Map(original)
+  const skill = entries
+    .get('extension/skills/codebook/SKILL.md')
+    .toString('utf8')
+  replaceFile(
+    entries,
+    'skills/codebook/SKILL.md',
+    Buffer.from(`${skill}\nRead {{UNKNOWN_SETUP_MARKER}}.\n`),
+  )
+  const path = await writeArchive(entries, 'entry-unknown-placeholder')
+  // Act / Assert
+  await assert.rejects(
+    verifyPackageContent(await readVsixEntries(path)),
+    (error) => {
+      assert.equal(
+        error.message,
+        'Bundled skill entry holds an unknown setup placeholder other than {{CODEBOOK_PUBLISHER_PATH}}: skills/codebook/SKILL.md',
+      )
+      assert.equal(error.message.includes('UNKNOWN_SETUP_MARKER'), false)
+      return true
+    },
+  )
+})
+
 // Value: protects=no file of the bundled skill carries a credential, a loopback address or a session identity, references included; fails_when=a VSIX whose references/test-extension-script-runs.md holds an Authorization header (hash consistent) passes the package check, or the refusal does not name the file; no_claim=material the pattern does not describe
 test('a VSIX cannot ship a credential in a reference of its bundled skill even when its self-declared hash matches', async () => {
   // Arrange

@@ -196,9 +196,14 @@ test('Devin setup on a file system that refuses hard links says so in Devin Desk
       (error: Error) => error.message,
     )
   // Assert
+  const firstPublishedReference = join(
+    paths.skillFolder,
+    'references',
+    'browser-and-server-runs.md',
+  )
   assert.equal(
     message,
-    `Devin Desktop skill could not be installed: the file system refused to put Codebook's new file in place as ${paths.targetPath} (EPERM). No existing file was changed. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`,
+    `Devin Desktop skill could not be installed: the file system refused to put Codebook's new file in place as ${firstPublishedReference} (EPERM). No existing file was changed. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`,
   )
   assert.deepEqual(
     await readdir(paths.skillFolder).catch((error: NodeJS.ErrnoException) => {

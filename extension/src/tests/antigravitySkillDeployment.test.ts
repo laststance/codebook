@@ -255,9 +255,14 @@ test('Antigravity setup on a file system that refuses hard links says so in Anti
       (error: Error) => error.message,
     )
   // Assert
+  const firstPublishedReference = join(
+    paths.skillFolder,
+    'references',
+    'browser-and-server-runs.md',
+  )
   assert.equal(
     message,
-    `Antigravity skill could not be installed: the file system refused to put Codebook's new file in place as ${paths.targetPath} (EPERM). No existing file was changed. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`,
+    `Antigravity skill could not be installed: the file system refused to put Codebook's new file in place as ${firstPublishedReference} (EPERM). No existing file was changed. Check that this folder allows new files and hard links, then run Codebook: Set Up AI Chat again.`,
   )
   assert.deepEqual(
     await readdir(paths.skillFolder).catch((error: NodeJS.ErrnoException) => {

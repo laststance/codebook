@@ -88,12 +88,12 @@ test('the skill and the README describe recorded stops from API 1.43 with the de
     '`recordedStops`',
     "recorded values are in the saved replay's native debugger",
     'refused `STALE_PAUSE`',
-    'updates to **1.1.4**',
+    'updates to **1.1.5**',
     'is saved as format 24 (`.study.v24.json`)',
     'a Codebook older than API 1.43 lists it as saved by a newer Codebook',
   ].filter((phrase) => !readme.includes(phrase))
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.4"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.5"\n'))
   assert.deepEqual(missingFromSkill, [])
   assert.deepEqual(missingFromReadme, [])
 })

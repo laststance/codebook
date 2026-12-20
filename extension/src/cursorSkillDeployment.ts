@@ -34,6 +34,10 @@ import { describeUnopenedFile } from './utils/describeUnopenedFile'
 import { describeUnopenedMovedFile } from './utils/describeUnopenedMovedFile'
 import { dropSecondNameOfMovedFile } from './utils/dropSecondNameOfMovedFile'
 import { dropSecondNameOfOneFile } from './utils/dropSecondNameOfOneFile'
+import {
+  inspectManagedSkillReferences,
+  type BoundedSkillFileLook,
+} from './utils/inspectManagedSkillReferences'
 import { isFullPath } from './utils/isFullPath'
 import { isNewerExtensionVersion } from './utils/isNewerExtensionVersion'
 import { isRecordedFileId } from './utils/isRecordedFileId'
@@ -45,14 +49,45 @@ import {
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { passIfMissing } from './utils/passIfMissing'
 import { readUpToLimit } from './utils/readUpToLimit'
-import { recordedFileId, type RecordedFileId } from './utils/recordedFileId'
+import type { RecordedFileId } from './utils/recordedFileId'
 import {
+  runForSkillHost,
   allowHomeSkillDirectorySymlinks,
   currentSkillHost,
-  runForSkillHost,
   type SkillDeploymentOptions,
   type SkillHost,
 } from './utils/skillHost'
+import {
+  boundedReadLimitFor,
+  buildTransactionDestination,
+  type PackagedSkillBundle,
+  type SkillTransactionRuntime,
+  type TransactionDestination,
+} from './utils/skillReferenceHelpers'
+import {
+  REFERENCES_RECEIPT_FILENAME,
+  SKILL_ENTRY_RELATIVE_PATH,
+  isSchemaVersion2Record,
+  isValidTransactionId,
+  parsePendingRemovalV2,
+  parsePendingSkillV2,
+  parseSkillReferencesReceipt,
+  resolveManagedFilePath,
+  type PendingRemovalV2,
+  type PendingSkillV2,
+  type SkillReferencesReceipt,
+} from './utils/skillReferenceRecords'
+import {
+  executeRemovalTransactionV2,
+  finishMissingRemovalV2,
+  planRemovalTargets,
+  recoverRemovalTransactionV2,
+} from './utils/skillReferenceRemoval'
+import {
+  executeSetupTransactionV2,
+  planSetupTransaction,
+  recoverSetupTransactionV2,
+} from './utils/skillReferenceSetup'
 import { SET_UP_AI_CHAT_COMMAND, startOverBy } from './utils/startOverBy'
 import {
   PUT_FOLDER_IN_PLACE_OR_REMOVE_LINK,
@@ -197,6 +232,7 @@ type SkillReceipt = {
   installed: boolean
   device: RecordedFileId
   inode: RecordedFileId
+  transactionId?: string
 } & RecordedInstallation &
   RecordedResolvedTarget
 
@@ -852,54 +888,50 @@ async function ensureSetupAncestorsMatch(
   return destination
 }
 
-/** Re-verifies an opted-in symlink destination right before moving or publishing during setup, restoring any displaced previous skill and cleaning up staging if the ancestor link was repointed mid-operation. */
-async function assertSetupDestinationUnchanged(
-  homeRoot: string,
-  destination: VerifiedSkillDestination,
-  next: PendingSkill,
-  pendingPath: string,
-  displaced: boolean,
-): Promise<void> {
-  if (destination.resolvedTargetPath === undefined) return
-  const current = await resolveSkillAncestors(homeRoot, {
-    createMissing: false,
-    allowMissing: false,
-    refusal: MISSING_OR_REDIRECTED_REFUSAL,
-    commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
-  }).catch(() => undefined)
-  if (current?.resolvedTargetPath === destination.resolvedTargetPath) return
-  if (displaced && next.displacedPath && next.previous)
-    await restorePreviousSkill(
-      next,
-      next.displacedPath,
-      destination.workingTargetPath,
-      pendingPath,
-    )
-  await removeOwnedStage(next)
-  await unlink(pendingPath).catch(() => undefined)
-  throw new Error(
-    `${hostLabel()} skill destination changed during setup: ${destination.targetPath} no longer points to ${destination.resolvedTargetPath}. Codebook changed no file. Run ${SET_UP_AI_CHAT_COMMAND} again.`,
-  )
+/** Extracts an optional durable `transactionId` from `receipt.json` for `schemaVersion: 2` recovery boundary detection. */
+function recordedTransactionId(record: object): { transactionId?: string } {
+  return 'transactionId' in record && isValidTransactionId(record.transactionId)
+    ? { transactionId: record.transactionId }
+    : {}
 }
 
-/** Re-verifies an opted-in symlink destination right before moving the skill aside during removal, dropping `removal.json` if the ancestor link was repointed mid-operation. */
-async function assertRemovalDestinationUnchanged(
+/** Verifies an existing `.../skills/codebook/references` folder is a real, non-symlinked, user-owned safe directory. */
+async function assertReferencesDirectorySafe(
+  destination: VerifiedSkillDestination,
+  physicalDir: string,
+  logicalDir: string,
+  status: BigIntStats,
+  commandToRunAgain: string,
+): Promise<void> {
+  refuseUnlessRealFolder(
+    status,
+    { path: logicalDir, linkStep: REMOVE_LINK_OR_RENAME_IT },
+    NOT_A_FOLDER_REFUSAL,
+    commandToRunAgain,
+  )
+  if (destination.resolvedTargetPath !== undefined)
+    await assertOwnedSafeDescendantDirectory(
+      physicalDir,
+      logicalDir,
+      NOT_A_FOLDER_REFUSAL,
+      commandToRunAgain,
+    )
+}
+
+/** Checks whether an opted-in ancestor symlink still points to `destination.resolvedTargetPath` right before moving or publishing. */
+async function isOptedInDestinationUnchanged(
   homeRoot: string,
   destination: VerifiedSkillDestination,
-  removalPath: string,
-): Promise<void> {
-  if (destination.resolvedTargetPath === undefined) return
+  commandToRunAgain: string,
+): Promise<boolean> {
+  if (destination.resolvedTargetPath === undefined) return true
   const current = await resolveSkillAncestors(homeRoot, {
     createMissing: false,
     allowMissing: false,
     refusal: MISSING_OR_REDIRECTED_REFUSAL,
-    commandToRunAgain: removalCommand(),
+    commandToRunAgain,
   }).catch(() => undefined)
-  if (current?.resolvedTargetPath === destination.resolvedTargetPath) return
-  await unlink(removalPath).catch(() => undefined)
-  throw new Error(
-    `${hostLabel()} skill destination changed during removal: ${destination.targetPath} no longer points to ${destination.resolvedTargetPath}. Codebook did not remove it and left it in place. Run ${removalCommand()} again.`,
-  )
+  return current?.resolvedTargetPath === destination.resolvedTargetPath
 }
 
 /**
@@ -1022,6 +1054,7 @@ function parseReceipt(
     installed: value.installed,
     device: value.device,
     inode: value.inode,
+    ...recordedTransactionId(value),
     ...recordedPublisher(value),
     ...recordedReferences(value),
     ...recordedResolvedTarget(value),
@@ -1128,6 +1161,118 @@ async function readReceipt(
         commandToRunAgain,
       )
     : undefined
+}
+
+/** Loads an optional private sibling-references receipt (`references-receipt.json`) without treating absence as corruption. */
+async function readReferencesReceipt(
+  path: string,
+  targetPath: string,
+  commandToRunAgain: string,
+): Promise<SkillReferencesReceipt | undefined> {
+  const subject = `${hostLabel()} skill reference ownership receipt`
+  const bytes = await readRecordBytes(
+    path,
+    subject,
+    targetPath,
+    commandToRunAgain,
+  )
+  if (!bytes) return undefined
+  return parseSkillReferencesReceipt(
+    parseRecordText(bytes, subject, path, targetPath, commandToRunAgain),
+    {
+      subject,
+      recordPath: path,
+      targetPath,
+      commandToRunAgain,
+      makeInvalidError: invalidSkillRecord,
+    },
+  )
+}
+
+/** Settles `references-receipt.json` against `destination`, ignoring removed receipts from another dotfiles profile while refusing installed destination mismatches. */
+function settleReferencesReceiptForSetupDestination(
+  receipt: SkillReferencesReceipt | undefined,
+  destination: VerifiedSkillDestination,
+): SkillReferencesReceipt | undefined {
+  if (!receipt) return undefined
+  if (receipt.resolvedTargetPath === destination.resolvedTargetPath)
+    return receipt
+  if (!receipt.installed) return undefined
+  assertResolvedDestinationMatches(receipt, destination, SET_UP_AI_CHAT_COMMAND)
+  return receipt
+}
+
+/** Reads `pending.json` as either a multi-file `schemaVersion: 2` journal or a legacy `schemaVersion: 1` journal. */
+async function readPendingAny(
+  path: string,
+  destination: VerifiedSkillDestination,
+): Promise<PendingSkill | PendingSkillV2 | undefined> {
+  const subject = `${hostLabel()} skill pending ownership record`
+  const bytes = await readRecordBytes(
+    path,
+    subject,
+    destination.targetPath,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+  if (!bytes) return undefined
+  const parsed = parseRecordText(
+    bytes,
+    subject,
+    path,
+    destination.targetPath,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+  if (isSchemaVersion2Record(parsed)) {
+    const record = parsePendingSkillV2(parsed, {
+      subject,
+      recordPath: path,
+      targetPath: destination.targetPath,
+      commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
+      makeInvalidError: invalidSkillRecord,
+    })
+    assertResolvedDestinationMatches(
+      record,
+      destination,
+      SET_UP_AI_CHAT_COMMAND,
+    )
+    return record
+  }
+  return readPending(path, destination)
+}
+
+/** Reads `removal.json` as either a multi-file `schemaVersion: 2` journal or a legacy `schemaVersion: 1` journal. */
+async function readPendingRemovalAny(
+  path: string,
+  destination: VerifiedSkillDestination,
+  commandToRunAgain: string,
+): Promise<PendingRemoval | PendingRemovalV2 | undefined> {
+  const subject = `${hostLabel()} skill pending removal record`
+  const bytes = await readRecordBytes(
+    path,
+    subject,
+    destination.targetPath,
+    commandToRunAgain,
+  )
+  if (!bytes) return undefined
+  const parsed = parseRecordText(
+    bytes,
+    subject,
+    path,
+    destination.targetPath,
+    commandToRunAgain,
+  )
+  if (isSchemaVersion2Record(parsed)) {
+    const record = parsePendingRemovalV2(parsed, {
+      subject,
+      recordPath: path,
+      targetPath: destination.targetPath,
+      commandToRunAgain,
+      makeInvalidError: invalidSkillRecord,
+    })
+    assertResolvedDestinationMatches(record, destination, commandToRunAgain)
+    return record
+  }
+  return readPendingRemoval(path, destination, commandToRunAgain)
 }
 
 /** Limits a recovery file to Codebook's private storage or the skill's own volume when profiles span devices. @example isRetiredPath('/home/.cursor/skills/codebook/.codebook-retired-id.tmp', '/private/pending.json', '/home/.cursor/skills/codebook/SKILL.md') */
@@ -1358,78 +1503,51 @@ async function writeStagedBytes(
  */
 async function removeProvablyCodebooksStage(
   stagedPath: string,
-  targetPath: string,
-  packagedSha256: string,
+  managedTargets: readonly string[],
+  packagedDigests: ReadonlySet<string>,
 ): Promise<void> {
   // A name that was removed is settled; one whose file could not be opened stays, and a later setup looks at it again.
-  if (
-    (await dropSecondNameOfOneFile(targetPath, stagedPath)) !== 'not-one-file'
+  for (const targetPath of managedTargets) {
+    if (
+      (await dropSecondNameOfOneFile(targetPath, stagedPath)) !== 'not-one-file'
+    )
+      return
+  }
+  const look = await lookAtSkillFile(
+    stagedPath,
+    Math.max(SKILL_REFERENCE_MAX_BYTES, CURSOR_SKILL_RECEIPT_LIMIT_BYTES),
   )
-    return
-  const look = await lookAtSkillFile(stagedPath)
-  if (look.kind === 'read' && sha256(look.bytes) === packagedSha256)
+  if (look.kind === 'read' && packagedDigests.has(sha256(look.bytes)))
     await unlink(stagedPath)
 }
 
 /**
  * Removes the staged files of earlier setups that no record names, for {@link deploySkill} under the storage lock once the setup's own record is settled: a setup that was killed between staging and its record, or whose record the learner deleted as a refusal said, leaves such a file, and nothing else would ever remove it.
- * Only a file that is provably Codebook's goes ({@link removeProvablyCodebooksStage}).
+ * Only a file that is provably Codebook's goes ({@link removeProvablyCodebooksStage}), covering both `SKILL.md` and packaged sibling references.
  * @param skillParent - `~/.cursor/skills`, where a setup stages.
- * @param targetPath - The managed skill path.
- * @param packagedSha256 - Digest of the skill this installation packages.
- * @example await removeUnrecordedStages('/home/user/.cursor/skills', targetPath, packaged.sha256)
+ * @param managedTargets - Managed live paths (`SKILL.md` and sibling `references/*.md`).
+ * @param packagedDigests - SHA-256 digests of the entry and packaged sibling references of this installation.
+ * @example await removeUnrecordedStages('/home/user/.cursor/skills', [targetPath], new Set([packaged.sha256]))
  */
 async function removeUnrecordedStages(
   skillParent: string,
-  targetPath: string,
-  packagedSha256: string,
+  managedTargets: readonly string[],
+  packagedDigests: ReadonlySet<string>,
 ): Promise<void> {
   for (const name of await readdir(skillParent)) {
     // Only Codebook's own staged names are looked at.
     if (!STAGED_NAME_PATTERN.test(name)) continue
     await removeProvablyCodebooksStage(
       join(skillParent, name),
-      targetPath,
-      packagedSha256,
+      managedTargets,
+      packagedDigests,
     )
   }
 }
 
-/** What setup answers when the record of an update would be larger than Codebook writes: it names the installed skill as the previous owner and four more paths, and the publisher of the new and of the previous installation, seven full paths in all (each installation's three reference files are named by their short paths inside its skill folder). It reaches {@link CURSOR_SKILL_RECEIPT_LIMIT_BYTES} only where those paths are very long: about 2,100 bytes of home folder path where the extensions and the editor's storage are kept in the home folder, as Cursor keeps them, about 3,700 where both are kept elsewhere (Linux allows 4,096; no path of macOS, and none of Windows without long paths, is that long). A first installation writes a record without a previous owner, which holds three full paths and stays within the limit for every home folder path Linux allows (it would take about 5,200 bytes), and a removal's is smaller too: so the way on is to remove the skill and to set it up anew. */
+/** What setup answers when the record of an update would be larger than Codebook writes: it names the installed skill as the previous owner and paths of this home folder, storage and extension. Run removal then setup anew, which writes smaller records. */
 const UPDATE_RECORD_TOO_LARGE = (): string =>
   `${hostLabel()} skill could not be updated: the record Codebook keeps of an update would be larger than it writes (${CURSOR_SKILL_RECEIPT_LIMIT_BYTES} bytes), because the paths of this home folder, of the editor's storage and of the installed extension are very long. No skill file was changed. Run ${removalCommand()}, then ${SET_UP_AI_CHAT_COMMAND}: the skill is installed anew then, which needs no such record.`
-
-/**
- * Writes the record of a setup before anything of the skill is moved, for {@link deploySkill} right after it staged the new skill; a setup that cannot write its record leaves no staged file behind.
- * @param pendingPath - The record's path.
- * @param pending - The setup's record, which names its staged file.
- * @throws
- * - {@link UPDATE_RECORD_TOO_LARGE} for the record of an update that would be larger than Codebook writes: the limit's own sentence ("Storage limit exceeded …") names neither the record nor a way on, and here one exists
- * - Every failure of the write as it is
- * @example await recordSetup('/private/cursor-skill/pending.json', next)
- */
-async function recordSetup(
-  pendingPath: string,
-  pending: PendingSkill,
-): Promise<void> {
-  try {
-    // Only an update's record, which holds the previous owner, can be this large in a path a system allows.
-    if (
-      pending.previous &&
-      Buffer.byteLength(JSON.stringify(pending)) >
-        CURSOR_SKILL_RECEIPT_LIMIT_BYTES
-    )
-      throw new Error(UPDATE_RECORD_TOO_LARGE())
-    await atomicPrivateWrite(
-      pendingPath,
-      pending,
-      CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-    )
-  } catch (error) {
-    await unlink(pending.stagedPath)
-    throw error
-  }
-}
 
 /** Removes only a matching abandoned stage while {@link deployCursorSkill} recovers setup. @param pending - Validated stage receipt. @returns After any owned stage is removed. @example await removeOwnedStage(pending) // => resolves */
 async function removeOwnedStage(pending: PendingSkill): Promise<void> {
@@ -1666,49 +1784,31 @@ async function settleDisplacedName(
     )
 }
 
-/**
- * Words the refusal of an update whose installed skill changed while the setup ran, for {@link deploySkill} after it abandoned that setup: the path is looked at once more, because the step that works depends on what stands there now.
- * "Edited in place" and "another file" are told apart by the inode number alone, and a file system may give the number of a deleted file to the next file it creates (ext4 does so at once). A file that was created at the path after the skill was deleted can therefore have the receipt's number: it is answered as the skill edited in place. {@link SKILL_EDITED_DURING_SETUP} names steps that work for such a file too: once it is deleted or renamed the next setup installs the skill anew, and once it holds the receipt's bytes it is the installed skill by number and bytes, which a setup adopts. No file is overwritten, moved or deleted on the number alone: every such step also compares the recorded bytes ({@link matchesOwnedFile}).
- * @param targetPath - The managed skill path.
- * @param receipt - The receipt of the installed skill, which no step of the abandoned setup changed.
- * @returns
- * - {@link SKILL_EDITED_DURING_SETUP}: a file with the receipt's inode number stands there with other bytes (the receipted file itself, or a file that got its number after it was deleted); once it holds the receipt's bytes the next setup adopts it
- * - {@link SKILL_REMOVED_DURING_SETUP}: the path holds nothing
- * - {@link SKILL_CHANGED_DURING_SETUP}: another file (or a link, or no file) stands there, which no setup adopts
- * @example await sentenceOfSkillChangedDuringUpdate('/home/user/.cursor/skills/codebook/SKILL.md', receipt)
- */
-async function sentenceOfSkillChangedDuringUpdate(
-  targetPath: string,
-  receipt: SkillReceipt,
-): Promise<string> {
-  const look = await lookAtSkillFile(targetPath)
-  if (look.kind === 'missing') return SKILL_REMOVED_DURING_SETUP(targetPath)
-  return look.kind === 'read' && isSameFileId(receipt.inode, look.status.ino)
-    ? SKILL_EDITED_DURING_SETUP(targetPath)
-    : SKILL_CHANGED_DURING_SETUP(targetPath)
-}
-
-/**
- * Ends a setup whose skill file changed while the setup ran, for {@link deploySkill} right before it refuses: what the move left is settled ({@link settleChangedSkill}), the staged file is removed and the record with it, so the next setup starts clean and answers for the file as it stands.
- * @param pending - The setup's record.
- * @param targetPath - The managed skill path.
- * @param pendingPath - The record's path.
- * @throws What {@link settleChangedSkill} throws; the record then stays.
- * @example await abandonSetupOfChangedSkill(next, targetPath, pendingPath)
- */
-async function abandonSetupOfChangedSkill(
-  pending: PendingSkill,
-  targetPath: string,
-  pendingPath: string,
+/** Preserves the prior owned `SKILL.md` bytes privately before an upgrade displaces them. */
+async function ensureSkillBackupCopy(
+  receiptDirectory: string,
+  skillSha256: string,
+  bytes: Buffer,
 ): Promise<void> {
-  // The staged file goes first: a refusal of the next step keeps the record, and its way out would leave the staged file without a name.
-  await removeOwnedStage(pending)
-  await settleChangedSkill(pending, targetPath, pendingPath)
-  await unlink(pendingPath)
+  const backupPath = join(receiptDirectory, `${skillSha256}.SKILL.md`)
+  const backup = await regularFile(backupPath, UNREAD_SKILL_COPY_SENTENCES)
+  if (backup && sha256(backup) !== skillSha256)
+    throw new Error(
+      `The copy of the installed ${hostLabel()} skill that Codebook keeps as ${backupPath} differs from its receipt; no skill file was changed. Delete that copy, then run ${SET_UP_AI_CHAT_COMMAND} again.`,
+    )
+  if (backup) return
+  const stagedBackup = await writeStagedBytes(receiptDirectory, bytes)
+  try {
+    await link(stagedBackup, backupPath).catch((error: unknown) => {
+      throw refusalOfBackupLink(error, backupPath)
+    })
+  } finally {
+    await unlink(stagedBackup)
+  }
 }
 
 /**
- * Turns a failure to keep a copy of the installed skill in Codebook's storage into a sentence, for {@link deploySkill} before it updates the skill: the copy is put under its name with a hard link, which the file system can refuse.
+ * Turns a failure to keep a copy of the installed skill in Codebook's storage into a sentence, for {@link ensureSkillBackupCopy} before it updates the skill: the copy is put under its name with a hard link, which the file system can refuse.
  * @param error - What `link` threw.
  * @param backupPath - The copy's name in Codebook's storage.
  * @returns An error that names the path and the file system's code, with the failure as its cause; a failure without a code itself. Nothing of the skill was changed at that point.
@@ -1722,67 +1822,6 @@ function refusalOfBackupLink(error: unknown, backupPath: string): unknown {
         { cause: error },
       )
     : error
-}
-
-/**
- * Words the refusal of the link that puts Codebook's new skill in place, for {@link publishStagedSkill}, and leaves the setup in a state the sentence describes.
- * A first install, or a restore of a skill that was gone, has moved nothing: its staged file and its record are removed, so nothing is left. An update has moved Codebook's previous skill to its displaced name before the link: that file and the record stay, and the sentence says where the previous skill is and how to go on using it (a link back would be refused as well, and a move back could replace a file that took the path).
- * @param code - The file system's code for the refused link; never `EEXIST`.
- * @param pending - The setup's record.
- * @param targetPath - The managed skill path.
- * @param pendingPath - The record's path.
- * @returns The sentence ({@link describeRefusedSkillLink}).
- * @example await sentenceOfRefusedSkillLink('EPERM', next, targetPath, pendingPath)
- */
-async function sentenceOfRefusedSkillLink(
-  code: string,
-  pending: PendingSkill,
-  targetPath: string,
-  pendingPath: string,
-): Promise<string> {
-  const displacedPath = pending.displacedPath
-  if (displacedPath && (await inspectedPath(displacedPath)))
-    return describeRefusedSkillLink(
-      targetPath,
-      code,
-      displacedPath,
-      hostLabel(),
-    )
-  await removeOwnedStage(pending)
-  await unlink(pendingPath)
-  return describeRefusedSkillLink(targetPath, code, undefined, hostLabel())
-}
-
-/**
- * Puts the staged skill in place with a hard link, the one call that never replaces a file that stands at the skill's path, and answers its refusal with a sentence; called by {@link deploySkill} after its last check of the path.
- * @param pending - The setup's record, with the staged file.
- * @param targetPath - The managed skill path.
- * @param pendingPath - The record's path.
- * @throws
- * - `EEXIST` (a file took the skill's path in that instant): the setup is settled as for a skill that changed ({@link abandonSetupOfChangedSkill}) and ends with {@link SKILL_CHANGED_DURING_SETUP}
- * - Every other code (`EPERM` on Linux and `ENOTSUP` on macOS for a file system without hard links, `ENOSYS` where the file system has no such call, `EACCES` or `EROFS` for a folder that allows no new files, and whatever else the system answers): the sentence of a refused link, which names the path and the code ({@link sentenceOfRefusedSkillLink}), with the failure as its cause
- * - A failure without a code: itself
- * @example await publishStagedSkill(next, '/home/user/.cursor/skills/codebook/SKILL.md', '/private/cursor-skill/pending.json')
- */
-async function publishStagedSkill(
-  pending: PendingSkill,
-  targetPath: string,
-  pendingPath: string,
-): Promise<void> {
-  try {
-    await link(pending.stagedPath, targetPath)
-  } catch (error) {
-    const code = systemErrorCode(error)
-    if (!code) throw error
-    if (code === 'EEXIST') {
-      await abandonSetupOfChangedSkill(pending, targetPath, pendingPath)
-      throw new Error(SKILL_CHANGED_DURING_SETUP(targetPath), { cause: error })
-    }
-    throw new Error(
-      await sentenceOfRefusedSkillLink(code, pending, targetPath, pendingPath),
-      { cause: error },
-    )
-  }
 }
 
 /**
@@ -1904,15 +1943,15 @@ async function recoverRemoval(
   return { owner: pending.owner, completed: !target }
 }
 
-/** Binds the installed publisher path into the owned skill when {@link deploySkill} or {@link reconnectManagedSkill} starts, once {@link checkInstalledSkill} found the installation's skill whole. @param extensionPath - Installed VSIX root. @returns Deployable bytes, version and digest, and in `recorded` the publisher path those bytes name and the reference files, by their paths inside the skill folder, and size the entry sends its chat to, which the receipt keeps. @throws What {@link checkInstalledSkill} throws, before anything is written. @example await packageSkill('/extensions/laststance.codebook-0.2.3') // => { bytes, version, sha256, recorded: { publisherPath: '/extensions/laststance.codebook-0.2.3/skills/codebook/publish-wiki.mjs', referencePaths: ['references/browser-and-server-runs.md', 'references/test-extension-script-runs.md', 'references/deepwiki.md'], referenceMaxBytes: 46080 } } */
-async function packageSkill(extensionPath: string): Promise<{
-  bytes: Buffer
-  version: string
-  sha256: string
-  recorded: RecordedInstallation
-}> {
-  const { text: canonicalText, version } =
-    await checkInstalledSkill(extensionPath)
+/** Binds the installed publisher path into the owned skill and captures the verified packaged reference bytes when {@link deploySkill} or {@link reconnectManagedSkill} starts. */
+async function packageSkill(
+  extensionPath: string,
+): Promise<PackagedSkillBundle> {
+  const {
+    text: canonicalText,
+    version,
+    references,
+  } = await readInstalledSkillWithReferences(extensionPath)
   const { publisherPath } = installationFilesOf(extensionPath)
   const bytes = Buffer.from(
     // A function replacement keeps `$&`, `$$` and the like in the installation path as they are.
@@ -1922,17 +1961,20 @@ async function packageSkill(extensionPath: string): Promise<{
     bytes,
     version,
     sha256: sha256(bytes),
-    // The receipt names the publisher and the references with their size, so a window of an older extension version judges this installation by what it holds, not by its own layout ({@link isRecordedInstallationUnusable}); the references by their paths inside the skill folder, so a long installation path is in the record once, in the publisher's path, and not once more per reference.
-    recorded: {
-      publisherPath,
-      referencePaths: SKILL_REFERENCE_RELATIVE_PATHS,
-      referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
-    },
+    publisherPath,
+    referencePaths: SKILL_REFERENCE_RELATIVE_PATHS,
+    referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+    references,
   }
 }
 
 /** The installed skill's entry as {@link checkInstalledSkill} read it: its text before the publisher path is bound into it, and the version in its frontmatter. */
 type InstalledSkillEntry = { text: string; version: string }
+
+/** Installed skill entry together with verified sibling reference bytes read inside the installation folder TOCTOU bracket. */
+type InstalledSkillWithReferences = InstalledSkillEntry & {
+  references: readonly { path: string; bytes: Buffer; sha256: string }[]
+}
 
 /** How the sentence begins for a file of the installation itself that could not be opened at that moment ({@link describeUnopenedFile}): the same on every host, VS Code included, which keeps no copy of the skill. */
 const INSTALLATION_FILE_SUBJECT = 'A file of the Codebook installation'
@@ -1951,6 +1993,20 @@ export function checkInstalledSkill(
 ): Promise<InstalledSkillEntry> {
   return wordingUnopenedFiles(
     SET_UP_AI_CHAT_COMMAND,
+    async () => {
+      const { text, version } = await readInstalledSkill(extensionPath)
+      return { text, version }
+    },
+    INSTALLATION_FILE_SUBJECT,
+  )
+}
+
+/** Reads the installed skill entry and sibling reference bytes with `UnopenedSkillFile` wording. */
+function readInstalledSkillWithReferences(
+  extensionPath: string,
+): Promise<InstalledSkillWithReferences> {
+  return wordingUnopenedFiles(
+    SET_UP_AI_CHAT_COMMAND,
     () => readInstalledSkill(extensionPath),
     INSTALLATION_FILE_SUBJECT,
   )
@@ -1961,13 +2017,13 @@ export function checkInstalledSkill(
  *
  * The folders that hold the files (`skills`, `skills/codebook` and `skills/codebook/references`) are looked at before any read and again after the last one ({@link lookAtInstallationFolders}, {@link firstChangedSkillFolder}): Node opens a file by its path and has no `openat` to open it inside a folder already looked at, so a link that took a folder's place after the first look would send the reads outside the installation, and the second look refuses what was read then. Each file is read through one open file, its size checked on that file ({@link lookAtSkillFile}). The gap that remains: a folder swapped for a link and back again between the two looks goes unseen. That is no trust boundary: the installation is in the learner's own home folder (the editor's extensions folder), and a process that can swap its folders can as well write the skill's files in them, or the skill copy (`~/.cursor/skills/codebook/SKILL.md`), directly.
  * @param extensionPath - Installed VSIX root.
- * @returns The entry's text and version.
+ * @returns The entry's text, version, and verified reference bytes.
  * @throws As {@link checkInstalledSkill}, with {@link SKILL_FOLDER_CHANGED_WHILE_READ} for a folder that changed during the reads, also when a read failed then (a folder swapped for one that lacks a file makes that file look missing), and {@link UnopenedSkillFile} for a file that could not be opened while the folders stayed as they were.
- * @example await readInstalledSkill('/extensions/laststance.codebook-0.2.31') // => { text: '---\nname: codebook\n…', version: '1.1.0' }
+ * @example await readInstalledSkill('/extensions/laststance.codebook-0.2.31') // => { text: '---\nname: codebook\n…', version: '1.1.0', references: [...] }
  */
 async function readInstalledSkill(
   extensionPath: string,
-): Promise<InstalledSkillEntry> {
+): Promise<InstalledSkillWithReferences> {
   // Before any read below them: a link at one of these folders would send every read there outside the installation.
   const folderLooks = await lookAtInstallationFolders(
     foldersOnTheWay(
@@ -1998,13 +2054,13 @@ async function readInstalledSkill(
 /**
  * Reads the bundled skill's entry and checks the files it sends its chat to, for {@link readInstalledSkill} between its two looks at the folders.
  * @param extensionPath - Installed VSIX root.
- * @returns The entry's text and version.
- * @throws With the path and the step to install the VSIX again for an entry that is missing or does not name the publisher, and what {@link assertFilesTheEntryNames} throws.
- * @example await readBundledEntryAndFiles('/extensions/laststance.codebook-0.2.31') // => { text: '---\nname: codebook\n…', version: '1.1.0' }
+ * @returns The entry's text, version, and verified reference bytes.
+ * @throws With the path and the step to install the VSIX again for an entry that is missing or does not name the publisher, and what {@link readVerifiedSkillReferences} throws.
+ * @example await readBundledEntryAndFiles('/extensions/laststance.codebook-0.2.31') // => { text: '---\nname: codebook\n…', version: '1.1.0', references: [...] }
  */
 async function readBundledEntryAndFiles(
   extensionPath: string,
-): Promise<InstalledSkillEntry> {
+): Promise<InstalledSkillWithReferences> {
   const path = join(extensionPath, SKILL_RELATIVE_PATH),
     bytes = await regularFile(path, UNREAD_INSTALLED_FILE_SENTENCES)
   if (!bytes)
@@ -2021,24 +2077,40 @@ async function readBundledEntryAndFiles(
     throw new Error(
       `This Codebook installation has an invalid bundled skill: ${path}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
     )
-  await assertFilesTheEntryNames(extensionPath)
-  return { text, version }
+  const references = await readVerifiedSkillReferences(extensionPath)
+  return { text, version, references }
 }
 
 /**
- * Refuses an installation that lacks a file the skill's entry sends its chat to, for {@link readInstalledSkill} once the entry names the publisher path: the Wiki publisher, and each reference file in the folder that holds it ({@link SKILL_REFERENCE_RELATIVE_PATHS}).
+ * Refuses an installation that lacks a file the skill's entry sends its chat to, and returns the verified reference bytes and digests read inside the folder TOCTOU check.
  * @param extensionPath - Installed VSIX root.
- * @throws With the first unusable file's path and the step to install the VSIX again ({@link refusalOfReference}); for a link or a path that is no regular file, with the sentence for it ({@link UNREAD_INSTALLED_FILE_SENTENCES}).
- * @example await assertFilesTheEntryNames('/extensions/laststance.codebook-0.2.31') // throws "This Codebook installation is missing its skill reference: …/references/deepwiki.md. …" when that file is gone
+ * @returns Verified packaged reference buffers and SHA-256 digests in list order.
+ * @throws With the first unusable file's path and the step to install the VSIX again ({@link refusalOfReference}).
+ * @example await readVerifiedSkillReferences('/extensions/laststance.codebook-0.2.31')
  */
-async function assertFilesTheEntryNames(extensionPath: string): Promise<void> {
+async function readVerifiedSkillReferences(
+  extensionPath: string,
+): Promise<{ path: string; bytes: Buffer; sha256: string }[]> {
   const { publisherPath, referencePaths } = installationFilesOf(extensionPath)
   if (!(await regularFile(publisherPath, UNREAD_INSTALLED_FILE_SENTENCES)))
     throw new Error(
       `This Codebook installation is missing its Wiki publisher: ${publisherPath}. ${INSTALL_AGAIN_THEN_SET_UP_AGAIN}`,
     )
-  const referenceRefusal = await refusalOfSkillReferences(referencePaths)
-  if (referenceRefusal) throw new Error(referenceRefusal)
+  const verified: { path: string; bytes: Buffer; sha256: string }[] = []
+  for (let index = 0; index < referencePaths.length; index += 1) {
+    const absolutePath = referencePaths[index]!
+    const relativePath = SKILL_REFERENCE_RELATIVE_PATHS[index]!
+    const look = await lookAtSkillFile(absolutePath, SKILL_REFERENCE_MAX_BYTES)
+    const refusal = refusalOfReference(absolutePath, look)
+    if (refusal) throw new Error(refusal)
+    if (look.kind === 'read')
+      verified.push({
+        path: relativePath,
+        bytes: look.bytes,
+        sha256: sha256(look.bytes),
+      })
+  }
+  return verified
 }
 
 /**
@@ -2187,28 +2259,7 @@ async function firstChangedSkillFolder(
 }
 
 /**
- * Says which reference file of an installation's skill a chat cannot use, for {@link assertFilesTheEntryNames}: each is read without following a link and never past {@link SKILL_REFERENCE_MAX_BYTES} and one byte ({@link lookAtSkillFile}).
- * @param referencePaths - The installation's reference files ({@link installationFilesOf}).
- * @returns The refusal for the first unusable reference, in list order ({@link refusalOfReference}); `undefined` when all are usable.
- * @throws {@link UnopenedSkillFile} for a reference that could not be opened at that moment, and what a read throws.
- * @example await refusalOfSkillReferences(['/ext/skills/codebook/references/deepwiki.md']) // => 'This Codebook installation has an empty skill reference: /ext/skills/codebook/references/deepwiki.md. …'
- */
-async function refusalOfSkillReferences(
-  referencePaths: readonly string[],
-): Promise<string | undefined> {
-  // In list order, so the sentence names the first reference that cannot be used.
-  for (const referencePath of referencePaths) {
-    const refusal = refusalOfReference(
-      referencePath,
-      await lookAtSkillFile(referencePath, SKILL_REFERENCE_MAX_BYTES),
-    )
-    if (refusal) return refusal
-  }
-  return undefined
-}
-
-/**
- * Words a reference file of the installation that a chat cannot use, for {@link refusalOfSkillReferences} and, for its verdict alone, {@link isRecordedReferenceUnusable}: one that is missing, one larger than {@link SKILL_REFERENCE_MAX_BYTES}, which Antigravity's agent would read only in part, one that holds no text (zero bytes or whitespace only, as a damaged installation can leave it), and a link or anything that is no regular file.
+ * Words a reference file of the installation that a chat cannot use, for {@link readVerifiedSkillReferences} and, for its verdict alone, {@link isRecordedReferenceUnusable}: one that is missing, one larger than {@link SKILL_REFERENCE_MAX_BYTES}, which Antigravity's agent would read only in part, one that holds no text (zero bytes or whitespace only, as a damaged installation can leave it), and a link or anything that is no regular file.
  * @param path - The reference's path.
  * @param look - What a look at the path with the reference limit found.
  * @returns The refusal with the path and the step to install the VSIX again; `undefined` for a usable reference.
@@ -2243,26 +2294,79 @@ function refusalOfReference(
  * @throws When the skill path holds a link or no regular file (with the sentence that fits, {@link readRegularFile}), or a read fails for another reason than a missing file.
  * @example await inspectManagedSkill('/private/cursor-skill/receipt.json', '/home/user/.cursor/skills/codebook/SKILL.md', packaged.sha256) // => { kind: 'current', receipt }
  */
+/** Combines the `SKILL.md` receipt state and deployed sibling references state into a single reconnect classification. */
+function combineManagedSkillState(
+  skillState: ManagedSkillState,
+  refsState: 'missing-receipt' | 'current' | 'outdated' | 'newer' | 'changed',
+  receipt: SkillReceipt,
+): ManagedSkillState {
+  if (refsState === 'changed') return { kind: 'changed' }
+  if (skillState.kind === 'newer')
+    return refsState === 'newer' || refsState === 'current'
+      ? skillState
+      : { kind: 'outdated', receipt }
+  if (skillState.kind === 'current')
+    return refsState === 'current' ? skillState : { kind: 'outdated', receipt }
+  return skillState
+}
+
 async function inspectManagedSkill(
   homeRoot: string,
-  receiptPath: string,
+  receiptDirectory: string,
   destination: VerifiedSkillDestination,
-  packagedSha256: string,
+  packaged: PackagedSkillBundle,
 ): Promise<ManagedSkillState> {
+  const receiptPath = join(receiptDirectory, 'receipt.json')
+  const referencesReceiptPath = join(
+    receiptDirectory,
+    REFERENCES_RECEIPT_FILENAME,
+  )
   const receipt = await readReceipt(
     receiptPath,
     destination.targetPath,
     SET_UP_AI_CHAT_COMMAND,
   )
   assertResolvedDestinationMatches(receipt, destination, SET_UP_AI_CHAT_COMMAND)
-  // A file another window replaces right now can be gone, or be another file between the look at its path and its open; neither is a failed read. Both count as changed here and are decided under the lock.
   const current = await readRegularFile(
     destination.workingTargetPath,
     UNREAD_SKILL_SENTENCES_OF_SETUP,
     ['replaced'],
   )
   if (!isReceiptedSkillUnedited(receipt, current)) return { kind: 'changed' }
-  // Recheck opted-in ancestors after the file reads so an ancestor switch mid-verification never reports `current` for an inaccessible logical skill path.
+  const referencesReceipt = await readReferencesReceipt(
+    referencesReceiptPath,
+    destination.targetPath,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+  if (referencesReceipt?.installed)
+    assertResolvedDestinationMatches(
+      referencesReceipt,
+      destination,
+      SET_UP_AI_CHAT_COMMAND,
+    )
+  const refsState = await inspectManagedSkillReferences(
+    destination.workingDirectory,
+    dirname(destination.targetPath),
+    referencesReceipt,
+    packaged.references,
+    isNewerExtensionVersion(receipt.extensionVersion, EXTENSION_VERSION),
+    {
+      inspectedPath,
+      lookAtFile: (filePath, maxBytes) => lookAtSkillFile(filePath, maxBytes),
+      sha256,
+      assertReferencesDirectory: (physicalDir, logicalDir, status) =>
+        assertReferencesDirectorySafe(
+          destination,
+          physicalDir,
+          logicalDir,
+          status,
+          SET_UP_AI_CHAT_COMMAND,
+        ),
+      describeUnreadLinkOrNonRegular: (kind, logicalPath) =>
+        UNREAD_SKILL_SENTENCES_OF_SETUP[kind](logicalPath),
+    },
+  )
+  // Recheck opted-in ancestors after all file reads so an ancestor switch mid-verification never reports `current` for an inaccessible logical skill path.
   if (destination.resolvedTargetPath !== undefined) {
     const rechecked = await assertSkillParents(homeRoot, SET_UP_AI_CHAT_COMMAND)
     assertResolvedDestinationMatches(
@@ -2271,7 +2375,8 @@ async function inspectManagedSkill(
       SET_UP_AI_CHAT_COMMAND,
     )
   }
-  return receiptedSkillState(receipt, packagedSha256)
+  const skillState = await receiptedSkillState(receipt, packaged.sha256)
+  return combineManagedSkillState(skillState, refsState, receipt)
 }
 
 /**
@@ -2593,48 +2698,398 @@ function deployForHost(
  * @throws When another skill or a later edit is in the way, when the storage lock is held by another writer ({@link StorageLockHeldError}), and for a reconnect when the skill is missing or was changed.
  * @example await deploySkill('/ext', '/private', '/home', 'reconnect') // => { status: 'updated', path, sha256, version }
  */
+/** Builds the {@link SkillTransactionRuntime} adapter backed by `cursorSkillDeployment`'s single-open file primitives. */
+function buildTransactionRuntime(
+  homeRoot: string,
+  destination: VerifiedSkillDestination,
+  txDestination: TransactionDestination,
+): SkillTransactionRuntime {
+  return {
+    hostLabel: hostLabel(),
+    removalCommand: removalCommand(),
+    extensionVersion: EXTENSION_VERSION,
+    skillReferenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+    fs: { link, lstat, mkdir, rename, rmdir, unlink },
+    dropSecondNameOfOneFile,
+    dropSecondNameOfMovedFile,
+    inspectedPath,
+    lookAtFile: (filePath, maxBytes): Promise<BoundedSkillFileLook> =>
+      maxBytes === undefined
+        ? lookAtSkillFile(filePath)
+        : lookAtSkillFile(filePath, maxBytes),
+    sha256,
+    writeStage: writeStagedBytes,
+    ensureBackupCopy: ensureSkillBackupCopy,
+    assertReferencesDirectory: (
+      physicalDir,
+      logicalDir,
+      status,
+      commandToRunAgain,
+    ): Promise<void> =>
+      assertReferencesDirectorySafe(
+        destination,
+        physicalDir,
+        logicalDir,
+        status,
+        commandToRunAgain,
+      ),
+    ensureLeafSkillDirectory: (): Promise<void> =>
+      ensureLeafSkillDirectory(destination, homeRoot),
+    isDestinationUnchanged: (commandToRunAgain) =>
+      isOptedInDestinationUnchanged(homeRoot, destination, commandToRunAgain),
+    readSkillReceipt: (commandToRunAgain) =>
+      readReceipt(
+        txDestination.receiptPath,
+        destination.targetPath,
+        commandToRunAgain,
+      ),
+    readReferencesReceipt: (commandToRunAgain) =>
+      readReferencesReceipt(
+        txDestination.referencesReceiptPath,
+        destination.targetPath,
+        commandToRunAgain,
+      ),
+    describeUnreadSetup: (kind, logicalPath) =>
+      UNREAD_SKILL_SENTENCES_OF_SETUP[kind](logicalPath),
+    describeUnreadRemoval: (kind, logicalPath) =>
+      UNREAD_SKILL_SENTENCES_OF_REMOVAL[kind](logicalPath),
+    describeUpdateRecordTooLarge: UPDATE_RECORD_TOO_LARGE,
+    describeSkillEditedAfterSetup: SKILL_EDITED_AFTER_SETUP,
+    describeSkillReplacedAfterSetup: SKILL_REPLACED_AFTER_SETUP,
+    describeSkillBackAfterRemoval: SKILL_BACK_AFTER_REMOVAL,
+    describeSkillEditedBeforeRemoval: SKILL_EDITED_BEFORE_REMOVAL,
+    describeSkillReplacedBeforeRemoval: SKILL_REPLACED_BEFORE_REMOVAL,
+    describeSkillChangedDuringSetup: SKILL_CHANGED_DURING_SETUP,
+    describeSkillEditedDuringSetup: SKILL_EDITED_DURING_SETUP,
+    describeSkillRemovedDuringSetup: SKILL_REMOVED_DURING_SETUP,
+    describePublishedSkillChangedDuringSetup:
+      PUBLISHED_SKILL_CHANGED_DURING_SETUP,
+    describeSkillChangedDuringRemoval: SKILL_CHANGED_DURING_REMOVAL,
+    describeUnownedReference: (logicalPath) =>
+      `An existing codebook skill reference is not owned by this installation; no file was changed. Codebook has no record of having installed ${logicalPath}, so it treats that file as yours. ${makeRoomForCodebooksSkill(`its folder ${txDestination.logicalDirectory}`)}`,
+  }
+}
+
+/** Checks whether a legacy `schemaVersion: 1` target still holds its previous owned `SKILL.md` body. */
+async function isLegacyTargetUnchanged(
+  workingTargetPath: string,
+  pending: PendingSkill,
+  receipt: SkillReceipt | undefined,
+): Promise<boolean> {
+  if (
+    pending.previous &&
+    (await matchesOwnedFile(workingTargetPath, pending.previous))
+  )
+    return true
+  return Boolean(
+    receipt?.installed && (await matchesOwnedFile(workingTargetPath, receipt)),
+  )
+}
+
+/** Checks whether a legacy `schemaVersion: 1` update crashed after displacing the previous owned `SKILL.md`. */
+async function canRestoreLegacyDisplaced(
+  workingTargetPath: string,
+  pending: PendingSkill,
+): Promise<string | undefined> {
+  if (!pending.previous || !pending.displacedPath) return undefined
+  if (await inspectedPath(workingTargetPath)) return undefined
+  return (await matchesOwnedFile(pending.displacedPath, pending.previous))
+    ? pending.displacedPath
+    : undefined
+}
+
+/** Recovers a legacy `schemaVersion: 1` `pending.json` written by `0.2.187` or earlier. */
+async function recoverLegacyPendingV1(
+  pending: PendingSkill,
+  destination: VerifiedSkillDestination,
+  receiptPath: string,
+  pendingPath: string,
+  receipt: SkillReceipt | undefined,
+): Promise<SkillReceipt | undefined> {
+  const { targetPath, workingTargetPath } = destination
+  await removeOwnedStage(pending)
+  if (await matchesOwnedFile(workingTargetPath, pending)) {
+    const adopted: SkillReceipt = {
+      schemaVersion: 1,
+      targetPath,
+      skillSha256: pending.skillSha256,
+      skillVersion: pending.skillVersion,
+      extensionVersion: pending.extensionVersion,
+      installed: true,
+      device: pending.device,
+      inode: pending.inode,
+      ...recordedPublisher(pending),
+      ...recordedReferences(pending),
+      ...recordedResolvedTarget(pending),
+    }
+    await atomicPrivateWrite(
+      receiptPath,
+      adopted,
+      CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
+    )
+    await removeOwnedDisplacement(pending, pendingPath)
+    await unlink(pendingPath)
+    return adopted
+  }
+  const restorableDisplaced = await canRestoreLegacyDisplaced(
+    workingTargetPath,
+    pending,
+  )
+  if (await isLegacyTargetUnchanged(workingTargetPath, pending, receipt)) {
+    await removeOwnedDisplacement(pending, pendingPath)
+  } else if (restorableDisplaced) {
+    await restorePreviousSkill(
+      pending,
+      restorableDisplaced,
+      workingTargetPath,
+      pendingPath,
+    )
+  } else {
+    await settleChangedSkill(pending, workingTargetPath, pendingPath)
+  }
+  await unlink(pendingPath)
+  return receipt
+}
+
+/** Builds a {@link TransactionDestination} from verified destination coordinates and the host's private receipt folder. */
+function toTransactionDestination(
+  destination: VerifiedSkillDestination,
+  receiptDirectory: string,
+): TransactionDestination {
+  return buildTransactionDestination({
+    targetPath: destination.targetPath,
+    logicalDirectory: dirname(destination.targetPath),
+    workingDirectory: destination.workingDirectory,
+    workingTargetPath: destination.workingTargetPath,
+    workingParent: destination.workingParent,
+    resolvedTargetPath: destination.resolvedTargetPath,
+    receiptDirectory,
+  })
+}
+
+/** Recovers either a `schemaVersion: 2` or legacy `schemaVersion: 1` `removal.json` journal. */
+async function recoverRemovalAny(
+  homeRoot: string,
+  receiptDirectory: string,
+  destination: VerifiedSkillDestination,
+  commandToRunAgain: string,
+): Promise<
+  | {
+      owner: Pick<SkillReceipt, 'skillSha256' | 'skillVersion'>
+      completed: boolean
+    }
+  | undefined
+> {
+  const removalPath = join(receiptDirectory, 'removal.json')
+  const receiptPath = join(receiptDirectory, 'receipt.json')
+  const pendingRemoval = await readPendingRemovalAny(
+    removalPath,
+    destination,
+    commandToRunAgain,
+  )
+  if (!pendingRemoval) return undefined
+  if (pendingRemoval.schemaVersion === 2) {
+    const txDestination = toTransactionDestination(
+      destination,
+      receiptDirectory,
+    )
+    return recoverRemovalTransactionV2(
+      pendingRemoval,
+      txDestination,
+      commandToRunAgain,
+      buildTransactionRuntime(homeRoot, destination, txDestination),
+    )
+  }
+  return recoverRemoval(
+    removalPath,
+    receiptPath,
+    destination,
+    commandToRunAgain,
+  )
+}
+
+/** Recovers either a `schemaVersion: 2` or legacy `schemaVersion: 1` `pending.json` journal. */
+async function recoverPendingAny(
+  homeRoot: string,
+  receiptDirectory: string,
+  destination: VerifiedSkillDestination,
+  receipt: SkillReceipt | undefined,
+): Promise<void> {
+  const pendingPath = join(receiptDirectory, 'pending.json')
+  const receiptPath = join(receiptDirectory, 'receipt.json')
+  const pending = await readPendingAny(pendingPath, destination)
+  if (!pending) return
+  if (pending.schemaVersion === 2) {
+    const txDestination = toTransactionDestination(
+      destination,
+      receiptDirectory,
+    )
+    await recoverSetupTransactionV2(
+      pending,
+      txDestination,
+      buildTransactionRuntime(homeRoot, destination, txDestination),
+    )
+    return
+  }
+  await recoverLegacyPendingV1(
+    pending,
+    destination,
+    receiptPath,
+    pendingPath,
+    receipt,
+  )
+}
+
+/** Recovers any interrupted setup/removal journals before classifying reconnect state under the lock. */
+async function settleReconnectUnderLock(
+  homeRoot: string,
+  receiptDirectory: string,
+  packaged: PackagedSkillBundle,
+): Promise<CursorSkillResult | undefined> {
+  const targetPath = join(skillFolderPath(homeRoot), 'SKILL.md')
+  const initialDestination = await resolveSkillAncestors(homeRoot, {
+    createMissing: false,
+    allowMissing: true,
+    refusal: NOT_A_FOLDER_REFUSAL,
+    commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
+  })
+  await assertSkillFolderNotRedirected(
+    initialDestination,
+    homeRoot,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+  await recoverRemovalAny(
+    homeRoot,
+    receiptDirectory,
+    initialDestination,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+  const priorReceipt = settleReceiptForSetupDestination(
+    await readReceipt(
+      join(receiptDirectory, 'receipt.json'),
+      targetPath,
+      SET_UP_AI_CHAT_COMMAND,
+    ),
+    initialDestination,
+  )
+  await recoverPendingAny(
+    homeRoot,
+    receiptDirectory,
+    initialDestination,
+    priorReceipt,
+  )
+  const reconnectDestination = await assertSkillParents(
+    homeRoot,
+    SET_UP_AI_CHAT_COMMAND,
+  )
+  const held = await inspectManagedSkill(
+    homeRoot,
+    receiptDirectory,
+    reconnectDestination,
+    packaged,
+  )
+  if (held.kind === 'changed')
+    throw new Error(CHANGED_SKILL_REFUSAL(targetPath))
+  if (held.kind !== 'outdated')
+    return {
+      status: 'current',
+      path: targetPath,
+      sha256: held.receipt.skillSha256,
+      version: held.receipt.skillVersion,
+    }
+  return undefined
+}
+
+/** Refuses a pre-existing nonempty `codebook/` folder when no ownership receipt exists. */
+async function assertUnownedSkillFolderEmpty(
+  destination: VerifiedSkillDestination,
+): Promise<void> {
+  const existingDirectory = await inspectedPath(destination.workingDirectory)
+  if (!existingDirectory) return
+  const isNonEmpty =
+    !existingDirectory.isDirectory() ||
+    existingDirectory.isSymbolicLink() ||
+    (await readdir(destination.workingDirectory)).length !== 0
+  if (!isNonEmpty) return
+  const targetDirectory = dirname(destination.targetPath)
+  throw new Error(
+    `A codebook skill directory already exists in ${hostLabel()}: ${targetDirectory}. Codebook left it untouched: it has no record of having installed that folder, so it treats what is in it as yours. ${makeRoomForCodebooksSkill('that folder')}`,
+  )
+}
+
+/** Validates an existing `SKILL.md` file against `receipt` before planning a multi-file setup transaction. */
+function assertOwnedEntryMatchesReceipt(
+  destination: VerifiedSkillDestination,
+  receipt: SkillReceipt | undefined,
+  current: SkillFileRead,
+): void {
+  if (!receipt)
+    throw new Error(
+      `An existing codebook skill is not owned by this installation; no file was changed. Codebook has no record of having installed ${destination.targetPath}, so it treats that file as yours. ${makeRoomForCodebooksSkill(`its folder ${dirname(destination.targetPath)}`)}`,
+    )
+  if (!isSameFileId(receipt.inode, current.status.ino))
+    throw new Error(SKILL_REPLACED_AFTER_SETUP(destination.targetPath))
+  if (sha256(current.bytes) !== receipt.skillSha256)
+    throw new Error(SKILL_EDITED_AFTER_SETUP(destination.targetPath))
+  if (!receipt.installed)
+    throw new Error(SKILL_BACK_AFTER_REMOVAL(destination.targetPath))
+}
+
+/** Validates existing `codebook/` folder and `SKILL.md` ownership before planning a multi-file setup transaction. */
+async function readOwnedEntryForSetup(
+  destination: VerifiedSkillDestination,
+  receipt: SkillReceipt | undefined,
+): Promise<SkillFileRead | undefined> {
+  if (!receipt) await assertUnownedSkillFolderEmpty(destination)
+  const current = await readRegularFile(
+    destination.workingTargetPath,
+    UNREAD_SKILL_SENTENCES_OF_SETUP,
+  )
+  if (current) assertOwnedEntryMatchesReceipt(destination, receipt, current)
+  return current
+}
+
+/** Computes the logical target path and private receipt file paths for the active skill host. */
+function skillStoragePaths(
+  storageRoot: string,
+  homeRoot: string,
+): {
+  targetPath: string
+  receiptDirectory: string
+  receiptPath: string
+  referencesReceiptPath: string
+} {
+  const targetPath = join(skillFolderPath(homeRoot), 'SKILL.md')
+  const receiptDirectory = join(
+    storageRoot,
+    currentSkillHost().receiptFolderName,
+  )
+  return {
+    targetPath,
+    receiptDirectory,
+    receiptPath: join(receiptDirectory, 'receipt.json'),
+    referencesReceiptPath: join(receiptDirectory, REFERENCES_RECEIPT_FILENAME),
+  }
+}
+
 async function deploySkill(
   extensionPath: string,
   storageRoot: string,
   homeRoot: string,
   entry: 'setup' | 'reconnect',
 ): Promise<CursorSkillResult> {
-  const targetDirectory = skillFolderPath(homeRoot)
-  const targetPath = join(targetDirectory, 'SKILL.md')
-  const receiptDirectory = join(
-    storageRoot,
-    currentSkillHost().receiptFolderName,
-  )
-  const receiptPath = join(receiptDirectory, 'receipt.json')
-  const pendingPath = join(receiptDirectory, 'pending.json')
-  const removalPath = join(receiptDirectory, 'removal.json')
+  const { targetPath, receiptDirectory, receiptPath, referencesReceiptPath } =
+    skillStoragePaths(storageRoot, homeRoot)
   const packaged = await packageSkill(extensionPath)
   return withStorageLock(receiptDirectory, async () => {
     if (entry === 'reconnect') {
-      // Re-verify ancestors under the lock before accepting another window's finished update.
-      const reconnectDestination = await assertSkillParents(
+      const settled = await settleReconnectUnderLock(
         homeRoot,
-        SET_UP_AI_CHAT_COMMAND,
+        receiptDirectory,
+        packaged,
       )
-      // What the reconnect saw before the lock may be another window's finished update by now, so it is read again here.
-      const held = await inspectManagedSkill(
-        homeRoot,
-        receiptPath,
-        reconnectDestination,
-        packaged.sha256,
-      )
-      if (held.kind === 'changed')
-        throw new Error(CHANGED_SKILL_REFUSAL(targetPath))
-      // This installation's bytes, or those of a newer window: nothing is written.
-      if (held.kind !== 'outdated')
-        return {
-          status: 'current',
-          path: targetPath,
-          sha256: held.receipt.skillSha256,
-          version: held.receipt.skillVersion,
-        }
+      if (settled) return settled
     }
-    // First resolve the verified destination without creating missing ancestors so a destination mismatch with an existing receipt never writes directories into another profile.
     const initialDestination = await resolveSkillAncestors(homeRoot, {
       createMissing: false,
       allowMissing: true,
@@ -2646,237 +3101,91 @@ async function deploySkill(
       homeRoot,
       SET_UP_AI_CHAT_COMMAND,
     )
-    await recoverRemoval(
-      removalPath,
-      receiptPath,
+    await recoverRemovalAny(
+      homeRoot,
+      receiptDirectory,
       initialDestination,
       SET_UP_AI_CHAT_COMMAND,
     )
-    let receipt = settleReceiptForSetupDestination(
+    const prePendingReceipt = settleReceiptForSetupDestination(
       await readReceipt(receiptPath, targetPath, SET_UP_AI_CHAT_COMMAND),
       initialDestination,
     )
-    const pending = await readPending(pendingPath, initialDestination)
-    // Only after receipt and pending ownership checks pass, create any missing ancestor folders on the verified destination.
+    await recoverPendingAny(
+      homeRoot,
+      receiptDirectory,
+      initialDestination,
+      prePendingReceipt,
+    )
+    const receipt = settleReceiptForSetupDestination(
+      await readReceipt(receiptPath, targetPath, SET_UP_AI_CHAT_COMMAND),
+      initialDestination,
+    )
+    // Only trust references-receipt.json while receipt.json exists: if the learner deleted receipt.json to reset ownership, treat the installation as unreceipted.
+    const referencesReceipt = receipt
+      ? settleReferencesReceiptForSetupDestination(
+          await readReferencesReceipt(
+            referencesReceiptPath,
+            targetPath,
+            SET_UP_AI_CHAT_COMMAND,
+          ),
+          initialDestination,
+        )
+      : undefined
     const destination = await ensureSetupAncestorsMatch(
       homeRoot,
       initialDestination,
     )
-    const { workingDirectory, workingTargetPath, workingParent } = destination
-    const resolvedField = recordedResolvedTarget(destination)
-    if (pending) {
-      // The staged file the record proves goes first (a published skill keeps its own name): no step below needs it, and a refusal below, whose way out deletes the record, then leaves no staged file without a name.
-      await removeOwnedStage(pending)
-      if (await matchesOwnedFile(workingTargetPath, pending)) {
-        // A prior publication succeeded before its receipt; adopt only its recorded bytes and inode.
-        receipt = {
-          schemaVersion: 1,
-          targetPath,
-          skillSha256: pending.skillSha256,
-          skillVersion: pending.skillVersion,
-          extensionVersion: pending.extensionVersion,
-          installed: true,
-          device: pending.device,
-          inode: pending.inode,
-          ...recordedPublisher(pending),
-          ...recordedReferences(pending),
-          ...recordedResolvedTarget(pending),
-        }
-        await atomicPrivateWrite(
-          receiptPath,
-          receipt,
-          CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-        )
-        await removeOwnedDisplacement(pending, pendingPath)
-      } else if (
-        (pending.previous &&
-          (await matchesOwnedFile(workingTargetPath, pending.previous))) ||
-        (receipt?.installed &&
-          (await matchesOwnedFile(workingTargetPath, receipt)))
-      ) {
-        // Publication never happened; retain the previous exact owner or the absent first-install target.
-        await removeOwnedDisplacement(pending, pendingPath)
-      } else if (
-        !(await inspectedPath(workingTargetPath)) &&
-        pending.previous &&
-        pending.displacedPath &&
-        (await matchesOwnedFile(pending.displacedPath, pending.previous))
-      ) {
-        // A crash after displacement left the owned prior body intact; restore it without overwriting new content.
-        await restorePreviousSkill(
-          pending,
-          pending.displacedPath,
-          workingTargetPath,
-          pendingPath,
-        )
-      } else {
-        // The skill file is not Codebook's (it changed while a setup ran) or is gone: what the setup's move left is settled, and this setup answers for the file as it stands.
-        await settleChangedSkill(pending, workingTargetPath, pendingPath)
-      }
-      await unlink(pendingPath)
-    }
-    // No record names a staged file now: one an earlier setup left (a crash before its record, a record the learner deleted) goes when it is provably Codebook's.
-    await removeUnrecordedStages(
-      workingParent,
-      workingTargetPath,
+    const managedTargets = [
+      destination.workingTargetPath,
+      ...packaged.references.map((ref) =>
+        resolveManagedFilePath(destination.workingDirectory, ref.path),
+      ),
+    ]
+    const packagedDigests = new Set([
       packaged.sha256,
+      ...packaged.references.map((ref) => ref.sha256),
+    ])
+    await removeUnrecordedStages(
+      destination.workingParent,
+      managedTargets,
+      packagedDigests,
     )
-    const existingDirectory = await inspectedPath(workingDirectory)
-    if (!receipt && existingDirectory) {
-      if (
-        !existingDirectory.isDirectory() ||
-        existingDirectory.isSymbolicLink() ||
-        (await readdir(workingDirectory)).length !== 0
-      )
-        throw new Error(
-          `A codebook skill directory already exists in ${hostLabel()}: ${targetDirectory}. Codebook left it untouched: it has no record of having installed that folder, so it treats what is in it as yours. ${makeRoomForCodebooksSkill('that folder')}`,
-        )
-    }
-    // The bytes and the inode number that are compared with the receipt are of one open file.
-    const current = await readRegularFile(
-      workingTargetPath,
-      UNREAD_SKILL_SENTENCES_OF_SETUP,
+    const current = await readOwnedEntryForSetup(destination, receipt)
+    const txDestination = toTransactionDestination(
+      destination,
+      receiptDirectory,
     )
-    if (!receipt && current)
-      throw new Error(
-        `An existing codebook skill is not owned by this installation; no file was changed. Codebook has no record of having installed ${targetPath}, so it treats that file as yours. ${makeRoomForCodebooksSkill(`its folder ${targetDirectory}`)}`,
-      )
-    if (receipt && current && !isSameFileId(receipt.inode, current.status.ino))
-      throw new Error(SKILL_REPLACED_AFTER_SETUP(targetPath))
-    if (receipt && current && sha256(current.bytes) !== receipt.skillSha256)
-      throw new Error(SKILL_EDITED_AFTER_SETUP(targetPath))
-    if (receipt && current && !receipt.installed)
-      throw new Error(SKILL_BACK_AFTER_REMOVAL(targetPath))
-    if (receipt && current && receipt.skillSha256 === packaged.sha256)
+    const runtime = buildTransactionRuntime(
+      homeRoot,
+      destination,
+      txDestination,
+    )
+    const planned = await planSetupTransaction({
+      destination: txDestination,
+      skillReceipt: receipt,
+      referencesReceipt,
+      currentEntry: current,
+      packaged,
+      runtime,
+    })
+    if (planned.kind === 'current')
       return {
         status: 'current',
         path: targetPath,
         sha256: packaged.sha256,
         version: packaged.version,
       }
-    // Preserve the old owned bytes for an interrupted upgrade without adopting arbitrary same-name content.
-    if (current && receipt) {
-      const backupPath = join(
-        receiptDirectory,
-        `${receipt.skillSha256}.SKILL.md`,
-      )
-      const backup = await regularFile(backupPath, UNREAD_SKILL_COPY_SENTENCES)
-      if (backup && sha256(backup) !== receipt.skillSha256)
-        throw new Error(
-          `The copy of the installed ${hostLabel()} skill that Codebook keeps as ${backupPath} differs from its receipt; no skill file was changed. Delete that copy, then run ${SET_UP_AI_CHAT_COMMAND} again.`,
-        )
-      if (!backup) {
-        const stagedBackup = await writeStagedBytes(
-          receiptDirectory,
-          current.bytes,
-        )
-        try {
-          await link(stagedBackup, backupPath).catch((error: unknown) => {
-            throw refusalOfBackupLink(error, backupPath)
-          })
-        } finally {
-          await unlink(stagedBackup)
-        }
-      }
-    }
-    await ensureLeafSkillDirectory(destination, homeRoot)
-    const retiredDirectory =
-      (await lstat(receiptDirectory, { bigint: true })).dev ===
-      (await lstat(workingDirectory, { bigint: true })).dev
-        ? receiptDirectory
-        : workingDirectory
-    const stagedPath = await writeStagedBytes(workingParent, packaged.bytes),
-      stagedStatus = await lstat(stagedPath, { bigint: true })
-    const next: PendingSkill = {
-      schemaVersion: 1,
-      targetPath,
-      stagedPath,
-      skillSha256: packaged.sha256,
-      skillVersion: packaged.version,
-      extensionVersion: EXTENSION_VERSION,
-      device: recordedFileId(stagedStatus.dev),
-      inode: recordedFileId(stagedStatus.ino),
-      ...packaged.recorded,
-      ...resolvedField,
-      ...(current && receipt
-        ? {
-            previous: receipt,
-            displacedPath: join(
-              workingDirectory,
-              `.codebook-displaced-${randomUUID()}.tmp`,
-            ),
-            retiredPath:
-              retiredDirectory === receiptDirectory
-                ? join(receiptDirectory, `retired-${randomUUID()}.SKILL.md`)
-                : join(
-                    workingDirectory,
-                    `.codebook-retired-${randomUUID()}.tmp`,
-                  ),
-          }
-        : {}),
-    }
-    await recordSetup(pendingPath, next)
-    // Also a change made while the copy above was kept is met here, before anything is moved.
-    if (
-      current &&
-      receipt &&
-      !(await matchesOwnedFile(workingTargetPath, receipt))
-    ) {
-      await abandonSetupOfChangedSkill(next, workingTargetPath, pendingPath)
-      throw new Error(
-        await sentenceOfSkillChangedDuringUpdate(workingTargetPath, receipt),
-      )
-    }
-    await assertSetupDestinationUnchanged(
-      homeRoot,
-      destination,
-      next,
-      pendingPath,
-      false,
-    )
-    if (current && receipt && next.displacedPath) {
-      await rename(workingTargetPath, next.displacedPath)
-      if (!(await matchesOwnedFile(next.displacedPath, receipt))) {
-        // The file changed between the check and the move: it goes back to its place and stays the learner's.
-        await abandonSetupOfChangedSkill(next, workingTargetPath, pendingPath)
-        throw new Error(
-          await sentenceOfSkillChangedDuringUpdate(workingTargetPath, receipt),
-        )
-      }
-      await assertSetupDestinationUnchanged(
-        homeRoot,
-        destination,
-        next,
-        pendingPath,
-        true,
-      )
-    }
-    await publishStagedSkill(next, workingTargetPath, pendingPath)
-    if (!(await matchesOwnedFile(workingTargetPath, next))) {
-      await abandonSetupOfChangedSkill(next, workingTargetPath, pendingPath)
-      throw new Error(PUBLISHED_SKILL_CHANGED_DURING_SETUP(targetPath))
-    }
-    await atomicPrivateWrite(
-      receiptPath,
-      {
-        schemaVersion: 1,
-        targetPath,
-        skillSha256: packaged.sha256,
-        skillVersion: packaged.version,
-        extensionVersion: EXTENSION_VERSION,
-        installed: true,
-        device: next.device,
-        inode: next.inode,
-        ...packaged.recorded,
-        ...resolvedField,
-      },
-      CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-    )
-    await removeOwnedStage(next)
-    await removeOwnedDisplacement(next, pendingPath)
-    await unlink(pendingPath)
+    const status = await executeSetupTransactionV2({
+      destination: txDestination,
+      skillReceipt: receipt,
+      referencesReceipt,
+      plan: planned,
+      packaged,
+      runtime,
+    })
     return {
-      status: current ? 'updated' : receipt ? 'restored' : 'installed',
+      status,
       path: targetPath,
       sha256: packaged.sha256,
       version: packaged.version,
@@ -3068,28 +3377,34 @@ async function reconnectManagedSkill(
   homeRoot: string,
 ): Promise<CursorSkillResult> {
   const targetPath = join(skillFolderPath(homeRoot), 'SKILL.md')
-  const receiptPath = join(
+  const receiptDirectory = join(
     storageRoot,
     currentSkillHost().receiptFolderName,
-    'receipt.json',
   )
+  const pendingPath = join(receiptDirectory, 'pending.json')
+  const removalPath = join(receiptDirectory, 'removal.json')
   const packaged = await packageSkill(extensionPath)
   for (let attempt = 1; ; attempt += 1) {
-    // Re-verify ancestor directories and symlink containment on every retry attempt before accepting without the lock.
-    const destination = await assertSkillParents(
-      homeRoot,
-      SET_UP_AI_CHAT_COMMAND,
+    const hasOutstandingJournal = Boolean(
+      (await inspectedPath(pendingPath)) || (await inspectedPath(removalPath)),
     )
-    const seen = await inspectManagedSkill(
-      homeRoot,
-      receiptPath,
-      destination,
-      packaged.sha256,
-    )
-    const accepted = skillAcceptedWithoutLock(seen, targetPath, packaged)
-    if (accepted) return accepted
+    if (!hasOutstandingJournal) {
+      // Re-verify ancestor directories and symlink containment on every retry attempt before accepting without the lock.
+      const destination = await assertSkillParents(
+        homeRoot,
+        SET_UP_AI_CHAT_COMMAND,
+      )
+      const seen = await inspectManagedSkill(
+        homeRoot,
+        receiptDirectory,
+        destination,
+        packaged,
+      )
+      const accepted = skillAcceptedWithoutLock(seen, targetPath, packaged)
+      if (accepted) return accepted
+    }
     try {
-      // An outdated skill is updated and a mismatch is confirmed under the lock, where no other window's update is half done.
+      // An interrupted journal, outdated skill or mismatch is settled under the lock, where no other window's update is half done.
       return await deploySkill(
         extensionPath,
         storageRoot,
@@ -3102,6 +3417,124 @@ async function reconnectManagedSkill(
       await delay(CURSOR_SKILL_RECONNECT_RETRY_DELAY_MS)
     }
   }
+}
+
+/** Verifies that `livePath` is a regular file matching `expected` inode and SHA-256 within `maxBytes`, never following symlinks. */
+async function matchesVerifiedManagedFile(
+  livePath: string,
+  expected: { inode: RecordedFileId; sha256: string },
+  maxBytes: number,
+): Promise<boolean> {
+  const look = await lookAtSkillFile(livePath, maxBytes)
+  return (
+    look.kind === 'read' &&
+    isSameFileId(expected.inode, look.status.ino) &&
+    sha256(look.bytes) === expected.sha256
+  )
+}
+
+/** Adds logical and canonical paths for `relativePath` when the live file still matches `expected` on disk. */
+async function addVerifiedWikiDocumentPath(
+  paths: Set<string>,
+  destination: VerifiedSkillDestination,
+  relativePath: string,
+  expected: { inode: RecordedFileId; sha256: string },
+  maxBytes: number,
+): Promise<void> {
+  const livePath = resolveManagedFilePath(
+    destination.workingDirectory,
+    relativePath,
+  )
+  if (!(await matchesVerifiedManagedFile(livePath, expected, maxBytes))) return
+  paths.add(
+    resolveManagedFilePath(dirname(destination.targetPath), relativePath),
+  )
+  if (destination.resolvedTargetPath) paths.add(livePath)
+}
+
+/**
+ * Returns verified managed user-skill `SKILL.md` and `references/deepwiki.md` paths (logical and canonical when an opted-in ancestor symlink is active) so VS Code Wiki update sign detection recognizes reads of Codebook's deployed skill copy while still rejecting edited or unrelated user files.
+ *
+ * @param host - Managed skill host (`'claude'` or `'cursor'`).
+ * @param storageRoot - Codebook's private extension storage root.
+ * @param homeRoot - User home folder (defaults to `homedir()`).
+ * @param options - Optional per-call symlink opt-in policy.
+ * @returns Verified managed `SKILL.md` and `references/deepwiki.md` paths, or `[]` when not installed or unreadable.
+ * @example
+ * await verifiedManagedSkillWikiDocumentPaths('claude', '/private', '/home')
+ */
+export async function verifiedManagedSkillWikiDocumentPaths(
+  host: SkillHost,
+  storageRoot: string,
+  homeRoot = homedir(),
+  options?: SkillDeploymentOptions,
+): Promise<string[]> {
+  return runForSkillHost(
+    host,
+    async () => {
+      const receiptDirectory = join(
+        storageRoot,
+        currentSkillHost().receiptFolderName,
+      )
+      const targetPath = join(skillFolderPath(homeRoot), 'SKILL.md')
+      const destination = await resolveSkillAncestors(homeRoot, {
+        createMissing: false,
+        allowMissing: true,
+        refusal: MISSING_OR_REDIRECTED_REFUSAL,
+        commandToRunAgain: SET_UP_AI_CHAT_COMMAND,
+      })
+      const receipt = await readReceipt(
+        join(receiptDirectory, 'receipt.json'),
+        targetPath,
+        SET_UP_AI_CHAT_COMMAND,
+      )
+      const referencesReceipt = await readReferencesReceipt(
+        join(receiptDirectory, REFERENCES_RECEIPT_FILENAME),
+        targetPath,
+        SET_UP_AI_CHAT_COMMAND,
+      )
+      const paths = new Set<string>()
+      if (
+        receipt?.installed &&
+        receipt.resolvedTargetPath === destination.resolvedTargetPath
+      ) {
+        await addVerifiedWikiDocumentPath(
+          paths,
+          destination,
+          SKILL_ENTRY_RELATIVE_PATH,
+          { inode: receipt.inode, sha256: receipt.skillSha256 },
+          SKILL_REFERENCE_MAX_BYTES,
+        )
+      }
+      const deepwikiEntry = referencesReceipt?.files.find(
+        (entry) => entry.path === 'references/deepwiki.md',
+      )
+      const refsDirStatus = await inspectedPath(
+        join(destination.workingDirectory, 'references'),
+      )
+      if (
+        referencesReceipt?.installed &&
+        referencesReceipt.resolvedTargetPath ===
+          destination.resolvedTargetPath &&
+        deepwikiEntry &&
+        refsDirStatus?.isDirectory()
+      ) {
+        await addVerifiedWikiDocumentPath(
+          paths,
+          destination,
+          'references/deepwiki.md',
+          deepwikiEntry,
+          boundedReadLimitFor(
+            'references/deepwiki.md',
+            referencesReceipt.referenceMaxBytes,
+            SKILL_REFERENCE_MAX_BYTES,
+          ) ?? SKILL_REFERENCE_MAX_BYTES,
+        )
+      }
+      return [...paths]
+    },
+    options,
+  ).catch(() => [])
 }
 
 /**
@@ -3152,47 +3585,6 @@ function rethrowUnlessLockHeldElsewhere(error: unknown, attempt: number): void {
     attempt >= CURSOR_SKILL_RECONNECT_ATTEMPTS
   )
     throw error
-}
-
-/**
- * Removes Codebook's skill folder when nothing is left in it, for {@link removeManagedCursorSkill}; a folder that still holds a file of the learner stays.
- * @param directory - `~/.cursor/skills/codebook`.
- * @throws Every failure of the removal but a folder that is not empty or not there.
- * @example await removeEmptySkillFolder('/home/user/.cursor/skills/codebook')
- */
-async function removeEmptySkillFolder(directory: string): Promise<void> {
-  // Remove only an empty Codebook directory; leave any user-added files in place.
-  await rmdir(directory).catch((error: unknown) => {
-    if (!['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes(systemErrorCode(error)))
-      throw error
-  })
-}
-
-/**
- * Finishes a removal whose skill file, or whole skill folder, is already gone, for {@link removeManagedCursorSkill}: the learner deleted or renamed it (after a refusal told them to, or on their own), so no file is moved; the receipt records the removal and the empty skill folder goes.
- * @param receipt - The installed receipt.
- * @param receiptPath - Its path.
- * @param directory - `~/.cursor/skills/codebook`.
- * @returns `removed`, with the digest and version the receipt held.
- * @example await finishRemovalOfMissingSkill(receipt, '/private/cursor-skill/receipt.json', '/home/user/.cursor/skills/codebook') // => { status: 'removed', … }
- */
-async function finishRemovalOfMissingSkill(
-  receipt: SkillReceipt,
-  receiptPath: string,
-  directory: string,
-): Promise<CursorSkillRemoval> {
-  await atomicPrivateWrite(
-    receiptPath,
-    { ...receipt, installed: false },
-    CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-  )
-  await removeEmptySkillFolder(directory)
-  return {
-    status: 'removed',
-    path: receipt.targetPath,
-    sha256: receipt.skillSha256,
-    version: receipt.skillVersion,
-  }
 }
 
 /**
@@ -3304,6 +3696,92 @@ function removeForHost(
   )
 }
 
+/** Verifies resolved destination identity against whichever installed receipts are active before removal proceeds. */
+function assertRemovalReceiptsMatchDestination(
+  receipt: SkillReceipt,
+  referencesReceipt: SkillReferencesReceipt | undefined,
+  destination: VerifiedSkillDestination,
+): void {
+  if (receipt.installed)
+    assertResolvedDestinationMatches(receipt, destination, removalCommand())
+  if (referencesReceipt?.installed)
+    assertResolvedDestinationMatches(
+      referencesReceipt,
+      destination,
+      removalCommand(),
+    )
+}
+
+/** Completes removal against confirmed destination directories once lock, recovery, and receipt eligibility have passed. */
+async function performConfirmedRemoval(params: {
+  homeRoot: string
+  targetPath: string
+  receiptDirectory: string
+  destination: VerifiedSkillDestination
+  receipt: SkillReceipt
+  referencesReceipt: SkillReferencesReceipt | undefined
+}): Promise<CursorSkillRemoval> {
+  const {
+    homeRoot,
+    targetPath,
+    receiptDirectory,
+    destination,
+    receipt,
+    referencesReceipt,
+  } = params
+  assertRemovalReceiptsMatchDestination(receipt, referencesReceipt, destination)
+  const txDestination = toTransactionDestination(destination, receiptDirectory)
+  if (!(await inspectedPath(destination.workingDirectory))) {
+    const removed = await finishMissingRemovalV2({
+      destination: txDestination,
+      skillReceipt: receipt,
+      referencesReceipt,
+      runtime: { fs: { rmdir } },
+    })
+    return { status: 'removed', path: targetPath, ...removed }
+  }
+  const confirmedDestination = await assertSkillParents(
+    homeRoot,
+    removalCommand(),
+  )
+  assertRemovalReceiptsMatchDestination(
+    receipt,
+    referencesReceipt,
+    confirmedDestination,
+  )
+  const confirmedTxDestination = toTransactionDestination(
+    confirmedDestination,
+    receiptDirectory,
+  )
+  const runtime = buildTransactionRuntime(
+    homeRoot,
+    confirmedDestination,
+    confirmedTxDestination,
+  )
+  const targets = await planRemovalTargets({
+    destination: confirmedTxDestination,
+    skillReceipt: receipt,
+    referencesReceipt,
+    runtime,
+  })
+  const removed =
+    targets.length === 0
+      ? await finishMissingRemovalV2({
+          destination: confirmedTxDestination,
+          skillReceipt: receipt,
+          referencesReceipt,
+          runtime,
+        })
+      : await executeRemovalTransactionV2({
+          destination: confirmedTxDestination,
+          skillReceipt: receipt,
+          referencesReceipt,
+          targets,
+          runtime,
+        })
+  return { status: 'removed', path: targetPath, ...removed }
+}
+
 /**
  * Does the removal's work under the storage lock for {@link removeManagedCursorSkill}, which words a file this work could not open.
  * @returns How the removal ended ({@link CursorSkillRemoval}).
@@ -3314,17 +3792,10 @@ async function removeManagedSkillUnderLock(
   storageRoot: string,
   homeRoot: string,
 ): Promise<CursorSkillRemoval> {
-  const targetPath = join(skillFolderPath(homeRoot), 'SKILL.md')
-  const receiptDirectory = join(
-      storageRoot,
-      currentSkillHost().receiptFolderName,
-    ),
-    receiptPath = join(receiptDirectory, 'receipt.json'),
-    removalPath = join(receiptDirectory, 'removal.json')
+  const { targetPath, receiptDirectory, receiptPath, referencesReceiptPath } =
+    skillStoragePaths(storageRoot, homeRoot)
   return withStorageLock(receiptDirectory, async () => {
     const destination = await assertSkillParentsOfRemoval(homeRoot)
-    const { workingDirectory, workingTargetPath } = destination
-    const resolvedField = recordedResolvedTarget(destination)
     await assertSkillFolderNotRedirected(
       destination,
       homeRoot,
@@ -3332,9 +3803,9 @@ async function removeManagedSkillUnderLock(
     )
     if (await inspectedPath(join(receiptDirectory, 'pending.json')))
       throw new Error(SETUP_INTERRUPTED_BEFORE_REMOVAL())
-    const recovered = await recoverRemoval(
-      removalPath,
-      receiptPath,
+    const recovered = await recoverRemovalAny(
+      homeRoot,
+      receiptDirectory,
       destination,
       removalCommand(),
     )
@@ -3346,101 +3817,27 @@ async function removeManagedSkillUnderLock(
         version: recovered.owner.skillVersion,
       }
     const receipt = await readReceipt(receiptPath, targetPath, removalCommand())
-    // Without a receipt Codebook knows no skill as its own: nothing is changed, and the command goes on to the Cursor MCP config.
+    // Without receipt.json Codebook knows no skill as its own (never touch files when the learner deleted receipt.json).
     if (!receipt) return { status: 'not-installed', path: targetPath }
-    // An earlier removal took the skill away: nothing is left to do for it, and the command goes on to what that removal could not finish.
-    if (!receipt.installed)
+    const referencesReceipt = await readReferencesReceipt(
+      referencesReceiptPath,
+      targetPath,
+      removalCommand(),
+    )
+    if (!receipt.installed && !referencesReceipt?.installed)
       return {
         status: 'already-removed',
         path: targetPath,
         sha256: receipt.skillSha256,
         version: receipt.skillVersion,
       }
-    assertResolvedDestinationMatches(receipt, destination, removalCommand())
-    // The skill's folder is gone (the learner took it away): nothing is left to remove, and the receipt says so.
-    if (!(await inspectedPath(workingDirectory)))
-      return finishRemovalOfMissingSkill(receipt, receiptPath, workingDirectory)
-    const confirmedDestination = await assertSkillParents(
+    return performConfirmedRemoval({
       homeRoot,
-      removalCommand(),
-    )
-    assertResolvedDestinationMatches(
+      targetPath,
+      receiptDirectory,
+      destination,
       receipt,
-      confirmedDestination,
-      removalCommand(),
-    )
-    // The bytes and the inode number that are compared with the receipt are of one open file.
-    const current = await readRegularFile(
-      workingTargetPath,
-      UNREAD_SKILL_SENTENCES_OF_REMOVAL,
-    )
-    // The same for the skill file alone.
-    if (!current)
-      return finishRemovalOfMissingSkill(receipt, receiptPath, workingDirectory)
-    if (!isSameFileId(receipt.inode, current.status.ino))
-      throw new Error(SKILL_REPLACED_BEFORE_REMOVAL(targetPath))
-    if (sha256(current.bytes) !== receipt.skillSha256)
-      throw new Error(SKILL_EDITED_BEFORE_REMOVAL(targetPath))
-    const retiredDirectory =
-      (await lstat(receiptDirectory, { bigint: true })).dev ===
-      (await lstat(workingDirectory, { bigint: true })).dev
-        ? receiptDirectory
-        : workingDirectory
-    const displacedPath = join(
-      workingDirectory,
-      `.codebook-displaced-${randomUUID()}.tmp`,
-    )
-    const retiredPath =
-      retiredDirectory === receiptDirectory
-        ? join(receiptDirectory, `retired-${randomUUID()}.SKILL.md`)
-        : join(workingDirectory, `.codebook-retired-${randomUUID()}.tmp`)
-    await atomicPrivateWrite(
-      removalPath,
-      {
-        schemaVersion: 1,
-        targetPath,
-        displacedPath,
-        retiredPath,
-        owner: receipt,
-        ...resolvedField,
-      },
-      CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-    )
-    await assertRemovalDestinationUnchanged(homeRoot, destination, removalPath)
-    await rename(workingTargetPath, displacedPath)
-    if (!(await matchesOwnedFile(displacedPath, receipt))) {
-      // The file changed between the check and the move: it goes back to its place and stays the learner's.
-      if (
-        (await undoMoveOfChangedSkill(
-          workingTargetPath,
-          displacedPath,
-          removalCommand(),
-        )) === 'kept'
-      )
-        throw new Error(
-          `${hostLabel()} skill changed during interrupted removal: ${targetPath}. Codebook preserved it and the displaced file (${displacedPath}).${startOverBy(removalPath, removalCommand())}`,
-        )
-      await unlink(removalPath)
-      throw new Error(SKILL_CHANGED_DURING_REMOVAL(targetPath))
-    }
-    await atomicPrivateWrite(
-      receiptPath,
-      { ...receipt, installed: false },
-      CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-    )
-    await retireDisplaced(
-      displacedPath,
-      retiredPath,
-      receipt,
-      startOverBy(removalPath, removalCommand()),
-    )
-    await removeEmptySkillFolder(workingDirectory)
-    await unlink(removalPath)
-    return {
-      status: 'removed',
-      path: targetPath,
-      sha256: receipt.skillSha256,
-      version: receipt.skillVersion,
-    }
+      referencesReceipt,
+    })
   })
 }
