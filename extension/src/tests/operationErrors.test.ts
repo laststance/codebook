@@ -3,7 +3,10 @@ import { test } from 'node:test'
 
 import { ERROR_RECOVERY, StudyError } from '../errors'
 import { createLearnerSecretAsker } from '../utils/createLearnerSecretAsker'
-import { describeOperationFailureDetails } from '../utils/describeOperationFailureDetails'
+import {
+  describeOperationFailureDetails,
+  describeOperationFailureRecovery,
+} from '../utils/describeOperationFailureDetails'
 import { formatRefusalFailure } from '../utils/formatRefusalFailure'
 import { refusalFailureOf } from '../utils/refusalFailureOf'
 
@@ -102,6 +105,45 @@ test('a not-sent failure with unknown side effects is not told to be rerun', () 
   const details = describeOperationFailureDetails(failure)
   // Assert
   assert.equal(details.retry, 'Never retry automatically; ask the learner.')
+})
+
+// Value: protects=MCP error recovery stays consistent with details.sideEffects "unknown" on pre-send operation refusals (for example OPTION_NOT_AVAILABLE after a standalone custom-Vite readiness GET or earlier operation); fails_when=recovery still tells the chat "Side effects: none" or to start one new run automatically; no_claim=how the run sets sideEffects (covered by configuredBrowserRun tests)
+test('pre-send operation refusals with unknown side effects align recovery with asking the learner before any new run', () => {
+  // Arrange
+  const unknownSelect = {
+    code: 'OPTION_NOT_AVAILABLE',
+    operationIndex: 1,
+    path: 'operations[0].value',
+    sent: 'not-sent',
+    sideEffects: 'unknown',
+    logId: 'run-1#1',
+  } as const
+  const cleanSelect = {
+    ...unknownSelect,
+    sideEffects: 'none',
+  } as const
+
+  // Act
+  const unknownRecovery = describeOperationFailureRecovery(
+    'OPTION_NOT_AVAILABLE',
+    unknownSelect,
+  )
+  const cleanRecovery = describeOperationFailureRecovery(
+    'OPTION_NOT_AVAILABLE',
+    cleanSelect,
+  )
+
+  // Assert
+  assert.equal(cleanRecovery, undefined)
+  assert.ok(unknownRecovery !== undefined)
+  assert.match(unknownRecovery, /details\.sideEffects is "unknown"/)
+  assert.match(unknownRecovery, /never retry automatically/i)
+  assert.match(unknownRecovery, /Side effects: unknown\./)
+  assert.equal(unknownRecovery.includes('Side effects: none'), false)
+  assert.match(
+    unknownRecovery,
+    /codebook:\/\/help\/repository-browser#OPTION_NOT_AVAILABLE\./,
+  )
 })
 
 // Value: protects=an agent reads the closed press reason from the error details and the recovery sentence names every reason; fails_when=reason is dropped from INPUT_NOT_ACCEPTED details, leaks onto another code, or a reason is missing from the recovery; no_claim=the run resource field (run tests)

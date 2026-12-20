@@ -640,32 +640,44 @@ function readAttrNameEnd(text: string, start: number): number {
   return nameEnd
 }
 
-/** Scans one HTML/SFC attribute (name plus optional `=value`, or Svelte `{...}` shorthand/spread attribute). Returns next offset and whether the attribute name is `src`, or `undefined` when unclosed. */
+/** Scans one HTML/SFC attribute (name plus optional `=value`, or Svelte `{...}` shorthand/spread attribute). Returns next offset and whether the attribute name is `src` or Vue `v-pre`, or `undefined` when unclosed. */
 function scanTagAttribute(
   text: string,
   start: number,
   isSvelte: boolean,
-): { next: number; isSrc: boolean } | undefined {
+): { next: number; isSrc: boolean; isVPre: boolean } | undefined {
   if (isSvelte && text[start] === '{') {
     const after = skipJsBraceExpression(text, start)
-    return after === -1 ? undefined : { next: after, isSrc: false }
+    return after === -1
+      ? undefined
+      : { next: after, isSrc: false, isVPre: false }
   }
   const nameEnd = readAttrNameEnd(text, start)
-  if (nameEnd === start) return { next: start + 1, isSrc: false }
-  const isSrc = text.slice(start, nameEnd).toLowerCase() === 'src'
+  if (nameEnd === start) return { next: start + 1, isSrc: false, isVPre: false }
+  const attrName = text.slice(start, nameEnd).toLowerCase()
+  const isSrc = attrName === 'src'
+  const isVPre = attrName === 'v-pre'
   const i = skipWhitespace(text, nameEnd)
-  if (text[i] !== '=') return { next: i, isSrc }
+  if (text[i] !== '=') return { next: i, isSrc, isVPre }
   const afterVal = skipAttrValue(text, i + 1, isSvelte)
-  return afterVal === -1 ? undefined : { next: afterVal, isSrc }
+  return afterVal === -1 ? undefined : { next: afterVal, isSrc, isVPre }
 }
 
-/** Scans from immediately after `<tagName` to the closing `>`, honoring quoted attributes and Svelte `{...}` attribute expressions and detecting a real `src` attribute name. Returns `{ end, selfClosing, hasSrcAttr }` or `undefined` when unclosed. */
+/** Scans from immediately after `<tagName` to the closing `>`, honoring quoted attributes and Svelte `{...}` attribute expressions and detecting `src` and Vue `v-pre` attributes. Returns `{ end, selfClosing, hasSrcAttr, hasVPreAttr }` or `undefined` when unclosed. */
 function scanOpeningTag(
   text: string,
   afterNameOffset: number,
   isSvelte: boolean,
-): { end: number; selfClosing: boolean; hasSrcAttr: boolean } | undefined {
+):
+  | {
+      end: number
+      selfClosing: boolean
+      hasSrcAttr: boolean
+      hasVPreAttr: boolean
+    }
+  | undefined {
   let hasSrcAttr = false
+  let hasVPreAttr = false
   let lastWasSlash = false
   let i = afterNameOffset
   while (i < text.length) {
@@ -675,7 +687,8 @@ function scanOpeningTag(
       i += 1
       continue
     }
-    if (ch === '>') return { end: i + 1, selfClosing: lastWasSlash, hasSrcAttr }
+    if (ch === '>')
+      return { end: i + 1, selfClosing: lastWasSlash, hasSrcAttr, hasVPreAttr }
     if (ch === '/') {
       lastWasSlash = true
       i += 1
@@ -685,6 +698,7 @@ function scanOpeningTag(
     const attr = scanTagAttribute(text, i, isSvelte)
     if (!attr) return undefined
     if (attr.isSrc) hasSrcAttr = true
+    if (attr.isVPre) hasVPreAttr = true
     i = attr.next
   }
   return undefined
@@ -726,10 +740,34 @@ function readTagName(
   return { name: match[0], end }
 }
 
-/** Inspects one `<...>` tag at `index` inside a Vue `<template>` block and returns its end offset and `<template>` depth delta, or `undefined` when unclosed. */
+/** Updates the active Vue `v-pre` element stack when stepping across an opening or closing tag inside `<template>`. */
+function updateVueVPreStack(
+  vPreStack: string[],
+  tagName: string,
+  closing: boolean,
+  selfClosing: boolean,
+  hasVPreAttr: boolean,
+): void {
+  const lower = tagName.toLowerCase()
+  if (HTML_VOID_ELEMENTS.has(lower)) return
+  if (closing) {
+    for (let idx = vPreStack.length - 1; idx >= 0; idx -= 1) {
+      if (vPreStack[idx] === lower) {
+        vPreStack.length = idx
+        return
+      }
+    }
+    return
+  }
+  if (!selfClosing && (vPreStack.length > 0 || hasVPreAttr))
+    vPreStack.push(lower)
+}
+
+/** Inspects one `<...>` tag at `index` inside a Vue `<template>` block, updates `vPreStack`, and returns its end offset and `<template>` depth delta, or `undefined` when unclosed. */
 function stepVueTemplateTag(
   text: string,
   index: number,
+  vPreStack: string[],
 ): { nextIndex: number; depthDelta: number } | undefined {
   if (text.startsWith('<!--', index)) {
     const endComment = findHtmlCommentEnd(text, index)
@@ -742,27 +780,49 @@ function stepVueTemplateTag(
   if (!tag) return { nextIndex: index + 1, depthDelta: 0 }
   const scanned = scanOpeningTag(text, tag.end, false)
   if (!scanned) return undefined
+  updateVueVPreStack(
+    vPreStack,
+    tag.name,
+    closing,
+    scanned.selfClosing,
+    scanned.hasVPreAttr,
+  )
   let depthDelta = 0
   if (tag.name === 'template')
     depthDelta = closing ? -1 : scanned.selfClosing ? 0 : 1
   return { nextIndex: scanned.end, depthDelta }
 }
 
-/** Scans inside a top-level Vue `<template ...>...</template>` block while tracking nested `<template>` depth and skipping HTML comments, quoted attributes, and `{{ ... }}` interpolations. Returns offset after closing `</template>` or `-1` when unclosed. */
-function skipVueTemplateBlock(text: string, afterOpenTag: number): number {
+/** Advances one token (`{{ ... }}` outside `v-pre`, or one `<...>` tag) inside a Vue `<template>` block. Returns `{ nextIndex, depthDelta }` or `undefined` when unclosed. */
+function stepVueTemplateToken(
+  text: string,
+  from: number,
+  vPreStack: string[],
+): { nextIndex: number; depthDelta: number } | undefined {
+  const nextLt = text.indexOf('<', from)
+  // Inside Vue `v-pre`, mustache delimiters are literal text and never require a closing `}}`.
+  const nextMustache = vPreStack.length > 0 ? -1 : text.indexOf('{{', from)
+  if (nextLt === -1 && nextMustache === -1) return undefined
+  if (nextMustache !== -1 && (nextLt === -1 || nextMustache < nextLt)) {
+    const afterInterp = skipVueInterpolation(text, nextMustache)
+    return afterInterp === -1
+      ? undefined
+      : { nextIndex: afterInterp, depthDelta: 0 }
+  }
+  return stepVueTemplateTag(text, nextLt, vPreStack)
+}
+
+/** Scans inside a top-level Vue `<template ...>...</template>` block while tracking nested `<template>` depth, skipping HTML comments, quoted attributes, and non-`v-pre` `{{ ... }}` interpolations. Returns offset after closing `</template>` or `-1` when unclosed. */
+function skipVueTemplateBlock(
+  text: string,
+  afterOpenTag: number,
+  startsInVPre: boolean,
+): number {
   let depth = 1
   let i = afterOpenTag
+  const vPreStack = startsInVPre ? ['template'] : []
   while (i < text.length) {
-    const nextLt = text.indexOf('<', i)
-    const nextMustache = text.indexOf('{{', i)
-    if (nextLt === -1 && nextMustache === -1) return -1
-    if (nextMustache !== -1 && (nextLt === -1 || nextMustache < nextLt)) {
-      const afterInterp = skipVueInterpolation(text, nextMustache)
-      if (afterInterp === -1) return -1
-      i = afterInterp
-      continue
-    }
-    const step = stepVueTemplateTag(text, nextLt)
+    const step = stepVueTemplateToken(text, i, vPreStack)
     if (!step) return -1
     depth += step.depthDelta
     if (depth === 0) return step.nextIndex
@@ -974,9 +1034,10 @@ function skipVueTopLevelContainer(
   sourceText: string,
   tagName: string,
   afterOpenTag: number,
+  hasVPreAttr: boolean,
 ): { nextIndex: number } | { ambiguousReason: string } | undefined {
   if (tagName === 'template') {
-    const after = skipVueTemplateBlock(sourceText, afterOpenTag)
+    const after = skipVueTemplateBlock(sourceText, afterOpenTag, hasVPreAttr)
     return after === -1
       ? { ambiguousReason: 'unclosed <template> block' }
       : { nextIndex: after }
@@ -992,13 +1053,19 @@ function skipVueTopLevelContainer(
 function skipPairedContainerElement(
   sourceText: string,
   tagName: string,
-  scanned: { end: number; selfClosing: boolean },
+  scanned: { end: number; selfClosing: boolean; hasVPreAttr: boolean },
   isVue: boolean,
   lineStarts: readonly number[],
   nestedStyleBlocks: RuntimeSfcBlock[],
 ): { nextIndex: number } | { ambiguousReason: string } | undefined {
   if (scanned.selfClosing) return undefined
-  if (isVue) return skipVueTopLevelContainer(sourceText, tagName, scanned.end)
+  if (isVue)
+    return skipVueTopLevelContainer(
+      sourceText,
+      tagName,
+      scanned.end,
+      scanned.hasVPreAttr,
+    )
   if (tagName === 'svelte:head') {
     const after = skipSvelteHeadBlock(
       sourceText,
@@ -1010,8 +1077,8 @@ function skipPairedContainerElement(
       ? { ambiguousReason: 'unclosed <svelte:head> block' }
       : { nextIndex: after }
   }
-  const lower = tagName.toLowerCase()
-  if (lower === 'textarea' || lower === 'title') {
+  // Svelte only treats exact lowercase HTML `<textarea>`/`<title>` as RCDATA; capitalized `<Title>`/`<Textarea>` are Svelte components.
+  if (tagName === 'textarea' || tagName === 'title') {
     const after = skipSvelteRcdataElement(sourceText, scanned.end, tagName)
     return after === -1
       ? { ambiguousReason: `unclosed <${tagName}> element` }
@@ -1020,19 +1087,18 @@ function skipPairedContainerElement(
   return undefined
 }
 
-/** Pops implicitly closed HTML5 ancestors from `openElements` before pushing `openingTag` (for omitted end tags such as `<ul><li>one<li>two</ul>`). */
+/** Pops implicitly closed HTML5 ancestors from `openElements` before pushing `openingTag` (exact lowercase HTML tags only, never capitalized Svelte components). */
 function autoCloseImplicitSvelteAncestors(
   openElements: string[],
   openingTag: string,
 ): void {
-  const lower = openingTag.toLowerCase()
-  if (HTML_CLOSES_P.has(lower) && openElements.at(-1) === 'p')
+  if (HTML_CLOSES_P.has(openingTag) && openElements.at(-1) === 'p')
     openElements.pop()
-  const rule = IMPLICIT_CLOSE_RULES[lower]
+  const rule = IMPLICIT_CLOSE_RULES[openingTag]
   if (!rule) return
   const [closable, boundaries] = rule
   for (let idx = openElements.length - 1; idx >= 0; idx -= 1) {
-    const open = openElements[idx]!.toLowerCase()
+    const open = openElements[idx]!
     if (boundaries.has(open)) break
     if (closable.has(open)) {
       openElements.length = idx
@@ -1105,7 +1171,12 @@ function scanTopLevelOpeningElement(
   sourceText: string,
   i: number,
   tagName: string,
-  scanned: { end: number; selfClosing: boolean; hasSrcAttr: boolean },
+  scanned: {
+    end: number
+    selfClosing: boolean
+    hasSrcAttr: boolean
+    hasVPreAttr: boolean
+  },
   ctx: SfcScanContext,
 ): { nextIndex: number } | { ambiguousReason: string } {
   const skippedContainer = skipPairedContainerElement(
@@ -1121,8 +1192,8 @@ function scanTopLevelOpeningElement(
     return scanOpeningScriptOrStyle(sourceText, i, tagName, scanned, ctx)
   if (!ctx.isVue && !scanned.selfClosing) {
     autoCloseImplicitSvelteAncestors(ctx.openElements, tagName)
-    if (!HTML_VOID_ELEMENTS.has(tagName.toLowerCase()))
-      ctx.openElements.push(tagName)
+    // Only exact lowercase HTML void elements lack closing tags in Svelte; capitalized components like `<Input>` have paired closing tags.
+    if (!HTML_VOID_ELEMENTS.has(tagName)) ctx.openElements.push(tagName)
   }
   return { nextIndex: scanned.end }
 }
@@ -1136,7 +1207,7 @@ function scanClosingTag(
   const isRootLevel = ctx.openElements.length === 0 && ctx.blockDepth === 0
   if (isRootLevel && (tagName === 'script' || tagName === 'style'))
     return { ambiguousReason: `stray closing </${tagName}> tag` }
-  if (!ctx.isVue && !HTML_VOID_ELEMENTS.has(tagName.toLowerCase()))
+  if (!ctx.isVue && !HTML_VOID_ELEMENTS.has(tagName))
     popMatchingSvelteElement(ctx.openElements, tagName)
   return { nextIndex: end }
 }

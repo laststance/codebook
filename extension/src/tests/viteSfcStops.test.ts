@@ -17,7 +17,6 @@ import test from 'node:test'
 import { CONFIGURED_PROFILE } from '../configuredProfile'
 import {
   API_VERSION,
-  CONTENT_TYPE_REPORT_LIMIT_CHARS,
   VITE_RAW_JS_EXTENSIONS,
   VITE_SFC_STOP_MINIMUM_API,
   VITE_SETUP_STEPS,
@@ -1400,13 +1399,11 @@ test('Issue #479 follow-ups: debugger regex is not a comment, custom HTML readin
     /details\.sideEffects is "unknown"/,
   )
 
-  // Assert 3: CONTENT_TYPE_REPORT_LIMIT_CHARS shared constant caps reported header
-  const longType =
-    'application/' + 'x'.repeat(CONTENT_TYPE_REPORT_LIMIT_CHARS + 20)
-  assert.equal(
-    formatReportedContentType(longType).length,
-    CONTENT_TYPE_REPORT_LIMIT_CHARS + 1,
-  )
+  // Assert 3: formatReportedContentType caps oversized headers at the approved 80-character limit plus ellipsis
+  const longType = 'application/' + 'x'.repeat(120)
+  const cappedType = formatReportedContentType(longType)
+  assert.equal(cappedType.length, 81)
+  assert.equal(cappedType, 'application/' + 'x'.repeat(68) + '…')
 
   // Assert 4: configuredBrowserRun.ts stays strictly under gstack-pregate's 1 MiB diff-guard cap
   const fileStat = await stat(CONFIGURED_BROWSER_RUN_PATH)
@@ -1461,4 +1458,62 @@ test('API 1.60, bundled skill 1.1.6, help, protocol, configuredProfile, and READ
       'and read the help section of `details.reason` for the others.',
     ),
   )
+})
+
+test('Vue v-pre ignores unclosed mustache syntax while normal interpolations outside v-pre still parse', () => {
+  // Arrange
+  const source = [
+    '<template>',
+    '  <pre v-pre>{{ unclosed literal mustache</pre>',
+    '  <p>{{ count }}</p>',
+    '</template>',
+    '<script setup lang="ts">',
+    'const count = 1',
+    '</script>',
+  ].join('\n')
+
+  // Act
+  const scanned = scanRuntimeComponentBlocks(source, 'src/Docs.vue')
+
+  // Assert
+  assert.equal(scanned.ambiguous, false)
+  assert.equal(scanned.blocks.length, 1)
+  assert.equal(scanned.blocks[0]?.kind, 'script')
+  assert.equal(scanned.blocks[0]?.startLine, 5)
+  assert.equal(scanned.blocks[0]?.endLine, 7)
+})
+
+test('Svelte capitalized components like <Title> and <Input> never trigger HTML RCDATA or void-element rules', () => {
+  // Arrange
+  const source = [
+    '<script lang="ts">',
+    'const active = true',
+    '</script>',
+    '<Title>',
+    '  <style>',
+    '    p { color: red }',
+    '  </style>',
+    '</Title>',
+    '<Input>',
+    '  <style>',
+    '    .inner { color: blue }',
+    '  </style>',
+    '</Input>',
+    '<style>.root { color: green }</style>',
+  ].join('\n')
+
+  // Act
+  const scanned = scanRuntimeComponentBlocks(source, 'src/Card.svelte')
+  const titleStyleRegion = resolveSfcStopRegion(source, 'src/Card.svelte', 6)
+  const inputStyleRegion = resolveSfcStopRegion(source, 'src/Card.svelte', 11)
+
+  // Assert
+  assert.equal(scanned.ambiguous, false)
+  // Only the root-level line 14 <style> qualifies as a root style; nested styles inside <Title> and <Input> stay in nestedStyleBlocks.
+  const rootStyles = scanned.blocks.filter((b) => b.kind === 'style')
+  assert.equal(rootStyles.length, 1)
+  assert.equal(rootStyles[0]?.tagStartLine, 14)
+  assert.equal(scanned.nestedStyleBlocks.length, 2)
+  assert.equal(titleStyleRegion.kind, 'style')
+  assert.equal(inputStyleRegion.kind, 'style')
 })
