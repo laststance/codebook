@@ -1,10 +1,10 @@
 {
   "mode": "measured-istanbul",
   "description": "Budget of the measured health gate (scripts/checkHealth.mjs): the Fallow health findings of the source at sourceRevision, scored with that source's own complete c8 coverage. The checker never writes it; retake it only as AGENTS.md describes.",
-  "sourceRevision": "6aa7fc77fec31e7f3ee85f89463cad8b33435034",
+  "sourceRevision": "9ea7c482b66d55510c610fe998607f7eead0ff5c",
   "baseline": {
     "file": "fallow-health-measured-baseline.json",
-    "sha256": "ed5feee885e4173f3e1e513c3389670db3185450e400720522d4fc11459703e3"
+    "sha256": "651314f89e05cffd454c2da4d4dffc3dbe279fc15b97b3895cede01c7803512a"
   },
   "limits": {
     "maxCyclomatic": 20,
@@ -15,7 +15,7 @@
     "node": "24.23.0",
     "c8": "12.0.0",
     "v8ToIstanbul": "9.3.0",
-    "fallow": "3.59.0"
+    "fallow": "3.59.1"
   },
   "settings": {
     ".node-version": "e0a62e13470199467d2410d16633b0a3438dd08104b6718461419482e280b331",
@@ -23,17 +23,17 @@
     "extension/.fallowrc.json": "9f2e10b51da9ac9b3350608af53719c4bfb7ab7b3c6aac7bd024f0c34edc69c0"
   },
   "referenceRun": {
-    "recordedOn": "2026-12-19",
-    "tests": 18800,
-    "passed": 18773,
+    "recordedOn": "2026-12-20",
+    "tests": 18966,
+    "passed": 18939,
     "failed": 0,
     "cancelled": 0,
     "skipped": 13,
     "todo": 14,
-    "coverageFiles": 1749,
-    "coverageSha256": "a772d6ca7986342f73d673920d3730329e96f1c8555f4afadbb1c0055e8ba6c8",
-    "suiteLogSha256": "406bfbc64e6a02091ad85e9686cc2594458eb5e8ce42a492724c0b2c2cf8f4d1",
-    "baselineEntries": 197
+    "coverageFiles": 1772,
+    "coverageSha256": "f04bb89ea26c367aeb2ea6afb9547019dc2308b3e18d951fd06f2f3b0c390d4b",
+    "suiteLogSha256": "3ce0e93671c11f8d0afca334e41d5588a9d42070dcf893c8619310d7563168da",
+    "baselineEntries": 194
   },
   "droppedFixedFindings": [
     {
@@ -429,6 +429,34 @@
         }
       },
       "reason": "The retake for Fallow 3.59.0 on 6aa7fc77f finds importTargetsForNamedSources in src/utils/answerDeepWikiQuestion.ts no longer above the moderate complexity limit (complexity_moderate 3 -> 2, static baseline updated identically) after Cycle 0183 Part 2 (v0.2.181.0, bd9d6e42b) extracted SFC import helpers. Baseline entries move from 199 to 197 and the 35 refactoring targets stay unchanged (0 added, 0 removed)."
+    },
+    {
+      "on": "2026-12-20",
+      "cycle": "0190",
+      "file": "src/cursorSkillDeployment.ts",
+      "before": {
+        "complexity_critical": {
+          "count": 1
+        },
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_critical": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 2
+        }
+      },
+      "after": {
+        "complexity_high": {
+          "count": 1
+        },
+        "crap_high": {
+          "count": 1
+        }
+      },
+      "reason": "The retake for Fallow 3.59.1 on 9ea7c482b finds the critical complexity, critical CRAP, and one high CRAP finding of src/cursorSkillDeployment.ts fixed and drops its complexity refactoring target (35 -> 34 targets; 0 added) after Cycle 0189 (v0.2.188.0, db2097405) extracted multi-file sibling-reference helpers into src/utils/skillReference*.ts (static baseline updated identically). Scoring against the prior 3.59.0 baseline exited 0 with 0 regressions; baseline entries move from 197 to 194."
     }
   ]
 }

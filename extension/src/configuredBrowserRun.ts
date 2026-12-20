@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, readFile, realpath } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
@@ -12,9 +12,7 @@ import {
   apiSealVariantOf,
   apiSourceDriftRefusal,
   apiSourceUnverifiableRefusal,
-  type ApiSealCode,
 } from './apiSealRefusals'
-import type { apiServerDeclarationSchema } from './apiServerDeclarationSchema'
 import {
   apiFolderNestingRefusal,
   apiStopParticipantFolderRefusal,
@@ -46,7 +44,6 @@ import {
   ACTIVE_TIMEOUT_MS,
   API_PROCESS_PROBE_MS,
   NEXT_LIBRARY_WRAPPED_WAIT_MS,
-  NEXT_BROWSER_SOURCE_MAP_LOCATIONS,
   NEXT_ROUTER_POLL_INTERVAL_MS,
   RECORDED_STOP_REFRESH_POLL_MS,
   NEXT_SETUP_STEPS,
@@ -70,7 +67,6 @@ import {
   OPERATIONS_CONFIG_VERSION,
   REPOSITORY_OPERATION_ACTION,
   REPOSITORY_PAUSE_HOLD_TIMEOUT_MS,
-  REPOSITORY_PATH_LIMIT_CHARS,
   REPOSITORY_STOP_INSTANCE_READ_MS,
   REPOSITORY_STOP_MODULE_FIRST_JOURNAL_BEYOND_LIMIT,
   REPOSITORY_STOP_MODULE_JOURNAL_LIMIT,
@@ -82,7 +78,6 @@ import {
   NEXT_PAGES_RENDERER_SCRIPT_PATH,
   SERVER_RENDER_CLASSIFICATION_MS,
   SERVER_RENDER_PAUSE_POLL_MS,
-  BASELINE_TIER_OFF_IMPORT_URL,
   BROWSER_STOP_REGISTRATION_ANSWER_MS,
   SERVER_RENDER_RESUMED_HIT_JOURNAL_LIMIT,
   SERVER_RENDER_ROUTE_EXPRESSION,
@@ -103,7 +98,6 @@ import {
   STOP_IMAGE_UNAVAILABLE_TEXT,
   REPOSITORY_SETUP_TIMEOUT_MS,
   REPOSITORY_SOURCE_LIMIT_BYTES,
-  REVERSE_PROXY_PORT_SOURCE,
   VITE_PAGE_GENERATION_LIMIT,
   VITE_SETUP_STEPS,
   VITE_PAGE_QUIET_MS,
@@ -147,6 +141,7 @@ import {
   expoWebSetupDeadlineText,
 } from './expoWebRefusals'
 import type { LibraryRunRoute, LibraryScript } from './libraryRoute'
+import { NEXT_DEV_WEBPACK_ADAPTER } from './nextDevWebpackAdapter'
 import { NextLibraryRoute } from './nextLibraryRoute'
 import {
   NEXT_PAGES_FAILURE_VARIANT,
@@ -188,13 +183,12 @@ import {
   reactScriptsSetupDeadlineText,
 } from './reactScriptsRefusals'
 import type { BundleSource } from './repositoryBundle'
-import {
-  configuredDomFailureSchema,
+import type {
   configuredTextReadingsSchema,
-  type ConfiguredDomFailure,
-  type OperationsRepositoryConfiguration,
-  type RepositoryCondition,
-  type RepositoryOperation,
+  ConfiguredDomFailure,
+  OperationsRepositoryConfiguration,
+  RepositoryCondition,
+  RepositoryOperation,
 } from './repositoryConfigSchemas'
 import { RepositorySourceService } from './repositorySource'
 import type { ReverseProxyDeclaration } from './reverseProxyDeclarationSchema'
@@ -272,19 +266,13 @@ import { assertConfiguredDescriptor } from './utils/assertConfiguredDescriptor'
 import { assertConfiguredSourceDocuments } from './utils/assertConfiguredSourceDocuments'
 import type { PortRefusal } from './utils/assertDevelopmentPortFree'
 import { assertDevelopmentPortFree } from './utils/assertDevelopmentPortFree'
-import {
-  assertDevelopmentWorkspace,
-  type DevelopmentLockIdentity,
-} from './utils/assertDevelopmentWorkspace'
+import type { DevelopmentLockIdentity } from './utils/assertDevelopmentWorkspace'
 import { assertFrameAtBoundPosition } from './utils/assertFrameAtBoundPosition'
 import { assertReactScriptsLibraryPortFree } from './utils/assertReactScriptsLibraryPortFree'
 import { assertSavedSessionOrigin } from './utils/assertSavedSessionOrigin'
 import { assertViteLibraryNeedsPackageRoot } from './utils/assertViteLibraryNeedsPackageRoot'
 import { assessExpoWebWorkspace } from './utils/assessExpoWebWorkspace'
-import {
-  assessViteWorkspace,
-  refuseViteMisroute,
-} from './utils/assessViteWorkspace'
+import { assessViteWorkspace } from './utils/assessViteWorkspace'
 import { ApiRequestTracker } from './utils/attributeApiRequest'
 import { blankCommentsAndTemplates } from './utils/blankCommentsAndTemplates'
 import { boundColumnOfInstance } from './utils/boundColumnOfInstance'
@@ -306,6 +294,50 @@ import {
   completeBindingPlace,
   type CompletedBindingPlace,
 } from './utils/completeBindingPlace'
+import {
+  API_SEAL_CODE_OF_ADAPTER,
+  EDGE_RUNTIME_DECLARATION,
+  PAGE_REQUEST_END_EVENTS,
+  bindingReceiptSchema,
+  declaredLineOf,
+  domResultSchema,
+  entryLoadAttributionOf,
+  heldRequestPauseOf,
+  isApiSealCode,
+  libraryFreezeKey,
+  pausedServerBindingSchema,
+  requestPauseFieldsOf,
+  scrollResultSchema,
+  sourceLineOf,
+  sourceTermsOf,
+  type ApiBeforeInputVerdict,
+  type ApiServerDeclaration,
+  type BrowserLibraryCopyVerdict,
+  type Continuation,
+  type DebugParticipant,
+  type EntryBrowserServerCopyVerdict,
+  type EntryLoadState,
+  type EntryNavigation,
+  type EventReceipt,
+  type LibraryCopyVerdict,
+  type LibraryFreeze,
+  type LibraryStopState,
+  type OperationWait,
+  type PaintReadWorld,
+  type PreparationHitVerdict,
+  type PreparationWindow,
+  type PreparedStop,
+  type ProvisionalStop,
+  type RegistrationStatus,
+  type ResumeHitVerdict,
+  type RouteHandlerHitResumeVerdict,
+  type RouteHandlerStop,
+  type ServerAttachTarget,
+  type ServerHitVerdict,
+  type ServerMatch,
+  type StopInstance,
+  type StopModule,
+} from './utils/configuredBrowserRunHelpers'
 import { configuredConditionHint } from './utils/configuredConditionHint'
 import { configuredDomExpression } from './utils/configuredDomExpression'
 import { configuredScrollExpression } from './utils/configuredScrollExpression'
@@ -313,15 +345,11 @@ import { configuredStopFields } from './utils/configuredStopFields'
 import { configuredStops } from './utils/configuredStops'
 import { continuationReceipts } from './utils/continuationReceipts'
 import { createApiServerOutputJournal } from './utils/createApiServerOutputJournal'
-import { createBindingLineRule } from './utils/createBindingLineRule'
 import {
   createBundleVerifier,
   isChangedOriginalError,
 } from './utils/createBundleVerifier'
-import {
-  createHoldAwareTimeout,
-  type HoldAwareTimeout,
-} from './utils/createHoldAwareTimeout'
+import { createHoldAwareTimeout } from './utils/createHoldAwareTimeout'
 import {
   createNextPagesDiscoveryCache,
   type NextPagesDiscoveryCache,
@@ -332,7 +360,6 @@ import { cutCauseForDisplay } from './utils/cutCauseForDisplay'
 import { deadlineText } from './utils/deadlineText'
 import { declarationStatementEndLine } from './utils/declarationStatementEndLine'
 import { declaredAndArmedPlace } from './utils/declaredAndArmedPlace'
-import { declaredInspectionBindings } from './utils/declaredInspectionBindings'
 import { declaredOperationsOf } from './utils/declaredOperationsOf'
 import { declaresEdgeApiRuntime } from './utils/declaresEdgeApiRuntime'
 import { declaresEntryBrowserStop } from './utils/declaresEntryBrowserStop'
@@ -340,10 +367,7 @@ import { describeCdpPause, type CdpPausePlace } from './utils/describeCdpPause'
 import type { NextEntryResponse } from './utils/describeNextEntryResponse'
 import { describeNextLaunchFailure } from './utils/describeNextLaunchFailure'
 import { describePressRefusal } from './utils/describePressRefusal'
-import {
-  describeRenderRunMessage,
-  type RenderRunMessageInput,
-} from './utils/describeRenderRunMessage'
+import { describeRenderRunMessage } from './utils/describeRenderRunMessage'
 import { detectPackedLibraryStop } from './utils/detectPackedLibraryStop'
 import { elapsedMsSince } from './utils/elapsedMsSince'
 import { entryRoutePatternOf } from './utils/entryRoutePatternOf'
@@ -361,7 +385,6 @@ import {
 } from './utils/inspectConfiguredValues'
 import { isAnnouncedScriptOf } from './utils/isAnnouncedScriptOf'
 import { isAtOrInsideFolder } from './utils/isAtOrInsideFolder'
-import { isBlankOrCommentLine } from './utils/isBlankOrCommentLine'
 import { isBrowserOnEntryRoute } from './utils/isBrowserOnEntryRoute'
 import { isDebugTargetSession } from './utils/isDebugTargetSession'
 import { isEntryAnswerFailure } from './utils/isEntryAnswerFailure'
@@ -390,11 +413,10 @@ import { isSameGeneratedPosition } from './utils/isSameGeneratedPosition'
 import { isUndrawnPaintRead } from './utils/isUndrawnPaintRead'
 import type { TextMasker } from './utils/keptRequestPathOf'
 import { lastSourceUrlOf } from './utils/lastSourceUrlOf'
-import { launchDevelopmentServer } from './utils/launchDevelopmentServer'
+import type { launchDevelopmentServer } from './utils/launchDevelopmentServer'
 import {
   detectLibraryPackage,
   freezeLibraryBuild,
-  type FrozenLibraryBuild,
 } from './utils/libraryBuildStop'
 import {
   appLibraryPathConflictOf,
@@ -415,7 +437,6 @@ import {
   type NextEntryLeftMoment,
 } from './utils/nextEntryLeftMessage'
 import { nextPathnameOf } from './utils/nextPathnameOf'
-import { nextServedChunkFetcher } from './utils/nextServedChunkFetcher'
 import { nextServerOnlyFileReasonOfStop } from './utils/nextServerOnlyFileReason'
 import { nextServerOnlyStopMessage } from './utils/nextServerOnlyStopMessage'
 import { OperationAfterTimeoutError } from './utils/operationAfterTimeoutError'
@@ -460,10 +481,7 @@ import { readApiProcessState } from './utils/readApiProcessState'
 import type { ApiProcessState } from './utils/readApiProcessState'
 import { readCappedBody } from './utils/readCappedBody'
 import { readDeclaredDevelopmentPort } from './utils/readDeclaredDevelopmentPort'
-import {
-  readDevelopmentBundle,
-  type DevelopmentServerLayer,
-} from './utils/readDevelopmentBundle'
+import type { DevelopmentServerLayer } from './utils/readDevelopmentBundle'
 import { ReadinessEntryRecord } from './utils/readinessEntryRecord'
 import { readLibraryPackageName } from './utils/readLibraryPackageName'
 import {
@@ -475,7 +493,6 @@ import { readNextRouterKind } from './utils/readNextRouterKind'
 import { readNextServerOnlyReason } from './utils/readNextServerOnlyReason'
 import { readNodeVersion } from './utils/readNodeVersion'
 import { readPagesApiRequest } from './utils/readPagesApiRequest'
-import { readPagesDevelopmentBundle } from './utils/readPagesDevelopmentBundle'
 import { readNextInstallation } from './utils/readRepositoryAdapterReadiness'
 import { readRepositoryBuildText } from './utils/readRepositoryBuildText'
 import { staticPageEntryFile } from './utils/readStaticPageReadiness'
@@ -495,7 +512,6 @@ import { resolveArmedPlace } from './utils/resolveArmedPlace'
 import { resolveExpoWebPackage } from './utils/resolveExpoWebPackage'
 import { resolveNextClientManifest } from './utils/resolveNextClientManifest'
 import {
-  assertNextPackageUnchanged,
   resolveNextPackage,
   rootNextPackage,
   type ResolvedNextPackage,
@@ -512,10 +528,7 @@ import {
   rootVitePackage,
   type ResolvedVitePackage,
 } from './utils/resolveVitePackage'
-import {
-  routeHandlerHitVerdictOf,
-  type RouteHandlerResumeReason,
-} from './utils/routeHandlerHitVerdictOf'
+import { routeHandlerHitVerdictOf } from './utils/routeHandlerHitVerdictOf'
 import { routeHandlerMethodsOf } from './utils/routeHandlerMethodsOf'
 import { routeHandlerPathMatches } from './utils/routeHandlerPathMatches'
 import {
@@ -539,15 +552,14 @@ import {
   ROUTE_HANDLER_NOT_REACHED_POSSIBILITIES,
   apiProcessSentence,
 } from './utils/routeHandlerWording'
+import type { SfcStopRegion } from './utils/runtimeComponentScriptRange'
 import { sameScriptUrl } from './utils/sameScriptUrl'
 import { sanitizeCause } from './utils/sanitizeCause'
 import {
   suggestNextPackageRoots,
   suggestVitePackageRoots,
 } from './utils/scanNextPackages'
-import { sealAppLibraryStop } from './utils/sealAppLibraryStop'
-import { sealLibraryStop, type LibraryStopLayer } from './utils/sealLibraryStop'
-import { sealPagesServerStop } from './utils/sealPagesServerStop'
+import type { LibraryStopLayer } from './utils/sealLibraryStop'
 import { runUnderSecretWriteGate } from './utils/secretWriteGate'
 import { selfDeclaredInspectionHint } from './utils/selfDeclaredInspectionHint'
 import {
@@ -562,6 +574,15 @@ import {
   type ServerRenderHitVerdict,
 } from './utils/serverRenderHitVerdictOf'
 import { serverStopSetOf } from './utils/serverStopSetOf'
+import {
+  createSfcScopedBindingRule,
+  declarationScopeForStop,
+  effectiveSfcCitationEndLine,
+  isPositionAllowedForStop,
+  isStopLineBlankOrComment,
+  requiredBindingsDeclaredOn,
+  resolveSealedSfcStopRegion,
+} from './utils/sfcStopPlacement'
 import { signInRequiredMessage } from './utils/signInRequiredMessage'
 import { sourceMapLocationsOf } from './utils/sourceMapLocationsOf'
 import type { MappedPositionsScan } from './utils/sourceMapMappedPositions'
@@ -599,6 +620,7 @@ import {
   type ViteLibraryRouteDependencies,
 } from './viteLibraryRoute'
 import {
+  VITE_CUSTOM_READINESS_FAILURE_RECOVERY,
   viteRefusal,
   viteReloadText,
   viteOutsidePackageRefusal,
@@ -606,179 +628,6 @@ import {
   viteSetupDeadlineSentence,
   viteSetupDeadlineText,
 } from './viteRefusals'
-
-/**
- * Seals one browser stop of a Next Pages run from the chunks the page loads at start, before the browser opens, so the debugger binds it when the page's scripts are parsed.
- *
- * Why it exists: a Pages page has no App client-reference manifest, so the App seal ({@link readDevelopmentBundle}) cannot find its modules; the page's and `_app`'s entry chunks hold them. Called by the Next adapter's `readBundle` when the request carries the Pages route; the run's one discovery cache is shared by its stops, and a listed chunk with no file is read from the owned server ({@link nextServedChunkFetcher}).
- * @param request - The stop's seal request.
- * @param nextRoute - The resolved Pages route and the run's discovery cache.
- * @returns The sealed module and what its discovery measured.
- * @throws `NEXT_STOP_NOT_SEALED` when no entry chunk holds the module (a module loaded later, for example through `next/dynamic`); the seal's own failures unchanged.
- * @example
- * await readNextPagesStopBundle(request, { route: '/', cache }) // => { bundle: { scriptUrl: 'webpack-internal:///(pages-dir-browser)/./src/pages/index.tsx', … }, discovery: { … } }
- */
-async function readNextPagesStopBundle(
-  request: DevelopmentBundleRequest,
-  nextRoute: NonNullable<DevelopmentBundleRequest['nextRoute']>,
-): Promise<DevelopmentBundle> {
-  const sealed = await readPagesDevelopmentBundle({
-    workspace: request.workspace,
-    nextPackage: request.nextPackage,
-    selected: request.source,
-    route: nextRoute.route,
-    signal: request.signal,
-    cache: nextRoute.cache,
-    fetchChunk: nextServedChunkFetcher(request.ownedOrigin),
-  })
-  if (sealed.kind === 'sealed')
-    return { bundle: sealed.bundle, discovery: sealed.discovery }
-  throw nextRefusal(
-    'NEXT_STOP_NOT_SEALED',
-    `${request.source.path} is not in the code the page ${redactNextEntryPath(sealed.route)} loads at start; a module loaded later (for example through next/dynamic) cannot be sealed before input.`,
-    { details: PAGES_STOP_REFUSAL_DETAILS },
-  )
-}
-
-/**
- * The Next webpack development server behind {@link DevelopmentServerAdapter}: today's workspace check, port reading, launch, `.next/dev` bundle sealing and webpack source-map paths; a browser stop of a Pages run is sealed from the page's entry chunks ({@link readNextPagesStopBundle}) and a server stop of a Pages run from the page's server build ({@link sealPagesServerStop}).
- * Selected by {@link developmentServerAdapterOf} for `adapter: "next-dev-webpack"`.
- */
-const NEXT_DEV_WEBPACK_ADAPTER: DevelopmentServerAdapter = {
-  name: 'next-dev-webpack',
-  async assertWorkspace(workspace, _node, signal, nextPackage) {
-    try {
-      await assertDevelopmentWorkspace(
-        workspace,
-        signal,
-        undefined,
-        nextPackage?.nextFolder,
-      )
-    } catch (error) {
-      // A Vite app without Next is told which adapter to use instead of "install Next".
-      await refuseViteMisroute(workspace)
-      throw error
-    }
-  },
-  async start(request) {
-    // The launch re-checks the package root and the executable by real path: the folder may have changed since the preflight (E5).
-    if (request.nextPackage && !request.nextPackage.isRoot)
-      await assertNextPackageUnchanged(request.nextPackage)
-    // A `reverseProxy` run starts the server on the declared upstream port; every other run reads the project's own port.
-    const declaredPort = request.reverseProxy
-      ? {
-          port: request.reverseProxy.upstreamPort,
-          source: REVERSE_PROXY_PORT_SOURCE,
-        }
-      : await readDeclaredDevelopmentPort(request.workspace)
-    request.onDeclaredPort(declaredPort)
-    await request.assertPortFree(declaredPort)
-    request.alive()
-    const app = launchDevelopmentServer(
-      request.workspace,
-      request.node,
-      request.record,
-      request.inspectServer,
-      declaredPort.port,
-      undefined,
-      request.outputMask,
-      request.nextPackage?.nextExecutable,
-      {
-        // A server a debugger attaches to runs with V8's baseline compiler off, so a stop inside a callback pauses (Issue 423); a server nobody debugs starts as before.
-        baselineTierOffImport: request.inspectServer
-          ? BASELINE_TIER_OFF_IMPORT_URL
-          : undefined,
-        ...(request.nextLibrary
-          ? { preloadPath: request.nextLibrary.preloadPath }
-          : {}),
-        ...(request.reverseProxy
-          ? { identity: request.reverseProxy.identity }
-          : {}),
-      },
-    )
-    request.onApp(app)
-    return { app, port: declaredPort.port }
-  },
-  // Next has no dependency optimizer that reloads the page by itself.
-  waitForServerSettled: async () => undefined,
-  async readOwnedLock(workspace) {
-    // The lock's identity is read with exact numbers: a file id can be larger than a number holds exactly.
-    const developmentLock = await lstat(join(workspace, '.next/dev/lock'), {
-      bigint: true,
-    }).catch((error) => {
-      if (error.code === 'ENOENT') return undefined
-      throw error
-    })
-    if (developmentLock?.isFile() && !developmentLock.isSymbolicLink())
-      return { dev: developmentLock.dev, ino: developmentLock.ino }
-    return undefined
-  },
-  readBundle: (request) => {
-    const { nextRoute } = request
-    // A stop in a workspace library of a nested App Router app (no Pages route) is sealed in source terms: a browser stop from the route's client chunks, a server stop from the `(rsc)` modules of the route's server compile.
-    if (!nextRoute && request.library?.appBrowser && request.nextPackage)
-      return sealAppLibraryStop({
-        layer: request.execution === 'browser' ? 'app-pages-browser' : 'rsc',
-        nextPackage: request.nextPackage,
-        library: request.library,
-        appBrowser: request.library.appBrowser,
-        entryPath: request.entryPath ?? '/',
-        signal: request.signal,
-      })
-    // A server stop of a Pages run is sealed from the page's server compile and the chunks it requires.
-    // A stop in a workspace library is sealed from its verified build artifact: a server stop in the server compile, a browser stop in the entry chunks the page loads first.
-    if (nextRoute && request.library && request.nextPackage)
-      return sealLibraryStop({
-        nextPackage: request.nextPackage,
-        library: request.library,
-        route: nextRoute.route,
-        layer:
-          request.execution === 'browser'
-            ? 'pages-dir-browser'
-            : 'pages-dir-node',
-        fetchChunk: nextServedChunkFetcher(request.ownedOrigin),
-        signal: request.signal,
-        cache: nextRoute.cache,
-      })
-    if (nextRoute && request.execution === 'server-action')
-      return sealPagesServerStop({
-        workspace: request.workspace,
-        nextPackage: request.nextPackage,
-        selected: request.source,
-        citationEndLine: request.citationEndLine,
-        route: nextRoute.route,
-        entrySource: nextRoute.entrySource,
-        signal: request.signal,
-        cache: nextRoute.cache,
-        fetchChunk: nextServedChunkFetcher(request.ownedOrigin),
-      })
-    // A browser stop of a Pages run is sealed from the page's entry chunks; every other stop as before.
-    return nextRoute
-      ? readNextPagesStopBundle(request, nextRoute)
-      : readDevelopmentBundle(
-          request.workspace,
-          request.source,
-          request.signal,
-          request.entryPath,
-          request.execution,
-          request.nextPackage,
-        )
-  },
-  browserDebugFields: (workspace, libraryOverrides = {}) => ({
-    webRoot: workspace,
-    sourceMaps: true,
-    // Exact keys only: one per library stop file of an App Router app, beside the app's own wildcard.
-    sourceMapPathOverrides: {
-      'webpack://_N_E/./*': `${workspace}/*`,
-      ...libraryOverrides,
-    },
-    // React's copies of Server Components stay unmapped in the page: their maps come from the server a server stop holds (F2).
-    resolveSourceMapLocations: [...NEXT_BROWSER_SOURCE_MAP_LOCATIONS],
-  }),
-  // The page's debugger announces a library module with its dot segments resolved, which drops the layer and the climb out of the app.
-  isScriptOfModule: (sealedUrl, announcedUrl) =>
-    isAnnouncedScriptOf(sealedUrl, announcedUrl),
-}
 
 /**
  * Chooses the adapter record a configuration's `adapter` names, for {@link ConfiguredBrowserRun.prepareOwned}.
@@ -839,520 +688,6 @@ interface ConfiguredBrowserOptions {
   /** The learner's confirmation and the build seams of a `vite-dev` run that declares `library`; a run with `library` and none of this is refused. */
   viteLibrary?: ViteLibraryRouteDependencies
 }
-/** The state of the entry-load phase ({@link ConfiguredBrowserRun.loadEntryWithRenderStops}). */
-type EntryLoadState = {
-  /** Settles when the entry page loaded after the last entry-render stop was continued. */
-  done: { promise: Promise<void>; resolve: () => void }
-  /** Whether the last entry-render stop was continued, so a finished load ends the phase. */
-  finishing: boolean
-  /** The loader of the main frame's committed document; unset until the commit event. */
-  loaderId: string | undefined
-  /** When the entry navigation started, on the run's monotonic clock. */
-  startedAtMs: number
-  /** The entry-render stops that paused and were continued, as `path:line`. */
-  pausedStops: string[]
-  /** When the poll first saw the page loaded while only entry-load browser stops remained, on the run's monotonic clock; set once, so a page that completed before the continue of an earlier entry stop keeps the 20 s wait that continue started ({@link ConfiguredBrowserRun.armEntryBrowserWait}). */
-  completedAtMs?: number
-  /** Whether a `document.readyState` read is pending, so the poll starts no second one. */
-  readInFlight?: boolean
-  /** The poll that reads the document state. */
-  timer?: ReturnType<typeof setInterval>
-}
-/** The run's real entry load as `Page.navigate` asked for it ({@link ConfiguredBrowserRun.navigateToEntry}); `document` is set once the answer arrives and names the document the navigation committed. */
-type EntryNavigation = { document?: FrameDocument }
-/** What the run noted when it first received an event ({@link ConfiguredBrowserRun.firstReceiptOf}). */
-type EventReceipt = {
-  /** The receipt's place in the order the run received events: a count that only grows, so it orders two receipts whatever the wall clock does between them. */
-  order: number
-  /** The wall time, in epoch milliseconds: the cut-off of a pause's `pageRequests` fact, whose requests carry wall times. */
-  wallMs: number
-  /** The main frame's committed document the run knew then; `undefined` before any commit since the entry was requested. */
-  mainFrameDocument: FrameDocument | undefined
-  /** The real entry load when the run had seen no commit since it requested it; `undefined` otherwise. */
-  entryNavigation: EntryNavigation | undefined
-}
-/** Where a server stop's paint read runs ({@link ConfiguredBrowserRun.openPaintReadWorld}): the main frame's document when the server paused, and an isolated world made in it before the stop's image was requested. */
-type PaintReadWorld = {
-  /** The main frame's document when the server paused ({@link ConfiguredBrowserRun.documentAtPauseOf}). */
-  document: FrameDocument
-  /** The isolated world's execution context: page code cannot answer in it, and a new document ends it. */
-  contextId: number
-}
-
-/** One script a runtime parsed for a declared stop's module: the sealed one, or the same module loaded for another webpack layer ({@link PreparedStop.instances}), each with the map that places its own generated code. */
-type StopModule = {
-  bundle: BundleSource
-  verifier: ReturnType<typeof createBundleVerifier>
-  script?: Protocol.Debugger.ScriptParsedEvent
-  /** Set for a script of a server stop's module announced again at the sealed address under a new script id ({@link ConfiguredBrowserRun.adoptInstance}): it lives for the whole run beside the sealed script and every other such script, and the stop's binding judgement is kept for it alone ({@link PreparedStop.judgedBinding}). */
-  coexisting?: true
-}
-/** An accepted instance of a declared stop's module for another webpack layer: its own bundle and map, and the column its map puts the stop's bound statement at, found once per binding ({@link ConfiguredBrowserRun.boundColumnIn}). */
-type StopInstance = StopModule & {
-  script: Protocol.Debugger.ScriptParsedEvent
-  boundColumn?: { line: number; column: number; instanceColumn: number }
-}
-/** What a hit of an armed server stop means: App Router's verdict or a Pages data-function verdict. */
-type ServerHitVerdict = ServerRenderHitVerdict | PagesDataFunctionHitVerdict
-/** The verdicts the run resumes a hit by. */
-type ResumeHitVerdict = Extract<ServerHitVerdict, { action: 'resume' }>
-/** The verdict for a pause in the server's copy of a browser library stop's module (`breakpoint.browser-library-copy`): resumed and journaled, never counted. */
-type BrowserLibraryCopyVerdict = {
-  action: 'resume'
-  event: 'breakpoint.browser-library-copy'
-}
-/** The verdict for a pause in the server's copy of a client component that holds a browser stop of the entry load (`breakpoint.server-copy-resumed`): the server renders that component too, and the editor's breakpoint binds there; resumed and journaled with its file, line and count, never recorded. */
-type EntryBrowserServerCopyVerdict = {
-  action: 'resume'
-  event: 'breakpoint.server-copy-resumed'
-  file: string
-  line: number
-}
-/** The verdict for a hit of a provisional breakpoint that is no module evaluation (a call during Codebook's own request, or React's copy): resumed and journaled, and the stop takes the path it always had. */
-type PreparationHitVerdict = {
-  action: 'resume'
-  event: 'breakpoint.preparation-hit-resumed'
-}
-/** The verdict for a hit of a route-handler stop that is not the learner's request (Cycle 0087): resumed, journaled with its reason and counted in the stop's `resumedHits`. */
-type RouteHandlerHitResumeVerdict = {
-  action: 'resume'
-  event: 'breakpoint.route-handler-resumed'
-  reason: RouteHandlerResumeReason
-  declaredIndex: number
-}
-/** The verdict for a hit of an armed API stop that came before its operation's input was dispatched (background polling, an earlier request, another client): resumed and journaled, the stop stays armed for the real input. */
-type ApiBeforeInputVerdict = {
-  action: 'resume'
-  event: 'breakpoint.api-before-input'
-  declaredIndex: number
-}
-/** The verdict for a server pause in a server library stop's file that is nobody's stop: another layer's copy of the module (the `(ssr)` one) or a line only a browser stop declares; resumed and journaled with the script address, never counted and never observed. */
-type LibraryCopyVerdict = {
-  action: 'resume'
-  event: 'breakpoint.library-copy'
-  scriptUrl: string
-}
-/** The `Network` events that end a request, which drops it from the outstanding page requests. */
-const PAGE_REQUEST_END_EVENTS = [
-  'Network.responseReceived',
-  'Network.loadingFailed',
-  'Network.loadingFinished',
-] as const
-/** A route file that declares the Edge runtime, which Codebook's Node debugger cannot pause: a declaration that starts a statement (at a line start or after `;`, `{` or `}`), with or without a type annotation. Read on code only ({@link blankCommentsAndTemplates}). */
-const EDGE_RUNTIME_DECLARATION =
-  /(?:^|[;{}])[ \t]*export\s+const\s+runtime\s*(?::[^=\n]+)?=\s*(['"])edge\1/m
-/**
- * Gives the fields of a route-handler or API-route pause: it is observed after the operation whose request reached the handler, and names that request.
- * Called by {@link ConfiguredBrowserRun.pauseLabelFields}.
- * @param stop - The stop that paused.
- * @param group - The stop's `afterOperation`.
- * @returns `attribution`, `operationIndex` and `routeHandler` or `apiRoute`; `apiRequest` alone for an API server stop; empty for every other stop.
- * @example requestPauseFieldsOf(apiStop, 1) // { attribution: 'after-operation', operationIndex: 1, apiRoute: { method: 'GET', … } }
- */
-function requestPauseFieldsOf(
-  stop: PreparedStop,
-  group: number | undefined,
-): Pick<
-  ConfiguredRuntimeSnapshot,
-  'attribution' | 'operationIndex' | 'routeHandler' | 'apiRoute' | 'apiRequest'
-> {
-  if (group === undefined) return {}
-  // An API server pause names its request in `apiRequest` (format 19); it carries no operation index of its own.
-  if (stop.apiRequest) return { apiRequest: stop.apiRequest }
-  const observed = {
-    attribution: 'after-operation' as const,
-    operationIndex: group,
-  }
-  if (stop.routeHandler)
-    return { ...observed, routeHandler: { ...stop.routeHandler } }
-  return stop.apiRoute ? { ...observed, apiRoute: { ...stop.apiRoute } } : {}
-}
-/**
- * Gives the label of a browser pause at the entry load: attributed to the page load, with no operation (format 25).
- * Called by {@link ConfiguredBrowserRun.pauseLabelFields}.
- * @param stop - The stop that paused.
- * @returns `{ attribution: 'entry-load' }` for a browser stop declared `afterOperation: 0`; an empty object for every other stop.
- * @example entryLoadAttributionOf(entryBrowserStop) // { attribution: 'entry-load' }
- */
-function entryLoadAttributionOf(
-  stop: PreparedStop,
-): Pick<ConfiguredRuntimeSnapshot, 'attribution'> {
-  return stop.participant === 'browser' && afterOperationOf(stop) === 0
-    ? { attribution: 'entry-load' }
-    : {}
-}
-/**
- * Gives the run message's input for a held route-handler or API-route pause: the request the pause names and the operation it was observed after.
- * Called by {@link ConfiguredBrowserRun.renderMessageView}.
- * @param held - The held server pause; `undefined` when none is held.
- * @returns `{ routeHandler }` or `{ apiRoute }` with `operationIndex`; empty for every other pause.
- * @example heldRequestPauseOf(apiPause) // { apiRoute: { method: 'GET', route: '/api/data', path: '/api/data', operationIndex: 1 } }
- */
-function heldRequestPauseOf(
-  held: ConfiguredRuntimeSnapshot | undefined,
-): Pick<RenderRunMessageInput, 'routeHandler' | 'apiRoute' | 'apiRequest'> {
-  if (held?.apiRequest) return { apiRequest: held.apiRequest }
-  if (held?.operationIndex === undefined) return {}
-  const operationIndex = held.operationIndex
-  if (held.execution === 'api-route' && held.apiRoute)
-    return { apiRoute: { ...held.apiRoute, operationIndex } }
-  return held.execution === 'route-handler' && held.routeHandler
-    ? { routeHandler: { ...held.routeHandler, operationIndex } }
-    : {}
-}
-/** Keys a stop's library freeze by its declared place. @example libraryFreezeKey({ path: 'a.ts', line: 3, column: 1 }) // 'a.ts:3:1' */
-function libraryFreezeKey(source: {
-  path: string
-  line: number
-  column: number
-}): string {
-  return `${source.path}:${source.line}:${source.column}`
-}
-
-/** What a run keeps per stop (server or browser) in a workspace library, frozen before any process starts ({@link ConfiguredBrowserRun.resolveNextPackageOfRun}). */
-type LibraryFreeze = {
-  frozen: FrozenLibraryBuild
-  /** The checked-out library source text, read once and equal to the accepted hash. */
-  sourceText: string
-  /** The real (symlink-free) repository root. */
-  realRoot: string
-  /** The participants that declare a stop at this place; a Pages freeze or an App Router file with both has one or two. Decides which debugger gets the file's exact map override. */
-  participants: Set<'browser' | 'server'>
-  /** Set for a stop (either participant) of a nested App Router app, which runs in source terms: the paths its map names and the checked-out file's real path. */
-  appBrowser?: {
-    appResolvedPaths: Readonly<Record<string, readonly string[]>>
-    sourceRealPath: string
-  }
-}
-
-/** The library part of a prepared stop: the stop is run in built terms (the sealed bundle is the built file), and these fields translate back to the library source. */
-type LibraryStopState = LibraryFreeze & {
-  /** The repository-relative built file the page's server compile holds. */
-  builtPath: string
-  /** The built line the stop is armed at ({@link FrozenLibraryBuild.toBuilt} of the armed source line). */
-  builtLine: number
-  /** The stop as declared, in source terms. */
-  declared: { line: number; column: number }
-  /** The module path Next prints for the built file, relative to the app. */
-  runtimePath: string
-}
-/** One server stop of the preparation window: its provisional native breakpoint and the declared source it was placed from. */
-type ProvisionalStop = {
-  stop: ReturnType<typeof configuredStops>[number]
-  index: number
-  breakpoint: OwnedRepositoryBreakpoint
-  /** Absolute path of the stop file in the Next package. */
-  sourcePath: string
-  /** The declared source text, equal to the accepted SHA-256. */
-  sourceText: string
-  /** The path of the module Next prints, relative to the package. */
-  packageRelative: string
-  /** The line the provisional breakpoint is requested on: the declared line, or the line after the statement that declares a binding the stop requires. */
-  requestedLine: number
-  /** Set once the stop paused as a module evaluation and was sealed from the paused script. */
-  prepared?: PreparedStop
-}
-/** One server stop in an App Router route handler (Cycle 0087): armed by source in its operation's turn, sealed at the pause, never sealed before the browser opens. */
-type RouteHandlerStop = {
-  /** Which form of handler the stop is in: an App Router route handler or a Pages API route (Cycle 0088). */
-  kind: RouteHandlerKind
-  stop: ReturnType<typeof configuredStops>[number]
-  /** The stop's declared index. */
-  index: number
-  /** The route pattern from the file path (`/api/boards/[id]`). */
-  route: string
-  /** The stop's `afterOperation` (1 or later). */
-  operationIndex: number
-  sourcePath: string
-  sourceText: string
-  packageRelative: string
-  requestedLine: number
-  /** Set while the stop is armed and has not paused. */
-  breakpoint?: OwnedRepositoryBreakpoint
-  /** The request id this stop claimed (at most one). */
-  claimedRequest?: string
-  /** Set once the stop paused and was sealed from the paused script. */
-  prepared?: PreparedStop
-  /** The hits of this stop the run resumed, by reason. */
-  resumed: Map<RouteHandlerResumeReason, number>
-}
-/** The preparation window of a Next run with an entry-render server stop: provisional breakpoints stay open through the readiness request and the saved-session warm load. */
-type PreparationWindow = {
-  /** Which of Codebook's own requests is running. */
-  request: 'readiness' | 'warm-load'
-  provisional: ProvisionalStop[]
-  /** The readiness request's own bound, which stops counting while a preparation pause is held. */
-  timeout: HoldAwareTimeout
-  /** Wall time at which the held preparation pause started; unset while none is held. */
-  heldAtMs?: number
-  /** Whether a preparation pause was held while the current request ran. */
-  heldDuringRequest: boolean
-}
-type PreparedStop = ReturnType<typeof configuredStops>[number] & {
-  /** Set when the stop paused during the preparation window, with the request that evaluated the module. */
-  preparationRequest?: 'readiness' | 'warm-load'
-  /** Set for a route-handler stop once it paused: the method of the browser request it was matched to, its route pattern and that request's pathname. */
-  routeHandler?: { method: string; route: string; path: string }
-  /** Set for an API-route stop once it paused: the method and path of the request the handler holds (or of the matched browser request), and the route pattern from the file path. */
-  apiRoute?: { method: string; route: string; path: string }
-  /** Set for a stop in the app's own Node API server once it paused: the page request it was tied to by time, or why none was (Cycle 0099). */
-  apiRequest?: ApiRequestFact
-  /** Set for a stop in a workspace library: `source.line` and `armed` are built-file lines, and {@link LibraryStopState} translates them. */
-  library?: LibraryStopState
-  /** The stop's place in the declared stop list, fixed when it was sealed; the run reorders the stops of a server set into the order they pause, so this index names the declaration, never the position in {@link ConfiguredBrowserRun.stops}. */
-  declaredIndex: number
-  bundle: BundleSource
-  verifier: ReturnType<typeof createBundleVerifier>
-  script?: Protocol.Debugger.ScriptParsedEvent
-  /** The same module as the runtime parsed it for other webpack layers, by script id, once each was read and found to map onto the frozen original ({@link ConfiguredBrowserRun.adoptInstance}); a server stop's line can run in any of them, not only in the sealed one. */
-  instances: Map<string, StopInstance>
-  /** The scripts of the stop's module for other layers that are not usable (yet), by script id: the text is still being read, or the instance was refused with the reason. A pause held in one fails with a sentence that names it ({@link ConfiguredBrowserRun.unusableInstanceFailure}). A newer script of the same address replaces the entry. */
-  unusableInstances: Map<string, { url: string; reason: string }>
-  /** The webpack layer a Next server stop was sealed from: `action-browser` when the entry route's server chunk holds the file as its executable action module, else `rsc`. Absent for a browser stop and for a Vite run. Read by the pause handling to tell a server action from a server render. */
-  sealedLayer?: DevelopmentServerLayer
-  breakpoint?: OwnedRepositoryBreakpoint
-  /** The one scan of the stop's sealed map, from its declared line to the end of its citation; {@link resolveArmedPlace}, {@link createBindingLineRule} and the preparation refusal read it instead of the map. */
-  scan: MappedPositionsScan
-  /** Where the stop's breakpoint is requested ({@link resolveArmedPlace}): the declared position, or the first mapped position after a declared line that has none or that declares a binding the stop requires ({@link ConfiguredBrowserRun.requestAfterSelfDeclaringLine}). */
-  armed: { line: number; column: number }
-  /** The first line the stop may be requested on: the declared line, or the line after the statement it begins when that statement declares a binding the stop requires ({@link ConfiguredBrowserRun.requestAfterSelfDeclaringLine}); {@link ConfiguredBrowserRun.confirmRequestedPlace} searches the debugger's break locations from it. */
-  earliestRequestLine: number
-  /** The place of the stop's first request, kept once {@link ConfiguredBrowserRun.rearmOnRequestedLine} requested the stop a second time, so a text can say which column the second request replaced. */
-  firstRequest?: { line: number; column: number }
-  /** The debugger's verified binding, on the declared line or on a later line {@link PreparedStop.acceptsBoundLine} accepts; every later check, the saved observation and the display use it instead of the requested position. */
-  bound?: { line: number; column: number }
-  /** Tells whether a line the debugger chose is this stop's place, measured from the line the stop is requested on ({@link createBindingLineRule}): the lines from the declared to the requested one, or a later line within the stop's citation with no mapped line between it and the requested line. Every site that compares a binding or a pause with this stop asks it. */
-  acceptsBoundLine: (line: number) => boolean
-  /** Names the condition that refuses a line as this stop's place, for the failure an agent reads; `undefined` for an accepted line. */
-  bindingRefusal: (line: number) => string | undefined
-  /** The binding the stop's rule was last built for from the debugger's break locations, with the generated place taken for it ({@link ConfiguredBrowserRun.rebuildRuleFromBreakLocations}); a pause on that line at another generated place is judged once more, and a refusal of that same binding at that same place stands without the debugger being asked again. `generated` is absent when the generated places were not known; the field is absent while the map's rule stands. */
-  judgedBinding?: {
-    line: number
-    column: number
-    generated?: GeneratedPosition
-    /** The script id of the coexisting instance the judgement was taken in ({@link StopInstance.coexisting}); absent for the sealed script and every other-layer instance. A pause in another script is judged again. */
-    scriptId?: string
-  }
-}
-
-/**
- * Gives the line a prepared stop was declared on, in the terms of the file it names.
- *
- * Why: a library stop runs in built terms (`source.line` is the built file's line) while its `source.path` names the library source, so a name or journal entry that pairs the two must take the declared source line. Called by the agent-facing stop names and the seal journal of {@link ConfiguredBrowserRun}.
- * @param stop - A prepared stop.
- * @returns The declared source line of a library stop; otherwise `source.line`.
- * @example declaredLineOf(libraryStop) // 7 (the library source line), while libraryStop.source.line is 30 (built)
- */
-function declaredLineOf(stop: PreparedStop): number {
-  return stop.library ? stop.library.declared.line : stop.source.line
-}
-
-/**
- * Gives the declared and the armed place of a prepared stop in the terms of the file its `source.path` names, for the journal entries and texts that pair the path with lines.
- *
- * Why: for a library stop `source` and `armed` are built-file places, which the agent cannot find in the library source it declared the stop in ({@link declaredLineOf}). The armed built place is translated through the frozen build; one the build cannot translate is not named apart from the declared place. Any other stop keeps its own places. Called by the evidence entries of {@link ConfiguredBrowserRun} that record {@link declaredAndArmedPlace}.
- * @param stop - A prepared stop.
- * @returns The `declared` and `armed` positions to give {@link declaredAndArmedPlace}.
- * @example sourceTermsOf(libraryStop) // => { declared: { line: 7, column: 3 }, armed: { line: 7, column: 3 } } while libraryStop.armed is built line 30
- */
-function sourceTermsOf(stop: PreparedStop): {
-  declared: { line: number; column: number }
-  armed: { line: number; column: number }
-} {
-  const { library } = stop
-  // A stop outside a library runs in its own source terms.
-  if (!library) return { declared: stop.source, armed: stop.armed }
-  const armed =
-    library.frozen.toSource(
-      library.builtPath,
-      stop.armed.line,
-      stop.armed.column,
-    ) ??
-    // The armed built line is the declared one's build: it names the armed source line.
-    (stop.armed.line === library.builtLine
-      ? {
-          line: library.frozen.armedSourceLine,
-          column: library.declared.column,
-        }
-      : library.declared)
-  return { declared: library.declared, armed }
-}
-
-/**
- * Gives the source line of a built line of a library stop for an agent-facing text; any other stop's line is already a source line.
- * @param stop - A prepared stop.
- * @param line - A one-based line in the stop's own terms (built for a library stop).
- * @returns The library source line the built line maps to, else the stop's declared line (a built line is never named); `line` for a stop outside a library.
- * @example sourceLineOf(libraryStop, 31) // => 8 for built line 31 mapping to source line 8
- */
-function sourceLineOf(stop: PreparedStop, line: number): number {
-  const { library } = stop
-  if (!library) return line
-  return (
-    library.frozen.toSource(library.builtPath, line, undefined)?.line ??
-    library.declared.line
-  )
-}
-
-/**
- * Names the bindings of a stop's required inspections that its own declared line declares; called by {@link ConfiguredBrowserRun.requestAfterSelfDeclaringLine} at preparation.
- * @param stop - The declared stop, as {@link configuredStops} gives it.
- * @param lines - The lines of the stop's sealed source.
- * @returns The bindings ({@link declaredInspectionBindings}); `[]` when the line declares none of them or the source has no such line.
- * @example
- * requiredBindingsDeclaredOn(stop, ['const nextTheme = "dark";']) // => ['nextTheme'] for value:nextTheme required on line 1
- */
-function requiredBindingsDeclaredOn(
-  stop: ReturnType<typeof configuredStops>[number],
-  lines: readonly string[],
-): string[] {
-  return declaredInspectionBindings(
-    lines[stop.source.line - 1] ?? '',
-    stop.inspections
-      .filter((inspection) => inspection.required)
-      .map((inspection) => inspection.path),
-  )
-}
-/** What a server stop's registration says when a deadline expires; a refusal keeps the reason the registration read threw, so the deadline text can pass it on, and the place when the adapter moved the breakpoint to a line the stop's rule refuses. */
-/** The wait {@link ConfiguredBrowserRun.completeOperation} is in, which decides how the run's deadline words its failure. */
-type OperationWait = 'pauses' | 'after' | 'run-after'
-
-type RegistrationStatus =
-  | { status: 'pending' | 'bound' | 'unknown' }
-  | {
-      status: 'refused'
-      reason: string
-      movedTo?: { line: number; column: number }
-    }
-type DebugParticipant = {
-  gate: PauseGate
-  selected?: vscode.DebugSession
-  cdp?: Cdp
-  /** The pause of the expected declared stop: on its bound line in its module (before the binding is known, the declared line or a line its rule accepts), or adopted after an announced pause stayed elsewhere in that module. `generation` is set once {@link ConfiguredBrowserRun.inspect} binds it to an accepted stop. */
-  stopped?: {
-    event: Protocol.Debugger.PausedEvent
-    generation?: number
-    /** Set when the pause was held elsewhere in the stop's module and taken as the announced one after the wait for the stop's own pause ({@link ConfiguredBrowserRun.adoptPauseHeldInModule}). */
-    adopted?: true
-  }
-  /** The adapter's ids of the breakpoints the accepted stop's `stopped` event named, kept for {@link ConfiguredBrowserRun.inspect} to confirm that a stop armed before its module was parsed paused at its own owned breakpoint. */
-  hitBreakpointIds?: readonly number[]
-  /** A pause away from the expected declared stop that no debugger stop was accepted for, with the stop that was expected when it arrived (none between a snapshot and its continuation). The debug adapter makes such pauses for itself and resumes them; the resume retires it, and a deadline that expires meanwhile names it. */
-  unannouncedPause?: {
-    event: Protocol.Debugger.PausedEvent
-    expectedStop: PreparedStop | undefined
-    /** The run clock when the pause was held, for the bound within which a resume is the debug adapter's own. */
-    heldAtMs: number
-    /** Whether its observation was journaled; past the journal's cap of such pauses only their count is kept. */
-    journaled: boolean
-    /** The declared server stop the run was resuming the page for when it took this pause as its own (a page pause read while a resume of the run's own had no answer, {@link ConfiguredBrowserRun.ownPagePauseUnderResume}): its resume is then nobody else's, however long the adapter takes to answer. */
-    resumedByRun?: PreparedStop
-    /** Set while a `stopped` classifies this pause ({@link ConfiguredBrowserRun.libraryCopyVerdictOf} awaits layer reads): the idle bound of {@link ConfiguredBrowserRun.holdCopyPauseWhileIdle} then only records it passed (`idleBoundPassed`) instead of dropping the pause, so the verdict is not 'gone' for a pause the runtime still holds; a verdict that resumes nothing applies the drop then. */
-    classifying?: { idleBoundPassed: boolean }
-  }
-  /** A server pause in a script the run never saw parsed, kept apart while the script's address is read ({@link ConfiguredBrowserRun.discoverUnannouncedScript}); `done` settles when the pause went on to admission, or was dropped because the runtime resumed it first. */
-  discovering?: { event: Protocol.Debugger.PausedEvent; done: Promise<void> }
-  /** Script ids whose address was already looked up at a pause, so a script without a usable `sourceURL` is read once. */
-  discoveredScriptIds?: Set<string>
-  /** A pause in one of React's server copies of a declared module (`about://React/Server/…`), kept apart until its `stopped` arrives and the run decides whether it is at an owned stop's position (F1). */
-  copyPause?: {
-    event: Protocol.Debugger.PausedEvent
-    journaled: boolean
-    /** Gives the pause back to normal admission when no `stopped` arrives within {@link SERVER_RENDER_CLASSIFICATION_MS}. */
-    timer?: ReturnType<typeof setTimeout>
-    /** Set by that timer when it gave the pause back, so a verdict still reading the stack tells this hand-off from the adapter's own resume ({@link ConfiguredBrowserRun.unexpectedHitVerdict}). */
-    handedToAdmission?: true
-  }
-  /** The runtime is paused for its own instrumentation (a source map being read); it is no stop and no adapter breakpoint, but completion waits for its resume. */
-  instrumentationPaused?: boolean
-  /** A stack refresh announced while the accepted stop's own pause was still awaited or had been adopted: {@link ConfiguredBrowserRun.inspect} judges that stop, so the refresh's re-announced stop is consumed without a check of its own. */
-  deferredRefresh?: PauseIdentity
-  /** Every script this participant announced, by script id, so the journal can name the place of a pause in any of them. */
-  scriptUrls: Map<string, string>
-  /** Set by every `Debugger.paused` of this participant's runtime and cleared by its `Debugger.resumed`: the raw fact that the runtime is paused, whatever the run made of the pause. {@link ConfiguredBrowserRun.browserIsPaused} reads it for a browser pause the run only holds while idle. */
-  runtimePaused?: boolean
-  /** The journal clock when the last pause was observed; cleared by its resume. */
-  pauseObservedAtMs?: number
-  /** Whether the last observed pause was journaled or only counted; cleared by its resume. The resume of a pause nothing holds (an instrumentation pause, a pause from before the action) is journaled or counted with it. */
-  pauseJournaled?: boolean
-  /** A DAP presentation refresh awaiting its matching stop and source check; the CDP target stays paused. */
-  refresh?: {
-    pause: PauseIdentity
-    stopped: NonNullable<DebugParticipant['stopped']>
-    stage: 'awaiting-stop' | 'validating'
-  }
-  expectedResumeRequests: number
-}
-/** A server debug session whose native proxy was verified to inspect the launched worker; {@link ConfiguredBrowserRun.selectServer} collects them and selects one. */
-type ServerMatch = {
-  session: vscode.DebugSession
-  cdp: Cdp
-  identity: Awaited<
-    ReturnType<ReturnType<typeof launchDevelopmentServer>['verifyInspector']>
-  >
-}
-/** The parsed `apiServer` declaration of a run. */
-type ApiServerDeclaration = z.infer<typeof apiServerDeclarationSchema>
-
-/** The seal-failure code of an API stop, per adapter that can run `apiServer` (D30). */
-const API_SEAL_CODE_OF_ADAPTER: ReadonlyMap<string, ApiSealCode> = new Map([
-  ['vite-dev', 'VITE_SEAL_FAILED'],
-  ['expo-web-dev', 'EXPO_WEB_SEAL_FAILED'],
-])
-
-/**
- * Tells whether a refusal code is the seal failure of an API stop on either adapter.
- * Called by the API pause's catch, which fails the run with the refusal's own code.
- * @param code - A refusal code.
- * @returns `true` for `VITE_SEAL_FAILED` and `EXPO_WEB_SEAL_FAILED`.
- * @example isApiSealCode('VITE_SEAL_FAILED') // => true
- */
-function isApiSealCode(code: string): code is ApiSealCode {
-  return [...API_SEAL_CODE_OF_ADAPTER.values()].some(
-    (sealCode) => sealCode === code,
-  )
-}
-/** The Node process the run's server participant attaches to: where its inspector listens, the folder it runs in, how its inspector is proven to be that process's own, and the source map overrides of its debug configuration (Next only). */
-type ServerAttachTarget = {
-  endpoint: (signal: AbortSignal) => Promise<string>
-  cwd: string
-  verify: (cdp: Cdp, signal: AbortSignal) => Promise<ServerMatch['identity']>
-  sourceMapPathOverrides?: () => Record<string, string>
-  /** The folders js-debug may resolve source maps in (`resolveSourceMapLocations`); absent leaves js-debug's default, which ignores maps outside the window's folder. The app's own API supplies it (Cycle 0100). */
-  resolveSourceMapLocations?: () => string[]
-}
-type Continuation = {
-  participant: Participant
-  pause: PauseIdentity
-  response: boolean
-  dap: boolean
-  cdp: boolean
-  afterStarted: boolean
-}
-// The click step's scroll answers only whether it scrolled; any other answer reads as no scroll.
-const scrollResultSchema = z.object({ scrolled: z.boolean() })
-const domResultSchema = z.object({
-  ready: z.boolean(),
-  x: z.number().finite().optional(),
-  y: z.number().finite().optional(),
-  failure: configuredDomFailureSchema.optional(),
-  textReadings: configuredTextReadingsSchema.optional(),
-})
-// Diagnostic parsing admits pending fields without granting them binding authority or retaining arbitrary adapter data.
-const bindingReceiptSchema = z.object({
-  id: z.number().int().optional(),
-  verified: z.boolean().optional(),
-  line: z.number().int().optional(),
-  column: z.number().int().optional(),
-  source: z
-    .object({ path: z.string().max(REPOSITORY_PATH_LIMIT_CHARS).optional() })
-    .optional(),
-})
-/** A server stop's owned breakpoint as the editor answers it at the stop's pause: verified, under the adapter's id, on its line and, when the editor kept it, at its column. */
-const pausedServerBindingSchema = verifiedLineSchema.extend({
-  id: z.number().int(),
-  source: z.object({ path: z.string().optional() }).optional(),
-})
 
 /** Owns one configured browser operation and its exact source/pause receipts through the shared Study lifecycle. @example await new ConfiguredBrowserRun(options).prepare() */
 export class ConfiguredBrowserRun implements StudyRuntime {
@@ -3958,6 +3293,13 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.evidence.record('run.saved-session-released')
   }
 
+  /** Returns the readiness observer when the server may execute project code during entry readiness (Next or custom Vite servers). */
+  private readinessObserverFor(adapter: DevelopmentServerAdapter) {
+    return adapter.name === 'next-dev-webpack' || this.viteCustomAppType
+      ? this.readiness.observer
+      : undefined
+  }
+
   /**
    * Proves the owned server ready by the check that fits the run, and refuses to open the saved session on an origin that is not loopback.
    * Called by {@link prepareOwned}: a Pages-capable workspace takes the structured entry check (sign-in aware for a version 3 run with `signInPaths`), a version 3 Next run with `signInPaths` in an App-only workspace the sign-in aware one, every other run today's readiness.
@@ -3985,10 +3327,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         ownedOrigin = await this.app!.ready(
           this.abort.signal,
           this.definition.configuration.entryPath,
-          // Only a Next run records its readiness request: its server code ran once before any stop was armed.
-          adapter.name === 'next-dev-webpack'
-            ? this.readiness.observer
-            : undefined,
+          this.readinessObserverFor(adapter),
           this.declaredOrigin(),
         )
       this.viteCustomEntryRan = this.viteCustomAppType
@@ -4076,7 +3415,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       'RUNTIME_FAILED',
       message,
       message,
-      READINESS_FAILURE_RECOVERY,
+      this.viteCustomAppType
+        ? VITE_CUSTOM_READINESS_FAILURE_RECOVERY
+        : READINESS_FAILURE_RECOVERY,
       undefined,
       {
         sideEffects: 'unknown',
@@ -7375,8 +6716,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       code: 'SERVER_STOP_NOT_REACHED',
       operationIndex: 0,
       sent: 'not-sent',
-      // In a Pages run Codebook's own readiness request already ran the page's data function once, so what the run may have changed is not known; an App Router run keeps its text.
-      sideEffects: this.pagesRun ? 'unknown' : 'none',
+      // In a Pages or Vite custom-HTML run Codebook's own readiness request already ran project server/middleware code once, so what the run may have changed is not known; an App Router run keeps its text.
+      sideEffects:
+        this.pagesRun || this.viteCustomEntryRan ? 'unknown' : 'none',
       logId: `${this.options.control?.runId ?? this.id}#start`,
       serverRender: {
         phase: 'entry-render',
@@ -7423,8 +6765,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       code: 'ENTRY_LOAD_TIMEOUT',
       operationIndex: 0,
       sent: 'not-sent',
-      // In a Pages run Codebook's own readiness request already ran the page's data function once, so what the run may have changed is not known; an App Router run keeps its text.
-      sideEffects: this.pagesRun ? 'unknown' : 'none',
+      // In a Pages or Vite custom-HTML run Codebook's own readiness request already ran project server/middleware code once, so what the run may have changed is not known; an App Router run keeps its text.
+      sideEffects:
+        this.pagesRun || this.viteCustomEntryRan ? 'unknown' : 'none',
       logId: `${this.options.control?.runId ?? this.id}#start`,
       entryLoad: {
         ...(this.pagesRun ? { router: 'pages' as const } : {}),
@@ -7960,8 +7303,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       stops,
       (stop, scanComplete) =>
         // When the scan stopped at its size limit, the sealed source says whether the line holds code.
-        (!scanComplete &&
-          !isBlankOrCommentLine(stop.bundle.source, stop.source.line)) ||
+        (!scanComplete && !isStopLineBlankOrComment(stop, stop.source.line)) ||
         // The debugger verifies nothing on a line without a mapped position, so such a stop is requested at the first mapped position after it within its citation; only a stop with no such place can never bind.
         this.canLaterLineBind(stop, this.citationOf(stop).endLine),
     )
@@ -8189,7 +7531,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
         return staticPageNotReadyRefusal(this.setupStep)
       return viteRefusal(
         'VITE_SETUP_DEADLINE',
-        viteSetupDeadlineSentence(this.setupStep, this.preparationBudgetMs),
+        viteSetupDeadlineSentence(
+          this.setupStep,
+          this.preparationBudgetMs,
+          this.viteCustomAppType && this.readiness.wasSent,
+        ),
       )
     }
     // No floor: a spent budget is a deadline, not a one-second grace wait.
@@ -8229,7 +7575,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    */
   private setupDeadlineText(budgetMs: number): string {
     if (this.definition.configuration.adapter === 'vite-dev')
-      return viteSetupDeadlineText(this.setupStep, budgetMs)
+      return viteSetupDeadlineText(
+        this.setupStep,
+        budgetMs,
+        this.viteCustomAppType && this.readiness.wasSent,
+      )
     if (this.definition.configuration.adapter === 'react-scripts-dev')
       return reactScriptsSetupDeadlineText(this.setupStep, budgetMs)
     if (this.definition.configuration.adapter === 'expo-web-dev')
@@ -8745,7 +8095,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
     for (const stop of browserStops) {
       // A blank, comment or type-only line holds no code to run on either side, so it binds to the next mapped line without a server read.
-      if (isBlankOrCommentLine(stop.bundle.source, stop.source.line)) continue
+      if (isStopLineBlankOrComment(stop, stop.source.line)) continue
       const established = await readNextServerOnlyReason({
         nextPackage: this.nextPackageOrRoot,
         path: stop.source.path,
@@ -8946,6 +8296,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       verifier,
       sealedStop,
       library,
+      sfcRegion,
+      sourceLines,
       scan,
       armed,
       afterDeclaration,
@@ -8954,6 +8306,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     return {
       ...sealedStop,
       ...(library ? { library } : {}),
+      ...(sfcRegion ? { sfcRegion } : {}),
+      sourceLines,
       declaredIndex: index,
       bundle: acquired.bundle,
       verifier,
@@ -9009,10 +8363,19 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const citation = library
       ? { startLine: library.builtLine, endLine: library.builtLine }
       : this.definition.descriptor.anchors[stop.anchorIndex]!
-    // The sealed map is scanned once per stop, from its declared line to the end of its citation; the place, the rule and the refusal read that scan, and the pause handler only compares lines.
+    // Resolve SFC region BEFORE scanning the sealed map so shared physical lines (for example `<script>...</script><button>`) keep the earliest mapped column inside the declared SFC region instead of being shadowed by another block.
+    const { sfcRegion, sourceLines, effectiveCitationEndLine, positionFilter } =
+      resolveSealedSfcStopRegion({
+        sourcePath: sealedStop.source.path,
+        sourceText: acquired.bundle.source,
+        declared: sealedStop.source,
+        citationEndLine: citation.endLine,
+        hasLibraryState: Boolean(library),
+      })
     const scan = verifier.mappedPositions(
       sealedStop.source.line,
-      citation.endLine,
+      effectiveCitationEndLine,
+      positionFilter,
     )
     // The declared position is taken before the declaring-line rule runs, as the journal has always ordered them.
     const taken = library
@@ -9025,23 +8388,27 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       ? { earliestLine: library.builtLine }
       : this.requestAfterSelfDeclaringLine(
           stop,
-          acquired.bundle.source.split(/\r\n|\r|\n/),
+          sourceLines,
           scan,
-          citation.endLine,
+          effectiveCitationEndLine,
           isFirstSeal,
+          sfcRegion,
         )
     // A stop whose own line declares a binding it requires is requested after that declaration's statement; otherwise the debugger verifies no breakpoint on a line without a mapped position, so such a stop is requested at the first mapped position after it. The rule is measured from there.
     const armed = afterDeclaration.armed ?? resolveArmedPlace(taken, scan)
-    const bindingRule = createBindingLineRule(
+    const bindingRule = createSfcScopedBindingRule(
       sealedStop.source.line,
       citation,
       scan,
       armed.line,
+      sfcRegion,
     )
     return {
       verifier,
       sealedStop,
       library,
+      sfcRegion,
+      sourceLines,
       scan,
       armed,
       afterDeclaration,
@@ -9297,14 +8664,17 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     scan: MappedPositionsScan,
     citationEndLine: number,
     journalDecision: boolean,
+    sfcRegion?: SfcStopRegion,
   ): { armed?: { line: number; column: number }; earliestLine: number } {
-    const bindings = requiredBindingsDeclaredOn(stop, lines)
+    const scope = declarationScopeForStop(lines, citationEndLine, sfcRegion)
+    if (!scope) return { earliestLine: stop.source.line }
+    const bindings = requiredBindingsDeclaredOn(stop, lines, sfcRegion)
     // Only a required binding of the declared line itself moves the stop; a stop whose values exist before its line stays where it was declared.
     if (!bindings.length) return { earliestLine: stop.source.line }
     const statementEnd = declarationStatementEndLine(
-      lines,
+      scope.lines,
       stop.source.line,
-      citationEndLine,
+      scope.endLine,
     )
     // A statement that does not end within the citation, or whose end the text cannot tell, leaves the stop where it was declared.
     if (statementEnd === undefined) return { earliestLine: stop.source.line }
@@ -9974,11 +9344,22 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     stop: PreparedStop,
     binding: { line: number; column: number },
   ): boolean {
-    if (stop.library || binding.line <= stop.armed.line) return false
-    const statementEnd = declarationStatementEndLine(
-      stop.bundle.source.split(/\r\n|\r|\n/),
-      stop.armed.line,
+    if (
+      stop.library ||
+      binding.line <= stop.armed.line ||
+      !isPositionAllowedForStop(stop, binding.line, binding.column)
+    )
+      return false
+    const scope = declarationScopeForStop(
+      stop.sourceLines ?? stop.bundle.source.split(/\r\n|\r|\n/),
       this.definition.descriptor.anchors[stop.anchorIndex]!.endLine,
+      stop.sfcRegion,
+    )
+    if (!scope) return false
+    const statementEnd = declarationStatementEndLine(
+      scope.lines,
+      stop.armed.line,
+      scope.endLine,
     )
     // A statement whose end the text cannot tell, and a binding past that end, stay with the slide rules.
     if (statementEnd === undefined || binding.line > statementEnd) return false
@@ -10173,8 +9554,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     line: number,
   ): Promise<void> {
     const citation = this.citationOf(stop)
-    // A parsed module can be asked at once; a line before the requested one or after the citation is refused whatever the debugger lists.
-    if (stop.script || line <= stop.armed.line || line > citation.endLine)
+    // A parsed module can be asked at once; a line before the requested one or after the citation (or SFC `<script>` block) is refused whatever the debugger lists.
+    if (
+      stop.script ||
+      line <= stop.armed.line ||
+      line > effectiveSfcCitationEndLine(citation.endLine, stop.sfcRegion)
+    )
       return
     await waitUntil(
       () => stop.script,
@@ -10269,8 +9654,9 @@ export class ConfiguredBrowserRun implements StudyRuntime {
    * ```
    */
   private hasLaterCodeLine(stop: PreparedStop, endLine: number): boolean {
-    for (let line = stop.source.line + 1; line <= endLine; line++)
-      if (!isBlankOrCommentLine(stop.bundle.source, line)) return true
+    const limit = effectiveSfcCitationEndLine(endLine, stop.sfcRegion)
+    for (let line = stop.source.line + 1; line <= limit; line++)
+      if (!isStopLineBlankOrComment(stop, line)) return true
     return false
   }
 
@@ -10320,6 +9706,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     stop: PreparedStop,
     place: { line: number; column: number },
   ): string {
+    if (!isPositionAllowedForStop(stop, place.line, place.column))
+      return `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: position ${place.line}:${place.column} lies outside the declared SFC ${stop.sfcRegion!.kind} block`
     return `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: ${stop.bindingRefusal(place.line) ?? 'the binding rule refused that line'}`
   }
 
@@ -10337,6 +9725,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     stop: PreparedStop,
     place: { line: number; column: number },
   ): void {
+    if (!isPositionAllowedForStop(stop, place.line, place.column))
+      throw this.bindingFailure(
+        stop,
+        `Declared stop ${this.declaredAt(stop)} bound at ${place.line}:${place.column}, refused: position ${place.line}:${place.column} lies outside the declared SFC ${stop.sfcRegion!.kind} block`,
+      )
     // `expectedStopFor` reorders `this.stops`, so "earlier" is the declared order, not the array position.
     const earlier = this.stops
       .filter((candidate) => candidate.declaredIndex < stop.declaredIndex)
@@ -10551,7 +9944,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     this.alive()
     return locations.flatMap((location) => {
       const place = this.sourcePlaceOf(stop, location)
-      if (!place) return []
+      if (!place || !isPositionAllowedForStop(stop, place.line, place.column))
+        return []
       const { lineNumber, columnNumber = 0 } = location
       return [{ ...place, generated: { lineNumber, columnNumber } }]
     })
@@ -10587,11 +9981,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     if (!first || first.line === stop.armed.line) return
     stop.armed = { line: first.line, column: first.column }
     // The rule was built for a request on the line chosen at preparation; it is measured from the line the stop is requested on.
-    const rule = createBindingLineRule(
+    const rule = createSfcScopedBindingRule(
       stop.source.line,
       citation,
       stop.scan,
       first.line,
+      stop.sfcRegion,
     )
     stop.acceptsBoundLine = rule.accepts
     stop.bindingRefusal = rule.refusal
@@ -10628,7 +10023,8 @@ export class ConfiguredBrowserRun implements StudyRuntime {
   private insideUnloadedDeclarationText(stop: PreparedStop): string {
     const bindings = requiredBindingsDeclaredOn(
         stop,
-        stop.bundle.source.split(/\r\n|\r|\n/),
+        stop.sourceLines ?? stop.bundle.source.split(/\r\n|\r|\n/),
+        stop.sfcRegion,
       ),
       names = bindings.join(' and '),
       declaredLine = declaredLineOf(stop),
@@ -10681,6 +10077,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     bound: { line: number; column: number },
     pausedAt?: Protocol.Debugger.Location,
   ): Promise<boolean> {
+    if (!isPositionAllowedForStop(stop, bound.line, bound.column)) return false
     const pausedThere = this.pausedOnLine(stop, bound.line, pausedAt)
     const module = this.moduleOf(stop, pausedAt?.scriptId)
     if (this.acceptsAsJudged(stop, bound.line, pausedThere, module)) return true
@@ -10869,8 +10266,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     line: number,
     citation: { endLine: number },
   ): boolean {
-    // Only a later line within the citation is refused for what lies between it and the requested line, and only a parsed module can be asked.
-    return line <= stop.armed.line || line > citation.endLine || !stop.script
+    // Only a later line within the citation (and within the declared SFC script block) is refused for what lies between it and the requested line, and only a parsed module can be asked.
+    return (
+      line <= stop.armed.line ||
+      line > effectiveSfcCitationEndLine(citation.endLine, stop.sfcRegion) ||
+      !stop.script
+    )
   }
 
   /**
@@ -10942,11 +10343,12 @@ export class ConfiguredBrowserRun implements StudyRuntime {
       breakLocationLines = [...new Set(places.map((place) => place.line))].sort(
         (left, right) => left - right,
       )
-    const rule = createBindingLineRule(
+    const rule = createSfcScopedBindingRule(
       stop.source.line,
       citation,
       stop.scan,
       stop.armed.line,
+      stop.sfcRegion,
       breakLocationLines,
       onTheWay && {
         line: bound.line,
@@ -11430,7 +10832,10 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     try {
       const mapped = stop.verifier.mappedPositions(
         anchor.startLine,
-        anchor.endLine,
+        effectiveSfcCitationEndLine(anchor.endLine, stop.sfcRegion),
+        stop.sfcRegion
+          ? (line, column) => isPositionAllowedForStop(stop, line, column)
+          : undefined,
       )
       const mappedPositions = mapped.positions
       const edgeCount = REPOSITORY_BINDING_HINT_EDGE_LINES,
@@ -13844,6 +13249,20 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     )
   }
 
+  /** Checks whether a CDP pause's top call frame maps inside the stop's declared SFC region (always `true` for non-SFC stops). */
+  private isPauseAllowedBySfcRegion(
+    stop: PreparedStop,
+    event: Protocol.Debugger.PausedEvent,
+  ): boolean {
+    if (!stop.sfcRegion) return true
+    const location = event.callFrames[0]?.location
+    if (!location) return true
+    const place = this.sourcePlaceOf(stop, location)
+    return Boolean(
+      place && isPositionAllowedForStop(stop, place.line, place.column),
+    )
+  }
+
   /** Tells whether a pause is at a declared stop's bound place: on its line by {@link isPauseAtStop}, asked with {@link pauseTarget} so a server stop the adapter already verified is compared with that line, and, once the run knows the binding, at its column by {@link isPauseAtBoundColumn}. @example this.isPauseOfStop(event, this.expectedStop('server')) // false for the adapter's entry breakpoint */
   private isPauseOfStop(
     event: Protocol.Debugger.PausedEvent,
@@ -13854,6 +13273,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     const module = this.moduleOf(stop, event.callFrames[0]?.location.scriptId)
     return (
       isPauseAtStop(event, this.pauseTarget(stop, module)) &&
+      this.isPauseAllowedBySfcRegion(stop, event) &&
       isPauseAtBoundColumn(event, {
         bound: this.boundColumnIn(stop, module),
         verifier: module.verifier,
@@ -15634,9 +15054,11 @@ export class ConfiguredBrowserRun implements StudyRuntime {
     // An earlier operation of the run reached the page, so a rerun would repeat it: the side effects are unknown whatever this operation's own fact is.
     const earlierDispatched =
       Math.min(this.operationsDispatched, refusal.operationIndex - 1) >= 1
-    // In a Pages run the readiness request already ran the page's data function once: whatever the operation's own fact, the side effects are unknown.
+    // In a Pages run or a Vite custom-HTML run, readiness already ran project server/middleware code once: whatever the operation's own fact, the side effects are unknown.
     const sideEffects =
-      earlierDispatched || this.pagesRun ? 'unknown' : refusal.sideEffects
+      earlierDispatched || this.pagesRun || this.viteCustomEntryRan
+        ? 'unknown'
+        : refusal.sideEffects
     this.operationFailure = {
       code: refusal.code,
       operationIndex: refusal.operationIndex,
@@ -18114,6 +17536,7 @@ export class ConfiguredBrowserRun implements StudyRuntime {
               missing.path,
               this.citationOf(stop).endLine,
               stop.source.line,
+              stop.sfcRegion,
             ),
             notDefinedInFrame,
           ),

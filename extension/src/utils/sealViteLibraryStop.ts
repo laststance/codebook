@@ -106,6 +106,7 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
   const select = (
     stop: typeof stopFile,
     verifier: ViteImportRewriteVerifier | undefined,
+    allowDirectSvelteHmr: boolean,
   ) =>
     selectViteLibraryCandidate({
       source: request.moduleSource,
@@ -113,8 +114,9 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
       ownedOrigin: request.ownedOrigin,
       appRoot: request.appRoot,
       verifyImportRewrite: verifier,
+      allowDirectSvelteHmr,
     })
-  const selection = await select(stopFile, verifyImportRewrite)
+  const selection = await select(stopFile, verifyImportRewrite, !request.packed)
     .then(async (selected) => {
       // The map rewrite leaves a packed `src/` path where the checked-out text differs, so no map names the checked-out file; the packed copy's file with other text is the stale build.
       if (!request.packed || !isUnmappedForNoMap(selected)) return selected
@@ -129,6 +131,7 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
       const again = await select(
         { ...stopFile, realPath: packedFile },
         undefined,
+        false,
       )
       return again.kind === 'refused' &&
         again.facts.reason === 'library-build-stale'
@@ -161,7 +164,12 @@ export async function sealViteLibraryStop(request: ViteLibrarySealRequest) {
       )
     },
     {
+      citationRange: {
+        startLine: source.line,
+        endLine: request.citationEndLine,
+      },
       preVerifiedImportRewrite: selection.verifiedImportRewrite,
+      allowSvelteHmr: !request.packed && Boolean(selection.verifiedSvelteHmr),
       signal: request.signal,
     },
   )

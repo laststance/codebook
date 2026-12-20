@@ -14,6 +14,7 @@ import {
   readInlineServedMap,
   type VerifiedImportRewriteProof,
 } from './readViteServedModule'
+import { isUnsupportedSplitSfcModuleUrl } from './sfcServedModuleUrl'
 import { sourceMapMappedPositions } from './sourceMapMappedPositions'
 import { nonCacheViteQueryPairs } from './stripViteCacheQuery'
 import { verifyViteServedSourceMatch } from './verifyViteServedSourceMatch'
@@ -57,6 +58,8 @@ export type ViteLibrarySelection =
       javascript: string
       /** Bound proof token when the selected direct raw-JS library module was already verified as an import-specifier-only Vite rewrite, so {@link normalizeServedMap} need not repeat the IPC check. */
       verifiedImportRewrite?: VerifiedImportRewriteProof
+      /** True when the selected direct unpacked `.svelte` library module matched via confirmed top-level `<style>` HMR insertion. */
+      verifiedSvelteHmr?: boolean
     }
   | { kind: 'refused'; facts: ViteLibraryRefusalFacts }
 
@@ -72,10 +75,12 @@ type ModuleReading = {
   lacksContent: boolean
   /** Whether a named entry's `sourcesContent` differs from the checked-out file for a built or packed module. */
   differsFromDisk: boolean
-  /** Whether a direct raw-JS module (whose served real file equals the stop file) had an unverified source transformation. */
+  /** Whether a direct raw-JS or unpacked SFC module (whose served real file equals the stop file) had an unverified source transformation or split SFC sub-module form. */
   unverifiedDirectTransform: boolean
   /** Whether the module passed through launcher-verified ESM import-specifier rewrite matching. */
   verifiedImportRewrite: boolean
+  /** Whether the module passed through confirmed top-level `.svelte` `<style>` HMR matching. */
+  verifiedSvelteHmr: boolean
   /** Whether the map has a segment for the declared line or a later line of the citation (also true when the scan could not read the whole map). */
   mapsLine: boolean
 }
@@ -112,7 +117,20 @@ function isDirectRawJsLibraryModule(
   )
 }
 
-/** Evaluates retained source equality (with optional direct raw-JS import-rewrite fallback) for all entries of one served module naming `stop.realPath`. */
+/** Tells whether a served library module is a direct unpacked `.svelte` file eligible for confirmed top-level `<style>` HMR matching. */
+function isDirectSvelteLibraryModule(
+  servedRealPath: string | undefined,
+  stopRealPath: string,
+  allowDirectSvelteHmr: boolean | undefined,
+): boolean {
+  return (
+    Boolean(allowDirectSvelteHmr) &&
+    servedRealPath === stopRealPath &&
+    extname(stopRealPath).toLowerCase() === '.svelte'
+  )
+}
+
+/** Evaluates retained source equality (with optional direct raw-JS import-rewrite or direct unpacked `.svelte` HMR fallback) for all entries of one served module naming `stop.realPath`. */
 async function evaluateNamedContents(request: {
   named: readonly number[]
   map: {
@@ -126,12 +144,22 @@ async function evaluateNamedContents(request: {
   stop: ViteLibraryStopFile
   appRoot: string
   verifyImportRewrite?: ViteImportRewriteVerifier
+  allowDirectSvelteHmr?: boolean
 }): Promise<{
   differsFromDisk: boolean
   unverifiedDirectTransform: boolean
   verifiedImportRewrite: boolean
+  verifiedSvelteHmr: boolean
 }> {
   const { named, map, stop } = request
+  // Reject split or transformed SFC sub-modules (`?vue&type=script&lang.tsx`, `?svelte&type=style`, etc.) BEFORE the exact-content shortcut so split script modules never qualify via the library route.
+  if (isUnsupportedSplitSfcModuleUrl(request.modulePath))
+    return {
+      differsFromDisk: false,
+      unverifiedDirectTransform: true,
+      verifiedImportRewrite: false,
+      verifiedSvelteHmr: false,
+    }
   const mismatchIndices = named.filter(
     (index) => map.sourcesContent?.[index] !== stop.text,
   )
@@ -140,37 +168,78 @@ async function evaluateNamedContents(request: {
       differsFromDisk: false,
       unverifiedDirectTransform: false,
       verifiedImportRewrite: false,
+      verifiedSvelteHmr: false,
     }
   const servedRealPath = await resolveDirectServedFile(
     request.modulePath,
     request.moduleUrl,
     request.appRoot,
   )
-  // Only a direct unbuilt plain-JS module (`.js`/`.mjs`/`.cjs`) serving the stop's own real file leaves the stale-build path; built dist/ files and unbuilt TS/JSX stay `library-build-stale`.
-  if (
-    !isDirectRawJsLibraryModule(
-      servedRealPath,
-      stop.realPath,
-      request.verifyImportRewrite,
-    )
+  const directRawJs = isDirectRawJsLibraryModule(
+    servedRealPath,
+    stop.realPath,
+    request.verifyImportRewrite,
   )
+  const directSvelte = isDirectSvelteLibraryModule(
+    servedRealPath,
+    stop.realPath,
+    request.allowDirectSvelteHmr,
+  )
+  // Only a direct unbuilt plain-JS module or an unpacked direct `.svelte` module leaves the stale-build path; built dist/ files, packed libraries, and unbuilt TS/JSX/Vue stay `library-build-stale`.
+  if (!directRawJs && !directSvelte)
     return {
       differsFromDisk: true,
       unverifiedDirectTransform: false,
       verifiedImportRewrite: false,
+      verifiedSvelteHmr: false,
     }
-  // Query variants (`?raw`, `?url`, `?worker`) on a direct unbuilt raw-JS module are transformed by Vite rather than stale builds: refuse as `unverified-transform` without invoking IPC or advising a rebuild.
+  return evaluateDirectLibraryTransform(request, directRawJs, directSvelte)
+}
+
+/** Maps a direct-module source-match result into the content-verdict flags for `ModuleReading`. */
+function contentVerdictOfDirectMatch(
+  kind:
+    'exact' | 'verified-import-rewrite' | 'verified-svelte-hmr' | 'mismatch',
+): {
+  differsFromDisk: boolean
+  unverifiedDirectTransform: boolean
+  verifiedImportRewrite: boolean
+  verifiedSvelteHmr: boolean
+} {
+  return {
+    differsFromDisk: false,
+    unverifiedDirectTransform: kind === 'mismatch',
+    verifiedImportRewrite: kind === 'verified-import-rewrite',
+    verifiedSvelteHmr: kind === 'verified-svelte-hmr',
+  }
+}
+
+/** Verifies whether a direct unpacked library module's retained source matches disk through import-rewrite or Svelte dev `<style>` HMR verification. */
+async function evaluateDirectLibraryTransform(
+  request: {
+    named: readonly number[]
+    map: {
+      sources: readonly string[]
+      sourcesContent?: readonly (string | null)[]
+      mappings: string
+    }
+    modulePath: string
+    javascript: string
+    stop: ViteLibraryStopFile
+    verifyImportRewrite?: ViteImportRewriteVerifier
+  },
+  directRawJs: boolean,
+  directSvelte: boolean,
+) {
+  const { named, map, stop } = request
+  // Query variants (`?raw`, `?url`, `?worker`) on a direct module are transformed by Vite rather than stale builds: refuse as `unverified-transform` without invoking IPC or advising a rebuild.
   const retained =
     named.length === 1 &&
     nonCacheViteQueryPairs(request.modulePath).length === 0
       ? map.sourcesContent?.[named[0]!]
       : undefined
   if (typeof retained !== 'string')
-    return {
-      differsFromDisk: false,
-      unverifiedDirectTransform: true,
-      verifiedImportRewrite: false,
-    }
+    return contentVerdictOfDirectMatch('mismatch')
   const match = await verifyViteServedSourceMatch({
     retained,
     sourceText: stop.text,
@@ -180,19 +249,10 @@ async function evaluateNamedContents(request: {
     modulePath: request.modulePath,
     realPath: stop.realPath,
     citationRange: { startLine: stop.line, endLine: stop.citationEndLine },
-    verifyImportRewrite: request.verifyImportRewrite,
+    verifyImportRewrite: directRawJs ? request.verifyImportRewrite : undefined,
+    allowSvelteHmr: directSvelte,
   })
-  if (match.kind === 'verified-import-rewrite')
-    return {
-      differsFromDisk: false,
-      unverifiedDirectTransform: false,
-      verifiedImportRewrite: true,
-    }
-  return {
-    differsFromDisk: false,
-    unverifiedDirectTransform: true,
-    verifiedImportRewrite: false,
-  }
+  return contentVerdictOfDirectMatch(match.kind)
 }
 
 /**
@@ -216,6 +276,7 @@ async function readLibraryModule(
   stop: ViteLibraryStopFile,
   appRoot: string,
   verifyImportRewrite?: ViteImportRewriteVerifier,
+  allowDirectSvelteHmr?: boolean,
 ): Promise<ModuleReading> {
   const base = {
     modulePath,
@@ -225,6 +286,7 @@ async function readLibraryModule(
     differsFromDisk: false,
     unverifiedDirectTransform: false,
     verifiedImportRewrite: false,
+    verifiedSvelteHmr: false,
     mapsLine: false,
   }
   const inline = readInlineServedMap(javascript)
@@ -258,11 +320,13 @@ async function readLibraryModule(
             stop,
             appRoot,
             verifyImportRewrite,
+            allowDirectSvelteHmr,
           })
         : {
             differsFromDisk: false,
             unverifiedDirectTransform: false,
             verifiedImportRewrite: false,
+            verifiedSvelteHmr: false,
           }
     return {
       ...base,
@@ -318,7 +382,7 @@ function judgeNamedReadings(
   // Row 8: a built or packed map carries other text than the file on disk.
   if (named.some((reading) => reading.differsFromDisk))
     return { kind: 'refused', facts: { reason: 'library-build-stale' } }
-  // Row 8b: a direct unbuilt raw-JS file had an unverified Vite transformation or citation-line import shift.
+  // Row 8b: a direct unbuilt raw-JS or unpacked SFC file had an unverified Vite transformation, split SFC sub-module, or citation-line import/HMR shift.
   if (named.some((reading) => reading.unverifiedDirectTransform))
     return unmappedLibrary('unverified-transform')
   const candidates = named.filter((reading) => reading.mapsLine)
@@ -445,6 +509,8 @@ export async function selectViteLibraryCandidate(request: {
   deadlineMs?: number
   /** Launcher IPC verifier for direct unbuilt raw-JS workspace library files; omitted for packed library runs. */
   verifyImportRewrite?: ViteImportRewriteVerifier
+  /** True only for unpacked workspace libraries eligible for direct `.svelte` dev `<style>` HMR matching; false/omitted for packed libraries. */
+  allowDirectSvelteHmr?: boolean
 }): Promise<ViteLibrarySelection> {
   const walk = await request.source.list()
   // Row 2: the walk ended at a bound, so the list may be incomplete.
@@ -480,6 +546,7 @@ export async function selectViteLibraryCandidate(request: {
         request.stop,
         request.appRoot,
         request.verifyImportRewrite,
+        request.allowDirectSvelteHmr,
       ),
   )
   // Row 2 again: the reads together passed the deadline, so the list was not fully read.
@@ -502,6 +569,9 @@ export async function selectViteLibraryCandidate(request: {
                 javascriptHash: sha256(judged.reading.javascript),
               },
             }
+          : {}),
+        ...(judged.reading.verifiedSvelteHmr
+          ? { verifiedSvelteHmr: true }
           : {}),
       }
     : judged

@@ -1716,8 +1716,8 @@ test('vp test precedence, searchRepositoryVitest alignment, configless nested pa
   )
 })
 
-// Value: protects=MCP API 1.59, skill 1.1.5, help, server instructions, error recovery, configuredProfile, and README stay aligned on Vite 6-8 and vite-plus support (minimum API 1.58); fails_when=any public doc, MCP instruction, help section, or version constant drifts; no_claim=runtime behavior // pregate-literal: API_VERSION=1.58 VITE_PLUS_MINIMUM_API stays 1.58
-test('API 1.59 constants, help, MCP instructions, error recovery, README, and bundled skill 1.1.5 document Vite 6-8 and vite-plus (since API 1.58)', async (context) => {
+// Value: protects=MCP API 1.60, skill 1.1.6, help, server instructions, error recovery, configuredProfile, and README stay aligned on Vite 6-8 and vite-plus support (minimum API 1.58); fails_when=any public doc, MCP instruction, help section, or version constant drifts; no_claim=runtime behavior // pregate-literal: API_VERSION=1.58 VITE_PLUS_MINIMUM_API stays 1.58
+test('API 1.60 constants, help, MCP instructions, error recovery, README, and bundled skill 1.1.6 document Vite 6-8 and vite-plus (since API 1.58)', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
@@ -1739,7 +1739,7 @@ test('API 1.59 constants, help, MCP instructions, error recovery, README, and bu
   )
 
   // Act / Assert
-  assert.equal(API_VERSION, '1.59')
+  assert.equal(API_VERSION, '1.60')
   assert.equal(VITE_PLUS_MINIMUM_API, '1.58') // pregate-literal: API_VERSION=1.58 VITE_PLUS_MINIMUM_API stays 1.58
   assert.equal(VITE_SUPPORTED_MAJOR, 8)
   assert.deepEqual(VITE_SUPPORTED_MAJORS, [6, 7, 8])
@@ -1763,12 +1763,12 @@ test('API 1.59 constants, help, MCP instructions, error recovery, README, and bu
   assert.ok(help.viteQuickStart.summary.includes('6, 7, 8'))
   assert.ok(help.viteQuickStart.summary.includes('vite-plus'))
   assert.ok(help.viteSupport.supported.some((line) => line.includes('vp dev')))
-  assert.ok(readme.includes('with **MCP API 1.59**'))
+  assert.ok(readme.includes('with **MCP API 1.60**'))
   assert.ok(readme.includes('API 1.58 is additive:'))
-  assert.ok(readme.includes('updates to **1.1.5**'))
+  assert.ok(readme.includes('updates to **1.1.6**'))
   assert.ok(readme.includes('or `vp test`, since MCP API 1.58'))
   assert.ok(readme.includes('(or node_modules/vite-plus)'))
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.5"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.6"\n'))
   assert.ok(browserRef.includes('Vite 6, 7 or 8 and `vite-plus` (`vp dev`'))
   assert.ok(testRef.includes("'vite-plus/test'"))
 })

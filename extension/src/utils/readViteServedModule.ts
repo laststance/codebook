@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { z } from 'zod'
@@ -20,6 +20,7 @@ import { viteRefusal } from '../viteRefusals'
 
 import { readCappedBody } from './readCappedBody'
 import { readRepositoryBuildText } from './readRepositoryBuildText'
+import { isUnsupportedSplitSfcModuleUrl } from './sfcServedModuleUrl'
 import { verifyViteServedSourceMatch } from './verifyViteServedSourceMatch'
 import type { ViteImportRewriteVerifier } from './viteModuleTransformEvidence'
 import { viteModuleUrl, type ViteModuleAddress } from './viteModuleUrl'
@@ -230,6 +231,8 @@ type NormalizeServedMapOptions = Readonly<{
   preVerifiedImportRewrite?: VerifiedImportRewriteProof
   /** Run cancellation signal forwarded so timeout conversion never hides abort. */
   signal?: AbortSignal
+  /** True only for direct unpacked `.svelte` modules eligible for confirmed top-level `<style>` HMR matching. */
+  allowSvelteHmr?: boolean
 }>
 
 /** Tells whether a pre-verified proof token matches the exact real file, source text, and served JavaScript bytes. */
@@ -253,8 +256,79 @@ function modulePathOfUrl(url: string): string {
   return `${parsed.pathname}${parsed.search}`
 }
 
+/** Refuses a retained-source mismatch with Svelte HMR vs import-rewrite wording when `citation-line-shifted`, or the generic plugin/edit refusal otherwise. */
+function refuseRetainedSourceMismatch(
+  reason: 'citation-line-shifted' | 'unverified-transform',
+  address: ViteModuleAddress,
+  refuse: Refuse,
+): never {
+  if (reason === 'citation-line-shifted') {
+    const isSvelte = extname(address.realPath).toLowerCase() === '.svelte'
+    refuse(
+      isSvelte
+        ? `the inline map of ${address.url} carries a Svelte dev <style> HMR shift on the stop's citation lines, which shifts columns on that line`
+        : `the inline map of ${address.url} carries a Vite rewritten import specifier on the stop's citation lines, which shifts columns on that line`,
+      isSvelte
+        ? 'Move the stop to an executable statement line outside the shifted </style> line, then start again.'
+        : 'Move the stop to an executable statement line outside the import declarations, then start again.',
+    )
+  }
+  refuse(
+    `the inline map of ${address.url} carries source text that differs from the file: most likely a Vite plugin rewrote this file without a source map, so the served map's sourcesContent is the rewritten text and the executed code is not the file on disk; a file edited after the dev server transformed it gives the same result`,
+    // This refusal's stop is already in a supported file, so the generic advice to move it does not apply.
+    "Stop in a module the plugin leaves alone, or turn the plugin off with its own development switch, then start again; if you edited the file after the run's dev server started, save it unchanged and start again.",
+  )
+}
+
+/** Verifies a non-identical `sourcesContent` entry against Vite import-rewrite or Svelte dev `<style>` HMR rules, refusing on mismatch or timeout. */
+async function verifyRetainedSourceOrRefuse(params: {
+  retained: string
+  sourceText: string
+  javascript: string
+  map: { sources: readonly string[]; mappings: string }
+  address: ViteModuleAddress
+  refuse: Refuse
+  options?: NormalizeServedMapOptions
+}): Promise<void> {
+  const { retained, sourceText, javascript, map, address, refuse, options } =
+    params
+  if (
+    retained === sourceText ||
+    matchesPreVerifiedProof(
+      options?.preVerifiedImportRewrite,
+      address.realPath,
+      sourceText,
+      javascript,
+    )
+  )
+    return
+  if (!options?.citationRange)
+    refuseRetainedSourceMismatch('unverified-transform', address, refuse)
+  const verdict = await verifyViteServedSourceMatch({
+    retained,
+    sourceText,
+    javascript,
+    sourceCount: map.sources.length,
+    mappings: map.mappings,
+    modulePath: modulePathOfUrl(address.url),
+    realPath: address.realPath,
+    citationRange: options.citationRange,
+    verifyImportRewrite: options.verifyImportRewrite,
+    allowSvelteHmr: options.allowSvelteHmr,
+  }).catch((error: unknown) => {
+    options.signal?.throwIfAborted()
+    if (error instanceof WaitTimeoutError)
+      return refuse(
+        `verifying Vite's import rewrite for ${address.url} timed out`,
+      )
+    throw error
+  })
+  if (verdict.kind === 'mismatch')
+    refuseRetainedSourceMismatch(verdict.reason, address, refuse)
+}
+
 /**
- * Reads the one inline map of a served module and normalizes it for the bundle verifier: every `sources` entry becomes an absolute path, the stop's own file appears exactly once, and its retained text equals the workspace file (or passes launcher-verified direct plain-JS import-specifier rewrite matching).
+ * Reads the one inline map of a served module and normalizes it for the bundle verifier: every `sources` entry becomes an absolute path, the stop's own file appears exactly once, and its retained text equals the workspace file (or passes launcher-verified direct plain-JS import-specifier rewrite or Svelte dev `<style>` HMR matching).
  * @param javascript - The served module.
  * @param address - The served address and real path of the stop's file.
  * @param sourceText - The workspace file's text.
@@ -271,6 +345,11 @@ export async function normalizeServedMap(
   refuse: Refuse,
   options?: NormalizeServedMapOptions,
 ): Promise<string> {
+  if (isUnsupportedSplitSfcModuleUrl(address.url))
+    refuse(
+      `${address.url} is a split single-file component sub-module, which Codebook does not seal`,
+      'Use an inline <script> / <script setup> (JS or TS) and HTML <template> in the .svelte or .vue file, or move the stop to a separate JS/TS module.',
+    )
   const inline = readInlineServedMap(javascript)
   if (inline.status !== 'map')
     return refuse(inlineMapProblem(inline, address.url))
@@ -293,48 +372,15 @@ export async function normalizeServedMap(
     refuse(
       `the inline map of ${address.url} carries no source text for the stop's file`,
     )
-  if (
-    retained !== sourceText &&
-    !matchesPreVerifiedProof(
-      options?.preVerifiedImportRewrite,
-      address.realPath,
-      sourceText,
-      javascript,
-    )
-  ) {
-    const verdict = options?.citationRange
-      ? await verifyViteServedSourceMatch({
-          retained,
-          sourceText,
-          javascript,
-          sourceCount: map.sources.length,
-          mappings: map.mappings,
-          modulePath: modulePathOfUrl(address.url),
-          realPath: address.realPath,
-          citationRange: options.citationRange,
-          verifyImportRewrite: options.verifyImportRewrite,
-        }).catch((error: unknown) => {
-          options.signal?.throwIfAborted()
-          if (error instanceof WaitTimeoutError)
-            return refuse(
-              `verifying Vite's import rewrite for ${address.url} timed out`,
-            )
-          throw error
-        })
-      : ({ kind: 'mismatch', reason: 'unverified-transform' } as const)
-    if (verdict.kind === 'mismatch') {
-      if (verdict.reason === 'citation-line-shifted')
-        refuse(
-          `the inline map of ${address.url} carries a Vite-rewritten import specifier on the stop's citation lines, which shifts columns on that line`,
-          'Move the stop to an executable statement line outside the import lines, then start again.',
-        )
-      refuse(
-        `the inline map of ${address.url} carries source text that differs from the file: most likely a Vite plugin rewrote this file without a source map, so the served map's sourcesContent is the rewritten text and the executed code is not the file on disk; a file edited after the dev server transformed it gives the same result`,
-        // This refusal's stop is already in a JavaScript or TypeScript file, so the generic advice to move it does not apply.
-        "Stop in a module the plugin leaves alone, or turn the plugin off with its own development switch, then start again; if you edited the file after the run's dev server started, save it unchanged and start again.",
-      )
-    }
-  }
+  await verifyRetainedSourceOrRefuse({
+    retained,
+    sourceText,
+    javascript,
+    map,
+    address,
+    refuse,
+    options,
+  })
   return JSON.stringify({
     ...map,
     file: map.file ?? '',
@@ -374,7 +420,7 @@ export async function readViteServedModule(
   const started = performance.now()
   const refuse: Refuse = (
     reason,
-    wayOut = 'Move the stop to a JavaScript or TypeScript file under the package root that the entry page loads.',
+    wayOut = 'Move the stop to a JavaScript, TypeScript, .svelte, or .vue file under the package root that the entry page loads.',
   ) => {
     throw viteRefusal(
       'VITE_SEAL_FAILED',
@@ -406,6 +452,7 @@ export async function readViteServedModule(
     {
       citationRange: { startLine: source.line, endLine: citationEndLine },
       verifyImportRewrite,
+      allowSvelteHmr: true,
       signal,
     },
   )

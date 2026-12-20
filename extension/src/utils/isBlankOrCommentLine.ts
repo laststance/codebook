@@ -13,8 +13,13 @@ import { isCommentAt } from './isCommentAt'
  * isBlankOrCommentLine('a()\n\n  // why\nb()', 3) // => true
  * isBlankOrCommentLine('a()\n\n  // why\nb()', 4) // => false
  */
+/** Tells whether one already-split line of JavaScript/TypeScript source is blank or comment-only. */
+export function isBlankOrCommentLineText(lineText: string): boolean {
+  return lineText.trim() === '' || isCommentAt(lineText, 0)
+}
+
 export function isBlankOrCommentLine(source: string, line: number): boolean {
   const lineText = source.split(/\r\n|\r|\n/)[line - 1]
   if (lineText === undefined) return false
-  return lineText.trim() === '' || isCommentAt(lineText, 0)
+  return isBlankOrCommentLineText(lineText)
 }

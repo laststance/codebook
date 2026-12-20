@@ -54,10 +54,12 @@ function controlOf(
 ): RuntimeControl {
   const abort = new AbortController()
   context.after(() => abort.abort())
+  // Capture one timestamp and keep whole-run deadline strictly past preparationDeadlineAt so a 1 ms tick under c8 load never fires whole-run before setup deadline.
+  const now = Date.now()
   return {
     signal: abort.signal,
-    deadlineAt: Date.now() + 300_000,
-    preparationDeadlineAt: Date.now() + 300_000,
+    deadlineAt: now + 600_000,
+    preparationDeadlineAt: now + 300_000,
     runId: SERVICE_RUN_ID,
     outputLog: (line) => outputLines.push(line.text),
   }

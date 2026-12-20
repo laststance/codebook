@@ -45,10 +45,10 @@ export async function viteModuleUrl(
     throw new Error(
       `${sourcePath} is inside node_modules, which Vite serves as an optimized dependency and not as app source`,
     )
-  const extension = extname(realPath)
+  const extension = extname(realPath).toLowerCase()
   if (!VITE_STOP_EXTENSIONS.includes(extension))
     throw new Error(
-      `${sourcePath} has the extension ${extension || '(none)'}; only ${VITE_STOP_EXTENSIONS.join(', ')} files are sealed (a framework file such as .vue or .svelte is not supported)`,
+      `${sourcePath} has the extension ${extension || '(none)'}; only ${VITE_STOP_EXTENSIONS.join(', ')} files are sealed`,
     )
   return {
     realPath,

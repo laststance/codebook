@@ -117,8 +117,12 @@ export function createBundleVerifier(
   return {
     hashes,
     limits,
-    /** Reports frozen-map positions in a line range, leaving out mappings onto a comment the generated module kept: preparation asks whether a declared line is mapped at all, the binding rule asks which later line is the first that could run, and a binding failure lists the selected citation's lines as hints; callers must still verify a real pause. @example verifier.mappedPositions(1, 3).positions // [{ line: 1, column: 1 }] */
-    mappedPositions(startLine: number, endLine: number) {
+    /** Reports frozen-map positions in a line range, leaving out mappings onto a comment the generated module kept and (when provided) original positions outside the declared SFC region: preparation asks whether a declared line is mapped at all, the binding rule asks which later line is the first that could run, and a binding failure lists the selected citation's lines as hints; callers must still verify a real pause. @example verifier.mappedPositions(1, 3).positions // [{ line: 1, column: 1 }] */
+    mappedPositions(
+      startLine: number,
+      endLine: number,
+      isOriginalPositionAllowed?: (line: number, column: number) => boolean,
+    ) {
       return sourceMapMappedPositions(
         payload.mappings,
         matches[0]!,
@@ -126,6 +130,7 @@ export function createBundleVerifier(
         endLine,
         isCodeAt,
         limits,
+        isOriginalPositionAllowed,
       )
     },
     /**

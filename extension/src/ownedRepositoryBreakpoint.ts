@@ -11,6 +11,12 @@ import { waitUntil } from './runtimeSupport/utils/waitUntil'
 import { boundElsewhereRefusalText } from './utils/boundElsewhereRefusalText'
 import { canonicalFsPath } from './utils/canonicalFsPath'
 import { completeBindingPlace } from './utils/completeBindingPlace'
+import {
+  verifiedLineSchema,
+  verifiedPlaceSchema,
+} from './utils/configuredBrowserRunHelpers'
+
+export { verifiedLineSchema, verifiedPlaceSchema }
 
 const requestSourceSchema = z.object({ source: z.object({ path: z.string() }) })
 const requestSchema = requestSourceSchema.extend({
@@ -50,21 +56,6 @@ const registrationResponseSchema = z.object({
 type RegistrationBinding = z.infer<
   typeof registrationResponseSchema
 >['breakpoints'][number]
-/** A verified adapter breakpoint that names its whole position; anything less cannot say where the breakpoint is. An editor's answer may lack the column and is read with {@link verifiedLineSchema}; {@link ConfiguredBrowserRun} names a browser binding it completed by this schema's type. */
-export const verifiedPlaceSchema = z.object({
-  verified: z.literal(true),
-  line: z.number().int(),
-  column: z.number().int(),
-})
-/**
- * A verified adapter breakpoint as an editor answers it for {@link vscode.DebugSession.getDebugProtocolBreakpoint}: always its line, its column only when the editor kept it.
- * VS Code and Cursor remove the column from the adapter's `changed` news about a breakpoint that has no column of its own, and a breakpoint the extension API adds at character 0 has none: every stop requested at column 1 is answered without a column once the adapter sent news about it. {@link ConfiguredBrowserRun} reads a binding with this schema and takes the missing column from the adapter's own report ({@link OwnedRepositoryBreakpoint.reportedPlace}).
- * @example
- * verifiedLineSchema.safeParse({ id: 0, verified: true, line: 32 }).success // => true
- */
-export const verifiedLineSchema = verifiedPlaceSchema.extend({
-  column: z.number().int().optional(),
-})
 /**
  * The failure of a registration read whose owned breakpoint is gone from the editor (retired, or removed by the learner); it says nothing about the requested line.
  * {@link OwnedRepositoryBreakpoint.registration} throws it, so a caller tells it from an adapter's refusal by its type and not by its text: {@link ConfiguredBrowserRun} leaves the next step and the mapping hints out for it, because another line would not help.

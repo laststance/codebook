@@ -77,7 +77,6 @@ import {
 } from './constants'
 import {
   BUSY_AWAITING_CONFIRMATION_RECOVERY,
-  ERROR_RECOVERY,
   NodeLearningRevisionChangedError,
   SavedStudyStorageFullError,
   StudyError,
@@ -231,7 +230,10 @@ import {
   type NodeServerOutputLine,
 } from './utils/describeNodeServerOutputLine'
 import { describeNodeTestResult } from './utils/describeNodeTestResult'
-import { describeOperationFailureDetails } from './utils/describeOperationFailureDetails'
+import {
+  describeOperationFailureDetails,
+  describeOperationFailureRecovery,
+} from './utils/describeOperationFailureDetails'
 import { describeOperationStatus } from './utils/describeOperationStatus'
 import { describeServerRenderFailureDetails } from './utils/describeServerRenderFailureDetails'
 import {
@@ -4953,17 +4955,16 @@ export class StudyService {
         undefined,
         describeServerRenderFailureDetails(operationFailure, runUri),
       )
-    // An operation's refusal carries the fields that decide a retry (DX-5), and its static recovery names the operation (OPERATION_AFTER_NOT_MET).
+    // An operation's refusal carries the fields that decide a retry (DX-5) and aligns recovery with run-wide unknown side effects.
     return new StudyError(
       refusal.code,
       refusal.message,
       refusal.message,
-      refusal.code === 'OPERATION_AFTER_NOT_MET'
-        ? ERROR_RECOVERY.OPERATION_AFTER_NOT_MET.replace(
-            '<n>',
-            String(operationFailure.operationIndex),
-          )
-        : refusal.recoveryOverride,
+      describeOperationFailureRecovery(
+        refusal.code,
+        operationFailure,
+        refusal.recoveryOverride,
+      ),
       undefined,
       describeOperationFailureDetails(operationFailure, runUri),
     )

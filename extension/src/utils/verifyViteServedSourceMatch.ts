@@ -3,6 +3,7 @@ import { extname } from 'node:path'
 import { VITE_RAW_JS_EXTENSIONS } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { verifySvelteStyleHmrMatch } from './svelteStyleHmrMatch'
 import {
   isVerifiedIdentityMappings,
   stripTrailingInlineSourceMap,
@@ -14,6 +15,7 @@ import type { ViteImportRewriteVerifier } from './viteModuleTransformEvidence'
 type ViteServedSourceMatchResult =
   | { kind: 'exact' }
   | { kind: 'verified-import-rewrite' }
+  | { kind: 'verified-svelte-hmr' }
   | {
       kind: 'mismatch'
       reason: 'citation-line-shifted' | 'unverified-transform'
@@ -39,15 +41,17 @@ type ViteServedSourceMatchRequest = Readonly<{
   citationRange: { startLine: number; endLine: number }
   /** Launcher IPC verifier; absent when fallback is ineligible (packed libraries or built modules mapping another file). */
   verifyImportRewrite?: ViteImportRewriteVerifier
+  /** True only for direct unpacked `.svelte` modules eligible for `@sveltejs/vite-plugin-svelte` dev `<style>` HMR matching (never for packed or built modules). */
+  allowSvelteHmr?: boolean
 }>
 
 /**
- * Verifies whether a served Vite module's inline `sourcesContent` matches checked-out disk bytes exactly or through a launcher-verified direct plain-JS `vite:import-analysis` ESM specifier rewrite.
+ * Verifies whether a served Vite module's inline `sourcesContent` matches checked-out disk bytes exactly, through confirmed direct `.svelte` dev `<style>` HMR matching, or through a launcher-verified direct plain-JS `vite:import-analysis` ESM specifier rewrite.
  *
- * Why it exists: both workspace library selection ({@link selectViteLibraryCandidate}) and module sealing ({@link normalizeServedMap}) must apply identical identity-map, launcher-hash, AST-specifier, and citation-range checks so packed/built libraries keep strict exact equality while direct raw-JS modules seal safely.
+ * Why it exists: both workspace library selection ({@link selectViteLibraryCandidate}) and module sealing ({@link normalizeServedMap}) must apply identical identity-map, Svelte HMR, launcher-hash, AST-specifier, and citation-range checks so packed/built libraries keep strict exact equality while direct raw-JS and unpacked `.svelte` modules seal safely.
  *
- * @param request - Retained text, disk text, served JS, map metadata, citation line range, and optional launcher IPC verifier.
- * @returns `exact`, `verified-import-rewrite`, or `mismatch` with its reason.
+ * @param request - Retained text, disk text, served JS, map metadata, citation line range, optional launcher IPC verifier, and optional direct `.svelte` HMR flag.
+ * @returns `exact`, `verified-svelte-hmr`, `verified-import-rewrite`, or `mismatch` with its reason.
  * @example
  * await verifyViteServedSourceMatch({ retained: 'x', sourceText: 'x', javascript: 'x', sourceCount: 1, mappings: 'AAAA', modulePath: '/a.js', realPath: '/r/a.js', citationRange: { startLine: 1, endLine: 1 } })
  * // => { kind: 'exact' }
@@ -56,6 +60,17 @@ export async function verifyViteServedSourceMatch(
   request: ViteServedSourceMatchRequest,
 ): Promise<ViteServedSourceMatchResult> {
   if (request.retained === request.sourceText) return { kind: 'exact' }
+  if (
+    request.allowSvelteHmr &&
+    extname(request.realPath).toLowerCase() === '.svelte'
+  ) {
+    return verifySvelteStyleHmrMatch({
+      retained: request.retained,
+      sourceText: request.sourceText,
+      realPath: request.realPath,
+      citationRange: request.citationRange,
+    })
+  }
   if (
     !request.verifyImportRewrite ||
     request.sourceCount !== 1 ||

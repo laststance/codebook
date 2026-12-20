@@ -1,4 +1,5 @@
 import {
+  CONTENT_TYPE_REPORT_LIMIT_CHARS,
   HTTP_REDIRECT_STATUS_END,
   HTTP_REDIRECT_STATUS_MIN,
   VITE_ENTRY_PAGE_LIMIT_BYTES,
@@ -8,9 +9,6 @@ import { StudyError } from '../errors'
 import { isHtmlContentType } from './isHtmlContentType'
 import { readCappedBody } from './readCappedBody'
 import { redactSecretText } from './redactSecretText'
-
-/** Maximum characters of a non-HTML `Content-Type` header echoed in a refusal sentence. */
-const CONTENT_TYPE_REPORT_LIMIT_CHARS = 80
 
 /** Tells whether an error is Node's fatal UTF-8 `TextDecoder` rejection (`ERR_ENCODING_INVALID_ENCODED_DATA`), as opposed to an abort, timeout, or stream reset. */
 function isUtf8DecodeError(error: unknown): boolean {
@@ -36,7 +34,7 @@ export function formatReportedContentType(
 
 /** Recovery text for a standalone Vite `appType: "custom"` server whose entry path did not answer with non-empty HTTP 200 HTML. */
 const VITE_CUSTOM_HTML_ENTRY_RECOVERY =
-  'A standalone Vite appType "custom" server must answer entryPath with HTTP 200 and non-empty text/html without redirecting (details.entryPath names the path). Correct entryPath or tell the learner this custom Vite server does not serve an HTML page there; never edit the project. Recovery: fix entryPath or learner decision. Codebook started and stopped the owned Vite server (details.sideEffects is unknown). See codebook://help/repository-browser#VITE_UNSUPPORTED.'
+  'A standalone Vite appType "custom" server must answer entryPath with HTTP 200 and non-empty text/html without redirecting (details.entryPath names the path). Correct entryPath or tell the learner this custom Vite server does not serve an HTML page there; never edit the project. Recovery: fix entryPath or learner decision. Codebook started the owned Vite server and schedules stopping it (check resourcesReleased and cleanupError in the run resource; details.sideEffects is unknown). See codebook://help/repository-browser#VITE_UNSUPPORTED.'
 
 /** Builds the post-launch `VITE_UNSUPPORTED` refusal for a standalone custom Vite server that did not serve a valid HTML entry page. */
 function customHtmlRefusal(
@@ -77,8 +75,9 @@ export async function verifyCustomHtmlEntry(
   entryPath: string,
   signal: AbortSignal,
   mask: (text: string) => string = redactSecretText,
+  fetchResponse: (url: string, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<void> {
-  const response = await fetch(`${listening}${entryPath}`, {
+  const response = await fetchResponse(`${listening}${entryPath}`, {
     redirect: 'manual',
     headers: { accept: 'text/html' },
     signal,
