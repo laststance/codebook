@@ -37,6 +37,7 @@ import { dropSecondNameOfOneFile } from './utils/dropSecondNameOfOneFile'
 import {
   inspectManagedSkillReferences,
   type BoundedSkillFileLook,
+  type ManagedReferencesState,
 } from './utils/inspectManagedSkillReferences'
 import { isFullPath } from './utils/isFullPath'
 import { isNewerExtensionVersion } from './utils/isNewerExtensionVersion'
@@ -261,7 +262,7 @@ type PendingRemoval = {
 
 /** What a reconnect finds when it compares the receipt, the deployed file and this installation's packaged skill. */
 type ManagedSkillState =
-  | { kind: 'changed' }
+  | { kind: 'changed'; path?: string }
   | { kind: 'current' | 'newer' | 'outdated'; receipt: SkillReceipt }
 
 export type CursorSkillResult = {
@@ -2297,17 +2298,18 @@ function refusalOfReference(
 /** Combines the `SKILL.md` receipt state and deployed sibling references state into a single reconnect classification. */
 async function combineManagedSkillState(
   skillState: ManagedSkillState,
-  refsState: 'missing-receipt' | 'current' | 'outdated' | 'newer' | 'changed',
+  refsState: ManagedReferencesState,
   receipt: SkillReceipt,
 ): Promise<ManagedSkillState> {
-  if (refsState === 'changed') return { kind: 'changed' }
+  if (refsState.kind === 'changed')
+    return { kind: 'changed', path: refsState.path }
   if (skillState.kind === 'newer')
-    return refsState === 'newer' || refsState === 'current'
+    return refsState.kind === 'newer' || refsState.kind === 'current'
       ? skillState
       : { kind: 'outdated', receipt }
   if (skillState.kind === 'current') {
-    if (refsState === 'current') return skillState
-    if (refsState === 'newer')
+    if (refsState.kind === 'current') return skillState
+    if (refsState.kind === 'newer')
       return (await isRecordedInstallationUnusable(receipt))
         ? { kind: 'outdated', receipt }
         : { kind: 'newer', receipt }
@@ -2356,6 +2358,7 @@ async function inspectManagedSkill(
     referencesReceipt,
     packaged.references,
     isNewerExtensionVersion(receipt.extensionVersion, EXTENSION_VERSION),
+    Boolean(receipt.transactionId),
     {
       inspectedPath,
       lookAtFile: (filePath, maxBytes) => lookAtSkillFile(filePath, maxBytes),
@@ -2995,7 +2998,7 @@ async function settleReconnectUnderLock(
     packaged,
   )
   if (held.kind === 'changed')
-    throw new Error(CHANGED_SKILL_REFUSAL(targetPath))
+    throw new Error(CHANGED_SKILL_REFUSAL(held.path ?? targetPath))
   if (held.kind !== 'outdated')
     return {
       status: 'current',
@@ -3147,20 +3150,25 @@ async function deploySkill(
       homeRoot,
       initialDestination,
     )
-    const managedTargets = await safeManagedStageTargets(
-      destination,
-      rawReceipt,
-      packaged,
-    )
-    const packagedDigests = new Set([
-      packaged.sha256,
-      ...packaged.references.map((ref) => ref.sha256),
-    ])
-    await removeUnrecordedStages(
-      destination.workingParent,
-      managedTargets,
-      packagedDigests,
-    )
+    // Skip orphan stage cleanup when this profile has no receipt and codebook/ already exists so an unowned profile never deletes the owning profile's active stage files.
+    const mayCleanOrphanStages =
+      Boolean(receipt) || !(await inspectedPath(destination.workingDirectory))
+    if (mayCleanOrphanStages) {
+      const managedTargets = await safeManagedStageTargets(
+        destination,
+        receipt,
+        packaged,
+      )
+      const packagedDigests = new Set([
+        packaged.sha256,
+        ...packaged.references.map((ref) => ref.sha256),
+      ])
+      await removeUnrecordedStages(
+        destination.workingParent,
+        managedTargets,
+        packagedDigests,
+      )
+    }
     const current = await readOwnedEntryForSetup(destination, receipt)
     const txDestination = toTransactionDestination(
       destination,
@@ -3856,56 +3864,80 @@ async function performConfirmedRemoval(params: {
  * @throws What {@link removeManagedCursorSkill} names, and {@link UnopenedSkillFile} for a file that could not be opened.
  * @example await removeManagedSkillUnderLock('/private', '/home')
  */
-async function removeManagedSkillUnderLock(
+/** Reads `receipt.json` and, when `receipt.json` exists, `references-receipt.json` for a locked removal run. */
+async function readReceiptsForRemoval(
+  receiptPath: string,
+  referencesReceiptPath: string,
+  targetPath: string,
+): Promise<{
+  receipt: SkillReceipt | undefined
+  referencesReceipt: SkillReferencesReceipt | undefined
+}> {
+  const receipt = await readReceipt(receiptPath, targetPath, removalCommand())
+  const referencesReceipt = receipt
+    ? await readReferencesReceipt(
+        referencesReceiptPath,
+        targetPath,
+        removalCommand(),
+      )
+    : undefined
+  return { receipt, referencesReceipt }
+}
+
+/** Runs the locked removal steps for {@link removeManagedSkillUnderLock}, continuing into sibling reference removal if a recovered legacy `v1` removal left installed references behind. */
+async function executeRemovalUnderLock(
   storageRoot: string,
   homeRoot: string,
 ): Promise<CursorSkillRemoval> {
   const { targetPath, receiptDirectory, receiptPath, referencesReceiptPath } =
     skillStoragePaths(storageRoot, homeRoot)
-  return withStorageLock(receiptDirectory, async () => {
-    const destination = await assertSkillParentsOfRemoval(homeRoot)
-    await assertSkillFolderNotRedirected(
-      destination,
-      homeRoot,
-      removalCommand(),
-    )
-    if (await inspectedPath(join(receiptDirectory, 'pending.json')))
-      throw new Error(SETUP_INTERRUPTED_BEFORE_REMOVAL())
-    const recovered = await recoverRemovalAny(
-      homeRoot,
-      receiptDirectory,
-      destination,
-      removalCommand(),
-    )
-    if (recovered?.completed)
-      return {
-        status: 'removed',
-        path: targetPath,
-        sha256: recovered.owner.skillSha256,
-        version: recovered.owner.skillVersion,
-      }
-    const receipt = await readReceipt(receiptPath, targetPath, removalCommand())
-    // Without receipt.json Codebook knows no skill as its own (never touch files when the learner deleted receipt.json).
-    if (!receipt) return { status: 'not-installed', path: targetPath }
-    const referencesReceipt = await readReferencesReceipt(
-      referencesReceiptPath,
-      targetPath,
-      removalCommand(),
-    )
-    if (!receipt.installed && !referencesReceipt?.installed)
-      return {
-        status: 'already-removed',
-        path: targetPath,
-        sha256: receipt.skillSha256,
-        version: receipt.skillVersion,
-      }
-    return performConfirmedRemoval({
-      homeRoot,
-      targetPath,
-      receiptDirectory,
-      destination,
-      receipt,
-      referencesReceipt,
-    })
+  const destination = await assertSkillParentsOfRemoval(homeRoot)
+  await assertSkillFolderNotRedirected(destination, homeRoot, removalCommand())
+  if (await inspectedPath(join(receiptDirectory, 'pending.json')))
+    throw new Error(SETUP_INTERRUPTED_BEFORE_REMOVAL())
+  const recovered = await recoverRemovalAny(
+    homeRoot,
+    receiptDirectory,
+    destination,
+    removalCommand(),
+  )
+  const { receipt, referencesReceipt } = await readReceiptsForRemoval(
+    receiptPath,
+    referencesReceiptPath,
+    targetPath,
+  )
+  if (recovered?.completed && !referencesReceipt?.installed)
+    return {
+      status: 'removed',
+      path: targetPath,
+      sha256: recovered.owner.skillSha256,
+      version: recovered.owner.skillVersion,
+    }
+  // Without receipt.json Codebook knows no skill as its own (never touch files when the learner deleted receipt.json).
+  if (!receipt) return { status: 'not-installed', path: targetPath }
+  if (!receipt.installed && !referencesReceipt?.installed)
+    return {
+      status: 'already-removed',
+      path: targetPath,
+      sha256: receipt.skillSha256,
+      version: receipt.skillVersion,
+    }
+  return performConfirmedRemoval({
+    homeRoot,
+    targetPath,
+    receiptDirectory,
+    destination,
+    receipt,
+    referencesReceipt,
   })
+}
+
+async function removeManagedSkillUnderLock(
+  storageRoot: string,
+  homeRoot: string,
+): Promise<CursorSkillRemoval> {
+  const { receiptDirectory } = skillStoragePaths(storageRoot, homeRoot)
+  return withStorageLock(receiptDirectory, () =>
+    executeRemovalUnderLock(storageRoot, homeRoot),
+  )
 }

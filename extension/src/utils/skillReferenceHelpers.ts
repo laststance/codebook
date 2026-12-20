@@ -38,6 +38,7 @@ import {
 } from './skillReferenceRecords'
 import { SET_UP_AI_CHAT_COMMAND } from './startOverBy'
 import { systemErrorCode } from './systemErrorCode'
+import { unopenedFileCode } from './unopenedFileCode'
 
 /** Common shape of `receipt.json` shared between `cursorSkillDeployment` and v2 transaction helpers. */
 export type SkillReceiptRecord = CompactSkillOwnerMeta & {
@@ -78,7 +79,7 @@ export type PackagedSkillBundle = {
 
 /** Unresolved restoration or conflict collected while rolling back a multi-file transaction. */
 export type UnresolvedRollbackItem = {
-  kind: 'refused-link' | 'kept' | 'unopened'
+  kind: 'refused-link' | 'kept' | 'retire-failed' | 'unopened'
   relativePath: string
   livePath: string
   displacedPath: string
@@ -279,6 +280,57 @@ export async function undoMoveOfChangedManagedFile(
   }
 }
 
+/** Drops `livePath` while `stagedPath` still exists on the same inode, never blindly unlinking a concurrently replaced `livePath`. */
+async function dropPartialViaStage(
+  stagedPath: string,
+  livePath: string,
+  runtime: Pick<
+    SkillTransactionRuntime,
+    'dropSecondNameOfOneFile' | 'inspectedPath'
+  >,
+): Promise<'removed' | 'absent' | 'preserved-edit' | 'unopened'> {
+  try {
+    const drop = await runtime.dropSecondNameOfOneFile(stagedPath, livePath)
+    if (drop === 'dropped') return 'removed'
+    if (drop === 'unopened') return 'unopened'
+    // `not-one-file`: livePath was replaced or unlinked concurrently; never unlink it blindly.
+    return (await runtime.inspectedPath(livePath)) ? 'preserved-edit' : 'absent'
+  } catch (error) {
+    if (systemErrorCode(error) === 'ENOENT') return 'absent'
+    if (unopenedFileCode(error)) return 'unopened'
+    throw error
+  }
+}
+
+/** Removes `livePath` when its stage disappeared externally, only after re-verifying exact inode + SHA-256. */
+async function unlinkPartialWithoutStage(
+  livePath: string,
+  nextIdentity: OwnedFileIdentity,
+  maxBytes: number | undefined,
+  runtime: Pick<
+    SkillTransactionRuntime,
+    'fs' | 'inspectedPath' | 'lookAtFile' | 'sha256'
+  >,
+): Promise<'removed' | 'absent' | 'preserved-edit' | 'unopened'> {
+  try {
+    if (
+      !(await matchesOwnedBoundedFile(
+        livePath,
+        nextIdentity,
+        maxBytes,
+        runtime,
+      ))
+    )
+      return 'preserved-edit'
+    await runtime.fs.unlink(livePath)
+    return 'removed'
+  } catch (error) {
+    if (systemErrorCode(error) === 'ENOENT') return 'absent'
+    if (unopenedFileCode(error)) return 'unopened'
+    throw error
+  }
+}
+
 /**
  * Removes a partially published live file safely during rollback **before** stages are cleaned.
  */
@@ -293,7 +345,6 @@ export async function removePartialPublication(
   >,
 ): Promise<'removed' | 'absent' | 'preserved-edit' | 'unopened'> {
   if (!(await runtime.inspectedPath(livePath))) return 'absent'
-  // Never unlink a live file whose bytes differ from what we published (protects concurrent learner edits).
   let matchesNext: boolean
   try {
     matchesNext = await matchesOwnedBoundedFile(
@@ -302,37 +353,17 @@ export async function removePartialPublication(
       maxBytes,
       runtime,
     )
-  } catch {
-    return 'unopened'
+  } catch (error) {
+    if (unopenedFileCode(error)) return 'unopened'
+    throw error
   }
   if (!matchesNext) return 'preserved-edit'
-  if (await runtime.inspectedPath(stagedPath)) {
-    // Keep stagedPath and drop livePath while both are open to the exact same inode.
-    const drop = await runtime.dropSecondNameOfOneFile(stagedPath, livePath)
-    if (drop === 'dropped') return 'removed'
-    if (drop === 'unopened') return 'unopened'
-    // `not-one-file`: livePath was replaced or unlinked concurrently; never unlink it blindly.
-    return (await runtime.inspectedPath(livePath)) ? 'preserved-edit' : 'absent'
-  }
-  // Stage is genuinely absent externally: re-verify livePath still matches exact inode + SHA-256 and propagate non-ENOENT unlink failures.
-  try {
-    if (
-      !(await matchesOwnedBoundedFile(
-        livePath,
-        nextIdentity,
-        maxBytes,
-        runtime,
-      ))
-    )
-      return 'preserved-edit'
-    await runtime.fs.unlink(livePath)
-    return 'removed'
-  } catch (error) {
-    return systemErrorCode(error) === 'ENOENT' ? 'absent' : 'unopened'
-  }
+  if (await runtime.inspectedPath(stagedPath))
+    return dropPartialViaStage(stagedPath, livePath, runtime)
+  return unlinkPartialWithoutStage(livePath, nextIdentity, maxBytes, runtime)
 }
 
-/** Retires `displacedPath` into `retiredPath` during rollback, capturing failures as an unresolved item so sibling rollback ops still finish. */
+/** Retires `displacedPath` into `retiredPath` during rollback, capturing failures as `'retire-failed'` (or `'unopened'`) so sibling rollback ops still finish and the real `retiredPath` error is preserved. */
 async function retireDisplacedOrKeepUnresolved(params: {
   relativePath: string
   livePath: string
@@ -340,7 +371,6 @@ async function retireDisplacedOrKeepUnresolved(params: {
   retiredPath: string
   owner: OwnedFileIdentity
   maxBytes: number | undefined
-  wayOut: string
   runtime: Pick<
     SkillTransactionRuntime,
     'hostLabel' | 'fs' | 'inspectedPath' | 'lookAtFile' | 'sha256'
@@ -356,7 +386,6 @@ async function retireDisplacedOrKeepUnresolved(params: {
     retiredPath,
     owner,
     maxBytes,
-    wayOut,
     runtime,
   } = params
   try {
@@ -365,7 +394,7 @@ async function retireDisplacedOrKeepUnresolved(params: {
       retiredPath,
       owner,
       maxBytes,
-      wayOut,
+      '',
       runtime,
     )
     return { kind: 'learner-present' }
@@ -373,7 +402,7 @@ async function retireDisplacedOrKeepUnresolved(params: {
     return {
       kind: 'unresolved',
       item: {
-        kind: 'kept',
+        kind: unopenedFileCode(error) ? 'unopened' : 'retire-failed',
         relativePath,
         livePath,
         displacedPath,
@@ -392,7 +421,6 @@ async function settlePostLinkDivergence(params: {
   retiredPath: string
   owner: OwnedFileIdentity
   maxBytes: number | undefined
-  wayOut: string
   runtime: Pick<
     SkillTransactionRuntime,
     'hostLabel' | 'fs' | 'inspectedPath' | 'lookAtFile' | 'sha256'
@@ -409,7 +437,6 @@ async function settlePostLinkDivergence(params: {
     retiredPath,
     owner,
     maxBytes,
-    wayOut,
     runtime,
   } = params
   if (!(await runtime.inspectedPath(displacedPath))) return { kind: 'restored' }
@@ -421,7 +448,6 @@ async function settlePostLinkDivergence(params: {
       retiredPath,
       owner,
       maxBytes,
-      wayOut,
       runtime,
     })
   }
@@ -437,6 +463,102 @@ async function settlePostLinkDivergence(params: {
   }
 }
 
+/** Builds an `'unopened'` rollback item naming `livePath` and `displacedPath` for `commandToRunAgain`. */
+function unopenedMovedRollbackItem(
+  relativePath: string,
+  livePath: string,
+  displacedPath: string,
+  hostLabel: string,
+  commandToRunAgain: string,
+  cause?: unknown,
+): { kind: 'unresolved'; item: UnresolvedRollbackItem } {
+  return {
+    kind: 'unresolved',
+    item: {
+      kind: 'unopened',
+      relativePath,
+      livePath,
+      displacedPath,
+      reason: describeUnopenedMovedFile(
+        `The ${hostLabel} skill`,
+        livePath,
+        displacedPath,
+        commandToRunAgain,
+      ),
+      ...(cause !== undefined ? { cause } : {}),
+    },
+  }
+}
+
+/** Drops `displacedPath` after `link()` or when `EEXIST` occurs on a pre-existing hard link to the same inode, retiring only when `livePath` is a different file. */
+async function settleLiveAndDisplacedPair(params: {
+  relativePath: string
+  livePath: string
+  displacedPath: string
+  retiredPath: string
+  owner: OwnedFileIdentity
+  maxBytes: number | undefined
+  commandToRunAgain: string
+  runtime: Pick<
+    SkillTransactionRuntime,
+    | 'hostLabel'
+    | 'fs'
+    | 'dropSecondNameOfOneFile'
+    | 'inspectedPath'
+    | 'lookAtFile'
+    | 'sha256'
+  >
+}): Promise<
+  | { kind: 'restored' }
+  | { kind: 'learner-present' }
+  | { kind: 'unresolved'; item: UnresolvedRollbackItem }
+> {
+  const {
+    relativePath,
+    livePath,
+    displacedPath,
+    retiredPath,
+    owner,
+    maxBytes,
+    commandToRunAgain,
+    runtime,
+  } = params
+  let dropped: 'dropped' | 'not-one-file' | 'unopened'
+  try {
+    dropped = await runtime.dropSecondNameOfOneFile(livePath, displacedPath)
+  } catch (error) {
+    if (systemErrorCode(error) === 'ENOENT') return { kind: 'restored' }
+    if (unopenedFileCode(error))
+      return unopenedMovedRollbackItem(
+        relativePath,
+        livePath,
+        displacedPath,
+        runtime.hostLabel,
+        commandToRunAgain,
+        error,
+      )
+    throw error
+  }
+  if (dropped === 'dropped') return { kind: 'restored' }
+  if (dropped === 'unopened')
+    return unopenedMovedRollbackItem(
+      relativePath,
+      livePath,
+      displacedPath,
+      runtime.hostLabel,
+      commandToRunAgain,
+    )
+  return settlePostLinkDivergence({
+    relativePath,
+    livePath,
+    displacedPath,
+    retiredPath,
+    owner,
+    maxBytes,
+    runtime,
+  })
+}
+
 /**
  * Restores a displaced owned file back to `livePath` during rollback without aborting settlement of other files on hard-link or retirement failures.
  */
@@ -447,7 +569,6 @@ export async function restoreDisplacedFileSafely(
   retiredPath: string,
   owner: OwnedFileIdentity,
   maxBytes: number | undefined,
-  wayOut: string,
   commandToRunAgain: string,
   runtime: Pick<
     SkillTransactionRuntime,
@@ -468,14 +589,14 @@ export async function restoreDisplacedFileSafely(
   } catch (error) {
     const code = systemErrorCode(error)
     if (code === 'EEXIST')
-      return retireDisplacedOrKeepUnresolved({
+      return settleLiveAndDisplacedPair({
         relativePath,
         livePath,
         displacedPath,
         retiredPath,
         owner,
         maxBytes,
-        wayOut,
+        commandToRunAgain,
         runtime,
       })
     return {
@@ -491,35 +612,16 @@ export async function restoreDisplacedFileSafely(
       },
     }
   }
-  const dropped = await runtime.dropSecondNameOfOneFile(livePath, displacedPath)
-  if (dropped === 'unopened')
-    return {
-      kind: 'unresolved',
-      item: {
-        kind: 'unopened',
-        relativePath,
-        livePath,
-        displacedPath,
-        reason: describeUnopenedMovedFile(
-          `The ${runtime.hostLabel} skill`,
-          livePath,
-          displacedPath,
-          commandToRunAgain,
-        ),
-      },
-    }
-  if (dropped === 'not-one-file')
-    return settlePostLinkDivergence({
-      relativePath,
-      livePath,
-      displacedPath,
-      retiredPath,
-      owner,
-      maxBytes,
-      wayOut,
-      runtime,
-    })
-  return { kind: 'restored' }
+  return settleLiveAndDisplacedPair({
+    relativePath,
+    livePath,
+    displacedPath,
+    retiredPath,
+    owner,
+    maxBytes,
+    commandToRunAgain,
+    runtime,
+  })
 }
 
 /**
@@ -734,34 +836,30 @@ export async function commitSetupReceipts(
 }
 
 /**
- * Writes `installed: false` to both `references-receipt.json` (when present or tracked) and `receipt.json` with `pending.transactionId` for a verified removal transaction.
+ * Builds the committed `installed: false` receipt payloads for a removal transaction so serialized budgets can be pre-checked before displacing files.
  */
-export async function commitRemovalReceipts(
-  destination: TransactionDestination,
+export function buildRemovalReceipts(
   pending: PendingRemovalV2,
   existingReferencesReceipt: SkillReferencesReceipt | undefined,
-): Promise<void> {
-  if (existingReferencesReceipt || pending.referencesMaxBytes !== undefined) {
-    const nextReferencesReceipt: SkillReferencesReceipt = {
-      schemaVersion: 1,
-      transactionId: pending.transactionId,
-      targetPath: pending.targetPath,
-      ...(pending.resolvedTargetPath !== undefined
-        ? { resolvedTargetPath: pending.resolvedTargetPath }
-        : {}),
-      installed: false,
-      referenceMaxBytes:
-        existingReferencesReceipt?.referenceMaxBytes ??
-        pending.referencesMaxBytes ??
-        46_080,
-      files: existingReferencesReceipt?.files ?? [],
-    }
-    await atomicPrivateWrite(
-      destination.referencesReceiptPath,
-      nextReferencesReceipt,
-      CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
-    )
-  }
+): {
+  nextSkillReceipt: SkillReceiptRecord
+  nextReferencesReceipt: SkillReferencesReceipt | undefined
+} {
+  const nextReferencesReceipt: SkillReferencesReceipt | undefined =
+    pending.referencesMaxBytes !== undefined &&
+    existingReferencesReceipt?.installed
+      ? {
+          schemaVersion: 1,
+          transactionId: pending.transactionId,
+          targetPath: pending.targetPath,
+          ...(pending.resolvedTargetPath !== undefined
+            ? { resolvedTargetPath: pending.resolvedTargetPath }
+            : {}),
+          installed: false,
+          referenceMaxBytes: existingReferencesReceipt.referenceMaxBytes,
+          files: existingReferencesReceipt.files,
+        }
+      : undefined
   const nextSkillReceipt: SkillReceiptRecord = {
     schemaVersion: 1,
     targetPath: pending.targetPath,
@@ -771,6 +869,28 @@ export async function commitRemovalReceipts(
     ...pending.owner,
     installed: false,
     transactionId: pending.transactionId,
+  }
+  return { nextSkillReceipt, nextReferencesReceipt }
+}
+
+/**
+ * Writes `installed: false` to both `references-receipt.json` (only when active in this removal) and `receipt.json` with `pending.transactionId` for a verified removal transaction.
+ */
+export async function commitRemovalReceipts(
+  destination: TransactionDestination,
+  pending: PendingRemovalV2,
+  existingReferencesReceipt: SkillReferencesReceipt | undefined,
+): Promise<void> {
+  const { nextSkillReceipt, nextReferencesReceipt } = buildRemovalReceipts(
+    pending,
+    existingReferencesReceipt,
+  )
+  if (nextReferencesReceipt) {
+    await atomicPrivateWrite(
+      destination.referencesReceiptPath,
+      nextReferencesReceipt,
+      CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
+    )
   }
   await atomicPrivateWrite(
     destination.receiptPath,

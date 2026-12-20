@@ -4,10 +4,12 @@ import { join } from 'node:path'
 import { CURSOR_SKILL_RECEIPT_LIMIT_BYTES } from '../constants'
 
 import { atomicPrivateWrite } from './atomicPrivateWrite'
+import { describeUnopenedMovedFile } from './describeUnopenedMovedFile'
 import { isSameFileId } from './isSameFileId'
 import {
   assertJournalReferencesDirectory,
   boundedReadLimitFor,
+  buildRemovalReceipts,
   commitRemovalReceipts,
   compactOwnerMetaOf,
   matchesOwnedBoundedFile,
@@ -35,6 +37,8 @@ import {
   type SkillReferencesReceipt,
 } from './skillReferenceRecords'
 import { startOverBy } from './startOverBy'
+import { systemErrorCode } from './systemErrorCode'
+import { unopenedFileCode } from './unopenedFileCode'
 
 /** Verified present owned file slated for removal. */
 type PlannedRemovalTarget = {
@@ -185,7 +189,7 @@ export async function finishMissingRemovalV2(params: {
   }
   await removeEmptyManagedSkillFolders(
     destination.workingDirectory,
-    Boolean(referencesReceipt),
+    Boolean(referencesReceipt?.installed),
     runtime,
   )
   return {
@@ -236,19 +240,11 @@ async function restoreOneDisplacedRemovalOp(params: {
   pending: PendingRemovalV2
   destination: TransactionDestination
   commandToRunAgain: string
-  wayOut: string
   runtime: SkillTransactionRuntime
   unresolved: UnresolvedRollbackItem[]
 }): Promise<void> {
-  const {
-    op,
-    pending,
-    destination,
-    commandToRunAgain,
-    wayOut,
-    runtime,
-    unresolved,
-  } = params
+  const { op, pending, destination, commandToRunAgain, runtime, unresolved } =
+    params
   const livePath = resolveManagedFilePath(destination.workingDirectory, op.path)
   const displacedPath = resolveDisplacedPath(
     destination.workingDirectory,
@@ -276,12 +272,18 @@ async function restoreOneDisplacedRemovalOp(params: {
       runtime,
     )
   } catch (error) {
+    if (!unopenedFileCode(error)) throw error
     unresolved.push({
       kind: 'unopened',
       relativePath: op.path,
       livePath,
       displacedPath,
-      reason: `Could not verify ${displacedPath} while undoing removal.${wayOut}`,
+      reason: describeUnopenedMovedFile(
+        `The ${runtime.hostLabel} skill`,
+        livePath,
+        displacedPath,
+        commandToRunAgain,
+      ),
       cause: error,
     })
     return
@@ -294,7 +296,6 @@ async function restoreOneDisplacedRemovalOp(params: {
       retiredPath,
       op.owner,
       limit,
-      wayOut,
       commandToRunAgain,
       runtime,
     )
@@ -335,14 +336,12 @@ async function restoreDisplacedRemovalOperations(
   runtime: SkillTransactionRuntime,
 ): Promise<UnresolvedRollbackItem[]> {
   const unresolved: UnresolvedRollbackItem[] = []
-  const wayOut = startOverBy(destination.removalPath, commandToRunAgain)
   for (const op of [...operations].reverse()) {
     await restoreOneDisplacedRemovalOp({
       op,
       pending,
       destination,
       commandToRunAgain,
-      wayOut,
       runtime,
       unresolved,
     })
@@ -366,6 +365,8 @@ function unresolvedRemovalError(
     )
   if (unresolved.length === 1 && first.kind === 'unopened')
     return new Error(first.reason, { cause: first.cause })
+  if (unresolved.length === 1 && first.kind === 'retire-failed')
+    return new Error(`${first.reason}${wayOut}`, { cause: first.cause })
   if (unresolved.length === 1 && first.kind === 'refused-link')
     return first.code
       ? new Error(
@@ -570,11 +571,12 @@ export async function recoverRemovalTransactionV2(
     (referencesReceipt?.transactionId === pending.transactionId &&
       !referencesReceipt.installed)
   if (isCommitted) {
-    if (
-      skillReceipt?.transactionId !== pending.transactionId ||
-      (referencesReceipt &&
-        referencesReceipt.transactionId !== pending.transactionId)
+    const needsRefsWrite = Boolean(
+      pending.referencesMaxBytes !== undefined &&
+      referencesReceipt?.installed &&
+      referencesReceipt.transactionId !== pending.transactionId,
     )
+    if (skillReceipt?.transactionId !== pending.transactionId || needsRefsWrite)
       await commitRemovalReceipts(destination, pending, referencesReceipt)
     return finishCompletedRemovalCleanup(
       pending,
@@ -611,7 +613,43 @@ function removalOwnerMeta(
   }
 }
 
-/** Displaces each removal target and rolls back every displacement if any target changed between check and rename. */
+/** Rolls back already-displaced removal files and throws either the preserved-recovery error or `primaryError` after unlinking `removal.json`. */
+async function abortDisplacedRemoval(params: {
+  displacedSoFar: readonly RemovalFileOperation[]
+  pending: PendingRemovalV2
+  destination: TransactionDestination
+  errorPrefix: string
+  primaryError: Error
+  runtime: SkillTransactionRuntime
+}): Promise<never> {
+  const {
+    displacedSoFar,
+    pending,
+    destination,
+    errorPrefix,
+    primaryError,
+    runtime,
+  } = params
+  const unresolved = await restoreDisplacedRemovalOperations(
+    displacedSoFar,
+    pending,
+    destination,
+    runtime.removalCommand,
+    runtime,
+  )
+  if (unresolved.length > 0)
+    throw unresolvedRemovalError(
+      errorPrefix,
+      unresolved,
+      destination.removalPath,
+      runtime.removalCommand,
+      runtime.hostLabel,
+    )
+  await runtime.fs.unlink(destination.removalPath)
+  throw primaryError
+}
+
+/** Displaces each removal target and rolls back every displacement if any `rename` fails or a target changed between check and rename. */
 async function displaceRemovalTargets(
   pending: PendingRemovalV2,
   destination: TransactionDestination,
@@ -632,7 +670,26 @@ async function displaceRemovalTargets(
       op.path,
       op.displacedName,
     )
-    await runtime.fs.rename(livePath, displacedPath)
+    try {
+      await runtime.fs.rename(livePath, displacedPath)
+    } catch (error) {
+      const primaryError =
+        systemErrorCode(error) === 'ENOENT'
+          ? new Error(runtime.describeSkillChangedDuringRemoval(logicalPath), {
+              cause: error,
+            })
+          : error instanceof Error
+            ? error
+            : new Error(String(error))
+      await abortDisplacedRemoval({
+        displacedSoFar,
+        pending,
+        destination,
+        errorPrefix: `${runtime.hostLabel} skill removal failed at ${logicalPath} and could not restore all displaced files; Codebook preserved its recovery record`,
+        primaryError,
+        runtime,
+      })
+    }
     displacedSoFar.push(op)
     const limit = boundedReadLimitFor(
       op.path,
@@ -641,24 +698,39 @@ async function displaceRemovalTargets(
     )
     if (await matchesOwnedBoundedFile(displacedPath, op.owner, limit, runtime))
       continue
-    const unresolved = await restoreDisplacedRemovalOperations(
+    await abortDisplacedRemoval({
       displacedSoFar,
       pending,
       destination,
-      runtime.removalCommand,
+      errorPrefix: `${runtime.hostLabel} skill changed during interrupted removal: ${logicalPath}. Codebook preserved it and its recovery record`,
+      primaryError: new Error(
+        runtime.describeSkillChangedDuringRemoval(logicalPath),
+      ),
       runtime,
-    )
-    if (unresolved.length > 0)
-      throw unresolvedRemovalError(
-        `${runtime.hostLabel} skill changed during interrupted removal: ${logicalPath}. Codebook preserved it and its recovery record`,
-        unresolved,
-        destination.removalPath,
-        runtime.removalCommand,
-        runtime.hostLabel,
-      )
-    await runtime.fs.unlink(destination.removalPath)
-    throw new Error(runtime.describeSkillChangedDuringRemoval(logicalPath))
+    })
   }
+}
+
+/** Pre-checks serialized sizes of `removal.json` and the committed removal receipts before displacing any live file. */
+function assertRemovalRecordsFitLimit(
+  pending: PendingRemovalV2,
+  referencesReceipt: SkillReferencesReceipt | undefined,
+): void {
+  const { nextSkillReceipt, nextReferencesReceipt } = buildRemovalReceipts(
+    pending,
+    referencesReceipt,
+  )
+  const records: unknown[] = [pending, nextSkillReceipt]
+  if (nextReferencesReceipt) records.push(nextReferencesReceipt)
+  if (
+    records.some(
+      (record) =>
+        serializedRecordBytes(record) > CURSOR_SKILL_RECEIPT_LIMIT_BYTES,
+    )
+  )
+    throw new Error(
+      `Storage limit exceeded (${CURSOR_SKILL_RECEIPT_LIMIT_BYTES} bytes); existing data was retained.`,
+    )
 }
 
 /**
@@ -715,15 +787,12 @@ export async function executeRemovalTransactionV2(params: {
       referencesReceipt,
       runtime.extensionVersion,
     ),
-    ...(referencesReceipt
+    ...(referencesReceipt?.installed
       ? { referencesMaxBytes: referencesReceipt.referenceMaxBytes }
       : {}),
     operations,
   }
-  if (serializedRecordBytes(pending) > CURSOR_SKILL_RECEIPT_LIMIT_BYTES)
-    throw new Error(
-      `Storage limit exceeded (${CURSOR_SKILL_RECEIPT_LIMIT_BYTES} bytes); existing data was retained.`,
-    )
+  assertRemovalRecordsFitLimit(pending, referencesReceipt)
   await atomicPrivateWrite(
     destination.removalPath,
     pending,

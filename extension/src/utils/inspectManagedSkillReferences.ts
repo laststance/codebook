@@ -25,9 +25,13 @@ type PackagedReferenceDigest = {
   sha256: string
 }
 
-/** How the deployed sibling references stand relative to `references-receipt.json` and this installation. */
-type ManagedReferencesState =
-  'missing-receipt' | 'current' | 'outdated' | 'newer' | 'changed'
+/** How the deployed sibling references stand relative to `references-receipt.json` and this installation, carrying the affected logical path on `'changed'`. */
+export type ManagedReferencesState =
+  | { kind: 'missing-receipt' }
+  | { kind: 'current' }
+  | { kind: 'outdated' }
+  | { kind: 'newer' }
+  | { kind: 'changed'; path: string }
 
 /** Minimal filesystem and error-wording callbacks supplied by `cursorSkillDeployment` so every open flows through `lookAtSkillFile`. */
 type ReferenceInspectionRuntime = {
@@ -153,7 +157,7 @@ function doDeployedReferencesMatchPackaged(
  * @example
  * await inspectManagedSkillReferences(workingDir, logicalDir, refsReceipt, packagedRefs, false, runtime)
  */
-/** Checks every deployed reference file in `referencesReceipt`, flagging whether any newer >1 MiB file went unhashed. */
+/** Checks every deployed reference file in `referencesReceipt`, flagging the affected logical path on `'changed'` and whether any newer >1 MiB file went unhashed. */
 async function verifyDeployedReferenceFiles(
   workingDirectory: string,
   logicalDirectory: string,
@@ -161,9 +165,14 @@ async function verifyDeployedReferenceFiles(
   packagedByPath: ReadonlyMap<string, string>,
   isNewerInstallation: boolean,
   runtime: ReferenceInspectionRuntime,
-): Promise<'changed' | 'all-verified' | 'has-unhashed'> {
+): Promise<
+  | { kind: 'changed'; path: string }
+  | { kind: 'all-verified' }
+  | { kind: 'has-unhashed' }
+> {
   let anyUnhashed = false
   for (const entry of referencesReceipt.files) {
+    const logicalPath = resolveManagedFilePath(logicalDirectory, entry.path)
     const verdict = await checkDeployedReference(
       entry,
       workingDirectory,
@@ -172,14 +181,15 @@ async function verifyDeployedReferenceFiles(
       isNewerInstallation,
       runtime,
     )
-    if (verdict === 'changed') return 'changed'
+    if (verdict === 'changed') return { kind: 'changed', path: logicalPath }
     if (verdict === 'unhashed-within-newer-limit') {
       // A >1 MiB file cannot match this installation's <=46,080-byte packaged reference digest.
-      if (packagedByPath.get(entry.path) === entry.sha256) return 'changed'
+      if (packagedByPath.get(entry.path) === entry.sha256)
+        return { kind: 'changed', path: logicalPath }
       anyUnhashed = true
     }
   }
-  return anyUnhashed ? 'has-unhashed' : 'all-verified'
+  return anyUnhashed ? { kind: 'has-unhashed' } : { kind: 'all-verified' }
 }
 
 export async function inspectManagedSkillReferences(
@@ -188,15 +198,19 @@ export async function inspectManagedSkillReferences(
   referencesReceipt: SkillReferencesReceipt | undefined,
   packagedReferences: readonly PackagedReferenceDigest[],
   isNewerInstallation: boolean,
+  expectsReferencesReceipt: boolean,
   runtime: ReferenceInspectionRuntime,
 ): Promise<ManagedReferencesState> {
-  if (!referencesReceipt?.installed)
-    return isNewerInstallation ? 'newer' : 'missing-receipt'
+  const logicalRefsDir = join(logicalDirectory, 'references')
+  if (!referencesReceipt?.installed) {
+    if (expectsReferencesReceipt)
+      return { kind: 'changed', path: logicalRefsDir }
+    return isNewerInstallation ? { kind: 'newer' } : { kind: 'missing-receipt' }
+  }
   if (referencesReceipt.files.length > 0) {
     const physicalRefsDir = join(workingDirectory, 'references')
-    const logicalRefsDir = join(logicalDirectory, 'references')
     const dirStatus = await runtime.inspectedPath(physicalRefsDir)
-    if (!dirStatus) return 'changed'
+    if (!dirStatus) return { kind: 'changed', path: logicalRefsDir }
     await runtime.assertReferencesDirectory(
       physicalRefsDir,
       logicalRefsDir,
@@ -214,14 +228,14 @@ export async function inspectManagedSkillReferences(
     isNewerInstallation,
     runtime,
   )
-  if (filesVerdict === 'changed') return 'changed'
+  if (filesVerdict.kind === 'changed') return filesVerdict
   if (
-    filesVerdict === 'all-verified' &&
+    filesVerdict.kind === 'all-verified' &&
     doDeployedReferencesMatchPackaged(
       referencesReceipt.files,
       packagedReferences,
     )
   )
-    return 'current'
-  return isNewerInstallation ? 'newer' : 'outdated'
+    return { kind: 'current' }
+  return isNewerInstallation ? { kind: 'newer' } : { kind: 'outdated' }
 }

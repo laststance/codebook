@@ -4936,7 +4936,7 @@ export function activate(
   ): Promise<WikiChatStart | undefined> => {
     const managedSkillDocumentPaths =
       await verifiedManagedSkillWikiDocumentPaths(
-        isCursorHost ? 'cursor' : 'claude',
+        'claude',
         context.globalStorageUri.fsPath,
         undefined,
         skillDeploymentOptions(),

@@ -763,22 +763,18 @@ test('recovers interrupted multi-file removal before and after commit and writes
     )
     let displacements = 0
     const mod = await loadSkillDeployment({
-      fs: {
-        async rename(oldPath, newPath) {
-          if (basename(String(newPath)).startsWith('.codebook-displaced-')) {
-            displacements += 1
-            if (displacements === 3)
-              throw Object.assign(new Error('crash on 3rd removal displace'), {
-                code: 'EIO',
-              })
-          }
-          return fileSystem.rename(oldPath, newPath)
+      fs: crashableFs({
+        onRename: (_oldPath, newPath) => {
+          if (!basename(newPath).startsWith('.codebook-displaced-'))
+            return false
+          displacements += 1
+          return displacements === 3
         },
-      },
+      }),
     })
     await assert.rejects(
       mod.removeManagedCursorSkill(paths.storageRoot, paths.homeRoot),
-      /crash on 3rd removal displace/,
+      /SIMULATED_SIGKILL/,
     )
     assert.equal(
       JSON.parse(
@@ -1248,17 +1244,65 @@ test('keeps serialized v2 records within 16,384 bytes for 2,800- and 3,900-byte 
     '# Updated deepwiki\n',
     'utf8',
   )
-  // Compute a dynamic cap between this tmpdir's PendingRemovalV2 (~1,750B + targetPath + publisherPath) and a 4-replace PendingSkillV2 (~2,550B + targetPath + 2*publisherPath) so the test is deterministic on Linux /tmp, macOS, and Windows.
-  const removalSizeEstimate =
-    1_900 +
-    Buffer.byteLength(paths.cursorTargetPath) +
-    Buffer.byteLength(paths.publisherPath)
-  const updateSizeEstimate =
-    2_600 +
-    Buffer.byteLength(paths.cursorTargetPath) +
-    2 * Buffer.byteLength(paths.publisherPath)
+  // Compute exact serialized byte sizes of this platform's PendingRemovalV2 and 4-replace PendingSkillV2 (including Windows JSON backslash escaping) so the midpoint cap is deterministic on macOS, Linux, and Windows.
+  const probeOwner = {
+    skillSha256: fakeSha,
+    skillVersion: '1.1.5',
+    extensionVersion: '0.2.188',
+    installed: true,
+    device: '16777233',
+    inode: '900100200300400501',
+    transactionId: '00000000-2222-4333-8444-555555555555',
+    publisherPath: paths.publisherPath,
+    referencePaths: [...REFERENCE_FILES],
+    referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+  }
+  const removalProbe: PendingRemovalV2 = {
+    schemaVersion: 2,
+    transactionId: '22222222-2222-4333-8444-555555555555',
+    targetPath: paths.cursorTargetPath,
+    sameVolume: true,
+    owner: probeOwner,
+    referencesMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+    operations: [SKILL_ENTRY_RELATIVE_PATH, ...REFERENCE_FILES].map(
+      (path, index) => ({
+        path,
+        displacedName: `.codebook-displaced-00000000-0000-4000-8000-00000000000${index}.tmp`,
+        retiredName: `retired-00000000-0000-4000-8000-00000000000${index}.ref.md`,
+        owner: fakeId,
+      }),
+    ),
+  }
+  const updateProbe: PendingSkillV2 = {
+    schemaVersion: 2,
+    transactionId: '11111111-2222-4333-8444-555555555555',
+    targetPath: paths.cursorTargetPath,
+    sameVolume: true,
+    createdSkillDir: false,
+    createdReferencesDir: false,
+    skillVersion: '1.1.6',
+    extensionVersion: '0.2.188',
+    publisherPath: paths.publisherPath,
+    referencePaths: [...REFERENCE_FILES],
+    referenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+    previousSkill: probeOwner,
+    previousReferencesTransactionId: '00000000-2222-4333-8444-555555555555',
+    previousReferenceMaxBytes: SKILL_REFERENCE_MAX_BYTES,
+    operations: [SKILL_ENTRY_RELATIVE_PATH, ...REFERENCE_FILES].map(
+      (path, index) => ({
+        kind: 'replace' as const,
+        path,
+        stagedName: `.codebook-stage-00000000-0000-4000-8000-00000000000${index}.tmp`,
+        displacedName: `.codebook-displaced-00000000-0000-4000-8000-00000000000${index}.tmp`,
+        retiredName: `retired-00000000-0000-4000-8000-00000000000${index}.ref.md`,
+        previous: fakeId,
+        next: fakeId,
+      }),
+    ),
+  }
   const tightenedLimit = Math.floor(
-    (removalSizeEstimate + updateSizeEstimate) / 2,
+    (serializedRecordBytes(removalProbe) + serializedRecordBytes(updateProbe)) /
+      2,
   )
   const tightenedMod = await loadSkillDeployment({
     constants: { CURSOR_SKILL_RECEIPT_LIMIT_BYTES: tightenedLimit },
@@ -1857,6 +1901,221 @@ test('enforces OCR hardening across partial-publication race, recovery symlink c
     await assert.rejects(
       deployCursorSkill(paths.extensionPath, paths.storageRoot, paths.homeRoot),
       /non-directory skill path|That path is a link/,
+    )
+  }
+})
+
+// Value: protects=Pass 1 review fixes: cross-profile unowned setup never deletes the owning profile's active reference stage, displaceRemovalTargets rolls back SKILL.md on rename failure, deleted receipt.json + pre-commit crash with stale references-receipt.json recovers cleanly, newer multi-file install refuses reconnect when references-receipt.json is deleted, reconnect refusal names the exact changed reference path, and previousReferenceMaxBytes allows replacing an unchanged 48,000B reference; fails_when=any of these invariants regresses; why_new=Cycle 0189 /gstack-ship Pass 1 fixes; seam=real filesystem + loadModule
+test('enforces ship Pass 1 hardening across cross-profile stages, removal rename rollback, deleted-receipt crash recovery, newer missing references-receipt, reconnect reference path naming, and prior reference size limit', async (context) => {
+  // 1. Unowned second profile running setup mid-update must NOT delete the owning profile's active reference stage
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const secondStorage = join(paths.root, 'second-storage')
+    await mkdir(secondStorage, { recursive: true })
+    await writeFile(
+      join(paths.sourceDirectory, 'references', 'deepwiki.md'),
+      '# Updated deepwiki for cross-profile test\n',
+      'utf8',
+    )
+    let intercepted = false
+    const deepwikiLivePath = join(
+      paths.cursorSkillDir,
+      'references',
+      'deepwiki.md',
+    )
+    const mod = await loadSkillDeployment({
+      fs: {
+        async link(existingPath, newPath): Promise<void> {
+          if (!intercepted && String(newPath) === deepwikiLivePath) {
+            intercepted = true
+            await assert.rejects(
+              deployCursorSkill(
+                paths.extensionPath,
+                secondStorage,
+                paths.homeRoot,
+              ),
+              /already exists/,
+            )
+            // First profile's active stage MUST still exist!
+            assert.ok(await lstat(existingPath))
+          }
+          return fileSystem.link(existingPath, newPath)
+        },
+      },
+    })
+    assert.equal(
+      (
+        await mod.deployCursorSkill(
+          paths.extensionPath,
+          paths.storageRoot,
+          paths.homeRoot,
+        )
+      ).status,
+      'updated',
+    )
+  }
+
+  // 2. displaceRemovalTargets rolls back already-displaced SKILL.md when renaming a subsequent reference fails
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    let failRefRename = true
+    const mod = await loadSkillDeployment({
+      fs: {
+        async rename(oldPath, newPath): Promise<void> {
+          if (failRefRename && String(oldPath).includes('references')) {
+            failRefRename = false
+            throw Object.assign(new Error('permission denied on references'), {
+              code: 'EACCES',
+            })
+          }
+          return fileSystem.rename(oldPath, newPath)
+        },
+      },
+    })
+    await assert.rejects(
+      mod.removeManagedCursorSkill(paths.storageRoot, paths.homeRoot),
+      /permission denied on references|could not be opened/i,
+    )
+    // SKILL.md MUST have been restored in-process and removal.json cleaned up!
+    assert.equal(
+      await readFile(paths.cursorTargetPath, 'utf8'),
+      paths.initialCopy,
+    )
+    await assert.rejects(lstat(join(paths.cursorStorageDir, 'removal.json')), {
+      code: 'ENOENT',
+    })
+  }
+
+  // 3. Deleted receipt.json + pre-commit crash with stale references-receipt.json recovers cleanly instead of deadlocking
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    await unlink(join(paths.cursorStorageDir, 'receipt.json'))
+    await rm(paths.cursorSkillDir, { recursive: true, force: true })
+    const mod = await loadSkillDeployment({
+      fs: crashableFs({
+        onLink: (_existing, newPath) => basename(newPath) === 'deepwiki.md',
+      }),
+    })
+    await assert.rejects(
+      mod.deployCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /SIMULATED_SIGKILL/,
+    )
+    // Recovery MUST roll back cleanly (ignoring stale pre-reset references-receipt.json) and complete install!
+    const installed = await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(installed.status, 'installed')
+    await assert.rejects(lstat(join(paths.cursorStorageDir, 'pending.json')), {
+      code: 'ENOENT',
+    })
+  }
+
+  // 4. Newer multi-file install (with transactionId) refuses reconnect when references-receipt.json is deleted, and reconnect refusal names the exact changed reference path
+  {
+    const paths = await createFixture(context)
+    const newerMod = await loadSkillDeployment({
+      constants: { EXTENSION_VERSION: '9.9.9' },
+    })
+    await newerMod.deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    // Deleting only references/deepwiki.md must name deepwiki.md (not SKILL.md) in the reconnect refusal!
+    const deepwikiPath = join(paths.cursorSkillDir, 'references', 'deepwiki.md')
+    await unlink(deepwikiPath)
+    const missingRefError = await verifyManagedCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    ).then(
+      () => 'unexpected-success',
+      (error: unknown) => thrownMessage(error),
+    )
+    assert.match(missingRefError, /references[\\/]deepwiki\.md/)
+
+    // Deleting references-receipt.json on a newer multi-file install must ALSO refuse reconnect (never return 'current')!
+    await unlink(join(paths.cursorStorageDir, REFERENCES_RECEIPT_FILENAME))
+    await assert.rejects(
+      verifyManagedCursorSkill(
+        paths.extensionPath,
+        paths.storageRoot,
+        paths.homeRoot,
+      ),
+      /references/,
+    )
+  }
+
+  // 5. previousReferenceMaxBytes allows replacing an unchanged 48,000-byte reference previously recorded with a 50,000-byte limit
+  {
+    const paths = await createFixture(context)
+    await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    const deployedDeepwiki = join(
+      paths.cursorSkillDir,
+      'references',
+      'deepwiki.md',
+    )
+    const largePrior = Buffer.alloc(48_000, 0x78)
+    await writeFile(deployedDeepwiki, largePrior)
+    const largeStat = await lstat(deployedDeepwiki, { bigint: true })
+    const refsReceiptPath = join(
+      paths.cursorStorageDir,
+      REFERENCES_RECEIPT_FILENAME,
+    )
+    const refsReceipt = JSON.parse(await readFile(refsReceiptPath, 'utf8'))
+    refsReceipt.referenceMaxBytes = 50_000
+    refsReceipt.files = refsReceipt.files.map(
+      (entry: {
+        path: string
+        sha256: string
+        device: string
+        inode: string
+      }) =>
+        entry.path === 'references/deepwiki.md'
+          ? {
+              ...entry,
+              sha256: sha256(largePrior),
+              device: largeStat.dev.toString(),
+              inode: largeStat.ino.toString(),
+            }
+          : entry,
+    )
+    await writeFile(refsReceiptPath, JSON.stringify(refsReceipt), 'utf8')
+    // Running setup must cleanly replace the 48,000B reference with the incoming 46,080B-capped reference (not misclassify it as edited!)
+    const updated = await deployCursorSkill(
+      paths.extensionPath,
+      paths.storageRoot,
+      paths.homeRoot,
+    )
+    assert.equal(updated.status, 'updated')
+    assert.deepEqual(
+      await readFile(deployedDeepwiki),
+      await readFile(join(paths.sourceDirectory, 'references', 'deepwiki.md')),
     )
   }
 })

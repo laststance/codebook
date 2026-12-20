@@ -114,6 +114,7 @@ export type PendingSkillV2 = {
   referenceMaxBytes: number
   previousSkill?: CompactSkillOwnerMeta
   previousReferencesTransactionId?: string
+  previousReferenceMaxBytes?: number
   operations: readonly SetupFileOperation[]
 }
 
@@ -611,10 +612,12 @@ function parsePendingV2PreviousFields(
 ): {
   previousSkill?: CompactSkillOwnerMeta
   previousReferencesTransactionId?: string
+  previousReferenceMaxBytes?: number
 } {
   const result: {
     previousSkill?: CompactSkillOwnerMeta
     previousReferencesTransactionId?: string
+    previousReferenceMaxBytes?: number
   } = {}
   if (value.previousSkill !== undefined) {
     const parsed = parseCompactSkillOwnerMeta(value.previousSkill)
@@ -626,6 +629,11 @@ function parsePendingV2PreviousFields(
       failInvalidRecord(context)
     result.previousReferencesTransactionId =
       value.previousReferencesTransactionId
+  }
+  if (value.previousReferenceMaxBytes !== undefined) {
+    if (!isPositiveByteLimit(value.previousReferenceMaxBytes))
+      failInvalidRecord(context)
+    result.previousReferenceMaxBytes = value.previousReferenceMaxBytes
   }
   return result
 }
