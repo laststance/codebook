@@ -18,6 +18,10 @@ import type { ConfiguredRuntimeView } from '../runtime'
  * withSetupDeadlineSideEffects(new StudyError('RUNTIME_FAILED', 'Repository setup deadline exceeded'), { readinessRequest: { state: 'closed', sentAtMs: 12.5, status: 200 } }).details
  * // => { sideEffects: 'unknown', readinessRequest: { state: 'closed', sentAtMs: 12.5, status: 200 } }
  */
+/** Recovery text for a `VITE_SETUP_DEADLINE` after a standalone custom Vite readiness request was sent, suppressing automatic retry advice while custom middleware side effects remain unknown. */
+const VITE_CUSTOM_SETUP_DEADLINE_RECOVERY =
+  "Codebook's own readiness request for the entry path reached the custom Vite server before this deadline, so details.sideEffects is unknown, not none (details.readinessRequest holds the HTTP status, or outcome timeout when the deadline came before an answer). Ask the learner before any new start, and never start again unasked. Check resourcesReleased and cleanupError in the run resource to confirm the owned server stopped. See codebook://help/repository-browser#VITE_SETUP_DEADLINE."
+
 export function withSetupDeadlineSideEffects(
   error: StudyError,
   run:
@@ -26,15 +30,20 @@ export function withSetupDeadlineSideEffects(
   const readinessRequest = run?.readinessRequest,
     isSetupDeadline =
       error.code === 'NEXT_SETUP_DEADLINE' ||
+      error.code === 'VITE_SETUP_DEADLINE' ||
       (error.code === 'RUNTIME_FAILED' &&
         error.causeDetail.startsWith(UNCODED_SETUP_DEADLINE_TEXT))
   // A deadline before the request was sent ran no server code of the entry, and any other failure keeps its own words.
   if (!readinessRequest || !isSetupDeadline) return error
+  const recovery =
+    error.code === 'VITE_SETUP_DEADLINE'
+      ? VITE_CUSTOM_SETUP_DEADLINE_RECOVERY
+      : `${SETUP_DEADLINE_AFTER_READINESS_RECOVERY} ${error.recoveryOverride ?? ERROR_RECOVERY[error.code]}`
   return new StudyError(
     error.code,
     error.message,
     error.causeDetail,
-    `${SETUP_DEADLINE_AFTER_READINESS_RECOVERY} ${error.recoveryOverride ?? ERROR_RECOVERY[error.code]}`,
+    recovery,
     undefined,
     {
       ...error.details,

@@ -35,6 +35,7 @@ const REGEX_PRECEDING_CHARS = new Set([
 const REGEX_PRECEDING_WORDS = new Set([
   'await',
   'case',
+  'debugger',
   'default',
   'delete',
   'do',

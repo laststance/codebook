@@ -3,6 +3,7 @@ import { extname } from 'node:path'
 import { VITE_RAW_JS_EXTENSIONS } from '../constants'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 
+import { verifySvelteStyleHmrMatch } from './svelteStyleHmrMatch'
 import {
   isVerifiedIdentityMappings,
   stripTrailingInlineSourceMap,
@@ -14,6 +15,7 @@ import type { ViteImportRewriteVerifier } from './viteModuleTransformEvidence'
 type ViteServedSourceMatchResult =
   | { kind: 'exact' }
   | { kind: 'verified-import-rewrite' }
+  | { kind: 'verified-svelte-hmr' }
   | {
       kind: 'mismatch'
       reason: 'citation-line-shifted' | 'unverified-transform'
@@ -39,6 +41,8 @@ type ViteServedSourceMatchRequest = Readonly<{
   citationRange: { startLine: number; endLine: number }
   /** Launcher IPC verifier; absent when fallback is ineligible (packed libraries or built modules mapping another file). */
   verifyImportRewrite?: ViteImportRewriteVerifier
+  /** True only for direct unpacked `.svelte` modules eligible for `@sveltejs/vite-plugin-svelte` dev `<style>` HMR matching (never for packed or built modules). */
+  allowSvelteHmr?: boolean
 }>
 
 /**
@@ -56,6 +60,17 @@ export async function verifyViteServedSourceMatch(
   request: ViteServedSourceMatchRequest,
 ): Promise<ViteServedSourceMatchResult> {
   if (request.retained === request.sourceText) return { kind: 'exact' }
+  if (
+    request.allowSvelteHmr &&
+    extname(request.realPath).toLowerCase() === '.svelte'
+  ) {
+    return verifySvelteStyleHmrMatch({
+      retained: request.retained,
+      sourceText: request.sourceText,
+      realPath: request.realPath,
+      citationRange: request.citationRange,
+    })
+  }
   if (
     !request.verifyImportRewrite ||
     request.sourceCount !== 1 ||

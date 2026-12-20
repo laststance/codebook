@@ -339,12 +339,12 @@ test('refuses stop files outside the root, in node_modules or of a framework ext
   })
   await mkdir(join(root, 'node_modules/pkg'), { recursive: true })
   await writeFile(join(root, 'node_modules/pkg/index.js'), '')
-  await writeFile(join(root, 'App.vue'), '')
+  await writeFile(join(root, 'App.astro'), '')
   await writeFile(join(outside, 'secret.ts'), '')
   await symlink(join(outside, 'secret.ts'), join(root, 'linked.ts'))
   // Act
   const messages: string[] = []
-  for (const name of ['linked.ts', 'node_modules/pkg/index.js', 'App.vue'])
+  for (const name of ['linked.ts', 'node_modules/pkg/index.js', 'App.astro'])
     messages.push(
       await viteModuleUrl(root, name, 'http://127.0.0.1:3010').then(
         () => 'accepted',
@@ -357,7 +357,7 @@ test('refuses stop files outside the root, in node_modules or of a framework ext
     messages[1]!,
     /node_modules\/pkg\/index\.js is inside node_modules/,
   )
-  assert.match(messages[2]!, /App\.vue has the extension \.vue/)
+  assert.match(messages[2]!, /App\.astro has the extension \.astro/)
 })
 
 test('refuses a map that is not UTF-8 JSON with the coded seal failure instead of a raw parse error', async (context) => {

@@ -1,5 +1,9 @@
 import { declarationStatementEndLine } from './declarationStatementEndLine'
 import { declaredInspectionBindings } from './declaredInspectionBindings'
+import {
+  extractScriptBlockLines,
+  type SfcStopRegion,
+} from './runtimeComponentScriptRange'
 
 /** A declaration the hint found: its line and the binding it declares. */
 interface FoundDeclaration {
@@ -31,16 +35,27 @@ export function selfDeclaredInspectionHint(
   inspectionPath: string,
   citationEndLine = line,
   declaredLine = line,
+  sfcRegion?: SfcStopRegion,
 ): string {
-  const lines = source.split(/\r\n?|\n/)
+  // Template lines in a `.svelte` / `.vue` SFC are markup, not JS `const`/`let` declarations.
+  if (sfcRegion?.kind === 'template') return ''
+  const rawLines = source.split(/\r\n?|\n/)
+  const lines =
+    sfcRegion?.kind === 'script'
+      ? extractScriptBlockLines(rawLines, sfcRegion.block)
+      : rawLines
+  const effectiveEndLine =
+    sfcRegion?.kind === 'script'
+      ? Math.min(citationEndLine, sfcRegion.block.endLine)
+      : citationEndLine
   const declaration = firstDeclaringLine(
     lines,
     Math.min(declaredLine, line),
-    citationEndLine,
+    effectiveEndLine,
     inspectionPath,
   )
   if (!declaration) return ''
-  return hintSentence(lines, line, declaration, citationEndLine)
+  return hintSentence(lines, line, declaration, effectiveEndLine)
 }
 
 /**

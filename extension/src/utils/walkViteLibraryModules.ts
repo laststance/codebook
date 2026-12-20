@@ -14,6 +14,7 @@ import type {
 } from '../viteLauncherProtocol'
 
 import { isInsideFolder } from './isInsideFolder'
+import { isVirtualSfcStyleRequest } from './sfcServedModuleUrl'
 import { viteModuleIdentityKey } from './viteModuleIdentityKey'
 
 /** The part of Vite's module node the walk reads (`EnvironmentModuleNode`). */
@@ -94,7 +95,8 @@ async function realPathOrSelf(path: string): Promise<string> {
 function isUntouchedViteUrl(url: string): boolean {
   return (
     url.includes(VITE_OPTIMIZED_DEPS_PATH_SEGMENT) ||
-    VITE_CLIENT_HELPER_URL_PREFIXES.some((prefix) => url.startsWith(prefix))
+    VITE_CLIENT_HELPER_URL_PREFIXES.some((prefix) => url.startsWith(prefix)) ||
+    isVirtualSfcStyleRequest(url)
   )
 }
 

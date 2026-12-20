@@ -153,8 +153,9 @@ const VITE_SETUP_BROWSER_STATE_BY_STEP: Record<ViteSetupStep, string> = {
 export function viteSetupDeadlineText(
   step: ViteSetupStep,
   limitMs: number,
+  afterReadinessRequest = false,
 ): string {
-  return `VITE_SETUP_DEADLINE: ${viteSetupDeadlineSentence(step, limitMs)}`
+  return `VITE_SETUP_DEADLINE: ${viteSetupDeadlineSentence(step, limitMs, afterReadinessRequest)}`
 }
 
 /**
@@ -163,6 +164,7 @@ export function viteSetupDeadlineText(
  * Why it exists: a coded refusal ({@link viteRefusal}) takes the sentence alone, and {@link viteSetupDeadlineText} leads the same sentence with its code, so neither cuts a prefix off the other. Called by {@link ConfiguredBrowserRun} when the optimizer wait outlasts the setup budget, and by {@link viteSetupDeadlineText}.
  * @param step - The setup step reached, one of {@link VITE_SETUP_STEPS}.
  * @param limitMs - The setup budget that expired.
+ * @param afterReadinessRequest - True when a custom Vite readiness request was already sent, suppressing automatic retry advice.
  * @returns The sentence that names the budget, the step and whether a browser was opened.
  * @example
  * viteSetupDeadlineSentence(VITE_SETUP_STEPS.sealingStops, 90_000) // => 'Repository setup deadline (90 s) exceeded while sealing the declared stops. …'
@@ -170,9 +172,13 @@ export function viteSetupDeadlineText(
 export function viteSetupDeadlineSentence(
   step: ViteSetupStep,
   limitMs: number,
+  afterReadinessRequest = false,
 ): string {
   const browserState = VITE_SETUP_BROWSER_STATE_BY_STEP[step]
-  return `Repository setup deadline (${Math.round(limitMs / MILLISECONDS_PER_SECOND)} s) exceeded while ${step}. First-run dependency pre-bundling can take long; the owned server was stopped and ${browserState}, so start again once (the dependency cache is warm then).`
+  const tail = afterReadinessRequest
+    ? `Codebook's readiness request for the entry path was already sent and ${browserState}; ask the learner before starting again (details.sideEffects is unknown).`
+    : `First-run dependency pre-bundling can take long; the owned server was stopped and ${browserState}, so start again once (the dependency cache is warm then).`
+  return `Repository setup deadline (${Math.round(limitMs / MILLISECONDS_PER_SECOND)} s) exceeded while ${step}. ${tail}`
 }
 
 /**

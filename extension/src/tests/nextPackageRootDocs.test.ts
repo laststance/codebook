@@ -187,7 +187,7 @@ test('API_VERSION is 1.25 and its 1.18 note names the packageRoot fields', async
       .split('\n')
       .find((line) => line.startsWith(' * 1.18 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.59')
+  assert.equal(API_VERSION, '1.60')
   for (const phrase of [
     '`packageRoot`',
     '`rootIsApp`',
@@ -207,7 +207,7 @@ test('the bundled skill 1.0.71 gates packageRoot on API 1.18 and never opens a n
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act / Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.5"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.6"\n'))
   for (const phrase of [
     'only when `codebook_status` reports API 1.18 or later',
     'refuses `packageRoot` as an unknown key',
@@ -228,7 +228,7 @@ test('the README replaces the nested-app limitation with the root-open entry', a
   // Act / Assert
   assert.equal(readme.includes('cannot run yet'), false)
   assert.ok(readme.includes('## Run a Next app below the repository root'))
-  assert.ok(readme.includes('**MCP API 1.59**'))
+  assert.ok(readme.includes('**MCP API 1.60**'))
   assert.ok(readme.includes('format 9 (`.study.v9.json`)'))
   assert.ok(
     readme.includes(

@@ -83,7 +83,10 @@ const SUPPORTED_FACTS: ViteFacts = {
   appType: 'spa',
 }
 
-/** Encodes a signed integer as a single VLQ field for constructing exact synthetic source maps in tests. */
+/**
+ * Encodes a signed integer as a single VLQ field for constructing exact synthetic source maps in tests.
+ * @example encodeVlq(0) // => 'A'
+ */
 function encodeVlq(value: number): string {
   const alphabet =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -98,13 +101,19 @@ function encodeVlq(value: number): string {
   return output
 }
 
-/** Normalizes an absolute POSIX or Windows filesystem path to Vite's `/@fs/...` served URL path spelling. */
+/**
+ * Normalizes an absolute POSIX or Windows filesystem path to Vite's `/@fs/...` served URL path spelling.
+ * @example viteFsUrlPath('/repo/src/a.js') // => '/@fs/repo/src/a.js'
+ */
 function viteFsUrlPath(filePath: string): string {
   const normalized = filePath.replaceAll('\\', '/')
   return normalized.startsWith('/') ? `/@fs${normalized}` : `/@fs/${normalized}`
 }
 
-/** Builds a real 1:1 identity VLQ `mappings` string (with optional boundary columns per line) matching Vite's synthetic map format. */
+/**
+ * Builds a real 1:1 identity VLQ `mappings` string (with optional boundary columns per line) matching Vite's synthetic map format.
+ * @example buildIdentityMappings(['const a = 1']) // => 'AAAA'
+ */
 function buildIdentityMappings(
   lines: readonly string[],
   boundaryColumns: readonly (readonly number[])[] = [],
@@ -476,7 +485,7 @@ test('verifyCustomHtmlEntry refuses redirects, non-200 status, non-HTML media ty
     assert.match(error.message, item.pattern, item.name)
     assert.match(
       error.describe().recovery,
-      /started and stopped the owned Vite server/,
+      /started the owned Vite server and schedules stopping it/,
       item.name,
     )
     assert.deepEqual(error.details, {
@@ -565,7 +574,7 @@ test('launchViteDevelopmentServer accepts standalone appType custom on non-root 
   })
   assert.match(
     badError.describe().recovery,
-    /started and stopped the owned Vite server/,
+    /started the owned Vite server and schedules stopping it/,
   )
   // After run cleanup closes the owned app, the listener port is released.
   await startedBad.app.close()
@@ -1384,7 +1393,7 @@ test('API 1.59, skill 1.1.5, help, protocol, configuredProfile, and README stay 
   )
 
   // Act / Assert
-  assert.equal(API_VERSION, '1.59')
+  assert.equal(API_VERSION, '1.60')
   assert.equal(VITE_CUSTOM_APP_TYPE_MINIMUM_API, '1.59')
   assert.ok(
     CONFIGURED_PROFILE.scope.includes('standalone appType custom HTML servers'),
@@ -1399,10 +1408,10 @@ test('API 1.59, skill 1.1.5, help, protocol, configuredProfile, and README stay 
       line.includes('vite:import-analysis'),
     ),
   )
-  assert.ok(readme.includes('with **MCP API 1.59**'))
+  assert.ok(readme.includes('with **MCP API 1.60**'))
   assert.ok(readme.includes('API 1.59 is additive:'))
-  assert.ok(readme.includes('updates to **1.1.5**'))
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.5"\n'))
+  assert.ok(readme.includes('updates to **1.1.6**'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.6"\n'))
   assert.ok(browserRef.includes('appType: "custom"'))
   assert.ok(
     help.viteRefusals.VITE_UNSUPPORTED?.recovery.includes(
