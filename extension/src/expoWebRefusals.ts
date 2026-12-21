@@ -617,7 +617,7 @@ export function expoWebMapLimitRefusal(
 }
 
 /**
- * Builds the `EXPO_WEB_SEAL_FAILED` refusal of a served bundle or source map that Codebook cannot read: oversized, not JavaScript or JSON, not a flat version 3 map, or with no `sourceMappingURL`.
+ * Builds the `EXPO_WEB_SEAL_FAILED` refusal of a served bundle or source map that Codebook cannot read: oversized, not JavaScript or JSON, neither a flat version 3 map nor a valid ECMA-426 indexed version 3 map, or with no `sourceMappingURL`.
  * @param problem - What is wrong with the served text, one sentence without a final period.
  * @returns The refusal: `details.reason: "map-unreadable"`, `problem` and `sideEffects: "partial"`.
  * @example

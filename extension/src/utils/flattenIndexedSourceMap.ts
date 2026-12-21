@@ -80,6 +80,8 @@ interface FlattenCounters {
   inputGeneratedLines: number
   outputChars: number
   outputSegments: number
+  /** Conservative lower bound on serialized `sources` + `sourcesContent` + `names` JSON bytes. */
+  estimatedTableBytes: number
 }
 
 /** Running flat-map encoder state carried continuously across every section. */
@@ -90,9 +92,9 @@ interface FlattenOutputState {
   hasSegmentOnLine: boolean
   /** True when the last emitted segment on `generatedLine` carried an original mapping. */
   lineIsMapped: boolean
-  /** Highest generated line and column of any previously emitted segment (for overlap detection). */
-  lastEmittedLine: number
-  maxColumnOnLastEmittedLine: number
+  /** Monotonic inclusive minimum `(line, column)` allowed for the next section's start offset. */
+  minNextLine: number
+  minNextColumn: number
   sourceIndex: number
   originalLine: number
   originalColumn: number
@@ -155,7 +157,7 @@ export function isIndexedSourceMapObject(
 
 /**
  * Encodes one signed 32-bit integer delta as Base64 VLQ per ECMA-426 §6.1.
- * Called by {@link emitEncodedSegment} for every field of each flattened output segment.
+ * Called by {@link emitUnmappedSegment} and {@link emitMappedSegment} for every field of each flattened output segment.
  *
  * @param value - Signed 32-bit integer delta (`[-2147483648, 2147483647]`).
  * @param refusals - Adapter refusal factories for out-of-range deltas.
@@ -339,6 +341,20 @@ function advanceOutputToLine(
   out.lineIsMapped = false
 }
 
+/** Advances the monotonic exclusive overlap watermark to at least `(line, column)`. */
+function advanceMinNextPosition(
+  out: FlattenOutputState,
+  line: number,
+  column: number,
+): void {
+  if (line > out.minNextLine) {
+    out.minNextLine = line
+    out.minNextColumn = column
+  } else if (line === out.minNextLine && column > out.minNextColumn) {
+    out.minNextColumn = column
+  }
+}
+
 /**
  * Appends one already-encoded VLQ segment onto the current generated line after checking output segment and character limits.
  * Called by {@link emitUnmappedSegment} and {@link emitMappedSegment}.
@@ -375,12 +391,7 @@ function appendOutputSegment(
   out.generatedColumn = absColumn
   out.hasSegmentOnLine = true
   out.lineIsMapped = isMapped
-  if (out.generatedLine > out.lastEmittedLine) {
-    out.lastEmittedLine = out.generatedLine
-    out.maxColumnOnLastEmittedLine = absColumn
-  } else if (absColumn > out.maxColumnOnLastEmittedLine) {
-    out.maxColumnOnLastEmittedLine = absColumn
-  }
+  advanceMinNextPosition(out, out.generatedLine, absColumn + 1)
 }
 
 /**
@@ -522,12 +533,19 @@ function validateSectionList(
  */
 function validateIndexedStructure(
   raw: Record<string, unknown>,
+  limits: SourceMapLimits,
   refusals: FlattenRefusals,
 ): z.infer<typeof indexedSourceMapSchema> {
   if (FLAT_ONLY_KEYS.some((key) => key in raw))
     throw refusals.mapUnreadable(
       'the indexed source map mixes top-level sections with flat map fields',
     )
+  // Every section consumes at least one scanned segment; bound raw section count before schema parsing.
+  if (
+    Array.isArray(raw.sections) &&
+    raw.sections.length > limits.mappedSegments
+  )
+    throwMapLimit(refusals, limits, 'mapped-position-segments')
   if (Array.isArray(raw.sections) && raw.sections.some(hasNestedSections))
     throw refusals.mapUnreadable(
       'the indexed source map contains nested sections',
@@ -542,7 +560,7 @@ function validateIndexedStructure(
 }
 
 /**
- * Checks that a section's starting offset does not overlap previously emitted segments and fits within generated-line limits.
+ * Checks that a section's starting offset does not overlap previously emitted segments or terminated lines and fits within generated-line limits.
  * Called by {@link flattenSection} before decoding the section's `mappings`.
  *
  * @param section - Current indexed section.
@@ -560,10 +578,8 @@ function assertSectionStartValid(
   if (line + 1 > limits.mappedGeneratedLines)
     throwMapLimit(refusals, limits, 'mapped-generated-lines')
   if (
-    out.lastEmittedLine >= 0 &&
-    (line < out.lastEmittedLine ||
-      (line === out.lastEmittedLine &&
-        column <= out.maxColumnOnLastEmittedLine))
+    line < out.minNextLine ||
+    (line === out.minNextLine && column < out.minNextColumn)
   )
     throw refusals.mapUnreadable(
       'the indexed source map has overlapping sections',
@@ -685,6 +701,10 @@ function processSectionSegment(
     segmentEnd,
     refusals,
   )
+  if (fields[0]! < 0)
+    throw refusals.mapUnreadable(
+      'the indexed source map contains out-of-order generated columns',
+    )
   input.localColumn += fields[0]!
   if (!isInBounds(input.localColumn, INT32_MAX + 1))
     throw refusals.mapUnreadable(
@@ -853,6 +873,42 @@ function flattenSection(
       limits,
       refusals,
     )
+  // Trailing or empty `;` delimiters advance the section's exclusive generated line span.
+  if (input.localLine > 0)
+    advanceMinNextPosition(out, section.offset.line + input.localLine, 0)
+}
+
+/**
+ * Appends one section's `sources`, null-padded `sourcesContent`, and `names` into the flattened tables while enforcing a lower-bound serialized byte check before `JSON.stringify`.
+ * Called by {@link flattenIndexedSourceMap}.
+ */
+function appendSectionTables(
+  section: IndexedSection,
+  flatSources: string[],
+  flatSourcesContent: Array<string | null>,
+  flatNames: string[],
+  counters: FlattenCounters,
+  limits: SourceMapLimits,
+  refusals: FlattenRefusals,
+): void {
+  for (let index = 0; index < section.map.sources.length; index++) {
+    const source = section.map.sources[index]!
+    const content = section.map.sourcesContent?.[index] ?? null
+    counters.estimatedTableBytes +=
+      Buffer.byteLength(source) +
+      2 +
+      (content === null ? 4 : Buffer.byteLength(content) + 2)
+    if (counters.estimatedTableBytes + counters.outputChars > limits.mapBytes)
+      throwMapLimit(refusals, limits, 'map-bytes')
+    flatSources.push(source)
+    flatSourcesContent.push(content)
+  }
+  for (const name of section.map.names) {
+    counters.estimatedTableBytes += Buffer.byteLength(name) + 2
+    if (counters.estimatedTableBytes + counters.outputChars > limits.mapBytes)
+      throwMapLimit(refusals, limits, 'map-bytes')
+    flatNames.push(name)
+  }
 }
 
 /**
@@ -876,7 +932,7 @@ export function flattenIndexedSourceMap(
   limits: SourceMapLimits,
   refusals: FlattenRefusals,
 ): FlatServedMap {
-  const indexed = validateIndexedStructure(raw, refusals)
+  const indexed = validateIndexedStructure(raw, limits, refusals)
   const flatSources: string[] = []
   const flatSourcesContent: Array<string | null> = []
   const flatNames: string[] = []
@@ -886,6 +942,7 @@ export function flattenIndexedSourceMap(
     inputGeneratedLines: 1,
     outputChars: 0,
     outputSegments: 0,
+    estimatedTableBytes: 0,
   }
   const out: FlattenOutputState = {
     chunks: [],
@@ -893,8 +950,8 @@ export function flattenIndexedSourceMap(
     generatedColumn: 0,
     hasSegmentOnLine: false,
     lineIsMapped: false,
-    lastEmittedLine: -1,
-    maxColumnOnLastEmittedLine: -1,
+    minNextLine: 0,
+    minNextColumn: 0,
     sourceIndex: 0,
     originalLine: 0,
     originalColumn: 0,
@@ -904,11 +961,15 @@ export function flattenIndexedSourceMap(
   for (const section of indexed.sections) {
     const sourceOffset = flatSources.length
     const nameOffset = flatNames.length
-    for (let index = 0; index < section.map.sources.length; index++) {
-      flatSources.push(section.map.sources[index]!)
-      flatSourcesContent.push(section.map.sourcesContent?.[index] ?? null)
-    }
-    for (const name of section.map.names) flatNames.push(name)
+    appendSectionTables(
+      section,
+      flatSources,
+      flatSourcesContent,
+      flatNames,
+      counters,
+      limits,
+      refusals,
+    )
     flattenSection(
       section,
       sourceOffset,
@@ -923,9 +984,12 @@ export function flattenIndexedSourceMap(
     throw refusals.mapUnreadable(
       'the indexed source map contains no original mappings',
     )
-  // Node's `node:module` SourceMap inherits the prior original mapping when a 1-field unmapped segment is the final token of `mappings`; close it with `;`.
-  if (out.hasSegmentOnLine && !out.lineIsMapped)
+  // Node's `node:module` SourceMap inherits the prior original mapping when a 1-field unmapped segment is the final token of `mappings`; close it with `;` and charge the trailing empty segment that `walkSourceMapSegments` counts.
+  if (out.hasSegmentOnLine && !out.lineIsMapped) {
     advanceOutputToLine(out.generatedLine + 1, out, counters, limits, refusals)
+    if (++counters.outputSegments > limits.mappedSegments)
+      throwMapLimit(refusals, limits, 'mapped-position-segments')
+  }
   const flattened: FlatServedMap = {
     version: 3,
     ...(indexed.file === undefined ? {} : { file: indexed.file }),

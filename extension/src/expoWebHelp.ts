@@ -151,7 +151,7 @@ function expoWebApiServerHelp() {
 }
 
 /**
- * Builds the `expoWebQuickStart` key of `codebook://help/repository-browser`: how to run an Expo SDK 57 web app (Metro) at or below the repository root (API 1.30).
+ * Builds the `expoWebQuickStart` key of `codebook://help/repository-browser`: how to run an Expo SDK 57 or 58 web app (Metro) at or below the repository root (API 1.30; SDK 58 since API 1.61).
  *
  * Why it exists: a chat that meets an Expo app (a monorepo's `apps/` folder) needs the selection rule, the exact configuration shape, the refusal fixes and the limits before it reads the long sections. Called by the resource reader for the repository-browser help, which spreads the result among its keys.
  *

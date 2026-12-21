@@ -760,8 +760,10 @@ test('seals Expo 58 indexed maps end-to-end with padded missing sourcesContent a
   const duplicateSource = 'export const dup = 1\n'
   await writeFile(targetPath, targetSource)
   await writeFile(duplicatePath, duplicateSource)
-  const bundleBody = (port: number) =>
-    `// prelude\nfunction onSubmit() { return 42 }\n//# sourceMappingURL=http://localhost:${port}/entry.map?platform=web\n`
+  const bundleBody = (port: number, sameOriginRelative: boolean) =>
+    sameOriginRelative
+      ? '// prelude\nfunction onSubmit() { return 42 }\n//# sourceMappingURL=/entry.map?platform=web\n'
+      : `// prelude\nfunction onSubmit() { return 42 }\n//# sourceMappingURL=http://localhost:${port}/entry.map?platform=web\n`
   let servedMapPayload: unknown
   const { origin, port } = await startServer(context, (req, res) => {
     if (req.url === '/') {
@@ -771,12 +773,14 @@ test('seals Expo 58 indexed maps end-to-end with padded missing sourcesContent a
       )
       return
     }
-    if (
-      req.url?.startsWith('/entry.bundle') ||
-      req.url === '/static/js/bundle.js'
-    ) {
+    if (req.url?.startsWith('/entry.bundle')) {
       res.writeHead(200, { 'content-type': 'application/javascript' })
-      res.end(bundleBody(port))
+      res.end(bundleBody(port, false))
+      return
+    }
+    if (req.url === '/static/js/bundle.js') {
+      res.writeHead(200, { 'content-type': 'application/javascript' })
+      res.end(bundleBody(port, true))
       return
     }
     if (req.url?.startsWith('/entry.map')) {
@@ -884,17 +888,302 @@ test('seals Expo 58 indexed maps end-to-end with padded missing sourcesContent a
   assert.equal(ambiguous.code, 'EXPO_WEB_SEAL_FAILED')
   assert.equal(ambiguous.details?.reason, 'ambiguous-source')
 
-  // Act & Assert 3: react-scripts-dev (allowIndexedMap absent) still refuses indexed maps as non-flat
+  // Act & Assert 3: react-scripts-dev (allowIndexedMap absent) fetches /entry.map and refuses indexed maps as non-flat
+  const reactScriptsCache = new SingleBundleCache()
   const reactScriptsErr = await expectStudyError(() =>
     readSingleServedBundle(
       origin,
       AbortSignal.timeout(10_000),
-      new SingleBundleCache(),
+      reactScriptsCache,
       REACT_SCRIPTS_SINGLE_BUNDLE_PROFILE,
     ),
   )
+  assert.equal(reactScriptsCache.mapReads, 1)
   assert.equal(reactScriptsErr.code, 'REACT_SCRIPTS_SEAL_FAILED')
   assert.equal(reactScriptsErr.details?.reason, 'map-unreadable')
+  assert.equal(
+    reactScriptsErr.details?.problem,
+    'the source map is not a flat version 3 map',
+  )
+})
+
+// Value: protects=OCR 1 regressions: out-of-order columns rejected, trailing/empty-semicolon overlaps rejected, early section/table byte bounds enforced before amplification, closing unmapped ';' charges segment limit cleanly, offset.column shifts only local line 0, VLQ 32-bit/field-count boundaries, and createBundleVerifier.isInAnotherOriginal ignores unmapped lines; fails_when=any of these invariants regresses; seam=pure flattener + createBundleVerifier
+test('enforces column ordering, semicolon-span overlaps, pre-amplification limits, closing unmapped segment count, multi-line column offsets, VLQ bounds, and isInAnotherOriginal line checks', () => {
+  const refusals = EXPO_WEB_SINGLE_BUNDLE_PROFILE.refusals
+
+  // 1. Out-of-order generated columns on the same line (negative fields[0]) are rejected
+  const unsortedErr = expectStudyErrorSync(() =>
+    flattenIndexedSourceMap(
+      {
+        version: 3,
+        sections: [
+          {
+            offset: { line: 0, column: 0 },
+            map: {
+              version: 3,
+              sources: ['/repo/a.ts'],
+              sourcesContent: ['a\n'],
+              names: [],
+              mappings: 'KAAA,J',
+            },
+          },
+        ],
+      },
+      EXPO_WEB_SOURCE_MAP_LIMITS,
+      refusals,
+    ),
+  )
+  assert.equal(unsortedErr.details?.reason, 'map-unreadable')
+  assert.match(String(unsortedErr.details?.problem), /out-of-order/)
+
+  // 2. All four semicolon-span overlap forms are rejected while normal Metro trailing ';' followed by next line passes
+  const overlapCases = [
+    [
+      {
+        offset: { line: 0, column: 0 },
+        map: { version: 3, sources: ['/a.ts'], mappings: 'AAAA;' },
+      },
+      {
+        offset: { line: 0, column: 5 },
+        map: { version: 3, sources: ['/b.ts'], mappings: 'AAAA' },
+      },
+    ],
+    [
+      {
+        offset: { line: 0, column: 0 },
+        map: { version: 3, sources: ['/a.ts'], mappings: 'AAAA;;;' },
+      },
+      {
+        offset: { line: 1, column: 0 },
+        map: { version: 3, sources: ['/b.ts'], mappings: 'AAAA' },
+      },
+    ],
+    [
+      {
+        offset: { line: 0, column: 0 },
+        map: { version: 3, sources: [], mappings: ';;;' },
+      },
+      {
+        offset: { line: 0, column: 0 },
+        map: { version: 3, sources: ['/b.ts'], mappings: 'AAAA' },
+      },
+    ],
+    [
+      {
+        offset: { line: 0, column: 0 },
+        map: { version: 3, sources: ['/a.ts'], mappings: 'AAAA' },
+      },
+      {
+        offset: { line: 0, column: 5 },
+        map: { version: 3, sources: [], mappings: ';' },
+      },
+      {
+        offset: { line: 0, column: 8 },
+        map: { version: 3, sources: ['/b.ts'], mappings: 'AAAA' },
+      },
+    ],
+  ]
+  for (const sections of overlapCases) {
+    const err = expectStudyErrorSync(() =>
+      flattenIndexedSourceMap(
+        { version: 3, sections },
+        EXPO_WEB_SOURCE_MAP_LIMITS,
+        refusals,
+      ),
+    )
+    assert.equal(err.details?.reason, 'map-unreadable')
+    assert.match(String(err.details?.problem), /overlapping/)
+  }
+
+  // 3. Oversized sections array rejected before schema parse; null-padded sourcesContent refused by running byte bound
+  const manySectionsLimits: SourceMapLimits = {
+    bundleBytes: 4096,
+    mapBytes: 4096,
+    mappedGeneratedLines: 50,
+    mappedSegments: 3,
+    mappedScannedChars: 500,
+  }
+  const tooManySectionsErr = expectStudyErrorSync(() =>
+    flattenIndexedSourceMap(
+      {
+        version: 3,
+        sections: [{}, {}, {}, {}],
+      },
+      manySectionsLimits,
+      refusals,
+    ),
+  )
+  assert.equal(tooManySectionsErr.details?.reason, 'map-limit')
+  assert.equal(tooManySectionsErr.details?.limit, 'mapped-position-segments')
+
+  const tinyBytesLimits: SourceMapLimits = {
+    bundleBytes: 4096,
+    mapBytes: 64,
+    mappedGeneratedLines: 50,
+    mappedSegments: 50,
+    mappedScannedChars: 500,
+  }
+  const nullPadErr = expectStudyErrorSync(() =>
+    flattenIndexedSourceMap(
+      {
+        version: 3,
+        sections: [
+          {
+            offset: { line: 0, column: 0 },
+            map: {
+              version: 3,
+              sources: Array.from({ length: 20 }, () => ''),
+              mappings: 'AAAA',
+            },
+          },
+        ],
+      },
+      tinyBytesLimits,
+      refusals,
+    ),
+  )
+  assert.equal(nullPadErr.details?.reason, 'map-limit')
+  assert.equal(nullPadErr.details?.limit, 'map-bytes')
+
+  // 4. Closing ';' for Node 24 trailing unmapped segment counts toward mappedSegments so walkSourceMapSegments agrees
+  const exactTwoSegLimits: SourceMapLimits = {
+    bundleBytes: 4096,
+    mapBytes: 4096,
+    mappedGeneratedLines: 10,
+    mappedSegments: 2,
+    mappedScannedChars: 200,
+  }
+  const trailingSegErr = expectStudyErrorSync(() =>
+    flattenIndexedSourceMap(
+      {
+        version: 3,
+        sections: [
+          {
+            offset: { line: 0, column: 0 },
+            map: { version: 3, sources: ['/a.ts'], mappings: 'AAAA,I' },
+          },
+        ],
+      },
+      exactTwoSegLimits,
+      refusals,
+    ),
+  )
+  assert.equal(trailingSegErr.details?.reason, 'map-limit')
+  assert.equal(trailingSegErr.details?.limit, 'mapped-position-segments')
+
+  // 5. Multi-line section with non-zero offset.column shifts ONLY local line 0; same-line section starting with ';AAAA' emits boundary guard at offset then col 0 on next line
+  const multiLineFlat = flattenIndexedSourceMap(
+    {
+      version: 3,
+      sections: [
+        {
+          offset: { line: 0, column: 0 },
+          map: {
+            version: 3,
+            sources: ['/a.ts'],
+            sourcesContent: ['a\n'],
+            mappings: 'AAAA',
+          },
+        },
+        {
+          offset: { line: 0, column: 6 },
+          map: {
+            version: 3,
+            sources: ['/b.ts'],
+            sourcesContent: ['b0\nb1\n'],
+            mappings: ';AAAA;AACA',
+          },
+        },
+      ],
+    },
+    EXPO_WEB_SOURCE_MAP_LIMITS,
+    refusals,
+  )
+  const walkedMulti: Array<{ line: number; col: number; src?: number }> = []
+  assert.equal(
+    walkSourceMapSegments(
+      multiLineFlat.mappings,
+      (s) =>
+        walkedMulti.push({
+          line: s.generatedLine,
+          col: s.generatedColumn,
+          ...(s.original ? { src: s.original.sourceIndex } : {}),
+        }),
+      EXPO_WEB_SOURCE_MAP_LIMITS,
+    ),
+    true,
+  )
+  assert.deepEqual(walkedMulti, [
+    { line: 0, col: 0, src: 0 },
+    { line: 0, col: 6 },
+    { line: 1, col: 0, src: 1 },
+    { line: 2, col: 0, src: 1 },
+  ])
+
+  // 6. Malformed VLQ field counts (2, 3, 6), truncated continuation ('g'), and 32-bit overflow ('ggggggE', 'gggggggA') are refused
+  for (const badMapping of [
+    'AA',
+    'AAA',
+    'AAAAAA',
+    'g',
+    'ggggggE',
+    'gggggggA',
+  ]) {
+    const err = expectStudyErrorSync(() =>
+      flattenIndexedSourceMap(
+        {
+          version: 3,
+          sections: [
+            {
+              offset: { line: 0, column: 0 },
+              map: {
+                version: 3,
+                sources: ['/a.ts'],
+                names: ['n'],
+                mappings: badMapping,
+              },
+            },
+          ],
+        },
+        EXPO_WEB_SOURCE_MAP_LIMITS,
+        refusals,
+      ),
+    )
+    assert.equal(err.details?.reason, 'map-unreadable', badMapping)
+  }
+
+  // 7. createBundleVerifier.isInAnotherOriginal returns false on an unmapped generated line following another source
+  const js = 'const other = 1\nconst unmapped = 2\nconst target = 3\n'
+  const verifierTarget = createBundleVerifier({
+    sourcePath: '/repo/target.ts',
+    mapSource: '/repo/target.ts',
+    scriptUrl: 'http://example.invalid/entry.bundle',
+    source: 'const target = 3\n',
+    javascript: js,
+    sourceMap: JSON.stringify({
+      version: 3,
+      file: '',
+      sourceRoot: '',
+      sources: ['/repo/other.ts', '/repo/target.ts'],
+      sourcesContent: ['const other = 1\n', 'const target = 3\n'],
+      names: [],
+      mappings: 'AAAA;;ACAA',
+    }),
+    chunkPath: '',
+    chunkHash: sha256(js),
+  })
+  assert.equal(
+    verifierTarget.isInAnotherOriginal({ lineNumber: 0, columnNumber: 0 }),
+    true,
+  )
+  assert.equal(
+    verifierTarget.isInAnotherOriginal({ lineNumber: 1, columnNumber: 0 }),
+    false,
+  )
+  assert.equal(
+    verifierTarget.isInAnotherOriginal({ lineNumber: 2, columnNumber: 0 }),
+    false,
+  )
 })
 
 // Value: protects=Expo SDK 57 and 58 readiness, supportedMajors public status contract (including fallback), refusal details, and API 1.61 alignment; fails_when=SDK 58 reports expo-sdk gap, SDK 56/59 pass, or supportedMajors is omitted from status or refusal; seam=real temp packages

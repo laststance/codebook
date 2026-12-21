@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -11,6 +18,7 @@ import type * as vscode from 'vscode'
 import * as constants from '../constants'
 import {
   API_VERSION,
+  EXPO_WEB_58_MINIMUM_API,
   NODE_TEST_MINIMUM_VITEST_MAJOR,
   VITEST_3_MINIMUM_API,
 } from '../constants'
@@ -31,11 +39,13 @@ import {
   isBeforeVitestRemoveQuotes,
 } from '../utils/vitestProjectOption'
 import {
+  parseVitestFrameEvaluateResult,
   parseVitestTestWindow,
   VITEST_TEST_WINDOW_EXPRESSION,
 } from '../utils/vitestTestWindow'
 
 import { loadModule } from './utils/loadModule'
+import { readBundledSkillFile } from './utils/readBundledSkillFile'
 import { removeTestFolder } from './utils/removeTestFolder'
 import { ROOT_MODE_EXECUTION } from './utils/rootModeExecutionPlan'
 
@@ -378,10 +388,13 @@ test('discovers Vitest 3 workspace configs, detects workspace drift, refuses wor
 
 // Value: protects=Vitest 3.0.0-3.0.7 CLI removeQuotes() boundary refuses numeric and quote-wrapped --project names while permitting ordinary names across 3.0.0+ and quoted names on 3.0.8+; fails_when=3.0.7 sends quoted --project="01" literally or ordinary names are blocked on 3.0.0; seam=pure version boundary + planNodeTestExecution
 test('enforces the Vitest 3.0.8 CLI boundary for numeric and quote-wrapped --project names', async (context) => {
-  // Arrange / Act / Assert: pure version checks
+  // Arrange / Act / Assert: pure version checks (including prerelease SemVer and < 3 majors)
+  assert.equal(isBeforeVitestRemoveQuotes('2.1.8'), true)
   assert.equal(isBeforeVitestRemoveQuotes('3.0.0'), true)
   assert.equal(isBeforeVitestRemoveQuotes('3.0.7'), true)
+  assert.equal(isBeforeVitestRemoveQuotes('3.0.8-beta.1'), true)
   assert.equal(isBeforeVitestRemoveQuotes('3.0.8'), false)
+  assert.equal(isBeforeVitestRemoveQuotes('3.0.8+build.1'), false)
   assert.equal(isBeforeVitestRemoveQuotes('3.1.4'), false)
   assert.equal(isBeforeVitestRemoveQuotes('4.1.11'), false)
   assert.equal(isBeforeVitestRemoveQuotes('5.0.2'), false)
@@ -526,7 +539,12 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
         name: 'adds',
         file: fileNode,
         suite: cartSuite,
-        result: { state: 'run', hooks: { beforeEach: 'pass' } },
+        result: {
+          state: 'run',
+          repeatCount: 0,
+          retryCount: 0,
+          hooks: { beforeEach: 'pass' },
+        },
       },
     }),
     {
@@ -542,7 +560,7 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
         type: 'test',
         name: 'cart adds',
         file: fileNode,
-        result: { state: 'run' },
+        result: { state: 'run', repeatCount: 0, retryCount: 0 },
       },
     }),
     {
@@ -551,6 +569,117 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
       filepath: '/repo/src/cart.test.ts',
     },
   )
+  // Vitest 4/5 aroundEach setup before onBeforeTryTask sets repeatCount -> outside hook
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cartSuite,
+        result: { state: 'run', retryCount: 0 },
+      },
+    }),
+    { kind: 'outside', phase: 'hook' },
+  )
+  // Retry attempt 1+ body after an earlier throwing afterEach left hooks.afterEach === 'run' -> still attributed to test body
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cartSuite,
+        result: {
+          state: 'run',
+          repeatCount: 0,
+          retryCount: 1,
+          hooks: { beforeEach: 'pass', afterEach: 'run' },
+        },
+      },
+    }),
+    {
+      kind: 'test',
+      titlePath: ['cart', 'adds'],
+      filepath: '/repo/src/cart.test.ts',
+    },
+  )
+  // Vitest 3 repeats > 0 + retry > 0 post-test cleanup / onTestFinished (state still 'run' after afterEach passed on attempt 0) -> outside hook
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cartSuite,
+        result: {
+          state: 'run',
+          repeatCount: 0,
+          retryCount: 0,
+          hooks: { beforeEach: 'pass', afterEach: 'pass' },
+        },
+      },
+    }),
+    { kind: 'outside', phase: 'hook' },
+  )
+  // Cyclic task.suite fails closed as absent rather than returning a truncated titlePath
+  const cyclicSuite: Record<string, unknown> = {
+    type: 'suite',
+    name: 'loop',
+    file: fileNode,
+  }
+  cyclicSuite.suite = cyclicSuite
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cyclicSuite,
+        result: { state: 'run', repeatCount: 0 },
+      },
+    }),
+    {
+      kind: 'absent',
+      reason: 'Vitest task chain is cyclic or exceeds maximum nesting depth',
+    },
+  )
+  // Nesting depth >= 64 fails closed as absent rather than silently truncating
+  let deepSuite: Record<string, unknown> = fileNode
+  for (let i = 0; i < 65; i++)
+    deepSuite = {
+      type: 'suite',
+      name: `s${i}`,
+      file: fileNode,
+      suite: deepSuite,
+    }
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'deep',
+        file: fileNode,
+        suite: deepSuite,
+        result: { state: 'run', repeatCount: 0 },
+      },
+    }),
+    {
+      kind: 'absent',
+      reason: 'Vitest task chain is cyclic or exceeds maximum nesting depth',
+    },
+  )
+  // DAP evaluate string wrapper parser handles single/double quotes and rejects malformed JSON
+  assert.deepEqual(
+    parseVitestFrameEvaluateResult(
+      `'{"kind":"test","titlePath":["cart","adds"],"filepath":"/repo/src/cart.test.ts"}'`,
+    ),
+    {
+      kind: 'test',
+      titlePath: ['cart', 'adds'],
+      filepath: '/repo/src/cart.test.ts',
+    },
+  )
+  assert.equal(parseVitestFrameEvaluateResult('not-json'), undefined)
 })
 
 /** Minimal OwnedNodeTestRun harness driving stopInsideCitedVitestTest with scripted Vitest worker window responses. */
@@ -559,6 +688,8 @@ async function vitestPauseHarness(
   options: {
     testTitles: string[]
     windows: Array<unknown | Error>
+    frameEvaluateResponses?: Array<string | Error>
+    hitBreakpointIds?: number[]
     exitAfterPauses?: number
   },
 ) {
@@ -580,13 +711,19 @@ async function vitestPauseHarness(
   let tracker: vscode.DebugAdapterTracker | undefined
   let pauseCount = 0
   let evalIndex = 0
+  let frameEvalIndex = 0
+  let continueCount = 0
   let exited = false
   const sessionId = 'vitest-child'
   const emitStopped = (): void => {
     tracker?.onDidSendMessage?.({
       type: 'event',
       event: 'stopped',
-      body: { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [7] },
+      body: {
+        reason: 'breakpoint',
+        threadId: 1,
+        hitBreakpointIds: options.hitBreakpointIds ?? [7],
+      },
     })
   }
   const rootSession = {
@@ -605,7 +742,13 @@ async function vitestPauseHarness(
     configuration: { name: 'Codebook Node Test (cart.test.ts)' },
     customRequest: async (command: string) => {
       if (command === 'requestCDPProxy') return { host: '127.0.0.1', port: 1 }
+      if (command === 'evaluate') {
+        const next = options.frameEvaluateResponses?.[frameEvalIndex++]
+        if (next instanceof Error) throw next
+        return next === undefined ? { result: 'undefined' } : { result: next }
+      }
       if (command === 'continue') {
+        continueCount += 1
         tracker?.onDidSendMessage?.({
           type: 'event',
           event: 'continued',
@@ -825,11 +968,15 @@ async function vitestPauseHarness(
     source,
     inspections: [],
   }
+  let onEventRecorded: ((type: string) => void) | undefined
   const run = new mod.OwnedNodeTestRun(
     dir,
     configuration,
     process.execPath,
-    (type, detail) => events.push({ type, detail }),
+    (type, detail) => {
+      events.push({ type, detail })
+      onEventRecorded?.(type)
+    },
     [{ path: 'cart.ts', hash: source.hash, text: sourceText, lineCount: 2 }],
     {
       vitestRoot: dir,
@@ -846,18 +993,34 @@ async function vitestPauseHarness(
     },
   )
   context.after(() => run.stop().catch(() => undefined))
-  return { run, events, testFile }
+  return {
+    run,
+    events,
+    testFile,
+    getContinueCount: () => continueCount,
+    waitForEvent: (expectedType: string): Promise<void> =>
+      events.some((e) => e.type === expectedType)
+        ? Promise.resolve()
+        : new Promise<void>((resolveEvent) => {
+            onEventRecorded = (type: string): void => {
+              if (type === expectedType) {
+                onEventRecorded = undefined
+                resolveEvent()
+              }
+            }
+          }),
+  }
 }
 
-// Value: protects=live Vitest pause verification skips hook pauses (beforeAll/beforeEach) and captures the cited test body, refuses colliding titles (['cart adds'] vs ['cart', 'adds']), refuses unconfirmed worker state, and explains hook-only early exit; fails_when=hook or colliding test pause is attributed to the cited test; seam=OwnedNodeTestRun with scripted CDP worker state
-test('OwnedNodeTestRun skips Vitest hook pauses, refuses colliding titles, and refuses unconfirmed worker identity', async (context) => {
-  // 1. beforeAll + beforeEach pauses are skipped and resumed; cited test body pause is captured
+// Value: protects=live Vitest pause verification skips hook pauses (beforeAll/beforeEach) and captures the cited test body, recovers vmThreads/vmForks via paused-frame DAP evaluate, resolves relative filepaths against vitestRoot, refuses colliding titles and wrong test files, refuses unconfirmed worker state, preserves co-located learner breakpoints on hooks, and explains hook-only early exit; fails_when=hook, colliding test, or vm pool attribution regresses; seam=OwnedNodeTestRun with scripted CDP + DAP state
+test('OwnedNodeTestRun skips Vitest hook pauses, recovers vm pools on frame, resolves relative filepaths, refuses colliding titles/wrong files, and preserves learner breakpoints', async (context) => {
+  // 1. beforeAll + beforeEach pauses are skipped and resumed; cited test body pause with relative filepath is captured
   const h1 = await vitestPauseHarness(context, {
     testTitles: ['cart', 'adds'],
     windows: [
       { kind: 'outside', phase: 'hook' },
       { kind: 'outside', phase: 'beforeEach' },
-      { kind: 'test', titlePath: ['cart', 'adds'] },
+      { kind: 'test', titlePath: ['cart', 'adds'], filepath: 'cart.test.ts' },
     ],
   })
   const stop = await h1.run.prepare()
@@ -877,7 +1040,7 @@ test('OwnedNodeTestRun skips Vitest hook pauses, refuses colliding titles, and r
     /inside a different test \(\["cart adds"\]\) instead of the cited test \(\["cart","adds"\]\)/,
   )
 
-  // 3. Absent/unconfirmed worker state is refused BEFORE attribution and journals node-test.test-window-unconfirmed
+  // 3. Absent/unconfirmed worker state (when frame fallback also fails) is refused BEFORE attribution and journals node-test.test-window-unconfirmed
   const h3 = await vitestPauseHarness(context, {
     testTitles: ['cart', 'adds'],
     windows: [
@@ -885,6 +1048,9 @@ test('OwnedNodeTestRun skips Vitest hook pauses, refuses colliding titles, and r
         kind: 'absent',
         reason: 'Vitest worker state (__vitest_worker__) is unavailable',
       },
+    ],
+    frameEvaluateResponses: [
+      `'{"kind":"absent","reason":"Vitest worker state (__vitest_worker__) is unavailable"}'`,
     ],
   })
   await assert.rejects(
@@ -895,7 +1061,40 @@ test('OwnedNodeTestRun skips Vitest hook pauses, refuses colliding titles, and r
     h3.events.some((e) => e.type === 'node-test.test-window-unconfirmed'),
   )
 
-  // 4. Stop reached ONLY in beforeAll hook before test exits explains it paused only outside the cited test
+  // 4. vmThreads/vmForks pool: default-context CDP returns absent, paused-frame DAP evaluate recovers the VM context window cleanly
+  const hVm = await vitestPauseHarness(context, {
+    testTitles: ['cart', 'adds'],
+    windows: [
+      {
+        kind: 'absent',
+        reason:
+          'Vitest worker state (__vitest_worker__) is unavailable in this runtime context',
+      },
+    ],
+    frameEvaluateResponses: [
+      `'{"kind":"test","titlePath":["cart","adds"],"filepath":"cart.test.ts"}'`,
+    ],
+  })
+  const vmStop = await hVm.run.prepare()
+  assert.equal(vmStop.index, 0)
+  assert.equal(
+    hVm.events.some((e) => e.type === 'node-test.test-window-unconfirmed'),
+    false,
+  )
+
+  // 5. Wrong test file reported by worker state is refused before attribution
+  const hWrongFile = await vitestPauseHarness(context, {
+    testTitles: ['cart', 'adds'],
+    windows: [
+      { kind: 'test', titlePath: ['cart', 'adds'], filepath: 'other.test.ts' },
+    ],
+  })
+  await assert.rejects(
+    hWrongFile.run.prepare(),
+    /while running another test file instead of cart\.test\.ts/,
+  )
+
+  // 6. Stop reached ONLY in beforeAll hook before test exits explains it paused only outside the cited test
   const h4 = await vitestPauseHarness(context, {
     testTitles: ['cart', 'adds'],
     windows: [{ kind: 'outside', phase: 'hook' }],
@@ -905,4 +1104,86 @@ test('OwnedNodeTestRun skips Vitest hook pauses, refuses colliding titles, and r
     h4.run.prepare(),
     /paused only outside the cited test body/,
   )
+
+  // 7. Learner breakpoint co-located on a Vitest hook pause is NOT auto-resumed by Codebook (hitBreakpointIds includes learner id 12)
+  const hLearner = await vitestPauseHarness(context, {
+    testTitles: ['cart', 'adds'],
+    windows: [{ kind: 'outside', phase: 'hook' }],
+    hitBreakpointIds: [7, 12],
+  })
+  const learnerPrepare = hLearner.run.prepare()
+  await hLearner.waitForEvent('node-test.stop-outside-test')
+  const learnerOutside = hLearner.events.find(
+    (e) => e.type === 'node-test.stop-outside-test',
+  )
+  assert.ok(learnerOutside)
+  assert.equal((learnerOutside.detail as { resumed?: boolean }).resumed, false)
+  // Only the initial entry pause was continued; the hook pause with learner breakpoint 12 stays held for the learner
+  assert.equal(hLearner.getContinueCount(), 1)
+  await hLearner.run.stop()
+  await assert.rejects(learnerPrepare)
+})
+
+// Value: protects=Cycle 0191 cross-surface API 1.61 parity across constants, protocol, resources, README, and bundled skill 1.1.7; fails_when=any public surface drops Vitest 3 / Expo SDK 58 / API 1.61 documentation or regresses to non-historical Vitest 4 wording; seam=real workspace files
+test('API 1.61 constants, protocol, resources, README, and bundled skill 1.1.7 stay aligned on Expo SDK 58 and Vitest 3', async () => {
+  // Arrange
+  const root = resolve(__dirname, '../..')
+  const [
+    constantsSrc,
+    protocolSrc,
+    resourcesSrc,
+    readme,
+    skill,
+    browserRef,
+    testRef,
+  ] = await Promise.all([
+    readFile(join(root, 'src/constants.ts'), 'utf8'),
+    readFile(join(root, 'src/protocol.ts'), 'utf8'),
+    readFile(join(root, 'src/resources.ts'), 'utf8'),
+    readFile(join(root, 'README.md'), 'utf8'),
+    readBundledSkillFile('SKILL.md'),
+    readBundledSkillFile('references/browser-and-server-runs.md'),
+    readBundledSkillFile('references/test-extension-script-runs.md'),
+  ])
+
+  // Act & Assert
+  assert.equal(API_VERSION, '1.61')
+  assert.equal(EXPO_WEB_58_MINIMUM_API, '1.61')
+  assert.equal(VITEST_3_MINIMUM_API, '1.61')
+  assert.equal(NODE_TEST_MINIMUM_VITEST_MAJOR, 3)
+  // Newest-first 1.61 additive notes in constants.ts and README.md
+  const const161 = constantsSrc.indexOf('1.61 is additive:')
+  // pregate-literal: API_VERSION=1.60 checks newest-first ordering above historical 1.60 note
+  const const160 = constantsSrc.indexOf('1.60 is additive:')
+  assert.ok(const161 > 0 && const161 < const160)
+  const readme161 = readme.indexOf('API 1.61 is additive:')
+  // pregate-literal: API_VERSION=1.60 checks newest-first ordering above historical 1.60 note
+  const readme160 = readme.indexOf('API 1.60 is additive:')
+  assert.ok(readme161 > 0 && readme161 < readme160)
+  // Cross-surface contract checks
+  assert.ok(
+    protocolSrc.includes(
+      'since API 1.61 adapter vitest-node supports Vitest 3 or later including vitest.workspace.* / vitest.projects.* discovery and live worker test-identity checks',
+    ),
+  )
+  assert.ok(resourcesSrc.includes('VITEST_3_MINIMUM_API'))
+  assert.ok(
+    readme.includes('with `supportedMajors` (`[57, 58]` since MCP API 1.61)'),
+  )
+  assert.ok(
+    readme.includes('It needs Vitest 3 or later (Vitest 3 since MCP API 1.61)'),
+  )
+  // pregate-literal: NODE_TEST_MINIMUM_VITEST_MAJOR=4 asserts stale pre-1.61 Vitest 4 wording is gone
+  assert.equal(readme.includes('It needs Vitest 4 or later'), false)
+  assert.ok(skill.includes('version: "1.1.7"'))
+  assert.ok(browserRef.includes('Expo SDK 57 or 58'))
+  assert.ok(browserRef.includes('API 1.61'))
+  assert.ok(
+    testRef.includes(
+      'for a Vitest 3 workspace, declare it only when `codebook_status` reports API 1.61 or later',
+    ),
+  )
+  assert.ok(testRef.includes('vitest.workspace.*'))
+  assert.ok(testRef.includes('vitest.projects.*'))
+  assert.ok(testRef.includes('3.0.8+'))
 })

@@ -1010,9 +1010,9 @@ test('readVitestPrerequisite and readVitestViaVitePlusPrerequisite enforce manif
   assert.deepEqual(escapeResult, { state: 'links-outside' })
 })
 
-// Value: protects=configless nested workspace regression, vite-plus Vitest preference over unrelated hoisted vitest@3, containment of prefersVitePlusAt package.json reads, and truthful refusal/search wording; fails_when=configless nested workspace fails, outside package.json influences preference, or fabricated vitest.mjs path appears; no_claim=running Vitest itself
+// Value: protects=configless nested workspace regression, vite-plus Vitest preference over unrelated hoisted vitest@2, containment of prefersVitePlusAt package.json reads, and truthful refusal/search wording; fails_when=configless nested workspace fails, outside package.json influences preference, or fabricated vitest.mjs path appears; no_claim=running Vitest itself
 test('node-test resolves vite-plus bundled Vitest in a configless nested workspace, ignores outside-symlinked package.json, and words refusals truthfully', async (context) => {
-  // Arrange: P13-shaped monorepo where root declares vite-plus (without vitest), has an unrelated old hoisted vitest@3, and packages/core has no config file
+  // Arrange: P13-shaped monorepo where root declares vite-plus (without vitest), has an unrelated old hoisted vitest@2, and packages/core has no config file
   const root = await makeFolder(context)
   await put(
     join(root, 'package.json'),
@@ -1026,7 +1026,7 @@ test('node-test resolves vite-plus bundled Vitest in a configless nested workspa
     vitestVersion: '5.1.2',
   })
   await installVitestPackage(join(root, 'node_modules/vitest'), {
-    version: '3.2.4',
+    version: '2.1.8',
   })
   const testFile = join(root, 'packages/core/src/sum.test.ts')
   await put(
@@ -1507,18 +1507,18 @@ test('vp dev containment, exclusive .pnpm boundary, monorepo root refusal, deep 
 
 // Value: protects=manifests declaring both vitest and vite-plus with scripts.test running vp test prefer bundled vite-plus Vitest across requireOwnedVitest and searchRepositoryVitest, searchRepositoryVitest never masks an unusable vite-plus behind an unrelated direct vitest, configless nested packages with local vite-plus plan and prepare cleanly while keeping vitestRoot at root, and prepareNodeTestLaunch catches root-claim vitestSource/vitestProgram and owned directory drift; fails_when=status and start disagree or drift slips past prepareNodeTestLaunch; no_claim=running Vitest itself
 test('vp test precedence, searchRepositoryVitest alignment, configless nested package-local vite-plus, and root-claim drift hold', async (context) => {
-  // Arrange 1: manifest declaring BOTH vitest@3.2.4 and vite-plus (5.1.2) with scripts.test = "vp test run"
+  // Arrange 1: manifest declaring BOTH vitest@2.1.8 and vite-plus (5.1.2) with scripts.test = "vp test run"
   const dualRepo = await makeFolder(context)
   await put(
     join(dualRepo, 'package.json'),
     JSON.stringify({
       name: 'dual-vp-test',
-      devDependencies: { vitest: '3.2.4', 'vite-plus': '1.11.0' },
+      devDependencies: { vitest: '2.1.8', 'vite-plus': '1.11.0' },
       scripts: { test: 'vp test run' },
     }),
   )
   await installVitestPackage(join(dualRepo, 'node_modules/vitest'), {
-    version: '3.2.4',
+    version: '2.1.8',
   })
   await installPnpmVitePlus(dualRepo, dualRepo, { vitestVersion: '5.1.2' })
   const dualTest = join(dualRepo, 'src/a.test.ts')
@@ -1593,17 +1593,17 @@ test('vp test precedence, searchRepositoryVitest alignment, configless nested pa
   const subTestFile = join(subPkg, 'src/x.test.ts')
   await put(subTestFile, testText)
 
-  // Arrange 5: root declares old vitest@3.2.4 AND hosts vite-plus (5.1.2); nested configless package declares vitest@3.2.4 + scripts.test="vp test run" -> both searchRepositoryVitest and planNodeTestExecution select hoisted vite-plus 5.1.2
+  // Arrange 5: root declares old vitest@2.1.8 AND hosts vite-plus (5.1.2); nested configless package declares vitest@2.1.8 + scripts.test="vp test run" -> both searchRepositoryVitest and planNodeTestExecution select hoisted vite-plus 5.1.2
   const hoistedVpRepo = await makeFolder(context)
   await put(
     join(hoistedVpRepo, 'package.json'),
     JSON.stringify({
       name: 'hoisted-vp-root',
-      devDependencies: { vitest: '3.2.4', 'vite-plus': '1.11.0' },
+      devDependencies: { vitest: '2.1.8', 'vite-plus': '1.11.0' },
     }),
   )
   await installVitestPackage(join(hoistedVpRepo, 'node_modules/vitest'), {
-    version: '3.2.4',
+    version: '2.1.8',
   })
   await installPnpmVitePlus(hoistedVpRepo, hoistedVpRepo, {
     vitestVersion: '5.1.2',
@@ -1613,7 +1613,7 @@ test('vp test precedence, searchRepositoryVitest alignment, configless nested pa
     join(hoistedNestedPkg, 'package.json'),
     JSON.stringify({
       name: '@mono/ui',
-      devDependencies: { vitest: '3.2.4' },
+      devDependencies: { vitest: '2.1.8' },
       scripts: { test: 'vp test run' },
     }),
   )

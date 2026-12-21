@@ -34,12 +34,14 @@ function vitestProjectNeedsQuoting(project: string): boolean {
  * ```
  */
 export function isBeforeVitestRemoveQuotes(version: string): boolean {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version)
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(version)
   if (!match) return false
   const major = Number.parseInt(match[1]!, 10)
   const minor = Number.parseInt(match[2]!, 10)
   const patch = Number.parseInt(match[3]!, 10)
-  return major === 3 && minor === 0 && patch < 8
+  if (major < 3) return true
+  if (major > 3 || minor > 0) return false
+  return patch < 8 || (patch === 8 && match[4] !== undefined)
 }
 
 /**

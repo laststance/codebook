@@ -45,7 +45,10 @@ const vitestTestWindowSchema = z.discriminatedUnion('kind', [
  * Used by {@link OwnedNodeTestRun.readVitestTestWindow}.
  */
 export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
-  const w = globalThis.__vitest_worker__;
+  const g = (() => {
+    try { return Function('return globalThis')(); } catch { return globalThis; }
+  })();
+  const w = g && g.__vitest_worker__;
   if (!w || typeof w !== 'object') {
     return { kind: 'absent', reason: 'Vitest worker state (__vitest_worker__) is unavailable in this runtime context' };
   }
@@ -53,22 +56,32 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
   if (!cur || typeof cur !== 'object') {
     return { kind: 'outside', phase: 'outside' };
   }
-  const hooks = cur.result && typeof cur.result === 'object' ? cur.result.hooks : undefined;
+  const res = cur.result && typeof cur.result === 'object' ? cur.result : undefined;
+  const hooks = res && res.hooks && typeof res.hooks === 'object' ? res.hooks : undefined;
   if (cur.type !== 'test') {
-    const inAllHook = hooks && typeof hooks === 'object' && (hooks.beforeAll === 'run' || hooks.afterAll === 'run');
+    const inAllHook = hooks && (hooks.beforeAll === 'run' || hooks.afterAll === 'run');
     return { kind: 'outside', phase: inAllHook ? 'hook' : 'outside' };
   }
-  if (hooks && typeof hooks === 'object') {
+  const retryingActiveBody = Boolean(res && res.retryCount > 0 && res.state === 'run');
+  if (hooks) {
     if (hooks.beforeEach === 'run') return { kind: 'outside', phase: 'beforeEach' };
-    if (hooks.afterEach === 'run') return { kind: 'outside', phase: 'afterEach' };
+    if (hooks.afterEach === 'run' && !retryingActiveBody) return { kind: 'outside', phase: 'afterEach' };
+    if (hooks.afterEach === 'pass' && !(res && res.retryCount > 0)) return { kind: 'outside', phase: 'hook' };
     if (hooks.beforeAll === 'run' || hooks.afterAll === 'run') return { kind: 'outside', phase: 'hook' };
   }
-  if (cur.result && typeof cur.result === 'object' && typeof cur.result.state === 'string' && cur.result.state !== 'run') {
+  // Before onBeforeTryTask sets repeatCount (for example during Vitest 4/5 aroundEach setup), the test body has not entered yet.
+  if (res && typeof res.repeatCount !== 'number') {
+    return { kind: 'outside', phase: 'hook' };
+  }
+  if (res && typeof res.state === 'string' && res.state !== 'run') {
     return { kind: 'outside', phase: 'hook' };
   }
   const titles = [];
   const seen = new Set();
-  for (let task = cur, depth = 0; task && typeof task === 'object' && depth < 64 && !seen.has(task); task = task.suite, depth++) {
+  for (let task = cur, depth = 0; task && typeof task === 'object'; task = task.suite, depth++) {
+    if (depth >= 64 || seen.has(task)) {
+      return { kind: 'absent', reason: 'Vitest task chain is cyclic or exceeds maximum nesting depth' };
+    }
     seen.add(task);
     if (task.type === 'test') {
       if (typeof task.name !== 'string') {
@@ -98,6 +111,25 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
   return filepath ? { kind: 'test', titlePath: titles, filepath } : { kind: 'test', titlePath: titles };
 })()`
 
+/** Quote characters js-debug may wrap a DAP `evaluate` string result in. */
+const EVALUATE_QUOTES = new Set(["'", '"', '`'])
+
+/**
+ * Strips one outer quote layer and backslash escapes from a DAP `evaluate` string rendering so `JSON.parse` recovers the JSON payload.
+ * Called by {@link parseVitestFrameEvaluateResult}.
+ */
+function unquoteEvaluateString(text: string): string {
+  const quote = text[0]
+  if (
+    text.length < 2 ||
+    !quote ||
+    !EVALUATE_QUOTES.has(quote) ||
+    !text.endsWith(quote)
+  )
+    return text
+  return text.slice(1, -1).replace(/\\(.)/gs, '$1')
+}
+
 /**
  * Validates the raw JSON value returned by evaluating {@link VITEST_TEST_WINDOW_EXPRESSION} over CDP.
  * Called by {@link OwnedNodeTestRun.readVitestTestWindow}.
@@ -115,4 +147,28 @@ export function parseVitestTestWindow(
 ): VitestTestWindow | undefined {
   const parsed = vitestTestWindowSchema.safeParse(value)
   return parsed.success ? parsed.data : undefined
+}
+
+/**
+ * Parses a JSON-serialized {@link VitestTestWindow} returned by DAP `evaluate` on a paused frame (used as fallback for Vitest `vmThreads` and `vmForks` pools where `__vitest_worker__` lives only on the VM context).
+ * Called by {@link OwnedNodeTestRun.readVitestTestWindowOnFrame}.
+ *
+ * @param result - Raw `result` string from DAP `evaluate` of `JSON.stringify(VITEST_TEST_WINDOW_EXPRESSION)`.
+ * @returns Validated {@link VitestTestWindow}, or `undefined` when unreadable or invalid.
+ * @example
+ * ```ts
+ * parseVitestFrameEvaluateResult(`'{"kind":"test","titlePath":["a"]}'`) // => { kind: 'test', titlePath: ['a'] }
+ * ```
+ */
+export function parseVitestFrameEvaluateResult(
+  result: unknown,
+): VitestTestWindow | undefined {
+  if (typeof result !== 'string') return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(unquoteEvaluateString(result.trim()))
+  } catch {
+    return undefined
+  }
+  return parseVitestTestWindow(parsed)
 }

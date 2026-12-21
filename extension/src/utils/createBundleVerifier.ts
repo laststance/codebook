@@ -214,6 +214,7 @@ export function createBundleVerifier(
       )
       return (
         'originalSource' in mapping &&
+        mapping.generatedLine === location.lineNumber &&
         typeof mapping.originalSource === 'string' &&
         !isSameOriginal(mapping.originalSource, originalPath)
       )

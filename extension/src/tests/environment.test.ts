@@ -134,8 +134,8 @@ test('a trusted file workspace opened in WSL is accepted and its prerequisites a
   assert.equal(prerequisites.ready, true)
 })
 
-// Value: protects=codebook_status naming an older root Vitest under profiles['node-test'] before any start, while the shared prerequisites stay ready; fails_when=the node-test profile reads ready with Vitest 3, its vitestSearch is not unusable, or the Vitest sentence leaks into the browser profile's prerequisites; why_new=the Vitest check ran only inside the launch (X9, EN11, AC18); Cycle 0053 replaced the root-only sentence with the readiness search's (task 4, R3); seam=the editor and its settings are fakes, the repository's node_modules is real; no_claim=a Vitest in a package (searchRepositoryVitest tests)
-test('a workspace whose root Vitest is older than 4 makes the node-test profile name it before any start', async (context) => {
+// Value: protects=codebook_status naming an older root Vitest under profiles['node-test'] before any start, while the shared prerequisites stay ready; fails_when=the node-test profile reads ready with Vitest 2, its vitestSearch is not unusable, or the Vitest sentence leaks into the browser profile's prerequisites; why_new=the Vitest check ran only inside the launch (X9, EN11, AC18); Cycle 0053 replaced the root-only sentence with the readiness search's (task 4, R3); seam=the editor and its settings are fakes, the repository's node_modules is real; no_claim=a Vitest in a package (searchRepositoryVitest tests)
+test('a workspace whose root Vitest is older than 3 makes the node-test profile name it before any start', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-vitest-status-'))
   context.after(() => removeTestFolder(directory))
@@ -357,22 +357,28 @@ async function createNodeTestEnvironment(
   }
 }
 
-// Value: protects=the node-test profile's ready path for a supported root Vitest; fails_when=Vitest 4 at the root leaves the profile not ready, or its missing list is not empty; why_new=only the older-Vitest row existed (F67); seam=the editor and its settings are fakes, the repository's node_modules is real; no_claim=package-root Vitest
-test('a workspace whose root Vitest is 4 or later makes the node-test profile ready with nothing missing', async (context) => {
+// Value: protects=the node-test profile's ready path for a supported root Vitest; fails_when=Vitest 3 or 4 at the root leaves the profile not ready, or its missing list is not empty; why_new=only the older-Vitest row existed (F67); seam=the editor and its settings are fakes, the repository's node_modules is real; no_claim=package-root Vitest
+test('a workspace whose root Vitest is 3 or later makes the node-test profile ready with nothing missing', async (context) => {
   // Arrange
-  const { environment } = await createNodeTestEnvironment(context, {
+  const { environment: env3 } = await createNodeTestEnvironment(context, {
+    vitestVersion: '3.1.4',
+  })
+  const { environment: env4 } = await createNodeTestEnvironment(context, {
     vitestVersion: '4.1.11',
   })
 
   // Act
-  const prerequisites = await environment.prerequisites()
+  const prerequisites3 = await env3.prerequisites()
+  const prerequisites4 = await env4.prerequisites()
 
   // Assert
-  const nodeTest = prerequisites.profiles?.['node-test']
-  assert.deepEqual(
-    { ready: nodeTest?.ready, missing: [...(nodeTest?.missing ?? [])] },
-    { ready: true, missing: [] },
-  )
+  for (const prerequisites of [prerequisites3, prerequisites4]) {
+    const nodeTest = prerequisites.profiles?.['node-test']
+    assert.deepEqual(
+      { ready: nodeTest?.ready, missing: [...(nodeTest?.missing ?? [])] },
+      { ready: true, missing: [] },
+    )
+  }
 })
 
 // Value: protects=codebook_status from naming this machine's paths when the Vitest search cannot read the repository; fails_when=the reason carries the repository's absolute path, or the failure is not reported as a not-ready node-test profile whose search reads incomplete; why_new=the catch printed String(error) (F10) and was untested (F67); Cycle 0053 replaced the root read with the readiness search (task 4); seam=the readiness search throws as a file system would; no_claim=other read errors

@@ -148,6 +148,7 @@ import { verifyNodeNativeTestResult } from './utils/verifyNodeNativeTestResult'
 import { NodeTestInspectorFolderError } from './utils/verifyNodeTestInspectorOwnership'
 import { verifyVitestTestResult } from './utils/verifyVitestTestResult'
 import {
+  parseVitestFrameEvaluateResult,
   parseVitestTestWindow,
   VITEST_TEST_WINDOW_EXPRESSION,
   type VitestTestWindow,
@@ -2742,13 +2743,15 @@ export class OwnedNodeTestRun {
     testWindow: Extract<VitestTestWindow, { kind: 'test' }>,
     launch: PreparedNodeTestLaunch,
   ): void {
-    if (
-      testWindow.filepath !== undefined &&
-      canonicalFsPath(testWindow.filepath) !== canonicalFsPath(launch.testFile)
-    )
-      throw new Error(
-        `Vitest paused at declared stop ${index + 1} while running another test file instead of ${this.configuration.testFile}, so the pause cannot be attributed to the cited test.`,
-      )
+    if (testWindow.filepath !== undefined) {
+      const windowPath = isAbsolute(testWindow.filepath)
+        ? testWindow.filepath
+        : resolve(launch.vitestRoot, testWindow.filepath)
+      if (canonicalFsPath(windowPath) !== canonicalFsPath(launch.testFile))
+        throw new Error(
+          `Vitest paused at declared stop ${index + 1} while running another test file instead of ${this.configuration.testFile}, so the pause cannot be attributed to the cited test.`,
+        )
+    }
     if (!titlesEqual(testWindow.titlePath, launch.testTitles))
       throw new Error(
         `Vitest paused at declared stop ${index + 1} inside a different test (${JSON.stringify(testWindow.titlePath)}) instead of the cited test (${JSON.stringify(launch.testTitles)}), so the pause cannot be attributed to the cited test.`,
@@ -2771,7 +2774,14 @@ export class OwnedNodeTestRun {
     candidate: StopCandidate,
     launch: PreparedNodeTestLaunch,
   ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
-    const testWindow = await this.readVitestTestWindow(index)
+    const testWindow = await this.readVitestTestWindow(
+      index,
+      candidate.frame.id,
+      candidate.stop,
+    )
+    // If the learner continued while worker state was read, the answer may describe a later pause.
+    if (!this.isCurrentPause(candidate.stop))
+      return this.lookAgainWhileResumeAwaited(candidate.stop)
     if (testWindow?.kind === 'outside')
       return this.handleOutsideTestPause(
         index,
@@ -2780,9 +2790,6 @@ export class OwnedNodeTestRun {
         0,
         testWindow.phase,
       )
-    // If the learner continued while worker state was read, the answer may describe a later pause.
-    if (!this.isCurrentPause(candidate.stop))
-      return this.lookAgainWhileResumeAwaited(candidate.stop)
     if (testWindow === undefined)
       throw new Error(
         `Vitest paused at declared stop ${index + 1}, but Codebook could not confirm which Vitest test was running (${this.windowAbsenceReason ?? 'Vitest worker state unavailable'}), so the pause cannot be attributed to the cited test.`,
@@ -2792,15 +2799,76 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Reads the live Vitest test window over CDP (`globalThis.__vitest_worker__.current`), journaling `node-test.test-window-unconfirmed` when the evaluation fails or worker state is unavailable.
+   * Evaluates {@link VITEST_TEST_WINDOW_EXPRESSION} on the paused call frame via DAP `evaluate` as a fallback for Vitest `vmThreads` and `vmForks` pools where `__vitest_worker__` lives only on the VM context.
+   * Called by {@link readVitestTestWindow} when default-context `Runtime.evaluate` reports `kind: 'absent'`.
+   *
+   * @param frameId - DAP frame id of the paused stack frame.
+   * @returns Validated {@link VitestTestWindow}, or `undefined` when the frame evaluate fails or is unrecognized.
+   * @example await this.readVitestTestWindowOnFrame(1)
+   */
+  private async readVitestTestWindowOnFrame(
+    frameId: number,
+  ): Promise<VitestTestWindow | undefined> {
+    const session = this.bound?.session
+    if (!session) return undefined
+    let timeout: NodeJS.Timeout | undefined
+    try {
+      const response = await Promise.race([
+        Promise.resolve(
+          session.customRequest('evaluate', {
+            expression: `JSON.stringify(${VITEST_TEST_WINDOW_EXPRESSION})`,
+            frameId,
+            context: 'repl',
+          }),
+        ),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error('Vitest frame window read timed out')),
+            BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+          )
+        }),
+      ])
+      const result =
+        response && typeof response === 'object' && 'result' in response
+          ? (response as { result?: unknown }).result
+          : undefined
+      return parseVitestFrameEvaluateResult(result)
+    } catch {
+      return undefined
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+
+  /**
+   * Records an unconfirmed Vitest test window reason unless the learner already moved past `stop`.
+   * Called by {@link readVitestTestWindow}.
+   */
+  private recordUnconfirmedVitestWindow(
+    index: number,
+    stop: NativePause,
+    reason: string,
+  ): undefined {
+    if (!this.isCurrentPause(stop)) return undefined
+    this.windowAbsenceReason = reason
+    this.record('node-test.test-window-unconfirmed', { index, reason })
+    return undefined
+  }
+
+  /**
+   * Reads the live Vitest test window over CDP (`globalThis.__vitest_worker__.current`), falling back to paused-frame DAP `evaluate` for `vmThreads`/`vmForks` pools and journaling `node-test.test-window-unconfirmed` when the pause is still current and worker identity cannot be confirmed.
    * Called by {@link stopInsideCitedVitestTest}.
    *
    * @param index - Declared stop index.
+   * @param frameId - DAP frame id of the paused stack frame.
+   * @param stop - Current native pause event being evaluated.
    * @returns Confirmed `'test'` or `'outside'` {@link VitestTestWindow}, or `undefined` when unconfirmed.
-   * @example await this.readVitestTestWindow(0)
+   * @example await this.readVitestTestWindow(0, 1, pause)
    */
   private async readVitestTestWindow(
     index: number,
+    frameId: number,
+    stop: NativePause,
   ): Promise<Exclude<VitestTestWindow, { kind: 'absent' }> | undefined> {
     this.windowAbsenceReason = undefined
     let answer: unknown
@@ -2813,26 +2881,26 @@ export class OwnedNodeTestRun {
       )
     } catch (error) {
       this.abort.signal.throwIfAborted()
-      const reason = this.sanitizeWindowReadError(error, '')
-      this.windowAbsenceReason = reason
-      this.record('node-test.test-window-unconfirmed', { index, reason })
-      return undefined
-    }
-    const parsed = parseVitestTestWindow(answer)
-    if (parsed === undefined) {
-      const reason = 'Vitest worker state returned an unrecognized test window.'
-      this.windowAbsenceReason = reason
-      this.record('node-test.test-window-unconfirmed', { index, reason })
-      return undefined
-    }
-    if (parsed.kind === 'absent') {
-      this.windowAbsenceReason = parsed.reason
-      this.record('node-test.test-window-unconfirmed', {
+      return this.recordUnconfirmedVitestWindow(
         index,
-        reason: parsed.reason,
-      })
-      return undefined
+        stop,
+        this.sanitizeWindowReadError(error, ''),
+      )
     }
+    let parsed = parseVitestTestWindow(answer)
+    if (parsed?.kind === 'absent' && this.isCurrentPause(stop)) {
+      // Vitest vmThreads/vmForks inject __vitest_worker__ only on the VM context, not the outer worker's default context.
+      const onFrame = await this.readVitestTestWindowOnFrame(frameId)
+      if (onFrame !== undefined) parsed = onFrame
+    }
+    if (parsed === undefined)
+      return this.recordUnconfirmedVitestWindow(
+        index,
+        stop,
+        'Vitest worker state returned an unrecognized test window.',
+      )
+    if (parsed.kind === 'absent')
+      return this.recordUnconfirmedVitestWindow(index, stop, parsed.reason)
     return parsed
   }
 

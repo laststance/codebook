@@ -118,7 +118,7 @@ test('the Expo help lists every refusal code and reason with what started', () =
   }
 })
 
-// Value: protects=DX-6 DX-7 E-5 E-13 the help states the limits a chat must relay (browser stops only, SDK 57, app.json only, the script grammar, what Codebook sets, the handler-body line rule with React Compiler names, sign-in needs the app's own API) and the study format 15 sentence; fails_when=a limit or the line rule disappears; why_new=Expo's limits are new; seam=none; no_claim=that the refusals fire
+// Value: protects=DX-6 DX-7 E-5 E-13 the help states the limits a chat must relay (browser stops only, SDK 57 or 58, app.json only, the script grammar, what Codebook sets, the handler-body line rule with React Compiler names, sign-in needs the app's own API) and the study format 15 sentence; fails_when=a limit or the line rule disappears; why_new=Expo's limits are new; seam=none; no_claim=that the refusals fire
 test('the Expo help states its limits, the line rule, the sign-in note and the format 15 study', () => {
   // Arrange
   const section = expoWebHelp().expoWebQuickStart

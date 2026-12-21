@@ -380,7 +380,7 @@ async function readStaticPageRootReadiness(
  * Called by {@link readRepositoryAdapterReadiness}; a read that throws is a not-ready report, never a rejection.
  * @param workspace - The workspace root, which is the package root.
  * @returns The root app's facts; a root that does not declare expo reports `not-an-expo-app`.
- * @example await readExpoWebReadiness('/repo') // => { installed: false, ready: false, missing: ['not-an-expo-app'] }
+ * @example await readExpoWebReadiness('/repo') // => { installed: false, ready: false, missing: ['not-an-expo-app'], supportedMajors: [57, 58] }
  */
 async function readExpoWebReadiness(
   workspace: string,
