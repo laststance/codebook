@@ -722,7 +722,7 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
         'Vitest worker state cannot distinguish a failed soft assertion inside the test body from post-test cleanup or aroundEach teardown',
     },
   )
-  // First attempt of a repeated test (repeats: 1, retry: 0) with beforeEach still captures its attempt-0 body cleanly
+  // Repeated test (repeats: 1, retry: 0, state: 'run', repeatCount: 0, beforeEach: 'pass') fails closed as absent because Vitest 5 aroundEach setup for repeat 1+ shares this exact worker state
   assert.deepEqual(
     evalWithWorker({
       current: {
@@ -741,9 +741,9 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
       },
     }),
     {
-      kind: 'test',
-      titlePath: ['cart', 'repeated'],
-      filepath: '/repo/src/cart.test.ts',
+      kind: 'absent',
+      reason:
+        'Vitest worker state cannot distinguish a repeated test body from post-test cleanup or aroundEach hooks',
     },
   )
   // Second repeat (repeatCount: 1, state: 'pass') and retry attempt 1+ (retryCount: 1, state: 'run') fail closed as absent so aroundEach setup/teardown is never captured
@@ -818,8 +818,9 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
         'Vitest worker state is shared across concurrent tests and cannot confirm the paused test identity',
     },
   )
-  // Shadowed Function, Object.keys spy, and shadowed Array/Set/String/Boolean never break evaluation or trigger user spies
+  // Shadowed Function, Object.keys spy, Array.prototype.indexOf spy, and shadowed Array/Set/String/Boolean never break evaluation or trigger user spies
   let objectKeysCalled = false
+  let arrayIndexOfCalled = false
   const shadowedCtx = Object.assign(() => undefined, {
     task: {},
   })
@@ -845,9 +846,18 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
       },
     },
   }
+  const vmCtx = vm.createContext(shadowedSandbox)
+  vm.runInContext(
+    `[].constructor.prototype.indexOf = function() { __markIndexOf(); return -1; }`,
+    Object.assign(vmCtx, {
+      __markIndexOf: (): void => {
+        arrayIndexOfCalled = true
+      },
+    }),
+  )
   assert.deepEqual(
     parseVitestTestWindow(
-      vm.runInNewContext(VITEST_TEST_WINDOW_EXPRESSION, shadowedSandbox),
+      vm.runInContext(VITEST_TEST_WINDOW_EXPRESSION, vmCtx),
     ),
     {
       kind: 'test',
@@ -856,6 +866,7 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
     },
   )
   assert.equal(objectKeysCalled, false)
+  assert.equal(arrayIndexOfCalled, false)
   // Pure frame serializer produces valid JSON without calling JSON.stringify and round-trips real vscode-js-debug quoteStringValue escaping (backslash + quote escaping) for emoji, Windows paths, newlines, and quotes without embedded double quotes
   const quoteJsDebug = (value: string, quote: "'" | '`'): string =>
     `${quote}${value.replace(new RegExp(`[${quote}\\\\]`, 'g'), '\\$&')}${quote}`
@@ -1700,18 +1711,20 @@ test('scopes workspace discovery to Vitest 3 only and revalidates Vitest 3 sibli
   assert.equal(wsDirErr.code, 'PREREQUISITE_MISSING')
   assert.match(wsDirErr.message, /vitest\.workspace\.ts/)
 
-  // 4. Explicit --config with a different packageRoot watches ONLY dirname(config), ignoring an unrelated vitest.workspace.ts directory in packageRoot
+  // 4. Explicit --config with a different packageRoot ignores an unrelated vitest.workspace.ts directory in packageRoot while still detecting edits to regular workspace files there (explicit test.workspace)
   const splitDirRoot = await makeRepo(context, 'codebook-v3-split-config-cwd-')
   await put(
     join(splitDirRoot, 'configs/vitest.unit.config.ts'),
     'export default {}\n',
   )
   await mkdir(join(splitDirRoot, 'vitest.workspace.ts'), { recursive: true })
+  await put(join(splitDirRoot, 'vitest.projects.json'), '["packages/*"]\n')
   await put(join(splitDirRoot, 'a.test.ts'), testContent)
   await installVitest(splitDirRoot, '.', '3.1.4')
+  const splitCitedReal = join(splitDirRoot, 'a.test.ts')
   const splitPlan = await planNodeTestExecution({
     root: splitDirRoot,
-    testFile: join(splitDirRoot, 'a.test.ts'),
+    testFile: splitCitedReal,
     declaredTestFile: 'a.test.ts',
     config: 'configs/vitest.unit.config.ts',
     packageRoot: '.',
@@ -1719,11 +1732,37 @@ test('scopes workspace discovery to Vitest 3 only and revalidates Vitest 3 sibli
       throw new Error('explicit config must not call listRootClaim')
     },
   })
-  assert.equal(splitPlan.explicitWorkspaceBasis?.length, 1)
+  assert.equal(splitPlan.explicitWorkspaceBasis?.length, 2)
   assert.equal(
     splitPlan.explicitWorkspaceBasis?.[0]?.directory,
     join(splitDirRoot, 'configs'),
   )
+  assert.equal(
+    splitPlan.explicitWorkspaceBasis?.[0]?.refuseInvalidEntries,
+    true,
+  )
+  assert.equal(splitPlan.explicitWorkspaceBasis?.[1]?.directory, splitDirRoot)
+  assert.equal(
+    splitPlan.explicitWorkspaceBasis?.[1]?.refuseInvalidEntries,
+    false,
+  )
+  assert.equal(
+    splitPlan.explicitWorkspaceBasis?.[1]?.files[0]?.name,
+    'vitest.projects.json',
+  )
+  await put(
+    join(splitDirRoot, 'vitest.projects.json'),
+    '["packages/*", "extra/*"]\n',
+  )
+  const splitWsDrift = await expectStudyError(() =>
+    verifyVitestWorkspaceBasis(
+      splitDirRoot,
+      splitCitedReal,
+      splitPlan.explicitWorkspaceBasis!,
+    ),
+  )
+  assert.equal(splitWsDrift.code, 'INVALID_CONFIGURATION')
+  assert.match(splitWsDrift.message, /vitest\.projects\.json/)
 
   // 5. Configless package-local Vitest 3 running from repo root honors root vitest.workspace.* (records valid file, refuses outside symlink, catches post-plan addition drift)
   const pkgOnlyRoot = await makeRepo(context, 'codebook-v3-pkg-local-ws-')
@@ -1803,4 +1842,117 @@ test('scopes workspace discovery to Vitest 3 only and revalidates Vitest 3 sibli
   )
   assert.equal(symlinkErr.code, 'PREREQUISITE_MISSING')
   assert.match(symlinkErr.message, /vitest\.workspace\.ts/)
+
+  // 6. Installing a root Vitest 3.2.4 after planning a package-local Vitest 3 root-workspace fallback is detected as drift
+  const rootGainDir = await makeRepo(context, 'codebook-v3-root-gains-v3-')
+  await put(
+    join(rootGainDir, 'vitest.workspace.ts'),
+    'export default ["packages/*"]\n',
+  )
+  await put(join(rootGainDir, 'packages/app/a.test.ts'), testContent)
+  await put(join(rootGainDir, 'packages/app/a.ts'), srcContent)
+  await installVitest(rootGainDir, 'packages/app', '3.1.4')
+  const gainCited = join(rootGainDir, 'packages/app/a.test.ts')
+  const gainPlan = await planNodeTestExecution({
+    root: rootGainDir,
+    testFile: gainCited,
+    declaredTestFile: 'packages/app/a.test.ts',
+    listRootClaim: async () => {
+      throw new Error('root stop must not call listRootClaim')
+    },
+  })
+  assert.equal(gainPlan.packageLocalRootFallback, true)
+  await installVitest(rootGainDir, '.', '3.2.4')
+  const gainConfig = nodeTestConfigSchema.parse({
+    version: 1,
+    adapter: 'vitest-node',
+    book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
+    testFile: 'packages/app/a.test.ts',
+    testTitles: ['works'],
+    testHash: sha256(testContent),
+    source: {
+      path: 'packages/app/a.ts',
+      hash: sha256(srcContent),
+      line: 1,
+      column: 1,
+    },
+    inspections: [{ path: 'y', mode: 'value', required: true }],
+  })
+  const gainDrift = await expectStudyError(() =>
+    prepareNodeTestLaunch(
+      rootGainDir,
+      gainConfig,
+      async () => [{ file: gainCited }],
+      gainPlan,
+    ),
+  )
+  assert.equal(gainDrift.code, 'INVALID_CONFIGURATION')
+  assert.match(gainDrift.message, /independently resolves Vitest 3 workspace/)
+
+  // 7. Mixed vite-plus Vitest 5 root + nested package preferring hoisted direct Vitest 3 preserves vitestSearchDirectory so unchanged launches succeed
+  const mixedVpRoot = await makeRepo(context, 'codebook-v3-mixed-vp-hoisted-')
+  await put(
+    join(mixedVpRoot, 'vitest.workspace.ts'),
+    'export default ["packages/*"]\n',
+  )
+  await put(
+    join(mixedVpRoot, 'package.json'),
+    JSON.stringify({ devDependencies: { 'vite-plus': '1.0.0' } }),
+  )
+  await put(
+    join(mixedVpRoot, 'packages/app/package.json'),
+    JSON.stringify({ devDependencies: { vitest: '3.1.4' } }),
+  )
+  await put(
+    join(mixedVpRoot, 'node_modules/vite-plus/package.json'),
+    JSON.stringify({
+      name: 'vite-plus',
+      version: '1.0.0',
+      dependencies: { vitest: '5.1.2' },
+    }),
+  )
+  await installVitest(mixedVpRoot, '.', '3.1.4')
+  await installVitest(mixedVpRoot, 'node_modules/vite-plus', '5.1.2')
+  await put(join(mixedVpRoot, 'packages/app/a.test.ts'), testContent)
+  await put(join(mixedVpRoot, 'packages/app/a.ts'), srcContent)
+  const mixedCited = join(mixedVpRoot, 'packages/app/a.test.ts')
+  const mixedPlan = await planNodeTestExecution({
+    root: mixedVpRoot,
+    testFile: mixedCited,
+    declaredTestFile: 'packages/app/a.test.ts',
+    listRootClaim: async () => {
+      throw new Error('root stop must not call listRootClaim')
+    },
+  })
+  assert.equal(mixedPlan.vitest.version, '3.1.4')
+  assert.equal(
+    mixedPlan.vitestSearchDirectory,
+    join(mixedVpRoot, 'packages/app'),
+  )
+  const mixedConfig = nodeTestConfigSchema.parse({
+    version: 1,
+    adapter: 'vitest-node',
+    book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
+    testFile: 'packages/app/a.test.ts',
+    testTitles: ['works'],
+    testHash: sha256(testContent),
+    source: {
+      path: 'packages/app/a.ts',
+      hash: sha256(srcContent),
+      line: 1,
+      column: 1,
+    },
+    inspections: [{ path: 'y', mode: 'value', required: true }],
+  })
+  const mixedLaunch = await prepareNodeTestLaunch(
+    mixedVpRoot,
+    mixedConfig,
+    async () => [{ file: mixedCited }],
+    mixedPlan,
+  )
+  context.after(() => removeTestFolder(mixedLaunch.report.directory))
+  assert.equal(
+    mixedLaunch.program,
+    join(mixedVpRoot, 'node_modules/vitest/vitest.mjs'),
+  )
 })

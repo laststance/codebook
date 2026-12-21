@@ -15,7 +15,6 @@ import {
 } from './checkNodeTestFiles'
 import { decideRootClaimFromListing } from './decideRootClaimFromListing'
 import { escapeRegExp } from './escapeRegExp'
-import { isInsideFolder } from './isInsideFolder'
 import { isPackageRootClaim } from './isPackageRootClaim'
 import type { RootClaimListing } from './listVitestForRootClaim'
 import {
@@ -213,10 +212,13 @@ export async function verifyVitestWorkspaceBasis(
   testFile: string,
   basis: VitestWorkspaceBasis,
 ): Promise<void> {
-  const directories = basis.map((entry) => entry.directory)
+  const targets = basis.map((entry) => ({
+    directory: entry.directory,
+    refuseInvalidEntries: entry.refuseInvalidEntries,
+  }))
   let current: VitestWorkspaceBasis
   try {
-    current = await readVitestWorkspaceBasis(root, testFile, directories)
+    current = await readVitestWorkspaceBasis(root, testFile, targets)
   } catch (error) {
     const detail =
       error instanceof StudyError &&
@@ -261,6 +263,23 @@ async function verifyVitestRootEntries(
   plan: NodeTestExecutionPlan,
 ): Promise<void> {
   const rootPath = plan.summary.vitestRoot
+  // When planning fell back from root to package-local Vitest 3 for root workspace discovery, check whether the root itself now independently discovers a Vitest 3 workspace (for example after installing Vitest 3 at the root).
+  if (plan.packageLocalRootFallback) {
+    const rootOwnEntries = await readEffectiveVitestConfigEntries(
+      root,
+      plan.vitestRoot,
+      testFile,
+    )
+    if (
+      rootOwnEntries.configFiles.length > 0 ||
+      rootOwnEntries.refusedEntries.length > 0
+    )
+      throw changedPlanError(
+        root,
+        testFile,
+        `the repository root now independently resolves Vitest 3 workspace entries (${[...rootOwnEntries.configFiles, ...rootOwnEntries.refusedEntries].join(', ')})`,
+      )
+  }
   // Evaluate entries against the plan's actual Vitest major so configless package-local Vitest 3 runs still detect root vitest.workspace.* additions and refusals.
   const entries = await readEffectiveVitestConfigEntries(
     root,
@@ -302,10 +321,10 @@ async function verifyOwnedVitestUnchanged(
   plan: NodeTestExecutionPlan,
 ): Promise<OwnedVitest> {
   const searchDirectory =
-    plan.summary.vitestRootReason === 'no-config' ||
-    isInsideFolder(plan.vitestRoot, plan.vitest.directory)
+    plan.vitestSearchDirectory ??
+    (plan.summary.vitestRootReason === 'no-config'
       ? dirname(testFile)
-      : plan.vitestRoot
+      : plan.vitestRoot)
   const vitest = await requireOwnedVitest(
     root,
     plan.vitestRoot,

@@ -54,10 +54,20 @@ export type FrozenVitestWorkspaceFile = {
   identity: string
 }
 
+/** Target directory watched for Vitest 3 workspace files (`vitest.workspace.*`, `vitest.projects.*`). */
+export type VitestWorkspaceWatchTarget = {
+  /** Canonical watched directory inside the repository root. */
+  directory: string
+  /** Whether workspace-named directories or outside symlinks refuse startup (`true` for Vitest 3's auto-discovery directory; `false` for a distinct `packageRoot` watched only for explicit `test.workspace` file drift). */
+  refuseInvalidEntries: boolean
+}
+
 /** Frozen Vitest 3 workspace file snapshot for one watched directory (`dirname(explicitConfig)` or `vitestRoot`). */
 export type VitestWorkspaceDirectoryBasis = {
   /** Canonical watched directory inside the repository root. */
   directory: string
+  /** Whether workspace-named folders or outside symlinks are refused in `directory`. */
+  refuseInvalidEntries: boolean
   /** Workspace files present in `directory` in Vitest 3's lookup order. */
   files: FrozenVitestWorkspaceFile[]
 }
@@ -238,21 +248,24 @@ async function readFrozenWorkspaceFile(
 }
 
 /**
- * Freezes Vitest 3 workspace entries (`vitest.workspace.*` / `vitest.projects.*`) in one directory, refusing workspace-named folders or outside symlinks with `PREREQUISITE_MISSING`.
+ * Freezes Vitest 3 workspace entries (`vitest.workspace.*` / `vitest.projects.*`) in one watched directory, refusing workspace-named folders or outside symlinks when `target.refuseInvalidEntries` is `true`.
  * Called by {@link readVitestWorkspaceBasis}.
  */
 async function readVitestWorkspaceDirectoryBasis(
   root: string,
-  directory: string,
+  target: VitestWorkspaceWatchTarget,
   testFile: string,
 ): Promise<VitestWorkspaceDirectoryBasis> {
+  const { directory, refuseInvalidEntries } = target
   const entries = await readVitestConfigEntries(
     root,
     directory,
     testFile,
     VITEST_WORKSPACE_FILE_NAMES,
   )
-  const refusedEntry = entries.refusedEntries[0]
+  const refusedEntry = refuseInvalidEntries
+    ? entries.refusedEntries[0]
+    : undefined
   if (refusedEntry !== undefined) {
     const testPath = repositoryPosixPath(root, testFile)
     const dirPath = repositoryPosixPath(root, directory)
@@ -266,29 +279,38 @@ async function readVitestWorkspaceDirectoryBasis(
       readFrozenWorkspaceFile(root, directory, name),
     ),
   )
-  return { directory, files }
+  return { directory, refuseInvalidEntries, files }
 }
 
 /**
- * Captures the frozen Vitest 3 workspace file basis (`vitest.workspace.*`, `vitest.projects.*`) across every deduplicated directory Vitest 3 may consult beside an explicit `--config` or `--project` plan.
+ * Captures the frozen Vitest 3 workspace file basis (`vitest.workspace.*`, `vitest.projects.*`) across every deduplicated watch target Vitest 3 may consult beside an explicit `--config` or `--project` plan.
  * Called by {@link planNodeTestExecution} (for Vitest 3 explicit plans) and {@link verifyVitestWorkspaceBasis} before every listing and spawn.
  *
  * @param root - Canonical repository root.
  * @param testFile - Canonical cited test file path.
- * @param directories - Candidate directories (typically `dirname(explicitConfig.realPath)` for explicit `--config`, or `vitestRoot` for explicit `--project`).
+ * @param targets - Watch targets (`dirname(explicitConfig.realPath)` with `refuseInvalidEntries: true`, plus a distinct `vitestRoot` with `refuseInvalidEntries: false` to catch explicit `test.workspace` edits without falsely refusing unrelated directories).
  * @returns Frozen {@link VitestWorkspaceBasis}.
- * @throws A `PREREQUISITE_MISSING` {@link StudyError} for a workspace-named directory or outside symlink, or `INVALID_CONFIGURATION` when a workspace file is unreadable or exceeds the 1 MiB verification cap.
- * @example await readVitestWorkspaceBasis('/repo', '/repo/a.test.ts', ['/repo'])
+ * @throws A `PREREQUISITE_MISSING` {@link StudyError} for a refused workspace-named directory or outside symlink when `refuseInvalidEntries` is `true`, or `INVALID_CONFIGURATION` when a workspace file is unreadable or exceeds the 1 MiB verification cap.
+ * @example await readVitestWorkspaceBasis('/repo', '/repo/a.test.ts', [{ directory: '/repo', refuseInvalidEntries: true }])
  */
 export async function readVitestWorkspaceBasis(
   root: string,
   testFile: string,
-  directories: readonly string[],
+  targets: readonly VitestWorkspaceWatchTarget[],
 ): Promise<VitestWorkspaceBasis> {
-  const uniqueDirectories = [...new Set(directories)]
+  const deduped = new Map<string, VitestWorkspaceWatchTarget>()
+  for (const target of targets) {
+    const existing = deduped.get(target.directory)
+    deduped.set(target.directory, {
+      directory: target.directory,
+      refuseInvalidEntries:
+        (existing?.refuseInvalidEntries ?? false) ||
+        target.refuseInvalidEntries,
+    })
+  }
   return Promise.all(
-    uniqueDirectories.map((directory) =>
-      readVitestWorkspaceDirectoryBasis(root, directory, testFile),
+    [...deduped.values()].map((target) =>
+      readVitestWorkspaceDirectoryBasis(root, target, testFile),
     ),
   )
 }
