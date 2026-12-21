@@ -1272,7 +1272,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Re-verifies runner-specific pre-spawn invariants right before spawning the test process (after the output terminal opens): Bun working folder/`bunfig.toml`/test hash, `node-native` working folder/test hash, or Vitest explicit `config` identity.
+   * Re-verifies runner-specific pre-spawn invariants right before spawning the test process (after the output terminal opens): Bun working folder/`bunfig.toml`/test hash, `node-native` working folder/test hash, or Vitest explicit `config`, `packageRoot`, and Vitest 3 sibling workspace basis ({@link verifyFrozenExplicitVitestInputs}).
    * Called by {@link prepareOwned}.
    *
    * @param launch - Sealed test launch.
@@ -2808,6 +2808,7 @@ export class OwnedNodeTestRun {
   private async readVitestTestWindowOnFrame(
     frameId: number,
   ): Promise<VitestTestWindow | undefined> {
+    this.abort.signal.throwIfAborted()
     const session = this.bound?.session
     if (!session) return undefined
     try {
@@ -2879,8 +2880,13 @@ export class OwnedNodeTestRun {
         this.sanitizeWindowReadError(error, ''),
       )
     }
+    this.abort.signal.throwIfAborted()
     let parsed = parseVitestTestWindow(answer)
-    if (parsed?.kind === 'absent' && this.isCurrentPause(stop)) {
+    if (
+      parsed?.kind === 'absent' &&
+      parsed.workerUnavailable === true &&
+      this.isCurrentPause(stop)
+    ) {
       // Vitest vmThreads/vmForks inject __vitest_worker__ only on the VM context, not the outer worker's default context.
       const onFrame = await this.readVitestTestWindowOnFrame(frameId)
       this.abort.signal.throwIfAborted()

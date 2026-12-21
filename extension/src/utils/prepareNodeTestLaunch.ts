@@ -15,6 +15,7 @@ import {
 } from './checkNodeTestFiles'
 import { decideRootClaimFromListing } from './decideRootClaimFromListing'
 import { escapeRegExp } from './escapeRegExp'
+import { isInsideFolder } from './isInsideFolder'
 import { isPackageRootClaim } from './isPackageRootClaim'
 import type { RootClaimListing } from './listVitestForRootClaim'
 import {
@@ -199,7 +200,7 @@ function serializeWorkspaceDirectoryBasis(
 
 /**
  * Re-verifies every frozen Vitest 3 workspace file (`vitest.workspace.*`, `vitest.projects.*`) in `basis` before each Vitest listing and right before spawn, rejecting added, removed, edited, oversized, or refused workspace entries.
- * Called by {@link verifyExplicitPlan}, {@link confirmExcludedTestFiles}, and {@link OwnedNodeTestRun.verifyLaunchBeforeSpawn}.
+ * Called by {@link verifyFrozenExplicitVitestInputs}.
  *
  * @param root - Canonical repository root.
  * @param testFile - Canonical cited test file path.
@@ -260,10 +261,12 @@ async function verifyVitestRootEntries(
   plan: NodeTestExecutionPlan,
 ): Promise<void> {
   const rootPath = plan.summary.vitestRoot
+  // Evaluate entries against the plan's actual Vitest major so configless package-local Vitest 3 runs still detect root vitest.workspace.* additions and refusals.
   const entries = await readEffectiveVitestConfigEntries(
     root,
     plan.vitestRoot,
     testFile,
+    plan.vitest,
   )
   const refusedEntry = entries.refusedEntries[0]
   if (refusedEntry !== undefined)
@@ -299,7 +302,8 @@ async function verifyOwnedVitestUnchanged(
   plan: NodeTestExecutionPlan,
 ): Promise<OwnedVitest> {
   const searchDirectory =
-    plan.summary.vitestRootReason === 'no-config'
+    plan.summary.vitestRootReason === 'no-config' ||
+    isInsideFolder(plan.vitestRoot, plan.vitest.directory)
       ? dirname(testFile)
       : plan.vitestRoot
   const vitest = await requireOwnedVitest(
@@ -417,6 +421,12 @@ async function verifyImplicitProjectRoot(
 /**
  * Re-verifies every frozen explicit Vitest input (`config`, `packageRoot`, and Vitest 3 sibling workspace basis) before a listing or process spawn.
  * Called by {@link verifyExplicitPlan}, {@link confirmExcludedTestFiles}, and {@link OwnedNodeTestRun.verifyLaunchBeforeSpawn}.
+ *
+ * @param root - Canonical repository root.
+ * @param testFile - Canonical cited test file path.
+ * @param frozen - Frozen explicit `config`, `packageRoot`, and/or Vitest 3 workspace basis from planning.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} when any frozen explicit input changed after planning.
+ * @example await verifyFrozenExplicitVitestInputs('/repo', '/repo/a.test.ts', plan)
  */
 export async function verifyFrozenExplicitVitestInputs(
   root: string,

@@ -344,16 +344,14 @@ async function planExplicitVitestExecution(
   )
   if (input.project !== undefined)
     assertVitestProjectSupportedForVersion(input.project, vitest.version)
-  // Vitest 3 still discovers sibling vitest.workspace.* / vitest.projects.* in dirname(config) and cwd even when --config is passed.
+  // Vitest 3's resolveWorkspaceConfigPath() searches dirname(configFile) when --config is given, otherwise cwd (vitestRoot).
   const explicitWorkspaceBasis =
     vitest.major === 3
-      ? await readVitestWorkspaceBasis(
-          input.root,
-          input.testFile,
+      ? await readVitestWorkspaceBasis(input.root, input.testFile, [
           explicitConfig !== undefined
-            ? [dirname(explicitConfig.realPath), vitestRoot]
-            : [vitestRoot],
-        )
+            ? dirname(explicitConfig.realPath)
+            : vitestRoot,
+        ])
       : undefined
   const filter = computeVitestFilter(
     input.root,
@@ -479,7 +477,8 @@ export async function planNodeTestExecution(
     testFile,
     chosen.entries,
   )
-  const vitestRootReason = vitestRootReasonOf(root, chosen)
+  let chosenEntries = chosen.entries
+  let vitestRootReason = vitestRootReasonOf(root, chosen)
   // In a configless workspace (`no-config`), the working directory stays at the repository root while package-local `vite-plus`/`vitest` above `testFile` is still resolved.
   const vitestSearchDirectory =
     vitestRootReason === 'no-config' ? dirname(testFile) : chosen.vitestRoot
@@ -491,6 +490,29 @@ export async function planNodeTestExecution(
       testFile,
       vitestSearchDirectory,
     ))
+  // When the configless fallback resolved a package-local Vitest 3 while running from the repository root, re-evaluate root workspace entries against that actual Vitest 3 executable so root vitest.workspace.* / vitest.projects.* files and refused entries are honored.
+  if (
+    vitestRootReason === 'no-config' &&
+    vitestSearchDirectory !== chosen.vitestRoot &&
+    vitest.major === 3
+  ) {
+    chosenEntries = await readEffectiveVitestConfigEntries(
+      root,
+      chosen.vitestRoot,
+      testFile,
+      vitest,
+    )
+    assertNoRefusedConfigEntries(
+      root,
+      chosen.vitestRoot,
+      testFile,
+      chosenEntries,
+    )
+    vitestRootReason = vitestRootReasonOf(root, {
+      ...chosen,
+      entries: chosenEntries,
+    })
+  }
   const filter = computeVitestFilter(
     root,
     chosen.vitestRoot,
@@ -506,7 +528,7 @@ export async function planNodeTestExecution(
       vitestRoot: repositoryPosixPath(root, chosen.vitestRoot),
       vitestRootReason,
       rootClaim: chosen.rootClaim,
-      vitestConfigFiles: chosen.entries.configFiles,
+      vitestConfigFiles: chosenEntries.configFiles,
       skippedConfigFiles: walk.skippedConfigFiles,
     },
     ...(chosen.rootClaimBasis && { rootClaimBasis: chosen.rootClaimBasis }),

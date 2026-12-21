@@ -145,6 +145,11 @@ export async function readVitestConfigEntries(
 /**
  * Merges two classified {@link VitestConfigEntries} snapshots while preserving name order.
  * Called by {@link readEffectiveVitestConfigEntries} and {@link readRootClaimBasis} when Vitest 3 workspace files apply.
+ *
+ * @param primary - Standard Vitest/Vite config entries (`VITEST_CONFIG_FILE_NAMES`).
+ * @param extra - Additional Vitest 3 workspace entries (`VITEST_WORKSPACE_FILE_NAMES`).
+ * @returns Combined {@link VitestConfigEntries}.
+ * @example mergeVitestConfigEntries(standard, workspace)
  */
 export function mergeVitestConfigEntries(
   primary: VitestConfigEntries,
@@ -270,8 +275,9 @@ async function readVitestWorkspaceDirectoryBasis(
  *
  * @param root - Canonical repository root.
  * @param testFile - Canonical cited test file path.
- * @param directories - Candidate directories (typically `dirname(explicitConfig.realPath)` and `vitestRoot`).
+ * @param directories - Candidate directories (typically `dirname(explicitConfig.realPath)` for explicit `--config`, or `vitestRoot` for explicit `--project`).
  * @returns Frozen {@link VitestWorkspaceBasis}.
+ * @throws A `PREREQUISITE_MISSING` {@link StudyError} for a workspace-named directory or outside symlink, or `INVALID_CONFIGURATION` when a workspace file is unreadable or exceeds the 1 MiB verification cap.
  * @example await readVitestWorkspaceBasis('/repo', '/repo/a.test.ts', ['/repo'])
  */
 export async function readVitestWorkspaceBasis(
@@ -290,7 +296,7 @@ export async function readVitestWorkspaceBasis(
 /**
  * Computes a bounded content + file-system identity (`dev:ino:<sha256>`) directly from an open `O_NOFOLLOW` regular config file handle so path swaps between stat and read cannot bypass identity checks.
  * Refuses configs exceeding {@link NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES} (1 MiB) — both at stat time and when growing past the cap during read — instead of falling back to mutable size/mtime metadata.
- * Called by {@link resolveExplicitVitestConfig}.
+ * Called by {@link resolveExplicitVitestConfig} and {@link readFrozenWorkspaceFile}.
  *
  * @param realPath - Canonical real path of the config file inside the repository root.
  * @returns `{ status: 'ok', identity }`, `{ status: 'too-large' }`, or `{ status: 'unreadable' }`.

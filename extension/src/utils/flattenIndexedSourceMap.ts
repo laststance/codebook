@@ -306,7 +306,7 @@ function decodeVlqSegment(
 }
 
 /**
- * Advances the flattened output stream to `targetLine` by emitting `;` delimiters after checking line, segment, and character limits.
+ * Advances the flattened output stream to `targetLine` by emitting `;` delimiters after checking line, segment, character, and streaming `map-bytes` limits.
  * Called before emitting a boundary unmapped guard or any section segment on a later generated line.
  *
  * @param targetLine - Zero-based absolute generated line to advance to.
@@ -361,7 +361,7 @@ function advanceMinNextPosition(
 }
 
 /**
- * Appends one already-encoded VLQ segment onto the current generated line after checking output segment and character limits.
+ * Appends one already-encoded VLQ segment onto the current generated line after checking output segment, character, and streaming `map-bytes` limits.
  * Called by {@link emitUnmappedSegment} and {@link emitMappedSegment}.
  *
  * @param encoded - Encoded Base64 VLQ segment text.
@@ -371,6 +371,7 @@ function advanceMinNextPosition(
  * @param counters - Shared aggregate input/output counters.
  * @param limits - Active source-map size limits.
  * @param refusals - Adapter refusal factories.
+ * @param advanceExclusiveColumn - Whether this segment occupies column `absColumn` (`true` for real segments, `false` for synthetic empty-section boundary guards).
  */
 function appendOutputSegment(
   encoded: string,

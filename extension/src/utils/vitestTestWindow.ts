@@ -20,6 +20,8 @@ export type VitestTestWindow =
       kind: 'absent'
       /** Why Vitest's worker state could not confirm the paused test identity. */
       reason: string
+      /** Present only when `__vitest_worker__` itself was unavailable in the evaluated context (triggers paused-frame fallback for `vmThreads`/`vmForks`). */
+      workerUnavailable?: true
     }
 
 const vitestTestWindowSchema = z.discriminatedUnion('kind', [
@@ -35,6 +37,7 @@ const vitestTestWindowSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('absent'),
     reason: z.string().min(1),
+    workerUnavailable: z.literal(true).optional(),
   }),
 ])
 
@@ -51,9 +54,11 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
       return resolved && typeof resolved === 'object' ? resolved : globalThis;
     } catch { return globalThis; }
   })();
+  const isArr = (x) => !!(g.Array && g.Array.isArray && g.Array.isArray(x));
+  const fnToStr = g.Function && g.Function.prototype && g.Function.prototype.toString;
   const w = g && g.__vitest_worker__;
   if (!w || typeof w !== 'object') {
-    return { kind: 'absent', reason: 'Vitest worker state (__vitest_worker__) is unavailable in this runtime context' };
+    return { kind: 'absent', workerUnavailable: true, reason: 'Vitest worker state (__vitest_worker__) is unavailable in this runtime context' };
   }
   const cur = w.current;
   if (!cur || typeof cur !== 'object') {
@@ -61,48 +66,60 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
   }
   const res = cur.result && typeof cur.result === 'object' ? cur.result : undefined;
   const hooks = res && res.hooks && typeof res.hooks === 'object' ? res.hooks : undefined;
-  if (cur.type !== 'test') {
-    const inAllHook = hooks && (hooks.beforeAll === 'run' || hooks.afterAll === 'run');
-    if (inAllHook) return { kind: 'outside', phase: 'hook' };
-    const hasRunningConcurrentChild =
-      Array.isArray(cur.tasks) &&
-      cur.tasks.some((t) => t && typeof t === 'object' && t.concurrent === true && t.result && t.result.state === 'run');
-    if (cur.concurrent === true || hasRunningConcurrentChild) {
-      return { kind: 'absent', reason: 'Vitest worker state is shared across concurrent tests and cannot confirm the paused test identity' };
-    }
-    return { kind: 'outside', phase: 'outside' };
-  }
-  // Walk the task chain first so concurrent tests/suites and cyclic/deep chains fail closed before any phase decision.
+  // Walk task and enclosing suites first so concurrent tasks/suites (even during beforeAll/afterAll) and cyclic chains fail closed before any phase decision.
   const titles = [];
-  const seen = new Set();
+  const seen = [];
   for (let task = cur, depth = 0; task && typeof task === 'object'; task = task.suite, depth++) {
-    if (depth >= 64 || seen.has(task)) {
+    if (depth >= 64 || seen.indexOf(task) !== -1) {
       return { kind: 'absent', reason: 'Vitest task chain is cyclic or exceeds maximum nesting depth' };
     }
-    seen.add(task);
+    seen.push(task);
     if (task.concurrent === true) {
       return { kind: 'absent', reason: 'Vitest worker state is shared across concurrent tests and cannot confirm the paused test identity' };
     }
-    if (task.type === 'test') {
-      if (typeof task.name !== 'string') {
-        return { kind: 'absent', reason: 'Vitest current test task has no string name' };
+    if (cur.type === 'test') {
+      if (task.type === 'test') {
+        if (typeof task.name !== 'string') {
+          return { kind: 'absent', reason: 'Vitest current test task has no string name' };
+        }
+        titles.push(task.name);
+      } else if (task.type === 'suite') {
+        if (task === cur.file || typeof task.filepath === 'string') break;
+        if (typeof task.name !== 'string') {
+          return { kind: 'absent', reason: 'Vitest enclosing suite task has no string name' };
+        }
+        titles.push(task.name);
+      } else {
+        return { kind: 'absent', reason: 'Vitest task chain contains an unrecognized task type' };
       }
-      titles.push(task.name);
-    } else if (task.type === 'suite') {
-      if (task === cur.file || typeof task.filepath === 'string') break;
-      if (typeof task.name !== 'string') {
-        return { kind: 'absent', reason: 'Vitest enclosing suite task has no string name' };
-      }
-      titles.push(task.name);
-    } else {
-      return { kind: 'absent', reason: 'Vitest task chain contains an unrecognized task type' };
     }
+  }
+  if (cur.type !== 'test') {
+    // A concurrent child can still be running (including after expect.soft or on repeat 1+ where duration is unset) after a sibling reset w.current to the parent suite.
+    const hasRunningConcurrentChild =
+      isArr(cur.tasks) &&
+      cur.tasks.some(
+        (t) =>
+          t &&
+          typeof t === 'object' &&
+          t.concurrent === true &&
+          t.result &&
+          typeof t.result === 'object' &&
+          typeof t.result.duration !== 'number' &&
+          t.result.state !== 'skip' &&
+          t.result.state !== 'todo',
+      );
+    if (hasRunningConcurrentChild) {
+      return { kind: 'absent', reason: 'Vitest worker state is shared across concurrent tests and cannot confirm the paused test identity' };
+    }
+    const inAllHook = hooks && (hooks.beforeAll === 'run' || hooks.afterAll === 'run');
+    return { kind: 'outside', phase: inAllHook ? 'hook' : 'outside' };
   }
   if (titles.length === 0) {
     return { kind: 'absent', reason: 'Vitest current test task produced an empty title path' };
   }
   const retryCount = res && typeof res.retryCount === 'number' ? res.retryCount : 0;
-  const hasRepeatCount = Boolean(res && typeof res.repeatCount === 'number');
+  const hasRepeatCount = !!(res && typeof res.repeatCount === 'number');
   const repeatCount = hasRepeatCount ? res.repeatCount : 0;
   if (hooks) {
     if (hooks.beforeEach === 'run') return { kind: 'outside', phase: 'beforeEach' };
@@ -110,7 +127,7 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
       if (retryCount === 0 && repeatCount === 0) return { kind: 'outside', phase: 'afterEach' };
       return { kind: 'absent', reason: 'Vitest worker state cannot distinguish an active afterEach hook from a retried or repeated test body' };
     }
-    if (hooks.beforeAll === 'run' || hooks.afterAll === 'run' || hooks.aroundEach === 'run') {
+    if (hooks.beforeAll === 'run' || hooks.afterAll === 'run') {
       return { kind: 'outside', phase: 'hook' };
     }
   }
@@ -121,18 +138,20 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
   // Inside callTestHooks (onTestFinished / onTestFailed), Vitest replaces context.onTestFinished with a throwing guard.
   const ctx = cur.context && (typeof cur.context === 'object' || typeof cur.context === 'function') ? cur.context : undefined;
   const onTestFinishedFn = ctx ? ctx.onTestFinished : undefined;
-  if (typeof onTestFinishedFn === 'function' && String(onTestFinishedFn).includes('Cannot call "onTestFinished" inside a test hook')) {
+  if (
+    typeof onTestFinishedFn === 'function' &&
+    typeof fnToStr === 'function' &&
+    fnToStr.call(onTestFinishedFn).includes('Cannot call "onTestFinished" inside a test hook')
+  ) {
     return { kind: 'outside', phase: 'hook' };
   }
-  const hasRepeats = typeof cur.repeats === 'number' && cur.repeats > 0;
-  const isFirstAttempt = retryCount === 0 && repeatCount === 0;
-  const stdCtxKeys = new Set(['task', 'skip', 'onTestFailed', 'onTestFinished', 'expect', '_local', 'annotate', 'signal', 'meta']);
-  const hasCustomFixtures = Boolean(ctx && Object.keys(ctx).some((k) => !stdCtxKeys.has(k)));
-  const hasBeforeEach = Boolean(hooks && hooks.beforeEach !== undefined);
   if (res.pending === true || res.state === 'skip') {
     return { kind: 'outside', phase: 'hook' };
   }
-  if (isFirstAttempt && !hasRepeats) {
+  const hasRepeats = typeof cur.repeats === 'number' && cur.repeats > 0;
+  const hasRetry = typeof cur.retry === 'number' && cur.retry > 0;
+  const isFirstAttempt = retryCount === 0 && repeatCount === 0;
+  if (isFirstAttempt) {
     if (hooks && (hooks.afterEach === 'pass' || hooks.afterEach === 'fail')) {
       return { kind: 'outside', phase: 'hook' };
     }
@@ -140,22 +159,19 @@ export const VITEST_TEST_WINDOW_EXPRESSION = `(() => {
       return { kind: 'outside', phase: 'hook' };
     }
     if (res.state === 'fail') {
-      if (hasBeforeEach || hasCustomFixtures) {
-        return { kind: 'absent', reason: 'Vitest worker state cannot distinguish a failed soft assertion inside the test body from post-test beforeEach or fixture cleanup' };
-      }
-    } else if (typeof res.state === 'string' && res.state !== 'run') {
+      // Vitest 4/5 aroundEach teardown (which sets no hooks entry) and beforeEach/fixture cleanup share state === 'fail' with post-expect.soft test bodies.
+      return { kind: 'absent', reason: 'Vitest worker state cannot distinguish a failed soft assertion inside the test body from post-test cleanup or aroundEach teardown' };
+    }
+    if (typeof res.state === 'string' && res.state !== 'run') {
       return { kind: 'outside', phase: 'hook' };
+    }
+    if (hasRepeats && hasRetry) {
+      // When both repeats > 0 and retry > 0 are configured, Vitest leaves state === 'run' across post-body cleanup hooks on attempt 0.
+      return { kind: 'absent', reason: 'Vitest worker state cannot distinguish an active test body from post-test hooks when both repeats and retry are configured' };
     }
   } else {
-    if (isFirstAttempt && hooks && (hooks.afterEach === 'pass' || hooks.afterEach === 'fail')) {
-      return { kind: 'outside', phase: 'hook' };
-    }
-    if (repeatCount === 0 && res.state === 'pass') {
-      return { kind: 'outside', phase: 'hook' };
-    }
-    if (hasBeforeEach || hasCustomFixtures) {
-      return { kind: 'absent', reason: 'Vitest worker state cannot distinguish a retried or repeated test body from post-test beforeEach or fixture cleanup' };
-    }
+    // On retryCount > 0 or repeatCount > 0, Vitest reuses task.result and repeatCount across aroundEach setup/teardown and cleanup hooks without setting hooks.aroundEach.
+    return { kind: 'absent', reason: 'Vitest worker state cannot distinguish a retried or repeated test body from post-test cleanup or aroundEach hooks' };
   }
   titles.reverse();
   const filepath =
@@ -274,15 +290,18 @@ export function parseVitestFrameEvaluateResult(
     if (typeof inner === 'string')
       return parseVitestTestWindow(tryParseJson(inner))
   }
-  // Single-quoted or template-quoted js-debug variables preview: preserve JSON escapes first, then fall back to JS-escaped unquoting.
+  // Single-quoted or backtick-quoted js-debug variables preview escapes both the outer quote and every backslash (`quoteStringValue`); decode that escape layer first before any raw fallback.
   if (
     (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
     (trimmed.startsWith('`') && trimmed.endsWith('`'))
   ) {
+    const unescaped = parseVitestTestWindow(
+      tryParseJson(unquoteEvaluateString(trimmed)),
+    )
+    if (unescaped !== undefined) return unescaped
     const quote = trimmed[0]!
-    const inner = trimmed.slice(1, -1).replaceAll(`\\${quote}`, quote)
-    const direct = parseVitestTestWindow(tryParseJson(inner))
-    if (direct !== undefined) return direct
+    const rawInner = trimmed.slice(1, -1).replaceAll(`\\${quote}`, quote)
+    return parseVitestTestWindow(tryParseJson(rawInner))
   }
   return parseVitestTestWindow(tryParseJson(unquoteEvaluateString(trimmed)))
 }
