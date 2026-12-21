@@ -155,7 +155,7 @@ test('a workspace whose root Vitest is older than 4 makes the node-test profile 
   await mkdir(join(directory, 'node_modules', 'vitest'), { recursive: true })
   await writeFile(
     join(directory, 'node_modules', 'vitest', 'package.json'),
-    JSON.stringify({ name: 'vitest', version: '3.2.4' }),
+    JSON.stringify({ name: 'vitest', version: '2.1.8' }),
   )
   const chromeExecutable = join(directory, 'chrome')
   await writeFile(chromeExecutable, '#!/bin/sh\n', { mode: 0o755 })
@@ -216,7 +216,7 @@ test('a workspace whose root Vitest is older than 4 makes the node-test profile 
     {
       ready: false,
       missing: [
-        "node-test needs Vitest 4 or later at the repository root or in a package one or two levels below it; the first one found, ./node_modules/vitest, is 3.2.4. Ask the learner to install or upgrade it, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package.",
+        "node-test needs Vitest 3 or later at the repository root or in a package one or two levels below it; the first one found, ./node_modules/vitest, is 2.1.8. Ask the learner to install or upgrade it, then call codebook_status again. A test in a deeper package can still start: the start checks that test's own package.",
       ],
       vitestSearch: 'unusable',
     },

@@ -6,7 +6,7 @@ import { z } from 'zod'
 import {
   EXPO_VERSION_MAX_CHARS,
   EXPO_WEB_DEFAULT_PORT,
-  EXPO_WEB_SUPPORTED_MAJOR,
+  EXPO_WEB_SUPPORTED_MAJORS,
 } from '../constants'
 
 import { findPackageInsideRepository } from './findPackageInsideRepository'
@@ -238,10 +238,11 @@ function listExpoWebGaps(facts: {
   preScript: string | undefined
 }): ExpoWebGap[] {
   const { installation } = facts
-  // An installed Expo whose version is unreadable cannot be shown to be SDK 57.
-  const isSupportedSdk =
-    Number.parseInt(installation?.version ?? '', 10) ===
-    EXPO_WEB_SUPPORTED_MAJOR
+  // An installed Expo whose version is unreadable cannot be shown to be a supported SDK major.
+  const major = Number.parseInt(installation?.version ?? '', 10)
+  const isSupportedSdk = EXPO_WEB_SUPPORTED_MAJORS.some(
+    (supported) => supported === major,
+  )
   return [
     ...(installation ? [] : (['expo-installed'] as const)),
     ...(installation && !isSupportedSdk ? (['expo-sdk'] as const) : []),
@@ -258,7 +259,7 @@ function listExpoWebGaps(facts: {
 }
 
 /**
- * Judges one Expo app: installed inside the repository, SDK 57, static `app.json` with a Metro web platform, an accepted web script and no pre-script.
+ * Judges one Expo app: installed inside the repository, supported SDK major (57 or 58), static `app.json` with a Metro web platform, an accepted web script and no pre-script.
  *
  * Why it exists: `codebook_status` and the adapter's start must use one judgement, so the chat never starts an app status called not ready (DX-2, E-5). A not-ready app is a typed gap list, never a throw; nothing is executed (a dynamic configuration is a gap, never evaluated, E-14). Called by the discovery for each listed app, by the status for the root app and by the adapter's workspace assessment.
  * @param repositoryRoot - The opened repository's root.

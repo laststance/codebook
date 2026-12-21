@@ -8,6 +8,7 @@ import {
 /**
  * The version of the MCP API this build serves: `codebook_status`, the connection descriptor, the server's instructions and the repository-browser help report it, and the package's build metadata records it.
  * 1.7 removed a member: `codebook_source`, and `codebook_read_resource` for a book's cited source, answer the source's lines as `numberedText` and no longer as `text` (1.6 answered both); an MCP resource read of a cited source still answers its exact text. No request states a version, so a client written for 1.6 gets the 1.7 answers.
+ * 1.61 is additive: `expo-web-dev` widens supported Expo SDK majors to 57 and 58 (`supportedMajors: [57, 58]` on `expo-web-dev` readiness in `codebook_status` and on `EXPO_WEB_UNSUPPORTED` / `expo-version` refusals beside legacy `supportedMajor: 57`) by flattening Metro's ECMA-426 Section 5 indexed source maps (`{ version: 3, sections: [...] }`) under the Expo limits profile (enforcing aggregate input and flattened output bounds, unmapped section-boundary guards, and exact generated-line verification in `createBundleVerifier`); `node-test` (`adapter: "vitest-node"`) lowers its minimum Vitest major from 4 to 3 (supporting Vitest 3.0+, discovering `vitest.workspace.*` and `vitest.projects.*` files for workspace roots and config-identity drift checks, refusing numeric or quote-wrapped explicit `--project` names on Vitest `< 3.0.8` before `removeQuotes()`, and verifying live Vitest pause identity via `__vitest_worker__.current` so hook pauses are skipped and colliding-title or unconfirmed pauses are never attributed, keeping Vitest history header version 2 and all saved study/history formats unchanged).
  * 1.60 is additive: `vite-dev` seals browser stops in inline `.svelte` and `.vue` single-file components (app source and unpacked workspace libraries, keeping the maximum study format unchanged at 28), accepts `@sveltejs/vite-plugin-svelte`'s dev-mode `' *{}'` insertion only at a confirmed top-level `<style>...</style>` closing tag when it does not shift executable columns in the stop's citation range, scopes declaration analysis, breakpoint placement, break-location fallback, and pause verification strictly to each stop's SFC block (refusing stops inside `<style>`, external `<script src>`, or unsupported split sub-modules such as `?vue&type=script&lang.tsx`), and skips virtual SFC CSS sub-modules (`?svelte&type=style` / `?vue&type=style`) during workspace-library module walks.
  * 1.59 is additive: `vite-dev` accepts standalone `appType: "custom"` servers (`server.middlewareMode: false`, browser stops only unless `apiServer` is declared, verifying HTTP 200 non-empty `text/html` without redirects at `entryPath`, refusing non-HTML or redirected responses with `VITE_UNSUPPORTED` carrying `details.reason: "custom-app-not-html"`, `details.entryPath`, `details.status`, and `details.sideEffects: "unknown"`, and refusing unknown `appType` values) and seals unmodified direct plain-JS modules (`.js`, `.mjs`, `.cjs` in both app source and unpacked workspace libraries where the served real file equals the stop file) whose Vite synthetic identity source map differs from disk exclusively in single-line ESM module specifier rewrites verified by the owned Vite launcher's pre-`vite:import-analysis` AST observer (`transform: { order: 'post' }` with a plain-`RegExp` `transform.filter.id` on Vite `>= 6.3.0`, legacy hook order on Vite `< 6.3.0`) and complete identity `mappings` check (refusing changed specifiers from the stop line through the end of its citation, keeping packed libraries and built modules strict exact-match, adding `details.cause: "unverified-transform"` for unverified direct raw-JS library transforms, aligning `?import` cache-busting query policy, and filtering comment-interior boundary mappings).
  * 1.58 is additive: `vite-dev` widens supported Vite majors from 8 only to 6, 7, and 8 (`supportedMajors: [6, 7, 8]` beside `supportedMajor: 8` on readiness) and supports `vite-plus` (`vp dev` scripts, `@voidzero-dev/vite-plus-core` using validated `bundledVersions.vite` for effective Vite major/version, and repository-contained `vite-plus` Vite resolution with command-aware precedence); `node-test` (`vitest-node`) resolves repository-owned Vitest (`>= 4`) bundled through `node_modules/vite-plus` (`vp test`) and recognizes `vite-plus/test` as a Vitest test-runner module alongside `vitest` (while keeping `node-native` refusals and `static-page` non-exclusion for tooling-only `vite-plus` packages).
@@ -65,7 +66,13 @@ import {
  * 1.9 is additive: a node-server run is saved as a Server replay. `codebook_explain_node_history` accepts a server history's material (steps citing the request, a stop, output, the response or the request failure), the server run resource gains `nodeServer.history`, `historyUri`, `historyIssue`, `learningCoverage`, `learningMissing` and `captureMissing`, `nextActions` offers `save-node-learning`, and `codebook://help/node-server` has a save section.
  * 1.8 changed node-test outcomes: a passing test whose history sealed complete reads `demonstrated` in `finalOutcome`, `studyOutcome` and `recordedStudyOutcome` (1.7 stopped at `partial`), its sealed history is a test replay (`recordingAvailable` and `replayAvailable`), and `nodeTest` adds `testResult`, `learningCoverage` and `learningMissing`. A node-test start's deterministic refusals arrive as the run's `error` before its first stop, a failed history seal makes `codebook_stop` answer `HISTORY_SEAL_FAILED`, and `codebook_playback` refuses a test replay with `PLAYBACK_PROFILE_UNSUPPORTED`.
  */
-export const API_VERSION = '1.60'
+export const API_VERSION = '1.61'
+
+/** The API that first supports Expo SDK 58 (with Metro ECMA-426 indexed source map flattening) in `expo-web-dev` (Cycle 0191). */
+export const EXPO_WEB_58_MINIMUM_API = '1.61'
+
+/** The API that first supports Vitest 3 (including `vitest.workspace.*` / `vitest.projects.*` discovery and live worker test-identity checks) in `node-test` (Cycle 0191). */
+export const VITEST_3_MINIMUM_API = '1.61'
 
 /** The API that first supports `.svelte` and `.vue` single-file component browser stops in `vite-dev` (Cycle 0190). */
 export const VITE_SFC_STOP_MINIMUM_API = '1.60'
@@ -408,8 +415,11 @@ export const WXT_PROJECT_LIMIT = 10
 /** The one WXT `major.minor` the `wxt-build` adapter builds (release versions only); widening needs a native run on that version. */
 export const WXT_SUPPORTED_MAJOR_MINOR = '0.21'
 
-/** The one Expo SDK major the `expo-web-dev` adapter supports, judged from the installed `expo` package (Cycle 0089, E-17); widening needs a native run on that major. */
+/** Legacy single Expo SDK major kept for older readers of `details.supportedMajor`; authoritative multi-major list is {@link EXPO_WEB_SUPPORTED_MAJORS}. */
 export const EXPO_WEB_SUPPORTED_MAJOR = 57
+
+/** The Expo SDK majors the `expo-web-dev` adapter supports, judged from the installed `expo` package (SDK 57 since API 1.30; SDK 58 with Metro indexed source maps since API 1.61). */
+export const EXPO_WEB_SUPPORTED_MAJORS = [57, 58] as const
 
 /**
  * The selection rule for an Expo web question, shared word for word by the repository-browser help (`expoWebQuickStart`); the bundled skill paraphrases it and a test pins the key phrases.
@@ -2574,7 +2584,7 @@ export const VITE_PLUS_CORE_PACKAGE_NAME = '@voidzero-dev/vite-plus-core'
 export const VITE_PLUS_PACKAGE_DIRECTORY = 'node_modules/vite-plus'
 /** The Vitest re-export specifier that Vite+ test files import (`import { describe, it, expect } from 'vite-plus/test'`, {@link assertTestFileFitsAdapter}). */
 export const VITE_PLUS_TEST_MODULE = 'vite-plus/test'
-/** The file names Vitest looks up as its config, in Vitest's own order (`vitest.config.*` before `vite.config.*`); the nearest directory above a cited test that holds one is the test's Vitest root ({@link resolveNodeTestVitestRoot}). */
+/** The file names Vitest looks up as its config or workspace definition, in Vitest's own order (`vitest.config.*`, `vite.config.*`, then Vitest 3 `vitest.workspace.*` and `vitest.projects.*`); the nearest directory above a cited test that holds one is the test's Vitest root ({@link resolveNodeTestVitestRoot}). */
 export const VITEST_CONFIG_FILE_NAMES: readonly string[] = [
   'vitest.config.ts',
   'vitest.config.mts',
@@ -2588,6 +2598,20 @@ export const VITEST_CONFIG_FILE_NAMES: readonly string[] = [
   'vite.config.js',
   'vite.config.mjs',
   'vite.config.cjs',
+  'vitest.workspace.ts',
+  'vitest.workspace.mts',
+  'vitest.workspace.cts',
+  'vitest.workspace.js',
+  'vitest.workspace.mjs',
+  'vitest.workspace.cjs',
+  'vitest.workspace.json',
+  'vitest.projects.ts',
+  'vitest.projects.mts',
+  'vitest.projects.cts',
+  'vitest.projects.js',
+  'vitest.projects.mjs',
+  'vitest.projects.cjs',
+  'vitest.projects.json',
 ]
 /** How many folders `codebook_status` looks at for a usable Vitest (the repository root first, then breadth first) before it stops and says it did not look further ({@link searchRepositoryVitest}). */
 export const NODE_TEST_READINESS_DIRECTORY_LIMIT = 256
@@ -2721,8 +2745,8 @@ export const NODE_TEST_MODULE_BINDING_NAME = /^__vi(?:te_ssr)?_import_\d+__$/
 export const DEBUGGER_PROXY_TARGET_NAME = '[[Target]]'
 /** Most nested {@link DEBUGGER_PROXY_TARGET_NAME} levels one path step may be read through when a Proxy variable does not hold the step's name itself; a Proxy wrapped deeper leaves the step unread, so no chain is followed without bound. */
 export const DEBUGGER_PROXY_TARGET_MAX_DEPTH = 3
-/** Oldest Vitest major whose file listing, exclusion, name matching and JSON report were verified for exact node-test selection (4.1.11 and 5.0.2). */
-export const NODE_TEST_MINIMUM_VITEST_MAJOR = 4
+/** Oldest Vitest major whose file listing, exclusion, name matching and JSON report were verified for exact node-test selection (3.0.0+, 3.1.x, 4.1.11 and 5.0.2). */
+export const NODE_TEST_MINIMUM_VITEST_MAJOR = 3
 /** Deepest cited title path: enclosing `describe` titles plus the test title. */
 export const NODE_TEST_TITLE_PATH_LIMIT = 16
 /** Other test files Vitest's substring file filter may add before Codebook refuses instead of excluding each one. */

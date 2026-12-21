@@ -65,6 +65,8 @@ export const EXPO_WEB_SINGLE_BUNDLE_PROFILE: SingleBundleProfile =
         expoWebNotInEntryBundleRefusal(files[0] ?? ''),
     },
     limits: EXPO_WEB_SOURCE_MAP_LIMITS,
+    // Expo SDK 58 Metro serves ECMA-426 Section 5 indexed source maps; flatten once per compile under limits.
+    allowIndexedMap: true,
     // Metro's error answer is quoted (masked, capped) in the bundle-failed refusal.
     quoteErrorBody: true,
     unclearEntryPage: {

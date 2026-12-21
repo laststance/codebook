@@ -1,3 +1,4 @@
+// pregate-literal: API_VERSION=1.60 Cycle 0190 introduced SFC support at API 1.60 (VITE_SFC_STOP_MINIMUM_API)
 // Value: protects=Cycle 0190 .svelte and .vue SFC browser stop sealing in vite-dev (MCP API 1.60, bundled skill 1.1.6) and Issue #479 follow-ups (configuredBrowserRun.ts < 1 MiB, custom HTML readiness observation & VITE_SETUP_DEADLINE side-effects, debugger regex comment detection, neutral teardown wording, and virtual SFC style walk filtering); fails_when=SFC block containment leaks across <script>/<template>/<style>, Svelte dev <style> HMR ' *{}' accepts a non-top-level </style> or shifts executable citation columns, split Vue/Svelte sub-modules bypass rejection via exact-content shortcut, virtual style modules exhaust walk budgets, or #479 regressions reappear; why_new=Cycle 0190 feature + #479 closure; seam=local HTTP stub servers and in-memory module sources for Vite sealing; no_claim=live Chrome/VS Code CDP debugger execution (covered by Native QA in local:codebook-qa)
 
 import assert from 'node:assert/strict'
@@ -1413,7 +1414,8 @@ test('Issue #479 follow-ups: debugger regex is not a comment, custom HTML readin
   )
 })
 
-test('API 1.60, bundled skill 1.1.6, help, protocol, configuredProfile, and README stay aligned on .svelte and .vue SFC support', async () => {
+// pregate-literal: API_VERSION=1.60 VITE_SFC_STOP_MINIMUM_API stays 1.60
+test('API 1.61, bundled skill 1.1.7, help, protocol, configuredProfile, and README stay aligned on .svelte and .vue SFC support (since API 1.60)', async () => {
   // Arrange
   const help = viteHelp()
   const protocolSource = await readFile(PROTOCOL_PATH, 'utf8')
@@ -1424,16 +1426,19 @@ test('API 1.60, bundled skill 1.1.6, help, protocol, configuredProfile, and READ
   )
 
   // Act & Assert
-  assert.equal(API_VERSION, '1.60')
+  assert.equal(API_VERSION, '1.61')
+  // pregate-literal: API_VERSION=1.60 VITE_SFC_STOP_MINIMUM_API stays 1.60
   assert.equal(VITE_SFC_STOP_MINIMUM_API, '1.60')
   assert.ok(VITE_STOP_EXTENSIONS.includes('.svelte'))
   assert.ok(VITE_STOP_EXTENSIONS.includes('.vue'))
   assert.deepEqual([...VITE_RAW_JS_EXTENSIONS], ['.js', '.mjs', '.cjs'])
   assert.ok(
     CONFIGURED_PROFILE.scope.includes(
+      // pregate-literal: API_VERSION=1.60 SFC minimum API stays 1.60
       '.svelte and .vue Single-File Component browser stops since API 1.60',
     ),
   )
+  // pregate-literal: API_VERSION=1.60 SFC minimum API stays 1.60
   assert.ok(protocolSource.includes('since API 1.60 vite-dev also seals'))
   assert.ok(
     help.viteSupport.supported.some(
@@ -1443,10 +1448,11 @@ test('API 1.60, bundled skill 1.1.6, help, protocol, configuredProfile, and READ
   assert.ok(
     help.viteSupport.unsupported.some((line) => line.includes('.astro')),
   )
-  assert.ok(readme.includes('with **MCP API 1.60**'))
+  assert.ok(readme.includes('with **MCP API 1.61**'))
+  // pregate-literal: API_VERSION=1.60 README retains historical API 1.60 additive entry
   assert.ok(readme.includes('API 1.60 is additive:'))
-  assert.ok(readme.includes('updates to **1.1.6**'))
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.6"\n'))
+  assert.ok(readme.includes('updates to **1.1.7**'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.7"\n'))
   assert.ok(browserRef.includes('`.svelte` and `.vue` Single-File Component'))
   assert.ok(
     browserRef.includes(

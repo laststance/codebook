@@ -102,6 +102,7 @@ test('the Expo not-installed refusal names the lockfile command and the version 
     reason: 'expo-version',
     installedVersion: '56.0.3',
     supportedMajor: 57,
+    supportedMajors: [57, 58],
     sideEffects: 'none',
   })
   assert.equal('installedVersion' in (unreadable.details ?? {}), false)

@@ -166,7 +166,7 @@ test('codebook://help/node-test exposes nodeNative help and Vitest explicit conf
   assert.match(help.nodeNative.titlePattern, /t\.test\(\)/)
   assert.match(help.limits.vitest, /explicit config/)
   assert.match(help.limits.vitest, /test\.ts/)
-  assert.equal(API_VERSION, '1.60')
+  assert.equal(API_VERSION, '1.61')
   assert.equal(NODE_NATIVE_TEST_API, '1.55')
   assert.equal(NODE_SCRIPT_ARGS_MINIMUM_API, '1.55')
 })
@@ -390,7 +390,7 @@ test('extension README and bundled skill reference document API 1.55 node-native
 
   // Act
   const missingReadme = [
-    'with **MCP API 1.60** (`codebook_status` reports the installed build). API 1.60 is additive:',
+    'with **MCP API 1.61** (`codebook_status` reports the installed build). API 1.61 is additive:',
     "#### Tests on Node's built-in test runner (MCP API 1.55)",
     'Explicit Vitest `config`, `project`, and `packageRoot`, and `test.ts` filenames (MCP API 1.55)',
     'including Node 24 native TypeScript and bounded CLI `args`, MCP API 1.55',

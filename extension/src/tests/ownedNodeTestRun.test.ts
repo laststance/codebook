@@ -114,10 +114,12 @@ async function nodeRunHarness({
   testProgram,
   privateRoots,
   finalContinueRefusedAfterExit = false,
+  vitestWindow,
 }: {
   declaredStops?: number
   testProgram?: string
   privateRoots?: CauseRoots
+  vitestWindow?: () => Promise<unknown> | unknown
   finalContinueRefusedAfterExit?: boolean
   /** How long after js-debug's root session the target child session starts; the root is announced first, as in the real tree. */
   childStartDelayMs?: number
@@ -877,7 +879,22 @@ async function nodeRunHarness({
               processGroup: 4242,
               workspace: workingDirectory,
             },
-            cdp: { close(): void {} },
+            cdp: {
+              async request(method: string) {
+                if (method === 'Runtime.evaluate') {
+                  const value = vitestWindow
+                    ? await vitestWindow()
+                    : {
+                        kind: 'test',
+                        titlePath: testTitles,
+                        filepath: launch.testFile,
+                      }
+                  return { result: { type: 'object', value } }
+                }
+                throw new Error(`Unexpected CDP request ${method}`)
+              },
+              close(): void {},
+            },
           }
         },
       },

@@ -147,6 +147,11 @@ import { verifyBunTestResult } from './utils/verifyBunTestResult'
 import { verifyNodeNativeTestResult } from './utils/verifyNodeNativeTestResult'
 import { NodeTestInspectorFolderError } from './utils/verifyNodeTestInspectorOwnership'
 import { verifyVitestTestResult } from './utils/verifyVitestTestResult'
+import {
+  parseVitestTestWindow,
+  VITEST_TEST_WINDOW_EXPRESSION,
+  type VitestTestWindow,
+} from './utils/vitestTestWindow'
 import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFrames'
 
 /** The place of one source breakpoint the learner set: its file as the editor names it, resolved (compared with the declared source in one path form, {@link canonicalFsPath}), and the one-based line. */
@@ -865,9 +870,7 @@ export class OwnedNodeTestRun {
       afterClientResume: this.clientResumes.delete(session.id),
       afterLearnerStep: this.followsLearnerStep(session.id),
       hitBreakpointIds,
-      ...(this.tracksTestWindow
-        ? { learnerBreakpoints: this.learnerBreakpointsNow() }
-        : {}),
+      learnerBreakpoints: this.learnerBreakpointsNow(),
     }
     this.stops.push(pause)
     const arrival = {
@@ -1004,7 +1007,7 @@ export class OwnedNodeTestRun {
    * @example this.learnerBreakpointsNow() // => [{ file: '/repo/packages/app/src/slug.ts', line: 3 }] for a stop declared on line 3, without the learner's logpoint there or their breakpoint on line 9
    */
   private learnerBreakpointsNow(): LearnerBreakpointPlace[] {
-    const ownedId = this.breakpoint?.breakpoint.id
+    const ownedId = this.breakpoint?.breakpoint?.id
     // Only a breakpoint on a declared stop's line can be compared with a pause's place (p3/outside-voice#9).
     const declaredLines = new Set(
       this.launch?.stops.map((stop) => stop.source.line),
@@ -2337,8 +2340,8 @@ export class OwnedNodeTestRun {
     let runningMs = 0,
       lastPollMs = performance.now(),
       held = false
-    // A Bun or node-native wait looks at each new pause in turn, so a pause's records wait until it is told apart (p3/red-team#1).
-    this.looksAtEachPause = this.tracksTestWindow
+    // Every runner examines each new pause in turn so hook pauses resumed repeatedly spend no extra event slots (p3/red-team#1).
+    this.looksAtEachPause = true
     const target = await waitUntil(
       async () => {
         const nowMs = performance.now()
@@ -2727,8 +2730,110 @@ export class OwnedNodeTestRun {
       return this.stopInsideCitedNodeNativeTest(index, candidate, launch)
     if (launch?.runner === 'bun-test')
       return this.stopInsideCitedBunTest(index, candidate, launch)
-    // Vitest runs only the cited test once it listed it, so a pause at the stop's place is the test's.
+    return this.stopInsideCitedVitestTest(index, candidate, launch!)
+  }
+
+  /**
+   * Verifies that a live `'test'` Vitest worker window matches the cited test file and exact structured `testTitles`.
+   * Called by {@link stopInsideCitedVitestTest}.
+   */
+  private assertVitestWindowMatchesCited(
+    index: number,
+    testWindow: Extract<VitestTestWindow, { kind: 'test' }>,
+    launch: PreparedNodeTestLaunch,
+  ): void {
+    if (
+      testWindow.filepath !== undefined &&
+      canonicalFsPath(testWindow.filepath) !== canonicalFsPath(launch.testFile)
+    )
+      throw new Error(
+        `Vitest paused at declared stop ${index + 1} while running another test file instead of ${this.configuration.testFile}, so the pause cannot be attributed to the cited test.`,
+      )
+    if (!titlesEqual(testWindow.titlePath, launch.testTitles))
+      throw new Error(
+        `Vitest paused at declared stop ${index + 1} inside a different test (${JSON.stringify(testWindow.titlePath)}) instead of the cited test (${JSON.stringify(launch.testTitles)}), so the pause cannot be attributed to the cited test.`,
+      )
+  }
+
+  /**
+   * Evaluates a `vitest-node` pause at a declared stop's place against Vitest's live worker state (`globalThis.__vitest_worker__.current`): captures only when inside the active body of the exact cited `testTitles` (and file), skips/resumes hook and module-load pauses (`outside`, `hook`, `beforeEach`, `afterEach`), and refuses attribution immediately when Vitest paused in a different colliding test or when worker identity cannot be confirmed.
+   * Called by {@link stopInsideCitedTest}.
+   *
+   * @param index - Declared stop index.
+   * @param candidate - Matched pause candidate.
+   * @param launch - Sealed `vitest-node` launch.
+   * @returns Stop candidate when inside the cited test, `undefined` when resumed/left to learner, or {@link LOOK_AT_PAUSE_AGAIN}.
+   * @throws When Vitest paused inside another test or active test identity cannot be confirmed.
+   * @example await this.stopInsideCitedVitestTest(0, candidate, launch)
+   */
+  private async stopInsideCitedVitestTest(
+    index: number,
+    candidate: StopCandidate,
+    launch: PreparedNodeTestLaunch,
+  ): Promise<StopCandidate | typeof LOOK_AT_PAUSE_AGAIN | undefined> {
+    const testWindow = await this.readVitestTestWindow(index)
+    if (testWindow?.kind === 'outside')
+      return this.handleOutsideTestPause(
+        index,
+        candidate,
+        launch.stops[index]!,
+        0,
+        testWindow.phase,
+      )
+    // If the learner continued while worker state was read, the answer may describe a later pause.
+    if (!this.isCurrentPause(candidate.stop))
+      return this.lookAgainWhileResumeAwaited(candidate.stop)
+    if (testWindow === undefined)
+      throw new Error(
+        `Vitest paused at declared stop ${index + 1}, but Codebook could not confirm which Vitest test was running (${this.windowAbsenceReason ?? 'Vitest worker state unavailable'}), so the pause cannot be attributed to the cited test.`,
+      )
+    this.assertVitestWindowMatchesCited(index, testWindow, launch)
     return candidate
+  }
+
+  /**
+   * Reads the live Vitest test window over CDP (`globalThis.__vitest_worker__.current`), journaling `node-test.test-window-unconfirmed` when the evaluation fails or worker state is unavailable.
+   * Called by {@link stopInsideCitedVitestTest}.
+   *
+   * @param index - Declared stop index.
+   * @returns Confirmed `'test'` or `'outside'` {@link VitestTestWindow}, or `undefined` when unconfirmed.
+   * @example await this.readVitestTestWindow(0)
+   */
+  private async readVitestTestWindow(
+    index: number,
+  ): Promise<Exclude<VitestTestWindow, { kind: 'absent' }> | undefined> {
+    this.windowAbsenceReason = undefined
+    let answer: unknown
+    try {
+      answer = await this.evaluateInTest(
+        VITEST_TEST_WINDOW_EXPRESSION,
+        "the cited Vitest test's window",
+        this.abort.signal,
+        BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+      )
+    } catch (error) {
+      this.abort.signal.throwIfAborted()
+      const reason = this.sanitizeWindowReadError(error, '')
+      this.windowAbsenceReason = reason
+      this.record('node-test.test-window-unconfirmed', { index, reason })
+      return undefined
+    }
+    const parsed = parseVitestTestWindow(answer)
+    if (parsed === undefined) {
+      const reason = 'Vitest worker state returned an unrecognized test window.'
+      this.windowAbsenceReason = reason
+      this.record('node-test.test-window-unconfirmed', { index, reason })
+      return undefined
+    }
+    if (parsed.kind === 'absent') {
+      this.windowAbsenceReason = parsed.reason
+      this.record('node-test.test-window-unconfirmed', {
+        index,
+        reason: parsed.reason,
+      })
+      return undefined
+    }
+    return parsed
   }
 
   /**
@@ -3692,8 +3797,11 @@ export class OwnedNodeTestRun {
         NODE_NATIVE_TEST_OUTSIDE_TEST_STOP_TEXT,
         NODE_NATIVE_TEST_UNREACHED_STOP_TEXT,
       )
+    const outsideDetail = this.stopsPausedOutsideTest.has(stopNumber - 1)
+      ? ' The declared stop paused only outside the cited test body (for example in a hook or while the test module loaded), never inside the cited test.'
+      : ''
     return Promise.resolve(
-      `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output. If Vitest skipped the cited test, check that testTitles names it exactly; see codebook://help/node-test.`,
+      `${earlyExitSentence(exit, stopNumber)} ${stopReachClause(stopNumber)}; its output is in the Codebook test output.${outsideDetail} If Vitest skipped the cited test, check that testTitles names it exactly; see codebook://help/node-test.`,
     )
   }
 

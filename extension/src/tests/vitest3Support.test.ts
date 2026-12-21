@@ -1,0 +1,908 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import vm from 'node:vm'
+
+import type { DebugProtocol } from '@vscode/debugprotocol'
+import type * as vscode from 'vscode'
+
+import * as constants from '../constants'
+import {
+  API_VERSION,
+  NODE_TEST_MINIMUM_VITEST_MAJOR,
+  VITEST_3_MINIMUM_API,
+} from '../constants'
+import { StudyError } from '../errors'
+import {
+  nodeTestConfigSchema,
+  type NodeTestConfiguration,
+} from '../nodeTestConfigSchemas'
+import type * as OwnedNodeTestRunModule from '../ownedNodeTestRun'
+import { sha256 } from '../runtimeSupport/utils/sha256'
+import type { ListVitestTestFilesRequest } from '../utils/listVitestTestFiles'
+import { planNodeTestExecution } from '../utils/planNodeTestExecution'
+import { prepareNodeTestLaunch } from '../utils/prepareNodeTestLaunch'
+import { readVitestPrerequisite } from '../utils/readVitestPrerequisite'
+import {
+  assertVitestProjectSupportedForVersion,
+  formatVitestProjectOption,
+  isBeforeVitestRemoveQuotes,
+} from '../utils/vitestProjectOption'
+import {
+  parseVitestTestWindow,
+  VITEST_TEST_WINDOW_EXPRESSION,
+} from '../utils/vitestTestWindow'
+
+import { loadModule } from './utils/loadModule'
+import { removeTestFolder } from './utils/removeTestFolder'
+import { ROOT_MODE_EXECUTION } from './utils/rootModeExecutionPlan'
+
+/** Creates a temp repository directory cleaned up after the test finishes. */
+async function makeRepo(context: TestContext, prefix = 'codebook-vitest3-') {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)))
+  context.after(() => removeTestFolder(dir))
+  return dir
+}
+
+/** Writes one file creating parent directories automatically. */
+async function put(file: string, content = ''): Promise<void> {
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, content)
+}
+
+/** Installs a fake Vitest package at `<folder>/node_modules/vitest`. */
+async function installVitest(
+  root: string,
+  folder: string,
+  version: string,
+): Promise<void> {
+  const dir = join(root, folder, 'node_modules', 'vitest')
+  await put(
+    join(dir, 'package.json'),
+    JSON.stringify({ name: 'vitest', version }),
+  )
+  await put(join(dir, 'vitest.mjs'), 'export {}\n')
+}
+
+/** Asserts that `action` rejects with a `StudyError` and returns it. */
+async function expectStudyError(
+  action: () => Promise<unknown>,
+): Promise<StudyError> {
+  try {
+    await action()
+  } catch (error) {
+    assert.ok(
+      error instanceof StudyError,
+      `Expected StudyError, got ${String(error)}`,
+    )
+    return error
+  }
+  assert.fail('Expected StudyError rejection')
+}
+
+// Value: protects=Vitest 3.0.0 through 5.x resolve as usable while Vitest 2.x is refused as too-old; fails_when=Vitest 3.0.0/3.1.4/3.2.x is rejected or 2.1.8 is accepted; seam=real files
+test('accepts Vitest 3.0.0, 3.0.7, 3.0.8, 3.1.4, 3.2.4, 4.1.11, and 5.0.2 while refusing 2.1.8', async (context) => {
+  // Arrange / Act / Assert
+  assert.equal(API_VERSION, '1.61')
+  assert.equal(VITEST_3_MINIMUM_API, '1.61')
+  assert.equal(NODE_TEST_MINIMUM_VITEST_MAJOR, 3)
+  for (const version of [
+    '3.0.0',
+    '3.0.7',
+    '3.0.8',
+    '3.1.4',
+    '3.2.4',
+    '4.1.11',
+    '5.0.2',
+  ]) {
+    const root = await makeRepo(context, `codebook-v${version}-`)
+    await installVitest(root, '.', version)
+    const result = await readVitestPrerequisite(root, root)
+    assert.equal(result.state, 'usable', version)
+    assert.equal(result.version, version)
+    assert.equal(result.major, Number.parseInt(version, 10))
+  }
+  const tooOld = await makeRepo(context, 'codebook-v2-')
+  await installVitest(tooOld, '.', '2.1.8')
+  assert.deepEqual(await readVitestPrerequisite(tooOld, tooOld), {
+    state: 'too-old',
+    version: '2.1.8',
+  })
+})
+
+// Value: protects=explicit mixed-version monorepo root-claim precedence when repository root holds Vitest 3.x and nested package holds Vitest 5.x across root listing counts 0, 1, and >1; fails_when=root claim skips Vitest 3, selects wrong separator, or picks wrong executable; seam=real files + prepareNodeTestLaunch
+test('enforces root-claim precedence across counts 0, 1, and 2 in a mixed-version Vitest 3 root / Vitest 5 package monorepo', async (context) => {
+  // Arrange
+  const root = await makeRepo(context, 'codebook-mixed-v3-v5-')
+  const testContent = 'export const t = 1\n'
+  const srcContent = 'export const x = 1\n'
+  await put(join(root, 'vitest.config.ts'), 'export default {}\n')
+  await put(join(root, 'apps/api/vitest.config.ts'), 'export default {}\n')
+  await put(join(root, 'apps/api/src/domain.test.ts'), testContent)
+  await put(join(root, 'apps/api/src/domain.ts'), srcContent)
+  await installVitest(root, '.', '3.1.4')
+  await installVitest(root, 'apps/api', '5.0.1')
+  const citedReal = join(root, 'apps/api/src/domain.test.ts')
+  const config = nodeTestConfigSchema.parse({
+    version: 1,
+    adapter: 'vitest-node',
+    book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
+    testFile: 'apps/api/src/domain.test.ts',
+    testTitles: ['cart', 'adds'],
+    testHash: sha256(testContent),
+    source: {
+      path: 'apps/api/src/domain.ts',
+      hash: sha256(srcContent),
+      line: 1,
+      column: 1,
+    },
+    inspections: [{ path: 'x', mode: 'value', required: true }],
+  })
+
+  // Act 1: root lists 0 matches -> package Vitest 5.0.1 wins with ' > ' separator
+  const planZero = await planNodeTestExecution({
+    root,
+    testFile: citedReal,
+    declaredTestFile: 'apps/api/src/domain.test.ts',
+    listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+  })
+  const launchZero = await prepareNodeTestLaunch(
+    root,
+    config,
+    async (req) => (req.vitestRoot === root ? [] : [{ file: citedReal }]),
+    planZero,
+  )
+  context.after(() => removeTestFolder(launchZero.report.directory))
+
+  // Act 2: root lists 1 match -> root Vitest 3.1.4 wins with space ' ' separator
+  const planOne = await planNodeTestExecution({
+    root,
+    testFile: citedReal,
+    declaredTestFile: 'apps/api/src/domain.test.ts',
+    listRootClaim: async () => ({
+      outcome: 'listed',
+      files: [{ file: citedReal }],
+    }),
+  })
+  const launchOne = await prepareNodeTestLaunch(
+    root,
+    config,
+    async () => [{ file: citedReal }],
+    planOne,
+  )
+  context.after(() => removeTestFolder(launchOne.report.directory))
+
+  // Act 3: root lists 2 matches (several projects) -> package Vitest 5.0.1 wins
+  const planMany = await planNodeTestExecution({
+    root,
+    testFile: citedReal,
+    declaredTestFile: 'apps/api/src/domain.test.ts',
+    listRootClaim: async () => ({
+      outcome: 'listed',
+      files: [
+        { file: citedReal, projectName: 'pg' },
+        { file: citedReal, projectName: 'sqlite' },
+      ],
+    }),
+  })
+
+  // Assert
+  assert.equal(planZero.summary.vitestRoot, 'apps/api')
+  assert.equal(planZero.summary.rootClaim, 'not-selected')
+  assert.equal(planZero.vitest.version, '5.0.1')
+  assert.ok(launchZero.args.includes('--testNamePattern=^cart > adds$'))
+
+  assert.equal(planOne.summary.vitestRoot, '.')
+  assert.equal(planOne.summary.rootClaim, 'selected-once')
+  assert.equal(planOne.vitest.version, '3.1.4')
+  assert.ok(launchOne.args.includes('--testNamePattern=^cart adds$'))
+
+  assert.equal(planMany.summary.vitestRoot, 'apps/api')
+  assert.equal(planMany.summary.rootClaim, 'several-projects')
+  assert.equal(planMany.vitest.version, '5.0.1')
+})
+
+// Value: protects=Vitest 3 workspace configs (vitest.workspace.* and vitest.projects.*) participate in workspace-only root discovery, root claims, implicit project roots, refused directory/outside links, config-identity drift checks, and dual-pass file-filter exclusion; fails_when=workspace files are ignored by readVitestConfigEntries; seam=real files
+test('discovers Vitest 3 workspace configs, detects workspace drift, refuses workspace folders, and confirms exclusions with projectName', async (context) => {
+  // Arrange: workspace-only root with vitest.workspace.ts and nested package vitest.config.ts
+  const root = await makeRepo(context, 'codebook-v3-workspace-')
+  const testContent = 'export const a = 1\n'
+  const srcContent = 'export const b = 1\n'
+  await put(
+    join(root, 'vitest.workspace.ts'),
+    'export default ["packages/*"]\n',
+  )
+  await put(join(root, 'packages/pg/vitest.config.ts'), 'export default {}\n')
+  await put(join(root, 'packages/pg/test.ts'), testContent)
+  await put(join(root, 'packages/pg/test-ssr.ts'), testContent)
+  await put(join(root, 'packages/pg/query.ts'), srcContent)
+  await installVitest(root, '.', '3.1.4')
+  const citedReal = join(root, 'packages/pg/test.ts')
+  const siblingReal = join(root, 'packages/pg/test-ssr.ts')
+  const config = nodeTestConfigSchema.parse({
+    version: 1,
+    adapter: 'vitest-node',
+    book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
+    testFile: 'packages/pg/test.ts',
+    testTitles: ['pg', 'queries'],
+    testHash: sha256(testContent),
+    project: 'pg',
+    source: {
+      path: 'packages/pg/query.ts',
+      hash: sha256(srcContent),
+      line: 1,
+      column: 1,
+    },
+    inspections: [{ path: 'b', mode: 'value', required: true }],
+  })
+
+  // Act 1: implicit project root finds workspace-only root (vitest.workspace.ts)
+  const projectPlan = await planNodeTestExecution({
+    root,
+    testFile: citedReal,
+    declaredTestFile: 'packages/pg/test.ts',
+    project: 'pg',
+    listRootClaim: async () => {
+      throw new Error('explicit project must not call listRootClaim')
+    },
+  })
+  assert.equal(projectPlan.summary.vitestRoot, '.')
+  assert.deepEqual(projectPlan.summary.vitestConfigFiles, [
+    'vitest.workspace.ts',
+  ])
+
+  // Act 2: file-filter collision (test.ts + test-ssr.ts) runs 2 listings and verifies exact projectName
+  const listCalls: ListVitestTestFilesRequest[] = []
+  const launch = await prepareNodeTestLaunch(
+    root,
+    config,
+    async (req) => {
+      listCalls.push(req)
+      return req.excludes.length === 0
+        ? [
+            { file: citedReal, projectName: 'pg' },
+            { file: siblingReal, projectName: 'pg' },
+          ]
+        : [{ file: citedReal, projectName: 'pg' }]
+    },
+    projectPlan,
+  )
+  context.after(() => removeTestFolder(launch.report.directory))
+  assert.equal(listCalls.length, 2)
+  assert.equal(listCalls[0]?.project, 'pg')
+  assert.equal(listCalls[1]?.excludes.length, 1)
+  assert.ok(launch.args.includes('--project=pg'))
+
+  // Act 3: adding vitest.projects.json between planning and launch is caught as drift
+  await put(join(root, 'vitest.projects.json'), '["packages/*"]\n')
+  const driftErr = await expectStudyError(() =>
+    prepareNodeTestLaunch(
+      root,
+      config,
+      async () => [{ file: citedReal, projectName: 'pg' }],
+      projectPlan,
+    ),
+  )
+  assert.equal(driftErr.code, 'INVALID_CONFIGURATION')
+  assert.match(driftErr.message, /vitest\.projects\.json/)
+
+  // Act 4: directory named vitest.workspace.ts refuses start with PREREQUISITE_MISSING
+  const badRoot = await makeRepo(context, 'codebook-v3-ws-dir-')
+  await mkdir(join(badRoot, 'vitest.workspace.ts'), { recursive: true })
+  await put(join(badRoot, 'a.test.ts'), 'export {}\n')
+  await installVitest(badRoot, '.', '3.1.4')
+  const dirErr = await expectStudyError(() =>
+    planNodeTestExecution({
+      root: badRoot,
+      testFile: join(badRoot, 'a.test.ts'),
+      declaredTestFile: 'a.test.ts',
+      listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+    }),
+  )
+  assert.equal(dirErr.code, 'PREREQUISITE_MISSING')
+  assert.match(dirErr.message, /vitest\.workspace\.ts/)
+
+  // Act 5: root-claim basis hashes vitest.workspace.ts so editing its content after planning triggers changed-plan refusal
+  const rootClaimRepo = await makeRepo(context, 'codebook-v3-ws-hash-')
+  await put(join(rootClaimRepo, 'vitest.workspace.ts'), 'export default []\n')
+  await put(
+    join(rootClaimRepo, 'packages/a/vitest.config.ts'),
+    'export default {}\n',
+  )
+  await put(join(rootClaimRepo, 'packages/a/a.test.ts'), testContent)
+  await put(join(rootClaimRepo, 'packages/a/a.ts'), srcContent)
+  await installVitest(rootClaimRepo, '.', '3.1.4')
+  await installVitest(rootClaimRepo, 'packages/a', '3.1.4')
+  const rcCited = join(rootClaimRepo, 'packages/a/a.test.ts')
+  const rcPlan = await planNodeTestExecution({
+    root: rootClaimRepo,
+    testFile: rcCited,
+    declaredTestFile: 'packages/a/a.test.ts',
+    listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+  })
+  await put(
+    join(rootClaimRepo, 'vitest.workspace.ts'),
+    'export default ["packages/a"]\n',
+  )
+  const rcDriftErr = await expectStudyError(() =>
+    prepareNodeTestLaunch(
+      rootClaimRepo,
+      nodeTestConfigSchema.parse({
+        version: 1,
+        adapter: 'vitest-node',
+        book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
+        testFile: 'packages/a/a.test.ts',
+        testTitles: ['a'],
+        testHash: sha256(testContent),
+        source: {
+          path: 'packages/a/a.ts',
+          hash: sha256(srcContent),
+          line: 1,
+          column: 1,
+        },
+        inspections: [{ path: 'b', mode: 'value', required: true }],
+      }),
+      async () => [{ file: rcCited }],
+      rcPlan,
+    ),
+  )
+  assert.equal(rcDriftErr.code, 'INVALID_CONFIGURATION')
+  assert.match(
+    rcDriftErr.message,
+    /config files at the repository root changed/,
+  )
+
+  // Act 6: symlinked vitest.projects.json leaving repo is refused
+  const symlinkRepo = await makeRepo(context, 'codebook-v3-ws-link-')
+  const outsideDir = await makeRepo(context, 'codebook-v3-ws-outside-')
+  await put(join(outsideDir, 'outside.json'), '[]\n')
+  await symlink(
+    join(outsideDir, 'outside.json'),
+    join(symlinkRepo, 'vitest.projects.json'),
+  )
+  await put(join(symlinkRepo, 'a.test.ts'), 'export {}\n')
+  await installVitest(symlinkRepo, '.', '3.1.4')
+  const linkErr = await expectStudyError(() =>
+    planNodeTestExecution({
+      root: symlinkRepo,
+      testFile: join(symlinkRepo, 'a.test.ts'),
+      declaredTestFile: 'a.test.ts',
+      listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+    }),
+  )
+  assert.equal(linkErr.code, 'PREREQUISITE_MISSING')
+  assert.match(linkErr.message, /vitest\.projects\.json/)
+})
+
+// Value: protects=Vitest 3.0.0-3.0.7 CLI removeQuotes() boundary refuses numeric and quote-wrapped --project names while permitting ordinary names across 3.0.0+ and quoted names on 3.0.8+; fails_when=3.0.7 sends quoted --project="01" literally or ordinary names are blocked on 3.0.0; seam=pure version boundary + planNodeTestExecution
+test('enforces the Vitest 3.0.8 CLI boundary for numeric and quote-wrapped --project names', async (context) => {
+  // Arrange / Act / Assert: pure version checks
+  assert.equal(isBeforeVitestRemoveQuotes('3.0.0'), true)
+  assert.equal(isBeforeVitestRemoveQuotes('3.0.7'), true)
+  assert.equal(isBeforeVitestRemoveQuotes('3.0.8'), false)
+  assert.equal(isBeforeVitestRemoveQuotes('3.1.4'), false)
+  assert.equal(isBeforeVitestRemoveQuotes('4.1.11'), false)
+  assert.equal(isBeforeVitestRemoveQuotes('5.0.2'), false)
+
+  // Ordinary project names pass on 3.0.0 and 3.0.7
+  assertVitestProjectSupportedForVersion('unit', '3.0.0')
+  assertVitestProjectSupportedForVersion('pg', '3.0.7')
+  // Numeric / quote-wrapped names pass on 3.0.8+
+  assertVitestProjectSupportedForVersion('01', '3.0.8')
+  assertVitestProjectSupportedForVersion('"quoted"', '3.1.4')
+  assert.equal(formatVitestProjectOption('01'), '--project="01"')
+  assert.equal(formatVitestProjectOption('unit'), '--project=unit')
+
+  // Planning against real 3.0.7 refuses numeric '01' and quote-wrapped '"unit"' while accepting 'unit'
+  const repo307 = await makeRepo(context, 'codebook-v307-')
+  await put(join(repo307, 'vitest.config.ts'), 'export default {}\n')
+  await put(join(repo307, 'a.test.ts'), 'export {}\n')
+  await installVitest(repo307, '.', '3.0.7')
+  const errNumeric = await expectStudyError(() =>
+    planNodeTestExecution({
+      root: repo307,
+      testFile: join(repo307, 'a.test.ts'),
+      declaredTestFile: 'a.test.ts',
+      project: '01',
+      listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+    }),
+  )
+  assert.equal(errNumeric.code, 'INVALID_CONFIGURATION')
+  assert.match(errNumeric.message, /Vitest 3\.0\.8 or later/)
+
+  const errQuoted = await expectStudyError(() =>
+    planNodeTestExecution({
+      root: repo307,
+      testFile: join(repo307, 'a.test.ts'),
+      declaredTestFile: 'a.test.ts',
+      project: "'unit'",
+      listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+    }),
+  )
+  assert.equal(errQuoted.code, 'INVALID_CONFIGURATION')
+  assert.match(errQuoted.message, /Vitest 3\.0\.8 or later/)
+
+  const okOrdinary = await planNodeTestExecution({
+    root: repo307,
+    testFile: join(repo307, 'a.test.ts'),
+    declaredTestFile: 'a.test.ts',
+    project: 'unit',
+    listRootClaim: async () => ({ outcome: 'listed', files: [] }),
+  })
+  assert.equal(okOrdinary.explicitProject, 'unit')
+})
+
+// Value: protects=VITEST_TEST_WINDOW_EXPRESSION distinguishes active test bodies, nested describes, colliding titles, hooks (beforeAll/afterAll/beforeEach/afterEach/onTestFinished), module load, and absent worker state; fails_when=hook or colliding test reports as the cited test; seam=real V8 vm execution
+test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested suites, and absent worker state accurately', () => {
+  // Arrange
+  const evalWithWorker = (worker: unknown) => {
+    const context = vm.createContext({ __vitest_worker__: worker })
+    return parseVitestTestWindow(
+      vm.runInContext(VITEST_TEST_WINDOW_EXPRESSION, context),
+    )
+  }
+  const fileNode: Record<string, unknown> = {
+    type: 'suite',
+    name: 'cart.test.ts',
+    filepath: '/repo/src/cart.test.ts',
+  }
+  const cartSuite = {
+    type: 'suite',
+    name: 'cart',
+    file: fileNode,
+    suite: fileNode,
+  }
+
+  // Act & Assert: absent worker
+  assert.deepEqual(evalWithWorker(undefined), {
+    kind: 'absent',
+    reason:
+      'Vitest worker state (__vitest_worker__) is unavailable in this runtime context',
+  })
+  // Module load / top-level suite
+  assert.deepEqual(evalWithWorker({ current: fileNode }), {
+    kind: 'outside',
+    phase: 'outside',
+  })
+  // beforeAll hook on file suite
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        ...fileNode,
+        result: { state: 'run', hooks: { beforeAll: 'run' } },
+      },
+    }),
+    { kind: 'outside', phase: 'hook' },
+  )
+  // beforeEach hook on test
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cartSuite,
+        result: { state: 'run', hooks: { beforeEach: 'run' } },
+      },
+    }),
+    { kind: 'outside', phase: 'beforeEach' },
+  )
+  // afterEach hook on test
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cartSuite,
+        result: {
+          state: 'pass',
+          hooks: { beforeEach: 'pass', afterEach: 'run' },
+        },
+      },
+    }),
+    { kind: 'outside', phase: 'afterEach' },
+  )
+  // onTestFinished (result.state === 'pass')
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cartSuite,
+        result: { state: 'pass' },
+      },
+    }),
+    { kind: 'outside', phase: 'hook' },
+  )
+  // Active test body inside describe('cart') -> ['cart', 'adds']
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cartSuite,
+        result: { state: 'run', hooks: { beforeEach: 'pass' } },
+      },
+    }),
+    {
+      kind: 'test',
+      titlePath: ['cart', 'adds'],
+      filepath: '/repo/src/cart.test.ts',
+    },
+  )
+  // Colliding top-level test -> ['cart adds'] (distinct from ['cart', 'adds']!)
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'cart adds',
+        file: fileNode,
+        result: { state: 'run' },
+      },
+    }),
+    {
+      kind: 'test',
+      titlePath: ['cart adds'],
+      filepath: '/repo/src/cart.test.ts',
+    },
+  )
+})
+
+/** Minimal OwnedNodeTestRun harness driving stopInsideCitedVitestTest with scripted Vitest worker window responses. */
+async function vitestPauseHarness(
+  context: TestContext,
+  options: {
+    testTitles: string[]
+    windows: Array<unknown | Error>
+    exitAfterPauses?: number
+  },
+) {
+  const dir = await makeRepo(context, 'codebook-v3-pause-')
+  const reportDir = await makeRepo(context, 'codebook-v3-report-')
+  const sourceText = 'export function add(x: number) { return x + 1 }\n'
+  const sourceFile = join(dir, 'cart.ts')
+  const testFile = join(dir, 'cart.test.ts')
+  await put(sourceFile, sourceText)
+  await put(testFile, 'export {}\n')
+  const source = {
+    path: 'cart.ts',
+    hash: sha256(sourceText),
+    line: 1,
+    column: 17,
+  }
+  const events: Array<{ type: string; detail: unknown }> = []
+  let trackerFactory: vscode.DebugAdapterTrackerFactory | undefined
+  let tracker: vscode.DebugAdapterTracker | undefined
+  let pauseCount = 0
+  let evalIndex = 0
+  let exited = false
+  const sessionId = 'vitest-child'
+  const emitStopped = (): void => {
+    tracker?.onDidSendMessage?.({
+      type: 'event',
+      event: 'stopped',
+      body: { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [7] },
+    })
+  }
+  const rootSession = {
+    id: 'vitest-root',
+    name: 'Codebook Node Test (cart.test.ts)',
+    type: 'pwa-node',
+    parentSession: undefined,
+    configuration: { name: 'Codebook Node Test (cart.test.ts)' },
+    customRequest: async () => new Promise<never>(() => {}),
+  }
+  const session = {
+    id: sessionId,
+    name: 'Codebook Node Test (cart.test.ts)',
+    type: 'pwa-node',
+    parentSession: rootSession,
+    configuration: { name: 'Codebook Node Test (cart.test.ts)' },
+    customRequest: async (command: string) => {
+      if (command === 'requestCDPProxy') return { host: '127.0.0.1', port: 1 }
+      if (command === 'continue') {
+        tracker?.onDidSendMessage?.({
+          type: 'event',
+          event: 'continued',
+          body: { threadId: 1 },
+        })
+        pauseCount += 1
+        if (
+          options.exitAfterPauses !== undefined &&
+          pauseCount > options.exitAfterPauses
+        ) {
+          exited = true
+          queueMicrotask(() => terminateListener?.(session))
+          return {}
+        }
+        queueMicrotask(emitStopped)
+        return {}
+      }
+      if (command === 'stackTrace')
+        return {
+          stackFrames: [
+            {
+              id: 1,
+              name: 'add',
+              line: 1,
+              column: 17,
+              source: { path: sourceFile },
+            },
+          ],
+        } satisfies DebugProtocol.StackTraceResponse['body']
+      if (command === 'scopes')
+        return {
+          scopes: [{ name: 'Local', variablesReference: 1, expensive: false }],
+        } satisfies DebugProtocol.ScopesResponse['body']
+      return {}
+    },
+  }
+  let terminateListener: ((s: unknown) => void) | undefined
+  const editor = {
+    debug: {
+      breakpoints: [],
+      registerDebugAdapterTrackerFactory: (
+        _type: string,
+        factory: vscode.DebugAdapterTrackerFactory,
+      ) => {
+        trackerFactory = factory
+        return {
+          dispose(): void {
+            if (trackerFactory === factory) trackerFactory = undefined
+          },
+        }
+      },
+      onDidTerminateDebugSession: (listener: (s: unknown) => void) => {
+        terminateListener = listener
+        return { dispose(): void {} }
+      },
+      startDebugging: async (_folder: unknown, config: { name?: string }) => {
+        if (config?.name) {
+          rootSession.name = config.name
+          rootSession.configuration.name = config.name
+          session.name = config.name
+          session.configuration.name = config.name
+        }
+        await trackerFactory?.createDebugAdapterTracker(
+          rootSession as unknown as vscode.DebugSession,
+        )
+        tracker =
+          (await trackerFactory?.createDebugAdapterTracker(
+            session as unknown as vscode.DebugSession,
+          )) ?? undefined
+        queueMicrotask(() =>
+          tracker?.onDidSendMessage?.({
+            type: 'event',
+            event: 'stopped',
+            body: { reason: 'entry', threadId: 1 },
+          }),
+        )
+        return true
+      },
+      stopDebugging: async () => undefined,
+    },
+    workspace: {
+      textDocuments: [],
+      getWorkspaceFolder: () => ({
+        uri: { scheme: 'file', fsPath: dir },
+        name: 'repo',
+        index: 0,
+      }),
+    },
+    window: { showTextDocument: async () => undefined },
+    Uri: { file: (fsPath: string) => ({ scheme: 'file', fsPath }) },
+    Position: class {
+      constructor(
+        readonly line: number,
+        readonly character: number,
+      ) {}
+    },
+    Location: class {
+      constructor(
+        readonly uri: unknown,
+        readonly range: unknown,
+      ) {}
+    },
+    SourceBreakpoint: class {
+      constructor(readonly location: unknown) {}
+    },
+    ViewColumn: { One: 1, Two: 2 },
+    Selection: class {},
+    Range: class {},
+    TextEditorRevealType: { InCenter: 2 },
+  }
+  const mod = await loadModule<typeof OwnedNodeTestRunModule>(
+    resolve(__dirname, '../ownedNodeTestRun.js'),
+    {
+      vscode: editor,
+      './constants': constants,
+      './ownedRepositoryBreakpoint': {
+        OwnedRepositoryBreakpoint: class {
+          readonly breakpoint = { id: 'bp-owned' }
+          async registered() {
+            return { status: 'bound', breakpointId: 7 }
+          }
+          async retire(): Promise<void> {}
+          remove(): void {}
+          onRequest(): void {}
+          onResponse(): void {}
+          onEvent(): void {}
+          refusedPlace() {
+            return undefined
+          }
+          verifiedPlace() {
+            return undefined
+          }
+        },
+        OwnedBreakpointMovedError: class extends Error {},
+      },
+      './nodeTestOutputTerminal': {
+        NodeTestOutputTerminal: class {
+          readonly terminal = { name: 'Codebook · Test output' }
+          async ready(): Promise<void> {}
+          async reveal(): Promise<void> {}
+          write(): void {}
+          dispose(): void {}
+        },
+      },
+      './utils/prepareNodeTestLaunch': {
+        prepareNodeTestLaunch: async () => ({
+          workspace: dir,
+          vitestRoot: dir,
+          execution: ROOT_MODE_EXECUTION,
+          testFile,
+          sourceFile,
+          program: 'vitest',
+          args: [],
+          testTitles: options.testTitles,
+          report: {
+            directory: reportDir,
+            file: join(reportDir, 'vitest-report.json'),
+          },
+          stops: [{ file: sourceFile, source, inspections: [] }],
+        }),
+      },
+      './utils/launchNodeTest': {
+        launchNodeTest: async () => ({
+          processGroup: 4242,
+          inspectorEndpoint: async () => 'ws://127.0.0.1:9229/owned',
+          elapsedMs: () => 10,
+          async result() {
+            return { exitCode: 0, signal: null, output: 'Tests 1 passed' }
+          },
+          async waitForExit() {
+            return exited ? { exitCode: 0, signal: null } : undefined
+          },
+          async close(): Promise<void> {},
+        }),
+      },
+      './utils/verifyVitestTestResult': {
+        verifyVitestTestResult: async () => 'passed',
+      },
+      './utils/bindOwnedNodeTestDebugSession': {
+        bindOwnedNodeTestDebugSession: async (value: vscode.DebugSession) => ({
+          session: value,
+          identity: { pid: 1, processGroup: 4242, workspace: dir },
+          cdp: {
+            async request() {
+              const next = options.windows[evalIndex++]
+              if (next instanceof Error) throw next
+              return { result: { type: 'object', value: next } }
+            },
+            close(): void {},
+          },
+        }),
+      },
+      './utils/inspectNodeTestVariables': {
+        inspectNodeTestVariables: async () => ({
+          variables: [],
+          facts: [],
+          unavailable: [],
+        }),
+      },
+      './utils/captureReplayDebugSnapshot': {
+        captureReplayDebugSnapshot: async () => ({
+          version: 1,
+          frames: [],
+          variables: [],
+          limitations: [],
+        }),
+      },
+    },
+  )
+  const configuration: NodeTestConfiguration = {
+    version: 1,
+    adapter: 'vitest-node',
+    book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
+    testFile: 'cart.test.ts',
+    testTitles: options.testTitles,
+    testHash: sha256('export {}\n'),
+    source,
+    inspections: [],
+  }
+  const run = new mod.OwnedNodeTestRun(
+    dir,
+    configuration,
+    process.execPath,
+    (type, detail) => events.push({ type, detail }),
+    [{ path: 'cart.ts', hash: source.hash, text: sourceText, lineCount: 2 }],
+    {
+      vitestRoot: dir,
+      nearestConfigDirectory: dir,
+      vitest: {
+        directory: dir,
+        packageDirectory: join(dir, 'node_modules/vitest'),
+        version: '3.1.4',
+        major: 3,
+        program: join(dir, 'node_modules/vitest/vitest.mjs'),
+      },
+      filter: 'cart.test.ts',
+      summary: ROOT_MODE_EXECUTION,
+    },
+  )
+  context.after(() => run.stop().catch(() => undefined))
+  return { run, events, testFile }
+}
+
+// Value: protects=live Vitest pause verification skips hook pauses (beforeAll/beforeEach) and captures the cited test body, refuses colliding titles (['cart adds'] vs ['cart', 'adds']), refuses unconfirmed worker state, and explains hook-only early exit; fails_when=hook or colliding test pause is attributed to the cited test; seam=OwnedNodeTestRun with scripted CDP worker state
+test('OwnedNodeTestRun skips Vitest hook pauses, refuses colliding titles, and refuses unconfirmed worker identity', async (context) => {
+  // 1. beforeAll + beforeEach pauses are skipped and resumed; cited test body pause is captured
+  const h1 = await vitestPauseHarness(context, {
+    testTitles: ['cart', 'adds'],
+    windows: [
+      { kind: 'outside', phase: 'hook' },
+      { kind: 'outside', phase: 'beforeEach' },
+      { kind: 'test', titlePath: ['cart', 'adds'] },
+    ],
+  })
+  const stop = await h1.run.prepare()
+  assert.equal(stop.index, 0)
+  const outsideEvents = h1.events.filter(
+    (e) => e.type === 'node-test.stop-outside-test',
+  )
+  assert.equal(outsideEvents.length, 2)
+
+  // 2. Colliding title ['cart adds'] running when ['cart', 'adds'] was declared is refused BEFORE attribution
+  const h2 = await vitestPauseHarness(context, {
+    testTitles: ['cart', 'adds'],
+    windows: [{ kind: 'test', titlePath: ['cart adds'] }],
+  })
+  await assert.rejects(
+    h2.run.prepare(),
+    /inside a different test \(\["cart adds"\]\) instead of the cited test \(\["cart","adds"\]\)/,
+  )
+
+  // 3. Absent/unconfirmed worker state is refused BEFORE attribution and journals node-test.test-window-unconfirmed
+  const h3 = await vitestPauseHarness(context, {
+    testTitles: ['cart', 'adds'],
+    windows: [
+      {
+        kind: 'absent',
+        reason: 'Vitest worker state (__vitest_worker__) is unavailable',
+      },
+    ],
+  })
+  await assert.rejects(
+    h3.run.prepare(),
+    /could not confirm which Vitest test was running/,
+  )
+  assert.ok(
+    h3.events.some((e) => e.type === 'node-test.test-window-unconfirmed'),
+  )
+
+  // 4. Stop reached ONLY in beforeAll hook before test exits explains it paused only outside the cited test
+  const h4 = await vitestPauseHarness(context, {
+    testTitles: ['cart', 'adds'],
+    windows: [{ kind: 'outside', phase: 'hook' }],
+    exitAfterPauses: 1,
+  })
+  await assert.rejects(
+    h4.run.prepare(),
+    /paused only outside the cited test body/,
+  )
+})

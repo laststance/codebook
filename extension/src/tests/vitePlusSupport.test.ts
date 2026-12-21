@@ -1074,9 +1074,9 @@ test('node-test resolves vite-plus bundled Vitest in a configless nested workspa
   const brokenTest = join(brokenRoot, 'src/a.test.ts')
   await put(brokenTest, 'export {}\n')
 
-  // Arrange: root with only old vite-plus bundled vitest@3.2.4 for searchRepositoryVitest
+  // Arrange: root with only old vite-plus bundled vitest@2.1.8 for searchRepositoryVitest
   const oldRoot = await makeFolder(context)
-  await installPnpmVitePlus(oldRoot, oldRoot, { vitestVersion: '3.2.4' })
+  await installPnpmVitePlus(oldRoot, oldRoot, { vitestVersion: '2.1.8' })
 
   // Act
   const plan = await planNodeTestExecution({
@@ -1112,7 +1112,7 @@ test('node-test resolves vite-plus bundled Vitest in a configless nested workspa
   assert.ok(
     searchOld.vitestSearch === 'unusable' &&
       searchOld.missing.includes(
-        './node_modules/vite-plus, bundles Vitest 3.2.4',
+        './node_modules/vite-plus, bundles Vitest 2.1.8',
       ),
   )
   assert.equal(brokenRefusal.code, 'PREREQUISITE_MISSING')
@@ -1716,8 +1716,8 @@ test('vp test precedence, searchRepositoryVitest alignment, configless nested pa
   )
 })
 
-// Value: protects=MCP API 1.60, skill 1.1.6, help, server instructions, error recovery, configuredProfile, and README stay aligned on Vite 6-8 and vite-plus support (minimum API 1.58); fails_when=any public doc, MCP instruction, help section, or version constant drifts; no_claim=runtime behavior // pregate-literal: API_VERSION=1.58 VITE_PLUS_MINIMUM_API stays 1.58
-test('API 1.60 constants, help, MCP instructions, error recovery, README, and bundled skill 1.1.6 document Vite 6-8 and vite-plus (since API 1.58)', async (context) => {
+// Value: protects=MCP API 1.61, skill 1.1.7, help, server instructions, error recovery, configuredProfile, and README stay aligned on Vite 6-8 and vite-plus support (minimum API 1.58); fails_when=any public doc, MCP instruction, help section, or version constant drifts; no_claim=runtime behavior // pregate-literal: API_VERSION=1.58 VITE_PLUS_MINIMUM_API stays 1.58
+test('API 1.61 constants, help, MCP instructions, error recovery, README, and bundled skill 1.1.7 document Vite 6-8 and vite-plus (since API 1.58)', async (context) => {
   // Arrange
   const harness = await createHarness()
   context.after(() => harness.close())
@@ -1739,7 +1739,7 @@ test('API 1.60 constants, help, MCP instructions, error recovery, README, and bu
   )
 
   // Act / Assert
-  assert.equal(API_VERSION, '1.60')
+  assert.equal(API_VERSION, '1.61')
   assert.equal(VITE_PLUS_MINIMUM_API, '1.58') // pregate-literal: API_VERSION=1.58 VITE_PLUS_MINIMUM_API stays 1.58
   assert.equal(VITE_SUPPORTED_MAJOR, 8)
   assert.deepEqual(VITE_SUPPORTED_MAJORS, [6, 7, 8])
@@ -1763,12 +1763,12 @@ test('API 1.60 constants, help, MCP instructions, error recovery, README, and bu
   assert.ok(help.viteQuickStart.summary.includes('6, 7, 8'))
   assert.ok(help.viteQuickStart.summary.includes('vite-plus'))
   assert.ok(help.viteSupport.supported.some((line) => line.includes('vp dev')))
-  assert.ok(readme.includes('with **MCP API 1.60**'))
+  assert.ok(readme.includes('with **MCP API 1.61**'))
   assert.ok(readme.includes('API 1.58 is additive:'))
-  assert.ok(readme.includes('updates to **1.1.6**'))
+  assert.ok(readme.includes('updates to **1.1.7**'))
   assert.ok(readme.includes('or `vp test`, since MCP API 1.58'))
   assert.ok(readme.includes('(or node_modules/vite-plus)'))
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.6"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.7"\n'))
   assert.ok(browserRef.includes('Vite 6, 7 or 8 and `vite-plus` (`vp dev`'))
   assert.ok(testRef.includes("'vite-plus/test'"))
 })
@@ -1814,7 +1814,7 @@ test('searchRepositoryVitest reports unusable direct vitest instead of falling t
   )
   await put(
     join(root, 'node_modules/vitest/package.json'),
-    JSON.stringify({ name: 'vitest', version: '3.2.4' }),
+    JSON.stringify({ name: 'vitest', version: '2.1.8' }),
   )
   await put(join(root, 'node_modules/vitest/vitest.mjs'), 'export {}\n')
   await installPnpmVitePlus(root, root, { vitestVersion: '5.1.2' })
@@ -1831,8 +1831,8 @@ test('searchRepositoryVitest reports unusable direct vitest instead of falling t
   assert.equal(search.vitestSearch, 'unusable')
   assert.ok(
     search.vitestSearch === 'unusable' &&
-      search.missing.includes('./node_modules/vitest, is 3.2.4'),
+      search.missing.includes('./node_modules/vitest, is 2.1.8'),
   )
   assert.equal(refusal.code, 'PREREQUISITE_MISSING')
-  assert.match(refusal.message, /is 3\.2\.4/)
+  assert.match(refusal.message, /is 2\.1\.8/)
 })

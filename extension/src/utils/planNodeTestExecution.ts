@@ -25,6 +25,7 @@ import {
   resolveNodeTestVitestRoot,
   type NodeTestConfigWalk,
 } from './resolveNodeTestVitestRoot'
+import { assertVitestProjectSupportedForVersion } from './vitestProjectOption'
 
 /** Why a node-test run uses its Vitest root, as the run manifest names it (`vitestRootReason`). */
 type NodeTestVitestRootReason =
@@ -329,6 +330,8 @@ async function planExplicitVitestExecution(
     vitestRoot,
     input.testFile,
   )
+  if (input.project !== undefined)
+    assertVitestProjectSupportedForVersion(input.project, vitest.version)
   const filter = computeVitestFilter(
     input.root,
     vitestRoot,

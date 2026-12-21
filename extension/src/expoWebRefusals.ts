@@ -1,5 +1,6 @@
 import {
   EXPO_WEB_SUPPORTED_MAJOR,
+  EXPO_WEB_SUPPORTED_MAJORS,
   MILLISECONDS_PER_SECOND,
   REPOSITORY_SETUP_TIMEOUT_MS,
   VITE_SETUP_STEPS,
@@ -127,24 +128,27 @@ export function expoWebNotInstalledRefusal(
 }
 
 /**
- * Builds the `EXPO_WEB_UNSUPPORTED` refusal of an installed Expo SDK of another major.
+ * Builds the `EXPO_WEB_UNSUPPORTED` refusal of an installed Expo SDK of an unsupported major.
  * @param installedVersion - The `version` of the installed `expo` manifest, or `undefined` when it holds no readable version.
- * @returns The refusal: `details.reason: "expo-version"`, `installedVersion` (absent when unreadable), `supportedMajor` and `sideEffects: "none"`.
+ * @returns The refusal: `details.reason: "expo-version"`, `installedVersion` (absent when unreadable), authoritative `supportedMajors`, legacy `supportedMajor`, and `sideEffects: "none"`.
  * @example
+ * expoWebVersionRefusal('56.0.3').details?.supportedMajors // => [57, 58]
  * expoWebVersionRefusal('56.0.3').details?.supportedMajor // => 57
  * expoWebVersionRefusal(undefined).details?.installedVersion // => undefined
  */
 export function expoWebVersionRefusal(installedVersion?: string): StudyError {
+  const supportedLabel = EXPO_WEB_SUPPORTED_MAJORS.join(' or ')
   return expoWebRefusal(
     'EXPO_WEB_UNSUPPORTED',
     installedVersion === undefined
-      ? `The installed expo has no readable version; Codebook supports Expo SDK ${EXPO_WEB_SUPPORTED_MAJOR}. ${NOTHING_STARTED}`
-      : `Expo ${installedVersion} is installed; Codebook supports Expo SDK ${EXPO_WEB_SUPPORTED_MAJOR}. ${NOTHING_STARTED}`,
-    `Tell the learner that the installed expo (details.installedVersion, absent when its version is unreadable) is not the major named in details.supportedMajor, so this version cannot observe the app; never edit the project or its dependencies. Start again only if the learner changes the app. ${recoveryEnd('EXPO_WEB_UNSUPPORTED')}`,
+      ? `The installed expo has no readable version; Codebook supports Expo SDK ${supportedLabel}. ${NOTHING_STARTED}`
+      : `Expo ${installedVersion} is installed; Codebook supports Expo SDK ${supportedLabel}. ${NOTHING_STARTED}`,
+    `Tell the learner that the installed expo (details.installedVersion, absent when its version is unreadable) is not one of the majors named in details.supportedMajors (legacy details.supportedMajor), so this version cannot observe the app; never edit the project or its dependencies. Start again only if the learner changes the app. ${recoveryEnd('EXPO_WEB_UNSUPPORTED')}`,
     {
       reason: 'expo-version',
       ...(installedVersion === undefined ? {} : { installedVersion }),
       supportedMajor: EXPO_WEB_SUPPORTED_MAJOR,
+      supportedMajors: [...EXPO_WEB_SUPPORTED_MAJORS],
       sideEffects: 'none',
     },
   )

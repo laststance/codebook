@@ -127,7 +127,7 @@ test('the Expo help states its limits, the line rule, the sign-in note and the f
   // Assert
   for (const phrase of [
     'Browser stops only unless apiServer is declared (API 1.37, see apiServer): participant "server" without it and a stop in an Expo Router API route (`+api.*`, such as `+api.ts`) are refused',
-    'Only Expo SDK 57 is supported',
+    'Only Expo SDK 57 or 58 is supported',
     'Only app.json is read',
     'exactly expo start --web, optionally with --port N or -p N and NAME=value assignments',
     'a preweb or prestart script',
@@ -198,16 +198,16 @@ test('the MCP instructions and the API note name expo-web-dev, its selection rul
       .split('\n')
       .find((line) => line.startsWith(' * 1.30 is additive')) ?? ''
   // Assert
-  assert.equal(API_VERSION, '1.60')
+  assert.equal(API_VERSION, '1.61')
   assert.ok(protocol.includes('${EXPO_WEB_APP_SELECTION_RULE}'))
   assert.ok(
     protocol.includes(
-      'since API 1.30 its fourth adapter expo-web-dev runs an Expo SDK 57 web app (Metro)',
+      'since API 1.30 its fourth adapter expo-web-dev runs an Expo SDK 57 or 58 web app (Metro; SDK 58 with indexed source map flattening since API 1.61)',
     ),
   )
   assert.ok(
     protocol.includes(
-      'use expo-web-dev on API 1.30 or later, and on an older API tell the learner to update Codebook',
+      'use expo-web-dev on API 1.30 or later (API 1.61 or later for SDK 58), and on an older API tell the learner to update Codebook',
     ),
   )
   assert.ok(protocol.includes('never start Metro or expo start yourself'))
@@ -227,12 +227,14 @@ test('the README documents the Expo web adapter, its limits, format 15 and the A
   // Arrange
   const readme = await readPackaged('README.md')
   // Act
-  const start = readme.indexOf('**Expo web apps (MCP API 1.30).**')
+  const start = readme.indexOf(
+    '**Expo web apps (MCP API 1.30; SDK 58 MCP API 1.61).**',
+  )
   const section = readme.slice(start, readme.indexOf('\n\n', start))
   // Assert
   assert.ok(start > 0)
   for (const phrase of [
-    'Codebook runs an Expo app (SDK 57, served by Metro) at or below the repository root with the `expo-web-dev` adapter, in a version 3 configuration only',
+    "Codebook runs an Expo app (SDK 57 or 58, served by Metro; SDK 58 flattens Metro's ECMA-426 indexed source maps under the Expo limits since MCP API 1.61) at or below the repository root with the `expo-web-dev` adapter, in a version 3 configuration only",
     "starts the app's own Expo CLI (`expo start --web`) on the port the app's `web` script declares",
     'treats the app as ready when Metro has served the entry bundle and its source map',
     '`profiles[].prerequisites.adapters["expo-web-dev"]`',
@@ -271,7 +273,7 @@ test('the README documents the Expo web adapter, its limits, format 15 and the A
       'A study of an Expo run (`expo-web-dev`) is saved as format 15 (`.study.v15.json`), or format 26 when a pause holds `pageRequests` (Codebook 0.2.162.0 and older do not open a format 26 study), or format 27 when a server pause holds `pageDrawn: false` (Codebook 0.2.165.0 and older do not open a format 27 study), with its `expoVersion`; Codebook 0.2.88 and older list it as saved by a newer Codebook, so update Codebook to open it.',
     ),
   )
-  assert.ok(readme.includes("so Cursor's managed skill updates to **1.1.6**"))
+  assert.ok(readme.includes("so Cursor's managed skill updates to **1.1.7**"))
 })
 
 // Value: protects=skill 1.0.82 routes an Expo app to expo-web-dev behind the API 1.30 gate, paraphrases the selection rule, forbids starting Metro or expo start and repeats the handler-body line rule; fails_when=the routing, the gate, the never-start rule or the line rule is dropped; why_new=the skill's Expo paragraph is new; seam=none; no_claim=how a chat follows the skill
@@ -282,15 +284,17 @@ test('the bundled skill 1.0.82 routes an Expo web app to expo-web-dev behind the
   )
   const skillEntry = await readBundledSkillFile('SKILL.md')
   // Act
-  const start = skill.indexOf('**An Expo web app (API 1.30).**')
+  const start = skill.indexOf(
+    '**An Expo web app (API 1.30; SDK 58 API 1.61).**',
+  )
   const paragraph = skill.slice(start, skill.indexOf('\n\n', start))
   // Assert
-  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.6"\n'))
+  assert.ok(skillEntry.includes('metadata:\n  version: "1.1.7"\n'))
   assert.ok(start > 0)
   for (const phrase of [
     'goes to the `expo-web-dev` adapter of the `repository-browser` profile',
     '`expoWebQuickStart`',
-    'only when `codebook_status` reports API 1.30 or later and the `expo-web-dev` readiness is `ready`',
+    'only when `codebook_status` reports API 1.30 or later (API 1.61 or later for SDK 58) and the `expo-web-dev` readiness is `ready`',
     'the repository root only when the readiness reports `rootIsApp` true',
     'a `node_modules/expo` at the root alone (a hoisted install) never makes the root the choice',
     'declare its repository-relative folder as `packageRoot`',
@@ -301,7 +305,11 @@ test('the bundled skill 1.0.82 routes an Expo web app to expo-web-dev behind the
     "report a failed request as the observed outcome, never as Codebook's failure",
   ])
     assert.ok(paragraph.includes(phrase), phrase)
-  assert.ok(skill.includes('`expo-web-dev` for an Expo SDK 57 web app'))
+  assert.ok(
+    skill.includes(
+      '`expo-web-dev` for an Expo SDK 57 or 58 web app (SDK 58 since API 1.61)',
+    ),
+  )
 })
 
 // Value: protects=a chat that follows the Expo or react-scripts quick start sends the one action a version 3 run accepts; fails_when=a quick start call order names repository-click, which a version 3 run refuses with BUSY; why_new=ship review found both steps naming the version 2 action; seam=none; no_claim=the run's nextActions content

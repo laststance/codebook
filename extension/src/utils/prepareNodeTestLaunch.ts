@@ -44,7 +44,10 @@ import {
   type OwnedVitest,
 } from './requireOwnedVitest'
 import { resolveNodeTestVitestRoot } from './resolveNodeTestVitestRoot'
-import { formatVitestProjectOption } from './vitestProjectOption'
+import {
+  assertVitestProjectSupportedForVersion,
+  formatVitestProjectOption,
+} from './vitestProjectOption'
 
 type PreparedNodeTestStop = CheckedNodeTestStop
 /** A private folder owned by one run; `file` is where Vitest writes the JSON report that proves which test ran. */
@@ -505,7 +508,13 @@ export async function prepareNodeTestLaunch(
     workspace,
     configuration,
   )
-  const { major, program } = await verifyExecutionPlan(root, testFile, plan)
+  const { major, program, version } = await verifyExecutionPlan(
+    root,
+    testFile,
+    plan,
+  )
+  if (plan.explicitProject !== undefined)
+    assertVitestProjectSupportedForVersion(plan.explicitProject, version)
   await reaskRootClaim(
     root,
     testFile,

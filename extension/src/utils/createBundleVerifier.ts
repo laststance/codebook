@@ -250,13 +250,14 @@ export function createBundleVerifier(
         )
       )
         throw new Error('DAP position is outside original source')
-      const mapping = sourceMap.findEntry(
+      const mapping = originalMappingOfLine(
+        sourceMap,
         location.lineNumber,
         location.columnNumber ?? 0,
+        originalPath,
       )
       if (
-        !('originalSource' in mapping) ||
-        canonicalSource(mapping.originalSource) !== originalPath ||
+        !mapping ||
         mapping.originalLine + 1 !== frameLine ||
         (!options.lineOnly && mapping.originalColumn + 1 !== frameColumn)
       )

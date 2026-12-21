@@ -1,3 +1,73 @@
+import { StudyError } from '../errors'
+
+/**
+ * Reports whether a literal Vitest `--project` name requires outer quotes so Vitest's `cac`/`mri` parser does not coerce numeric literals or strip literal surrounding quotes.
+ * Called by {@link formatVitestProjectOption} and {@link assertVitestProjectSupportedForVersion}.
+ *
+ * @param project - Validated literal Vitest project name.
+ * @returns `true` for numeric-looking literals (`01`, `1e2`, `0x10`, `1.5`) or names already wrapped in matching `"` or `'`.
+ * @example
+ * ```ts
+ * vitestProjectNeedsQuoting('unit')  // => false
+ * vitestProjectNeedsQuoting('01')    // => true
+ * vitestProjectNeedsQuoting('"a"')   // => true
+ * ```
+ */
+function vitestProjectNeedsQuoting(project: string): boolean {
+  if (project.length > 0 && Number(project) * 0 === 0) return true
+  if (project.startsWith('"') && project.endsWith('"')) return true
+  if (project.startsWith("'") && project.endsWith("'")) return true
+  return false
+}
+
+/**
+ * Reports whether a Vitest version precedes `3.0.8`, when Vitest added `removeQuotes()` in `cli/cac.ts` to unquote numeric and quote-delimited `--project` values.
+ * Called by {@link assertVitestProjectSupportedForVersion}.
+ *
+ * @param version - Semantic Vitest version string (for example `3.0.7`, `3.0.8`, `3.1.4`).
+ * @returns `true` only for Vitest `3.0.0` through `3.0.7` (including prereleases of those patches).
+ * @example
+ * ```ts
+ * isBeforeVitestRemoveQuotes('3.0.7') // => true
+ * isBeforeVitestRemoveQuotes('3.0.8') // => false
+ * isBeforeVitestRemoveQuotes('3.1.4') // => false
+ * ```
+ */
+export function isBeforeVitestRemoveQuotes(version: string): boolean {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version)
+  if (!match) return false
+  const major = Number.parseInt(match[1]!, 10)
+  const minor = Number.parseInt(match[2]!, 10)
+  const patch = Number.parseInt(match[3]!, 10)
+  return major === 3 && minor === 0 && patch < 8
+}
+
+/**
+ * Refuses numeric-looking or quote-wrapped explicit Vitest `--project` names on Vitest `< 3.0.8`, where Vitest's `cac` parser neither preserves numeric strings unquoted nor strips outer quotes via `removeQuotes()`.
+ * Ordinary literal project names (such as `unit`, `pg`, `@pkg/core`) work identically across all Vitest `3.0.0+`.
+ * Called by {@link planExplicitVitestExecution} and {@link prepareNodeTestLaunch}.
+ *
+ * @param project - Validated literal Vitest project name.
+ * @param version - Resolved owned Vitest version string.
+ * @throws An `INVALID_CONFIGURATION` {@link StudyError} naming the Vitest `3.0.8` CLI boundary when `project` needs quoting on Vitest `3.0.0–3.0.7`.
+ * @example
+ * ```ts
+ * assertVitestProjectSupportedForVersion('unit', '3.0.0') // => returns
+ * assertVitestProjectSupportedForVersion('01', '3.0.7')   // => throws INVALID_CONFIGURATION
+ * ```
+ */
+export function assertVitestProjectSupportedForVersion(
+  project: string,
+  version: string,
+): void {
+  if (!vitestProjectNeedsQuoting(project)) return
+  if (!isBeforeVitestRemoveQuotes(version)) return
+  throw new StudyError(
+    'INVALID_CONFIGURATION',
+    `node-test preparation refused: project "${project}" requires Vitest 3.0.8 or later (installed Vitest ${version} cannot pass numeric or quote-wrapped --project names literally without removeQuotes()). Upgrade Vitest to 3.0.8+ or use a non-numeric, unquoted project name.`,
+  )
+}
+
 /**
  * Formats one Vitest `--project=...` CLI option so Vitest's `cac`/`mri` parser receives the exact literal string.
  *
