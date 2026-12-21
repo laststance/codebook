@@ -1,10 +1,14 @@
 import { realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES } from '../constants'
+import {
+  NODE_TEST_ROOT_CONFIG_HASH_LIMIT_BYTES,
+  VITEST_WORKSPACE_FILE_NAMES,
+} from '../constants'
 
 import { hashFileSha256 } from './hashFileSha256'
 import {
+  mergeVitestConfigEntries,
   readVitestConfigEntries,
   type VitestConfigEntries,
 } from './readVitestConfigEntries'
@@ -64,13 +68,29 @@ export async function readRootClaimBasis(
   entries: VitestConfigEntries
   vitest: OwnedVitest | undefined
 }> {
-  const entries = await readVitestConfigEntries(root, root, testFile)
+  const [standardEntries, workspaceEntries] = await Promise.all([
+    readVitestConfigEntries(root, root, testFile),
+    readVitestConfigEntries(root, root, testFile, VITEST_WORKSPACE_FILE_NAMES),
+  ])
+  const hasWorkspaceCandidate =
+    workspaceEntries.configFiles.length > 0 ||
+    workspaceEntries.refusedEntries.length > 0 ||
+    workspaceEntries.skippedEntries.length > 0
+  // Only probe root Vitest when a standard root config could claim OR a Vitest 3 workspace candidate exists (Vitest 4+ ignores workspace files).
+  const probeVitest =
+    hasWorkspaceCandidate ||
+    (standardEntries.configFiles.length > 0 &&
+      standardEntries.refusedEntries.length === 0)
+      ? await requireOwnedVitest(root, root, testFile).catch(() => undefined)
+      : undefined
+  const entries =
+    probeVitest?.major === 3
+      ? mergeVitestConfigEntries(standardEntries, workspaceEntries)
+      : standardEntries
   // Only a root config with no folder or outside link beside it lets a claim use the root's Vitest; a missing, older or broken one makes no claim.
   const claimable =
     entries.configFiles.length > 0 && entries.refusedEntries.length === 0
-  const vitest = claimable
-    ? await requireOwnedVitest(root, root, testFile).catch(() => undefined)
-    : undefined
+  const vitest = claimable ? probeVitest : undefined
   // A config's content decides a claim only where one can be made; elsewhere its name is enough, and nothing is read.
   const configFiles = vitest
     ? await Promise.all(

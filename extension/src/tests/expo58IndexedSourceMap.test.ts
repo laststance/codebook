@@ -1272,3 +1272,126 @@ test('accepts Expo SDK 57 and 58 in readiness and exposes supportedMajors in sta
   })
   assert.ok(help.status.supportedMajors.includes('[57, 58]'))
 })
+
+// Value: protects=empty zero-width section at same offset as a following mapped section on an already-mapped generated line, prototype-safe own-property checks, and early map-bytes enforcement during streaming; fails_when=empty boundary guard rejects same-offset following section or inherited prototype keys misclassify maps; seam=pure flattener + Node 24 SourceMap
+test('handles zero-width empty section before same-offset mapped section, own-property checks, and early streaming map-bytes cap', () => {
+  // Arrange
+  const refusals = EXPO_WEB_SINGLE_BUNDLE_PROFILE.refusals
+  const indexed = {
+    version: 3,
+    sections: [
+      {
+        offset: { line: 0, column: 0 },
+        map: {
+          version: 3,
+          sources: ['/repo/a.ts'],
+          sourcesContent: ['const a = 1\n'],
+          names: [],
+          mappings: 'AAAA',
+        },
+      },
+      {
+        offset: { line: 0, column: 5 },
+        map: {
+          version: 3,
+          sources: [],
+          sourcesContent: [],
+          names: [],
+          mappings: '',
+        },
+      },
+      {
+        offset: { line: 0, column: 5 },
+        map: {
+          version: 3,
+          sources: ['/repo/b.ts'],
+          sourcesContent: ['const b = 2\n'],
+          names: [],
+          mappings: 'AAAA',
+        },
+      },
+    ],
+  }
+
+  // Act
+  const flat = flattenIndexedSourceMap(
+    indexed,
+    EXPO_WEB_SOURCE_MAP_LIMITS,
+    refusals,
+  )
+  const sm = new SourceMap({
+    version: 3,
+    file: flat.file ?? '',
+    sourceRoot: '',
+    sources: flat.sources,
+    sourcesContent: flat.sourcesContent ?? [],
+    names: flat.names,
+    mappings: flat.mappings,
+  })
+  const entryAt0 = sm.findEntry(0, 0) as SourceMapping
+  const entryAt5 = sm.findEntry(0, 5) as SourceMapping
+
+  // Assert: col 0 belongs to a.ts, col 5 belongs to b.ts without false overlap refusal
+  assert.equal(entryAt0.originalSource, '/repo/a.ts')
+  assert.equal(entryAt5.originalSource, '/repo/b.ts')
+
+  // Prototype-inherited properties are ignored by isIndexedSourceMapObject and FLAT_ONLY_KEYS
+  const inheritedSections = Object.create({ sections: [] }) as Record<
+    string,
+    unknown
+  >
+  assert.equal(isIndexedSourceMapObject(inheritedSections), false)
+  const withInheritedMappings = Object.assign(
+    Object.create({ mappings: 'AAAA' }),
+    indexed,
+  ) as Record<string, unknown>
+  assert.equal(isIndexedSourceMapObject(withInheritedMappings), true)
+  const flatInherited = flattenIndexedSourceMap(
+    withInheritedMappings,
+    EXPO_WEB_SOURCE_MAP_LIMITS,
+    refusals,
+  )
+  assert.equal(flatInherited.sources.length, 2)
+
+  // Early streaming map-bytes check triggers when limits.mapBytes < limits.mappedScannedChars
+  const earlyBytesErr = expectStudyErrorSync(() =>
+    flattenIndexedSourceMap(
+      {
+        version: 3,
+        sections: [
+          {
+            offset: { line: 0, column: 0 },
+            map: {
+              version: 3,
+              sources: ['/repo/a.ts'],
+              sourcesContent: ['a\n'],
+              names: [],
+              mappings: 'AAAA',
+            },
+          },
+          {
+            offset: { line: 200, column: 0 },
+            map: {
+              version: 3,
+              sources: ['/repo/b.ts'],
+              sourcesContent: ['b\n'],
+              names: [],
+              mappings: 'AAAA',
+            },
+          },
+        ],
+      },
+      {
+        ...EXPO_WEB_SOURCE_MAP_LIMITS,
+        mapBytes: 120,
+        mappedGeneratedLines: 500,
+        mappedSegments: 500,
+        mappedScannedChars: 500,
+      },
+      refusals,
+    ),
+  )
+  assert.equal(earlyBytesErr.code, 'EXPO_WEB_SEAL_FAILED')
+  assert.equal(earlyBytesErr.details?.reason, 'map-limit')
+  assert.equal(earlyBytesErr.details?.limit, 'map-bytes')
+})

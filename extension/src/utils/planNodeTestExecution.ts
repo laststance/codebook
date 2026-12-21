@@ -12,12 +12,14 @@ import type { BunTestExecutionPlan } from './planBunTestExecution'
 import type { NodeNativeTestExecutionPlan } from './planNodeNativeTestExecution'
 import { readRootClaimBasis, type RootClaimBasis } from './readRootClaimBasis'
 import {
-  readVitestConfigEntries,
+  readEffectiveVitestConfigEntries,
+  readVitestWorkspaceBasis,
   resolveExplicitVitestConfig,
   resolveExplicitVitestPackageRoot,
   type ExplicitVitestConfig,
   type ExplicitVitestPackageRoot,
   type VitestConfigEntries,
+  type VitestWorkspaceBasis,
 } from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
 import { requireOwnedVitest, type OwnedVitest } from './requireOwnedVitest'
@@ -70,6 +72,8 @@ export type NodeTestExecutionPlan = {
   explicitProject?: string
   /** Frozen explicit `packageRoot` realpath and directory identity when specified alongside `config` or `project`. */
   explicitPackageRoot?: ExplicitVitestPackageRoot
+  /** Frozen Vitest 3 workspace file snapshot (`vitest.workspace.*`, `vitest.projects.*`) beside explicit `config`/`project`, re-verified before every listing and spawn. */
+  explicitWorkspaceBasis?: VitestWorkspaceBasis
 }
 
 /** The plan of one node-test run across all supported runners (`vitest-node`, `bun-test`, and `node-native`). */
@@ -186,7 +190,11 @@ async function resolveImplicitProjectRoot(
   configFiles: string[]
   skippedConfigFiles: string[]
 }> {
-  const rootEntries = await readVitestConfigEntries(root, root, testFile)
+  const rootEntries = await readEffectiveVitestConfigEntries(
+    root,
+    root,
+    testFile,
+  )
   assertNoRefusedConfigEntries(root, root, testFile, rootEntries)
   if (rootEntries.configFiles.length > 0)
     return {
@@ -235,7 +243,11 @@ async function resolveExplicitInvocationRoot(
         configFiles: [repositoryPosixPath(root, explicitConfig.realPath)],
         skippedConfigFiles: [],
       }
-    const entries = await readVitestConfigEntries(root, vitestRoot, testFile)
+    const entries = await readEffectiveVitestConfigEntries(
+      root,
+      vitestRoot,
+      testFile,
+    )
     assertNoRefusedConfigEntries(root, vitestRoot, testFile, entries)
     return {
       vitestRoot,
@@ -332,6 +344,17 @@ async function planExplicitVitestExecution(
   )
   if (input.project !== undefined)
     assertVitestProjectSupportedForVersion(input.project, vitest.version)
+  // Vitest 3 still discovers sibling vitest.workspace.* / vitest.projects.* in dirname(config) and cwd even when --config is passed.
+  const explicitWorkspaceBasis =
+    vitest.major === 3
+      ? await readVitestWorkspaceBasis(
+          input.root,
+          input.testFile,
+          explicitConfig !== undefined
+            ? [dirname(explicitConfig.realPath), vitestRoot]
+            : [vitestRoot],
+        )
+      : undefined
   const filter = computeVitestFilter(
     input.root,
     vitestRoot,
@@ -346,6 +369,7 @@ async function planExplicitVitestExecution(
     ...(explicitConfig !== undefined ? { explicitConfig } : {}),
     ...(input.project !== undefined ? { explicitProject: input.project } : {}),
     ...(explicitPackageRoot !== undefined ? { explicitPackageRoot } : {}),
+    ...(explicitWorkspaceBasis !== undefined ? { explicitWorkspaceBasis } : {}),
     summary: buildExplicitPlanSummary(
       input,
       vitestRoot,

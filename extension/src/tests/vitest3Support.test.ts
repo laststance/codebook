@@ -31,7 +31,10 @@ import type * as OwnedNodeTestRunModule from '../ownedNodeTestRun'
 import { sha256 } from '../runtimeSupport/utils/sha256'
 import type { ListVitestTestFilesRequest } from '../utils/listVitestTestFiles'
 import { planNodeTestExecution } from '../utils/planNodeTestExecution'
-import { prepareNodeTestLaunch } from '../utils/prepareNodeTestLaunch'
+import {
+  prepareNodeTestLaunch,
+  verifyVitestWorkspaceBasis,
+} from '../utils/prepareNodeTestLaunch'
 import { readVitestPrerequisite } from '../utils/readVitestPrerequisite'
 import {
   assertVitestProjectSupportedForVersion,
@@ -42,6 +45,7 @@ import {
   parseVitestFrameEvaluateResult,
   parseVitestTestWindow,
   VITEST_TEST_WINDOW_EXPRESSION,
+  VITEST_TEST_WINDOW_JSON_EXPRESSION,
 } from '../utils/vitestTestWindow'
 
 import { loadModule } from './utils/loadModule'
@@ -582,7 +586,7 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
     }),
     { kind: 'outside', phase: 'hook' },
   )
-  // Retry attempt 1+ body after an earlier throwing afterEach left hooks.afterEach === 'run' -> still attributed to test body
+  // Retry attempt 1+ with hooks.afterEach === 'run' (for example repeats: 1, retry: 2 inside afterEach) fails closed as absent rather than capturing the hook
   assert.deepEqual(
     evalWithWorker({
       current: {
@@ -590,6 +594,8 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
         name: 'adds',
         file: fileNode,
         suite: cartSuite,
+        repeats: 1,
+        retry: 2,
         result: {
           state: 'run',
           repeatCount: 0,
@@ -599,9 +605,236 @@ test('VITEST_TEST_WINDOW_EXPRESSION classifies hooks, colliding titles, nested s
       },
     }),
     {
+      kind: 'absent',
+      reason:
+        'Vitest worker state cannot distinguish an active afterEach hook from a retried or repeated test body',
+    },
+  )
+  // onTestFinished / onTestFailed during repeats: 1, retry: 2 (even with state === 'run' and retryCount === 1) is detected via Vitest's callTestHooks context guard
+  const finishHookContext = Object.assign(() => undefined, {
+    onTestFinished: () => {
+      throw new Error('Cannot call "onTestFinished" inside a test hook.')
+    },
+  })
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cartSuite,
+        repeats: 1,
+        retry: 2,
+        context: finishHookContext,
+        result: {
+          state: 'run',
+          repeatCount: 0,
+          retryCount: 1,
+          hooks: { beforeEach: 'pass', afterEach: 'pass' },
+        },
+      },
+    }),
+    { kind: 'outside', phase: 'hook' },
+  )
+  // Concurrent test or concurrent enclosing suite fails closed as absent because __vitest_worker__.current is shared across concurrent tasks
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'buy x',
+        concurrent: true,
+        file: fileNode,
+        suite: cartSuite,
+        result: { state: 'run', repeatCount: 0, retryCount: 0 },
+      },
+    }),
+    {
+      kind: 'absent',
+      reason:
+        'Vitest worker state is shared across concurrent tests and cannot confirm the paused test identity',
+    },
+  )
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'buy x',
+        file: fileNode,
+        suite: { ...cartSuite, concurrent: true },
+        result: { state: 'run', repeatCount: 0, retryCount: 0 },
+      },
+    }),
+    {
+      kind: 'absent',
+      reason:
+        'Vitest worker state is shared across concurrent tests and cannot confirm the paused test identity',
+    },
+  )
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'suite',
+        name: 'cart',
+        tasks: [
+          {
+            type: 'test',
+            name: 'buy x',
+            concurrent: true,
+            result: { state: 'run' },
+          },
+        ],
+      },
+    }),
+    {
+      kind: 'absent',
+      reason:
+        'Vitest worker state is shared across concurrent tests and cannot confirm the paused test identity',
+    },
+  )
+  // Unset cur.result (onBeforeRunTask before runTest initializes result) -> outside hook
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'adds',
+        file: fileNode,
+        suite: cartSuite,
+      },
+    }),
+    { kind: 'outside', phase: 'hook' },
+  )
+  // Failed expect.soft inside test body (no beforeEach/custom fixtures) preserves the test-body stop
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'soft',
+        file: fileNode,
+        suite: cartSuite,
+        result: { state: 'fail', repeatCount: 0, retryCount: 0 },
+      },
+    }),
+    {
       kind: 'test',
-      titlePath: ['cart', 'adds'],
+      titlePath: ['cart', 'soft'],
       filepath: '/repo/src/cart.test.ts',
+    },
+  )
+  // Failed state WITH beforeEach (ambiguous against beforeEach cleanup when no afterEach ran) fails closed as absent
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'soft',
+        file: fileNode,
+        suite: cartSuite,
+        result: {
+          state: 'fail',
+          repeatCount: 0,
+          retryCount: 0,
+          hooks: { beforeEach: 'pass' },
+        },
+      },
+    }),
+    {
+      kind: 'absent',
+      reason:
+        'Vitest worker state cannot distinguish a failed soft assertion inside the test body from post-test beforeEach or fixture cleanup',
+    },
+  )
+  // Second repeat body (repeats: 1, repeatCount: 1, state: 'pass', no beforeEach/custom fixtures) preserves the test-body stop
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'repeated',
+        repeats: 1,
+        file: fileNode,
+        suite: cartSuite,
+        result: { state: 'pass', repeatCount: 1, retryCount: 0 },
+      },
+    }),
+    {
+      kind: 'test',
+      titlePath: ['cart', 'repeated'],
+      filepath: '/repo/src/cart.test.ts',
+    },
+  )
+  // Second repeat WITH beforeEach fails closed as absent instead of silently resuming or capturing cleanup
+  assert.deepEqual(
+    evalWithWorker({
+      current: {
+        type: 'test',
+        name: 'repeated',
+        repeats: 1,
+        file: fileNode,
+        suite: cartSuite,
+        result: {
+          state: 'pass',
+          repeatCount: 1,
+          retryCount: 0,
+          hooks: { beforeEach: 'pass' },
+        },
+      },
+    }),
+    {
+      kind: 'absent',
+      reason:
+        'Vitest worker state cannot distinguish a retried or repeated test body from post-test beforeEach or fixture cleanup',
+    },
+  )
+  // Shadowed Function returning undefined still falls back to globalThis without throwing
+  const shadowedSandbox: Record<string, unknown> = {
+    Function: () => () => undefined,
+    __vitest_worker__: {
+      current: {
+        type: 'test',
+        name: 'shadowed',
+        file: fileNode,
+        result: { state: 'run', repeatCount: 0, retryCount: 0 },
+      },
+    },
+  }
+  assert.deepEqual(
+    parseVitestTestWindow(
+      vm.runInNewContext(VITEST_TEST_WINDOW_EXPRESSION, shadowedSandbox),
+    ),
+    {
+      kind: 'test',
+      titlePath: ['shadowed'],
+      filepath: '/repo/src/cart.test.ts',
+    },
+  )
+  // Pure frame serializer produces valid JSON without calling JSON.stringify and handles quotes, backslashes, and emoji
+  let stringifyCalled = false
+  const pureJsonRaw = vm.runInNewContext(VITEST_TEST_WINDOW_JSON_EXPRESSION, {
+    JSON: {
+      stringify: () => {
+        stringifyCalled = true
+        throw new Error('JSON.stringify must not be called')
+      },
+    },
+    __vitest_worker__: {
+      current: {
+        type: 'test',
+        name: 'say "hi" 😀',
+        file: { type: 'suite', filepath: 'C:\\repo\\cart.test.ts' },
+        result: { state: 'run', repeatCount: 0, retryCount: 0 },
+      },
+    },
+  }) as string
+  assert.equal(stringifyCalled, false)
+  assert.deepEqual(parseVitestFrameEvaluateResult(`'${pureJsonRaw}'`), {
+    kind: 'test',
+    titlePath: ['say "hi" 😀'],
+    filepath: 'C:\\repo\\cart.test.ts',
+  })
+  assert.deepEqual(
+    parseVitestFrameEvaluateResult(JSON.stringify(pureJsonRaw)),
+    {
+      kind: 'test',
+      titlePath: ['say "hi" 😀'],
+      filepath: 'C:\\repo\\cart.test.ts',
     },
   )
   // Vitest 3 repeats > 0 + retry > 0 post-test cleanup / onTestFinished (state still 'run' after afterEach passed on attempt 0) -> outside hook
@@ -688,7 +921,7 @@ async function vitestPauseHarness(
   options: {
     testTitles: string[]
     windows: Array<unknown | Error>
-    frameEvaluateResponses?: Array<string | Error>
+    frameEvaluateResponses?: Array<string | Error | Promise<string>>
     hitBreakpointIds?: number[]
     exitAfterPauses?: number
   },
@@ -707,6 +940,12 @@ async function vitestPauseHarness(
     column: 17,
   }
   const events: Array<{ type: string; detail: unknown }> = []
+  const frameEvaluateRequests: Array<{
+    expression?: string
+    context?: string
+    frameId?: number
+  }> = []
+  let onFrameEvaluateCalled: (() => void) | undefined
   let trackerFactory: vscode.DebugAdapterTrackerFactory | undefined
   let tracker: vscode.DebugAdapterTracker | undefined
   let pauseCount = 0
@@ -740,11 +979,18 @@ async function vitestPauseHarness(
     type: 'pwa-node',
     parentSession: rootSession,
     configuration: { name: 'Codebook Node Test (cart.test.ts)' },
-    customRequest: async (command: string) => {
+    customRequest: async (command: string, args?: Record<string, unknown>) => {
       if (command === 'requestCDPProxy') return { host: '127.0.0.1', port: 1 }
       if (command === 'evaluate') {
+        frameEvaluateRequests.push({
+          expression: args?.expression as string | undefined,
+          context: args?.context as string | undefined,
+          frameId: args?.frameId as number | undefined,
+        })
+        onFrameEvaluateCalled?.()
         const next = options.frameEvaluateResponses?.[frameEvalIndex++]
         if (next instanceof Error) throw next
+        if (next instanceof Promise) return { result: await next }
         return next === undefined ? { result: 'undefined' } : { result: next }
       }
       if (command === 'continue') {
@@ -996,8 +1242,18 @@ async function vitestPauseHarness(
   return {
     run,
     events,
+    frameEvaluateRequests,
     testFile,
     getContinueCount: () => continueCount,
+    waitForFrameEvaluate: (): Promise<void> =>
+      frameEvaluateRequests.length > 0
+        ? Promise.resolve()
+        : new Promise<void>((resolveCalled) => {
+            onFrameEvaluateCalled = (): void => {
+              onFrameEvaluateCalled = undefined
+              resolveCalled()
+            }
+          }),
     waitForEvent: (expectedType: string): Promise<void> =>
       events.some((e) => e.type === expectedType)
         ? Promise.resolve()
@@ -1079,6 +1335,39 @@ test('OwnedNodeTestRun skips Vitest hook pauses, recovers vm pools on frame, res
   assert.equal(vmStop.index, 0)
   assert.equal(
     hVm.events.some((e) => e.type === 'node-test.test-window-unconfirmed'),
+    false,
+  )
+  assert.equal(hVm.frameEvaluateRequests.length, 1)
+  assert.equal(hVm.frameEvaluateRequests[0]?.context, 'variables')
+  assert.equal(
+    hVm.frameEvaluateRequests[0]?.expression,
+    VITEST_TEST_WINDOW_JSON_EXPRESSION,
+  )
+
+  // 4b. run.stop() cancels a hanging paused-frame evaluate immediately without waiting for timeout or journaling test-window-unconfirmed
+  const hAbort = await vitestPauseHarness(context, {
+    testTitles: ['cart', 'adds'],
+    windows: [
+      {
+        kind: 'absent',
+        reason: 'Vitest worker state (__vitest_worker__) is unavailable',
+      },
+    ],
+    frameEvaluateResponses: [new Promise<string>(() => {})],
+  })
+  const abortPrepare = hAbort.run.prepare()
+  await hAbort.waitForFrameEvaluate()
+  await hAbort.run.stop()
+  await assert.rejects(abortPrepare, (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.doesNotMatch(
+      error.message,
+      /could not confirm which Vitest test was running/,
+    )
+    return true
+  })
+  assert.equal(
+    hAbort.events.some((e) => e.type === 'node-test.test-window-unconfirmed'),
     false,
   )
 
@@ -1186,4 +1475,148 @@ test('API 1.61 constants, protocol, resources, README, and bundled skill 1.1.7 s
   assert.ok(testRef.includes('vitest.workspace.*'))
   assert.ok(testRef.includes('vitest.projects.*'))
   assert.ok(testRef.includes('3.0.8+'))
+})
+
+// Value: protects=Vitest 4/5 ignores leftover root vitest.workspace.* files while Vitest 3 freezes and revalidates sibling workspace files beside explicit --config before every listing and spawn; fails_when=Vitest 4/5 selects root because of a stale workspace file or Vitest 3 skips sibling workspace drift beside --config; seam=real files
+test('scopes workspace discovery to Vitest 3 only and revalidates Vitest 3 sibling workspaces beside explicit --config', async (context) => {
+  // 1. Vitest 4.1.11 root with leftover vitest.workspace.js + nested package vitest.config.js -> selects packages/a, NOT root
+  const v4Root = await makeRepo(context, 'codebook-v4-leftover-ws-')
+  const testContent = 'export const x = 1\n'
+  const srcContent = 'export const y = 1\n'
+  await put(
+    join(v4Root, 'vitest.workspace.js'),
+    'export default ["packages/*"]\n',
+  )
+  await put(join(v4Root, 'packages/a/vitest.config.js'), 'export default {}\n')
+  await put(join(v4Root, 'packages/a/a.test.js'), testContent)
+  await put(join(v4Root, 'packages/a/a.js'), srcContent)
+  await installVitest(v4Root, '.', '4.1.11')
+  const v4Plan = await planNodeTestExecution({
+    root: v4Root,
+    testFile: join(v4Root, 'packages/a/a.test.js'),
+    declaredTestFile: 'packages/a/a.test.js',
+    project: 'feature',
+    listRootClaim: async () => {
+      throw new Error('explicit project must not call listRootClaim')
+    },
+  })
+  assert.equal(v4Plan.summary.vitestRoot, 'packages/a')
+  assert.deepEqual(v4Plan.summary.vitestConfigFiles, ['vitest.config.js'])
+  assert.equal(v4Plan.explicitWorkspaceBasis, undefined)
+
+  // 2. Vitest 3.1.4 with explicit --config and sibling vitest.workspace.js freezes and revalidates workspace identity before listings and spawn
+  const v3Root = await makeRepo(context, 'codebook-v3-explicit-ws-')
+  await put(join(v3Root, 'vitest.unit.config.ts'), 'export default {}\n')
+  await put(
+    join(v3Root, 'vitest.workspace.js'),
+    'export default [{ test: { name: "unit" } }]\n',
+  )
+  await put(join(v3Root, 'a.test.ts'), testContent)
+  await put(join(v3Root, 'a-extra.test.ts'), testContent)
+  await put(join(v3Root, 'src.ts'), srcContent)
+  await installVitest(v3Root, '.', '3.1.4')
+  const citedReal = join(v3Root, 'a.test.ts')
+  const extraReal = join(v3Root, 'a-extra.test.ts')
+  const v3Config = nodeTestConfigSchema.parse({
+    version: 1,
+    adapter: 'vitest-node',
+    book: { bookId: 'b', revision: 1, nodeId: 'n', anchorIndex: 0 },
+    testFile: 'a.test.ts',
+    testTitles: ['works'],
+    testHash: sha256(testContent),
+    config: 'vitest.unit.config.ts',
+    source: {
+      path: 'src.ts',
+      hash: sha256(srcContent),
+      line: 1,
+      column: 1,
+    },
+    inspections: [{ path: 'y', mode: 'value', required: true }],
+  })
+  const v3Plan = await planNodeTestExecution({
+    root: v3Root,
+    testFile: citedReal,
+    declaredTestFile: 'a.test.ts',
+    config: 'vitest.unit.config.ts',
+    listRootClaim: async () => {
+      throw new Error('explicit config must not call listRootClaim')
+    },
+  })
+  assert.equal(v3Plan.explicitWorkspaceBasis?.length, 1)
+  assert.equal(
+    v3Plan.explicitWorkspaceBasis?.[0]?.files[0]?.name,
+    'vitest.workspace.js',
+  )
+
+  // Mutate sibling workspace BETWEEN listing 1 and confirmation listing 2 -> caught before listing 2
+  const driftDuringConfirm = await expectStudyError(() =>
+    prepareNodeTestLaunch(
+      v3Root,
+      v3Config,
+      async (req) => {
+        if (req.excludes.length === 0) {
+          await put(
+            join(v3Root, 'vitest.workspace.js'),
+            'export default [{ test: { name: "unit" } }, { test: { name: "dup" } }]\n',
+          )
+          return [{ file: citedReal }, { file: extraReal }]
+        }
+        throw new Error(
+          'confirmation listing must not run after workspace drift',
+        )
+      },
+      v3Plan,
+    ),
+  )
+  assert.equal(driftDuringConfirm.code, 'INVALID_CONFIGURATION')
+  assert.match(driftDuringConfirm.message, /Vitest 3 workspace files/)
+
+  // Clean re-plan + spawn-time workspace mutation caught by verifyVitestWorkspaceBasis
+  const v3PlanClean = await planNodeTestExecution({
+    root: v3Root,
+    testFile: citedReal,
+    declaredTestFile: 'a.test.ts',
+    config: 'vitest.unit.config.ts',
+    listRootClaim: async () => {
+      throw new Error('explicit config must not call listRootClaim')
+    },
+  })
+  const launch = await prepareNodeTestLaunch(
+    v3Root,
+    v3Config,
+    async () => [{ file: citedReal }],
+    v3PlanClean,
+  )
+  context.after(() => removeTestFolder(launch.report.directory))
+  assert.ok(launch.explicitWorkspaceBasis)
+  await put(join(v3Root, 'vitest.projects.json'), '["packages/*"]\n')
+  const spawnDrift = await expectStudyError(() =>
+    verifyVitestWorkspaceBasis(
+      v3Root,
+      citedReal,
+      launch.explicitWorkspaceBasis!,
+    ),
+  )
+  assert.equal(spawnDrift.code, 'INVALID_CONFIGURATION')
+  assert.match(spawnDrift.message, /Vitest 3 workspace files/)
+
+  // 3. Directory named vitest.workspace.ts beside explicit --config on Vitest 3 refuses at plan time
+  const badWsRoot = await makeRepo(context, 'codebook-v3-explicit-ws-dir-')
+  await put(join(badWsRoot, 'vitest.unit.config.ts'), 'export default {}\n')
+  await mkdir(join(badWsRoot, 'vitest.workspace.ts'), { recursive: true })
+  await put(join(badWsRoot, 'a.test.ts'), testContent)
+  await installVitest(badWsRoot, '.', '3.1.4')
+  const wsDirErr = await expectStudyError(() =>
+    planNodeTestExecution({
+      root: badWsRoot,
+      testFile: join(badWsRoot, 'a.test.ts'),
+      declaredTestFile: 'a.test.ts',
+      config: 'vitest.unit.config.ts',
+      listRootClaim: async () => {
+        throw new Error('explicit config must not call listRootClaim')
+      },
+    }),
+  )
+  assert.equal(wsDirErr.code, 'PREREQUISITE_MISSING')
+  assert.match(wsDirErr.message, /vitest\.workspace\.ts/)
 })

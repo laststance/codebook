@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path'
 
 import {
-  readVitestConfigEntries,
+  readEffectiveVitestConfigEntries,
   type VitestConfigEntries,
 } from './readVitestConfigEntries'
 import { repositoryPosixPath } from './repositoryPosixPath'
@@ -34,7 +34,11 @@ export async function resolveNodeTestVitestRoot(
   const skippedConfigFiles: string[] = []
   let directory = dirname(testFile)
   for (;;) {
-    const entries = await readVitestConfigEntries(root, directory, testFile)
+    const entries = await readEffectiveVitestConfigEntries(
+      root,
+      directory,
+      testFile,
+    )
     // The opened root is the Vitest root also when it holds no config: the run then behaves as it does today.
     const stopsHere = entries.configFiles.length > 0 || directory === root
     // Where the walk stops, a folder or an outside link is not passed over: the plan refuses to start Vitest beside it.

@@ -124,8 +124,7 @@ import {
 } from './utils/prepareNodeNativeTestLaunch'
 import {
   prepareNodeTestLaunch,
-  verifyExplicitVitestConfigIdentity,
-  verifyExplicitVitestPackageRootIdentity,
+  verifyFrozenExplicitVitestInputs,
   type PreparedNodeTestLaunch,
 } from './utils/prepareNodeTestLaunch'
 import { readBunTestEntries } from './utils/readBunTestEntries'
@@ -151,6 +150,7 @@ import {
   parseVitestFrameEvaluateResult,
   parseVitestTestWindow,
   VITEST_TEST_WINDOW_EXPRESSION,
+  VITEST_TEST_WINDOW_JSON_EXPRESSION,
   type VitestTestWindow,
 } from './utils/vitestTestWindow'
 import { withoutBunTestBootstrapFrames } from './utils/withoutBunTestBootstrapFrames'
@@ -850,7 +850,7 @@ export class OwnedNodeTestRun {
 
   /**
    * Keeps one `stopped` event of an owned session as a pause of the run, in arrival order, marks the session paused and journals the pause as `node-test.dap-stopped`; the tracker of every owned session calls it.
-   * A test-window run (`bun-test` or `node-native`) also keeps the learner's breakpoints as they stood when the pause arrived ({@link learnerBreakpointsNow}), because an outside-test pause may name no hit id and is then judged by its place. While a test-window wait looks at each new pause ({@link looksAtEachPause}), its `node-test.dap-stopped` waits until the pause is told apart ({@link pendingPauseRecords}), after the records of the pause before it.
+   * A test-window run (`vitest-node`, `bun-test`, or `node-native`) also keeps the learner's breakpoints as they stood when the pause arrived ({@link learnerBreakpointsNow}), because an outside-test pause may name no hit id and is then judged by its place. While a test-window wait looks at each new pause ({@link looksAtEachPause}), its `node-test.dap-stopped` waits until the pause is told apart ({@link pendingPauseRecords}), after the records of the pause before it.
    * @param session - The owned session that stopped.
    * @param body - The event's body; a stop that names no thread is no pause the run can read, and is not kept.
    * @example this.onStopped(session, { reason: 'breakpoint', threadId: 1, hitBreakpointIds: [7] })
@@ -1293,17 +1293,15 @@ export class OwnedNodeTestRun {
       await verifyNodeNativeTestFile(launch, this.configuration)
       return
     }
-    if (launch.explicitConfig !== undefined)
-      await verifyExplicitVitestConfigIdentity(
+    if (
+      launch.explicitConfig !== undefined ||
+      launch.explicitPackageRoot !== undefined ||
+      launch.explicitWorkspaceBasis !== undefined
+    )
+      await verifyFrozenExplicitVitestInputs(
         launch.workspace,
         launch.testFile,
-        launch.explicitConfig,
-      )
-    if (launch.explicitPackageRoot !== undefined)
-      await verifyExplicitVitestPackageRootIdentity(
-        launch.workspace,
-        launch.testFile,
-        launch.explicitPackageRoot,
+        launch,
       )
   }
 
@@ -2705,7 +2703,7 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: every Vitest pause there is; a Bun pause is only inside the cited test's window, which the test bootstrap keeps from Bun's `beforeEach` to its `afterEach` and reads as closed in the work of a timer that the running test did not set ({@link bunTestWindowExpression}).
+   * Decides whether a pause at the declared stop's place is the cited test's observation, for {@link captureStop}: a Vitest pause is verified synchronously against `globalThis.__vitest_worker__.current` ({@link stopInsideCitedVitestTest}), a `node-native` pause against its synchronous `AsyncLocalStorage` window ({@link stopInsideCitedNodeNativeTest}), and a Bun pause against the test bootstrap's window from `beforeEach` to `afterEach` ({@link bunTestWindowExpression}).
    *
    * Why it exists: on Bun a `beforeAll` or `afterAll` hook of the test file, or of a describe, can run the declared line while Bun's report still shows that the cited test passed; captured there, the hook's values would be replayed as the test's (Cycle 0156 /gstack-ship pass 1, outside voice). So would those of a timer that the test file set while it loaded and that fires while the test runs (Cycle 0157, crf#08).
    * A Bun pause outside the window is not captured and is journaled as `node-test.stop-outside-test`: Codebook resumes it when its own breakpoint alone can have made it ({@link isOwnedBreakpointPauseAlone}), and leaves one that a breakpoint or step of the learner made too to the learner, as `node-test.learner-paused`; {@link bunEarlyExitText} names it when the test then ends before the stop. A window that cannot be read ({@link readBunTestWindow}) keeps the pause as the stop, but the run then attributes its stops to no test for good ({@link refusedUnconfirmedWindow}, /gstack-ship pass 2): Bun's report shows which test ran, never where a pause came from. A window read after Bun entered a second test withdraws them until Bun's report is read ({@link refusedAfterSecondTest}), whether the pause is inside the window or not. Either withdrawal is journaled for the history as soon as it stands ({@link withdrawAtPause}), also when no stop is captured after it (/gstack-ship pass 3).
@@ -2799,11 +2797,12 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Evaluates {@link VITEST_TEST_WINDOW_EXPRESSION} on the paused call frame via DAP `evaluate` as a fallback for Vitest `vmThreads` and `vmForks` pools where `__vitest_worker__` lives only on the VM context.
+   * Evaluates {@link VITEST_TEST_WINDOW_JSON_EXPRESSION} on the paused call frame via DAP `evaluate` (`context: 'variables'`) as a fallback for Vitest `vmThreads` and `vmForks` pools where `__vitest_worker__` lives only on the VM context.
    * Called by {@link readVitestTestWindow} when default-context `Runtime.evaluate` reports `kind: 'absent'`.
    *
    * @param frameId - DAP frame id of the paused stack frame.
    * @returns Validated {@link VitestTestWindow}, or `undefined` when the frame evaluate fails or is unrecognized.
+   * @throws When the run is aborted during the frame evaluation.
    * @example await this.readVitestTestWindowOnFrame(1)
    */
   private async readVitestTestWindowOnFrame(
@@ -2811,32 +2810,25 @@ export class OwnedNodeTestRun {
   ): Promise<VitestTestWindow | undefined> {
     const session = this.bound?.session
     if (!session) return undefined
-    let timeout: NodeJS.Timeout | undefined
     try {
-      const response = await Promise.race([
-        Promise.resolve(
-          session.customRequest('evaluate', {
-            expression: `JSON.stringify(${VITEST_TEST_WINDOW_EXPRESSION})`,
-            frameId,
-            context: 'repl',
-          }),
-        ),
-        new Promise<never>((_, reject) => {
-          timeout = setTimeout(
-            () => reject(new Error('Vitest frame window read timed out')),
-            BUN_TEST_WINDOW_READ_TIMEOUT_MS,
-          )
+      const response = await awaitResponse(
+        session.customRequest('evaluate', {
+          expression: VITEST_TEST_WINDOW_JSON_EXPRESSION,
+          frameId,
+          context: 'variables',
         }),
-      ])
+        "the cited Vitest test's frame window",
+        this.abort.signal,
+        BUN_TEST_WINDOW_READ_TIMEOUT_MS,
+      )
       const result =
         response && typeof response === 'object' && 'result' in response
           ? (response as { result?: unknown }).result
           : undefined
       return parseVitestFrameEvaluateResult(result)
     } catch {
+      this.abort.signal.throwIfAborted()
       return undefined
-    } finally {
-      clearTimeout(timeout)
     }
   }
 
@@ -2891,6 +2883,7 @@ export class OwnedNodeTestRun {
     if (parsed?.kind === 'absent' && this.isCurrentPause(stop)) {
       // Vitest vmThreads/vmForks inject __vitest_worker__ only on the VM context, not the outer worker's default context.
       const onFrame = await this.readVitestTestWindowOnFrame(frameId)
+      this.abort.signal.throwIfAborted()
       if (onFrame !== undefined) parsed = onFrame
     }
     if (parsed === undefined)
@@ -2987,8 +2980,8 @@ export class OwnedNodeTestRun {
   }
 
   /**
-   * Shared handler for a pause at a declared stop's place occurring outside the cited test body (both `bun-test` and `node-native`): records `stopsPausedOutsideTest`, resumes only when the owned breakpoint alone caused the current pause, or hands it to the learner.
-   * Called by {@link stopInsideCitedBunTest} and {@link stopInsideCitedNodeNativeTest}.
+   * Shared handler for a pause at a declared stop's place occurring outside the cited test body (`vitest-node`, `bun-test`, and `node-native`): records `stopsPausedOutsideTest`, resumes only when the owned breakpoint alone caused the current pause, or hands it to the learner.
+   * Called by {@link stopInsideCitedVitestTest}, {@link stopInsideCitedBunTest}, and {@link stopInsideCitedNodeNativeTest}.
    *
    * @param index - Declared stop index.
    * @param candidate - Matched pause candidate.

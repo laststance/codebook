@@ -2584,7 +2584,7 @@ export const VITE_PLUS_CORE_PACKAGE_NAME = '@voidzero-dev/vite-plus-core'
 export const VITE_PLUS_PACKAGE_DIRECTORY = 'node_modules/vite-plus'
 /** The Vitest re-export specifier that Vite+ test files import (`import { describe, it, expect } from 'vite-plus/test'`, {@link assertTestFileFitsAdapter}). */
 export const VITE_PLUS_TEST_MODULE = 'vite-plus/test'
-/** The file names Vitest looks up as its config or workspace definition, in Vitest's own order (`vitest.config.*`, `vite.config.*`, then Vitest 3 `vitest.workspace.*` and `vitest.projects.*`); the nearest directory above a cited test that holds one is the test's Vitest root ({@link resolveNodeTestVitestRoot}). */
+/** The file names Vitest looks up as its config, in Vitest's own order (`vitest.config.*`, `vite.config.*`); the nearest directory above a cited test that holds one is the test's Vitest root ({@link resolveNodeTestVitestRoot}). */
 export const VITEST_CONFIG_FILE_NAMES: readonly string[] = [
   'vitest.config.ts',
   'vitest.config.mts',
@@ -2598,6 +2598,9 @@ export const VITEST_CONFIG_FILE_NAMES: readonly string[] = [
   'vite.config.js',
   'vite.config.mjs',
   'vite.config.cjs',
+]
+/** Vitest 3 workspace definition file names (`vitest.workspace.*`, `vitest.projects.*`), in Vitest 3's own order; Vitest 4 and later removed these files, so node-test includes them only when the directory's owned Vitest is major 3 ({@link readEffectiveVitestConfigEntries}). */
+export const VITEST_WORKSPACE_FILE_NAMES: readonly string[] = [
   'vitest.workspace.ts',
   'vitest.workspace.mts',
   'vitest.workspace.cts',

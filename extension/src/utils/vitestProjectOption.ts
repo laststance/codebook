@@ -25,7 +25,7 @@ function vitestProjectNeedsQuoting(project: string): boolean {
  * Called by {@link assertVitestProjectSupportedForVersion}.
  *
  * @param version - Semantic Vitest version string (for example `3.0.7`, `3.0.8`, `3.1.4`).
- * @returns `true` only for Vitest `3.0.0` through `3.0.7` (including prereleases of those patches).
+ * @returns `true` for Vitest versions before `3.0.8` (including `2.x`, `3.0.0–3.0.7`, and `3.0.8` prereleases).
  * @example
  * ```ts
  * isBeforeVitestRemoveQuotes('3.0.7') // => true

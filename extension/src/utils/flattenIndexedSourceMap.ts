@@ -151,7 +151,7 @@ export function isIndexedSourceMapObject(
     typeof parsed === 'object' &&
     parsed !== null &&
     !Array.isArray(parsed) &&
-    'sections' in parsed
+    Object.hasOwn(parsed, 'sections')
   )
 }
 
@@ -332,6 +332,11 @@ function advanceOutputToLine(
     throwMapLimit(refusals, limits, 'mapped-position-segments')
   if (counters.outputChars + deltaLines > limits.mappedScannedChars)
     throwMapLimit(refusals, limits, 'mapped-scanned-chars')
+  if (
+    counters.estimatedTableBytes + counters.outputChars + deltaLines >
+    limits.mapBytes
+  )
+    throwMapLimit(refusals, limits, 'map-bytes')
   out.chunks.push(';'.repeat(deltaLines))
   counters.outputSegments += emptySegments
   counters.outputChars += deltaLines
@@ -375,6 +380,7 @@ function appendOutputSegment(
   counters: FlattenCounters,
   limits: SourceMapLimits,
   refusals: FlattenRefusals,
+  advanceExclusiveColumn = true,
 ): void {
   const separatorLength = out.hasSegmentOnLine ? 1 : 0
   if (counters.outputSegments + 1 > limits.mappedSegments)
@@ -384,6 +390,14 @@ function appendOutputSegment(
     limits.mappedScannedChars
   )
     throwMapLimit(refusals, limits, 'mapped-scanned-chars')
+  if (
+    counters.estimatedTableBytes +
+      counters.outputChars +
+      separatorLength +
+      encoded.length >
+    limits.mapBytes
+  )
+    throwMapLimit(refusals, limits, 'map-bytes')
   if (out.hasSegmentOnLine) out.chunks.push(',')
   out.chunks.push(encoded)
   counters.outputSegments += 1
@@ -391,7 +405,11 @@ function appendOutputSegment(
   out.generatedColumn = absColumn
   out.hasSegmentOnLine = true
   out.lineIsMapped = isMapped
-  advanceMinNextPosition(out, out.generatedLine, absColumn + 1)
+  advanceMinNextPosition(
+    out,
+    out.generatedLine,
+    advanceExclusiveColumn ? absColumn + 1 : absColumn,
+  )
 }
 
 /**
@@ -404,6 +422,7 @@ function appendOutputSegment(
  * @param counters - Shared aggregate input/output counters.
  * @param limits - Active source-map size limits.
  * @param refusals - Adapter refusal factories.
+ * @param advanceExclusiveColumn - Whether this segment occupies column `absColumn` (`true` for real segments, `false` for synthetic empty-section boundary guards).
  */
 function emitUnmappedSegment(
   absLine: number,
@@ -412,6 +431,7 @@ function emitUnmappedSegment(
   counters: FlattenCounters,
   limits: SourceMapLimits,
   refusals: FlattenRefusals,
+  advanceExclusiveColumn = true,
 ): void {
   advanceOutputToLine(absLine, out, counters, limits, refusals)
   const encoded = encodeVlq(absColumn - out.generatedColumn, refusals)
@@ -423,6 +443,7 @@ function emitUnmappedSegment(
     counters,
     limits,
     refusals,
+    advanceExclusiveColumn,
   )
 }
 
@@ -487,10 +508,10 @@ function hasNestedSections(candidate: unknown): boolean {
   return (
     typeof candidate === 'object' &&
     candidate !== null &&
-    'map' in candidate &&
-    typeof candidate.map === 'object' &&
-    candidate.map !== null &&
-    'sections' in candidate.map
+    Object.hasOwn(candidate, 'map') &&
+    typeof (candidate as { map?: unknown }).map === 'object' &&
+    (candidate as { map?: unknown }).map !== null &&
+    Object.hasOwn((candidate as { map: object }).map, 'sections')
   )
 }
 
@@ -536,7 +557,7 @@ function validateIndexedStructure(
   limits: SourceMapLimits,
   refusals: FlattenRefusals,
 ): z.infer<typeof indexedSourceMapSchema> {
-  if (FLAT_ONLY_KEYS.some((key) => key in raw))
+  if (FLAT_ONLY_KEYS.some((key) => Object.hasOwn(raw, key)))
     throw refusals.mapUnreadable(
       'the indexed source map mixes top-level sections with flat map fields',
     )
@@ -863,7 +884,7 @@ function flattenSection(
     )
     segmentStart = cursor + 1
   }
-  // An empty section starting on an already-mapped generated line still needs an unmapped guard so its columns never inherit the previous section's mapping.
+  // An empty section starting on an already-mapped generated line still needs an unmapped guard so its columns never inherit the previous section's mapping, without blocking a subsequent section that starts at the same offset.
   if (!input.sawFirstSegment && input.needsBoundaryUnmappedGuard)
     emitUnmappedSegment(
       section.offset.line,
@@ -872,6 +893,7 @@ function flattenSection(
       counters,
       limits,
       refusals,
+      false,
     )
   // Trailing or empty `;` delimiters advance the section's exclusive generated line span.
   if (input.localLine > 0)
