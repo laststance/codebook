@@ -33,6 +33,7 @@ const RUST_BIN_RUN_MODULES = [
   'lldbDebugAdapter.js',
   'vscodeRustLldbDebugger.js',
   'ownedRustBinRun.js',
+  'ownedLldbRunBase.js',
   'ownedRustRunBase.js',
   'utils/planRustBinExecution.js',
   'utils/checkRustBinCargoConfig.js',

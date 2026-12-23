@@ -128,9 +128,8 @@ export class OwnedRustBinRun
     super(
       deps,
       {
+        runProfile: 'rust-bin',
         runTimeoutMs: RUST_BIN_RUN_TIMEOUT_MS,
-        subjectNoun: 'binary',
-        failureCode: 'RUST_BIN_FAILED',
         sanitizeText: (hideRoots) =>
           createRustBinArgSanitizer(
             hideRoots,
@@ -366,7 +365,6 @@ export class OwnedRustBinRun
     this.runningLimit.start()
     await this.deps.debugger.launch(
       this.buildLaunchInput({
-        runProfile: 'rust-bin',
         workspace: plan.workspace,
         cwd: plan.cwd.realPath,
         cwdIdentity: plan.cwd.identity,

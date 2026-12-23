@@ -90,9 +90,8 @@ export class OwnedRustTestRun
     super(
       deps,
       {
+        runProfile: 'rust-test',
         runTimeoutMs: RUST_TEST_RUN_TIMEOUT_MS,
-        subjectNoun: 'test',
-        failureCode: 'RUST_TEST_FAILED',
       },
       'preparing',
     )

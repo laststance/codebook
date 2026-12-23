@@ -7,11 +7,9 @@ import * as vscode from 'vscode'
 import type { ConfiguredDescriptor } from './configuredStudySchemas'
 import {
   MILLISECONDS_PER_SECOND,
-  RUST_BIN_LLDB_SESSION_NAME_PREFIX,
   RUST_LLDB_CONTINUE_ACK_TIMEOUT_MS,
   RUST_LLDB_DISARM_ACK_TIMEOUT_MS,
   RUST_LLDB_INSPECTION_TIMEOUT_MS,
-  RUST_LLDB_SESSION_NAME_PREFIX,
   RUST_LLDB_STACK_TRACE_LEVELS,
   RUST_REPLAY_DEBUG_MAX_FRAMES,
   RUST_TEST_LAUNCH_TIMEOUT_MS,
@@ -37,6 +35,11 @@ import {
 import { causeRootsFor } from './utils/causeRootsFor'
 import { inspectRustVariables } from './utils/inspectRustVariables'
 import {
+  type LldbRunFailureCode,
+  type LldbRunProfile,
+  lldbRunWordsOf,
+} from './utils/lldbRunWords'
+import {
   CODEBOOK_CONTINUE_ARGUMENT,
   CODEBOOK_SCOPE_FRAME_ARGUMENT,
   type CodebookContinueOutcome,
@@ -55,21 +58,10 @@ import {
   type DirectoryIdentity,
 } from './utils/verifyRustBinCwd'
 
-/** Which Rust profile owns one `codebook-lldb` session. */
-export type RustLldbRunProfile = 'rust-test' | 'rust-bin'
-
-/** Failure error code for one Rust LLDB profile. */
-type RustLldbFailureCode = 'RUST_TEST_FAILED' | 'RUST_BIN_FAILED'
-
-/** Maps `runProfile` to its failure error code (`RUST_TEST_FAILED` by default). */
-function failureCodeFor(profile?: RustLldbRunProfile): RustLldbFailureCode {
-  return profile === 'rust-bin' ? 'RUST_BIN_FAILED' : 'RUST_TEST_FAILED'
-}
-
 /** Input starting one owned `codebook-lldb` session for a compiled Rust test or binary executable. */
 export type RustLldbLaunchInput = {
-  /** Which Rust run profile owns this launch (`'rust-test'` by default). */
-  runProfile?: RustLldbRunProfile
+  /** Which run profile owns this launch (`'rust-test'` by default). */
+  runProfile?: LldbRunProfile
   runId: string
   workspace: string
   /** The folder the target starts in: Cargo's (`rust-test`) or verified runtime `cwd` (`rust-bin`). */
@@ -241,13 +233,14 @@ function isSamePause(
 /**
  * The refusal of a continuation whose pause ended while it waited (a resume in the editor, a newer pause, the run's end).
  * Thrown by {@link VscodeRustLldbDebugger.continuePause} after the pause queue's wait and when its sender found the pause over.
+ * @param profile - The run's profile, which names the language.
  * @returns `STALE_PAUSE`.
- * @example stalePauseError().code // => 'STALE_PAUSE'
+ * @example stalePauseError('rust-test').code // => 'STALE_PAUSE'
  */
-function stalePauseError(): StudyError {
+function stalePauseError(profile: LldbRunProfile | undefined): StudyError {
   return new StudyError(
     'STALE_PAUSE',
-    'That Rust pause ended before continuation began.',
+    `That ${lldbRunWordsOf(profile).language} pause ended before continuation began.`,
   )
 }
 
@@ -536,18 +529,20 @@ function declaredStopCapture(
  * Turns what failed while a declared stop was inspected into the run's error: a {@link StudyError} as it is, anything else as `RUST_TEST_FAILED` with `reason: 'pause-failed'`.
  * Called by {@link VscodeRustLldbDebugger.inspectAndPublishDeclaredStop}.
  * @param error - What the inspection threw.
+ * @param profile - The run's profile, which names the language and the error code.
  * @returns The error the run fails with.
  * @example rustInspectionFailure(new Error('scopes refused')).message // => 'Failed to inspect Rust stop: scopes refused'
  */
 function rustInspectionFailure(
   error: unknown,
-  code: RustLldbFailureCode = 'RUST_TEST_FAILED',
+  profile?: LldbRunProfile,
 ): StudyError {
+  const { failureCode, language } = lldbRunWordsOf(profile)
   return error instanceof StudyError
     ? error
     : new StudyError(
-        code,
-        `Failed to inspect Rust stop: ${error instanceof Error ? error.message : String(error)}`,
+        failureCode,
+        `Failed to inspect ${language} stop: ${error instanceof Error ? error.message : String(error)}`,
         undefined,
         undefined,
         error,
@@ -561,12 +556,11 @@ function rustInspectionFailure(
  * @returns `RUST_TEST_FAILED` or `RUST_BIN_FAILED` with `reason: 'binary-changed'`.
  * @example binaryChangedError().details // => { reason: 'binary-changed' }
  */
-function binaryChangedError(profile?: RustLldbRunProfile): StudyError {
-  const noun = profile === 'rust-bin' ? 'binary' : 'test binary'
-  const subject = profile === 'rust-bin' ? 'binary' : 'test'
+function binaryChangedError(profile?: LldbRunProfile): StudyError {
+  const { failureCode, program, subject } = lldbRunWordsOf(profile)
   return new StudyError(
-    failureCodeFor(profile),
-    `Codebook could not confirm that the ${noun} is still the one it checked (another build may have written it while the run started), so it did not let the ${subject} start. Start the run again.`,
+    failureCode,
+    `Codebook could not confirm that the ${program} is still the one it checked (another build may have written it while the run started), so it did not let the ${subject} start. Start the run again.`,
     undefined,
     undefined,
     undefined,
@@ -600,21 +594,16 @@ function continueFailure(
   error: unknown,
   refusal: string,
   ackTimeoutMs: number,
-  profile?: RustLldbRunProfile,
+  profile?: LldbRunProfile,
 ): StudyError {
-  const subject = profile === 'rust-bin' ? 'binary' : 'test'
+  const { failureCode, subject } = lldbRunWordsOf(profile)
   const message =
     error instanceof WaitTimeoutError
       ? `The debugger did not confirm within ${ackTimeoutMs / MILLISECONDS_PER_SECOND} s that it resumed the ${subject}, so whether the ${subject} is running is unknown. Codebook is ending what is left of the run; start the run again.`
       : refusal
-  return new StudyError(
-    failureCodeFor(profile),
-    message,
-    undefined,
-    undefined,
-    error,
-    { reason: 'pause-failed' },
-  )
+  return new StudyError(failureCode, message, undefined, undefined, error, {
+    reason: 'pause-failed',
+  })
 }
 
 /** Waits for `promise` up to `timeoutMs` or `signal` abort, cleaning up timers and listeners cleanly. */
@@ -623,7 +612,7 @@ function raceWithTimeout<T>(
   timeoutMs: number,
   signal: AbortSignal,
   timeoutMessage: string,
-  code: RustLldbFailureCode = 'RUST_TEST_FAILED',
+  code: LldbRunFailureCode = 'RUST_TEST_FAILED',
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) {
@@ -676,7 +665,7 @@ function debuggerStopOf(
   isAdapterGone: boolean,
   target: RustTargetEvidence,
   targetBinary: string,
-  profile?: RustLldbRunProfile,
+  profile?: LldbRunProfile,
 ): RustDebuggerStop {
   if (!isAdapterGone)
     return {
@@ -688,13 +677,12 @@ function debuggerStopOf(
   // No target was launched, or its exit was reported, and nothing in the stream puts that in doubt.
   const hasTargetEnded = target.target !== 'launched' && !target.isInDoubt
   if (hasTargetEnded) return { cleanupConfirmed: true, remainingProcesses: [] }
-  const binaryNoun = profile === 'rust-bin' ? 'binary' : 'test binary'
-  const subjectNoun = profile === 'rust-bin' ? 'binary' : 'test'
+  const { program, subject } = lldbRunWordsOf(profile)
   return {
     cleanupConfirmed: false,
     remainingProcesses: [],
     unconfirmableProcesses: [
-      `the ${binaryNoun} ${basename(targetBinary)} may still be running: the debugger did not confirm the ${subjectNoun}'s exit; look for ${targetBinary}`,
+      `the ${program} ${basename(targetBinary)} may still be running: the debugger did not confirm the ${subject}'s exit; look for ${targetBinary}`,
     ],
   }
 }
@@ -767,24 +755,19 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       dependencies.inspectionTimeoutMs ?? RUST_LLDB_INSPECTION_TIMEOUT_MS
   }
 
-  /** Registers a sealed `codebook-lldb` launch for either `rust-test` or `rust-bin`. */
+  /** Registers the sealed `codebook-lldb` launch of one profile's run. */
   private registerSealedLaunch(
     input: RustLldbLaunchInput,
-    profile: RustLldbRunProfile,
-    failureCode: 'RUST_TEST_FAILED' | 'RUST_BIN_FAILED',
-    subject: 'test' | 'binary',
+    profile: LldbRunProfile,
   ): RegisteredLldbLaunch {
-    const sessionPrefix =
-      profile === 'rust-bin'
-        ? RUST_BIN_LLDB_SESSION_NAME_PREFIX
-        : RUST_LLDB_SESSION_NAME_PREFIX
+    const { failureCode, subject, sessionNamePrefix } = lldbRunWordsOf(profile)
     const launchArgs =
       input.args ??
       (input.testName ? rustTestHarnessArguments(input.testName) : [])
     return this.adapterHost.registerLaunch({
       runProfile: profile,
       workspace: input.workspace,
-      sessionName: `${sessionPrefix}${input.runId}`,
+      sessionName: `${sessionNamePrefix}${input.runId}`,
       lldbDapExecutable: input.lldbDapExecutable,
       program: input.executable,
       ...(input.executableIdentity
@@ -826,15 +809,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     signal.throwIfAborted()
     this.launchInput = input
     const profile = input.runProfile ?? 'rust-test'
-    const failureCode = failureCodeFor(profile)
-    const subject = profile === 'rust-bin' ? 'binary' : 'test'
+    const { failureCode, subject } = lldbRunWordsOf(profile)
     this.placeOwnedBreakpoints(input.stops)
-    const registration = this.registerSealedLaunch(
-      input,
-      profile,
-      failureCode,
-      subject,
-    )
+    const registration = this.registerSealedLaunch(input, profile)
     this.registration = registration
     this.terminateListener = this.editor.debug.onDidTerminateDebugSession(
       (session) => {
@@ -927,7 +904,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       pause.arrived,
       'The debugger did not resume the test from its declared stop. Start the run again.',
     )
-    if (!sent) throw stalePauseError()
+    if (!sent) throw stalePauseError(this.launchInput?.runProfile)
   }
 
   /**
@@ -938,7 +915,8 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    * @example this.assertPauseStillActive(pause) // throws after a `continued` event cleared the pause
    */
   private assertPauseStillActive(pause: DeclaredRustPause): void {
-    if (this.activePause !== pause || this.terminal) throw stalePauseError()
+    if (this.activePause !== pause || this.terminal)
+      throw stalePauseError(this.launchInput?.runProfile)
   }
 
   /**
@@ -1033,10 +1011,11 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   } {
     const pause = this.activePause
     const claimed = this.claimed
+    const { language } = lldbRunWordsOf(this.launchInput?.runProfile)
     if (pause && pause.stopIndex === undefined)
       throw new StudyError(
         'LEARNER_PAUSED',
-        'The Rust test is paused by the learner in the native debugger, which Codebook never resumes. Ask the learner to continue it there, then read the run.',
+        `The ${language} test is paused by the learner in the native debugger, which Codebook never resumes. Ask the learner to continue it there, then read the run.`,
       )
     if (
       this.terminal ||
@@ -1046,7 +1025,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     )
       throw new StudyError(
         'STALE_PAUSE',
-        'That Rust pause is no longer active; read the run resource for the current state.',
+        `That ${language} pause is no longer active; read the run resource for the current state.`,
       )
     return { pause, claimed }
   }
@@ -1180,19 +1159,18 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
           : `stop ${stop.index} (${stop.citedPath}:${stop.line}) bound on line ${boundLine} instead`,
       )
       .join('; ')
-    const profile = this.launchInput?.runProfile
-    const subject = profile === 'rust-bin' ? 'binary' : 'test'
-    const binaryNoun = profile === 'rust-bin' ? 'binary' : 'test binary'
+    const { failureCode, subject, program, unboundSideEffects } =
+      lldbRunWordsOf(this.launchInput?.runProfile)
     this.failTerminally(
       new StudyError(
-        failureCodeFor(profile),
-        `A declared stop did not bind before the ${subject} started: ${described}. Either the compiled ${binaryNoun} holds no code on that line, or the stop's breakpoint was removed. The ${subject} did not run. Declare each stop on a line that holds a statement the ${subject} executes.`,
+        failureCode,
+        `A declared stop did not bind before the ${subject} started: ${described}. Either the compiled ${program} holds no code on that line, or the stop's breakpoint was removed. The ${subject} did not run. Declare each stop on a line that holds a statement the ${subject} executes.`,
         undefined,
         undefined,
         undefined,
         {
           reason: 'breakpoint-unbound',
-          sideEffects: profile === 'rust-bin' ? 'partial' : 'none',
+          sideEffects: unboundSideEffects,
           stops: stops.map(({ stop, boundLine }) => ({
             index: stop.index,
             path: stop.citedPath,
@@ -1317,15 +1295,16 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
    */
   private recordLaunchAnswer(response: DebugProtocol.Response): void {
     if (response.success) return
-    const profile = this.launchInput?.runProfile
-    const subject = profile === 'rust-bin' ? 'binary' : 'test'
+    const { failureCode, subject } = lldbRunWordsOf(
+      this.launchInput?.runProfile,
+    )
     const reason = sanitizeCause(
       launchRefusalReason(response),
       causeRootsFor([], this.launchInput?.workspace),
     )
     this.failTerminally(
       new StudyError(
-        failureCodeFor(profile),
+        failureCode,
         `The debugger refused to start the ${subject} (${reason}). Fix what the debugger names, then start the run again.`,
         undefined,
         undefined,
@@ -1567,7 +1546,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       if (!attributed) {
         this.publishLearnerPause(
           context,
-          'Paused frame did not match the declared Rust stop source and line.',
+          `Paused frame did not match the declared ${lldbRunWordsOf(this.launchInput?.runProfile).language} stop source and line.`,
         )
         return
       }
@@ -1588,10 +1567,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       // Decided after the request: a debugger that refused to read a pause the test already left (a resume, a newer stop) shows no failure of the run.
       if (signal.aborted || !this.isHandledPauseCurrent(context)) return
       this.failTerminally(
-        rustInspectionFailure(
-          error,
-          failureCodeFor(this.launchInput?.runProfile),
-        ),
+        rustInspectionFailure(error, this.launchInput?.runProfile),
       )
     }
   }
@@ -1782,9 +1758,9 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   /** The session ended (`terminated`, the adapter's exit, the editor's end of the session): the test's end when the target reported `exited` first, the launch's failure before the test was released, else a failure (`debugger-exited`). */
   private finishIfUnfinished(): void {
     if (this.terminal) return
-    const profile = this.launchInput?.runProfile
-    const failureCode = failureCodeFor(profile)
-    const subject = profile === 'rust-bin' ? 'binary' : 'test'
+    const { failureCode, subject } = lldbRunWordsOf(
+      this.launchInput?.runProfile,
+    )
     // A session that ended before the target was released never ran it: the launch failed, the run did not end.
     if (!this.released) {
       this.failTerminally(
