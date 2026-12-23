@@ -1628,6 +1628,8 @@ export const WIKI_CODE_EXTENSIONS = [
 export const WIKI_QUESTION_LIMIT_CHARS = 2_000
 /** The largest source a Wiki question reads: a long script such as a 630 KB command line tool is source a reader asks about. */
 export const WIKI_SOURCE_LIMIT_BYTES = 1_048_576
+/** The bytes read of a file without an extension to see whether its first line marks a script; a `#!` line is far shorter. */
+export const WIKI_FIRST_LINE_LIMIT_BYTES = 256
 /** The longest line, in characters, a Wiki question's excerpt shows; the rest is cut, so a file written on one line cannot fill the prompt. */
 export const WIKI_CONTEXT_LINE_MAX_CHARS = 1_000
 /** The shortest cut of a line that excerpts too large for the prompt come down to, by halves. */

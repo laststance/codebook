@@ -752,8 +752,10 @@ test('code that a Wiki neither indexes nor excludes is named', async (context) =
     'tools/deploy': '.github/deploy.sh',
     'hud/Page.swift': 'fixtures/page.ts',
     'tools/dw': 'scripts/dw',
+    'docs/notes.txt': 'hud/Bar.swift',
   }
   await mkdir(join(root, 'tools'), { recursive: true })
+  await mkdir(join(root, 'docs'), { recursive: true })
   for (const [path, target] of Object.entries(links))
     await symlink(join(root, target), join(root, path))
   const binaries = {

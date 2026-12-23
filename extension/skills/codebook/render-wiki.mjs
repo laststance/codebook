@@ -2580,10 +2580,12 @@ async function extensionManifestOf(path, textOf) {
  * @example isExcludedEntry('background/sw.js', '*.js') // => false
  */
 function isExcludedEntry(path, entry) {
-  // An entry may begin with `./` or `/`, have spaces around it, or write an accented letter in the other Unicode form.
-  const folder = entry.trim().replace(/^(?:\.?\/)+/, '').replace(/\/+$/, '').normalize('NFC'), place = path.normalize('NFC');
-  if (!folder) return false;
-  return place === folder || place.startsWith(`${folder}/`) || globPatternOf(folder).test(place);
+  const place = path.normalize('NFC'), written = entry.normalize('NFC');
+  // An entry may begin with `./` or `/` or have spaces around it; a folder's own name may begin with a space, so the entry counts as written too.
+  return [written, written.trim().replace(/^(?:\.?\/)+/, '')].some(spelling => {
+    const folder = spelling.replace(/\/+$/, '');
+    return folder !== '' && (place === folder || place.startsWith(`${folder}/`) || globPatternOf(folder).test(place));
+  });
 }
 /** The parts of a glob that {@link globPatternOf} reads, longest first; every other character stands for itself. */
 const GLOB_PART = /\*\*\/|\*\*|\*|\?|\{([^{}]*)\}|\[!?([^\]]+)\]|[^]/g;
@@ -2611,6 +2613,8 @@ const isExcludedPath = (path, excludedPaths) => Array.isArray(excludedPaths) && 
 const NON_SOURCE_FOLDERS = new Set(['node_modules', 'dist', 'build', 'coverage', 'artifacts', 'vendor']);
 /** A path segment that names secrets, as the extension's source rules read it. Read by {@link isIndexablePath}. */
 const SECRET_NAME = /(?:^|[-_.])(?:credentials?|secrets?|private[-_]?key)(?:[-_.]|$)/i;
+/** The code whose names only {@link SECRET_NAME} judges, as the extension does for the languages it also explains live: `src/appSecrets.ts` is read. Read by {@link isIndexablePath}. */
+const RUNTIME_CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.rs', '.vue', '.svelte', '.astro']);
 /** The words that name a secret when a name ends with them, as `SECRET_NOUNS` of the extension. Read by {@link endsWithSecretNoun}. */
 const SECRET_NOUNS = new Set(['secret', 'secrets', 'credential', 'credentials']);
 /** Whether the last word of a name part names a secret; digits, signs and the Finder's `copy` after it do not count. Called by {@link isNamedForSecrets}. @example endsWithSecretNoun('awsCredentials2') // => true */
@@ -2643,7 +2647,7 @@ const isCargoOutputPath = path => {
 /** Whether a repository path can be code a Wiki would index: not hidden, not in a folder of {@link NON_SOURCE_FOLDERS} or of Cargo's output, and with no name that can hold secrets ({@link isNamedForSecrets}). Called by {@link codeLeftOutOf} and {@link markScripts}. @example isIndexablePath('hud/Bar.swift') // => true */
 const isIndexablePath = path => {
   const segments = path.split('/');
-  return !segments.some(segment => segment.startsWith('.') || SECRET_NAME.test(segment)) && !segments.slice(0, -1).some(segment => NON_SOURCE_FOLDERS.has(segment.toLowerCase())) && !isCargoOutputPath(path) && !isCredentialPath(path) && !isNamedForSecrets(path);
+  return !segments.some(segment => segment.startsWith('.') || SECRET_NAME.test(segment)) && !segments.slice(0, -1).some(segment => NON_SOURCE_FOLDERS.has(segment.toLowerCase())) && !isCargoOutputPath(path) && !isCredentialPath(path) && (RUNTIME_CODE_EXTENSIONS.has(extname(path).toLowerCase()) || !isNamedForSecrets(path));
 };
 /**
  * Lists the repository's code files that a Wiki neither indexes nor excludes, so its author sees a subsystem the index forgot.
@@ -2659,7 +2663,7 @@ export async function codeLeftOutOf(manifest, repositoryPaths, projectRoot) {
   const indexed = new Set(manifest.includedSources.map(source => source.path)), leftOut = [];
   const isReadable = path => isIndexablePath(path) && !isExcludedPath(path, manifest.excludedPaths);
   for (const path of new Set(repositoryPaths)) {
-    if (indexed.has(path) || !isReadable(path)) continue;
+    if (indexed.has(path) || !isReadable(path) || !(extname(path) === '' || CODE_FILE_EXTENSIONS.has(extname(path).toLowerCase()))) continue;
     // A link lends its own name to no file that is closed at its real place.
     const place = await projectFileOf(path, projectRoot);
     if (place === undefined || !isReadable(place)) continue;

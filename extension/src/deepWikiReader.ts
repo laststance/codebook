@@ -400,7 +400,9 @@ export async function startDeepWikiReader(
     freshnessInspection = inspection
     try {
       const freshness = await result
-      pathsCountedAsAdded = new Set(freshness.addedPaths)
+      // An older inspection that ends last must not hide what a newer one found.
+      if (freshnessInspection === inspection)
+        pathsCountedAsAdded = new Set(freshness.addedPaths)
       return freshness
     } finally {
       if (freshnessInspection === inspection) freshnessInspection = undefined

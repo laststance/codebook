@@ -439,8 +439,16 @@ test('a long line chosen for an identifier is cut around the identifier, not aro
   // Act
   const shown = excerptLineOf(line, ['save', 'note', 'keep'], ['persistdraft'])
 
+  const short = excerptLineOf(
+    `targetId and presets ${'filler '.repeat(300)}get(draft)`,
+    ['draft'],
+    ['get', 'set'],
+  )
+
   // Assert
   assert.ok(shown.includes('persistDraft('))
+  // `get` inside `targetId` is another name.
+  assert.ok(short.endsWith('get(draft)'))
 })
 
 // Value: protects=a question whose best sources are documents with long lines is answered in Cursor too, whose agent takes 131,072 bytes; fails_when=the excerpts of large files pass the limit and the whole question fails (/gstack-ship pass 1 of Cycle 0192); no_claim=the other models' limits

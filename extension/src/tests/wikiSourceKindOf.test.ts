@@ -70,12 +70,15 @@ test('the extension and the bundled renderer agree on scripts, on Cargo output, 
     'src/main.ts',
     'internal/deep/price.ts',
     'cafe\u0301/menu.ts',
+    ' drafts/idea.ts',
   ]
   // Names on both sides of the rule for files that can hold secrets.
   const secretNamedPaths = [
     'App/AppSecrets.swift',
     'App/Secrets (1).swift',
     'App/SecretsManager.swift',
+    'src/appSecrets.ts',
+    'src/app-secrets.ts',
     'deploy/env.prod.sh',
     'deploy/environment.sh',
     'keys/privateKey2.go',
@@ -110,6 +113,7 @@ test('the extension and the bundled renderer agree on scripts, on Cargo output, 
     'internal ',
     'caf\u00e9/',
     '/',
+    ' drafts/',
   ]
   const scripts: Record<string, string> = {
     bash: '#!/bin/bash\n',
@@ -169,6 +173,7 @@ test('the extension and the bundled renderer agree on scripts, on Cargo output, 
   )
   assert.deepEqual(secretNamesByRenderer, [
     'App/SecretsManager.swift',
+    'src/appSecrets.ts',
     'deploy/environment.sh',
     'keys/keyring.go',
   ])
@@ -178,7 +183,7 @@ test('the extension and the bundled renderer agree on scripts, on Cargo output, 
   )
   assert.deepEqual(
     exclusions
-      .filter((exclusion) => /internal|caf/.test(exclusion))
+      .filter((exclusion) => /internal|caf|drafts/.test(exclusion))
       .map((exclusion) =>
         paths.filter((path) => matchesWikiExclusion(path, exclusion)),
       ),
@@ -188,6 +193,7 @@ test('the extension and the bundled renderer agree on scripts, on Cargo output, 
       ['internal/deep/price.ts'],
       ['internal/deep/price.ts'],
       ['cafe\u0301/menu.ts'],
+      [' drafts/idea.ts'],
     ],
   )
   assert.deepEqual(scriptsByRenderer, ['bash', 'sourced'])

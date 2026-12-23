@@ -1,6 +1,9 @@
 import type { FileHandle } from 'node:fs/promises'
 
-import { WIKI_SOURCE_LIMIT_BYTES } from '../constants'
+import {
+  WIKI_FIRST_LINE_LIMIT_BYTES,
+  WIKI_SOURCE_LIMIT_BYTES,
+} from '../constants'
 
 import { isScriptFirstLine } from './isScriptFirstLine'
 import { losslessTextOf } from './losslessTextOf'
@@ -49,12 +52,10 @@ export async function isAddedWikiSource(
     const file = await openWithoutFollowing(place.filePath)
     try {
       if (!(await file.stat()).isFile()) return false
-      const text = await sourceTextOf(file)
-      if (text === undefined) return false
-      return (
-        place.kind === 'source' ||
-        isScriptFirstLine(text.split('\n', 1)[0] ?? '')
-      )
+      // A database without an extension is written all day: its first bytes settle it, before the rest is read.
+      if (place.kind === 'needs-first-line' && !(await beginsAsScript(file)))
+        return false
+      return (await sourceTextOf(file)) !== undefined
     } finally {
       await file.close()
     }
@@ -64,6 +65,18 @@ export async function isAddedWikiSource(
       !NO_SOURCE_CODES.has(systemErrorCode(error))
     )
   }
+}
+
+/** Tells from a file's first {@link WIKI_FIRST_LINE_LIMIT_BYTES} bytes whether it can be a script. Called by {@link isAddedWikiSource}. @example await beginsAsScript(file) // => true for `#!/bin/bash` */
+async function beginsAsScript(file: FileHandle): Promise<boolean> {
+  const { buffer, bytesRead } = await file.read(
+    Buffer.alloc(WIKI_FIRST_LINE_LIMIT_BYTES),
+    0,
+    WIKI_FIRST_LINE_LIMIT_BYTES,
+    0,
+  )
+  const head = buffer.toString('utf8', 0, bytesRead)
+  return !head.includes('\0') && isScriptFirstLine(head.split('\n', 1)[0] ?? '')
 }
 
 /**

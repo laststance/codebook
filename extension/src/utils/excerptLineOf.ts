@@ -1,5 +1,10 @@
 import { WIKI_CONTEXT_LINE_MAX_CHARS } from '../constants'
 
+import {
+  matchesRouteIdentifier,
+  routeIdentifierPlace,
+} from './matchesRouteIdentifier'
+
 /** How much of a cut line stands before the first word it is shown for, in characters. */
 const LEAD_CHARS = 100
 /** How many places of each word are compared to choose the shown part; more would only find the same words again. */
@@ -31,13 +36,24 @@ export function excerptLineOf(
   const lowerLine = line.toLowerCase()
   let start = 0
   let best = 0
-  const countIn = (part: string, words: readonly string[]): number =>
-    words.filter((word) => part.includes(word)).length
-  for (const place of termPlaces(lowerLine, [...identifiers, ...terms])) {
+  // An identifier counts as a whole name, as it did when it chose the line; a word counts inside longer words too.
+  const places = [
+    ...identifiers.flatMap((identifier) =>
+      firstPlaces((from) => routeIdentifierPlace(lowerLine, identifier, from)),
+    ),
+    ...terms.flatMap((term) =>
+      firstPlaces((from) => lowerLine.indexOf(term, from)),
+    ),
+  ]
+    .slice(0, PLACES_PER_LINE)
+    .sort((first, second) => first - second)
+  for (const place of places) {
     const from = Math.max(0, place - Math.min(LEAD_CHARS, maxChars / 10))
     const part = lowerLine.slice(from, from + maxChars)
     const found =
-      countIn(part, identifiers) * (terms.length + 1) + countIn(part, terms)
+      identifiers.filter((name) => matchesRouteIdentifier(part, name)).length *
+        (terms.length + 1) +
+      terms.filter((term) => part.includes(term)).length
     // The first part with the most words wins.
     if (found > best) {
       best = found
@@ -50,17 +66,14 @@ export function excerptLineOf(
   return `${start > 0 ? '…' : ''}${line.slice(start, end)}${end < line.length ? '…' : ''}`
 }
 
-/** Lists the first places of each term in a line, in the line's order. Called by {@link excerptLineOf}. @example termPlaces('a b a', ['a']) // => [0, 4] */
-function termPlaces(lowerLine: string, terms: readonly string[]): number[] {
+/** Lists the first {@link PLACES_PER_TERM} places a search finds, each after the one before. Called by {@link excerptLineOf}. @example firstPlaces((from) => 'a b a'.indexOf('a', from)) // => [0, 4] */
+function firstPlaces(next: (from: number) => number): number[] {
   const places: number[] = []
-  for (const term of terms) {
-    let at = lowerLine.indexOf(term)
-    for (let count = 0; at >= 0 && count < PLACES_PER_TERM; count++) {
-      places.push(at)
-      at = lowerLine.indexOf(term, at + term.length)
-    }
-  }
+  for (
+    let at = next(0);
+    at >= 0 && places.length < PLACES_PER_TERM;
+    at = next(at + 1)
+  )
+    places.push(at)
   return places
-    .slice(0, PLACES_PER_LINE)
-    .sort((first, second) => first - second)
 }

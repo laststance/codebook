@@ -19,10 +19,27 @@ export function matchesRouteIdentifier(
   lowercasedLine: string,
   term: string,
 ): boolean {
-  if (!term) return false
+  return routeIdentifierPlace(lowercasedLine, term) >= 0
+}
+
+/**
+ * Finds the next place where a line holds a route identifier as a whole identifier, by the rule of {@link matchesRouteIdentifier}.
+ * Called by {@link excerptLineOf} to cut a long line around the identifier it was chosen for.
+ * @param lowercasedLine - One source line, lowercased.
+ * @param term - A lowercased route identifier.
+ * @param from - Where the search begins.
+ * @returns The place's index, or `-1` when there is none.
+ * @example routeIdentifierPlace('targetid.get(x)', 'get') // => 9
+ */
+export function routeIdentifierPlace(
+  lowercasedLine: string,
+  term: string,
+  from = 0,
+): number {
+  if (!term) return -1
   // Every occurrence is checked: an embedded one (`targetId`) may come before a whole one (`.get(`).
   for (
-    let start = lowercasedLine.indexOf(term);
+    let start = lowercasedLine.indexOf(term, from);
     start !== -1;
     start = lowercasedLine.indexOf(term, start + 1)
   ) {
@@ -39,7 +56,7 @@ export function matchesRouteIdentifier(
       (before === undefined || !IDENTIFIER_CHARACTER.test(before)) &&
       (after === undefined || !IDENTIFIER_CHARACTER.test(after))
     )
-      return true
+      return start
   }
-  return false
+  return -1
 }

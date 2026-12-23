@@ -20,10 +20,16 @@ export function matchesWikiExclusion(
   exclusion: string,
 ): boolean {
   const path = repositoryPath.normalize('NFC')
-  const entry = exclusion
-    .trim()
-    .replace(/^(?:\.?\/)+/, '')
-    .normalize('NFC')
+  const written = exclusion.normalize('NFC')
+  // A folder's own name may begin with a space, so the entry counts as written too.
+  return (
+    matchesEntry(path, written) ||
+    matchesEntry(path, written.trim().replace(/^(?:\.?\/)+/, ''))
+  )
+}
+
+/** Compares a path with one spelling of an exclusion, as a glob, as the path itself and as a folder above it. Called by {@link matchesWikiExclusion}. @example matchesEntry('examples/a.ts', 'examples/') // => true */
+function matchesEntry(path: string, entry: string): boolean {
   const directory = entry.replace(/\/+$/, '')
   if (matchesGlob(path, entry)) return true
   // An empty entry would otherwise exclude every path.
