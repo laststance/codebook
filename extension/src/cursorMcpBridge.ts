@@ -446,13 +446,13 @@ export async function runCursorMcpBridge(
     refused: string,
   ): Promise<boolean> => {
     if (!followsTokenSwitch || !isRefusal(error)) return false
-    const switched = await readSwitchedToken(
+    const next = await readSwitchedToken(
       descriptorPath,
       { ...descriptor, token: refused },
       connectTimeoutMs,
     )
-    if (switched === undefined) return false
-    token = switched
+    if (next === undefined) return false
+    token = next
     return true
   }
   const forward = async <Value>(

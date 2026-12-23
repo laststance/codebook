@@ -1685,3 +1685,29 @@ test(
     assert.equal(await exists(paths.skillPath), false)
   },
 )
+
+// Value: protects=a learner who pressed Stop while the skill step waited for the setup's lock: the skill every Claude Code session shares stays as it was; fails_when=the step goes on once it has the lock and brings the outdated skill to this version
+test(
+  'an LLM Wiki request stopped while its skill step waits for the lock leaves an outdated Claude Code skill as it is',
+  POSIX_ONLY,
+  async (context) => {
+    // Arrange: a setup of the earlier installation; the request is stopped after the step began.
+    const paths = await fixture(context)
+    await setUpClaudeCode(paths.input)
+    const skillBefore = await readFile(paths.skillPath, 'utf8')
+    const updatedExtension = await nextInstall(paths.directory)
+    const answers = [false]
+    // Act
+    const outcome = await ensureClaudeWikiSkill({
+      ...paths.input,
+      extensionPath: updatedExtension,
+      isAborted: () => answers.shift() ?? true,
+    }).then(
+      () => 'placed',
+      (error: unknown) => thrownMessage(error),
+    )
+    // Assert
+    assert.equal(outcome, 'Claude Code skill step aborted.')
+    assert.equal(await readFile(paths.skillPath, 'utf8'), skillBefore)
+  },
+)

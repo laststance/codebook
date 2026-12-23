@@ -15,6 +15,7 @@ import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 
 import { readerSeams, workspaceHarness } from './studyWorkspaceHarness'
+import { holdKeyboardInUnlistedChat } from './utils/holdKeyboardInUnlistedChat'
 import { startFakeChromeExtensionRun } from './utils/startFakeChromeExtensionRun'
 
 const POPUP_IDENTITY: ExtensionViewportIdentity = {
@@ -4031,6 +4032,42 @@ test('an extension run whose live entry interleaves with its own Application pre
       1,
     )
     assert.equal(chat.focused(), true)
+    view.close()
+  } finally {
+    await harness.close()
+  }
+})
+
+// protects=Cycle 0193: a run the service starts from Cursor 3.36.4's Agent chat, which Cursor lists as no tab group, opens its view in a column of the main editor while the Study's live entry follows the run in between; fails_when=the preparation takes the listed groups for every editor part and skips the focus command, so its new group and its lock land beside the chat, or the entry in between undoes the focus; no_claim=where Cursor draws the panes (the native check of Cycle 0193)
+test('an extension run in Cursor beside an unlisted Agent chat, followed by the Study meanwhile, opens its view in the main editor after Close All Editors', async () => {
+  // Arrange: the main editor's one group is empty, the chat has the keyboard, and the preparation is held at its lock.
+  const harness = await workspaceHarness()
+  try {
+    readerSeams(harness).stopOwnTimer()
+    harness.useHostAppName('Cursor')
+    harness.useNativeLayout({ orientation: 0, groups: [{}] })
+    harness.closeEmptiedGroupAtInsertion()
+    harness.groups[0]!.tabs.splice(0)
+    harness.groups[0]!.activeTab = undefined
+    const actedInChat = holdKeyboardInUnlistedChat(harness)
+    await startFakeChromeExtensionRun(harness)
+    const lockHeld = harness.holdNextCommand('workbench.action.lockEditorGroup')
+
+    // Act: the reader's refresh enters the Live arrangement of the run while its preparation is held.
+    const lease = openView(harness, 'unlisted-chat-run', [])
+    await lockHeld.started
+    const entry = readerSeams(harness).refresh()
+    // gstack-timing-ok: a negative check; an entry that acts outside the layout queue does so within one turn of the fake editor, so one settle shows it.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    lockHeld.release()
+    const view = await lease
+    await entry
+
+    // Assert
+    assert.deepEqual(actedInChat, [])
+    assert.equal(harness.reader['errors'].size, 0)
+    assert.equal(harness.panelColumn('codebook.scopedBrowser'), 1)
+    assert.equal(harness.groups[0]!.locked, true)
     view.close()
   } finally {
     await harness.close()

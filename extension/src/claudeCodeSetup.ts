@@ -222,13 +222,17 @@ export function ensureClaudeWikiSkill(
       input.homeRoot,
       { allowHomeDirectorySymlinks: input.allowHomeDirectorySymlinks },
     ] as const
-    await claudeSetupLock(input.storageRoot, () =>
-      verifyManagedClaudeSkill(...skill).catch(async (verifyError: unknown) => {
-        if (input.isAborted()) throw verifyError
-        // A missing or outdated skill is deployed; one the learner owns or edited refuses with the deployment's own sentence.
-        return deployClaudeSkill(...skill)
-      }),
-    )
+    await claudeSetupLock(input.storageRoot, async () => {
+      // Asked again under the lock: the check itself brings an outdated skill to this version, and a request stopped while the lock waited changes nothing.
+      if (input.isAborted()) throw new Error('Claude Code skill step aborted.')
+      return verifyManagedClaudeSkill(...skill).catch(
+        async (verifyError: unknown) => {
+          if (input.isAborted()) throw verifyError
+          // A missing or outdated skill is deployed; one the learner owns or edited refuses with the deployment's own sentence.
+          return deployClaudeSkill(...skill)
+        },
+      )
+    })
   })
 }
 

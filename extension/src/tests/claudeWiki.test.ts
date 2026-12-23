@@ -749,6 +749,32 @@ test('a generation that meets the removal of the Claude Code skill places nothin
   )
 })
 
+// Value: protects=a learner who removes the Claude Code setup while the editor still lists its models for a question of the reader page: the removal holds; fails_when=the removals are counted only after that wait, so the question takes this one for an older removal and installs the skill again
+test('a question that meets the removal of the Claude Code skill while the editor lists its models does not install the skill again', async (context) => {
+  // Arrange
+  let removeSetup = async (): Promise<void> => {}
+  const window = await openPublishedWikiWithClaude(context, {
+    wikiChat: 'claude-code',
+    editorModels: async () => {
+      await removeSetup()
+      return []
+    },
+  })
+  removeSetup = (): Promise<void> =>
+    window.runCommand('codebook.removeManagedClaudeSetup')
+  // Act
+  const outcome = await window
+    .askReaderQuestion('Where is the total computed?')
+    .then(
+      () => 'opened',
+      (error: unknown) => thrownMessage(error),
+    )
+  // Assert
+  assert.deepEqual(window.skillCalls, ['remove-claude'])
+  assert.deepEqual(window.chatRequests, [])
+  assert.match(outcome, /Codebook is removing the managed Claude Code skill/)
+})
+
 // Value: protects=a learner on Windows, where Codebook places no skill for Claude Code: their question goes to Copilot Chat, and a chosen Claude Code is refused with the way back; fails_when=the request is sent on to a skill step that can only fail after the confirmation
 test('on Windows a question without a model goes to Copilot Chat, and a chosen Claude Code is refused with the setting to change', () => {
   // Arrange

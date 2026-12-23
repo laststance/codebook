@@ -6227,6 +6227,7 @@ export function activate(
             sources: Parameters<Parameters<typeof startDeepWikiReader>[2]>[1],
             signal: AbortSignal,
             pageGuide: Parameters<Parameters<typeof startDeepWikiReader>[2]>[3],
+            removalsBefore: ReturnType<typeof skillRemovalsNow>,
           ): ReturnType<Parameters<typeof startDeepWikiReader>[2]> => {
             if (isCursorHost) {
               const cancellation = new vscode.CancellationTokenSource()
@@ -6253,7 +6254,6 @@ export function activate(
               signal.throwIfAborted()
             }
             /** What a question for a chat with a managed skill needs: that skill, and a look for a removal of it or a closing window right before the question is placed. */
-            const removalsBefore = skillRemovalsNow()
             const skillStepsFor = (skillHost: 'devin' | 'claude') => ({
               prepareSkill: (): Promise<void> =>
                 prepareWikiSkillForQuestion(skillHost, signal, removalsBefore),
@@ -6329,6 +6329,8 @@ export function activate(
             outputDirectory,
             projectRoot,
             async (question, sources, signal, pageGuide) => {
+              // Counted before anything waits: a setup the learner removes while the editor lists its models stays removed.
+              const removalsBefore = skillRemovalsNow()
               await assertReaderWorkspaceCurrent()
               const models = vscode.lm?.selectChatModels
                 ? await vscode.lm.selectChatModels()
@@ -6341,6 +6343,7 @@ export function activate(
                   sources,
                   signal,
                   pageGuide,
+                  removalsBefore,
                 )
               const automatic = models.find((model) =>
                 /auto/i.test(`${model.id} ${model.name}`),
