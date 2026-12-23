@@ -22,6 +22,8 @@ If a request spans both branches, complete each independently and label its sour
 
 Follow the public Codebook help/resources and the returned current state to select only the tools needed for the request. If this chat cannot open a returned MCP resource URI, use `codebook_read_resource` with that exact URI. When relevant, inspect source, operate the application, pause execution, read actual values, explain the relationship, continue from the **current** run state using its returned arguments, and save or replay a recording. Do not invent stop locations, values or repository-specific steps.
 
+**Leave the project as it is.** A live explanation never edits, adds or deletes a project file, tests included: run what the repository already has. Explain a part that nothing there reaches from source, as not observed, and offer a new test; write it only after the learner agrees.
+
 **Run kinds.** Every step on a run follows the reference of the run's kind. For a new run, choose the profile from the question and `codebook_status`; for a run already in progress, including one an earlier chat started, read its run resource and take its `profile`; for a saved study, take the `profile` of the run it saved. Read that kind's reference before the step: before the run's first `codebook_start`, before inspecting, continuing, saving or replaying a run, and before answering such a question without a run. Stopping a run needs no reference: call `codebook_stop` when the learner asks, and when you stop a branch whose run you started because its reference cannot be read. When a question spans two kinds, read both.
 
 | The question is about | Profile | Reference |
