@@ -36,6 +36,8 @@ export function describeWikiGenerateConfirmation(options: {
     runner = `${options.chatHandOver} Keep the Agent panel open in case it asks for confirmation; it uses your Antigravity plan. Codebook watches for up to ${bound}.`
   else if (options.host === 'devin')
     runner = `${options.chatHandOver} Keep Devin Local open in case it asks for confirmation; it uses your Devin plan. Codebook watches for up to ${bound}.`
+  else if (options.host === 'claude')
+    runner = `${options.chatHandOver} Keep Claude Code open: it asks you to approve its commands and uses your Claude plan. Codebook watches for up to ${bound}.`
   return {
     title: `Generate the LLM Wiki of ${options.projectName}?`,
     detail: `It is written to ${options.outputDirectory}.\n\n${runner}`,

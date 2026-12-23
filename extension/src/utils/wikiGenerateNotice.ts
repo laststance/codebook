@@ -8,6 +8,7 @@ import {
 import { describeMinutes } from './describeMinutes'
 import { formatClockTime } from './formatClockTime'
 import { plainNotificationText } from './plainNotificationText'
+import { wikiDraftChatOf, type WikiDraftChat } from './wikiDraftChatOf'
 import type { WikiUpdateStatus } from './wikiUpdateRun'
 
 /** The editor notification for one ended generation: how loud it is, what it says and the buttons it offers. */
@@ -24,17 +25,17 @@ const CHAT_MAY_STILL_PUBLISH =
 /** What Antigravity's Agent panel that Codebook stopped watching may still do, and where the learner stops it. */
 const AGENT_PANEL_MAY_STILL_PUBLISH =
   ' Antigravity’s Agent panel may still publish; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop the request in the Agent panel.'
-/** What Devin Local that Codebook stopped watching may still do, and where the learner stops or clears it. */
-const DEVIN_MAY_STILL_PUBLISH =
-  ' Devin Local may still publish if the request is running or sent later; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop or clear the request in Devin Local.'
+/** What a chat that Codebook only filled and stopped watching may still do, and where the learner stops or clears it. */
+const draftMayStillPublish = (draftChat: WikiDraftChat): string =>
+  ` ${draftChat} may still publish if the request is running or sent later; Codebook: Open LLM Wiki in Browser opens the Wiki once it does. To stop it, stop or clear the request in ${draftChat}.`
 
-/** Picks the still-publishing clause for a watched host (`vscode`, `antigravity` or `devin`). */
+/** Picks the still-publishing clause for a watched host. */
 const stillPublishingClause = (
   host: Extract<WikiUpdateStatus, { state: 'cancelled' }>['host'],
 ): string => {
   if (host === 'antigravity') return AGENT_PANEL_MAY_STILL_PUBLISH
-  if (host === 'devin') return DEVIN_MAY_STILL_PUBLISH
-  return CHAT_MAY_STILL_PUBLISH
+  const draftChat = wikiDraftChatOf(host)
+  return draftChat ? draftMayStillPublish(draftChat) : CHAT_MAY_STILL_PUBLISH
 }
 
 /**
@@ -85,12 +86,13 @@ function cancelledNotice(
           : `Codebook stopped watching the LLM Wiki generation at ${at}, after an LLM Wiki was published in ${cancelled.outputLabel}.`,
       actions: [OPEN_WIKI_IN_BROWSER_ACTION],
     }
+  const draftChat = wikiDraftChatOf(cancelled.host)
   if (cancelled.wasRequestNeverSent && cancelled.host !== 'cursor')
     return {
       severity: 'information',
       message:
-        cancelled.host === 'devin'
-          ? `LLM Wiki generation stopped at ${at} before placing a request in Devin Local; nothing was published.`
+        draftChat !== undefined
+          ? `LLM Wiki generation stopped at ${at} before placing a request in ${draftChat}; nothing was published.`
           : `LLM Wiki generation stopped at ${at} before sending to ${cancelled.host === 'antigravity' ? 'Antigravity’s Agent panel' : 'the editor chat'}; nothing was published.`,
       actions: [],
     }

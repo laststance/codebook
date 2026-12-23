@@ -1,7 +1,8 @@
 import { WIKI_UPDATE_UNNAMED_BLOCK_REASON } from '../constants'
 
 /** Editor host that runs a Wiki update. */
-export type WikiUpdateHost = 'vscode' | 'cursor' | 'antigravity' | 'devin'
+export type WikiUpdateHost =
+  'vscode' | 'cursor' | 'antigravity' | 'devin' | 'claude'
 
 /** What a run does: `generate` writes the first LLM Wiki of a folder that has none, `update` refreshes an existing one. Both share one lifecycle (start checks, marker, watch or agent, end); only the request, the bound and the words differ (Cycle 0055, O3). */
 export type WikiRunKind = 'generate' | 'update'
@@ -62,7 +63,7 @@ export type WikiUpdateStatus =
       timeoutMs: number
       candidateStaged: boolean
       isOutputOutsideProject?: true
-      /** True while Devin Desktop is still opening Devin Local and placing the prompt, before the draft is confirmed in the composer. */
+      /** True while Codebook is still opening Devin Local or Claude Code and placing the prompt, before the draft is confirmed in its prompt box. */
       isAwaitingPlacement?: true
     } & GenerateMark &
       WikiUpdateOutput)

@@ -6,18 +6,14 @@ import {
   WIKI_DEVIN_UPDATE_CHAT_REQUEST,
 } from '../constants'
 
-import { cutChatCause } from './cutChatCause'
+import { failureAtDraft, failureBeforeDraft } from './draftHandOverFailures'
 import {
   checkPanelCommandsWithin,
   runBoundedPanelHandOver,
-  type BoundedCommandOutcome,
   type PanelCommandsCheckOptions,
   type PanelHandOverOptions,
   type PanelWikiHandOver,
 } from './runBoundedEditorCommand'
-import { secondsText } from './secondsText'
-import { thrownMessage } from './thrownMessage'
-import { WIKI_RUN_KIND_WORDS } from './wikiRunKindWords'
 import type { WikiRunKind } from './wikiUpdateRun'
 
 /** The two Devin Desktop workbench commands required to open a clean Devin Local conversation and prefill a plain-text Wiki prompt without touching an existing conversation or user draft. */
@@ -82,44 +78,6 @@ export function describeDevinWikiHandOver(runKind: WikiRunKind): string {
   return `Codebook opens a new Devin Local conversation and prefills ${requestName} for this project (your existing conversations stay in history). Press Enter in Devin Local to start it.`
 }
 
-/** Words a failure that occurred before `devin.sendTextToChat` was ever invoked, so nothing was placed in Devin Local. */
-function failureBeforePrefill(
-  stepLabel: string,
-  outcome: Extract<BoundedCommandOutcome, { state: 'timed-out' | 'threw' }>,
-  timeoutMs: number,
-  runKind: WikiRunKind,
-): PanelWikiHandOver {
-  const { button } = WIKI_RUN_KIND_WORDS[runKind]
-  if (outcome.state === 'timed-out')
-    return {
-      outcome: 'failed',
-      reason: `Devin Local did not ${stepLabel} within ${secondsText(timeoutMs)}, so nothing was placed in Devin Local. Check Devin Local, then press ${button} LLM Wiki again.`,
-    }
-  return {
-    outcome: 'failed',
-    reason: `Devin Local could not ${stepLabel} (${cutChatCause(thrownMessage(outcome.error))}), so nothing was placed in Devin Local. Check Devin Local, then press ${button} LLM Wiki again.`,
-  }
-}
-
-/** Words a failure after `devin.sendTextToChat` was already invoked, when Devin Local may still hold the prefilled request. */
-function failureAtPrefill(
-  outcome: Extract<BoundedCommandOutcome, { state: 'timed-out' | 'threw' }>,
-  timeoutMs: number,
-  runKind: WikiRunKind,
-): PanelWikiHandOver {
-  const { noun, button } = WIKI_RUN_KIND_WORDS[runKind]
-  const override = runKind === 'generate' ? 'Generate anyway' : 'Update anyway'
-  const lead =
-    outcome.state === 'timed-out'
-      ? `Devin Local did not confirm placing the ${noun} request within ${secondsText(timeoutMs)}.`
-      : `Devin Local reported an error while placing the ${noun} request (${cutChatCause(thrownMessage(outcome.error))}).`
-  return {
-    outcome: 'failed',
-    reason: `${lead} Check Devin Local: if the request is there and you want to run it, press Enter there; if not, clear or stop it there and press ${button} LLM Wiki with ${override} if Codebook still waits for it.`,
-    mayBeReplacedLater: true,
-  }
-}
-
 /**
  * Checks whether this Devin Desktop build registers its required Devin Local Wiki commands within a bounded wait so a stalled `getCommands(true)` lookup never blocks Generate, Update, or browser `/update` entry points.
  *
@@ -141,7 +99,8 @@ export function checkDevinWikiCommandsWithin(
     unavailableReason: (commands) =>
       devinWikiUnavailableReason(commands, options.runKind),
     formatListFailure: (outcome) => {
-      const failed = failureBeforePrefill(
+      const failed = failureBeforeDraft(
+        'Devin Local',
         'list editor commands',
         outcome,
         options.timeoutMs,
@@ -188,13 +147,19 @@ export function handWikiRequestToDevin(
     unavailableReason: (commands) =>
       devinWikiUnavailableReason(commands, options.runKind),
     failBeforeSend: (stepLabel, outcome) =>
-      failureBeforePrefill(
+      failureBeforeDraft(
+        'Devin Local',
         stepLabel,
         outcome,
         options.commandTimeoutMs,
         options.runKind,
       ),
     failAtSend: (outcome) =>
-      failureAtPrefill(outcome, options.commandTimeoutMs, options.runKind),
+      failureAtDraft(
+        'Devin Local',
+        outcome,
+        options.commandTimeoutMs,
+        options.runKind,
+      ),
   })
 }

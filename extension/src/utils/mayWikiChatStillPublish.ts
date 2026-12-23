@@ -44,6 +44,7 @@ function didWatchStopBeforeChat(
  * mayWikiChatStillPublish('vscode', 'cancelled', true, false)       // => false
  * mayWikiChatStillPublish('antigravity', 'cancelled', true, false)  // => true
  * mayWikiChatStillPublish('devin', 'cancelled', true, false)        // => true
+ * mayWikiChatStillPublish('claude', 'cancelled', true, false)       // => true
  * mayWikiChatStillPublish('cursor', 'timed-out', false, false)      // => false
  */
 export function mayWikiChatStillPublish(
@@ -53,7 +54,7 @@ export function mayWikiChatStillPublish(
   wasChatLeftAtWork: boolean,
 ): boolean {
   if (host === 'cursor') return false
-  // Closing a VS Code window closes Copilot Chat with it; Antigravity's Agent panel and Devin Local (`devin acp`) run out-of-process and can still publish after reload/close.
+  // Closing a VS Code window closes Copilot Chat with it; Antigravity's Agent panel and Devin Local (`devin acp`) run out-of-process and can still publish after reload/close, and Claude Code goes on with an interrupted step after a reload (its `claudeCode.continueAfterReload` setting, on by default).
   if (host === 'vscode' && isWindowClosing) return false
   return didWatchStopBeforeChat(endState, wasChatLeftAtWork)
 }

@@ -1,0 +1,347 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, realpath } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+
+import {
+  CLAUDE_VIEW_FOCUS_COMMAND,
+  LLM_WIKI_CLAUDE_OPEN_CHAT_FALLBACK_NOTICE,
+  LLM_WIKI_CLAUDE_WATCHING_MESSAGE,
+  LLM_WIKI_ROW_ACTIONS,
+} from '../constants'
+import { waitUntil } from '../runtimeSupport/utils/waitUntil'
+import type { WikiFreshness } from '../utils/inspectDeepWikiFreshness'
+import { thrownMessage } from '../utils/thrownMessage'
+
+import {
+  exists,
+  openProjectWithoutWiki,
+  publishGeneratedWiki,
+} from './utils/openProjectWithoutWiki'
+import { removeTestFolder } from './utils/removeTestFolder'
+import { openWikiUpdateWindow } from './utils/wikiUpdateWindow'
+
+const FAST = {
+  WIKI_UPDATE_WATCH_POLL_MS: 10,
+  WIKI_UPDATE_UNREADABLE_MANIFEST_GRACE_MS: 50,
+  WIKI_CHAT_SESSION_START_TIMEOUT_MS: 500,
+  LLM_WIKI_REFRESH_DEBOUNCE_MS: 20,
+} as const
+
+/** A published Wiki that matches its sources. */
+const CURRENT: WikiFreshness = {
+  status: 'current',
+  changedPaths: [],
+  addedPaths: [],
+}
+
+const GENERATE_COMMAND = 'codebook.generateDeepWiki'
+const CANCEL_COMMAND = 'codebook.cancelWikiRun'
+const CLAUDE_COMMAND = 'claude-vscode.sidebar.open'
+
+/** Opens a VS Code window on a project without a Wiki, with the Claude Code extension set up for Codebook beside Copilot Chat. */
+const openVsCodeWithBothChats = async (
+  context: TestContext,
+  options: NonNullable<Parameters<typeof openProjectWithoutWiki>[0]> = {},
+) => {
+  const project = await openProjectWithoutWiki({
+    claude: { version: '2.1.352' },
+    editorModels: [{ id: 'auto', name: 'Auto' }],
+    ...options,
+    constants: { ...FAST, ...options.constants },
+  })
+  context.after(() => project.close())
+  return project
+}
+
+// Value: protects=a learner who uses the Claude Code extension: Generate LLM Wiki reaches the chat they choose, once asked, and the choice stays; fails_when=the request goes to Copilot Chat, the question comes back at the next run, the confirmation names Copilot, the draft is said to be sent, or the watch misses the publish
+test('Generate LLM Wiki asks once which chat writes it, fills Claude Code’s prompt box, and reports the Wiki that Claude Code then publishes', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context, {
+    answerWikiChatQuestion: 'Claude Code',
+  })
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  await waitUntil(
+    () => project.llmWiki.message() === LLM_WIKI_CLAUDE_WATCHING_MESSAGE,
+    'the watch of Claude Code',
+    6_000,
+  )
+  const row = project.llmWiki.rows().find(({ id }) => id === 'run')
+  const marker = JSON.parse(await readFile(project.markerPath, 'utf8'))
+  project.setFreshness(CURRENT)
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+  await waitUntil(
+    () =>
+      project.notices.includes('LLM Wiki generated in .codebook/wiki.') &&
+      !project.llmWiki.message(),
+    'the generated Wiki',
+    6_000,
+  )
+  // Assert
+  assert.deepEqual(project.questions, ['Which chat writes the LLM Wiki?'])
+  assert.deepEqual(project.writtenSettings, ['wikiChat=claude-code'])
+  assert.match(
+    project.confirmationDetails[0] ?? '',
+    /Codebook opens a new Claude Code session in the side bar and prefills the generate request for this project \(your other sessions stay in the session history\)\. Press Enter in Claude Code to start it\. Keep Claude Code open: it asks you to approve its commands and uses your Claude plan\./,
+  )
+  assert.deepEqual(project.skillCalls, ['verify-claude'])
+  assert.deepEqual(
+    project.chatRequests.map(({ name, query }) => ({
+      name,
+      start: query.slice(0, 41),
+    })),
+    [
+      {
+        name: 'claude-vscode.sidebar.open',
+        start: '/codebook Generate the LLM Wiki for this ',
+      },
+    ],
+  )
+  assert.equal(
+    project.executedCommands.some((command) =>
+      command.startsWith('workbench.action.chat'),
+    ),
+    false,
+  )
+  assert.equal(row?.description, 'Ready in Claude Code · 0 min of 55')
+  // An earlier Codebook knows only `vscode` and `cursor`, and still honors the run.
+  assert.deepEqual(
+    { host: marker.host, editorHost: marker.editorHost },
+    { host: 'vscode', editorHost: 'claude' },
+  )
+})
+
+// Value: protects=the reader page's Update LLM Wiki for a learner who chose Claude Code earlier; fails_when=the page's button still goes to Copilot Chat, asks again, or its confirmation names another chat than the one that gets the draft
+test('Update LLM Wiki on the reader page goes to the chat kept in codebook.wikiChat, without a question', async (context) => {
+  // Arrange
+  const projectDirectory = await mkdtemp(join(tmpdir(), 'codebook-claude-'))
+  const projectRoot = await realpath(projectDirectory)
+  const outputDirectory = join(projectRoot, '.codebook', 'wiki')
+  await publishGeneratedWiki(outputDirectory, projectRoot)
+  const window = await openWikiUpdateWindow({
+    projectRoot,
+    claude: { version: '2.1.352' },
+    editorModels: [{ id: 'auto', name: 'Auto' }],
+    wikiChat: 'claude-code',
+    constants: FAST,
+  })
+  context.after(async () => {
+    await window.close()
+    await removeTestFolder(projectDirectory)
+  })
+  // Act
+  await window.clickUpdate()
+  await waitUntil(
+    () => window.chatRequests.length === 1,
+    'the draft in Claude Code',
+    6_000,
+  )
+  const whileWaiting = window.status()
+  window.setFreshness(CURRENT)
+  await publishGeneratedWiki(
+    outputDirectory,
+    projectRoot,
+    projectRoot,
+    '2936e41913729663cc99081e3224db89bb2d8e56',
+  )
+  await waitUntil(
+    () => window.status().state === 'succeeded',
+    'the update that Claude Code published',
+    6_000,
+  )
+  // Assert
+  assert.deepEqual(window.questions, [])
+  assert.match(
+    window.confirmationDetails[0] ?? '',
+    /prefills the update request for this project .* Press Enter in Claude Code to start it\.$/,
+  )
+  assert.equal(window.chatRequests[0]?.name, 'claude-vscode.sidebar.open')
+  assert.match(
+    window.chatRequests[0]?.query ?? '',
+    /^\/codebook Update LLM Wiki for this opened repository\./,
+  )
+  assert.equal(
+    whileWaiting.state === 'running' ? whileWaiting.host : undefined,
+    'claude',
+  )
+})
+
+// Value: protects=a learner who closes the question which chat writes the Wiki: nothing starts and nothing is remembered; fails_when=a dismissal counts as Copilot Chat, claims the marker or shows the confirmation
+test('closing the question which chat writes the LLM Wiki starts nothing', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context)
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  // Assert
+  assert.deepEqual(
+    {
+      questions: project.questions.length,
+      confirmations: project.confirmations,
+      chatRequests: project.chatRequests,
+      writtenSettings: project.writtenSettings,
+      hasMarker: await exists(project.markerPath),
+    },
+    {
+      questions: 1,
+      confirmations: [],
+      chatRequests: [],
+      writtenSettings: [],
+      hasMarker: false,
+    },
+  )
+})
+
+// Value: protects=VS Code learners without a Claude Code setup: no new question, Copilot Chat as before; fails_when=the question also comes where only one chat can take the request
+test('Generate LLM Wiki goes to Copilot Chat without a question while Claude Code is not set up for Codebook', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context, {
+    claude: { version: '2.1.352', isSkillInstalled: false },
+  })
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  // Assert
+  assert.deepEqual(project.questions, [])
+  assert.equal(project.chatRequests[0]?.name, 'workbench.action.chat.open')
+})
+
+// Value: protects=a learner without Copilot: both the generation and the reader's question reach Claude Code with no question about a chat that cannot answer, and the page claims no answer; fails_when=the question box opens VS Code's own chat, sends the question itself, or says it was answered
+test('in an editor without a model, Generate LLM Wiki and a question on the Wiki page go to Claude Code without asking which chat', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context, { editorModels: [] })
+  project.setFreshness(CURRENT)
+  await project.runCommand(GENERATE_COMMAND)
+  await publishGeneratedWiki(project.outputDirectory, project.projectRoot)
+  await waitUntil(
+    () => project.notices.includes('LLM Wiki generated in .codebook/wiki.'),
+    'the generated Wiki',
+    6_000,
+  )
+  await project.runCommand('codebook.openDeepWiki')
+  // Act
+  const answer = await project.askReaderQuestion('Where is the total computed?')
+  // Assert
+  assert.deepEqual(project.questions, [])
+  assert.deepEqual(answer, {
+    handoff:
+      'This editor exposes no model to the Wiki reader. Your question is ready in Claude Code. Send it there for a source-cited answer.',
+  })
+  assert.deepEqual(
+    project.chatRequests.map(({ name }) => name),
+    [CLAUDE_COMMAND, CLAUDE_COMMAND],
+  )
+  assert.match(
+    project.chatRequests[1]?.query ?? '',
+    /^\/codebook Answer this repository question .* Question: "Where is the total computed\?"$/,
+  )
+})
+
+// Value: protects=a learner whose Claude Code extension is too old to take a prompt: its side bar would open empty while Codebook waits 55 minutes; fails_when=the run starts anyway, or goes to Copilot Chat although the learner chose Claude Code
+test('with Claude Code chosen but too old to be filled, Generate LLM Wiki starts nothing and names the version and both ways out', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context, {
+    claude: { version: '2.1.329' },
+    wikiChat: 'claude-code',
+  })
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  // Assert
+  assert.deepEqual(project.errors, [
+    'Codebook did not start the LLM Wiki generation: Codebook can fill the prompt box of the Claude Code extension from its version 2.1.330 on, and this window has 2.1.329. Update that extension, or set codebook.wikiChat to copilot.',
+  ])
+  assert.deepEqual(project.chatRequests, [])
+  assert.equal(await exists(project.markerPath), false)
+})
+
+// Value: protects=a learner who stops the watch while the draft still waits in Claude Code: a late Enter can still publish, so the next press is held back and Open Chat shows Claude Code, not Copilot Chat; fails_when=the sentences name the VS Code chat, no reservation stays, or Open Chat opens the wrong chat
+test('after Stop watching, the LLM Wiki view waits for Claude Code, says how to stop it there, and Open Chat shows Claude Code', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context, {
+    wikiChat: 'claude-code',
+    missingEditorCommands: [CLAUDE_VIEW_FOCUS_COMMAND],
+  })
+  await project.runCommand(GENERATE_COMMAND)
+  await waitUntil(
+    () => project.llmWiki.message() === LLM_WIKI_CLAUDE_WATCHING_MESSAGE,
+    'the watch of Claude Code',
+    6_000,
+  )
+  // Act
+  await project.runCommand(CANCEL_COMMAND)
+  await waitUntil(
+    () => project.llmWiki.rows().some(({ id }) => id === 'reservation'),
+    'the reservation row',
+    6_000,
+  )
+  const row = project.llmWiki.rows().find(({ id }) => id === 'reservation')
+  await project.runCommand(LLM_WIKI_ROW_ACTIONS['open-chat'].command)
+  await project.runCommand(GENERATE_COMMAND)
+  // Assert
+  assert.equal(row?.label, 'Waiting for Claude Code')
+  assert.match(
+    row?.tooltip ?? '',
+    /in VS Code\. Open Chat focuses Claude Code; stop or clear the session there if you do not want it to publish\./,
+  )
+  assert.equal(project.executedCommands.at(-1), CLAUDE_VIEW_FOCUS_COMMAND)
+  assert.equal(
+    project.notices.includes(LLM_WIKI_CLAUDE_OPEN_CHAT_FALLBACK_NOTICE),
+    true,
+  )
+  assert.equal(
+    project.notices.some((notice) =>
+      notice.includes(
+        'Claude Code may still publish if the request is running or sent later;',
+      ),
+    ),
+    true,
+  )
+  assert.match(
+    project.errors[0] ?? '',
+    /Claude Code this window asked at .* Clear any unsent draft in Claude Code or stop the running session there, then choose Generate anyway in the editor’s notification\./,
+  )
+})
+
+// Value: protects=a learner whose settings.json cannot be written: the answer still starts the run, and the window does not ask at every press; fails_when=the failed write ends the start, or the same window asks again
+test('an answer that cannot be written to the settings still starts the run, and the same window does not ask again', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context, {
+    answerWikiChatQuestion: 'Claude Code',
+    refuseSettingWrite: true,
+    declineConfirmation: true,
+  })
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  await project.runCommand(GENERATE_COMMAND)
+  // Assert
+  assert.equal(project.questions.length, 1)
+  assert.equal(project.confirmations.length, 2)
+  assert.match(project.confirmationDetails[1] ?? '', /Claude Code/)
+})
+
+// Value: protects=a learner who edited Codebook's skill for Claude Code: the run would follow other instructions than Codebook's; fails_when=the draft is placed although the skill was refused, or the marker stays and holds back the next press
+test('a Claude Code skill that Codebook refuses to use ends the generation before anything is placed', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context, {
+    claude: {
+      version: '2.1.352',
+      verifySkill: async () => {
+        throw new Error('The Codebook skill for Claude Code was edited.')
+      },
+    },
+    wikiChat: 'claude-code',
+  })
+  // Act
+  const refusal = await project.runCommand(GENERATE_COMMAND).then(
+    () => 'started',
+    (error: unknown) => thrownMessage(error),
+  )
+  await waitUntil(
+    async () => !(await exists(project.markerPath)),
+    'the removal of the marker',
+    6_000,
+  )
+  // Assert
+  assert.equal(refusal, 'The Codebook skill for Claude Code was edited.')
+  assert.deepEqual(project.chatRequests, [])
+})

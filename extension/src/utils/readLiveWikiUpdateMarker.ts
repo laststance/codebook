@@ -28,9 +28,9 @@ const wikiUpdateMarkerSchema = z.object({
   /** Random id of the editor window's activation; two windows of one test process share a pid, never this. */
   windowId: z.string().min(1),
   host: z.enum(['vscode', 'cursor']),
-  /** Specific watched editor host when distinct from the backward-compatible `host` lifecycle value (Antigravity and Devin Desktop write `host: 'vscode'` beside `editorHost: 'antigravity' | 'devin'` so previous VS Code/Cursor versions still honor their live marker and reservation instead of discarding it as malformed). Absent in markers written by earlier versions and for VS Code/Cursor; unknown future values read as absent. */
+  /** Specific watched editor host when distinct from the backward-compatible `host` lifecycle value (Antigravity, Devin Desktop and the Claude Code chat of VS Code write `host: 'vscode'` beside `editorHost: 'antigravity' | 'devin' | 'claude'` so previous VS Code/Cursor versions still honor their live marker and reservation instead of discarding it as malformed). Absent in markers written by earlier versions and for VS Code/Cursor; unknown future values read as absent. */
   editorHost: z
-    .enum(['vscode', 'cursor', 'antigravity', 'devin'])
+    .enum(['vscode', 'cursor', 'antigravity', 'devin', 'claude'])
     .optional()
     .catch(undefined),
   /** When the run started (epoch milliseconds). */

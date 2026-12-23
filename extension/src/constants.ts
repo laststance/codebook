@@ -1827,6 +1827,9 @@ export const WIKI_ANTIGRAVITY_WATCH_TOOLTIP =
 /** The tooltip and accessible name of the watch's status bar entry in Devin Desktop, where Codebook prefills Devin Local and watches for the published Wiki. */
 export const WIKI_DEVIN_WATCH_TOOLTIP =
   'Watching Devin Local for the LLM Wiki. Press Enter in Devin Local if you have not sent the request yet. Stop watching stops Codebook’s watch, not Devin Local.'
+/** The tooltip and accessible name of the watch's status bar entry while the request is in the Claude Code extension's chat. */
+export const WIKI_CLAUDE_WATCH_TOOLTIP =
+  'Watching Claude Code for the LLM Wiki. Press Enter in Claude Code if you have not sent the request yet. Stop watching stops Codebook’s watch, not Claude Code.'
 /** The command a press on the watch's status bar entry runs: it stops the VS Code watch this window shows, not the chat. Registered at activation and not contributed to the Command Palette: the entry is its one way in. */
 export const WIKI_CHAT_WATCH_CANCEL_COMMAND = 'codebook.cancelWikiChatWatch'
 /** The identifier of the watch's status bar entry, under which the editor keeps whether the learner hid it. */
@@ -1877,6 +1880,15 @@ export const WIKI_DEVIN_PANEL_BUSY_SENTENCE =
 /** What Codebook says when a prior Devin Local command timed out or was stopped yet its `executeCommand` promise has still not settled; the guard stays held so a late draft cannot interleave, and retrying alone cannot recover a stalled command. */
 export const WIKI_DEVIN_PANEL_STALLED_SENTENCE =
   'An earlier Codebook request to Devin Local has not finished responding. Check Devin Local and reload this window (Developer: Reload Window) before trying again.'
+/** What Codebook says when a Wiki run and a Wiki question reach the Claude Code extension at the same moment; the second is refused before it touches the prompt box. */
+export const WIKI_CLAUDE_PANEL_BUSY_SENTENCE =
+  'Claude Code is receiving another Codebook request right now. Wait a moment and try again.'
+/** What Codebook says while an earlier command to the Claude Code extension timed out or was stopped and still has not settled, so a late draft cannot replace a newer one. */
+export const WIKI_CLAUDE_PANEL_STALLED_SENTENCE =
+  'An earlier Codebook request to Claude Code has not finished responding. Check Claude Code and reload this window (Developer: Reload Window) before trying again.'
+/** Notice shown when the Claude Code extension's side bar cannot be opened by Open Chat of the LLM Wiki view. */
+export const LLM_WIKI_CLAUDE_OPEN_CHAT_FALLBACK_NOTICE =
+  'Codebook could not open Claude Code automatically. Open it from its icon to check the prepared LLM Wiki request.'
 /** Notice shown when Devin Desktop's `windsurf.cascadePanel.focus` command is absent or throws when clicking Open Chat in the LLM Wiki view. */
 export const LLM_WIKI_DEVIN_OPEN_CHAT_FALLBACK_NOTICE =
   'Codebook could not focus Devin Local automatically. Open Devin Local manually to check the prepared LLM Wiki draft.'
@@ -1949,6 +1961,14 @@ export const ANTIGRAVITY_PANEL_FOCUS_COMMAND = 'antigravity.panel.focus'
 /** Devin Desktop's built-in command that opens Devin Local if closed and starts a fresh conversation (passing `false` skips attaching the active editor selection). */
 export const DEVIN_NEW_CONVERSATION_COMMAND =
   'devin.prioritized.chat.openNewConversation'
+/** The Claude Code extension's command that opens its side bar; with `{ prompt }` it fills the prompt box of a new session and leaves the learner's preferred location alone (documented at https://code.claude.com/docs/en/vs-code-settings). */
+export const CLAUDE_SIDE_BAR_OPEN_COMMAND = 'claude-vscode.sidebar.open'
+/** The first version of the Claude Code extension whose {@link CLAUDE_SIDE_BAR_OPEN_COMMAND} takes a prompt. */
+export const CLAUDE_PROMPT_MIN_VERSION = '2.1.330'
+/** The editor's own command that focuses the Claude Code view of the secondary side bar, used by Open Chat of the LLM Wiki view; {@link CLAUDE_SIDE_BAR_OPEN_COMMAND} without a prompt would also change the learner's `claudeCode.preferredLocation`. */
+export const CLAUDE_VIEW_FOCUS_COMMAND = 'claudeVSCodeSidebarSecondary.focus'
+/** The key below `codebook` of the setting that names the VS Code chat for LLM Wiki requests ({@link createWikiChatChoice}). */
+export const WIKI_CHAT_SETTING_KEY = 'wikiChat'
 /** Devin Desktop's built-in command that inserts plain text into the focused Devin Local composer when invoked with 1 argument (`query`, no label). */
 export const DEVIN_SEND_TEXT_TO_CHAT_COMMAND = 'devin.sendTextToChat'
 /** Devin Desktop's built-in command that focuses Devin Local without toggling the sidebar closed when already open, used by the LLM Wiki view's Open Chat action in Devin Desktop. */
@@ -2002,6 +2022,15 @@ export const LLM_WIKI_DEVIN_WATCHING_MESSAGE =
 /** The LLM Wiki view's wrapping message in Devin Desktop while only a stopped watch's reservation stands: Codebook no longer watches, and Devin Local may still publish if the session is running or sent later. */
 export const LLM_WIKI_DEVIN_RESERVATION_MESSAGE =
   'Codebook stopped watching Devin Local, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Devin Local.'
+/** The message above the LLM Wiki tree while Codebook opens Claude Code and places the request, before it is safe to ask the learner to press Enter. */
+export const LLM_WIKI_CLAUDE_OPENING_MESSAGE =
+  'Preparing the LLM Wiki request in Claude Code…'
+/** The message above the LLM Wiki tree while a run is watched whose request waits in Claude Code's prompt box or runs there. */
+export const LLM_WIKI_CLAUDE_WATCHING_MESSAGE =
+  'Codebook placed the request in Claude Code — press Enter there if it is still a draft. Stop watching ends Codebook’s watch, not Claude Code.'
+/** The LLM Wiki view's wrapping message while only the reservation of a stopped watch of Claude Code stands. */
+export const LLM_WIKI_CLAUDE_RESERVATION_MESSAGE =
+  'Codebook stopped watching Claude Code, which may still publish this Wiki if the request is running or sent later. To stop it, stop or clear the request in Claude Code.'
 /** The command of the LLM Wiki view's title bar Refresh action. */
 export const REFRESH_LLM_WIKI_COMMAND = 'codebook.refreshLlmWiki'
 /** The command that a click on the view's attention or last-attempt row runs: it shows the row's full sentence, with Copy details. */

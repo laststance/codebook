@@ -169,6 +169,11 @@ export type HeldUpdateStep =
  * @param options.realFreshnessCheck - Runs the real freshness check against the project on disk instead of answering what `setFreshness` was given.
  * @param options.cursorSkill - Stands in for the managed Cursor skill a generation readies ({@link verifyManagedCursorSkill}, {@link deployCursorSkill}): each resolves without touching the learner's home unless the test says otherwise; `skillCalls` records which ran.
  * @param options.answerConfirmation - Answers a modal confirmation with the button the test chooses: it gets the confirmation's title and its buttons; the first button is chosen when omitted, none with `declineConfirmation`.
+ * @param options.claude - Puts the Claude Code extension of this version into the window, with Codebook's skill set up for it unless `isSkillInstalled` is `false`; `verifySkill` stands in for the check of that skill.
+ * @param options.wikiChat - The value of `codebook.wikiChat`; `ask`, its default, when omitted.
+ * @param options.answerWikiChatQuestion - The label the learner picks when asked which chat writes the LLM Wiki; dismissed when omitted.
+ * @param options.refuseSettingWrite - Makes every write of a setting fail, as a broken settings file does.
+ * @param options.editorModels - The models `vscode.lm` lists; an editor without `vscode.lm` when omitted.
  * @returns What the window showed (chat requests, every editor command the extension ran in order (`executedCommands`: its name, and for the chat request the name followed by " with the update request"), notifications by severity, the buttons each notification offered, confirmations with their detail text, progress titles, the text of every status bar entry it showed (`statusBarTexts`) and of those on screen now (`visibleStatusBarTexts`)), how often its looks read the watch stamp (`stampReads` counts the reads that began, `stampReadsDone` those that returned, so a test can wait for a look instead of for an amount of time) and listed the candidates, how often a start's claim on the marker answered (`markerClaims`), each change of its own update marker with what it answered (`markerChanges`), the two update entries, the state snapshot, `openWorkspace` (makes the window answer another folder as its opened project from then on), `hold` (keeps one awaited step of the next start open until `release()`, so a test can close the window in the middle of it) `openDocument`, `openTerminal` and `runTerminalCommand` (what the editor reports when a file is opened, by the chat or by the learner, a terminal opens or a command starts there), `signListenerCount` (how many listeners for these events the extension holds) and `close`.
  *
  * @example
@@ -183,6 +188,15 @@ export async function openWikiUpdateWindow(options: {
   projectRoot: string
   outputSetting?: string
   cursor?: boolean
+  claude?: {
+    version: string
+    isSkillInstalled?: boolean
+    verifySkill?: () => Promise<unknown>
+  }
+  wikiChat?: string
+  answerWikiChatQuestion?: string
+  refuseSettingWrite?: boolean
+  editorModels?: Array<{ id: string; name: string }>
   editorEnv?: { appName?: string; uriScheme?: string }
   remoteName?: string
   chatFails?: boolean | string
@@ -304,6 +318,10 @@ export async function openWikiUpdateWindow(options: {
   watchedPatterns(): Array<{ base: string; pattern: string }>
   /** What the extension copied to the clipboard. */
   clipboard: string[]
+  /** The titles of the questions the window asked in a quick pick. */
+  questions: string[]
+  /** Every setting the extension wrote, as `<key>=<value>`. */
+  writtenSettings: string[]
   /** Changes whether the editor trusts the folder; trust is granted during a session, never revoked. */
   grantTrust(): void
   /** Closes the folder: the window has none from now on. */
@@ -433,6 +451,9 @@ export async function openWikiUpdateWindow(options: {
   const commands = new Map<string, (...args: unknown[]) => Promise<void>>()
   const fileWatching = createFakeFileWatching()
   const clipboard: string[] = []
+  const questions: string[] = []
+  const writtenSettings: string[] = []
+  let wikiChatSetting = options.wikiChat ?? 'ask'
   const contextKeys: Record<string, unknown> = {}
   const configurationListeners: Array<
     (event: { affectsConfiguration: (id: string) => boolean }) => void
@@ -620,6 +641,7 @@ export async function openWikiUpdateWindow(options: {
               'workbench.action.chat.newChat',
               'workbench.action.chat.cancel',
               'workbench.action.chat.removeAllPendingRequests',
+              ...(options.claude ? ['claude-vscode.sidebar.open'] : []),
             ]
             if (isAntigravity)
               defaultCommands = [
@@ -687,6 +709,14 @@ export async function openWikiUpdateWindow(options: {
                 typeof argument === 'string'
               )
                 chatRequests.push({ name, query: argument })
+              // The Claude Code extension fills its prompt box with the prompt it is given and sends nothing.
+              if (
+                name === 'claude-vscode.sidebar.open' &&
+                typeof argument === 'object' &&
+                argument !== null &&
+                'prompt' in argument
+              )
+                chatRequests.push({ name, query: String(argument.prompt) })
               return result
             }
             await passHold('chat-open')
@@ -698,7 +728,16 @@ export async function openWikiUpdateWindow(options: {
           },
         },
         workspace: {
-          getConfiguration: () => ({ get: () => outputSetting }),
+          getConfiguration: () => ({
+            get: (key: string) =>
+              key === 'wikiChat' ? wikiChatSetting : outputSetting,
+            update: async (key: string, value: string): Promise<void> => {
+              if (options.refuseSettingWrite)
+                throw new Error('Unable to write into user settings.')
+              writtenSettings.push(`${key}=${value}`)
+              if (key === 'wikiChat') wikiChatSetting = value
+            },
+          }),
           onDidChangeWorkspaceFolders: (listener: () => void) =>
             listenTo(workspaceFolderListeners, listener),
           onDidChangeConfiguration: (
@@ -756,6 +795,20 @@ export async function openWikiUpdateWindow(options: {
             readonly collapsibleState?: number,
           ) {}
         },
+        ConfigurationTarget: { Global: 1 },
+        ...(options.editorModels
+          ? { lm: { selectChatModels: async () => options.editorModels } }
+          : {}),
+        extensions: {
+          getExtension: (id: string) =>
+            id === 'anthropic.claude-code' && options.claude
+              ? {
+                  extensionPath: '/claude-code',
+                  packageJSON: { version: options.claude.version },
+                }
+              : undefined,
+          onDidChange: () => ({ dispose(): void {} }),
+        },
         ThemeIcon: class {
           constructor(readonly id: string) {}
         },
@@ -783,6 +836,15 @@ export async function openWikiUpdateWindow(options: {
           },
           showInformationMessage: (message: string, ...actions: string[]) =>
             showNotification(notices, message, actions),
+          showQuickPick: async (
+            items: ReadonlyArray<{ label: string }>,
+            pickOptions?: { title?: string },
+          ) => {
+            questions.push(pickOptions?.title ?? '')
+            return items.find(
+              ({ label }) => label === options.answerWikiChatQuestion,
+            )
+          },
           // A modal warning is the confirmation of the browser link; a plain one is a notification.
           showWarningMessage: (
             message: string,
@@ -894,6 +956,13 @@ export async function openWikiUpdateWindow(options: {
           skillCalls.push('remove')
           await options.cursorSkill?.remove?.()
           return { status: 'removed' }
+        },
+        hasInstalledClaudeSkill: async () =>
+          options.claude !== undefined &&
+          options.claude.isSkillInstalled !== false,
+        verifyManagedClaudeSkill: async () => {
+          skillCalls.push('verify-claude')
+          return options.claude?.verifySkill?.()
         },
         hasInstalledDevinSkill: async () => {
           skillCalls.push('has-installed-devin')
@@ -1277,6 +1346,8 @@ export async function openWikiUpdateWindow(options: {
     watchedPatterns: () =>
       fileWatching.watched.map(({ base, pattern }) => ({ base, pattern })),
     clipboard,
+    questions,
+    writtenSettings,
     grantTrust(): void {
       isTrusted = true
       for (const listener of [...trustListeners]) listener()
