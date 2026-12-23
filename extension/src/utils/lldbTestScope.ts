@@ -15,6 +15,13 @@ import {
 } from './lldbBreakpointTables'
 import { type LldbGateStop, movesProgram } from './lldbSessionGate'
 
+/** A request of the editor that waits while a stop is judged, with the pause it was made at: the program can stand elsewhere once it is taken. */
+export type HeldLldbRequest = {
+  readonly request: DebugProtocol.Request
+  /** What {@link LldbSessionGate.currentPause} gave when the request came. */
+  readonly madeAt: number | undefined
+}
+
 /** What {@link LldbTestScope} acts through; {@link InlineLldbDebugAdapter} supplies it. */
 type LldbTestScopePort = {
   readonly stops: readonly LldbGateStop[]
@@ -23,10 +30,12 @@ type LldbTestScopePort = {
   send(request: DebugProtocol.Request): void
   /** Hands a message of `lldb-dap` to the gate, the owner and the editor. */
   deliver(message: DebugProtocol.ProtocolMessage): void
-  /** Takes a request of the editor that was held back, as if it arrived now. */
-  takeRequest(request: DebugProtocol.Request): void
-  /** Whether a pause the editor was told of stands ({@link LldbSessionGate.isPaused}). */
-  isPaused(): boolean
+  /** Takes a request of the editor that was held back, or refuses it when it was made for a pause that is over. */
+  takeHeldRequest(held: HeldLldbRequest): void
+  /** The pause the editor knows now ({@link LldbSessionGate.currentPause}). */
+  currentPause(): number | undefined
+  /** Whether the program is Codebook's to resume from a stop nobody asked for ({@link LldbSessionGate.mayPassUnseenStop}). */
+  mayPassUnseenStop(): boolean
   /** The declared stops are withdrawn: the program may be let go. */
   onWithdrawn(): void
   /** The program reached the test's body; `functionName` is the body's name in the debugger. */
@@ -90,8 +99,9 @@ function withoutHits(event: DebugProtocol.Event): DebugProtocol.Event {
  * Why it exists: a Swift program that holds its own tests has no common way to choose one, so every test runs and another one can reach a declared line first, later or at the same time. A pause there would be explained as the declared test's.
  * It stands between `lldb-dap` and the session's gate ({@link LldbSessionGate}). The gate first sees every stop bound; the scope then withdraws the declared ones, lets the program run, reads which function it pauses in at the test's first statement, arms the stops and continues.
  *
- * Two things here have more than one owner, and each has one place that decides:
- * - **Who may resume the program.** `lldb-dap` reports one stop of the process with one event for each thread, and one `continue` resumes them all. So the threads of a stop are judged together ({@link LldbTestScope.judge}), in whatever order they were reported, and Codebook resumes only a stop of which nothing is anyone else's: no thread's stop is shown, the gate holds no pause, and the learner is not stepping. Else the program stays stopped and the editor shows it.
+ * Three things here have more than one owner, and each has one place that decides:
+ * - **Who may resume the program.** `lldb-dap` reports one stop of the process with one event for each thread, and one `continue` resumes them all. So the threads of a stop are judged together ({@link LldbTestScope.judge}), in whatever order they were reported, and Codebook resumes only a stop of which nothing is anyone else's: no thread's stop is shown, and the gate, which follows the learner's pauses and steps for the whole session, lets it. Else the program stays stopped and the editor shows it.
+ * - **Which pause a request of the editor belongs to.** One that waits while a stop is judged keeps the pause it was made at ({@link HeldLldbRequest}); the gate refuses it when the program stands elsewhere by then.
  * - **What a file's breakpoint table holds.** {@link LldbBreakpointTables} is its one writer.
  *
  * Created by {@link InlineLldbDebugAdapter} for a launch with a test entry; a launch without one has no scope.
@@ -111,12 +121,10 @@ export class LldbTestScope {
   private body?: TestBody
   private readonly tables: LldbBreakpointTables
   private unattributedHits = 0
-  /** Whether the learner's step is under way: the next stop is where it ended. */
-  private isStepping = false
   /** Whether a stop is being judged; what `lldb-dap` sends meanwhile waits in {@link LldbTestScope.waitingMessages}. */
   private isJudging = false
   private waitingMessages: DebugProtocol.ProtocolMessage[] = []
-  private heldRequests: DebugProtocol.Request[] = []
+  private heldRequests: HeldLldbRequest[] = []
   private nextSeq = LLDB_TEST_SCOPE_FIRST_REQUEST_SEQ
   private readonly unanswered = new Map<
     number,
@@ -134,7 +142,7 @@ export class LldbTestScope {
   }
 
   /**
-   * Holds back a request that would move the program while a stop is judged, so nothing resumes it under the judgement; it is taken again right after.
+   * Holds back a request that would move the program while a stop is judged, so nothing resumes it under the judgement; it is taken, or refused, right after.
    * Called by {@link InlineLldbDebugAdapter} before anything else sees the request.
    * @param request - The editor's request.
    * @returns Whether the request was held back.
@@ -146,7 +154,7 @@ export class LldbTestScope {
       !(movesProgram(command) || HELD_REQUESTS.has(command))
     )
       return false
-    this.heldRequests.push(request)
+    this.heldRequests.push({ request, madeAt: this.port.currentPause() })
     return true
   }
 
@@ -157,8 +165,6 @@ export class LldbTestScope {
    * @returns The request to write; a `setBreakpoints` of a stop's file without the stops that are withdrawn.
    */
   admitRequest(request: DebugProtocol.Request): DebugProtocol.Request {
-    if (movesProgram(request.command))
-      this.isStepping = request.command !== 'continue'
     return this.tables.take(request)
   }
 
@@ -252,12 +258,9 @@ export class LldbTestScope {
     // In order, so the gate knows of a resume before it hears of the stop after it.
     for (const message of [first, ...this.waitingMessages.splice(0)])
       if (!passed.has(message)) this.port.deliver(message)
-    const isShown = passed.size < count
-    const wasStepping = this.isStepping
-    this.isStepping = false
-    if (isShown) return
+    if (passed.size < count) return
     // A pause stands in the editor, or the learner's step ended here: the program is not Codebook's to resume.
-    if (wasStepping || this.port.isPaused()) {
+    if (!this.port.mayPassUnseenStop()) {
       this.port.deliver(withoutHits(first))
       return
     }
@@ -270,9 +273,12 @@ export class LldbTestScope {
     for (const message of this.waitingMessages.splice(0))
       if (this.isJudging) this.waitingMessages.push(message)
       else this.pass(message)
-    if (this.isJudging) return
-    for (const request of this.heldRequests.splice(0))
-      this.port.takeRequest(request)
+    // A request can be answered at once and begin the next judgement; the ones after it go on waiting, each with the pause it was made at.
+    while (!this.isJudging) {
+      const held = this.heldRequests.shift()
+      if (!held) return
+      this.port.takeHeldRequest(held)
+    }
   }
 
   /** Reads a stop at the launch's breakpoints; `undefined` for any other pause (a step, a signal, the learner's Pause or breakpoint). */

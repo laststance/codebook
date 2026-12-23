@@ -44,6 +44,14 @@ export type UnboundLldbStop = {
   readonly boundLine?: number
 }
 
+/**
+ * What brought the program to a stop:
+ * - `run`: its start, or a `continue` of Codebook
+ * - `learners-continue`: the learner let it run
+ * - `learners-step`: a step, a jump or a Debug Console command of the learner, whose own move ended here, whatever breakpoint stands there
+ */
+export type LldbStopCause = 'run' | 'learners-continue' | 'learners-step'
+
 /** What the gate tells the adapter's owner, synchronously and in the order of the messages that caused it. */
 export type LldbGateNotice =
   | {
@@ -57,6 +65,7 @@ export type LldbGateNotice =
       hitsOtherBreakpoint: boolean
       /** Whether the stop is one more thread of a process stop already reported, or cannot be told from one: Codebook resumes none of it. */
       sharedStop: boolean
+      reachedBy: LldbStopCause
     }
   | { kind: 'resumed' }
   | { kind: 'taken'; generation: number }
@@ -131,6 +140,10 @@ const MOVING_REQUESTS = new Set([
 export function movesProgram(command: string): boolean {
   return MOVING_REQUESTS.has(command)
 }
+
+/** The answer to a request that waited while a stop was judged and that belonged to another state of the program than the one it would now act on. */
+const HELD_REQUEST_REFUSAL =
+  'Codebook did not pass this request to the debugger: the program paused or went on after you made it, so it would act on another place than the one you saw. Make it again if you still want it.'
 
 /** Requests that end the session: the debuggee is killed or detached, so nothing is resumed through it any more. */
 const ENDING_REQUESTS = new Set(['disconnect', 'terminate'])
@@ -276,6 +289,11 @@ export class LldbSessionGate {
   private readonly stopOfBreakpointId = new Map<number, number>()
   /** Stops whose breakpoint an answered request no longer carried: they take no new id. */
   private readonly withdrawnStops = new Set<number>()
+  /** The learner's requests that moved the program since the last stop the editor heard of, by seq; one that `lldb-dap` refused is not among them. */
+  private readonly learnersMoves = new Map<
+    number,
+    Exclude<LldbStopCause, 'run'>
+  >()
 
   /**
    * @param stops - The declared stops.
@@ -293,7 +311,7 @@ export class LldbSessionGate {
 
   /**
    * Takes one editor request before it is forwarded: Codebook's `continue` is let through only for the pause it names, a request that may move execution reserves the pause until it is answered, an ending request ends it, a Debug Console command gives the pause to the learner, and a `setBreakpoints` of a declared stop's file is kept.
-   * The learner's requests are never refused.
+   * The learner's requests are never refused here; one that waited while a stop was judged can be, before it comes ({@link LldbSessionGate.refusalOfHeld}).
    * @param request - The editor's request.
    * @returns What to forward (Codebook's argument stripped) or refuse, and the notices for the owner.
    */
@@ -308,6 +326,7 @@ export class LldbSessionGate {
     if (codebookScopeFrame)
       return this.admitCodebookScopeRead(request, codebookScopeFrame)
     const notices: LldbGateNotice[] = []
+    this.followLearnersMove(request)
     if (movesProgram(request.command)) this.reserveFor(request.seq)
     else if (ENDING_REQUESTS.has(request.command)) this.endDebuggee(notices)
     else if (request.command === 'evaluate')
@@ -352,13 +371,50 @@ export class LldbSessionGate {
   }
 
   /**
-   * Says whether a pause the editor was told of stands, whoever it belongs to.
-   * Called through {@link InlineLldbDebugAdapter} by {@link LldbTestScope} before it lets the program go on past a stop it showed nobody.
-   * @returns `true` from a `stopped` that passed the gate until something resumed the program.
-   * @example gate.isPaused() // => false once lldb-dap answered the learner's `continue`
+   * Says whether a stop nobody was told of may be passed: no pause the editor knows stands, whoever it belongs to, and no move of the learner is under way that may have ended there.
+   * Called through {@link InlineLldbDebugAdapter} by {@link LldbTestScope} right before it lets the program go on.
+   * @returns `false` from a `stopped` that passed the gate until something resumed the program, and from the learner's step until a stop shows its end.
+   * @example gate.mayPassUnseenStop() // => false while the learner's `next` runs
    */
-  isPaused(): boolean {
+  mayPassUnseenStop(): boolean {
+    return (
+      this.debuggee.kind !== 'paused' && this.stopCause() !== 'learners-step'
+    )
+  }
+
+  /**
+   * Gives the pause the editor knows now, for a request that has to wait before the gate takes it ({@link LldbSessionGate.refusalOfHeld}).
+   * Called through {@link InlineLldbDebugAdapter} by {@link LldbTestScope} when it holds a request back.
+   * @returns The pause's generation, or `undefined` while the program runs or is over.
+   * @example gate.currentPause() // => 2 at the second pause
+   */
+  currentPause(): number | undefined {
     return this.debuggee.kind === 'paused'
+      ? this.debuggee.generation
+      : undefined
+  }
+
+  /**
+   * Says why a request of the editor that waited may not go on: it was made for one state of the program, and would act on another.
+   * A request that moves the program goes on only at the very pause it was made at, while nothing else moves it from there. A command of the Debug Console or a value read goes on while the program is where it was when it was made. A `pause` asks for any stop, so it always goes on; Codebook's own `continue` names its pause, which {@link LldbSessionGate.admitRequest} checks.
+   * Called by {@link InlineLldbDebugAdapter} for each request {@link LldbTestScope} held back, before anything else sees it.
+   * @param request - The request.
+   * @param madeAt - What {@link LldbSessionGate.currentPause} gave when it came.
+   * @returns The sentence the editor shows, or `undefined` for a request that goes on.
+   * @example gate.refusalOfHeld({ seq: 9, type: 'request', command: 'continue' }, undefined) // => 'Codebook did not pass this request …': there was no pause to continue
+   */
+  refusalOfHeld(
+    request: DebugProtocol.Request,
+    madeAt: number | undefined,
+  ): string | undefined {
+    if (request.command === 'pause' || codebookContinueOf(request))
+      return undefined
+    const pause = this.debuggee
+    const isWhereItWas =
+      pause.kind === 'paused'
+        ? pause.generation === madeAt && pause.movingBy.size === 0
+        : madeAt === undefined && !movesProgram(request.command)
+    return isWhereItWas ? undefined : HELD_REQUEST_REFUSAL
   }
 
   /**
@@ -534,6 +590,23 @@ export class LldbSessionGate {
       : undefined
   }
 
+  /** Follows what the learner does to the program: they let it run, or they step or jump, which a Debug Console command can do too. */
+  private followLearnersMove(request: DebugProtocol.Request): void {
+    const isConsoleCommand =
+      request.command === 'evaluate' &&
+      (request.arguments as DebugProtocol.EvaluateArguments | undefined)
+        ?.context === 'repl'
+    if (request.command === 'continue')
+      this.learnersMoves.set(request.seq, 'learners-continue')
+    else if (isConsoleCommand || movesProgram(request.command))
+      this.learnersMoves.set(request.seq, 'learners-step')
+  }
+
+  /** What the next stop, or the one reported now, is reached by: the learner's last move, since a `continue` ends what was asked before it. */
+  private stopCause(): LldbStopCause {
+    return [...this.learnersMoves.values()].at(-1) ?? 'run'
+  }
+
   /** A request that may move execution reserves the current pause until it is answered: Codebook resumes nothing meanwhile, and the pause stays current if `lldb-dap` refuses the request. */
   private reserveFor(seq: number): void {
     if (this.debuggee.kind === 'paused') this.debuggee.movingBy.add(seq)
@@ -581,6 +654,7 @@ export class LldbSessionGate {
     const notices: LldbGateNotice[] = []
     if (this.unansweredSetBreakpoints.delete(response.request_seq))
       notices.push(...this.keepAnswer(response))
+    if (!response.success) this.learnersMoves.delete(response.request_seq)
     notices.push(...this.settleMove(response))
     if (this.pendingCodebookContinue?.seq === response.request_seq)
       notices.push(
@@ -625,6 +699,8 @@ export class LldbSessionGate {
         ? this.settleCodebookContinue('resumed')
         : []
     const sharedStop = this.isSharedStop(threadId)
+    const reachedBy = this.stopCause()
+    this.learnersMoves.clear()
     this.generation += 1
     this.debuggee = {
       kind: 'paused',
@@ -635,7 +711,15 @@ export class LldbSessionGate {
       activeScopesFrameId: undefined,
       frameChangedScopeReads: new Set(),
     }
-    notices.push(this.pausedNotice(body, threadId, sharedStop))
+    notices.push({
+      ...this.hitsOf(body),
+      kind: 'paused',
+      generation: this.generation,
+      threadId,
+      reason: body?.reason,
+      sharedStop,
+      reachedBy,
+    })
     return notices
   }
 
@@ -649,33 +733,23 @@ export class LldbSessionGate {
     return previous.kind === 'paused' && previous.threadId !== threadId
   }
 
-  /** The `paused` notice of a stop: which declared stops its breakpoints are, and whether it names one that is no stop's. */
-  private pausedNotice(
-    body: DebugProtocol.StoppedEvent['body'] | undefined,
-    threadId: number | undefined,
-    sharedStop: boolean,
-  ): LldbGateNotice {
+  /** What a stop's breakpoints are: which declared stops', and whether one is no stop's. */
+  private hitsOf(body: DebugProtocol.StoppedEvent['body'] | undefined): {
+    hitStops: number[]
+    hitsOtherBreakpoint: boolean
+  } {
     const hitIds = Array.isArray(body?.hitBreakpointIds)
       ? body.hitBreakpointIds
       : []
-    const hitStops = [
-      ...new Set(
-        hitIds.flatMap((id) => {
-          const stopIndex = this.stopOfBreakpointId.get(id)
-          return stopIndex === undefined ? [] : [stopIndex]
-        }),
-      ),
-    ]
+    const hitStops = hitIds.flatMap((id) => {
+      const stopIndex = this.stopOfBreakpointId.get(id)
+      return stopIndex === undefined ? [] : [stopIndex]
+    })
     return {
-      kind: 'paused',
-      generation: this.generation,
-      threadId,
-      reason: body?.reason,
-      hitStops,
+      hitStops: [...new Set(hitStops)],
       hitsOtherBreakpoint: hitIds.some(
         (id) => !this.stopOfBreakpointId.has(id),
       ),
-      sharedStop,
     }
   }
 

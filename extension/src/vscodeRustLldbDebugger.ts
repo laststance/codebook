@@ -46,6 +46,7 @@ import {
   CODEBOOK_SCOPE_FRAME_ARGUMENT,
   type CodebookContinueOutcome,
   type LldbGateNotice,
+  type LldbStopCause,
   type UnboundLldbStop,
 } from './utils/lldbSessionGate'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
@@ -204,6 +205,10 @@ type PausedNotice = Extract<LldbGateNotice, { kind: 'paused' }>
 /** Why a pause on more than one thread at once is the learner's. */
 const SHARED_STOP_REASON =
   "The test stopped on more than one thread at once; the pause is the learner's, and Codebook does not resume it."
+
+/** Why a pause at a stop Codebook already captured is the learner's when they moved the program there themselves. */
+const LEARNERS_MOVE_REASON =
+  "The learner's own step or Debug Console command ended here; the pause is theirs, and Codebook does not resume it."
 
 /** Why a declared stop's pause becomes the learner's after a Debug Console command ran at it. */
 const DEBUG_CONSOLE_TAKES_PAUSE =
@@ -889,12 +894,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         const stop = this.bindings.find(
           (binding) => binding.stop.index === stopIndex,
         )?.stop
-        return (
-          stop !== undefined &&
-          this.learnerBreakpointsOn(stop.line).some((path) =>
-            isSameExistingFile(path, stop.realPath),
-          )
-        )
+        return stop !== undefined && this.hasLearnerBreakpointOn(stop)
       },
     }
   }
@@ -1375,6 +1375,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
   ): void {
     switch (notice.kind) {
       case 'paused':
+        this.recordStopCause(notice)
         this.queuePause(notice)
         return
       case 'resumed':
@@ -1468,6 +1469,47 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       (body.category === 'stdout' || body.category === 'stderr')
     )
       this.launchInput?.onOutput(body.output, body.category)
+  }
+
+  /**
+   * Writes into the shared ledger whose stop the editor is about to hear of, before it does: the editor opens the paused file while the stop's values are still read, and asks then who gets the keyboard. A declared stop is Codebook's when the start of the run or a continue of Codebook reached it, first or later; one the learner continued or stepped to is theirs. A captured stop that is hit again and passed at once is Codebook's leftover, so it moves no keyboard.
+   * Called for each `paused` notice, in the same turn as the message. A pause that turns out to be the learner's is corrected where it is published ({@link VscodeRustLldbDebugger.publishLearnerPause}); nothing later makes a stop Codebook's.
+   * @param pause - The gate's notice.
+   */
+  private recordStopCause(pause: PausedNotice): void {
+    const claimed = this.claimed ?? this.registration?.getClaimed()
+    if (!claimed) return
+    const hits = this.hitBindingsOf(pause)
+    const isRunsStop =
+      pause.reason === 'breakpoint' &&
+      !pause.sharedStop &&
+      !pause.hitsOtherBreakpoint &&
+      hits.length > 0 &&
+      !hits.some(({ stop }) => this.hasLearnerBreakpointOn(stop))
+    // A leftover is Codebook's to pass, whoever let the program run into it.
+    const codebooksCauses: readonly LldbStopCause[] = hits.every(
+      ({ consumed }) => consumed,
+    )
+      ? ['run', 'learners-continue']
+      : ['run']
+    codebookStopLedger.recordStop(
+      claimed.sessionId,
+      isRunsStop && codebooksCauses.includes(pause.reachedBy),
+    )
+  }
+
+  /** The run's stops a pause names; the hidden first statement of a test is none. */
+  private hitBindingsOf(pause: PausedNotice): OwnedRustStopBinding[] {
+    return this.bindings.filter(
+      (item) => !item.isTestEntry && pause.hitStops.includes(item.stop.index),
+    )
+  }
+
+  /** Whether the learner has an enabled breakpoint of their own on a stop's line, by the file system's own identity of its file. */
+  private hasLearnerBreakpointOn({ line, realPath }: CheckedRustStop): boolean {
+    return this.learnerBreakpointsOn(line).some((path) =>
+      isSameExistingFile(path, realPath),
+    )
   }
 
   /** Queues a pause the adapter reported behind the one being handled, so pauses are attributed in order; a stop without a thread names no pause Codebook could follow or resume. */
@@ -1619,9 +1661,7 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
     if (pause.sharedStop) return { kind: 'learner', reason: SHARED_STOP_REASON }
     if (pause.reason !== 'breakpoint')
       return { kind: 'learner', reason: `Paused for ${pause.reason}.` }
-    const hitBindings = this.bindings.filter(
-      (item) => !item.isTestEntry && pause.hitStops.includes(item.stop.index),
-    )
+    const hitBindings = this.hitBindingsOf(pause)
     const declared = hitBindings.find((item) => !item.removed && !item.consumed)
     const stale = hitBindings.find((item) => item.consumed)
     const matched = declared ?? stale
@@ -1643,8 +1683,10 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
         reason:
           'Paused on a line that also holds a breakpoint of the learner; the pause is theirs.',
       }
-    return declared
-      ? { kind: 'declared', binding: declared }
+    if (declared) return { kind: 'declared', binding: declared }
+    // Only a stop the program ran into may be passed: the learner stepped to this one, or their command moved the program here.
+    return pause.reachedBy === 'learners-step'
+      ? { kind: 'learner', reason: LEARNERS_MOVE_REASON }
       : { kind: 'stale', binding: matched }
   }
 
@@ -1725,8 +1767,6 @@ export class VscodeRustLldbDebugger implements RustTestDebugger {
       inspected,
     )
     binding.consumed = true
-    // A declared stop is Codebook's own: the reader gives it the keyboard as it does for the other owned runs.
-    codebookStopLedger.recordStop(claimed.sessionId, true)
     const capture = declaredStopCapture(
       binding.stop,
       attributed.top,

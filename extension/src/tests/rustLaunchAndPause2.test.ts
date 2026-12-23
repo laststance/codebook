@@ -744,6 +744,7 @@ test('a stop on another thread while the test is paused is shared and Codebook r
       hitStops: [1],
       hitsOtherBreakpoint: false,
       sharedStop: true,
+      reachedBy: 'run',
     },
   ])
   assert.deepEqual(olderPause, REFUSED_CODEBOOK_CONTINUE)

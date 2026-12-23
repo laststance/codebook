@@ -24,7 +24,7 @@ import {
   type LldbGateNotice,
   type LldbGateStop,
 } from './utils/lldbSessionGate'
-import { LldbTestScope } from './utils/lldbTestScope'
+import { type HeldLldbRequest, LldbTestScope } from './utils/lldbTestScope'
 import type { RustTargetEvidence } from './utils/nextRustTargetEvidence'
 import type { FileIdentity } from './utils/readFileIdentity'
 import { sendGroupSignal } from './utils/sendGroupSignal'
@@ -530,8 +530,9 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
         ...expected.testScope,
         send: (request) => this.proc.writeStdin(encodeDapMessage(request)),
         deliver: (message) => this.deliverMessage(message),
-        takeRequest: (request) => this.handleRequest(request),
-        isPaused: () => this.gate.isPaused(),
+        takeHeldRequest: (held) => this.takeHeldRequest(held),
+        currentPause: () => this.gate.currentPause(),
+        mayPassUnseenStop: () => this.gate.mayPassUnseenStop(),
         onWithdrawn: () => this.settleHeldConfigurationDone(),
         fail: (reason) => this.failStream(reason),
       })
@@ -560,7 +561,7 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
    * @example this.handleRequest({ seq: 9, type: 'request', command: 'next', arguments: { threadId: 1 } }) // forwarded; the pause is reserved until lldb-dap answers
    */
   private handleRequest(request: DebugProtocol.Request): void {
-    // Nothing may move the program while the test scope judges a stop; the request comes again right after.
+    // Nothing may move the program while the test scope judges a stop; the request comes to `takeHeldRequest` right after.
     if (this.testScope?.holdsBack(request)) return
     const refusal = this.refusalOf(request)
     // A refused request never reaches lldb-dap, and the owner never counts it as sent.
@@ -591,6 +592,13 @@ export class InlineLldbDebugAdapter implements vscode.DebugAdapter {
     )
     // A request that ends the session refuses a held `configurationDone` at once.
     this.settleHeldConfigurationDone()
+  }
+
+  /** Takes a request that waited while a stop was judged: it is refused when it belongs to a pause that is over ({@link LldbSessionGate.refusalOfHeld}), else it is taken as if it arrived now. Called by {@link LldbTestScope}. */
+  private takeHeldRequest({ request, madeAt }: HeldLldbRequest): void {
+    const refusal = this.gate.refusalOfHeld(request, madeAt)
+    if (refusal === undefined) this.handleRequest(request)
+    else this.answerWithError(request, refusal)
   }
 
   /** Defense-in-depth: the `launch` that reaches `lldb-dap` carries the immutable registered launch, whatever the editor's request held, and re-verifies both `programIdentity` and `cwdIdentity` synchronously before forwarding. */

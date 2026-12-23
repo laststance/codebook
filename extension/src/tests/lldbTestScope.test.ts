@@ -5,6 +5,7 @@ import type { DebugProtocol } from '@vscode/debugprotocol'
 
 import type { StudyError } from '../errors'
 import type { LldbRunCapture } from '../lldbRunTypes'
+import { codebookStopLedger } from '../runtimeSupport/codebookStopLedger'
 import type { PauseIdentity } from '../runtimeSupport/pauseGate'
 import { waitUntil } from '../runtimeSupport/utils/waitUntil'
 import { isLldbErrorValue } from '../utils/isLldbErrorValue'
@@ -520,13 +521,26 @@ test("a learner's step that reaches the first line of the test ends there", asyn
   assert.deepEqual(run.heard.entered, ['closure #2 in main'])
 })
 
-// Protects from: a click on Continue moving the program while Codebook reads where it stands, which fails the run.
-test('a request that moves the program waits until a hidden stop is judged', async () => {
-  // Arrange
-  const run = await manyTests(
-    [discountedIn('closure #1 in main', 9), P2_STARTS],
-    { learnerBreakpoint: { path: PRICE, line: 9 } },
-  )
+/** The answers the editor got to its own refused requests. */
+const refusalsOf = (run: Awaited<ReturnType<typeof manyTests>>): unknown[] =>
+  run.fake.editorEvents.flatMap((message) => {
+    const {
+      type,
+      success,
+      command,
+      message: text,
+    } = message as DebugProtocol.Response
+    return type === 'response' && !success ? [[command, text]] : []
+  })
+
+/** Why a request that waited is refused. */
+const MADE_FOR_ANOTHER_PLACE =
+  'Codebook did not pass this request to the debugger: the program paused or went on after you made it, so it would act on another place than the one you saw. Make it again if you still want it.'
+
+/** Launches a program whose first stop stays unjudged until `answerHeld`. */
+async function launchToAnUnjudgedStop(
+  run: Awaited<ReturnType<typeof manyTests>>,
+): Promise<void> {
   const launched = run.launch()
   await waitUntil(() => run.fake.adapters.length === 1, 'the debugger')
   run.program().unanswered.add('threads')
@@ -535,17 +549,136 @@ test('a request that moves the program waits until a hidden stop is judged', asy
     () => run.program().commands().includes('threads'),
     'the judgement of the first stop',
   )
+}
+
+// Protects from: a click on Continue moving the program while Codebook reads where it stands, or continuing a pause the learner had not seen when they clicked.
+test('a continue made while a stop is judged resumes nothing, and the learner’s pause stands', async () => {
+  // Arrange
+  const run = await manyTests(
+    [discountedIn('closure #1 in main', 9), P2_STARTS],
+    { learnerBreakpoint: { path: PRICE, line: 9 } },
+  )
+  await launchToAnUnjudgedStop(run)
 
   // Act
   run.fake.learnerRequest('continue', { threadId: 1 })
-  const resumesMeanwhile = run.resumes()
+  // A Pause asks for any stop, so this one has what it asked for.
+  run.fake.learnerRequest('pause', { threadId: 1 })
   run.program().answerHeld()
-  await waitUntil(() => run.heard.ended.length === 1, 'the end of the program')
+  await waitUntil(() => run.heard.learner.length === 1, "the learner's pause")
 
   // Assert
-  assert.equal(resumesMeanwhile, 0)
-  assert.deepEqual(run.heard.entered, ['closure #2 in main'])
+  assert.equal(run.resumes(), 0)
+  assert.deepEqual(refusalsOf(run), [['continue', MADE_FOR_ANOTHER_PLACE]])
   assert.deepEqual(run.heard.failed, [])
+})
+
+// Protects from: a request made before a pause of the learner acting on it, because Codebook passed another stop in between.
+test('requests made at a hidden stop never reach the learner’s pause after it', async () => {
+  // Arrange
+  const run = await manyTests(
+    [P2_STARTS, discountedIn('closure #2 in main', 9), P2_STARTS],
+    { learnerBreakpoint: { path: PRICE, line: 9 } },
+  )
+  await launchToAnUnjudgedStop(run)
+
+  // Act
+  run.fake.learnerRequest('continue', { threadId: 1 })
+  run.fake.learnerRequest('next', { threadId: 1 })
+  run.fake.learnerRequest('evaluate', { expression: 'c', context: 'repl' })
+  run.program().answerHeld()
+  await waitUntil(() => run.heard.learner.length === 1, "the learner's pause")
+
+  // Assert
+  // The one continue is Codebook's own, from the hidden first statement.
+  assert.equal(run.resumes(), 1)
+  assert.deepEqual(refusalsOf(run), [
+    ['continue', MADE_FOR_ANOTHER_PLACE],
+    ['next', MADE_FOR_ANOTHER_PLACE],
+    ['evaluate', MADE_FOR_ANOTHER_PLACE],
+  ])
+  assert.equal(run.program().commands().includes('evaluate'), false)
+  assert.deepEqual(run.heard.failed, [])
+})
+
+// Protects from: a command or a Pause that is lost although the program is still where the learner left it.
+test('a Debug Console command and a Pause made while a stop is judged go on when the program runs on', async () => {
+  // Arrange
+  const run = await manyTests([
+    P2_STARTS,
+    { ...discountedIn('closure #2 in main'), waits: true },
+  ])
+  await launchToAnUnjudgedStop(run)
+
+  // Act
+  run.fake.learnerRequest('evaluate', { expression: 'p 1', context: 'repl' })
+  run.fake.learnerRequest('pause', { threadId: 1 })
+  run.program().answerHeld()
+  await waitUntil(
+    () => run.program().commands().includes('pause'),
+    'the requests that waited',
+  )
+
+  // Assert
+  assert.equal(run.program().commands().includes('evaluate'), true)
+  assert.deepEqual(refusalsOf(run), [])
+})
+
+// Protects from: a learner's step running away because it ended on a declared line that Codebook had captured before, also while another thread is there.
+for (const isAnotherThreadThere of [false, true])
+  test(`a learner's step onto a captured stop ends there${isAnotherThreadThere ? ', also when another thread reaches it at the same moment' : ''}`, async () => {
+    // Arrange
+    const again: ProgramStep = discountedIn('closure #2 in main')
+    const run = await manyTests([
+      P2_STARTS,
+      discountedIn('closure #2 in main'),
+      isAnotherThreadThere
+        ? {
+            ...again,
+            together: [
+              { thread: 7, stack: discountedIn('closure #3 in main').stack },
+            ],
+          }
+        : again,
+      discountedIn('closure #2 in main'),
+    ])
+    await run.launch()
+    await waitUntil(
+      () => run.heard.declared.length === 1,
+      'the first declared stop',
+    )
+    const resumesBeforeTheStep = run.resumes()
+
+    // Act
+    run.fake.learnerRequest('next', { threadId: 1 })
+    await waitUntil(() => run.heard.learner.length === 1, 'the end of the step')
+
+    // Assert
+    assert.deepEqual(run.heard.learner, [
+      "The learner's own step or Debug Console command ended here; the pause is theirs, and Codebook does not resume it.",
+    ])
+    assert.equal(run.resumes(), resumesBeforeTheStep)
+    assert.deepEqual(run.heard.ended, [])
+  })
+
+// Protects from: the paused file taking the keyboard from the chat at the first stop of a run, which comes after a hidden one and is read longest.
+test("the first shown stop is Codebook's while its values are still read", async () => {
+  // Arrange
+  codebookStopLedger.reset()
+  const run = await manyTests(THREE_TESTS)
+  const launched = run.launch()
+  await waitUntil(() => run.fake.adapters.length === 1, 'the debugger')
+  run.program().unanswered.add('scopes')
+
+  // Act
+  await launched
+  await waitUntil(() => run.shownStops() === 1, 'the stop in the editor')
+  const isCodebooks = codebookStopLedger.isCodebookCausedStop('lldb-session-1')
+  const declaredMeanwhile = run.heard.declared.length
+
+  // Assert
+  assert.equal(declaredMeanwhile, 0)
+  assert.equal(isCodebooks, true)
 })
 
 // Protects from: a replay called complete although the debugger could not read the value the chat asked for.
