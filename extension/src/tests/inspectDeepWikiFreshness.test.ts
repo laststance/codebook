@@ -1327,7 +1327,7 @@ test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, a
   )
 })
 
-// Value: protects=a new Swift file, shell file or script without an extension marks the Wiki as outdated, committed or not; fails_when=only TypeScript, JavaScript and Rust additions count, or a LICENSE, a hidden file or a link out of the folder does; no_claim=edits of indexed files (tested above)
+// Value: protects=a new Swift file, shell file or script without an extension marks the Wiki as outdated, committed or not; fails_when=only TypeScript, JavaScript and Rust additions count, or a LICENSE, a hidden file, a link to one or out of the folder, or a binary with a script's first line does; no_claim=edits of indexed files (tested above)
 test('Wiki freshness reports added code of other languages and scripts without an extension', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-languages-'))
@@ -1361,7 +1361,20 @@ test('Wiki freshness reports added code of other languages and scripts without a
   await writeFile(join(root, 'sections'), '# shellcheck shell=bash\n')
   await writeFile(join(root, 'LICENSE'), 'MIT License\n')
   await writeFile(join(root, '.hidden'), '#!/bin/bash\n')
-  await symlink('/bin/sh', join(root, 'outside'))
+  // Each of these would count by its own name, or by its first line alone.
+  const outside = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-outside-')),
+  )
+  context.after(() => removeTestFolder(outside))
+  await writeFile(join(outside, 'tool'), '#!/bin/sh\n')
+  await symlink(join(outside, 'tool'), join(root, 'outside'))
+  await symlink(join(outside, 'tool'), join(root, 'Outside.swift'))
+  await symlink(join(root, '.hidden'), join(root, 'hidden-link'))
+  await symlink(join(root, '.hidden'), join(root, 'Env.sh'))
+  await writeFile(
+    join(root, 'zipapp'),
+    Buffer.from('#!/usr/bin/env python3\nPK\u0003\u0004\u0000'),
+  )
 
   // Act
   const freshness = await inspectDeepWikiFreshness(

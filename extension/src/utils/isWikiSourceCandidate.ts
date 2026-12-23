@@ -67,7 +67,7 @@ function isWikiOutputPath(path: string, outputPath: string): boolean {
  * @param path - Project-relative path with `/` separators.
  * @param outputPath - The Wiki output folder, project-relative with `/` separators; empty or starting with `..` when it lies outside the project, where no project path can be inside it.
  * @param excludedPaths - The `excludedPaths` entries of the Wiki manifest.
- * @returns Whether the path counts as source the Wiki does not cover. A file without an extension counts here, since only its first line tells a script from other files: the reader's watch then reads freshness again, and the freshness check asks {@link isScriptFile}.
+ * @returns Whether the path counts as source the Wiki does not cover. The path alone decides: a link, a folder and a file without an extension that is no script are told apart by {@link isAddedWikiSource}.
  *
  * @example
  * ```ts

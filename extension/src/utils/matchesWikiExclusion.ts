@@ -4,7 +4,7 @@ import { matchesGlob } from 'node:path'
  * Decides whether a repository path falls under one Wiki manifest exclusion, read either as a glob or as a directory.
  * Agents naturally record a directory such as `examples`, `examples/` or `**\/fixtures`, which a glob alone never matches for the files inside it.
  * A literal prefix check still covers directory names that contain glob characters, such as Next.js `[id]` routes.
- * Called by {@link inspectDeepWikiFreshness} when it looks for sources added since generation.
+ * Called by {@link isWikiSourceCandidate} for the freshness check and the reader's file watch, and by {@link withoutExcludedSources} for a question; the bundled renderer has the same rules (`isExcludedEntry`), which a test compares.
  * @param path - Repository-relative path reported by Git.
  * @param exclusion - One `excludedPaths` entry from the Wiki manifest.
  * @returns Whether the path is excluded from the Wiki's source set.

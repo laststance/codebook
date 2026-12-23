@@ -229,10 +229,10 @@ async function isScriptWithoutExtension(path, projectRoot) {
     await file.close();
   }
 }
-/** Marks each indexed source that is a script without an extension as `isScript`, on a copy, so {@link codeFilePathsOf} counts it as code. Called by {@link renderWikiPages} after the credential check. @example await markScripts(indexedSources, '/repo') */
+/** Marks each indexed source that is a script without an extension as `isScript`, on a copy, so {@link codeFilePathsOf} counts it as code; one the question box would never read ({@link isIndexablePath}: hidden, generated, named for secrets) stays unmarked and owes nothing. Called by {@link renderWikiPages} after the credential check. @example await markScripts(indexedSources, '/repo') */
 async function markScripts(indexedSources, projectRoot) {
   for (const [path, source] of indexedSources) {
-    if (await isScriptWithoutExtension(path, projectRoot)) indexedSources.set(path, { ...source, isScript: true });
+    if (isIndexablePath(path) && await isScriptWithoutExtension(path, projectRoot)) indexedSources.set(path, { ...source, isScript: true });
   }
 }
 /** How many uncovered paths the refusal of {@link requireCodeCoverage} names. */
@@ -2567,7 +2567,7 @@ async function extensionManifestOf(path, textOf) {
   }
 }
 /**
- * Answers whether one `excludedPaths` entry covers a path: an entry equal to the path, a folder entry (with or without a trailing `/`) that holds it, or a simple glob matched against the whole path where `**` crosses folders, `*` stays within one folder name and `?` is one character. The skill gives `excludedPaths` no fixed syntax, so all three are accepted (Cycle 0123 /ship hosted review).
+ * Answers whether one `excludedPaths` entry covers a path, as the extension's `matchesWikiExclusion` does (a test compares both): an entry equal to the path, a folder entry (with or without a trailing `/`) that holds it, or a glob that matches the path or a folder above it, where `**` crosses folders (a leading or inner `**` and its slash also match no folder), `*` stays within one folder name, `?` is one character, `{a,b}` is a choice and `[a-z]` a set. The skill gives `excludedPaths` no fixed syntax, so all three are accepted (Cycle 0123 /ship hosted review).
  * Called by {@link isExcludedPath}.
  * @param path - The repository path.
  * @param entry - One `excludedPaths` entry.
@@ -2578,39 +2578,59 @@ async function extensionManifestOf(path, textOf) {
 function isExcludedEntry(path, entry) {
   const folder = entry.replace(/\/+$/, '');
   if (path === entry || (folder && path.startsWith(`${folder}/`))) return true;
-  const pattern = entry.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*|\*|\?/g, token => ({ '**': '.*', '*': '[^/]*', '?': '[^/]' })[token]);
-  return new RegExp(`^${pattern}$`).test(path);
+  return globPatternOf(folder).test(path);
 }
-/** Answers whether the Wiki manifest's `excludedPaths` covers a path ({@link isExcludedEntry}); a missing or malformed list covers nothing. Called by {@link leftOutDeclaredFilesOf}. @example isExcludedPath('dist/sw.js', ['dist']) // => true */
+/** The parts of a glob that {@link globPatternOf} reads, longest first; every other character stands for itself. */
+const GLOB_PART = /\*\*\/|\*\*|\*|\?|\{([^{}]*)\}|\[!?([^\]]+)\]|[^]/g;
+/** Builds the pattern of a glob: it matches the glob's own paths and every path below them. A glob that makes no valid pattern matches nothing. Called by {@link isExcludedEntry}. @example globPatternOf('packages/*\/dist').test('packages/web/dist/app.js') // => true */
+function globPatternOf(glob) {
+  const escaped = text => text.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+  const sourceOf = text => text.replace(GLOB_PART, (part, choices, set) => {
+    if (part === '**/') return '(?:[^]*/)?';
+    if (part === '**') return '[^]*';
+    if (part === '*') return '[^/]*';
+    if (part === '?') return '[^/]';
+    if (choices !== undefined) return `(?:${choices.split(',').map(sourceOf).join('|')})`;
+    if (set !== undefined) return `[${part[1] === '!' ? '^' : ''}${set.replace(/[\\\]^]/g, '\\$&')}]`;
+    return escaped(part);
+  });
+  try {
+    return new RegExp(`^${sourceOf(glob)}(?:/[^]*)?$`);
+  } catch {
+    return /(?!)/;
+  }
+}
+/** Answers whether the Wiki manifest's `excludedPaths` covers a path ({@link isExcludedEntry}); a missing or malformed list covers nothing. Called by {@link leftOutDeclaredFilesOf} and {@link codeLeftOutOf}. @example isExcludedPath('dist/sw.js', ['dist']) // => true */
 const isExcludedPath = (path, excludedPaths) => Array.isArray(excludedPaths) && excludedPaths.some(entry => typeof entry === 'string' && isExcludedEntry(path, entry));
 /** The folders whose files are no source of a repository, at any depth: the same names as `REPOSITORY_EXCLUDED_DIRECTORIES` of the extension, which a test compares. Read by {@link isIndexablePath}. */
 const NON_SOURCE_FOLDERS = new Set(['node_modules', 'dist', 'build', 'coverage', 'artifacts', 'vendor']);
 /** A path segment that names secrets, as the extension's source rules read it. Read by {@link isIndexablePath}. */
 const SECRET_NAME = /(?:^|[-_.])(?:credentials?|secrets?|private[-_]?key)(?:[-_.]|$)/i;
-/** Whether a repository path can be code a Wiki would index: not hidden, not in a folder of {@link NON_SOURCE_FOLDERS}, and with no name that can hold secrets. Called by {@link codeLeftOutOf}. @example isIndexablePath('hud/Bar.swift') // => true */
+/** Whether a repository path can be code a Wiki would index: not hidden, not in a folder of {@link NON_SOURCE_FOLDERS}, and with no name that can hold secrets, `prod.env.sh` included. Called by {@link codeLeftOutOf} and {@link markScripts}. @example isIndexablePath('hud/Bar.swift') // => true */
 const isIndexablePath = path => {
   const segments = path.split('/');
-  return !segments.some(segment => segment.startsWith('.') || SECRET_NAME.test(segment)) && !segments.slice(0, -1).some(segment => NON_SOURCE_FOLDERS.has(segment.toLowerCase())) && !isCredentialPath(path);
+  return !segments.some(segment => segment.startsWith('.') || SECRET_NAME.test(segment)) && !segments.slice(0, -1).some(segment => NON_SOURCE_FOLDERS.has(segment.toLowerCase())) && !isCredentialPath(path) && !/\.env\.sh$/i.test(path);
 };
 /**
  * Lists the repository's code files that a Wiki neither indexes nor excludes, so its author sees a subsystem the index forgot.
  * Why: every other rule judges the indexed sources alone, so a Wiki that left out a whole folder, or the one script the repository is about, passed them all.
  * Called by the publisher for its answer to a preview and to a publish; it refuses nothing, because a Wiki published before this list existed may lack such files on purpose.
  * @param manifest - The Wiki manifest, for `includedSources` and `excludedPaths`.
- * @param repositoryPaths - The repository's tracked files, relative to the project.
+ * @param repositoryPaths - The repository's files as Git lists them, relative to the project: tracked and new ones. A path may stand there more than once (a merge conflict) and may be no file (a submodule, a file deleted or left out of the checkout, a link out of the project).
  * @param projectRoot - The repository root.
- * @returns The paths in the order given.
+ * @returns The paths of existing files, each once, in the order given.
  * @example await codeLeftOutOf(manifest, ['hud/Bar.swift', 'LICENSE'], '/repo') // => ['hud/Bar.swift']
  */
 export async function codeLeftOutOf(manifest, repositoryPaths, projectRoot) {
   const indexed = new Set(manifest.includedSources.map(source => source.path)), leftOut = [];
-  for (const path of repositoryPaths) {
+  for (const path of new Set(repositoryPaths)) {
     if (indexed.has(path) || !isIndexablePath(path) || isExcludedPath(path, manifest.excludedPaths)) continue;
-    if (CODE_FILE_EXTENSIONS.has(extname(path).toLowerCase()) || await isScriptWithoutExtension(path, projectRoot)) leftOut.push(path);
+    const isCode = CODE_FILE_EXTENSIONS.has(extname(path).toLowerCase()) ? await isProjectFile(path, projectRoot) : await isScriptWithoutExtension(path, projectRoot);
+    if (isCode) leftOut.push(path);
   }
   return leftOut;
 }
-/** Answers whether a repository path is a regular file that stays inside the project after symlinks resolve (as {@link renderWikiPages} reads a source); a missing file or an escaping link is none. Called by {@link leftOutDeclaredFilesOf}. @example await isProjectFile('background/sw.js', '/repo') // => true */
+/** Answers whether a repository path is a regular file that stays inside the project after symlinks resolve (as {@link renderWikiPages} reads a source); a missing file or an escaping link is none. Called by {@link leftOutDeclaredFilesOf}, {@link codeLeftOutOf} and {@link isScriptWithoutExtension}. @example await isProjectFile('background/sw.js', '/repo') // => true */
 async function isProjectFile(path, projectRoot) {
   try {
     const file = await realpath(join(projectRoot, path));

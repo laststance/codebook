@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import {
+  access,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 import type * as DeepWikiReaderModule from '../deepWikiReader'
 import type { WikiIncludedSource } from '../utils/answerDeepWikiQuestion'
 import type { WikiFreshness } from '../utils/inspectDeepWikiFreshness'
+import { isAddedWikiSource } from '../utils/isAddedWikiSource'
 import type * as ReadWikiPublicationIdentityModule from '../utils/readWikiPublicationIdentity'
 import { readWikiPublishedAt } from '../utils/readWikiPublishedAt'
 import { readWikiRegularFile } from '../utils/readWikiRegularFile'
@@ -463,6 +473,39 @@ test('a source changed outside the editor raises the stamp of the update state o
     assert.equal(stampAfterFilesThatAreNoSource, 0)
     assert.equal(stampInsideTheBurst, 0)
     assert.equal(stampAfterTheBurst, 1)
+  } finally {
+    context.mock.timers.reset()
+    await wiki.close()
+  }
+})
+
+// Value: protects=a new script without an extension wakes an open Wiki page, while a database or licence file written over and over does not start a freshness check each time; fails_when=the path alone decides for such files, or a deleted script leaves the label as it was; no_claim=the freshness answer itself
+test('a changed file without an extension raises the stamp only when it is a script or is gone', async (context) => {
+  // Arrange
+  const wiki = await serveMinimalWiki()
+  const projectRoot = await realpath(resolve(wiki.outputDirectory, '../..'))
+  await writeFile(join(projectRoot, 'LICENSE'), 'MIT License\n')
+  await writeFile(join(projectRoot, 'tool'), '#!/bin/bash\n')
+  const stampAfter = async (path: string): Promise<number> => {
+    wiki.reader.noteSourceChange(join(projectRoot, path))
+    // The reader's own look at the file began before this one, so it has ended when this one has.
+    await isAddedWikiSource(projectRoot, path)
+    await access(join(projectRoot, path)).catch(() => undefined)
+    context.mock.timers.tick(1_000)
+    const response = await fetch(new URL('api/update-status', wiki.reader.url))
+    return (await response.json()).sourceChangeStamp
+  }
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    // Act
+    const stamps = [
+      await stampAfter('LICENSE'),
+      await stampAfter('tool'),
+      await stampAfter('removed-script'),
+    ]
+
+    // Assert
+    assert.deepEqual(stamps, [0, 1, 2])
   } finally {
     context.mock.timers.reset()
     await wiki.close()

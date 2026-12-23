@@ -1640,11 +1640,11 @@ export const WIKI_PROMPT_CITATION_TARGET = 12
 export const WIKI_ROUTE_CANDIDATE_LIMIT_BYTES = 98_304
 /** The most UTF-8 bytes of the `Declared in long sources: {…}` line of a Wiki route request, so the names each long source declares (Cycle 0125 F3b, Issue #320) stay inside {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES} beside the page list of {@link WIKI_ROUTE_CANDIDATE_LIMIT_BYTES} and the question. */
 export const WIKI_ROUTE_DECLARED_NAMES_LIMIT_BYTES = 16_384
-/** The most code identifiers a Wiki route reply may name for choosing excerpt lines; more are ignored. */
+/** The most code identifiers a Wiki route reply, or the question itself, may name for choosing excerpt lines; more are ignored. */
 export const WIKI_ROUTE_TERM_LIMIT = 8
-/** The longest code identifier, in characters, a Wiki route reply may name; a longer one is ignored. */
+/** The longest code identifier, in characters, a Wiki route reply or the question may name; a longer one is ignored. */
 export const WIKI_ROUTE_TERM_MAX_CHARS = 64
-/** The shortest code identifier, in characters, a Wiki route reply may name; a one-character name would match most lines of a file, so it is ignored, as the question's own one-character words are. */
+/** The shortest code identifier, in characters, a Wiki route reply or the question may name; a one-character name would match most lines of a file, so it is ignored, as the question's own one-character words are. */
 export const WIKI_ROUTE_TERM_MIN_CHARS = 2
 /** The characters of a Wiki page's first paragraph its route guide entry keeps, enough to say what the page explains. */
 export const WIKI_PAGE_GUIDE_SUMMARY_CHARS = 240

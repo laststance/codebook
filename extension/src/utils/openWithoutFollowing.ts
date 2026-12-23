@@ -105,7 +105,7 @@ function accessFlagOf(
 }
 
 /**
- * Opens a path without following a link at it, in the way this system allows; every reader that must not read through a link opens through it: {@link readWikiRegularFile}, {@link hashFileSha256} and the Cursor MCP catalog ({@link refreshCursorMcpCatalog}).
+ * Opens a path without following a link at it, in the way this system allows; every reader that must not read through a link opens through it: {@link readWikiRegularFile}, {@link hashFileSha256}, {@link isAddedWikiSource} and the Cursor MCP catalog ({@link refreshCursorMcpCatalog}).
  * Where the system has `O_NOFOLLOW` (Linux, macOS) the open itself refuses a link, and `O_NONBLOCK` keeps it from waiting for the writer of a named pipe. Where it has not (Windows), the path is looked at first and the opened file must be the file that look found ({@link openFileLookedAtFirst}). Which way is taken depends on the flag alone, never on the system's name, so a test can take the flag away.
  * @param path - Absolute path of the file.
  * @param openConstants - The open flags this system defines; `fs.constants` unless a test takes one away.

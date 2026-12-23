@@ -7,7 +7,6 @@ import {
   WIKI_ANSWER_LIMIT_CHARS,
   WIKI_CITATION_LIMIT,
   WIKI_CODE_EXTENSIONS,
-  WIKI_CONTEXT_LINE_MAX_CHARS,
   WIKI_PAGE_ROUTE_FIRST_SOURCES,
   WIKI_PROMPT_CITATION_TARGET,
   WIKI_QUESTION_LIMIT_CHARS,
@@ -31,6 +30,7 @@ import {
 import { declarationViewOf } from './declarationView'
 import { declaredNamesLineOf } from './declaredNamesLineOf'
 import { declaresPriorityTerm } from './declaresPriorityTerm'
+import { excerptLineOf } from './excerptLineOf'
 import { questionIdentifiersOf } from './questionIdentifiersOf'
 import { readWikiQuestionSource } from './readWikiQuestionSource'
 import { replaceExcerptIdsWithPaths } from './replaceExcerptIdsWithPaths'
@@ -573,7 +573,11 @@ function namedSourcesInQuestion(
 ): SourceCandidate[] {
   const lowerQuestion = question.toLowerCase()
   return candidates.filter((source) =>
-    hasNamedPathMatch(lowerQuestion, source.path.toLowerCase()),
+    // A script at the root named like a word (`build`, `test`) is named only when it is written as code or as a path.
+    /[./]/.test(source.path)
+      ? hasNamedPathMatch(lowerQuestion, source.path.toLowerCase())
+      : hasNamedPathMatch(lowerQuestion, `./${source.path.toLowerCase()}`) ||
+        lowerQuestion.includes(`\`${source.path.toLowerCase()}\``),
   )
 }
 
@@ -1002,13 +1006,6 @@ export async function answerDeepWikiQuestion(
   )
 }
 
-/** Shows one excerpt line, cut at {@link WIKI_CONTEXT_LINE_MAX_CHARS} so a file written on one line cannot fill the prompt. Called by {@link answerDeepWikiQuestionWithPrompt} for every excerpt line. @example excerptLineOf('a'.repeat(2_000)).length // => 1_001 */
-function excerptLineOf(line: string): string {
-  return line.length > WIKI_CONTEXT_LINE_MAX_CHARS
-    ? `${line.slice(0, WIKI_CONTEXT_LINE_MAX_CHARS)}…`
-    : line
-}
-
 /**
  * Chooses the excerpt lines of a source the question names again, with the identifiers the question names and that source declares, so the declaration comes first although no routing step named it.
  * Called by {@link answerDeepWikiQuestionWithPrompt} for each named source; an identifier the source only mentions changes nothing.
@@ -1121,7 +1118,10 @@ export async function answerDeepWikiQuestionWithPrompt(
       candidates,
     )
     const namedInQuestion = namedSources.slice(0, WIKI_SOURCE_MATCH_LIMIT)
-    const identifiers = questionIdentifiersOf(trimmedQuestion)
+    const identifiers = questionIdentifiersOf(
+      trimmedQuestion,
+      namedInQuestion.map((source) => source.path),
+    )
     const remaining = selected.filter(
       (source) =>
         !namedInQuestion.includes(source) && !importedTargets.includes(source),
@@ -1150,7 +1150,7 @@ export async function answerDeepWikiQuestionWithPrompt(
     lines: source.selectedLines
       .map(
         (lineIndex) =>
-          `${lineIndex + 1}: ${excerptLineOf(source.lines[lineIndex]!)}`,
+          `${lineIndex + 1}: ${excerptLineOf(source.lines[lineIndex]!, terms)}`,
       )
       .join('\n'),
   }))

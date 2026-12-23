@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -98,4 +106,91 @@ test('a project without a Git repository publishes without the list', async (con
 
   // Assert
   assert.equal('codeLeftOut' in publish, false)
+})
+
+// Value: protects=every named path can be indexed, so the list can become empty; fails_when=a new file is missing from it, or a deleted file, a submodule folder named like code or a link out of the project stands in it; no_claim=sparse checkouts and merge conflicts (codeLeftOutOf's own tests)
+test('the list names new files and leaves out paths that are no file of the project', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, FILES)
+  const root = candidate.projectRoot
+  const git = (...command) => execFileSync('git', command, { cwd: root })
+  git('init', '-q')
+  await writeFile(join(root, 'gone.swift'), 'struct Gone {}\n')
+  await symlink('/etc/hosts', join(root, 'outside.ts'))
+  git('add', 'a.ts', 'hud', 'scripts', 'LICENSE', 'gone.swift', 'outside.ts')
+  git(
+    'update-index',
+    '--add',
+    '--cacheinfo',
+    `160000,${'1'.repeat(40)},third_party/llama.cpp`,
+  )
+  await mkdir(join(root, 'third_party/llama.cpp'), { recursive: true })
+  await rm(join(root, 'gone.swift'))
+  await writeFile(join(root, 'New.swift'), 'struct New {}\n')
+
+  // Act
+  const { codeLeftOut } = await publishWiki({ ...candidate, renderOnly: true })
+
+  // Assert
+  assert.deepEqual([...codeLeftOut.paths].sort(), [
+    'New.swift',
+    'hud/Bar.swift',
+    'scripts/dw',
+  ])
+})
+
+// Value: protects=a cloned repository cannot have its own program run in Git's place, also when PATH names its folder through a link; fails_when=the publisher starts it; no_claim=a program the learner put into another folder of PATH
+test('a git program that lies in the project is never started', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, FILES)
+  const root = candidate.projectRoot
+  await mkdir(join(root, 'bin'))
+  await writeFile(join(root, 'bin/git'), '#!/bin/sh\n')
+  await chmod(join(root, 'bin/git'), 0o755)
+  const links = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-links-')),
+  )
+  context.after(() => rm(links, { recursive: true, force: true }))
+  await symlink(join(root, 'bin'), join(links, 'bin'))
+  const started = []
+  const system = {
+    platform: process.platform,
+    environment: {
+      PATH: [join(root, 'bin'), join(links, 'bin'), 'bin'].join(':'),
+    },
+    run: async (program, args) => {
+      if (args.includes('ls-files')) started.push(program)
+      return undefined
+    },
+  }
+
+  // Act
+  await publishWiki({ ...candidate, renderOnly: true, system })
+
+  // Assert
+  assert.deepEqual(started, [])
+})
+
+// Value: protects=the listing starts no program that a repository's own configuration names; fails_when=Git runs with the fsmonitor program or may fetch missing objects; no_claim=what Git does with both switches
+test('Git lists the files without the repository fsmonitor and without fetching', async (context) => {
+  // Arrange
+  const candidate = await candidateOf(context, FILES)
+  const calls = []
+  const system = {
+    platform: process.platform,
+    environment: process.env,
+    run: async (_program, args, environment) => {
+      if (args.includes('ls-files'))
+        calls.push({ args, noFetch: environment.GIT_NO_LAZY_FETCH })
+      return undefined
+    },
+  }
+
+  // Act
+  await publishWiki({ ...candidate, renderOnly: true, system })
+
+  // Assert
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].noFetch, '1')
+  assert.ok(calls[0].args.includes('core.fsmonitor=false'))
 })

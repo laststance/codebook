@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { lstat, realpath, type FileHandle } from 'node:fs/promises'
+import { access, lstat, realpath, type FileHandle } from 'node:fs/promises'
 import {
   createServer,
   type IncomingMessage,
@@ -58,15 +58,16 @@ import {
   installWikiUpdateStatus,
   type WikiUpdateStatusAnswer,
 } from './utils/installWikiUpdateStatus'
+import { isAddedWikiSource } from './utils/isAddedWikiSource'
 import { isInsideFolder } from './utils/isInsideFolder'
 import { isWikiSourceCandidate } from './utils/isWikiSourceCandidate'
 import { labelQuestionField } from './utils/labelQuestionField'
-import { matchesWikiExclusion } from './utils/matchesWikiExclusion'
 import { openWithoutFollowing } from './utils/openWithoutFollowing'
 import { readUpToLimit } from './utils/readUpToLimit'
 import { readWikiFileToOpen } from './utils/readWikiFileToOpen'
 import { readWikiPublicationIdentity } from './utils/readWikiPublicationIdentity'
 import { readWikiPublishedAt } from './utils/readWikiPublishedAt'
+import { systemErrorCode } from './utils/systemErrorCode'
 import { takeWikiPagePlace } from './utils/takeWikiPagePlace'
 import type { WikiEditorScheme } from './utils/wikiEditorSchemeOf'
 import { wikiPageGuideOf, type WikiPageGuide } from './utils/wikiPageGuideOf'
@@ -74,7 +75,9 @@ import {
   wikiPageRefusalHtml,
   type WikiPageRefusalReason,
 } from './utils/wikiPageRefusalHtml'
+import { wikiSourceKindOf } from './utils/wikiSourceKindOf'
 import type { WikiUpdateStatus } from './utils/wikiUpdateRun'
+import { withoutExcludedSources } from './utils/withoutExcludedSources'
 import { servedWikiPageOffThread } from './wikiPageWorker'
 
 /** A started Wiki reader: where the browser opens it, how it is told where the editor forwards it and that a project file changed, and how it is closed. */
@@ -93,6 +96,13 @@ type AnswerQuestion = (
   signal: AbortSignal,
   pageGuide: WikiPageGuide[],
 ) => Promise<WikiQuestionResult>
+
+/** Tells whether a path names no file any more. Called when a changed file has no extension and is no script. @example await isMissingFile('/repo/scripts/old') // => true */
+const isMissingFile = async (path: string): Promise<boolean> =>
+  access(path).then(
+    () => false,
+    (error: unknown) => systemErrorCode(error) === 'ENOENT',
+  )
 
 /** Builds the browser reader script with the host-appropriate publisher recovery request so Devin Desktop names `/devin:codebook`. */
 const qaClientFor = (editorScheme: WikiEditorScheme): string => {
@@ -321,7 +331,7 @@ export async function startDeepWikiReader(
   /**
    * Says whether a changed file is one the freshness check weighs, against what the manifest last read covers; asked by {@link DeepWikiReader.noteSourceChange} for every reported change, before it arms the burst timer.
    * @param projectPath - The changed file relative to the project, with forward slashes; it begins with `../` for a file outside the project.
-   * @returns `true` for an indexed source, and for a file of the project the freshness check would count as added; `false` for a file outside the project, in the Wiki folder or excluded.
+   * @returns `true` for an indexed source, for a file of the project the freshness check would count as added, and for one without an extension, whose first line the caller looks at; `false` for a file outside the project, in the Wiki folder or excluded.
    * @example
    * isWeighedByFreshness('src/new.ts')      // => true
    * isWeighedByFreshness('../other/app.ts') // => false
@@ -339,6 +349,14 @@ export async function startDeepWikiReader(
   /** Rises once per burst of file changes that can change the Wiki's freshness; the page reads freshness again when its update state answers a higher one. */
   let sourceChangeStamp = 0
   let sourceChangeTimer: NodeJS.Timeout | undefined
+  /** Raises the source-change stamp once for a burst of changes: the first change arms the timer and the rest is gathered into its one rise, so steady writing cannot hold the stamp back. */
+  const armSourceChange = (): void => {
+    if (!server.listening) return
+    sourceChangeTimer ??= setTimeout(() => {
+      sourceChangeTimer = undefined
+      sourceChangeStamp += 1
+    }, WIKI_SOURCE_CHANGE_DEBOUNCE_MS).unref()
+  }
   const token = randomBytes(24).toString('hex')
   const prefix = `/w/${token}/`
   const server = createServer(async (request, response) => {
@@ -590,13 +608,7 @@ export async function startDeepWikiReader(
         200,
         await answerQuestion(
           question,
-          // A path the manifest both lists and excludes stays out of every prompt.
-          sources.filter(
-            (source) =>
-              !excludedPaths.some((exclusion) =>
-                matchesWikiExclusion(source.path, exclusion),
-              ),
-          ),
+          await withoutExcludedSources(projectRoot, sources, excludedPaths),
           controller.signal,
           pageGuide,
         ),
@@ -865,11 +877,19 @@ export async function startDeepWikiReader(
         const projectPath = relative(projectRoot, path).split(sep).join('/')
         // Only a file the freshness check weighs can change the label: an indexed source, or a file of the project it would count as added.
         if (!isWeighedByFreshness(projectPath)) return
-        // The first change of a burst arms the timer and the rest of the burst is gathered into its one rise, so steady writing cannot hold the stamp back.
-        sourceChangeTimer ??= setTimeout(() => {
-          sourceChangeTimer = undefined
-          sourceChangeStamp += 1
-        }, WIKI_SOURCE_CHANGE_DEBOUNCE_MS).unref()
+        if (
+          coveredSource.indexedPaths.has(projectPath) ||
+          wikiSourceKindOf(projectPath) === 'source'
+        ) {
+          armSourceChange()
+          return
+        }
+        // A file without an extension is looked at first: a database or cache file written all day must not start a freshness check each time. One that is gone may have been the script that made the Wiki outdated.
+        void isAddedWikiSource(projectRoot, projectPath).then(
+          async (isScript) => {
+            if (isScript || (await isMissingFile(path))) armSourceChange()
+          },
+        )
       },
       close: (): Promise<void> => {
         clearTimeout(sourceChangeTimer)

@@ -22,6 +22,7 @@ test('isWikiSourceCandidate accepts .svelte, .vue, and .astro sources while excl
     'config/secrets/Auth.astro',
     '.env.svelte',
     'src/deps-lock.vue',
+    'pnpm-lock.yaml',
     'public/logo.png',
   ] as const
 
@@ -47,7 +48,8 @@ test('isWikiSourceCandidate accepts .svelte, .vue, and .astro sources while excl
     'node_modules/ui/Button.vue': false,
     'config/secrets/Auth.astro': false,
     '.env.svelte': false,
-    'src/deps-lock.vue': false,
+    'src/deps-lock.vue': true,
+    'pnpm-lock.yaml': false,
     'public/logo.png': false,
   })
 })

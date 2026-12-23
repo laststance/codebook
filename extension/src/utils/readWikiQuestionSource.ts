@@ -1,14 +1,11 @@
 import { createHash } from 'node:crypto'
-import { realpath } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
 
 import { WIKI_SOURCE_LIMIT_BYTES } from '../constants'
 
-import { isInsideFolder } from './isInsideFolder'
 import { isScriptFirstLine } from './isScriptFirstLine'
 import { losslessTextOf } from './losslessTextOf'
 import { readWikiRegularFile } from './readWikiRegularFile'
-import { wikiSourceKindOf } from './wikiSourceKindOf'
+import { wikiSourceAt } from './wikiSourceAt'
 
 /** What reading one indexed source for a question gave: its lines, or why it is left out (`changed` also tells the reader that the Wiki is older than the code). */
 type WikiQuestionSourceRead =
@@ -24,8 +21,8 @@ type WikiQuestionSourceRead =
  * @param source - The manifest's entry: project-relative path and SHA-256 at generation.
  * @returns
  * - `ok` with the lines of an unchanged source
- * - `changed` when the bytes are not those of the generation
- * - `skip` for a source that is excluded at its real place, too large, no regular file, no text, or without an extension and no script
+ * - `changed` when the bytes are not those of the generation, or the file cannot be opened
+ * - `skip` for a source that is excluded at its real place, larger than the limit, no regular file, no text, or without an extension and no script
  * @throws When the path does not resolve, or resolves outside the repository.
  * @example
  * ```ts
@@ -37,25 +34,26 @@ export async function readWikiQuestionSource(
   projectRoot: string,
   source: { path: string; sha256: string },
 ): Promise<WikiQuestionSourceRead> {
-  const filePath = await realpath(join(projectRoot, source.path))
-  if (!isInsideFolder(projectRoot, filePath))
+  const place = await wikiSourceAt(projectRoot, source.path)
+  if (!place)
     throw new Error('The Wiki source resolves outside the opened project.')
-  const kind = wikiSourceKindOf(
-    relative(projectRoot, filePath).split(sep).join('/'),
-  )
-  if (kind === 'excluded') return { kind: 'skip' }
+  if (place.kind === 'excluded') return { kind: 'skip' }
+  let didOpen = true
   const file = await readWikiRegularFile(
-    filePath,
+    place.filePath,
     undefined,
     WIKI_SOURCE_LIMIT_BYTES,
+    () => {
+      didOpen = false
+    },
   )
-  if (!file) return { kind: 'skip' }
+  if (!file) return { kind: didOpen ? 'skip' : 'changed' }
   const sha256 = createHash('sha256').update(file.bytes).digest('hex')
   if (sha256 !== source.sha256.toLowerCase()) return { kind: 'changed' }
   const text = losslessTextOf(file.bytes)
   if (text === undefined) return { kind: 'skip' }
   const lines = text.split(/\r?\n/)
-  if (kind === 'needs-first-line' && !isScriptFirstLine(lines[0] ?? ''))
+  if (place.kind === 'needs-first-line' && !isScriptFirstLine(lines[0] ?? ''))
     return { kind: 'skip' }
   return { kind: 'ok', lines }
 }

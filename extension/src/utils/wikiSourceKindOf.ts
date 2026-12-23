@@ -5,9 +5,11 @@ import { WIKI_CODE_EXTENSIONS } from '../constants'
 import { sourceExclusion } from './sourceExclusion'
 
 /** What a path alone tells about a file as source of the Wiki: read it, never read it, or let its first line decide ({@link isScriptFirstLine}). */
-type WikiSourceKind = 'source' | 'excluded' | 'needs-first-line'
+export type WikiSourceKind = 'source' | 'excluded' | 'needs-first-line'
 
 const codeExtensions: ReadonlySet<string> = new Set(WIKI_CODE_EXTENSIONS)
+/** A shell file that sets an environment (`prod.env.sh`), which can hold secrets as an `.env` file does. */
+const ENVIRONMENT_SHELL_FILE = /\.env\.sh$/i
 
 /**
  * Tells what a repository path is to the Wiki: every kind of code its renderer explains, beside the page, style, data and Markdown files a live explanation may cite.
@@ -17,8 +19,8 @@ const codeExtensions: ReadonlySet<string> = new Set(WIKI_CODE_EXTENSIONS)
  *
  * @param path - Project-relative path with `/` separators.
  * @returns
- * - `source` for a file the Wiki may read
- * - `needs-first-line` for a file without an extension, which is code only as a script; a name such as `gui-lock` is one too, since no lockfile lacks an extension
+ * - `source` for a file the Wiki may read; `Lock.swift` and `lock.go` are code, since no lockfile has the extension of a language
+ * - `needs-first-line` for a file without an extension, which is code only as a script (`gui-lock` too)
  * - `excluded` for hidden, generated, secret-named, lock and all other files
  * @example
  * ```ts
@@ -35,7 +37,7 @@ export function wikiSourceKindOf(path: string): WikiSourceKind {
     return 'excluded'
   const extension = extname(path).toLowerCase()
   if (extension === '') return 'needs-first-line'
-  return exclusion === 'unsupported-extension' && codeExtensions.has(extension)
+  return codeExtensions.has(extension) && !ENVIRONMENT_SHELL_FILE.test(path)
     ? 'source'
     : 'excluded'
 }

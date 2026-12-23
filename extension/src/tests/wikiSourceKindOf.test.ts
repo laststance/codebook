@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import {
   REPOSITORY_EXCLUDED_DIRECTORIES,
   WIKI_CODE_EXTENSIONS,
 } from '../constants'
 import { isScriptFirstLine } from '../utils/isScriptFirstLine'
+import { matchesWikiExclusion } from '../utils/matchesWikiExclusion'
 import { sourceExclusion } from '../utils/sourceExclusion'
 import { wikiSourceKindOf } from '../utils/wikiSourceKindOf'
+
+import { removeTestFolder } from './utils/removeTestFolder'
 
 /** Reads the strings of one `new Set([...])` constant of the bundled renderer, which imports nothing of the extension. */
 function rendererSet(name: string): string[] {
@@ -38,6 +44,85 @@ test('the extension and the bundled renderer agree on what counts as code and on
   )
 })
 
+// Value: protects=both sides take the same first lines for a script and the same paths for excluded, so the publisher never asks for a file the question box refuses; fails_when=one side drops the shellcheck form, or reads `**/fixtures`, a brace choice or a set differently; no_claim=globs outside this table
+test('the extension and the bundled renderer agree on scripts and on the excluded paths of a Wiki', async (context) => {
+  // Arrange
+  const { codeLeftOutOf } = await import(
+    pathToFileURL(
+      join(resolve(__dirname, '../..'), 'skills/codebook/render-wiki.mjs'),
+    ).href
+  )
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'codebook-wiki-agree-')),
+  )
+  context.after(() => removeTestFolder(root))
+  const paths = [
+    'fixtures/page.ts',
+    'src/fixtures/page.ts',
+    'setup.test.ts',
+    'src/a.test.ts',
+    'packages/web/gen/api.ts',
+    'src/a1.ts',
+    'src/app.gen.ts',
+    'examples/basic/demo.ts',
+    'examples-extra/other.ts',
+    'app/[id]/page.ts',
+    'src/main.ts',
+  ]
+  const exclusions = [
+    '**/fixtures',
+    '**/*.test.ts',
+    'packages/*/gen',
+    'src/a[0-9].ts',
+    'src/*.{gen,test}.ts',
+    'examples/',
+    'app/[id]',
+    'src/ma?n.ts',
+    '',
+  ]
+  const scripts: Record<string, string> = {
+    bash: '#!/bin/bash\n',
+    sourced: '# shellcheck shell=bash\n',
+    prose: '# Paths on this Mac.\n',
+  }
+  for (const [path, text] of [
+    ...paths.map((path) => [path, 'export {}\n'] as const),
+    ...Object.entries(scripts),
+  ]) {
+    await mkdir(dirname(join(root, path)), { recursive: true })
+    await writeFile(join(root, path), text)
+  }
+
+  // Act
+  const byRenderer = await Promise.all(
+    exclusions.map((exclusion) =>
+      codeLeftOutOf(
+        { includedSources: [], excludedPaths: [exclusion] },
+        paths,
+        root,
+      ),
+    ),
+  )
+  const scriptsByRenderer = await codeLeftOutOf(
+    { includedSources: [], excludedPaths: [] },
+    Object.keys(scripts),
+    root,
+  )
+
+  // Assert
+  assert.deepEqual(
+    byRenderer,
+    exclusions.map((exclusion) =>
+      paths.filter((path) => !matchesWikiExclusion(path, exclusion)),
+    ),
+  )
+  assert.deepEqual(scriptsByRenderer, ['bash', 'sourced'])
+  assert.deepEqual(
+    Object.values(scripts).map((text) => isScriptFirstLine(text)),
+    [true, true, false],
+  )
+})
+
 // Value: protects=a repository's Swift, shell and Python parts are source of its Wiki; fails_when=only TypeScript, JavaScript and Rust count; no_claim=that the file exists
 test('code of every language the Wiki explains is a source, and a file without an extension waits for its first line', () => {
   // Arrange
@@ -51,6 +136,8 @@ test('code of every language the Wiki explains is a source, and a file without a
     'scripts/dw',
     'scripts/gui-lock',
     'LICENSE',
+    'hud/Lock.swift',
+    'src/lock.go',
   ]
 
   // Act
@@ -67,6 +154,8 @@ test('code of every language the Wiki explains is a source, and a file without a
     ['scripts/dw', 'needs-first-line'],
     ['scripts/gui-lock', 'needs-first-line'],
     ['LICENSE', 'needs-first-line'],
+    ['hud/Lock.swift', 'source'],
+    ['src/lock.go', 'source'],
   ])
 })
 
@@ -86,6 +175,7 @@ test('hidden, generated, secret-named, lock and binary files stay excluded', () 
     'Cargo.lock',
     'docs/image.png',
     'certs/server.pem',
+    'deploy/prod.env.sh',
     '../outside.swift',
   ]
 

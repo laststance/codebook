@@ -14,11 +14,10 @@ import type { WikiIncludedSource } from './answerDeepWikiQuestion'
 import { fullCommitHash } from './fullCommitHash'
 import { gitExecutablePath } from './gitExecutablePath'
 import { hashFileSha256 } from './hashFileSha256'
-import { isScriptFile } from './isScriptFile'
+import { isAddedWikiSource } from './isAddedWikiSource'
 import { isWikiSourceCandidate } from './isWikiSourceCandidate'
 import { mapWithConcurrencyLimit } from './mapWithConcurrencyLimit'
 import { systemErrorCode } from './systemErrorCode'
-import { wikiSourceKindOf } from './wikiSourceKindOf'
 
 const runGit = promisify(execFile)
 
@@ -295,15 +294,12 @@ async function findAddedSources(
       excludedPaths,
       outputDirectory,
     )
-    const addedPaths: string[] = []
-    // A file without an extension is source only as a script; one after the other, so many added files hold one open file at a time.
-    for (const path of candidatePaths) {
-      if (
-        wikiSourceKindOf(path) === 'source' ||
-        (await isScriptFile(projectRoot, path))
-      )
-        addedPaths.push(path)
-    }
+    const isAdded = await mapWithConcurrencyLimit(
+      candidatePaths,
+      WIKI_FRESHNESS_HASH_CONCURRENCY,
+      async (path) => isAddedWikiSource(projectRoot, path),
+    )
+    const addedPaths = candidatePaths.filter((_path, index) => isAdded[index])
     return { kind: 'checked', addedPaths }
   } catch (error) {
     return listingFailure(error)

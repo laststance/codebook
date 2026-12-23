@@ -29,7 +29,8 @@ async function repository(context: TestContext) {
 test('a script without an extension is read up to one mebibyte', async (context) => {
   // Arrange
   const { root, indexed } = await repository(context)
-  const text = `#!/bin/bash\r\n${'echo step\r\n'.repeat(60_000)}`
+  const head = '#!/bin/bash\r\necho step\r\n'
+  const text = head + 'x'.repeat(1_048_576 - head.length)
   const source = await indexed('scripts/dw', text)
 
   // Act

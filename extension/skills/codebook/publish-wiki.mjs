@@ -1121,10 +1121,15 @@ const MAX_NAMED_LEFT_OUT = 40, GIT_LIST_MAX_BYTES = 16 * 1024 * 1024;
 /** Finds Git in the absolute folders of `PATH`, never in the project or the current folder, where a cloned repository could hold a program of that name. Called by {@link codeLeftOutAnswerOf}. @returns Its path, or undefined. @example await gitOnPath('/repo', SYSTEM_HERE) // => '/usr/bin/git' */
 async function gitOnPath(root, system) {
   const isWindows = system.platform === 'win32', searched = system.environment.PATH ?? system.environment.Path ?? '';
-  for (const folder of searched.split(isWindows ? ';' : ':')) {
-    const fromRoot = isAbsolute(folder) ? relative(root, folder) : '';
-    // A folder of PATH inside the project, or a relative one, is not searched; on Windows another drive's folder comes back absolute.
-    if (!fromRoot.startsWith('..') && !isAbsolute(fromRoot)) continue;
+  for (const named of searched.split(isWindows ? ';' : ':')) {
+    if (!isAbsolute(named)) continue;
+    // The real folder is compared: PATH may name a folder of the project through a link.
+    const folder = await realpath(named).catch(() => undefined);
+    if (folder === undefined) continue;
+    const fromRoot = relative(root, folder);
+    // On Windows another drive's folder comes back absolute.
+    const isOutside = fromRoot === '..' || fromRoot.startsWith(`..${sep}`) || isAbsolute(fromRoot);
+    if (!isOutside) continue;
     const program = join(folder, isWindows ? 'git.exe' : 'git');
     if (await stat(program).then(found => found.isFile(), () => false)) return program;
   }
@@ -1132,7 +1137,7 @@ async function gitOnPath(root, system) {
 }
 /**
  * The part of the publisher's answer that names code files of the repository the Wiki neither indexes nor excludes ({@link codeLeftOutOf}), so the agent adds them or excludes them on purpose.
- * Called by {@link publishWiki} for a preview and for a publish. A folder without Git, a Git that fails and a Wiki that leaves nothing out answer nothing; the publish never fails for it.
+ * Called by {@link publishWiki} for a preview and for a publish. New files count as tracked ones do, since the freshness check counts them too. Git runs without the repository's fsmonitor program and without fetching missing objects, which could start a program its configuration names. A folder without Git, a Git that fails and a Wiki that leaves nothing out answer nothing; the publish never fails for it.
  * @param manifest - The candidate's manifest, validated.
  * @param root - The canonical project root.
  * @param system - The system the publisher runs on.
@@ -1142,7 +1147,7 @@ async function gitOnPath(root, system) {
 async function codeLeftOutAnswerOf(manifest, root, system) {
   try {
     const git = await gitOnPath(root, system);
-    const listing = git && await system.run(git, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '-z'], undefined, GIT_LIST_MAX_BYTES);
+    const listing = git && await system.run(git, ['-C', root, '-c', 'core.fsmonitor=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], { ...system.environment, GIT_NO_LAZY_FETCH: '1' }, GIT_LIST_MAX_BYTES);
     if (!listing) return {};
     const leftOut = await codeLeftOutOf(manifest, listing.split('\0').filter(Boolean), root);
     return leftOut.length ? { codeLeftOut: { count: leftOut.length, paths: leftOut.slice(0, MAX_NAMED_LEFT_OUT) } } : {};
