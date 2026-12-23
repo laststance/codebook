@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
@@ -739,13 +746,36 @@ test('code that a Wiki neither indexes nor excludes is named', async (context) =
     await writeFile(join(root, path), text)
   }
 
+  // Links that lend a readable name to a file the question box never reads, and binaries that only look like code.
+  const links = {
+    'hud/Key.swift': 'keys/client-secret.ts',
+    'tools/deploy': '.github/deploy.sh',
+    'hud/Page.swift': 'fixtures/page.ts',
+    'tools/dw': 'scripts/dw',
+  }
+  await mkdir(join(root, 'tools'), { recursive: true })
+  for (const [path, target] of Object.entries(links))
+    await symlink(join(root, target), join(root, path))
+  const binaries = {
+    'lib/Data.swift': 'let a = 1\0',
+    'tools/zipapp': '#!/usr/bin/env python3\nPK\0',
+  }
+  await mkdir(join(root, 'lib'), { recursive: true })
+  for (const [path, text] of Object.entries(binaries))
+    await writeFile(join(root, path), text)
+
   // Act
   const leftOut = await codeLeftOutOf(
     manifest,
-    ['a.ts', ...Object.keys(repository)],
+    [
+      'a.ts',
+      ...Object.keys(repository),
+      ...Object.keys(links),
+      ...Object.keys(binaries),
+    ],
     root,
   )
 
   // Assert
-  assert.deepEqual(leftOut, ['hud/Bar.swift', 'scripts/dw'])
+  assert.deepEqual(leftOut, ['hud/Bar.swift', 'scripts/dw', 'tools/dw'])
 })

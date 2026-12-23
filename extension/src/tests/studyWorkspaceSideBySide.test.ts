@@ -394,6 +394,57 @@ test("a Study opened while a run's output terminal is opening waits for it and s
   }
 })
 
+// protects=in Cursor, whose Agent chat is an editor part of its own, a Study that opens beside a starting run is refused after up to 5 s, because the terminal it finds is not yet known as the run's (/gstack-ship pass 1 of Cycle 0192).
+for (const reusesApplication of [true, false])
+  test(`in Cursor a Study opened while a run's output terminal is opening finds the place completed${reusesApplication ? ' in the open Application group' : ' in a group of its own'}`, async () => {
+    // Arrange
+    const harness = await workspaceHarness(false)
+    harness.acknowledgeContext()
+    harness.useHostAppName('Cursor')
+    await harness.reader.attach(harness.service)
+    readerSeams(harness).stopOwnTimer()
+    harness.replaceGroupObjectsOnTabChanges()
+    harness.useNativeLayout({ orientation: 0, groups: [{ size: 1100 }] })
+    harness.focusMutableDraft('actions.ts', 1)
+    let terminal: RunOutputTerminal | undefined
+    try {
+      if (reusesApplication)
+        await harness.reader.presentation.createViewport(
+          'earlier-run',
+          () => {},
+          () => {},
+          'normal',
+        )
+      harness.addSeparateEditorPart().focusTab()
+      const placement =
+        await harness.reader.presentation.prepareOutputTerminalPlace!()
+
+      // Act: the Study's entry asks for its turn before the terminal is there.
+      const opening = harness.reader.open(undefined, 'study', false, true)
+      terminal = new RunOutputTerminal({
+        name: 'Codebook · Test output 12345678',
+        editor: harness.editor as unknown as ConstructorParameters<
+          typeof RunOutputTerminal
+        >[0]['editor'],
+        location: { viewColumn: placement.viewColumn, preserveFocus: true },
+        strictSequence: false,
+      })
+      await terminal.ready(new AbortController().signal)
+      await placement.finalizeAfterOpen(
+        undefined,
+        'Codebook · Test output 12345678',
+      )
+      await opening
+
+      // Assert: neither refused, and the terminal's group is locked.
+      assert.equal(harness.createdTerminals[0]!.openedInColumn, 1)
+      assert.equal(harness.groups[0]!.locked, true)
+    } finally {
+      terminal?.dispose()
+      await harness.close()
+    }
+  })
+
 // Value: protects=StudyWorkspace.prepareOutputTerminalPlace two-phase left-column reservation (unlocked during terminal creation, locked in finalizeAfterOpen, source column focused beside Cursor's separate chat part, keyboard returned to chat, reused locked Application groups temporarily unlocked so terminal lands in column 1 and re-locked on finalize or early failure without retiring them, and empty owned groups unlocked+retired on release without closing learner tabs); fails_when=column 1 stays locked before createTerminal causing redirection to column 2, chat focus is lost after finalizeAfterOpen, release retires a group with a learner tab or reused Application pane, or unfocused window creates an orphan group; no_claim=real VS Code PTY rendering
 test('prepareOutputTerminalPlace opens terminal in unlocked left column, returns Cursor chat focus, unlocks+relocks reused Application groups, and retires only empty owned groups', async () => {
   // Arrange: 1-group Cursor editor with learner source beside a focused separate chat part

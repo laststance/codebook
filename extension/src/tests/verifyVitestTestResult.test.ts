@@ -83,6 +83,8 @@ test('a cited test that failed its assertions still counts as the cited test run
             ancestorTitles: ['invoice data queries'],
             title: 'converts stored invoice cents to dollars for the edit form',
             status: 'failed',
+            // What Vitest 3 and 5 write for `throw { status: 500 }`, which has no stack and no message.
+            failureMessages: [null],
           },
         ],
       },

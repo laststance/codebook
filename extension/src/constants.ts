@@ -1628,10 +1628,10 @@ export const WIKI_CODE_EXTENSIONS = [
 export const WIKI_QUESTION_LIMIT_CHARS = 2_000
 /** The largest source a Wiki question reads: a long script such as a 630 KB command line tool is source a reader asks about. */
 export const WIKI_SOURCE_LIMIT_BYTES = 1_048_576
-/** The bytes read of a file without an extension to see whether its first line marks a script; a `#!` line is far shorter. */
-export const WIKI_FIRST_LINE_LIMIT_BYTES = 256
 /** The longest line, in characters, a Wiki question's excerpt shows; the rest is cut, so a file written on one line cannot fill the prompt. */
 export const WIKI_CONTEXT_LINE_MAX_CHARS = 1_000
+/** The shortest cut of a line that excerpts too large for the prompt come down to, by halves. */
+export const WIKI_CONTEXT_LINE_MIN_CHARS = 62
 export const WIKI_SOURCE_MATCH_LIMIT = 6
 /** The most citation entries (repeats included) a Wiki model reply may carry before it is refused as unbounded; an answer may cite several lines of each of {@link WIKI_SOURCE_MATCH_LIMIT} excerpts. */
 export const WIKI_CITATION_LIMIT = 40
@@ -2152,6 +2152,8 @@ export const WIKI_MISSING_PAGE_TEXT_DELAY_MS = 150
 export const WIKI_MISSING_PAGE_PATH_LIMIT_CHARS = 200
 export const WIKI_CURSOR_PROCESS_OUTPUT_LIMIT_BYTES = 65_536
 export const WIKI_CURSOR_PROMPT_LIMIT_BYTES = 131_072
+/** The most UTF-8 bytes of a Wiki question's excerpts, which leaves room for the instructions and the longest question ({@link WIKI_QUESTION_LIMIT_CHARS}) below {@link WIKI_CURSOR_PROMPT_LIMIT_BYTES}. */
+export const WIKI_EXCERPTS_LIMIT_BYTES = 114_688
 export const WIKI_HTTP_BODY_LIMIT_BYTES = 8_192
 /** How long the Wiki reader lets a worker thread prepare one page (bind its addresses and read its tags) before it stops the worker and answers the learner that the page is not shown. An ordinary page of more than 1 MB took 0.17 to 0.22 s through a new worker on the development host (16 CPUs, Node 24), the worker's start included, and 0.48 to 0.54 s under coverage; a two-core runner takes several times as long. A page built to make the HTML parser slow takes from 13 s to minutes. Ten seconds leave an ordinary page a margin of about eighteen times under coverage, and a crafted page stops its worker by then while the editor's own thread runs on. */
 export const WIKI_PAGE_SERVE_DEADLINE_MS = 10_000

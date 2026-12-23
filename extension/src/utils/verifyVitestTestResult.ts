@@ -13,8 +13,8 @@ const reportSchema = z.object({
           ancestorTitles: z.array(z.string()),
           title: z.string(),
           status: z.string(),
-          // The errors of every attempt; a test that passed on a retry keeps those of its failed attempts.
-          failureMessages: z.array(z.string()).nullish(),
+          // One entry for each error of every attempt, `null` for a thrown value that is no Error; a test that passed on a retry keeps those of its failed attempts.
+          failureMessages: z.array(z.unknown()).nullish(),
         }),
       ),
     }),
@@ -33,7 +33,7 @@ const EXECUTED_STATUSES = new Set(['passed', 'failed'])
  * @example assertNotPassedOnRetry({ status: 'passed', failureMessages: ['AssertionError: …'] }, '["cart","adds"]') // throws
  */
 function assertNotPassedOnRetry(
-  ran: { status: string; failureMessages?: string[] | null | undefined },
+  ran: { status: string; failureMessages?: unknown[] | null | undefined },
   titles: string,
 ): void {
   if (ran.status !== 'passed' || !ran.failureMessages?.length) return

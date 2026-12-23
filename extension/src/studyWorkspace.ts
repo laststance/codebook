@@ -261,6 +261,7 @@ import {
 import { itemSchema, type StudyCatalogEntry } from './studySchemas'
 import { CapturedSourceReturn } from './studyWorkspace/capturedSourceReturn'
 import { createCapturedSourceReturnHost } from './studyWorkspace/capturedSourceReturnHost'
+import { createKeptTurn, type KeptTurn } from './studyWorkspace/createKeptTurn'
 import { formatPresentationTiming } from './studyWorkspace/formatPresentationTiming'
 import { PresentationGuards } from './studyWorkspace/presentationGuards'
 import { createPresentationGuardsHost } from './studyWorkspace/presentationGuardsHost'
@@ -15985,9 +15986,9 @@ export class StudyWorkspace {
   }
 
   /**
-   * Reserves an unlocked left editor column (the Application view's place) for a non-page run's live read-only output terminal, and keeps the layout queue until the run's terminal opened there.
-   * Why the queue is kept: the caller opens its terminal after the reservation answered. An entry of the Study that began in between measured the groups, saw the terminal's tab arrive and refused with "Native pane, group or focus changed while presentation waited", as if the learner had moved something; the sentence then stayed in the Study into the saved replay (Cycle 0191 native check, 12 ms apart).
-   * The queue is free again once the caller finalizes or releases the place, once `signal` aborts, and at the latest after {@link PRESENTATION_READY_TIMEOUT_MS}, so a caller that does neither never holds the Study.
+   * Reserves an unlocked left editor column (the Application view's place) for a non-page run's live read-only output terminal, and keeps its turn of the layout queue until the run's terminal opened there and the place was completed ({@link finalizeOutputTerminalGroup}).
+   * Why the turn is kept: the caller opens its terminal after the reservation answered. An entry of the Study that began in between measured the groups, saw the terminal's tab arrive and refused with "Native pane, group or focus changed while presentation waited", as if the learner had moved something; the sentence then stayed in the Study into the saved replay (Cycle 0191 native check, 12 ms apart).
+   * The queue is free again once the place is completed or released, once `signal` aborts, and at the latest after {@link PRESENTATION_READY_TIMEOUT_MS}, so a caller that does neither never holds the Study.
    * Called by {@link StudyPresentation.prepareOutputTerminalPlace} from {@link OwnedNodeTestRun}, {@link OwnedNodeScriptRun} and {@link OwnedNodeServerRun}.
    * @param signal - Optional cancellation signal for reservation waits.
    * @returns An {@link OutputTerminalPlacement} describing the target column, post-open lock/focus handoff, and empty-group release.
@@ -15999,35 +16000,17 @@ export class StudyWorkspace {
   ): Promise<OutputTerminalPlacement> {
     // An unfocused window is refused at once, also while another arrangement holds the queue.
     this.assertFocusedForOutputTerminal()
-    let endWait = (): void => {}
-    const opened = new Promise<void>((resolve) => {
-      endWait = resolve
-    })
-    signal?.addEventListener('abort', endWait, { once: true })
+    const turn = createKeptTurn()
+    signal?.addEventListener('abort', turn.end, { once: true })
     return new Promise((resolve, reject) => {
       this.withLayout(signal, async (_lifetime, assertCurrent) => {
-        const placement = await this.reserveOutputTerminalPlace(
-          signal,
-          assertCurrent,
+        resolve(
+          await this.reserveOutputTerminalPlace(turn, signal, assertCurrent),
         )
-        resolve({
-          ...placement,
-          finalizeAfterOpen: (finalizeSignal, expectedTerminalName) => {
-            endWait()
-            return placement.finalizeAfterOpen(
-              finalizeSignal,
-              expectedTerminalName,
-            )
-          },
-          release: () => {
-            endWait()
-            return placement.release()
-          },
-        })
-        await settledWithin(opened, PRESENTATION_READY_TIMEOUT_MS)
+        await turn.keep(assertCurrent, PRESENTATION_READY_TIMEOUT_MS)
       })
         .catch(reject)
-        .finally(() => signal?.removeEventListener('abort', endWait))
+        .finally(() => signal?.removeEventListener('abort', turn.end))
     })
   }
 
@@ -16042,13 +16025,15 @@ export class StudyWorkspace {
   /**
    * Measures the main editor and prepares the column of {@link prepareOutputTerminalPlace} inside its turn of the layout queue.
    * Reuses an already-open {@link applicationGroup} when present; otherwise focuses main group 1 and runs `workbench.action.newGroupLeft` so the caller can open its terminal in `ViewColumn.One` before {@link finalizeOutputTerminalGroup} locks it and returns keyboard focus.
+   * @param turn - The reservation's kept turn, in which the place is completed.
    * @param signal - Cancellation of the reservation.
    * @param assertCurrent - Rejects once a newer navigation owns the layout.
    * @returns The reserved place.
    * @throws When the work window is unfocused or left-group creation fails.
-   * @example const placement = await this.reserveOutputTerminalPlace(signal, assertCurrent)
+   * @example const placement = await this.reserveOutputTerminalPlace(turn, signal, assertCurrent)
    */
   private async reserveOutputTerminalPlace(
+    turn: KeptTurn,
     signal: AbortSignal | undefined,
     assertCurrent: () => void,
   ): Promise<OutputTerminalPlacement> {
@@ -16062,6 +16047,7 @@ export class StudyWorkspace {
     const reused = this.reusableApplicationGroupForTerminal()
     if (reused)
       return this.prepareReusedOutputTerminalGroup(
+        turn,
         reused.group,
         reused.identity,
         returnFocus,
@@ -16100,6 +16086,7 @@ export class StudyWorkspace {
     this.knownMainEditorGroupIdentities.add(allocated.identity)
     this.ownedOutputTerminalStates.set(allocated.identity, state)
     return this.createOutputTerminalPlacementHandle(
+      turn,
       vscode.ViewColumn.One,
       state,
     )
@@ -16107,6 +16094,7 @@ export class StudyWorkspace {
 
   /** Builds the {@link OutputTerminalPlacement} handle binding finalize, release, and unexpected-close callbacks to `state`. */
   private createOutputTerminalPlacementHandle(
+    turn: KeptTurn,
     viewColumn: vscode.ViewColumn,
     state: OutputTerminalFinalizationState,
   ): OutputTerminalPlacement {
@@ -16117,11 +16105,15 @@ export class StudyWorkspace {
         expectedTerminalName?: string,
       ): Promise<void> =>
         this.finalizeOutputTerminalGroup(
+          turn,
           state,
           finalizeSignal,
           expectedTerminalName,
         ),
-      release: (): Promise<void> => this.releaseOutputTerminalGroup(state),
+      release: (): Promise<void> => {
+        turn.end()
+        return this.releaseOutputTerminalGroup(state)
+      },
       noteTerminalClosed: (): void => this.noteOwnedOutputTerminalClosed(state),
     }
   }
@@ -16747,6 +16739,7 @@ export class StudyWorkspace {
 
   /** Temporarily unlocks an existing locked Application group so `createTerminal` lands inside it rather than redirecting to column 2; `finalizeAfterOpen` (and `release` on failure) re-locks it without retiring the group. */
   private async prepareReusedOutputTerminalGroup(
+    turn: KeptTurn,
     reused: vscode.TabGroup,
     identity: symbol,
     returnFocus: ReturnType<
@@ -16792,7 +16785,11 @@ export class StudyWorkspace {
       released: false,
       relockScheduled: false,
     }
-    return this.createOutputTerminalPlacementHandle(reused.viewColumn, state)
+    return this.createOutputTerminalPlacementHandle(
+      turn,
+      reused.viewColumn,
+      state,
+    )
   }
 
   /** Captures each visible tab group's identity, column, and emptiness before a left-column insertion. */
@@ -17500,26 +17497,32 @@ export class StudyWorkspace {
 
   /**
    * Locks a freshly allocated or temporarily unlocked output terminal group after its terminal tab has opened inside it, focuses the right-hand source group for stop files in Cursor beside a separate chat part, and returns keyboard focus to the chat outside the layout queue.
+   * It runs in the reservation's kept turn, before any waiting entry of the Study; a terminal that opened after that turn's limit gets a turn of its own.
+   * @param turn - The reservation's kept turn.
    * @param state - Mutable ownership record for the output terminal group.
    * @param signal - Optional cancellation signal for finalization waits.
    * @param expectedTerminalName - Optional exact terminal name to verify inside the reserved column.
    */
   private async finalizeOutputTerminalGroup(
+    turn: KeptTurn,
     state: OutputTerminalFinalizationState,
     signal?: AbortSignal,
     expectedTerminalName?: string,
   ): Promise<void> {
     if (state.released) return
-    const restoreFocus = await this.withLayout(
-      signal,
-      (_lifetime, assertCurrent) =>
-        this.finalizeOutputTerminalInLayout(
-          state,
-          signal,
-          expectedTerminalName,
-          assertCurrent,
-        ),
-    )
+    const finalize = (
+      assertCurrent: () => void,
+    ): ReturnType<StudyWorkspace['finalizeOutputTerminalInLayout']> =>
+      this.finalizeOutputTerminalInLayout(
+        state,
+        signal,
+        expectedTerminalName,
+        assertCurrent,
+      )
+    const restoreFocus = await (turn.run(finalize) ??
+      this.withLayout(signal, (_lifetime, assertCurrent) =>
+        finalize(assertCurrent),
+      ))
     if (!restoreFocus) return
     await restoreFocus({ proofKeptKeyboard: false, forAgentRun: true })
   }

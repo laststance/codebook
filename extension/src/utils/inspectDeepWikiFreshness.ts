@@ -297,7 +297,7 @@ async function findAddedSources(
     const isAdded = await mapWithConcurrencyLimit(
       candidatePaths,
       WIKI_FRESHNESS_HASH_CONCURRENCY,
-      async (path) => isAddedWikiSource(projectRoot, path),
+      async (path) => isAddedWikiSource(projectRoot, path, excludedPaths),
     )
     const addedPaths = candidatePaths.filter((_path, index) => isAdded[index])
     return { kind: 'checked', addedPaths }

@@ -300,6 +300,9 @@ test('a question names its identifiers by backticks, members, underscores and ca
     ['How does RGBAColor work?', [], ['rgbacolor']],
     ['scripts/dwのcmd_endは何をする？', ['scripts/dw'], ['cmd_end']],
     ['How does saving work?', [], []],
+    // The name of a script inside an identifier is a part of the identifier.
+    ['What does build_project in ./build do?', ['build'], ['build_project']],
+    ['What does `dw_build` do in `build`?', ['build'], ['dw_build']],
   ]
 
   // Act
@@ -428,6 +431,57 @@ test('a long line is cut around the words of the question', () => {
   assert.equal(excerptLineOf('a short line', ['short']), 'a short line')
 })
 
+// Value: protects=the evidence for which the model's routing chose a long line stays in the prompt; fails_when=the cut follows the question's words alone, which the line repeats far away from the named identifier; no_claim=lines with two far identifiers
+test('a long line chosen for an identifier is cut around the identifier, not around the words of the question', () => {
+  // Arrange
+  const line = `${'keep the note and save the note. '.repeat(60)}persistDraft(${'x, '.repeat(400)})`
+
+  // Act
+  const shown = excerptLineOf(line, ['save', 'note', 'keep'], ['persistdraft'])
+
+  // Assert
+  assert.ok(shown.includes('persistDraft('))
+})
+
+// Value: protects=a question whose best sources are documents with long lines is answered in Cursor too, whose agent takes 131,072 bytes; fails_when=the excerpts of large files pass the limit and the whole question fails (/gstack-ship pass 1 of Cycle 0192); no_claim=the other models' limits
+test('the excerpts of several long Japanese documents fit the prompt', async (context) => {
+  // Arrange
+  const document = Array.from(
+    { length: 300 },
+    (_, index) =>
+      `${index} 下書きの保存。${'保存した下書きを次の画面で開く。'.repeat(36)}`,
+  ).join('\n')
+
+  // Act
+  const { excerpts } = await excerptsFor(
+    context,
+    { 'docs/a.md': document, 'docs/b.md': document, 'docs/c.md': document },
+    '下書きの保存 docs/a.md docs/b.md docs/c.md',
+  )
+
+  // Assert
+  assert.deepEqual(excerpts.map(({ path }) => path).sort(), [
+    'docs/a.md',
+    'docs/b.md',
+    'docs/c.md',
+  ])
+  assert.ok(Buffer.byteLength(JSON.stringify(excerpts)) <= 114_688)
+})
+
+// Value: protects=a question with hundreds of words over long lines does not hold the editor; fails_when=every place of every word is weighed against every word (25 s for a pasted dump before the bound); no_claim=the time of ordinary questions
+test('cutting long lines for a question of 600 words stays quick', () => {
+  // Arrange
+  const words = Array.from({ length: 600 }, (_, index) => `w${index}`)
+  const line = words.join(' ').repeat(300)
+  const started = performance.now()
+
+  // Act
+  for (let count = 0; count < 20; count += 1) excerptLineOf(line, words)
+
+  // Assert
+  assert.ok(performance.now() - started < 3_000)
+})
+
 // Value: protects=one hostile or damaged line of a shell file cannot freeze the editor for every question; fails_when=the time grows with the square of the spaces (12 s for 152 KB in the first version); no_claim=the time of ordinary files
 test('a shell line with hundreds of thousands of spaces is read at once', () => {
   // Arrange
@@ -439,6 +493,9 @@ test('a shell line with hundreds of thousands of spaces is read at once', () => 
     `a()${spaces}x`,
     `${spaces}x`,
     `case${spaces}x`,
+    // A line end that `.` does not match, behind a long name.
+    `function ${'a'.repeat(400_000)}\rx`,
+    `function ${'a'.repeat(400_000)}\u2028x`,
   ]
   const started = performance.now()
 

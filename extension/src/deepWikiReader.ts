@@ -85,8 +85,8 @@ export type DeepWikiReader = {
   url: string
   /** Tells the reader which address the editor forwards it to (a remote window forwards the loopback port, often to another one), so a question from its own page at that address is answered. Only an address on this machine is accepted; any other is ignored. Every accepted address stays accepted, so a second call adds an address and does not replace the first. @param address - The reader's URL as `vscode.env.asExternalUri` resolved it. */
   acceptForwardedOrigin(address: string): void
-  /** Tells the reader that a file of the project was changed, created or deleted, whoever wrote it; the reader raises its source-change stamp when the file can change the Wiki's freshness. @param path - Absolute path of the file. */
-  noteSourceChange(path: string): void
+  /** Tells the reader that a file of the project was changed, created or deleted, whoever wrote it; the reader raises its source-change stamp when the file can change the Wiki's freshness. @param path - Absolute path of the file. @returns Resolves once the change was weighed; the editor's file watcher does not wait for it. */
+  noteSourceChange(path: string): Promise<void>
   close(): Promise<void>
 }
 type WikiQuestionResult = WikiAnswer | { handoff: string }
@@ -378,6 +378,8 @@ export async function startDeepWikiReader(
   /** The freshness inspection in flight and the generation of the site it reads; requests of that generation that overlap await it. */
   let freshnessInspection:
     { generation: string; result: Promise<WikiFreshness> } | undefined
+  /** The files the last inspection counted as added, scripts among them; {@link DeepWikiReader.noteSourceChange} asks for one that changed. */
+  let pathsCountedAsAdded: ReadonlySet<string> = new Set()
   /** Inspects the Wiki's freshness once for every request that overlaps, because one inspection hashes each indexed source and runs Git; called by the freshness route. A request made after a publish names another generation and starts its own inspection, so it is never answered from the older manifest. @returns The freshness of the site on disk against the source. @throws When the manifest cannot be read (a publish is replacing the site). @example sendJson(response, 200, await inspectFreshnessShared()) */
   async function inspectFreshnessShared(): Promise<WikiFreshness> {
     // Named before the manifest is read, so an inspection a request joins has read a manifest at least as new as the one that request saw.
@@ -397,7 +399,9 @@ export async function startDeepWikiReader(
     const inspection = { generation, result }
     freshnessInspection = inspection
     try {
-      return await result
+      const freshness = await result
+      pathsCountedAsAdded = new Set(freshness.addedPaths)
+      return freshness
     } finally {
       if (freshnessInspection === inspection) freshnessInspection = undefined
     }
@@ -873,7 +877,7 @@ export async function startDeepWikiReader(
           forwardedHosts.add(forwarded.host.toLowerCase())
         }
       },
-      noteSourceChange(path: string): void {
+      async noteSourceChange(path: string): Promise<void> {
         const projectPath = relative(projectRoot, path).split(sep).join('/')
         // Only a file the freshness check weighs can change the label: an indexed source, or a file of the project it would count as added.
         if (!isWeighedByFreshness(projectPath)) return
@@ -884,12 +888,19 @@ export async function startDeepWikiReader(
           armSourceChange()
           return
         }
-        // A file without an extension is looked at first: a database or cache file written all day must not start a freshness check each time. One that is gone may have been the script that made the Wiki outdated.
-        void isAddedWikiSource(projectRoot, projectPath).then(
-          async (isScript) => {
-            if (isScript || (await isMissingFile(path))) armSourceChange()
-          },
+        // A file without an extension is looked at first: a database or cache file written all day must not start a freshness check each time.
+        const isScript = await isAddedWikiSource(
+          projectRoot,
+          projectPath,
+          coveredSource.excludedPaths,
         )
+        // One that made the Wiki outdated may be a script no longer, and one that is gone may have been one.
+        if (
+          isScript ||
+          pathsCountedAsAdded.has(projectPath) ||
+          (await isMissingFile(path))
+        )
+          armSourceChange()
       },
       close: (): Promise<void> => {
         clearTimeout(sourceChangeTimer)

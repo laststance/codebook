@@ -4,6 +4,7 @@ import {
   WIKI_ROUTE_TERM_MIN_CHARS,
 } from '../constants'
 
+import { namedPathPlaces } from './namedPathPlaces'
 import { routeTermLeafName } from './routeIdentifierMember'
 
 /** A name, or a member name such as `CodePreviews.pin` or `ModuleGraph::build`; a name in backticks keeps the first one, so a plain word there counts. */
@@ -43,7 +44,7 @@ export function questionIdentifiersOf(
   let text = question
   // The longest path goes first, so `src/a.ts` never cuts `lib/src/a.ts` in two.
   for (const path of [...namedPaths].sort((a, b) => b.length - a.length))
-    text = withoutText(text, path)
+    text = withoutNamedPath(text, path)
   const names = (text.match(NAME_IN_QUESTION) ?? [])
     .filter(looksLikeCode)
     .map((word) => word.replace('`', '').toLowerCase())
@@ -65,20 +66,15 @@ export function questionIdentifiersOf(
   ]
 }
 
-/** Replaces every occurrence of a text by a space, without regard to case. Called by {@link questionIdentifiersOf}. @example withoutText('See SRC/a.ts now', 'src/a.ts') // => 'See   now' */
-function withoutText(text: string, removed: string): string {
-  if (!removed) return text
-  const lowerText = text.toLowerCase()
-  const lowerRemoved = removed.toLowerCase()
+/** Replaces every place where a text names a path on its own by a space, without regard to case ({@link namedPathPlaces}). Called by {@link questionIdentifiersOf}. @example withoutNamedPath('What is build_all in ./build?', 'build') // => 'What is build_all in ./ ?' */
+function withoutNamedPath(text: string, path: string): string {
   let kept = ''
   let from = 0
-  for (
-    let at = lowerText.indexOf(lowerRemoved);
-    at >= 0;
-    at = lowerText.indexOf(lowerRemoved, from)
-  ) {
-    kept += `${text.slice(from, at)} `
-    from = at + removed.length
+  for (const place of namedPathPlaces(text.toLowerCase(), path.toLowerCase())) {
+    // Places of a path that repeats itself can overlap.
+    if (place < from) continue
+    kept += `${text.slice(from, place)} `
+    from = place + path.length
   }
   return kept + text.slice(from)
 }

@@ -20,9 +20,9 @@ const SWIFT_KEYWORD_VIEW: Readonly<Record<string, string>> = {
 /** A case that a Swift enum declares: `case idle`, `case failed(Error)`, `case low = 1`; a `case .idle:` or `case let value:` of a switch is none. */
 const SWIFT_ENUM_CASE =
   /^(\s*)(?:indirect )?case (?!let\b|var\b|is\b)(?=\w+\s*(?:[,(=]|\/\/|$))/
-/** The start of a shell function: `name()` or `function name`, with its indentation and name; the braces and spaces after it are read apart, so a long run of spaces is read once. */
+/** The start of a shell function: `name()` or `function name`, with its indentation and name; the braces and spaces after it are read apart, so a long run of spaces is read once; the rest may hold a line end `.` does not match, such as a lone CR. */
 const SHELL_FUNCTION_START =
-  /^(\s*)(?:function\s+([\w$]+)(?:\s*\(\s*\))?|([\w$]+)\s*\(\s*\))(.*)$/
+  /^(\s*)(?:function\s+([\w$]+)(?:\s*\(\s*\))?|([\w$]+)\s*\(\s*\))([^]*)$/
 /** A shell variable set at the start of a line, alone or after `readonly`, `export` or `declare`: the words before its name. */
 const SHELL_VARIABLE = /^(?:(?:readonly|export|declare)(?: -\w+)* )?(?=\w+=)/
 

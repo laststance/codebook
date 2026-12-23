@@ -1327,7 +1327,7 @@ test('Wiki freshness detects additions, edits, and deletions of .svelte, .vue, a
   )
 })
 
-// Value: protects=a new Swift file, shell file or script without an extension marks the Wiki as outdated, committed or not; fails_when=only TypeScript, JavaScript and Rust additions count, or a LICENSE, a hidden file, a link to one or out of the folder, or a binary with a script's first line does; no_claim=edits of indexed files (tested above)
+// Value: protects=a new Swift file, shell file or script without an extension marks the Wiki as outdated, committed or not; fails_when=only TypeScript, JavaScript and Rust additions count, or a LICENSE, a hidden file, a link to one, to an excluded file or out of the folder, or a binary with a code extension or a script's first line does; no_claim=edits of indexed files (tested above)
 test('Wiki freshness reports added code of other languages and scripts without an extension', async (context) => {
   // Arrange
   const directory = await mkdtemp(join(tmpdir(), 'codebook-wiki-languages-'))
@@ -1375,6 +1375,19 @@ test('Wiki freshness reports added code of other languages and scripts without a
     join(root, 'zipapp'),
     Buffer.from('#!/usr/bin/env python3\nPK\u0003\u0004\u0000'),
   )
+  // A question refuses each of these too: a NUL far behind the first line, and bytes that are no UTF-8.
+  await writeFile(
+    join(root, 'late-binary'),
+    `#!/bin/sh\n${'echo step\n'.repeat(100)}\0`,
+  )
+  await writeFile(join(root, 'Binary.swift'), 'struct A {}\0')
+  await writeFile(join(root, 'latin.sh'), Buffer.from([0x23, 0x20, 0xe9, 0x0a]))
+  await mkdir(join(root, 'internal'))
+  await writeFile(join(root, 'internal/pricing.swift'), 'let price = 1\n')
+  await symlink(
+    join(root, 'internal/pricing.swift'),
+    join(root, 'Pricing.swift'),
+  )
 
   // Act
   const freshness = await inspectDeepWikiFreshness(
@@ -1386,7 +1399,7 @@ test('Wiki freshness reports added code of other languages and scripts without a
       },
     ],
     stdout.trim(),
-    [],
+    ['internal/'],
   )
 
   // Assert

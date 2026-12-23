@@ -45,7 +45,7 @@ test('the extension and the bundled renderer agree on what counts as code and on
 })
 
 // Value: protects=both sides take the same first lines for a script and the same paths for excluded, so the publisher never asks for a file the question box refuses; fails_when=one side drops the shellcheck form, or reads `**/fixtures`, a brace choice or a set differently; no_claim=globs outside this table
-test('the extension and the bundled renderer agree on scripts and on the excluded paths of a Wiki', async (context) => {
+test('the extension and the bundled renderer agree on scripts, on Cargo output, on names that can hold secrets and on the excluded paths of a Wiki', async (context) => {
   // Arrange
   const { codeLeftOutOf } = await import(
     pathToFileURL(
@@ -68,6 +68,30 @@ test('the extension and the bundled renderer agree on scripts and on the exclude
     'examples-extra/other.ts',
     'app/[id]/page.ts',
     'src/main.ts',
+    'internal/deep/price.ts',
+    'cafe\u0301/menu.ts',
+  ]
+  // Names on both sides of the rule for files that can hold secrets.
+  const secretNamedPaths = [
+    'App/AppSecrets.swift',
+    'App/Secrets (1).swift',
+    'App/SecretsManager.swift',
+    'deploy/env.prod.sh',
+    'deploy/environment.sh',
+    'keys/privateKey2.go',
+    'keys/keyring.go',
+    'id_ed25519_sk.sh',
+  ]
+  // Cargo's build output, and source folders that only share its name.
+  const cargoPaths = [
+    'target/debug/build.rs',
+    'crates/cli/target/release/bindings.rs',
+    'target/aarch64-apple-darwin/release/gen.rs',
+    'target/production/deps/gen.rs',
+    'target/flycheck0/out.rs',
+    'src/target/debug/mod.rs',
+    'target/linux.rs',
+    'src/native/target/wasm32-wasip1/debug/gen.rs',
   ]
   const exclusions = [
     '**/fixtures',
@@ -79,6 +103,13 @@ test('the extension and the bundled renderer agree on scripts and on the exclude
     'app/[id]',
     'src/ma?n.ts',
     '',
+    // The same folder in the spellings an agent gives it.
+    './internal/',
+    '/internal',
+    '/internal/**',
+    'internal ',
+    'caf\u00e9/',
+    '/',
   ]
   const scripts: Record<string, string> = {
     bash: '#!/bin/bash\n',
@@ -86,7 +117,9 @@ test('the extension and the bundled renderer agree on scripts and on the exclude
     prose: '# Paths on this Mac.\n',
   }
   for (const [path, text] of [
-    ...paths.map((path) => [path, 'export {}\n'] as const),
+    ...[...paths, ...cargoPaths, ...secretNamedPaths].map(
+      (path) => [path, 'export {}\n'] as const,
+    ),
     ...Object.entries(scripts),
   ]) {
     await mkdir(dirname(join(root, path)), { recursive: true })
@@ -103,6 +136,16 @@ test('the extension and the bundled renderer agree on scripts and on the exclude
       ),
     ),
   )
+  const cargoByRenderer = await codeLeftOutOf(
+    { includedSources: [], excludedPaths: [] },
+    cargoPaths,
+    root,
+  )
+  const secretNamesByRenderer = await codeLeftOutOf(
+    { includedSources: [], excludedPaths: [] },
+    secretNamedPaths,
+    root,
+  )
   const scriptsByRenderer = await codeLeftOutOf(
     { includedSources: [], excludedPaths: [] },
     Object.keys(scripts),
@@ -115,6 +158,37 @@ test('the extension and the bundled renderer agree on scripts and on the exclude
     exclusions.map((exclusion) =>
       paths.filter((path) => !matchesWikiExclusion(path, exclusion)),
     ),
+  )
+  assert.deepEqual(cargoByRenderer, [
+    'src/target/debug/mod.rs',
+    'target/linux.rs',
+  ])
+  assert.deepEqual(
+    cargoByRenderer,
+    cargoPaths.filter((path) => wikiSourceKindOf(path) === 'source'),
+  )
+  assert.deepEqual(secretNamesByRenderer, [
+    'App/SecretsManager.swift',
+    'deploy/environment.sh',
+    'keys/keyring.go',
+  ])
+  assert.deepEqual(
+    secretNamesByRenderer,
+    secretNamedPaths.filter((path) => wikiSourceKindOf(path) === 'source'),
+  )
+  assert.deepEqual(
+    exclusions
+      .filter((exclusion) => /internal|caf/.test(exclusion))
+      .map((exclusion) =>
+        paths.filter((path) => matchesWikiExclusion(path, exclusion)),
+      ),
+    [
+      ['internal/deep/price.ts'],
+      ['internal/deep/price.ts'],
+      ['internal/deep/price.ts'],
+      ['internal/deep/price.ts'],
+      ['cafe\u0301/menu.ts'],
+    ],
   )
   assert.deepEqual(scriptsByRenderer, ['bash', 'sourced'])
   assert.deepEqual(
@@ -177,6 +251,19 @@ test('hidden, generated, secret-named, lock and binary files stay excluded', () 
     'certs/server.pem',
     'deploy/prod.env.sh',
     '../outside.swift',
+    // The ways an app or the Finder names a file that holds keys (/gstack-ship pass 1 of Cycle 0192).
+    'App/AppSecrets.swift',
+    'App/APISecrets.kt',
+    'App/AwsCredentials.java',
+    'App/Secrets copy.swift',
+    'App/Secrets 2.swift',
+    'App/Secrets (1).swift',
+    'secrets2/key.swift',
+    'App/PrivateKey.swift',
+    'deploy/env.prod.sh',
+    'deploy/prod.env.local.sh',
+    'envrc',
+    'id_ed25519_sk.sh',
   ]
 
   // Act
@@ -184,6 +271,25 @@ test('hidden, generated, secret-named, lock and binary files stay excluded', () 
 
   // Assert
   assert.deepEqual([...kinds], ['excluded'])
+})
+
+// Value: protects=code that only handles secrets stays readable, and TypeScript keeps the names it had; fails_when=any name that holds the word is closed; no_claim=secrets inside such a file
+test('code that handles secrets stays a source of the Wiki', () => {
+  // Arrange
+  const paths = [
+    'App/SecretsManager.swift',
+    'App/CredentialStore.kt',
+    'src/CredentialFields.tsx',
+    'src/appSecrets.ts',
+    'scripts/environment.sh',
+    'App/KeyView.swift',
+  ]
+
+  // Act
+  const kinds = new Set(paths.map((path) => wikiSourceKindOf(path)))
+
+  // Assert
+  assert.deepEqual([...kinds], ['source'])
 })
 
 // Value: protects=live explanations accept exactly the sources they accepted; fails_when=Swift or a script becomes citable for a run Codebook cannot make; no_claim=the message of the refusal

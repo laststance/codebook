@@ -211,20 +211,24 @@ function requireReadablePage(path, pageHtml) {
 
 /** The file extensions of included sources that count as application code: {@link requireCodeCoverage} refuses a Wiki that leaves such a file unexplained. Configuration, data, style and documentation files (`.json`, `.yaml`, `.css`, `.md`) are not listed, so they need no citation. */
 const CODE_FILE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.astro', '.py', '.go', '.rs', '.java', '.kt', '.kts', '.rb', '.php', '.cs', '.swift', '.c', '.cc', '.cpp', '.h', '.hpp', '.scala', '.sh']);
-/** The first line of a script: a `#!` line, or the `# shellcheck shell=` line a sourced shell file carries in its place. Such a file without an extension (`scripts/build`) is code too. Read by {@link isScriptWithoutExtension}. */
+/** The first line of a script: a `#!` line, or the `# shellcheck shell=` line a sourced shell file carries in its place. Such a file without an extension (`scripts/build`) is code too. Read by {@link isScriptWithoutExtension} and {@link codeLeftOutOf}. */
 const SCRIPT_FIRST_LINE = /^#!|^#\s*shellcheck\s+shell=/;
-/** How many bytes {@link isScriptWithoutExtension} reads for a first line. */
+/** How many bytes {@link firstBytesOf} reads: enough for a first line. */
 const SCRIPT_FIRST_LINE_BYTES = 256;
-/** Whether a repository path is a script without an extension: a regular file inside the project, after links, whose first line matches {@link SCRIPT_FIRST_LINE}. Called by {@link markScripts} for indexed sources and by {@link codeLeftOutOf} for the rest of the repository. @returns `false` for a path with an extension, and for a file that is missing, outside the project or unreadable. @example await isScriptWithoutExtension('scripts/build', '/repo') // => true */
+/** Whether a repository path is a script without an extension: a regular file inside the project, after links, whose first line matches {@link SCRIPT_FIRST_LINE}. Called by {@link markScripts} for indexed sources. @returns `false` for a path with an extension, and for a file that is missing, outside the project or unreadable. @example await isScriptWithoutExtension('scripts/build', '/repo') // => true */
 async function isScriptWithoutExtension(path, projectRoot) {
   if (extname(path) !== '' || !await isProjectFile(path, projectRoot)) return false;
+  return SCRIPT_FIRST_LINE.test(await firstBytesOf(path, projectRoot) ?? '');
+}
+/** Reads the first {@link SCRIPT_FIRST_LINE_BYTES} bytes of a project file as text; `undefined` when it cannot be read. Called by {@link isScriptWithoutExtension} and {@link codeLeftOutOf}. @example await firstBytesOf('scripts/dw', '/repo') // => '#!/bin/bash\n…' */
+async function firstBytesOf(path, projectRoot) {
   const file = await open(await realpath(join(projectRoot, path)), 'r').catch(() => undefined);
-  if (!file) return false;
+  if (!file) return undefined;
   try {
     const { buffer, bytesRead } = await file.read(Buffer.alloc(SCRIPT_FIRST_LINE_BYTES), 0, SCRIPT_FIRST_LINE_BYTES, 0);
-    return SCRIPT_FIRST_LINE.test(buffer.toString('utf8', 0, bytesRead));
+    return buffer.toString('utf8', 0, bytesRead);
   } catch {
-    return false;
+    return undefined;
   } finally {
     await file.close();
   }
@@ -2576,9 +2580,10 @@ async function extensionManifestOf(path, textOf) {
  * @example isExcludedEntry('background/sw.js', '*.js') // => false
  */
 function isExcludedEntry(path, entry) {
-  const folder = entry.replace(/\/+$/, '');
-  if (path === entry || (folder && path.startsWith(`${folder}/`))) return true;
-  return globPatternOf(folder).test(path);
+  // An entry may begin with `./` or `/`, have spaces around it, or write an accented letter in the other Unicode form.
+  const folder = entry.trim().replace(/^(?:\.?\/)+/, '').replace(/\/+$/, '').normalize('NFC'), place = path.normalize('NFC');
+  if (!folder) return false;
+  return place === folder || place.startsWith(`${folder}/`) || globPatternOf(folder).test(place);
 }
 /** The parts of a glob that {@link globPatternOf} reads, longest first; every other character stands for itself. */
 const GLOB_PART = /\*\*\/|\*\*|\*|\?|\{([^{}]*)\}|\[!?([^\]]+)\]|[^]/g;
@@ -2606,10 +2611,39 @@ const isExcludedPath = (path, excludedPaths) => Array.isArray(excludedPaths) && 
 const NON_SOURCE_FOLDERS = new Set(['node_modules', 'dist', 'build', 'coverage', 'artifacts', 'vendor']);
 /** A path segment that names secrets, as the extension's source rules read it. Read by {@link isIndexablePath}. */
 const SECRET_NAME = /(?:^|[-_.])(?:credentials?|secrets?|private[-_]?key)(?:[-_.]|$)/i;
-/** Whether a repository path can be code a Wiki would index: not hidden, not in a folder of {@link NON_SOURCE_FOLDERS}, and with no name that can hold secrets, `prod.env.sh` included. Called by {@link codeLeftOutOf} and {@link markScripts}. @example isIndexablePath('hud/Bar.swift') // => true */
+/** The words that name a secret when a name ends with them, as `SECRET_NOUNS` of the extension. Read by {@link endsWithSecretNoun}. */
+const SECRET_NOUNS = new Set(['secret', 'secrets', 'credential', 'credentials']);
+/** Whether the last word of a name part names a secret; digits, signs and the Finder's `copy` after it do not count. Called by {@link isNamedForSecrets}. @example endsWithSecretNoun('awsCredentials2') // => true */
+const endsWithSecretNoun = part => {
+  const words = part.replace(/([a-z\d])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/).filter(word => word && word !== 'copy');
+  const last = words.at(-1);
+  return SECRET_NOUNS.has(last) || last === 'privatekey' || (last === 'key' && words.at(-2) === 'private');
+};
+/** Whether a file or one of its folders is named for the secrets it holds, by the rules of the extension's `isNamedForSecrets`, which a test compares: `AppSecrets.swift`, `Secrets (1).swift`, `env.prod.sh`, `envrc`, `id_ed25519_sk.sh`; `SecretsManager.swift` only handles them. Called by {@link isIndexablePath}. @example isNamedForSecrets('App/AppSecrets.swift') // => true */
+const isNamedForSecrets = path => {
+  const segments = path.split('/'), name = segments.at(-1);
+  return /(?:^|\.)env(?:\.[^/]*)?\.sh$/i.test(name) || /^(?:envrc(?:\.|$)|id_(?:rsa|dsa|ecdsa|ed25519)(?:[._-]|$))/i.test(name) || segments.some(segment => segment.split('.').some(endsWithSecretNoun));
+};
+/** The folders Cargo makes in `target/`, as `CARGO_TARGET_SUBDIRECTORIES` of the extension names them. Read by {@link isCargoOutputPath}. */
+const CARGO_TARGET_FOLDERS = new Set(['debug', 'release', 'doc', 'package', 'tmp', 'cargo-timings', 'criterion', 'nextest', 'llvm-cov', 'tarpaulin', 'miri', 'wheels', 'rls', 'rust-analyzer']);
+/** The folders Cargo makes in every profile's folder. Read by {@link isCargoOutputPath}. */
+const CARGO_ARTIFACT_FOLDERS = new Set(['deps', 'incremental', 'examples', 'fingerprint', 'native']);
+/** The name of a Rust target, such as `aarch64-apple-darwin` or `wasm32-wasip1`, which Cargo gives a folder in `target/`. Read by {@link isCargoOutputPath}. */
+const CARGO_TARGET_NAME = /^(?:[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_-]+|(?:wasm32|wasm32v1|wasm64|avr|msp430|xtensa|bpfel|bpfeb|riscv32[a-z0-9]*|riscv64[a-z0-9]*)-[a-z0-9_]+)$/;
+/** Whether a path lies in the build output of Cargo, by the extension's rules (`sourceExclusion`, which a test compares); a `target` folder right inside `src` is source. Called by {@link isIndexablePath}. @example isCargoOutputPath('target/debug/build.rs') // => true */
+const isCargoOutputPath = path => {
+  const parts = path.toLowerCase().split('/');
+  const isProfile = (folder, child) => folder !== undefined && (CARGO_TARGET_FOLDERS.has(folder) || CARGO_ARTIFACT_FOLDERS.has(child));
+  return parts.slice(0, -1).some((part, index) => {
+    if (part !== 'target' || parts[index - 1] === 'src') return false;
+    const [entry, nested, third] = parts.slice(index + 1);
+    return entry === 'cachedir.tag' || entry.startsWith('flycheck') || isProfile(entry, nested) || (CARGO_TARGET_NAME.test(entry) && isProfile(nested, third));
+  });
+};
+/** Whether a repository path can be code a Wiki would index: not hidden, not in a folder of {@link NON_SOURCE_FOLDERS} or of Cargo's output, and with no name that can hold secrets ({@link isNamedForSecrets}). Called by {@link codeLeftOutOf} and {@link markScripts}. @example isIndexablePath('hud/Bar.swift') // => true */
 const isIndexablePath = path => {
   const segments = path.split('/');
-  return !segments.some(segment => segment.startsWith('.') || SECRET_NAME.test(segment)) && !segments.slice(0, -1).some(segment => NON_SOURCE_FOLDERS.has(segment.toLowerCase())) && !isCredentialPath(path) && !/\.env\.sh$/i.test(path);
+  return !segments.some(segment => segment.startsWith('.') || SECRET_NAME.test(segment)) && !segments.slice(0, -1).some(segment => NON_SOURCE_FOLDERS.has(segment.toLowerCase())) && !isCargoOutputPath(path) && !isCredentialPath(path) && !isNamedForSecrets(path);
 };
 /**
  * Lists the repository's code files that a Wiki neither indexes nor excludes, so its author sees a subsystem the index forgot.
@@ -2623,22 +2657,31 @@ const isIndexablePath = path => {
  */
 export async function codeLeftOutOf(manifest, repositoryPaths, projectRoot) {
   const indexed = new Set(manifest.includedSources.map(source => source.path)), leftOut = [];
+  const isReadable = path => isIndexablePath(path) && !isExcludedPath(path, manifest.excludedPaths);
   for (const path of new Set(repositoryPaths)) {
-    if (indexed.has(path) || !isIndexablePath(path) || isExcludedPath(path, manifest.excludedPaths)) continue;
-    const isCode = CODE_FILE_EXTENSIONS.has(extname(path).toLowerCase()) ? await isProjectFile(path, projectRoot) : await isScriptWithoutExtension(path, projectRoot);
-    if (isCode) leftOut.push(path);
+    if (indexed.has(path) || !isReadable(path)) continue;
+    // A link lends its own name to no file that is closed at its real place.
+    const place = await projectFileOf(path, projectRoot);
+    if (place === undefined || !isReadable(place)) continue;
+    const head = await firstBytesOf(place, projectRoot);
+    if (head === undefined || head.includes('\0')) continue;
+    if (CODE_FILE_EXTENSIONS.has(extname(place).toLowerCase()) || (extname(place) === '' && SCRIPT_FIRST_LINE.test(head))) leftOut.push(path);
   }
   return leftOut;
 }
-/** Answers whether a repository path is a regular file that stays inside the project after symlinks resolve (as {@link renderWikiPages} reads a source); a missing file or an escaping link is none. Called by {@link leftOutDeclaredFilesOf}, {@link codeLeftOutOf} and {@link isScriptWithoutExtension}. @example await isProjectFile('background/sw.js', '/repo') // => true */
+/** Answers whether a repository path is a regular file that stays inside the project after symlinks resolve (as {@link renderWikiPages} reads a source); a missing file or an escaping link is none. Called by {@link leftOutDeclaredFilesOf} and {@link isScriptWithoutExtension}. @example await isProjectFile('background/sw.js', '/repo') // => true */
 async function isProjectFile(path, projectRoot) {
+  return await projectFileOf(path, projectRoot) !== undefined;
+}
+/** Gives the real place of a repository path, relative to the project with `/` separators, when it is a regular file there; `undefined` for a missing file, a folder and a link that leaves the project. Called by {@link isProjectFile} and {@link codeLeftOutOf}. @example await projectFileOf('tools/env', '/repo') // => '.envrc' for a link to it */
+async function projectFileOf(path, projectRoot) {
   try {
     const file = await realpath(join(projectRoot, path));
     const withinRoot = relative(projectRoot, file);
-    if (withinRoot === '..' || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot)) return false;
-    return (await stat(file)).isFile();
+    if (withinRoot === '..' || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot)) return undefined;
+    return (await stat(file)).isFile() ? withinRoot.split(sep).join('/') : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 /**
