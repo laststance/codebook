@@ -677,7 +677,7 @@ test('the packaged tool inventory records actual pnpm and resolved compiler vers
   // Assert
   assert.deepEqual(inventory.tools, {
     node: process.versions.node,
-    pnpm: '12.4.2',
+    pnpm: '12.30.1',
     esbuild: '0.28.2',
     bundleTarget: 'node20.19',
     vsce: '4.0.0',
