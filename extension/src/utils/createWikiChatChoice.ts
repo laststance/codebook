@@ -7,10 +7,16 @@ import {
 } from '../constants'
 
 import { isNewerExtensionVersion } from './isNewerExtensionVersion'
-import { resolveWikiChat, type WikiChat } from './resolveWikiChat'
 import { sleepUntilAborted } from './sleepUntilAborted'
 import { SET_UP_AI_CHAT_COMMAND } from './startOverBy'
 import { waitWithin } from './waitWithin'
+
+/** The chat of a VS Code window that gets Codebook's LLM Wiki requests, as the setting `codebook.wikiChat` names it. */
+type WikiChat = 'copilot' | 'claude-code'
+
+/** Tells whether a value of the setting names a chat; `ask`, an unknown value and no value do not. @example isWikiChat('ask') // => false */
+const isWikiChat = (setting: unknown): setting is WikiChat =>
+  setting === 'copilot' || setting === 'claude-code'
 
 /** What the choice asks of the window. */
 interface WikiChatChoiceOptions {
@@ -41,11 +47,12 @@ const CHAT_ITEMS: ReadonlyArray<vscode.QuickPickItem & { chat: WikiChat }> = [
 
 /**
  * Makes the choice between Copilot Chat and the Claude Code extension for this window's LLM Wiki requests.
- * The question comes once: the answer is kept in the user setting `codebook.wikiChat`, where the learner can change it. Set Up AI Chat always prepares both chats in one run, so the chat set up last says nothing about the one they use.
+ * The question comes once: the answer is kept in the setting `codebook.wikiChat`, in the settings (the user's or the workspace's) that asked for the question, where the learner can change it. Set Up AI Chat always prepares both chats in one run, so the chat set up last says nothing about the one they use.
  * Called once by {@link activate}.
  * @param options - The editor API and the two looks at the Claude Code setup.
  * @returns
- * - `choose`: the chat for one request ({@link resolveWikiChat}); `undefined` when the learner dismissed the question
+ * - `choose`: the chat for one generation or update, asked for only when both can take it and none was chosen before; `undefined` when the learner dismissed the question. A chosen chat is named ready or not: the caller refuses with the reason instead of sending the request elsewhere
+ * - `chooseWithoutModel`: the chat for a question of the reader page, whose caller found that the editor offers no model. Copilot Chat cannot answer then, so this never asks and lists no models again
  * - `claudeRefusal`: why Claude Code cannot take a request in this window now, with the next step; `undefined` when it can
  * @example
  * const wikiChatChoice = createWikiChatChoice({ editor: vscode, readClaudeVersion, isClaudeSkillInstalled })
@@ -53,9 +60,12 @@ const CHAT_ITEMS: ReadonlyArray<vscode.QuickPickItem & { chat: WikiChat }> = [
  */
 export function createWikiChatChoice(options: WikiChatChoiceOptions): {
   choose: () => Promise<WikiChat | undefined>
+  chooseWithoutModel: () => Promise<WikiChat>
   claudeRefusal: () => Promise<string | undefined>
 } {
   const { editor } = options
+  const configuration = (): vscode.WorkspaceConfiguration =>
+    editor.workspace.getConfiguration('codebook')
   // The learner's answers while the setting could not be written, so the window does not ask again.
   const unsavedPicks: WikiChat[] = []
   const claudeRefusal = async (): Promise<string | undefined> => {
@@ -83,38 +93,46 @@ export function createWikiChatChoice(options: WikiChatChoiceOptions): {
     )
     return models === undefined || models.length > 0
   }
+  /** Asks the learner and keeps the answer where the question came from: a workspace that sets `ask` would ask again at every request if its answer went to the user settings, and would change the chat of every other project. */
   const pick = async (): Promise<WikiChat | undefined> => {
-    const unsavedPick = unsavedPicks.at(-1)
-    if (unsavedPick) return unsavedPick
+    const isAskedByWorkspace =
+      configuration().inspect(WIKI_CHAT_SETTING_KEY)?.workspaceValue !==
+      undefined
     const picked = await editor.window.showQuickPick(CHAT_ITEMS, {
       title: 'Which chat writes the LLM Wiki?',
-      placeHolder: `Codebook keeps your answer in the setting codebook.${WIKI_CHAT_SETTING_KEY}.`,
+      placeHolder: `Codebook keeps your answer in the ${isAskedByWorkspace ? 'workspace' : 'user'} setting codebook.${WIKI_CHAT_SETTING_KEY}.`,
     })
     if (!picked) return undefined
     try {
-      await editor.workspace
-        .getConfiguration('codebook')
-        .update(
-          WIKI_CHAT_SETTING_KEY,
-          picked.chat,
-          editor.ConfigurationTarget.Global,
-        )
+      await configuration().update(
+        WIKI_CHAT_SETTING_KEY,
+        picked.chat,
+        isAskedByWorkspace
+          ? editor.ConfigurationTarget.Workspace
+          : editor.ConfigurationTarget.Global,
+      )
     } catch {
       // A settings file that cannot be written must not stop the run the learner asked for.
       unsavedPicks.push(picked.chat)
     }
     return picked.chat
   }
+  /** The chat the learner chose before, by the setting or by an answer that could not be written there. */
+  const chosenBefore = (): WikiChat | undefined => {
+    const setting = configuration().get<unknown>(WIKI_CHAT_SETTING_KEY)
+    return isWikiChat(setting) ? setting : unsavedPicks.at(-1)
+  }
+  const chooseWithoutModel = async (): Promise<WikiChat> =>
+    chosenBefore() ??
+    ((await claudeRefusal()) === undefined ? 'claude-code' : 'copilot')
   return {
     claudeRefusal,
-    choose: () =>
-      resolveWikiChat({
-        setting: editor.workspace
-          .getConfiguration('codebook')
-          .get<unknown>(WIKI_CHAT_SETTING_KEY),
-        isClaudeReady: async () => (await claudeRefusal()) === undefined,
-        hasEditorModel,
-        pick,
-      }),
+    chooseWithoutModel,
+    choose: async () => {
+      const chosen = chosenBefore()
+      if (chosen) return chosen
+      if ((await claudeRefusal()) !== undefined) return 'copilot'
+      return (await hasEditorModel()) ? pick() : 'claude-code'
+    },
   }
 }

@@ -610,3 +610,75 @@ test('Open Chat shows the chat that the LLM Wiki view names, also when another w
     },
   )
 })
+
+// Value: protects=a question on the Wiki page of a learner without Copilot: it goes to Claude Code even when a model appears a moment later, with no question about a chat; fails_when=the models are listed twice, the editor asks which chat to use, and closing that question opens Copilot Chat anyway
+test('a question on the Wiki page looks for editor models once and never asks which chat takes it', async (context) => {
+  // Arrange
+  let listings = 0
+  const window = await openPublishedWikiWithClaude(context, {
+    editorModels: async () => {
+      listings += 1
+      return listings === 1 ? [] : [{ id: 'auto', name: 'Auto' }]
+    },
+  })
+  // Act
+  await window.askReaderQuestion('Where is the total computed?')
+  // Assert
+  assert.deepEqual(
+    {
+      listings,
+      questions: window.questions,
+      chats: window.chatRequests.map(({ name }) => name),
+    },
+    { listings: 1, questions: [], chats: ['claude-vscode.sidebar.open'] },
+  )
+})
+
+// Value: protects=a learner who closes the Wiki page right after asking: no chat takes over the editor for a question nobody waits for; fails_when=the last look before Copilot Chat opens misses that the page was closed
+test('a question whose page was closed while Codebook looked for the chat opens no chat', async (context) => {
+  // Arrange
+  const page = new AbortController()
+  let isQuestionPastItsModels = false
+  const window = await openPublishedWikiWithClaude(context, {
+    wikiChat: 'copilot',
+    editorModels: async () => {
+      isQuestionPastItsModels = true
+      return []
+    },
+    onRealpath: (path, realRealpath) => {
+      if (isQuestionPastItsModels) page.abort(new Error('The page was closed.'))
+      return realRealpath(path)
+    },
+  })
+  // Act
+  const outcome = await window
+    .askReaderQuestion('Where is the total computed?', page.signal)
+    .then(
+      () => 'opened',
+      (error: unknown) => thrownMessage(error),
+    )
+  // Assert
+  assert.equal(outcome, 'The page was closed.')
+  assert.equal(
+    window.executedCommands.includes('workbench.action.chat.open'),
+    false,
+  )
+})
+
+// Value: protects=a learner whose project asks for the chat in its workspace settings: the answer is kept there, and the choice for every other project stays; fails_when=the answer replaces the user setting, and the workspace asks again at the next press because its own value still wins
+test('an answer to a workspace that asks for the chat is kept in that workspace, so it asks once and other projects keep their chat', async (context) => {
+  // Arrange
+  const project = await openVsCodeWithBothChats(context, {
+    wikiChat: 'copilot',
+    workspaceWikiChat: 'ask',
+    answerWikiChatQuestion: 'Claude Code',
+    declineConfirmation: true,
+  })
+  // Act
+  await project.runCommand(GENERATE_COMMAND)
+  await project.runCommand(GENERATE_COMMAND)
+  // Assert
+  assert.deepEqual(project.writtenSettings, ['workspace: wikiChat=claude-code'])
+  assert.equal(project.questions.length, 1)
+  assert.match(project.confirmationDetails[1] ?? '', /Claude Code/)
+})

@@ -137,6 +137,9 @@ export type HeldUpdateStep =
   | 'start-block'
   | 'publication-read'
 
+/** The models an editor offers, as far as Codebook reads them. */
+type EditorModels = Array<{ id: string; name: string }>
+
 /**
  * Opens an editor window (the real extension with a stubbed `vscode`) on a project whose Wiki already exists, and records everything the learner would see of an update.
  *
@@ -174,7 +177,7 @@ export type HeldUpdateStep =
  * @param options.workspaceWikiChat - The value of `codebook.wikiChat` in the workspace settings, which wins over the user's; none when omitted.
  * @param options.answerWikiChatQuestion - The label the learner picks when asked which chat writes the LLM Wiki; dismissed when omitted.
  * @param options.refuseSettingWrite - Makes every write of a setting fail, as a broken settings file does.
- * @param options.editorModels - The models `vscode.lm` lists; an editor without `vscode.lm` when omitted.
+ * @param options.editorModels - The models `vscode.lm` lists, or what answers each listing; an editor without `vscode.lm` when omitted.
  * @returns What the window showed (chat requests, every editor command the extension ran in order (`executedCommands`: its name, and for the chat request the name followed by " with the update request"), notifications by severity, the buttons each notification offered, confirmations with their detail text, progress titles, the text of every status bar entry it showed (`statusBarTexts`) and of those on screen now (`visibleStatusBarTexts`)), how often its looks read the watch stamp (`stampReads` counts the reads that began, `stampReadsDone` those that returned, so a test can wait for a look instead of for an amount of time) and listed the candidates, how often a start's claim on the marker answered (`markerClaims`), each change of its own update marker with what it answered (`markerChanges`), the two update entries, the state snapshot, `openWorkspace` (makes the window answer another folder as its opened project from then on), `hold` (keeps one awaited step of the next start open until `release()`, so a test can close the window in the middle of it) `openDocument`, `openTerminal` and `runTerminalCommand` (what the editor reports when a file is opened, by the chat or by the learner, a terminal opens or a command starts there), `signListenerCount` (how many listeners for these events the extension holds) and `close`.
  *
  * @example
@@ -198,7 +201,7 @@ export async function openWikiUpdateWindow(options: {
   workspaceWikiChat?: string
   answerWikiChatQuestion?: string
   refuseSettingWrite?: boolean
-  editorModels?: Array<{ id: string; name: string }>
+  editorModels?: EditorModels | (() => Promise<EditorModels>)
   editorEnv?: { appName?: string; uriScheme?: string }
   remoteName?: string
   chatFails?: boolean | string
@@ -819,7 +822,14 @@ export async function openWikiUpdateWindow(options: {
         },
         ConfigurationTarget: { Global: 1, Workspace: 2 },
         ...(options.editorModels
-          ? { lm: { selectChatModels: async () => options.editorModels } }
+          ? {
+              lm: {
+                selectChatModels: async () =>
+                  typeof options.editorModels === 'function'
+                    ? options.editorModels()
+                    : options.editorModels,
+              },
+            }
           : {}),
         extensions: {
           getExtension: (id: string) =>

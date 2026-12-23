@@ -6286,15 +6286,17 @@ export function activate(
                 cancellation.dispose()
               }
             }
+            /** Refuses a question whose browser tab was closed or whose repository is no longer the opened one; asked again right before any chat opens. */
+            const verifyStillValid = async (): Promise<void> => {
+              signal.throwIfAborted()
+              await assertReaderWorkspaceCurrent()
+              signal.throwIfAborted()
+            }
             if (isAntigravityHost || isDevinHost) {
               const skillCommand = isDevinHost
                 ? DEVIN_SKILL_COMMAND
                 : '/codebook'
               const query = `${skillCommand} Answer this repository question using the opened project's source and the Wiki at ${JSON.stringify(join(outputDirectory, WIKI_MANIFEST_FILE))}. Cite the supporting file and line for each claim. Do not edit files, start the application or use a debugger. Question: ${JSON.stringify(question)}`
-              const verifyStillValid = async (): Promise<void> => {
-                signal.throwIfAborted()
-                await assertReaderWorkspaceCurrent()
-              }
               const panelGuard = isAntigravityHost
                 ? antigravityPanelGuard
                 : devinPanelGuard
@@ -6339,7 +6341,7 @@ export function activate(
               await currentDeepWiki()
             const query = `/codebook Answer this repository question using the opened project's source and the Wiki at ${JSON.stringify(join(currentOutputDirectory, WIKI_MANIFEST_FILE))}. Cite the supporting file and line for each claim. Do not edit files, start the application or use a debugger. Question: ${JSON.stringify(question)}`
             // Without a model Copilot Chat cannot answer either, so a Claude Code extension that is set up gets the question unless the learner chose Copilot Chat.
-            if ((await wikiChatChoice.choose()) === 'claude-code') {
+            if ((await wikiChatChoice.chooseWithoutModel()) === 'claude-code') {
               const refusal = await wikiChatChoice.claudeRefusal()
               if (refusal !== undefined) throw new Error(refusal)
               return claudePanelGuard.runExclusive((runCommand) =>
@@ -6347,10 +6349,7 @@ export function activate(
                   query,
                   getCommands: () => vscode.commands.getCommands(true),
                   runCommand,
-                  verifyStillValid: async () => {
-                    signal.throwIfAborted()
-                    await assertReaderWorkspaceCurrent()
-                  },
+                  verifyStillValid,
                   prepareSkill: () =>
                     readyManagedSkillForHost('claude', signal),
                   signal,
@@ -6358,6 +6357,7 @@ export function activate(
                 }),
               )
             }
+            await verifyStillValid()
             await vscode.commands.executeCommand('workbench.action.chat.open', {
               query,
               isPartialQuery: true,
