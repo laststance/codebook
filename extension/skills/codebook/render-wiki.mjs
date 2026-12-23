@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
 import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, sep } from 'node:path';
 import { browserText, contentIdsOf, escapeHtml, hasUnreadBrowserReference, renderWikiDiagrams, scriptingClauseOf, unbalancedClauseOf, unreadMarkupOf, wikiAsciiLowerCase, withAttributeValues, withoutAddressEdgeControls } from './render-wiki-diagrams.mjs';
@@ -211,27 +212,44 @@ function requireReadablePage(path, pageHtml) {
 
 /** The file extensions of included sources that count as application code: {@link requireCodeCoverage} refuses a Wiki that leaves such a file unexplained. Configuration, data, style and documentation files (`.json`, `.yaml`, `.css`, `.md`) are not listed, so they need no citation. */
 const CODE_FILE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.svelte', '.astro', '.py', '.go', '.rs', '.java', '.kt', '.kts', '.rb', '.php', '.cs', '.swift', '.c', '.cc', '.cpp', '.h', '.hpp', '.scala', '.sh']);
-/** The first line of a script: a `#!` line, or the `# shellcheck shell=` line a sourced shell file carries in its place. Such a file without an extension (`scripts/build`) is code too. Read by {@link isScriptWithoutExtension} and {@link codeLeftOutOf}. */
-const SCRIPT_FIRST_LINE = /^#!|^#\s*shellcheck\s+shell=/;
-/** How many bytes {@link firstBytesOf} reads: enough for a first line. */
+/** The first line of a script: a `#!` line, or the `# shellcheck shell=` line a sourced shell file carries in its place; the pattern never crosses a line end, so a second line decides nothing. Such a file without an extension (`scripts/build`) is code too. The same pattern as `isScriptFirstLine` of the extension, which a test compares. Read by {@link holdsReadableText}. */
+const SCRIPT_FIRST_LINE = /^#!|^#[ \t]*shellcheck[ \t]+shell=/;
+/** How many bytes {@link holdsReadableText} reads to see whether a file is a script: enough for a first line. */
 const SCRIPT_FIRST_LINE_BYTES = 256;
-/** Whether a repository path is a script without an extension: a regular file inside the project, after links, whose first line matches {@link SCRIPT_FIRST_LINE}. Called by {@link markScripts} for indexed sources. @returns `false` for a path with an extension, and for a file that is missing, outside the project or unreadable. @example await isScriptWithoutExtension('scripts/build', '/repo') // => true */
+/** How many bytes of a file {@link isText} looks at, the most a Wiki question reads of one (`WIKI_SOURCE_LIMIT_BYTES` of the extension), and how many it asks for at once. */
+const QUESTION_SOURCE_LIMIT_BYTES = 1_048_576, READ_CHUNK_BYTES = 65_536;
+/** The flags with which a file is opened to be read after a look at its path: read-only, never waiting (`O_NONBLOCK`: the open of a FIFO that no writer has open would wait for one for ever) and never through a link at the last name of the path (`O_NOFOLLOW`). Windows has neither flag and no FIFO in its file namespace, so only the read-only flag stays there. Read by {@link openProjectFile} and by `readRegularFile` of the publisher, which would wait with the publish lock held. */
+export const READ_WITHOUT_WAITING = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
+/** Whether a repository path is a script without an extension that a question can read ({@link holdsReadableText}), by its text at its real place in the project. Called by {@link markScripts} for indexed sources. @returns `false` for a path with an extension, and for a file that is missing, outside the project, unreadable or no text. @example await isScriptWithoutExtension('scripts/build', '/repo') // => true */
 async function isScriptWithoutExtension(path, projectRoot) {
-  if (extname(path) !== '' || !await isProjectFile(path, projectRoot)) return false;
-  return SCRIPT_FIRST_LINE.test(await firstBytesOf(path, projectRoot) ?? '');
+  const place = extname(path) === '' ? await realPlaceOf(path, projectRoot) : undefined;
+  return place !== undefined && holdsReadableText(place, projectRoot, { asScript: true });
 }
-/** Reads the first {@link SCRIPT_FIRST_LINE_BYTES} bytes of a project file as text; `undefined` when it cannot be read. Called by {@link isScriptWithoutExtension} and {@link codeLeftOutOf}. @example await firstBytesOf('scripts/dw', '/repo') // => '#!/bin/bash\n…' */
-async function firstBytesOf(path, projectRoot) {
-  const file = await open(await realpath(join(projectRoot, path)), 'r').catch(() => undefined);
-  if (!file) return undefined;
+/** Whether the file at a real place of the project holds text a question reads ({@link isText}), through one open ({@link openProjectFile}); with `asScript` its first line must mark a script too ({@link SCRIPT_FIRST_LINE}), which is looked at before the rest is read. Called by {@link isScriptWithoutExtension} and {@link codeLeftOutOf}. @param place - The real place ({@link realPlaceOf}). @returns `false` also for a file that cannot be opened or read. @example await holdsReadableText('scripts/dw', '/repo', { asScript: true }) // => true for `#!/bin/bash` */
+async function holdsReadableText(place, projectRoot, { asScript }) {
+  const file = await openProjectFile(place, projectRoot);
+  if (file === undefined) return false;
   try {
     const { buffer, bytesRead } = await file.read(Buffer.alloc(SCRIPT_FIRST_LINE_BYTES), 0, SCRIPT_FIRST_LINE_BYTES, 0);
-    return buffer.toString('utf8', 0, bytesRead);
+    return (!asScript || SCRIPT_FIRST_LINE.test(buffer.toString('utf8', 0, bytesRead))) && await isText(file);
   } catch {
-    return undefined;
+    // A failed read, or bytes that are no UTF-8.
+    return false;
   } finally {
     await file.close();
   }
+}
+/** Whether an open file is text as a question reads it: UTF-8 without a NUL. Of a file larger than {@link QUESTION_SOURCE_LIMIT_BYTES} only that much is looked at, as the extension's freshness check does, and the last character of that part may be unfinished. Called by {@link holdsReadableText}. @throws A `TypeError` for bytes that are no UTF-8, and what a read throws. @example await isText(file) // => false for a file with a NUL */
+async function isText(file) {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  for (let length = 0; length <= QUESTION_SOURCE_LIMIT_BYTES;) {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(READ_CHUNK_BYTES), 0, READ_CHUNK_BYTES, length);
+    // While bytes come, the decoder keeps an unfinished character for the next read; at the end of the file it refuses one.
+    if (decoder.decode(buffer.subarray(0, bytesRead), { stream: bytesRead > 0 }).includes('\0')) return false;
+    if (bytesRead === 0) return true;
+    length += bytesRead;
+  }
+  return true;
 }
 /** Marks each indexed source that is a script without an extension as `isScript`, on a copy, so {@link codeFilePathsOf} counts it as code; one the question box would never read ({@link isIndexablePath}: hidden, generated, named for secrets) stays unmarked and owes nothing. Called by {@link renderWikiPages} after the credential check. @example await markScripts(indexedSources, '/repo') */
 async function markScripts(indexedSources, projectRoot) {
@@ -2649,6 +2667,8 @@ const isIndexablePath = path => {
   const segments = path.split('/');
   return !segments.some(segment => segment.startsWith('.') || SECRET_NAME.test(segment)) && !segments.slice(0, -1).some(segment => NON_SOURCE_FOLDERS.has(segment.toLowerCase())) && !isCargoOutputPath(path) && !isCredentialPath(path) && (RUNTIME_CODE_EXTENSIONS.has(extname(path).toLowerCase()) || !isNamedForSecrets(path));
 };
+/** Whether a path names a code file, or a file without an extension, which only its first line can tell. Called by {@link codeLeftOutOf}. @example mayBeCode('scripts/dw') // => true; mayBeCode('README.md') // => false */
+const mayBeCode = path => extname(path) === '' || CODE_FILE_EXTENSIONS.has(extname(path).toLowerCase());
 /**
  * Lists the repository's code files that a Wiki neither indexes nor excludes, so its author sees a subsystem the index forgot.
  * Why: every other rule judges the indexed sources alone, so a Wiki that left out a whole folder, or the one script the repository is about, passed them all.
@@ -2656,37 +2676,46 @@ const isIndexablePath = path => {
  * @param manifest - The Wiki manifest, for `includedSources` and `excludedPaths`.
  * @param repositoryPaths - The repository's files as Git lists them, relative to the project: tracked and new ones. A path may stand there more than once (a merge conflict) and may be no file (a submodule, a file deleted or left out of the checkout, a link out of the project).
  * @param projectRoot - The repository root.
- * @returns The paths of existing files, each once, in the order given.
+ * @returns The paths of existing files that a question can read ({@link holdsReadableText}), each once, in the order given.
  * @example await codeLeftOutOf(manifest, ['hud/Bar.swift', 'LICENSE'], '/repo') // => ['hud/Bar.swift']
  */
 export async function codeLeftOutOf(manifest, repositoryPaths, projectRoot) {
   const indexed = new Set(manifest.includedSources.map(source => source.path)), leftOut = [];
   const isReadable = path => isIndexablePath(path) && !isExcludedPath(path, manifest.excludedPaths);
   for (const path of new Set(repositoryPaths)) {
-    if (indexed.has(path) || !isReadable(path) || !(extname(path) === '' || CODE_FILE_EXTENSIONS.has(extname(path).toLowerCase()))) continue;
+    if (indexed.has(path) || !isReadable(path) || !mayBeCode(path)) continue;
     // A link lends its own name to no file that is closed at its real place.
-    const place = await projectFileOf(path, projectRoot);
-    if (place === undefined || !isReadable(place)) continue;
-    const head = await firstBytesOf(place, projectRoot);
-    if (head === undefined || head.includes('\0')) continue;
-    if (CODE_FILE_EXTENSIONS.has(extname(place).toLowerCase()) || (extname(place) === '' && SCRIPT_FIRST_LINE.test(head))) leftOut.push(path);
+    const place = await realPlaceOf(path, projectRoot);
+    if (place === undefined || !isReadable(place) || !mayBeCode(place)) continue;
+    if (await holdsReadableText(place, projectRoot, { asScript: extname(place) === '' })) leftOut.push(path);
   }
   return leftOut;
 }
-/** Answers whether a repository path is a regular file that stays inside the project after symlinks resolve (as {@link renderWikiPages} reads a source); a missing file or an escaping link is none. Called by {@link leftOutDeclaredFilesOf} and {@link isScriptWithoutExtension}. @example await isProjectFile('background/sw.js', '/repo') // => true */
+/** Answers whether a repository path is a regular file that stays inside the project after symlinks resolve (as {@link renderWikiPages} reads a source); a missing file or an escaping link is none. Called by {@link leftOutDeclaredFilesOf}, which reads nothing of it. @example await isProjectFile('background/sw.js', '/repo') // => true */
 async function isProjectFile(path, projectRoot) {
-  return await projectFileOf(path, projectRoot) !== undefined;
+  const place = await realPlaceOf(path, projectRoot);
+  return place !== undefined && stat(join(projectRoot, place)).then(found => found.isFile(), () => false);
 }
-/** Gives the real place of a repository path, relative to the project with `/` separators, when it is a regular file there; `undefined` for a missing file, a folder and a link that leaves the project. Called by {@link isProjectFile} and {@link codeLeftOutOf}. @example await projectFileOf('tools/env', '/repo') // => '.envrc' for a link to it */
-async function projectFileOf(path, projectRoot) {
-  try {
-    const file = await realpath(join(projectRoot, path));
-    const withinRoot = relative(projectRoot, file);
-    if (withinRoot === '..' || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot)) return undefined;
-    return (await stat(file)).isFile() ? withinRoot.split(sep).join('/') : undefined;
-  } catch {
-    return undefined;
-  }
+/** Gives the real place of a repository path, relative to the project with `/` separators; `undefined` for a missing entry and a link that leaves the project. Called by {@link isProjectFile}, {@link isScriptWithoutExtension}, {@link codeLeftOutOf} and {@link isOpenedAt}. @example await realPlaceOf('tools/env', '/repo') // => '.envrc' for a link to it */
+async function realPlaceOf(path, projectRoot) {
+  const file = await realpath(join(projectRoot, path)).catch(() => undefined);
+  if (file === undefined) return undefined;
+  const withinRoot = relative(projectRoot, file);
+  return withinRoot === '..' || withinRoot.startsWith(`..${sep}`) || isAbsolute(withinRoot) ? undefined : withinRoot.split(sep).join('/');
+}
+/** Opens the file at a real place of the project once, without waiting on a FIFO and without following a link put there since ({@link READ_WITHOUT_WAITING}), and keeps it open only when it is still that place's regular file ({@link isOpenedAt}). Why: the working tree may change between the look at a path and its open, and the open would then read outside the project or wait. Called by {@link holdsReadableText}, which closes it. @param place - The real place ({@link realPlaceOf}). @returns The open file, or undefined. @example await openProjectFile('scripts/dw', '/repo') // => <FileHandle> */
+async function openProjectFile(place, projectRoot) {
+  const file = await open(join(projectRoot, place), READ_WITHOUT_WAITING).catch(() => undefined);
+  if (file === undefined || await isOpenedAt(file, place, projectRoot).catch(() => false)) return file;
+  await file.close();
+  return undefined;
+}
+/** Whether an open file is a regular file and the one a real place still names, by its device and file id: a folder on the way that became a link leads the place elsewhere. Called by {@link openProjectFile}. @example await isOpenedAt(file, 'scripts/dw', '/repo') // => true while nothing replaced it */
+async function isOpenedAt(file, place, projectRoot) {
+  const opened = await file.stat({ bigint: true });
+  if (!opened.isFile() || await realPlaceOf(place, projectRoot) !== place) return false;
+  const named = await stat(join(projectRoot, place), { bigint: true });
+  return opened.dev === named.dev && opened.ino === named.ino;
 }
 /**
  * One refusal sentence per file a manifest declares for a runtime context that the project holds as a regular file but the Wiki's source index leaves out, unless `excludedPaths` covers it. A declared file absent from the project (a build output that is not checked in) owes nothing.

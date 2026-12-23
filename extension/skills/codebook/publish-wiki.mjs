@@ -7,7 +7,7 @@ import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve,
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { codeLeftOutOf, renderWikiPages } from './render-wiki.mjs';
+import { codeLeftOutOf, READ_WITHOUT_WAITING, renderWikiPages } from './render-wiki.mjs';
 
 const MANIFEST = 'codebook-wiki.json';
 const RECEIPT = 'codebook-publication.json';
@@ -24,8 +24,6 @@ const RENAME_TRIES = 10, RENAME_RETRY_STEP_MS = 50;
 const REFUSAL_MARKS = ['unreadRecordPath', 'isHoldRefusal', 'isCandidateReadFailure', 'isUnsyncedCandidate', 'isSupersededRestore'];
 /** The permission bits a copy of a learner's file takes from its original: read, write and execute for the owner, the group and others (octal 777), never a setuid, setgid or sticky bit. Read by {@link copyLearnerFiles}. */
 const COPIED_MODE_BITS = 0o777;
-/** The flags with which a file is opened to be read whole after a look at its path: read-only, never waiting (`O_NONBLOCK`: the open of a FIFO that no writer has open would wait for one for ever, with the publish lock held) and never through a link at the last name of the path (`O_NOFOLLOW`). Windows has neither flag and no FIFO in its file namespace, so only the read-only flag stays there. Read by {@link readRegularFile}. */
-const READ_WITHOUT_WAITING = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
 /** The flags with which a file or a folder is opened to be synced: read-only and never waiting on a FIFO put at the path since the look (`O_NONBLOCK`; none on Windows). A link is followed as before. Read by {@link syncFolder}. */
 const SYNC_WITHOUT_WAITING = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
 /** The errors with which a system answers the open with `O_NOFOLLOW` of a link: `ELOOP` on Linux and macOS, `EMLINK` on FreeBSD. Read by {@link readRegularFile}. */
