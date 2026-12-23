@@ -4830,7 +4830,7 @@ export class StudyService {
     return revision
   }
 
-  /** Says whether a run is no checkpoint candidate: a Node test, server, script, Rust test or extension run keeps its own history journal, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
+  /** Says whether a run is no checkpoint candidate: a Node test, server, script, Rust, Swift or extension run keeps its own history journal, and an excluded run was refused, removed or is still awaiting admission. @example this.holdsNoStudyHistory(record) // => true for a refused run */
   private holdsNoStudyHistory(record: StudyRecord): boolean {
     return (
       record.profile === NODE_TEST_PROFILE ||
@@ -4838,6 +4838,7 @@ export class StudyService {
       record.profile === NODE_SCRIPT_PROFILE ||
       record.profile === RUST_TEST_PROFILE ||
       record.profile === RUST_BIN_PROFILE ||
+      record.profile === SWIFT_TEST_PROFILE ||
       record.profile === CHROME_EXTENSION_PROFILE ||
       historyExclusionState(record.historyExcluded) !== 'kept'
     )

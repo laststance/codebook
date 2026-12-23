@@ -168,6 +168,24 @@ test('continuing a Swift test run answers with the next stop, refuses the old pa
   assert.equal('next' in atEnd && atEnd.next, 'ended')
 })
 
+// Protects: a finished Swift run is not reported as a failed history at shutdown, because the browser runs' checkpoint waits for a study it never has.
+test('a Swift test run is no candidate for the study checkpoint of browser runs', async (context) => {
+  // Arrange
+  const { service, start } = await createSwiftTestHarness(context)
+  const { run, record } = await start()
+  run.pauseAt(0, '200')
+
+  // Act
+  const revision = service.beginHistory(
+    record,
+    service.state(record).materialSignature,
+  )
+
+  // Assert
+  assert.equal(revision, undefined)
+  assert.equal(record.historyReceipt, undefined)
+})
+
 // Protects: a program that never ran the declared test is not saved as if the learner had seen it.
 test('a Swift test program that never reaches the declared test is saved as partial and says so', async (context) => {
   // Arrange
