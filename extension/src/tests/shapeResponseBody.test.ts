@@ -182,7 +182,6 @@ test('a same-origin redirect shows its path with the code and token values maske
   // Arrange
   const callback = '/login/callback?code=callback-code-8e1b3a65&state=xyz'
   const reset =
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every served text.
     'http://localhost:4100/welcome?token=opaque-token-4f9c2d71&page=2'
 
   // Act
@@ -194,7 +193,6 @@ test('a same-origin redirect shows its path with the code and token values maske
     [maskedCallback, maskedReset],
     [
       '/login/callback?code=[masked]&state=xyz',
-      // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every served text.
       '/welcome?token=[masked]&page=2',
     ],
   )

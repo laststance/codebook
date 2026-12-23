@@ -187,6 +187,6 @@ test('an entry-render stop not hit before the page loads fails with phase entry-
     harness.run.view().failures[0]!,
     /^SERVER_STOP_NOT_REACHED: The page finished without reaching declared stop src\/theme\.ts:1\. It may have run only while Codebook prepared the page/,
   )
-  assert.equal(failureOf(harness as never).serverRender.phase, 'entry-render')
-  assert.equal(failureOf(harness as never).sent, 'not-sent')
+  assert.equal(failureOf(harness).serverRender.phase, 'entry-render')
+  assert.equal(failureOf(harness).sent, 'not-sent')
 })

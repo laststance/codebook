@@ -207,7 +207,6 @@ test('a Pages run whose entry redirects on the same origin is refused naming the
   const harness = await configuredRuntimeHarness(context, undefined, NO_STOPS, {
     nextPages: {
       entryPath: '/dashboard',
-      // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
       entry: { status: 307, location: '/login?token=SECRET#frag' },
       manifests: UNRESOLVED_WITH_PAGES,
     },
@@ -219,7 +218,6 @@ test('a Pages run whose entry redirects on the same origin is refused naming the
   assert.equal(failure.code, 'NEXT_ENTRY_REDIRECTED')
   assert.equal(
     failure.message,
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
     'The entry path /dashboard answered HTTP 307 and redirects to /login?token=<redacted>#<redacted> on the same origin. Codebook observes only the page the entry path itself renders, so it stopped before opening the browser.',
   )
 })
@@ -1396,7 +1394,6 @@ test('a seeded SECRET in a redirect, the server output or a routes-manifest redi
       code: 'NEXT_ENTRY_REDIRECTED',
       nextPages: {
         entryPath: '/dashboard',
-        // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
         entry: { status: 307, location: '/login?token=SECRET#frag' },
         manifests: UNRESOLVED_WITH_PAGES,
       },

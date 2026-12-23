@@ -150,7 +150,6 @@ test('a Pages-capable entry check keeps a same-origin redirect as data with its 
   // Arrange
   const { server, requests } = await launcherWithFetch(() => ({
     status: 307,
-    // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
     location: '/login?token=SECRET#frag',
   }))
   // Act
@@ -165,7 +164,6 @@ test('a Pages-capable entry check keeps a same-origin redirect as data with its 
       status: 307,
       location: {
         sameOrigin: true,
-        // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every message.
         path: '/login?token=<redacted>#<redacted>',
       },
     },

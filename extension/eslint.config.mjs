@@ -193,6 +193,14 @@ export default defineConfig([
     rules: { 'codebook/plain-editor-texts': 'error' },
   },
   {
+    // These tests prove that Codebook masks a credential in the address of a captured request, so their
+    // addresses must hold one (made-up values, never sent).
+    files: ['src/tests/**/*.ts'],
+    rules: {
+      'browser-security/no-credentials-in-query-params': 'off',
+    },
+  },
+  {
     // Package and native-QA scripts deliberately load the compiled extension from dist after `pnpm build`.
     files: ['scripts/**/*.mjs'],
     rules: {

@@ -53,10 +53,9 @@ test('the repository-browser help has one anchor section for every Vite refusal 
       refusals[code]?.anchor,
       `codebook://help/repository-browser#${code}`,
     )
-  assert.deepEqual(
-    Object.keys((help.viteRefusals ?? {}) as Record<string, unknown>),
-    [...VITE_REFUSAL_CODES],
-  )
+  assert.deepEqual(Object.keys(help.viteRefusals ?? {}), [
+    ...VITE_REFUSAL_CODES,
+  ])
 })
 
 // protects=the quick start names the call order and where each id is copied from, and the support table states the limits; fails_when=a step of the order, the root-app limit or the Node pin limit is dropped; no_claim=the agent follows it

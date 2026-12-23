@@ -250,7 +250,7 @@ export function projectPauseNames<T extends object>(
   // Named by saved position first: that position is the declared position of a format 7 pause.
   const named = observations.map((observation, position) => ({
     observation,
-    name: nameOf(observation as PauseFields, stops, position),
+    name: nameOf(observation, stops, position),
   }))
   const ordered = isOrdered
     ? [...named].sort(

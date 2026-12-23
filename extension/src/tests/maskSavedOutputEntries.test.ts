@@ -179,7 +179,6 @@ test('a saved request path and redirect location lose their code and token value
       body: '',
       bodyBytes: 0,
       readCut: false,
-      // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every served text.
       location: `/welcome?token=${SESSION_VALUE}&page=2`,
       requestDurationMs: 4,
     },
@@ -213,7 +212,6 @@ test('a saved request path and redirect location lose their code and token value
     ),
     [
       '/login/callback?code=[masked]&state=xyz',
-      // eslint-disable-next-line browser-security/no-credentials-in-query-params -- a seeded test secret that must stay out of every served text.
       '/welcome?token=[masked]&page=2',
       null,
     ],
